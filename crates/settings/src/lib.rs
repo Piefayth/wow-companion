@@ -47,14 +47,19 @@ pub fn made_dir() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// `python -I tools/guard.py <script> <args>` from the companion's home, hidden and below normal
-/// priority (`platform::background`), as the watcher runs its tools.
+/// Run a companion tool through `python -I tools/guard.py` from home, hidden and below
+/// normal priority. The watcher, setup, usage and both MCP servers use this launcher.
 pub fn tool(script: &str, args: &[&str]) -> std::process::Command {
     let mut command = std::process::Command::new("python");
-    command.arg("-I").arg("tools/guard.py").arg(Path::new("tools").join(script)).args(args).current_dir(home());
+    command.arg("-I").arg("tools/guard.py").arg(Path::new("tools").join(script)).args(args).current_dir(home())
+        .env(TOOL, script);
     platform::background(&mut command);
     command
 }
+
+/// Inherited script name set by `tool`. wow-companion, wc-dev and wowsim refuse
+/// to start with this variable. The standalone wc-dev test runner uses its own launcher.
+pub const TOOL: &str = "WOW_COMPANION_TOOL";
 
 /// Set on the copy `run` executes from (`%LOCALAPPDATA%\wow-companionin`), naming the
 /// exe it came from.
@@ -232,7 +237,7 @@ pub fn replace_file(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Resu
         file.write_all(bytes.as_ref())?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&part, path)
+        platform::replace(Path::new(&part), path)
     };
     let result = write();
     if result.is_err() { let _ = fs::remove_file(&part); }
@@ -242,6 +247,12 @@ pub fn replace_file(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_marks_the_command_with_its_script_name() {
+        let command = tool("auctions.py", &["tick"]);
+        assert!(command.get_envs().any(|(key, value)| key == "WOW_COMPANION_TOOL" && value == Some("auctions.py".as_ref())));
+    }
 
     /// The companion's files are found from where its exe sits, a release's folder or
     /// the checkout whose target/ holds it, and nowhere else.

@@ -3,7 +3,7 @@
 -- is tainted, and the search the player then started ran tainted and wrote the
 -- results list tainted; the cursor failed on every move in it until a reload
 -- (measured 2026-11-15). The controller keyboard (Simple Controller: Keyboard) asks the
--- game directly instead. Favorites are not used (the player, 2026-11-20).
+-- house through Market when installed, directly when standalone.
 
 -- What the last search found, one line per row (name, item key, count, lowest
 -- price each, in coins), for an agent reading the listings; it only reads.

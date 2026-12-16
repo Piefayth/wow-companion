@@ -22,7 +22,7 @@ import luagame  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
-FILES = ("HouseLog.lua", "Coins.lua", "PostModel.lua", "PurchaseModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
+FILES = ("HouseLog.lua", "HouseQueue.lua", "Coins.lua", "PostModel.lua", "PurchaseModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
 
 GAME = r"""
 FRAMES = {}
@@ -35,6 +35,13 @@ function CreateFrame()
 	function f:GetScript(k) return self.scripts[k] end
 	function f:Show() self.shown = true end
 	function f:Hide() self.shown = false end
+	function f:CreateFontString()
+		local text = ""
+		local fs = { Hide = function() end }
+		function fs:SetText(s) text = s or "" end
+		function fs:GetText() return text end
+		return fs
+	end
 	FRAMES[#FRAMES + 1] = f
 	return f
 end
@@ -47,7 +54,7 @@ WC = {
 	Saved = function() end, Safely = function(_, f, ...) return f(...) end,
 	Module = function() return { On = function() end } end,
 	Style = quiet(), Use = function() end,
-	Market = { Open = function() return MARKET_OPEN end, Version = function(link) return link end, OnOwnTrades = function() end },
+	Market = { Open = function() return MARKET_OPEN end, Version = function(link) return link end },
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end,
 		Pays = function(total) return math.floor(total * 0.95) end },
 }
@@ -417,6 +424,55 @@ if WAY == "control" then
 	WowCompanionMarketDB.mailAt = { ["Tester Realm"] = 4 }
 	house("PLAYER_LOGIN")
 	assert(WowCompanionMarketDB.mailAt == nil, "obsolete mailbox timestamp survived login")
+	-- A held cancel jumps the queued search, even when the throttle says
+	-- ready before the outstanding read has answered.
+	do
+		local t = WC.Trade
+		local function sent()
+			return table.concat(ACTED, ","):gsub("C_AuctionHouse%.", "")
+		end
+		ACTED = {}
+		t.AskBids()
+		t.Look(25, function() end)
+		local release = t.Hold()
+		assert(not t.Ready())
+		house("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+		house("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 25 })
+		assert(sent() == "QueryBids")
+		house("BIDS_UPDATED")
+		assert(t.Ready() and sent() == "QueryBids")
+		local function cancel() WC.Press("cancel", t.Cancel, 1, 44) end
+		cancel()
+		release()
+		assert(sent() == "QueryBids,CancelAuction")
+		house("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+		assert(t.Cancelling() and sent() == "QueryBids,CancelAuction")
+		house("AUCTION_HOUSE_SHOW_ERROR", 5)
+		assert(not t.Cancelling() and sent() == "QueryBids,CancelAuction,SendSearchQuery")
+		house("AUCTION_HOUSE_SHOW_ERROR", 7)
+		assert(t.Ready() and t.LookFailed(25).why:find("error 7"))
+		ACTED = {}
+		t.AskBids()
+		t.AskOwned()
+		local function scan() WC.Press("scan", WC.Market.Scan) end
+		scan()
+		assert(WC.Market.ScanState().state == "queued" and not WowCompanionMarketDB.scanAsked)
+		house("BIDS_UPDATED")
+		assert(sent() == "QueryBids,ReplicateItems" and WC.Market.ScanState().state == "requested")
+		house("AUCTION_HOUSE_SHOW_ERROR", 8)
+		assert(WC.Market.ScanState().state == "failed" and sent() == "QueryBids,ReplicateItems,QueryOwnedAuctions")
+		house("OWNED_AUCTIONS_UPDATED")
+		assert(t.Ready())
+		ACTED = {}
+		t.AskBids()
+		release = t.Hold()
+		t.AskOwned()
+		house("BIDS_UPDATED")
+		assert(sent() == "QueryBids")
+		release()
+		assert(sent() == "QueryBids,QueryOwnedAuctions")
+		fresh()
+	end
 	-- A search in this visit fixes the bid's item and price. Only the house's answer records it.
 	do
 		local t, ah = WC.Trade, C_AuctionHouse
@@ -442,6 +498,21 @@ if WAY == "control" then
 		local function bid(amount)
 			WC.Press("Bid", t.Bid, 77, amount, 25, 42)
 		end
+		-- A completion names an auction, not the kind of order. This bid never spent the buyout.
+		ACTED = {}
+		bid(100)
+		fresh()
+		row.bidder, row.bidAmount = UnitGUID("player"), 100
+		read()
+		local before = #SENT
+		house("AUCTION_HOUSE_PURCHASE_COMPLETED", 77)
+		local placed = 0
+		for _, call in ipairs(ACTED) do if call == "C_AuctionHouse.PlaceBid" then placed = placed + 1 end end
+		assert(placed == 1)
+		for _, r in ipairs(t.Record()) do assert(r.ev ~= "bought" and r.ev ~= "bid") end
+		for i = before + 1, #SENT do assert(SENT[i] ~= "AH_LISTING_TAKEN" and SENT[i] ~= "AH_BOUGHT") end
+		row.bidder, row.bidAmount = nil, nil
+		read()
 		bid(100)
 		assert(t.Pending().by == 42 and t.Pending().auctionID == 77)
 		house("BID_ADDED")
@@ -510,9 +581,9 @@ if WAY == "control" then
 	end
 	pressed("C_AuctionHouse.StartCommoditiesPurchase", WC.Trade.Buy, 4234, 1, 100)
 	pressed("C_AuctionHouse.CancelAuction", WC.Trade.Cancel, 1)
-	house("AUCTION_HOUSE_SHOW_ERROR")
+	house("AUCTION_HOUSE_SHOW_ERROR", 5)
 	house("OWNED_AUCTIONS_UPDATED")
-	assert(WC.Trade.Cancelling().auction == 1)
+	assert(not WC.Trade.Cancelling())
 	house("AUCTION_CANCELED", 1)
 	-- Only a matching receipt proves cancellation. Full lists prove absence.
 	do
@@ -536,6 +607,7 @@ if WAY == "control" then
 			return { auctionID = 1, itemKey = { itemID = 4234 }, itemLink = "L4234", quantity = 3, buyoutAmount = 5, status = 0 }
 		end
 		house("OWNED_AUCTIONS_UPDATED")
+		house("BIDS_UPDATED")
 		local valid = ah.GetOwnedAuctionInfo
 		ah.GetOwnedAuctionInfo = function(i) if i ~= 2 then return valid(i) end end
 		house("OWNED_AUCTIONS_UPDATED")
@@ -548,21 +620,15 @@ if WAY == "control" then
 		local function pressCancel(id, by) WC.Press("cancel", WC.Trade.Cancel, id, by) end
 		pressCancel(1, 42)
 		NOW = NOW + 6
+		-- the house shut before its answer: the answer heard while shut is still the cancel's
 		house("AUCTION_HOUSE_CLOSED")
 		local here = WC.House.Here
-		WC.House.Here = function() return "Neutral" end
-		house("AUCTION_HOUSE_SHOW")
-		house("OWNED_AUCTIONS_UPDATED")
-		pressCancel(2)
-		assert(WC.Trade.Cancelling().auction == 1, "another house's list settled the outstanding cancel")
 		house("AUCTION_CANCELED")
 		assert(WC.Trade.Cancelling().auction == 1)
 		house("AUCTION_CANCELED", 1)
 		local record = WC.Trade.Record()
 		local last = record[#record]
 		assert(last.ev == "cancelled" and last.by == 42 and last.units == 3 and last.house == "Horde")
-		house("AUCTION_HOUSE_CLOSED")
-		WC.House.Here = here
 		house("AUCTION_HOUSE_SHOW")
 		house("OWNED_AUCTIONS_UPDATED")
 		house("BIDS_UPDATED")
@@ -636,12 +702,12 @@ if WAY == "control" then
 		assert(#heard == notices + 1 and heard[#heard] == "AH_GONE 5 4234 cancelled 46")
 
 		WC.Trade.AskBids()
+		pressCancel(4, 44)
+		assert(not WC.Trade.Cancelling(), "cancel crossed an outstanding bids query")
+		house("BIDS_UPDATED")
 		cancelListing(4, 44)
 		lines, notices = #record, #heard
 		ah.GetNumOwnedAuctions = function() return 1 end
-		house("OWNED_AUCTIONS_UPDATED")
-		assert(WC.Trade.Cancelling().auction == 4 and #record == lines and #heard == notices)
-		house("BIDS_UPDATED")
 		PARTIAL = true
 		house("OWNED_AUCTIONS_UPDATED")
 		assert(WC.Trade.Cancelling().auction == 4 and select(2, WC.Trade.CanCancel(3)) == "Busy")
@@ -651,20 +717,51 @@ if WAY == "control" then
 		free(3)
 		last = record[#record]
 		assert(#record == lines + 1 and last.ev == "unlisted" and last.auction == 4 and last.units == 4)
-		assert(#heard == notices + 2 and heard[notices+1] == "AH_PRESS_FAILED 44 gone; cancellation unconfirmed nil nil")
-		assert(heard[#heard] == "AH_GONE 4 4234 unlisted nil")
+		-- gone, not sold and no answer naming the cancel: its end is unknown, never its press's failure
+		assert(#heard == notices + 1 and heard[#heard] == "AH_GONE 4 4234 unlisted nil")
 
 		cancelListing(3, 45)
 		house("AUCTION_CANCELED", 4)
 		house("OWNED_AUCTIONS_UPDATED")
 		assert(WC.Trade.Cancelling().auction == 3 and WC.Trade.Gone(3) == nil)
-		assert(#record == lines + 1 and #heard == notices + 2)
+		assert(#record == lines + 1 and #heard == notices + 1)
 		house("AUCTION_CANCELED", 3)
 		assert(not WC.Trade.Cancelling() and heard[#heard] == "AH_GONE 3 4234 cancelled 45")
+
+		-- a cancel still unanswered as a house opens again (another house too) ends there unknown, never its
+		-- press's failure; an answer heard after credits nothing: Blizzard's own window draws the same
+		ah.GetOwnedAuctionInfo = function() return { auctionID = 9, itemKey = { itemID = 4234 }, quantity = 4, buyoutAmount = 5, status = 0 } end
+		house("OWNED_AUCTIONS_UPDATED")
+		cancelListing(9, 47)
+		house("OWNED_AUCTIONS_UPDATED")
+		assert(WC.Trade.Cancelling().auction == 9, "an unchanged listing cannot prove a refusal")
+		lines, notices = #record, #heard
+		house("AUCTION_HOUSE_CLOSED")
+		WC.House.Here = function() return "Neutral" end
+		house("AUCTION_HOUSE_SHOW")
+		assert(not WC.Trade.Cancelling(), "a cancel from the last visit still out at the next")
+		assert(#heard == notices, "an unknown cancel told as its press's failure: " .. tostring(heard[#heard]))
+		house("AUCTION_CANCELED", 9)
+		assert(#record == lines, "a later visit's answer credited to an ended cancel")
+		house("AUCTION_HOUSE_CLOSED")
+		WC.House.Here = here
+		house("AUCTION_HOUSE_SHOW")
+		house("OWNED_AUCTIONS_UPDATED")
+		free(9)
 		ah.GetCancelCost = cost
 		ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo, WC.Send = num, read, send
 	end
 	pressed("C_AuctionHouse.ReplicateItems", WC.Market.Scan)
+	fresh()
+	local scan, replaced = WC.Market.Scan, false
+	WC.Market.Scan = function() replaced = true end
+	ACTED = {}
+	WCMarketScan()
+	WC.Market.Scan = scan
+	assert(not replaced and ACTED[1] == "C_AuctionHouse.ReplicateItems", "scan press follows writable slot")
+	assert(not WC.Market.OnSearch and not WC.Kept("Market/Market").search)
+	fresh()
+	assert(WC.Trade.Browse({words="cloth"}) == nil, "browse leaked queue key")
 	pressed("a COD paid", WC.Mail.Take, "cod")
 	pressed("DeleteInboxItem", WC.Mail.Delete, "sold")
 	pressed("ReturnInboxItem", WC.Mail.Return, "cod")
@@ -690,6 +787,56 @@ if WAY == "control" then
 	WC.Trade.Note("unlisted", { auction = 1, id = 4234, units = 1 })
 	house("OWNED_AUCTIONS_UPDATED")
 	assert(WC.Trade.Gone(1) == nil)
+
+	-- Agent code enqueues via WC.Market.Search; Market's queue sends on its own turn,
+	-- and an agent callback stays confined on the delivery turn.
+	do
+		C_Item.DoesItemExistByID = function() return true end
+		Item = {CreateFromItemID=function() return {ContinueOnItemLoad=function(_,fn) fn() end} end}
+		local ah = C_AuctionHouse
+		local afterOrig = C_Timer.After
+		local pendingTimers = {}
+		C_Timer.After = function(s, fn) if s == 0 then pendingTimers[#pendingTimers + 1] = fn end end
+		local function flushTimers()
+			local list = pendingTimers
+			pendingTimers = {}
+			for _, fn in ipairs(list) do fn() end
+		end
+		local realQty, realNum, realInfo, realFull = ah.GetCommoditySearchResultsQuantity, ah.GetNumCommoditySearchResults, ah.GetCommoditySearchResultInfo, ah.HasFullCommoditySearchResults
+		ah.GetCommoditySearchResultsQuantity = function() return 15 end
+		ah.GetNumCommoditySearchResults = function() return 1 end
+		ah.GetCommoditySearchResultInfo = function() return { unitPrice = 250, quantity = 15, numOwnerItems = 0 } end
+		ah.HasFullCommoditySearchResults = function() return true end
+		local agentEnqueue = loadstring("local ok, why = WC.Market.Search(...) return ok, why", WC.AGENT_CHUNK .. "search")
+		assert(not WC.Market.SearchBridge)
+		fresh()
+		ACTED = {}
+		local got
+		local ok = agentEnqueue({ 4234, 2589 }, function(res) got = res end)
+		assert(ok and #ACTED == 0, "agent Search must not send synchronously")
+		flushTimers()
+		assert(#ACTED == 1 and ACTED[1] == "C_AuctionHouse.SendSearchQuery", "Market turn sends item 1 only")
+		house("COMMODITY_SEARCH_RESULTS_UPDATED", 4234)
+		assert(#ACTED == 1)
+		flushTimers()
+		assert(#ACTED == 2 and ACTED[2] == "C_AuctionHouse.SendSearchQuery", "item 2 sent after item 1 answered")
+		house("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+		flushTimers()
+		assert(got and got[4234].ok and got[4234].lowest == 250 and got[4234].listed == 15)
+		assert(got[2589].ok and got[2589].lowest == 250 and got[2589].listed == 15)
+		-- An agent-defined callback attempting a direct house query stays confined by its chunk name.
+		local agentCb = assert(loadstring("return function() WC.Trade.AskOwned() end", WC.AGENT_CHUNK .. "searchcb"))()
+		ACTED = {}
+		assert(agentEnqueue({ 4234 }, agentCb))
+		flushTimers()
+		house("COMMODITY_SEARCH_RESULTS_UPDATED", 4234)
+		ACTED = {}
+		flushTimers()
+		assert(#ACTED == 0, "agent onAnswer callback must stay confined: " .. table.concat(ACTED, ","))
+		C_Timer.After = afterOrig
+		ah.GetCommoditySearchResultsQuantity, ah.GetNumCommoditySearchResults, ah.GetCommoditySearchResultInfo, ah.HasFullCommoditySearchResults = realQty, realNum, realInfo, realFull
+		fresh()
+	end
 	return problems, 0
 end
 -- every function there is: WC.Trade's, WC.Mail's, WC.Market's, the WC... globals
@@ -760,14 +907,16 @@ def gate_holds():
         luagame.strict(lua)
         lua.execute(GAME)
         luagame.gate(lua)
+        luagame.engine(lua, "Held")
         lua.globals().REFUSED = lua.table_from({m: True for m in members})
         lua.globals().WAY = way
         lua.execute(GATE)
+        market = lua.table()
         for name in ("Market.lua",) + FILES:
-            lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
+            lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read(), "Market", market)
         problems, tried = lua.execute(GATE_WALK)
         if way == "control":
-            lua.execute(open(os.path.join(MARKET, "Trade.lua"), encoding="utf-8").read())
+            lua.execute(open(os.path.join(MARKET, "Trade.lua"), encoding="utf-8").read(), "Market", market)
             assert lua.eval("WC.Trade.Gone(1)") is None, "reload resurrected a disproved listing record"
         out += ["the gate: " + p for p in problems.values()]
         if way != "control" and tried < 80:
@@ -780,9 +929,11 @@ def main():
     luagame.strict(lua)
     lua.execute(GAME)
     luagame.gate(lua)
+    luagame.engine(lua, "Held")
     lua.execute("WC.Link={Handle=function(kind,fn) WC.Link[kind]=fn end}")
+    market = lua.table(OnOwnTrades=lambda fn: None)
     for name in FILES:
-        lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
+        lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read(), "Market", market)
     lua.execute(r"""
     local result, ready
     WC.ItemName=function() return "loading" end
@@ -1117,16 +1268,19 @@ end""")
     want("a part sold: its units and its price", lua.eval("SOLD()"), "77:73:47377")
     run("OWNED_READ({ { 77, 17056, 127, 649, 0 }, { 77, 17056, 73, 47377, 1 } })")
     want("the same list again: nothing more", lua.eval("SOLD()"), "77:73:47377")
-    # the first part's money mailed, a second part sold, and a third since that list
+    # The current 40 may overlap the first 73. Neither a smaller listing nor a
+    # later cancellation establishes what happened to the missing units.
     run("OWNED_READ({ { 77, 17056, 60, 649, 0 }, { 77, 17056, 40, 25960, 1 } })")
-    want("a later part: the units the listing lost since", lua.eval("SOLD()"), "77:73:47377 77:67:43483")
+    want("a smaller listing proves no additional sale", lua.eval("SOLD()"), "77:73:47377")
+    assert lua.eval("WC.Trade.Gone(77)") is None
     # an auction the record holds no post of: its sold rows alone prove what sold
     run("OWNED_READ({ { 78, 2589, 5, 500, 1 } }) OWNED_READ({ { 78, 2589, 8, 800, 1 } })")
-    want("no post: the sold rows' units", lua.eval("SOLD()"), "77:73:47377 77:67:43483 78:5:500 78:3:300")
-    # a cancel took back what was listed: the rest sold
+    want("no post: the sold rows' units", lua.eval("SOLD()"), "77:73:47377 78:5:500 78:3:300")
+    assert lua.eval("WC.Trade.Gone(77)") == "unlisted" and lua.eval("WC.Trade.Gone(78)") is None
     run("WC.Trade.Note('cancelled', { auction = 77, id = 17056, units = 50, total = 32450, cost = 0 }) "
         "OWNED_READ({ { 77, 17056, 30, 19470, 1 } })")
-    want("cancelled: the post less what came back", lua.eval("SOLD()"), "77:73:47377 77:67:43483 78:5:500 78:3:300 77:10:6490")
+    want("cancelled: no sale inferred from what came back", lua.eval("SOLD()"), "77:73:47377 78:5:500 78:3:300")
+    assert lua.eval("WC.Trade.Gone(77)") == "cancelled"
 
     run("OWNED_READ({{79,2589,3,101,1}}) OWNED_READ({{79,2589,4,136,1}})")
     assert lua.eval("SOLD()").endswith("79:3:101 79:1:35")
@@ -1337,6 +1491,22 @@ end""")
     run("WC.Mail.draft.money = 50 FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo)")
     want("the mailbox closing clears the draft", (lua.eval("WC.Mail.draft.money"), lua.eval("WC.Mail.draft.to")), (0, ""))
     run("FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', Enum.PlayerInteractionType.MailInfo)")
+    # A send out as the mailbox closes is answered until it opens again, then ends unknown; an answer
+    # heard after names no send of ours and is never credited.
+    run("SENDSLOTS = {} WC.Mail.draft.to, WC.Mail.draft.subject, WC.Mail.draft.money, WC.Mail.draft.cod = 'Bank Alt', 'late', 30, false "
+        "MONEY = 1000 BUSHEARD.sent = nil SEND_REVIEWED() PENDING = nil "
+        "FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo) FIRE('MAIL_SEND_SUCCESS')")
+    want("an answer while the mailbox is shut is the send's", (lua.eval("WC.Mail.Sending().state"), lua.eval("BUSHEARD.sent and BUSHEARD.sent.money")), ("sent", 30))
+    run("FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', Enum.PlayerInteractionType.MailInfo) "
+        "SENDSLOTS = {} WC.Mail.draft.to, WC.Mail.draft.subject, WC.Mail.draft.money = 'Bank Alt', 'lost', 40 BUSHEARD.sent = nil SEND_REVIEWED() PENDING = nil "
+        "FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo) "
+        "FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', Enum.PlayerInteractionType.MailInfo)")
+    want("unanswered as the mailbox opens again: unknown", (lua.eval("WC.Mail.Sending().state"), lua.eval("WC.Mail.Sending().why")), ("unknown", "Delivery unknown"))
+    run("WC.Mail.draft.to, WC.Mail.draft.subject, WC.Mail.draft.money = 'Bank Alt', 'next', 10")
+    want("and nothing waits on it", lua.eval("(function(...) local t = {} for _, q in ipairs({ ... }) do local ok, why = q() t[#t + 1] = ok and 'yes' or why end "
+         "return table.concat(t, ' ') end)(WC.Mail.CanSend, WC.Mail.CanClick, WC.Mail.CanCompose)"), "yes yes yes")
+    run("FIRE('MAIL_SEND_SUCCESS')")
+    want("an answer heard after is never credited", (lua.eval("WC.Mail.Sending().state"), lua.eval("BUSHEARD.sent")), ("unknown", None))
     run("WC.Mail.Composing(true)")
     want("composing: a bag item used goes into the mail", lua.eval("SHOWING"), True)
     calls()

@@ -16,7 +16,9 @@
      no others; printed: how many are ours with their whole side known
   5. every transport's loop stops at two places or more with waits, on its legs' continents, and no leg
      jumps (a step longer than the loop's own longest between stops at a continent's ordinary spacing,
-     JUMP); every lift a period and a rise; every entrance on a continent
+     JUMP), and its stops sail what its legs do (each stop's nextYards the legs' to the next: the loop's
+     wrap from its last point to its first sails nothing); every lift a period and a rise; every entrance on
+     a continent
 """
 import math
 import re
@@ -145,6 +147,8 @@ def main():
     for pid, t in data["transports"].items():
         conts = {leg["c"] for leg in t["legs"]}
         check("5 transport %d: stops %s" % (pid, t["stops"]), len(t["stops"]) >= 2 and all(s["wait"] > 0 and s["c"] in conts for s in t["stops"]))
+        sailed, legs = sum(s["nextYards"] for s in t["stops"]), sum(leg["yards"] for leg in t["legs"])
+        check("5 transport %d: its stops sail %.1f yd, its legs %.1f" % (pid, sailed, legs), abs(sailed - legs) <= 0.05 * len(t["stops"]))
         for leg in t["legs"]:
             step = max((math.dist(a, b) for a, b in zip(leg["points"], leg["points"][1:])), default=0)
             check("5 transport %d: a leg steps %.0f yd" % (pid, step), step <= JUMP)
@@ -163,6 +167,9 @@ def main():
     tram_sec = float(T.LiftSeconds(176080, 2))
     check("6 Deeprun Tram LiftSeconds(176080, 2) = %.2f (expected ~94.5s)" % tram_sec, 90.0 <= tram_sec <= 100.0)
     check("6 superseded t295 unwired and t11167 wired", T.Data.transports[295].docks is None and T.Data.transports[11167].docks is not None)
+    for tid, tr in T.Data.transports.items():
+        if tr.docks:
+            check("6 transport %d: a dock a stop (%d, %d)" % (tid, len(tr.docks), len(tr.stops)), len(tr.docks) == len(tr.stops))
 
     print("travel: %d nodes, %d flights, %d transports, %d lifts, %d entrances; speed %.2f yd/s; EG Link's %d timed direct "
           "flights, %d on their tracks within %.2f s, %d off them; %d multi-hop within %.1f s of ours (median %.2f, %d timed "

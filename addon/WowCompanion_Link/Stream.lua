@@ -42,11 +42,6 @@ local function eligible()
 		and (bg == "1" or (bg == "0" and IsWindowFocused and IsWindowFocused()))
 end
 
-function S.Bootstrap(repeated, descriptor)
-	K.repeated = repeated
-	K.boot = type(descriptor) == "table" and descriptor.generation
-end
-
 local function exclude(slot)
 	K.spent = math.max(K.spent, slot)
 	WowCompanionLinkDB.stream = { generation = K.gen, spent = K.spent }
@@ -79,12 +74,10 @@ local function join(j, write)
 	end
 	if not K.gen then
 		K.gen = j.generation
-		K.capacity = j.capacity
 		K.dir = root .. ("Stream\\%08x\\"):format(K.gen)
 		local saved = WowCompanionLinkDB.stream
 		local known = type(saved) == "table" and saved.generation == K.gen and integer(saved.spent, 0, 8192)
 		K.spent = known and saved.spent or 0
-		if K.repeated or (K.boot == K.gen and not known) then exclude(math.min(k, 8192)) end
 	end
 	K.capacity = j.capacity
 	if k > j.capacity or not eligible() then

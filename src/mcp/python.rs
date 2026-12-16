@@ -1,5 +1,5 @@
-//! The same field lists describe a tool and compile a call to argv. Only
-//! literals here select a script, subcommand, separator or option.
+//! The same field lists describe a tool and compile its argv. Scripts run through
+//! `settings::tool`. Live profession reads (`plan.py`, `crafts.py --known`) stay in the shell.
 use super::{Call, LIMIT, Tool, result, run_tool};
 use serde_json::{Map, Value, json};
 use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::Duration};
@@ -111,8 +111,7 @@ fn spec(tool: Tool) -> Spec {
         }
         Tool::Economy => {
             modes.push(mode("crafts", "crafts.py", vec!["--stdout"], vec![
-                opt("house", House), flag("skill", Name), flag("rank", Rank), flag("min_demand", Demand),
-                flag("known", Bool), flag("sort", Text),
+                opt("house", House), flag("skill", Name), flag("rank", Rank), flag("min_demand", Demand), flag("sort", Text),
             ]));
             modes.push(mode("farm", "farm.py", vec![], vec![
                 opt("level", Positive), flag("zone", Text), flag("character", Text),
@@ -120,8 +119,7 @@ fn spec(tool: Tool) -> Spec {
             ]));
             modes.push(mode("farm_mob", "farm.py", vec!["mob"], vec![arg("mob", Name), flag("character", Text)]));
             modes.push(mode("farm_sources", "farm.py", vec!["sources"], vec![opt("item", Name), flag("top", Positive), flag("days", Positive)]));
-            modes.push(mode("leveling_plan", "plan.py", vec![], vec![arg("skill", Name), arg("target", Positive), opt("goals", Names)]));
-            "Crafts by house, skill, rank (LO-HI), min_demand, known and sort column. Farm by level, zone, band, character, top and sort (per_kill or corpses), farm_mob by mob and character, farm_sources by item or top and days. Leveling_plan needs skill name or ID and target, optional recipe goals. Known and leveling read the live game."
+            "Crafts by house, skill, rank (LO-HI), min_demand and sort column. Farm by level, zone, band, character, top and sort (per_kill or corpses), farm_mob by mob and character, farm_sources by item or top and days."
         }
         Tool::Journal => {
             selector = Some("action");
@@ -221,6 +219,7 @@ pub(super) fn definition(tool: Tool) -> (&'static str, Value) {
     (spec.description, json!({"type":"object","properties":props,"required":required,"additionalProperties":false}))
 }
 
+const TIMEOUT: Duration = Duration::from_secs(30);
 const BOARD_ROWS: u64 = 50;
 
 struct Invocation {
@@ -292,14 +291,11 @@ fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
                 out.push(flag);
             } else {
                 // These scripts parse their own delimiters and have no end-of-options syntax.
-                let reserved = !matches!(tool, Tool::Journal) && (
-                    mode.name == "leveling_plan" && text.starts_with("--")
-                    || mode.fields.iter().any(|f| match f.position {
-                        Position::AfterSeparator => text == "--",
-                        Position::Option => text.strip_prefix("--") == Some(f.key),
-                        _ => false,
-                    })
-                );
+                let reserved = !matches!(tool, Tool::Journal) && mode.fields.iter().any(|f| match f.position {
+                    Position::AfterSeparator => text == "--",
+                    Position::Option => text.strip_prefix("--") == Some(f.key),
+                    _ => false,
+                });
                 if reserved { return Err(io::Error::other(format!("{key}: {text:?} is a script option. Use an ID."))) }
             }
             if !v.is_boolean() { out.push(text); }
@@ -325,14 +321,13 @@ fn call(Invocation {script, args, filters}: Invocation) -> io::Result<String> {
     command.args(args);
     if is_board {
         const MAX_BOARD: u64 = 16 * 1024 * 1024;
-        let (code, bytes) = platform::capture(&command, Duration::from_secs(30), MAX_BOARD + 1,
+        let (code, bytes) = platform::capture(&command, TIMEOUT, MAX_BOARD + 1,
             crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
         if code != 0 { return result(code, &bytes) }
         if bytes.len() as u64 > MAX_BOARD { return Err(io::Error::other("Market board exceeds 16 MiB")) }
         return board(std::str::from_utf8(&bytes).map_err(io::Error::other)?, &filters)
     }
-    let seconds = if matches!(script, "plan.py" | "crafts.py") { 60 } else { 30 };
-    run_tool(&command, Duration::from_secs(seconds))
+    run_tool(&command, TIMEOUT)
 }
 
 fn board(text: &str, filters: &Map<String, Value>) -> io::Result<String> {
@@ -376,7 +371,7 @@ struct Harvest {
 impl Harvest {
     fn start() -> io::Result<Self> {
         let command = settings::tool("harvest.py", &["--serve"]);
-        let (job, mut input, output) = platform::piped(&command, crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
+        let (job, mut input, output) = platform::piped(&command, platform::Priority::Background, crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
         let (send, requests) = mpsc::channel();
         let (answers, replies) = mpsc::channel();
         std::thread::Builder::new().spawn(move || {
@@ -402,8 +397,8 @@ fn harvest(args: Vec<String>) -> io::Result<String> {
     READER.with_borrow_mut(|slot| {
         let reader = match slot.take() { Some(reader) => reader, None => Harvest::start()? };
         reader.send.send(args).map_err(|_| io::Error::other("Harvest reader stopped"))?;
-        let (code, text) = reader.replies.recv_timeout(Duration::from_secs(30)).map_err(|e| match e {
-            mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, "Harvest timed out after 30s"),
+        let (code, text) = reader.replies.recv_timeout(TIMEOUT).map_err(|e| match e {
+            mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, format!("Harvest timed out after {TIMEOUT:?}")),
             mpsc::RecvTimeoutError::Disconnected => io::Error::other("Harvest reader stopped"),
         })??;
         *slot = Some(reader);
@@ -435,16 +430,14 @@ mod tests {
             "auctions.py",&["gone","123","--house","Neutral","--hours","2.5"]);
         check(Tool::Market,json!({"mode":"history","item":[123,"Test Item"],"house":"Alliance"}),
             "market.py",&["history","123","Test Item","--house","Alliance"]);
-        check(Tool::Economy,json!({"mode":"crafts","known":true,"min_demand":3,"sort":"margin_copper"}),
-            "crafts.py",&["--stdout","--min-demand","3","--known","--sort","margin_copper"]);
+        check(Tool::Economy,json!({"mode":"crafts","min_demand":3,"sort":"margin_copper"}),
+            "crafts.py",&["--stdout","--min-demand","3","--sort","margin_copper"]);
         check(Tool::Economy,json!({"mode":"farm","level":50,"band":0,"sort":"per_kill"}),
             "farm.py",&["50","--band","0","--sort","per_kill"]);
         check(Tool::Economy,json!({"mode":"farm_mob","mob":123,"character":"Test Character"}),
             "farm.py",&["mob","123","--character","Test Character"]);
         check(Tool::Economy,json!({"mode":"farm_sources","item":"Test Item","days":3}),
             "farm.py",&["sources","Test Item","--days","3"]);
-        check(Tool::Economy,json!({"mode":"leveling_plan","skill":"First Aid","target":100,"goals":["Test Craft",42]}),
-            "plan.py",&["First Aid","100","Test Craft","42"]);
     }
 
     #[test]

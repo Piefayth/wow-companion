@@ -142,7 +142,7 @@ def _load_walk_runtime(with_arrow=False, with_route=False):
 
     g = lua.globals()
     g.WC.Travel.Game = lua.table(
-        AddOnExists=lambda name: (ADDON / name).is_dir(),
+        CanLoad=lambda name: (ADDON / name).is_dir(),
         LoadAddOn=load_addon,
         Inflate=inflate,
     )
@@ -897,7 +897,7 @@ def feed_b(quick=False):
         end
         local speeds = { run = 14, swim = 4.72, ghost = ghost }
         local t0 = PY_CPU_MS()
-        local job = T.Plan(src, to, 1000, ks, speeds, {}, side)
+        local job = T.Plan(src, to, ks, speeds, {}, side)
         local worst_slice, slices = 0, 0
         repeat
             local s0 = PY_CPU_MS()
@@ -1031,7 +1031,7 @@ def feed_c(quick=False):
         local refPlan = T.Plan(
             { c = cont, x = sx, y = sy, z = sz, a = not startAt.off and startAt.a or nil, p = not startAt.off and startAt.p or nil, dataset = startAt.dataset },
             { c = cont, x = gx, y = gy, z = gz },
-            1000, nil, { run = 7, swim = 4.72 }, {}, side or "Horde"
+            nil, { run = 7, swim = 4.72 }, {}, side or "Horde"
         )
         while not refPlan.Step(function() return true end) do end
         local path = {}
@@ -1359,7 +1359,7 @@ def feed_c(quick=False):
                 while not T.Load(c, x, y, hold) do end
                 local at = T.Locate(c, x, y, z)
                 local src = { c = c, x = x, y = y, z = z, a = at and not at.off and at.a or nil, p = at and not at.off and at.p or nil, dataset = at and at.dataset or nil }
-                local job = T.Plan(src, { c = c, x = gx, y = gy, z = gz }, 1000, nil, { run = 14, swim = 4.72 }, {}, "Horde")
+                local job = T.Plan(src, { c = c, x = gx, y = gy, z = gz }, nil, { run = 14, swim = 4.72 }, {}, "Horde")
                 while not job.Step(function() return true end) do end
                 if not job.legs then return "NONE:" .. tostring(job.reason) end
                 local out = {}
@@ -1477,7 +1477,7 @@ local cache,previous
 return function(p,side)
     local name,from,faction=origin(D.entrances[p.c] or p)
     if previous~=name then cache,previous={},name end
-    local j=T.Plan(from,p,0,nil,{run=7,swim=4.72},cache,side or faction)
+    local j=T.Plan(from,p,nil,{run=7,swim=4.72},cache,side or faction)
     while not j.Step(function() return true end) do end
     local legs=j.legs
     if not legs then return name,j.reason or "no plan",-1 end

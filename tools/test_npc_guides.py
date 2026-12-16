@@ -26,7 +26,7 @@ if __name__ == "__main__":
         local controls={[2996]=22,[5099]=6,[8669]=27,[6740]=2,[254089]=0}
         local check=endpoint
         local function route(start,p)
-            local j=T.Plan(start,p,0,nil,{run=7,swim=4.72},{},"Alliance")
+            local j=T.Plan(start,p,nil,{run=7,swim=4.72},{},"Alliance")
             while not j.Step(function() return true end) do end
             local legs=assert(j.legs,j.reason)
             local last=legs[#legs]

@@ -12,14 +12,11 @@ if str(TOOLS) not in sys.path:
 
 from wowsim import (  # noqa: E402
     LUA51_CONST_LIMIT,
-    AddonSpec,
     AuctionListing,
     MerchantEntry,
     WoWSim,
     count_lua51_constants,
     discover_companion_addons,
-    parse_toc,
-    resolve_load_order,
 )
 
 
@@ -37,24 +34,24 @@ class TestM1BootAndReload(unittest.TestCase):
                 (d / f"{name}.toc").write_text(toc, encoding="utf-8")
                 (d / f"{name}.lua").write_text("local n, t = ...\n", encoding="utf-8")
 
-            spec_a = parse_toc(root / "A")
-            spec_b = parse_toc(root / "B")
-            spec_c = parse_toc(root / "C")
-            with self.assertRaisesRegex(ValueError, "cycle"):
-                resolve_load_order({"A": spec_a, "B": spec_b})
-            with self.assertRaisesRegex(ValueError, "missing"):
-                resolve_load_order({"C": spec_c})
+            for names, reason in [(["A", "B"], "DEP_CIRCULAR"), (["C"], "DEP_MISSING")]:
+                sim = WoWSim(addon_root=root, addons=names)
+                with self.assertRaisesRegex(ValueError, reason):
+                    sim.boot()
+                self.assertEqual(sim.loaded_addons, [])
 
     def test_optional_deps_ordering_and_varargs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             for name, toc, body in [
                 ("First", "## SavedVariables: FirstDB\nFirst.lua\n",
-                 "local n, ns = ... ns.who = n LOAD_LOG[#LOAD_LOG+1] = n"),
+                 "local n, ns = ... ns.who = n LOAD_LOG = {n}"),
                 ("Second", "## OptionalDeps: First\n## SavedVariables: SecondDB\nSecond.lua\n",
                  "local n, ns = ... ns.who = n LOAD_LOG[#LOAD_LOG+1] = n"),
-                ("LodMod", "## LoadOnDemand: 1\n## Dependencies: Second\nLodMod.lua\n",
-                 "local n, ns = ... LOAD_LOG[#LOAD_LOG+1] = n"),
+                ("Header", "## LoadOnDemand: 1\n## Dependencies: Second\nHeader.lua\n",
+                 "local n = ... LOAD_LOG[#LOAD_LOG+1] = n"),
+                ("Tile", "## LoadOnDemand: 1\n## Dependencies: Header\nTile.lua\n",
+                 "local n = ... LOAD_LOG[#LOAD_LOG+1] = n"),
             ]:
                 d = root / name
                 d.mkdir()
@@ -62,16 +59,29 @@ class TestM1BootAndReload(unittest.TestCase):
                 (d / f"{name}.lua").write_text(body, encoding="utf-8")
 
             sim = WoWSim(addon_root=root, addons=["Second", "First"])
-            sim.boot(initial_frames=0)
-            sim.lua.execute("LOAD_LOG = {}")
-            sim.boot_order = ["First", "Second"]
-            # Re-verify resolve_load_order places First before Second
-            order = resolve_load_order(sim.boot_specs)
-            self.assertEqual(order, ["First", "Second"])
-            # Load LoD addon via C_AddOns.LoadAddOn
-            ok = sim.lua.eval('select(1, C_AddOns.LoadAddOn("LodMod"))')
-            self.assertTrue(ok)
-            self.assertTrue(sim.lua.eval('select(1, C_AddOns.IsAddOnLoaded("LodMod"))'))
+            self.assertEqual(sim.boot(initial_frames=0).lua_errors, [])
+            self.assertEqual(sim.boot_order, ["First", "Second"])
+            sim.lua.execute("""
+                local A, player = C_AddOns, UnitGUID("player")
+                assert(table.concat(LOAD_LOG, ",") == "First,Second")
+                A.DisableAddOn("Header")
+                assert(A.DoesAddOnExist("Header") and A.GetAddOnEnableState("Header") == 0)
+                assert(A.GetAddOnEnableState("Tile") == 2)
+                for id, expected in pairs({Header="DISABLED", Tile="DEP_DISABLED"}) do
+                    local ok, why = A.IsAddOnLoadable(id, player, true)
+                    assert(not ok and why == expected, id .. " offered with disabled header")
+                    ok, why = A.LoadAddOn(id)
+                    assert(not ok and why == expected, id .. " loaded with disabled header")
+                end
+                assert(not A.IsAddOnLoaded("Header") and not A.IsAddOnLoaded("Tile"))
+                A.EnableAddOn("Header")
+                assert(A.IsAddOnLoadable("Header", player, true))
+                assert(A.IsAddOnLoadable("Tile", player, true))
+                assert(#LOAD_LOG == 2)
+                assert(A.LoadAddOn("Tile"))
+                assert(A.IsAddOnLoaded("Header") and A.IsAddOnLoaded("Tile"))
+                assert(table.concat(LOAD_LOG, ",") == "First,Second,Header,Tile")
+            """)
 
     def test_constant_counter_matches_dedup_pool(self) -> None:
         chunk = 'MyDB = { ["a"] = "hello", ["b"] = "hello", [1] = 42, [2] = 42, -- "ignored" 999\n }'
@@ -230,9 +240,10 @@ class TestM2WorldEventsAndUI(unittest.TestCase):
         sim.open_companion(tab="Compendium")
         sim.tick(1.0 / 60.0, frames=5)
 
-        out_png = Path(r"S:\wc-think\wowsim-goal\proof\m2_compendium_home.png")
-        img = sim.screenshot(out_png, crop_window=True)
-        self.assertTrue(out_png.is_file())
+        with tempfile.TemporaryDirectory() as td:
+            out_png = Path(td) / "compendium.png"
+            img = sim.screenshot(out_png, crop_window=True)
+            self.assertTrue(out_png.is_file())
         self.assertGreater(img.width, 400)
         self.assertGreater(img.height, 300)
         std = float(np.asarray(img.convert("RGB"), dtype=np.float32).std())
@@ -242,6 +253,115 @@ class TestM2WorldEventsAndUI(unittest.TestCase):
         self.assertEqual(audit["overlap_count"], 0, f"Overlaps: {audit['overlaps']}")
         self.assertEqual(audit["overflow_count"], 0, f"Overflows: {audit['overflows']}")
         self.assertEqual(sim.lua_errors, [], f"Post-render Lua errors: {sim.lua_errors}")
+
+
+class TestMarketSearch(unittest.TestCase):
+    def setUp(self) -> None:
+        self.sim = sim = WoWSim(addons=["WowCompanion_Market", "WowCompanion_Agent"])
+        self.assertEqual(sim.boot().lua_errors, [])
+        sim.open_companion("Chat")
+        sim.register_item(2589, "Linen Cloth")
+        sim.register_item(2318, "Light Leather")
+        sim.register_item(4306, "Silk Cloth")
+        sim.world.ah_search_defer = True
+        sim.open_ah()
+        sim.tick(frames=3)
+        sim.lua.execute("""
+            local ah = C_AuctionHouse
+            assert(WC.Trade.Ready(), "opening queries must have settled")
+            ah.GetItemKeyInfo = function() return {isCommodity=true} end
+            ah.GetCommoditySearchResultsQuantity = function() return 7 end
+            ah.GetNumCommoditySearchResults = function() return 1 end
+            ah.GetCommoditySearchResultInfo = function() return {quantity=7,unitPrice=125} end
+            SAID = {}
+            WC.Say = function(text) table.insert(SAID,text) end
+        """)
+
+    def tearDown(self):
+        self.assertEqual(self.sim.lua_errors, [])
+
+    def pending(self):
+        return [key["itemID"] for key in self.sim.world.pending_ah_searches]
+
+    def test_trial(self):
+        sim = self.sim
+        docs = TOOLS.parent / "docs/trials"
+        sim.lua.globals().TRIAL = (docs / "market-search-trial.lua").read_text(encoding="utf-8")
+        sim.lua.execute("""
+            assert(WC.Link.Run({kind="module", name="market_search_trial", code=TRIAL}))
+            local runs = WC.Sandbox.Runs()
+            assert(runs[#runs].outcome=="ran", runs[#runs].outcome)
+        """)
+        sim.tick()
+        sim.security.start_draw_tracking()
+        sim.lua.execute("""
+            WCMarketSearchTrialOpen()
+            local slot = WC.Kept("Panels/Panel").ui.widgetHosts.trial
+            assert(slot.created, tostring(slot.state))
+            local state = slot.state
+            assert(slot.inner:GetHeight()==state.body:GetStringHeight()+state.btn:GetHeight())
+            TRIGGER(state.btn,"OnClick")
+            TRIGGER(state.btn,"OnClick")
+        """)
+        self.assertEqual(sim.security.stop_draw_tracking(), [])
+        self.assertEqual(self.pending(), [])
+        sim.tick()
+        self.assertEqual(self.pending(), [2589])
+        sim.fire_event("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+        sim.tick(frames=2)
+        self.assertEqual(self.pending(), [2589])
+        summary = sim.lua.eval('table.concat(SAID, " ")')
+        self.assertIn("Answered", summary)
+        self.assertIn("7 listed", summary)
+        self.assertNotIn("ready=", summary)
+        command, = [line for line in (docs / "market-search.md").read_text(encoding="utf-8").splitlines()
+                    if line.startswith("/run ") and "WC.Trade.Ready()" in line]
+        sim.lua.execute(command.removeprefix("/run "))
+        self.assertEqual(sim.lua.eval("SAID[#SAID]"), "AH throttle ready=true, Market ready=true")
+        sim.lua.execute("WC.Panel.Close()")
+        sim.close_ah()
+        sends = sim.lua.eval("WowCompanionMarketDB.houseLog[1].sends")
+        self.assertEqual(sends.count("SendSearchQuery"), 1)
+        self.assertRegex(sends, r"SendSearchQuery 2589 ready .*answer: COMMODITY_SEARCH_RESULTS_UPDATED 2589 ")
+
+        sim.open_ah()
+        sim.tick(frames=3)
+        sim.lua.execute("SAID={} WCMarketSearchTrialFollowup()")
+        sim.tick()
+        self.assertEqual(self.pending(), [2318])
+        sim.fire_event("COMMODITY_SEARCH_RESULTS_UPDATED", 2318)
+        sim.tick()
+        self.assertEqual(self.pending(), [2318, 4306])
+        sim.fire_event("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+        sim.tick()
+        summary = sim.lua.eval('table.concat(SAID, " ")')
+        self.assertIn("4306  dropped", summary)
+        self.assertIn("Incomplete", summary)
+        self.assertNotIn("Answered", summary)
+
+    def test_visible_demand(self):
+        sim = self.sim
+        sim.lua.execute("""
+            local prices = {{kind="price",id=2589},{kind="price",id=2318},{kind="price",id=2589}}
+            local panel = {title="Prices",sections={{kind="live",values=prices}}}
+            WC.Panel.Open(panel)
+            WC.Panel.Draw()
+            assert(not WC.Market.Searching(2318), "drew a backlog")
+            WC.Panel.Close()
+        """)
+        sim.tick()
+        self.assertEqual(self.pending(), [])
+        sim.lua.execute("""
+            WC.Panel.Open({title="Prices",sections={{kind="live",values={
+                {kind="price",id=2589},{kind="price",id=2318}
+            }}}})
+        """)
+        sim.tick()
+        self.assertEqual(self.pending(), [2589])
+        sim.lua.execute("WC.Panel.Close()")
+        sim.fire_event("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+        sim.tick(frames=2)
+        self.assertEqual(self.pending(), [2589])
 
 
 class TestM3SecurityAndTaint(unittest.TestCase):
@@ -338,6 +458,28 @@ class TestM3SecurityAndTaint(unittest.TestCase):
         leaks = sim.security.stop_draw_tracking()
         self.assertEqual(len(leaks), 1)
         self.assertEqual(leaks[0]["name"], "BadLeak")
+
+    def test_sandbox_module_surfaces(self) -> None:
+        sim = WoWSim(addons=["SimpleController_Wheels", "WowCompanion_Settings", "WowCompanion_Market", "WowCompanion_Agent"])
+        self.assertEqual(sim.boot().lua_errors, [])
+        sim.lua.execute(r"""
+            local code = [[
+                assert(WCWheel and type(WCWheel.Set) == "function", "WCWheel missing")
+                assert(WC.Style and type(WC.Style.Font) == "function", "WC.Style.Font missing")
+                assert(WC.SettingsPage and type(WC.SettingsPage.Add) == "function", "WC.SettingsPage missing")
+                assert(WC.Mail and type(WC.Mail.Taking) == "function", "WC.Mail.Taking missing")
+                assert(type(WC.Market.Search) == "function", "WC.Market.Search missing")
+                WowCompanionAgentDB.probeLog = { "ok" }
+                local ok = pcall(function() C_AuctionHouse.SendSearchQuery({ itemID = 2589 }, {}, true) end)
+                assert(not ok, "direct C_AuctionHouse.SendSearchQuery must stay refused")
+                return "ok"
+            ]]
+            assert(WC.Link.Run({ kind = "lua", code = code }))
+            local runs = WC.Sandbox.Runs()
+            assert(runs[#runs].outcome == "ran, returned ok", runs[#runs].outcome)
+            assert(WowCompanionAgentDB.probeLog and WowCompanionAgentDB.probeLog[1] == "ok")
+        """)
+        self.assertEqual(sim.lua_errors, [])
 
 
 if __name__ == "__main__":

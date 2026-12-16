@@ -83,8 +83,7 @@ def titles(window):
     calls = re.findall(r"SetTitle\(", window)
     if len(calls) != 1:
         out.append("Window.lua sets the title %d times; once, as it is built" % len(calls))
-    select = re.search(r"(?ms)^\tfunction frame\.SelectTab\(.*?^\tend$", window)
-    if select and "SetTitle" in select.group(0):
+    if "SetTitle" in window[window.index("local function buildTabs("):window.index("local function buildLog(")]:
         out.append("choosing a tab sets the title")
     addon = os.path.join(ROOT, "addon")
     for dirpath, _, files in os.walk(addon):
@@ -104,13 +103,10 @@ def aims(window):
     """Every tab change, a shoulder's or WC.Pages.ShowTab's, moves Blizzard's cursor onto the new
     page: left on a button the change hid, any QUEST_LOG_UPDATE focuses the world map (QuestMapFrame.lua's
     full update), a Lua error and the controller's cursor suspended (2026-12-05)."""
-    select = re.search(r"(?ms)^\tfunction frame\.SelectTab\(.*?^\tend$", window)
-    if not (select and "WC.WindowKeys.AimPage(" in select.group(0)):
-        return ["choosing a tab leaves Blizzard's cursor where it was, on a page now hidden"]
-    # the window's own switch hands itself over: SelectTab runs while the window is built, and asking
-    # window() there built it again, without end (the game stopped the addon at every load, 2026-12-05)
-    if "WC.WindowKeys.AimPage(frame)" not in select.group(0):
-        return ["the window's tab switch asks window() for itself: it runs while the window is built, a loop"]
+    render = re.search(r"(?ms)^\tlocal function render\(\).*?^\tend$", window)
+    # Rendering also runs during construction. Looking up the window there builds it recursively.
+    if not render or "WC.WindowKeys.AimPage(frame)" not in render.group(0):
+        return ["rendering a tab must aim the cursor using the window being rendered"]
     return []
 
 STAND_IN = r"""
@@ -153,23 +149,18 @@ def scrolls():
 
 
 def labels(src):
-    """Each tab has one label: its name's font string, created directly on the words layer in makeTab
-    and written only through tab.Text:SetText / relabel from names. Calling tab:SetText anywhere
-    makes the button a second font string of its own, drawn over the first (2026-12-04)."""
+    """Each tab has one label on the words layer, indexed with its secure target."""
     out = []
-    make = re.search(r"(?ms)local function makeTab\(name[^)]*\)\n(.*?)\n\tend\n", src)
-    if not make:
-        return ["makeTab not found"]
-    body = make.group(1)
-    if "tab.Text = words:CreateFontString(" not in body or body.count("tab.Text:SetText(") != 1:
-        out.append("makeTab must create tab.Text on the words layer and set its name once")
+    if src.count("tab.Text = words:CreateFontString(") != 1 or src.count("tab.Text:SetText(") != 1:
+        out.append("each tab needs a single label on the words layer and a single writer")
     for m in re.finditer(r"(?m)^.*\b(tab|tabs\[[^]]*\]|Tabs\[[^]]*\]):SetText\(.*$", src):
         out.append("a tab's label set on the button instead of tab.Text: %s" % m.group(0).strip())
-    if not re.search(r"local function relabel\(\)\n\t\tfor i, tab in ipairs\(frame\.Tabs or \{\}\) do tab\.Text:SetText\(names\[i\]\) end", src):
-        out.append("relabel, every label from names, is missing")
+    index = re.search(r"(?ms)local function indexTabs\(\).*?^\tend$", src)
+    if not index or "tab.Text:SetText(names[i])" not in index.group(0):
+        out.append("indexTabs must label every tab from names")
     add = re.search(r"(?ms)addTab = function\(name, fill[^)]*\)\n(.*?)\n\tend\n", src)
-    if not add or "relabel()" not in add.group(1):
-        out.append("addTab must write the labels again from names after moving Settings last")
+    if not add or "indexTabs()" not in add.group(1):
+        out.append("addTab must reindex the buttons after moving Settings last")
     return out
 
 

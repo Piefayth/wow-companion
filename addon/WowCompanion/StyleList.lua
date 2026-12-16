@@ -1030,8 +1030,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local width = math.max(1, content:GetWidth() - indent)
 		chevrons = chevrons and true or false
 		self.fill = fill
-		-- the same list again (a draw for the cursor's move): what is laid stands, each row's words
-		-- checked as it is painted (a long list re-laid to the cursor at every move was 3 to 4 ms)
+		-- Reuse published geometry. Paint checks the visible rows for changed text.
 		local padL, padR = self.sidePad or 0, self.rightPad or self.sidePad or 0
 		if entries == self.entries and #entries == self.n and width == self.width and indent == self.indent
 			and padL == self.laidPadL and padR == self.laidPadR
@@ -1474,6 +1473,20 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		-- from the row's right, at most 40% of it: never under the name or the price
 		if row.barShare then row.bar:SetWidth(math.max(2, w * 0.4 * math.min(1, row.barShare))) end
 		row:Paint()
+	end
+	-- A cursor change keeps the slot. Only changed words need fitting again.
+	function list:Light(i, on)
+		local row, e = self.painted[i], self.entries[i]
+		if not row then return end
+		if e.slots then row:SetSlots(e.slots, on) end
+		if e.state then row:SetState(e.state) end
+		if row.rawRight ~= (e.right or "") or row.rawDetail ~= (e.detail or "") then
+			row:SetLines(e.name, e.detail)
+			row:SetRight(e.right)
+			layRow(row, e, i, self.indent)
+		end
+		row:SetChosen(on)
+		return row
 	end
 	-- frames for the entries within a view's height of the view, the rest none
 	function list:Paint()

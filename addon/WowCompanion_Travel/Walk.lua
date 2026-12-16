@@ -2,8 +2,8 @@
 -- with Recast from the game client's own terrain, buildings and models and written by tools/nav/pack.py, which
 -- says the bytes; docs/proposals/navmesh.md is the design). Each map is one addon, WowCompanion_Walk<inst> (its
 -- components' reach, the drops between them, which part holds each ADT), and its ADTs a few more,
--- WowCompanion_Walk<inst>_<part>. A map's addon is loaded when the map is first
--- asked about and a part when an ADT in it is, in a fight too (data only: the channel's slots load so in fights). The bytes are this file's alone: the Compendium (Harvest_Checklist's
+-- WowCompanion_Walk<inst>_<part>. The first read loads the map and each ADT's first read loads its part,
+-- in a fight too. Checking availability loads neither. The bytes are this file's alone: the Compendium (Harvest_Checklist's
 -- Sources.lua) asks the ground through T.TileAt, T.Reach and T.GroundRead.
 --
 -- The mesh. An ADT (tx, ty; key ty * 64 + tx; its least corner x0 = (31 - ty) * TILE, y0 = (31 - tx) * TILE) is
@@ -16,10 +16,10 @@
 --   T.Maps                 { [inst] = { reach, drops, parts, marks (the bound's landmarks), places (packed
 --                          standing components per fixed travel place id: { x, y, z or false, comp, ... }), tiles } }:
 --                          what the maps' addons fill
---   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
+--   T.Game                 the game as the reader asks it: CanLoad(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not);
 --                          tools/test_walkmaps.py stands in for it
---   T.HasWalkMaps(inst)    whether the walking maps of inst are installed
+--   T.HasWalkMaps(inst)    whether the map is loaded or loadable on demand for this character, even if corrupt
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
 --                          ADT); true while it is being loaded (ask again: its load, then each piece of its three
@@ -101,10 +101,7 @@ local floor, ceil, sqrt, abs, min, max = math.floor, math.ceil, math.sqrt, math.
 T.Maps = T.Maps or {}
 WC.Saved("WowCompanion_Travel", "WowCompanionGroundDB")
 T.Game = {
-	AddOnExists = function(name)
-		local got, _, _, _, reason = C_AddOns.GetAddOnInfo(name)
-		return got ~= nil and reason ~= "MISSING", reason
-	end,
+	CanLoad = function(name) return C_AddOns.IsAddOnLoadable(name, UnitGUID("player"), true) end,
 	LoadAddOn = function(name) return C_AddOns.LoadAddOn(name) end,
 	Inflate = function(s)
 		local ok, b = pcall(C_EncodingUtil.DecodeBase64, s)
@@ -150,11 +147,11 @@ local function counted(kind, fn, arg)
 	local tr = running and running.tracing
 	if not tr then return fn(arg) end
 	local t0 = tr.clock()
-	local got, why = fn(arg)
+	local got = fn(arg)
 	local ms = tr.clock() - t0
 	tr = tr.trace
 	tr[kind .. "s"], tr[kind .. "Ms"] = (tr[kind .. "s"] or 0) + 1, (tr[kind .. "Ms"] or 0) + ms
-	return got, why
+	return got
 end
 
 -- One piece of a chunked (table of base64+zlib strings) or whole (string) blob: returns the joined bytes when done,
@@ -185,9 +182,13 @@ function T.Dataset(c)
 	return d.dataset
 end
 
--- Registration is authoritative. A refusal leaves the package pending, and
--- all readers share one synchronous attempt per Background frame.
+-- Check each package once per session. A load replaces that answer with "ready" (registered),
+-- "corrupt" (loaded without registering) or "none" (refused). Readers share one load per Background frame.
 local packages, loadedFrame = {}
+local function answer(id)
+	if not packages[id] then packages[id] = T.Game.CanLoad(id) and "available" or "none" end
+	return packages[id]
+end
 local function load(inst, part, key)
 	local id = name(inst, part)
 	local function registered()
@@ -196,31 +197,21 @@ local function load(inst, part, key)
 	end
 	fresh()
 	if registered() then return true end
-	local frame = sliceStart()
-	if packages[id] == "loading" or frame and frame == loadedFrame then
+	local state, frame = answer(id), sliceStart()
+	if state == "loading" or state == "available" and frame and frame == loadedFrame then
 		if running then coroutine.yield() end
 		return true
 	end
-	if packages[id] == "corrupt" or packages[id] == "absent" then return nil end
-	local exists, reason = T.Game.AddOnExists(id)
-	if not exists then
-		if reason and reason ~= "MISSING" then
-			packages[id] = reason
-			if running then coroutine.yield() end
-			return true
-		end
-		packages[id] = "absent"
-		return nil
-	end
+	if state ~= "available" then return nil end
 	loadedFrame, packages[id] = frame, "loading"
-	local ok, why = counted("load", T.Game.LoadAddOn, id)
-	packages[id] = registered() and "ready" or ok and "corrupt" or why == "MISSING" and "absent" or why or "pending"
+	local ok = counted("load", T.Game.LoadAddOn, id)
+	packages[id] = registered() and "ready" or ok and "corrupt" or "none"
 	if running then coroutine.yield() end
-	if packages[id] ~= "corrupt" and packages[id] ~= "absent" then return true end
+	if packages[id] == "ready" then return true end
 end
 
 function T.HasWalkMaps(inst)
-	return T.Maps[inst] ~= nil or T.Game.AddOnExists(name(inst))
+	return T.Maps[inst] ~= nil or answer(name(inst)) ~= "none"
 end
 
 function T.WalkMaps(inst)
@@ -259,7 +250,6 @@ local function source(d, inst, key)
 	if part == 0 then return false end
 	if not part then return nil end
 	if d.tiles[key] then return d.tiles[key] end
-	if packages[name(inst,part)] == "ready" then return nil end
 	return load(inst, part, key)
 end
 
@@ -661,8 +651,8 @@ local function adt(inst, d, key, hold, surface)
 		local part = d.partOf and byte(d.partOf,key+1)
 		if part==0 then return false end
 		if part and not d.tiles[key] then
-			local state=packages[name(inst,part)]
-			if state=="corrupt" or state=="absent" or state=="ready" then return "fail" end
+			local state = answer(name(inst, part))
+			if state ~= "available" and state ~= "loading" then return "fail" end
 		end
 		return nil
 	end
@@ -1135,9 +1125,9 @@ local locOut, locPt, locCand = {}, {}, {}
 
 function T.Locate(c, x, y, z, was, ze)
 	local d = T.Maps[c]
-	local state = packages[name(c)]
-	if not d and state == "absent" then return nil, "no map" end
-	if d and d.corrupt or not d and state == "corrupt" then return nil, "unreadable" end
+	local state = not d and answer(name(c))
+	if state == "none" then return nil, "no map" end
+	if d and d.corrupt or state == "corrupt" then return nil, "unreadable" end
 	if not d or not d.partOf then return nil, "unread" end
 	local dataset = T.Dataset(c)
 	local synthZ, wasComp = false, nil
@@ -3409,12 +3399,11 @@ function T.Approach(places, flights, memo, policy)
 			end
 			return found
 		end
-		local function witness(points,got,closest)
+		local function witness(points,got)
 			local best
 			for c,p in pairs(points or {}) do
 				if got[c] and (not best or p.a<best.a or p.a==best.a and p.p<best.p) then best=p end
 			end
-			if best then best.closest=closest end
 			return best
 		end
 		local comps
@@ -3422,7 +3411,7 @@ function T.Approach(places, flights, memo, policy)
 			local why
 			comps,why = nearest()
 			if not comps then return nil,why end
-			if start.c == pin.c and touches(src,comps) then return finish(witness(comps,src,true)) end
+			if start.c == pin.c and touches(src,comps) then return finish(witness(comps,src)) end
 		end
 
 		-- Walks leave the start or an actual transit arrival. Reaching a stop on foot enables its service, not every
@@ -3499,7 +3488,7 @@ function T.Approach(places, flights, memo, policy)
 			local r = reaches[pin.c]
 			local reached=r and arrival(r.got)
 			if reached then return finish(reached) end
-			if r and comps and touches(r.got, comps) then return finish(witness(comps,r.got,true)) end
+			if r and comps and touches(r.got, comps) then return finish(witness(comps,r.got)) end
 			J.pace()
 		until not step()
 		local r = reaches[pin.c]

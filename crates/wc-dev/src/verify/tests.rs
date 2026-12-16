@@ -33,12 +33,12 @@ fn files() -> Vec<String> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 155);
+    assert_eq!(files.len(), 157);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
         set(
-            "test_agent_ergonomics.py test_api_surface.py test_claude_index.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_requirements.py"
+            "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_repository_paths.py test_requirements.py"
         )
     );
     assert!(set("nav/test_itineraries.py nav/test_terrain.py").is_subset(&registry["nav"]));
@@ -66,8 +66,8 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 59),
-        ("agent", 35),
+        ("compendium", 60),
+        ("agent", 36),
         ("nav", 28),
         ("market", 44),
         ("motion", 28),

@@ -20,17 +20,13 @@ function WCPins.OnMinimap(north, west, pn, pw, scale, rotate, facing)
 	return ox, oy
 end
 local secret = issecretvalue or function() return false end
-local function known(...)
-	for i = 1, select("#", ...) do
-		local v = select(i, ...)
-		if secret(v) or v == nil then return false end
-	end
-	return true
+local function known(value)
+	return not secret(value) and value ~= nil
 end
--- A blocked read hides the route. Redacted coordinates still allow independent world map legs.
+-- A blocked read hides the route. Redaction still permits world map legs.
 function WCPins.Position()
 	local ok, n, w, _, c = pcall(UnitPosition, "player")
-	if ok and known(n, w, c) then return true, n, w, c end
+	if ok and known(n) and known(w) and known(c) then return true, n, w, c end
 	return ok
 end
 function WCPins.MinimapView()
@@ -186,8 +182,6 @@ do
 		follow()
 	end
 	if not K.boot then
-		WC.SettingsPage.Remove("Map", "Route style")
-		WC.SettingsPage.Remove("Map", "Route dot size")
 		WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 80, label = "Clear map pins", button = "Clear",
 			text = "Remove every pin on your minimap and world map.", onClick = function() WCPins.Clear() end })
 		K.boot = CreateFrame("Frame")
@@ -287,14 +281,9 @@ do
 	K.mapEvents = K.mapEvents or CreateFrame("Frame")
 	K.mapEvents:RegisterEvent("PLAYER_LOGIN")
 	K.mapEvents:RegisterEvent("ADDON_LOADED")
-	local function cleanSave()
-		WowCompanionPinsDB.routeStyle, WowCompanionPinsDB.routeDot = nil, nil
-	end
 	K.mapEvents:SetScript("OnEvent", function(_, event, name)
-		if name == "WowCompanion_Pins" then cleanSave() end
 		if event == "PLAYER_LOGIN" or name == "Blizzard_WorldMap" then attach() end
 	end)
-	if WowCompanionPinsDB then cleanSave() end
 	-- (run again: the layer's script from this run's code)
 	if layer then attach() end
 end

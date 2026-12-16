@@ -46,6 +46,13 @@ fn annotations(tool: &Value, expected: [bool; 4]) -> Result<(), &'static str> {
 }
 
 #[test]
+fn a_python_tool_our_rust_runs_cannot_run_the_companion() {
+    let out = Command::new(env!("CARGO_BIN_EXE_wow-companion")).env(wow_companion_settings::TOOL, "crafts.py").output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("tools/crafts.py was run by our Rust"), "{out:?}");
+}
+
+#[test]
 fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
     cmd.env_remove("WOW_COMPANION_SLOT").env_remove("WOW_COMPANION_LAUNCH");
@@ -66,8 +73,8 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         let name = tool["name"].as_str().unwrap();
         let expected = match name {
             "compendium_lookup" | "compendium_search" | "item_info" | "recipe_lookup" |
-            "creature_combat" | "market_query" => [true, false, true, false],
-            "harvest_query" | "economy_plan" | "game_read" => [true, false, true, true],
+            "creature_combat" | "market_query" | "economy_plan" => [true, false, true, false],
+            "harvest_query" | "game_read" => [true, false, true, true],
             "panel_draft" | "chat_draft" | "journal_query" | "pickup_followups" => [false, true, false, false],
             "nav_tool" | "errand_tool" => [false, true, false, true],
             "cvar_tool" => [false, true, true, true],
@@ -136,7 +143,9 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         ("market_query",json!({"mode":"gone","item":"--hours"})),
         ("market_query",json!({"mode":"board","house":"../file"})),
         ("market_query",json!({"mode":"board","top":0})),
-        ("economy_plan",json!({"mode":"leveling_plan","skill":164,"target":200,"errands":"file"})),
+        // Live profession reads invoke the companion from a shell script.
+        ("economy_plan",json!({"mode":"leveling_plan","skill":164,"target":200})),
+        ("economy_plan",json!({"mode":"crafts","known":true})),
         ("economy_plan",json!({"mode":"farm","known":true})),
         ("journal_query",json!({"action":"show"})),
         ("journal_query",json!({"action":"show","of":"../other"})),
@@ -216,7 +225,9 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
         "SkillLine,Spell,TrivialSkillLineRankLow,TrivialSkillLineRankHigh,AcquireMethod\n164,123,25,50,1\n").unwrap();
     fs::write(tables.join("SpellEffect.csv"),
         "SpellID,Effect,EffectItemType,DifficultyID,EffectBasePointsF\n123,24,11815,0,1\n").unwrap();
-    fs::write(local.join("combatlog/read.json"), json!({"ownership":"npc","creatures":{
+    // The combat log reader requires its digest block size (tools/combatlog.py BLOCK).
+    const BLOCK: usize = 1 << 20;
+    fs::write(local.join("combatlog/read.json"), json!({"ownership":"npc","block":BLOCK,"creatures":{
         "101":{"name":"Test Critter","kills":3,"health":{},"sums":[],"spells":{}},
         "102":{"name":"記".repeat(60000),"kills":1,"health":{},"sums":[],"spells":{}}
     }}).to_string()).unwrap();
@@ -530,7 +541,7 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
     save(1,"queued");
     let command = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-        cmd.env("LOCALAPPDATA",&root).env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_ROUND","turn test").env("WOW_COMPANION_ROUND_NUMBER","0")
+        cmd.env("LOCALAPPDATA",&root).env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_ROUND","turn test")
             .env("WOW_COMPANION_LAUNCH",":42:1");
         cmd
     };
@@ -584,8 +595,8 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
     assert_eq!(result["isError"],false,"{result}");
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("add \"this\"\nline") && !text.contains("later") && text.ends_with("RECEIVED\n"));
-    assert!(text.contains("42:1:0:43"));
-    assert_eq!(fs::read_to_string(run.join("offer-1-0-43")).unwrap(),"[43]");
+    assert!(text.contains("\"42:1:43\""));
+    assert_eq!(fs::read_to_string(run.join("offer-1-43")).unwrap(),"[43]");
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(&ledger).unwrap()).unwrap()["jobs"][1][2], "queued");
     assert_eq!(call("pickup_followups",pickup)["isError"],true);
     save(2,"running");

@@ -4,7 +4,7 @@ use std::{
     io,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -21,8 +21,8 @@ pub(crate) const WHISPER_RATE: u32 = 16_000;
 pub(crate) const SILENCE: f32 = 0.01;
 // no buffers for this long and the mic stream is taken for dead
 pub(crate) const STALL: Duration = Duration::from_millis(1500);
-// at most one automatic reconnect this often, so an absent headset cannot loop
-pub(crate) const HEAL_EVERY: Duration = Duration::from_secs(15);
+// One check per reconnect interval, including when a phone has taken the headset.
+const HEAL_EVERY: Duration = Duration::from_secs(15);
 pub(crate) fn loudness(clip: &[f32]) -> f32 {
     if clip.is_empty() {
         return 0.0;
@@ -56,6 +56,31 @@ pub(crate) struct Microphone {
     pub(crate) dead: Arc<AtomicBool>,
     /// its Windows endpoint ID, which the Bluetooth reconnect names
     pub(crate) endpoint: Option<String>,
+    listing: Option<mpsc::Receiver<bool>>,
+}
+
+fn check_input(pending: &mut Option<mpsc::Receiver<bool>>, last: &mut Option<Instant>, now: Instant,
+               stalled: impl FnOnce() -> bool, probe: impl FnOnce() -> mpsc::Receiver<bool>) -> bool {
+    if let Some(result) = pending {
+        let listed = match result.try_recv() {
+            Ok(value) => value,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => false,
+        };
+        *pending = None;
+        *last = Some(now);
+        return listed && stalled()
+    }
+    if last.is_none_or(|at| now.duration_since(at) >= HEAL_EVERY) && stalled() {
+        *pending = Some(probe());
+    }
+    false
+}
+
+fn background(listed: impl FnOnce() -> bool + Send + 'static) -> mpsc::Receiver<bool> {
+    let (send, result) = mpsc::channel();
+    thread::spawn(move || { let _ = send.send(listed()); });
+    result
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,18 +222,22 @@ impl Microphone {
         stream.play().map_err(|err| io::Error::other(err.to_string()))?;
 
         let endpoint = device.id().map(|id| id.id().to_string()).ok();
-        Ok(Self { _stream: stream, capture, rate, channels, dead, endpoint })
+        Ok(Self { _stream: stream, capture, rate, channels, dead, endpoint, listing: None })
     }
 
     pub(crate) fn broken(&self) -> bool {
         self.dead.load(Ordering::Acquire)
     }
 
-    /// Whether Windows still lists the device as an input: a headset taken by
-    /// another device (a phone) is not, though its stream may not have failed yet.
-    pub(crate) fn listed(&self) -> bool {
-        self.endpoint.as_ref().is_some_and(|id| cpal::default_host().input_devices()
-            .is_ok_and(|mut devices| devices.any(|d| d.id().is_ok_and(|endpoint| endpoint.id() == id))))
+    /// The result belongs to this stream and expires if audio resumes.
+    pub(crate) fn reconnect_due(&mut self, last: &mut Option<Instant>) -> bool {
+        let Some(id) = &self.endpoint else { return false };
+        let stalled = || self.capture.lock().unwrap().last.elapsed() > STALL;
+        check_input(&mut self.listing, last, Instant::now(), stalled, || {
+            let id = id.clone();
+            background(move || cpal::default_host().input_devices()
+                .is_ok_and(|mut devices| devices.any(|d| d.id().is_ok_and(|endpoint| endpoint.id() == id))))
+        })
     }
 
     pub(crate) fn start(&self) {
@@ -219,12 +248,6 @@ impl Microphone {
         capture.recording = true;
         capture.started = Some(Instant::now());
         capture.first = None;
-    }
-
-    /// True when the stream has delivered nothing for `STALL`: the device is
-    /// listed and the stream open, but no audio is coming (a wedged hands-free link).
-    pub(crate) fn stalled(&self) -> bool {
-        self.capture.lock().unwrap().last.elapsed() > STALL
     }
 
     /// How long after start() the first audio arrived, if it has.
@@ -307,6 +330,27 @@ fn labels(mut inputs: Vec<Input>) -> Vec<Input> {
 pub fn input_names() -> Vec<Input> {
     let Ok(devices) = cpal::default_host().input_devices() else { return Vec::new() };
     labels(devices.map(|d| Input::describe(&d)).filter(|d| !d.name.is_empty()).collect())
+}
+
+#[test]
+fn an_unlisted_mic_waits_for_the_next_heal_before_enumerating_again() {
+    let now = Instant::now();
+    let mut last = None;
+    let mut pending = None;
+    let pad = thread::current().id();
+    assert!(background(move || thread::current().id() != pad).recv_timeout(Duration::from_secs(2)).unwrap());
+    let (send, result) = mpsc::channel();
+    assert!(!check_input(&mut pending, &mut last, now, || true, || result));
+    assert!(!check_input(&mut pending, &mut last, now, || unreachable!(), || unreachable!()));
+    send.send(false).unwrap();
+    assert!(!check_input(&mut pending, &mut last, now, || true, || unreachable!()));
+    assert!(!check_input(&mut pending, &mut last, now + crate::POLL, || unreachable!(), || unreachable!()));
+    assert!(pending.is_none());
+    let (send, result) = mpsc::channel();
+    assert!(!check_input(&mut pending, &mut last, now + HEAL_EVERY, || true, || result));
+    send.send(true).unwrap();
+    assert!(!check_input(&mut pending, &mut last, now + HEAL_EVERY, || false, || unreachable!()));
+    assert!(pending.is_none());
 }
 
 #[test]

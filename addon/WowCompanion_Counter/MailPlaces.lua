@@ -259,7 +259,7 @@ local KINDS = { { "SOLD", function(m) return m.invoice == "seller" or m.invoice 
 local function mailRow(m)
 	local first = m.items[1]
 	local row = WC.Row.Thing { verbRows = 2, key = keyOf(m), icon = { file = first and first.icon or m.icon }, m = m,
-		mouseToken = WC.Mail.Revision() }
+		mouseToken = WC.Mail.Revision(), resolve = letterActions }
 	-- the house's by what it carries; an outbid's refund (no item) by its sender and subject
 	if m.house and (m.name or first) then
 		row.name = itemWords(m.name or first.name, m.count or first.n)
@@ -271,9 +271,6 @@ local function mailRow(m)
 	end
 	row.right = m.cod > 0 and ("COD %s"):format(money(m.cod)) or m.money > 0 and money(m.money) or nil
 	return row
-end
-function inbox.resolve(row)
-	if row.m then letterActions(row) end
 end
 function inbox.items()
 	local out = {}

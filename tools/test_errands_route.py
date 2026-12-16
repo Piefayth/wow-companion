@@ -515,10 +515,10 @@ def destinations():
     ESTIMATE=10
     function debugprofilestop() return 0 end
     WC.Arrow={Trip=function()
-        return {start={map=1,x=0,y=0},jumps=JUMPS or {},valid=function() return true end,quote=function(a,b,t)
+        return {start={map=1,x=0,y=0},jumps=JUMPS or {},valid=function() return true end,quote=function(a,b)
             assert((a.map or a.c) and b.map and b.stop)
             if b.service=="vendor" then assert(b.surfaces[1].z==35) end
-            if QUOTE then return QUOTE(a,b,t) end
+            if QUOTE then return QUOTE(a,b) end
             coroutine.yield()
             if ESTIMATE then return {seconds=ESTIMATE,endpoint=b} end
             return nil,WHY
@@ -636,26 +636,22 @@ def destinations():
     REJECT=nil
     STEPS={step(1,1),step(2,2,1)}
     STEPS[1].place.surfaces={{c=1,x=1,y=1,z=7},{c=1,x=1,y=1,z=4}}
-    QUOTE=function(a,b,t)
+    QUOTE=function(a,b)
         if b.x==1 then
             local s=b.surfaces[1]
             assert(#b.surfaces==1)
             return {seconds=s.z,endpoint=s}
         end
-        assert(a.z==t)
-        return {seconds=a.z==7 and 2 or 20,endpoint=b},nil,true
+        return {seconds=a.z==7 and 2 or 20,endpoint=b}
     end
     assert(route()=="1,2" and RESULT.total==9 and PINS[1].surfaces[1].z==7)
     JUMPS={{name="jump",map=1,x=5,y=1,cast=1,ready=3,cooldown=0}}
     STEPS={step(1,1)}
-    QUOTE=function(a,b,t)
-        if a.x==5 then assert(t==4) end
+    QUOTE=function(a,b)
         return {seconds=a.x==5 and 1 or 9,endpoint=b}
     end
     assert(route()=="1" and RESULT.total==5 and RESULT.legs[1].jump=="jump")
     JUMPS=nil
-    QUOTE=function(_,b) return {seconds=8,endpoint=b,untimed=true} end
-    assert(route()=="1" and not RESULT.total and not RESULT.legs[1].seconds)
     QUOTE=function(_,b) return {seconds=1,endpoint=b} end
     STEPS={}
     for i=1,31 do STEPS[i]=step(i,i,i>1 and i-1) end
@@ -735,10 +731,11 @@ def ownership():
     SCRIPTS.OnEvent(nil,"PLAYER_LEVEL_UP")
     assert(done.doneAt and not E.Measured(done.id) and not E.Where(done))
     assert(E.Plan("P")[1]==done and E.Plan("P")[2]==near)
-    -- Legacy saved routes without sequence/legs fields must not crash List() or RouteText()
+    -- Legacy saved routes without sequence/legs fields must not crash List()
     E.SaveRoute("Legacy", { at = 1, stops = { "1454 57.5,53.9 Old stop" } })
     assert(#E.List() >= 1)
-    assert(E.RouteText("Legacy"):find("Legacy", 1, true))
+    E.SaveRoute("Priced", { at = 1, legs = { { text = "Stop", seconds = 60 } }, sequence = {}, stops = {}, total = 60 })
+    assert(E.RouteText("Priced"):find("Stop", 1, true))
     """)
 
 

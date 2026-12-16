@@ -14,7 +14,7 @@
 --   pad.scroll(pixels)             d-pad up/down, held
 --   pad.move(dx, dy)               all four d-pad directions, repeating while held
 --   pad.crossDown()                "plain" (handled on down) | "armed" (arm release) | nil
---   pad.crossUp()                  { macro = text } | { press = fn, label = s } | nil
+--   pad.crossUp()                  { macro = text } | { press = fn, label = s } | nil. Optional after() runs in PostClick.
 --   pad.cancelHold()               synchronous hold/arm cancellation on focus/combat loss
 --   pad.circle()                   back / pop one level (root: close out of combat, no-op in combat)
 --   pad.square(), pad.squareLabel()
@@ -91,9 +91,8 @@ local function validateBindings(root)
 end
 
 local function tabPage(w)
-	local tab = w.currentTab or 1
-	local frame = w.pages and w.pages[tab]
-	if frame then return frame, frame.pad, frame.host and frame.host.head end
+	local frame = w.pages and w.pages[w:GetAttribute("tab")]
+	if frame then return frame, frame.pad end
 end
 
 local function page(w)
@@ -125,16 +124,9 @@ local function clearHeld(keepShoulder)
 	if WC.Drawer and WC.Drawer.CancelHold then WC.Drawer.CancelHold() end
 end
 
-function WK.RefreshPage(w)
-	local anchor, _, header = tabPage(w)
-	local previous = w.activeHeader
-	local changed = w.activePage ~= anchor or previous ~= header
-	if changed then clearHeld() end
-	w.activePage = anchor
-	if previous ~= header and previous then previous:Hide() end
-	if header then header:Show() end
-	w.activeHeader = header
-	if changed and K.refreshLegend then K.refreshLegend() end
+function WK.TabChanged()
+	clearHeld()
+	if K.refreshLegend then K.refreshLegend() end
 end
 
 -- any button but `key`; a stick's directions are movement, not presses
@@ -185,10 +177,66 @@ function WCWinPress()
 	WC.Press(p.label, p.fn)
 end
 
-local TAB_COMBAT_SNIPPET = [[
+-- Both a conversation and a tab can change which panel belongs beside the window.
+local PANEL = [[
+	local panel = win:GetFrameRef("panel")
+	if panel then
+		if not want then
+			if panel:IsShown() then panel:Hide() end
+		elseif win:IsShown() and not panel:IsShown() then
+			win:SetAttribute("refocusing", true)
+			panel:Show()
+			win:Hide()
+			win:Show()
+			win:SetAttribute("refocusing", false)
+		end
+	end
+]]
+
+local RELEASE_SHOULDERS = [[
+	local p, n = win:GetFrameRef("prev"), win:GetFrameRef("next")
+	if p then p:SetAttribute("down", false) end
+	if n then n:SetAttribute("down", false) end
+]]
+
+-- Commit the tab name after the protected panel is ready for layout.
+local CHANGE_TAB = [[
+	if not win:GetAttribute("combat_" .. id) then return end
+	local moved = id ~= win:GetAttribute("tab")
+	if moved then
+		win:SetAttribute("menuOpen", false)
+]] .. RELEASE_SHOULDERS .. [[
+	end
+	local want = id == win:GetAttribute("panelTab") and win:GetAttribute("panelWant")
+]] .. PANEL .. [[
+	if moved then win:SetAttribute("tab", id) end
+]]
+
+local STEP_TAB = [[
+	local cur = win:GetAttribute("tab")
+	local id = cur and win:GetAttribute((dir < 0 and "prev_" or "next_") .. cur)
+	if not id then return end
+]] .. CHANGE_TAB
+
+local TAB_CLICK = [[
 	if not PlayerInCombat() then return end
+	local win = self:GetParent()
+	local id = self:GetAttribute("tab")
+	if not id then return end
+]] .. CHANGE_TAB
+
+function WK.TabButton(window)
+	local tab = WC.ChildFrame("Button", window, true, nil, "SecureHandlerClickTemplate")
+	tab:SetAttribute("_onclick", TAB_CLICK)
+	return tab
+end
+
+local SHOULDER_CLICK = [[
+	if not PlayerInCombat() then
+		self:SetAttribute("down", false)
+		return
+	end
 	local win = self:GetFrameRef("window")
-	if win and win:GetAttribute("menuOpen") then return end
 	local other = self:GetFrameRef("other")
 	local talk = self:GetFrameRef("talk")
 	if down then
@@ -204,27 +252,19 @@ local TAB_COMBAT_SNIPPET = [[
 		self:SetAttribute("spoiled", false)
 		return
 	end
-	local n = win and (win:GetAttribute("combatTabs") or 1) or 1
-	if n < 2 then return end
-	local idx = win:GetAttribute("combatIdx") or 1
-	local dir = self:GetAttribute("dir") or 1
-	idx = ((idx - 1 + dir) % n) + 1
-	win:SetAttribute("combatIdx", idx)
-	local panelTab = win:GetAttribute("panelTab") or 0
-	local onChat = panelTab > 0 and idx == panelTab
-	win:SetAttribute("onChat", onChat)
-	local panel = self:GetFrameRef("panel")
-	if not panel then return end
-	if not onChat then
-		if panel:IsShown() then panel:Hide() end
-	elseif win:GetAttribute("panelWant") and not panel:IsShown() then
-		win:SetAttribute("refocusing", true)
-		panel:Show()
-		win:Hide()
-		win:Show()
-		win:SetAttribute("refocusing", false)
+	local dir = self:GetAttribute("dir")
+]] .. STEP_TAB
+
+local FIGHT_STATE = [[
+	local win = self
+	if newstate ~= "combat" then
+]] .. RELEASE_SHOULDERS .. [[
+		return
 	end
-]]
+	local cur = win:GetAttribute("tab")
+	if not cur or win:GetAttribute("combat_" .. cur) then return end
+	local dir = 1
+]] .. STEP_TAB
 
 local CONV_COMBAT_SNIPPET = [[
 	if not PlayerInCombat() or not down then return end
@@ -235,7 +275,7 @@ local CONV_COMBAT_SNIPPET = [[
 		win:SetAttribute("menuOpen", false)
 		return
 	end
-	if not win:GetAttribute("onChat") then return end
+	if win:GetAttribute("tab") ~= win:GetAttribute("panelTab") then return end
 	local n = win:GetAttribute("convCount") or 0
 	if n < 2 then return end
 	local idx = win:GetAttribute("convIdx") or 1
@@ -244,20 +284,7 @@ local CONV_COMBAT_SNIPPET = [[
 	win:SetAttribute("convIdx", idx)
 	local want = win:GetAttribute("convPanel" .. idx) and true or false
 	win:SetAttribute("panelWant", want)
-	local panel = self:GetFrameRef("panel")
-	if not panel then return end
-	if want then
-		if not panel:IsShown() then
-			win:SetAttribute("refocusing", true)
-			panel:Show()
-			win:Hide()
-			win:Show()
-			win:SetAttribute("refocusing", false)
-		end
-	elseif panel:IsShown() then
-		panel:Hide()
-	end
-]]
+]] .. PANEL
 
 local MENU_CLOSE_SNIPPET = [[
 	if not PlayerInCombat() or not down then return end
@@ -274,7 +301,7 @@ local TRI_COMBAT_SNIPPET = [[
 	if not (win and win:IsShown()) then return end
 	if win:GetAttribute("menuOpen") then
 		win:SetAttribute("menuOpen", false)
-	elseif winState and winState:IsVisible() and win:GetAttribute("onChat") then
+	elseif winState and winState:IsVisible() and win:GetAttribute("tab") == win:GetAttribute("panelTab") then
 		win:SetAttribute("menuOpen", true)
 	end
 ]]
@@ -301,19 +328,18 @@ local voice = WC.Module("WindowVoice")
 voice:On("TALK_DOWN", function() talkHeld, K.spoiled = true, true end)
 voice:On("TALK_UP", function() talkHeld = false end)
 
+-- In combat lockdown only the secure handler consumes either edge of the press.
 local function shoulderClick(key, dir)
 	return function(_, _, down)
+		if InCombatLockdown() then return end
 		local w = built()
 		if down then
 			if not focusedRoot(w) then return end
-			if WC.Drawer and WC.Drawer.Open() then return end
 			K.held, K.spoiled = key, talkHeld or othersDown(key)
 		elseif K.held == key then
 			local tap = not K.spoiled and not othersDown(key)
 			K.held = nil
-			if tap and focusedRoot(w) and not (WC.Drawer and WC.Drawer.Open()) then
-				w.SelectTab(w.NextAvailableTab(w.currentTab or 1, dir))
-			end
+			if tap and focusedRoot(w) then w.StepTab(dir) end
 		end
 	end
 end
@@ -370,19 +396,17 @@ end
 vertical("WCWinUp", -1)
 vertical("WCWinDown", 1)
 
-local function wireCombatButtons(w, p)
+local function wireCombatButtons(w)
 	w = w or built()
 	if not w or InCombatLockdown() then return end
-	p = p or panelFrame()
 	for _, pair in ipairs({ { tabPrevBtn, tabNextBtn, -1 }, { tabNextBtn, tabPrevBtn, 1 } }) do
 		local b, other, dir = pair[1], pair[2], pair[3]
 		if b and b.SetAttribute then
 			b:SetAttribute("dir", dir)
 			pcall(SecureHandlerSetFrameRef, b, "window", w)
 			pcall(SecureHandlerSetFrameRef, b, "other", other)
-			if p then pcall(SecureHandlerSetFrameRef, b, "panel", p) end
 			if _G.WCTalkKey then pcall(SecureHandlerSetFrameRef, b, "talk", _G.WCTalkKey) end
-			b:SetAttribute("_onclick", TAB_COMBAT_SNIPPET)
+			b:SetAttribute("_onclick", SHOULDER_CLICK)
 		end
 	end
 	for _, pair in ipairs({ { dirLeftBtn, -1 }, { dirRightBtn, 1 } }) do
@@ -391,7 +415,6 @@ local function wireCombatButtons(w, p)
 			b:SetAttribute("dir", dir)
 			pcall(SecureHandlerSetFrameRef, b, "window", w)
 			if w.windowState then pcall(SecureHandlerSetFrameRef, b, "winState", w.windowState) end
-			if p then pcall(SecureHandlerSetFrameRef, b, "panel", p) end
 			b:SetAttribute("_onclick", CONV_COMBAT_SNIPPET)
 		end
 	end
@@ -469,6 +492,7 @@ end)
 -- No [combat] state driver: macrotext is written only in PreClick(down == false) when unlocked
 -- and cleared synchronously in PostClick of the same click.
 WC.AfterCombat(function()
+	local after
 	local b = _G.WCWinCross or CreateFrame("Button", "WCWinCross", UIParent, "SecureActionButtonTemplate")
 	b:Hide()
 	b:SetAttribute("type", "macro")
@@ -499,9 +523,14 @@ WC.AfterCombat(function()
 		end
 		local was = K.armed
 		K.armed = nil
-		if was ~= owner or not crossUp then return end
+		if was ~= owner or not crossUp then
+			if type(was) == "table" and was.cancelHold then was.cancelHold() end
+			return
+		end
 		local res = crossUp()
-		if type(res) ~= "table" or WC.InCombat() or InCombatLockdown() then return end
+		if type(res) ~= "table" then return end
+		after = res.after
+		if WC.InCombat() or InCombatLockdown() then return end
 		if res.macro then
 			self:SetAttribute("macrotext", res.macro)
 		elseif res.press then
@@ -512,6 +541,9 @@ WC.AfterCombat(function()
 	b:SetScript("PostClick", function(self)
 		K.pendingPress = nil
 		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
+		local done = after
+		after = nil
+		if done then done() end
 	end)
 	K.crossBtn = b
 	wireCombatButtons()
@@ -683,6 +715,10 @@ function WK.FightReady(w)
 	end
 	WC.AfterCombat(function()
 		w.windowState = installGlowState(w, "WCWindowState")
+		SecureHandlerSetFrameRef(w, "prev", tabPrevBtn)
+		SecureHandlerSetFrameRef(w, "next", tabNextBtn)
+		w:SetAttribute("_onstate-fight", FIGHT_STATE)
+		RegisterStateDriver(w, "fight", "[combat] combat; free")
 		local p = panelFrame()
 		if p then pcall(SecureHandlerSetFrameRef, w, "panel", p) end
 		if not w.wcSecureOnHide then
@@ -701,7 +737,7 @@ function WK.FightReady(w)
 			SecureHandlerSetFrameRef(_G.WCTalkKey, "fightTap", w)
 			if p then SecureHandlerSetFrameRef(_G.WCTalkKey, "panel", p) end
 		end
-		wireCombatButtons(w, p)
+		wireCombatButtons(w)
 	end)
 end
 
@@ -720,7 +756,7 @@ function WK.PanelFightReady(p, w)
 		local win = w or built()
 		if win then pcall(SecureHandlerSetFrameRef, win, "panel", p) end
 		if _G.WCTalkKey then SecureHandlerSetFrameRef(_G.WCTalkKey, "panel", p) end
-		wireCombatButtons(win, p)
+		wireCombatButtons(win)
 	end)
 end
 
@@ -760,8 +796,9 @@ winKeysMod:On("COMBAT_CHANGED", function(inCombat)
 	local w = built()
 	if not w then return end
 	if not inCombat then validateBindings(focusedRoot(w)) end
-	if inCombat and not w.TabAvailable(w.currentTab or 1) then
-		w.SelectTab(w.NextAvailableTab(w.currentTab or 1, 1))
+	local cur = w:GetAttribute("tab")
+	if inCombat and not InCombatLockdown() and cur and not w:GetAttribute("combat_" .. cur) then
+		w.StepTab(1)
 	else
 		w.UpdateTabCombat()
 	end
@@ -771,11 +808,13 @@ end)
 winKeysMod:On("PANEL_READY", WK.PanelFightReady)
 
 -- The legend's prompts ({ key, words, hold }, Style.Legend) for whichever root is focused; empty in mouse mode.
-function WK.KeyPrompts(w)
+function WK.KeyPrompts(w, pad)
 	local out = {}
-	if WC.Mouse() or not w then return out end
-	local _, pad = page(w)
-	if not pad then return out end
+	if not pad then
+		if WC.Mouse() or not w then return out end
+		_, pad = page(w)
+		if not pad then return out end
+	end
 	if pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll" } end
 	local label = pad.squareLabel and pad.squareLabel()
 	if label then out[#out + 1] = { "PAD3", label } end
@@ -812,6 +851,7 @@ local function inOrder(parts)
 	end)
 	return parts
 end
+local EMPTY = {}
 local legendTimed = WC.Perf.Wrap("Window legend", function(window, focused, menuOpen)
 	if menuOpen and not focused then WC.Drawer.Close() end
 	if not window.jobsLegend then
@@ -821,9 +861,21 @@ local legendTimed = WC.Perf.Wrap("Window legend", function(window, focused, menu
 		WC.MarkIgnored(foot)
 		window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
 	end
-	local parts = focused and not WC.Mouse() and not menuOpen and inOrder(WK.KeyPrompts(window)) or {}
 	local legend = window.jobsLegend
-	local cur = window.pages and window.pages[window.currentTab or 1]
+	if not focused or focused == "mouse" or menuOpen then
+		legend.foot:SetWidth(math.max(1, legend.legend:Set(EMPTY, 0)))
+		legend.foot:SetShown(false)
+		return
+	end
+	local cur = window.pages and window.pages[window:GetAttribute("tab")]
+	local pad
+	if focused == "panel" then
+		local pp = WC.WindowStore.PanelProvider()
+		if pp and pp.isOpen and pp.isOpen() and pp.page then _, pad = pp.page() end
+	else
+		pad = cur and cur.pad
+	end
+	local parts = inOrder(WK.KeyPrompts(window, pad))
 	local footLeft = (cur and cur.footLeft) or window.footLeft
 	local taken = footLeft and footLeft:IsShown() and ((K.footPad or 12) + footLeft:GetWidth() + 4) or WC.Style.HEAD_PAD + 6
 	local room = window:GetWidth() - 37 - taken
@@ -862,8 +914,9 @@ end
 if K.legendTimer then K.legendTimer:Cancel(); K.legendTimer = nil end
 K.refreshLegend = refreshLegend
 if K.legendWindow then WK.MountLegend(K.legendWindow, K.footMid, K.footPad) end
-WC.Module("WindowLegend"):On("COMBAT_CHANGED", refreshLegend)
-WC.Module("WindowLegend"):On("LEGEND_REFRESH", refreshLegend)
+local legendMod = WC.Module("WindowLegend")
+legendMod:On("COMBAT_CHANGED", refreshLegend)
+legendMod:On("LEGEND_REFRESH", refreshLegend)
 
 -- The focused page sends its hold duration, then nil on release or interruption.
 WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)

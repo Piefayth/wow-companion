@@ -1,4 +1,4 @@
-"""The player's data from a worktree is the main checkout's, read only (python -I tools/guard.py tools/test_game_data.py).
+"""Paths for game tools in a worktree and a release (python -I tools/guard.py tools/test_game_data.py).
 
 player/ is never tracked, so an agent's git worktree has none: game.DATA there is the main checkout's
 player/ (game.data_dir), and every write under it from that process is refused (game.guard: Python's
@@ -7,6 +7,7 @@ main checkout's, where the companion commits them. Here a made-up checkout with 
 process that guards it trying every kind of write.
 """
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,28 @@ print(" ".join(out))
 """
 
 
+def check_companion(root, binary):
+    tools = root / "tools"
+    tools.mkdir()
+    shutil.copy2(game.__file__, tools)
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    binary.touch()
+    override = root / "agent.exe"
+    probe = "import sys; sys.path[:0] = sys.argv[1:]; import game; print(game.companion())"
+
+    def resolve(value):
+        return subprocess.run([sys.executable, "-I", "-c", probe, tools, HERE], capture_output=True, text=True,
+                              env=dict(os.environ, WOW_COMPANION_EXE=value))
+
+    result = resolve("")
+    assert result.returncode == 0 and Path(result.stdout.strip()) == binary, result
+    result = resolve(str(override))
+    assert result.returncode != 0 and str(override) in result.stderr, result
+    override.touch()
+    result = resolve(str(override))
+    assert result.returncode == 0 and Path(result.stdout.strip()) == override, result
+
+
 def main():
     fails = []
     tmp = tempfile.mkdtemp(prefix="wc-game-data-")
@@ -54,6 +77,8 @@ def main():
         wt = os.path.join(main_, ".claude", "worktrees", "w")
         os.makedirs(wt)
         open(os.path.join(wt, ".git"), "w").write("gitdir: " + os.path.join(main_, ".git", "worktrees", "w") + "\n")
+        check_companion(Path(wt), Path(wt) / "target/debug/wow-companion.exe")
+        check_companion(Path(tmp), Path(tmp) / "wow-companion.exe")
         data, ro = game.data_dir(main_)
         if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(main_, game.FOLDER)), False):
             fails.append(f"the main checkout's data is {data}, read only {ro}")

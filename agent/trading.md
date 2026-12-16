@@ -32,12 +32,15 @@ in Python (tools/game.py).
   `belief`, `retire`, `question`, `close`, `defer`, `predict`, `brief`. `resolve` scores
   what is due (the wake runs it).
 
-- **Read first, live:** `game_read` in `lua` mode with `WC.Trade.Text(40, "First Last")` reads that character's newest records (bought; posted with
-  its each and deposit; cancelled and sold with the listing's `total`, so each is
-  total / units; expired; unlisted, a listing a later list of the house's no longer had:
-  sold out or cancelled in Blizzard's window; collected), and while it is the one logged in its gold and
-  listings (auction ID, units, price each, time left, sold or active). Without the
-  name it reads whoever is logged in, which may not be the one that trades. The bags: `WowCompanion_ExportText("bag contents")`.
+- **Read first, live.** Use `game_read` in `lua` mode with
+  `WC.Trade.Text(40, "First Last")` for that character's newest records.
+  Omit the name for the logged-in character, whose gold and listings are
+  also available. Read bags with `WowCompanion_ExportText("bag contents")`.
+  A `sold` line counts additional units seen in explicit sold rows. Its
+  `total` is the increase in visible proceeds. Rows can disappear as money
+  is mailed, so use seller invoices for actual receipts. A partial sale
+  can leave the listing active. Never count missing units or an `unlisted`
+  entry as a sale, cancellation or fee.
 - **One item's history:** `market_query` with `history` and `item`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.
@@ -80,6 +83,15 @@ in Python (tools/game.py).
 - **The player's presses** are errands (errands.md). Pass the following JSON fields to
   `errand_tool` with `action` set to `add` and a task `text`. Use real listing IDs and prices.
   Use `{"place":{"nearest":"auction"}}` for trades and `{"place":{"nearest":"mailbox"}}` for mail.
+  - Market handles one house request at a time. The player's hold takes the next
+    turn ahead of reads. Wait for Release. A sent trade may be answered after
+    closing. If it is still unanswered when the house reopens, check mail for
+    purchases, the bids list for bids and listings for posts or cancels before
+    asking the player to repeat it. Never count an unconfirmed trade as a success
+    or a refusal. A house error ends the current request. A silent request
+    can still block sends after the read caller stops waiting. Close and reopen
+    the house to recover. Avoid concurrent trading through other windows or
+    addons because the house does not identify which one sent a request.
   - A buy, `{"done":{"bought":{"item":13760,"count":5,"limit":310}}}`, caps average unit cost in copper per press. Buy only
     while the house's price is within it, else nothing and the step says why.
     Always give the limit for a trade.
@@ -87,12 +99,9 @@ in Python (tools/game.py).
     2 = 8 h (inferred), 3 = 24 h. It first checks what Blizzard's sell frame checks
     (the house takes the item; the game says whether it sells by quantity; units within
     `C_AuctionHouse.GetAvailablePostCount`; the deposit named and affordable; the
-    throttle ready) and sends nothing when one fails, saying which. The notice says the
-    deposit and the price against the cheapest other listing in a look under 3 minutes
-    old ("1s24c each, above the cheapest at 69c (x40)"); the step reads the listings as it is
-    selected, and its press posts against a look under 3 minutes old. A post is sent once and stays outstanding until the house answers or closes:
-    presses meanwhile send nothing. A warning from the house (the coming maintenance)
-    waits for the same press again.
+    throttle ready). The step reads listings on selection. A post uses a
+    complete look at most 60 seconds old and sends once. A warning from the
+    house requires the same press again.
   - A bid, `{"done":{"bid":{"auction":98765,"item":13760,"amount":300}}}`, names the listing and the
     amount. Its press shows the buyout price if the amount reaches it.
   - Cancelling is a cancel errand's own press (errands.md; no macro): it says the cost; the
@@ -102,7 +111,7 @@ in Python (tools/game.py).
     the returned posts, each recorded.
   - **The record of each post:** `post` lines with its number and `step` (sent, with
     the facts it was sent with; pressed; event: what the house, the throttle, UI errors
-    and system lines said; confirmed; then created, failed or closed), and a `posted`
+    and system lines said; confirmed; then created, failed, withdrawn or unknown), and a `posted`
     line per auction made. `WC.Trade.PostTrace()` reads the last post's lines.
 - **Items now, no press** (while the player's character has the house open):
   `game_read` with `mode:"look"` and `items:[13760,13932]` prints, a line each, `LOOK <house> <time> <id> (<name>) ...:
@@ -135,7 +144,7 @@ The trading character's gold plus what it holds and has listed at each floor les
 On a planning visit, `journal_query` with `resolve` scores due predictions and shows the journal
 with any brief a thinking round left. Scans come only when the player is at the house (a Replicate
 scan, then the Reload). A visit is any time the trading character's gold or holdings change while
-the newest scan is under an hour old (`visit` runs again at any time). An old scan is an old
+the newest scan is under an hour old. An old scan is an old
 market: say so. A buy needs no scan: a buy errand's limit is checked against the house at the
 press, and a Look gives the live price. To have the player at the house when you judge the time
 right, an errand with a `due` window (agent/errands.md) puts it on their tracker, on every

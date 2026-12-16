@@ -360,11 +360,32 @@ to the test in flight.
 
 ## Building
 
-`whisper-rs`'s `cuda` feature compiles ggml's CUDA backend from source: hundreds of
-`.cu` files, each built for every architecture ggml supports. Set `CUDAARCHS=89` (cmake
-3.20+ reads it; 8.9 is the 4090's) to build for this GPU alone and skip most of that.
-`whisper-rs-sys` has no passthrough for it, which is why it goes in the environment and
-not in `Cargo.toml`. Needs libclang for bindgen — `C:\Program Files\LLVM` here.
+Whisper builds ggml's CUDA backend from source. To build for just the 4090 here, set
+`CMAKE_CUDA_ARCHITECTURES=89` in the environment before building Whisper. The release
+sets the same variable to a list. When `whisper-rs-sys` 0.15.0 runs its build script,
+it passes that variable to CMake as a `-D` definition. Bindgen needs libclang
+(`C:\Program Files\LLVM` here).
+
+2026-12-15 — traced the bundled ggml 0.9.5 with CMake 3.21.2, Ninja and CUDA 12.1.66.
+Our earlier advice used `CUDAARCHS`. CMake checks it when `enable_language(CUDA)`
+runs compiler detection. A nonempty value initializes a missing architecture cache
+entry. Even with `-DCMAKE_CUDA_ARCHITECTURES=86`, CMake read `CUDAARCHS=89` during
+detection, but the explicit 86 won.
+
+Without an explicit target, ggml chose seven defaults before enabling CUDA.
+What happened next depended on [CMP0126](https://cmake.org/cmake/help/v3.21/policy/CMP0126.html).
+
+- With the policy unset (OLD behavior), creating the cache entry from `CUDAARCHS=89`
+  removed ggml's local list. Ninja generated flags for 89 alone. Leaving `CUDAARCHS`
+  unset kept all seven targets and created no architecture cache entry.
+- With the policy set to NEW, ggml's local list still took precedence on that first
+  run. Ninja targeted all seven even though CMake cached 89. On the next configure,
+  ggml saw the cache entry, skipped its defaults and used 89 alone.
+
+Ordinary reconfiguration skips compiler detection, so CMake never rechecked
+`CUDAARCHS`. Changing it to 86 left a cached 89 in use. Setting it for the first
+time on reconfigure or clearing just the architecture cache entry left all seven
+defaults in use. A new `-D` definition changed the targets on reconfigure.
 
 ## The agent
 

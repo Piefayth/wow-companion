@@ -1,5 +1,5 @@
 {
   "name": "wc",
   "version": "1.0.0",
-  "description": "WoW Companion developer MCP tools (impact, triage, verify, preview, dev-load, taint audit, harvest archive)."
+  "description": "WoW Companion developer MCP tools (impact, triage, dev-load, harvest archive)."
 }

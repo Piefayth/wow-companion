@@ -372,7 +372,7 @@ local function show(list, row, owner, parent, selected, refresh)
 		list[#list + 1] = { parent and "Back" or "Close", back }
 	end
 	local window = WC.WindowStore.Built()
-	row = row or (window and (window.activePage or window))
+	row = row or (window and (window.pages and window.pages[window:GetAttribute("tab")] or window))
 	local panel = WC.WindowStore.Panel()
 	K.owner = owner or (panel and panel:IsShown() and WC.IsFocused(panel) and panel or window)
 	K.back, K.refresh = parent, refresh

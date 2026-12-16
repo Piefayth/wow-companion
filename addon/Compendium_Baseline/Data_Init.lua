@@ -1,5 +1,5 @@
 CompendiumBaseline = {
-    meta = { source = "QuestieDB-Forever v1.1.14", commit = "1fe38c78a2b4cebe09f8d8a0e50181f0d59681b3", licence = "GPL-3.0", packed = "2026-12-13" },
+    meta = { source = "QuestieDB-Forever v1.1.14", commit = "1fe38c78a2b4cebe09f8d8a0e50181f0d59681b3", licence = "GPL-3.0", packed = "2026-12-15" },
     quest = {}, npc = {}, object = {}, item = {}, instance = {}
 }
 local d = CompendiumBaseline.instance

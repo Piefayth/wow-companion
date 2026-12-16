@@ -653,7 +653,7 @@ def _walk_runner():
         g.PY_HAS = lambda n: os.path.isdir(os.path.join(root, luagame._raw(n).decode()))
         lua.execute("""
 local T = WC.Travel
-T.Game.AddOnExists = function(n) return PY_HAS(n) end
+T.Game.CanLoad = function(n) return PY_HAS(n) end
 T.Game.LoadAddOn = function(n) return PY_LOAD(n) end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 """)

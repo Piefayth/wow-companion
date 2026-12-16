@@ -90,10 +90,10 @@ def test_rename_and_bind_combat():
         assert(WCBindCapture:IsShown() and BUS.COMBAT_CHANGED and #BUS.COMBAT_CHANGED > 0)
         for _, fn in ipairs(BUS.COMBAT_CHANGED) do fn(true) end
         assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk 7.1 cancel")
-        -- Late COMPANION_STATUS arriving in combat must cancel without SetPropagateKeyboardInput
+        -- A late answer (collecting a press) arriving in combat must cancel without SetPropagateKeyboardInput
         talk.onClick()
         InCombatLockdown = function() return true end
-        for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "7.2", settings = {} }) end
+        for _, fn in ipairs(BUS.COMPANION_ANSWER or {}) do fn({ binding = "7.2" }) end
         assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk 7.2 cancel")
     """)
 

@@ -28,7 +28,7 @@ def walker(root=None):
         def load(name):
             lua.execute(Path(root, name, "Tiles.lua").read_bytes())
             return True
-        game.AddOnExists = lambda name: Path(root, name, "Tiles.lua").is_file()
+        game.CanLoad = lambda name: Path(root, name, "Tiles.lua").is_file()
         game.LoadAddOn = load
     return lua
 

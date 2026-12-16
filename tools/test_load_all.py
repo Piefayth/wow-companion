@@ -1,4 +1,4 @@
-"""Check that rerunning Walk.lua preserves both contributed maps and saved terrain."""
+"""The reload and second-run checks use the walking addons' real TOCs and verify Walk.lua preserves maps and saved terrain."""
 import os
 from pathlib import Path
 import sys
@@ -9,12 +9,52 @@ import load_all
 import luagame
 
 
+def dependencies(installed):
+    header, tile = "WowCompanion_Walk1", "WowCompanion_Walk1_1"
+    chain = ["WowCompanion", "WowCompanion_Travel", header, tile]
+    for state in ("disabled", "enabled"):
+        addons = {name: installed[name].copy() for name in chain}
+        with tempfile.TemporaryDirectory() as scratch:
+            (Path(scratch) / "AddOns.txt").write_text(f"{header}: {state}\n", encoding="utf-8")
+            load_all.enabled(addons, scratch)
+        lua = luagame.runtime()
+        api = lua.table(C_SpellBook=lua.table(), C_AddOns=lua.table())
+        lua.execute(load_all.STAND_IN, api, lua.table(), lua.table())
+        files, events = [], []
+        load = load_all.addon_loader(lua, addons, files.append, lambda e, n: events.append((e, n)))
+        lua.execute("""
+            local header, tile, enabled = ...
+            local A, player = C_AddOns, UnitGUID("player")
+            assert(A.GetAddOnDependencies(tile) == header)
+            assert(A.GetAddOnEnableState(tile) == 2)
+            for i = 1, 2 do
+                local ok, why = A.IsAddOnLoadable(tile, player, true)
+                assert(ok == enabled)
+                if not enabled then
+                    assert(why == "DEP_DISABLED")
+                    local loaded, reason = A.LoadAddOn(tile)
+                    assert(not loaded and reason == why)
+                end
+            end
+        """, header, tile, state == "enabled")
+        assert not files and not events
+        if state == "disabled":
+            assert list(load([tile], demand=True)) == []
+            assert not files and not events
+        else:
+            lua.execute("assert(C_AddOns.LoadAddOn(...))", tile)
+            assert files == chain and events == [("ADDON_LOADED", n) for n in chain]
+    print("Disabled header blocks the tile. Enabled header loads before it.")
+
+
 def main():
+    root = Path(luagame.ROOT) / "addon"
+    installed = load_all.tocs(root)
+    dependencies(installed)
     lua = luagame.runtime()
     lua.execute("""
         EVENTS, FRAMES, UPDATERS, HOOKS, BORN, HOOKED = {}, {}, {}, {}, 0, 0
-        LOADED = {WowCompanion_Travel = true}
-        C_AddOns = {IsAddOnLoaded = function(name) return LOADED[name] end}
+        C_AddOns = {}
         function time() return 0 end
     """)
     snapshot = lua.execute(load_all.PUBLISHED)
@@ -63,31 +103,39 @@ def main():
     assert deferred() is None
 
     addon, file = "WowCompanion_Travel", "Walk.lua"
-    root = Path(luagame.ROOT) / "addon"
     source = (root / addon / file).read_text(encoding="utf-8")
     lua.execute(luagame.SAVED)
-    lua.execute(source, name="@" + addon + "/" + file)
-    check_ground = lua.execute("""
-        local ground, map = WowCompanionGroundDB, {}
-        ground[0] = map
-        return function() assert(WowCompanionGroundDB == ground and ground[0] == map) end
-    """)
     pack = "WowCompanion_Walk0"
+    check_ground = None
+
     def load_pack(name):
-        assert name == pack and not lua.globals().LOADED[name]
-        lua.execute((root / pack / "Map.lua").read_text(encoding="utf-8"))
-        lua.globals().LOADED[name] = True
-    lua.globals().LOADADDON = load_pack
+        nonlocal check_ground
+        if name == addon:
+            lua.execute(source, name="@" + addon + "/" + file)
+            check_ground = lua.execute("""
+                local ground, map = WowCompanionGroundDB, {}
+                ground[0] = map
+                return function() assert(WowCompanionGroundDB == ground and ground[0] == map) end
+            """)
+        elif name == pack:
+            lua.execute((root / pack / "Map.lua").read_text(encoding="utf-8"))
+        else:
+            assert name == "WowCompanion", f"--again ran {name} with a disabled header"
+
     with tempfile.TemporaryDirectory() as scratch:
-        installed = load_all.tocs(root)
-        addons = {addon: dict(installed[addon], path=scratch, files=[file]), pack: installed[pack]}
+        addons = {n: installed[n].copy() for n in ("WowCompanion", addon, pack, "WowCompanion_Walk1", "WowCompanion_Walk1_1")}
+        addons["WowCompanion_Walk1"]["enabled"] = False
+        addons[addon].update(path=scratch, files=[file])
+        load = load_all.addon_loader(lua, addons, load_pack, lambda e, n: None)
+        assert list(load(list(addons))) == ["WowCompanion"]
         bad = source.replace("T.Maps = T.Maps or {}", "T.Maps = {}")
         assert bad != source
         for text, expected in [(source, 0), (bad, 1)]:
             (Path(scratch) / file).write_text(text, encoding="utf-8")
-            assert load_all.again(lua, addons, lambda dt: None, [addon + "/" + file], snapshot) == expected
+            assert load_all.again(lua, addons, load, lambda dt: None, [addon + "/" + file], snapshot) == expected
+            assert lua.eval('C_AddOns.IsAddOnLoaded("WowCompanion_Walk0")') == (True, True)
             check_ground()
-    print("Walk.lua preserved the populated map and saved terrain. The planted map reset was detected.")
+    print("Walk.lua preserves the populated map and saved terrain. Its scratch regression was detected.")
 
 
 if __name__ == "__main__":

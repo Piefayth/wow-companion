@@ -23,6 +23,7 @@ CORE_TOOL_FILES = (
     "WowCompanion_Counter/AuctionBuy.lua", "WowCompanion_Counter/AuctionBuying.lua",
 )
 
+QUEUE = (MARKET / "HouseQueue.lua").read_text(encoding="utf-8")
 MODEL = (MARKET / "ReadModel.lua").read_text(encoding="utf-8")
 POST_MODEL = (MARKET / "PostModel.lua").read_text(encoding="utf-8")
 PURCHASE_MODEL = (MARKET / "PurchaseModel.lua").read_text(encoding="utf-8")
@@ -44,7 +45,7 @@ local function query(name, ...)
 	ready = false
 end
 function ah.IsThrottledMessageSystemReady() return ready end
-LEVELS, HELD_DATA = {}, {}
+LEVELS, HELD_DATA, AGENT = {}, {}, false -- AGENT: the call is agent code's (WC.AgentCode)
 function ah.MakeItemKey(id) return { itemID = id, itemLevel = HELD_DATA[id] ~= false and LEVELS[id] or 0 } end
 function S_release(id) local fn = HELD_DATA[id] HELD_DATA[id] = nil fn() end
 function ah.GetItemKeyInfo(key) return { isCommodity = commodity[key.itemID] ~= nil, isEquipment = key.itemID == 11970 or key.itemID == 11971 } end
@@ -94,6 +95,7 @@ end
 function ah.HasFullBrowseResults() return browse.full end
 local bidList = {}
 function ah.QueryBids(sorts, ids) S.bidIDs = ids query("QueryBids") end
+function ah.HasFullOwnedAuctionResults() return true end
 function ah.QueryOwnedAuctions() query("QueryOwnedAuctions") end
 function S.owned() m.Owned() end
 function ah.GetNumBids() return #bidList end
@@ -110,7 +112,10 @@ end
 function S.bidsRead(h) return m.BidsRead(h) end
 function date() return "12-05 20:00:00" end
 
+local q = Market.queue
+q.Connect(ah, function() return house and not AGENT end)
 m = WC.ReadModel.New({
+	queue = q,
 	ah = ah, order = { Price = 0, Name = 1 },
 	house = function() return house end,
 	home = function() return "Horde" end,
@@ -120,12 +125,18 @@ m = WC.ReadModel.New({
 	name = function(id) return "item " .. id end, coins = function(c) return c .. "c" end,
 	plainName = function(id) return id == 11970 and "Spinel Ring" or nil end,
 	loaded = function(id, fn) if HELD_DATA and HELD_DATA[id] == false then HELD_DATA[id] = fn else fn() end end,
-	send = function(msg) S.sent[#S.sent + 1] = msg end,
+	send = function(msg)
+		S.sent[#S.sent + 1] = msg
+		if msg == "AH_BIDS" then S.publishedFull = m.BidsRead().full end
+	end,
 	fail = function(err) error(err) end,
 	bids = function(h) db.bids = db.bids or {} db.bids[h] = db.bids[h] or {} return db.bids[h] end,
 	me = function() return "Player-1" end,
+	agent = function() return AGENT == true end,
 })
-S.m, S.ah = m, ah
+S.m, S.ah, S.queue = m, ah, q
+local event = m.Event
+function m.Event(e, a) event(e, a) q.Event(e, a) end
 function S.set(k, v)
 	if k == "house" then house = v elseif k == "ready" then ready = v end
 end
@@ -159,7 +170,7 @@ function S.look(id, suffix)
 	return n
 end
 function S.read(ids, fn) m.Read(ids, fn) end
-function S.out() local o, waiting = m.Out() return o, waiting end
+function S.out() return q.Out("look") or q.Out("more") or q.Out("bids") or q.Out("owned") or q.Out("browse") or q.Out("search") end
 function S.lastQuery() local c = S.calls[#S.calls] return c and c.name, c and c.args[1] end
 function S.store(h) return db[h] or {} end
 return S
@@ -169,6 +180,8 @@ return S
 def fresh_world() -> tuple[Any, Any]:
     lua = luagame.runtime()
     lua.execute("WC = { }")
+    lua.execute("Market = {}")
+    lua.execute(QUEUE, "Market", lua.globals().Market)
     lua.execute(MODEL)
     return lua, lua.execute(FAKE)
 
@@ -176,7 +189,7 @@ def fresh_world() -> tuple[Any, Any]:
 POST_GAME = r"""
 local calls, record, said, sent = {}, {}, {}, {}
 local house, ready, status, available, money, fresh = true, true, 2, 300, 1e9, true
-local busy, looking = false, false
+local busy, looking = {}, false
 local STATUS = { Unknown = 0, Item = 1, Commodity = 2 }
 local ah = {}
 local function log(name, ...) calls[#calls + 1] = { name = name, args = { ... } } end
@@ -197,12 +210,15 @@ function ah.ConfirmPostItem(...) log("ConfirmPostItem", ...) end
 local now = 1000
 local by, guid = nil, "copy1"
 PLAYERS = true
+local queue = Market.queue
+if G then
+	for k, v in pairs(ah) do if not G.ah[k] then G.ah[k] = v end end
+else queue.Connect(ah, function() return house end) end
 local m = WC.PostModel.New({
 	players = function() return PLAYERS end,
-	trade = type(TRADE) == "table" and TRADE or nil,
+	queue = queue,
 	ah = ah, status = STATUS,
 	open = function() return house end,
-	busy = function() return busy end,
 	looking = function() return looking end,
 	find = function(item) if item == 2672 or item == "[Wing]" then return { slot = 1 }, { itemID = 2672, hyperlink = "|cff[Wing]|r", stackCount = available }, guid end end,
 	gold = function() return money end,
@@ -216,24 +232,32 @@ local m = WC.PostModel.New({
 	end,
 	look = function(id, fn, loc) LOOK_AT = loc log("look", id) end,
 	say = function(text) said[#said + 1] = text end,
-	send = function(msg, ...) sent[#sent + 1] = { msg, ... } end,
+	send = function(msg, ...)
+		sent[#sent + 1] = { msg, ... }
+		if WC.Send then WC.Send(msg, ...) end
+	end,
 	owned = function() log("owned") end,
 	lengths = function() return { "2 h", "8 h", "24 h" } end,
 	warning = function() return "Maintenance soon." end,
 	error = function() return "Posting failed." end,
 })
+if G then G.busy = function() return BUSY or m.post end end
 local S = {}
 function S.set(k, v)
 	if k == "guid" then guid = v elseif k == "house" then house = v elseif k == "ready" then ready = v elseif k == "status" then status = v
 	elseif k == "available" then available = v elseif k == "money" then money = v elseif k == "fresh" then fresh = v
 	elseif k == "needs" then needs = v elseif k == "by" then by = v
-	elseif k == "busy" then busy = v elseif k == "looking" then looking = v end
+	elseif k == "looking" then looking = v
+	elseif k == "busy" then
+		if v then queue.Press(busy, function() end, function() end)
+		else queue.Done(busy) end
+	end
 end
 function S.tick(dt) now = now + dt end
 S.m, S.calls, S.record, S.said, S.sent = m, calls, record, said, sent
 function S.press(item, units, each, length, quiet, bid) m.Press(item, units, each, length, quiet, bid, by) end
 function S.can(item, units, each, length, bid) local ok, why = m.Can(item, units, each, length, bid) return ok, why end
-function S.event(e, a, b) return m.Event(e, a, b) end
+function S.event(e, a, b) m.Event(e, a, b) queue.Event(e, a) end
 function S.outstanding() return m.post and m.post.state or nil end
 return S
 """
@@ -243,6 +267,9 @@ def post_world(lua: Any = None) -> tuple[Any, Any]:
     if lua is None:
         lua = luagame.runtime()
         lua.execute("WC = {}")
+    if lua.globals().G is None:
+        lua.execute("Market = {}")
+        lua.execute(QUEUE, "Market", lua.globals().Market)
     lua.execute(POST_MODEL)
     return lua, lua.execute(POST_GAME)
 
@@ -291,7 +318,21 @@ G = {
 }
 """
 
-PURCHASE_DRIVER = PURCHASE_MODEL + "\nM = WC.PurchaseModel.New(G)\n"
+def load_purchase(lua: Any) -> None:
+    lua.globals().Market = lua.table()
+    lua.execute(QUEUE, "Market", lua.globals().Market)
+    lua.execute(PURCHASE_MODEL)
+    lua.execute("""
+G.queue = Market.queue
+G.queue.Connect(G.ah, G.open)
+M = WC.PurchaseModel.New(G)
+local event = M.Event
+function M.Event(e, a, b)
+    local result = event(e, a, b)
+    G.queue.Event(e, a)
+    return result
+end
+""")
 
 
 def codec(lua: Any) -> None:
@@ -306,6 +347,19 @@ def codec(lua: Any) -> None:
     )
 
 
+def load_scan(lua):
+    market = lua.table()
+    for name in ("HouseLog.lua", "HouseQueue.lua", "Market.lua"):
+        lua.execute((MARKET / name).read_text(), "Market", market)
+    lua.execute("""
+        local market = ...
+        market.queue.Connect(market.Wrap(C_AuctionHouse), WC.Market.Open)
+        local fire = FIRE
+        function FIRE(e, ...) fire(e, ...) market.queue.Event(e, ...) end
+    """, market)
+    return market.queue
+
+
 def scan_world(**kwargs: Any) -> Any:
     """Market replicate-scan runtime on WoWSim's base VM."""
     lua = spawn_base_vm(**kwargs)
@@ -316,7 +370,7 @@ debugprofilestop = function() CLOCK = CLOCK + 0.5 return CLOCK end
 time = function() return NOW end
 WC = { Saved = function() end, House = { Here = function() return "Horde" end, Cut = function() return 0.05 end },
 	Say = function() end, Send = function() end, Style = any, Stats = { Middle = function() return nil end },
-	Trade = { Mine = function() return {}, {} end }, Provide = function(_, _, t) PRICE = t end,
+	Provide = function(_, _, t) PRICE = t end,
 	ItemAsk = function() return true end,
 	Pressing = function() return true end }
 WowCompanionMarketDB = {}
@@ -328,6 +382,7 @@ C_Item.GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, id > 400
 function LINK(id, bonus) return "item:" .. table.concat({ id, "", "", "", "", "", "", "", "", "", "", "", "1", bonus }, ":") end
 LIST = {}
 C_AuctionHouse = setmetatable({
+	IsThrottledMessageSystemReady = function() return true end,
 	ReplicateItems = function() end,
 	GetNumReplicateItems = function() return #LIST end,
 	GetTimeLeftBandInfo = function(band) return band * 1800 end,
@@ -655,14 +710,11 @@ WC.AuctionPlan = function()
 		c.max = c.max or c.q
 		c.q, c.length = UNITS[c.key] or c.q, LASTS[c.key] or c.length or 1
 		if c.unpriced and ASK[c.key] then c.unpriced, c.post, c.why = nil, true, nil end
-		if MARKS[c.key] == "hold" and c.post then c.post, c.why = false, "you held it back" end
+		if MARKS[c.key] == "hold" and c.post then c.post, c.why, c.held = false, "held by you", true end
 		if MARKS[c.key] == "post" and not c.post then c.post, c.why = true, nil end
 		out[#out + 1] = c
 	end
-	local sorted = {}
-	for _, e in ipairs(out) do if e.post then sorted[#sorted + 1] = e end end
-	for _, e in ipairs(out) do if not e.post then sorted[#sorted + 1] = e end end
-	return sorted
+	return out
 end
 WC.AuctionPost = function(key) PRESSED_IN[#PRESSED_IN + 1] = WC.Pressing() WCAuctionPost(key) end
 WC.AuctionAsking = function(key, each) if each then ASK[key] = each end return ASK[key] end
@@ -709,7 +761,6 @@ WC.Trade = {
 		WC.Trade.Look(id, function() done(FAILED ~= nil and FAILED[id] ~= nil) end)
 		return true
 	end,
-	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
 	Looking = function(id) if id == nil then return LOOKING ~= nil end return LOOKING == id end,
 	LookKey = function(id, loc)
 		local key = C_AuctionHouse.GetItemKeyFromItem(loc)
@@ -839,18 +890,24 @@ def load_counter() -> Any:
     )
     luagame.errands_offers(lua)
     load_addon_files(lua, ("WowCompanion_Market/PostModel.lua",))
+    lua.execute("Market = {}")
+    lua.execute(QUEUE, "Market", lua.globals().Market)
     lua.execute(
         """local T = WC.Trade
         local loc = ItemLocation:CreateFromBagAndSlot(0,1)
-        local posting = WC.PostModel.New({
-            ah = {IsSellItemValid=function() return true end, GetItemCommodityStatus=function() return KIND[2318] == false and 1 or 2 end,
+        local ah = {IsSellItemValid=function() return true end, GetItemCommodityStatus=function() return KIND[2318] == false and 1 or 2 end,
                 GetAvailablePostCount=function() return 100 end, SupportsCopperValues=function() return true end,
                 CalculateItemDeposit=function() return POST_FEE or 23 end, CalculateCommodityDeposit=function() return POST_FEE or 23 end, IsThrottledMessageSystemReady=T.Ready,
                 PostItem=function() return true end,
                 ConfirmPostItem=function(where,len,n,bid,each) CONFIRMED={where,len,n,bid,each} end,
                 PostCommodity=function(where,len,n,each)
                     assert(where==loc); PRESSED[#PRESSED+1]="L2318:"..n..":"..each..":"..len
-                end},
+                end}
+        local queue = Market.queue
+        queue.Connect(ah, function() return OPEN end)
+        T.Hold = queue.Hold
+        local posting = WC.PostModel.New({
+            queue = queue, ah = ah,
             status={Commodity=2,Item=1}, find=function(item)
                 if item==2318 or item=="L2318" then return loc,{itemID=2318,hyperlink="L2318"} end end,
             open=function() return OPEN end, gold=GetMoney, coins=tostring, lengths=T.Lengths, warning=function() return 'Confirm post' end,

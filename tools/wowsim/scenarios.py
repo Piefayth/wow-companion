@@ -10,6 +10,7 @@ Scenarios:
 """
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -369,71 +370,88 @@ def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[st
 
 
 def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, Any]:
-    """Scenario 4: Add errand -> aim nav arrow -> walk -> combat lockdown mid-UI -> recovery."""
+    """Guide an errand through combat movement and release the arrow on removal."""
     t0 = time.perf_counter()
     sim = WoWSim(enable_ui=screenshot is not None)
     sim.boot()
 
-    sim.move_to(1454, 0.45, 0.60, facing=0.0, zone="Orgrimmar", subzone="Valley of Strength")
+    # Reuse stability.py's Orgrimmar plaza footing and speeds. In WoWSim, (1663, -4400.1)
+    # is at x=0.545 and 0.1 yard short of y=0.65 on the 935-yard map.
+    sim.move_to(1454, 0.545, 0.65 - 0.1 / 935, facing=0.0, zone="Orgrimmar", subzone="Valley of Strength")
     sim.open_companion("Errands")
-
-    # Add an errand and aim the nav arrow toward it
-    sim.lua.execute(r"""
-        local eid, ewhy = WC.Errands.Add({
+    direction, remove = sim.lua.execute(r"""
+        function GetUnitSpeed() return 7, 7, 0, 4.72 end
+        function Harvest.Height(done) done(19.4, 0.1) return true end
+        local eid = assert(WC.Errands.Add({
             text = "Visit Orgrimmar Auctioneer",
-            place = { map = 1454, x = 0.55, y = 0.62 },
+            place = { map = 1454, x = 55, y = 62 },
             done = { have = { item = 13468, count = 5 } },
-        })
-        assert(eid, "Errands.Add failed: " .. tostring(ewhy))
-        _SIM_ERRAND_ID = eid
-        if WC.Arrow and WC.Arrow.Look then
-            WC.Arrow.Look({ map = 1454, x = 0.55, y = 0.62, title = "Auctioneer" })
-        end
+        }))
+        assert(WC.Errands.Aim(WC.Errands.Get(eid)))
         WC.Companion.Open("errands", { kind = "front" })
+        local continent, pin = C_Map.GetWorldPosFromMapPos(1454, CreateVector2D(0.55, 0.62))
+        local function direction()
+            local _, mode, angle = WC.Arrow.Display()
+            local c, x, y = WC.Arrow.At()
+            if WC.Aim.Holds("errands", eid) and mode == "route"
+                and c == continent and x == pin.x and y == pin.y then return angle end
+        end
+        return direction, function()
+            local held = WC.Aim.Holds("errands", eid)
+            assert(WC.Errands.Remove(eid))
+            return held
+        end
     """, name="@sc4_errand.lua")
-    sim.tick(0.05, frames=4)
 
+    # Same first-direction frame limit as the navigation stability test.
+    for _ in range(200):
+        sim.tick(0.05)
+        if (initial := direction()) is not None:
+            break
+    directions = {"start": initial}
     sim.security.start_draw_tracking()
+    sim.move_to(1454, 0.545, 0.649, facing=0.1)
+    sim.tick(0.05, frames=3)
+    directions["walking"] = direction()
 
-    # Walk player along waypoints toward destination
-    for x, y in ((0.48, 0.605), (0.51, 0.61), (0.54, 0.618)):
-        sim.move_to(1454, x, y, facing=0.1)
-        sim.tick(0.05, frames=3)
-
-    # Enter combat mid-UI -> verify InCombatLockdown + 0 ADDON_ACTION_BLOCKED errors
     sim.enter_combat()
     sim.tick(0.05, frames=6)
     in_combat_flag = bool(sim.lua.eval("InCombatLockdown()"))
+    directions["combat"] = direction()
+    sim.move_to(1454, 0.545, 0.647, facing=0.2)
+    sim.tick(0.05, frames=4)
+    directions["combat_move"] = direction()
+    in_combat_flag = in_combat_flag and bool(sim.lua.eval("InCombatLockdown()"))
     combat_errors = list(sim.lua_errors)
 
-    # Move during combat (nav updates must remain combat-safe!)
-    sim.move_to(1454, 0.55, 0.62, facing=0.2)
-    sim.tick(0.05, frames=4)
-
-    # Leave combat -> verify clean recovery & complete/remove errand
     sim.leave_combat()
     sim.tick(0.05, frames=6)
     left_combat_flag = not bool(sim.lua.eval("InCombatLockdown()"))
-
-    sim.lua.execute(r"""
-        if _SIM_ERRAND_ID and WC.Errands and WC.Errands.Remove then
-            WC.Errands.Remove(_SIM_ERRAND_ID)
-        end
-    """, name="@sc4_complete.lua")
+    directions["recovery"] = direction()
+    sim.move_to(1454, 0.55, 0.62)
+    sim.tick(0.05)
+    held = remove()
     sim.tick(0.05, frames=3)
     draw_frames = sim.security.stop_draw_tracking()
-    remaining = int(sim.lua.eval("#(WC.Errands.List() or {})"))
+    remaining = int(sim.lua.eval("#WC.Errands.List()"))
+    released = sim.lua.eval('not WC.Aim.Holds("errands") and select(2, WC.Arrow.Display()) == "idle"')
 
     details: Dict[str, Any] = {
+        "directions": directions,
         "in_combat_flag": in_combat_flag,
         "combat_errors": len(combat_errors),
         "left_combat_flag": left_combat_flag,
         "remaining_errands": remaining,
+        "held_at_pin": held,
+        "released": released,
         "assertions_ok": (
-            in_combat_flag
+            all(angle is not None and math.isfinite(angle) for angle in directions.values())
+            and directions["combat"] != directions["combat_move"]
+            and in_combat_flag
             and len(combat_errors) == 0
             and left_combat_flag
             and remaining == 0
+            and held and released
         ),
     }
     return _finalize_scenario("errands_nav_combat", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)

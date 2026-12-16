@@ -16,8 +16,9 @@
 --                   seconds and players (only where players fly it off its track: their seconds, and
 --                   how many players' files timed it) }
 --   transports[id]  a boat's or zeppelin's loop (TaxiPath id): legs ({ c, yards, points }: a new leg at
---                   another continent and where it is moved), stops ({ c, x, y, z, wait }: where it waits,
---                   wait seconds). Its speed, so its period, is the server's: measured by Harvest's rides
+--                   another continent and where it is moved), stops ({ c, x, y, z, wait, nextYards }: where it
+--                   waits, wait seconds, the legs' yards to the next stop). Its speed, so its period, is the
+--                   server's and unmeasured: T.TransportEstimate takes VESSEL_SPEED
 --   lifts[id]       a lift's or the tram's cycle (TransportAnimation's TransportID): period (ms), frames
 --                   ({ ms, dx, dy, dz, ... } from its place); its place is the server's
 --   entrances[map]  an instance's entrance outside: { c, x, y, name }, where a ghost walks to
@@ -62,10 +63,11 @@ tr[301].vessel, tr[301].side, tr[301].docks = "zeppelin", "Horde", {
 	dock(0,-12405.9,208.2,31.68,"Grom'gol"),
 	dock(0,2062.0,237.0,99.76,"Undercity"),
 }
+local feathermoon = dock(1,-4228.31,3286.63,11.00,"Feathermoon Stronghold")
 tr[303].vessel, tr[303].side, tr[303].docks = "boat", "Alliance", {
-	dock(1,-4228.31,3286.63,11.00,"Feathermoon Stronghold"),
+	feathermoon,
 	dock(1,-4347.81,2429.37,7.75,"Feralas"),
-	dock(1,-4228.31,3286.63,11.00,"Feathermoon Stronghold"),
+	feathermoon,
 }
 tr[11167].vessel, tr[11167].side, tr[11167].docks = "boat", "Alliance", {
 	dock(0,-3721.47,-582.10,5.25,"Menethil Harbor"),
@@ -89,24 +91,23 @@ tr[11616].vessel, tr[11616].side, tr[11616].docks = "boat", "Alliance", {
 	dock(0,-8647.46,1332.44,5.75,"Stormwind Harbor"),
 }
 
--- Estimated ranking seconds (expected half-cycle wait + per-leg sailing + intermediate stop waits)
--- for unmeasured N-stop transport loops when tr.times is absent (WoW vessels cruise at 30 yd/s).
+-- A ride's seconds from stop fromStop to stop toStop, the one price of a ride (the planner's, so the arrow's and the
+-- errands'): the mean wait for a departure (half the loop, come to at no particular time), the legs' yards sailed at
+-- VESSEL_SPEED and each stop's wait on the way. VESSEL_SPEED is unmeasured (Harvest's rides would measure it).
 local VESSEL_SPEED = 30.0
 function T.TransportEstimate(id, fromStop, toStop)
-	local tr = D.transports and D.transports[id]
-	local stops = tr and tr.stops
-	if not stops or #stops < 2 or fromStop == toStop then return 0 end
+	local stops = D.transports[id].stops
 	local n = #stops
 	local loopSec = 0
 	for k = 1, n do
-		loopSec = loopSec + (stops[k].nextYards or 0) / VESSEL_SPEED + (stops[k].wait or 60)
+		loopSec = loopSec + stops[k].nextYards / VESSEL_SPEED + stops[k].wait
 	end
 	local rideSec, cur = 0, fromStop
 	for _ = 1, n do
-		rideSec = rideSec + (stops[cur].nextYards or 0) / VESSEL_SPEED
+		rideSec = rideSec + stops[cur].nextYards / VESSEL_SPEED
 		cur = cur % n + 1
 		if cur == toStop then break end
-		rideSec = rideSec + (stops[cur].wait or 0)
+		rideSec = rideSec + stops[cur].wait
 	end
 	return loopSec * 0.5 + rideSec
 end

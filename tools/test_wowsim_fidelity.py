@@ -40,7 +40,17 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
         self.assertEqual(rep.wc_problems, [], f"Multi-addon WC.Problems: {rep.wc_problems}")
         for name in sc:
             self.assertIn(name, rep.addons_loaded)
-        # Verify key cross-addon globals exist together
+        # The editor builds its buttons only if it sees a loaded dependent by addon index.
+        sim.lua.execute("""
+            local controller = C_AddOns.GetAddOnLocalTable("SimpleController")
+            assert(controller.Needed())
+            local built = false
+            controller.EachActionButton(function(button)
+                assert(button.IconMask and button.Count and button.cooldown)
+                built = true
+            end)
+            assert(built)
+        """)
         self.assertTrue(sim.lua.eval("SimpleControllerKeyboard ~= nil"))
         self.assertTrue(sim.lua.eval("SimpleControllerRing ~= nil"))
         self.assertTrue(sim.lua.eval("SimpleControllerBagsFrame ~= nil"))

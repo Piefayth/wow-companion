@@ -81,7 +81,11 @@ def runtime(fps, walk=None):
     g.PY_HAS = lambda name: os.path.isdir(os.path.join(ADDON, luagame._raw(name).decode()))
     lua.execute(r"""
 local T = WC.Travel
-T.Game.AddOnExists = function(n) return PY_HAS(n) end
+function UnitGUID(unit) assert(unit == "player") return "Player-1-00000001" end
+function C_AddOns.IsAddOnLoadable(n, character, demandLoaded)
+    assert(character == UnitGUID("player") and demandLoaded)
+    return PY_HAS(n)
+end
 T.Game.LoadAddOn = function(n) return PY_LOAD(n) end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 date = os.date

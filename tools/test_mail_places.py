@@ -923,11 +923,12 @@ def main():
         M.draft.money = 75
         doSend()
         FIRE("MAIL_CLOSED")
-        assert(not M.Open() and M.Sending().state == "unknown")
+        assert(not M.Open() and M.Sending().state == "out")
         FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 17)
+        assert(M.Sending().state == "unknown" and select(2, M.CanSend()) ~= "Busy")
         M.draft.to = "New draft"
         FIRE("MAIL_SEND_SUCCESS")
-        assert(not M.CanSend() and M.Sending().state == "unknown")
+        assert(M.Sending().state == "unknown")
         assert(M.draft.to == "New draft" and not E.Get(id).doneAt and SENT.MAIL_SENT == 1)
     """)
 

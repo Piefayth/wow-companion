@@ -64,6 +64,11 @@ use wow_companion_settings::Settings;
 const ENGINE_CHOSEN: &str = "WOW_COMPANION_ENGINE";
 
 fn main() {
+    // Refuse descendants of settings::tool before selecting or starting another engine.
+    if let Some(script) = env::var_os(wow_companion_settings::TOOL) {
+        eprintln!("error: tools/{} was run by our Rust and cannot run wow-companion in turn (Rust -> Python -> Rust)", script.to_string_lossy());
+        crate::logfile::exit(1);
+    }
     // A release ships a CPU build beside the GPU one. Settings `engine = "cpu"`
     // (the setup window's self-test picks it when the GPU build cannot run on
     // this machine) hands every command to that one.

@@ -18,8 +18,9 @@ From the tables of the client's running build (gamedata.py, wago.tools):
                  whole). A path with stops (a point flagged STOP, with its Delay in seconds: only
                  transports' paths have them) at two places or more is a boat's or zeppelin's loop: its
                  course in legs (a new leg at another continent, and after a point flagged TELEPORT,
-                 where the transport is moved: Orgrimmar to Grom'gol's 13,685 yd) and its stops with
-                 their waits. How fast a transport goes is the server's, so its loop's period is not
+                 where the transport is moved: t301's 13,685 yd between Grom'gol and Undercity; the
+                 loop's wrap from its last point to its first is no leg either: t301's is 14,268 yd)
+                 and its stops with their waits and the legs' yards to the next stop. How fast a transport goes is the server's, so its loop's period is not
                  here: Harvest's ride records measure it (player/research/own-navigation-plan-2026-12-05.md)
   TransportAnimation
                  each lift's (and the tram's) frames: the time into its cycle and its offset from its
@@ -122,32 +123,28 @@ def build():
         if not rows:
             continue
         if any(int(p["Flags"]) & STOP for p in rows):
-            legs, stops, stop_idx, moved = [], [], [], False
-            for idx, p in enumerate(rows):
+            legs, stops, leg_of, moved = [], [], [], False
+            for p in rows:
                 c = int(p["ContinentID"])
                 if moved or not legs or legs[-1]["c"] != c:
                     legs.append({"c": c, "points": []})
                 legs[-1]["points"].append(_point(p))
                 if int(p["Flags"]) & STOP:
-                    stops.append({"c": c, "at": _point(p), "wait": int(p["Delay"])})
-                    stop_idx.append(idx)
+                    stops.append({"c": c, "at": _point(p), "wait": int(p["Delay"]), "row": len(leg_of)})
+                leg_of.append(len(legs) - 1)
                 moved = bool(int(p["Flags"]) & TELEPORT)
             if len(stops) < 2:
                 continue  # a loop that stops at one place carries nobody anywhere (Naxxramas's)
-            n_rows = len(rows)
-            for si, start_i in enumerate(stop_idx):
-                end_i = stop_idx[(si + 1) % len(stop_idx)]
-                seg_yards = 0.0
-                cur = start_i
-                while cur != end_i:
-                    nxt = (cur + 1) % n_rows
-                    pa, pb = rows[cur], rows[nxt]
-                    if not (int(pa["Flags"]) & TELEPORT) and int(pa["ContinentID"]) == int(pb["ContinentID"]):
-                        seg_yards += math.dist(_point(pa), _point(pb))
-                    cur = nxt
-                stops[si]["nextYards"] = round(seg_yards, 1)
-            for leg in legs:
-                leg["yards"] = _length(leg["points"])
+            # the yards sailed from each point to the next: none where a leg ends, nor from the last point to the first
+            sailed = [math.dist(_point(a), _point(b)) if leg_of[i] == leg_of[i + 1] else 0.0
+                      for i, (a, b) in enumerate(zip(rows, rows[1:]))] + [0.0]
+            at = [s.pop("row") for s in stops]
+            for si, s in enumerate(stops):
+                end = at[(si + 1) % len(at)]
+                span = range(at[si], end) if at[si] < end else list(range(at[si], len(rows))) + list(range(end))
+                s["nextYards"] = round(sum(sailed[i] for i in span), 1)
+            for k, leg in enumerate(legs):
+                leg["yards"] = sum(y for y, of in zip(sailed, leg_of) if of == k)
                 leg["points"] = simplify(leg["points"])
             transports[pid] = {"legs": legs, "stops": stops}
             continue

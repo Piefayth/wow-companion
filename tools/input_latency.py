@@ -5,41 +5,30 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
     python -I tools/guard.py tools/input_latency.py --profile ID     the functions an input runs
     python -I tools/guard.py tools/input_latency.py --saves [ID...]  on a copy of this PC's saves
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
-    python -I tools/guard.py tools/input_latency.py --record [ID...] record the baseline, deliberately
 
-An input is one scenario: a fresh simulator booted, a screen opened through the session's own
-Navigate, 120 frames to settle, then the input (a pad button through its WCWin* binding button, a
-click or wheel at a frame's centre), OBSERVE frames after it, then REFERENCE frames of the screen
-it leaves standing. Each scenario runs twice in its process: cold (the first time) and warm (the
-same setup and input again). What is counted (tools/input_latency.lua) is the same for the same code
-and data but for one thing the simulator does not hold still: where its heap lies, which differs per
-process (Windows places it; measured with ASLR off and a private heap too). Our code walks some
-tables keyed by tables or functions, whose order follows their addresses, so a few counts move by a
-few events from one process to the next (a press by up to about a thousand instructions):
+tools/test_input_latency.py runs these scenarios against the working addon's files and a Git
+archive of the base addon with the same simulator, fixtures and probe. Any increase fails. So
+does a screen still changing at the end of OBSERVE. Only the base measurements are cached.
 
-    press   our instructions in the input's own dispatches: the frame the press lands in
-    api     calls from our code into the game's API (C functions and the simulator's widget Lua;
-            Lua's own library not counted) in those dispatches
-    settle  frames until what the player sees stops changing: the last frame in which any shown
-            frame or region of our window, its panel, the tooltip or an open menu moved, resized,
-            faded, recoloured or changed its words or art (ScreenState); the simulator's input op
-            runs 3 frames after a press, so a result shown within them reads 3
-    after   our instructions in the frames up to settle beyond the standing screen's own a frame
-    alloc   bytes our code allocated in the press and, beyond the standing screen's, up to settle
-    steady  our instructions a frame on the screen the input leaves standing (the median frame of
-            REFERENCE: work every frame does, never a timer's occasional one)
+Each scenario boots a fresh native process. Open the screen with Navigate, wait SETTLE frames
+after navigation and each setup input, then press a WCWin* binding button or click or wheel at
+a frame's centre. Repeat in that session for warm. The VM counts every instruction, including
+in coroutines. Frame budgets use a fixed instruction clock. Wall time is diagnostic only.
 
-The baseline (tools/input_latency_baseline.json) holds each value from RUNS fresh processes. A
-metric's noise is the widest spread (highest less lowest) any scenario's runs showed for it, cold or
-warm: that movement comes from the simulator, not the input, so every input of the metric gets it.
-tools/test_input_latency.py fails a value above its recorded highest by more than the noise (a
-slowdown) or below its lowest by more (a gain, to be recorded with --record, so the baseline only
-falls).
+    press   addon instructions in non-frame dispatches, including release
+    api     calls from the addon to the simulated API in those dispatches
+    settle  last change of ScreenState in OBSERVE frames (geometry, alpha, text, texture,
+            vertex colour of visible widgets). The first observation follows the input op's
+            own frames, normally three.
+    steady  median addon instructions per frame over REFERENCE more frames
+    after   through settle, sum of each frame's addon instructions above steady
+    alloc   Lua heap growth in the press plus each frame's growth above the reference median
+            through settle, in bytes, including the simulator's Lua with collection stopped
 """
 from __future__ import annotations
 
+import argparse
 import json
-import os
 import shutil
 import statistics
 import sys
@@ -50,16 +39,11 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-from wowsim.native import Session  # noqa: E402
+from wowsim.native import ROOT, Session  # noqa: E402
 
-BASELINE = TOOLS / "input_latency_baseline.json"
 PROBE = TOOLS / "input_latency.lua"
-RUNS = 5
 SETTLE = 120
-# frames watched after an input (2 s at 60 a second): a screen still changing at the last is
-# reported unsettled and fails the gate; the longest settle recorded is well inside it
 OBSERVE = 120
-# frames of the standing screen after those, whose median frame is its steady work
 REFERENCE = 60
 METRICS = ("press", "api", "alloc", "after", "settle", "steady")
 
@@ -82,7 +66,13 @@ def tab(name):
 
 ROW = "PageRow(%d)"
 
-# id: (mode, screen, setup ops, input ops)
+# The rich session has one plan. Add a standing errand so Down changes rows.
+MAIL_ERRAND = """
+assert(WC.Errands.Add({text="Collect auction sales", done={collected={source="auction"}},
+    place={map=1454, x=74, y=29, name="Valley of Honor Mailbox"}}))
+"""
+
+# id: (mode, screen, setup ops, input ops, optional fixture Lua run once before cold)
 SCENARIOS = {
     "tab.r1.chat-compendium": ("controller", "chat", [], [pad("R1")]),
     "tab.r1.compendium-counter": ("controller", "compendium:home", [], [pad("R1")]),
@@ -97,6 +87,7 @@ SCENARIOS = {
     "list.down.compendium-item": ("controller", "compendium:item", [], [pad("DOWN")]),
     "list.down.counter-front": ("controller", "counter:front", [], [pad("DOWN")]),
     "list.down.counter-sell": ("controller", "counter:sell", [], [pad("DOWN")]),
+    "list.down.errands-front": ("controller", "errands:front", [], [pad("DOWN")], MAIL_ERRAND),
     "list.down.settings": ("controller", "settings", [], [pad("DOWN")]),
     "list.hold.compendium-zone": ("controller", "compendium:zone", [], [pad("DOWN", 0.5)]),
     "open.compendium-home": ("controller", "compendium:home", [pad("DOWN")], [pad("CROSS")]),
@@ -131,20 +122,6 @@ function PageRow(n)
     walk(WowCompanionLog)
     table.sort(found, function(a, b) return a:GetTop() > b:GetTop() end)
     return assert(found[n], "no painted row " .. n)
-end
--- the largest shown frame of the window that takes the mouse wheel
-function WheelArea()
-    local best, area = nil, 0
-    local function walk(f)
-        if not f:IsVisible() then return end
-        if f:GetScript("OnMouseWheel") then
-            local w, h = f:GetSize()
-            if w * h > area then best, area = f, w * h end
-        end
-        for _, c in ipairs({ f:GetChildren() }) do walk(c) end
-    end
-    walk(WowCompanionLog)
-    return assert(best, "no wheel area")
 end
 -- what the player sees of our window, its panel, its menu, a tooltip and the simulator's menus, as one number: every
 -- shown frame's and region's place, size, alpha, colour, words and art, mixed in a fixed order
@@ -183,11 +160,9 @@ end
 class Sim:
     """One fresh simulator for one scenario: the probe in before anything boots."""
 
-    def __init__(self, saves=(), counting=True, rate=None):
-        self.s = Session()
-        self.s.script("local a = ... _INPUT_LATENCY_OFF = a[1] _INPUT_LATENCY_RATE = tonumber(a[2])",
-                      args=[not counting, rate or 0])
-        self.s.script(PROBE.read_text(encoding="utf-8"), name="@input_latency.lua")
+    def __init__(self, saves=(), counting=True, addons=ROOT / "addon"):
+        self.s = Session(addons)
+        self.s.script(PROBE.read_text(encoding="utf-8"), name="@input_latency.lua", args=counting)
         self.s.call("boot", rich=not saves, saves=[str(p) for p in saves])
         self.s.script(HELPERS, name="@input_latency_helpers")
         self.height = 800
@@ -277,33 +252,20 @@ def summarise(out):
         "alloc": sum(p["bytes"] for p in press) + sum(max(0, p["bytes"] - steady_bytes) for p in until),
         "after": sum(max(0, p["ours"] - steady) for p in until),
         "settle": settle,
-        "steady": round(steady),
+        "steady": steady,
         "unsettled": settle >= OBSERVE,
         "ms": sum(p["ms"] for p in press),
     }
 
 
-def rate():
-    """The clock's instructions a millisecond: the baseline's, so every run reads the same clock;
-    measured on this PC (Rate in the probe) when there is none or it is being recorded."""
-    if BASELINE.exists():
-        return json.loads(BASELINE.read_text(encoding="utf-8"))["rate"]
-    return measure_rate()
-
-
-def measure_rate():
-    sim = Sim(counting=False)
-    try:
-        return sim.s.script("return _INPUT_LATENCY.Rate()")
-    finally:
-        sim.close()
-
-
-def scenario(sid, saves=(), counting=True, profile=False, clock=None):
+def scenario(sid, saves=(), counting=True, profile=False, addons=ROOT / "addon"):
     """Cold then warm for one scenario, each a summary; with profile, the warm input's functions."""
-    mode, screen, setup, ops = SCENARIOS[sid]
-    sim = Sim(saves, counting, clock or rate())
+    mode, screen, setup, ops, *fixtures = SCENARIOS[sid]
+    sim = Sim(saves, counting, addons)
     try:
+        if not saves:
+            for fixture in fixtures:
+                sim.s.script(fixture)
         result = {}
         for phase in ("cold", "warm"):
             sim.open(mode, screen, setup)
@@ -331,43 +293,6 @@ def copy_saves():
     sys.exit("no saves of our addons found under the game's WTF folder")
 
 
-def record(ids):
-    """The scenarios named RUNS times each, each run a fresh process, into the baseline, written after
-    each so a long recording can be done a few at a time. The clock keeps the baseline's rate; with
-    no baseline (delete it to measure the rate again) it is measured now. Scenarios no longer
-    defined leave it."""
-    data = json.loads(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else None
-    if not data or (data["runs"], data["observe"], data["reference"]) != (RUNS, OBSERVE, REFERENCE):
-        data = {"runs": RUNS, "observe": OBSERVE, "reference": REFERENCE,
-                "rate": data["rate"] if data else measure_rate(), "scenarios": {}}
-    kept = data["scenarios"]
-    for sid in list(kept):
-        if sid not in SCENARIOS:
-            del kept[sid]
-    for sid in ids:
-        rs = [scenario(sid, clock=data["rate"]) for _ in range(RUNS)]
-        kept[sid] = {phase: {m: [r[phase][m] for r in rs] for m in METRICS} for phase in ("cold", "warm")}
-        BASELINE.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-        print("recorded", sid, flush=True)
-
-
-def noise(scenarios):
-    """Each metric's widest spread over every scenario's recorded runs, cold and warm."""
-    return {m: max(max(v[phase][m]) - min(v[phase][m]) for v in scenarios.values() for phase in ("cold", "warm"))
-            for m in METRICS}
-
-
-def compare(sid, phase, metric, value, recorded, margin):
-    """None when value is within the recorded runs' range widened by the metric's noise; else the verdict."""
-    low, high = min(recorded), max(recorded)
-    if value > high + margin:
-        return "slower: %s %s %s %d, recorded %d..%d, noise %d" % (sid, phase, metric, value, low, high, margin)
-    if value < low - margin:
-        return "faster: %s %s %s %d, recorded %d..%d, noise %d (record the gain: --record)" % (
-            sid, phase, metric, value, low, high, margin)
-    return None
-
-
 HEAD = "%-32s %5s " % ("input", "") + " ".join("%9s" % m for m in METRICS)
 
 
@@ -375,7 +300,7 @@ def rows(sid, r):
     for phase in ("cold", "warm"):
         v = r[phase]
         print("%-32s %5s " % (sid if phase == "cold" else "", phase)
-              + " ".join("%9d" % v[m] for m in METRICS) + ("  UNSETTLED" if v["unsettled"] else ""), flush=True)
+              + " ".join("%9.15g" % v[m] for m in METRICS) + ("  UNSETTLED" if v["unsettled"] else ""), flush=True)
 
 
 def show_profile(sid, prof, top=30):
@@ -386,20 +311,22 @@ def show_profile(sid, prof, top=30):
 
 
 def main(argv):
-    args = [a for a in argv if not a.startswith("--")]
-    flags = {a for a in argv if a.startswith("--")}
-    unknown = [a for a in args if a not in SCENARIOS]
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--saves", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--time", action="store_true")
+    group.add_argument("--profile", action="store_true")
+    parser.add_argument("ids", nargs="*")
+    args = parser.parse_args(argv)
+    ids = args.ids or SCENARIOS
+    unknown = set(ids) - SCENARIOS.keys()
     if unknown:
-        sys.exit("unknown scenario %s; known: %s" % (unknown, " ".join(SCENARIOS)))
-    ids = args or list(SCENARIOS)
-    if "--record" in flags:
-        record(ids)
-        return
+        parser.error("unknown scenario %s; known: %s" % (sorted(unknown), " ".join(SCENARIOS)))
     saves = ()
-    if "--saves" in flags:
+    if args.saves:
         folder, saves = copy_saves()
     try:
-        if "--time" in flags:
+        if args.time:
             for sid in ids:
                 ms = [scenario(sid, saves, counting=False)["warm"]["ms"] for _ in range(5)]
                 print("%-32s warm press %.2f ms median of 5 (%.2f..%.2f)" % (sid, statistics.median(ms), min(ms), max(ms)))
@@ -408,13 +335,13 @@ def main(argv):
         failed = []
         for sid in ids:
             try:
-                r = scenario(sid, saves, profile="--profile" in flags)
+                r = scenario(sid, saves, profile=args.profile)
             except RuntimeError as e:
                 failed.append(sid)
                 print("%-32s failed: %s" % (sid, str(e).splitlines()[0][:300]), flush=True)
                 continue
             rows(sid, r)
-            if "--profile" in flags:
+            if args.profile:
                 show_profile(sid, r["profile"])
         if failed:
             sys.exit("%d inputs failed: %s" % (len(failed), " ".join(failed)))

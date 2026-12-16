@@ -186,7 +186,7 @@ assert(count == before + 2, "named command must consume exactly one release")
 
     lua.execute(r"""
 CHAT = CreateFrame("Frame", nil, UIParent)
-CHAT.currentTab = 1
+CHAT:SetAttribute("tab", 1)
 SLOT, FOCUS, MOUSE, FIGHT = "one", true, false, false
 local noop = function() end
 BOUND = {}

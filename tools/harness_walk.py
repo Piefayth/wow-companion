@@ -97,7 +97,8 @@ def one(tris, liquids=(), seeds=()):
 def walk_reader():
     lua = luagame.runtime()
     lua.execute(luagame.ENCODING)
-    lua.execute("WC = {Travel={}} InCombatLockdown = function() return false end")
+    lua.execute("WC = { Travel = {} }")
+    lua.execute("InCombatLockdown = function() return false end local t = 0 debugprofilestop = function() t = t + 0.01 return t end")
     lua.execute(luagame.SAVED)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
     return lua
@@ -110,9 +111,8 @@ def lua_maps(maps, slice_items=None):
 HarvestChecklist = { Game = { AddOnExists = function() return true end, LoadAddOn = function() end } }
 local t = 0 debugprofilestop = function() t = t + 0.01 return t end
 local T = WC.Travel
-T.Game.AddOnExists = function(n) return MAPS_HAVE[n] == true end
-T.Game.LoadAddOn = function(n) return true end
-MAPS_HAVE = {}
+T.Game.CanLoad = function() return false end
+T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 """)
     g = lua.globals()
     for m, (tiles, head) in maps.items():
@@ -123,7 +123,6 @@ MAPS_HAVE = {}
             t[ty * 64 + tx] = s
         g.WC.Travel.Maps[m] = lua.table_from({"reach": head["reach"], "drops": head["drops"],
                                               "parts": pack.text(which.tobytes()), "marks": head["marks"], "tiles": t})
-        g.MAPS_HAVE["WowCompanion_Walk%d" % m] = True
     S = lua.execute(open(os.path.join(ROOT, "addon", "Harvest_Checklist", "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
     return lua, S
 
@@ -150,8 +149,7 @@ def game(M, arrow=True):
         L.execute(open(ar.ARROW, "rb").read())
     L.execute("""
 local T = WC.Travel
-T.Game.AddOnExists = function(n) return n == "WowCompanion_Walk1" end
-T.Game.LoadAddOn = function() return true end
+T.Game.CanLoad = function() return false end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 T.Data.nodes, T.Data.transports, T.Data.entrances, T.Data.transfers, T.Data.passages = {}, {}, {}, {}, {}
 LOAD_TRAVEL = function() end

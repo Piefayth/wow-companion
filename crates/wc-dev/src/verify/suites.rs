@@ -9,12 +9,13 @@ use std::path::Path;
 const AREAS: &[(&str, &str, &str)] = &[
     (
         "common",
-        "agent_ergonomics api_surface claude_index game_data guard inputs load_all luagame requirements",
+        "agent_ergonomics api_surface game_data guard inputs load_all luagame repository_paths requirements",
         "",
     ),
     (
         "compendium",
-        "book chart checklist checklist_window checkpoint claim_zones combatlog compendium_chart_mouse
+        "book chart checklist checklist_window checkpoint claim_zones combatlog compendium_characterization
+        compendium_chart_mouse
         compendium_cow_cache compendium_find_input compendium_foundations
         compendium_layout compendium_models compendium_mouse_commands compendium_mouse_map
         compendium_pad_read compendium_pad_sections compendium_passive_facts compendium_precompute
@@ -28,7 +29,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     (
         "agent",
         "agent_panel agent_usage bar_step combat_window dynamic_tabs export
-        jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
+        channel_replay jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
         stream_channel transcript_live triage wowsim_fidelity wowsim_thirdparty",
         "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross
         compendium_providers compendium_quotes input_latency",

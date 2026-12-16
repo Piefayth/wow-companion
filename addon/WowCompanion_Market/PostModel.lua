@@ -1,5 +1,5 @@
--- One press posts one auction. A warning requires a second press on the
--- same offer, including the original instance, terms, source and visit.
+-- A warning answers the send. Only the same offer in the same visit can
+-- be confirmed. Other unanswered sends end unknown at the next opening.
 local P = {}
 WC.PostModel = P
 
@@ -17,8 +17,7 @@ local function fact(g, each, l)
 end
 
 function P.New(g)
-	local m = { post = nil, last = nil, throttled = nil }
-	local trade, seen = g.trade or {}, {}
+	local m, queue, seen = {}, g.queue, {}
 	local function say(quiet, text) if not quiet then g.say(text) end end
 	local function step(p, name, t)
 		t = t or {}
@@ -29,17 +28,16 @@ function P.New(g)
 
 	-- why: a failure's, in few words
 	local function finish(p, how, said, why)
-		if trade.owner == p then trade.owner = nil end
+		queue.Done(p, how)
 		p.state = "ended"
 		p.how = how
 		if m.post == p then m.post = nil end
 		m.last = p
 		p.said, p.ended = said, g.now()
 		step(p, how, { why = why })
-		if said then say(p.quiet, said) end
+		if said then say(p.quiet and how ~= "unknown" and p.visit == g.open(), said) end
 		if how == "failed" then g.send("AH_PRESS_FAILED", p.by, why) end
-		if how == "created" then g.owned() end
-		g.send("AUCTION_POST_ENDED", p.link, how == "created", p)
+		g.send("AUCTION_POST_ENDED", p)
 	end
 
 	local function created(p, auctionID)
@@ -48,13 +46,20 @@ function P.New(g)
 		local receipt = g.note("posted", { house = p.house, post = p.n, auction = auctionID, id = p.id,
 			link = p.link, name = p.link:match("%[(.-)%]"), units = p.units,
 			each = p.each, bid = p.bid, length = p.length, deposit = p.deposit, by = p.by })
+		g.owned()
 		g.send("AUCTION_POSTED", receipt)
 		finish(p, "created", ("Posted %s x%d at %s each for %s (deposit %s)."):format(p.link, p.units,
 			g.coins(p.each), g.lengths()[p.length], g.coins(p.deposit)))
 	end
 
+	local function withdraw(p)
+		finish(p, "withdrawn", "Post withdrawn. Review again.")
+	end
+
 	local function warned(p)
-		if p.state ~= "sent" or p.unresolved then return end
+		if p.state == "warned" then return end
+		if p.state == "confirmed" or p.visit ~= g.open() then return withdraw(p) end
+		queue.Done(p, "warned")
 		p.state = "warned"
 		g.send("AUCTION_POST")
 		say(p.quiet, ("The house warns before posting %s: %s Press the same post again to post it anyway."):format(
@@ -69,12 +74,9 @@ function P.New(g)
 		local visit = g.open()
 		if not visit then return nil, "Not here", "Open the auction house first." end
 		local p = m.post
-		if trade.owner ~= p or g.busy and g.busy() then return nil, BUSY, "The house is busy." end
+		if queue.Busy() then return nil, BUSY, "The house is busy." end
 		if p and (p.state ~= "warned" or p.visit ~= visit or p.by ~= by or not same(p, item, units, each, length, bid)) then
 			return nil, BUSY, "Waiting for the original post."
-		end
-		if m.throttled then
-			return nil, BUSY, "The house is still taking earlier messages (throttled): nothing sent; press again when it says it is ready."
 		end
 		-- Trade returns a location only after verifying its GUID and stack.
 		local loc, info, identity = g.find(item, p and p.loc)
@@ -150,7 +152,7 @@ function P.New(g)
 	m.Review = ready
 	function m.Withdraw()
 		local p = m.post
-		if p and p.state == "warned" then finish(p, "withdrawn", "Post withdrawn. Review again.") end
+		if p and p.state == "warned" then withdraw(p) end
 	end
 
 	function m.Press(item, units, each, length, quiet, bid, by, expected)
@@ -169,17 +171,21 @@ function P.New(g)
 			end
 			return refuse(refusal or "Item changed. Review again.", failure)
 		end
-		if not g.ah.IsThrottledMessageSystemReady() then
-			m.throttled = true
+		if not queue.Ready() then
 			m.Withdraw()
 			return refuse("The house is busy. Review again.")
 		end
 		local p = r.confirm
+		local function rejected(why)
+			finish(p, "failed", ("The house refused %s: %s"):format(p.link, why), why)
+		end
 		if p then
 			p.state = "confirmed"
 			step(p, "confirmed")
-			if p.commodity then g.ah.ConfirmPostCommodity(r.loc, p.length, p.units, p.each)
-			else g.ah.ConfirmPostItem(r.loc, p.length, p.units, p.bid, p.each) end
+			queue.Press(p, function(ah)
+				if p.commodity then ah.ConfirmPostCommodity(r.loc, p.length, p.units, p.each)
+				else ah.ConfirmPostItem(r.loc, p.length, p.units, p.bid, p.each) end
+			end, rejected)
 			return
 		end
 		local loc, info, link, commodity, deposit, l = r.loc, r.info, r.link, r.commodity, r.deposit, r.look
@@ -194,31 +200,28 @@ function P.New(g)
 			commodity = commodity, state = "sent", at = g.now(), n = g.serial(), by = by, bid = bid,
 			identity = r.identity, count = info.stackCount, available = r.available, quiet = quiet,
 			visit = g.open(), house = g.house and g.house() }
-		m.post, trade.owner = p, p
+		m.post = p
 		step(p, "sent", { name = link:match("%[(.-)%]"), units = units, each = each, bid = bid, length = length, deposit = deposit,
 			commodity = commodity, stack = info.stackCount, available = r.available, cheapest = cheapest and cheapest.each, cheapestUnits = cheapest and cheapest.units,
 			lookAt = l.at })
 		local needs
-		if commodity then needs = g.ah.PostCommodity(loc, length, units, each)
-		else needs = g.ah.PostItem(loc, length, units, bid, each) end -- the bid and the buyout are per unit
+		queue.Press(p, function(ah)
+			if commodity then needs = ah.PostCommodity(loc, length, units, each)
+			else needs = ah.PostItem(loc, length, units, bid, each) end
+		end, rejected)
+		if m.post ~= p then return end
 		say(quiet, ("Posting %s x%d: %s; deposit %s, %s."):format(link, units, said, g.coins(deposit), g.lengths()[length]))
 		g.send("AUCTION_POST")
-		if needs and m.post == p then
+		if needs and p.state == "sent" then
 			step(p, "warned", { via = "return" })
 			warned(p)
+			queue.Pump()
 		end
 	end
 
 	-- every event Trade.lua hears; returns true when it answered the outstanding post
 	function m.Event(event, a, b)
 		local p = m.post
-		if event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" and m.throttled then
-			m.throttled = nil
-			g.say("The house is ready: press the post again.")
-			g.send("AUCTION_POST")
-		elseif event == "AUCTION_HOUSE_CLOSED" then
-			m.throttled = nil
-		end
 		if not p then return false end
 		if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_MONEY" then
 			if p.state == "warned" and not ready(p.link, p.units, p.each, p.length, p.bid, p.by) then m.Withdraw() end
@@ -227,15 +230,15 @@ function P.New(g)
 		elseif event == "AUCTION_HOUSE_POST_WARNING" then
 			step(p, "event", { event = event })
 			warned(p)
-		elseif event == "AUCTION_HOUSE_POST_ERROR" then
+		elseif event == "AUCTION_HOUSE_POST_ERROR" and p.state ~= "warned" then
 			step(p, "event", { event = event })
 			finish(p, "failed", ("The house refused %s: %s"):format(p.link, g.error()), g.error())
 		elseif event == "AUCTION_HOUSE_CLOSED" then
 			m.Withdraw()
-			if m.post then
-				p.unresolved = true
-				g.say("Post unresolved. Waiting for its auction ID.")
-			end
+			if m.post then g.say("Post unresolved. Waiting for its auction ID.") end
+		elseif event == "AUCTION_HOUSE_SHOW" then
+			if p.state == "warned" then withdraw(p)
+			else finish(p, "unknown", ("Post of %s unconfirmed. Check your listings."):format(p.link)) end
 		else
 			-- anything else the game says meanwhile (the throttle, searches, errors, system
 			-- lines), the first 40 of a post

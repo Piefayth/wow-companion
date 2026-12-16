@@ -1,0 +1,976 @@
+//! Run the sender and writer against simulated external operations. Record
+//! whole snapshots, actual bell changes and read opportunities for Link replay.
+
+use super::{deliver_batch, Pending};
+use crate::session::Fact;
+use crate::bells::{SETS, SLOTS};
+use crate::inbox::{self, Io as InboxIo, Writes};
+use crate::message::{Line, Msg};
+use crate::session::{Key, Mailbox, Session};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+
+/// A deterministic stream of numbers from a seed (SplitMix64).
+struct Seeded(u64);
+
+impl Seeded {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// One thing that happens. Messages carry a unique `id` so the world can tell
+/// which process's message a file holds.
+#[derive(Clone, Debug, PartialEq)]
+enum Ev {
+    /// An event about now.
+    Now(u32),
+    /// A conversation line, with an action or not.
+    Line(u32, bool),
+    /// The session watcher settles the session the save now shows.
+    Settle,
+    /// `/reload`: the save written (the load count up; the first one also
+    /// records the owner), the UI loads again in the same process.
+    Reload,
+    /// Reload this many times during the next Mail replacement, before rename.
+    ReloadDuringMail(u64),
+    /// The game process dies and is relaunched: nothing saved.
+    Crash,
+    /// Logout: the save written, the game closed.
+    Close,
+    /// The game started.
+    Open,
+    /// The next operation of this kind fails.
+    Fail(Fault),
+    /// So many events about now, one after another.
+    Burst(u32),
+    /// A new status held (`channel::hold`).
+    Status(u32),
+    /// A status made now (its revision taken) but delivered only after the next
+    /// event: the heartbeat's snapshot racing an answer's.
+    StatusLate(u32),
+    /// A settings answer: the status it depends on held, then the answer
+    /// (`channel::answer`).
+    Answer(u32),
+    Seen,
+    SeenStale,
+    Complete,
+    FalseRing,
+    /// A held key is no longer held (`channel::release`: the usage footer when
+    /// agents go off).
+    Retire,
+    /// The companion restarts while the game runs: its owners number past what
+    /// inbox.json has held (`Courier::start`).
+    Restart,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Fault {
+    WriteMail,
+    Keep,
+    Load,
+    Ring,
+}
+
+const ACCOUNT: &str = "Account";
+/// WoWSim's player (tools/wowsim/world.py), so the Lua replay's Link is this owner.
+const OWNER: &str = "Player-5827-00000001";
+
+/// The PC's files, the game's save and process, the bells; and what happened.
+#[derive(Default)]
+struct World {
+    owner: Option<String>,
+    loads: u64,
+    game: Option<u64>,
+    next_process: u64,
+    receipts: BTreeSet<(String, u64)>,
+    inbox: Option<Writes>,
+    mail: Vec<u8>,
+    rung: BTreeSet<(u64, u32)>,
+    faults: BTreeSet<Fault>,
+    reloads_during_mail: u64,
+    clock: u64,
+    /// The ledger's unsaved lines.
+    lines: Vec<Line>,
+    /// Alerts, by the UI session they fell in.
+    alerts: BTreeMap<(u64, Option<u64>), u32>,
+    violations: Vec<String>,
+    /// Actions the sender reported as not run (ledger::withheld).
+    withheld: Vec<u64>,
+    /// Every Mail.lua published and every ring, for the Lua replay (stage B).
+    trace: Vec<Step>,
+    /// The highest published status id and revision.
+    mail_status: u32,
+    mail_v: u64,
+    cursor_problem: Option<String>,
+    writer: inbox::Writer,
+    read: Option<u32>,
+    set: u64,
+    stale: bool,
+    needed: u32,
+    slots: u32,
+    previous: Option<Fact>,
+    published_lines: Vec<(u64, String)>,
+    received_lines: u64,
+    saved_lines: u64,
+    /// A status made but not yet delivered (`StatusLate`).
+    late: Option<(u32, u64)>,
+    /// The owners' revision counter (channel::revision's role).
+    revision: u64,
+    retry: Vec<Pending>,
+    outstanding: Vec<u32>,
+    next_line: u64,
+    mail_value: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    Mail(Vec<u8>),
+    Ring(u64, u32),
+    Clear(u64, u32),
+    Checkpoint(&'static str),
+    Quiet,
+    Slot { slot: u32, set: u64, due: u32, read: Option<u32>, false_ring: bool, admitted: bool, status: Option<u32> },
+    Observed(Fact, bool),
+    Outcome(u32, Option<u32>),
+    /// The game's UI loads anew, after a `/reload` (saved), a crash (nothing
+    /// saved) or the game opening; or the game closes (saved).
+    Game(&'static str, Vec<String>, Option<u32>),
+    /// Message `id` was sent in UI session `number` of game process `process`.
+    Sent { id: u32, kind: &'static str, number: u64, process: Option<u64> },
+}
+
+/// A history's trace as JSON, for the Lua replay: every Mail.lua published,
+/// every ring, every UI load, in order.
+fn trace_json(trace: &[Step]) -> serde_json::Value {
+    serde_json::Value::Array(trace.iter().map(|step| match step {
+        Step::Mail(bytes) => serde_json::json!({ "mail": String::from_utf8_lossy(bytes) }),
+        Step::Clear(set, count) => serde_json::json!({ "clear": set, "after": count }),
+        Step::Checkpoint(end) => serde_json::json!({ "end": end }),
+        Step::Quiet => serde_json::json!({ "quiet": true }),
+        Step::Slot { slot, set, due, read, false_ring, admitted, status } =>
+            serde_json::json!({ "slot": slot, "set": set, "due": due, "read": read, "falseRing": false_ring, "admitted": admitted, "status": status }),
+        Step::Observed(Fact { owner, session, count }, delayed) =>
+            serde_json::json!({ "observed": [owner, session, count], "delayed": delayed }),
+        Step::Outcome(id, n) => serde_json::json!({ "outcome": id, "write": n }),
+        Step::Ring(set, n) => serde_json::json!({ "ring": [set, n] }),
+        Step::Game(what, lines, status) => serde_json::json!({ "game": what, "startup": lines, "status": status }),
+        Step::Sent { id, kind, number, process } => serde_json::json!({ "sent": id, "kind": kind, "session": number, "process": process }),
+    }).collect())
+}
+
+fn field(mail: &str, name: &str) -> Option<u64> {
+    let at = mail.find(&format!(" {name} = "))? + name.len() + 4;
+    mail[at..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+impl World {
+    fn session_now(&self) -> Session {
+        Session {
+            account: self.owner.as_ref().map(|id| Mailbox { account: crate::context::Account(ACCOUNT.into()), id: id.clone() }),
+            loads: self.loads,
+            began: self.loads as u128,
+            game: self.game,
+            actions: self.receipts.clone(),
+        }
+    }
+
+    fn fail(&mut self, fault: Fault) -> io::Result<()> {
+        if self.faults.remove(&fault) { Err(io::Error::other(format!("{fault:?} failed"))) } else { Ok(()) }
+    }
+
+    fn mail_text(&self) -> String {
+        String::from_utf8_lossy(&self.mail).into_owned()
+    }
+
+    /// The properties that hold after every step, PC side.
+    fn check(&mut self, step: usize) {
+        let now = self.session_now();
+        let mail = self.mail_text();
+
+        // rule 12: what the game reads and what the PC keeps agree on the count
+        if self.retry.is_empty() && let Some(kept) = self.inbox.as_ref()
+            && let Ok(v) = serde_json::to_value(kept)
+            && serde_json::from_value::<Key>(v["session"].clone()).ok().as_ref() == Some(&now.key())
+            && mail.contains("owner = \"")
+            && field(&mail, "session") == Some(now.number())
+        {
+            let count = v["writes"].as_array().map_or(0, Vec::len) as u64;
+            if field(&mail, "bell") != Some(count) {
+                self.violations.push(format!("K1 step {step}: Mail.lua's bell {:?} differs from inbox.json's {count} writes", field(&mail, "bell")));
+            }
+        }
+    }
+
+    fn send(&mut self, items: Vec<Pending>) {
+        let mut batch = std::mem::take(&mut self.retry);
+        batch.extend(items);
+        if batch.is_empty() { return }
+        let mut writer = std::mem::take(&mut self.writer);
+        self.retry = deliver_batch(&mut writer, self, batch, |_| true).0;
+        self.writer = writer;
+    }
+
+    fn admit(&mut self, id: u32, kind: &'static str) {
+        self.trace.push(Step::Sent { id, kind, number: self.session_now().number(), process: self.game });
+        self.outstanding.push(id);
+    }
+
+    fn next_revision(&mut self) -> u64 {
+        self.revision += 1;
+        self.revision
+    }
+
+    fn status(&mut self, id: u32, rev: u64) {
+        self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev)]);
+    }
+
+    fn apply(&mut self, ev: &Ev, ids: &mut u32) {
+        // a status made at the last step arrives after this step's own events
+        let late = self.late.take();
+        match ev {
+            Ev::Now(id) => {
+                self.admit(*id, "notice");
+                self.send(vec![Pending::Event(Some(self.session_now().key()), Msg::new("notice").text("text", &format!("m{id}")))]);
+            }
+            Ev::Line(id, action) => {
+                self.admit(*id, if *action { "action" } else { "line" });
+                self.next_line += 1;
+                let n = self.next_line;
+                let mut line = Line::new("", "claude", &format!("m{id}")).steps(action.then(|| Msg::new("macro").text("text", &format!("a{id}"))));
+                line.n = n;
+                self.lines.push(line.clone());
+                self.send(vec![Pending::Event(Some(self.session_now().key()), line.msg(true))]);
+            }
+            Ev::Settle => self.send(vec![Pending::Refresh]),
+            Ev::Status(id) => {
+                let rev = self.next_revision();
+                self.status(*id, rev);
+            }
+            Ev::StatusLate(id) => {
+                let rev = self.next_revision();
+                self.late = Some((*id, rev));
+            }
+            Ev::Answer(id) => {
+                self.admit(*id, "answer");
+                let rev = self.next_revision();
+                self.send(vec![
+                    Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev),
+                    Pending::Event(Some(self.session_now().key()), Msg::new("answer").text("text", &format!("n{id}")).text("after", &format!("s{id}"))),
+                ]);
+            }
+            Ev::ReloadDuringMail(n) => self.reloads_during_mail = *n,
+            Ev::Reload | Ev::Crash | Ev::Close | Ev::Open => {
+                if self.game.is_some() == matches!(ev, Ev::Open) { return }
+                if self.game.is_some() {
+                    self.checkpoint();
+                    self.previous = self.cursor();
+                }
+                if matches!(ev, Ev::Reload | Ev::Close) { self.save(); }
+                if matches!(ev, Ev::Crash | Ev::Open) {
+                    self.next_process += 1;
+                    self.game = Some(self.next_process);
+                }
+                if matches!(ev, Ev::Close) { self.game = None; }
+                self.slots = 0;
+                self.stale = false;
+                self.set = self.poll_set();
+                self.received_lines = self.published_lines.last().map_or(self.saved_lines, |(n, _)| self.saved_lines.max(*n));
+                self.read = if matches!(ev, Ev::Reload) { Some(0) } else { self.published() };
+                self.needed = if matches!(ev, Ev::Reload) { 0 } else { 2 };
+                self.trace.push(Step::Game(match ev {
+                    Ev::Reload => "reload", Ev::Crash => "crash", Ev::Close => "close", _ => "open",
+                }, self.published_lines.iter().map(|(_, text)| text.clone()).collect(), self.mail_value));
+            }
+            Ev::Complete => self.send(Vec::new()),
+            Ev::FalseRing => self.poll(true),
+            Ev::Seen | Ev::SeenStale => {
+                let delayed = *ev == Ev::SeenStale;
+                if let Some(fact) = if delayed { self.previous.clone() } else { self.cursor() } {
+                    self.trace.push(Step::Observed(fact.clone(), delayed));
+                    self.send(vec![Pending::Observed(fact)]);
+                }
+            }
+            Ev::Retire => {
+                let rev = self.next_revision();
+                self.send(vec![Pending::Hold("status".into(), None, rev)]);
+            }
+            Ev::Restart => {
+                self.writer = inbox::Writer::default();
+                self.send(vec![Pending::Refresh]);
+                if self.retry.is_empty() {
+                    self.revision = self.inbox.as_ref().map_or(0, Writes::revision);
+                }
+            }
+            Ev::Fail(fault) => {
+                self.faults.insert(*fault);
+            }
+            Ev::Burst(count) => {
+                for _ in 0..*count {
+                    *ids += 1;
+                    self.apply(&Ev::Now(1_000_000 + *ids), ids);
+                }
+            }
+        }
+        if let Some((id, rev)) = late { self.status(id, rev); }
+        if !matches!(ev, Ev::FalseRing | Ev::Fail(_)) { self.poll(false); }
+        self.clock += 1;
+    }
+
+    fn published(&self) -> Option<u32> {
+        let mail = self.mail_text();
+        if field(&mail, "session")? != self.session_now().number() { return None }
+        field(&mail, "bell")?.try_into().ok()
+    }
+
+    fn cursor(&self) -> Option<Fact> {
+        self.game?;
+        let remaining = self.needed + u32::from(self.read.is_none());
+        if self.needed == 0 || self.slots + remaining > SLOTS || self.read.unwrap_or(0) + remaining > SLOTS { return None }
+        Some(Fact { owner: self.owner.clone()?, session: self.session_now().number(), count: self.read })
+    }
+
+    fn poll_set(&self) -> u64 {
+        let mail = self.mail_text();
+        let set = field(&mail, "set").unwrap_or(0);
+        let prior = field(&mail, "session") != Some(self.session_now().number());
+        if prior && field(&mail, "bell").unwrap_or(0) > 0 { (set + 1) % SETS } else { set }
+    }
+
+    fn poll(&mut self, false_ring: bool) {
+        let set = self.set;
+        let n = self.read.unwrap_or(0) + 1;
+        if self.game.is_none() || self.owner.is_none() || self.slots == SLOTS || n > SLOTS { return }
+        if !false_ring && !self.rung.contains(&(set, n)) {
+            if matches!(self.trace.last(), Some(Step::Game(..))) { self.trace.push(Step::Quiet); }
+            return
+        }
+        self.slots += 1;
+        let count = self.published();
+        self.set = self.poll_set();
+        if !false_ring && count <= self.read {
+            if self.stale || self.set == set || n != 1 {
+                self.violations.push(format!("K10 repeated or stationary stale wake at {set}/{n}"));
+            }
+            self.stale = true;
+        }
+        if count > self.read {
+            if self.read.is_some() { self.needed = self.needed.saturating_sub(1); }
+            self.read = count;
+        }
+        self.trace.push(Step::Slot {
+            slot: self.slots, set, due: n, read: count, false_ring, admitted: self.needed == 0, status: self.mail_value,
+        });
+    }
+
+    fn checkpoint(&mut self) {
+        if self.game.is_none() || self.owner.is_none() { return }
+        let end = if self.needed > 0 && self.cursor().is_none() { "capacity" }
+            else if !self.retry.is_empty() || self.reloads_during_mail > 0 { "pending IO" }
+            else if self.needed > 0 { "before proof" }
+            else if self.slots == SLOTS && self.read < self.published() { "capacity" }
+            else { "ready" };
+        self.trace.push(Step::Checkpoint(end));
+    }
+
+    fn drain(&mut self) {
+        self.faults.clear();
+        self.apply(&Ev::Complete, &mut 0);
+        while self.cursor().is_some() {
+            let before = self.read;
+            self.apply(&Ev::Seen, &mut 0);
+            if self.read == before {
+                self.violations.push(format!("K0 stalled at {:?}", self.read));
+                break;
+            }
+        }
+        self.checkpoint();
+    }
+
+    /// The game's save: the load count up, the owner recorded at the first,
+    /// the lines the mail carried held.
+    fn save(&mut self) {
+        self.loads += 1;
+        self.owner.get_or_insert_with(|| OWNER.into());
+        self.saved_lines = self.received_lines;
+        self.lines.retain(|line| line.n > self.saved_lines);
+    }
+}
+
+impl InboxIo for World {
+    fn session(&mut self) -> io::Result<Session> { Ok(self.session_now()) }
+    fn load(&mut self) -> io::Result<Option<Writes>> {
+        self.fail(Fault::Load)?;
+        Ok(self.inbox.clone())
+    }
+    fn keep(&mut self, writes: &Writes) -> io::Result<()> {
+        self.fail(Fault::Keep)?;
+        self.inbox = Some(writes.clone());
+        Ok(())
+    }
+    fn read_mail(&self) -> io::Result<Vec<u8>> {
+        Ok(if self.mail.is_empty() { inbox::EMPTY.to_vec() } else { self.mail.clone() })
+    }
+    fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> {
+        // The Writer has checked the destination. The game can still load
+        // the previous complete file while the replacement is staged.
+        while self.reloads_during_mail > 0 {
+            self.apply(&Ev::Reload, &mut 0);
+            self.reloads_during_mail -= 1;
+        }
+        self.fail(Fault::WriteMail)?;
+        self.mail = bytes.to_vec();
+        if self.owner.is_some() {
+            self.published_lines = self.lines.iter().map(|l| (l.n, l.text.clone())).collect();
+        }
+        // P4: what the game can read never goes back to an older status, at any write
+        const MARK: &str = "kind = \"status\", text = \"s";
+        let mail = self.mail_text();
+        let mut value = None;
+        if let Some(at) = mail.find(MARK) {
+            let id: u32 = mail[at + MARK.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok()).unwrap_or(0);
+            value = Some(id);
+            if id < self.mail_status {
+                self.violations.push(format!("K5 write: the mail went back from status s{} to s{id}", self.mail_status));
+            }
+            self.mail_status = self.mail_status.max(id);
+        }
+        // K9: a held value is numbered past every one the mail carried for its
+        // key, across a retirement and a companion's restart: the open game
+        // applies only a number past the one it holds (Link.lua `hold`)
+        const V: &str = "key = \"status\", v = ";
+        if let Some(at) = mail.find(V) {
+            let v: u64 = mail[at + V.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok()).unwrap_or(0);
+            if v < self.mail_v || (v == self.mail_v && self.mail_value != value) {
+                self.violations.push(format!("K9 write: status numbered {v}, below the {} the mail carried", self.mail_v));
+            }
+            self.mail_value = value;
+            self.mail_v = self.mail_v.max(v);
+        }
+        self.trace.push(Step::Mail(self.mail.clone()));
+        Ok(())
+    }
+    fn stream(&mut self, _: &Key) -> Option<String> { None }
+    fn joined(&mut self, _: u64) {}
+    fn rung(&self, set: u64, n: u32) -> io::Result<bool> { Ok(self.rung.contains(&(set, n))) }
+    fn outcome(&mut self, msg: &Msg, result: Result<u32, &str>) {
+        if result.is_err() && let Some((_, n)) = msg.action_receipt() { self.withheld.push(n); }
+        self.trace.push(Step::Outcome(self.outstanding.remove(0), result.ok()));
+    }
+    fn ring(&mut self, set: u64, n: u32) -> io::Result<()> {
+        self.fail(Fault::Ring)?;
+        // nothing is written for a closed game: no slot can read it
+        if self.game.is_none() {
+            self.violations.push(format!("K6 ring {set}-{n}: a bell rung while the game is closed"));
+        }
+        let mail = self.mail_text();
+        if !mail.contains("owner = \"") || field(&mail, "set") != Some(set) || field(&mail, "bell").is_none_or(|bell| bell < n as u64) {
+            self.violations.push(format!("K2 ring {set}-{n}: the mail it loads has no owner or no write {n}"));
+        }
+        self.rung.insert((set, n));
+        self.trace.push(Step::Ring(set, n));
+        Ok(())
+    }
+    fn empty(&mut self, set: u64, count: u32) -> io::Result<()> {
+        let due = self.read.unwrap_or(0) + 1;
+        if self.game.is_some() && self.owner.is_some() && self.set == set && due > count && self.rung.contains(&(set, due)) {
+            self.violations.push(format!("K11 emptied a polled ring {set}/{due}"));
+        }
+        self.trace.push(Step::Clear(set, count));
+        self.rung.retain(|(s, n)| *s != set || *n <= count);
+        Ok(())
+    }
+    fn alert(&mut self) {
+        let s = self.session_now();
+        let count = self.alerts.entry((s.number(), s.game)).or_default();
+        *count += 1;
+        // P6: a refusal is final for its session; the pad hears it once
+        if *count == 2 {
+            self.violations.push("K3 alert: the pad's alert fired again in the same UI session".into());
+        }
+    }
+    fn bind(&mut self, _: &Session) -> io::Result<()> { Ok(()) }
+    fn settle_ledger(&mut self, _: &Session, _: Vec<(&(String, u64), Option<&'static str>)>) -> io::Result<()> { Ok(()) }
+    fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { (self.lines.iter().map(|l| l.msg(false)).collect(), Vec::new()) }
+    fn cursor_problem(&mut self, error: Option<String>) { self.cursor_problem = error; }
+    fn note(&mut self, _: &str, _: &str) {}
+    fn now(&self) -> (u64, u128) { (self.clock, self.clock as u128 * 1000) }
+}
+
+/// A history from `seed`, `len` events long. Spending every bell (a burst of
+/// 520 sends) costs a whole session's renders, so the gate's histories take
+/// one at a seeded place only every `BURST_EVERY`th seed; a long run
+/// (`WC_HARNESS_SEEDS`) draws them as often as any other event.
+fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
+    let mut r = Seeded(seed);
+    let mut id = 0;
+    let mut out = vec![Ev::Open];
+    for _ in 0..len {
+        id += 1;
+        out.push(match r.below(if bursts { 100 } else { 97 }) {
+            0..=29 => Ev::Now(id),
+            30..=32 => Ev::Status(id),
+            33..=34 => Ev::StatusLate(id),
+            35..=39 => Ev::Answer(id),
+            40..=59 => Ev::Line(id, r.below(2) == 0),
+            60..=62 => Ev::Settle,
+            63 => Ev::Retire,
+            64 => if r.below(2) == 0 { Ev::Restart } else { Ev::SeenStale },
+            65 => Ev::Complete,
+            66 => Ev::FalseRing,
+            67..=69 => Ev::Seen,
+            70..=77 => Ev::Reload,
+            78..=81 => Ev::Crash,
+            82..=84 => Ev::Close,
+            85..=88 => Ev::Open,
+            89..=96 => Ev::Fail([Fault::WriteMail, Fault::Keep, Fault::Load, Fault::Ring][r.below(4) as usize]),
+            _ => Ev::Burst(520),
+        });
+    }
+    if !bursts && seed % BURST_EVERY == 0 {
+        let at = 1 + r.below(len as u64) as usize;
+        out.insert(at, Ev::Burst(520));
+    }
+    // Vary the first capture independently of process and save changes.
+    let mut at = 0;
+    while at < out.len() {
+        if matches!(out[at], Ev::Open | Ev::Reload | Ev::Crash) {
+            let later = (at + 1 + r.below(6) as usize).min(out.len());
+            out.insert(later, Ev::Seen);
+        }
+        at += 1;
+    }
+    out
+}
+
+/// The histories a run checks: the gate's fixed ones, or a long run's.
+fn histories() -> impl Iterator<Item = (u64, Vec<Ev>)> {
+    let long: Option<u64> = std::env::var("WC_HARNESS_SEEDS").ok().and_then(|n| n.parse().ok());
+    (0..long.unwrap_or(SEEDS)).map(move |seed| (seed, history(seed, EVENTS, long.is_some())))
+}
+
+/// Run a history; the violations it produced, each named by its property.
+fn run(events: &[Ev]) -> (Vec<String>, Vec<Step>) {
+    let mut world = World::default();
+    let mut ids = 0;
+    for (at, ev) in events.iter().enumerate() {
+        world.apply(ev, &mut ids);
+        world.check(at);
+    }
+    world.drain();
+    assert!(world.outstanding.is_empty() && world.retry.is_empty());
+    (world.violations, world.trace)
+}
+
+fn property(violation: &str) -> &str {
+    violation.split_whitespace().next().unwrap_or_default()
+}
+
+/// The shortest history found that still violates `prop`: events removed one
+/// at a time, and bursts halved, while it keeps failing.
+fn shrink(mut events: Vec<Ev>, prop: &str) -> Vec<Ev> {
+    let fails = |h: &[Ev]| run(h).0.iter().any(|v| property(v) == prop);
+    loop {
+        let mut smaller = false;
+        let mut at = 0;
+        while at < events.len() {
+            let mut fewer = events.clone();
+            fewer.remove(at);
+            if fails(&fewer) { events = fewer; smaller = true; } else { at += 1; }
+        }
+        for at in 0..events.len() {
+            if let Ev::Burst(n) = events[at] && n > 1 {
+                let mut halved = events.clone();
+                halved[at] = Ev::Burst(n.div_ceil(2));
+                if fails(&halved) { events = halved; smaller = true; }
+            }
+        }
+        if !smaller { return events }
+    }
+}
+
+/// The seeds whose traces the gate replays through the real Link.lua
+/// (tools/channel_traces/, tools/test_channel_replay.py): a crash with an
+/// answer in flight, a crash with lines, a burst past the bells. Derived from
+/// the harness and checked current here, never edited by hand.
+const REPLAYED: &[u64] = &[6, 9, 100];
+
+#[test]
+fn the_replayed_traces_are_the_harness_s_own() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/channel_traces");
+    let write = std::env::var_os("WC_HARNESS_WRITE_TRACES").is_some();
+    let histories = REPLAYED.iter().map(|seed| (*seed, history(*seed, EVENTS, false))).chain(regressions());
+    for (seed, trace) in histories.map(|(seed, events)| (seed, run(&events).1))
+        .chain([(219, capture(SLOTS, false)), (220, capture(SLOTS, true))]) {
+        let text = trace_json(&trace).to_string() + "\n";
+        let path = dir.join(format!("seed-{seed}.json"));
+        if write {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, &text).unwrap();
+        } else {
+            assert_eq!(std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n"), text,
+                "{} is stale: WC_HARNESS_WRITE_TRACES=1 rewrites it from the harness", path.display());
+        }
+    }
+}
+
+#[test]
+fn a_status_made_earlier_never_replaces_one_made_later() {
+    // the heartbeat's snapshot (made first, delivered last) racing an answer's
+    let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::StatusLate(1), Ev::Answer(2), Ev::Now(3), Ev::Now(4)];
+    let (violations, trace) = run(&history);
+    let last_mail = trace.iter().rev().find_map(|s| match s { Step::Mail(m) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default();
+    assert!(violations.is_empty(), "{violations:?}");
+    assert!(last_mail.contains("text = \"s2\""), "the newer status is what the game reads: {last_mail}");
+}
+
+fn last_mail(trace: &[Step]) -> String {
+    trace.iter().rev().find_map(|s| match s { Step::Mail(m) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default()
+}
+
+#[test]
+fn a_reload_s_last_frame_preserves_the_next_session() {
+    let history = [Ev::Open, Ev::Reload, Ev::Crash, Ev::Reload, Ev::SeenStale, Ev::Now(1), Ev::Seen, Ev::Now(2)];
+    let (violations, trace) = run(&history);
+    assert!(violations.is_empty(), "{violations:?}");
+    let mail = last_mail(&trace);
+    assert!(mail.contains("\"m1\"") && mail.contains("\"m2\""), "{mail}");
+}
+
+#[test]
+fn a_restarted_companion_numbers_past_a_retired_key() {
+    // the highest-numbered value retired (usage, as agents go off), then a new
+    // companion while the game stays open: its values still number past it
+    let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::Status(1), Ev::Status(2), Ev::Retire, Ev::Restart, Ev::Status(3)];
+    let (violations, trace) = run(&history);
+    assert!(violations.is_empty(), "{violations:?}");
+    assert!(last_mail(&trace).contains("v = 4,"), "{}", last_mail(&trace));
+}
+
+#[test]
+fn a_held_value_survives_a_failed_write() {
+    // the inbox could not be written as the status was held: it is tried again
+    for fault in [Fault::WriteMail, Fault::Keep] {
+        let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::Fail(fault), Ev::Status(7)];
+        let (violations, trace) = run(&history);
+        assert!(violations.is_empty(), "{violations:?}");
+        assert!(last_mail(&trace).contains("text = \"s7\""), "{fault:?}: the held status reached the mail: {}", last_mail(&trace));
+    }
+}
+
+#[test]
+fn the_record_and_the_mail_hold_the_same_value_after_a_failed_write() {
+    // held while the game is closed (nothing written, only the value kept), with
+    // the mail held by the game's read: tried again, the record and the mail agree
+    let mut world = World::default();
+    let mut ids = 0;
+    for ev in [Ev::Open, Ev::Reload, Ev::Seen, Ev::Close, Ev::Settle, Ev::Fail(Fault::WriteMail), Ev::Status(7)] {
+        world.apply(&ev, &mut ids);
+    }
+    world.apply(&Ev::Complete, &mut ids);
+    let kept = serde_json::to_string(&world.inbox).unwrap();
+    let mail = world.mail_text();
+    assert_eq!(kept.contains("s7"), mail.contains("\"s7\""), "inbox.json and Mail.lua disagree: {mail}");
+    assert!(mail.contains("\"s7\""), "the held status reached the mail: {mail}");
+}
+
+#[test]
+fn a_closed_game_s_events_are_set_aside_and_its_values_kept() {
+    // the save says the game closed, whatever the sender last saw: the inbox,
+    // the one decider, keeps the held value and refuses the events, which the
+    // sender sets aside like every refusal (an action reported as not run)
+    let mut world = World::default();
+    let mut ids = 0;
+    for ev in [Ev::Open, Ev::Reload, Ev::Seen] {
+        world.apply(&ev, &mut ids);
+    }
+    let rings = world.trace.iter().filter(|s| matches!(s, Step::Ring(..))).count();
+    world.game = None;
+    world.apply(&Ev::Now(8), &mut ids);
+    assert!(world.trace.iter().any(|step| matches!(step, Step::Outcome(8, None))));
+    world.apply(&Ev::Line(9, true), &mut ids);
+    world.apply(&Ev::Status(7), &mut ids);
+    assert_eq!(world.trace.iter().filter(|s| matches!(s, Step::Ring(..))).count(), rings, "no bell rung for a closed game");
+    assert_eq!(world.withheld.len(), 1, "the line's action is reported as not run");
+    assert!(world.mail_text().contains("text = \"s7\""), "the held value is kept for the next load");
+    assert!(world.violations.is_empty(), "{:?}", world.violations);
+}
+
+#[test]
+fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
+    let mut w = World::default();
+    w.apply(&Ev::Open, &mut 0);
+    let read = |count| Pending::Observed(Fact { owner: OWNER.into(), session: 2, count: Some(count) });
+    w.send(vec![read(0)]);
+    w.apply(&Ev::Reload, &mut 0);
+    w.apply(&Ev::Settle, &mut 0);
+    assert_eq!(field(&w.mail_text(), "bell"), Some(1));
+    w.send(vec![read(0), read(2)]);
+    assert!(w.cursor_problem.is_some());
+    assert_eq!(field(&w.mail_text(), "bell"), Some(1));
+    w.send(vec![read(1), read(1)]);
+    assert!(w.cursor_problem.is_none());
+    assert_eq!(field(&w.mail_text(), "bell"), Some(2));
+}
+
+#[test]
+fn a_foreign_or_late_read_cannot_replace_a_future_loads_fact() {
+    let mut w = World::default();
+    for e in [Ev::Open, Ev::Reload, Ev::Settle] { w.apply(&e, &mut 0); }
+    let read = |owner: &str, session| Pending::Observed(Fact { owner: owner.into(), session, count: Some(0) });
+    w.send(vec![read(OWNER, 3), read(OWNER, 1), read("Player-other", 4)]);
+    assert_eq!(w.published(), Some(0));
+    w.apply(&Ev::Reload, &mut 0);
+    w.apply(&Ev::Settle, &mut 0);
+    assert_eq!(w.published(), Some(1));
+}
+
+fn regressions() -> [(u64, Vec<Ev>); 18] {
+    use Ev::*;
+    [
+        (201, vec![Open, Reload, Crash, Settle, Crash, Settle, SeenStale, Now(42), Seen]),
+        (202, vec![Open, Reload, Seen, Fail(Fault::WriteMail), Now(8), Crash, Complete, Seen]),
+        (203, vec![Open, Reload, Seen, Fail(Fault::Ring), Now(7), Complete, Restart]),
+        (204, vec![Open, Reload, Seen, Now(6), Crash, FalseRing, Settle, Seen]),
+        (206, vec![Open, Reload, Fail(Fault::Ring), Now(9), Restart]),
+        (207, vec![Open, Reload, Fail(Fault::Keep), Line(10, true), Crash, Complete, Now(11)]),
+        (208, vec![Open, Reload, Status(1), Line(2, true), Crash, Seen, Seen, Now(3), Reload, Now(4)]),
+        (209, vec![Open, Reload, Status(1), StatusLate(2), Status(1), Now(3), Restart, Reload, Now(4)]),
+        (210, vec![Open, Reload, Status(1), Fail(Fault::Keep), Status(2), Retire, Restart, Reload, Status(3)]),
+        (205, vec![Open, Reload, Crash, Settle, Reload, Settle, SeenStale, Now(42), Seen]),
+        (211, vec![Open, Reload, Now(1), Reload, Settle, Reload, Settle, Reload, Settle]),
+        (212, vec![Open, Reload, Now(1), Reload, Settle, Reload, Settle, Close, Open, Settle]),
+        (213, vec![Open, Reload, Now(53), Reload, Reload, Reload]),
+        (214, vec![Open, Reload, Settle, ReloadDuringMail(SETS), Status(1)]),
+        (215, vec![Open, Reload, Now(1), Reload, Reload, ReloadDuringMail(1), Settle, Now(2)]),
+        (216, vec![Open, Reload, Now(1), Reload, Reload, Settle, Reload, Now(2)]),
+        (217, vec![Open, Reload, Settle, ReloadDuringMail(SETS), Fail(Fault::Ring), Now(1), Restart, Now(2)]),
+        (218, vec![Open, Reload, Now(1), Reload, Fail(Fault::WriteMail), Now(2), Reload, Fail(Fault::WriteMail), Now(3), Reload, Restart, Now(4)]),
+    ]
+}
+
+#[test]
+fn early_poll_on_reuse() {
+    let errors: Vec<_> = regressions().into_iter()
+        .flat_map(|(seed, events)| run(&events).0.into_iter().map(move |error| (seed, error)))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn a_late_prefix_wakes_both_sides_of_the_capture_even_at_capacity() {
+    for extent in [1, SLOTS] {
+        capture(extent, false);
+        capture(extent, true);
+    }
+}
+
+fn capture(extent: u32, take: bool) -> Vec<Step> {
+    use Ev::*;
+    let mut w = World::default();
+    for event in [Open, Reload, Settle] { w.apply(&event, &mut 0); }
+    // A single replacement can publish several committed writes together.
+    for id in 1..extent {
+        w.apply(&Fail(Fault::WriteMail), &mut 0);
+        w.apply(&Status(id), &mut 0);
+    }
+    let publication = |w: &World| {
+        let mail = w.mail_text();
+        (field(&mail, "session").unwrap(), field(&mail, "bell").unwrap())
+    };
+    let boot = publication(&w);
+    w.apply(&ReloadDuringMail(SETS), &mut 0);
+    // Split the send from its poll so the strip can be sampled in between.
+    let rev = w.next_revision();
+    w.status(extent, rev);
+    let load = w.session_now();
+    assert_eq!(load.number(), boot.0 + SETS);
+    assert_eq!(w.slots, 0);
+    let first = w.set;
+    assert!(w.rung.contains(&(first, 1)));
+    let visible = |w: &World| (w.session_now(), w.inbox.clone(), w.mail.clone(), w.rung.clone());
+    let before = visible(&w);
+
+    // The same captured frame can reach the sender on either side of this
+    // slot. Only Link knows which publication it has now loaded.
+    if take {
+        w.poll(false);
+        assert!(matches!(w.trace.last(), Some(Step::Slot { slot: 1, due: 1, false_ring: false, read: None, .. })));
+        assert_ne!(first, w.set);
+        w.poll(false);
+        assert_eq!(w.slots, 1);
+    }
+    assert_eq!(before, visible(&w));
+    let loaded = publication(&w);
+    assert_eq!(loaded.0, boot.0);
+    assert_eq!((boot.1, loaded.1), (0, u64::from(extent)));
+    w.apply(&Now(1), &mut 0);
+    assert_eq!(w.read, Some(1));
+    assert_eq!(w.slots, 1 + u32::from(take));
+    assert_ne!(first, w.set);
+    assert!(w.rung.contains(&(first, 1)) && w.rung.contains(&(w.set, 1)));
+    assert!(w.violations.is_empty(), "{:?}", w.violations);
+    w.drain();
+    w.trace
+}
+
+#[test]
+fn early_logout_clears_idle_sets() {
+    let mut w = World::default();
+    for event in [Ev::Open, Ev::Reload, Ev::Now(1), Ev::Close, Ev::Settle] { w.apply(&event, &mut 0); }
+    assert!(w.rung.is_empty(), "{:?}", w.rung);
+}
+
+fn before_watch(reloaded: bool, admit: impl FnOnce()) -> World {
+    let mut w = World::default();
+    for event in [Ev::Open, Ev::Reload, Ev::Settle] { w.apply(&event, &mut 0); }
+    let watched = reloaded.then(|| w.session_now());
+    if reloaded { w.apply(&Ev::Reload, &mut 0); }
+    let live = w.session_now();
+    let batch = crate::session::before_watch(watched, move || Some(live.clone()), || {
+        admit();
+        std::mem::take(&mut super::queue().waiting)
+    });
+    w.outstanding.extend(1..=batch.iter().filter(|p| matches!(p, Pending::Event(..))).count() as u32);
+    w.send(batch);
+    w
+}
+
+#[test]
+fn early_settings_answer_and_receipt() {
+    let w = before_watch(true, || {
+        super::answer(Msg::new("answer"), vec![("status", Msg::new("status"), 1)]);
+        super::send(&crate::message::read("request"));
+    });
+    assert!(w.mail_text().contains("kind = \"answer\"") && w.mail_text().contains("kind = \"read\""), "{:?}", w.trace);
+}
+
+#[test]
+fn early_action() {
+    let w = before_watch(true, || {
+        let mut line = Line::new("", "claude", "reply").steps(Some(Msg::new("macro")));
+        line.n = 1;
+        super::numbered(line);
+    });
+    assert!(w.withheld.is_empty() && w.mail_text().contains("andThen"), "withheld {:?}", w.withheld);
+}
+
+#[test]
+fn early_takeover_line() {
+    let w = before_watch(false, || super::send(&Line::new("", "error", "recovered").msg(false)));
+    assert!(w.mail_text().contains("recovered"), "{}", w.mail_text());
+}
+
+#[test]
+fn delayed_observation_preserves_new_process_events() {
+    let mail = last_mail(&run(&regressions()[0].1).1);
+    assert!(mail.contains("\"m42\""), "{mail}");
+}
+
+#[test]
+fn failed_publication_cannot_follow_a_crash() {
+    let mail = last_mail(&run(&regressions()[1].1).1);
+    assert!(!mail.contains("\"m8\""), "{mail}");
+}
+
+#[test]
+fn takeover_repairs_even_the_last_available_bell() {
+    let mut w = World::default();
+    for event in [Ev::Open, Ev::Reload, Ev::Burst(SLOTS-1), Ev::Fail(Fault::Ring), Ev::Now(7)] {
+        w.apply(&event, &mut 0);
+    }
+    assert_eq!(field(&w.mail_text(), "bell"), Some(SLOTS.into()));
+    assert!(!w.rung.contains(&(w.set, SLOTS)));
+    w.apply(&Ev::Restart, &mut 0);
+    assert!(w.rung.contains(&(w.set, SLOTS)));
+    assert_eq!(w.mail_text().matches("\"m7\"").count(), 1);
+}
+
+#[test]
+fn a_failed_admission_cannot_carry_an_action_into_another_process() {
+    let mut w = World::default();
+    for event in [Ev::Open, Ev::Reload, Ev::Fail(Fault::Keep), Ev::Line(8, true), Ev::Crash, Ev::Now(9)] {
+        w.apply(&event, &mut 0);
+    }
+    assert_eq!(w.withheld, [1]);
+    let mail = w.mail_text();
+    assert!(mail.contains("\"m8\"") && mail.contains("\"m9\"") && !mail.contains("\"a8\""), "{mail}");
+}
+
+#[test]
+fn idle_last_ring_is_completed() {
+    let mut world = World::default();
+    for event in &regressions()[2].1 { world.apply(event, &mut 0); }
+    let n = field(&world.mail_text(), "bell").unwrap() as u32;
+    assert_eq!(n, 1);
+    assert!(world.rung.contains(&(world.set, n)), "bell {n} missing from {:?}", world.rung);
+}
+
+#[test]
+fn equal_content_advances_order_without_spending_a_bell() {
+    let mut w = World::default();
+    for e in [Ev::Open, Ev::Reload, Ev::Seen, Ev::Status(1)] { w.apply(&e, &mut 0); }
+    let n = field(&w.mail_text(), "bell");
+    w.apply(&Ev::StatusLate(2), &mut 0);
+    w.apply(&Ev::Status(1), &mut 0);
+    assert!(w.mail_text().contains("\"s1\""), "{}", w.mail_text());
+    assert_eq!(field(&w.mail_text(), "bell"), n);
+    assert_eq!(w.inbox.unwrap().revision(), 3);
+}
+
+#[test]
+fn a_superseded_hold_writes_neither_file() {
+    let mut w = World::default();
+    for e in [Ev::Open, Ev::Reload, Ev::Status(1), Ev::Status(2), Ev::Fail(Fault::Keep)] {
+        w.apply(&e, &mut 0);
+    }
+    let before = w.trace.len();
+    w.status(1, 1);
+    assert!(w.faults.contains(&Fault::Keep));
+    assert_eq!(before, w.trace.len());
+    assert!(w.retry.is_empty());
+}
+
+#[test]
+fn retirement_wins_over_an_earlier_value_in_the_same_batch() {
+    let mut w = World::default();
+    w.apply(&Ev::Open, &mut 0);
+    w.apply(&Ev::Reload, &mut 0);
+    w.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", "s1")), 1),
+        Pending::Hold("status".into(), None, 2)]);
+    assert!(!w.mail_text().contains("\"s1\""), "{}", w.mail_text());
+}
+
+/// The gate's fixed histories.
+const SEEDS: u64 = 200;
+const EVENTS: usize = 60;
+const BURST_EVERY: u64 = 100;
+
+#[test]
+fn the_channel_holds_its_properties_over_seeded_histories() {
+    let mut found: BTreeMap<String, (u64, Vec<Ev>)> = BTreeMap::new();
+    let dir = std::env::var_os("WC_HARNESS_TRACE").map(std::path::PathBuf::from);
+    if let Some(dir) = &dir { std::fs::create_dir_all(dir).unwrap(); }
+    for (seed, events) in histories() {
+        let (violations, trace) = run(&events);
+        for violation in violations {
+            found.entry(property(&violation).to_string()).or_insert((seed, events.clone()));
+        }
+        if let Some(dir) = &dir {
+            std::fs::write(dir.join(format!("seed-{seed}.json")), trace_json(&trace).to_string()).unwrap();
+        }
+    }
+    if let Some((prop, (seed, events))) = found.first_key_value() {
+        let shown = shrink(events.clone(), prop);
+        let said = run(&shown).0.into_iter().find(|v| property(v) == prop).unwrap();
+        panic!("{prop} (seed {seed}): {said} {shown:?}");
+    }
+}

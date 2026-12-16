@@ -24,8 +24,7 @@ function WC.AuctionLasts(key, length)
 	if length then lasts[key] = length end
 	return lasts[key]
 end
--- the player's own marks this visit, kind -> "hold" (Hold back in the row's menu) or "post"
--- (cross on a held row: moved up to post, never posted by that press); a blocked kind stays blocked
+-- Holding or restoring a kind changes its action in place. Neither press posts it.
 local marks = {}
 function WC.AuctionMark(key, how)
 	marks[key] = how
@@ -37,16 +36,14 @@ function WC.AuctionAsking(key, each)
 end
 
 local M = WC.Module("AuctionPost")
-M:On("AUCTION_POST_ENDED", function(link, ok, post)
+M:On("AUCTION_POST_ENDED", function(post)
+	if post.how ~= "created" and post.how ~= "failed" then return end
 	local price = WC.Use("price")
-	local key = price and price.kind(link)
+	local key = price and price.kind(post.link)
 	if not key then return end
-	post = post or (WC.Trade and WC.Trade.Posted and WC.Trade.Posted())
-	local q = post and post.units or nil
-	local each = post and post.each or nil
-	if not ok and post and post.quiet and post.how == "failed" then failed[key] = true end
+	if post.quiet and post.how == "failed" then failed[key] = true end
 	seen[key] = nil
-	visit[#visit + 1] = { link = link, q = q, each = each, ok = ok and true or false }
+	visit[#visit + 1] = { link = post.link, q = post.units, each = post.each, ok = post.how == "created" }
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
@@ -190,21 +187,13 @@ function WC.AuctionPlan()
 		else
 			e.post = true
 		end
-	end
-	for _, e in ipairs(plan) do
 		if marks[e.key] == "hold" and e.post then
 			e.post, e.why, e.held = false, "held by you", true
 		elseif marks[e.key] == "post" and not e.post and not e.blocked and not e.checking and not e.failed and not e.unpriced then
 			e.post, e.why = true, nil
 		end
 	end
-	table.sort(plan, function(a, b)
-		if a.post ~= b.post then return a.post == true end
-		if a.worth ~= b.worth then return a.worth == true end
-		local va, vb = (asking[a.key] or a.p or 0) * a.q, (asking[b.key] or b.p or 0) * b.q
-		if va ~= vb then return va > vb end
-		return (a.name or a.key) < (b.name or b.key)
-	end)
+	-- First eligible bag slot fixes each kind's position through price and status changes.
 	return plan
 end
 
