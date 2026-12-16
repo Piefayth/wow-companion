@@ -37,6 +37,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         thread::Builder::new().name(name.into()).spawn(work)
             .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
     })?;
+    if !agents { crate::channel::release("usage"); }
     if let Err(err) = ledger::apply_modules(&addons) {
         post(&addons, Line::new("", "error", &format!("Committed module files are still pending: {err}")));
     }

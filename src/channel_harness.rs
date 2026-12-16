@@ -253,7 +253,7 @@ impl World {
             Ev::Status(id) => {
                 let rev = self.next_revision();
                 self.trace.push(Step::Held(*id));
-                self.send(vec![Pending::Hold("status".into(), Msg::new("status").text("text", &format!("s{id}")), rev)]);
+                self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev)]);
             }
             Ev::StatusLate(id) => {
                 let rev = self.next_revision();
@@ -265,7 +265,7 @@ impl World {
                 self.admit(*id, "answer");
                 let rev = self.next_revision();
                 self.send(vec![
-                    Pending::Hold("status".into(), Msg::new("status").text("text", &format!("s{id}")), rev),
+                    Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev),
                     Pending::Now(Msg::new("answer").text("text", &format!("n{id}")).text("after", &format!("s{id}"))),
                 ]);
             }
@@ -309,7 +309,10 @@ impl World {
                     self.send(vec![Pending::Stamp(load)]);
                 }
             }
-            Ev::Retire => self.send(vec![Pending::Retire("status".into())]),
+            Ev::Retire => {
+                let rev = self.next_revision();
+                self.send(vec![Pending::Hold("status".into(), None, rev)]);
+            }
             Ev::Restart => {
                 self.late = None;
                 self.revision = self.inbox.as_ref().map_or(0, Writes::revision);
@@ -325,7 +328,7 @@ impl World {
             }
         }
         if let Some((id, rev)) = late {
-            self.send(vec![Pending::Hold("status".into(), Msg::new("status").text("text", &format!("s{id}")), rev)]);
+            self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev)]);
         }
         self.clock += 1;
     }
@@ -605,7 +608,7 @@ fn a_restarted_companion_numbers_past_a_retired_key() {
     let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::Status(1), Ev::Status(2), Ev::Retire, Ev::Restart, Ev::Status(3)];
     let (violations, trace) = run(&history);
     assert!(violations.is_empty(), "{violations:?}");
-    assert!(last_mail(&trace).contains("v = 3,"), "{}", last_mail(&trace));
+    assert!(last_mail(&trace).contains("v = 4,"), "{}", last_mail(&trace));
 }
 
 #[test]
@@ -705,8 +708,8 @@ fn retirement_wins_over_an_earlier_value_in_the_same_batch() {
     let mut w = World::default();
     w.apply(&Ev::Open, &mut 0);
     w.apply(&Ev::Reload, &mut 0);
-    w.send(vec![Pending::Hold("status".into(), Msg::new("status").text("text", "s1"), 1),
-        Pending::Retire("status".into())]);
+    w.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", "s1")), 1),
+        Pending::Hold("status".into(), None, 2)]);
     assert!(!w.mail_text().contains("\"s1\""), "{}", w.mail_text());
 }
 

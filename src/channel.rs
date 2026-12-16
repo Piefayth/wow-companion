@@ -32,11 +32,7 @@ enum Pending {
     Line(Line),
     Now(Msg),
     Progress(Summary),
-    /// State (`hold`): a key's value with its owner's revision; the inbox keeps
-    /// the highest.
-    Hold(String, Msg, u64),
-    /// A held key gone (`release`).
-    Retire(String),
+    Hold(String, Option<Msg>, u64),
     /// A load of the game named in the corner (`stamp`): its writes are stamped
     /// for it, answered with a write.
     Stamp(Named),
@@ -46,16 +42,16 @@ impl Pending {
     fn msg(&self) -> Msg {
         match self {
             Pending::Line(line) => line.msg(true),
-            Pending::Now(msg) | Pending::Hold(_, msg, _) => msg.clone(),
+            Pending::Now(msg) | Pending::Hold(_, Some(msg), _) => msg.clone(),
             Pending::Progress(s) => s.message(),
-            Pending::Retire(key) => Msg::new("retire").text("key", key),
+            Pending::Hold(key, None, _) => Msg::new("retire").text("key", key),
             Pending::Stamp(load) => Msg::new("stamp").int("session", load.session).int("name", load.name),
         }
     }
 
     /// A message the game applies as it arrives: not a held value, not the opening.
     fn event(&self) -> bool {
-        !matches!(self, Pending::Hold(..) | Pending::Retire(_) | Pending::Stamp(_))
+        !matches!(self, Pending::Hold(..) | Pending::Stamp(_))
     }
 
     fn progress_of(&self) -> Option<u64> {
@@ -193,12 +189,12 @@ pub(crate) fn revision() -> u64 {
 /// Through the sender: off the caller's thread, drained at a handover, kept
 /// while the game is closed.
 pub(crate) fn hold(key: &str, msg: Msg, rev: u64) {
-    enqueue(Pending::Hold(key.to_string(), msg, rev));
+    enqueue(Pending::Hold(key.to_string(), Some(msg), rev));
 }
 
 /// `key` is no longer held: the game's next load has no value for it.
 pub(crate) fn release(key: &str) {
-    enqueue(Pending::Retire(key.to_string()));
+    enqueue(Pending::Hold(key.to_string(), None, revision()));
 }
 
 /// The corner names a load (strip::serve): the inbox is stamped for it, by
@@ -215,7 +211,7 @@ pub(crate) fn answer(msg: Msg, state: Vec<(&str, Msg, u64)>) {
     let mut queue = queue();
     if queue.closed { return }
     for (key, value, rev) in state {
-        queue.waiting.push(Pending::Hold(key.to_string(), value, rev));
+        queue.waiting.push(Pending::Hold(key.to_string(), Some(value), rev));
     }
     queue.waiting.push(Pending::Now(msg));
     MOVED.notify_all();
@@ -358,22 +354,15 @@ fn sender(addons: &Path, allow: fn(&Msg) -> bool) {
 /// one request, only the newest stays. Order is kept.
 fn supersede(batch: Vec<Pending>) -> Vec<Pending> {
     let mut newest: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
-    let mut held: std::collections::HashMap<String, (usize, u64)> = std::collections::HashMap::new();
     for (at, item) in batch.iter().enumerate() {
         if let Some(job) = item.progress_of() {
             newest.insert(job, at);
-        }
-        // the highest revision of each key, wherever it sits in the batch
-        if let Pending::Hold(key, _, rev) = item
-            && held.get(key).is_none_or(|&(_, best)| *rev > best) {
-            held.insert(key.clone(), (at, *rev));
         }
     }
     batch
         .into_iter()
         .enumerate()
         .filter(|(at, item)| item.progress_of().is_none_or(|job| newest.get(&job) == Some(at)))
-        .filter(|(at, item)| match item { Pending::Hold(key, ..) => held.get(key).map(|&(i, _)| i) == Some(*at), _ => true })
         .map(|(_, item)| item)
         .collect()
 }
@@ -383,7 +372,6 @@ fn inbox_batch(batch: &[Pending]) -> crate::inbox::Batch {
     crate::inbox::Batch {
         messages: batch.iter().filter(|item| item.event()).map(Pending::msg).collect(),
         holds: batch.iter().filter_map(|item| match item { Pending::Hold(key, msg, rev) => Some((key.clone(), msg.clone(), *rev)), _ => None }).collect(),
-        retire: batch.iter().filter_map(|item| match item { Pending::Retire(key) => Some(key.clone()), _ => None }).collect(),
         stamp: batch.iter().rev().find_map(|item| match item { Pending::Stamp(load) => Some(*load), _ => None }),
     }
 }
@@ -401,7 +389,7 @@ fn set_aside(io: &mut impl Io, items: Vec<Pending>, why: &str) {
                     io.withheld(&line.slot, line.n, &format!("did not run because {why}"));
                 }
             }
-            Pending::Hold(..) | Pending::Retire(_) => {}
+            Pending::Hold(..) => {}
             Pending::Stamp(load) => println!("  load {} of session {} not stamped ({why})", load.name, load.session),
             item => println!("  not sent ({why}): {}", item.msg().lua().chars().take(120).collect::<String>()),
         }

@@ -205,7 +205,7 @@ fn conversations(settings: Msg, file: &Settings, roster: &Roster, fallback: &str
 }
 
 /// Sent on connection, when settings or inputs change, and in reply to edits.
-pub(crate) fn status(mic: bool, mics: &[voice::Input]) -> Msg {
+fn status(mic: bool, mics: &[voice::Input]) -> Msg {
     let running = now();
     let mut settings = Msg::table();
     for (key, bound) in &running.keys {
@@ -229,20 +229,15 @@ pub(crate) fn status(mic: bool, mics: &[voice::Input]) -> Msg {
     Msg::new("status").flag("mic", mic).msg("settings", settings)
 }
 
-/// `status` and its revision, made together under one lock: a status read
-/// earlier is never numbered after one read later, whichever thread made it
-/// (the heartbeat, an answer) and whatever order they travel in.
-pub(crate) fn snapshot(mic: bool, mics: &[voice::Input]) -> (Msg, u64) {
-    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = MAKING.lock().unwrap_or_else(|p| p.into_inner());
-    let msg = status(mic, mics);
-    (msg, crate::channel::revision())
-}
-
-/// `status` as it stands now, numbered: the state an answer holds before it
-/// (requests.rs).
+/// Serialize sampling (including device enumeration) and revision assignment.
 pub(crate) fn current() -> (Msg, u64) {
-    snapshot(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
+    static LAST: std::sync::Mutex<Option<(Msg, u64)>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    let msg = status(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names());
+    if let Some((previous, v)) = last.as_ref() && *previous == msg { return (msg, *v) }
+    let v = crate::channel::revision();
+    *last = Some((msg.clone(), v));
+    (msg, v)
 }
 
 /// The answer saying what went wrong in the row of `key`: `bind` or `set`.

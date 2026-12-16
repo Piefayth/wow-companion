@@ -122,36 +122,26 @@ pub(crate) struct Writes {
     /// every later send buzzed it again).
     #[serde(default)]
     alerted: bool,
-    /// State (`hold`): the newest value of each key (the settings page's
-    /// status, the usage footer), numbered by its owner's revision, kept across sessions
-    /// and carried in Mail.lua at every load and every slot until a newer value
-    /// replaces it, so no sender tracks whether the game has it.
+    /// Every key keeps its winning revision, including a retired key.
     #[serde(default)]
-    state: std::collections::BTreeMap<String, Held>,
+    held: std::collections::BTreeMap<String, Held>,
     /// The game's load these writes are for, as its corner named it (`send_with`):
     /// the game applies only writes stamped with its own load, so a dead
     /// process's writes never run in a relaunched game, however the race with
     /// the PC's settle goes (F11). None until the PC has seen this session's load.
     #[serde(default)]
     load: Option<String>,
-    /// The highest revision ever held (`hold`), kept when its key is retired:
-    /// a starting companion numbers past it (channel::revision), so its values
-    /// are newer than every one a game still open has applied.
-    #[serde(default)]
-    revision: u64,
 }
 
-/// A held value: its number and its Lua message.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Held {
+struct Held {
     v: u64,
-    lua: String,
+    lua: Option<String>,
 }
 
 impl Writes {
-    /// The highest revision ever held (`revision`).
     pub(crate) fn revision(&self) -> u64 {
-        self.revision
+        self.held.values().map(|h| h.v).max().unwrap_or(0)
     }
 
     /// The writes for `key`, numbered `number`, from those kept: the same
@@ -166,23 +156,31 @@ impl Writes {
             Some(writes) if writes.session.account.is_none() || writes.session.account == key.account => {
                 // the held state outlives the session; its writes do not
                 let count = if writes.session.number == key.number { writes.writes.len() } else { 0 };
-                Writes { session: key, writes: vec![Vec::new(); count], state: writes.state, revision: writes.revision, ..Writes::default() }
+                Writes { session: key, writes: vec![Vec::new(); count], held: writes.held, ..Writes::default() }
             }
             _ => Writes { session: key, ..Writes::default() },
         }
     }
 
-    /// Hold `lua` as `key`'s value at its owner's revision `rev`
-    /// (channel::revision): kept only when newer than what is held, so a value
-    /// made earlier never replaces one made later. True when what the game
-    /// would read changed.
-    fn hold(&mut self, key: &str, lua: String, rev: u64) -> bool {
-        self.revision = self.revision.max(rev);
-        match self.state.get_mut(key) {
-            Some(held) if held.v >= rev => false,
-            Some(held) if held.lua == lua => { held.v = rev; false }
-            _ => { self.state.insert(key.to_string(), Held { v: rev, lua }); true }
+    /// Reduce once against the durable winner. Only the final change in
+    /// visible content needs a slot, even if several versions arrived together.
+    fn reduce(&mut self, changes: &[(String, Option<Msg>, u64)]) -> io::Result<bool> {
+        let mut before = std::collections::BTreeMap::new();
+        for (key, value, v) in changes {
+            if !(1..1 << 53).contains(v) {
+                return Err(io::Error::other("held revision outside Lua's exact range"));
+            }
+            let was = self.held.get(key);
+            if was.is_some_and(|old| old.v > *v) { continue }
+            let lua = value.as_ref().map(Msg::lua);
+            if let Some(old) = was.filter(|old| old.v == *v) {
+                if old.lua != lua { return Err(io::Error::other("conflicting values for one revision")); }
+                continue;
+            }
+            before.entry(key).or_insert_with(|| was.and_then(|old| old.lua.clone()));
+            self.held.insert(key.clone(), Held { v: *v, lua });
         }
+        Ok(before.into_iter().any(|(key, old)| self.held[key].lua != old))
     }
 
     /// Add a batch as the next write, at unix second `now`, and return its
@@ -252,7 +250,8 @@ impl Writes {
             self.session.number,
             self.writes.len(),
             list(writes),
-            list(self.state.iter().map(|(key, held)| format!("{{ key = {}, v = {}, msg = {} }}", message::lua_string(key), held.v, held.lua)).collect()),
+            list(self.held.iter().map(|(key, held)| format!("{{ key = {}, v = {}, msg = {} }}",
+                message::lua_string(key), held.v, held.lua.as_deref().unwrap_or("false"))).collect()),
             list(lines.iter().map(Msg::lua).collect()),
             list(jobs.iter().map(Msg::lua).collect()),
         )
@@ -278,7 +277,8 @@ fn kept(path: &Path) -> io::Result<Option<Writes>> {
 }
 
 fn validate(path: &Path, writes: &Writes) -> io::Result<()> {
-    if writes.session.number == 0 || writes.writes.len() > SLOTS as usize
+    if !(1..1 << 53).contains(&writes.session.number) || writes.held.values().any(|h| !(1..1 << 53).contains(&h.v))
+        || writes.writes.len() > SLOTS as usize
         || writes.asks.values().any(|n| *n == 0 || *n as usize > writes.writes.len())
         || writes.actions.iter().any(|(_, n)| *n == 0)
     {
@@ -469,9 +469,7 @@ pub(crate) struct Batch {
     /// Events, in order: each applied once, in this session or never.
     pub(crate) messages: Vec<Msg>,
     /// State: each key's value with its owner's revision.
-    pub(crate) holds: Vec<(String, Msg, u64)>,
-    /// Held keys gone.
-    pub(crate) retire: Vec<String>,
+    pub(crate) holds: Vec<(String, Option<Msg>, u64)>,
     /// A load the corner named (channel::stamp).
     pub(crate) stamp: Option<crate::cells::Named>,
 }
@@ -492,8 +490,7 @@ pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool
     let mut writes = settled(io, &session, old).map_err(Refused::Later)?;
     let before = writes.clone();
     let now = io.now();
-    let retired = batch.retire.iter().fold(false, |any, key| writes.state.remove(key).is_some() | any);
-    let held = batch.holds.iter().fold(retired, |any, (key, msg, rev)| writes.hold(key, msg.lua(), *rev) | any);
+    let held = writes.reduce(&batch.holds).map_err(Refused::Never)?;
     // a load the corner named: this session's (a reload's last frame, or another
     // client, names another), not yet stamped, its writes stamped for it, and
     // what another load of the same number left dropped (a dead process's: a
@@ -514,7 +511,7 @@ pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool
     let full = writes.writes.len() as u32 >= SLOTS;
     let closed = session.game.is_none();
     if session.account.is_none() || full || closed || !(events || held) {
-        if held {
+        if writes != before {
             // kept for the game's next slot or load; the record never holds
             // what the inbox does not
             let (lines, jobs) = io.mail();
@@ -1051,6 +1048,23 @@ mod tests {
         writes.add(&[], 0);
         let back = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();
         assert_eq!(back, writes);
+    }
+
+    #[test]
+    fn retired_versions_survive_restart_and_inconsistent_history_is_rejected() {
+        let mut w = sent_in(&session(7, Some(1)), 0);
+        assert!(!w.reduce(&[("k".into(), None, 3)]).unwrap());
+        let mut w: Writes = serde_json::from_value(serde_json::to_value(w).unwrap()).unwrap();
+        assert!(!w.reduce(&[("k".into(), Some(Msg::new("usage")), 2)]).unwrap());
+        assert_eq!(w.revision(), 3);
+        assert!(w.reduce(&[("k".into(), Some(Msg::new("usage")), 3)]).is_err());
+        let mut bad = serde_json::to_value(&w).unwrap();
+        bad["state"] = serde_json::json!({"k":{"v":2,"lua":"{}"}});
+        assert!(serde_json::from_value::<Writes>(bad).is_err());
+        for bad in [0, 1 << 53] {
+            w.held.get_mut("k").unwrap().v = bad;
+            assert!(validate(Path::new("journal"), &w).is_err());
+        }
     }
 
     #[test]

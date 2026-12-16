@@ -10,7 +10,6 @@
 //! The bells follow bells.rs: `ring` and `silence`, never deleted.
 
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
     thread,
@@ -34,14 +33,8 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
     thread::spawn(move || {
         let [a, b] = bells(&addons);
         let mut on_a = true;
-        // the mic state, settings and mics last held as `status` (the settings
-        // count up as the voice loop takes a change): channel::hold keeps it, and
-        // the game reads it at every load and slot, so nothing here knows or asks
-        // whether the game has it
-        let mut held = None;
-        // the mics are looked up at each beat (listing them is slow)
-        let mut mics = Vec::new();
-        let mut settings_mtime = None;
+        let mut sampled = None;
+        let mut last = None;
         let mut beat_at = Instant::now();
         loop {
             // nothing until this copy has taken over (the ledger, the channel)
@@ -51,16 +44,14 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
                 continue;
             }
             let beat = Instant::now() >= beat_at;
-            if beat {
-                mics = wow_companion_voice::input_names();
-                settings_mtime = wow_companion_settings::Settings::path()
-                    .and_then(|path| fs::metadata(path).ok()?.modified().ok());
-            }
-            let now = (!wow_companion_voice::MIC_GONE.load(Ordering::Relaxed), wow_companion_voice::APPLIED.load(Ordering::SeqCst), mics.clone(), settings_mtime);
-            if held.as_ref() != Some(&now) {
-                let (status, rev) = crate::settings_page::snapshot(now.0, &now.2);
-                crate::channel::hold("status", status, rev);
-                held = Some(now);
+            let now = (wow_companion_voice::MIC_GONE.load(Ordering::Relaxed), wow_companion_voice::APPLIED.load(Ordering::SeqCst));
+            if beat || sampled != Some(now) {
+                let (status, rev) = crate::settings_page::current();
+                if last != Some(rev) {
+                    crate::channel::hold("status", status, rev);
+                    last = Some(rev);
+                }
+                sampled = Some(now);
             }
             if !beat {
                 thread::sleep(TICK);

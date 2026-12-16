@@ -82,9 +82,6 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     heartbeat::start(addons, ready);
     if agents {
         crate::usage::start(ready);
-    } else {
-        // no agents, no quotas: a snapshot an earlier run held is not shown
-        crate::channel::release("usage");
     }
     // the same conversation as before a restart: it remembers what you were doing
     let mut main = agent::Session::resumed();
