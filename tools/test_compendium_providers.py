@@ -139,6 +139,34 @@ def postings():
     """)
 
 
+def reference_answers():
+    """Only an unseen vendor can use the baseline repair claim."""
+    lua, _ = setup(17, chunks=[])
+    baseline = Path(__file__).resolve().parents[1] / "addon/Compendium_Baseline"
+    for file in ("Data_Init.lua", "Data_npc.lua"):
+        lua.execute((baseline / file).read_bytes())
+    lua.execute("""
+        local C=HarvestChecklist
+        local S,X=C.BookStore,C.BookIndex
+        C.Game.MapInfo=function(m) return {mapID=m,mapType=3,name="Zone "..m} end
+        C.Read()
+        for i=1,100 do TICK(.05,true) if S.known() then break end end
+        local repair=X.pick("repair")
+        local b=C.Claims.BaselineNpc(228)
+        local seen=C.Book.blank(228)
+        seen.windows.merchant=true
+        seen.facts={}
+        assert(X.answers(seen,repair)=="unchecked" and X.serviceHints(seen,b).repair)
+        local row=C.BookListModel.pickRow(seen,repair)
+        assert(row.unchecked and row.why=="? Open its shop" and not row.relation,
+            "a seen vendor's unchecked repair must not become the pack's reference answer")
+        local unseen=C.Book.blank(228)
+        assert(X.answers(unseen,repair)=="no")
+        row=C.BookListModel.pickRow(unseen,repair)
+        assert(row.relation=="baseline_unverified" and not row.unchecked)
+    """)
+
+
 def personal_evidence():
     import luagame
     lua = luagame.runtime()
@@ -190,6 +218,7 @@ def personal_evidence():
 
 
 def main():
+    reference_answers()
     personal_evidence()
     quest_evidence()
     postings()
