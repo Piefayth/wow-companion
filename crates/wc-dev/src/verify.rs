@@ -1,7 +1,7 @@
 //! Plan from the complete suite inventory. Prepare shared inputs once, run independent
 //! checks by descending CPU budget, then give each Cargo invocation the machine alone.
 mod inputs;
-mod suites;
+pub(crate) mod suites;
 #[cfg(test)]
 mod tests;
 

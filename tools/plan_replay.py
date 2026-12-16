@@ -26,7 +26,6 @@ import luagame  # noqa: E402  (contained)
 import game  # noqa: E402
 from pathlib import Path  # noqa: E402
 from harness_arrow import ARROW, game as stand_in  # noqa: E402
-from wowsim.client import _compile_cached  # noqa: E402
 
 ADDON = os.path.join(os.path.dirname(HERE), "addon")
 # Masters a level 40 Horde character of the player's knows (their WowCompanionNavKnown, 2026-12-10)
@@ -56,17 +55,16 @@ FRAMES = 60 * 120  # frames a plan may take before the replay calls it lost (two
 def runtime(fps, walk=None):
     """The runtime, the plan replayed in it; walk: a Walk.lua of another version's in place of the checkout's"""
     lua = luagame.runtime()
-    lua.execute("function _SIM_COMPILE(src, name) local fn, err = loadstring(src, name) return fn, err or '' end")
     stand_in(lua)
     lua.execute(luagame.ENCODING)
     lua.globals().FPS = fps
     travel = os.path.join(ADDON, "WowCompanion_Travel")
     for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
         path = Path(walk if walk and name == "Walk.lua" else os.path.join(travel, name))
-        _compile_cached(lua, path, path.name)()
-    _compile_cached(lua, Path(ARROW), "Arrow.lua")()
+        luagame.execute_file(lua, path, path.name)
+    luagame.execute_file(lua, Path(ARROW), "Arrow.lua")
     lua.execute("WC.Kept = function() return {} end")
-    _compile_cached(lua, Path(ADDON, "WowCompanion", "Background.lua"), "Background.lua")()
+    luagame.execute_file(lua, Path(ADDON, "WowCompanion", "Background.lua"), "Background.lua")
     g = lua.globals()
 
     def load(name):
@@ -74,7 +72,7 @@ def runtime(fps, walk=None):
         folder = Path(ADDON, name)
         for f in sorted(os.listdir(folder)):
             if f.endswith(".lua"):
-                _compile_cached(lua, folder / f, f"{name}/{f}")()
+                luagame.execute_file(lua, folder / f, f"{name}/{f}")
         return True
 
     g.PY_LOAD = load
