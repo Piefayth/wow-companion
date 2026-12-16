@@ -45,6 +45,8 @@ from wowsim.native import ROOT, Session  # noqa: E402
 PROBE = TOOLS / "input_latency.lua"
 SETTLE = 120
 OBSERVE = 120
+# Cold Spells catalogue builds 31,176 entries under Background.lua's 0.2 ms quantum (~184 frames cold, ~54 warm).
+SPELLS_OBSERVE = 2 * OBSERVE
 # Broad single-letter Home search ("f") matches >6,000 entries under Background.lua's 0.2 ms
 # quantum (~598 frames cold, ~577 warm); 6 * OBSERVE = 720 frames (12 s at 60 Hz) lets it settle.
 BROAD_OBSERVE = 6 * OBSERVE
@@ -169,8 +171,8 @@ SCENARIOS = {
     "house.item": ("controller", "counter:buy", TRADE_GOODS + [WAIT, pad("DOWN"), pad("CROSS")], [pad("CROSS")], HOUSE),
     "house.last": ("controller", "counter:buy", CLOTH + [
         WAIT, "local t = WC.AuctionBuying.Tool() t:Move(#t.items - 2)"], [pad("DOWN")], HOUSE),
-    "spells.filter": ("controller", "compendium:spells", [pad("CROSS"), key("ESCAPE")], [pad("RIGHT")], KEYBOARD),
-    "spells.search": ("controller", "compendium:spells", SEARCH, [key("f")], KEYBOARD),
+    "spells.filter": ("controller", "compendium:spells", [pad("CROSS"), key("ESCAPE")], [pad("RIGHT")], KEYBOARD, SPELLS_OBSERVE),
+    "spells.search": ("controller", "compendium:spells", SEARCH, [key("f")], KEYBOARD, SPELLS_OBSERVE),
     "home.search": ("mouse", "compendium:home", [click(ROW % 1), key("ESCAPE"), click(ROW % 1)], [key("f")], "", BROAD_OBSERVE),
 }
 
