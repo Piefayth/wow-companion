@@ -12,7 +12,7 @@ and the arrow; where the player stands (T.Locate) on a deck over the ground; and
   2. footing on a deck over the ground: off the mesh, "no mapped footing here"; an ADT not read yet is read in the
      background (never by a frame), in a fight too, and the way planned there; two floors and no height, Harvest asked once and nothing planned
      before its height, which chooses the floor the walk starts on; a 3 yd hitch on the deck keeps the deck; its edge
-     walked past with no height keeps the deck, not the ground under it; fallen off it, nowhere, then the ground
+     walked past with no height keeps the deck, not the ground under it; fallen off it, the ground (the nearest floor)
   3. the shipped maps: the Durotar approaches and a mounted Orgrimmar trip, and errand 808's crossing, as walks,
      flights and rides of the kinds expected, each ending at its place; from the floor of Orgrimmar's auction house
      (three floors over each other there, no height), a plan from the polygon the arrow stands the player on steers
@@ -143,17 +143,20 @@ assert(PLANS == plans and #Jobs == 0 and ROUTES[#ROUTES].lines[1].kind == "beari
 
 
 def visit_decks():
-    """A place whose own point stands on nothing (the cliff's foot, under its wall) with two visits, one on each side:
-    each settles its own floor, so the decks it may be on are both, whichever visit comes last."""
-    tris = tw.ground(0.0, x1=204) + tw.ground(12.0, x0=204) + tw.wall(204, -20, 556, 0, 12)
+    """A place whose own point stands on nothing (over a hole) with two visits, one on the ground beside it and one on
+    a block 12 yd high beside it: each settles its own floor, so the decks it may be on are both, whichever visit
+    comes last."""
+    hole = lambda x, y: 100 <= x < 120 and 100 <= y < 120
+    tris = tw.ground(0.0, skip=hole) + tw.slab(124, 140, 92, 124, 12.0, 0.0)
     L = tw.game(tw.one(tris), arrow=False)
     L.execute("""
 local T = WC.Travel
 local words = T.UNKNOWN_FLOOR .. ": lower or upper"
-local low, high = {c=1,x=198,y=100,span=12}, {c=1,x=210,y=100,span=12}
+-- (the ground's 16 yd squares leave the hole from 92 to 124)
+local low, high = {c=1,x=88,y=108,span=25}, {c=1,x=128,y=108,span=25}
 for _, visits in ipairs({{low, high}, {high, low}}) do
-    local pin = {c=1,x=204,y=100,key="goal",locationKind="npc",visits=visits}
-    local j = T.Plan({c=1,x=300,y=100,z=12}, pin, nil, {run=7,swim=4.72}, {}, "Horde")
+    local pin = {c=1,x=108,y=108,key="goal",locationKind="npc",visits=visits}
+    local j = T.Plan({c=1,x=135,y=108,z=12}, pin, nil, {run=7,swim=4.72}, {}, "Horde")
     while not j.Step(function() return true end) do end
     local last = j.legs and j.legs[#j.legs]
     assert(last and last.kind == "split" and last.name == words or not j.legs and j.reason == words,
@@ -216,7 +219,7 @@ assert(from[#from].z == 20 and ROUTES[#ROUTES].lines, "the height not the walk's
 local at = T.Locate(1, 115, 120, 20)
 assert(at and T.Locate(1, 118.1, 120, nil, at) and T.Locate(1, 118.1, 120, nil, at).p == at.p, "the hitch lost the deck")
 -- the deck left by its edge, no portal crossed, with no height: still the deck, never the ground under its edge (the
--- only polygon holding the point); fallen off (further than OFF from the deck), nowhere at its height, then the ground
+-- only polygon holding the point); fallen off (further than OFF from the deck), the ground, the floor nearest its height
 local function deck(q) return q and T.Locate(1, 120, 120, 20).p == q.p end
 local edge = at
 for i = 1, 60 do
@@ -224,10 +227,8 @@ for i = 1, 60 do
     assert(deck(n), "the deck's edge stood on the ground under it at " .. (138 + i * .05))
     edge = n
 end
-local fell, why = T.Locate(1, 144, 120, nil, edge)
-assert(not fell and why == "nowhere", "fallen off the deck: " .. tostring(why))
-local landed = T.Locate(1, 144, 120)
-assert(landed and not deck(landed), "landed: not the ground")
+local landed, why = T.Locate(1, 144, 120, nil, edge)
+assert(landed and not deck(landed), "fallen off the deck, not the ground: " .. tostring(why))
 Harvest = nil
 PROVIDED.release()
 """)

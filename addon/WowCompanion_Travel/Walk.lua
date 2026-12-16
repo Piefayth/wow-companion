@@ -237,7 +237,7 @@ function T.WalkMaps(inst)
 			if got then
 				local of, at = {}, 1
 				while got and at <= #got do
-					local key, n = u16(got, at), byte(got, at + 2)
+					local key, n = byte(got, at) + byte(got, at + 1) * 256, byte(got, at + 2)
 					if not n or at + 2 + n > #got then got = nil break end
 					local parts = {}
 					for i = 1, n do parts[i] = byte(got, at + 2 + i) end
