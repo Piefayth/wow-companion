@@ -401,7 +401,13 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
 
 - **One inbox** (`src/inbox.rs`, original trial in `docs/proposals/reliable-channel.md`). The game reads
   the mailbox's `Mail.lua` at every load. It holds every batch sent this session as a numbered
-  write, and the ledger's unsaved lines and jobs. A write keeps its number but not what the game
+  write, the ledger's unsaved lines and jobs, and **held state** (`channel::hold`: the newest
+  value per key, such as the settings page's status and the usage footer, applied newest-only at
+  every load and slot, so no producer tracks delivery; a settings answer is its own message,
+  sent after the status it depends on). Each UI load **says hello** over the strip with a name of
+  its own; the PC stamps the inbox for that load (`inbox::hello`) and the game runs writes only
+  from an inbox stamped for it, so a crashed process's writes never run again. `src/channel_harness.rs`
+  and `tools/test_channel_replay.py` hold these promises over random histories. A write keeps its number but not what the game
   will never read again: what a newer message outdates, a message past its due, and every write
   up to an ask whose strip answer the PC has read. The PC replaces it whole at every send and
   ledger change (written beside, renamed over): the game reports an empty or half-written Lua

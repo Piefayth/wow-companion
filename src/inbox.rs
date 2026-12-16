@@ -4,7 +4,14 @@
 //!
 //! It holds all the game may not have applied: every batch sent this session as
 //! a numbered write, steps included, and every conversation line the game has
-//! not saved and every request's state (the ledger, src/ledger.rs). A write
+//! not saved and every request's state (the ledger, src/ledger.rs). Beside those
+//! events it holds state (`Batch::holds`, channel::hold): the newest value of
+//! each key (the settings page's status, the usage footer), numbered, kept
+//! across sessions and applied by the game at every load and slot, newest only,
+//! so nothing that holds one tracks whether the game has it. And it is stamped
+//! with the game's load (`hello`): each load names itself, the PC stamps the
+//! writes for it, and the game runs writes only from an inbox stamped for its
+//! own load, so a dead process's writes never run in a relaunched game. A write
 //! keeps its number for the session but not what the game will never read
 //! again (`Writes::add`): a message a newer one outdates (a progress line, the
 //! last dev_load), one past its due, and every message up to an ask the game

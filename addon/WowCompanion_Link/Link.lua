@@ -870,9 +870,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		set = db.loads % 3
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		-- the first only, after every addon's PLAYER_LOGIN (the Agent's window is
-		-- built and refilled by then): the inbox (the mailbox's Mail.lua,
-		-- src/inbox.rs), its lines (every one the game has not saved yet) applied
-		-- as a write's; then the bells, polled until the session ends
+		-- built and refilled by then): this load named and its hello said (the PC
+		-- stamps the inbox for it); the inbox (the mailbox's Mail.lua,
+		-- src/inbox.rs): its held state, then its lines (every one the game has not
+		-- saved yet) applied as a write's; then the bells, polled until the session
+		-- ends, past the ones already rung while the inbox is not stamped for this load
 		local mail = ourMail(WowCompanion_Mail) and WowCompanion_Mail
 		if not WowCompanionLinkDB.mailOwner then
 			WowCompanionLinkDB.mailOwner = UnitGUID("player")
