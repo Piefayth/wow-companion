@@ -108,7 +108,10 @@ as Recast's own limits are, then the meshes), in pieces the map's `details` dire
 old maps; a part at most 384 KiB (`pack.rs`'s FILE: its load cannot be cut and is held under a frame's 8 ms slice,
 measured 2026-12-10). The map's `parts` directory is a uint16 an ADT key (its tile's part, 0 for none) and `details`
 each ADT's uint16 key, uint16 piece count and a uint16 part a piece; piece i of ADT key is `detail[i * 4096 + key]`
-(`pack.rs`'s `piece_id`). `wc-nav pack <map>` prints the addons, `--measure` the parts and bytes without writing.
+(`pack.rs`'s `piece_id`). `wc-nav pack <map>` prints the addons, `--measure` the parts and bytes without writing;
+`wc-nav held <map>` what a pack's addons hold, `wc-nav floors <map> x y` the polygons over a point, `wc-nav cost` what
+walks load and how long their steps run. Packed 2026-12-16: Eastern Kingdoms 921 addons (316.5 MB), Kalimdor 1,167
+(402.0 MB), Zephras Isle 35 (11.8 MB), against the Python era's 171, 208 and 8.
 
 ## In game (`addon/WowCompanion_Travel/Walk.lua`)
 
