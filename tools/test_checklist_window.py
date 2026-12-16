@@ -2715,6 +2715,10 @@ HARVEST_ON({ kind = "encounter", id = 1084, difficulty = 1, size = 5, won = true
 HARVEST_ON({ kind = "encounter", id = 1084, difficulty = 99, size = 5, won = false, creatures = { 901 } })
 local _, fought = rowsOf("npc:901", "Onyxia")
 if fought ~= "enc:fought=2,enc:won=1,enc:difficulty=Normal,enc:size=5" then problem("the boss's encounters: %s", fought) end
+-- a recipe the client's tables say makes item 159, its pack entries put back after
+local pack = CompendiumProfessions
+local making159, recipe3001 = pack.RecipesMaking[159], pack.Recipes[3001]
+pack.RecipesMaking[159], pack.Recipes[3001] = { 3001 }, { "Weave Claimed Cloth", { 159, 1 }, {} }
 HARVEST_ON({ kind = "craft", spell = 3001, color = 2, line = 165, rank = 120, map = MAP, x = 300, y = 300 })
 HARVEST_ON({ kind = "craft", spell = 3001, color = 3, line = 165, rank = 140, map = MAP, x = 310, y = 300 })
 HARVEST_ON({ kind = "made", item = 159, quantity = 2 })
@@ -2730,6 +2734,7 @@ if theirCrafts ~= "craft:o:3001=Leatherworking|1|90" then problem("item 159 craf
 local _, theirMade = rowsOf("item:159", "Made (another character)")
 if theirMade ~= "made:o:n=1,made:o:units=5" then problem("item 159 made by another character: %s", theirMade) end
 if not section("item:159", "Where crafted") then problem("item 159: no Where crafted") end
+pack.RecipesMaking[159], pack.Recipes[3001] = making159, recipe3001
 local variants = section("item:159", "Variants seen")
 if not (variants and variants.rows[1].name == "Claimed Cloth of the Bear" and variants.rows[1].cols[1] == "1") then
 	problem("item 159's variants: %s", variants and variants.rows[1].name or "none")
@@ -3159,10 +3164,9 @@ C_TaxiMap = { GetTaxiNodesForMap = function(map)
 	return {}
 end }
 C_AreaPoiInfo = { GetAreaPOIInfo = function(map, id) if id ~= 1999 then return { name = "Point " .. id } end end }
--- a refusal's words, a difficulty's name, a recipe that makes item 159, a variant's name, a craft's colour
+-- a refusal's words, a difficulty's name, a variant's name, a craft's colour
 ERR_USE_LOCKED_WITH_SPELL_S = "Requires %s"
 GetDifficultyInfo = function(d) if d == 1 then return "Normal" end end
-C_TradeSkillUI.GetRecipeSchematic = function(spell) if spell == 3001 then return { name = "Weave Claimed Cloth", outputItemID = 159 } end end
 Enum.TradeskillRelativeDifficulty = { Optimal = 0, Medium = 1, Easy = 2, Trivial = 3 }
 local iteminfo = C_Item.GetItemInfo
 C_Item.GetItemInfo = function(id) if id == "item:159::::::77::::::2:5:6" then return "Claimed Cloth of the Bear" end return iteminfo(id) end

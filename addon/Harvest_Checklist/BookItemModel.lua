@@ -65,14 +65,16 @@ function Item.craftSections(id)
 	local made, madeTheirs = split(facts.made, function(to, x) to.n, to.units = (to.n or 0) + x.n, (to.units or 0) + x.units end)
 	if made then out[#out + 1] = { part = "made", label = "Made", right = "", kind = "facts", rows = madeRows(made, "made:") } end
 	if madeTheirs then out[#out + 1] = { part = "made", label = "Made" .. Fmt.ANOTHER, right = "", kind = "facts", rows = madeRows(madeTheirs, "made:o:") } end
-	-- each recipe whose schematic makes it: profession, times, the ranks crafted at; this character's
-	-- colour of it the last time it crafted it (another's never: a colour is its crafter's then)
+	-- each recipe the client's tables say makes it (Compendium_Professions' RecipesMaking) that was
+	-- crafted: profession, times, the ranks crafted at; this character's colour of it the last time it
+	-- crafted it (another's never: a colour is its crafter's then). Only those recipes' records are read.
 	local mine, theirs, places = {}, {}, {}
-	for spell, per in C.Checkpoint.Each(Store.book.crafts or {}) do
+	local p, crafts = Src.Professions(), Store.book.crafts
+	for _, spell in ipairs(crafts and p.RecipesMaking and p.RecipesMaking[id] or {}) do
 		C.Checkpoint.Pace()
-		local r = Recipe.recipe(spell)
-		if r and r.makes == id then
-			local name = R.SpellName(spell) or r.name or "A recipe the game has not named"
+		local per = crafts[spell]
+		if per then
+			local name = R.SpellName(spell) or p.Recipes[spell][1]
 			local function ranks(c) return c.lo and (c.lo == c.hi and tostring(c.lo) or ("%d-%d"):format(c.lo, c.hi)) or "" end
 			local c, o = split(per, function(to, x)
 				to.n, to.line = (to.n or 0) + x.n, to.line or x.line

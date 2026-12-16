@@ -38,10 +38,10 @@ function FX.recipeWitness(spell)
 	local book = C.Journal("book")
 	local shared, personal = FX.trainers(spell)
 	local known = FX.knownBy(spell)
-	local made = book.crafts and book.crafts[spell]
+	local made = book.crafts ~= nil and C.Checkpoint.Has(book.crafts, spell)
 	local cast = C.Spells.PlayerCast(spell)
 	local witness = known and "Known by a player" or (cast or made) and "Cast by a player" or (shared or personal) and "Trainer offered"
-	return witness, known, made ~= nil, cast
+	return witness, known, made, cast
 end
 function FX.spellSeen(id)
 	return C.Spells.Observed(id) or FX.recipeWitness(id) ~= nil
