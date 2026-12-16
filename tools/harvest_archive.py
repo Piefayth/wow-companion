@@ -3,7 +3,7 @@
 Folds the verified journal (tools/harvest.py's Journal: the save's chunks and the companion's
 copies in `%LOCALAPPDATA%\\wow-companion\\harvest\\<install>\\*.txt`, src/harvest.rs, their one
 writer) through chunk K, the last with a copy of every chunk up to it, offline with the REAL
-Harvest_Checklist Lua folding code (`Checkpoint.lua` FORMAT 18) into a local LoadOnDemand addon
+Harvest_Checklist Lua folding code (`Checkpoint.lua` FORMAT 20) into a local LoadOnDemand addon
 (`Harvest_Archive`); the game folds the chunks past K from the save. Then optionally prunes chunks
 `1..K` from `Harvest.lua` (ONLY when WoW is closed, after backing it up): the pruned save is
 written only once Lua 5.1 reads it as the save it was less those chunks, and tools/harvest.py

@@ -45,12 +45,13 @@ than that line, and `status` says so. Not yet checked against a real Forever fil
 none existed when this was written (2026-12-02). Tested by tools/test_combatlog.py.
 """
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import cache
 import csv
 from hashlib import sha256
 import json
 import os
+import re
 import statistics
 import sys
 from tempfile import NamedTemporaryFile
@@ -64,6 +65,10 @@ STATE = os.path.join(game.HOME, "combatlog", "read.json")
 # the places of the amount and of its overkill or overhealing
 RETAIL = {"block": 17, "damage": (0, 2), "heal": (0, 2)}
 LAYOUTS = {20: RETAIL, 21: RETAIL, 22: RETAIL}
+# Blizzard COMBAT_LOG_VERSION header fields for WoW Forever (version 22, PROJECT_ID 18).
+FOREVER_COMBAT_LOG_VERSION = 22
+FOREVER_PROJECT_ID = "18"
+CLOCK_RE = re.compile(r"^(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?([+-])(\d{1,2})(?::(\d{2}))?$")
 
 # fields before the suffix (or the advanced block), past the 8 base fields
 DAMAGE = {"SWING_DAMAGE": 0, "RANGE_DAMAGE": 3, "SPELL_DAMAGE": 3, "SPELL_PERIODIC_DAMAGE": 3,
@@ -100,9 +105,16 @@ def number(text):
 
 
 @cache
-def utc_day(day, hour, offset):
+def utc_day(day, clock):
     month, date, year = map(int, day.split("/"))
-    return (datetime(year, month, date, int(hour)) - timedelta(hours=int(offset))).date().isoformat()
+    m = CLOCK_RE.match(clock)
+    if not m:
+        raise ValueError(f"unexpected combat log clock: {clock!r}")
+    hour, minute, second = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    sign = 1 if m.group(4) == "+" else -1
+    off_h, off_m = int(m.group(5)), int(m.group(6) or 0)
+    tz = timezone(timedelta(hours=sign * off_h, minutes=sign * off_m))
+    return datetime(year, month, date, hour, minute, second, tzinfo=tz).astimezone(timezone.utc).date().isoformat()
 
 
 class Reader:
@@ -143,9 +155,10 @@ class Reader:
             return False
         source, dest = world_actor(f, f[1]), world_actor(f, f[5])
         if (event == "SPELL_CAST_SUCCESS" and f[1].startswith("Player-")
-                and self.file["version"] == 22 and self.file["project"] == "18"):
+                and self.file["version"] == FOREVER_COMBAT_LOG_VERSION
+                and self.file["project"] == FOREVER_PROJECT_ID):
             day, clock = stamp.split()
-            at = utc_day(day, clock[:2], clock[12:])  # HH:MM:SS.sss followed by the UTC offset in hours
+            at = utc_day(day, clock)
             casts = self.state["playerCasts"]
             casts[f[9]] = max(at, casts.get(f[9], ""))
         if event in SPELLS and source:

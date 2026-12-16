@@ -74,7 +74,10 @@ def check():
         assert reader.line(spell("SPELL_CAST_START", ME, NOBODY, "12", "Craft"))
         assert reader.line(spell("SPELL_CAST_SUCCESS", mob(100, 1), ME, "13", "Craft"))
     assert state["playerCasts"] == {"11": "2026-12-03"}
-    assert combatlog.utc_day("1/1/2026", "00", "+2") == "2025-12-31"
+    assert combatlog.utc_day("1/1/2026", "00:00:00.000+2") == "2025-12-31"
+    assert combatlog.utc_day("1/1/2026", "05:15:00.123+5:30") == "2025-12-31"
+    assert combatlog.utc_day("1/1/2026", "05:30:00.123+5:30") == "2026-01-01"
+    assert combatlog.utc_day("1/1/2026", "20:31:03.1234-3:30") == "2026-01-02"
 
     # plain: damage less overkill, less healing; others' damage counts the same
     a = mob(100, 1, "Kobold, the Vermin")
