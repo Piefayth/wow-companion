@@ -77,6 +77,28 @@ def trade():
     trade_world().execute("""
         local T=WC.Trade
         event(nil,"AUCTION_HOUSE_SHOW")
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        event(nil,"BIDS_UPDATED")
+        local calls=0
+        T.Buy(2,2,50,function(ok)
+            if ok then calls=calls+1 end
+            error("subscriber failed")
+        end)
+        event(nil,"COMMODITY_PRICE_UPDATED",50,100)
+        assert(confirmed)
+        T.AskOwned()
+        C_Item.GetItemInfo=function() error("restricted item data") end
+        event(nil,"COMMODITY_PURCHASE_SUCCEEDED")
+        event(nil,"COMMODITY_PURCHASE_SUCCEEDED")
+        local bought=0
+        for _,r in ipairs(T.Record()) do if r.ev=="bought" then bought=bought+1 end end
+        assert(calls==1 and bought==1 and not T.Pending() and queries==2)
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(T.Ready())
+    """)
+    trade_world().execute("""
+        local T=WC.Trade
+        event(nil,"AUCTION_HOUSE_SHOW")
         SECRET,HIDDEN=true,true
         event(nil,"OWNED_AUCTIONS_UPDATED")
         for _,fn in ipairs(timers) do fn() end

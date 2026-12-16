@@ -609,7 +609,7 @@ local function finishCancel(how, why)
 	cancel = nil
 	queue.Done(c, how, c.auction)
 	if how ~= "cancelled" then
-		WC.Say(("Cancel of %s x%d: %s."):format(c.link or name(c.id), c.units, why))
+		WC.Say(("Cancel of %s x%d: %s."):format(c.name, c.units, why))
 		if how == "failed" then WC.Send("AH_PRESS_FAILED", c.by, why) end
 	else
 		note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by, house = c.house })
@@ -617,7 +617,7 @@ local function finishCancel(how, why)
 		WC.Send("AH_GONE", c.auction, c.id, "cancelled", c.by)
 		reads.Stale(c.id)
 		WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
-			c.link or name(c.id), c.units, money(c.cost)))
+			c.name, c.units, money(c.cost)))
 	end
 	WC.Send("AH_CANCEL")
 end
@@ -753,7 +753,7 @@ function T.Cancel(auctionID, by)
 		if not FOR_NOW[why] then WC.Send("AH_PRESS_FAILED", by, why) end
 		return
 	end
-	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total,
+	cancel = { auction = auctionID, id = a.id, name = a.link or name(a.id), units = a.units, total = a.total,
 		cost = cost, by = by, house = openHouse() }
 	queue.Press(cancel, function(ah) ah.CancelAuction(auctionID) end, function(err)
 		finishCancel("failed", err)
