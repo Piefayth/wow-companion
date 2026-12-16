@@ -13,7 +13,10 @@ pub(crate) const DETAIL: usize = 160;
 pub(crate) const PREVIEW: usize = 16 * 1024;
 const HEADER: usize = 22;
 pub const CHUNK: usize = WIRE - 1 - HEADER - 7;
-pub const PANEL: usize = 6 * CHUNK;
+// a panel record's tail before its data (`panel_record`)
+const PANEL_TAIL: usize = 3 + 8 + 2;
+pub const PANEL_CHUNK: usize = WIRE - 1 - HEADER - PANEL_TAIL;
+pub const PANEL: usize = 6 * PANEL_CHUNK;
 const CAPTION: usize = 112;
 pub(crate) const THOUGHT: usize = 140;
 pub(crate) const LABEL: usize = 64;
@@ -193,17 +196,20 @@ impl View {
 /// Slot-owned panel stream record (`kind = 2`). Panels belong to a conversation
 /// slot rather than a running job: the header carries the panel's revision (8
 /// bytes), the job whose page it is (8, 0 for none) and how many revisions back
-/// its page began (4; src/turn/draft.rs `Snapshot`). Its flags: 1 closed.
+/// its page began (4; src/turn/draft.rs `Snapshot`); its tail, the closed flag,
+/// the chunk, the chunks, the job that wrote this revision (8, 0 for none) and
+/// the chunk's length.
 pub(crate) fn panel_record(conv: u8, panel: &super::Panel, index: usize) -> Vec<u8> {
     let bytes = &panel.bytes;
-    let mut dst = Vec::with_capacity(HEADER + 5 + CHUNK.min(bytes.len()));
+    let mut dst = Vec::with_capacity(HEADER + PANEL_TAIL + PANEL_CHUNK.min(bytes.len()));
     dst.extend([2, conv]);
     dst.extend(panel.rev.to_be_bytes());
     dst.extend(panel.job.to_be_bytes());
     dst.extend(u32::try_from(panel.rev - panel.page).unwrap_or(u32::MAX).to_be_bytes());
-    let end = ((index + 1) * CHUNK).min(bytes.len());
-    let data = &bytes[index * CHUNK..end];
-    dst.extend([bytes.is_empty() as u8, index as u8, bytes.len().div_ceil(CHUNK).max(1) as u8]);
+    let end = ((index + 1) * PANEL_CHUNK).min(bytes.len());
+    let data = &bytes[index * PANEL_CHUNK..end];
+    dst.extend([bytes.is_empty() as u8, index as u8, bytes.len().div_ceil(PANEL_CHUNK).max(1) as u8]);
+    dst.extend(panel.writer.to_be_bytes());
     dst.extend((data.len() as u16).to_be_bytes());
     dst.extend(data);
     dst

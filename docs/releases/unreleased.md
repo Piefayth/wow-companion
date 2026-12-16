@@ -32,7 +32,7 @@ account, then exit WoW normally before step 4.
   or a companion restart shows the same panel, and a page already replaced never comes back.
 - Cancelling a reply freezes what that reply sends: its chat, and its panel where it was
   at the press. A panel drafted by anything else (a tool, another conversation, your next
-  request) still shows.
+  request) still shows, even an edit to the cancelled reply's own panel.
 - A reply's panel now replaces a draft it made earlier in the same reply: a page the reply
   drafted and then restated in its answer shrinks to the answer's first section and grows
   again as the answer streams.

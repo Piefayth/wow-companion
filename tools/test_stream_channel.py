@@ -295,14 +295,15 @@ class RustChannel(unittest.TestCase):
         lua = self.rust_frames("panels.bin")
         lua.execute(b"""
             -- Panels stream independently of any running job (lead=0, attempt=0), with
-            -- their page and the job whose page it is (src/stream/mod.rs `panel`: 1, 7)
+            -- their page, the job whose page it is and the job that wrote the revision
+            -- (src/stream/mod.rs `panel`: 1, 7, 7)
             assert(start(1,1)) calibrated()
             local updates, lastRev = {}, 0
             for seq=1,5 do
                 play(true) play(true) drain(seq)
                 local v = views[seq]
                 assert(#views==seq and v.kind==2 and v.lead==0 and v.attempt==0)
-                assert(v.page==1 and v.job==7, "page "..tostring(v.page)..", job "..tostring(v.job))
+                assert(v.page==1 and v.job==7 and v.writer==7, "page "..tostring(v.page)..", job "..tostring(v.job)..", writer "..tostring(v.writer))
                 if v.revision > lastRev then
                     lastRev = v.revision
                     updates[#updates+1] = v.spec and #v.spec.sections or 0
@@ -414,8 +415,10 @@ class Channel(unittest.TestCase):
         g = lua.globals()
         def panel(index, count, data, clear=0):
             # a panel's header (src/stream/wire.rs panel_record): its revision (42), the job
-            # whose page it is (high 0, low 1) and how many revisions back its page began (2: page 40)
-            return ONE+struct.pack(">BBQIIIBBBH", 2, 0, 42, 0, 1, 2, clear, index, count, len(data))+data
+            # whose page it is (high 0, low 1) and how many revisions back its page began (2: page 40);
+            # its tail: closed, the chunk, the chunks, the job that wrote it (3, set apart from the
+            # page's so a decoder reading one for the other fails) and the chunk's length
+            return ONE+struct.pack(">BBQIIIBBBQH", 2, 0, 42, 0, 1, 2, clear, index, count, 3, len(data))+data
         g.files[1] = packet(raw=panel(1, 2, b"x"))
         g.files[2] = packet(2, 2, raw=panel(0, 1, b"", 1))
         lua.execute(b"""
@@ -425,7 +428,7 @@ class Channel(unittest.TestCase):
             assert(requests==1 and #views==0)
             play(true) play(true) drain(2)
             assert(#views==1 and views[1].kind==2 and views[1].clear)
-            assert(views[1].revision==42 and views[1].page==40 and views[1].job==1)
+            assert(views[1].revision==42 and views[1].page==40 and views[1].job==1 and views[1].writer==3)
             assert(start(4,4) and requests==2)
         """)
         for raw in [panel(0, 0, b""), panel(0, 7, b""), panel(0, 1, b"return 1"),

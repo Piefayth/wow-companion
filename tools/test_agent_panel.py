@@ -362,10 +362,10 @@ assert(not content.clipping and not inset.clipping and not K.ui.motion:IsActive(
 
 -- the saved revision is reached only through the two carriers, never a public call (review N4)
 assert(P.Apply == nil and P.ApplyStream == nil and P.Open == nil)
--- A cancel freezes what the cancelled turn sends (the player's rule, 2026-12-16): its
--- job's revisions, from either carrier, are taken (their revision saved) and not shown,
--- and a reload's replay of one stays unshown; any other revision shows, during the
--- freeze too: an idle draft, a later job's page
+-- A cancel freezes what the cancelled turn sends (the player's rule, 2026-12-16): the
+-- revisions its job wrote, from either carrier, are taken (their revision saved) and not
+-- shown, and a reload's replay of one stays unshown; any other revision shows, during the
+-- freeze too: an idle patch to the cancelled job's own page, an idle draft, a later job's page
 PANEL_NEW("")
 PANEL_STREAM("", {title="Before cancel",sections={counts[1]}})
 local cancelled = PANEL_TURN[""]
@@ -373,8 +373,13 @@ P.Freeze("", cancelled)
 PANEL_STREAM("", {title="After cancel",sections={counts[2]}})
 local taken, takenPage = PANEL_REV, PANEL_PAGE[""]
 assert(P.Title()=="Before cancel" and WowCompanionPanelsDB.panels[""].rev==taken)
-WC.Link.Run({kind="panel",slot="",rev=taken,page=takenPage,job=cancelled,title="After cancel",sections={counts[2]}})
+WC.Link.Run({kind="panel",slot="",rev=taken,page=takenPage,job=cancelled,writer=cancelled,title="After cancel",sections={counts[2]}})
 assert(P.Title()=="Before cancel", "a replay of a revision taken while frozen stays unshown")
+PANEL_REV = PANEL_REV + 1
+WC.Send("STREAM_VIEW", { kind = 2, slot = "", revision = PANEL_REV, page = takenPage, job = cancelled, spec = {title="Idle patch",sections={counts[2]}} })
+assert(P.Title()=="Idle patch", "an idle patch to the cancelled job's page shows during the freeze")
+PANEL_STREAM("", {title="Late on its page",sections={counts[1]}})
+assert(P.Title()=="Idle patch", "the cancelled turn's late revision on its page stays unshown")
 PANEL_REV = PANEL_REV + 1
 WC.Send("STREAM_VIEW", { kind = 2, slot = "", revision = PANEL_REV, page = PANEL_REV, job = 0, spec = {title="Idle draft",sections={counts[3]}} })
 assert(P.Title()=="Idle draft", "an idle draft made during a freeze shows")

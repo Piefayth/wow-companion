@@ -572,11 +572,12 @@ end
 function PANEL(msg)
     local slot = msg.slot or ""
     msg.slot, msg.rev, msg.page, msg.job = slot, PANEL_NUMBER(slot, not msg.close and msg or nil, true)
+    msg.writer = msg.job
     return WC.Link.Run(msg)
 end
 function PANEL_STREAM(slot, spec)
     local rev, page, job = PANEL_NUMBER(slot, spec, false)
-    WC.Send("STREAM_VIEW", { kind = 2, slot = slot, revision = rev, page = page, job = job, spec = spec, clear = not spec or nil })
+    WC.Send("STREAM_VIEW", { kind = 2, slot = slot, revision = rev, page = page, job = job, writer = job, spec = spec, clear = not spec or nil })
 end
 -- a new turn: its first write starts a page
 function PANEL_NEW(slot)

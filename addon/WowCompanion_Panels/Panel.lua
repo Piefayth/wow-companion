@@ -2068,23 +2068,24 @@ end
 
 -- A conversation's panel is one value numbered by its owner, the panel file
 -- (src/turn/draft.rs): `rev` orders its revisions, `page` names the page a
--- revision belongs to, `job` the job whose page it is. The stream and the
+-- revision belongs to, `job` the job whose page it is, `writer` the job that wrote
+-- the revision (nil for an idle write, which leaves the page its job's). The stream and the
 -- inbox's held state carry the same numbers, so a revision no newer than the
 -- one saved here was already shown, whichever carrier brings it, before or
 -- after a reload. A page's revisions update its history entry in place; a new
 -- page is a new entry, opened. Reached only through its two carriers (below).
-local function apply(slot, rev, page, spec, job)
+local function apply(slot, rev, page, spec, job, writer)
 	slot = slot or currentSlot()
 	local st = slotState(slot)
 	if type(rev) ~= "number" or rev <= (st.rev or 0) then return end
 	st.rev = rev
-	if job and job == st.frozen then return end
+	if writer and writer == st.frozen then return end
 	if type(spec) ~= "table" then
 		closePanel(slot)
 		return
 	end
 	local saved = copyData(spec)
-	saved.kind, saved.slot, saved.rev, saved.page, saved.job = nil, nil, nil, nil, nil
+	saved.kind, saved.slot, saved.rev, saved.page, saved.job, saved.writer = nil, nil, nil, nil, nil, nil
 	local top = st.history[#st.history]
 	if top and top.page == page then
 		top.at, top.spec, top.job = time(), saved, job
@@ -2101,9 +2102,9 @@ local function apply(slot, rev, page, spec, job)
 end
 
 -- A cancel of a conversation's running turn freezes what that turn sends: a revision
--- whose page is the cancelled job's (`job`, the panel file's owner) is taken (its
--- revision saved, so a reload never shows it) and not shown; any other revision (an
--- idle draft, a later job's page) shows as ever (the player's rule, 2026-12-16). Job
+-- the cancelled job wrote (`writer`) is taken (its revision saved, so a reload never
+-- shows it) and not shown; any other revision (an idle draft, even on the cancelled
+-- job's page, a later job's page) shows as ever (the player's rule, 2026-12-16). Job
 -- ids only grow, so nothing lifts it. Saved with the panel.
 function P.Freeze(slot, job)
 	slotState(slot).frozen = job
@@ -2141,7 +2142,8 @@ P.Draw = draw
 
 -- The panel held in the inbox (src/turn/draft.rs `carry_new`): read at every slot and load
 WC.Link.Handle("panel", function(inbox)
-	apply(inbox.slot, inbox.rev, inbox.page, not inbox.close and inbox or nil, inbox.job ~= 0 and inbox.job or nil)
+	apply(inbox.slot, inbox.rev, inbox.page, not inbox.close and inbox or nil, inbox.job ~= 0 and inbox.job or nil,
+		inbox.writer ~= 0 and inbox.writer or nil)
 	return "panel"
 end)
 -- what kept an answer's page from showing (src/agent/spoken.rs)
@@ -2182,7 +2184,7 @@ end)
 local mod = WC.Module("AgentPanel")
 mod:On("STREAM_VIEW", function(view)
 	if not view or view.kind ~= 2 or not (view.clear or view.spec) then return end
-	apply(view.slot or "", view.revision, view.page, view.spec, view.job)
+	apply(view.slot or "", view.revision, view.page, view.spec, view.job, view.writer)
 end)
 -- a page's job ending (or starting) with no revision of its own: its live state redrawn
 mod:On("JOBS_CHANGED", function()

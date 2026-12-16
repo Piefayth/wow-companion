@@ -476,11 +476,12 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   and panel steps. Each write gets the file's revision, one past the last (a lost file starts
   past the newest one the inbox holds or the game saved, never from the clock); a turn's write names its place
   `(job, attempt, round, n)`, so a round replayed after a restart writes nothing twice. A turn's
-  writes are one page, owned by its job; an idle replace starts a page, and a close ends one
+  writes are one page, owned by its job; each revision also names its writer (the turn's job, or
+  none for an idle write, which leaves the page its owner's); an idle replace starts a page, and a close ends one
   (a closed panel is a value with its revision, never the key's absence). The daemon's one
   carrier (`carry`: one pass and its record behind one lock, run by the watcher and by a turn's
   end on its request thread before the reply is queued, so the reply's write carries the turn's
-  last panel) carries each revision to both carriers unchanged, with its page and its job: held in the inbox under `panel.<slot>` at the file's revision (like every held value,
+  last panel) carries each revision to both carriers unchanged, with its page, its page's job and its writer: held in the inbox under `panel.<slot>` at the file's revision (like every held value,
   read at every slot and load, riding the next write or load with no bell of its own, so a
   revision costs no slot and a reload restores the newest) and streamed (FSB2 `kind = 2`,
   the one live carrier); a starting carrier carries only what the inbox does not hold, and a file
@@ -490,9 +491,9 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   (`WowCompanionPanelsDB.panels[slot].rev`), whichever carrier brings it; a panel the player
   closes stays closed while its turn writes that page. The
   answer batch carries no panel, only `panel_issues`. A cancel of the running turn freezes
-  what that turn sends at the press: its chat, and every panel revision whose page is the
-  cancelled job's (the file's owner; `P.Freeze`, saved), taken unshown; any other revision
-  (an idle draft, a later job's page) shows as ever. An answer the PC finished after the press
+  what that turn sends at the press: its chat, and every panel revision the cancelled job
+  wrote (the revision's writer; `P.Freeze`, saved), taken unshown; any other revision (an
+  idle draft, even on the cancelled job's page, a later job's page) shows as ever. An answer the PC finished after the press
   (it never took the cancel) commits its chat, and its panel is taken unshown. `chat_draft` stays launch-scoped
   (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
   CLI fallback: `wow-companion panel-draft <slot> --add` or `chat-draft <slot>`. Always

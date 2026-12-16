@@ -102,7 +102,7 @@ local function records(body, e, check)
 		local page, job
 		if kind == 2 then
 			-- a panel: its revision, the job whose page it is, how far back its page
-			-- began (src/stream/wire.rs panel_record)
+			-- began (src/stream/wire.rs panel_record); its writer is in its tail
 			assert(lead > 0 and attempt <= 0x1fffff and revision < lead)
 			revision, job, page = lead, attempt*4294967296 + round, lead - revision
 			lead, attempt, round = 0, 0, 0
@@ -156,9 +156,14 @@ local function records(body, e, check)
 			v.offset, v.total, v.omitted = offset, total, flags == 1
 			v.text = validate(take(n), check)
 		else
-			local clear, idx, chunks, n = uint(1), uint(1), uint(1), uint(2)
-			assert(clear <= 1 and idx < chunks and chunks <= 6 and n <= 990)
-			assert((n > 0 or clear == 1) and (idx+1 == chunks or n == 990))
+			-- its tail: closed, the chunk, the chunks, the job that wrote this revision,
+			-- the chunk's length (src/stream/wire.rs panel_record, PANEL_CHUNK bytes a chunk)
+			local clear, idx, chunks, wrote = uint(1), uint(1), uint(1), uint(4)
+			assert(wrote <= 0x1fffff)
+			local writer, n = wrote*4294967296 + uint(4), uint(2)
+			v.writer = writer ~= 0 and writer or nil
+			assert(clear <= 1 and idx < chunks and chunks <= 6 and n <= 984)
+			assert((n > 0 or clear == 1) and (idx+1 == chunks or n == 984))
 			local part = e.panels[conv]
 			if clear == 1 then
 				assert(chunks == 1 and n == 0)

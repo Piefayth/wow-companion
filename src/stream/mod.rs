@@ -112,7 +112,7 @@ impl Cell {
             2 if let Some(i) = self.chunk => {
                 let p = &self.panel;
                 if !batch.push(&wire::panel_record(self.conv, p, i), slots) { return false }
-                if (i+1)*wire::CHUNK < p.bytes.len() {
+                if (i+1)*wire::PANEL_CHUNK < p.bytes.len() {
                     self.chunk = Some(i+1);
                 } else if let Some(next) = self.next_panel.take() {
                     self.panel = next;
@@ -211,12 +211,14 @@ pub(crate) fn offer(view: View) {
 
 /// One revision of a conversation's panel, numbered by its owner, the panel
 /// file (src/turn/draft.rs `Snapshot`): `page` is the revision its page began
-/// at, `job` the job whose page it is (0 for none); no bytes is a closed panel.
+/// at, `job` the job whose page it is and `writer` the job that wrote this
+/// revision (0 for none); no bytes is a closed panel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Panel {
     pub(crate) rev: u64,
     pub(crate) page: u64,
     pub(crate) job: u64,
+    pub(crate) writer: u64,
     pub(crate) bytes: Vec<u8>,
 }
 
@@ -549,7 +551,7 @@ mod tests {
     }
 
     fn panel(rev: u64, bytes: Vec<u8>) -> Panel {
-        Panel { rev, page: 1, job: 7, bytes }
+        Panel { rev, page: 1, job: 7, writer: 7, bytes }
     }
 
     #[test]
