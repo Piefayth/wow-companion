@@ -424,14 +424,9 @@ function List.nearestAll(entries)
 			r[slot] = { e = e, dist = d, placed = available, map = pmap }
 		end
 	end
-	local function anchorDist(available, e, key, allowRef)
-		if not available or (available.reference and not allowRef) then return nil end
-		for _, anchor in ipairs(Store.anchors(available, pmap, e, key)) do
-			if anchor.kind == "spot" and (not anchor.surfaces or next(anchor.surfaces))
-				or allowRef and anchor.kind == "reference" then
-				return anchor.yards
-			end
-		end
+	local function anchorDist(available, allowRef)
+		local a = Store.anchor(available, pmap)
+		if a and (a.kind == "spot" or allowRef and a.kind == "reference") then return a.yards end
 	end
 	local function tally(e, membership)
 		local here = pmap and e.maps[pmap]
@@ -447,8 +442,7 @@ function List.nearestAll(entries)
 					placed, finding = Store.placeOf(e,pmap)
 				end
 				local available = Store.forService(e,pmap,placed,key)
-				local d = anchorDist(available, e, key, false)
-				-- Only truly unsolved places count as finding; stale refreshes keep their solved distance.
+				local d = anchorDist(available, false)
 				if finding and not placed then r.finding = true end
 				note(r, a == "yes" and "best" or "near", e, d, available)
 			end
@@ -458,8 +452,6 @@ function List.nearestAll(entries)
 		local membership = FX.answersOf(e)
 		if next(membership) and not Fmt.otherSide(Fmt.npcSide(e)) then tally(e,membership) end
 	end
-	-- Baseline reference services fill any unverified nearest slot on the current map
-	-- so NPCs like unvisited innkeepers show honestly as "? <yd>" instead of "--".
 	if entries == nil and pmap then
 		local ref = C.Claims.Generation().reference
 		local onMap = ref and ref.byMap and ref.byMap[pmap]
@@ -479,10 +471,10 @@ function List.nearestAll(entries)
 					local r = by[key]
 					if r then
 						local available = placed and Store.forService(e, pmap, placed, key) or nil
-						local d = anchorDist(available, e, key, true)
+						local d = anchorDist(available, true)
 						if not d and refPlaced then
 							available = refPlaced
-							d = anchorDist(available, e, key, true)
+							d = anchorDist(available, true)
 						end
 						note(r, "near", e, d, available)
 					end
