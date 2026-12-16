@@ -24,7 +24,7 @@ use std::{
 
 mod worker;
 pub use worker::worker;
-use worker::{Engine, Loading, DEADLINE, MAX_PENDING};
+use worker::{Engine, DEADLINE, MAX_PENDING};
 
 use wow_companion_pad::{self as pad, Pad};
 
@@ -320,15 +320,18 @@ fn allow_auto_restart(history: &mut std::collections::VecDeque<Instant>, now: In
     true
 }
 
-fn save_speech(choice: &str, heard: &mut impl FnMut(Event) -> io::Result<()>) -> bool {
-    let pending = CHANGES.lock().unwrap();
-    if pending.iter().any(|(key, _)| key == "speech") { return false }
-    if let Err(e) = wow_companion_settings::Settings::update(|file| { file.set("speech", choice); Ok(()) }) {
-        drop(pending);
-        let _ = heard(Event::Notice(&format!("Cannot save speech selection: {e}")));
-        return false;
+// Model checks, process creation, readiness and persistence all happen here.
+// Only a ready, saved selection crosses back to the pad.
+fn load_speech(mut options: Vec<String>, choice: &str, persist: bool) -> io::Result<Option<Engine>> {
+    let engine = if choice == "none" { None } else {
+        set_speech(&mut options, choice);
+        Some(Engine::launch(&options)?)
+    };
+    if persist {
+        wow_companion_settings::Settings::update(|file| { file.set("speech", choice); Ok(()) })
+            .map_err(|e| io::Error::new(e.kind(), format!("Cannot save speech selection: {e}")))?;
     }
-    true
+    Ok(engine)
 }
 
 /// Hold the talk button, speak, release; `heard` is told each clip's events.
@@ -361,7 +364,7 @@ pub fn listen(
     let mut requested = Some((speech_of(&options).to_owned(), false));
     set_speech(&mut options, "none");
     let mut results = std::collections::VecDeque::<Pending>::new();
-    let mut loading: Option<(Loading, String, bool)> = None;
+    let mut loading = None;
     let mut controller = match chosen.map(|(vid, pid)| Pad::open(vid, pid)) {
         Some(Ok(opened)) => Some(opened),
         Some(Err(err)) => {
@@ -499,7 +502,6 @@ pub fn listen(
                         retry_mic = Instant::now();
                     }
                     "speech" => {
-                        loading = None;
                         requested = Some((value, true));
                         continue;
                     }
@@ -512,38 +514,35 @@ pub fn listen(
                 publish(&options);
             }
             if results.is_empty() {
-                if let Some((choice, persist)) = requested.take() {
-                    if choice == "none" {
-                        if !persist || save_speech(&choice, &mut heard) {
-                            engine = None;
-                            microphone = None;
-                            opening = None;
-                            set_speech(&mut options, "none");
-                            publish(&options);
-                        }
-                    } else if choice != speech_of(&options) {
-                        let mut candidate = options.clone();
-                        set_speech(&mut candidate, &choice);
-                        match Engine::launch(&candidate) {
-                            Ok(load) => loading = Some((load, choice, persist)),
-                            Err(e) => { let _ = heard(Event::Notice(&format!("Cannot start {choice}: {e}. Typing remains available."))); }
-                        }
-                    }
+                if loading.is_none() && let Some((choice, persist)) = requested.take()
+                    && choice != speech_of(&options)
+                {
+                    let candidate = options.clone();
+                    let (send, ready) = std::sync::mpsc::channel();
+                    thread::Builder::new().name("load speech".into()).spawn(move || {
+                        let result = load_speech(candidate, &choice, persist);
+                        let _ = send.send((choice, result));
+                    })?;
+                    loading = Some(ready);
                 }
-                if let Some((load, choice, persist)) = loading.take() {
-                    match load.ready.try_recv() {
-                        Ok(Ok(_)) if Instant::now() < load.deadline => {
-                            if !persist || save_speech(&choice, &mut heard) {
-                                engine = Some(load.engine);
-                                set_speech(&mut options, &choice);
-                                publish(&options);
-                                retry_mic = Instant::now();
+                if let Some(ready) = loading.take() {
+                    match ready.try_recv() {
+                        Ok((choice, Ok(loaded))) => {
+                            engine = loaded;
+                            if engine.is_none() {
+                                microphone = None;
+                                opening = None;
                             }
+                            set_speech(&mut options, &choice);
+                            publish(&options);
+                            retry_mic = Instant::now();
                         }
-                        Err(TryRecvError::Empty) if Instant::now() < load.deadline => loading = Some((load, choice, persist)),
-                        result => {
-                            let why = match result { Ok(Err(e)) => e.to_string(), _ => "worker exited or timed out".into() };
-                            let _ = heard(Event::Notice(&format!("Cannot load {choice}: {why}. Typing remains available.")));
+                        Err(TryRecvError::Empty) => loading = Some(ready),
+                        Ok((choice, Err(e))) => {
+                            let _ = heard(Event::Notice(&format!("Cannot load {choice}: {e}. Typing remains available.")));
+                        }
+                        Err(TryRecvError::Disconnected) => {
+                            let _ = heard(Event::Notice("Speech engine loader stopped. Typing remains available."));
                         }
                     }
                 }
