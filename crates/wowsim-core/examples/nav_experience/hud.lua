@@ -149,6 +149,18 @@ function move(x,y,run)
             at,crossing=T.Locate(p.cont,x,y,z),link
             return x,y
         end
+        local b=action.to
+        local s=link.stops[3-b.stop]
+        if (x-b.x)*(b.x-s.x)+(y-b.y)*(b.y-s.y)>=0 then
+            local bat=T.Locate(p.cont,b.x,b.y,b.z)
+            local q=bat and not bat.off and T.Advance(bat,x,y)
+            if q then
+                crossing=nil
+                at=q
+                p.north,p.west,p.z,p.ze=x,y,nil,nil
+                return x,y
+            end
+        end
     end
     if not at or at.off then return nil,nil,"no contact" end
     local open,t,a,b=T.Sight(p.cont,at,p.north,p.west,x,y)

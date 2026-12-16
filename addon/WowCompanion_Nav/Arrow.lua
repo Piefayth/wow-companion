@@ -817,15 +817,28 @@ local function locate(a, c, x, y)
 	if w and w.passage then
 		local b = w.passage.to
 		local link = T.Data.passages[b.passage]
-		local inside,_,t = T.InPassage(a.at,x,y,link,z,a.ze,w.inside)
-		w.inside = c == b.c and inside
-		if w.inside and t == b.stop-1 then
+		local s = link.stops[3 - b.stop]
+		local wasInside = w.inside
+		local inside = c == b.c and T.InPassage(a.at, x, y, link, z, a.ze, wasInside)
+		local pastExit = c == b.c and (x - b.x) * (b.x - s.x) + (y - b.y) * (b.y - s.y) >= 0
+		w.inside = inside
+		if pastExit and (inside or wasInside or (a.at and not a.at.off)) then
 			local nextWay = w.outgoing
-			local exit = T.Advance(nextWay.walk.startpoint,x,y)
-			if exit and target(nextWay,x,y,exit) then
-				a.at,a.why = exit,nil
-				nextWay.moved = w.moved
-				show(a,nextWay)
+			if nextWay then
+				local exit
+				if not z and (inside or wasInside) and nextWay.walk and nextWay.walk.startpoint then
+					exit = T.Advance(nextWay.walk.startpoint, x, y)
+				end
+				if not exit and a.at and not a.at.off then
+					exit = a.at
+				end
+				if exit and ((nextWay.walks == 0 and (inside or wasInside))
+					or (nextWay.walks > 0 and target(nextWay, x, y, exit))) then
+					a.at, a.why = exit, nil
+					nextWay.moved = w.moved
+					a.replan = nil
+					show(a, nextWay)
+				end
 			end
 		end
 	end
