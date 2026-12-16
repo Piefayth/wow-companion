@@ -26,7 +26,8 @@ use dbd::{FieldValue, REFUSED, REMOVED, SERVED};
 
 const ITEMSPARSE_HASH: u32 = 0x919B_E54E;
 const ITEM_HASH: u32 = 0x5023_8EC2;
-const SCHEMA: u32 = 7;
+// Schema 7 admitted incomplete WDC5 tables and names outside their section.
+const SCHEMA: u32 = 8;
 const CASTER_WEAPON_FLAG4: i64 = 0x100;
 
 /// Closed allowlist of non-item client DB2 tables actually consumed by Python tools.
@@ -541,7 +542,8 @@ enum GenerationState {
 
 pub(crate) struct Census {
     key: CacheKey,
-    state: GenerationState,
+    #[cfg(test)]
+    serializations: std::sync::atomic::AtomicUsize,
     pub(crate) rows: BTreeMap<u32, Item>,
     pub(crate) tables: Option<CascTables>,
     pub(crate) source: SourceInfo,
@@ -552,7 +554,7 @@ pub(crate) struct Census {
 }
 
 impl Census {
-    fn from_persisted(p: PersistedCensus, state: GenerationState) -> Self {
+    fn from_persisted(p: PersistedCensus) -> Self {
         let mut effects_by_item: HashMap<u32, Vec<ItemEffectInfo>> = HashMap::new();
         for eff in &p.raw_effects {
             if let Some(iid) = eff.item_id {
@@ -602,7 +604,8 @@ impl Census {
         }
         Self {
             key: p.key,
-            state,
+            #[cfg(test)]
+            serializations: Default::default(),
             rows: p.rows,
             tables: p.tables,
             source: p.source,
@@ -1603,7 +1606,6 @@ fn load_in(
     {
         let guard = cached.lock().unwrap();
         if let Some(c) = guard.as_ref()
-            && c.state == GenerationState::Complete
             && c.key.matches_base(&base_key)
             && verify_ranges(&c.key.casc_ranges)
         {
@@ -1612,33 +1614,37 @@ fn load_in(
     }
 
     let path = home.join("items").join(format!("{build}.bin"));
-    if let Some(kept) = fs::read(&path)
+    let built = if let Some(kept) = fs::read(&path)
         .ok()
         .and_then(|bytes| cache::decode_if_matching(&bytes, &base_key, verify_ranges).ok())
         .flatten()
+        .filter(|p| p.tables.is_some() && p.source.cache_unread.is_none() && p.source.casc_unread.is_none())
     {
-        let census = Arc::new(Census::from_persisted(kept, GenerationState::Complete));
-        *cached.lock().unwrap() = Some(Arc::clone(&census));
-        return Ok(census);
-    }
-
-    let (mut built, mut state) = make_persisted_in(home, client_dir, build, |_| {})?;
-    if state == GenerationState::InputsChanged {
-        // Inputs moved mid-read: retry once against the settled generation before returning.
-        let (b2, s2) = make_persisted_in(home, client_dir, build, |_| {})?;
-        built = b2;
-        state = s2;
-    }
-    if state == GenerationState::Complete {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+        kept
+    } else {
+        let read = || make_persisted_in(home, client_dir, build, |_| {});
+        let mut generation = read()?;
+        if generation.1 == GenerationState::InputsChanged {
+            generation = read()?;
         }
-        let _ = settings::replace_file(&path, &cache::encode(&built));
-    }
-    let census = Arc::new(Census::from_persisted(built, state));
-    if census.state == GenerationState::Complete {
-        *cached.lock().unwrap() = Some(Arc::clone(&census));
-    }
+        let (built, state) = generation;
+        match state {
+            GenerationState::InputsChanged => return Err(io::Error::other("item inputs changed during read")),
+            GenerationState::Corrupt(reason) => {
+                return Err(io::Error::other(format!("refusing to use rejected item generation ({reason})")));
+            }
+            GenerationState::NoLocalClient => return Ok(Arc::new(Census::from_persisted(built))),
+            GenerationState::Complete => {
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = settings::replace_file(&path, &cache::encode(&built));
+            }
+        }
+        built
+    };
+    let census = Arc::new(Census::from_persisted(built));
+    *cached.lock().unwrap() = Some(Arc::clone(&census));
     Ok(census)
 }
 
@@ -1682,6 +1688,8 @@ impl Drop for SnapshotFile {
 }
 
 fn serialize_snapshot_json(census: &Census) -> io::Result<Vec<u8>> {
+    #[cfg(test)]
+    census.serializations.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut items = serde_json::Map::new();
     for (&id, it) in &census.rows {
         if it.name.is_none()
@@ -1734,42 +1742,33 @@ fn ensure_snapshot_for_census(
     items_dir: &Path,
     allow_ephemeral_without_client: bool,
 ) -> io::Result<SnapshotFile> {
-    match &census.state {
-        GenerationState::Complete => {
-            let path = py_snapshot_path_in(items_dir, &census.source.client, &census.key)?;
-            gamedata::produce_file(&path, || serialize_snapshot_json(census))?;
-            Ok(SnapshotFile {
-                path,
-                ephemeral: false,
-            })
-        }
-        GenerationState::NoLocalClient => {
-            if !allow_ephemeral_without_client {
-                return Err(io::Error::other(
-                    "refusing to publish unvalidated item snapshot (no active Forever install)",
-                ));
-            }
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            fs::create_dir_all(items_dir)?;
-            let path = items_dir.join(format!(
-                ".ephemeral-{}-{}.py.json",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
+    if census.tables.is_some() {
+        let path = py_snapshot_path_in(items_dir, &census.source.client, &census.key)?;
+        gamedata::produce_file(&path, || serialize_snapshot_json(census))?;
+        Ok(SnapshotFile {
+            path,
+            ephemeral: false,
+        })
+    } else {
+        if !allow_ephemeral_without_client {
+            return Err(io::Error::other(
+                "refusing to publish unvalidated item snapshot (no active Forever install)",
             ));
-            let bytes = serialize_snapshot_json(census)?;
-            settings::replace_file(&path, &bytes)?;
-            Ok(SnapshotFile {
-                path,
-                ephemeral: true,
-            })
         }
-        GenerationState::InputsChanged => Err(io::Error::other(
-            "item inputs changed during read; refusing to project or publish snapshot",
-        )),
-        GenerationState::Corrupt(reason) => Err(io::Error::other(format!(
-            "refusing to use rejected item generation ({reason})"
-        ))),
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        fs::create_dir_all(items_dir)?;
+        let path = items_dir.join(format!(
+            ".ephemeral-{}-{}.py.json",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let bytes = serialize_snapshot_json(census)?;
+        settings::replace_file(&path, &bytes)?;
+        Ok(SnapshotFile {
+            path,
+            ephemeral: true,
+        })
     }
 }
 
@@ -1848,28 +1847,25 @@ pub(crate) fn test_synthetic_snapshot(id: u32, name: &str) -> (SnapshotFile, Arc
         sockets: None,
         flags: None,
     };
-    let census = Arc::new(Census::from_persisted(
-        PersistedCensus {
-            key,
-            rows: BTreeMap::from([(id, item)]),
-            tables: None,
-            source: SourceInfo {
-                client: "1.2.3.456".into(),
-                cache_build: None,
-                cache_time: None,
-                cache_unread: None,
-                probe_done: None,
-                casc_version: None,
-                casc_unread: None,
-                casc_tables: 0,
-                item_set_hotfixes: 0,
-                item_set_spell_hotfixes: 0,
-            },
-            raw_effects: Vec::new(),
-            spell_names: HashMap::new(),
+    let census = Arc::new(Census::from_persisted(PersistedCensus {
+        key,
+        rows: BTreeMap::from([(id, item)]),
+        tables: None,
+        source: SourceInfo {
+            client: "1.2.3.456".into(),
+            cache_build: None,
+            cache_time: None,
+            cache_unread: None,
+            probe_done: None,
+            casc_version: None,
+            casc_unread: None,
+            casc_tables: 0,
+            item_set_hotfixes: 0,
+            item_set_spell_hotfixes: 0,
         },
-        GenerationState::NoLocalClient,
-    ));
+        raw_effects: Vec::new(),
+        spell_names: HashMap::new(),
+    }));
     let dir = std::env::temp_dir().join(format!("wc-synth-snap-{}", std::process::id()));
     let snap = ensure_snapshot_for_census(&census, &dir, true).unwrap();
     (snap, census)
@@ -2474,15 +2470,6 @@ pub(crate) struct GearCatalog {
 
 pub(crate) fn load_gear_facts(scan_ids: &[u32], equipped_ids: &[u32]) -> io::Result<GearCatalog> {
     let census = load()?;
-    match &census.state {
-        GenerationState::Complete | GenerationState::NoLocalClient => {}
-        GenerationState::InputsChanged => {
-            return Err(io::Error::other("item inputs changed during read"));
-        }
-        GenerationState::Corrupt(reason) => {
-            return Err(io::Error::other(format!("refusing to use rejected item generation ({reason})")));
-        }
-    }
     let equipped: BTreeSet<u32> = equipped_ids.iter().copied().collect();
     let mut wanted = equipped.clone();
     wanted.extend(scan_ids.iter().copied());
@@ -2992,17 +2979,14 @@ Display_lang
             x_effect_csv: file_stamp_meta(None),
             spell_name_csv: file_stamp_meta(None),
         };
-        let census = Census::from_persisted(
-            PersistedCensus {
-                key: dummy_key,
-                rows,
-                tables: Some(tbls),
-                source: src,
-                raw_effects: Vec::new(),
-                spell_names: HashMap::from([(14056, "Attack Power 50".into())]),
-            },
-            GenerationState::Complete,
-        );
+        let census = Census::from_persisted(PersistedCensus {
+            key: dummy_key,
+            rows,
+            tables: Some(tbls),
+            source: src,
+            raw_effects: Vec::new(),
+            spell_names: HashMap::from([(14056, "Attack Power 50".into())]),
+        });
         let s1 = census.stats(100).unwrap();
         let s2 = census.stats(103).unwrap();
         assert_eq!(s1.armor, Some(104));
@@ -3331,6 +3315,8 @@ Display_lang
             idx[p + 10..p + 14].copy_from_slice(&(*off as u32).to_be_bytes());
             idx[p + 14..p + 18].copy_from_slice(&sz.to_le_bytes());
         }
+        // The bucket boundary at byte 2 bisects é. Exercise the index scan with a valid build key.
+        fs::write(dfolder.join("0é0000001.idx"), b"not-an-idx").unwrap();
         fs::write(dfolder.join("0000000001.idx"), &idx).unwrap();
         let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
         fs::write(
@@ -3357,8 +3343,6 @@ Display_lang
             }]
         ));
 
-        // Non-ASCII build key and non-ASCII .idx filename MUST NOT panic.
-        fs::write(dfolder.join("é00000001.idx"), b"not-an-idx").unwrap();
         let bad_utf8_key = casc::read_casc_blobs_in(&data_dir, "1.60.1.70000".into(), "éééé", &[fdid_table]).unwrap();
         assert!(bad_utf8_key.unread.is_some());
         let bad_input_paths = casc::input_paths_for(
@@ -3596,103 +3580,8 @@ Display_lang
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
         drop(held);
 
-        // Snapshot publication policy (Item 10):
-        // 1. Unvalidated census (e.g. rejected by binary cache) MUST NOT publish to content-addressed path.
         let snap_dir = lock_dir.join("items");
-        let src_ok = SourceInfo {
-            client: "1.60.1.70000".into(),
-            cache_build: None,
-            cache_time: None,
-            cache_unread: None,
-            probe_done: None,
-            casc_version: Some("1.60.1.70000".into()),
-            casc_unread: None,
-            casc_tables: 7,
-            item_set_hotfixes: 0,
-            item_set_spell_hotfixes: 0,
-        };
-        let make_census = |key: CacheKey, state: GenerationState| {
-            Census::from_persisted(
-                PersistedCensus {
-                    key,
-                    rows: BTreeMap::new(),
-                    tables: None,
-                    source: src_ok.clone(),
-                    raw_effects: Vec::new(),
-                    spell_names: HashMap::new(),
-                },
-                state,
-            )
-        };
-        let shared_path = py_snapshot_path_in(&snap_dir, "1.60.1.70000", &k1).unwrap();
-        let no_client = make_census(k1.clone(), GenerationState::NoLocalClient);
-        assert!(ensure_snapshot_for_census(&no_client, &snap_dir, false).is_err());
-        assert!(!shared_path.exists(), "NoLocalClient generation must never be published to shared snapshot path");
-
-        // Ephemeral child snapshot is allowed ONLY for NoLocalClient and cleans up on Drop.
-        let eph_path = {
-            let eph = ensure_snapshot_for_census(&no_client, &snap_dir, true).unwrap();
-            assert_ne!(eph.path(), shared_path.as_path());
-            assert!(eph.path().is_file());
-            assert!(!shared_path.exists());
-            eph.path().to_path_buf()
-        };
-        assert!(!eph_path.exists(), "ephemeral snapshot must be deleted on Drop");
-
-        // 2. Corrupt generation MUST fail BOTH CLI (allow_ephemeral=false) AND MCP (allow_ephemeral=true).
-        let corrupt = make_census(k1.clone(), GenerationState::Corrupt("DBCache: truncated".into()));
-        assert!(ensure_snapshot_for_census(&corrupt, &snap_dir, false).is_err());
-        assert!(ensure_snapshot_for_census(&corrupt, &snap_dir, true).is_err());
-        assert!(!shared_path.exists());
-
-        // 3. Mid-read changed census MUST fail even with allow_ephemeral = true and never poison shared_path.
-        let mid_read = make_census(k1.clone(), GenerationState::InputsChanged);
-        assert!(ensure_snapshot_for_census(&mid_read, &snap_dir, false).is_err());
-        assert!(ensure_snapshot_for_census(&mid_read, &snap_dir, true).is_err());
-        assert!(!shared_path.exists());
-
-        // 4. Validated census publishes under lock to shared_path; concurrent produce_file calls execute `make` ONCE.
-        let validated = Arc::new(make_census(k1.clone(), GenerationState::Complete));
-        let mut handles = Vec::new();
-        for _ in 0..4 {
-            let c = Arc::clone(&validated);
-            let d = snap_dir.clone();
-            handles.push(std::thread::spawn(move || {
-                ensure_snapshot_for_census(&c, &d, false).unwrap().path().to_path_buf()
-            }));
-        }
-        for h in handles {
-            assert_eq!(h.join().unwrap(), shared_path);
-        }
-        assert!(shared_path.is_file());
-
-        // Prove produce_file lock serializes actual writers (writer count == 1 across 6 concurrent threads).
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let lock_target = lock_dir.join("serialized.json");
-        let writes = Arc::new(AtomicUsize::new(0));
-        let barrier = Arc::new(std::sync::Barrier::new(6));
-        let mut whandles = Vec::new();
-        for _ in 0..6 {
-            let p = lock_target.clone();
-            let w = Arc::clone(&writes);
-            let b = Arc::clone(&barrier);
-            whandles.push(std::thread::spawn(move || {
-                b.wait();
-                gamedata::produce_file(&p, || {
-                    w.fetch_add(1, Ordering::SeqCst);
-                    std::thread::sleep(std::time::Duration::from_millis(25));
-                    Ok(b"{\"ok\":true}".to_vec())
-                })
-                .unwrap();
-            }));
-        }
-        for h in whandles {
-            h.join().unwrap();
-        }
-        assert_eq!(writes.load(Ordering::SeqCst), 1, "produce_file lock must serialize writers to exactly 1");
-
-        // 5. Real mid-read swap of ItemSparse.csv ("Review" -> "Switch" during read -> restored to "Review" before post-check):
-        // Key MUST derive from the decoded buffer ("Switch"), detect mismatch against disk ("Review"), and return InputsChanged.
+        // Swap ItemSparse during the read and restore it before the post-check.
         let swap_root = std::env::temp_dir().join(format!("wc-swap-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&swap_root);
         let swap_home = swap_root.join("wow-companion");
@@ -3725,12 +3614,24 @@ Display_lang
             GenerationState::InputsChanged,
             "mid-read swap restored before post-check must be caught as InputsChanged"
         );
-        let swapped_census = Census::from_persisted(swapped_built, swapped_state);
-        assert!(ensure_snapshot_for_census(&swapped_census, &snap_dir, false).is_err());
-        assert!(ensure_snapshot_for_census(&swapped_census, &snap_dir, true).is_err());
 
-        // 6. Real full 14-table synthetic CASC install exercising BOTH in-process and on-disk `.bin`
-        // cache-hit range verification when `data.000` changes in-place (same size, same mtime).
+        let mem_cache = Mutex::new(None);
+        let no_client = load_in(&swap_home, None, &mem_cache, "1.2.3.456").unwrap();
+        let shared_path = py_snapshot_path_in(&snap_dir, &no_client.source.client, &no_client.key).unwrap();
+        assert!(ensure_snapshot_for_census(&no_client, &snap_dir, false).is_err());
+        assert!(!shared_path.exists(), "NoLocalClient generation must never be published to shared snapshot path");
+
+        // Ephemeral child snapshot is allowed ONLY for NoLocalClient and cleans up on Drop.
+        let eph_path = {
+            let eph = ensure_snapshot_for_census(&no_client, &snap_dir, true).unwrap();
+            assert_ne!(eph.path(), shared_path.as_path());
+            assert!(eph.path().is_file());
+            assert!(!shared_path.exists());
+            eph.path().to_path_buf()
+        };
+        assert!(!eph_path.exists(), "ephemeral snapshot must be deleted on Drop");
+
+        // Synthetic install with all 14 tables, exercising the memory and disk caches.
         let mk_wdc5 = |thash: u32, rec_sz: u32, fsi: &[(u16, u16, u32, u32, u32, u32)], pallet: &[u8], rec: &[u8], str_tbl: &[u8], rel: &[u8]| -> Vec<u8> {
             let mut b = vec![0u8; 204];
             b[0..4].copy_from_slice(b"WDC5");
@@ -3768,7 +3669,8 @@ Display_lang
             b
         };
         let f32_u32 = |v: f32| v.to_bits();
-        let make_all14 = |set_name: &[u8]| -> Vec<(u32, Vec<u8>)> {
+        const SET_RECORD: u32 = 8;
+        let make_all14 = |name_offset: u32, str_tbl: &[u8]| -> Vec<(u32, Vec<u8>)> {
             let mut f4_pal = Vec::new();
             for v in [1.0f32; 7] { f4_pal.extend_from_slice(&v.to_le_bytes()); }
             let mut f5_pal = Vec::new();
@@ -3793,17 +3695,15 @@ Display_lang
                 &[],
                 &[],
             );
-            let mut iset_rec = vec![0u8; 8];
-            iset_rec[0..4].copy_from_slice(&8u32.to_le_bytes()); // string starts right after 8-byte record
-            let mut str_tbl = set_name.to_vec();
-            str_tbl.push(0);
+            let mut iset_rec = [0u8; SET_RECORD as usize];
+            iset_rec[..4].copy_from_slice(&name_offset.to_le_bytes());
             let iset = mk_wdc5(
                 ITEMSET_HASH,
-                8,
+                SET_RECORD,
                 &[(0,32,0,0,0,0),(0,0,0,2,0,0),(0,0,0,2,0,0),(0,0,0,2,0,0),(32,8,4,4,0,1)],
                 &42u32.to_le_bytes(),
                 &iset_rec,
-                &str_tbl,
+                str_tbl,
                 &[],
             );
             let mut rel = Vec::new();
@@ -3840,7 +3740,7 @@ Display_lang
             v.sort_by_key(|(fdid, _)| *fdid);
             v
         };
-        let write_casc_client = |client_root: &Path, set_name: &[u8]| -> (PathBuf, Vec<u8>) {
+        let write_casc_client = |client_root: &Path, name_offset, strings: &[u8]| -> (PathBuf, Vec<u8>) {
             let dfolder = client_root.join("Data/data");
             let cfg_dir = client_root.join("Data/config/aa/bb");
             fs::create_dir_all(&dfolder).unwrap();
@@ -3850,7 +3750,7 @@ Display_lang
                 client_root.join(".build.info"),
                 "Active!DEC:1|Product!STRING:0|Version!STRING:0|Build Key!HEX:16\n1|wowf|1.2.3.456|aabbccdd\n",
             ).unwrap();
-            let tables = make_all14(set_name);
+            let tables = make_all14(name_offset, strings);
             let root_ckey = [0x01u8; 16];
             let root_ekey = [0x81u8; 16];
             let enc_ekey = [0x80u8; 16];
@@ -3947,15 +3847,53 @@ Display_lang
 
         let client_root = swap_root.join("client");
         let client_dir = client_root.join("_forever_");
-        let (arc_path, arc_v1) = write_casc_client(&client_root, b"SetAlpha");
+        let binary = swap_home.join("items/1.2.3.456.bin");
+        let strings = b"SetAlpha\0";
+        // Neither bytes in the record nor the following ID list belong to the string table.
+        for (offset, table) in [
+            (SET_RECORD - 1, strings.as_slice()),
+            (SET_RECORD + strings.len() as u32, strings.as_slice()),
+            (SET_RECORD, &strings[..strings.len() - 1]),
+        ] {
+            write_casc_client(&client_root, offset, table);
+            let err = load_in(&swap_home, Some(&client_dir), &mem_cache, "1.2.3.456").err().unwrap();
+            assert!(err.to_string().contains("ItemSet name"), "{err}");
+            assert!(!binary.exists());
+            assert!(mem_cache.lock().unwrap().is_none());
+        }
+        let (arc_path, arc_v1) = write_casc_client(&client_root, SET_RECORD, strings);
         let orig_mtime = fs::metadata(&arc_path).unwrap().modified().unwrap();
-        let mem_cache: Mutex<Option<Arc<Census>>> = Mutex::new(None);
         let c1 = load_in(&swap_home, Some(&client_dir), &mem_cache, "1.2.3.456").unwrap();
-        assert_eq!(c1.state, GenerationState::Complete);
         assert_eq!(c1.item_set(1).unwrap().name, "SetAlpha");
-        assert!(swap_home.join("items/1.2.3.456.bin").is_file());
 
-        // Rewrite data.000 in-place with SetBeta (EXACT same size and mtime!).
+        // Race the real projection path, then check a warm hit without relying on scheduling.
+        let shared_path = py_snapshot_path_in(&snap_dir, &c1.source.client, &c1.key).unwrap();
+        const READERS: usize = 4;
+        let barrier = std::sync::Barrier::new(READERS);
+        std::thread::scope(|scope| {
+            for _ in 0..READERS {
+                scope.spawn(|| {
+                    barrier.wait();
+                    let snapshot = ensure_snapshot_for_census(&c1, &snap_dir, false).unwrap();
+                    assert_eq!(snapshot.path(), shared_path);
+                });
+            }
+        });
+        assert!(shared_path.is_file());
+        ensure_snapshot_for_census(&c1, &snap_dir, false).unwrap();
+        assert_eq!(c1.serializations.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+        // Same inputs and ranges, but a schema-7 decoder could take the name from the ID list.
+        let mut old = cache::decode_if_matching(&fs::read(&binary).unwrap(), &c1.key, |_| true).unwrap().unwrap();
+        old.key.schema = 7;
+        old.tables.as_mut().unwrap().item_sets.get_mut(&1).unwrap().name = "\u{1}".into();
+        fs::write(&binary, cache::encode(&old)).unwrap();
+        *mem_cache.lock().unwrap() = None;
+        let rebuilt = load_in(&swap_home, Some(&client_dir), &mem_cache, "1.2.3.456").unwrap();
+        assert_eq!(rebuilt.item_set(1).unwrap().name, "SetAlpha");
+        assert_ne!(py_snapshot_path_in(&snap_dir, &old.source.client, &old.key).unwrap(), shared_path);
+
+        // Rewrite data.000 in place without changing size or mtime.
         let arc_v2: Vec<u8> = {
             let mut copy = arc_v1.clone();
             let pos = copy.windows(8).position(|w| w == b"SetAlpha").unwrap();
@@ -4038,28 +3976,25 @@ Display_lang
             x_effect_csv: file_stamp_meta(None),
             spell_name_csv: file_stamp_meta(None),
         };
-        let census = Census::from_persisted(
-            PersistedCensus {
-                key: dummy_key,
-                rows: BTreeMap::new(),
-                tables: None,
-                source: SourceInfo {
-                    client: "1.60.1.70000".into(),
-                    cache_build: None,
-                    cache_time: None,
-                    cache_unread: None,
-                    probe_done: None,
-                    casc_version: None,
-                    casc_unread: None,
-                    casc_tables: 0,
-                    item_set_hotfixes: 0,
-                    item_set_spell_hotfixes: 0,
-                },
-                raw_effects: Vec::new(),
-                spell_names: HashMap::new(),
+        let census = Census::from_persisted(PersistedCensus {
+            key: dummy_key,
+            rows: BTreeMap::new(),
+            tables: None,
+            source: SourceInfo {
+                client: "1.60.1.70000".into(),
+                cache_build: None,
+                cache_time: None,
+                cache_unread: None,
+                probe_done: None,
+                casc_version: None,
+                casc_unread: None,
+                casc_tables: 0,
+                item_set_hotfixes: 0,
+                item_set_spell_hotfixes: 0,
             },
-            GenerationState::Complete,
-        );
+            raw_effects: Vec::new(),
+            spell_names: HashMap::new(),
+        });
         let st = ItemStats {
             item_id: 2243,
             name: Some("Test Mace".into()),

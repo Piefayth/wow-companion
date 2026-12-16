@@ -661,12 +661,27 @@ fn read_bitpacked(b: &[u8], ro: usize, boff: usize, bsiz: usize) -> Option<u128>
     Some((chunk >> (boff % 8)) & mask)
 }
 
-pub(crate) struct Wdc5 {
-    rows: HashMap<u32, (Vec<WdcVal>, usize)>,
+#[derive(Clone)]
+struct RowStrings<'a> {
+    // ItemSet.Name is the first field. Its offset is relative to the record start.
+    distance: usize,
+    table: &'a [u8],
+}
+
+impl RowStrings<'_> {
+    fn name(&self, offset: usize) -> Option<String> {
+        let tail = self.table.get(offset.checked_sub(self.distance)?..)?;
+        let name = std::ffi::CStr::from_bytes_until_nul(tail).ok()?;
+        Some(name.to_string_lossy().into_owned())
+    }
+}
+
+pub(crate) struct Wdc5<'a> {
+    rows: HashMap<u32, (Vec<WdcVal>, RowStrings<'a>)>,
     parents: HashMap<u32, u32>,
 }
 
-pub(crate) fn read_wdc5(b: &[u8], expected_hash: u32) -> Option<Wdc5> {
+pub(crate) fn read_wdc5(b: &[u8], expected_hash: u32) -> Option<Wdc5<'_>> {
     if b.len() < 204 || &b[0..4] != b"WDC5" {
         return None;
     }
@@ -777,7 +792,7 @@ pub(crate) fn read_wdc5(b: &[u8], expected_hash: u32) -> Option<Wdc5> {
         }
     }
 
-    let mut rows: HashMap<u32, (Vec<WdcVal>, usize)> = HashMap::new();
+    let mut rows = HashMap::new();
     let mut parents: HashMap<u32, u32> = HashMap::new();
     let mut decoded_recs = 0usize;
 
@@ -794,7 +809,7 @@ pub(crate) fn read_wdc5(b: &[u8], expected_hash: u32) -> Option<Wdc5> {
         let recs_bytes = s_recs.checked_mul(rec_sz)?;
         slice(data_off, recs_bytes)?;
         let str_off = data_off.checked_add(recs_bytes)?;
-        slice(str_off, s_str_sz)?;
+        let table = slice(str_off, s_str_sz)?;
         let id_off = str_off.checked_add(s_str_sz)?;
         slice(id_off, s_id_sz)?;
         let ids: Vec<u32> = if (flags & 0x4) != 0 {
@@ -876,7 +891,7 @@ pub(crate) fn read_wdc5(b: &[u8], expected_hash: u32) -> Option<Wdc5> {
                 };
                 vals.push(val);
             }
-            rows.insert(rid, (vals, ro));
+            rows.insert(rid, (vals, RowStrings { distance: str_off - ro, table }));
         }
         for j in 0..s_copy_cnt {
             let nid = u32_at(copy_off + j * 8)?;
@@ -926,7 +941,7 @@ pub(crate) fn decode_casc_tables(
     blobs: &HashMap<u32, Vec<u8>>,
     ver: Option<String>,
 ) -> (Option<CascTables>, Option<String>, Option<String>) {
-    let parse = |name: &str| -> Result<(Wdc5, &[u8]), String> {
+    let parse = |name: &str| -> Result<Wdc5<'_>, String> {
         let &(_, fdid, thash) = CASC_TABLES
             .iter()
             .find(|&&(n, _, _)| n == name)
@@ -934,14 +949,13 @@ pub(crate) fn decode_casc_tables(
         let blob = blobs
             .get(&fdid)
             .ok_or_else(|| format!("CASC table {name} (fdid {fdid}) missing"))?;
-        let w = read_wdc5(blob, thash)
-            .ok_or_else(|| format!("CASC table {name} (fdid {fdid}) failed WDC5 decode"))?;
-        Ok((w, blob.as_slice()))
+        read_wdc5(blob, thash)
+            .ok_or_else(|| format!("CASC table {name} (fdid {fdid}) failed WDC5 decode"))
     };
 
     let mut tables = CascTables::default();
 
-    let (aloc, _) = match parse("ArmorLocation") {
+    let aloc = match parse("ArmorLocation") {
         Ok(v) => v,
         Err(e) => return (None, ver, Some(e)),
     };
@@ -965,7 +979,7 @@ pub(crate) fn decode_casc_tables(
         );
     }
 
-    let (aq, _) = match parse("ItemArmorQuality") {
+    let aq = match parse("ItemArmorQuality") {
         Ok(v) => v,
         Err(e) => return (None, ver, Some(e)),
     };
@@ -982,7 +996,7 @@ pub(crate) fn decode_casc_tables(
         tables.armor_quality.insert(i64::from(ilvl), a7);
     }
 
-    let (at, _) = match parse("ItemArmorTotal") {
+    let at = match parse("ItemArmorTotal") {
         Ok(v) => v,
         Err(e) => return (None, ver, Some(e)),
     };
@@ -1006,7 +1020,7 @@ pub(crate) fn decode_casc_tables(
         );
     }
 
-    let (ash, _) = match parse("ItemArmorShield") {
+    let ash = match parse("ItemArmorShield") {
         Ok(v) => v,
         Err(e) => return (None, ver, Some(e)),
     };
@@ -1033,7 +1047,7 @@ pub(crate) fn decode_casc_tables(
         ("wand", "ItemDamageWand"),
         ("thrown", "ItemDamageThrown"),
     ] {
-        let (w, _) = match parse(tname) {
+        let w = match parse(tname) {
             Ok(v) => v,
             Err(e) => return (None, ver, Some(e)),
         };
@@ -1053,7 +1067,7 @@ pub(crate) fn decode_casc_tables(
         tables.damage.insert(key.to_owned(), map);
     }
 
-    let (rpp, _) = match parse("RandPropPoints") {
+    let rpp = match parse("RandPropPoints") {
         Ok(v) => v,
         Err(e) => return (None, ver, Some(e)),
     };
@@ -1075,14 +1089,14 @@ pub(crate) fn decode_casc_tables(
         tables.rand_prop_points.insert(i64::from(ilvl), [e5, r5, u5]);
     }
 
-    let (iset, iset_b) = match parse("ItemSet") {
+    let iset = match parse("ItemSet") {
         Ok(v) => v,
         Err(e) => return (None, ver, Some(e)),
     };
     if iset.rows.is_empty() {
         return (None, ver, Some("CASC table ItemSet has no records".into()));
     }
-    let (issp, _) = match parse("ItemSetSpell") {
+    let issp = match parse("ItemSetSpell") {
         Ok(v) => v,
         Err(e) => return (None, ver, Some(e)),
     };
@@ -1101,18 +1115,14 @@ pub(crate) fn decode_casc_tables(
             by_set.entry(sid).or_default().push((th & 0xFF, sp));
         }
     }
-    for (sid, (vals, ro)) in iset.rows {
+    for (sid, (vals, strings)) in iset.rows {
         let Some(WdcVal::Bytes(raw)) = vals.first().filter(|v| matches!(v, WdcVal::Bytes(r) if r.len() >= 4)) else {
             return (None, ver, Some("CASC table ItemSet has unexpected name field layout".into()));
         };
         let nm_off = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
-        let Some(start) = ro.checked_add(nm_off).filter(|&s| s < iset_b.len()) else {
-            return (None, ver, Some("CASC table ItemSet has out-of-bounds string offset".into()));
+        let Some(nm) = strings.name(nm_off) else {
+            return (None, ver, Some("CASC table ItemSet name outside section string table or unterminated".into()));
         };
-        let Some(nul_rel) = iset_b[start..].iter().position(|&c| c == 0) else {
-            return (None, ver, Some("CASC table ItemSet has unterminated name string".into()));
-        };
-        let nm = String::from_utf8_lossy(&iset_b[start..start + nul_rel]).into_owned();
         let Some(WdcVal::U32Array(arr)) = vals.get(4) else {
             return (None, ver, Some("CASC table ItemSet has unexpected members field layout".into()));
         };

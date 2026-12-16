@@ -553,11 +553,22 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
             .env_remove("WOW_COMPANION_WATCH_SOURCE");
         cmd
     };
-    let (mut child, mut call) = start(mcp_cmd());
-    let rec_hf = call("recipe_lookup", json!({"mode":"item","query":6948}));
-    assert_eq!(rec_hf["isError"], true, "MCP must reject corrupt DBCache.bin instead of bypassing: {rec_hf}");
-    drop(call);
-    assert!(child.wait().unwrap().success());
+    let reject = |source: &str| {
+        let (mut child, mut call) = start(mcp_cmd());
+        for (tool, args) in [
+            ("item_info", json!({"items":[6948]})),
+            ("item_info", json!({"mode":"compare","current":[6948],"proposed":[6948]})),
+            ("recipe_lookup", json!({"mode":"item","query":6948})),
+        ] {
+            let reply = call(tool, args);
+            assert_eq!(reply["isError"], true, "{tool}: {reply}");
+            assert!(reply["content"][0]["text"].as_str().unwrap().contains(source), "{tool}: {reply}");
+        }
+        drop(call);
+        assert!(child.wait().unwrap().success());
+        assert!(!items_dir.exists() || fs::read_dir(&items_dir).unwrap().next().is_none());
+    };
+    reject("DBCache");
 
     // B. Remove corrupt DBCache.bin and install all 14 malformed CASC tables (204-byte WDC5 headers,
     // each declaring rec_cnt = 1 with sec_cnt = 0) in a real synthetic CASC archive.
@@ -695,11 +706,7 @@ fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
     assert!(!snap_casc.status.success(), "14 malformed CASC tables must fail CLI items snapshot: {snap_casc:?}");
     assert!(!items_dir.exists() || fs::read_dir(&items_dir).unwrap().flatten().count() == 0);
 
-    let (mut child, mut call) = start(mcp_cmd());
-    let rec_casc = call("recipe_lookup", json!({"mode":"item","query":6948}));
-    assert_eq!(rec_casc["isError"], true, "MCP must reject 14 malformed CASC tables: {rec_casc}");
-    drop(call);
-    assert!(child.wait().unwrap().success());
+    reject("CASC");
     fs::remove_dir_all(root).unwrap();
 }
 
