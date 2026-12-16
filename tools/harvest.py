@@ -760,8 +760,7 @@ def map_yards():
     (UiMapAssignment, UiMin 0,0 to UiMax 1,1: every zone, city and battleground of
     Forever's; Azeroth is drawn from two). The map's x runs along world Y (Region_1 to
     Region_4), its y along world X (Region_0 to Region_3)."""
-    import gamedata
-    rows = gamedata.by(gamedata.table("UiMapAssignment"), "UiMapID")
+    rows = game.db2_by(game.db2_table("UiMapAssignment"), "UiMapID")
     out = {}
     for ui, assigned in rows.items():
         a = assigned[0]
@@ -1457,8 +1456,7 @@ def print_recipes(recs, who=None):
     if not known:
         print("no profession window recorded yet" + ("" if who is None else " for %s" % who))
         return
-    import gamedata
-    cooldowns = gamedata.cooldowns()
+    cooldowns = game.spell_cooldowns()
     now = time.time()
     for c, lines in sorted(known.items(), key=lambda e: names.get(e[0], e[0])):
         print("%s (character %s):" % (names.get(c, "a character with no save here"), c))
@@ -1469,7 +1467,7 @@ def print_recipes(recs, who=None):
                 cd = cooldowns.get(str(spell))
                 if r["ready"] is None and not cd:
                     continue
-                every = " (cooldown %s%s)" % (gamedata.hours(cd[0]), ", shared: " + cd[1] if cd[1] else "") if cd else ""
+                every = " (cooldown %s%s)" % (game.format_duration(cd[0]), ", shared: " + cd[1] if cd[1] else "") if cd else ""
                 if r["ready"] is None:
                     state = "ready when seen, %s" % time.strftime("%Y-%m-%d %H:%M", time.localtime(r["at"]))
                 elif r["ready"] <= now:

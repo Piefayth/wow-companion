@@ -22,6 +22,7 @@ mod install;
 mod jobs;
 mod ledger;
 mod compendium;
+mod items;
 mod mcp;
 mod inbox;
 mod message;

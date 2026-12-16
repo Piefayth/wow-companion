@@ -849,36 +849,57 @@ function List.homeItems(ent, loading, prevItems)
 		mapsReady=Store.mapsReady(), claimsFailed=failed, ready=C.Ready(), picks=picks }
 end
 
--- A zone can show quests and landmarks before the journal or other players' records arrive.
--- Keep the sequence of visible keys, reading their current rows and headings on every draw.
-local function zoneRows(ent, items)
-	local order = ent.order
-	if not order or ent.reorder or order.filter ~= ent.filter then
-		order = { filter = ent.filter, keys = {} }
-		ent.order, ent.reorder = order, nil
-	end
-	local rows, heads, head = {}, {}
+-- A zone's map rows arrive alongside landmarks, quests, fishing and haul sections.
+-- Hold row order and heading membership through orderRows, retaking once when settled,
+-- and emit each heading once followed by its rows.
+local function zoneRows(ent, items, settled)
+	local rows, headOf, headByKey, head = {}, {}, {}, nil
 	for _, row in ipairs(items) do
-		if row.heading then head = row
+		if row.heading then
+			head = row
+			headByKey[row.key] = headByKey[row.key] or row
 		else
-			rows[row.key], heads[row.key] = row, head
+			rows[#rows + 1] = row
+			headOf[row.key] = head and head.key or nil
 		end
 	end
-	local out, keys, previous = {}, {}, nil
-	local function append(key)
-		local row = rows[key]
-		if not row then return end
-		local h = heads[key]
-		if h and h ~= previous then
+	local prev = ent.order
+	local o = orderRows(ent, rows, nil, function(row) return headOf[row.key] end, settled)
+	if o ~= prev then
+		local heads = {}
+		if prev and prev.heads then
+			for _, g in pairs(o.group) do
+				if prev.heads[g] then heads[g] = prev.heads[g] end
+			end
+		end
+		for k, h in pairs(headByKey) do
+			heads[k] = { key = h.key, heading = h.heading, cols = h.cols }
+		end
+		o.heads = heads
+	end
+	local out, by, groups = {}, {}, {}
+	for _, row in ipairs(rows) do
+		local g = o.group[row.key]
+		if g == nil then
+			out[#out + 1] = row
+		else
+			local bucket = by[g]
+			if not bucket then
+				bucket = {}
+				by[g] = bucket
+				groups[#groups + 1] = g
+			end
+			bucket[#bucket + 1] = row
+		end
+	end
+	local saved = o.heads or {}
+	for _, g in ipairs(groups) do
+		local h = headByKey[g] or saved[g]
+		if h then
 			out[#out + 1] = { key = h.key, heading = h.heading, right = h.right, cols = h.cols }
 		end
-		out[#out + 1] = row
-		keys[#keys + 1] = key
-		previous, rows[key] = h, nil
+		for _, row in ipairs(by[g]) do out[#out + 1] = row end
 	end
-	for _, key in ipairs(order.keys) do append(key) end
-	for _, row in ipairs(items) do if not row.heading then append(row.key) end end
-	ent.order = { filter = order.filter, keys = keys }
 	return out
 end
 
@@ -1109,7 +1130,7 @@ local function model(ent)
 		end
 	end
 	items = items or {}
-	if set == "zone" then items = zoneRows(ent, items) end
+	if set == "zone" then items = zoneRows(ent, items, not (waiting or claimsPending)) end
 	-- Zone progress belongs to its map. A temporary item would displace a stable row.
 	if (waiting or claimsPending) and #items == 0 then
 		items[1] = { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }

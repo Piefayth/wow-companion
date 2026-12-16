@@ -940,14 +940,14 @@ if (resume < 0) {
         let folder = made_dir().unwrap();
         let exe = home().join("wow-companion.exe");
         let tools = crate::mcp::tools();
-        assert_eq!(tools["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(tools["tools"].as_array().unwrap().len(), 18);
         let tools_bytes = serde_json::to_vec(tools["tools"].as_array().unwrap())
             .unwrap()
             .len();
         for (name, caps) in [
-            ("claude", [(23683, 81294), (4278, 61889), (24897, 82508)]),
-            ("codex", [(23881, 89334), (4476, 69929), (25095, 90548)]),
-            ("agy", [(23909, 81520), (4504, 62115), (25123, 82734)]),
+            ("claude", [(22828, 81646), (4175, 62993), (24042, 82860)]),
+            ("codex", [(23026, 89728), (4373, 71075), (24240, 90942)]),
+            ("agy", [(23054, 81872), (4401, 63219), (24268, 83086)]),
         ] {
             for (mode, (prompt_cap, total_cap)) in
                 ["normal", "thinking", "dev-load"].into_iter().zip(caps)
@@ -1054,9 +1054,9 @@ if (resume < 0) {
                     (
                         "schema",
                         reply_bytes,
-                        if name == "codex" { 25662 } else { 17820 },
+                        if name == "codex" { 25661 } else { 17777 },
                     ),
-                    ("tools", tools_bytes, 39791),
+                    ("tools", tools_bytes, 41041),
                     ("total", total_bytes, total_cap),
                 ] {
                     assert!(
