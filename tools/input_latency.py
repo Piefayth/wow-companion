@@ -10,7 +10,7 @@ tools/test_input_latency.py runs these scenarios against the working addon's fil
 archive of the base addon with the same simulator, fixtures and probe. Any increase fails. So
 does a screen still changing at the end of OBSERVE. Only the base measurements are cached.
 
-Each worker boots one native process, settles startup, snapshots the VM and restores that
+Each worker boots one native process, snapshots the VM right after boot and restores that
 snapshot before each scenario. Open the screen with Navigate, wait SETTLE frames
 after navigation and each setup input, then press a WCWin* binding button or click or wheel at
 a frame's centre. Repeat in that session for warm. The VM counts every instruction, including
@@ -159,7 +159,7 @@ end
 
 
 class Sim:
-    """One native simulator, optionally snapshotted after startup settles for clean reuse."""
+    """One native simulator, optionally snapshotted right after boot for exact reuse."""
 
     def __init__(self, saves=(), counting=True, addons=ROOT / "addon", snapshot=False):
         self.s = Session(addons)
@@ -168,11 +168,10 @@ class Sim:
         self.s.script(HELPERS, name="@input_latency_helpers")
         self.height = 800
         if snapshot:
-            self.s.tick(frames=SETTLE)
             self.s.snapshot("boot")
 
     def reset(self):
-        self.s.restore("boot", gc=True)
+        self.s.restore("boot")
 
     def close(self):
         self.s.close()

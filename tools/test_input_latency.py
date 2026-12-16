@@ -1,6 +1,7 @@
 """Compare each navigation input to the base addon under the same native simulator and probe."""
 import hashlib
 import json
+import random
 import subprocess
 import sys
 import tempfile
@@ -65,6 +66,75 @@ def measure(addons):
         return {sid: merged[sid] for sid in il.SCENARIOS}
 
 
+def measure_raw(sid, addons=native.ROOT / "addon", sim=None):
+    """Run cold and warm for one scenario, returning every frame's raw phases, states, and summary."""
+    mode, screen, setup, ops, *fixtures = il.SCENARIOS[sid]
+    owned = sim is None
+    if owned:
+        sim = il.Sim(addons=addons, snapshot=False)
+    else:
+        sim.reset()
+    try:
+        for fixture in fixtures:
+            sim.s.script(fixture)
+        result = {}
+        for phase in ("cold", "warm"):
+            sim.open(mode, screen, setup)
+            out = sim.measure(ops)
+            result[phase] = {
+                "summary": il.summarise(out),
+                "before": out["before"],
+                "states": out["states"],
+                "phases": [
+                    {k: p[k] for k in ("name", "ours", "api", "bytes")}
+                    for p in out["phases"]
+                ],
+            }
+        return result
+    finally:
+        if owned:
+            sim.close()
+
+
+_PLANT_LEAKS_LUA = r"""
+    -- 1. Distort _G hash table past rehash boundaries (table layout / lastfree / iteration order).
+    for i = 1, 400 do _G["__LEAK_GROW_" .. i] = i end
+    for i = 1, 400 do _G["__LEAK_GROW_" .. i] = nil end
+    -- 2. Non-table type metatables in G(L)->mt[].
+    debug.setmetatable(0, { __index = { leak_num = true } })
+    debug.setmetatable(nil, { __index = { leak_nil = true } })
+    debug.setmetatable(true, { __index = { leak_bool = true } })
+    debug.setmetatable(function() end, { __index = { leak_fn = true } })
+    getmetatable("").leak_str = true
+    -- 3. Registry named key, integer luaL_ref slot, and live suspended coroutine.
+    local reg = debug.getregistry()
+    reg.PLANTED_REG_KEY = "leak"
+    reg[987654] = "ref_leak"
+    local co = coroutine.create(function() coroutine.yield("alive") end)
+    coroutine.resume(co)
+    reg.PLANTED_REG_CO = co
+    -- 4. math.random state.
+    math.randomseed(424242)
+    for i = 1, 25 do math.random() end
+    -- 5. GC accounting & stopped state.
+    collectgarbage("stop")
+    local junk = {}
+    for i = 1, 2000 do junk[i] = { k = "j" .. i } end
+"""
+
+_ASSERT_CLEAN_LUA = r"""
+    assert(debug.getmetatable(0) == nil, "number metatable survived restore")
+    assert(debug.getmetatable(nil) == nil, "nil metatable survived restore")
+    assert(debug.getmetatable(true) == nil, "boolean metatable survived restore")
+    assert(debug.getmetatable(function() end) == nil, "function metatable survived restore")
+    assert(getmetatable("").leak_str == nil, "string metatable entry survived restore")
+    local reg = debug.getregistry()
+    assert(reg.PLANTED_REG_KEY == nil, "named registry key survived restore")
+    assert(reg[987654] == nil, "integer registry slot survived restore")
+    assert(reg.PLANTED_REG_CO == nil, "registry coroutine survived restore")
+"""
+
+
 def reference(commit):
     tree = git("rev-parse", commit + ":addon")
     path = CACHE / (cache_key(tree) + ".json")
@@ -99,23 +169,74 @@ def test_every_input():
 def test_a_planted_slowdown_fails_the_gate():
     sid = "tab.r1.compendium-counter"
     mode, screen, setup, ops = il.SCENARIOS[sid]
+    fresh = measure_raw(sid)
     sim = il.Sim(snapshot=True)
     try:
-        clean = il.scenario(sid, sim=sim)["cold"]
+        clean_raw = measure_raw(sid, sim=sim)
+        assert clean_raw == fresh, f"restored differs from fresh boot: {clean_raw['cold']['summary']} vs {fresh['cold']['summary']}"
+        clean = clean_raw["cold"]["summary"]
         sim.reset()
+        sim.s.script(_PLANT_LEAKS_LUA, name="@PlantedLeaks.lua")
         sim.s.script("""
             local select = WowCompanionLog.SelectTab
             WowCompanionLog.SelectTab = function(...) return select(...) end
         """, name="@WowCompanion_Window/Planted.lua")
         sim.open(mode, screen, setup)
         slowed = il.summarise(sim.measure(ops))
-        after = il.scenario(sid, sim=sim)["cold"]
+        sim.reset()
+        sim.s.script(_ASSERT_CLEAN_LUA, name="@AssertClean.lua")
+        after_raw = measure_raw(sid, sim=sim)
     finally:
         sim.close()
-    assert after == clean, f"cross-scenario leak survived reset: {after} vs {clean}"
+    assert after_raw == fresh, f"cross-scenario leak survived reset: {after_raw['cold']['summary']} vs {fresh['cold']['summary']}"
     assert any("cold press" in v for v in verdicts(sid, "cold", slowed, clean))
 
 
+def test_restore_matches_fresh_boot_all_scenarios():
+    """Proof: every latency scenario fresh-booted == restored in shuffled order, every frame, with planted leaks wiped."""
+    addons = native.ROOT / "addon"
+    sids = list(il.SCENARIOS)
+    shuffled = list(sids)
+    random.Random(20261216).shuffle(shuffled)
+
+    with ThreadPoolExecutor(guard.workers()) as pool:
+        fresh_map = dict(zip(sids, pool.map(lambda s: measure_raw(s, addons=addons), sids)))
+
+    sim = il.Sim(addons=addons, snapshot=True)
+    try:
+        gc_clean = sim.s.script("return collectgarbage('count')")
+        sim.reset()
+        rand_clean = sim.s.script("return { math.random(1, 100000), math.random(1, 100000), math.random(1, 100000) }")
+        for idx, sid in enumerate(shuffled):
+            sim.reset()
+            assert sim.s.script("return collectgarbage('count')") == gc_clean, f"GC count drifted before {sid}"
+            sim.reset()
+            assert sim.s.script(
+                "return { math.random(1, 100000), math.random(1, 100000), math.random(1, 100000) }"
+            ) == rand_clean, f"math.random drifted before {sid}"
+            sim.reset()
+            sim.s.script(_ASSERT_CLEAN_LUA, name="@AssertClean.lua")
+
+            restored = measure_raw(sid, addons=addons, sim=sim)
+            fresh = fresh_map[sid]
+            for phase in ("cold", "warm"):
+                assert restored[phase]["summary"] == fresh[phase]["summary"], (
+                    f"[{idx}] {sid} {phase} summary mismatch:\n"
+                    f"  restored={restored[phase]['summary']}\n"
+                    f"  fresh   ={fresh[phase]['summary']}"
+                )
+                assert restored[phase]["before"] == fresh[phase]["before"], f"[{idx}] {sid} {phase} before state mismatch"
+                assert restored[phase]["states"] == fresh[phase]["states"], f"[{idx}] {sid} {phase} states mismatch"
+                assert restored[phase]["phases"] == fresh[phase]["phases"], f"[{idx}] {sid} {phase} per-frame phases mismatch"
+            sim.s.script(_PLANT_LEAKS_LUA, name="@PlantedLeaks.lua")
+    finally:
+        sim.close()
+    print(f"PROVED exact byte-for-byte parity across all {len(sids)} scenarios (shuffled order + planted leaks)", flush=True)
+
+
 if __name__ == "__main__":
-    test_every_input()
-    test_a_planted_slowdown_fails_the_gate()
+    if "--prove-restore" in sys.argv[1:]:
+        test_restore_matches_fresh_boot_all_scenarios()
+    else:
+        test_every_input()
+        test_a_planted_slowdown_fails_the_gate()

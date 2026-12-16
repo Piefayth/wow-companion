@@ -69,8 +69,8 @@ class Session:
     def snapshot(self, name="default"):
         return self.call("snapshot", name=name)
 
-    def restore(self, name="default", gc=False):
-        return self.call("restore", name=name, gc=gc)
+    def restore(self, name="default"):
+        return self.call("restore", name=name)
 
     def tick(self, dt=1 / 60, frames=1):
         self.call("tick", dt=dt, frames=frames)
