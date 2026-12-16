@@ -581,16 +581,30 @@ fn changed() {
     WAKE.1.notify_one();
 }
 
-/// The daemon's one carrier: where the panel files are and what it carried,
-/// behind one lock. Set by `watch`; a process without it (MCP, the CLI, tests)
-/// carries nothing.
-static CARRIER: std::sync::OnceLock<(PathBuf, std::sync::Mutex<Seen>)> = std::sync::OnceLock::new();
+/// The daemon's one carrier: where the panel files are, what it carried behind
+/// one lock, and where it carries to (the sender's `hold`, the stream's
+/// `panel`). Set once (`carrier`); a process without it (MCP, the CLI) carries
+/// nothing.
+struct Carrier {
+    local: PathBuf,
+    seen: std::sync::Mutex<Seen>,
+    hold: fn(String, crate::message::Msg, u64, crate::channel::Delivery),
+    stream: fn(u8, crate::stream::Panel),
+}
+
+static CARRIER: std::sync::OnceLock<Carrier> = std::sync::OnceLock::new();
+
+/// This process's carrier, over the panel files in `local`.
+pub(crate) fn carrier(local: PathBuf, hold: fn(String, crate::message::Msg, u64, crate::channel::Delivery),
+                      stream: fn(u8, crate::stream::Panel)) -> io::Result<()> {
+    CARRIER.set(Carrier { local, seen: Default::default(), hold, stream })
+        .map_err(|_| io::Error::other("the panels carrier is already running"))
+}
 
 /// The daemon's carrier: `carry` from a thread, woken by this process's writes
 /// and polled for other processes'.
 pub(crate) fn watch() -> io::Result<()> {
-    CARRIER.set((wow_companion_settings::made_dir()?, std::sync::Mutex::new(Seen::default())))
-        .map_err(|_| io::Error::other("the panels carrier is already running"))?;
+    carrier(wow_companion_settings::made_dir()?, |key, msg, rev, delivery| crate::channel::hold(&key, msg, rev, delivery), crate::stream::panel)?;
     std::thread::Builder::new().name("panels".into()).spawn(|| loop {
         carry();
         let woken = WAKE.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -606,9 +620,9 @@ pub(crate) fn watch() -> io::Result<()> {
 /// holds the turn's last panel (the answer's, or the last draft any process
 /// made) ahead of the reply, so the reply's write carries it.
 pub(crate) fn carry() {
-    let Some((local, seen)) = CARRIER.get() else { return };
+    let Some(Carrier { local, seen, hold, stream }) = CARRIER.get() else { return };
     let mut seen = seen.lock().unwrap_or_else(|p| p.into_inner());
-    carry_new(local, &mut seen, &mut |key, msg, rev, delivery| crate::channel::hold(&key, msg, rev, delivery), &mut crate::stream::panel);
+    carry_new(local, &mut seen, &mut { *hold }, &mut { *stream });
 }
 
 /// The panels' word on their delivery (src/inbox.rs `Delivery`): a revision
