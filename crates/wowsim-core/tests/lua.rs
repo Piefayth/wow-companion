@@ -709,3 +709,158 @@ fn full_companion_boot_arena_restore_is_byte_exact() -> Result<()> {
     assert_eq!(allocs[2], allocs[3]);
     Ok(())
 }
+
+#[test]
+fn lua_errors_through_rust_frames_unwind_cleanly() -> Result<()> {
+    let mut sim = simulator();
+    // Every compression kind (including 0, 1, 2, 9 and out-of-range values) must
+    // return (false, message) cleanly across repeated calls without heap corruption.
+    sim.exec(
+        r#"
+        local kinds = { -1, 0, 1, 2, 3, 4, 5, 9, 10, 42, 255 }
+        for iter = 1, 50 do
+            for _, k in ipairs(kinds) do
+                local ok, err = pcall(C_EncodingUtil.DecompressString, "garbage", k)
+                assert(ok == false, "expected error for kind " .. tostring(k))
+                assert(type(err) == "string" and #err > 0, "expected error message for kind " .. tostring(k))
+            end
+        end
+        -- Valid round-trip still works cleanly after error stress.
+        for _, k in ipairs({ 0, 1, 2 }) do
+            local packed = C_EncodingUtil.CompressString("hello world", k)
+            assert(C_EncodingUtil.DecompressString(packed, k) == "hello world")
+        end
+        -- Metamethod error inside SetBackdrop unwinds cleanly.
+        local f = CreateFrame("Frame", nil, UIParent)
+        local bad = setmetatable({}, {
+            __index = function() error("meta boom") end,
+        })
+        local ok, err = pcall(f.SetBackdrop, f, bad)
+        assert(ok == false and type(err) == "string" and err:find("meta boom", 1, true), tostring(err))
+    "#,
+    )?;
+
+    // Verify a Rust Drop value inside a host callback is dropped exactly once when a
+    // Lua C API call inside that callback raises a Lua error (C++ exception unwind).
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wowsim_core::lua_ffi as ffi;
+
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    struct DropGuard;
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            DROPS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    unsafe extern "C-unwind" fn host_calls_erroring_index(l: *mut ffi::lua_State) -> std::ffi::c_int {
+        unsafe {
+            ffi::callback(l, |l| {
+                let _guard = DropGuard;
+                let _owned = vec![1u8; 256];
+                ffi::lua_getfield(l, 1, c"boom".as_ptr());
+                Ok(1)
+            })
+        }
+    }
+
+    unsafe {
+        let l = sim.raw_state();
+        ffi::set_field_cfunc(l, ffi::LUA_GLOBALSINDEX, c"HostIndex", host_calls_erroring_index);
+    }
+    DROPS.store(0, Ordering::SeqCst);
+    sim.exec(
+        r#"
+        local bad = setmetatable({}, { __index = function() error("index boom") end })
+        for i = 1, 10 do
+            local ok, err = pcall(HostIndex, bad)
+            assert(ok == false and type(err) == "string" and err:find("index boom", 1, true), tostring(err))
+        end
+    "#,
+    )?;
+    assert_eq!(DROPS.load(Ordering::SeqCst), 10);
+    Ok(())
+}
+
+#[test]
+fn forged_userdata_with_widget_metatable_is_refused() -> Result<()> {
+    let mut sim = simulator();
+    // 1. 0-byte newproxy() with widget handle metatable.
+    sim.exec(
+        r#"
+        local u = newproxy()
+        debug.setmetatable(u, getmetatable(UIParent))
+        local ok, err = pcall(UIParent.SetAlpha, u, 0.5)
+        assert(ok == false, "forged 0-byte proxy must fail")
+        assert(type(err) == "string" and err:find("expected widget handle", 1, true), tostring(err))
+    "#,
+    )?;
+
+    // 2. 8-byte forged userdata carrying UIParent's exact raw NodeId bits AND handle metatable.
+    use wowsim_core::lua_ffi as ffi;
+    unsafe {
+        let l = sim.raw_state();
+        ffi::lua_getfield(l, ffi::LUA_GLOBALSINDEX, c"UIParent".as_ptr());
+        let real_bits = *(ffi::lua_touserdata(l, -1) as *const u64);
+        let forged = ffi::lua_newuserdata(l, std::mem::size_of::<u64>()) as *mut u64;
+        *forged = real_bits;
+        assert_ne!(ffi::lua_getmetatable(l, -2), 0);
+        ffi::lua_setmetatable(l, -2);
+        ffi::lua_setfield(l, ffi::LUA_GLOBALSINDEX, c"ForgedWidget".as_ptr());
+        ffi::lua_pop(l, 1);
+    }
+    sim.exec(
+        r#"
+        assert(getmetatable(ForgedWidget) == getmetatable(UIParent))
+        local ok, err = pcall(UIParent.SetAlpha, ForgedWidget, 0.5)
+        assert(ok == false, "forged 8-byte userdata with widget metatable must fail")
+        assert(type(err) == "string" and err:find("expected widget handle", 1, true), tostring(err))
+        assert(UIParent:GetAlpha() == 1)
+    "#,
+    )
+}
+
+#[test]
+fn panicking_host_function_becomes_lua_error() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wowsim_core::lua_ffi as ffi;
+
+    static PANIC_DROPS: AtomicUsize = AtomicUsize::new(0);
+    struct DropGuard;
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            PANIC_DROPS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    unsafe extern "C-unwind" fn panicking_host(l: *mut ffi::lua_State) -> std::ffi::c_int {
+        unsafe {
+            ffi::callback(l, |_l| {
+                let _guard = DropGuard;
+                panic!("deliberate host panic");
+            })
+        }
+    }
+
+    let mut sim = simulator();
+    unsafe {
+        ffi::set_field_cfunc(
+            sim.raw_state(),
+            ffi::LUA_GLOBALSINDEX,
+            c"PanicHost",
+            panicking_host,
+        );
+    }
+    PANIC_DROPS.store(0, Ordering::SeqCst);
+    sim.exec(
+        r#"
+        local ok, err = pcall(PanicHost)
+        assert(ok == false, "panicking host function must return false from pcall")
+        assert(type(err) == "string" and err:find("deliberate host panic", 1, true), tostring(err))
+        -- VM stays healthy after catching the host panic.
+        assert(1 + 2 == 3)
+    "#,
+    )?;
+    assert_eq!(PANIC_DROPS.load(Ordering::SeqCst), 1);
+    Ok(())
+}

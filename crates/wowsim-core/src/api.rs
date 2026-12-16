@@ -45,20 +45,35 @@ pub(crate) unsafe fn push_opt_node(l: *mut lua_State, id: Option<NodeId>) {
 
 pub(crate) unsafe fn arg_node(l: *mut lua_State, idx: c_int) -> Result<NodeId, String> {
     unsafe {
-        if ffi::lua_type(l, idx) != LUA_TUSERDATA {
+        let abs = ffi::abs_index(l, idx);
+        if ffi::lua_type(l, abs) != LUA_TUSERDATA
+            || ffi::lua_objlen(l, abs) != std::mem::size_of::<u64>()
+        {
             return Err(format!("expected widget handle at arg {idx}"));
         }
-        if ffi::lua_getmetatable(l, idx) == 0 {
+        if ffi::lua_getmetatable(l, abs) == 0 {
             return Err(format!("expected widget handle at arg {idx}"));
         }
         ffi::lua_getfield(l, LUA_REGISTRYINDEX, HANDLE_MT_KEY.as_ptr());
-        let same = ffi::lua_rawequal(l, -1, -2) != 0;
+        let same_mt = ffi::lua_rawequal(l, -1, -2) != 0;
         ffi::lua_pop(l, 2);
-        if !same {
+        if !same_mt {
             return Err(format!("expected widget handle at arg {idx}"));
         }
-        let raw = *(ffi::lua_touserdata(l, idx) as *const u64);
-        Ok(NodeId::from(KeyData::from_ffi(raw)))
+        let raw = *(ffi::lua_touserdata(l, abs) as *const u64);
+        ffi::lua_getfield(l, LUA_REGISTRYINDEX, HANDLES_KEY.as_ptr());
+        ffi::lua_pushnumber(l, raw as f64);
+        ffi::lua_rawget(l, -2);
+        let registered = ffi::lua_rawequal(l, -1, abs) != 0;
+        ffi::lua_pop(l, 2);
+        if !registered {
+            return Err(format!("expected widget handle at arg {idx}"));
+        }
+        let id = NodeId::from(KeyData::from_ffi(raw));
+        if !(*host_ptr(l)).tree.nodes.contains_key(id) {
+            return Err(format!("invalid widget handle at arg {idx}"));
+        }
+        Ok(id)
     }
 }
 
@@ -70,22 +85,26 @@ pub(crate) unsafe fn opt_node(l: *mut lua_State, idx: c_int) -> Result<Option<No
     }
 }
 
-unsafe extern "C" fn handle_index(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn handle_index(l: *mut lua_State) -> c_int {
     unsafe {
-        ffi::lua_getfenv(l, 1);
-        ffi::lua_pushvalue(l, 2);
-        ffi::lua_gettable(l, -2);
-        1
+        ffi::callback(l, |l| {
+            ffi::lua_getfenv(l, 1);
+            ffi::lua_pushvalue(l, 2);
+            ffi::lua_gettable(l, -2);
+            Ok(1)
+        })
     }
 }
 
-unsafe extern "C" fn handle_newindex(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn handle_newindex(l: *mut lua_State) -> c_int {
     unsafe {
-        ffi::lua_getfenv(l, 1);
-        ffi::lua_pushvalue(l, 2);
-        ffi::lua_pushvalue(l, 3);
-        ffi::lua_rawset(l, -3);
-        0
+        ffi::callback(l, |l| {
+            ffi::lua_getfenv(l, 1);
+            ffi::lua_pushvalue(l, 2);
+            ffi::lua_pushvalue(l, 3);
+            ffi::lua_rawset(l, -3);
+            Ok(0)
+        })
     }
 }
 
@@ -123,7 +142,7 @@ fn point(s: &str) -> Result<Point, String> {
         .ok_or_else(|| format!("bad point {s}"))
 }
 
-unsafe extern "C" fn new_widget(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn new_widget(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let kind = ffi::arg_string(l, 1)?;
@@ -159,15 +178,17 @@ unsafe extern "C" fn new_widget(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_current_keyboard_focus(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_current_keyboard_focus(l: *mut lua_State) -> c_int {
     unsafe {
-        let focus = (*host_ptr(l)).tree.world.focus;
-        push_opt_node(l, focus);
-        1
+        ffi::callback(l, |l| {
+            let focus = (*host_ptr(l)).tree.world.focus;
+            push_opt_node(l, focus);
+            Ok(1)
+        })
     }
 }
 
-unsafe extern "C" fn set_width_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_width_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -178,7 +199,7 @@ unsafe extern "C" fn set_width_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_height_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_height_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -189,7 +210,7 @@ unsafe extern "C" fn set_height_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_alpha(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_alpha(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -200,7 +221,7 @@ unsafe extern "C" fn set_alpha(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_alpha(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_alpha(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -210,7 +231,7 @@ unsafe extern "C" fn get_alpha(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_ignore_parent_alpha(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_ignore_parent_alpha(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -221,7 +242,7 @@ unsafe extern "C" fn set_ignore_parent_alpha(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_ignore_parent_alpha(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_ignore_parent_alpha(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -233,7 +254,7 @@ unsafe extern "C" fn get_ignore_parent_alpha(l: *mut lua_State) -> c_int {
 
 macro_rules! prop_f32 {
     ($set:ident, $get:ident, $($field:tt)+) => {
-        unsafe extern "C" fn $set(l: *mut lua_State) -> c_int {
+        unsafe extern "C-unwind" fn $set(l: *mut lua_State) -> c_int {
             unsafe {
                 ffi::callback(l, |l| {
                     let i = arg_node(l, 1)?;
@@ -243,7 +264,7 @@ macro_rules! prop_f32 {
                 })
             }
         }
-        unsafe extern "C" fn $get(l: *mut lua_State) -> c_int {
+        unsafe extern "C-unwind" fn $get(l: *mut lua_State) -> c_int {
             unsafe {
                 ffi::callback(l, |l| {
                     let i = arg_node(l, 1)?;
@@ -257,7 +278,7 @@ macro_rules! prop_f32 {
 
 macro_rules! prop_bool {
     ($set:ident, $get:ident, $($field:tt)+) => {
-        unsafe extern "C" fn $set(l: *mut lua_State) -> c_int {
+        unsafe extern "C-unwind" fn $set(l: *mut lua_State) -> c_int {
             unsafe {
                 ffi::callback(l, |l| {
                     let i = arg_node(l, 1)?;
@@ -267,7 +288,7 @@ macro_rules! prop_bool {
                 })
             }
         }
-        unsafe extern "C" fn $get(l: *mut lua_State) -> c_int {
+        unsafe extern "C-unwind" fn $get(l: *mut lua_State) -> c_int {
             unsafe {
                 ffi::callback(l, |l| {
                     let i = arg_node(l, 1)?;
@@ -289,7 +310,7 @@ prop_bool!(set_non_space_wrap, get_non_space_wrap, text.split);
 prop_f32!(set_spacing, get_spacing, text.spacing);
 prop_f32!(set_text_scale, get_text_scale, text.scale);
 
-unsafe extern "C" fn set_max_lines(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_max_lines(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -300,7 +321,7 @@ unsafe extern "C" fn set_max_lines(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_max_lines(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_max_lines(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -310,7 +331,7 @@ unsafe extern "C" fn get_max_lines(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_text_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_text_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -321,7 +342,7 @@ unsafe extern "C" fn set_text_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_text_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_text_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -332,7 +353,7 @@ unsafe extern "C" fn get_text_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_size_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_size_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -344,7 +365,7 @@ unsafe extern "C" fn set_size_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_name(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_name(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -357,7 +378,7 @@ unsafe extern "C" fn get_name(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_object_type(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_object_type(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -368,7 +389,7 @@ unsafe extern "C" fn get_object_type(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn protect(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn protect(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -378,7 +399,7 @@ unsafe extern "C" fn protect(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn is_protected(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn is_protected(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -388,7 +409,7 @@ unsafe extern "C" fn is_protected(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_parent(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_parent(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -399,7 +420,7 @@ unsafe extern "C" fn get_parent(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_parent(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_parent(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -413,7 +434,7 @@ unsafe extern "C" fn set_parent(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn is_shown(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn is_shown(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -423,7 +444,7 @@ unsafe extern "C" fn is_shown(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn is_visible(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn is_visible(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -433,7 +454,7 @@ unsafe extern "C" fn is_visible(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn show_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn show_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -445,7 +466,7 @@ unsafe extern "C" fn show_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn children(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn children(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -467,7 +488,7 @@ unsafe extern "C" fn children(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_num_points(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_num_points(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -477,7 +498,7 @@ unsafe extern "C" fn get_num_points(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_point(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_point(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -506,7 +527,7 @@ unsafe extern "C" fn get_point(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn point_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn point_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -522,7 +543,7 @@ unsafe extern "C" fn point_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn clear_all_points(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn clear_all_points(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -532,7 +553,7 @@ unsafe extern "C" fn clear_all_points(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn all_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn all_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -543,7 +564,7 @@ unsafe extern "C" fn all_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_rect(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_rect(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -558,7 +579,7 @@ unsafe extern "C" fn get_rect(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_effective_scale(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_effective_scale(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -570,7 +591,7 @@ unsafe extern "C" fn get_effective_scale(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_effective_alpha(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_effective_alpha(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -580,7 +601,7 @@ unsafe extern "C" fn get_effective_alpha(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_frame_strata(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_frame_strata(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -591,7 +612,7 @@ unsafe extern "C" fn get_frame_strata(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_frame_strata(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_frame_strata(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -603,7 +624,7 @@ unsafe extern "C" fn set_frame_strata(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_frame_level(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_frame_level(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -613,7 +634,7 @@ unsafe extern "C" fn get_frame_level(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_frame_level(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_frame_level(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -626,7 +647,7 @@ unsafe extern "C" fn set_frame_level(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_scroll_child(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_scroll_child(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -641,7 +662,7 @@ unsafe extern "C" fn set_scroll_child(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_scroll_child(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_scroll_child(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -652,7 +673,7 @@ unsafe extern "C" fn get_scroll_child(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_min_max_values(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_min_max_values(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -667,7 +688,7 @@ unsafe extern "C" fn set_min_max_values(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_min_max_values(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_min_max_values(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -679,7 +700,7 @@ unsafe extern "C" fn get_min_max_values(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_orientation(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_orientation(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -690,7 +711,7 @@ unsafe extern "C" fn set_orientation(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn fill_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn fill_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -703,7 +724,7 @@ unsafe extern "C" fn fill_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_status_bar_texture(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_status_bar_texture(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -714,7 +735,7 @@ unsafe extern "C" fn get_status_bar_texture(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn enable_mouse(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn enable_mouse(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -725,7 +746,7 @@ unsafe extern "C" fn enable_mouse(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn is_mouse_over(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn is_mouse_over(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -735,7 +756,7 @@ unsafe extern "C" fn is_mouse_over(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_hit_rect_insets(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_hit_rect_insets(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -749,7 +770,7 @@ unsafe extern "C" fn set_hit_rect_insets(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn focus_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn focus_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -766,7 +787,7 @@ unsafe extern "C" fn focus_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn has_focus(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn has_focus(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -776,7 +797,7 @@ unsafe extern "C" fn has_focus(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_draw_layer(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_draw_layer(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -791,7 +812,7 @@ unsafe extern "C" fn set_draw_layer(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_font(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_font(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -813,7 +834,7 @@ unsafe extern "C" fn set_font(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_font(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_font(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -829,7 +850,7 @@ unsafe extern "C" fn get_font(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_justify_h(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_justify_h(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -841,7 +862,7 @@ unsafe extern "C" fn set_justify_h(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_justify_v(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_justify_v(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -853,7 +874,7 @@ unsafe extern "C" fn set_justify_v(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn measure(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn measure(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -889,7 +910,7 @@ unsafe extern "C" fn measure(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_vertex_color(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_vertex_color(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -903,7 +924,7 @@ unsafe extern "C" fn set_vertex_color(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_vertex_color(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_vertex_color(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -917,7 +938,7 @@ unsafe extern "C" fn get_vertex_color(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_shadow_color(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_shadow_color(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -931,7 +952,7 @@ unsafe extern "C" fn set_shadow_color(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_shadow_offset(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_shadow_offset(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -943,7 +964,7 @@ unsafe extern "C" fn set_shadow_offset(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_color_texture(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_color_texture(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -961,7 +982,7 @@ unsafe extern "C" fn set_color_texture(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn texture_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn texture_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -987,7 +1008,7 @@ unsafe extern "C" fn texture_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_rotation(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_rotation(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -998,7 +1019,7 @@ unsafe extern "C" fn set_rotation(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_rotation(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_rotation(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1008,7 +1029,7 @@ unsafe extern "C" fn get_rotation(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn mask_only(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn mask_only(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1018,7 +1039,7 @@ unsafe extern "C" fn mask_only(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn add_mask_texture(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn add_mask_texture(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1032,7 +1053,7 @@ unsafe extern "C" fn add_mask_texture(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn remove_mask_texture(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn remove_mask_texture(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1043,7 +1064,7 @@ unsafe extern "C" fn remove_mask_texture(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_desaturation(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_desaturation(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1054,7 +1075,7 @@ unsafe extern "C" fn set_desaturation(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_desaturation(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_desaturation(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1064,7 +1085,7 @@ unsafe extern "C" fn get_desaturation(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_texture(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_texture(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1077,7 +1098,7 @@ unsafe extern "C" fn get_texture(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_horiz_tile(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_horiz_tile(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1088,7 +1109,7 @@ unsafe extern "C" fn set_horiz_tile(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_vert_tile(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_vert_tile(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1099,7 +1120,7 @@ unsafe extern "C" fn set_vert_tile(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_blend_mode(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_blend_mode(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1110,7 +1131,7 @@ unsafe extern "C" fn set_blend_mode(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn highlight_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn highlight_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1121,7 +1142,7 @@ unsafe extern "C" fn highlight_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn is_highlight_locked(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn is_highlight_locked(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1131,7 +1152,7 @@ unsafe extern "C" fn is_highlight_locked(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_tex_coord(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_tex_coord(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1152,7 +1173,7 @@ unsafe extern "C" fn set_tex_coord(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_vertex_offset(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_vertex_offset(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1171,7 +1192,7 @@ unsafe extern "C" fn set_vertex_offset(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_thickness(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_thickness(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1182,7 +1203,7 @@ unsafe extern "C" fn set_thickness(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn line_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn line_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1198,9 +1219,9 @@ unsafe extern "C" fn line_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-/// Read backdrop fields via Lua `__index` without holding `&mut Tree` or any Rust `Drop`
-/// values across metamethod calls (re-entrant `__index` can call widget methods).
-unsafe extern "C" fn set_backdrop(l: *mut lua_State) -> c_int {
+/// Read backdrop fields via Lua `__index` without holding `&mut Tree` across
+/// metamethod calls (re-entrant `__index` can call widget methods).
+unsafe extern "C-unwind" fn set_backdrop(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1211,8 +1232,6 @@ unsafe extern "C" fn set_backdrop(l: *mut lua_State) -> c_int {
             if ffi::lua_type(l, 2) != LUA_TTABLE {
                 return Err("expected backdrop table or nil".into());
             }
-            // Push all Lua fields onto the Lua stack first so no Rust `Drop` value lives
-            // across `lua_getfield` (which may invoke `__index` metamethods and `longjmp`).
             let mut insets = [0.0f32; 4];
             ffi::lua_getfield(l, 2, c"insets".as_ptr());
             if ffi::lua_type(l, -1) == LUA_TTABLE {
@@ -1242,7 +1261,6 @@ unsafe extern "C" fn set_backdrop(l: *mut lua_State) -> c_int {
             };
             ffi::lua_pop(l, 1);
 
-            // No more Lua calls that can longjmp: safe to allocate Rust Strings now.
             let bg = ffi::opt_string(l, bg_idx)?;
             let edge = ffi::opt_string(l, edge_idx)?;
             ffi::lua_pop(l, 2);
@@ -1260,7 +1278,7 @@ unsafe extern "C" fn set_backdrop(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_backdrop_color(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_backdrop_color(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1276,7 +1294,7 @@ unsafe extern "C" fn set_backdrop_color(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn set_backdrop_border_color(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn set_backdrop_border_color(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
@@ -1308,7 +1326,7 @@ unsafe fn read_color_array(l: *mut lua_State, idx: c_int) -> Result<[f32; 4], St
     }
 }
 
-unsafe extern "C" fn gradient_raw(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn gradient_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;

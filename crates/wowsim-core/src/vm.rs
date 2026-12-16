@@ -143,73 +143,97 @@ unsafe fn open_lib(l: *mut lua_State, name: &CStr, open: ffi::lua_CFunction) -> 
     }
 }
 
-unsafe extern "C" fn player_position(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn player_position(l: *mut lua_State) -> c_int {
     unsafe {
-        let (map, x, y) = (*host_ptr(l)).tree.world.position;
-        ffi::lua_pushnumber(l, map as f64);
-        ffi::lua_pushnumber(l, x);
-        ffi::lua_pushnumber(l, y);
-        3
+        ffi::callback(l, |l| {
+            let (map, x, y) = (*host_ptr(l)).tree.world.position;
+            ffi::lua_pushnumber(l, map as f64);
+            ffi::lua_pushnumber(l, x);
+            ffi::lua_pushnumber(l, y);
+            Ok(3)
+        })
     }
 }
 
-unsafe extern "C" fn debug_profile_stop(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn debug_profile_stop(l: *mut lua_State) -> c_int {
     unsafe {
-        let ms = (*host_ptr(l)).start.elapsed().as_secs_f64() * 1000.;
-        ffi::lua_pushnumber(l, ms);
-        1
+        ffi::callback(l, |l| {
+            let ms = (*host_ptr(l)).start.elapsed().as_secs_f64() * 1000.;
+            ffi::lua_pushnumber(l, ms);
+            Ok(1)
+        })
     }
 }
 
-unsafe extern "C" fn get_time(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_time(l: *mut lua_State) -> c_int {
     unsafe {
-        ffi::lua_pushnumber(l, (*host_ptr(l)).tree.world.time);
-        1
+        ffi::callback(l, |l| {
+            ffi::lua_pushnumber(l, (*host_ptr(l)).tree.world.time);
+            Ok(1)
+        })
     }
 }
 
-unsafe extern "C" fn in_combat_lockdown(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn in_combat_lockdown(l: *mut lua_State) -> c_int {
     unsafe {
-        ffi::lua_pushboolean(l, (*host_ptr(l)).tree.world.combat as c_int);
-        1
+        ffi::callback(l, |l| {
+            ffi::lua_pushboolean(l, (*host_ptr(l)).tree.world.combat as c_int);
+            Ok(1)
+        })
     }
 }
 
-unsafe extern "C" fn is_hardware_event(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn is_hardware_event(l: *mut lua_State) -> c_int {
     unsafe {
-        ffi::lua_pushboolean(l, (*host_ptr(l)).tree.world.hardware as c_int);
-        1
+        ffi::callback(l, |l| {
+            ffi::lua_pushboolean(l, (*host_ptr(l)).tree.world.hardware as c_int);
+            Ok(1)
+        })
     }
 }
 
-unsafe extern "C" fn get_cursor_position(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_cursor_position(l: *mut lua_State) -> c_int {
     unsafe {
-        let t = &(*host_ptr(l)).tree;
-        ffi::lua_pushnumber(l, (t.world.cursor[0] / t.pixel_ratio) as f64);
-        ffi::lua_pushnumber(l, (t.world.cursor[1] / t.pixel_ratio) as f64);
-        2
+        ffi::callback(l, |l| {
+            let (x, y) = {
+                let t = &(*host_ptr(l)).tree;
+                (
+                    (t.world.cursor[0] / t.pixel_ratio) as f64,
+                    (t.world.cursor[1] / t.pixel_ratio) as f64,
+                )
+            };
+            ffi::lua_pushnumber(l, x);
+            ffi::lua_pushnumber(l, y);
+            Ok(2)
+        })
     }
 }
 
-unsafe extern "C" fn get_mouse_focus(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_mouse_focus(l: *mut lua_State) -> c_int {
     unsafe {
-        let hover = (*host_ptr(l)).tree.world.hover;
-        api::push_opt_node(l, hover);
-        1
+        ffi::callback(l, |l| {
+            let hover = (*host_ptr(l)).tree.world.hover;
+            api::push_opt_node(l, hover);
+            Ok(1)
+        })
     }
 }
 
-unsafe extern "C" fn get_physical_screen_size(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_physical_screen_size(l: *mut lua_State) -> c_int {
     unsafe {
-        let t = &(*host_ptr(l)).tree;
-        let [w, h] = t[t.root()].spec().size;
-        ffi::lua_pushnumber(l, w as f64);
-        ffi::lua_pushnumber(l, h as f64);
-        2
+        ffi::callback(l, |l| {
+            let [w, h] = {
+                let t = &(*host_ptr(l)).tree;
+                t[t.root()].spec().size
+            };
+            ffi::lua_pushnumber(l, w as f64);
+            ffi::lua_pushnumber(l, h as f64);
+            Ok(2)
+        })
     }
 }
 
-unsafe extern "C" fn bit_op(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn bit_op(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let op = ffi::lua_tointeger(l, ffi::lua_upvalueindex(1));
@@ -253,7 +277,7 @@ unsafe extern "C" fn bit_op(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn encode_base64(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn encode_base64(l: *mut lua_State) -> c_int {
     use base64::{Engine, engine::general_purpose::STANDARD};
     unsafe {
         ffi::callback(l, |l| {
@@ -265,7 +289,7 @@ unsafe extern "C" fn encode_base64(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn decode_base64(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn decode_base64(l: *mut lua_State) -> c_int {
     use base64::{Engine, engine::general_purpose::STANDARD};
     unsafe {
         ffi::callback(l, |l| {
@@ -277,7 +301,7 @@ unsafe extern "C" fn decode_base64(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn compress_op(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn compress_op(l: *mut lua_State) -> c_int {
     use flate2::{Compression, read::*};
     use std::io::Read;
     unsafe {
@@ -304,7 +328,7 @@ unsafe extern "C" fn compress_op(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn get_atlas_info(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn get_atlas_info(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let k = ffi::arg_string(l, 1)?;
@@ -377,116 +401,119 @@ impl Simulator {
         }
         let sim = Self { l, host };
         unsafe {
-            open_lib(l, c"", ffi::luaopen_base)?;
-            open_lib(l, c"table", ffi::luaopen_table)?;
-            open_lib(l, c"math", ffi::luaopen_math)?;
-            open_lib(l, c"string", ffi::luaopen_string)?;
-            open_lib(l, c"debug", ffi::luaopen_debug)?;
-            open_lib(l, c"os", ffi::luaopen_os)?;
-            ffi::init_traceback(l);
+            ffi::protect(l, |l| {
+                open_lib(l, c"", ffi::luaopen_base)?;
+                open_lib(l, c"table", ffi::luaopen_table)?;
+                open_lib(l, c"math", ffi::luaopen_math)?;
+                open_lib(l, c"string", ffi::luaopen_string)?;
+                open_lib(l, c"debug", ffi::luaopen_debug)?;
+                open_lib(l, c"os", ffi::luaopen_os)?;
+                ffi::init_traceback(l);
 
-            // Expose only os.date; remove os, dofile, loadfile, loadlib.
-            ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"os".as_ptr());
-            ffi::lua_getfield(l, -1, c"date".as_ptr());
-            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"date".as_ptr());
-            ffi::lua_pop(l, 1);
-            for name in [c"os", c"dofile", c"loadfile", c"loadlib"] {
-                ffi::lua_pushnil(l);
-                ffi::lua_setfield(l, LUA_GLOBALSINDEX, name.as_ptr());
-            }
-
-            // Host globals.
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"PlayerPosition", player_position);
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"debugprofilestop", debug_profile_stop);
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetTime", get_time);
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"InCombatLockdown", in_combat_lockdown);
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"IsHardwareEvent", is_hardware_event);
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetCursorPosition", get_cursor_position);
-            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetMouseFocus", get_mouse_focus);
-            ffi::set_field_cfunc(
-                l,
-                LUA_GLOBALSINDEX,
-                c"GetPhysicalScreenSize",
-                get_physical_screen_size,
-            );
-
-            // bit library.
-            ffi::lua_createtable(l, 0, 7);
-            for (name, op) in [
-                (c"band", 0),
-                (c"bor", 1),
-                (c"bxor", 2),
-                (c"bnot", 3),
-                (c"lshift", 4),
-                (c"rshift", 5),
-                (c"arshift", 6),
-            ] {
-                ffi::lua_pushinteger(l, op);
-                ffi::lua_pushcclosure(l, bit_op, 1);
-                ffi::lua_setfield(l, -2, name.as_ptr());
-            }
-            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"bit".as_ptr());
-
-            install_encoding(l)?;
-
-            // Widgets API + widgets.lua -> dispatch table.
-            ffi::load_chunk(l, include_bytes!("widgets.lua"), "@widgets.lua")?;
-            api::install(l);
-            ffi::pcall(l, 1, 1)?;
-            ffi::lua_getfield(l, -1, c"event".as_ptr());
-            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"FIRE".as_ptr());
-            ffi::lua_getfield(l, -1, c"trigger".as_ptr());
-            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"TRIGGER".as_ptr());
-            ffi::lua_setfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
-
-            // world.lua(maps)
-            ffi::load_chunk(l, include_bytes!("world.lua"), "@world.lua")?;
-            ffi::lua_newtable(l);
-            for (&id, m) in &sim.host.tree.world.maps {
-                ffi::lua_createtable(l, 0, 9);
-                ffi::lua_pushnumber(l, id as f64);
-                ffi::lua_setfield(l, -2, c"mapID".as_ptr());
-                ffi::lua_pushnumber(l, m.kind as f64);
-                ffi::lua_setfield(l, -2, c"mapType".as_ptr());
-                ffi::push_str(l, &m.name);
-                ffi::lua_setfield(l, -2, c"name".as_ptr());
-                ffi::lua_pushnumber(l, m.parent as f64);
-                ffi::lua_setfield(l, -2, c"parentMapID".as_ptr());
-                if let Some((instance, bounds)) = m.bounds {
-                    ffi::lua_pushnumber(l, instance as f64);
-                    ffi::lua_setfield(l, -2, c"instance".as_ptr());
-                    for (k, v) in [c"left", c"right", c"bottom", c"top"]
-                        .into_iter()
-                        .zip(bounds)
-                    {
-                        ffi::lua_pushnumber(l, v);
-                        ffi::lua_setfield(l, -2, k.as_ptr());
-                    }
+                // Expose only os.date; remove os, dofile, loadfile, loadlib.
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"os".as_ptr());
+                ffi::lua_getfield(l, -1, c"date".as_ptr());
+                ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"date".as_ptr());
+                ffi::lua_pop(l, 1);
+                for name in [c"os", c"dofile", c"loadfile", c"loadlib"] {
+                    ffi::lua_pushnil(l);
+                    ffi::lua_setfield(l, LUA_GLOBALSINDEX, name.as_ptr());
                 }
-                ffi::lua_pushnumber(l, id as f64);
-                ffi::lua_insert(l, -2);
-                ffi::lua_rawset(l, -3);
-            }
-            ffi::pcall(l, 1, 0)?;
 
-            // inventory.lua(items)
-            ffi::load_chunk(l, include_bytes!("inventory.lua"), "@inventory.lua")?;
-            ffi::lua_createtable(l, items.len() as c_int, 0);
-            for (idx, item) in items.iter().enumerate() {
-                ffi::push_json(l, item);
-                ffi::lua_rawseti(l, -2, (idx + 1) as c_int);
-            }
-            ffi::pcall(l, 1, 0)?;
+                // Host globals.
+                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"PlayerPosition", player_position);
+                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"debugprofilestop", debug_profile_stop);
+                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetTime", get_time);
+                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"InCombatLockdown", in_combat_lockdown);
+                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"IsHardwareEvent", is_hardware_event);
+                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetCursorPosition", get_cursor_position);
+                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetMouseFocus", get_mouse_focus);
+                ffi::set_field_cfunc(
+                    l,
+                    LUA_GLOBALSINDEX,
+                    c"GetPhysicalScreenSize",
+                    get_physical_screen_size,
+                );
 
-            // menu.lua
-            ffi::load_chunk(l, include_bytes!("menu.lua"), "@menu.lua")?;
-            ffi::pcall(l, 0, 0)?;
+                // bit library.
+                ffi::lua_createtable(l, 0, 7);
+                for (name, op) in [
+                    (c"band", 0),
+                    (c"bor", 1),
+                    (c"bxor", 2),
+                    (c"bnot", 3),
+                    (c"lshift", 4),
+                    (c"rshift", 5),
+                    (c"arshift", 6),
+                ] {
+                    ffi::lua_pushinteger(l, op);
+                    ffi::lua_pushcclosure(l, bit_op, 1);
+                    ffi::lua_setfield(l, -2, name.as_ptr());
+                }
+                ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"bit".as_ptr());
 
-            // C_Texture.GetAtlasInfo
-            ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"C_Texture".as_ptr());
-            ffi::set_field_cfunc(l, -1, c"GetAtlasInfo", get_atlas_info);
-            ffi::lua_pop(l, 1);
+                install_encoding(l)?;
 
+                // Widgets API + widgets.lua -> dispatch table.
+                ffi::load_chunk(l, include_bytes!("widgets.lua"), "@widgets.lua")?;
+                api::install(l);
+                ffi::pcall(l, 1, 1)?;
+                ffi::lua_getfield(l, -1, c"event".as_ptr());
+                ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"FIRE".as_ptr());
+                ffi::lua_getfield(l, -1, c"trigger".as_ptr());
+                ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"TRIGGER".as_ptr());
+                ffi::lua_setfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
+
+                // world.lua(maps)
+                ffi::load_chunk(l, include_bytes!("world.lua"), "@world.lua")?;
+                ffi::lua_newtable(l);
+                for (&id, m) in &(*host_ptr(l)).tree.world.maps {
+                    ffi::lua_createtable(l, 0, 9);
+                    ffi::lua_pushnumber(l, id as f64);
+                    ffi::lua_setfield(l, -2, c"mapID".as_ptr());
+                    ffi::lua_pushnumber(l, m.kind as f64);
+                    ffi::lua_setfield(l, -2, c"mapType".as_ptr());
+                    ffi::push_str(l, &m.name);
+                    ffi::lua_setfield(l, -2, c"name".as_ptr());
+                    ffi::lua_pushnumber(l, m.parent as f64);
+                    ffi::lua_setfield(l, -2, c"parentMapID".as_ptr());
+                    if let Some((instance, bounds)) = m.bounds {
+                        ffi::lua_pushnumber(l, instance as f64);
+                        ffi::lua_setfield(l, -2, c"instance".as_ptr());
+                        for (k, v) in [c"left", c"right", c"bottom", c"top"]
+                            .into_iter()
+                            .zip(bounds)
+                        {
+                            ffi::lua_pushnumber(l, v);
+                            ffi::lua_setfield(l, -2, k.as_ptr());
+                        }
+                    }
+                    ffi::lua_pushnumber(l, id as f64);
+                    ffi::lua_insert(l, -2);
+                    ffi::lua_rawset(l, -3);
+                }
+                ffi::pcall(l, 1, 0)?;
+
+                // inventory.lua(items)
+                ffi::load_chunk(l, include_bytes!("inventory.lua"), "@inventory.lua")?;
+                ffi::lua_createtable(l, items.len() as c_int, 0);
+                for (idx, item) in items.iter().enumerate() {
+                    ffi::push_json(l, item);
+                    ffi::lua_rawseti(l, -2, (idx + 1) as c_int);
+                }
+                ffi::pcall(l, 1, 0)?;
+
+                // menu.lua
+                ffi::load_chunk(l, include_bytes!("menu.lua"), "@menu.lua")?;
+                ffi::pcall(l, 0, 0)?;
+
+                // C_Texture.GetAtlasInfo
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"C_Texture".as_ptr());
+                ffi::set_field_cfunc(l, -1, c"GetAtlasInfo", get_atlas_info);
+                ffi::lua_pop(l, 1);
+
+                Ok(())
+            })?;
             debug_assert_eq!(ffi::lua_gettop(l), 0);
         }
         Ok(sim)
@@ -544,11 +571,10 @@ impl Simulator {
 
     pub fn exec_named(&mut self, code: &str, name: &str) -> Result<()> {
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::load_chunk(self.l, code.as_bytes(), name)?;
-            let res = ffi::pcall(self.l, 0, 0);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::load_chunk(l, code.as_bytes(), name)?;
+                ffi::pcall(l, 0, 0)
+            })
         }
     }
 
@@ -557,22 +583,20 @@ impl Simulator {
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
         let name = format!("@{}", path.display());
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::load_chunk(self.l, bytes, &name)?;
-            let res = ffi::pcall(self.l, 0, 0);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::load_chunk(l, bytes, &name)?;
+                ffi::pcall(l, 0, 0)
+            })
         }
     }
 
     pub fn call_chunk_json(&mut self, code: &str, name: &str, arg: &JsonValue) -> Result<()> {
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::load_chunk(self.l, code.as_bytes(), name)?;
-            ffi::push_json(self.l, arg);
-            let res = ffi::pcall(self.l, 1, 0);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::load_chunk(l, code.as_bytes(), name)?;
+                ffi::push_json(l, arg);
+                ffi::pcall(l, 1, 0)
+            })
         }
     }
 
@@ -583,66 +607,57 @@ impl Simulator {
         args: &JsonValue,
     ) -> Result<JsonValue> {
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::load_chunk(self.l, code.as_bytes(), name)?;
-            ffi::push_json(self.l, args);
-            let call = ffi::pcall(self.l, 1, 1);
-            if let Err(e) = call {
-                ffi::lua_settop(self.l, top);
-                return Err(e);
-            }
-            let out = ffi::to_json(self.l, -1);
-            ffi::lua_settop(self.l, top);
-            out
+            ffi::protect(self.l, |l| {
+                ffi::load_chunk(l, code.as_bytes(), name)?;
+                ffi::push_json(l, args);
+                ffi::pcall(l, 1, 1)?;
+                ffi::to_json(l, -1)
+            })
         }
     }
 
     pub fn call_global_noargs(&mut self, name: &str) -> Result<()> {
         let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
-            let res = ffi::pcall(self.l, 0, 0);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, cname.as_ptr());
+                ffi::pcall(l, 0, 0)
+            })
         }
     }
 
     pub fn call_global_str(&mut self, name: &str, arg: &str) -> Result<()> {
         let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
-            ffi::push_str(self.l, arg);
-            let res = ffi::pcall(self.l, 1, 0);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, cname.as_ptr());
+                ffi::push_str(l, arg);
+                ffi::pcall(l, 1, 0)
+            })
         }
     }
 
     pub fn call_global_bool(&mut self, name: &str, arg: bool) -> Result<()> {
         let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
-            ffi::lua_pushboolean(self.l, arg as c_int);
-            let res = ffi::pcall(self.l, 1, 0);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, cname.as_ptr());
+                ffi::lua_pushboolean(l, arg as c_int);
+                ffi::pcall(l, 1, 0)
+            })
         }
     }
 
     pub fn call_global_bool3(&mut self, name: &str, a: bool, b: bool, c: bool) -> Result<()> {
         let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
-            ffi::lua_pushboolean(self.l, a as c_int);
-            ffi::lua_pushboolean(self.l, b as c_int);
-            ffi::lua_pushboolean(self.l, c as c_int);
-            let res = ffi::pcall(self.l, 3, 0);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, cname.as_ptr());
+                ffi::lua_pushboolean(l, a as c_int);
+                ffi::lua_pushboolean(l, b as c_int);
+                ffi::lua_pushboolean(l, c as c_int);
+                ffi::pcall(l, 3, 0)
+            })
         }
     }
 
@@ -654,54 +669,50 @@ impl Simulator {
     ) -> Result<()> {
         let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
-            ffi::push_str(self.l, s);
-            match arg {
-                Some(n) => ffi::lua_pushnumber(self.l, n as f64),
-                None => ffi::lua_pushnil(self.l),
-            }
-            let res = ffi::pcall(self.l, 2, 0);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, cname.as_ptr());
+                ffi::push_str(l, s);
+                match arg {
+                    Some(n) => ffi::lua_pushnumber(l, n as f64),
+                    None => ffi::lua_pushnil(l),
+                }
+                ffi::pcall(l, 2, 0)
+            })
         }
     }
 
     pub fn global_node(&self, name: &str) -> Result<NodeId> {
         let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
-            let res = api::arg_node(self.l, -1).map_err(Error);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, cname.as_ptr());
+                api::arg_node(l, -1).map_err(Error)
+            })
         }
     }
 
     fn dispatch(&mut self, name: &CStr, args: impl PushArgs) -> Result<()> {
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::lua_getfield(self.l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
-            ffi::lua_getfield(self.l, -1, name.as_ptr());
-            ffi::lua_remove(self.l, -2);
-            let nargs = args.push(self.l);
-            let res = ffi::pcall(self.l, nargs, 0);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
+                ffi::lua_getfield(l, -1, name.as_ptr());
+                ffi::lua_remove(l, -2);
+                let nargs = args.push(l);
+                ffi::pcall(l, nargs, 0)
+            })
         }
     }
 
     pub fn event(&mut self, event: &str, args: impl PushArgs) -> Result<()> {
         unsafe {
-            let top = ffi::lua_gettop(self.l);
-            ffi::lua_getfield(self.l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
-            ffi::lua_getfield(self.l, -1, c"event".as_ptr());
-            ffi::lua_remove(self.l, -2);
-            ffi::push_str(self.l, event);
-            let nargs = 1 + args.push(self.l);
-            let res = ffi::pcall(self.l, nargs, 0);
-            ffi::lua_settop(self.l, top);
-            res
+            ffi::protect(self.l, |l| {
+                ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
+                ffi::lua_getfield(l, -1, c"event".as_ptr());
+                ffi::lua_remove(l, -2);
+                ffi::push_str(l, event);
+                let nargs = 1 + args.push(l);
+                ffi::pcall(l, nargs, 0)
+            })
         }
     }
 

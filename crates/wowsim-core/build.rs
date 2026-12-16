@@ -38,12 +38,21 @@ fn main() {
     let out = env::var_os("OUT_DIR").unwrap();
     let out = Path::new(&out);
     let mut build = cc::Build::new();
+    build.cpp(true);
+    // MSVC: /EHs enables synchronous C++ exceptions without assuming extern "C"
+    // functions never throw (unlike /EHsc). GCC/Clang: -fexceptions.
+    build.flag_if_supported("/EHs");
+    build.flag_if_supported("-fexceptions");
     for entry in fs::read_dir(source).unwrap() {
         let entry = entry.unwrap();
-        let path = out.join(entry.file_name());
-        fs::copy(entry.path(), &path).unwrap();
-        if path.extension().is_some_and(|s| s == "c") {
-            build.file(path);
+        let src_path = entry.path();
+        if src_path.extension().is_some_and(|s| s == "c") {
+            let dst = out.join(entry.file_name()).with_extension("cpp");
+            fs::copy(&src_path, &dst).unwrap();
+            build.file(dst);
+        } else {
+            let dst = out.join(entry.file_name());
+            fs::copy(&src_path, &dst).unwrap();
         }
     }
     let edit = |file: &str, old: &str, new: &str| {
@@ -52,6 +61,37 @@ fn main() {
         assert_eq!(code.matches(old).count(), 1, "{file}: {old}");
         fs::write(path, code.replace(old, new)).unwrap();
     };
+
+    // Compile Lua 5.1 as C++ so LUAI_THROW throws a C++ exception instead of calling
+    // longjmp across Rust frames, while keeping C linkage for public LUA_API symbols.
+    let luaconf = fs::read_to_string(out.join("luaconf.h")).unwrap();
+    assert!(
+        luaconf.contains("#define LUAI_THROW(L,c)\tthrow(c)"),
+        "expected C++ exception LUAI_THROW in luaconf.h"
+    );
+    edit(
+        "luaconf.h",
+        "#define LUA_API\t\textern",
+        "#define LUA_API\t\textern \"C\"",
+    );
+    // Bridge Lua's C++ exception (`struct lua_longjmp *`) cleanly across Rust's
+    // `catch_unwind` boundary without triggering Rust's foreign-exception abort.
+    edit(
+        "ldo.cpp",
+        "int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {",
+        "extern \"C\" void *wowsim_lua_try (lua_State *L, void (*fn)(lua_State *, void *), void *ud) {\n\
+  try {\n\
+    fn(L, ud);\n\
+    return NULL;\n\
+  } catch (struct lua_longjmp *e) {\n\
+    return (void *)e;\n\
+  }\n\
+}\n\
+extern \"C\" void wowsim_lua_rethrow (void *e) {\n\
+  throw (struct lua_longjmp *)e;\n\
+}\n\
+int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {",
+    );
 
     // Lua 5.1 hashes reference keys by address. That changes both iteration
     // order and whether a deleted slot can be reused without resizing. Use
@@ -74,41 +114,41 @@ fn main() {
         "lua_CFunction panic;\n  unsigned int rng_state;",
     );
     edit(
-        "lstate.c",
+        "lstate.cpp",
         "L->tt = LUA_TTHREAD;",
         "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;
          g->counts.active = g->counts.profile = 0;
          g->counts.clock = g->counts.ours = g->counts.api = 0;",
     );
     edit(
-        "lstate.c",
+        "lstate.cpp",
         "g->panic = NULL;",
         "g->panic = NULL;\n  g->rng_state = 1u;",
     );
     edit(
-        "lgc.c",
+        "lgc.cpp",
         "o->gch.tt = tt;",
         "o->gch.tt = tt; o->gch.hash = ++g->serial;",
     );
     edit(
-        "lstring.c",
+        "lstring.cpp",
         "u->uv.tt = LUA_TUSERDATA;",
         "u->uv.tt = LUA_TUSERDATA; u->uv.hash = ++G(L)->serial;",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "hashpointer(t, gcvalue(key))",
         "hashmod(t, gcvalue(key)->gch.hash)",
     );
     // Keep math.random / math.randomseed state inside global_State (in the VM arena)
     // instead of the process/thread C runtime rand() state so snapshot/restore is exact.
     edit(
-        "lmathlib.c",
+        "lmathlib.cpp",
         "#include \"lualib.h\"",
         "#include \"lualib.h\"\n#include \"lstate.h\"",
     );
     edit(
-        "lmathlib.c",
+        "lmathlib.cpp",
         "static int math_random (lua_State *L) {",
         "static int wowsim_rand (lua_State *L) {\n\
   global_State *g = G(L);\n\
@@ -118,30 +158,30 @@ fn main() {
 static int math_random (lua_State *L) {",
     );
     edit(
-        "lmathlib.c",
+        "lmathlib.cpp",
         "rand()%RAND_MAX",
         "wowsim_rand(L)%RAND_MAX",
     );
     edit(
-        "lmathlib.c",
+        "lmathlib.cpp",
         "srand(luaL_checkint(L, 1));",
         "G(L)->rng_state = (unsigned int)luaL_checkint(L, 1);",
     );
     // The addon also builds string keys from widget identities.
     edit(
-        "lbaselib.c",
+        "lbaselib.cpp",
         "#include \"lualib.h\"",
         "#include \"lualib.h\"\n#include \"lstate.h\"",
     );
     edit(
-        "lbaselib.c",
+        "lbaselib.cpp",
         "lua_pushfstring(L, \"%s: %p\"",
         "if (iscollectable(L->base))
            lua_pushfstring(L, \"%s: %d\", luaL_typename(L, 1), (int)gcvalue(L->base)->gch.hash);
          else lua_pushfstring(L, \"%s: %p\"",
     );
     edit(
-        "ldblib.c",
+        "ldblib.cpp",
         "static const luaL_Reg dblib[] = {",
         "#include \"count.h\"\nstatic const luaL_Reg dblib[] = {\n{\"counter\", counter}, {\"instructions\", instructions},",
     );

@@ -82,7 +82,7 @@ unsafe fn push_catalog(l: *mut lua_State, all: &BTreeMap<String, Toc>) {
     }
 }
 
-unsafe extern "C" fn emit_coverage(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn emit_coverage(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let row = ffi::arg_bytes(l, 1)?;
@@ -227,7 +227,7 @@ pub fn load_addon(sim: &mut Simulator, root: &Path, name: &str) -> Result<()> {
     unsafe { load_files(sim.raw_state(), root, name, &parsed.files, None) }
 }
 
-unsafe extern "C" fn load_addon_files(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn load_addon_files(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let name = ffi::arg_string(l, 1)?;
@@ -249,10 +249,12 @@ unsafe extern "C" fn load_addon_files(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C" fn is_logged_in_true(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn is_logged_in_true(l: *mut lua_State) -> c_int {
     unsafe {
-        ffi::lua_pushboolean(l, 1);
-        1
+        ffi::callback(l, |l| {
+            ffi::lua_pushboolean(l, 1);
+            Ok(1)
+        })
     }
 }
 

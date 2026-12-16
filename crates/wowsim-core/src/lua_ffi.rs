@@ -7,9 +7,12 @@
 
 use serde_json::{Map as JsonMap, Number as JsonNumber, Value as JsonValue};
 use std::{
+    any::Any,
     collections::HashSet,
     ffi::{CStr, CString, c_char, c_int, c_void},
-    fmt, slice,
+    fmt,
+    panic::{AssertUnwindSafe, catch_unwind},
+    slice,
 };
 
 #[repr(C)]
@@ -19,7 +22,7 @@ pub struct lua_State {
 
 pub type lua_Number = f64;
 pub type lua_Integer = isize;
-pub type lua_CFunction = unsafe extern "C" fn(*mut lua_State) -> c_int;
+pub type lua_CFunction = unsafe extern "C-unwind" fn(*mut lua_State) -> c_int;
 pub type lua_Alloc =
     unsafe extern "C" fn(*mut c_void, *mut c_void, usize, usize) -> *mut c_void;
 
@@ -60,7 +63,7 @@ impl From<std::io::Error> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-unsafe extern "C" {
+unsafe extern "C-unwind" {
     pub fn lua_newstate(f: lua_Alloc, ud: *mut c_void) -> *mut lua_State;
     pub fn lua_close(l: *mut lua_State);
     pub fn lua_getallocf(l: *mut lua_State, ud: *mut *mut c_void) -> lua_Alloc;
@@ -114,6 +117,7 @@ unsafe extern "C" {
 
     pub fn lua_call(l: *mut lua_State, nargs: c_int, nresults: c_int);
     pub fn lua_pcall(l: *mut lua_State, nargs: c_int, nresults: c_int, errfunc: c_int) -> c_int;
+    pub fn lua_cpcall(l: *mut lua_State, func: lua_CFunction, ud: *mut c_void) -> c_int;
     pub fn lua_error(l: *mut lua_State) -> !;
     pub fn lua_next(l: *mut lua_State, idx: c_int) -> c_int;
     pub fn lua_gc(l: *mut lua_State, what: c_int, data: c_int) -> c_int;
@@ -132,6 +136,13 @@ unsafe extern "C" {
     pub fn luaopen_debug(l: *mut lua_State) -> c_int;
     pub fn luaopen_os(l: *mut lua_State) -> c_int;
     pub fn luaopen_package(l: *mut lua_State) -> c_int;
+
+    fn wowsim_lua_try(
+        l: *mut lua_State,
+        f: unsafe extern "C-unwind" fn(*mut lua_State, *mut c_void),
+        ud: *mut c_void,
+    ) -> *mut c_void;
+    fn wowsim_lua_rethrow(e: *mut c_void) -> !;
 }
 
 static TRACEBACK_KEY: u8 = 0;
@@ -325,20 +336,133 @@ pub unsafe fn arg_bool(l: *mut lua_State, idx: c_int) -> bool {
     unsafe { lua_toboolean(l, idx) != 0 }
 }
 
-/// Invoke a Rust callback from Lua, ensuring all Rust `Drop` values are dropped before
-/// calling `lua_error` (which `longjmp`s out of the C frame).
+fn panic_message(payload: Box<dyn Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        format!("host panic: {s}")
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        format!("host panic: {s}")
+    } else {
+        "host panic".into()
+    }
+}
+
+/// Run `f` so Rust panics are caught as `Err(payload)` and Lua C++ exceptions
+/// (`struct lua_longjmp *`) are caught before reaching `catch_unwind`, then rethrown
+/// outside `catch_unwind` so Rust destructors run once and Lua unwinds to `LUAI_TRY`.
+#[inline]
+unsafe fn run_catching_both<R, F>(
+    l: *mut lua_State,
+    f: F,
+) -> std::result::Result<R, Box<dyn Any + Send>>
+where
+    F: FnOnce(*mut lua_State) -> R,
+{
+    struct Frame<R, F> {
+        f: Option<F>,
+        out: Option<R>,
+    }
+    unsafe extern "C-unwind" fn invoke<R, F>(l: *mut lua_State, ud: *mut c_void)
+    where
+        F: FnOnce(*mut lua_State) -> R,
+    {
+        unsafe {
+            let frame = &mut *ud.cast::<Frame<R, F>>();
+            let f = frame.f.take().unwrap();
+            frame.out = Some(f(l));
+        }
+    }
+    let mut frame = Frame {
+        f: Some(f),
+        out: None,
+    };
+    let lua_err = match catch_unwind(AssertUnwindSafe(|| unsafe {
+        wowsim_lua_try(l, invoke::<R, F>, (&raw mut frame).cast())
+    })) {
+        Ok(err) => err,
+        Err(payload) => return Err(payload),
+    };
+    if !lua_err.is_null() {
+        unsafe { wowsim_lua_rethrow(lua_err) }
+    }
+    Ok(frame.out.unwrap())
+}
+
+/// Invoke a Rust host callback from Lua across the `extern "C-unwind"` boundary.
+///
+/// - `Ok(n)` returns `n` Lua values.
+/// - `Err(msg)` and caught Rust panics are raised as Lua errors via `lua_error`.
+/// - Lua errors thrown from Lua C API calls inside `f` (metamethods, OOM) unwind
+///   `f`'s Rust destructors once, bypass `catch_unwind`, and resume unwinding to Lua.
 #[inline]
 pub unsafe fn callback<F>(l: *mut lua_State, f: F) -> c_int
 where
     F: FnOnce(*mut lua_State) -> std::result::Result<c_int, String>,
 {
-    match f(l) {
-        Ok(n) => n,
-        Err(msg) => {
+    match unsafe { run_catching_both(l, f) } {
+        Ok(Ok(n)) => n,
+        Ok(Err(msg)) => {
             unsafe { push_str(l, &msg) };
             drop(msg);
             unsafe { lua_error(l) }
         }
+        Err(payload) => {
+            let msg = panic_message(payload);
+            unsafe { push_str(l, &msg) };
+            drop(msg);
+            unsafe { lua_error(l) }
+        }
+    }
+}
+
+/// Run `f` inside `lua_cpcall` so any Lua error (such as arena OOM during stack
+/// setup or JSON conversion) returns `Err(Error)` instead of invoking Lua's panic exit.
+pub unsafe fn protect<R, F>(l: *mut lua_State, f: F) -> Result<R>
+where
+    F: FnOnce(*mut lua_State) -> Result<R>,
+{
+    struct State<R, F> {
+        f: Option<F>,
+        out: Option<Result<R>>,
+    }
+    unsafe extern "C-unwind" fn trampoline<R, F>(l: *mut lua_State) -> c_int
+    where
+        F: FnOnce(*mut lua_State) -> Result<R>,
+    {
+        unsafe {
+            let state = &mut *(lua_touserdata(l, 1) as *mut State<R, F>);
+            let f = state.f.take().unwrap();
+            let top = lua_gettop(l);
+            match run_catching_both(l, f) {
+                Ok(res) => {
+                    lua_settop(l, top);
+                    state.out = Some(res);
+                }
+                Err(payload) => {
+                    lua_settop(l, top);
+                    state.out = Some(Err(Error(panic_message(payload))));
+                }
+            }
+            0
+        }
+    }
+    let mut state = State {
+        f: Some(f),
+        out: None,
+    };
+    unsafe {
+        let status = lua_cpcall(l, trampoline::<R, F>, (&raw mut state).cast());
+        if status == LUA_OK {
+            return state
+                .out
+                .unwrap_or_else(|| Err(Error("protected call produced no result".into())));
+        }
+        let msg = if let Some(b) = read_bytes(l, -1) {
+            String::from_utf8_lossy(b).into_owned()
+        } else {
+            format!("Lua error (status {status})")
+        };
+        lua_pop(l, 1);
+        Err(Error(msg))
     }
 }
 
@@ -360,7 +484,7 @@ pub unsafe fn init_traceback(l: *mut lua_State) {
     }
 }
 
-unsafe extern "C" fn err_handler(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn err_handler(l: *mut lua_State) -> c_int {
     unsafe {
         if lua_type(l, 1) != LUA_TSTRING {
             // Convert non-string error objects via tostring if possible.
