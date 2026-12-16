@@ -2,8 +2,8 @@
 //! one value owned by its file (`panels/<slot>.json`): every write, from any
 //! conversation, subagent, tool or the answer itself, is numbered there under
 //! its lock, and the daemon's one carrier (`carry`, from its watcher and from a
-//! turn's end) carries each revision unchanged to the inbox's held state and
-//! the stream.
+//! turn's end) carries each revision unchanged to the inbox's held state and,
+//! once inbox.json keeps it, the stream.
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{env, fs, io::{self, Read}, path::{Path, PathBuf}};

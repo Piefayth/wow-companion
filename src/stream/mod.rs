@@ -222,7 +222,8 @@ pub(crate) struct Panel {
     pub(crate) bytes: Vec<u8>,
 }
 
-/// Stream a panel revision (the panels watcher's, src/turn/draft.rs).
+/// Stream a panel revision: the panels carrier's, run by the sender once
+/// inbox.json keeps its hold (src/turn/draft.rs `watch`).
 pub(crate) fn panel(conv: u8, panel: Panel) {
     if let Some(q) = QUEUE.lock().unwrap().as_mut() {
         q.cells[conv as usize].set_panel(panel);
