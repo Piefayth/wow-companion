@@ -795,7 +795,7 @@ class Channel(unittest.TestCase):
             local poll, link=frames[2],frames[3]
             WowCompanionLinkDB.mailOwner="Player-1"
             link:OnEvent("ADDON_LOADED","WowCompanion_Link")
-            local mail={owner="Player-1",session=1,bell=1,load="0",
+            local mail={owner="Player-1",session=1,bell=1,
                 writes={{n=1,messages={{kind="notice",text="old"}}}}}
             WowCompanion_Mail=mail
             C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
@@ -843,62 +843,51 @@ class Channel(unittest.TestCase):
             assert(asked==1, "failed slot loads must request a reload")
         """)
 
-    def test_load_named_while_heard_and_unstamped(self):
-        # the load's name shows in the corner (Strip.lua Name) while the companion
-        # is heard and the inbox is not stamped for this load; nothing asks, waits
-        # or repeats, and the poll never touches it
-        def load(bell):
+    def test_read_cursor_and_capacity(self):
+        for bell, slots, expected in [(0,512,"0"), (None,512,"?"), (510,512,"510"),
+                                      (511,512,None), (512,512,None), (0,0,None), (0,1,None)]:
             lua = runtime()
             lua.execute((LINK/"Link.lua").read_bytes())
             g = lua.globals()
-            g.BELL = bell
+            g.BELL, g.SLOTS = bell, slots
             lua.execute(b"""
-                heard, notices, names, shown = false, {}, 0, nil
-                WC.Say=function(text) notices[#notices+1]=text end
-                function UnitGUID() return "Player-1" end
-                WC.Link.SetStrip({Name=function(s, n) names=names+1 shown, session=n, s end})
-                poll, link=frames[2],frames[3]
+                WC.Link.SetStrip({Fact=function(v) shown=v end})
+                asked=0
+                WC.Link.Handle("reload",function() asked=asked+1 end)
+                poll,link=frames[2],frames[3]
                 link:OnEvent("ADDON_LOADED","WowCompanion_Link")
                 WowCompanionLinkDB.mailOwner="Player-1"
                 WowCompanion_Mail={owner="Player-1",session=1,bell=BELL}
-                C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
-                    LoadAddOn=function() WowCompanion_Mail=mail return true end}
-                link:OnEvent("PLAYER_ENTERING_WORLD")
-                function hear(on) heard=on WC.Link.Heartbeat(on) end
-                function frames6() for _=1,6 do t=t+.06 poll:OnUpdate(.06) end end
+                C_AddOns={GetNumAddOns=function() return SLOTS end,GetAddOnInfo=function() return "WowCompanion_S001" end}
+                link:OnEvent("PLAYER_ENTERING_WORLD",true,false)
             """)
-            return lua
-        lua = load(0)
+            self.assertEqual(g.shown, ("read Player-1 1 " + expected).encode() if expected else None)
+            if expected is None:
+                self.assertEqual(g.asked, 1)
+            lua.execute(b"""
+                link:OnEvent("PLAYER_LOGOUT")
+                WC.Link.Heartbeat(true)
+                assert(not shown and not poll.OnUpdate)
+            """)
+
+    def test_reload_needs_no_proof_writes(self):
+        lua = runtime()
+        lua.execute((LINK/"Link.lua").read_bytes())
         lua.execute(b"""
-            local token=WC.Link.Token()
-            assert(shown==nil, "not shown while the companion is unheard")
-            hear(true)
-            assert(("%.0f"):format(shown)==token and shown < 2^36)
-            assert(session==WowCompanionLinkDB.loads, "named with this UI session's number")
-            local n=names
-            mail={owner="Player-1",session=1,bell=0}
-            frames6()
-            assert(names==n and shown, "the poll never draws it")
-            -- the PC stamped the inbox and answered with a write of its own
-            mail={owner="Player-1",session=1,load=token,bell=1}
-            frames6()
-            assert(shown==nil, "gone once stamped")
-            hear(false) hear(true)
-            assert(shown==nil, "not shown again for a stamped load")
-            -- another load stamped the inbox: named again
-            mail={owner="Player-1",session=1,load="other",bell=2}
-            frames6()
-            assert(("%.0f"):format(shown)==token, "shown again once unstamped")
-            hear(false)
-            assert(shown==nil, "gone while the companion is unheard")
-            hear(true)
-            assert(shown)
-            link:OnEvent("PLAYER_LOGOUT")
-            assert(shown==nil, "gone at logout: a reload's last frame never names it")
-        """)
-        lua = load(512)
-        lua.execute(b"""
-            assert(notices[1] and notices[1]:find("reload soon"), "a relaunch at every bell spent asks for a reload at the load")
+            local poll, link=frames[2],frames[3]
+            WowCompanionLinkDB.mailOwner="Player-1"
+            link:OnEvent("ADDON_LOADED","WowCompanion_Link")
+            WC.Link.SetStrip({Fact=function(value) assert(not value) end})
+            local got=0
+            WC.Link.Handle("notice",function() got=got+1 end)
+            local mail={owner="Player-1",session=1,bell=1,writes={{n=1,messages={{kind="notice"}}}}}
+            WowCompanion_Mail=mail
+            C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
+                LoadAddOn=function() WowCompanion_Mail=mail return true end}
+            link:OnEvent("PLAYER_ENTERING_WORLD",false,true)
+            t=t+.11 poll:OnUpdate(.11)
+            t=t+.03 poll:OnUpdate(.03)
+            assert(got==1 and WC.Link.Slots()==1)
         """)
 
     def test_link_and_reload(self):
@@ -917,15 +906,14 @@ class Channel(unittest.TestCase):
             link:OnEvent("PLAYER_ENTERING_WORLD")
             assert(not WC.Stream.State().armed)
             local function receive(n,k)
-                -- stamped for this load, as the PC stamps it on seeing the load named (src/inbox.rs)
-                mail={owner="Player-1",session=1,load=WC.Link.Token(),bell=n,stream=ad(k,k)}
+                mail={owner="Player-1",session=1,bell=n,stream=ad(k,k)}
                 t=t+.11 poll:OnUpdate(.11)
                 t=t+.03 poll:OnUpdate(.03)
             end
             receive(3,1)
             assert(WC.Stream.State().next_slot==nil)
             receive(4,2)
-            assert(not WC.Stream.State().armed and WC.Stream.State().spent==2)
+            assert(not WC.Stream.State().armed and not WC.Stream.State().next_slot)
             receive(4,3)
             assert(not WC.Stream.State().armed)
             receive(5,3)

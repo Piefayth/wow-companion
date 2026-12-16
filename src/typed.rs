@@ -155,10 +155,6 @@ pub(crate) fn default_name(slot: &str) -> String {
     }
 }
 
-pub(crate) fn name(slot: &str) -> String {
-    named(&wow_companion_settings::Settings::load(), slot)
-}
-
 pub(crate) fn named(file: &wow_companion_settings::Settings, slot: &str) -> String {
     file.get(&format!("name_{}", voice::Slot::named(slot))).map_or_else(|| default_name(slot), str::to_owned)
 }

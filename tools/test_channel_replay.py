@@ -26,7 +26,7 @@ end
 WC.Link.Handle("notice", keep)
 WC.Link.Handle("macro", keep)
 WC.Link.Handle("log", function(m) keep({text="l"..m.text:sub(2)}) end)
-WC.Link.Handle("status", function(inbox) REPLAY_APPLIED[#REPLAY_APPLIED + 1] = tostring(inbox.text) end)
+WC.Link.Handle("status", function(inbox) REPLAY_APPLIED[#REPLAY_APPLIED + 1] = inbox.text or false end)
 WC.Link.Handle("answer", function(inbox)
     REPLAY_APPLIED[#REPLAY_APPLIED + 1] = tostring(inbox.text) .. "<" .. tostring(inbox.after)
 end)
@@ -43,6 +43,12 @@ class ReplayBridge(LinkBridge):
         self.rung: set[tuple[int, int]] = set()
         self.reads = []
         self.false_ring = False
+        self.due = None
+
+    def observe(self, text):
+        kind, owner, session, count = text.split(" ")
+        assert kind == "read"
+        self.fact = [owner, int(session), None if count == "?" else int(count)]
 
     def _run_mail(self) -> None:
         g = self.sim.lua.globals()
@@ -53,8 +59,9 @@ class ReplayBridge(LinkBridge):
     def load_slot(self) -> None:
         self._run_mail()
         mail = self.sim.lua.globals().WowCompanion_Mail
-        self.reads.append((int(self.sim.lua.eval("WC.Link.Slots()")[0]), mail.session if mail else None,
-                           mail.bell if mail else None))
+        current = self._current_loads()
+        self.reads.append((self.sim.lua.eval("WC.Link.Slots()")[0], self.due,
+                           mail.bell if mail and mail.session == current else None))
 
     def _seed_startup_mail(self) -> None:
         self._run_mail()
@@ -67,6 +74,7 @@ class ReplayBridge(LinkBridge):
             path = self._active_sounds.get(int(handle)) if handle is not None else None
             m = BELL.search(path.replace("/", "\\").lower()) if path else None
             if m:
+                self.due = int(m.group(2))
                 if self.false_ring:
                     self.false_ring = False
                     return True
@@ -93,6 +101,10 @@ def replay(trace: list, collision=False):
     process = loads = status = 0
     sent, outcomes = {}, {}
     applied, lines = set(), set()
+    previous = None
+    exhausted = set()
+    ready = set()
+    order = {}
     problems = []
     prefixes = {"notice": "m", "answer": "n", "action": "a", "line": "l"}
 
@@ -106,6 +118,8 @@ def replay(trace: list, collision=False):
         got = sim.lua.globals().REPLAY_APPLIED
         sim.lua.execute("REPLAY_APPLIED = {}")
         for i in range(1, len(got)+1):
+            if got[i] is False:  # versioned absence
+                continue
             text = str(got[i])
             if text.startswith("l"):
                 lines.add(int(text[1:]))
@@ -125,12 +139,23 @@ def replay(trace: list, collision=False):
                 problems.append(f"R1: duplicate {text} at {destination()}")
             if where != destination():
                 problems.append(f"F11: {text} sent at {where} applied at {destination()}")
+            index = order[text]
+            if any(order[other] > index and sent[other][0] == where for other in applied):
+                problems.append(f"R1: {text} applied out of order at {where}")
             applied.add(text)
 
-    def poll():
-        if running:
-            sim.tick(0.05, frames=14)
-            drain()
+    def poll(step):
+        bridge.false_ring = step["falseRing"]
+        before = len(bridge.reads)
+        # One slow poll period and one sound check, stopping at the first slot.
+        for _ in range(12):
+            sim.tick(0.05, frames=1)
+            if len(bridge.reads) > before:
+                break
+        want = (step["slot"], step["due"], step["read"])
+        if bridge.reads[before:] != [want]:
+            problems.append(f"slot at {destination()}: expected {want}, saw {bridge.reads[before:]}")
+        drain()
 
     def checkpoint():
         if not running:
@@ -142,6 +167,8 @@ def replay(trace: list, collision=False):
     for step in trace:
         if "game" in step:
             what = step["game"]
+            previous = bridge.fact
+            bridge.fact = None
             if what == "close":
                 sim.fire_event("PLAYER_LOGOUT")
                 sim.save_variables()
@@ -156,6 +183,7 @@ def replay(trace: list, collision=False):
                 sim.lua = None
                 sim.boot(initial_frames=0)
             running = True
+            bridge.sample()
             drain()
         elif "mail" in step:
             bridge.mail_text = step["mail"]
@@ -163,23 +191,35 @@ def replay(trace: list, collision=False):
             bridge.rung = {r for r in bridge.rung if r[0] != step["clear"]}
         elif "ring" in step:
             bridge.rung.add(tuple(step["ring"]))
-            poll()
-        elif "falseRing" in step:
-            bridge.false_ring = True
-            poll()
+        elif "slot" in step:
+            poll(step)
+        elif "observed" in step:
+            actual = previous if step["delayed"] else bridge.fact
+            if actual != step["observed"]:
+                problems.append(f"cursor: expected {step['observed']}, saw {actual}")
         elif "sent" in step:
             key = step["sent"]
-            sent[prefixes[step["kind"]] + str(key)] = ((step["session"], step["process"]), key)
+            name = prefixes[step["kind"]] + str(key)
+            order[name] = len(order)
+            sent[name] = ((step["session"], step["process"]), key)
         elif "outcome" in step:
-            outcomes[step["outcome"]] = step["write"]
+            key = step["outcome"]
+            if key in outcomes:
+                problems.append(f"R0: second decision for {key}")
+            outcomes[key] = step["write"]
+        elif "capacity" in step:
+            exhausted.add(destination())
         elif "ready" in step:
-            poll()
+            ready.add(destination())
             checkpoint()
     for text, (where, key) in sent.items():
         if key not in outcomes:
             problems.append(f"R0: unaccounted {text} at {where}")
         elif text in applied and not outcomes[key]:
             problems.append(f"R0: refused {text} ran")
+        elif outcomes[key] and text not in applied and where in ready and where not in exhausted:
+            if not text.startswith("l") or key not in lines:
+                problems.append(f"R0: committed {text} lost in {where}")
     return problems, len(applied)
 
 

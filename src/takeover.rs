@@ -9,7 +9,7 @@ use std::{io, path::Path, thread, time::Duration};
 
 use crate::{
     backups,
-    channel::{post, send, tend_bells},
+    channel::{post, send},
     companion::Companion,
     crash, harvest, inbox,
     jobs::{Sender, COMPACT},
@@ -28,7 +28,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         &addons,
         agents,
         &left.iter().filter_map(runs::Run::request).collect::<Vec<_>>(),
-        ledger::Outlet { retire: crate::channel::retire, rewrite: inbox::rewrite, post, numbered: crate::channel::numbered },
+        ledger::Outlet { retire: crate::channel::retire, changed: crate::channel::changed, post, numbered: crate::channel::numbered },
     ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
     if agents {
         if let Err(err) = crate::stream::start(&addons, crate::turn::draft::poll_panels) { eprintln!("stream unavailable: {err}"); }
@@ -45,7 +45,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         let addons = addons.clone();
         thread::Builder::new().name("recovery".into()).spawn(move || {
             for line in recovered {
-                send_line_now(line);
+                send(&line.msg(false));
             }
             crash::after_start(&addons);
         })?;
@@ -77,11 +77,6 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
                 companion.submit(Submission::Claim(key), slot, Sender::Player, text)
             })
         })?;
-    }
-    // the bells of the sets no session uses, emptied (docs/proposals/reliable-channel.md)
-    {
-        let addons = addons.clone();
-        thread::Builder::new().name("bells".into()).spawn(move || tend_bells(&addons))?;
     }
     // Compact an idle conversation before the player's next request.
     if agents {
@@ -124,6 +119,7 @@ fn keep_saves(addons: &Path) {
     let mut market = market::Index::new();
     let mut began = None;
     for session in session::subscribe() {
+        crate::channel::changed();
         let Some(owner) = &session.account else { continue };
         let account = &owner.account;
         let save = (account.clone(), session.began, session.loads);
@@ -151,13 +147,5 @@ fn keep_saves(addons: &Path) {
             Err(err) => eprintln!("  market: {err}"),
             _ => {}
         }
-    }
-}
-
-/// A line the ledger has numbered already (the ones it made at the start):
-/// sent live if the game runs; it is in the mailbox either way.
-fn send_line_now(line: Line) {
-    if crate::game::running() {
-        send(&line.msg(false));
     }
 }

@@ -23,6 +23,22 @@ pub(crate) struct Key {
     pub(crate) game: Option<u64>,
 }
 
+/// Screen observations carry scope and a read position, never execution rights.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Fact {
+    Read { owner: String, session: u64, count: Option<u32> },
+}
+
+impl Fact {
+    pub(crate) fn read_at(&self, key: &Key) -> Option<u32> {
+        match self {
+            Self::Read { owner, session, count } if *session == key.number && key.account.as_ref()?.id == *owner =>
+                Some(count.unwrap_or(0)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Session {
     pub(crate) account: Option<Mailbox>,
@@ -67,12 +83,17 @@ pub(crate) fn link(db: &Lua) -> Option<Link> {
 }
 
 impl Session {
-    /// None while the save does not parse (the game is writing it): the caller
-    /// asks again rather than guess. Before the game has ever saved, the first
-    /// session.
     pub(crate) fn read(addons: &Path) -> Option<Session> {
-        let game = game::started();
-        let Some((account, at)) = Account::latest(addons).ok()? else {
+        let game = match game::identity(addons) {
+            game::Identity::None => None,
+            game::Identity::Single { created, .. } => Some(created),
+            _ => return None,
+        };
+        Self::saved(addons, game)
+    }
+
+    pub(crate) fn saved(addons: &Path, game: Option<u64>) -> Option<Session> {
+        let Some((account, at)) = Account::link(addons).ok()? else {
             return Some(Session { account: None, loads: 0, began: 0, game, actions: Default::default() });
         };
         let path = account.save(LINK).ok()??;
@@ -80,22 +101,12 @@ impl Session {
         let db = savedvars::global(&savedvars::read(&path).ok()?, "WowCompanionLinkDB")?;
         if std::fs::metadata(path).ok()?.modified().ok()? != at { return None }
         let Link { id, loads, actions } = link(&db)?;
+        if loads + 1 >= 1 << 53 { return None }
         Some(Session { account: Some(Mailbox { account, id }), loads, began, game, actions })
     }
 
-    /// The session now, read again until the save parses: the game writes it in
-    /// a moment.
     pub(crate) fn now(addons: &Path) -> io::Result<Session> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        loop {
-            if let Some(session) = Session::read(addons) {
-                return Ok(session);
-            }
-            if std::time::Instant::now() >= deadline {
-                return Err(io::Error::other(format!("no unambiguous {LINK}.lua with mailOwner and valid session data. Log in and /reload to save this account, then retry")));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
+        Self::read(addons).ok_or_else(|| io::Error::other("cannot verify a single game process, account and Link save"))
     }
 
     pub(crate) fn owner(&self, addons: &Path) -> io::Result<(Account, u32, u64)> {
@@ -127,11 +138,10 @@ impl Session {
     }
 }
 
-// The one watcher of the session (the code review 2026-12-04, 1.5: three
-// pollers re-read and re-parsed Link's save, and the heartbeat did a landed
-// save's work inline, late beats and all). It looks at the save's time and the
-// game four times a second, parses only when either changed, and hands each new
-// session to every subscriber, each on a thread of its own.
+/// A live event keeps the exact observed destination, even across queue delays.
+pub(crate) fn destination() -> Option<Key> {
+    CURRENT.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(Session::key)
+}
 
 static CURRENT: Mutex<Option<Session>> = Mutex::new(None);
 static SUBSCRIBERS: Mutex<Vec<std::sync::mpsc::Sender<Session>>> = Mutex::new(Vec::new());
@@ -157,19 +167,14 @@ pub(crate) fn subscribe() -> std::sync::mpsc::Receiver<Session> {
 pub(crate) fn watch(addons: &Path) -> io::Result<()> {
     let addons = addons.to_path_buf();
     thread::Builder::new().name("session".into()).spawn(move || {
-        let mut looked = None;
         loop {
-            let stamp = (Account::latest(&addons).ok(), game::started());
-            if looked.as_ref() != Some(&stamp) {
-                // None: the game is writing the save; looked at again next time
-                if let Some(session) = Session::read(&addons) {
-                    looked = Some(stamp);
-                    // the subscribers held first: one subscribing now gets this
-                    // session exactly once, from `current` or from here
-                    let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let mut current = CURRENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    if current.as_ref() != Some(&session) {
-                        *current = Some(session.clone());
+            let observed = Session::read(&addons);
+            {
+                let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(|p| p.into_inner());
+                let mut current = CURRENT.lock().unwrap_or_else(|p| p.into_inner());
+                if *current != observed {
+                    *current = observed;
+                    if let Some(session) = current.as_ref() {
                         subscribers.retain(|tell| tell.send(session.clone()).is_ok());
                     }
                 }
@@ -204,18 +209,18 @@ mod tests {
         let link = saved.join(format!("{LINK}.lua"));
         for invalid in ["WowCompanionLinkDB = {}", r#"WowCompanionLinkDB = {["loads"]=7,["actionReceipts"]=false}"#] {
             fs::write(&link, invalid).unwrap();
-            assert!(Session::read(&addons).is_none());
+            assert!(Session::saved(&addons, None).is_none());
         }
         save(&link, 7);
-        let first = Session::read(&addons).unwrap();
+        let first = Session::saved(&addons, None).unwrap();
         assert_eq!((first.number(), first.set()), (8, 8 % SETS));
         // another addon's save landing first is no new session (2026-11-12: read
         // from Core's save, sends started over a set early)
         fs::File::options().write(true).open(&core).unwrap().set_modified(SystemTime::now() + Duration::from_secs(5)).unwrap();
-        assert_eq!(Session::read(&addons).unwrap().key(), first.key());
+        assert_eq!(Session::saved(&addons, None).unwrap().key(), first.key());
         // a /reload's save of Link: the next session, in the next set
         fs::write(&link, r#"WowCompanionLinkDB = {["mailOwner"]="Player-test",["loads"]=8,["actionReceipts"]={["main"]={["1"]=true}}}"#).unwrap();
-        let next = Session::read(&addons).unwrap();
+        let next = Session::saved(&addons, None).unwrap();
         assert!(next.actions.contains(&("main".into(), 1)));
         assert_ne!(next.key(), first.key());
         assert_eq!((next.number(), next.set()), (9, 9 % SETS));
@@ -242,19 +247,19 @@ mod tests {
                 stamp(&path, sibling);
             }
         }
-        let first = Session::read(&addons).unwrap();
+        let link = b.join(format!("{LINK}.lua"));
+        for modified in [2, 3, 5] {
+            stamp(&link, modified);
+            assert!(Session::saved(&addons, None).is_none(), "two accounts are ambiguous at any save time");
+        }
+        fs::remove_file(link).unwrap();
+        let first = Session::saved(&addons, None).unwrap();
         let account = &first.account.as_ref().unwrap().account;
         for addon in [crate::context::AGENT, "Harvest", "WowCompanion_Market"] {
             assert_eq!(account.save(addon).unwrap(), Some(a.join(format!("{addon}.lua"))));
         }
         fs::remove_file(a.join("Harvest.lua")).unwrap();
         assert!(account.save("Harvest").unwrap().is_none());
-        let link = b.join(format!("{LINK}.lua"));
-        stamp(&link, 3);
-        assert!(Session::read(&addons).is_none(), "a tie is ambiguous");
-        stamp(&link, 5);
-        assert_ne!(Session::read(&addons).unwrap().key(), first.key());
-        assert_eq!(account.save(LINK).unwrap(), Some(a.join(format!("{LINK}.lua"))));
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -103,6 +103,12 @@ pub fn empty(path: &Path) -> io::Result<()> {
     patiently(path, "silence", || fs::write(path, []))
 }
 
+/// The writer verifies the whole signal on takeover. A partial file, the
+/// quiet WAV (same length), and a read error cannot certify a completed ring.
+pub(crate) fn rung(path: &Path) -> io::Result<bool> {
+    Ok(fs::read(path)? == bell())
+}
+
 /// Ring: half a second of sound, still playing when the addon checks.
 pub fn ring(path: &Path) -> io::Result<()> {
     patiently(path, "ring", || fs::write(path, bell()))
@@ -114,7 +120,7 @@ pub fn silence(path: &Path) -> io::Result<()> {
 }
 
 /// `attempt` retried while the game holds `path` (rule 4), as `what` in what it
-/// reports; the inbox trial's rename too (src/inbox.rs).
+/// reports.
 pub(crate) fn patiently(path: &Path, what: &str, mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let start = Instant::now();
     let mut tries = 0;
@@ -169,7 +175,7 @@ pub(crate) fn bell_name(set: u64, n: u32) -> String {
 pub(crate) fn empty_rung(signals: &Path, names: impl IntoIterator<Item = String>, why: &str) -> io::Result<()> {
     for name in names {
         let path = signals.join(&name);
-        if fs::metadata(&path).is_ok_and(|meta| meta.len() > 0) {
+        if fs::metadata(&path)?.len() > 0 {
             crate::audit::note("bell", "", &format!("empty {name} ({why})"));
             empty(&path)?;
         }

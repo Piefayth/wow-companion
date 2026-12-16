@@ -123,7 +123,7 @@ mod tests {
         install();
         let session = crate::session::Session::now(&addons).unwrap();
         ledger::open(&session, true, &[], &Default::default(), ledger::Outlet { retire: |_,_,_| {},
-            rewrite: |_, _| Ok(()), post, numbered: |_| {},
+            changed: || {}, post, numbered: |_| {},
         }).unwrap();
         let job = ledger::submit(ledger::Submission::Automatic, "l2", crate::jobs::Sender::Player, "a request that panics").unwrap();
         ledger::begin("l2").unwrap();

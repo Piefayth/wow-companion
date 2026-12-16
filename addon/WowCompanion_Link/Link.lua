@@ -662,13 +662,22 @@ local function dispatch(inbox, label)
 	current = nil
 end
 
--- The inbox, read through the next slot: every write of this session newer than
--- the last handled is handled, in order. A ring that finds none newer was
--- false (the game reads an empty bell as playing at a busy moment,
--- docs/proposals/reliable-channel.md): a slot spent, nothing lost. Writes of an
--- earlier session are never handled again. `bell` is what the poll saw when it
--- took the slot (check); every take is audited with it.
-local floor
+-- The inbox, read through startup Mail and whole slot snapshots.
+-- An error anywhere in polling or handling a message is caught, said once, and
+-- polling goes on. Unguarded, one error could stop the companion hearing
+-- anything until a /reload.
+local reportedFailures = {}
+local function safely(label, fn, ...)
+	local ok, err = pcall(fn, ...)
+	if not ok then
+		local key = label .. tostring(err)
+		if not reportedFailures[key] then
+			reportedFailures[key] = true
+			WC.Problem(("%s failed: %s"):format(label, tostring(err)))
+		end
+	end
+end
+
 -- A load count only orders writes within an account. Never learn an owner
 -- from Mail.lua, which is shared by every login on this client.
 local function ourMail(mail)
@@ -684,36 +693,36 @@ local held = {}
 local function hold(state, label)
 	for _, s in ipairs(type(state) == "table" and state or {}) do
 		if type(s) == "table" and type(s.key) == "string" and type(s.v) == "number"
-			and type(s.msg) == "table" and s.v > (held[s.key] or 0) then
+			and (type(s.msg) == "table" or s.msg == false) and s.v > (held[s.key] or 0) then
 			held[s.key] = s.v
-			dispatch(s.msg, label)
+			if s.msg then
+				dispatch(s.msg, label)
+			elseif handlers[s.key] then
+				dispatch({ kind = s.key }, label)
+			end
 		end
 	end
 end
 
--- This load's name (its GetTime at the load, in ms: no two loads share one) and
--- the PC's knowledge of it. Writes run only from an inbox the PC stamped with
--- this load (src/inbox.rs `send_with`), so a dead process's writes never run in
--- a relaunched game, whoever wins the race to the inbox. The PC learns the name,
--- with this UI session's number, from the screen's corner (Strip.lua `Name`),
--- shown while the companion is heard and the load unstamped, and hidden at
--- logout: nothing asks, waits for an answer or says it again; the PC stamps
--- when it sees it, and answers with a write of its own.
--- Until stamped, the bells already rung in what was read are passed over (`quiet`).
-local name, token, stamped, quiet, heard = nil, nil, false, 0, false
-local function show()
+-- A first login may read one publication already in flight at a crash.
+-- Two advances in separate reads prove the writer rechecked the process.
+-- A reload advances the saved session within this process, so it can apply
+-- from write one. An unknown boot snapshot establishes no baseline.
+local streaming
+local active, heard, read, needed, due = false, false, nil, 0, 1
+local function present()
 	if not strip then return end
-	if heard and not stamped and name then
-		strip.Name(WowCompanionLinkDB.loads, name)
-	else
-		strip.Name(nil)
+	local value
+	local remaining = needed + (read and 0 or 1)
+	if active and needed > 0 and math.min(slotCount-nextSlot+1, BELLS-due+1) >= remaining then
+		value = ("read %s %.0f %s"):format(WowCompanionLinkDB.mailOwner, WowCompanionLinkDB.loads, read or "?")
 	end
+	strip.Fact(value)
 end
--- the next bell to wait for: past the writes applied, or, unstamped, past the
--- bells passed over too. Kept as they change, so the poll reckons nothing.
-local due = 1
-local function reckon()
-	due = (stamped and applied or math.max(applied, quiet)) + 1
+
+local function position(mail)
+	if ourMail(mail) and mail.session == WowCompanionLinkDB.loads and type(mail.bell) == "number"
+		and mail.bell % 1 == 0 and mail.bell >= 0 and mail.bell <= BELLS then return mail.bell end
 end
 
 -- Running low on slots or bells (a reload refills both): a reload asked for once
@@ -737,32 +746,24 @@ local function receive(bell)
 	local _, loaded, reason = WC.Perf.Call("Link slot load", C_AddOns.LoadAddOn, slotName(slot))
 	local inbox = WowCompanion_Mail
 	WowCompanion_Mail = nil
+	local last = loaded and position(inbox)
+	if last and (not read or last > read) then
+		if read and needed > 0 then needed = needed - 1 end
+		read, due = last, last + 1
+	else
+		channel.empty = channel.empty + 1
+	end
+	askReload()
+	safely("strip fact", present)
 	if not loaded or type(inbox) ~= "table" then
 		report("slot " .. slot, "failed: " .. tostring(reason))
 		return
 	end
 	if ourMail(inbox) then hold(inbox.state, "state") end
-	local ours = ourMail(inbox) and inbox.session == WowCompanionLinkDB.loads
-	local last = ours and tonumber(inbox.bell) or 0
-	if ours and inbox.load ~= token then
-		-- written before the PC knew this load: none of it runs here
-		local was = stamped
-		stamped, quiet = false, math.max(quiet, last)
-		reckon()
-		if was then show() end
-		audit("take", "", ("slot=%d not stamped for this load: past %d %s"):format(slot, quiet, bell))
-		return askReload()
-	end
-	if ours and not stamped then stamped = true reckon() show() end
-	if last <= applied then
-		channel.empty = channel.empty + 1
-		audit("take", "", ("slot=%d nothing newer than %d %s"):format(slot, applied, bell))
-		return askReload()
-	end
+	if not last or needed > 0 or last <= applied then return end
 	audit("take", "", ("slot=%d writes %d-%d %s"):format(slot, applied + 1, last, bell))
 	local from = applied
 	applied = last
-	reckon()
 	for _, write in ipairs(type(inbox.writes) == "table" and inbox.writes or {}) do
 		if type(write) == "table" and type(write.n) == "number" and write.n > from and write.n <= last then
 			for _, message in ipairs(type(write.messages) == "table" and write.messages or {}) do
@@ -770,22 +771,9 @@ local function receive(bell)
 			end
 		end
 	end
-	if floor and last > floor and stream then stream.Join(inbox.stream, last) end
-	askReload()
-end
-
--- An error anywhere in polling or handling a message is caught, said once, and
--- polling goes on. Unguarded, one error could stop the companion hearing
--- anything until a /reload.
-local reportedFailures = {}
-local function safely(label, fn, ...)
-	local ok, err = pcall(fn, ...)
-	if not ok then
-		local key = label .. tostring(err)
-		if not reportedFailures[key] then
-			reportedFailures[key] = true
-			WC.Problem(("%s failed: %s"):format(label, tostring(err)))
-		end
+	if stream and inbox.stream then
+		streaming = stream
+		stream.Join(inbox.stream, last)
 	end
 end
 
@@ -837,7 +825,7 @@ end
 local UNHEARD = "companion not heard from"
 local function heartbeat(fresh)
 	heard = fresh and true or false
-	show()
+	if active and needed > 0 then safely("strip fact", present) end
 	local was = every
 	every = fresh and EVERY or SLOW
 	if not fresh and was ~= SLOW then channel.slowed = channel.slowed + 1 end
@@ -882,58 +870,56 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		db.loads = (db.loads or 0) + 1
 		set = db.loads % 3
 	elseif event == "PLAYER_ENTERING_WORLD" then
-		-- the first only, after every addon's PLAYER_LOGIN (the Agent's window is
-		-- built and refilled by then): this load named (shown to the PC, which
-		-- stamps the inbox for it); the inbox (the mailbox's Mail.lua,
-		-- src/inbox.rs): its held state, then its lines (every one the game has not
-		-- saved yet) applied as a write's; then the bells, polled until the session
-		-- ends, past the ones already rung while the inbox is not stamped for this load
+		local initial, reload = ...
+		local db = WowCompanionLinkDB
 		local mail = ourMail(WowCompanion_Mail) and WowCompanion_Mail
-		if not WowCompanionLinkDB.mailOwner then
-			WowCompanionLinkDB.mailOwner = UnitGUID("player")
-			say("Use /reload once to save this account before receiving companion messages.")
-		end
-		if type(mail) == "table" and type(mail.session) == "number" and mail.session >= 1
-			and mail.session % 1 == 0 and type(mail.bell) == "number" and mail.bell % 1 == 0
-			and mail.bell >= 0 and mail.bell <= BELLS and stream then
-			local repeated = mail.session == WowCompanionLinkDB.loads
-			floor = repeated and mail.bell or 0
-			stream.Bootstrap(repeated, mail.stream)
-		end
 		WowCompanion_Mail = nil
-		name = math.floor(GetTime() * 1000) % 68719476736
-		token = ("%.0f"):format(name)
-		if ourMail(mail) and mail.session == WowCompanionLinkDB.loads then quiet = tonumber(mail.bell) or 0 end
-		reckon()
-		if type(mail) == "table" then
+		active = db.mailOwner ~= nil
+		if reload == true and initial == false then
+			read, needed = 0, 0
+		else
+			read, needed = position(mail), 2
+		end
+		due = (read or 0) + 1
+		-- An unsaved owner has no usable slots until the first reload.
+		if active then
+			for index = 1, C_AddOns.GetNumAddOns() do
+				local name = C_AddOns.GetAddOnInfo(index)
+				if name and name:find("^" .. SLOTS_PREFIX .. "_S%d+$") then slotCount = slotCount + 1 end
+			end
+		end
+		enteredAt = GetTime()
+		pollFrame:SetScript("OnUpdate", function(_, elapsed)
+			local slot = nextSlot
+			WC.Perf.Call("Link bells", safely, "slot bells", check, elapsed)
+			if streaming then
+				local used, streamUsed = WC.Perf.Used("Link stream")
+				streaming.Tick(elapsed, nextSlot ~= slot, debugprofilestop() + math.min(5-streamUsed, 8-used))
+			end
+		end)
+		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
+		if not active then
+			db.mailOwner = UnitGUID("player")
+			say("Use /reload once to save this account before receiving companion messages.")
+			return
+		end
+		frame:RegisterEvent("DISPLAY_SIZE_CHANGED")
+		frame:RegisterEvent("UI_SCALE_CHANGED")
+		askReload()
+		safely("strip fact", present)
+		if mail then
 			hold(mail.state, "state")
 			for _, line in ipairs(type(mail.lines) == "table" and mail.lines or {}) do
 				if type(line) == "table" then dispatch(line, "mailbox") end
 			end
 			WC.Send("MAILBOX_JOBS", mail.jobs)
 		end
-		for index = 1, C_AddOns.GetNumAddOns() do
-			local name = C_AddOns.GetAddOnInfo(index)
-			if name and name:find("^" .. SLOTS_PREFIX .. "_S%d+$") then slotCount = slotCount + 1 end
-		end
-		show()
-		-- a load's slots are all fresh; a crashed load before it may have spent
-		-- every bell, and then nothing can arrive until a reload
-		if due > BELLS then askReload() end
-		enteredAt = GetTime()
-		pollFrame:SetScript("OnUpdate", function(_, elapsed)
-			local slot = nextSlot
-			WC.Perf.Call("Link bells", safely, "slot bells", check, elapsed)
-			if floor and stream then
-				local used, streamUsed = WC.Perf.Used("Link stream")
-				stream.Tick(elapsed, nextSlot ~= slot, debugprofilestop() + math.min(5-streamUsed, 8-used))
-			end
-		end)
-		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
+	elseif event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
+		if active then safely("strip fact", present) end
 	elseif event == "PLAYER_LOGOUT" then
-		-- this load's name never outlives it on screen: a reload's last frame
-		-- would name it to the PC after the next session began
-		if strip then strip.Name(nil) end
+		active = false
+		pollFrame:SetScript("OnUpdate", nil)
+		safely("strip fact", present)
 		WowCompanionLinkDB.channel = channel
 		WowCompanionLinkDB.actionReceipts = actions
 	end
@@ -947,13 +933,11 @@ WC.Link = {
 	Unheard = function() return not heard and UNHEARD or nil end,
 	Loads = function() return WowCompanionLinkDB and WowCompanionLinkDB.loads or 0 end,
 	OnStatus = function(fn) onStatus = fn end,
-	SetStrip = function(api) strip = api show() end,
+	SetStrip = function(api) strip = api end,
 	StripSend = function(text, seconds) return strip and strip.Send(text, seconds) end,
 	StripReceipt = function(inbox) if strip then return strip.Receipt(inbox) end end,
 	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
-	-- this load's name, as the PC reads it off the corner (src/inbox.rs `send_with`)
-	Token = function() return token end,
 	HELD = HELD,
 	Handle = function(kind, fn) handlers[kind] = fn end,
 	Run = function(step)

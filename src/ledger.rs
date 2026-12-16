@@ -418,12 +418,10 @@ struct Store {
     outlet: Outlet,
 }
 
-/// Where the ledger is published, given at `open` by what sits above it: the inbox
-/// rewritten with its mail after each change, and a problem said as a line of the
-/// main conversation. Breaks the `channel -> inbox -> ledger` module cycle.
+/// The writer takes the latest snapshot after the ledger lock is released.
 #[derive(Clone, Copy)]
 pub(crate) struct Outlet {
-    pub(crate) rewrite: fn(&Path, fn() -> (Vec<Msg>, Vec<Msg>)) -> io::Result<()>,
+    pub(crate) changed: fn(),
     pub(crate) post: fn(&Path, Line),
     pub(crate) numbered: fn(Line),
     pub(crate) retire: fn(&str, u64, u32),
@@ -482,29 +480,8 @@ pub(crate) fn running_mail() -> (Vec<Msg>, Vec<Msg>) {
     LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|store| store.book.mail()).unwrap_or_default()
 }
 
-/// The inbox rewritten with the ledger as it stands then: called after each
-/// change, with the ledger's lock let go (the inbox takes its own first).
-/// Returns a problem new since the last write, to say in the window.
-fn publish(addons: &Path) -> Vec<String> {
-    let Some(outlet) = outlet() else { return Vec::new() };
-    let written = (outlet.rewrite)(addons, running_mail);
-    problem(
-        "mailbox",
-        written.err().map(|err| {
-            let mut held: BTreeMap<String, (u64, u64)> = BTreeMap::new();
-            if let Some(store) = LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
-                for line in &store.book.lines {
-                    let range = held.entry(line.slot.clone()).or_insert((line.n, line.n));
-                    range.0 = range.0.min(line.n);
-                    range.1 = range.1.max(line.n);
-                }
-            }
-            let named: Vec<String> = held.iter().map(|(slot, (a, b))| format!("{} {a}-{b}", crate::typed::name(slot))).collect();
-            format!("the mailbox could not be written: {err}. It should hold lines {}.", if named.is_empty() { "(none yet)".into() } else { named.join(", ") })
-        }),
-    )
-    .into_iter()
-    .collect()
+pub(crate) fn mailbox_problem(error: Option<String>) {
+    problem("mailbox", error);
 }
 
 /// Report a newly observed problem once, after releasing the store lock.
@@ -661,7 +638,7 @@ pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64
     let saves = local.join("WTF/Account/Test/SavedVariables");
     fs::create_dir_all(&saves)?;
     fs::write(saves.join("WowCompanion_Link.lua"), format!(r#"WowCompanionLinkDB = {{["mailOwner"]="Player-Test",["loads"]={}}}"#, session.loads))?;
-    let verified = crate::session::Session::now(&addons)?;
+    let verified = crate::session::Session::saved(&addons, None).unwrap();
     prepare(local.join("ledger.json"), &addons, &verified, agents)?.open(agents, runs, issued, outlet)
 }
 
@@ -694,7 +671,7 @@ impl Recovery {
 /// Number `line` in its conversation and keep it; handed back unnumbered when
 /// there is no ledger (the agents are off, so there is no conversation, or this
 /// is not the running companion).
-pub(crate) fn number(addons: &Path, line: Line) -> Result<Line, Line> {
+pub(crate) fn number(line: Line) -> Result<Line, Line> {
     let mut guard = LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) else { return Err(line) };
     let mut next = store.book.clone();
@@ -704,7 +681,6 @@ pub(crate) fn number(addons: &Path, line: Line) -> Result<Line, Line> {
         return Err(line);
     }
     drop(guard);
-    say(addons, publish(addons));
     Ok(numbered)
 }
 
@@ -714,6 +690,7 @@ impl Store {
         if next.account.is_none() { return Err(io::Error::other("save Link with /reload before recording requests")); }
         persist(&self.ledger, &next)?;
         let previous = std::mem::replace(&mut self.book, next);
+        (self.outlet.changed)();
         for (slot, old) in &previous.leaders {
             if !old.interrupted && !self.book.active(old.lead, slot) {
                 (self.outlet.retire)(slot, old.lead, old.attempt);
@@ -996,11 +973,10 @@ pub(crate) fn settle<'a>(session: &crate::session::Session, items: impl Iterator
 }
 
 /// Resolve each promise and record its explanation in the same ledger replacement.
-pub(crate) fn withheld(addons: &Path, slot: &str, n: u64, why: &str) {
+pub(crate) fn withheld(slot: &str, n: u64, why: &str) {
     let id = (slot.to_owned(), n);
     match outcomes(std::iter::once((&id, Some(why)))) {
         Ok(lines) => {
-            say(addons, publish(addons));
             if let Some(outlet) = outlet() {
                 for line in lines { (outlet.numbered)(line); }
             }
@@ -1060,7 +1036,6 @@ pub(crate) fn confirm(addons: &Path, account: &Mailbox) {
     }
     drop(guard);
     problem("save", None);
-    say(addons, publish(addons));
 }
 
 /// The ledger as the running companion last wrote it, for other processes
@@ -1127,7 +1102,7 @@ mod tests {
     fn a_failed_transition_exposes_no_state_or_effect_and_a_retry_commits_once() {
         let root = env::temp_dir().join(format!("wc-transition-{}", std::process::id()));
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
         let request = |s: &mut Store| s.request("l2", jobs::Sender::Player, "hello", Submission::Claim("17943"));
         assert!(request(&mut store).is_err());
         assert_eq!(store.book, bound());
@@ -1375,7 +1350,7 @@ mod tests {
         let root = env::temp_dir().join(format!("wc-claim-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
         let submit = |store: &mut Store| store.request("l2", jobs::Sender::Dev, "héllo", Submission::Claim("claim")).unwrap();
         let (job, Some(_)) = submit(&mut store) else { panic!() };
         store.book = load(&store.ledger).unwrap().unwrap();
@@ -1390,7 +1365,7 @@ mod tests {
     fn only_a_durably_accepted_answer_owns_module_changes() {
         let root = env::temp_dir().join(format!("wc-accept-{}", std::process::id()));
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
         let answer = || Line::new("l2", "claude", "installed");
         let edit = [("Example".into(), Some("return 1".into()))];
         let state = |s| vec![(42, "l2".into(), s)];
@@ -1416,7 +1391,7 @@ mod tests {
         let root = env::temp_dir().join(format!("wc-look-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
         let answer = || Line::new("", "claude", "Reload to see the result").steps(Some(Msg::new("reload")));
         let state = |state| vec![(1, String::new(), state)];
         let wait = Some(Look { since: Some(10), reply: 1 });

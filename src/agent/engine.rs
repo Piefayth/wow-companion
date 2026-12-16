@@ -830,7 +830,7 @@ if (resume < 0) {
     fn open_pickups() {
         use crate::{ledger, runs};
         let ui = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default() };
-        let outlet = ledger::Outlet { retire: |_,_,_| {}, rewrite: |_,_| Ok(()), post: |_,_| {}, numbered: |_| {} };
+        let outlet = ledger::Outlet { retire: |_,_,_| {}, changed: || {}, post: |_,_| {}, numbered: |_| {} };
         let left: Vec<_> = runs::left().iter().filter_map(runs::Run::request).collect();
         let (errors, _) = ledger::open(&ui, true, &left, &Default::default(), outlet).unwrap();
         assert!(errors.is_empty());

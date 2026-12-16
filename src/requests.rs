@@ -29,7 +29,7 @@ fn cancel_request(slot: &str, req: u64, now: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Dispatch one decoded command. No screen reader runs in the daemon.
+/// Dispatch one decoded command.
 /// "WCCMD <nonce> cancel|now <slot> <job>", a message's Cancel or Send now,
 /// "fresh <slot>" (the conversation menu's Start over), "compact <slot>",
 /// "ask <slot> <words>" (the Chat tab's request box), and the settings page's
@@ -84,13 +84,11 @@ pub(crate) fn command(
     Ok(None)
 }
 
-/// Serve the game's existing command uplink via `strip::serve`, and stamp the
-/// inbox for each load the corner names (channel::stamp).
 pub(crate) fn watch_commands(
     begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
 ) {
-    crate::strip::serve(|line| command(&line, &begin, &submit), crate::channel::stamp)
+    crate::strip::serve(|line| command(&line, &begin, &submit))
 }
 
 #[test]
@@ -107,7 +105,7 @@ pub(crate) fn deliver(addons: &Path, reply: Line) {
     if let Err(err) = crate::ledger::apply_modules(addons) {
         let why = format!("was withheld because committed module files are pending ({err})");
         if reply.steps.is_some() {
-            crate::ledger::withheld(addons, &reply.slot, reply.n, &why);
+            crate::ledger::withheld(&reply.slot, reply.n, &why);
         } else {
             post(addons, Line::new(&reply.slot, "error", &format!("Committed module files are pending: {err}")));
         }

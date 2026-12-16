@@ -385,6 +385,7 @@ class LinkBridge:
 
         # Uplink Strip captures (decoded directly from WowCompanionStrip RGB cells)
         self.strip_payloads: List[str] = []
+        self.fact = None
 
     def bind(self, sim: Any) -> None:
         """Bind onto a freshly spawned Lua VM before addons load (and before TaintAudit snapshot)."""
@@ -425,12 +426,6 @@ class LinkBridge:
             return int(db.loads)
         return 1
 
-    def _current_token(self) -> Optional[str]:
-        if self.sim is None or self.sim.lua is None:
-            return None
-        token = self.sim.lua.eval("WC and WC.Link and WC.Link.Token and WC.Link.Token()")
-        return None if token is None else str(token)
-
     def _current_owner(self) -> str:
         if self.sim is not None and self.sim.lua is not None:
             g = self.sim.lua.globals()
@@ -452,7 +447,7 @@ class LinkBridge:
         }
 
     def _seed_startup_mail(self) -> None:
-        """Populate `WowCompanion_Mail` before PLAYER_ENTERING_WORLD so Link.lua sets `floor` & bootstraps Stream."""
+        """Populate `WowCompanion_Mail` before PLAYER_ENTERING_WORLD for the first Mail read."""
         if self.sim is None or self.sim.lua is None:
             return
         # Predict the `loads` value after Link's ADDON_LOADED increments it (+1)
@@ -470,8 +465,7 @@ class LinkBridge:
             next_loads = 2
         mail = {
             "owner": self._current_owner(),
-            # Startup Mail.lua carries the previous session number so Link.lua treats this boot
-            # as a fresh session (repeated=false, floor=0) rather than a crash-relogin.
+            # The last UI session left its Mail on disk.
             "session": max(1, next_loads - 1),
             "bell": 0,
             "writes": [],
@@ -492,9 +486,6 @@ class LinkBridge:
         mail = {
             "owner": self._current_owner(),
             "session": self._current_loads(),
-            # stamped for the running load, as the PC stamps it once it sees the load
-            # named in the corner (src/inbox.rs `stamp`; the channel harness tests that)
-            "load": self._current_token(),
             "bell": self.bell,
             "writes": self.writes,
             "stream": self._stream_descriptor(),
@@ -578,8 +569,11 @@ class LinkBridge:
             cells: Dict[int, Tuple[int, int, int]] = {}
             for idx, rgb in lua_cells.items():
                 cells[int(idx)] = (int(rgb[1]), int(rgb[2]), int(rgb[3]))
-            text = decode_strip_cells(cells)
-            self.strip_payloads.append(text)
+            if 0 in cells:
+                self.observe(decode_strip_cells(cells))
+            start = 256 // 8
+            if start in cells:
+                self.strip_payloads.append(decode_strip_cells({k-start: v for k, v in cells.items() if k >= start}))
 
         return {
             "play_sound_file": play_sound_file,
@@ -590,12 +584,23 @@ class LinkBridge:
             "on_strip_drawn": on_strip_drawn,
         }
 
+    def observe(self, text: str) -> None:
+        kind, owner, session, count = text.split(" ")
+        assert kind == "read" and owner == self._current_owner() and int(session) == self._current_loads()
+        if self.connected and self.bell == (0 if count == "?" else int(count)):
+            self.send_mail([], pump=False)
+
+    def sample(self) -> None:
+        self._ensure_strip_hook()
+        self.sim.lua.execute("if WowCompanionStrip and WowCompanionStrip:IsShown() then WowCompanionStrip:Show() end")
+
     # ---- High-level PC Companion Actions ----
     def connect(self, pump: bool = True) -> None:
         """Bring the simulated PC companion online and establish the real heartbeat (`COMPANION_HEARD(true)`)."""
         self.connected = True
         if self.sim is None or self.sim.lua is None:
             return
+        self.sample()
         # Ensure Status.lua observes two distinct heartbeat bells ("a" then "b") so changedAt is set
         self.heartbeat_bell = "a"
         if pump:
