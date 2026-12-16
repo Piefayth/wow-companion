@@ -365,10 +365,7 @@ fn shrink(mut events: Vec<Ev>, prop: &str) -> Vec<Ev> {
 /// The properties today's channel is known to break, with the failure each
 /// stands for (requirements.md, F). The harness must find each by itself; the
 /// interface's steps turn them green, one by one, and remove them from here.
-const KNOWN: &[(&str, &str)] = &[
-    ("K2", "F4: an unbound session rings bells for a mail with no owner"),
-    ("K3", "F2: every refused send after the bells are spent alerts the pad again"),
-];
+const KNOWN: &[(&str, &str)] = &[];
 
 /// The gate's fixed histories.
 const SEEDS: u64 = 200;

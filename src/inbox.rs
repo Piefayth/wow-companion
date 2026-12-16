@@ -110,6 +110,11 @@ pub(crate) struct Writes {
     /// The asks still unanswered (`Msg::answer`): the read each is answered
     /// under, and the write it rode in.
     asks: std::collections::BTreeMap<String, u32>,
+    /// The pad has been told this session's bells are all rung: a refusal is
+    /// final for its session, so it is said once (the review 2026-12-15:
+    /// every later send buzzed it again).
+    #[serde(default)]
+    alerted: bool,
 }
 
 impl Writes {
@@ -407,9 +412,19 @@ pub(crate) fn send_with(io: &mut impl Io, messages: &[Msg], allow: fn(&Msg) -> b
     let set = session.set();
     let old = io.load().map_err(Refused::Later)?;
     let mut writes = settled(io, &session, old).map_err(Refused::Later)?;
+    // no owner yet: the game reads an empty inbox, so no write is made and no
+    // bell rung for it; lines wait in the ledger's mailbox until the first
+    // /reload saves the owner
+    if session.account.is_none() {
+        return Err(Refused::Never(io::Error::other("the game has not saved its owner yet: its first /reload does, and the companion's messages reach it after that")));
+    }
     if writes.writes.len() as u32 >= SLOTS {
-        // nothing can reach the game to say so; the pad can
-        io.alert();
+        // nothing can reach the game to say so; the pad can, once a session
+        if !writes.alerted {
+            writes.alerted = true;
+            io.keep(&writes).map_err(Refused::Later)?;
+            io.alert();
+        }
         return Err(Refused::Never(io::Error::other(format!("all {SLOTS} bells of this UI session are rung: `send reload`, or Reload in game"))));
     }
     let before = writes.clone();
