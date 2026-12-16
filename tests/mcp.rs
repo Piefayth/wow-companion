@@ -59,21 +59,21 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
     let (mut child, mut request) = rpc(cmd);
     let list = request("tools/list", json!({}));
     let bytes = serde_json::to_vec(&list).unwrap().len();
-    assert!(bytes <= 39_801, "tools/list bytes: actual {bytes}, limit 39801, delta {:+}", bytes as isize - 39_801);
+    assert!(bytes <= 41_051, "tools/list bytes: actual {bytes}, limit 41051, delta {:+}", bytes as isize - 41_051);
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 18);
     let shot = tools.iter().find(|t| t["name"] == "take_screenshot").unwrap();
     assert!(shot["description"].as_str().unwrap().contains("Looking never becomes acting."));
     let props = &shot["inputSchema"]["properties"];
     assert_eq!(props["crop"]["default"], "full");
     assert_eq!(props["crop"]["enum"], json!(["window","full"]));
     assert_eq!(props["name"]["pattern"], "^[A-Za-z0-9_-]{1,48}$");
-    assert_eq!(tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>().len(), 17);
+    assert_eq!(tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>().len(), 18);
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
         let expected = match name {
             "compendium_lookup" | "compendium_search" | "item_info" | "recipe_lookup" |
-            "creature_combat" | "market_query" | "economy_plan" => [true, false, true, false],
+            "creature_combat" | "market_query" | "market_gear" | "economy_plan" => [true, false, true, false],
             "harvest_query" | "game_read" => [true, false, true, true],
             "panel_draft" | "chat_draft" | "journal_query" | "pickup_followups" => [false, true, false, false],
             "nav_tool" | "errand_tool" => [false, true, false, true],
@@ -143,6 +143,14 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         ("market_query",json!({"mode":"gone","item":"--hours"})),
         ("market_query",json!({"mode":"board","house":"../file"})),
         ("market_query",json!({"mode":"board","top":0})),
+        ("market_gear",json!({"house":"bogus"})),
+        ("market_gear",json!({"slots":[]})),
+        ("market_gear",json!({"slots":["bogus"]})),
+        ("market_gear",json!({"armor_type":"mithril"})),
+        ("market_gear",json!({"min_quality":7})),
+        ("market_gear",json!({"limit":0})),
+        ("market_gear",json!({"offset":-1})),
+        ("market_gear",json!({"unknown":1})),
         // Live profession reads invoke the companion from a shell script.
         ("economy_plan",json!({"mode":"leveling_plan","skill":164,"target":200})),
         ("economy_plan",json!({"mode":"crafts","known":true})),
@@ -159,6 +167,7 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         ("nav_tool",json!({"action":"wat"}),"find, aim, pin, clear"),
         ("errand_tool",json!({"action":"add","text":"x","done":{"bought":{"item":1,"count":0}}}),"add.done.bought.count"),
         ("market_query",json!({"mode":"now"}),"board, dips, gaps, history, gone"),
+        ("market_gear",json!({"sort":"score"}),"ilvl or price"),
         ("economy_plan",json!({"mode":"farm","extra":0}),"level, zone, character, band, top, sort"),
     ] {
         let r = request("tools/call",json!({"name":name,"arguments":args}));
@@ -209,14 +218,14 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp-data-{}", std::process::id()));
     let local = root.join("wow-companion");
     let tables = local.join("gamedata/1.2.3.456");
-    let revision = include_str!("../tools/gamedata.py").split("DBD_COMMIT = \"").nth(1).unwrap().split('"').next().unwrap();
+    let revision = include_str!("../src/items/dbd.rs").split("DBD_COMMIT: &str = \"").nth(1).unwrap().split('"').next().unwrap();
     let dbd = local.join("gamedata/dbd").join(revision);
     for folder in [&tables, &dbd, &local.join("combatlog"), &local.join("market")] {
         fs::create_dir_all(folder).unwrap();
     }
     fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
     for name in ["Item", "ItemSparse"] { fs::write(dbd.join(format!("{name}.dbd")), "").unwrap(); }
-    for name in ["Item","ItemXItemEffect","ItemEffect","SpellCategories","SpellCooldowns","SpellReagents"] {
+    for name in ["Item","ItemXItemEffect","ItemEffect","SpellCategories","SpellCategory","SpellCooldowns","SpellReagents"] {
         fs::write(tables.join(format!("{name}.csv")), "ID\n").unwrap();
     }
     fs::write(tables.join("ItemSparse.csv"), "ID,Display_lang\n11815,Hand of Justice\n6948,Hearthstone\n").unwrap();
@@ -225,9 +234,9 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
         "SkillLine,Spell,TrivialSkillLineRankLow,TrivialSkillLineRankHigh,AcquireMethod\n164,123,25,50,1\n").unwrap();
     fs::write(tables.join("SpellEffect.csv"),
         "SpellID,Effect,EffectItemType,DifficultyID,EffectBasePointsF\n123,24,11815,0,1\n").unwrap();
-    // The combat log reader requires its digest block size (tools/combatlog.py BLOCK).
+    // The combat log reader requires its digest block size (tools/combatlog.py BLOCK) and its playerCasts index.
     const BLOCK: usize = 1 << 20;
-    fs::write(local.join("combatlog/read.json"), json!({"ownership":"npc","block":BLOCK,"creatures":{
+    fs::write(local.join("combatlog/read.json"), json!({"ownership":"npc","block":BLOCK,"playerCasts":{},"creatures":{
         "101":{"name":"Test Critter","kills":3,"health":{},"sums":[],"spells":{}},
         "102":{"name":"記".repeat(60000),"kills":1,"health":{},"sums":[],"spells":{}}
     }}).to_string()).unwrap();
@@ -276,7 +285,7 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
-    for name in ["guard","game","journal","scans","saves","scan_math","auctions","auction_catalogue","itemdb","gamedata"] {
+    for name in ["guard","game","journal","scans","saves","scan_math","auctions","auction_catalogue","market"] {
         let path = format!("tools/{name}.py");
         fs::copy(&path,root.join(&path)).unwrap();
     }
@@ -329,6 +338,470 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
     let money: Value = serde_json::from_slice(&fs::read(root.join("player/journal-money.json")).unwrap()).unwrap();
     assert_eq!(money["questions"].as_object().unwrap().len(), 4);
     assert_eq!(money["next"]["Q"], 5);
+    drop(call);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp-fix2-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let local = root.join("wow-companion");
+    let tables = local.join("gamedata/1.2.3.456");
+    let revision = include_str!("../src/items/dbd.rs").split("DBD_COMMIT: &str = \"").nth(1).unwrap().split('"').next().unwrap();
+    let dbd = local.join("gamedata/dbd").join(revision);
+    for folder in [&tables, &dbd, &local.join("market"), &root.join("agent"), &root.join("addon/WowCompanion"), &root.join("tools"), &root.join("player")] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    fs::write(root.join("agent/rules.md"), "").unwrap();
+    for name in ["guard","game","journal","scans","saves","scan_math","auctions","auction_catalogue","market"] {
+        let path = format!("tools/{name}.py");
+        fs::copy(&path, root.join(&path)).unwrap();
+    }
+    fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
+    for name in ["Item", "ItemSparse"] { fs::write(dbd.join(format!("{name}.dbd")), "").unwrap(); }
+    // Deliberately OMIT SpellReagents.csv, SpellEffect.csv, SkillLineAbility.csv to prove
+    // `recipe_lookup` mode="item" does not depend on craft-only CSVs!
+    for name in ["Item", "ItemXItemEffect", "ItemEffect"] {
+        fs::write(tables.join(format!("{name}.csv")), "ID\n").unwrap();
+    }
+    fs::write(tables.join("ItemSparse.csv"), "ID,Display_lang\n11815,Hand of Justice\n6948,Hearthstone\n").unwrap();
+    fs::write(tables.join("SpellName.csv"), "ID,Name_lang\n123,Test Craft\n").unwrap();
+    fs::write(
+        local.join("market/5000.lua"),
+        r#"WowCompanionMarketDB = { ["scans"] = { { ["id"] = "Horde@5000", ["taken"] = 5000, ["bands"] = {}, ["items"] = { [11815] = "2,500,1" } } } }"#,
+    ).unwrap();
+
+    // 1. Real `wow-companion items snapshot` (ensure_snapshot) MUST refuse to publish an unvalidated
+    // generation (no local CASC install in isolated LOCALAPPDATA) and leave no `.py.json`.
+    let snap_out = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
+        .args(["items", "snapshot"])
+        .env("LOCALAPPDATA", &root)
+        .output()
+        .unwrap();
+    assert!(!snap_out.status.success(), "unvalidated ensure_snapshot must fail: {snap_out:?}");
+    let items_dir = local.join("items");
+    assert!(
+        !items_dir.exists() || fs::read_dir(&items_dir).unwrap().flatten().count() == 0,
+        "unvalidated ensure_snapshot must not publish any snapshot file"
+    );
+
+    // 2. Real `wow-companion items table-path` MUST reject locale traversal even with synthetic ItemSparse.csv.
+    let loc_out = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
+        .args(["items", "table-path", "SpellName", "--locale", "../1.2.3.456/ItemSparse", "--build", "1.2.3.456"])
+        .env("LOCALAPPDATA", &root)
+        .output()
+        .unwrap();
+    assert!(!loc_out.status.success(), "locale traversal must be rejected: {loc_out:?}");
+
+    // 3. `recipe_lookup` mode="item" succeeds without SpellReagents.csv.
+    let mut main_cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+    main_cmd
+        .env("LOCALAPPDATA", &root)
+        .env_remove("WC_MARKET_AS_OF")
+        .env_remove("WOW_COMPANION_LAUNCH")
+        .env_remove("WOW_COMPANION_SLOT")
+        .env_remove("WOW_COMPANION_SOURCE_EXE")
+        .env_remove("WOW_COMPANION_WATCH_SOURCE");
+    let (mut child, mut call) = start(main_cmd);
+    let rec = call("recipe_lookup", json!({"mode":"item","query":6948}));
+    assert_eq!(rec["isError"], false, "recipe item lookup failed without SpellReagents.csv: {rec}");
+    assert!(rec["content"][0]["text"].as_str().unwrap().contains("6948 Hearthstone"), "{rec}");
+    drop(call);
+    assert!(child.wait().unwrap().success());
+
+    // 4. Named journal predictions:
+    // (a) `predict` resolves the item ID once and stores `"item": 11815` alongside `"claim"`.
+    // (b) Pre-existing persisted named prediction (dict keyed by "P99", no `"item"` field) scores on `resolve`.
+    let jcmd = |time: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+        cmd.env("WOW_COMPANION_SOURCE_EXE", root.join("wow-companion.exe"))
+            .env("WOW_COMPANION_SLOT", "")
+            .env("LOCALAPPDATA", &root)
+            .env("WC_MARKET_AS_OF", time)
+            .env_remove("WOW_COMPANION_LAUNCH");
+        cmd
+    };
+    let (mut child, mut call) = start(jcmd("1000"));
+    assert_eq!(call("journal_query", json!({"action":"belief","subject":"HOJ","alt":["yes=0.5","no=0.5"]}))["isError"], false);
+    let pred = call("journal_query", json!({"action":"predict","subject":"B1","claim":"listed \"Hand of Justice\" >= 1","hours":1,"p":0.8}));
+    assert_eq!(pred["isError"], false, "{pred}");
+    drop(call);
+    assert!(child.wait().unwrap().success());
+
+    let jpath = root.join("player/journal-main.json");
+    let doc: Value = serde_json::from_slice(&fs::read(&jpath).unwrap()).unwrap();
+    assert_eq!(doc["predictions"]["P1"]["item"], 11815, "predict must store resolved item ID: {doc}");
+
+    // 4a. Settle P1 ALONE (with its stored numeric item ID 11815) while:
+    //  - ItemSparse.csv no longer names "Hand of Justice" (so Python ignoring `p["item"]` fails), AND
+    //  - a corrupt matching-build DBCache.bin is configured (so Rust ignoring `p["item"]` and calling
+    //    `prepare_python_snapshot()` fails immediately!).
+    let client = root.join("client/_forever_");
+    let addons = client.join("Interface/AddOns");
+    let adb = client.join("Cache/ADB/enUS");
+    fs::create_dir_all(&addons).unwrap();
+    fs::create_dir_all(&adb).unwrap();
+    let mut bad_hf = vec![0u8; 44 + 32 + 10];
+    bad_hf[0..4].copy_from_slice(b"XFTH");
+    bad_hf[8..12].copy_from_slice(&456u32.to_le_bytes());
+    bad_hf[44..48].copy_from_slice(b"XFTH");
+    bad_hf[44 + 16..44 + 20].copy_from_slice(&0x919B_E54Eu32.to_le_bytes());
+    bad_hf[44 + 20..44 + 24].copy_from_slice(&11815u32.to_le_bytes());
+    bad_hf[44 + 24..44 + 28].copy_from_slice(&100u32.to_le_bytes());
+    bad_hf[44 + 28] = 1;
+    fs::write(adb.join("DBCache.bin"), &bad_hf).unwrap();
+    fs::write(
+        local.join("settings.toml"),
+        format!("addons = \"{}\"\n", addons.to_string_lossy().replace('\\', "\\\\")),
+    ).unwrap();
+    fs::write(tables.join("ItemSparse.csv"), "ID,Display_lang\n6948,Hearthstone\n").unwrap();
+
+    let (mut child, mut call) = start(jcmd("5000"));
+    let resolved_p1 = call("journal_query", json!({"action":"resolve"}));
+    assert_eq!(resolved_p1["isError"], false, "stored-ID prediction resolve failed without snapshot: {resolved_p1}");
+    drop(call);
+    assert!(child.wait().unwrap().success());
+    let mut after_p1: Value = serde_json::from_slice(&fs::read(&jpath).unwrap()).unwrap();
+    assert_eq!(after_p1["predictions"]["P1"]["outcome"], true);
+
+    // 4b. Remove corrupt DBCache.bin/settings.toml, restore ItemSparse.csv, and inject legacy
+    // persisted named prediction P99 WITHOUT `"item"` to verify `resolve` attaches the snapshot.
+    fs::remove_file(local.join("settings.toml")).unwrap();
+    fs::write(tables.join("ItemSparse.csv"), "ID,Display_lang\n11815,Hand of Justice\n6948,Hearthstone\n").unwrap();
+    after_p1["predictions"]["P99"] = json!({
+        "belief": "B1",
+        "claim": "listed \"Hand of Justice\" >= 1",
+        "p": 0.7,
+        "made": 1000,
+        "by": 4600,
+        "why": "legacy named prediction"
+    });
+    fs::write(&jpath, serde_json::to_vec_pretty(&after_p1).unwrap()).unwrap();
+
+    let (mut child, mut call) = start(jcmd("5000"));
+    let resolved_p99 = call("journal_query", json!({"action":"resolve"}));
+    assert_eq!(resolved_p99["isError"], false, "legacy named prediction resolve failed: {resolved_p99}");
+    drop(call);
+    assert!(child.wait().unwrap().success());
+
+    let final_doc: Value = serde_json::from_slice(&fs::read(&jpath).unwrap()).unwrap();
+    assert_eq!(final_doc["predictions"]["P1"]["outcome"], true);
+    assert_eq!(final_doc["predictions"]["P99"]["outcome"], true);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn corrupt_hotfix_and_malformed_casc_reject_cli_and_mcp() {
+    let root = std::env::temp_dir().join(format!("wc-mcp-reject-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let local = root.join("wow-companion");
+    let tables = local.join("gamedata/1.2.3.456");
+    let revision = include_str!("../src/items/dbd.rs").split("DBD_COMMIT: &str = \"").nth(1).unwrap().split('"').next().unwrap();
+    let dbd = local.join("gamedata/dbd").join(revision);
+    let client = root.join("client/_forever_");
+    let addons = client.join("Interface/AddOns");
+    let adb = client.join("Cache/ADB/enUS");
+    let casc_data = root.join("client/Data");
+    let casc_dfolder = casc_data.join("data");
+    let casc_cfg = casc_data.join("config/aa/bb");
+    for d in [&tables, &dbd, &addons, &adb, &casc_dfolder, &casc_cfg] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(
+        local.join("settings.toml"),
+        format!("addons = \"{}\"\n", addons.to_string_lossy().replace('\\', "\\\\")),
+    ).unwrap();
+    fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
+    for name in ["Item", "ItemSparse"] {
+        fs::write(dbd.join(format!("{name}.dbd")), "").unwrap();
+    }
+    for name in ["Item", "ItemXItemEffect", "ItemEffect"] {
+        fs::write(tables.join(format!("{name}.csv")), "ID\n").unwrap();
+    }
+    fs::write(tables.join("ItemSparse.csv"), "ID,Display_lang\n6948,Hearthstone\n").unwrap();
+    fs::write(tables.join("SpellName.csv"), "ID,Name_lang\n123,Test Craft\n").unwrap();
+
+    // A. Corrupt matching-build DBCache.bin (build 456, record declares 100 bytes with only 10 present).
+    let mut trunc_hf = vec![0u8; 44 + 32 + 10];
+    trunc_hf[0..4].copy_from_slice(b"XFTH");
+    trunc_hf[8..12].copy_from_slice(&456u32.to_le_bytes());
+    trunc_hf[44..48].copy_from_slice(b"XFTH");
+    trunc_hf[44 + 16..44 + 20].copy_from_slice(&0x919B_E54Eu32.to_le_bytes()); // ItemSparse hash
+    trunc_hf[44 + 20..44 + 24].copy_from_slice(&6948u32.to_le_bytes());
+    trunc_hf[44 + 24..44 + 28].copy_from_slice(&100u32.to_le_bytes()); // declares 100 bytes
+    trunc_hf[44 + 28] = 1; // SERVED
+    fs::write(adb.join("DBCache.bin"), &trunc_hf).unwrap();
+
+    let items_dir = local.join("items");
+    let snap_hf = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
+        .args(["items", "snapshot"])
+        .env("LOCALAPPDATA", &root)
+        .output()
+        .unwrap();
+    assert!(!snap_hf.status.success(), "corrupt DBCache.bin must fail CLI items snapshot: {snap_hf:?}");
+    assert!(!items_dir.exists() || fs::read_dir(&items_dir).unwrap().flatten().count() == 0);
+
+    let mcp_cmd = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+        cmd.env("LOCALAPPDATA", &root)
+            .env_remove("WC_MARKET_AS_OF")
+            .env_remove("WOW_COMPANION_LAUNCH")
+            .env_remove("WOW_COMPANION_SLOT")
+            .env_remove("WOW_COMPANION_SOURCE_EXE")
+            .env_remove("WOW_COMPANION_WATCH_SOURCE");
+        cmd
+    };
+    let reject = |source: &str| {
+        let (mut child, mut call) = start(mcp_cmd());
+        for (tool, args) in [
+            ("item_info", json!({"items":[6948]})),
+            ("item_info", json!({"mode":"compare","current":[6948],"proposed":[6948]})),
+            ("recipe_lookup", json!({"mode":"item","query":6948})),
+        ] {
+            let reply = call(tool, args);
+            assert_eq!(reply["isError"], true, "{tool}: {reply}");
+            assert!(reply["content"][0]["text"].as_str().unwrap().contains(source), "{tool}: {reply}");
+        }
+        drop(call);
+        assert!(child.wait().unwrap().success());
+        assert!(!items_dir.exists() || fs::read_dir(&items_dir).unwrap().next().is_none());
+    };
+    reject("DBCache");
+
+    // B. Remove corrupt DBCache.bin and install all 14 malformed CASC tables (204-byte WDC5 headers,
+    // each declaring rec_cnt = 1 with sec_cnt = 0) in a real synthetic CASC archive.
+    fs::remove_file(adb.join("DBCache.bin")).unwrap();
+    fs::write(
+        root.join("client/.build.info"),
+        "Active!DEC:1|Product!STRING:0|Version!STRING:0|Build Key!HEX:16\n1|wowf|1.2.3.456|aabbccdd\n",
+    ).unwrap();
+    let all14: &[(u32, u32)] = &[
+        (1284818, 0xB191_1544),
+        (1283021, 0xB94A_5807),
+        (1283022, 0x029D_50FE),
+        (1277741, 0xFFBB_8DC2),
+        (1277743, 0xE0A6_BB08),
+        (1277739, 0xF297_2767),
+        (1277738, 0xD8C5_FD43),
+        (1277742, 0x80A1_A0FA),
+        (6156256, 0x30E3_2F7A),
+        (6156258, 0xC2C8_66AF),
+        (6156257, 0x72FD_7ADB),
+        (1310245, 0x5D8C_EFA6),
+        (1343609, 0x8E74_1A98),
+        (1314689, 0x8645_BB79),
+    ];
+    let wrap_blte_n = |payload: &[u8]| -> Vec<u8> {
+        let mut out = Vec::with_capacity(30 + 9 + payload.len());
+        out.extend_from_slice(&[0u8; 30]);
+        out.extend_from_slice(b"BLTE");
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out.push(b'N');
+        out.extend_from_slice(payload);
+        out
+    };
+    let mut sorted_tables: Vec<(u32, u32)> = all14.to_vec();
+    sorted_tables.sort_by_key(|&(fdid, _)| fdid);
+    let root_ckey = [0x01u8; 16];
+    let root_ekey = [0x81u8; 16];
+    let enc_ekey = [0x80u8; 16];
+    let mut table_entries: Vec<(u32, [u8; 16], [u8; 16], Vec<u8>)> = Vec::new();
+    for (idx, &(fdid, thash)) in sorted_tables.iter().enumerate() {
+        let mut ck = [0x10u8; 16];
+        ck[15] = idx as u8;
+        let mut ek = [0x90u8; 16];
+        ek[8] = idx as u8;
+        let mut wdc = vec![0u8; 204];
+        wdc[0..4].copy_from_slice(b"WDC5");
+        wdc[136..140].copy_from_slice(&1u32.to_le_bytes()); // rec_cnt = 1, sec_cnt = 0
+        wdc[152..156].copy_from_slice(&thash.to_le_bytes());
+        table_entries.push((fdid, ck, ek, wdc));
+    }
+    let mut root_buf = Vec::new();
+    root_buf.extend_from_slice(b"TSFM");
+    root_buf.extend_from_slice(&100u32.to_le_bytes());
+    root_buf.extend_from_slice(&0u32.to_le_bytes());
+    root_buf.extend_from_slice(&(table_entries.len() as u32).to_le_bytes());
+    root_buf.extend_from_slice(&0x1000_0000u32.to_le_bytes());
+    root_buf.extend_from_slice(&0x2u32.to_le_bytes());
+    let mut prev = -1i64;
+    for &(fdid, _, _, _) in &table_entries {
+        let delta = (i64::from(fdid) - prev - 1) as i32;
+        root_buf.extend_from_slice(&delta.to_le_bytes());
+        prev = i64::from(fdid);
+    }
+    for &(_, ck, _, _) in &table_entries {
+        root_buf.extend_from_slice(&ck);
+    }
+    let mut enc_buf = Vec::new();
+    enc_buf.extend_from_slice(b"EN");
+    enc_buf.push(1);
+    enc_buf.push(16);
+    enc_buf.push(16);
+    enc_buf.extend_from_slice(&1u16.to_be_bytes());
+    enc_buf.extend_from_slice(&1u16.to_be_bytes());
+    enc_buf.extend_from_slice(&1u32.to_be_bytes());
+    enc_buf.extend_from_slice(&0u32.to_be_bytes());
+    enc_buf.push(0);
+    enc_buf.extend_from_slice(&0u32.to_be_bytes());
+    enc_buf.extend_from_slice(&root_ckey);
+    enc_buf.extend_from_slice(&[0u8; 16]);
+    let mut page = vec![0u8; 1024];
+    let mut po = 0usize;
+    page[po] = 1;
+    page[po + 6..po + 22].copy_from_slice(&root_ckey);
+    page[po + 22..po + 38].copy_from_slice(&root_ekey);
+    po += 38;
+    for &(_, ck, ek, _) in &table_entries {
+        page[po] = 1;
+        page[po + 6..po + 22].copy_from_slice(&ck);
+        page[po + 22..po + 38].copy_from_slice(&ek);
+        po += 38;
+    }
+    enc_buf.extend_from_slice(&page);
+
+    let mut arc = Vec::new();
+    let mut idx_entries: Vec<([u8; 9], u64, u32)> = Vec::new();
+    let mut push_blob = |ek: &[u8; 16], payload: &[u8]| {
+        let off = arc.len() as u64;
+        let entry = wrap_blte_n(payload);
+        let sz = entry.len() as u32;
+        arc.extend_from_slice(&entry);
+        idx_entries.push((ek[0..9].try_into().unwrap(), off, sz));
+    };
+    push_blob(&enc_ekey, &enc_buf);
+    push_blob(&root_ekey, &root_buf);
+    for (_, _, ek, wdc) in &table_entries {
+        push_blob(ek, wdc);
+    }
+    fs::write(casc_dfolder.join("data.000"), &arc).unwrap();
+    let mut idx = vec![0u8; 24];
+    let head = 8u32;
+    idx[0..4].copy_from_slice(&head.to_le_bytes());
+    idx[15] = 30;
+    let start_off = (8 + head as usize + 15) / 16 * 16;
+    idx.resize(start_off + 8 + idx_entries.len() * 18, 0);
+    idx[start_off..start_off + 4].copy_from_slice(&((idx_entries.len() * 18) as u32).to_le_bytes());
+    for (i, (k9, off, sz)) in idx_entries.iter().enumerate() {
+        let p = start_off + 8 + i * 18;
+        idx[p..p + 9].copy_from_slice(k9);
+        idx[p + 9] = ((off >> 32) & 0xFF) as u8;
+        idx[p + 10..p + 14].copy_from_slice(&(*off as u32).to_be_bytes());
+        idx[p + 14..p + 18].copy_from_slice(&sz.to_le_bytes());
+    }
+    fs::write(casc_dfolder.join("0000000001.idx"), &idx).unwrap();
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    fs::write(
+        casc_cfg.join("aabbccdd"),
+        format!("encoding = {} {}\nroot = {}\n", hex(&[0u8; 16]), hex(&enc_ekey), hex(&root_ckey)),
+    ).unwrap();
+
+    let snap_casc = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
+        .args(["items", "snapshot"])
+        .env("LOCALAPPDATA", &root)
+        .output()
+        .unwrap();
+    assert!(!snap_casc.status.success(), "14 malformed CASC tables must fail CLI items snapshot: {snap_casc:?}");
+    assert!(!items_dir.exists() || fs::read_dir(&items_dir).unwrap().flatten().count() == 0);
+
+    reject("CASC");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn harvest_compare_respawns_and_retained_child_build_switch() {
+    let root = std::env::temp_dir().join(format!("wc-mcp-harvest-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let local = root.join("wow-companion");
+    let client = root.join("client/_forever_");
+    let addons = client.join("Interface/AddOns");
+    let sv = client.join("WTF/Account/TEST/SavedVariables");
+    let g1 = local.join("gamedata/1.2.3.456");
+    let g2 = local.join("gamedata/1.2.3.457");
+    for d in [&addons, &sv, &g1, &g2] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(
+        local.join("settings.toml"),
+        format!("addons = \"{}\"\n", addons.to_string_lossy().replace('\\', "\\\\")),
+    ).unwrap();
+    fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
+    // Synthetic Harvest journal (valid closed chunk + manifest digest) with 1 kill on map 1411
+    // at (500,500) and a live nameplate sighting at (540,500).
+    let harvest_digest = |data: &[u8], mut root: u64| -> u64 {
+        for &b in data {
+            root = (root * 65599 + u64::from(b)) % 4_294_967_291;
+        }
+        root
+    };
+    let chunk1 = "0 session install=test schema=32 time=1700000000\n\
+10 kill 1 999 0 1411 500 500 0 0\n\
+70 unit plate 999 10 normal 2 1411 540 500 0 0 0 0 0 0 0 - 0 0 - - - 0 0 0 -\n\
+71 count";
+    let chunk_digest = harvest_digest(chunk1.as_bytes(), 1);
+    let link = format!("1:{}:{chunk_digest};", chunk1.len());
+    let root_digest = harvest_digest(link.as_bytes(), 1);
+    let chunk1_lua = chunk1.replace('\n', "\\n");
+    fs::write(
+        sv.join("Harvest.lua"),
+        format!(
+            "HarvestDB = {{\n\
+    [\"install\"] = \"test\",\n\
+    [\"schema\"] = 32,\n\
+    [\"seq\"] = 1,\n\
+    [\"on\"] = true,\n\
+    [\"manifest\"] = {{\n\
+        [\"install\"] = \"test\",\n\
+        [\"generation\"] = \"gen1\",\n\
+        [\"cut\"] = 1,\n\
+        [\"bytes\"] = {},\n\
+        [\"root\"] = {root_digest},\n\
+        [\"roots\"] = {{ [1] = {root_digest} }},\n\
+    }},\n\
+    [\"chunks\"] = {{ [1] = \"{chunk1_lua}\" }},\n\
+}}\n",
+            chunk1.len()
+        ),
+    ).unwrap();
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+    cmd.env("LOCALAPPDATA", &root)
+        .env_remove("WC_MARKET_AS_OF")
+        .env_remove("WOW_COMPANION_LAUNCH")
+        .env_remove("WOW_COMPANION_SLOT")
+        .env_remove("WOW_COMPANION_SOURCE_EXE")
+        .env_remove("WOW_COMPANION_WATCH_SOURCE");
+    let (mut child, mut call) = start(cmd);
+
+    // 1. `compare` MUST NOT require UiMapAssignment.csv and succeeds even when the table is absent.
+    let cmp = call("harvest_query", json!({"action":"compare"}));
+    assert_eq!(cmp["isError"], false, "harvest compare must succeed without UiMapAssignment.csv: {cmp}");
+
+    // 2. Supply UiMapAssignment.csv for build 1.2.3.456 (map 1411 width = 1000 yd -> delta 40 = 40 yd).
+    // `respawns` MUST prepare UiMapAssignment and report 40 yd without Python calling Rust.
+    fs::write(
+        g1.join("UiMapAssignment.csv"),
+        "ID,UiMapID,UiMin_0,UiMin_1,UiMax_0,UiMax_1,Region_0,Region_1,Region_2,Region_3,Region_4,Region_5\n1,1411,0,0,1,1,0,0,0,1000,1000,0\n",
+    ).unwrap();
+    let r1 = call("harvest_query", json!({"action":"respawns"}));
+    assert_eq!(r1["isError"], false, "harvest respawns failed: {r1}");
+    let t1 = r1["content"][0]["text"].as_str().unwrap();
+    assert!(t1.contains("40 yd"), "expected 40 yd for build 1.2.3.456, got: {t1}");
+
+    // 3. Switch active build to 1.2.3.457 (map 1411 width = 2000 yd -> delta 40 = 80 yd) on the SAME
+    // MCP process. The retained Harvest child MUST restart for the new build/dir and report 80 yd.
+    fs::write(local.join("character.txt"), "client 1.2.3 build 457\nfaction: Horde\n").unwrap();
+    fs::write(
+        g2.join("UiMapAssignment.csv"),
+        "ID,UiMapID,UiMin_0,UiMin_1,UiMax_0,UiMax_1,Region_0,Region_1,Region_2,Region_3,Region_4,Region_5\n1,1411,0,0,1,1,0,0,0,2000,2000,0\n",
+    ).unwrap();
+    let r2 = call("harvest_query", json!({"action":"respawns"}));
+    assert_eq!(r2["isError"], false, "harvest respawns after build switch failed: {r2}");
+    let t2 = r2["content"][0]["text"].as_str().unwrap();
+    assert!(t2.contains("80 yd"), "retained child kept stale build instead of switching to 1.2.3.457: {t2}");
+
     drop(call);
     assert!(child.wait().unwrap().success());
     fs::remove_dir_all(root).unwrap();

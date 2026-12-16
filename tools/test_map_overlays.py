@@ -16,7 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402  (contained)
-import gamedata  # noqa: E402
+import game  # noqa: E402
 import make_map_overlays  # noqa: E402
 
 ADDON = os.path.join(os.path.dirname(HERE), "addon", "Harvest_Checklist")
@@ -60,17 +60,17 @@ C_Map = {
 
 def main():
     written = read("MapOverlays.lua")
-    gamedata.BUILD = re.search(r'^build = "([^"]+)"', written, re.M).group(1)
+    game.BUILD = re.search(r'^build = "([^"]+)"', written, re.M).group(1)
     arts = make_map_overlays.build()
     check("1 MapOverlays.lua is not what tools/make_map_overlays.py makes now: run it",
-          written == make_map_overlays.lua(arts, gamedata.BUILD))
+          written == make_map_overlays.lua(arts, game.BUILD))
 
-    art_of = {int(r["UiMapID"]): int(r["UiMapArtID"]) for r in gamedata.table("UiMapXMapArt")}
+    art_of = {int(r["UiMapID"]): int(r["UiMapArtID"]) for r in game.db2_table("UiMapXMapArt")}
     tiles = {}
-    for r in gamedata.table("WorldMapOverlayTile"):
+    for r in game.db2_table("WorldMapOverlayTile"):
         tiles.setdefault(int(r["WorldMapOverlayID"]), []).append((int(r["RowIndex"]), int(r["ColIndex"]), int(r["FileDataID"])))
     for zone, count in ZONES.items():
-        rows = sorted((r for r in gamedata.table("WorldMapOverlay") if int(r["UiMapArtID"]) == art_of[zone]), key=lambda r: int(r["ID"]))
+        rows = sorted((r for r in game.db2_table("WorldMapOverlay") if int(r["UiMapArtID"]) == art_of[zone]), key=lambda r: int(r["ID"]))
         want = [(int(r["TextureWidth"]), int(r["TextureHeight"]), int(r["OffsetX"]), int(r["OffsetY"]),
                  [f for _, _, f in sorted(tiles[int(r["ID"])])]) for r in rows]
         check("2 map %d has %d overlays in the client's table, %d known" % (zone, len(want), count), len(want) == count)
