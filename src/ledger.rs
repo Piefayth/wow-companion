@@ -743,11 +743,11 @@ impl Store {
 
     fn resume_look(&mut self, began: u128, words: &str) -> io::Result<Option<(u64, Line)>> {
         if !self.book.look.as_ref().is_some_and(|look| look.since != Some(began)) { return Ok(None); }
-        let (id, line) = self.request("", jobs::Sender::Companion, words, Submission::Automatic)?;
+        let (id, line) = self.request("", jobs::Sender::Companion, words, Submission::Automatic, |_| true)?;
         Ok(line.map(|line| (id, line)))
     }
 
-    fn request(&mut self, slot: &str, from: jobs::Sender, words: &str, submission: Submission) -> io::Result<(u64, Option<Line>)> {
+    fn request(&mut self, slot: &str, from: jobs::Sender, words: &str, submission: Submission, active: impl FnOnce(&str) -> bool) -> io::Result<(u64, Option<Line>)> {
         // Already accepted work keeps its canonical ID across recovery and roster edits.
         if Slot::conversation(slot).map(Slot::key) != Some(slot) || words.trim().is_empty() {
             return Err(io::Error::other("invalid conversation or empty request"));
@@ -761,15 +761,19 @@ impl Store {
                     }
                     return Ok((id, None));
                 }
+                if !active(slot) { return Err(io::Error::other("Conversation is no longer active")) }
                 (jobs::next_id(), Some(key))
             }
             Submission::Voice(id) => {
                 if self.book.state(id, slot) == Some(State::Cancelled) { return Ok((id, None)) }
-                if crate::typed::conversation(slot) != Some(slot) { return Err(io::Error::other("Voice destination is no longer active")) }
+                if !active(slot) { return Err(io::Error::other("Voice destination is no longer active")) }
                 if jobs::heard(id, slot).as_deref() != Some(words) { return Err(io::Error::other("unknown voice request")) }
                 (id, None)
             }
-            Submission::Automatic => (jobs::next_id(), None),
+            Submission::Automatic => {
+                if !active(slot) { return Err(io::Error::other("Conversation is no longer active")) }
+                (jobs::next_id(), None)
+            }
         };
         self.change(|next| (id, Some(next.queue(id, slot, from, words, claim))))
     }
@@ -836,6 +840,27 @@ pub(crate) fn state(slot: &str, id: u64) -> Vec<(u64, String, State)> {
 
 pub(crate) fn busy(slot: &str) -> bool {
     jobs::hearing(slot) || with_store(|store| Ok(store.book.jobs.iter().any(|(_, key, state)| key == slot && !state.ended()))).unwrap_or(false)
+}
+
+/// Serialize archiving a conversation with request admission under LEDGER,
+/// without holding the pad's roster lock across settings persistence.
+pub(crate) fn when_idle<T>(slot: &str, save: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    when_idle_in(&LEDGER, slot, || wow_companion_voice::HOLDING.load(std::sync::atomic::Ordering::SeqCst)
+        || crate::lifecycle::gathering() != 0, save)
+}
+
+fn when_idle_in<T>(
+    ledger: &Mutex<Option<Store>>,
+    slot: &str,
+    talking: impl FnOnce() -> bool,
+    save: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    let guard = ledger.lock().unwrap_or_else(|p| p.into_inner());
+    let active = guard.as_ref().is_some_and(|store| store.book.jobs.iter().any(|(_, key, state)| key == slot && !state.ended()));
+    if talking() || jobs::hearing(slot) || active {
+        return Err(io::Error::other("Finish talking and wait for the conversation to finish first."));
+    }
+    save()
 }
 
 pub(crate) fn interrupt(slot: &str, req: u64) -> io::Result<bool> {
@@ -935,18 +960,22 @@ pub(crate) fn fail(lead: u64, quota: bool) -> io::Result<Option<Line>> {
 }
 
 pub(crate) fn submit(submission: Submission, slot: &str, from: jobs::Sender, words: &str) -> io::Result<u64> {
+    submit_in(&LEDGER, submission, slot, from, words, |slot| crate::typed::conversation(slot) == Some(slot))
+}
+
+fn submit_in(ledger: &Mutex<Option<Store>>, submission: Submission, slot: &str, from: jobs::Sender, words: &str, active: impl FnOnce(&str) -> bool) -> io::Result<u64> {
     let destination = session::destination();
-    with_store(|store| {
-        let request = if store.book.account.is_none() || destination.as_ref().is_some_and(|key| key.account != store.book.account) {
-            Err(io::Error::other("save Link with /reload before submitting requests"))
-        } else {
-            store.request(slot, from, words, submission)
-        };
-        if let Submission::Voice(id) = submission { jobs::release(id, slot); }
-        let (id, line) = request?;
-        if let Some(line) = line { (store.outlet.numbered)(destination, line); }
-        Ok(id)
-    })
+    let mut guard = ledger.lock().unwrap_or_else(|p| p.into_inner());
+    let store = guard.as_mut().ok_or_else(|| io::Error::other("the request ledger is closed"))?;
+    let request = if store.book.account.is_none() || destination.as_ref().is_some_and(|key| key.account != store.book.account) {
+        Err(io::Error::other("save Link with /reload before submitting requests"))
+    } else {
+        store.request(slot, from, words, submission, active)
+    };
+    if let Submission::Voice(id) = submission { jobs::release(id, slot); }
+    let (id, line) = request?;
+    if let Some(line) = line { (store.outlet.numbered)(destination, line); }
+    Ok(id)
 }
 
 pub(crate) fn resume_look(words: &str) -> io::Result<Option<u64>> {
@@ -1096,6 +1125,65 @@ mod tests {
     }
 
     #[test]
+    fn archiving_serializes_with_admission_and_rejects_speech_for_archived_slot() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let root = env::temp_dir().join(format!("wc-archive-admit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let ledger = Arc::new(Mutex::new(Some(Store {
+            ledger: root.join("ledger.json"),
+            book: bound(),
+            outlet: Outlet { retire: |_, _, _| {}, changed: || {}, post: |_, _| {}, numbered: |_, _| {} },
+        })));
+        let active_flag = Arc::new(AtomicBool::new(true));
+        let (entered, archiving) = std::sync::mpsc::channel();
+        let (release, finish) = std::sync::mpsc::channel();
+        let archive_ledger = Arc::clone(&ledger);
+        let archive_flag = Arc::clone(&active_flag);
+        let archive = std::thread::spawn(move || {
+            when_idle_in(&archive_ledger, "c234", || false, || {
+                entered.send(()).unwrap();
+                finish.recv().unwrap();
+                archive_flag.store(false, Ordering::SeqCst);
+                Ok(())
+            })
+        });
+        archiving.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        // Archiving holds LEDGER across the settings save so admission cannot race ahead.
+        assert!(ledger.try_lock().is_err(), "archive save must hold LEDGER until settings commit");
+
+        // Speech recorded for the slot being archived waits on admission until the save
+        // commits, then sees the archived roster and is rejected.
+        let at = std::time::Instant::now();
+        let (job, _) = jobs::released(Slot::conversation("c234").unwrap(), at, at);
+        assert_eq!(jobs::words(job, "c234", "hello"), Some((job, true)));
+        let submit_ledger = Arc::clone(&ledger);
+        let submit_flag = Arc::clone(&active_flag);
+        let voice = std::thread::spawn(move || {
+            submit_in(&submit_ledger, Submission::Voice(job), "c234", jobs::Sender::Player, "hello", |slot| {
+                slot != "c234" || submit_flag.load(Ordering::SeqCst)
+            })
+        });
+        release.send(()).unwrap();
+        archive.join().unwrap().unwrap();
+        let rejected = voice.join().unwrap();
+        assert!(rejected.is_err(), "speech for archived slot must be rejected");
+        assert!(!jobs::hearing("c234"), "rejected voice clip must be released");
+        assert!(ledger.lock().unwrap().as_ref().unwrap().book.jobs.is_empty());
+
+        // Main remains admissible, talking blocks archive, and a busy slot refuses archive.
+        let main_job = submit_in(&ledger, Submission::Claim("main-ok"), "", jobs::Sender::Player, "hi", |slot| {
+            slot != "c234" || active_flag.load(Ordering::SeqCst)
+        }).unwrap();
+        assert!(main_job > 0);
+        assert!(when_idle_in(&ledger, "c233", || true, || Ok(())).is_err());
+        let busy = submit_in(&ledger, Submission::Claim("c233-busy"), "c233", jobs::Sender::Player, "work", |_| true).unwrap();
+        assert!(busy > 0);
+        assert!(when_idle_in(&ledger, "c233", || false, || Ok(())).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn admission_reads_the_session_before_locking_the_ledger() {
         let (tell, result) = std::sync::mpsc::channel();
         crate::session::before_watch(None, move || {
@@ -1133,15 +1221,15 @@ mod tests {
         let root = env::temp_dir().join(format!("wc-transition-{}", std::process::id()));
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
-        let request = |s: &mut Store| s.request("l2", jobs::Sender::Player, "hello", Submission::Claim("17943"));
+        let request = |s: &mut Store| s.request("l2", jobs::Sender::Player, "hello", Submission::Claim("17943"), |_| true);
         assert!(request(&mut store).is_err());
         assert_eq!(store.book, bound());
         fs::create_dir(&root).unwrap();
-        assert!(store.request("say", jobs::Sender::Player, "hello", Submission::Claim("17943")).is_err());
+        assert!(store.request("say", jobs::Sender::Player, "hello", Submission::Claim("17943"), |_| true).is_err());
         let (job, Some(line)) = request(&mut store).unwrap() else { panic!() };
         assert_eq!(line.submission.as_deref(), Some("17943"));
         assert_eq!(request(&mut store).unwrap(), (job, None));
-        assert!(store.request("l2", jobs::Sender::Player, "different", Submission::Claim("17943")).is_err());
+        assert!(store.request("l2", jobs::Sender::Player, "different", Submission::Claim("17943"), |_| true).is_err());
         assert_eq!(store.book.lines.len(), 1);
         store.change(|b| b.begin("l2")).unwrap().unwrap();
         let mut before_launch = load(&store.ledger).unwrap().unwrap();
@@ -1381,7 +1469,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
-        let submit = |store: &mut Store| store.request("l2", jobs::Sender::Dev, "héllo", Submission::Claim("claim")).unwrap();
+        let submit = |store: &mut Store| store.request("l2", jobs::Sender::Dev, "héllo", Submission::Claim("claim"), |_| true).unwrap();
         let (job, Some(_)) = submit(&mut store) else { panic!() };
         store.book = load(&store.ledger).unwrap().unwrap();
         assert!(store.book.recover(&[]).is_empty());

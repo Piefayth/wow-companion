@@ -668,12 +668,7 @@ pub fn listen(
         match (held, holding) {
             (true, false) => {
                 pressed_at = Instant::now();
-                let Some(selected) = Picker::start(pick) else {
-                    blocked = true;
-                    heard(Event::Notice("Conversations are being saved. Release and try again.".into()))?;
-                    continue;
-                };
-                picker = selected;
+                picker = Picker::start(pick);
                 pad_used = keys.talk.as_ref().is_some_and(|t| t.presses.iter().any(|b| matches!(b, pad::Button::Pad(_))));
                 mic.start();
                 failed = !engine.start(mic.rate);

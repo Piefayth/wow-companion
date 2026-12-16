@@ -101,10 +101,6 @@ fn tab(file: &mut Settings, action: &str, value: &str) -> Result<(), String> {
             let slot = roster.active[i];
             match action {
                 "archive" if slot != Slot::MAIN => {
-                    if voice::HOLDING.load(std::sync::atomic::Ordering::SeqCst)
-                        || crate::lifecycle::gathering() != 0 || crate::ledger::busy(slot.key()) {
-                        return Err("Finish talking and wait for the conversation to finish first.".into());
-                    }
                     roster.archived.push(roster.active.remove(i));
                 }
                 "left" if i > 0 => roster.active.swap(i, i - 1),
@@ -556,6 +552,33 @@ mod tests {
     }
 
     #[test]
+    fn conversation_save_never_holds_the_pad_roster_lock() {
+        let (entered, in_save) = std::sync::mpsc::channel();
+        let (release, done) = std::sync::mpsc::channel();
+        let saving = std::thread::spawn(move || {
+            save_conversation("name_l1", "Raids", |edit| {
+                entered.send(()).unwrap();
+                done.recv().unwrap();
+                let mut file = Settings::default();
+                edit(&mut file, "name_l1", "Raids")?;
+                Ok(file)
+            })
+        });
+        in_save.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        let (published, saw) = std::sync::mpsc::channel();
+        let pad = std::thread::spawn(move || {
+            Roster::read(&Settings::default()).publish();
+            published.send(()).unwrap();
+        });
+        let unlocked = saw.recv_timeout(std::time::Duration::from_secs(2));
+        release.send(()).unwrap();
+        pad.join().unwrap();
+        let saved = saving.join().unwrap().unwrap();
+        unlocked.expect("settings save held the pad roster lock");
+        assert_eq!(named(&saved, "l1"), "Raids");
+    }
+
+    #[test]
     fn every_conversation_has_a_name_and_the_game_the_same_defaults() {
         let lua = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("addon/WowCompanion_Link/Conversations.lua");
         let lua = std::fs::read_to_string(lua).unwrap();
@@ -607,11 +630,30 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
     Err(format!("{key} cannot be {value:?}."))
 }
 
+fn apply_conversation(file: &mut Settings, key: &str, value: &str) -> std::io::Result<()> {
+    set_conversation(file, key, value).map_err(std::io::Error::other)
+}
+
+fn save_conversation(
+    key: &str,
+    value: &str,
+    persist: impl FnOnce(fn(&mut Settings, &str, &str) -> std::io::Result<()>) -> std::io::Result<Settings>,
+) -> std::io::Result<Settings> {
+    let wire = value.split_whitespace().next().unwrap_or("");
+    let archive = (key == "tab_archive").then(|| Slot::conversation(wire).filter(|&slot| slot != Slot::MAIN)).flatten();
+    let saved = match archive {
+        Some(slot) => crate::ledger::when_idle(slot.key(), || persist(apply_conversation))?,
+        None => persist(apply_conversation)?,
+    };
+    Roster::read(&saved).publish();
+    Ok(saved)
+}
+
 /// Save conversation settings immediately. Voice changes are acknowledged by the voice loop.
 pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
     let value = value.trim();
     if key.starts_with("tab_") || key.starts_with("name_") || key.starts_with("dev_load_") || key.starts_with("agent_") {
-        let saved = Roster::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
+        let saved = save_conversation(key, value, |edit| Settings::update(|file| edit(file, key, value)));
         return Some(match saved {
             Ok(_) => {
                 println!("  settings page: {key} = {value:?}");
