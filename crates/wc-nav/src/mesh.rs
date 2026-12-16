@@ -29,15 +29,25 @@ pub fn morton(x: i32, z: i32) -> i64 {
     out
 }
 
-/// Whether some edge of convex polygon p (cells, wound as Recast winds: an inner point's cross product with each edge
-/// at most 0) has every vertex of q on or outside its line.
+/// Whether some edge of convex polygon p (cells) has every vertex of q on or beyond its line, away from p: on the
+/// side its winding puts outside (Recast winds a polygon so an inner point's cross product with each edge is at most
+/// 0; a few slivers come wound the other way, and a polygon with no area has both sides outside).
 fn edge_parts(p: &[[i64; 2]], q: &[[i64; 2]]) -> bool {
     let n = p.len();
+    let area: i64 = (0..n).map(|j| p[j][0] * p[(j + 1) % n][1] - p[j][1] * p[(j + 1) % n][0]).sum();
     (0..n).any(|j| {
         let a = p[j];
         let b = p[(j + 1) % n];
         let (ex, ez) = (b[0] - a[0], b[1] - a[1]);
-        (ex != 0 || ez != 0) && q.iter().all(|v| ex * (v[1] - a[1]) - ez * (v[0] - a[0]) >= 0)
+        if ex == 0 && ez == 0 {
+            return false;
+        }
+        let side = |v: &[i64; 2]| ex * (v[1] - a[1]) - ez * (v[0] - a[0]);
+        match area.signum() {
+            -1 => q.iter().all(|v| side(v) >= 0),
+            1 => q.iter().all(|v| side(v) <= 0),
+            _ => q.iter().all(|v| side(v) >= 0) || q.iter().all(|v| side(v) <= 0),
+        }
     })
 }
 
@@ -46,7 +56,16 @@ fn edge_parts(p: &[[i64; 2]], q: &[[i64; 2]]) -> bool {
 /// polygons meeting only along an edge or at a corner do not overlap). Exact in whole cells, across ADT borders
 /// too. Only there can a height tell which of two floors a point is on, so only these keep their detail mesh.
 pub fn overlapping(adts: &[Adt], offset: &[usize]) -> Vec<bool> {
-    let total = *offset.last().unwrap_or(&0);
+    let mut over = vec![false; *offset.last().unwrap_or(&0)];
+    for (p, q) in overlaps(adts) {
+        over[p as usize] = true;
+        over[q as usize] = true;
+    }
+    over
+}
+
+/// Every pair of polygons (`joined`'s global numbering, the lesser first) whose footprints overlap (`overlapping`).
+pub fn overlaps(adts: &[Adt]) -> Vec<(u32, u32)> {
     let side = GRID as i64;
     // each polygon's footprint in whole cells of the map (ADT (tx, ty)'s least corner is (31 - tx, 31 - ty) ADTs)
     let feet: Vec<Vec<[i64; 2]>> = adts
@@ -94,7 +113,7 @@ pub fn overlapping(adts: &[Adt], offset: &[usize]) -> Vec<bool> {
         runs.push((at, end));
         at = end;
     }
-    let pairs: Vec<(u32, u32)> = runs
+    runs
         .par_iter()
         .flat_map_iter(|&(s, e)| {
             let run = &rows[s..e];
@@ -117,13 +136,7 @@ pub fn overlapping(adts: &[Adt], offset: &[usize]) -> Vec<bool> {
             }
             out
         })
-        .collect();
-    let mut over = vec![false; total];
-    for (p, q) in pairs {
-        over[p as usize] = true;
-        over[q as usize] = true;
-    }
-    over
+        .collect()
 }
 
 pub struct Adt {
@@ -1490,4 +1503,32 @@ pub fn join_dir(
         subs.insert(k, sub);
     }
     joined(subs, seeds, Some(map_id), verbose)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::edge_parts;
+
+    fn apart(p: &[[i64; 2]], q: &[[i64; 2]]) -> bool {
+        edge_parts(p, q) || edge_parts(q, p)
+    }
+
+    #[test]
+    fn footprints_overlap_whatever_the_winding() {
+        // Recast's winding: an inner point's cross product with each edge at most 0
+        let square = [[0, 0], [0, 10], [10, 10], [10, 0]];
+        let beside = [[10, 0], [10, 10], [20, 10], [20, 0]];
+        let corner = [[10, 10], [10, 20], [20, 20], [20, 10]];
+        assert!(apart(&square, &beside), "an edge shared is no overlap");
+        assert!(apart(&square, &corner), "a corner shared is no overlap");
+        let inside = [[2, 2], [2, 4], [4, 4]];
+        let reversed = [[2, 2], [4, 4], [2, 4]];
+        assert!(!apart(&square, &inside));
+        assert!(!apart(&square, &reversed), "a sliver wound the other way still overlaps");
+        let wound_back = [[0, 0], [10, 0], [10, 10], [0, 10]];
+        assert!(!apart(&wound_back, &inside), "a polygon wound the other way still holds what it holds");
+        let flat = [[2, 2], [4, 4], [6, 6]];
+        assert!(!apart(&square, &flat), "a polygon with no area inside another");
+        assert!(apart(&square, &[[12, 2], [14, 4], [16, 6]]));
+    }
 }

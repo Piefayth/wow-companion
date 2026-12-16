@@ -33,6 +33,10 @@ enum Cmd {
     Join {
         map_id: u32,
     },
+    /// Which polygons' footprints overlap another's (the ones that keep their detail mesh), and what the pairs are.
+    Overlaps {
+        map_id: u32,
+    },
     /// Join and pack a map's walking addons (`addon/WowCompanion_Walk<map>*`).
     Pack {
         map_id: u32,
@@ -117,6 +121,13 @@ fn main() -> Result<()> {
             let t0 = Instant::now();
             let _m = mesh::join_dir(&ctx, map_id, &dir, &seeds, true)?;
             println!("join finished in {:.2}s", t0.elapsed().as_secs_f64());
+        }
+        Cmd::Overlaps { map_id } => {
+            let root = env::checkout_root()?;
+            let ctx = bake::BakeContext::open(&root)?;
+            let seeds = places::seeds(&root, map_id)?;
+            let m = mesh::join_dir(&ctx, map_id, &ctx.folder(map_id), &seeds, false)?;
+            overlap_report(&m);
         }
         Cmd::Pack {
             map_id,
@@ -235,4 +246,57 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The overlapping pairs told apart by what they are: across an ADT border, water, convexity, and how far apart their
+/// polygons' height ranges lie (in voxels; a body is HEIGHT over its feet).
+fn overlap_report(m: &mesh::Mesh) {
+    let at = |g: u32| {
+        let ki = m.offset.partition_point(|&o| o <= g as usize) - 1;
+        (ki, g as usize - m.offset[ki])
+    };
+    let convex = |a: &mesh::Adt, i: usize| {
+        let n = a.count[i];
+        (0..n).all(|j| {
+            let p = a.verts[a.poly[i][j] as usize];
+            let q = a.verts[a.poly[i][(j + 1) % n] as usize];
+            let r = a.verts[a.poly[i][(j + 2) % n] as usize];
+            let c = (q[0] - p[0]) as i64 * (r[2] - p[2]) as i64 - (q[2] - p[2]) as i64 * (r[0] - p[0]) as i64;
+            c <= 0
+        })
+    };
+    let range = |a: &mesh::Adt, i: usize| {
+        let ys = (0..a.count[i]).map(|j| a.base + a.verts[a.poly[i][j] as usize][1] as i64);
+        (ys.clone().min().unwrap(), ys.max().unwrap())
+    };
+    let pairs = mesh::overlaps(&m.adts);
+    let (mut cross, mut water, mut bent, mut gaps) = (0usize, 0usize, 0usize, BTreeMap::<i64, usize>::new());
+    for &(p, q) in &pairs {
+        let ((ka, i), (kb, j)) = (at(p), at(q));
+        let (a, b) = (&m.adts[ka], &m.adts[kb]);
+        cross += (ka != kb) as usize;
+        water += (a.area[i] == wc_nav::bake::A_WATER || b.area[j] == wc_nav::bake::A_WATER) as usize;
+        bent += (!convex(a, i) || !convex(b, j)) as usize;
+        let ((la, ha), (lb, hb)) = (range(a, i), range(b, j));
+        let gap = la.max(lb) - ha.min(hb);
+        let bucket = if gap <= 0 { 0 } else if gap <= 8 { 8 } else if gap <= 16 { 16 } else { 1000 };
+        *gaps.entry(bucket).or_default() += 1;
+    }
+    let total = *m.offset.last().unwrap_or(&0);
+    let mut reflex = 0usize;
+    for a in &m.adts {
+        for i in 0..a.m {
+            if !convex(a, i) {
+                reflex += 1;
+                if reflex <= 5 {
+                    let vs: Vec<[i32; 3]> = (0..a.count[i]).map(|j| a.verts[a.poly[i][j] as usize]).collect();
+                    println!("not convex: ADT {}_{} polygon {i}: {vs:?}", a.tx, a.ty);
+                }
+            }
+        }
+    }
+    println!("{reflex} polygons not convex");
+    let over = mesh::overlapping(&m.adts, &m.offset).iter().filter(|&&o| o).count();
+    println!("{} polygons, {over} overlapping another; {} pairs: {cross} across an ADT border, {water} with water, {bent} with a polygon not convex", total, pairs.len());
+    println!("height ranges apart (voxels) -> pairs: {gaps:?} (0: ranges meet; 8: within a body; 16: within two; 1000: more)");
 }
