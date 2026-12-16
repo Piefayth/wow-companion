@@ -132,17 +132,17 @@ def game(lua):
     lua.execute(STAND_IN)
 
 
-def shipped_mesh():
+def shipped_mesh(addon_root=None):
     import base64
     import zlib
     lua = luagame.runtime()
     lua.execute("function _SIM_COMPILE(src, name) local fn, err = loadstring(src, name) return fn, err or '' end")
     game(lua)
-    addon = Path(os.path.dirname(os.path.dirname(ARROW)))
+    addon = Path(addon_root) if addon_root is not None else Path(os.path.dirname(os.path.dirname(ARROW)))
     travel = addon / "WowCompanion_Travel"
     for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
         _compile_cached(lua, travel / name, name)()
-    _compile_cached(lua, Path(ARROW), "Arrow.lua")()
+    _compile_cached(lua, addon / "WowCompanion_Nav" / "Arrow.lua", "Arrow.lua")()
     g = lua.globals()
     loaded = {"loads": 0, "inflates": 0, "ms": 0.0}
 

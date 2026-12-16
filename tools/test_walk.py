@@ -49,6 +49,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "nav"))
 import guard
+import work_budget
 import harness_walk as tw
 from harness_walk import game  # noqa: E402  (imports guard)
 import bake  # noqa: E402
@@ -628,17 +629,18 @@ def _walks_recs():
     return [T["silithus"]] + T["walks"]
 
 
-_WALK_RUN = None
+_WALK_RUN = {}
 
 
-def _walk_runner():
-    global _WALK_RUN
-    if _WALK_RUN is None:
-        root = os.path.join(os.path.dirname(HERE), "addon")
+def _walk_runner(addon_root=None):
+    key = str(addon_root) if addon_root is not None else ""
+    if key not in _WALK_RUN:
+        root = str(addon_root) if addon_root is not None else os.path.join(os.path.dirname(HERE), "addon")
         lua = luagame.runtime()
         lua.execute(luagame.ENCODING)
+        work_budget.install_clock(lua)
         lua.execute("WC = {} WC.Travel = {} InCombatLockdown = function() return false end")
-        lua.execute(open(os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
+        lua.execute(open(os.path.join(root, "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
         g = lua.globals()
 
         def load(n):
@@ -657,22 +659,29 @@ T.Game.CanLoad = function(n) return PY_HAS(n) end
 T.Game.LoadAddOn = function(n) return PY_LOAD(n) end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 """)
-        _WALK_RUN = lua.eval("""function(ax, ay, bx, by, bz, policy)
+        _WALK_RUN[key] = lua.eval("""function(ax, ay, bx, by, bz, policy)
 	local src = WC.Travel.WalkFrom({c=1,x=ax,y=ay}, {run=7,swim=4.72}, nil, policy)
 	local job = src.To({c=1,x=bx,y=by,z=bz})
-	local worst, total = 0, 0
+	local worst, total, worstWork, totalWork = 0, 0, 0, 0
+	local stepBudget = 8 * %d
 	while true do
 		local t0 = CPU_MS()
-		local stop = t0 + 8
-		local done = job.Step(function() return CPU_MS() < stop end)
+		local w0 = WORK_INSTRUCTIONS()
+		local stop = w0 + stepBudget
+		local done = job.Step(function() return WORK_INSTRUCTIONS() < stop end)
+		local dw = WORK_INSTRUCTIONS() - w0
 		local dt = CPU_MS() - t0
 		total = total + dt
+		totalWork = totalWork + dw
 		if dt > worst then worst = dt end
+		if dw > worstWork then worstWork = dw end
 		if done then break end
 	end
-	return job.seconds, job.expanded, worst, total, job.drops, job.reason
-end""")
-    return _WALK_RUN
+	local sec, exp, drops, reason = job.seconds, job.expanded, job.drops, job.reason
+	src.Close()
+	return sec, exp, worst, total, drops, reason, worstWork, totalWork
+end""" % work_budget.INSTR_PER_MS)
+    return _WALK_RUN[key]
 
 
 def _run_one_walk(item):
@@ -682,9 +691,9 @@ def _run_one_walk(item):
     # Walk 20 ended on polygon 1514 (tile 2782) in the baseline replay.
     # Keep that benchmark and separately reject its ambiguous raw pin.
     if i == 20:
-        assert run(ax, ay, bx, by, bz)[-1] == "floors"
+        assert run(ax, ay, bx, by, bz)[5] == "floors"
         bz = -44.408738106269
-    sec, exp, worst, total, drops, reason = run(ax, ay, bx, by, bz)
+    sec, exp, worst, total, drops, reason, worst_work, total_work = run(ax, ay, bx, by, bz)
     d = math.hypot(bx - ax, by - ay)
     is_slow = False
     drop_check = None
@@ -693,18 +702,33 @@ def _run_one_walk(item):
         if fastest[0] is None or fastest[0] > r["seconds"] * 1.005:
             is_slow = True
         else:
-            drop_check = (f"14 walk {i}: slower only to avoid verified drops", drops == 0 and fastest[-2] > 0)
-    line = "   %2d %-11s d %5.0f today %6.1f mesh %7s ratio %5s cert %5s expanded %6d cpu %6.0f ms frame %4.1f ms %s" % (
+            drop_check = (f"14 walk {i}: slower only to avoid verified drops", drops == 0 and fastest[4] > 0)
+    line = "   %2d %-11s d %5.0f today %6.1f mesh %7s ratio %5s cert %5s expanded %6d cpu %6.0f ms frame %4.1f ms work %d %s" % (
         i, r.get("zone", "Silithus FM"), d, r["seconds"], "%.1f" % sec if sec else "-", "%.3f" % (sec / r["seconds"]) if sec else "-",
-        "%.3f" % (sec / (d / RUN)) if sec else "-", exp, total, worst, reason or "")
-    return (i, sec / r["seconds"] if sec else None, sec is None, is_slow, worst, total, drop_check, line)
+        "%.3f" % (sec / (d / RUN)) if sec else "-", exp, total, worst, worst_work, reason or "")
+    return (i, sec / r["seconds"] if sec else None, sec is None, is_slow, worst, total, worst_work, total_work, drop_check, line)
+
+
+def _measure_walks_work(root):
+    recs = _walks_recs()
+    run = _walk_runner(addon_root=root / "addon")
+    worst_step, total_work = 0, 0
+    for i, r in enumerate(recs):
+        ax, ay, bx, by, bz = r["pair"]
+        if i == 20:
+            bz = -44.408738106269
+        _, _, _, _, _, _, w_step, w_tot = run(ax, ay, bx, by, bz)
+        worst_step = max(worst_step, int(w_step))
+        total_work += int(w_tot)
+    return {"worst_step_work": worst_step, "total_work": total_work}
 
 
 def _finish_walks(all_entries):
     all_entries.sort(key=lambda e: e[0])
-    rows, slow, lost, worstFrame, cpu = [], [], [], 0, 0
-    for i, ratio, is_lost, is_slow, worst, total, drop_check, line in all_entries:
+    rows, slow, lost, worstFrame, cpu, worstStepWork, totalWork = [], [], [], 0, 0, 0, 0
+    for i, ratio, is_lost, is_slow, worst, total, worst_work, total_work, drop_check, line in all_entries:
         worstFrame, cpu = max(worstFrame, worst), cpu + total
+        worstStepWork, totalWork = max(worstStepWork, int(worst_work)), totalWork + int(total_work)
         if is_lost:
             lost.append(i)
         if is_slow:
@@ -714,10 +738,18 @@ def _finish_walks(all_entries):
         print(line, flush=True)
         rows.append(ratio)
     done = [x for x in rows if x]
-    print("   median ratio %.3f over %d walks; cpu %.1f s" % (sorted(done)[len(done) // 2], len(done), cpu / 1000))
+    print("   median ratio %.3f over %d walks; cpu %.1f s; worst step %d instr" % (
+        sorted(done)[len(done) // 2], len(done), cpu / 1000, worstStepWork))
     check("14 the 41 walks finish but the known disagreements (%s)" % lost, set(lost) <= KNOWN)
     check("14 ... none slower than today's maps but %s (%s)" % (sorted(SLOWER), slow), set(slow) <= set(SLOWER))
-    print(f"14 worst walk frame {worstFrame:.3f} ms CPU")
+    print(f"14 worst walk frame {worstFrame:.3f} ms CPU ({worstStepWork} instr)")
+    work_budget.compare_to_base(
+        "walk_41",
+        ["addon"],
+        _measure_walks_work,
+        head={"worst_step_work": worstStepWork, "total_work": totalWork},
+        key_files=[tw.Path(__file__) if hasattr(tw, "Path") else work_budget.TOOLS / "test_walk.py"],
+    )
 
 
 def walks41(workers=1):
@@ -781,8 +813,10 @@ def _run_task(task):
 
 def main():
     workers = guard.workers(4)
+    # Each Kalimdor walk worker loads ~1.5 GB of mesh data; cap at 2 workers to stay under the 8 GB job limit.
+    walk_workers = min(workers, 2)
     if "--walks" in sys.argv:
-        walks41(workers=workers)
+        walks41(workers=walk_workers)
     elif workers <= 1:
         fixed_contacts()
         cases()
@@ -800,7 +834,7 @@ def main():
                 else:
                     problems.extend(res)
         check("fixed transit index agrees with self walks on all continents (%d places)" % fixed_total, fixed_total >= 111)
-        walks41(workers=workers)
+        walks41(workers=walk_workers)
     print("%d problems" % len(problems))
     return 1 if problems else 0
 

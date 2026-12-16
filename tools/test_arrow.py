@@ -74,6 +74,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import guard  # noqa: E402
 import luagame  # noqa: E402  (contained)
+import work_budget  # noqa: E402
 
 from harness_arrow import ARROW, game, moving_cold_start, shipped_mesh  # noqa: E402,F401
 
@@ -610,11 +611,118 @@ def floors():
     print("ok   Kareth from four directions and the AH, both controls, allowed surfaces, gate, uncertainty and bake replacement")
 
 
+def _measure_walking_work(addon_root):
+    lua, _ = shipped_mesh(addon_root=addon_root)
+    lua.execute((addon_root / "WowCompanion" / "Background.lua").read_text(encoding="utf-8"))
+    work_budget.install_clock(lua)
+    lua.execute("WC.Problem = error; WowCompanionNavKnown = {}; Harvest = { Height = function(done) done(Player.z); return true end }")
+    lua.execute(_WALK_MEASURE_LUA)
+    g = lua.globals()
+    metrics = {}
+    for node in (23, 2):
+        _, _, _, search_w, total_w, peak_w = g.measure(node)
+        metrics[f"node_{node}_search"] = int(search_w)
+        metrics[f"node_{node}_total"] = int(total_w)
+        metrics[f"node_{node}_peak"] = int(peak_w)
+    return metrics
+
+
+_WALK_MEASURE_LUA = """
+        local plan = WC.Travel.Plan
+        local started, finished, cpu, planWork = 0, 0, 0, 0
+        function WC.Travel.Plan(...)
+            started = started + 1
+            assert(started == finished + 1, "overlapping plans")
+            local job = plan(...)
+            local step = job.Step
+            function job.Step(more)
+                local t = CPU_MS()
+                local w0 = WORK_INSTRUCTIONS()
+                local done = step(more)
+                planWork = planWork + WORK_INSTRUCTIONS() - w0
+                cpu = cpu + CPU_MS() - t
+                if done then finished = finished + 1 end
+                return done
+            end
+            return job
+        end
+        START_Z = { [23] = 30.9, [2] = 98.17 }
+        function measure(id)
+            local dest = WC.Travel.Data.nodes[id]
+            Maps[3000] = { cont=dest.c, north0=dest.x, west0=dest.y, name=dest.name }
+            local p, runner = Player, Made[#Made]
+            p.cont, p.north, p.west, p.speed, p.z = dest.c, dest.x + 70, dest.y, 0, START_Z[id]
+            PROVIDED.aim(3000, 0, 0, dest.name, {z=dest.z})
+            local function frame()
+                ARROW_FRAME:OnUpdate(1/60)
+                if runner:IsShown() then runner:OnUpdate(1/60) end
+            end
+            for i=1, 600 do
+                frame()
+                if ROUTES[#ROUTES].lines then break end
+            end
+            assert(ROUTES[#ROUTES].lines, dest.name .. ": no initial way")
+            local initial, initialWork, total, totalWork, peakFrame, ended = cpu, planWork, 0, 0, 0, finished
+            local bgTurns, bgDone = 0, false
+            WC.Background(function() bgTurns = bgTurns + 1; return bgDone end)
+            p.speed = 7
+            local a
+            for i = 1, 80 do local k, v = debug.getupvalue(WC.Arrow.Display, i) if k == "aim" then a = v break end end
+            local airborne
+            for i=1, 60 do
+                local hit = airborne or ROUTES[#ROUTES].lines[1].pts[1]
+                local dx, dy = hit.x - p.north, hit.y - p.west
+                local d = math.sqrt(dx*dx + dy*dy)
+                local step = math.min(d, 7/60)
+                if d > 0 then p.north, p.west = p.north + step*dx/d, p.west + step*dy/d end
+                -- toward a drop's landing (the needle aims over the takeoff's edge at it): falling until there, as the
+                -- game's body would
+                local landing
+                for _, q in ipairs(a.way and a.way.path or {}) do if q.drop and q.x == hit.x and q.y == hit.y then landing = q end end
+                p.falling = landing ~= nil and step < d
+                airborne = p.falling and landing or nil
+                if landing and not p.falling then p.z = landing.z or p.z end
+                local t = CPU_MS()
+                local w0 = WORK_INSTRUCTIONS()
+                frame()
+                local fw = WORK_INSTRUCTIONS() - w0
+                totalWork = totalWork + fw
+                if fw > peakFrame then peakFrame = fw end
+                total = total + CPU_MS() - t
+            end
+            if airborne then
+                p.north,p.west,p.z,p.falling=airborne.x,airborne.y,airborne.z,false
+                frame()
+            end
+            bgDone = true
+            frame()
+            assert(started == ended and finished == ended and ARROW_FRAME:IsShown(), "on-path steps started a trip search")
+            assert(bgTurns >= 50, dest.name .. ": normal WC.Background job starved: " .. bgTurns .. "/60")
+            local ms, count, searchWork = cpu - initial, finished - ended, planWork - initialWork
+            -- Stopping on one's own feet (speed 7 -> 0 with one final step) must never wipe the way
+            local hit = ROUTES[#ROUTES].lines[1].pts[1]
+            local dx, dy = hit.x - p.north, hit.y - p.west
+            local d = math.sqrt(dx*dx + dy*dy)
+            if d > 0 then p.north, p.west = p.north + math.min(d, 0.1)*dx/d, p.west + math.min(d, 0.1)*dy/d end
+            p.speed = 0
+            local routesBefore = #ROUTES
+            frame()
+            assert(ROUTES[#ROUTES].lines, dest.name .. ": stopping on own feet wiped the way")
+            assert(#ROUTES == routesBefore, dest.name .. ": stopping on own feet redrew the way")
+            p.falling = false
+            PROVIDED.release()
+            started, finished = 0, 0
+            return ms, total, count, searchWork, totalWork, peakFrame
+        end
+"""
+
+
 def walking_cost():
     """Time the actual scheduler and walks on the shipped maps, standing and moving."""
     lua, loaded = shipped_mesh()
     g = lua.globals()
     lua.execute(open(os.path.join(os.path.dirname(os.path.dirname(ARROW)), "WowCompanion", "Background.lua"), encoding="utf-8").read())
+    work_budget.install_clock(lua)
     lua.execute("""
         local T = WC.Travel
         WALKED = { n = 0, ms = 0 }
@@ -634,7 +742,6 @@ def walking_cost():
         PLANNED = 0
         local plan = T.Plan
         function T.Plan(...) PLANNED = PLANNED + 1 return plan(...) end
-        debugprofilestop = CPU_MS
         WC.Problem = error
         -- from (north, west) on Kalimdor to (n, w): the frames to the first way drawn (nil past limit), their
         -- CPU and the words under the arrow at the frame before it (after the yards), walking at the aim when
@@ -699,92 +806,22 @@ def walking_cost():
                   % (label, ", walking" if walking else "", frames, frames / 60, ms, g.PLANNED, g.WALKED.n,
                      g.WALKED.ms, loaded["loads"], loaded["inflates"], loaded["ms"]))
     lua.execute("WowCompanionNavKnown = {}")
-    lua.execute("""
-        local plan = WC.Travel.Plan
-        local started, finished, cpu = 0, 0, 0
-        function WC.Travel.Plan(...)
-            started = started + 1
-            assert(started == finished + 1, "overlapping plans")
-            local job = plan(...)
-            local step = job.Step
-            function job.Step(more)
-                local t = CPU_MS()
-                local done = step(more)
-                cpu = cpu + CPU_MS() - t
-                if done then finished = finished + 1 end
-                return done
-            end
-            return job
-        end
-        START_Z = { [23] = 30.9, [2] = 98.17 }
-        function measure(id)
-            local dest = WC.Travel.Data.nodes[id]
-            Maps[3000] = { cont=dest.c, north0=dest.x, west0=dest.y, name=dest.name }
-            local p, runner = Player, Made[#Made]
-            p.cont, p.north, p.west, p.speed, p.z = dest.c, dest.x + 70, dest.y, 0, START_Z[id]
-            PROVIDED.aim(3000, 0, 0, dest.name, {z=dest.z})
-            local function frame()
-                ARROW_FRAME:OnUpdate(1/60)
-                if runner:IsShown() then runner:OnUpdate(1/60) end
-            end
-            for i=1, 600 do
-                frame()
-                if ROUTES[#ROUTES].lines then break end
-            end
-            assert(ROUTES[#ROUTES].lines, dest.name .. ": no initial way")
-            local initial, total, ended = cpu, 0, finished
-            local bgTurns, bgDone = 0, false
-            WC.Background(function() bgTurns = bgTurns + 1; return bgDone end)
-            p.speed = 7
-            local a
-            for i = 1, 80 do local k, v = debug.getupvalue(WC.Arrow.Display, i) if k == "aim" then a = v break end end
-            local airborne
-            for i=1, 60 do
-                local hit = airborne or ROUTES[#ROUTES].lines[1].pts[1]
-                local dx, dy = hit.x - p.north, hit.y - p.west
-                local d = math.sqrt(dx*dx + dy*dy)
-                local step = math.min(d, 7/60)
-                if d > 0 then p.north, p.west = p.north + step*dx/d, p.west + step*dy/d end
-                -- toward a drop's landing (the needle aims over the takeoff's edge at it): falling until there, as the
-                -- game's body would
-                local landing
-                for _, q in ipairs(a.way and a.way.path or {}) do if q.drop and q.x == hit.x and q.y == hit.y then landing = q end end
-                p.falling = landing ~= nil and step < d
-                airborne = p.falling and landing or nil
-                if landing and not p.falling then p.z = landing.z or p.z end
-                local t = CPU_MS()
-                frame()
-                total = total + CPU_MS() - t
-            end
-            if airborne then
-                p.north,p.west,p.z,p.falling=airborne.x,airborne.y,airborne.z,false
-                frame()
-            end
-            bgDone = true
-            frame()
-            assert(started == ended and finished == ended and ARROW_FRAME:IsShown(), "on-path steps started a trip search")
-            assert(bgTurns >= 50, dest.name .. ": normal WC.Background job starved: " .. bgTurns .. "/60")
-            local ms, count = cpu - initial, finished - ended
-            -- Stopping on one's own feet (speed 7 -> 0 with one final step) must never wipe the way
-            local hit = ROUTES[#ROUTES].lines[1].pts[1]
-            local dx, dy = hit.x - p.north, hit.y - p.west
-            local d = math.sqrt(dx*dx + dy*dy)
-            if d > 0 then p.north, p.west = p.north + math.min(d, 0.1)*dx/d, p.west + math.min(d, 0.1)*dy/d end
-            p.speed = 0
-            local routesBefore = #ROUTES
-            frame()
-            assert(ROUTES[#ROUTES].lines, dest.name .. ": stopping on own feet wiped the way")
-            assert(#ROUTES == routesBefore, dest.name .. ": stopping on own feet redrew the way")
-            p.falling = false
-            PROVIDED.release()
-            started, finished = 0, 0
-            return ms, total, count
-        end
-    """)
+    lua.execute(_WALK_MEASURE_LUA)
+    walk_metrics = {}
     for node in (23, 2):
-        ms, total, count = g.measure(node)
-        print("%s: %.1f ms search, %.1f ms total nav, %d completed plans per simulated walking second"
-              % (g.WC.Travel.Data.nodes[node].name, ms, total, count))
+        ms, total, count, search_w, total_w, peak_w = g.measure(node)
+        walk_metrics[f"node_{node}_search"] = int(search_w)
+        walk_metrics[f"node_{node}_total"] = int(total_w)
+        walk_metrics[f"node_{node}_peak"] = int(peak_w)
+        print("%s: %.1f ms search, %.1f ms total nav, %d completed plans, %d instr (%d peak) per simulated walking second"
+              % (g.WC.Travel.Data.nodes[node].name, ms, total, count, total_w, peak_w))
+    work_budget.compare_to_base(
+        "arrow_walking",
+        ["addon"],
+        lambda root: _measure_walking_work(root / "addon"),
+        head=walk_metrics,
+        key_files=[Path(__file__), Path(work_budget.TOOLS) / "harness_arrow.py"],
+    )
 
     # Durotar's leg 11: walking it from its start, the needle blank at most 2 of 40 frames, and little memory made.
     lua.execute("""
