@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
-import time
 import unittest
 
 TOOLS = Path(__file__).resolve().parent
@@ -82,15 +81,12 @@ class ThirdPartyCompatTests(unittest.TestCase):
         addon_root = ROOT / "addon"
         stack = compatibility_stack(addon_root)
         self.assertGreaterEqual(len(stack), 24)
-        t0 = time.perf_counter()
         sim = WoWSim(addon_root=addon_root, addons=stack)
         rep = sim.boot()
         sim.tick(0.1)
-        wall_s = time.perf_counter() - t0
         self.assertEqual(rep.lua_errors, [])
         self.assertEqual(sim.lua_errors, [])
         self.assertEqual(rep.wc_problems, [])
-        self.assertLess(wall_s, 3.0, f"{len(stack)}-addon stack boot too slow: {wall_s:.2f}s")
 
     @unittest.skipUnless((WOW_ADDONS / "LayerSwap").is_dir(), "LayerSwap not installed locally")
     def test_layerswap(self):

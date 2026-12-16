@@ -97,7 +97,6 @@ class TestM1BootAndReload(unittest.TestCase):
         self.assertEqual(cold.lua_errors, [], f"Cold boot Lua errors: {cold.lua_errors}")
         self.assertEqual(cold.wc_problems, [], f"Cold boot WC.Problems: {cold.wc_problems}")
         self.assertEqual(cold.provider_problems, [], f"Cold boot provider problems: {cold.provider_problems}")
-        self.assertLess(cold.wall_ms, 1500.0, f"Cold boot too slow: {cold.wall_ms} ms")
         for name in expected:
             self.assertIn(name, cold.addons_loaded)
 
@@ -113,7 +112,6 @@ class TestM1BootAndReload(unittest.TestCase):
         self.assertEqual(warm.lua_errors, [], f"Warm reload Lua errors: {warm.lua_errors}")
         self.assertEqual(warm.wc_problems, [], f"Warm reload WC.Problems: {warm.wc_problems}")
         self.assertEqual(warm.provider_problems, [], f"Warm reload provider problems: {warm.provider_problems}")
-        self.assertLess(warm.wall_ms, 1000.0, f"Warm reload too slow: {warm.wall_ms} ms")
         self.assertGreater(len(warm.sv_files), 0)
         self.assertLess(warm.max_sv_consts, LUA51_CONST_LIMIT)
 

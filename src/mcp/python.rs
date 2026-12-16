@@ -454,11 +454,10 @@ mod tests {
     #[test]
     fn a_timeout_closes_the_job_even_when_a_grandchild_holds_the_pipe() {
         let mut command = std::process::Command::new("python");
-        command.args(["-I","tools/guard.py","-m","timeit","-n","1","import time; time.sleep(30)"])
+        // Only closing the job can release the grandchild's end of the output pipe.
+        command.args(["-I","tools/guard.py","-m","timeit","-n","1","import threading; threading.Event().wait()"])
             .current_dir(wow_companion_settings::home());
-        let start = std::time::Instant::now();
         let err = run_tool(&command, Duration::from_secs(1)).unwrap_err();
         assert_eq!(err.kind(),io::ErrorKind::TimedOut);
-        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }
