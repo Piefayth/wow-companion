@@ -276,3 +276,161 @@ fn install_encoding(l: &Lua) -> Result<()> {
     }
     l.globals().set("C_EncodingUtil", api)
 }
+
+#[cfg(test)]
+mod tests {
+    use mlua::Lua;
+
+    // What a workload allocates after a collection, with collection stopped, in a
+    // VM that first made calls `deep` deep, a concatenation `long` characters
+    // long, `strings` strings and `objects` tables, all dropped.
+    fn grown(deep: u32, long: u32, strings: u32, objects: u32) -> f64 {
+        let lua = Lua::new();
+        lua.load(
+            r#"
+            function deep(n) local a, b, c, d, e, f, g, h if n > 0 then return 1 + deep(n - 1) end return 0 end
+            local n, long, strings, objects = ...
+            deep(n)
+            local s = string.rep("x", long) .. "y"
+            for i = 1, strings do s = "s" .. i end
+            for i = 1, objects do s = {} end
+            collectgarbage("collect")
+            collectgarbage("stop")
+            "#,
+        )
+        .call::<()>((deep, long, strings, objects))
+        .unwrap();
+        lua.load(
+            r#"
+            local was = collectgarbage("count")
+            deep(200)
+            local s = string.rep("z", 300) .. "y"
+            for i = 1, 5000 do s = "t" .. i end
+            return (collectgarbage("count") - was) * 1024
+            "#,
+        )
+        .eval()
+        .unwrap()
+    }
+
+    #[test]
+    fn what_a_workload_allocates_does_not_depend_on_what_ran_before() {
+        let fresh = grown(0, 0, 0, 0);
+        for (deep, long, strings, objects) in [
+            (50, 0, 0, 0),
+            (2000, 0, 0, 0),
+            (0, 200, 0, 0),
+            (0, 5000, 0, 0),
+            (0, 0, 100_000, 0),
+            (0, 0, 0, 1000),
+        ] {
+            assert_eq!(
+                grown(deep, long, strings, objects),
+                fresh,
+                "after calls {deep} deep, a concatenation {long} long, {strings} strings, {objects} tables"
+            );
+        }
+    }
+
+    // What a cache keyed by tables grows by at each key put in, when `gap(i)`
+    // other tables are made before the i-th key: where the keys hash differs;
+    // the keys put in and taken out do not.
+    fn cache(gap: &str) -> String {
+        Lua::new()
+            .load(format!(
+                r#"
+                local function gap(i) return {gap} end
+                collectgarbage("stop")
+                local kept, steps, n = {{}}, {{}}, 0
+                for round = 1, 300 do
+                    local last
+                    for _ = 1, round * 5 % 7 + 1 do
+                        n = n + 1
+                        for _ = 1, gap(n) do local _ = {{}} end
+                        local key = {{}}
+                        local was = collectgarbage("count")
+                        kept[key] = round
+                        steps[#steps + 1] = collectgarbage("count") - was
+                        last = key
+                    end
+                    for key in pairs(kept) do
+                        if key ~= last then kept[key] = nil end
+                    end
+                end
+                return table.concat(steps, " ")
+                "#
+            ))
+            .eval()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_table_grows_by_the_keys_put_in_not_where_they_hash() {
+        let none = cache("0");
+        for gap in ["1", "i % 3", "i * 7 % 5", "i % 11 == 0 and 4 or 0"] {
+            assert_eq!(cache(gap), none, "{gap} tables between keys");
+        }
+    }
+
+    // The order `pairs` visits a table keyed by the objects one function makes,
+    // after `before` tables were made elsewhere.
+    fn order(before: u32) -> String {
+        Lua::new()
+            .load(
+                r#"
+                local before = ...
+                for _ = 1, before do local _ = {} end
+                local function make()
+                    local t = {}
+                    for i = 1, 40 do t[{}] = i end
+                    return t
+                end
+                local seen = {}
+                for _, i in pairs(make()) do seen[#seen + 1] = i end
+                return table.concat(seen, " ")
+                "#,
+            )
+            .call(before)
+            .unwrap()
+    }
+
+    #[test]
+    fn where_an_object_hashes_does_not_depend_on_objects_made_elsewhere() {
+        let none = order(0);
+        for before in [1, 2, 7, 900] {
+            assert_eq!(order(before), none, "after {before} tables made elsewhere");
+        }
+    }
+
+    // What putting ten keys into a table allocates, after it held 64 keys,
+    // lost all but one, then had `churn` keys put in and taken out.
+    fn refill(churn: u32) -> f64 {
+        Lua::new()
+            .load(
+                r#"
+                local churn = ...
+                local t = {}
+                for i = 1, 64 do t["k" .. i] = true end
+                for i = 2, 64 do t["k" .. i] = nil end
+                for j = 1, churn do t["c" .. j] = true t["c" .. j] = nil end
+                local names = {}
+                for i = 1, 10 do names[i] = "n" .. i end
+                collectgarbage("collect")
+                collectgarbage("stop")
+                local was = collectgarbage("count")
+                for i = 1, 10 do t[names[i]] = true end
+                return (collectgarbage("count") - was) * 1024
+                "#,
+            )
+            .call(churn)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_tables_size_follows_the_most_keys_it_held_not_when_its_inserts_came() {
+        let none = refill(0);
+        for churn in [1, 3, 70, 200] {
+            assert_eq!(refill(churn), none, "after {churn} keys put in and out");
+        }
+    }
+}
