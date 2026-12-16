@@ -815,18 +815,21 @@ def walking_cost():
         end
         assert(a.way and a.way.hx and #a.way.path >= 12, a.way and #a.way.path)
         local leg11 = a.way.path[11]
-        -- (the player on the path a hundredth of a yard past leg 11 toward leg 12, off the corner's vertex, at its height
-        -- there: the way's corridor's polygon holding the point; put there, its ground read by the arrow's own load)
-        local z, x, y
+        -- (the player on leg 11, the corner: a vertex of the way's corridor polygons, at the height there of the one
+        -- the path leaves it by, the corridor's polygon holding the point a hundredth of a yard on toward leg 12; put
+        -- there, its ground read by the arrow's own load)
+        local x, y, z = leg11.x, leg11.y
         do
             local CS, CH, hold, nx = 1600 / 3 / 1024, .25, {}, a.way.path[12]
-            local d = math.sqrt((nx.x - leg11.x) ^ 2 + (nx.y - leg11.y) ^ 2)
-            x, y = leg11.x + (nx.x - leg11.x) * .01 / d, leg11.y + (nx.y - leg11.y) * .01 / d
+            local d = math.sqrt((nx.x - x) ^ 2 + (nx.y - y) ^ 2)
+            local ox, oy = x + (nx.x - x) * .01 / d, y + (nx.y - y) * .01 / d
             while not T.Load(1, x, y, hold) do end
             for _, cell in ipairs(a.way.walk.corridor.cells) do
                 local A, q = hold[4096 + math.floor(cell[1] / 65536)], cell[1] % 65536
-                local px, pz = A and (y - A.y0) / CS, A and (x - A.x0) / CS
-                if A and T.Mesh.holds(A, q, px, pz) then z = T.Mesh.heightAt(A, q, px, pz) * CH break end
+                if A and T.Mesh.holds(A, q, (oy - A.y0) / CS, (ox - A.x0) / CS) then
+                    z = T.Mesh.heightAt(A, q, (y - A.y0) / CS, (x - A.x0) / CS) * CH
+                    break
+                end
             end
         end
         assert(z, "leg 11 off its own corridor")

@@ -729,13 +729,23 @@ local function adt(inst, d, key, hold, surface)
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
--- whether polygon p of A holds the point (px, pz: cells), its edges included
+-- A point made in world yards from a cell position (x0 + v * CS) and read back in cells ((x - x0) / CS) moves by the
+-- rounding of those steps: half a unit in the last place of each result, the world's largest under 2^15 yards (a map
+-- reaches 32 tiles from its middle), the cells' under CELLS. -> at most this far, in cells.
+local ROUND = 3 * 2 ^ -53 * 2 ^ 15 / CS + 2 ^ -53 * CELLS
+-- whether (px, pz: cells) is outside the edge from vertex a to vertex b of A: further out than ROUND (Recast winds
+-- its polygons so an inner point's cross product with each edge is at most 0), the cross product with it
+local function outside(vx, vz, a, b, px, pz)
+	local ex, ez = vx[b] - vx[a], vz[b] - vz[a]
+	local ne = ex * (pz - vz[a]) - ez * (px - vx[a])
+	return ne > 0 and ne * ne > ROUND * ROUND * (ex * ex + ez * ez), ne
+end
+-- whether polygon p of A holds the point (px, pz: cells), its edges and corners included: a point on a corner
+-- polygons share is held by each of them (holdingAt makes them one floor, or floors a height chooses between)
 local function holds(A, p, px, pz)
 	local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
 	for j = 1, n do
-		local a, c = pv[e + j], pv[e + j % n + 1]
-		-- Recast winds its polygons so an inner point's cross product with each edge is at most 0
-		if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then return false end
+		if outside(vx, vz, pv[e + j], pv[e + j % n + 1], px, pz) then return false end
 	end
 	return true
 end
@@ -1055,19 +1065,16 @@ local function segDist2(px, py, ax, ay, bx, by)
 	local dx, dy = ax + ex * t - px, ay + ey * t - py
 	return dx * dx + dy * dy, t
 end
--- Rays and portal walks must agree at a shared vertex. Allow the same
--- world-to-cell roundoff (1e-6 cells, squared) on each edge.
-local ON2 = 1e-12
 local function exitEdge(A,p,sx,sz,fx,fz)
 	local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
-	-- where the line leaves the polygon: of the edges whose outside its end is in, the crossing nearest its start
-	-- (each edge's side: at most 0 inside, Recast's winding); none: it ends inside
+	-- where the line leaves the polygon: of the edges its end is outside (holds' rule), the crossing nearest its
+	-- start; none: it ends inside
 	local out, jo = 1, nil
 	for j = 1, n do
 		local a, b = pv[e + j], pv[e + j % n + 1]
-		local ex, ez = vx[b] - vx[a], vz[b] - vz[a]
-		local ne = ex * (fz - vz[a]) - ez * (fx - vx[a])
-		if ne > 0 and ne * ne > ON2 * (ex * ex + ez * ez) then
+		local away, ne = outside(vx, vz, a, b, fx, fz)
+		if away then
+			local ex, ez = vx[b] - vx[a], vz[b] - vz[a]
 			local ns = ex * (sz - vz[a]) - ez * (sx - vx[a])
 			local f = ns < 0 and ns / (ns - ne) or 0
 			if f < out then out, jo = f, j end
