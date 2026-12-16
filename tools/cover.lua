@@ -73,7 +73,7 @@ local function snapshot(d)
             if not WC.Mail.Open() then state = state .. " / mailbox closed" end
         elseif t.wait then state = "loading"
         elseif entry and entry.checking then state = "price checking"
-        elseif entry and entry.failed then state = "price failed"
+        elseif entry and entry.failed then state = "failed"
         elseif entry and entry.unpriced then state = "no price"
         elseif item and item.posting then state = "posting"
         elseif item and item.action and item.action.wait then state = "waiting"
@@ -101,6 +101,7 @@ local function action(screen, press)
     if not press then return end
     if press.words == "Guide me" or press.label == "Guide me" then return "guide" end
     if press.words == "Stop guiding" or press.label == "Stop guiding" then return "stop guiding" end
+    if screen == "Errands/plan" and press.secure then return press.hold and "auction" or "mail" end
     if not (press.secure or press.hold or press.words == "Post") then return end
     return ({["Counter/selling"]="post", ["Counter/yours"]="cancel", ["Counter/buy"]="buy or bid",
         ["Counter/send"]="send", ["Counter/inbox"]="mail", ["Counter/bids"]="bid"})[screen]
