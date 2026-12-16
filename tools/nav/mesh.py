@@ -90,6 +90,7 @@ class Adt:
         self.dsrc = list(range(self.m))
         self._weld()
         self._weld_tjunctions()
+        self.dsrc = np.asarray(self.dsrc, np.int64)
         if self.m:
             v = self.verts[np.maximum(self.poly, 0)]
             on = (self.poly >= 0)[:, :, None]
@@ -343,33 +344,43 @@ class Adt:
                 self.dT[self.dto[s]:self.dto[s + 1]].astype(np.int64))
 
     def height(self, i, px, pz):
-        """Polygon i's height (voxels) at each point (cells, arrays): its detail triangle holding the point, else the
-        nearest point of its detail triangles' edges (Detour's getPolyHeight); nan where Recast could not triangulate
-        it (no detail triangles: Detour's getPolyHeight fails)."""
-        V, T = self.detail(i)
-        if not len(T):
-            return np.full(np.shape(px), np.nan)
-        px, pz = np.asarray(px, np.float64), np.asarray(pz, np.float64)
-        h = np.full(px.shape, np.nan)
-        for a, b, c in V[T]:
-            den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
-            if den == 0:
-                continue
-            l1 = ((b[2] - c[2]) * (px - c[0]) + (c[0] - b[0]) * (pz - c[2])) / den
-            l2 = ((c[2] - a[2]) * (px - c[0]) + (a[0] - c[0]) * (pz - c[2])) / den
-            l3 = 1 - l1 - l2
-            on = np.isnan(h) & (l1 >= 0) & (l2 >= 0) & (l3 >= 0)
-            h = np.where(on, l1 * a[1] + l2 * b[1] + l3 * c[1], h)
-        for k in np.flatnonzero(np.isnan(h)):
+        """Polygon i's height (voxels) at each point (cells, arrays): heights()."""
+        px = np.asarray(px, np.float64)
+        return self.heights(np.full(px.shape, i), px, pz)
+
+    def heights(self, polys, px, pz):
+        """Each polygon's height (voxels) at its point (cells; arrays of one length): its first detail triangle holding
+        the point, else the nearest point of its detail triangles' edges (Detour's getPolyHeight); nan where Recast
+        could not triangulate it (no detail triangles: Detour's getPolyHeight fails)."""
+        polys = np.asarray(polys, np.int64).reshape(-1)
+        px, pz = np.asarray(px, np.float64).reshape(-1), np.asarray(pz, np.float64).reshape(-1)
+        s = self.dsrc[polys]
+        t0, nt = self.dto[s], self.dto[s + 1] - self.dto[s]
+        pair = np.repeat(np.arange(len(polys)), nt)
+        tri = np.repeat(t0, nt) + np.arange(nt.sum()) - np.repeat(np.r_[0, np.cumsum(nt)][:-1], nt)
+        a, b, c = (self.dV[self.dT[tri, k].astype(np.int64) + self.dvo[s][pair]].astype(np.float64) for k in range(3))
+        x, z = px[pair], pz[pair]
+        den = (b[:, 2] - c[:, 2]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 2] - c[:, 2])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            l1 = ((b[:, 2] - c[:, 2]) * (x - c[:, 0]) + (c[:, 0] - b[:, 0]) * (z - c[:, 2])) / den
+            l2 = ((c[:, 2] - a[:, 2]) * (x - c[:, 0]) + (a[:, 0] - c[:, 0]) * (z - c[:, 2])) / den
+        l3 = 1 - l1 - l2
+        on = np.flatnonzero((den != 0) & (l1 >= 0) & (l2 >= 0) & (l3 >= 0))
+        first, at = np.unique(pair[on], return_index=True)
+        on = on[at]
+        h = np.full(len(polys), np.nan)
+        h[first] = l1[on] * a[on, 1] + l2[on] * b[on, 1] + l3[on] * c[on, 1]
+        for k in np.flatnonzero(np.isnan(h) & (nt > 0)):
+            V, T = self.detail(int(polys[k]))
             best = None
-            for a, b in ((V[t[0]], V[t[1]]) for t in np.concatenate([T, T[:, [1, 2, 0]]])):
-                ex, ez = b[0] - a[0], b[2] - a[2]
+            for p, q in ((V[t[0]], V[t[1]]) for t in np.concatenate([T, T[:, [1, 2, 0]]])):
+                ex, ez = q[0] - p[0], q[2] - p[2]
                 L = ex * ex + ez * ez
-                t = 0.0 if L == 0 else min(1.0, max(0.0, ((px.flat[k] - a[0]) * ex + (pz.flat[k] - a[2]) * ez) / L))
-                d = (a[0] + t * ex - px.flat[k]) ** 2 + (a[2] + t * ez - pz.flat[k]) ** 2
+                f = 0.0 if L == 0 else min(1.0, max(0.0, ((px[k] - p[0]) * ex + (pz[k] - p[2]) * ez) / L))
+                d = (p[0] + f * ex - px[k]) ** 2 + (p[2] + f * ez - pz[k]) ** 2
                 if best is None or d < best[0]:
-                    best = (d, a[1] + t * (b[1] - a[1]))
-            h.flat[k] = best[1]
+                    best = (d, p[1] + f * (q[1] - p[1]))
+            h[k] = best[1]
         return h
 
     def holding(self, px, pz):
@@ -406,9 +417,8 @@ class Adt:
         # Recast winds its polygons so every cross product of an edge and an inner point is <= 0 here
         inside = np.all(np.where(valid, cr <= 0, True), 2)
         h = np.full(inside.shape, np.nan)
-        for col in np.flatnonzero(inside.any(0)):
-            on = inside[:, col]
-            h[on, col] = self.height(int(cand[col]), px[on], pz[on])
+        pt, col = np.nonzero(inside)
+        h[pt, col] = self.heights(np.asarray(cand)[col], px[pt], pz[pt])
         return inside, h
 
     def nearest(self, px, pz, reach):
