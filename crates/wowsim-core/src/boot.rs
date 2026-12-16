@@ -1,7 +1,15 @@
 //! Eager Companion group, transitive requirements and present optional dependencies.
 use crate::vm::Simulator;
 use mlua::{Error, Function, Lua, LuaSerdeExt, Result, Table};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+struct Addon {
+    dir: PathBuf,
+    toc: Toc,
+}
 #[derive(Default)]
 struct Toc {
     required: Vec<String>,
@@ -33,7 +41,10 @@ fn parse(src: &str) -> Toc {
     t
 }
 
-fn catalog(lua: &Lua, all: &BTreeMap<String, Toc>) -> Result<(Table, Table)> {
+fn catalog<'a>(
+    lua: &Lua,
+    all: impl IntoIterator<Item = (&'a str, &'a Toc)>,
+) -> Result<(Table, Table)> {
     let specs = lua.create_table()?;
     let roots = lua.create_table()?;
     for (name, t) in all {
@@ -41,9 +52,9 @@ fn catalog(lua: &Lua, all: &BTreeMap<String, Toc>) -> Result<(Table, Table)> {
         info.set("meta", lua.to_value(&t.metadata)?)?;
         info.set("requires", lua.to_value(&t.required)?)?;
         info.set("optional", lua.to_value(&t.optional)?)?;
-        specs.set(name.as_str(), info)?;
+        specs.set(name, info)?;
         if t.metadata.get("Group").is_some_and(|g| g == "WowCompanion") {
-            roots.raw_push(name.as_str())?;
+            roots.raw_push(name)?;
         }
     }
     Ok((specs, roots))
@@ -66,14 +77,14 @@ fn prepare(
     Ok(next)
 }
 
-fn load_files(lua: &Lua, root: &Path, name: &str, toc: &Toc) -> Result<()> {
+fn load_files(lua: &Lua, dir: &Path, name: &str, toc: &Toc) -> Result<()> {
     let namespace = lua.create_table()?;
     for file in &toc.files {
         let rel = format!("{name}/{file}");
         if rel == "WowCompanion_Agent/Modules.lua" {
             continue;
         }
-        let path = root.join(&rel);
+        let path = dir.join(file);
         if !path.exists()
             && matches!(
                 rel.as_str(),
@@ -97,17 +108,19 @@ fn load_files(lua: &Lua, root: &Path, name: &str, toc: &Toc) -> Result<()> {
 
 /// Load one TOC without dispatching login events during an offline fold.
 pub fn load_addon(lua: &Lua, root: &Path, name: &str) -> Result<()> {
-    let toc = fs::read_to_string(root.join(name).join(format!("{name}.toc")))?;
-    load_files(lua, root, name, &parse(&toc))
+    let dir = root.join(name);
+    let toc = fs::read_to_string(dir.join(format!("{name}.toc")))?;
+    load_files(lua, &dir, name, &parse(&toc))
 }
 
 impl Simulator {
     pub fn boot(&self, root: &Path) -> Result<Vec<String>> {
-        self.boot_with(root, 3, None)
+        self.boot_with(root, &[], 3, None)
     }
     pub fn boot_with(
         &self,
         root: &Path,
+        extra: &[PathBuf],
         frames: u32,
         fixture: Option<&str>,
     ) -> Result<Vec<String>> {
@@ -117,17 +130,43 @@ impl Simulator {
             let name = dir.file_name().to_string_lossy().into_owned();
             let path = dir.path().join(format!("{name}.toc"));
             if path.is_file() {
-                all.insert(name, parse(&fs::read_to_string(path)?));
+                all.insert(
+                    name,
+                    Addon {
+                        dir: dir.path(),
+                        toc: parse(&fs::read_to_string(path)?),
+                    },
+                );
             }
         }
+        for dir in extra {
+            let name = dir
+                .file_name()
+                .ok_or_else(|| Error::runtime(format!("invalid addon folder {}", dir.display())))?
+                .to_string_lossy()
+                .into_owned();
+            let path = dir.join(format!("{name}.toc"));
+            if !path.is_file() {
+                return Err(Error::runtime(format!("missing TOC {}", path.display())));
+            }
+            if all.contains_key(&name) {
+                return Err(Error::runtime(format!("duplicate addon {name}")));
+            }
+            all.insert(
+                name,
+                Addon {
+                    dir: dir.clone(),
+                    toc: parse(&fs::read_to_string(path)?),
+                },
+            );
+        }
         let lua = &self.lua;
-        let addons = catalog(lua, &all)?;
-        let root = root.to_owned();
+        let addons = catalog(lua, all.iter().map(|(k, v)| (k.as_str(), &v.toc)))?;
         let files = lua.create_function(move |lua, name: String| {
-            let toc = all
+            let addon = all
                 .get(&name)
                 .ok_or_else(|| Error::runtime("unknown addon"))?;
-            load_files(lua, &root, &name, toc)
+            load_files(lua, &addon.dir, &name, &addon.toc)
         })?;
         let dispatch = lua.named_registry_value::<Table>("dispatch")?;
         let next = prepare(lua, addons, files, dispatch.get("event")?)?;
@@ -172,7 +211,12 @@ mod tests {
         end"#,
             )
             .eval()?;
-        let next = prepare(&lua, catalog(&lua, graph)?, files, event);
+        let next = prepare(
+            &lua,
+            catalog(&lua, graph.iter().map(|(k, v)| (k.as_str(), v)))?,
+            files,
+            event,
+        );
         assert_eq!(lua.globals().get::<Table>("log")?.raw_len(), 0);
         let next = next?;
         while next.call::<Option<String>>(())?.is_some() {}

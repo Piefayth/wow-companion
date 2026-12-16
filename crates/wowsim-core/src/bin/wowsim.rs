@@ -20,6 +20,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Session<'a> {
     sim: &'a Simulator,
     root: &'a Path,
+    extra: &'a [PathBuf],
     assets: &'a Assets,
     paint: Renderer<'a>,
     height: u32,
@@ -85,6 +86,13 @@ impl Session<'_> {
         let op = s("op");
         match op {
             "boot" => {
+                if let Some(full) = q["build"].as_str() {
+                    let (version, build) = full
+                        .rsplit_once('.')
+                        .filter(|(v, b)| !v.is_empty() && !b.is_empty())
+                        .ok_or("missing client build")?;
+                    func("SetBuildInfo")?.call::<()>((version, build))?;
+                }
                 let rich = flag("rich");
                 if rich {
                     func("Populate")?.call::<()>(())?;
@@ -98,6 +106,7 @@ impl Session<'_> {
                 let start = Instant::now();
                 let names = sim.boot_with(
                     self.root,
+                    self.extra,
                     q["frames"].as_u64().unwrap_or(3) as u32,
                     rich.then_some(include_str!("../fixtures.lua")),
                 )?;
@@ -250,10 +259,17 @@ fn main() -> Result<()> {
     let root = env::var_os("WOWSIM_ADDONS")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"));
+    let extra: Vec<PathBuf> = env::var_os("WOWSIM_EXTRA_ADDONS")
+        .map(|v| {
+            env::split_paths(&v)
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
     if command == "harvest-archive" {
         return archive::run(&root, args.collect());
     }
-    let sim = pack::load(&root)?;
+    let sim = pack::load(&root, &extra)?;
     sim.lua
         .load(include_str!("../session.lua"))
         .set_name("@session.lua")
@@ -263,6 +279,7 @@ fn main() -> Result<()> {
         sim: &sim,
         assets: &art,
         root: &root,
+        extra: &extra,
         paint: Renderer::new(&art, 1280, 800),
         height: 800,
     };

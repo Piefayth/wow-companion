@@ -10,7 +10,9 @@ function time() return 1797336000+math.floor(GetTime()) end
 GetServerTime=time
 function GetGameTime() return 12,0 end
 function GetLocale() return "enUS" end
-function GetBuildInfo() return "1.60.1","0","",16001 end
+local clientVersion,clientBuild="1.60.1","0"
+function SetBuildInfo(v,b) clientVersion,clientBuild=v,b end
+function GetBuildInfo() return clientVersion,clientBuild,"",16001 end
 function GetScreenWidth() return UIParent:GetWidth() end
 function GetScreenHeight() return UIParent:GetHeight() end
 

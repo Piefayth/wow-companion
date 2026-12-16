@@ -404,3 +404,74 @@ fn setting_controls_step_and_report_changes() -> mlua::Result<()> {
         )
         .exec()
 }
+
+#[test]
+fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> mlua::Result<()> {
+    let addon_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let tmp = std::env::temp_dir().join(format!(
+        "wowsim-extra-{}-{stamp}",
+        std::process::id()
+    ));
+    let archive = tmp.join("Harvest_Archive");
+    std::fs::create_dir_all(&archive)?;
+    std::fs::write(
+        archive.join("Harvest_Archive.toc"),
+        "## Interface: 16001\n## Group: WowCompanion\nArchive.lua\n",
+    )?;
+    std::fs::write(
+        archive.join("Archive.lua"),
+        "HarvestArchiveDB = { format = 20, build = \"71427\" }\n",
+    )?;
+
+    let res = (|| -> mlua::Result<()> {
+        let sim = simulator();
+        let names = sim.boot_with(&addon_root, std::slice::from_ref(&archive), 1, None)?;
+        let arch_pos = names
+            .iter()
+            .position(|n| n == "Harvest_Archive")
+            .expect("Harvest_Archive loaded");
+        let check_pos = names
+            .iter()
+            .position(|n| n == "Harvest_Checklist")
+            .expect("Harvest_Checklist loaded");
+        assert!(
+            arch_pos < check_pos,
+            "Harvest_Archive must load before Harvest_Checklist"
+        );
+        sim.lua
+            .load(
+                r#"
+            assert(C_AddOns.IsAddOnLoaded("Harvest_Archive"))
+            assert(HarvestArchiveDB and HarvestArchiveDB.build == "71427")
+            SetBuildInfo("1.60.1", "71427")
+            local v, b, _, iface = GetBuildInfo()
+            assert(v == "1.60.1" and b == "71427" and iface == 16001)
+        "#,
+            )
+            .exec()?;
+
+        let missing = tmp.join("NoSuchAddon");
+        std::fs::create_dir_all(&missing)?;
+        let err = simulator()
+            .boot_with(&addon_root, &[missing], 1, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("missing TOC"), "{err}");
+
+        let dup = tmp.join("Harvest");
+        std::fs::create_dir_all(&dup)?;
+        std::fs::write(dup.join("Harvest.toc"), "## Interface: 16001\n")?;
+        let err = simulator()
+            .boot_with(&addon_root, &[dup], 1, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("duplicate addon Harvest"), "{err}");
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    res
+}
