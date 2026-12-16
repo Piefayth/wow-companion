@@ -58,6 +58,50 @@ def main():
         assert(not calls)
         TICK(.5)
         assert(calls==1)
+
+        -- Disabled Button still receives OnMouseDown, never OnClick (Blizzard_CustomizationTemplates.lua:110-122).
+        local btn, downs, clicks, sawDown = CreateFrame("Button"), 0, 0, nil
+        btn:SetScript("OnMouseDown", function() downs = downs + 1 end)
+        btn:SetScript("OnClick", function(_, _, down) clicks = clicks + 1; sawDown = down end)
+        btn:Disable()
+        MOUSE_EVENT(btn, "OnMouseDown")
+        MOUSE_EVENT(btn, "OnClick")
+        btn:Click("LeftButton", false)
+        assert(downs == 1 and clicks == 0)
+        btn:Enable()
+        MOUSE_EVENT(btn, "OnClick")
+        assert(clicks == 1 and sawDown == false)
+
+        -- SecureActionButtonTemplate dispatches macros per SecureTemplates.lua:792-826 and checks type/combat.
+        local sec, ran = CreateFrame("Button", nil, nil, "SecureActionButtonTemplate"), 0
+        _G._luagame_sec = function() ran = ran + 1 end
+        sec:SetAttribute("useOnKeyDown", false)
+        sec:SetAttribute("macrotext1", "/run _luagame_sec()")
+        sec:Click("LeftButton", true)
+        sec:Click("LeftButton", false)
+        assert(ran == 0, "macro ran without type1 == 'macro'")
+        sec:SetAttribute("type1", "macro")
+        sec:Click("LeftButton", true)
+        assert(ran == 0, "useOnKeyDown=false ran on down edge")
+        sec:Click("LeftButton", false)
+        assert(ran == 1)
+        MOUSE_EVENT(sec, "OnClick")
+        assert(ran == 2)
+        LOCKDOWN = true
+        assert(not pcall(sec.SetAttribute, sec, "macrotext1", "/run _luagame_sec()"))
+        LOCKDOWN = false
+        _G._luagame_sec = nil
+
+        -- ScrollFrame:UpdateScrollChildRect recomputes scroll range and fires OnScrollRangeChanged.
+        local sf, sc, rangeEvents, lastY = CreateFrame("ScrollFrame"), CreateFrame("Frame"), 0, 0
+        sf:SetSize(200, 100)
+        sc:SetSize(200, 350)
+        sf:SetScript("OnScrollRangeChanged", function(_, _, y) rangeEvents = rangeEvents + 1; lastY = y end)
+        sf:SetScrollChild(sc)
+        assert(sf:GetVerticalScrollRange() == 250 and rangeEvents == 1 and lastY == 250)
+        sc:SetHeight(500)
+        sf:UpdateScrollChildRect()
+        assert(sf:GetVerticalScrollRange() == 400 and rangeEvents == 2 and lastY == 400)
     """)
     luagame.ui().execute("TICK(2) assert(not calls and not GetCurrentKeyBoardFocus())")
     lua.execute("TICK(0) assert(calls==2)")

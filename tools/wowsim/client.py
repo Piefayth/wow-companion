@@ -1103,7 +1103,8 @@ function GetInboxNumItems() return 0, 0 end
 function GetInboxHeaderInfo() return nil end
 function GetInboxItem() return nil end
 function GetInboxText() return nil end
-function InboxItemCanDelete() return true end
+function InboxItemCanDelete() return false end
+function ReturnInboxItem() end
 function GetInboxInvoiceInfo() return nil end
 ATTACHMENTS_MAX_RECEIVE = 12
 ATTACHMENTS_MAX_SEND = 12
@@ -1111,8 +1112,9 @@ function HasSendMailItem() return false end
 function GetSendMailItem() return nil end
 function GetSendMailItemLink() return nil end
 function GetSendMailMoney() return 0 end
+function GetSendMailCOD() return 0 end
 function SetSendMailShowing(on) SIM_SEND_MAIL_SHOWING = on end
-function SetSendMailCOD(copper) SIM_SEND_MAIL_COD = copper end
+function SetSendMailCOD() end
 do
 	local _mailOpening = false
 	C_Mail = {
@@ -3095,6 +3097,9 @@ class WoWSim:
 
     def close_mailbox(self) -> None:
         self.world.mail_open = False
+        self.world.mail_command_pending = False
+        self.world.send_mail_money = 0
+        self.world.send_mail_cod = 0
         g = self.lua.globals()
         if g.MailFrame is not None:
             g.MailFrame.Hide(g.MailFrame)

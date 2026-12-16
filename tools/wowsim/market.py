@@ -456,23 +456,6 @@ function HOVER_ROW(tool, row, on)
 	TRIGGER(b, event)
 	tool:Draw()
 end
-function FrameCreated(f, template)
-	if not template or not template:find("SecureActionButtonTemplate", 1, true) then return end
-	function f:Click(button, down)
-		down = not not down
-		TRIGGER(self, "PreClick", button, down)
-		if down == SecureActionButton_ShouldUseOnKeyDown(self) then
-			for line in tostring(self.attrs.macrotext1 or self.attrs.macrotext or ""):gmatch("[^\n]+") do
-				local run = line:match("^/run (.*)$")
-				local name, edge = line:match("^/click (%S+) LeftButton ?(%S*)$")
-				if run then assert(loadstring(run))()
-				elseif name then _G[name]:Click("LeftButton", edge == "true")
-				else error("a macro line the stand-in cannot run: " .. line) end
-			end
-		end
-		TRIGGER(self, "PostClick", button, down)
-	end
-end
 function TIP(row)
 	if not GameTooltip.shown then return "hidden" end
 	if GameTooltip.owner ~= row then return "not its row's" end
@@ -554,12 +537,6 @@ function FIT(tool, pageWidth)
 	return bad
 end
 GetMouseFoci = function() return { HOVER } end
-KEYDOWN = true
-function SecureActionButton_ShouldUseOnKeyDown(s)
-	local u = s.attrs and s.attrs.useOnKeyDown
-	if u == nil then return KEYDOWN end
-	return u
-end
 function MOUSE(b, seconds)
 	for _, c in ipairs(b.clicks or {}) do if c == "LeftButtonDown" then b:Click("LeftButton", true) end end
 	CLOCK = (CLOCK or 0) + (seconds or 0)

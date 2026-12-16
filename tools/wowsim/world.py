@@ -68,7 +68,9 @@ class MailEntry:
     days_left: float = 29.5
     body: str = ""
     was_read: bool = False
+    was_returned: bool = False
     is_invoice: bool = False
+    is_gm: bool = False
     items: List[MailItem] = field(default_factory=list)
 
 
@@ -338,14 +340,20 @@ function GetInboxHeaderInfo(idx) return W.mail_header(idx) end
 function GetInboxItem(idx, attach) return W.mail_item(idx, attach) end
 function GetInboxItemLink(idx, attach) return W.mail_item_link(idx, attach) end
 function GetInboxText(idx) return W.mail_text(idx) end
+function InboxItemCanDelete(idx) return W.mail_can_delete(idx) end
 function TakeInboxItem(idx, attach) return W.mail_take_item(idx, attach) end
 function TakeInboxMoney(idx) return W.mail_take_money(idx) end
 function DeleteInboxItem(idx) return W.mail_delete(idx) end
+function ReturnInboxItem(idx) return W.mail_return(idx) end
 function SendMail(target, subject, body) return W.mail_send(target, subject, body) end
 function HasNewMail() return W.mail_has_new() end
 function CheckInbox() return W.mail_check() end
 function ClearSendMail() return W.mail_clear_send() end
 function SetSendMailMoney(copper) return W.mail_set_send_money(copper) end
+function GetSendMailMoney() return W.mail_get_send_money() end
+function SetSendMailCOD(copper) return W.mail_set_send_cod(copper) end
+function GetSendMailCOD() return W.mail_get_send_cod() end
+C_Mail.IsCommandPending = function() return W.mail_command_pending() end
 
 -- Merchant
 function GetMerchantNumItems() return W.merchant_num_items() end
@@ -445,8 +453,11 @@ class WorldState:
         self.mail_open: bool = False
         self.inbox: List[MailEntry] = []
         self.sent_mail: List[Dict[str, Any]] = []
+        self.returned_mail: List[MailEntry] = []
         self.mail_next_id: int = 1
         self.send_mail_money: int = 0
+        self.send_mail_cod: int = 0
+        self.mail_command_pending: bool = False
         self.has_new_mail: bool = False
 
         self.merchant_open: bool = False
@@ -937,8 +948,25 @@ class WorldState:
                     icon = idef.icon
             return (
                 icon, icon, m.sender, m.subject, m.money, m.cod, m.days_left,
-                len(m.items), m.was_read, False, False, True, False,
+                len(m.items), m.was_read, m.was_returned, False,
+                not m.is_gm and not m.is_invoice, m.is_gm,
             )
+
+        def mail_can_delete(idx: int) -> bool:
+            i = int(idx) - 1
+            if not (0 <= i < len(self.inbox)):
+                return False
+            m = self.inbox[i]
+            # MailFrame.lua:399-403,1049-1053,1114-1127: player mail carrying money,
+            # items, or COD is returned rather than deleted until already returned.
+            returnable = (
+                not m.is_gm
+                and not m.is_invoice
+                and not m.was_returned
+                and bool(m.sender)
+                and (m.cod > 0 or m.money > 0 or len(m.items) > 0)
+            )
+            return not returnable
 
         def mail_item(idx: int, attach: int) -> Any:
             i, ai = int(idx) - 1, int(attach) - 1
@@ -970,19 +998,61 @@ class WorldState:
             i, ai = int(idx) - 1, int(attach) - 1
             if not (0 <= i < len(self.inbox)) or not (0 <= ai < len(self.inbox[i].items)):
                 return
-            mi = self.inbox[i].items.pop(ai)
+            m = self.inbox[i]
+            if m.cod > 0:
+                if m.cod > self.money:
+                    return
+                self.money -= m.cod
+                m.cod = 0
+                self._fire("PLAYER_MONEY")
+            mi = m.items.pop(ai)
             self.add_bag_item(mi.item_id, mi.count)
             self._fire("MAIL_INBOX_UPDATE")
 
-        def mail_delete(idx: int) -> None:
-            self._check_hw("DeleteInboxItem")
-            if self.mail_open and 1 <= idx <= len(self.inbox):
-                self.inbox.pop(int(idx) - 1)
+        def _mail_remove(idx: int, returning: bool) -> None:
+            # api-surface.tsv:6238,9957: DeleteInboxItem and ReturnInboxItem are `change`,
+            # not hardware-event protected. Complete asynchronously with C_Mail.IsCommandPending()
+            # and CLOSE_INBOX_ITEM + MAIL_INBOX_UPDATE (MailFrame.lua:158-162,1685).
+            i = int(idx) - 1
+            if not self.mail_open or self.mail_command_pending or not (0 <= i < len(self.inbox)):
+                return
+            if mail_can_delete(idx) == returning:
+                return
+            target = self.inbox[i]
+            self.mail_command_pending = True
+
+            def _complete() -> None:
+                self.mail_command_pending = False
+                if not self.mail_open or target not in self.inbox:
+                    return
+                pos = self.inbox.index(target)
+                self.inbox.pop(pos)
+                if returning:
+                    self.returned_mail.append(target)
+                self._fire("CLOSE_INBOX_ITEM", pos + 1)
                 self._fire("MAIL_INBOX_UPDATE")
+            _schedule_lua(_complete)
+
+        def mail_delete(idx: int) -> None:
+            _mail_remove(idx, returning=False)
+
+        def mail_return(idx: int) -> None:
+            _mail_remove(idx, returning=True)
+
+        def mail_set_send_cod(copper: int) -> None:
+            # api-surface.tsv:10272: SetSendMailCOD is hardware-event protected.
+            self._check_hw("SetSendMailCOD")
+            self.send_mail_cod = max(0, int(copper or 0))
+            if self.send_mail_cod > 0:
+                self.send_mail_money = 0
+
+        def mail_clear_send() -> None:
+            self.send_mail_money = 0
+            self.send_mail_cod = 0
 
         def mail_send(target: str, subject: str, body: str = "") -> None:
             self._check_hw("SendMail")
-            cost = 30 + self.send_mail_money
+            cost = 30 + (0 if self.send_mail_cod > 0 else self.send_mail_money)
             if cost <= self.money:
                 self.money -= cost
             self.sent_mail.append({
@@ -990,8 +1060,10 @@ class WorldState:
                 "subject": str(subject),
                 "body": str(body or ""),
                 "money": self.send_mail_money,
+                "cod": self.send_mail_cod,
             })
             self.send_mail_money = 0
+            self.send_mail_cod = 0
             self._fire("PLAYER_MONEY")
             self._fire("MAIL_SEND_SUCCESS")
 
@@ -1148,17 +1220,23 @@ class WorldState:
             "ah_query_bids_modern": ah_query_bids_modern,
             "mail_num_items": lambda: (len(self.inbox), len(self.inbox)),
             "mail_header": mail_header,
+            "mail_can_delete": mail_can_delete,
             "mail_item": mail_item,
             "mail_item_link": lambda idx, attach: (self.items[self.inbox[int(idx)-1].items[int(attach)-1].item_id].link() if (1 <= int(idx) <= len(self.inbox) and 1 <= int(attach) <= len(self.inbox[int(idx)-1].items) and self.inbox[int(idx)-1].items[int(attach)-1].item_id in self.items) else None),
             "mail_text": lambda idx: (self.inbox[int(idx)-1].body, None, None, False, False) if 1 <= int(idx) <= len(self.inbox) else None,
             "mail_take_item": mail_take_item,
             "mail_take_money": mail_take_money,
             "mail_delete": mail_delete,
+            "mail_return": mail_return,
             "mail_send": mail_send,
             "mail_has_new": lambda: self.has_new_mail,
             "mail_check": lambda: self._fire("MAIL_INBOX_UPDATE") if self.mail_open else None,
-            "mail_clear_send": lambda: setattr(self, "send_mail_money", 0),
-            "mail_set_send_money": lambda c: setattr(self, "send_mail_money", int(c or 0)),
+            "mail_clear_send": mail_clear_send,
+            "mail_set_send_money": lambda c: setattr(self, "send_mail_money", max(0, int(c or 0))),
+            "mail_get_send_money": lambda: self.send_mail_money,
+            "mail_set_send_cod": mail_set_send_cod,
+            "mail_get_send_cod": lambda: self.send_mail_cod,
+            "mail_command_pending": lambda: self.mail_command_pending,
             "merchant_num_items": lambda: len(self.merchant_items),
             "merchant_item_info": lambda idx: (
                 self.items[self.merchant_items[int(idx)-1].item_id].name if self.merchant_items[int(idx)-1].item_id in self.items else f"Item {self.merchant_items[int(idx)-1].item_id}",
