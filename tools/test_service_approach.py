@@ -178,7 +178,32 @@ for i=1,200 do
 end
 """
 
+STORE = """
+local C=HarvestChecklist
+local mailbox={windows={mailInfo=true},points={[1451]={{x=517,y=379}}}}
+C.Claims={Object=function(id) return id==180451 and mailbox or nil end,Npc=function() end}
+C.Book={Facts=function() return {} end,Apart=function() return {} end,RecordKinds=function() return {} end}
+C.Game={MapOrigin=function() return 1,100,200 end}
+C.Map=function() return {w=1000,h=1000} end
+local function noop() end
+C.BookFormat,C.BookIndex,C.LoadLog,C.Fused={},{install=noop,subscribe=noop},{},{Header=noop}
+C.OnRecord,C.ReadWatched,C.OnNpcChanged,C.Kept,C.OnSeen,C.OnReset,WC.KeptEvents=noop,noop,noop,noop,noop,noop,noop
+WC.Module=function() return {On=noop} end
+assert(loadfile(...))()
+local Store=C.BookStore
+-- An object's reports are its visits, for the service asked of it; none without one.
+local v=assert(Store.visits({object=180451},1451,"mailbox"))
+assert(#v==1 and v[1].c==1 and v[1].x==100-379 and v[1].y==200-517 and not v[1].z)
+assert(not Store.visits({object=180451},1451))
+"""
+
+
 def main():
+    store = plan_replay.runtime(60)
+    for name in ("Harvest_Checklist/Grid", "Harvest_Checklist/Places"):
+        store.execute(Path(plan_replay.ADDON, name + ".lua").read_text(encoding="utf8"))
+    store.execute(STORE, str(Path(plan_replay.ADDON, "Harvest_Checklist/BookStore.lua")))
+    print("An object's reported positions are its service visits")
     lua = plan_replay.runtime(60)
     lua.execute("Harvest={}")
     for name in ("Harvest/Model", "Harvest_Checklist/Grid", "Harvest_Checklist/Sources",

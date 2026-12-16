@@ -390,14 +390,12 @@ local function offers(v,k)
 	return k == v.service or v.node and k == "taxiNode" or v.services and v.services[k]
 		or k == "repair" and v.service == "merchant" and v.repair
 end
--- Only actual reported service positions, never a kill, reference or
--- inferred centre. These are 2D pins; they confer no height or arrival.
+-- A claim's reported positions on a map, never a kill, reference or inferred
+-- centre: asked only of a service's (BookStore.visits). These are 2D pins;
+-- they confer no height or arrival.
 function T.Visits(claim, map, inst, top, left, m)
 	local points = claim and claim.points[map]
 	if not (points and inst and top and left and m) then return end
-	local v = claim.windows
-	if not (v.mailInfo or v.banker or v.characterBanker or v.accountBanker or v.auctioneer or v.binder
-		or v.stableMaster or v.trainer or v.merchant or v.taxiNode) then return end
 	local visits = {}
 	for i,p in ipairs(points) do
 		visits[i] = {c=inst,x=top-p.y*m.h/1000,y=left-p.x*m.w/1000,span=T.WINDOW}
