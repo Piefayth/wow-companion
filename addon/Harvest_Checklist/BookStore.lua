@@ -1399,9 +1399,8 @@ L.reader("zones", { words = "Counting the zones",
 	pending = function(ent) return needsCounts(ent.place) and Store.mapsReady() and not FX.isZonesCaught() end,
 	progress = function() return FX.countProgress() end,
 	work = function() return FX.countWork(spent, pace, Store.claimsDone) end })
--- Publish provenance changes too: an identical spelling can newly be targetable.
+-- Creatures already invalidated tooltip consumers when the update arrived.
 function Store.npcChanged(id)
-	Fmt.arrived("npcs", id)
 	local e=Store.entry("npc",id)
 	if not e then return end
 	Store.dirty("list", keyOf(e))

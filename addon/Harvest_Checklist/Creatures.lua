@@ -20,11 +20,18 @@ end
 local index = state.index or { records = {}, instances = {}, waiting = {}, indexed = {},
 	revision = 0, scheduled = 0, cursor = 1, remaining = 0, limit = 0 }
 state.index = index
-index.versions = index.versions or {}
-local changes = index.changes or 0
-local records, instances, waiting, indexed, versions = index.records, index.instances, index.waiting, index.indexed, index.versions
+local records, instances, waiting, indexed = index.records, index.instances, index.waiting, index.indexed
 function C.OnNpcChanged(fn) state.changed = fn end
 local refresh
+-- A queued tooltip starts at true. Stamp it once, when a version reader
+-- observes the invalidation or a refresh first delivers changed text.
+local function stamp(r)
+	if waiting[r] == true then
+		index.changes = (index.changes or 0) + 1
+		r.version = (r.version or 1) + 1
+		waiting[r] = r.version
+	end
+end
 -- Without a handle the game cannot identify a late tooltip. Keep only these
 -- incomplete reads in a FIFO; one retry per five seconds, not a sweep.
 local function retry()
@@ -35,13 +42,11 @@ local function retry()
 	if r then waiting[r]=true; WC.Background(refresh) end
 end
 local function read(r)
-	local seen=r.revision~=nil
 	local n,t,h,complete=R.CreatureIdentity(r.id)
-	local changed=n~=r.name or t~=r.title
+	local changed=r.revision~=nil and (n~=r.name or t~=r.title)
 	if r.handle then instances[r.handle]=nil end
 	if h then instances[h]=r end
 	r.name,r.title,r.handle,r.revision,r.complete=n,t,h,index.revision,complete
-	waiting[r]=nil
 	if r==index.head or r.prev then
 		if r.prev then r.prev.after=r.after else index.head=r.after end
 		if r.after then r.after.prev=r.prev else index.tail=r.prev end
@@ -52,11 +57,9 @@ local function read(r)
 		r.prev,index.tail=index.tail,r
 	end
 	if index.head and not index.due then index.due=GetTime()+5; C_Timer.After(5,retry) end
-	if seen and changed then
-		versions[r.id] = (versions[r.id] or 0) + 2
-		changes = changes + 1; index.changes = changes
-		if state.changed then state.changed(r.id) end
-	end
+	if changed then stamp(r) end
+	waiting[r]=nil
+	if changed and state.changed then state.changed(r.id) end
 end
 local function record(id)
 	local r=records[id]
@@ -117,27 +120,15 @@ function C.NpcTitle(id) return record(id).title end
 -- how many times the game has said every tooltip it sent may have changed (a title read before then is
 -- read again when next asked)
 function C.NpcRevision() return index.revision end
--- Any NPC tooltip invalidation or materialized change (global or handle/unit-specific).
 function C.NpcChangeRevision()
-	for r, v in pairs(waiting) do
-		if v == true then
-			waiting[r] = 1
-			versions[r.id] = (versions[r.id] or 0) + 1
-			changes = changes + 1; index.changes = changes
-		end
-	end
-	return index.revision + changes
+	for r in pairs(waiting) do stamp(r) end
+	return index.revision + (index.changes or 0)
 end
--- Per-NPC monotonic version covering initial reads, materialized changes, global
--- tooltip invalidations, and queued handle/unit refreshes without reading.
+-- An unseen NPC has no local revision. Its first read creates revision one.
 function C.NpcVersion(id)
 	local r = records[id]
-	if r and waiting[r] == true then
-		waiting[r] = 1
-		versions[id] = (versions[id] or 0) + 1
-		changes = changes + 1; index.changes = changes
-	end
-	return index.revision + (versions[id] or 0) + ((r and (r.name ~= nil or r.title ~= nil)) and 1 or 0)
+	if r then stamp(r) end
+	return index.revision + (r and (r.version or 1) or 0)
 end
 -- Search subscribes only rows it indexes, not the rest of the packed bestiary.
 function C.NpcFields(id,claim)
