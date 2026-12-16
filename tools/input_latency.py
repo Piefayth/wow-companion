@@ -11,7 +11,7 @@ archive of the base addon with the same simulator, fixtures and probe. Any incre
 does a screen still changing at the end of OBSERVE. Only the base measurements are cached.
 
 Each scenario boots a fresh native process. Open the screen with Navigate, wait SETTLE frames
-after navigation and each setup input, then press a WCWin* binding button or click or wheel at
+after navigation and each setup input, then press a WCWin* binding button, type, click or wheel at
 a frame's centre. Repeat in that session for warm. The VM counts every instruction, including
 in coroutines. Frame budgets use a fixed instruction clock. Wall time is diagnostic only.
 
@@ -52,6 +52,10 @@ def pad(button, hold=0.0):
     return {"op": "pad", "button": button, "hold_s": hold}
 
 
+def key(name):
+    return {"op": "key", "key": name}
+
+
 def click(target, button="LeftButton"):
     return {"op": "click", "target": target, "button": button}
 
@@ -71,6 +75,48 @@ MAIL_ERRAND = """
 assert(WC.Errands.Add({text="Collect auction sales", done={collected={source="auction"}},
     place={map=1454, x=74, y=29, name="Valley of Honor Mailbox"}}))
 """
+
+KEYBOARD = "SimpleControllerKeyboard = {}"
+
+# The Counter walk's 7,001 named bolts and the rich session's leather give
+# Trade Goods two distinct shelves. The auctioneer belongs to the player's faction.
+HOUSE = KEYBOARD + """
+FIRE("AUCTION_HOUSE_CLOSED")
+local exists = UnitExists
+function UnitExists(unit) return unit == "npc" or exists(unit) end
+C_PlayerInfo = {CanUseItem = function() return true end}
+local items, names = {}, {}
+for id = 100000, 107000 do
+    items[id] = "5,500,2;10,1100,2;20,2400,1"
+    names[id] = "Bolt of Cloth " .. id
+end
+local info = C_Item.GetItemInfo
+function C_Item.GetItemInfo(id)
+    if names[id] then
+        return names[id], "item:" .. id, 1, 1, 1, "Trade Goods", "Other", 20, "", 134400, 1
+    end
+    return info(id)
+end
+items[8170] = WC.Market.Latest("Horde").items[8170]
+table.insert(WowCompanionMarketDB.scans, {house="Horde", taken=time(), items=items})
+FIRE("AUCTION_HOUSE_SHOW")
+"""
+SALES = HOUSE + """
+local h = WowCompanionMarketDB.history.Horde
+local a, b = h.times[#h.times - 1], h.times[#h.times]
+local sales = ("%d,100,,0,10,0;%d,100,100:5,10,10,%d"):format(a, b, b - a)
+for id in pairs(names) do h.items[id] = sales end
+"""
+FULL_BAG = HOUSE + """
+local slots = C_Container.GetContainerNumSlots
+local extra = 120
+function C_Container.GetContainerNumSlots(bag) return slots(bag) + (bag == 0 and extra or 0) end
+for id = 100001, 100000 + extra do AddBagItem(id, 5) end
+"""
+SHELVES = [pad("DOWN"), pad("CROSS")]
+TRADE_GOODS = SHELVES + [pad("DOWN")] * 4 + [pad("CROSS")]
+CLOTH = TRADE_GOODS + [pad("CROSS")]
+SEARCH = [pad("CROSS"), key("BACKSPACE")]
 
 # id: (mode, screen, setup ops, input ops, optional fixture Lua run once before cold)
 SCENARIOS = {
@@ -103,6 +149,23 @@ SCENARIOS = {
     "mouse.row.compendium-zone": ("mouse", "compendium:zone", [], [click(ROW % 2)]),
     "mouse.row.counter-front": ("mouse", "counter:front", [], [click(ROW % 1)]),
     "mouse.row.errands-front": ("mouse", "errands:front", [], [click(ROW % 1)]),
+    "house.counter": ("controller", "compendium:home", [], [pad("R1")], FULL_BAG),
+    "house.sell": ("controller", "counter:front", [pad("DOWN")], [pad("CROSS")], HOUSE),
+    "house.sell.next": ("controller", "counter:sell", [pad("DOWN")], [pad("DOWN")], FULL_BAG),
+    "house.buy": ("controller", "counter:front", [pad("DOWN")] * 4, [pad("CROSS")], HOUSE),
+    "house.search": ("controller", "counter:buy", SEARCH, [key("b")], HOUSE),
+    "house.search.mouse": ("mouse", "counter:buy", [click(ROW % 1), key("BACKSPACE")], [key("b")], HOUSE),
+    "house.shelves": ("controller", "counter:buy", [pad("DOWN")], [pad("CROSS")], HOUSE),
+    "house.sold": ("controller", "counter:buy", [pad("DOWN")] * 3, [pad("CROSS")], SALES),
+    "house.trade-goods": ("controller", "counter:buy", TRADE_GOODS[:-1], [pad("CROSS")], HOUSE),
+    "house.cloth": ("controller", "counter:buy", TRADE_GOODS, [pad("CROSS")], HOUSE),
+    "house.item": ("controller", "counter:buy", TRADE_GOODS + [pad("DOWN"), pad("CROSS")], [pad("CROSS")], HOUSE),
+    "house.last": ("controller", "counter:buy", CLOTH + [
+        "local t = WC.AuctionBuying.Tool() t:Move(#t.items - 2)"], [pad("DOWN")], HOUSE),
+    "spells.filter": ("controller", "compendium:spells", [pad("CROSS"), key("ESCAPE")], [pad("RIGHT")], KEYBOARD),
+    "spells.search": ("controller", "compendium:spells", SEARCH, [key("f")], KEYBOARD),
+    "home.search": ("mouse", "compendium:home", [click(ROW % 1), key("ESCAPE"), click(ROW % 1),
+        *map(key, "firebal")], [key("l")]),
 }
 
 # setup helpers the scenarios' targets name; never measured
@@ -176,8 +239,8 @@ class Sim:
         return x * scale, self.height - y * scale
 
     def run(self, op):
-        if op["op"] == "pad":
-            self.s.call("pad", button=op["button"], hold_s=op["hold_s"])
+        if op["op"] in ("pad", "key"):
+            self.s.call(**op)
         elif op["op"] == "click":
             x, y = self.centre(op["target"])
             self.s.call("mouse", action="click", x=x, y=y, button=op["button"])
@@ -193,7 +256,10 @@ class Sim:
         self.s.call("goto", screen=screen)
         self.s.tick(frames=SETTLE)
         for op in setup:
-            self.run(op)
+            if isinstance(op, str):
+                self.s.script(op)
+            else:
+                self.run(op)
             self.s.tick(frames=SETTLE)
         # what the boot or the setup said is not the input's
         self.s.script("Diagnostics(true)")
