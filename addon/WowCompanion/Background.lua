@@ -26,10 +26,20 @@ function WC.Input()
 	K.input = true
 	wake()
 end
--- Run repeats before deciding whether this frame can serve the queues.
-function WC.RepeatInput(fn)
-	K.repeatInput = fn
-	if fn then wake() end
+function WC.InputHandler(fn)
+	return function(...)
+		WC.Input()
+		return fn(...)
+	end
+end
+-- Only the focused control can repeat. Its predecessor may release later.
+function WC.RepeatInput(fn, held)
+	if held then
+		K.repeatInput = fn
+		wake()
+	elseif K.repeatInput == fn then
+		K.repeatInput = nil
+	end
 end
 local function problem(fn, err)
 	WC.Problem(("Background work stopped (%s): %s"):format(K.names[fn], tostring(err)))

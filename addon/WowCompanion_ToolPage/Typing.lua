@@ -47,7 +47,7 @@ for i, box in ipairs({ K.line, K.area }) do
 		K.typing.change((self:GetText() or ""):match("^%s*(.-)%s*$"))
 		K.typing.tool:Later()
 	end)
-	box:SetScript("OnEscapePressed", function(self) if K.typing and K.typing.box == self then letGo() end end)
+	box:SetScript("OnEscapePressed", WC.InputHandler(function(self) if K.typing and K.typing.box == self then letGo() end end))
 	WC.KeptHook(K, "focusLost" .. i, box, "OnEditFocusLost", function(self) if K.typing and K.typing.box == self then letGo() end end)
 	-- the box lives while its row does
 	box:SetScript("OnUpdate", function(self)
@@ -58,8 +58,9 @@ for i, box in ipairs({ K.line, K.area }) do
 	box:SetScript("OnEvent", function() letGo() end)
 end
 -- Enter lets the line go; in an area it is a new line. Tab moves on where the line says where to
-K.line:SetScript("OnEnterPressed", letGo)
+K.line:SetScript("OnEnterPressed", WC.InputHandler(letGo))
 K.line:SetScript("OnTabPressed", function(self)
+	WC.Input()
 	local t = K.typing
 	if not (t and t.box == self and t.tab) then return end
 	local tab = t.tab

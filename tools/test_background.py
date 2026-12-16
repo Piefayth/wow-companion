@@ -152,11 +152,15 @@ assert(#steps == 4 and WC.WorkStats.frames == frames+1)
 FIGHT=false
 -- Repeats dispatch ahead of the slice, including on consecutive frames.
 local repeats = 0
-WC.RepeatInput(function()
+local function repeatKey()
 	repeats = repeats+1
 	WC.Input()
-	if repeats == 2 then WC.RepeatInput(nil) end
-end)
+	if repeats == 2 then WC.RepeatInput(repeatKey, false) end
+end
+local function previous() error("previous control still repeating") end
+WC.RepeatInput(previous, true)
+WC.RepeatInput(repeatKey, true)
+WC.RepeatInput(previous, false)
 WC.Background(log("resumed"))
 frame(); frame()
 assert(repeats == 2 and #steps == 4)

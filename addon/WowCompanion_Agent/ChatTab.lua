@@ -326,11 +326,16 @@ local function fillChat(p, frame)
 		eb:SetScript("OnEditFocusGained", paintHint)
 		eb:SetScript("OnEditFocusLost", paintHint)
 		local revision = 0
-		eb:SetScript("OnTextChanged", function(_, userInput) if userInput then WC.Input() end revision = revision + 1; paintHint() end)
-		eb:SetScript("OnEscapePressed", eb.ClearFocus)
-		eb:SetScript("OnTabPressed", function() stepConversation(IsShiftKeyDown() and -1 or 1) end)
+		eb:SetScript("OnTextChanged", function(_, userInput)
+			if userInput then WC.Input() end
+			revision = revision + 1
+			paintHint()
+		end)
+		eb:SetScript("OnEscapePressed", WC.InputHandler(eb.ClearFocus))
+		eb:SetScript("OnTabPressed", WC.InputHandler(function() stepConversation(IsShiftKeyDown() and -1 or 1) end))
 		local sending, history = {}, nil
 		eb:SetScript("OnEnterPressed", function(self)
+			WC.Input()
 			local sentRevision = revision
 			local text = strtrim(self:GetText())
 			if text == "" or not WC.Conversations.Index(slot) then return end

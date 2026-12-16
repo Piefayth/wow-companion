@@ -107,7 +107,7 @@ end
 
 local repeatHeld
 local function repeats()
-	WC.RepeatInput((K.scrolling or K.moving) and repeatHeld or nil)
+	WC.RepeatInput(repeatHeld, K.scrolling or K.moving)
 end
 
 local function clearHeld(keepShoulder)
@@ -279,12 +279,6 @@ local TRI_COMBAT_SNIPPET = [[
 	end
 ]]
 
-local function input(fn)
-	return function(...)
-		WC.Input()
-		return fn(...)
-	end
-end
 local function secureClickBtn(name, clicks, fn)
 	local b = _G[name]
 	if not b then
@@ -296,7 +290,7 @@ local function secureClickBtn(name, clicks, fn)
 	else
 		b:RegisterForClicks("AnyDown")
 	end
-	WC.KeptHook(K, name .. "Click", b, "OnClick", input(fn))
+	WC.KeptHook(K, name .. "Click", b, "OnClick", WC.InputHandler(fn))
 	return b
 end
 
@@ -371,7 +365,7 @@ end
 local function vertical(name, dy)
 	local b = _G[name] or CreateFrame("Button", name, UIParent)
 	b:RegisterForClicks("AnyDown", "AnyUp")
-	b:SetScript("OnClick", input(dirHandler(0, dy)))
+	b:SetScript("OnClick", WC.InputHandler(dirHandler(0, dy)))
 end
 vertical("WCWinUp", -1)
 vertical("WCWinDown", 1)

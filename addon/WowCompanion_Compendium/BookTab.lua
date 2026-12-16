@@ -686,8 +686,8 @@ Editor.box:SetScript("OnTextChanged", function(self, userInput)
 	Editor.target.set(self:GetText())
 	draw()
 end)
-Editor.box:SetScript("OnEnterPressed", function() Editor.done(true) end)
-Editor.box:SetScript("OnEscapePressed", function() Editor.done(false) end)
+Editor.box:SetScript("OnEnterPressed", WC.InputHandler(function() Editor.done(true) end))
+Editor.box:SetScript("OnEscapePressed", WC.InputHandler(function() Editor.done(false) end))
 WC.KeptHook(UI, "findFocus", Editor.box, "OnEditFocusLost", function() Editor.done(true) end)
 -- the box lives while its row does: the row gone from the screen (the window closed, another tab
 -- or place, the row repainted as another thing) lets it go, the words kept; asked each frame the

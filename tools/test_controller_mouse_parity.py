@@ -52,6 +52,7 @@ def test_rename_and_bind_combat():
         }
         TEST_WIN = win
     """)
+    lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(LINK, "Conversations.lua"), encoding="utf-8").read())
     lua.execute("WC.Conversations.Rename = function() RENAMED = RENAMED + 1 end")
     lua.execute(open(os.path.join(WINDOW_ADDON, "WindowStore.lua"), encoding="utf-8").read())
@@ -66,6 +67,14 @@ def test_rename_and_bind_combat():
         assert(WowCompanionRenameBox:IsShown() and WowCompanionRenameBox:HasFocus())
         assert(WowCompanionRenameBox.events.PLAYER_REGEN_DISABLED)
         WowCompanionRenameBox:SetText("NewName")
+        local runner = WC.Kept("Background").runner
+        local typed = WowCompanionRenameBox.hooks.OnTextChanged[1]
+        typed(WowCompanionRenameBox, false)
+        assert(not runner:IsShown())
+        typed(WowCompanionRenameBox, true)
+        assert(runner:IsShown())
+        runner.scripts.OnUpdate(runner, 0.02)
+        assert(not runner:IsShown())
         WowCompanionRenameBox.scripts.OnEvent(WowCompanionRenameBox, "PLAYER_REGEN_DISABLED")
         assert(not WowCompanionRenameBox:IsShown() and not WowCompanionRenameBox:HasFocus() and RENAMED == 0)
         InCombatLockdown = function() return true end
