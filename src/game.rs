@@ -22,21 +22,21 @@ static GAME: Mutex<Observation> = Mutex::new(Observation { identity: None, proce
 
 /// A window count misses loading clients. A cached handle misses a second client.
 pub(crate) fn identity(addons: &Path) -> Identity {
-    observe(addons, Process::matching("Wow.exe").as_deref().ok())
+    observe(&GAME, Process::matching("Wow.exe").as_deref().ok(), |p| verify(addons, p))
 }
 
-fn observe(addons: &Path, ids: Option<&[u32]>) -> Identity {
+fn observe(cache: &Mutex<Observation>, ids: Option<&[u32]>, verify: impl FnOnce(&Process) -> Option<Identity>) -> Identity {
     let mut process = None;
     let identity = match ids {
         None => Identity::Unknown,
         Some([]) => Identity::None,
         Some([pid]) => {
             process = Process::open(*pid);
-            process.as_ref().and_then(|p| verify(addons, p)).unwrap_or(Identity::Unknown)
+            process.as_ref().and_then(verify).unwrap_or(Identity::Unknown)
         }
         Some(_) => Identity::Multiple,
     };
-    *GAME.lock().unwrap_or_else(|p| p.into_inner()) = Observation { identity: Some(identity), process };
+    *cache.lock().unwrap_or_else(|p| p.into_inner()) = Observation { identity: Some(identity), process };
     identity
 }
 
@@ -94,7 +94,7 @@ pub(crate) fn running() -> bool {
 /// Count only windowed clients for the warning, checking all clients for Mail.
 pub(crate) fn clients(addons: &Path) -> usize {
     let ids = Process::matching("Wow.exe");
-    observe(addons, ids.as_deref().ok());
+    observe(&GAME, ids.as_deref().ok(), |p| verify(addons, p));
     wow_companion_settings::platform::windowed_count(&ids.unwrap_or_default())
 }
 
@@ -111,6 +111,17 @@ pub(crate) fn modified_millis(path: &Path) -> Option<u128> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_verification_never_holds_the_handle_cache() {
+        let cache = Mutex::new(Observation::default());
+        let pid = std::process::id();
+        let seen = observe(&cache, Some(&[pid]), |process| {
+            assert!(cache.try_lock().is_ok());
+            Some(Identity::Single { pid, created: process.started() })
+        });
+        assert!(matches!(seen, Identity::Single { .. }));
+    }
 
     #[test]
     fn the_launcher_must_identify_one_supported_forever_build() {
