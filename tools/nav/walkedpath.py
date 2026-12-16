@@ -13,23 +13,29 @@ import gamedata  # noqa: E402
 import harvest  # noqa: E402
 
 
-def points(map_id):
+def regions():
+    """Single whole-map assignments, keyed by UI map."""
     regions = {}
     for ui, rows in gamedata.by(gamedata.table("UiMapAssignment"), "UiMapID").items():
         a = rows[0]
         whole = [float(a[k]) for k in ("UiMin_0", "UiMin_1", "UiMax_0", "UiMax_1")] == [0, 0, 1, 1]
-        if len(rows) == 1 and whole and int(a["MapID"]) == map_id:
-            regions[int(ui)] = [float(a["Region_%d" % i]) for i in range(6)]
-    out = []
-    for rec in harvest.read():
-        r = regions.get(rec.get("map")) if rec["kind"] == "at" else None
-        if r is None or rec.get("as") or rec.get("x") is None:
-            continue
-        wide, tall = r[4] - r[1], r[3] - r[0]
-        x = r[3] - rec["y"] / 1000.0 * tall
-        y = r[4] - rec["x"] / 1000.0 * wide
-        out.append((x, y, rec.get("z"), max(wide, tall) / 2000.0 * 1.5))
-    return out
+        if len(rows) == 1 and whole:
+            regions[int(ui)] = (int(a["MapID"]), [float(a["Region_%d" % i]) for i in range(6)])
+    return regions
+
+
+def ground(maps, rec):
+    if rec.get("map") not in maps or rec.get("as") or rec.get("x") is None or rec.get("y") is None:
+        return
+    c, r = maps[rec["map"]]
+    wide, tall = r[4] - r[1], r[3] - r[0]
+    return c, r[3] - rec["y"] / 1000.0 * tall, r[4] - rec["x"] / 1000.0 * wide, rec.get("z"), max(wide, tall) / 2000.0 * 1.5
+
+
+def points(map_id):
+    maps = regions()
+    return [p[1:] for rec in harvest.read() if rec["kind"] == "at"
+            and (p := ground(maps, rec)) and p[0] == map_id]
 
 
 if __name__ == "__main__":
