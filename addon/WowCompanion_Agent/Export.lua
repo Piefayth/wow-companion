@@ -372,6 +372,9 @@ section("skills", function(line, part)
 				if info and not info.isHeader and info.name then
 					any = true
 					local lid = info.skillLineID
+					if type(info.rank) ~= "number" or type(info.maxRank) ~= "number" or not lid then
+						complete = false
+					end
 					line(("%s%s %s/%s"):format(info.name, lid and (" (" .. tostring(lid) .. ")") or "",
 						tostring(info.rank), tostring(info.maxRank)))
 				end

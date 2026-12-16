@@ -256,8 +256,9 @@ pub(crate) fn parse_layout(text: &str, build: &str) -> Option<Vec<LayoutField>> 
     None
 }
 
-/// Read a table's `.dbd` text from cache (or fetch from GitHub WoWDBDefs at `DBD_COMMIT`).
-pub(crate) fn dbd_text(name: &str) -> io::Result<String> {
+/// Ensure a table's `.dbd` file is cached (fetching from GitHub WoWDBDefs at `DBD_COMMIT` if absent)
+/// and return its path.
+pub(crate) fn dbd_path(name: &str) -> io::Result<PathBuf> {
     let path = gamedata::home_dir()?
         .join("gamedata")
         .join("dbd")
@@ -267,12 +268,11 @@ pub(crate) fn dbd_text(name: &str) -> io::Result<String> {
         let url = format!("https://raw.githubusercontent.com/wowdev/WoWDBDefs/{DBD_COMMIT}/definitions/{name}.dbd");
         gamedata::fetch_url(&url)
     })?;
-    fs::read_to_string(&path)
+    Ok(path)
 }
 
-pub(crate) fn layout(name: &str, build: &str) -> io::Result<Vec<LayoutField>> {
-    let text = dbd_text(name)?;
-    parse_layout(&text, build).ok_or_else(|| {
+fn layout_from_text(text: &str, name: &str, build: &str) -> io::Result<Vec<LayoutField>> {
+    parse_layout(text, build).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
@@ -438,15 +438,17 @@ pub(crate) fn served_from_bytes(
         Ok(f) => f,
         Err(reason) => return Ok((HashMap::new(), None, Some(reason))),
     };
-    served_from_file(&parsed, table_hash, name, client)
+    served_from_file(&parsed, table_hash, name, client, None)
 }
 
-/// Decoded hotfix rows for `table_hash` (`name`) from an already-validated `HotfixFile`.
+/// Decoded hotfix rows for `table_hash` (`name`) from an already-validated `HotfixFile`,
+/// using the already-read `.dbd` layout text when provided.
 pub(crate) fn served_from_file(
     file: &HotfixFile,
     table_hash: u32,
     name: &str,
     client: &str,
+    dbd_text: Option<&str>,
 ) -> io::Result<(HashMap<u32, (u8, Option<HashMap<String, FieldValue>>)>, Option<u32>, Option<String>)> {
     let client_build = parse_version(client).and_then(|v| v.last().copied());
     if let Some(cb) = client_build
@@ -465,7 +467,19 @@ pub(crate) fn served_from_file(
         return Ok((HashMap::new(), Some(file.build), None));
     };
     let has_served = rows.values().any(|(s, _)| *s == SERVED);
-    let fields = if has_served { Some(layout(name, client)?) } else { None };
+    let fields = if has_served {
+        let owned;
+        let text = match dbd_text {
+            Some(t) => t,
+            None => {
+                owned = fs::read_to_string(dbd_path(name)?)?;
+                &owned
+            }
+        };
+        Some(layout_from_text(text, name, client)?)
+    } else {
+        None
+    };
     let mut out = HashMap::with_capacity(rows.len());
     for (&rid, (status, data)) in rows {
         let decoded = if *status == SERVED {

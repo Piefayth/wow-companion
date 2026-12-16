@@ -554,10 +554,16 @@ fn parse_character_export(text: &str, source_file: String) -> io::Result<Charact
                         }
                         continue;
                     }
-                    if let Some((skill_label, ratio)) = trimmed.rsplit_once(' ')
-                        && let Some((rank, _max)) = ratio.split_once('/')
-                        && let Ok(rank) = rank.parse::<u32>()
-                    {
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let parsed_skill = trimmed.rsplit_once(' ').and_then(|(skill_label, ratio)| {
+                        let (rank_s, max_s) = ratio.split_once('/')?;
+                        let rank = rank_s.parse::<u32>().ok()?;
+                        let _max = max_s.parse::<u32>().ok()?;
+                        Some((skill_label, rank))
+                    });
+                    if let Some((skill_label, rank)) = parsed_skill {
                         let (display_name, id) = split_trailing_id(skill_label);
                         if let Some(id) = id {
                             skills_map.insert(id, rank);
@@ -565,6 +571,15 @@ fn parse_character_export(text: &str, source_file: String) -> io::Result<Charact
                             skills_unknown_reason = Some("missing numeric skill line IDs (/reload to refresh)".into());
                         }
                         skills_display.push((display_name.to_owned(), rank));
+                    } else {
+                        if let Some((skill_label, _)) = trimmed.rsplit_once(' ')
+                            && let (_, Some(id)) = split_trailing_id(skill_label)
+                        {
+                            skills_map.remove(&id);
+                        }
+                        if skills_unknown_reason.is_none() {
+                            skills_unknown_reason = Some(format!("unreadable skill rank: {trimmed}"));
+                        }
                     }
                 }
             }
@@ -807,9 +822,52 @@ fn read_api_snap(house: &str, house_id: u32, taken: u64, path: &Path) -> io::Res
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum CanonicalLua {
+    Nil,
+    Bool(bool),
+    Number(u64),
+    Text(String),
+    Bytes(Vec<u8>),
+    Table(BTreeMap<CanonicalLua, CanonicalLua>),
+}
+
+impl CanonicalLua {
+    fn from_lua(v: &Lua) -> Self {
+        match v {
+            Lua::Nil => Self::Nil,
+            Lua::Bool(b) => Self::Bool(*b),
+            Lua::Number(n) => {
+                let norm = if *n == 0.0 { 0.0 } else { *n };
+                Self::Number(norm.to_bits())
+            }
+            Lua::Text(s) => Self::Text(s.clone()),
+            Lua::Bytes(b) => Self::Bytes(b.clone()),
+            Lua::Table(entries) => {
+                let mut map = BTreeMap::new();
+                let mut idx = 1u64;
+                for (k, val) in entries {
+                    let key = match k {
+                        Some(k) => Self::from_lua(k),
+                        None => {
+                            let k = Self::Number((idx as f64).to_bits());
+                            idx += 1;
+                            k
+                        }
+                    };
+                    map.insert(key, Self::from_lua(val));
+                }
+                Self::Table(map)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LuaScanObservation {
     unlinked: usize,
+    /// Scan-wide band duration table (`scan["bands"]`), canonically normalized for equality.
+    bands: Option<CanonicalLua>,
     /// Per-item decoded listings: `(count, total_buyout, band, bonus)`.
     rows: BTreeMap<u32, Vec<(u64, u64, String, String)>>,
 }
@@ -821,7 +879,7 @@ struct SeenLuaScan {
     decoded: Option<LuaScanObservation>,
 }
 
-fn latest_lua_scan_header(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<Option<(u64, String, PathBuf)>> {
+fn latest_lua_scan_source(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<Option<(u64, String, String)>> {
     let dir = base.join("market");
     let entries = match fs::read_dir(&dir) {
         Ok(e) => e,
@@ -838,7 +896,7 @@ fn latest_lua_scan_header(base: &Path, house: &str, as_of: Option<u64>) -> io::R
         }
     }
     files.sort();
-    let mut best: Option<(u64, String, PathBuf)> = None;
+    let mut best: Option<(u64, String, String)> = None;
     let mut seen_ids: BTreeMap<String, SeenLuaScan> = BTreeMap::new();
     for path in files {
         let text = savedvars::read(&path)?;
@@ -910,7 +968,7 @@ fn latest_lua_scan_header(base: &Path, house: &str, as_of: Option<u64>) -> io::R
                         && as_of.is_none_or(|cap| taken <= cap)
                         && best.as_ref().is_none_or(|(prev, _, _)| taken > *prev)
                     {
-                        best = Some((taken, id, path.clone()));
+                        best = Some((taken, id, raw_scan.to_owned()));
                     }
                     Ok(after)
                 })
@@ -1076,7 +1134,8 @@ fn decode_lua_scan_value(scan: &Lua, target_id: &str) -> io::Result<LuaScanObser
             ));
         }
     }
-    Ok(LuaScanObservation { unlinked, rows: rows_by_item })
+    let bands = scan.get("bands").map(CanonicalLua::from_lua);
+    Ok(LuaScanObservation { unlinked, bands, rows: rows_by_item })
 }
 
 fn decode_lua_scan_source(raw_scan: &str, target_id: &str) -> io::Result<LuaScanObservation> {
@@ -1085,53 +1144,41 @@ fn decode_lua_scan_source(raw_scan: &str, target_id: &str) -> io::Result<LuaScan
     decode_lua_scan_value(&val, target_id)
 }
 
-fn read_lua_scan(house: &str, target_id: &str, path: &Path) -> io::Result<MarketScan> {
-    let text = savedvars::read(path)?;
-    let db = savedvars::global(&text, "WowCompanionMarketDB")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("invalid Market save {}", path.display())))?;
-    let scans = db.get("scans")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing scans table"))?;
-    for (_, scan) in scans.entries() {
-        if scan.text_of("id") != target_id {
-            continue;
-        }
-        let taken = scan.get("taken").and_then(Lua::number).unwrap_or(0.0) as u64;
-        let obs = decode_lua_scan_value(scan, target_id)?;
-        let mut items: BTreeMap<u32, ListingSummary> = BTreeMap::new();
-        for (item_id, listings) in obs.rows {
-            for (count, total_buyout, _, bonus) in listings {
-                if count > 0 && total_buyout > 0 {
-                    // In Market's game scan rows, `buyout` is the whole listing's total (`agent/money.md`).
-                    let each = total_buyout / count;
-                    if each > 0 {
-                        items.entry(item_id).or_default().record(each, count, &bonus);
-                    }
+fn market_scan_from_lua(house: &str, target_id: &str, taken: u64, raw_scan: &str) -> io::Result<MarketScan> {
+    let obs = decode_lua_scan_source(raw_scan, target_id)?;
+    let mut items: BTreeMap<u32, ListingSummary> = BTreeMap::new();
+    for (item_id, listings) in obs.rows {
+        for (count, total_buyout, _, bonus) in listings {
+            if count > 0 && total_buyout > 0 {
+                // In Market's game scan rows, `buyout` is the whole listing's total (`agent/money.md`).
+                let each = total_buyout / count;
+                if each > 0 {
+                    items.entry(item_id).or_default().record(each, count, &bonus);
                 }
             }
         }
-        return Ok(MarketScan {
-            id: target_id.to_owned(),
-            house: house.to_owned(),
-            taken,
-            items,
-        });
     }
-    Err(io::Error::new(io::ErrorKind::NotFound, format!("scan {target_id} not found in {}", path.display())))
+    Ok(MarketScan {
+        id: target_id.to_owned(),
+        house: house.to_owned(),
+        taken,
+        items,
+    })
 }
 
 fn load_newest_scan(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<MarketScan> {
     let api = latest_api_snap(base, house, as_of)?;
-    let lua = latest_lua_scan_header(base, house, as_of)?;
+    let lua = latest_lua_scan_source(base, house, as_of)?;
     match (api, lua) {
-        (Some((api_ts, house_id, api_path)), Some((lua_ts, lua_id, lua_path))) => {
+        (Some((api_ts, house_id, api_path)), Some((lua_ts, lua_id, lua_raw))) => {
             if api_ts >= lua_ts {
                 read_api_snap(house, house_id, api_ts, &api_path)
             } else {
-                read_lua_scan(house, &lua_id, &lua_path)
+                market_scan_from_lua(house, &lua_id, lua_ts, &lua_raw)
             }
         }
         (Some((api_ts, house_id, api_path)), None) => read_api_snap(house, house_id, api_ts, &api_path),
-        (None, Some((_, lua_id, lua_path))) => read_lua_scan(house, &lua_id, &lua_path),
+        (None, Some((lua_ts, lua_id, lua_raw))) => market_scan_from_lua(house, &lua_id, lua_ts, &lua_raw),
         (None, None) => Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!("no Market scans or Blizzard API snapshots found for {house} in {}", base.display()),
@@ -1893,6 +1940,37 @@ Leatherworking (165) 210/300
         lw_high.skill_rank = Some(200);
         assert_eq!(classify_ah_gear(&lw_high, &partial_ch, false), Eligibility::Verified);
         assert!(matches!(classify_ah_gear(&eng_trinket, &partial_ch, false), Eligibility::Unverified(_)));
+
+        // Malformed exported rank (`Mining (186) nil/75`) MUST be treated as unknown, NEVER excluded,
+        // while valid known ranks in the same export remain enforced.
+        let malformed = "\
+== character ==
+name: MalformedRank
+level: 58
+class: Druid (11)
+faction: Alliance
+dual wield: no
+== equipped ==
+== skills ==
+-- professions and secondary skills, rank / max
+Leatherworking (165) 210/300
+Mining (186) nil/75
+";
+        let mal_ch = parse_character_export(malformed, "malformed.txt".into()).unwrap();
+        assert!(matches!(mal_ch.skills, SkillsState::Unknown { .. }), "malformed rank must mark skills Unknown");
+        let mut mining_item = sample_item(91010, "Mining Helm", 3, 55, 50, 1, 4, 2);
+        mining_item.skill = Some(186);
+        mining_item.skill_rank = Some(50);
+        match classify_ah_gear(&mining_item, &mal_ch, false) {
+            Eligibility::Unverified(reasons) => {
+                assert!(reasons.iter().any(|r| r.contains("req skill 186") && r.contains("skills unknown")), "{reasons:?}");
+            }
+            other => panic!("malformed exported rank must yield Unverified, got {other:?}"),
+        }
+        lw_high.skill_rank = Some(225);
+        assert_eq!(classify_ah_gear(&lw_high, &mal_ch, false), Eligibility::Ineligible);
+        lw_high.skill_rank = Some(200);
+        assert_eq!(classify_ah_gear(&lw_high, &mal_ch, false), Eligibility::Verified);
     }
 
     #[test]
@@ -2070,8 +2148,39 @@ Leatherworking (165) 210/300
         let ok90 = load_newest_scan(&dir, "Horde", Some(100)).unwrap();
         assert_eq!(ok90.id, "Horde@90");
         assert_eq!(ok90.items[&2246].lowest_buyout, 100);
+
+        // Conflicting scan-wide band durations for the same scan ID MUST fail, while reordered identical bands pass.
+        fs::write(
+            dir.join("market/90.lua"),
+            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"bands\"] = { [0] = 30, [1] = 120 },\n[\"items\"] = {\n[2246] = \"1,100,2\",\n},\n},\n},\n}\n",
+        ).unwrap();
+        fs::write(
+            dir.join("market/91.lua"),
+            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"bands\"] = { [0] = 30, [1] = 180 },\n[\"items\"] = {\n[2246] = \"1,100,2\",\n},\n},\n},\n}\n",
+        ).unwrap();
+        let err = load_newest_scan(&dir, "Horde", Some(100)).unwrap_err();
+        assert!(err.to_string().contains("conflicting market scan Horde@90"), "{err}");
+
+        fs::write(
+            dir.join("market/91.lua"),
+            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"bands\"] = { [1] = 120, [0] = 30 },\n[\"items\"] = {\n[2246] = \"1,100,2\",\n},\n},\n},\n}\n",
+        ).unwrap();
+        let reordered = load_newest_scan(&dir, "Horde", Some(100)).unwrap();
+        assert_eq!(reordered.taken, 90);
+        assert_eq!(reordered.items[&2246].lowest_buyout, 100);
         let _ = fs::remove_file(dir.join("market/90.lua"));
         let _ = fs::remove_file(dir.join("market/91.lua"));
+
+        // Replay cutoff MUST keep the exact selected observation when the same ID appears at 120 then 90.
+        fs::write(
+            dir.join("market/92.lua"),
+            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@dup\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 120,\n[\"n\"] = 1,\n[\"items\"] = {\n[2246] = \"1,200,2\",\n},\n},\n{\n[\"id\"] = \"Horde@dup\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"items\"] = {\n[2246] = \"1,100,2\",\n},\n},\n},\n}\n",
+        ).unwrap();
+        let replay = load_newest_scan(&dir, "Horde", Some(100)).unwrap();
+        assert_eq!(replay.id, "Horde@dup");
+        assert_eq!(replay.taken, 90);
+        assert_eq!(replay.items[&2246].lowest_buyout, 100);
+        let _ = fs::remove_file(dir.join("market/92.lua"));
 
         // Duplicate auction ID in API snapshot MUST fail!
         let dup_snap = dir.join("api/snap/114/2100.tsv.gz");

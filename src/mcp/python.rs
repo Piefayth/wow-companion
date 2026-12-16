@@ -395,7 +395,7 @@ fn script_needs_items(script: &str, args: &[String]) -> bool {
 
 fn harvest_tables_for(action: &str) -> &'static [(&'static str, Option<&'static str>)] {
     match action {
-        "edges" | "measure" | "compare" | "path" => &[("UiMapAssignment", None)],
+        "" | "all" | "edges" | "measure" | "path" | "respawns" => &[("UiMapAssignment", None)],
         "recipes" => &[
             ("SpellCategories", None),
             ("SpellCooldowns", None),
@@ -457,6 +457,31 @@ fn required_tables(script: &str, args: &[String]) -> &'static [(&'static str, Op
     }
 }
 
+fn attach_items_with<F>(
+    command: &mut std::process::Command,
+    script: &str,
+    args: &[String],
+    prepare_snapshot: F,
+) -> io::Result<Option<crate::items::SnapshotFile>>
+where
+    F: FnOnce() -> io::Result<(crate::items::SnapshotFile, std::sync::Arc<crate::items::Census>)>,
+{
+    if !script_needs_items(script, args) {
+        return Ok(None);
+    }
+    // Load the census ONCE and bind both the JSON snapshot and any recipe ID resolution to it.
+    let (snap, census) = prepare_snapshot()?;
+    command.env("WC_ITEMS_SNAPSHOT", snap.path());
+    if script == "recipes.py"
+        && let Some(query) = args.get(1)
+    {
+        let resolved = census.resolve(query);
+        let map = serde_json::json!({ query: resolved });
+        command.env("WC_ITEMS_RESOLVED", serde_json::to_string(&map)?);
+    }
+    Ok(Some(snap))
+}
+
 fn attach_rust_data(
     command: &mut std::process::Command,
     script: &str,
@@ -464,20 +489,7 @@ fn attach_rust_data(
     deadline: Instant,
 ) -> io::Result<Option<crate::items::SnapshotFile>> {
     crate::items::with_deadline(deadline, || {
-        let mut snap_guard = None;
-        if script_needs_items(script, args) {
-            // Load the census ONCE and bind both the JSON snapshot and any recipe ID resolution to it.
-            let (snap, census) = crate::items::prepare_python_snapshot()?;
-            command.env("WC_ITEMS_SNAPSHOT", snap.path());
-            if script == "recipes.py"
-                && let Some(query) = args.get(1)
-            {
-                let resolved = census.resolve(query);
-                let map = serde_json::json!({ query: resolved });
-                command.env("WC_ITEMS_RESOLVED", serde_json::to_string(&map)?);
-            }
-            snap_guard = Some(snap);
-        }
+        let snap_guard = attach_items_with(command, script, args, crate::items::prepare_python_snapshot)?;
         let tables = required_tables(script, args);
         if !tables.is_empty() {
             let (build, dir) = crate::items::ensure_gamedata_tables(tables)?;
@@ -542,28 +554,34 @@ fn board(text: &str, filters: &Map<String, Value>) -> io::Result<String> {
 }
 
 // The stdio server processes one request at a time. Keep one journal reader
-// for its lifetime. A timeout or broken pipe retires that reader and its cache.
+// for its lifetime. A timeout, broken pipe, or build/directory change retires that reader.
 struct Harvest {
     _job: platform::Contained,
+    build: String,
+    dir: std::path::PathBuf,
     send: mpsc::Sender<Vec<String>>,
     replies: mpsc::Receiver<io::Result<(u32, String)>>,
 }
 
-fn harvest_command(
-    deadline: Instant,
-    resolve_build: impl FnOnce() -> io::Result<(String, std::path::PathBuf)>,
-) -> io::Result<std::process::Command> {
+fn harvest_command_for(build: &str, dir: &std::path::Path) -> io::Result<std::process::Command> {
     let mut command = settings::tool("harvest.py", &["--serve"]);
-    let (build, dir) = crate::items::with_deadline(deadline, resolve_build)?;
     command.env("WC_GAMEDATA_BUILD", build);
     command.env("WC_GAMEDATA_DIR", dir);
     command.env("WC_GAMEDATA_ALLOWED", crate::items::allowed_non_item_tables_json()?);
     Ok(command)
 }
 
+fn harvest_command(
+    deadline: Instant,
+    resolve_build: impl FnOnce() -> io::Result<(String, std::path::PathBuf)>,
+) -> io::Result<(String, std::path::PathBuf, std::process::Command)> {
+    let (build, dir) = crate::items::with_deadline(deadline, resolve_build)?;
+    let command = harvest_command_for(&build, &dir)?;
+    Ok((build, dir, command))
+}
+
 impl Harvest {
-    fn start(deadline: Instant) -> io::Result<Self> {
-        let command = harvest_command(deadline, crate::items::gamedata_build_dir)?;
+    fn start_with(build: String, dir: std::path::PathBuf, command: std::process::Command) -> io::Result<Self> {
         let (job, mut input, output) = platform::piped(&command, platform::Priority::Background, crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
         let (send, requests) = mpsc::channel();
         let (answers, replies) = mpsc::channel();
@@ -580,7 +598,17 @@ impl Harvest {
                 if answers.send(reply).is_err() { break }
             }
         })?;
-        Ok(Self { _job: job, send, replies })
+        Ok(Self { _job: job, build, dir, send, replies })
+    }
+
+    fn start_for(build: String, dir: std::path::PathBuf) -> io::Result<Self> {
+        let command = harvest_command_for(&build, &dir)?;
+        Self::start_with(build, dir, command)
+    }
+
+    fn start(deadline: Instant) -> io::Result<Self> {
+        let (build, dir, command) = harvest_command(deadline, crate::items::gamedata_build_dir)?;
+        Self::start_with(build, dir, command)
     }
 }
 
@@ -589,11 +617,18 @@ fn harvest(args: Vec<String>) -> io::Result<String> {
     thread_local! { static READER: RefCell<Option<Harvest>> = const { RefCell::new(None) }; }
     let deadline = Instant::now() + TIMEOUT;
     let tables = harvest_tables_for(args.first().map(String::as_str).unwrap_or(""));
-    if !tables.is_empty() {
-        crate::items::with_deadline(deadline, || crate::items::ensure_gamedata_tables(tables))?;
-    }
+    let prepared = if !tables.is_empty() {
+        Some(crate::items::with_deadline(deadline, || crate::items::ensure_gamedata_tables(tables))?)
+    } else {
+        None
+    };
     READER.with_borrow_mut(|slot| {
-        let reader = match slot.take() { Some(reader) => reader, None => Harvest::start(deadline)? };
+        let reader = match (slot.take(), prepared) {
+            (Some(reader), Some((build, dir))) if reader.build == build && reader.dir == dir => reader,
+            (_, Some((build, dir))) => Harvest::start_for(build, dir)?,
+            (Some(reader), None) => reader,
+            (None, None) => Harvest::start(deadline)?,
+        };
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "Harvest deadline exceeded during preparation"));
@@ -701,7 +736,11 @@ mod tests {
         assert!(super::required_tables("farm.py", &s(&["sources", "6948"])).iter().any(|&(t, _)| t == "SpellReagents"));
 
         assert!(super::required_tables("harvest.py", &s(&["quest", "4742"])).is_empty());
+        assert!(super::required_tables("harvest.py", &s(&["compare"])).is_empty());
         assert_eq!(super::required_tables("harvest.py", &s(&["edges"])), &[("UiMapAssignment", None)]);
+        assert_eq!(super::required_tables("harvest.py", &s(&["respawns"])), &[("UiMapAssignment", None)]);
+        assert_eq!(super::required_tables("harvest.py", &s(&["measure"])), &[("UiMapAssignment", None)]);
+        assert_eq!(super::required_tables("harvest.py", &s(&["path"])), &[("UiMapAssignment", None)]);
         assert_eq!(super::required_tables("harvest.py", &s(&["recipes"])).len(), 3);
 
         // Harvest child setup failure MUST propagate rather than spawning a child without build dir.
@@ -711,6 +750,33 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+
+        // recipes.py MUST resolve query IDs from the single census returned by prepare_snapshot,
+        // never triggering a second census load.
+        let mut cmd = std::process::Command::new("python");
+        let mut prepare_calls = 0usize;
+        let snap_guard = super::attach_items_with(
+            &mut cmd,
+            "recipes.py",
+            &s(&["uses", "Synthetic Unique Reagent"]),
+            || {
+                prepare_calls += 1;
+                Ok(crate::items::test_synthetic_snapshot(424242, "Synthetic Unique Reagent"))
+            },
+        )
+        .unwrap();
+        assert!(snap_guard.is_some());
+        assert_eq!(prepare_calls, 1);
+        let resolved_env = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "WC_ITEMS_RESOLVED")
+            .and_then(|(_, v)| v)
+            .and_then(|v| v.to_str())
+            .expect("WC_ITEMS_RESOLVED must be set for recipes.py");
+        assert_eq!(
+            serde_json::from_str::<Value>(resolved_env).unwrap(),
+            json!({"Synthetic Unique Reagent": [424242]})
+        );
     }
 
     #[test]

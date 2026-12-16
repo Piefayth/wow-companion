@@ -254,12 +254,15 @@ _BUILD_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
 
 
 def _allowed_non_item_tables():
-    """Single allowlist owner is Rust (`src/items.rs`); Python reads it from `WC_GAMEDATA_ALLOWED`
-    (when launched by Rust) or asks `wow-companion items allowed-tables` once."""
+    """Single allowlist owner is Rust (`src/items.rs`). Standalone Python always asks
+    `wow-companion items allowed-tables`; only a Rust-launched tool (`WOW_COMPANION_TOOL`)
+    reads the `WC_GAMEDATA_ALLOWED` list Rust supplied."""
     global _ALLOWED_NON_ITEM_TABLES
     if _ALLOWED_NON_ITEM_TABLES is None:
-        env_allowed = os.environ.get("WC_GAMEDATA_ALLOWED")
-        if env_allowed:
+        if os.environ.get("WOW_COMPANION_TOOL"):
+            env_allowed = os.environ.get("WC_GAMEDATA_ALLOWED")
+            if not env_allowed:
+                raise RuntimeError("Rust-launched tool missing WC_GAMEDATA_ALLOWED")
             names = json.loads(env_allowed)
         else:
             names = json.loads(_run_items("allowed-tables"))
@@ -337,10 +340,11 @@ def db2_build():
     global BUILD
     if BUILD:
         return BUILD
-    env_b = os.environ.get("WC_GAMEDATA_BUILD")
-    if env_b:
-        BUILD = env_b
-        return BUILD
+    if os.environ.get("WOW_COMPANION_TOOL"):
+        env_b = os.environ.get("WC_GAMEDATA_BUILD")
+        if env_b:
+            BUILD = env_b
+            return BUILD
     BUILD = _run_items("build").split()[0]
     return BUILD
 
@@ -366,15 +370,16 @@ def db2_table(name, locale=None):
     if canonical is None:
         raise PermissionError(f"{name} is not an allowed non-item table")
     global BUILD
-    env_dir = os.environ.get("WC_GAMEDATA_DIR")
-    env_build = os.environ.get("WC_GAMEDATA_BUILD")
     filename = canonical + ("." + locale if locale else "") + ".csv"
-    if env_dir and env_build and _BUILD_RE.fullmatch(env_build) and (not BUILD or BUILD == env_build):
-        path = os.path.join(env_dir, filename)
-        if os.path.isfile(path):
-            BUILD = BUILD or env_build
-            with open(path, encoding="utf-8", newline="") as f:
-                return list(csv.DictReader(f))
+    if os.environ.get("WOW_COMPANION_TOOL"):
+        env_dir = os.environ.get("WC_GAMEDATA_DIR")
+        env_build = os.environ.get("WC_GAMEDATA_BUILD")
+        if env_dir and env_build and _BUILD_RE.fullmatch(env_build) and (not BUILD or BUILD == env_build):
+            path = os.path.join(env_dir, filename)
+            if os.path.isfile(path):
+                BUILD = BUILD or env_build
+                with open(path, encoding="utf-8", newline="") as f:
+                    return list(csv.DictReader(f))
     args = ["table-path", canonical]
     if locale:
         args += ["--locale", locale]

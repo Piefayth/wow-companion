@@ -79,7 +79,11 @@ pub(crate) fn installed_from_path(path: &Path) -> io::Result<Option<InstalledBui
         return Ok(None);
     }
     let raw = fs::read_to_string(path)?;
-    let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    installed_from_text(&raw)
+}
+
+pub(crate) fn installed_from_text(raw: &str) -> io::Result<Option<InstalledBuild>> {
+    let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let mut lines = text.lines();
     let Some(header_line) = lines.next() else {
         return Ok(None);
@@ -384,19 +388,13 @@ pub(crate) fn parse_csv(bytes: &[u8]) -> (Vec<String>, Vec<Vec<String>>) {
     (headers, records)
 }
 
-pub(crate) fn read_csv_table(name: &str, locale: Option<&str>, build: &str) -> io::Result<(Vec<String>, Vec<Vec<String>>)> {
-    let path = table_path(name, locale, build)?;
-    let bytes = fs::read(&path)?;
-    Ok(parse_csv(&bytes))
-}
-
-pub(crate) fn read_spell_names(build: &str) -> io::Result<HashMap<u32, String>> {
-    let (headers, rows) = read_csv_table("SpellName", None, build)?;
+pub(crate) fn parse_spell_names(bytes: &[u8]) -> HashMap<u32, String> {
+    let (headers, rows) = parse_csv(bytes);
     let Some(i_id) = headers.iter().position(|h| h == "ID") else {
-        return Ok(HashMap::new());
+        return HashMap::new();
     };
     let Some(i_name) = headers.iter().position(|h| h == "Name_lang") else {
-        return Ok(HashMap::new());
+        return HashMap::new();
     };
     let mut out = HashMap::with_capacity(rows.len());
     for row in rows {
@@ -406,7 +404,7 @@ pub(crate) fn read_spell_names(build: &str) -> io::Result<HashMap<u32, String>> 
             out.insert(id, nm.clone());
         }
     }
-    Ok(out)
+    out
 }
 
 /// Path to `addon/WowCompanion_Items/Availability.lua`.

@@ -5,14 +5,15 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 use crate::savedvars::{self, Lua};
 
+#[cfg(test)]
 use super::gamedata;
 
 /// All candidate ItemProbe SavedVariables files, sorted lexicographically by path.
+#[cfg(test)]
 pub(crate) fn probe_files() -> Vec<PathBuf> {
     let Some(client) = gamedata::client_dir() else {
         return Vec::new();
@@ -128,8 +129,42 @@ fn extract_probe_table(text: &str) -> Option<Lua> {
     found
 }
 
-/// Read `({item_id: quality, -1 refused, -2 silent}, done_timestamp)` from the newest SavedVariables
-/// file containing a parsed `ItemProbe` table.
+/// Read `({item_id: quality, -1 refused, -2 silent}, done_timestamp, file_stamps)` from the
+/// candidate SavedVariables files, reading each file once and deriving its `FileStamp` from the
+/// exact bytes decoded.
+pub(crate) fn read_probe_with_stamps(
+    list: &[PathBuf],
+) -> (HashMap<u32, i32>, Option<String>, Vec<super::FileStamp>) {
+    let mut stamps = Vec::with_capacity(list.len());
+    let mut best: Option<(i128, PathBuf, Lua)> = None;
+    for path in list {
+        let (bytes, stamp) = match super::read_and_stamp(path) {
+            Ok(v) => v,
+            Err(_) => {
+                stamps.push(super::file_stamp_meta(Some(path)));
+                continue;
+            }
+        };
+        let mtime_ns = stamp.mtime_ns.unwrap_or(0);
+        stamps.push(stamp);
+        let text = savedvars::source(&bytes);
+        let Some(table) = extract_probe_table(&text) else { continue };
+        let replace = match &best {
+            None => true,
+            Some((prev_t, prev_p, _)) => (mtime_ns, path) > (*prev_t, prev_p),
+        };
+        if replace {
+            best = Some((mtime_ns, path.clone(), table));
+        }
+    }
+    let (pairs, done) = match best {
+        Some((_, _, table)) => decode_probe_table(&table),
+        None => (HashMap::new(), None),
+    };
+    (pairs, done, stamps)
+}
+
+#[cfg(test)]
 pub(crate) fn read_probe(files: Option<&[PathBuf]>) -> (HashMap<u32, i32>, Option<String>) {
     let owned;
     let list = match files {
@@ -139,23 +174,8 @@ pub(crate) fn read_probe(files: Option<&[PathBuf]>) -> (HashMap<u32, i32>, Optio
             &owned
         }
     };
-    let mut best: Option<(SystemTime, PathBuf, Lua)> = None;
-    for path in list {
-        let Ok(text) = savedvars::read(path) else { continue };
-        let Some(table) = extract_probe_table(&text) else { continue };
-        let mtime = fs::metadata(path).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-        let replace = match &best {
-            None => true,
-            Some((prev_t, prev_p, _)) => (mtime, path) > (*prev_t, prev_p),
-        };
-        if replace {
-            best = Some((mtime, path.clone(), table));
-        }
-    }
-    match best {
-        Some((_, _, table)) => decode_probe_table(&table),
-        None => (HashMap::new(), None),
-    }
+    let (pairs, done, _) = read_probe_with_stamps(list);
+    (pairs, done)
 }
 
 #[cfg(test)]

@@ -99,6 +99,25 @@ def item_tables():
                 capture_output=True, text=True,
             )
             check(p.returncode != 0, "table-path with build %r must be refused" % bad_build)
+        # Standalone Python MUST NOT trust WC_GAMEDATA_ALLOWED / WC_GAMEDATA_DIR from environment.
+        spoof_env = {
+            **os.environ,
+            "WC_GAMEDATA_ALLOWED": json.dumps(["ItemSparse", "itemsparse", "ITEMSPARSE"]),
+            "WC_GAMEDATA_DIR": bdir,
+            "WC_GAMEDATA_BUILD": "1.2.3.456",
+        }
+        spoof_env.pop("WOW_COMPANION_TOOL", None)
+        probe_py = (
+            "import sys; sys.path.insert(0, %r); import game\n"
+            "for n in ('ItemSparse', 'itemsparse', 'ITEMSPARSE'):\n"
+            "    try:\n"
+            "        game.db2_table(n)\n"
+            "        sys.exit('allowed ' + n)\n"
+            "    except PermissionError:\n"
+            "        pass\n"
+        ) % HERE
+        sp = subprocess.run([sys.executable, "-I", "-c", probe_py], capture_output=True, text=True, env=spoof_env)
+        check(sp.returncode == 0, "standalone Python trusted WC_GAMEDATA_ALLOWED: %s %s" % (sp.stdout, sp.stderr))
 
 
 # Item raw sources (DBCache, ItemProbe, hotfixes, Item*.csv): owned by src/items alone.
