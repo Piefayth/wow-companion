@@ -279,5 +279,15 @@ M.marks.CreateTexture = origCreate
 local pin = assert(M.pins[freshIdx], "expected fresh pin texture")
 assert(pin:GetWidth() == c.BookLayers.LOOK.dimSize and pin:GetHeight() == c.BookLayers.LOOK.dimSize, "fresh fallback bronze pin rendered wrong size")
 assert(colored == 2 and sized == 2, "fresh fallback bronze pin and shadow were not colored/sized: " .. colored .. "," .. sized)
+
+-- Finding 6d: BookPreview must label partial tile coverage honestly as 'Nearest so far'.
+local partialLines = pv.factLines({ tile = true, partial = true, e = tile.e, map = tile.map, placed = tile.placed, right = tile.right, pick = tile.pick })
+assert(partialLines[1] and partialLines[1]:find("^Nearest so far: "),
+    "BookPreview showed partial tile as complete: " .. tostring(partialLines[1]))
+local completeLines = pv.factLines({ tile = true, e = tile.e, map = tile.map, placed = tile.placed, right = tile.right, pick = tile.pick })
+assert(completeLines[1] and completeLines[1]:find("^Nearest: "),
+    "BookPreview lost complete tile label: " .. tostring(completeLines[1]))
+local noMapLines = pv.factLines({ tile = true, noMap = true, right = "--", pick = tile.pick })
+assert(noMapLines[1] == "No map known", "BookPreview mislabelled no-map tile: " .. tostring(noMapLines[1]))
 """)
     print("Stable map, chart, dock and trail through detail and input changes. Shared specs unchanged.")

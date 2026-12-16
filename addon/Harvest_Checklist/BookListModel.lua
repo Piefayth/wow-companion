@@ -674,19 +674,43 @@ local function thingList(ent)
 	return out, false
 end
 
-local function homeFacts(ready, todo)
+local function homeFacts(state, todo)
+	local ready = state == "ready"
+	local value = ready and S.Count(todo) or (state == "nomap" or state == "failed") and "--" or Fmt.PENDING
 	return {
-		{ "To do", ready and S.Count(todo) or Fmt.PENDING, role = "secondary", dim = not ready or nil },
+		{ "To do", value, role = "secondary", dim = not ready or nil },
 	}
 end
--- A distance is usable as soon as it is measured. Only absence needs
--- the complete map, including projections from continent records.
-local function serviceRow(p, r, known, slot)
+local function claimsFailed()
+	return Store.claims and Store.claims.failed and true or false
+end
+local function nearestState(loading, pmap, px)
+	if loading or not C.Ready() then return "loading", false, false end
+	if not pmap then return "nomap", true, false end
+	if not px then return "nopos", true, false end
+	if Store.mapsReady() then return "ready", true, false end
+	if claimsFailed() then return "failed", true, "failed" end
+	return "partial", false, true
+end
+local function nearestHeading(key, state, anyFinding, here)
+	local head = { key = key, heading = (state == "partial" or state == "failed" or anyFinding) and "Nearest so far" or "Nearest" }
+	if state == "nomap" then head.right = "no map known"
+	elseif state == "nopos" then head.right = "position unavailable"
+	elseif state == "failed" then head.right = "records incomplete"
+	elseif state == "ready" and here == 0 and not anyFinding then head.right = "none on this map" end
+	return head
+end
+-- A distance is usable as soon as it is measured, labelled partial until
+-- map coverage and sibling places settle.
+local function serviceRow(p, r, state, settledAll, partial, slot)
 	local sub = r.best or r.near
-	local settled = known and not r.finding
+	local settled = settledAll and not r.finding
+	local rowPartial = sub and (partial or (r.finding and true)) or (partial == "failed" and "failed") or nil
 	local row = {key="pick:" .. p.key, service=p.key, pick=p, name=slot and p.short or p.name, icon=p.icon,
 		dest=WC.Row.Place(P.list("pick", p.key, p.name)), slot=slot, tile=slot and true,
-		e=sub and sub.e, map=sub and sub.map, placed=sub and sub.placed, quiet=slot and settled and not sub}
+		e=sub and sub.e, map=sub and sub.map, placed=sub and sub.placed,
+		partial=rowPartial, noMap=state == "nomap" or nil, noPos=state == "nopos" or nil,
+		quiet=slot and settled and not sub}
 	if sub and not r.best then row.unchecked, row.lead = true, "?" end
 	row.right = sub and List.led(row, yards(sub.dist)) or settled and "--" or Fmt.PENDING
 	return row
@@ -748,13 +772,17 @@ WC.KeptEvents("HarvestChecklist/Home", {
 	List.questRev = List.questRev + 1
 end)
 local function homeCurrent(model)
-	local source = model.services
-	if not source then return false end
 	local map, x, y = player()
 	local haul, minutes = session()
-	if model.x ~= x or model.y ~= y or model.haul ~= haul or model.minutes ~= minutes
-		or model.me ~= Fmt.me() or model.quests ~= List.questRev or not current(source, map) then return false end
-	return samePicks(source.picks, FX.HomePicks())
+	if model.map ~= map or model.x ~= x or model.y ~= y or model.haul ~= haul or model.minutes ~= minutes
+		or model.me ~= Fmt.me() or model.quests ~= List.questRev
+		or model.mapsReady ~= Store.mapsReady() or model.claimsFailed ~= claimsFailed()
+		or model.ready ~= C.Ready() then return false end
+	local picks = FX.HomePicks()
+	if not map then return samePicks(model.picks, picks) end
+	local source = model.services
+	if not source then return false end
+	return current(source, map) and samePicks(source.picks, picks)
 end
 function List.homeItems(ent, loading, prevItems)
 	local reader = Store.reader()
@@ -762,6 +790,7 @@ function List.homeItems(ent, loading, prevItems)
 	if FX.asked(search) then return searchModel(ent, search, search, prevItems) end
 	local pmap, px, py = player()
 	local out = {homeField(search)}
+	local state, settledAll, partial = nearestState(loading, pmap, px)
 	local available = not loading and pmap and C.Ready()
 	local picks = FX.HomePicks()
 	local by, source = List.nearestAll(not available and {} or nil, picks)
@@ -787,21 +816,24 @@ function List.homeItems(ent, loading, prevItems)
 		right = join("   ", age(minutes), sessionWorth) }
 	out[#out + 1] = { key = "home:browse", name = "Browse", dest = WC.Row.Place(P.list("browse", nil, "Browse")), icon = [[Interface\Icons\INV_Misc_Book_09]], right = "" }
 	out[#out + 1] = WC.Row.Door { key = "home:recent", name = "Recent", dest = WC.Row.Place(P.list("recent", nil, "Recent")), icon = [[Interface\Icons\INV_Misc_Note_01]] }
-	local nearestHead = { heading = "Nearest", key = "head:nearest" }
-	out[#out + 1] = nearestHead
+	local headIndex = #out + 1
+	out[headIndex] = true
 	local here, tileFinding = 0, false
 	for slot, p in ipairs(picks) do
 		local r = by[p.key]
-		local tile = serviceRow(p, r, known and px, slot)
+		local tile = serviceRow(p, r, state, settledAll, partial, slot)
 		if r.finding then tileFinding = true end
 		if tile.e then here = here + 1 end
 		out[#out + 1] = tile
 	end
-	if known and px and here==0 and not tileFinding then nearestHead.right = "none on this map" end
-	local facts = homeFacts(known, todo)
+	out[headIndex] = nearestHeading("head:nearest", state, tileFinding, here)
+	local failed = claimsFailed()
+	local facts = homeFacts(known and "ready" or state == "nomap" and "nomap" or failed and "failed" or "loading", todo)
 	if ent then ent.homeFacts = facts end
-	return { items = out, homeFacts = facts, waiting = (not known or tileFinding) and true or nil,
-		services=source, x=px, y=py, haul=haul, minutes=minutes, me=me, quests=log }
+	local waiting = (state == "loading" or state == "partial" or (state == "nopos" and not known and not failed) or tileFinding) and true or nil
+	return { items = out, homeFacts = facts, waiting = waiting,
+		services=source, map=pmap, x=px, y=py, haul=haul, minutes=minutes, me=me, quests=log,
+		mapsReady=Store.mapsReady(), claimsFailed=failed, ready=C.Ready(), picks=picks }
 end
 
 -- A zone can show quests and landmarks before the journal or other players' records arrive.
@@ -970,16 +1002,19 @@ local function model(ent)
 		end
 		return { items = items }
 	elseif set == "services" then
-		local by = List.nearestAll()
-		local map,x = player()
-		local known = map and x and Store.mapsReady()
-		local items, anyFinding = {}, false
+		local map, x = player()
+		local state, settledAll, partial = nearestState(false, map, x)
+		local by = List.nearestAll((state == "loading" or state == "nomap") and {} or nil)
+		local items, anyFinding, here = { true }, false, 0
 		for _, p in ipairs(FX.PICKS) do
 			local r = by[p.key]
 			if r.finding then anyFinding = true end
-			items[#items + 1] = serviceRow(p, r, known)
+			local row = serviceRow(p, r, state, settledAll, partial)
+			if row.e then here = here + 1 end
+			items[#items + 1] = row
 		end
-		return { items = items, waiting = (not known or anyFinding) or nil }
+		items[1] = nearestHeading("head:services", state, anyFinding, here)
+		return { items = items, waiting = (state == "loading" or state == "partial" or anyFinding) or nil }
 	elseif set == "dungeons" then
 		local items = {}
 		for _, inst in ipairs(C.Claims and C.Claims.Instances and C.Claims.Instances() or {}) do
@@ -1212,7 +1247,7 @@ function List.prepare(ent,links,reader)
 		if q.last.input then ent.prepared = q.last end
 		if home then ent.homeFacts = q.last.homeFacts end
 		reader.awaited = q.last.awaited or {}
-		if not home or not (q.last.waiting or next(reader.awaited)) or Store.finding(reader) then return q.last end
+		if not home or not next(reader.awaited) or Store.finding(reader) then return q.last end
 	end
 	if not home and (not (q.tx and q.tx.restored) or place.kind=="chart" or place.kind=="map" or place.kind=="home") then
 		local prevItems = q.held and q.held.items or q.last and q.last.items or nil
@@ -1220,9 +1255,13 @@ function List.prepare(ent,links,reader)
 		q.last = res
 		return res
 	end
+	if home and q.last and not next(q.last.awaited or {}) and homeCurrent(q.last) then
+		reader.awaited = q.last.awaited or {}
+		return q.last
+	end
 	local kept = ent.prepared
 	if kept and not matches(kept.input,ent,links) then kept = nil end
-	if home and kept and not kept.waiting and not next(kept.awaited) and Store.mapsReady() and homeCurrent(kept) then
+	if home and kept and not kept.waiting and not next(kept.awaited) and homeCurrent(kept) then
 		q.last, ent.homeFacts = kept, kept.homeFacts
 		return kept
 	end
@@ -1234,7 +1273,7 @@ function List.prepare(ent,links,reader)
 	end
 	local slot = "model:"..tostring(reader)
 	reader.model = slot
-	if (not home or q.map and C.Ready()) and not Store.pending(slot) then
+	if (not home or C.Ready()) and not Store.pending(slot) then
 		local input = snapshot(ent,links)
 		local job = Store.want(reader,slot,0,function()
 			local map = place.set=="zone" and place.arg or place.set=="nearby" and input.map
