@@ -55,6 +55,11 @@ enum Ev {
     Fail(Fault),
     /// So many events about now, one after another.
     Burst(u32),
+    /// A new status held (`channel::hold`).
+    Status(u32),
+    /// A settings answer: the status it depends on held, then the answer
+    /// (`channel::answer`).
+    Answer(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -89,6 +94,8 @@ struct World {
     violations: Vec<String>,
     /// Every Mail.lua published and every ring, for the Lua replay (stage B).
     trace: Vec<Step>,
+    /// The newest status id the published mail has carried.
+    mail_status: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -100,6 +107,8 @@ enum Step {
     Game(&'static str),
     /// Message `id` was sent in UI session `number` of game process `process`.
     Sent { id: u32, number: u64, process: Option<u64> },
+    /// Status `id` was held.
+    Held(u32),
 }
 
 /// A history's trace as JSON, for the Lua replay: every Mail.lua published,
@@ -110,6 +119,7 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
         Step::Ring(set, n) => serde_json::json!({ "ring": [set, n] }),
         Step::Game(what) => serde_json::json!({ "game": what }),
         Step::Sent { id, number, process } => serde_json::json!({ "sent": id, "session": number, "process": process }),
+        Step::Held(id) => serde_json::json!({ "held": id }),
     }).collect())
 }
 
@@ -141,6 +151,15 @@ impl World {
     fn check(&mut self, step: usize) {
         let now = self.session_now();
         let mail = self.mail_text();
+        // P4: what the game can read never goes back to an older status
+        const MARK: &str = "kind = \"status\", text = \"s";
+        if let Some(at) = mail.find(MARK) {
+            let id: u32 = mail[at + MARK.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok()).unwrap_or(0);
+            if id < self.mail_status {
+                self.violations.push(format!("K5 step {step}: the mail went back from status s{} to s{id}", self.mail_status));
+            }
+            self.mail_status = self.mail_status.max(id);
+        }
         // rule 12: what the game reads and what the PC keeps agree on the count
         if let Some(kept) = self.inbox.as_ref()
             && let Ok(v) = serde_json::to_value(kept)
@@ -175,8 +194,23 @@ impl World {
                 self.send(vec![Pending::Line(line)]);
             }
             Ev::Settle => {
+                // as tend_bells: the session settled, then a running game's opened
                 let session = self.session_now();
-                let _ = inbox::settle_with(self, &session);
+                if inbox::settle_with(self, &session).is_ok() && session.game.is_some() {
+                    self.send(vec![Pending::Open]);
+                }
+            }
+            Ev::Status(id) => {
+                self.trace.push(Step::Held(*id));
+                self.send(vec![Pending::Hold("status".into(), Msg::new("status").text("text", &format!("s{id}")))]);
+            }
+            Ev::Answer(id) => {
+                self.trace.push(Step::Held(*id));
+                self.trace.push(Step::Sent { id: *id, number: self.session_now().number(), process: self.game });
+                self.send(vec![
+                    Pending::Hold("status".into(), Msg::new("status").text("text", &format!("s{id}"))),
+                    Pending::Now(Msg::new("answer").text("text", &format!("n{id}")).text("after", &format!("s{id}"))),
+                ]);
             }
             Ev::Reload => {
                 if self.game.is_none() { return }
@@ -247,6 +281,10 @@ impl InboxIo for World {
     fn rung(&self, set: u64, n: u32) -> bool { self.rung.contains(&(set, n)) }
     fn ring(&mut self, set: u64, n: u32) -> io::Result<()> {
         self.fail(Fault::Ring)?;
+        // nothing is written for a closed game: no slot can read it
+        if self.game.is_none() {
+            self.violations.push(format!("K6 ring {set}-{n}: a bell rung while the game is closed"));
+        }
         // P7, C7: a ring loads a slot that reads the mail as it stands; it
         // must find this session's write n there for an owner
         let mail = self.mail_text();
@@ -300,7 +338,9 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
     for _ in 0..len {
         id += 1;
         out.push(match r.below(if bursts { 100 } else { 97 }) {
-            0..=39 => Ev::Now(id),
+            0..=29 => Ev::Now(id),
+            30..=34 => Ev::Status(id),
+            35..=39 => Ev::Answer(id),
             40..=59 => Ev::Line(id, r.below(2) == 0),
             60..=69 => Ev::Settle,
             70..=77 => Ev::Reload,

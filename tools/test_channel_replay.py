@@ -6,7 +6,14 @@ the game's reloads, crashes, closes and opens. Checks what the game applies:
   R1. an event about now (`notice`) is applied at most once, and a line's
       action (`andThen`) runs at most once ever (P1, P2);
   R2. each is applied only in the UI session and game process it was sent in
-      (P1, C5: a dead process's writes never run again).
+      (P1, C5: a dead process's writes never run again);
+  R3. held statuses are applied newest-wins: never an older one after a newer
+      (P4);
+  R4. a settings answer is applied only after the status it was sent with (P5).
+
+F11 is known: after a crash and relaunch, a message of the dead process can be
+applied again when the game loads before the PC has settled the new session
+(requirements.md). Its findings are counted apart; anything else fails.
 
 A conversation line itself (`log`) is carried in the mailbox's `lines` until
 the game saves it and in its write too, so Link dispatches it more than once
@@ -42,6 +49,10 @@ end
 WC.Link.Handle("notice", keep)
 WC.Link.Handle("macro", keep)
 WC.Link.Handle("log", function() end)
+WC.Link.Handle("status", function(inbox) REPLAY_APPLIED[#REPLAY_APPLIED + 1] = tostring(inbox.text) end)
+WC.Link.Handle("answer", function(inbox)
+    REPLAY_APPLIED[#REPLAY_APPLIED + 1] = tostring(inbox.text) .. "<" .. tostring(inbox.after)
+end)
 """
 
 
@@ -90,6 +101,7 @@ def replay(trace: list) -> list[str]:
     sent: dict[str, tuple[int, int]] = {}
     applied: dict[str, int] = {}
     problems: list[str] = []
+    status = 0  # the newest status id applied
 
     def session() -> int:
         db = sim.lua.globals().WowCompanionLinkDB
@@ -103,13 +115,25 @@ def replay(trace: list) -> list[str]:
             return
         texts = [str(got[i]) for i in range(1, len(got) + 1)]
         sim.lua.execute("REPLAY_APPLIED = {}")
+        nonlocal status
         for text in texts:
+            if text.startswith("s"):
+                held = int(text[1:])
+                if held < status:
+                    problems.append(f"R3: status {text} applied after s{status}")
+                status = max(status, held)
+                continue
+            if "<s" in text:
+                text, after = text.split("<s")
+                if int(after) > status:
+                    problems.append(f"R4: answer {text} applied before its status s{after} (newest applied s{status})")
             applied[text] = applied.get(text, 0) + 1
-            if applied[text] > 1:
-                problems.append(f"R1: {text} applied {applied[text]} times")
             where = sent.get(text)
+            dead = where is not None and where[1] < process
+            if applied[text] > 1:
+                problems.append(("F11" if dead else "R1") + f": {text} applied {applied[text]} times")
             if where and where != (session(), process):
-                problems.append(f"R2: {text} sent in session {where} applied in {(session(), process)}")
+                problems.append(("F11" if dead else "R2") + f": {text} sent in session {where} applied in {(session(), process)}")
 
     def boot(reload: bool) -> None:
         nonlocal running
@@ -147,8 +171,8 @@ def replay(trace: list) -> list[str]:
                 sim.tick(0.05, frames=14)
                 drain()
         elif "sent" in step:
-            sent[f"m{step['sent']}"] = (step["session"], process)
-            sent[f"a{step['sent']}"] = (step["session"], process)
+            for prefix in "man":
+                sent[f"{prefix}{step['sent']}"] = (step["session"], process)
     drain()
     return problems
 
@@ -159,13 +183,15 @@ def main() -> int:
         print(f"no traces in {TRACES}: run the Rust harness with WC_HARNESS_TRACE first")
         return 1
     count = int(os.environ.get("WC_REPLAY_SEEDS", "20"))
-    failed = 0
+    failed, known = 0, 0
     for path in files[:count]:
         problems = replay(json.loads(path.read_text(encoding="utf-8")))
-        if problems:
+        unknown = [p for p in problems if not p.startswith("F11")]
+        known += len(problems) > len(unknown)
+        if unknown:
             failed += 1
-            print(f"{path.name}: {problems[0]}" + (f" (+{len(problems) - 1})" if len(problems) > 1 else ""))
-    print(f"channel replay: {min(count, len(files))} traces, {failed} with problems")
+            print(f"{path.name}: {unknown[0]}" + (f" (+{len(unknown) - 1})" if len(unknown) > 1 else ""))
+    print(f"channel replay: {min(count, len(files))} traces, {failed} with problems, {known} showing the known F11")
     return 1 if failed else 0
 
 

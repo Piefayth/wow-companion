@@ -477,7 +477,8 @@ pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool
             io.keep(&writes).map_err(Refused::Later)?;
             publish(io, &writes, &lines, &jobs).map_err(Refused::Later)?;
         }
-        if !events { return Ok(None) }
+        // a quiet batch (the game closed) keeps its values and writes nothing
+        if !events || batch.quiet { return Ok(None) }
     }
     // no owner yet: the game reads an empty inbox, so no write is made and no
     // bell rung for it; lines wait in the ledger's mailbox until the first
