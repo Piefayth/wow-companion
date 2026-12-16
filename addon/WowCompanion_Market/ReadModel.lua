@@ -523,7 +523,7 @@ function R.New(g)
 		return table.concat(lines, "\n")
 	end
 
-	local function readLook(event, a)
+	local function readLook(event, a, full)
 		local id, l
 		local h = g.house()
 		local key = type(a) == "table" and R.As(a) or a
@@ -532,7 +532,7 @@ function R.New(g)
 		queue.Done(out, event, a)
 		if out.ended then return end
 		if out.restart then return request(out.item, out.key, out.look, out.onDone) end
-		if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED" then
+		if type(a) == "number" then
 			id = a
 			l = { id = id, house = h, at = g.now(), commodity = true, rows = {},
 				total = g.ah.GetCommoditySearchResultsQuantity(id) }
@@ -553,7 +553,7 @@ function R.New(g)
 					add(r, own, true)
 				else l.incomplete = true end
 			end
-			l.full = g.ah.HasFullCommoditySearchResults(id)
+			l.full = full or g.ah.HasFullCommoditySearchResults(id)
 		else
 			id = a and a.itemID
 			if not id then return end
@@ -588,7 +588,7 @@ function R.New(g)
 			end
 			table.sort(l.rows, function(x, y) return x.each < y.each end)
 			table.sort(l.bids, function(x, y) return x.minBid < y.minBid end)
-			l.full = g.ah.HasFullItemSearchResults(a)
+			l.full = full or g.ah.HasFullItemSearchResults(a)
 		end
 		local more = l.full == false and not l.incomplete
 		local units = 0
@@ -602,8 +602,9 @@ function R.New(g)
 		for _, w in pairs(looking) do if w.item ~= id then others = true end end
 		if more and not others then
 			ask("more", out, function(ah)
-				if l.commodity then ah.RequestMoreCommoditySearchResults(id)
-				else ah.RequestMoreItemSearchResults(a) end
+				-- RequestMore can report a complete book synchronously.
+				local requestMore = l.commodity and ah.RequestMoreCommoditySearchResults or ah.RequestMoreItemSearchResults
+				if requestMore(a) then readLook("full", a, true) end
 			end)
 		else endLook(as, m.LookText(l), l) end
 	end

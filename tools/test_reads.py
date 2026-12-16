@@ -339,6 +339,24 @@ def scenarios():
     S.tick(R.ANSWER + 1)
     assert S.m.Fresh("11970:5") is None and S.m.Failed("11970:5")
     assert not violations(S)
+    # A queued RequestMore can find a full book. No second event is required.
+    for commodity in (True, False):
+        lua, S = fresh_world()
+        n = S.look(2672)
+        if commodity:
+            S.commodity(2672, lua.table(lua.table(69, 1)), False)
+            S.event("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
+            S.ah.RequestMoreCommoditySearchResults = lua.eval("function(id) assert(id==2672) return true end")
+        else:
+            S.listings(2672, lua.table(lua.table(69)), False)
+            S.event("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=2672))
+            S.ah.RequestMoreItemSearchResults = lua.eval("function(key) assert(key.itemID==2672) return true end")
+        S.owned()
+        S.set("ready", True)
+        S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+        assert S.lastQuery()[0] == "QueryOwnedAuctions"
+        S.answer("OWNED_AUCTIONS_UPDATED")
+        assert S.ended[n].times == 1 and S.ended[n].look.full and S.out() is None
     # another look asked meanwhile: the deep one ends at the batch it has read, the other goes out
     lua, S = fresh_world()
     n = S.look(2672)
