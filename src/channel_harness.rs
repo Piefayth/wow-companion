@@ -67,10 +67,21 @@ enum Ev {
     /// A held key is no longer held (`channel::release`: the usage footer when
     /// agents go off).
     Retire,
+    /// The panel file written (src/turn/draft.rs) and read by the panels
+    /// reader: a page `id`, the page before it grown, or (`Closed`) closed.
+    Panel(u32, Write),
+    /// The panel file lost: its next write numbers past the inbox's value.
+    PanelLost,
     /// The companion restarts while the game runs: its owners number past what
     /// inbox.json has held (`Courier::start`).
     Restart,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Write { Page, Grow, Closed }
+
+/// The conversation the harness's panel belongs to (the main one).
+const PANEL_SLOT: &str = "";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Fault {
@@ -107,9 +118,8 @@ struct World {
     withheld: Vec<u64>,
     /// Every Mail.lua published and every ring, for the Lua replay (stage B).
     trace: Vec<Step>,
-    /// The highest published status id and revision.
-    mail_status: u32,
-    mail_v: u64,
+    /// Each held key's revision and value as the mail last carried them.
+    mail_held: BTreeMap<String, (u64, String)>,
     cursor_problem: Option<String>,
     writer: inbox::Writer,
     read: Option<u32>,
@@ -129,6 +139,15 @@ struct World {
     outstanding: Vec<u32>,
     next_line: u64,
     mail_value: Option<u32>,
+    /// The mail's held panel: its revision, and its page's id (none: closed).
+    mail_panel: Option<(u64, Option<u32>)>,
+    /// The panel file (src/turn/draft.rs): its last revision (0: lost or
+    /// never written), its page, and whether it is closed.
+    panel_file: u64,
+    panel_page: u64,
+    panel_closed: bool,
+    /// The panels reader's last carried revision (`draft::Seen`).
+    panel_seen: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -138,12 +157,12 @@ enum Step {
     Clear(u64, u32),
     Checkpoint(&'static str),
     Quiet,
-    Slot { slot: u32, set: u64, due: u32, read: Option<u32>, false_ring: bool, admitted: bool, status: Option<u32> },
+    Slot { slot: u32, set: u64, due: u32, read: Option<u32>, false_ring: bool, admitted: bool, status: Option<u32>, panel: Option<(u64, Option<u32>)> },
     Observed(Fact, bool),
     Outcome(u32, Option<u32>),
     /// The game's UI loads anew, after a `/reload` (saved), a crash (nothing
     /// saved) or the game opening; or the game closes (saved).
-    Game(&'static str, Vec<String>, Option<u32>),
+    Game(&'static str, Vec<String>, Option<u32>, Option<(u64, Option<u32>)>),
     /// Message `id` was sent in UI session `number` of game process `process`.
     Sent { id: u32, kind: &'static str, number: u64, process: Option<u64> },
 }
@@ -156,15 +175,34 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
         Step::Clear(set, count) => serde_json::json!({ "clear": set, "after": count }),
         Step::Checkpoint(end) => serde_json::json!({ "end": end }),
         Step::Quiet => serde_json::json!({ "quiet": true }),
-        Step::Slot { slot, set, due, read, false_ring, admitted, status } =>
-            serde_json::json!({ "slot": slot, "set": set, "due": due, "read": read, "falseRing": false_ring, "admitted": admitted, "status": status }),
+        Step::Slot { slot, set, due, read, false_ring, admitted, status, panel } =>
+            serde_json::json!({ "slot": slot, "set": set, "due": due, "read": read, "falseRing": false_ring, "admitted": admitted, "status": status, "panel": panel }),
         Step::Observed(Fact { owner, session, count }, delayed) =>
             serde_json::json!({ "observed": [owner, session, count], "delayed": delayed }),
         Step::Outcome(id, n) => serde_json::json!({ "outcome": id, "write": n }),
         Step::Ring(set, n) => serde_json::json!({ "ring": [set, n] }),
-        Step::Game(what, lines, status) => serde_json::json!({ "game": what, "startup": lines, "status": status }),
+        Step::Game(what, lines, status, panel) => serde_json::json!({ "game": what, "startup": lines, "status": status, "panel": panel }),
         Step::Sent { id, kind, number, process } => serde_json::json!({ "sent": id, "kind": kind, "session": number, "process": process }),
     }).collect())
+}
+
+/// Each held value of a published Mail.lua: its key, revision and value as
+/// Lua (`false`: the key's absence), as src/inbox.rs `lua_at` writes them.
+fn held_values(mail: &str) -> Vec<(String, u64, String)> {
+    let Some(state) = mail.split_once(" state = ").and_then(|(_, rest)| rest.split_once(", lines = ")).map(|(state, _)| state) else { return Vec::new() };
+    state.split("{ key = \"").skip(1).filter_map(|entry| {
+        let (key, rest) = entry.split_once("\", v = ")?;
+        let (v, msg) = rest.split_once(", msg = ")?;
+        // its own closing braces and the list's, whichever entry it is
+        let msg = msg.trim_end_matches(|c: char| c == '}' || c == ',' || c.is_whitespace());
+        Some((key.to_string(), v.parse().ok()?, msg.to_string()))
+    }).collect()
+}
+
+/// The number after `mark` in `text`.
+fn number_after(text: &str, mark: &str) -> Option<u32> {
+    let at = text.find(mark)? + mark.len();
+    text[at..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
 fn field(mail: &str, name: &str) -> Option<u64> {
@@ -229,6 +267,27 @@ impl World {
         self.revision
     }
 
+    /// The panel file written, then the panels reader's pass: the file numbers
+    /// it (`draft::next_revision`, past the inbox's value when lost); the
+    /// reader holds it when newer than what it carried, starting from the
+    /// inbox's value (`draft::carry_new`).
+    fn panel(&mut self, id: u32, write: Write) {
+        let key = crate::turn::draft::held_key(PANEL_SLOT);
+        let inbox = self.inbox.as_ref().and_then(|w| serde_json::to_value(w).ok())
+            .and_then(|w| w["held"][&key]["v"].as_u64()).unwrap_or(0);
+        let rev = crate::turn::draft::next_revision(self.panel_file, || Ok(inbox)).unwrap();
+        if write == Write::Page || self.panel_closed || self.panel_file == 0 { self.panel_page = rev; }
+        self.panel_file = rev;
+        self.panel_closed = write == Write::Closed;
+        let seen = *self.panel_seen.get_or_insert(inbox);
+        if rev <= seen { return }
+        self.panel_seen = Some(rev);
+        let body = if self.panel_closed { serde_json::Value::Null }
+            else { serde_json::json!({ "title": format!("p{id}"), "to": format!("item:{id}") }) };
+        let msg = crate::turn::draft::held(PANEL_SLOT, rev, self.panel_page, 0, &body);
+        self.send(vec![Pending::Hold(key, Some(msg), rev)]);
+    }
+
     fn status(&mut self, id: u32, rev: u64) {
         self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev)]);
     }
@@ -288,7 +347,7 @@ impl World {
                 self.needed = if matches!(ev, Ev::Reload) { 0 } else { 2 };
                 self.trace.push(Step::Game(match ev {
                     Ev::Reload => "reload", Ev::Crash => "crash", Ev::Close => "close", _ => "open",
-                }, self.published_lines.iter().map(|(_, text)| text.clone()).collect(), self.mail_value));
+                }, self.published_lines.iter().map(|(_, text)| text.clone()).collect(), self.mail_value, self.mail_panel));
             }
             Ev::Complete => self.send(Vec::new()),
             Ev::FalseRing => self.poll(true),
@@ -299,6 +358,8 @@ impl World {
                     self.send(vec![Pending::Observed(fact)]);
                 }
             }
+            Ev::Panel(id, write) => self.panel(*id, *write),
+            Ev::PanelLost => self.panel_file = 0,
             Ev::Retire => {
                 let rev = self.next_revision();
                 self.send(vec![Pending::Hold("status".into(), None, rev)]);
@@ -308,6 +369,8 @@ impl World {
                 self.send(vec![Pending::Refresh]);
                 if self.retry.is_empty() {
                     self.revision = self.inbox.as_ref().map_or(0, Writes::revision);
+                    // a new panels reader, from what the inbox holds
+                    self.panel_seen = None;
                 }
             }
             Ev::Fail(fault) => {
@@ -367,7 +430,7 @@ impl World {
             self.read = count;
         }
         self.trace.push(Step::Slot {
-            slot: self.slots, set, due: n, read: count, false_ring, admitted: self.needed == 0, status: self.mail_value,
+            slot: self.slots, set, due: n, read: count, false_ring, admitted: self.needed == 0, status: self.mail_value, panel: self.mail_panel,
         });
     }
 
@@ -431,29 +494,26 @@ impl InboxIo for World {
         if self.owner.is_some() {
             self.published_lines = self.lines.iter().map(|l| (l.n, l.text.clone())).collect();
         }
-        // P4: what the game can read never goes back to an older status, at any write
-        const MARK: &str = "kind = \"status\", text = \"s";
+        // For every held key, at every write, across a retirement and a
+        // companion's restart (the open game applies only a number past the
+        // one it holds, Link.lua `hold`):
+        // K5: what the game can read never goes back;
+        // K9: one revision of a key is one value.
         let mail = self.mail_text();
-        let mut value = None;
-        if let Some(at) = mail.find(MARK) {
-            let id: u32 = mail[at + MARK.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok()).unwrap_or(0);
-            value = Some(id);
-            if id < self.mail_status {
-                self.violations.push(format!("K5 write: the mail went back from status s{} to s{id}", self.mail_status));
+        for (key, v, msg) in held_values(&mail) {
+            if let Some((was, old)) = self.mail_held.get(&key) {
+                if v < *was {
+                    self.violations.push(format!("K5 write: held {key} went back from v{was} to v{v}"));
+                } else if v == *was && msg != *old {
+                    self.violations.push(format!("K9 write: held {key} has two values at v{v}"));
+                }
             }
-            self.mail_status = self.mail_status.max(id);
-        }
-        // K9: a held value is numbered past every one the mail carried for its
-        // key, across a retirement and a companion's restart: the open game
-        // applies only a number past the one it holds (Link.lua `hold`)
-        const V: &str = "key = \"status\", v = ";
-        if let Some(at) = mail.find(V) {
-            let v: u64 = mail[at + V.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok()).unwrap_or(0);
-            if v < self.mail_v || (v == self.mail_v && self.mail_value != value) {
-                self.violations.push(format!("K9 write: status numbered {v}, below the {} the mail carried", self.mail_v));
+            if key == "status" { self.mail_value = number_after(&msg, "text = \"s"); }
+            if key == crate::turn::draft::held_key(PANEL_SLOT) {
+                self.mail_panel = Some((v, number_after(&msg, "title = \"p")));
             }
-            self.mail_value = value;
-            self.mail_v = self.mail_v.max(v);
+            let newest = self.mail_held.get(&key).is_none_or(|(was, _)| v >= *was);
+            if newest { self.mail_held.insert(key, (v, msg)); }
         }
         self.trace.push(Step::Mail(self.mail.clone()));
         Ok(())
@@ -538,6 +598,21 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
     if !bursts && seed % BURST_EVERY == 0 {
         let at = 1 + r.below(len as u64) as usize;
         out.insert(at, Ev::Burst(520));
+    }
+    // The panel file's writes, drawn apart so the rest of the history stays
+    // the one this seed has always drawn.
+    let mut p = Seeded(!seed);
+    let mut at = 0;
+    while at < out.len() {
+        let write = match p.below(16) {
+            0 => Some(Ev::Panel(id + at as u32, Write::Page)),
+            1 => Some(Ev::Panel(id + at as u32, Write::Grow)),
+            2 => Some(Ev::Panel(id + at as u32, Write::Closed)),
+            3 if p.below(4) == 0 => Some(Ev::PanelLost),
+            _ => None,
+        };
+        if let Some(write) = write { out.insert(at, write); at += 1; }
+        at += 1;
     }
     // Vary the first capture independently of process and save changes.
     let mut at = 0;
@@ -733,7 +808,7 @@ fn a_foreign_or_late_read_cannot_replace_a_future_loads_fact() {
     assert_eq!(w.published(), Some(1));
 }
 
-fn regressions() -> [(u64, Vec<Ev>); 18] {
+fn regressions() -> [(u64, Vec<Ev>); 19] {
     use Ev::*;
     [
         (201, vec![Open, Reload, Crash, Settle, Crash, Settle, SeenStale, Now(42), Seen]),
@@ -754,6 +829,9 @@ fn regressions() -> [(u64, Vec<Ev>); 18] {
         (216, vec![Open, Reload, Now(1), Reload, Reload, Settle, Reload, Now(2)]),
         (217, vec![Open, Reload, Settle, ReloadDuringMail(SETS), Fail(Fault::Ring), Now(1), Restart, Now(2)]),
         (218, vec![Open, Reload, Now(1), Reload, Fail(Fault::WriteMail), Now(2), Reload, Fail(Fault::WriteMail), Now(3), Reload, Restart, Now(4)]),
+        // a conversation's panel through reloads, a crash, a close, a lost file and a restart
+        (221, vec![Open, Reload, Seen, Panel(1, Write::Page), Panel(2, Write::Grow), Reload, Panel(3, Write::Closed), Crash, Seen, Seen,
+            Panel(4, Write::Grow), Fail(Fault::WriteMail), Panel(5, Write::Grow), PanelLost, Restart, Panel(6, Write::Page), Reload, Now(7)]),
     ]
 }
 
@@ -763,6 +841,14 @@ fn early_poll_on_reuse() {
         .flat_map(|(seed, events)| run(&events).0.into_iter().map(move |error| (seed, error)))
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn a_lost_panel_file_numbers_past_what_the_mail_carried() {
+    use Ev::*;
+    let (violations, trace) = run(&[Open, Reload, Seen, Panel(1, Write::Page), Panel(2, Write::Grow), PanelLost, Restart, Panel(3, Write::Page)]);
+    assert!(violations.is_empty(), "{violations:?}");
+    assert!(last_mail(&trace).contains("title = \"p3\""), "the lost file's next page reaches the mail: {}", last_mail(&trace));
 }
 
 #[test]

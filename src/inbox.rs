@@ -325,6 +325,15 @@ pub(crate) fn held_of(local: &Path, key: &str) -> io::Result<u64> {
     Ok(kept(&local.join("inbox.json"))?.and_then(|writes| writes.held.get(key).map(|held| held.v)).unwrap_or(0))
 }
 
+/// A test's inbox.json in `local`, holding `key` at revision `v`.
+#[cfg(test)]
+pub(crate) fn hold_in(local: &Path, key: &str, v: u64) {
+    let session = Session { account: None, loads: 1, began: 0, game: None, actions: Default::default() };
+    let mut writes = Writes::for_session(None, &session);
+    writes.reduce(&[Pending::Hold(key.into(), Some(Msg::new("panel")), v)]).unwrap();
+    ledger::disk::write(&local.join("inbox.json"), &writes).unwrap();
+}
+
 /// External operations only. The harness supplies the same boundary as Disk.
 pub(crate) trait Io {
     /// The game's UI session as its save says now.

@@ -735,6 +735,24 @@ fn panel_store_edits_are_atomic_slot_owned_and_polled() {
 }
 
 #[test]
+fn a_starting_reader_carries_only_what_the_inbox_does_not_hold() {
+    let dir = &crate::stream::fixtures().0;
+    let store = PanelStore::in_dir(dir, "l1");
+    let rev = store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap().unwrap();
+    crate::inbox::hold_in(dir, &held_key("l1"), rev);
+    let pass = || {
+        let mut holds = Vec::new();
+        carry_new(dir, &mut Seen::default(), &mut |_, _, rev| holds.push(rev), &mut |_, _| {});
+        holds
+    };
+    assert_eq!(pass(), Vec::<u64>::new(), "the inbox holds that revision: a second hold of it would be a second value at one revision");
+    // the file lost: its next write numbers past the inbox's (review N2), and is carried
+    fs::remove_file(&store.file).unwrap();
+    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:2"}))).unwrap(), Some(rev + 1));
+    assert_eq!(pass(), [rev + 1]);
+}
+
+#[test]
 fn a_turn_s_writes_name_their_place_and_its_page_is_one() {
     let dir = &crate::stream::fixtures().0;
     let store = PanelStore::in_dir(dir, "l2");
