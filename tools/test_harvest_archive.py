@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import TestCase
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
@@ -89,7 +90,17 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        sv_path = root / "Harvest.lua"
+        accounts = root / "WTF" / "Account"
+        sv_path = accounts / "First" / "SavedVariables" / "Harvest.lua"
+        sv_path.parent.mkdir(parents=True)
+        link = sv_path.with_name("WowCompanion_Link.lua")
+        other = accounts / "Second" / "SavedVariables" / link.name
+        other.parent.mkdir(parents=True)
+        link.touch()
+        other.hardlink_to(link)
+        with patch.object(harvest.saves.game, "client", return_value=tmp):
+            with TestCase().assertRaisesRegex(ValueError, "ambiguous account"):
+                harvest.saves.newest("WowCompanion_Link")
         archive = root / "harvest" / INSTALL
         addons = root / "AddOns"
         target = addons / "Harvest_Archive"
@@ -132,7 +143,7 @@ def main():
         cold = root / "cold.lua"
         cold.write_text("HarvestChecklistDB = " + literal({"checkpoint": prefix}), encoding="utf-8")
         compare_items(cold, target / "Archive.lua")
-        with patch.object(harvest.saves, "newest", return_value=str(sv_path)), \
+        with patch.object(harvest.saves.game, "client", return_value=tmp), \
                 patch.object(harvest, "store", return_value=str(archive)):
             pruned = harvest.Journal()
             pruned.refresh()
