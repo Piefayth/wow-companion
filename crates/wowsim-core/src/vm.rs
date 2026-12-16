@@ -4,7 +4,7 @@ use crate::{
     api,
     arena::{Arena, ArenaSnapshot},
     assets::Assets,
-    boot::Toc,
+    host::{Host, Toc, arena_alloc, host_ptr},
     lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
     tree::{NodeId, Tree, TreeSnapshot},
 };
@@ -14,35 +14,9 @@ use std::{
     ffi::{CStr, CString, c_int, c_void},
     fs,
     path::{Path, PathBuf},
-    ptr,
     rc::Rc,
     time::Instant,
 };
-
-pub(crate) struct Host {
-    pub arena: Arena,
-    pub tree: Tree,
-    pub assets: Rc<Assets>,
-    pub start: Instant,
-    pub addons_root: Option<PathBuf>,
-    pub addons_catalog: BTreeMap<String, Toc>,
-}
-
-unsafe extern "C" fn arena_alloc(
-    ud: *mut c_void,
-    ptr: *mut c_void,
-    osize: usize,
-    nsize: usize,
-) -> *mut c_void {
-    unsafe { (*ud.cast::<Host>()).arena.realloc(ptr, osize, nsize) }
-}
-
-#[inline]
-pub(crate) unsafe fn host_ptr(l: *mut lua_State) -> *mut Host {
-    let mut ud = ptr::null_mut();
-    unsafe { ffi::lua_getallocf(l, &mut ud) };
-    ud.cast()
-}
 
 /// Complete, exact-by-construction snapshot of the Lua 5.1.5 VM arena and all Rust host state.
 pub struct Snapshot {

@@ -1,0 +1,51 @@
+//! Rust-side host state owned by a `Simulator` at a fixed address for `lua_Alloc` and C callbacks.
+//!
+//! Kept in its own bottom-layer module so `api`, `vm`, and `boot` form a strict acyclic DAG.
+
+use crate::{
+    arena::Arena,
+    assets::Assets,
+    lua_ffi::{self as ffi, lua_State},
+    tree::Tree,
+};
+use std::{
+    collections::BTreeMap,
+    ffi::c_void,
+    path::PathBuf,
+    ptr,
+    rc::Rc,
+    time::Instant,
+};
+
+#[derive(Default, Clone)]
+pub(crate) struct Toc {
+    pub required: Vec<String>,
+    pub optional: Vec<String>,
+    pub files: Vec<String>,
+    pub metadata: BTreeMap<String, String>,
+}
+
+pub(crate) struct Host {
+    pub arena: Arena,
+    pub tree: Tree,
+    pub assets: Rc<Assets>,
+    pub start: Instant,
+    pub addons_root: Option<PathBuf>,
+    pub addons_catalog: BTreeMap<String, Toc>,
+}
+
+pub(crate) unsafe extern "C" fn arena_alloc(
+    ud: *mut c_void,
+    ptr: *mut c_void,
+    osize: usize,
+    nsize: usize,
+) -> *mut c_void {
+    unsafe { (*ud.cast::<Host>()).arena.realloc(ptr, osize, nsize) }
+}
+
+#[inline]
+pub(crate) unsafe fn host_ptr(l: *mut lua_State) -> *mut Host {
+    let mut ud = ptr::null_mut();
+    unsafe { ffi::lua_getallocf(l, &mut ud) };
+    ud.cast()
+}

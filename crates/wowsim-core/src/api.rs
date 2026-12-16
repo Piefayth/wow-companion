@@ -4,11 +4,11 @@
 //! with zero Rust heap allocations and no `__gc` finalizers.
 
 use crate::{
+    host::host_ptr,
     lua_ffi::{
         self as ffi, LUA_REGISTRYINDEX, LUA_TTABLE, LUA_TUSERDATA, lua_State,
     },
     tree::{Anchor, Backdrop, Kind, LAYERS, NodeId, Point, STRATA, Tree},
-    vm::host_ptr,
 };
 use slotmap::{Key, KeyData};
 use std::ffi::{CStr, c_int};

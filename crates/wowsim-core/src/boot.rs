@@ -1,17 +1,10 @@
 //! Eager Companion group, transitive requirements and present optional dependencies.
 use crate::{
+    host::{Toc, host_ptr},
     lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
-    vm::{Simulator, host_ptr},
+    vm::Simulator,
 };
 use std::{collections::BTreeMap, ffi::c_int, fs, path::Path};
-
-#[derive(Default, Clone)]
-pub(crate) struct Toc {
-    required: Vec<String>,
-    optional: Vec<String>,
-    files: Vec<String>,
-    metadata: BTreeMap<String, String>,
-}
 
 fn parse(src: &str) -> Toc {
     let mut t = Toc::default();
