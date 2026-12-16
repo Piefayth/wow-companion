@@ -384,9 +384,17 @@ PANEL_NEW("")
 PANEL_STREAM("", {title="Newer job",sections={counts[2]}})
 assert(P.Title()=="Newer job" and not P.Frozen(""))
 -- live follows the job whose page it is (B2): it ends with the job, panel or not
-assert(P.IsLive())
+assert(P.IsLive() and K.drawnLive)
 PANEL_RUNNING[PANEL_TURN[""]] = nil
 assert(not P.IsLive())
+-- the job's end, with no revision of the panel's own, redraws its live state once
+local placed, place = {}, WINDOW.placeRoom
+WINDOW.placeRoom = function(publication) placed[#placed + 1] = publication return place(publication) end
+WC.Send("JOBS_CHANGED")
+assert(#placed == 1 and placed[1].live == false and K.drawnLive == false, "the page still drawn live after its job ended")
+WC.Send("JOBS_CHANGED")
+assert(#placed == 1, "a job change that changes nothing for the page redrew it")
+WINDOW.placeRoom = place
 -- a turn that closes its panel and writes again opens a new page (B3)
 P.Frame().Hide = nil
 PANEL_NEW("")
