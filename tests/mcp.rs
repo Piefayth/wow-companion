@@ -467,11 +467,11 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
     let section = json!({"kind":"map","map":1});
     assert_eq!(call("panel_draft",json!({"sections":[section]}))["isError"], false);
     assert_eq!(call("panel_draft",json!({"title":"Route"}))["isError"], false);
-    // the panel file's snapshot (src/turn/draft.rs): an idle edit keeps the page,
-    // which no job owns (so it is never live)
+    // the panel file's snapshot (src/turn/draft.rs): the leading launch's edits are one
+    // page, its job's, whatever its round (this one names none: review N7)
     let saved = panel_snap("main");
     assert_eq!(saved["body"], json!({"sections":[section],"title":"Route"}));
-    assert!(saved["rev"].as_u64() > saved["page"].as_u64() && saved["owner"].is_null(), "{saved}");
+    assert!(saved["rev"].as_u64() > saved["page"].as_u64() && saved["owner"] == json!([42, 1]), "{saved}");
     let error = call("panel_draft",json!({"sections":[{"kind":"map"}]}));
     assert_eq!(error["content"][0]["text"], "panel.sections[2].map: required");
     for invalid in [

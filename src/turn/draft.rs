@@ -217,9 +217,10 @@ impl PanelStore {
     }
 
     /// Where an explicit draft (panel_draft, `panel-draft`) to this slot comes
-    /// from: its live turn when the caller runs in it, else idle.
+    /// from: the slot's leading launch when the caller runs in it, whatever its
+    /// round (a thinking round's page is its job's: review N7), else idle.
     pub(crate) fn explicit(&self) -> Source {
-        match crate::turn::live_turn() {
+        match crate::turn::leading_launch() {
             Ok((_, slot, job, attempt)) if slot == self.slot => Source::Turn { job, attempt, at: None },
             _ => Source::Idle,
         }

@@ -407,6 +407,17 @@ PANEL_STREAM("", nil)
 assert(not P.IsOpen())
 PANEL_STREAM("", {title="After close",sections={counts[2]}})
 assert(P.IsOpen() and P.Title()=="After close" and hist[#hist].page > before)
+-- the player closing a page while its turn still writes it: it stays closed through the
+-- turn's end write (reopening on that write was offered to the player, not taken)
+PANEL_NEW("")
+PANEL_STREAM("", {title="Writing",sections={counts[1]}})
+P.Close()
+PANEL_STREAM("", {title="Still writing",sections={counts[2]}})
+PANEL({kind="panel",title="Answered",sections={counts[3]}})
+assert(not P.IsOpen() and hist[#hist].spec.title=="Answered")
+PANEL_NEW("")
+PANEL_STREAM("", {title="Next turn",sections={counts[1]}})
+assert(P.IsOpen() and P.Title()=="Next turn")
 """
 
 TESTS = r"""
