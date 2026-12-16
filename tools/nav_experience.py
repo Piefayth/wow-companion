@@ -89,8 +89,8 @@ def main():
                    out=str(args.json) if args.json else "")
     cmd = ["cargo", "run", "--locked", "--offline", "--quiet", "--release", "--manifest-path",
            "crates/wowsim-core/Cargo.toml", "--example", "nav_experience"]
-    subprocess.run(cmd, input=json.dumps(payload).encode(), check=True)
+    return subprocess.run(cmd, input=json.dumps(payload).encode()).returncode
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

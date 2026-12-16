@@ -334,10 +334,11 @@ fn main() -> Result<()> {
     trips.sort_by_key(|r| r["name"].to_string());
     let names = input["names"].as_array().unwrap();
     for name in names {
-        assert!(
-            trips.iter().any(|r| r["name"] == *name),
-            "unknown trip {name}"
-        )
+        if !trips.iter().any(|r| r["name"] == *name) {
+            return Err(mlua::Error::runtime(format!(
+                "unknown trip {name}. See --list"
+            )));
+        }
     }
     let mut scores = vec![];
     for r in trips {
