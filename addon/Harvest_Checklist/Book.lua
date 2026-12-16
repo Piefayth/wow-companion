@@ -198,6 +198,9 @@ function B.RecipeRev() return recipeRev end
 local function bumpItem(id)
 	if id then itemRev[id] = (itemRev[id] or 0) + 1 end
 end
+local function bumpQuest(id)
+	if id then questRev[id] = (questRev[id] or 0) + 1 end
+end
 
 function B.Facts()
 	revGen = revGen + 1
@@ -475,7 +478,7 @@ local function questOf(b, q)
 		qf = { trivial = {}, creatures = {}, handin = {}, turnin = {}, ticks = {}, done = {}, areas = {}, lines = {} }
 		b.quests[q] = qf
 	end
-	questRev[q] = (questRev[q] or 0) + 1
+	bumpQuest(q)
 	return qf
 end
 -- what Harvest's records say of quest q (questOf's shape); nil when none says anything
@@ -527,6 +530,7 @@ local function offerState(e, q, character, state, time)
 	local w = e.whole and e.whole[character]
 	if state and w and time and time < w.t and not w.shows[q] then state = nil end
 	local by = e.offers[q]
+	local prev = by and by[character]
 	if state then
 		if not by then
 			by = {}
@@ -537,6 +541,7 @@ local function offerState(e, q, character, state, time)
 		by[character] = nil
 		if not next(by) then e.offers[q] = nil end
 	end
+	if prev ~= state then bumpQuest(q) end
 end
 
 -- whether a loot window's items (or currencies) hold anything: live, a table of ID -> count; read

@@ -367,6 +367,13 @@ def fishing_evidence_and_version_tokens():
         local qRev0, gen0 = B.QuestRev(448), B.Gen()
         C.journal.fold({kind="turnin", quest=448, coin=100, xp=50}, 200004)
         assert(B.QuestRev(448) > qRev0)
+        -- Whole offer list lapsing a previously-offered quest must bump B.QuestRev(q).
+        C.journal.fold({kind="offer", src="npc", id=902, window="gossip", rows={{quest=449, state="offer"}}}, 200005)
+        local q449Offer = B.QuestRev(449)
+        assert(q449Offer > 0 and B.Gives(S.book.npcs[902], 449))
+        C.journal.fold({kind="offer", src="npc", id=902, window="gossip", rows={}}, 200006)
+        assert(not B.Gives(S.book.npcs[902], 449))
+        assert(B.QuestRev(449) > q449Offer, "lapsing an offer via whole list must bump B.QuestRev")
         assert(B.TouchGen() > gen0 and B.Gen() > gen0)
         local v0 = C.NpcVersion(999123)
         assert(C.NpcLabel(999123, { name = "Packed" }, true) == "Packed")
