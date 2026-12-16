@@ -40,14 +40,31 @@ end
 -- Canonical inline loading dingo for Context B (single pending value inside a known layout).
 Fmt.PENDING = "…"
 
--- Page-scoped interest sets control arrival redraws. Game owns request lifetimes.
+-- Pages and cached sections share a token until that name arrives.
+local pending = { items = setmetatable({}, { __mode = "v" }), quests = setmetatable({}, { __mode = "v" }) }
 Fmt.wants = Fmt.wants or { items = {}, spells = {}, quests = {}, npcs = {} }
 Fmt.askedItems = Fmt.wants.items
 Fmt.askedQuests = Fmt.wants.quests
 function Fmt.want(kind, id)
 	if not id then return end
-	local set = Fmt.wants and Fmt.wants[kind]
-	if set then set[id] = true end
+	local set, names = Fmt.wants[kind], pending[kind]
+	if not set or set[id] then return end
+	if names then names[id] = names[id] or {} end
+	set[id] = names and names[id] or true
+end
+function Fmt.arrived(kind, id) pending[kind][id] = nil end
+function Fmt.current(wants)
+	for kind, names in pairs(pending) do
+		for id, token in pairs(wants[kind]) do
+			if names[id] ~= token then return false end
+		end
+	end
+	return true
+end
+function Fmt.include(wants)
+	for kind, set in pairs(wants) do
+		for id in pairs(set) do Fmt.want(kind, id) end
+	end
 end
 function Fmt.getWants() return Fmt.wants end
 function Fmt.clearAsked(kind, id)

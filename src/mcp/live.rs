@@ -175,7 +175,10 @@ send(out)"#,
                 r#"
 if not a.item then return send(WowCompanion_LootText(a.npc)) end
 local worth, basis, missing = WC.LootData.Opening(a.item)
-send({item=a.item,worth=worth,basis=basis,missing=missing})"#,
+local comp = WC.Use("compendium")
+local observations, ready
+if comp then observations, ready = comp.observations(a.item) end
+send({item=a.item,worth=worth,basis=basis,missing=missing,observations=observations,pending=ready==false})"#,
             )
         }
         (Tool::Nav, "find") => (

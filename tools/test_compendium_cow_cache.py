@@ -296,7 +296,7 @@ def warm(chunks):
         S.extentFor({e=S.entry("npc",7),map=7},p,"map")
         untilDone(function() return row.extent end)
         assert(row.base==base)
-        assert(X.forItem(200)[1].npc==8 and X.forQuest(5)[1].npc==2)
+        assert(S.observations(200).vendors[8] and X.forQuest(5)[1].npc==2)
         assert(X.forService("bank")[1].npc==2 and X.forMap(77)[1].npc==9)
         assert(S.checkpoint.read({npc=123},7,"123:7")==false)
         settle()

@@ -5,7 +5,7 @@ local C = HarvestChecklist
 local R, Src = C.Game, C.Sources
 local K = C.Checkpoint or {}
 C.Checkpoint = K
-K.FORMAT = 19
+K.FORMAT = 20
 K.BUDGET = 4 * 1024 * 1024
 -- High-cardinality directories packed into deterministic integer-keyed shards so
 -- SavedVariables never approaches Lua 5.1's 262,143 constant ceiling.
@@ -43,7 +43,8 @@ local function validCheckpoint(cand, before, install, m, verified, pause)
 		local ok, head = pcall(K.Decode,"head",cand.cut,cand.head)
 		if ok and type(head)=="table" and head.root==cand.root and head.install==install and type(head.bytes)=="number"
 			and head.generation==cand.generation and type(head.fields)=="table" and type(head.scalars)=="table"
-			and type(head.fields.book)=="table" and type(head.fields.book.flights)=="number" then
+			and type(head.fields.book)=="table" and type(head.fields.book.flights)=="number"
+			and type(head.fields.book.items)=="number" then
 			for scope,fields in pairs(head.fields) do
 				for field,count in pairs(fields) do
 					local rows = cand.blocks[scope.."."..field]

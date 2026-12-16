@@ -140,16 +140,16 @@ function F.Set(ix,key,fields)
 	if watchers[ix] then watchers[ix](key,e) end
 end
 
--- The caller selects searchable item IDs. Only witnessed items get placeholders.
-function F.Catalogue(ids, recipes, names, pace, witnessed, ix, onStep)
+-- A witnessed item missing from the name pack can still have a live name.
+function F.Catalogue(ids, recipes, names, pace, witnessed, ix, onStep, liveName)
 	ix = ix or F.New()
 	local function put(key, name)
 		F.Set(ix, key, {name={name}})
 	end
 	for spell,r in pairs(recipes) do
-		if r[4] or witnessed and witnessed(spell) then
+		if witnessed and witnessed(spell) then
 			put("recipe:"..spell,r[1])
-			if witnessed and HarvestChecklist.Spells.Has(spell) then
+			if HarvestChecklist.Spells.Has(spell) then
 				put("spell:"..spell,HarvestChecklist.Spells.Name(spell))
 			end
 		end
@@ -172,7 +172,7 @@ function F.Catalogue(ids, recipes, names, pace, witnessed, ix, onStep)
 	end
 	for id,source in pairs(ids) do
 		if source=="witnessed" then
-			put("item:"..id, "Item "..id)
+			put("item:"..id, liveName and liveName(id) or "Item "..id)
 		end
 		if onStep then onStep() end
 		if pace then pace() end

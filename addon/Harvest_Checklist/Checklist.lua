@@ -478,7 +478,9 @@ function C.Read()
 		local write
 		if cut < before then
 			mark(base and "suffix" or "cold fold")
-			for seq=cut+1,before do
+			-- The verified carried import precedes the numbered journal in a private archive.
+			local first = cut == 0 and chunks[0] and 0 or cut + 1
+			for seq=first,before do
 				local text = chunks[seq]
 				if text then
 					local stream,chunk,whose,indoors = path()
@@ -503,13 +505,18 @@ function C.Read()
 					tx.line = nil
 					log.dropped = log.dropped+stream.dropped
 					state.at,state.done = nil,state.done+#text
+				else
+					log.missing = (log.missing or 0) + 1
 				end
 				pause()
 			end
 		end
 		if rejected then return true end
 		log.scope = scope
-		if before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
+		-- Never let a partial replay outrank a complete archive on the next login.
+		if log.missing then
+			WC.Problem("Some journal history is missing. Rebuild the private Harvest archive for this client.")
+		elseif before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
 			write = K.Freeze(tx,source,before,install,scope)
 			log.kept = {began=GetTime(),cut=before,blocks=0,done=0,total=tx.changes+1}
 		end

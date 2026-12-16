@@ -434,6 +434,11 @@ C_Map.GetMapRectOnMap = function() return 0.2, 0.4, 0.2, 0.4 end
 C_Map.GetWorldPosFromMapPos = function() return 0, { x = 0, y = 0 } end
 C_Map.GetAreaInfo = function(area) return area == 14 and "Durotar" or nil end
 C_AddOns.GetAddOnInfo = function(name) return name, nil, nil, false, "MISSING" end
+local listeners = {}
+local function listen(owner, message, fn)
+	listeners[message] = listeners[message] or {}
+	listeners[message][owner] = fn
+end
 WC = {
 	House = { Pays = function(c, h) return math.floor(c * (h == "Neutral" and 0.85 or 0.95)) end },
 	Saved = function(_, global) _G[global] = _G[global] or {} end,
@@ -442,7 +447,8 @@ WC = {
 	Has = function() return false end, Use = function() return {} end,
 	Provide = function(cap, _, impl) PROVIDED[cap] = impl end,
 	Safely = function(_, fn, ...) return fn(...) end,
-	Module = function() return { On = function() end } end, Send = function() end,
+	Module = function() return { On = listen } end,
+	Send = function(message, ...) for _, fn in pairs(listeners[message] or {}) do fn(...) end end,
 	MarkFocusable = function() end, RereadCursor = function() end,
 	HoldCursor = function(f) f.held = true end,
 	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end,
@@ -715,7 +721,9 @@ WC.Market = { LISTING = "([^,;]+),([^,;]+),([^,;]+)[^;]*", Home = function() ret
 	Latest = function(h) return { taken = (NOW or 0) - 2400, items = { [101] = "20,370000,3;12,220000,4", [104] = "5,5000,2" } } end,
 	Series = function(h, id) if h == "Horde" and (id == 101 or id == 104) then return reads(id) end return {} end,
 	Evidence = function(h, id) if id == 101 then return { perDay = 60 } end end,
+	Archived = function() return {} end,
 	HasItem = function(_, id) return id == 101 or id == 104 or id == 105 end,
+	ItemIDs = function(items) local ids={} for id in pairs(items) do ids[#ids+1]=id end return ids end,
 	Items = function() return { 101, 104, 105 } end }
 C_Item.GetItemCount = function(id, bank) return id == 101 and (bank and 15 or 12) or id == 104 and 1 or 0 end
 GetInventoryItemID = function(unit, slot) return unit == "player" and (slot == 1 and 101 or slot == 32 and 104) or nil end

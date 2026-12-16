@@ -244,12 +244,12 @@ class ForcedYields(unittest.TestCase):
             local FX = C.BookIndex
             -- Cold posting lookups inside a paced coroutine must never cross a metamethod boundary.
             FX.resetPostings()
-            assert(not FX.cachedPosting("byMap") and not FX.cachedPosting("byItem")
+            assert(not FX.cachedPosting("byMap")
                 and not FX.cachedPosting("byQuest") and not FX.cachedPosting("services"))
             local coldCo = coroutine.create(function()
                 C.Checkpoint.Slice(S.pace)
                 local m = FX.forMap(1451)
-                local it = FX.forItem(8170)
+                local it = S.observations(8170)
                 local q = FX.forQuest(1)
                 local sv = FX.forService("vendor")
                 C.Checkpoint.Slice(nil)

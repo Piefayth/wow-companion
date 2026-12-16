@@ -111,6 +111,43 @@ function S.ItemEvidenceRows()
 	return WowCompanionItems and WowCompanionItems.EvidenceRows() or emptyIterator
 end
 function S.Market() return WC and WC.Market or nil end
+-- A sighting belongs to its house. Valuation and purchases still ask for Home().
+local houses = { "Alliance", "Horde", "Neutral" }
+function S.Listed(id, visit)
+	local market = S.Market()
+	if not market then return end
+	local found
+	for _, house in ipairs(houses) do
+		local scan = market.Latest(house)
+		local latest, at = scan and scan.items[id], market.Archived(house)[id]
+		if latest or at or market.HasItem(house, id) then
+			if not visit then return true end
+			if latest then
+				at = math.max(at or 0, scan.taken)
+			else
+				for _, row in ipairs(market.Series(house, id)) do
+					if row.low > 0 and (not at or row.taken > at) then at = row.taken end
+				end
+			end
+			visit(house, at)
+			found = true
+		end
+	end
+	return found
+end
+function S.ListedItems(pace)
+	local market, ids = S.Market(), {}
+	if not market then return ids end
+	for _, house in ipairs(houses) do
+		local scan = market.Latest(house)
+		for id in pairs(market.Archived(house)) do ids[id] = true; pace() end
+		for _, id in ipairs(market.Items(house, pace)) do ids[id] = true; pace() end
+		if scan then
+			for _, id in ipairs(market.ItemIDs(scan.items)) do ids[id] = true; pace() end
+		end
+	end
+	return ids
+end
 function S.Trade() return WC and WC.Trade or nil end
 function S.Loot() return WC and WC.LootData or nil end
 function S.Pages() return WC and WC.Pages or nil end

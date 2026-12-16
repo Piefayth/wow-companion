@@ -360,16 +360,13 @@ function L.FishAreas(map)
 	return out
 end
 
--- Read unpriced counts in either direction. Each sample keeps its own conditions and denominator.
-function L.Samples(item, npc)
-	local d, out = WowCompanionLootDB or {}, {}
-	local function found(id, r, kind, side, src, of, denominator, group, map, rank, needed)
-		if r then out[#out + 1] = { item = id, type = kind, [side] = src, of = of, denominator = denominator,
-			group = group, map = map, harvest = rank, needed = needed, drops = r.n, quantity = r.q, source = "Harvest" } end
-	end
+-- Stream unpriced counts so a catalogue can read item IDs without building every sample.
+local function eachSample(item, npc, found)
+	local d = WowCompanionLootDB or {}
 	local function items(t, ...)
 		if not t then return end
-		if item then found(item, t[item], ...)
+		if item then
+			if t[item] then found(item, t[item], ...) end
 		else for id, r in pairs(t) do found(id, r, ...) end end
 	end
 	local function window(t, kind, side, src, map, group)
@@ -394,12 +391,25 @@ function L.Samples(item, npc)
 		if npc then fromMob(npc, mobs[npc], bucket == "party")
 		else for id, m in pairs(mobs) do fromMob(id, m, bucket == "party") end end
 	end
-	if npc then return out end
+	if npc then return end
 	for id, t in pairs(d.nodes or {}) do window(t, t.kind == "object" and "open" or t.kind, "object", id) end
 	for id, t in pairs(d.containers or {}) do window(t, "inside", "container", id) end
 	for map, objects in pairs(d.fish or {}) do
 		for id, t in pairs(objects) do window(t, "fish", "object", id, map) end
 	end
+end
+
+function L.EachSample(item, npc, visit, pace)
+	eachSample(item, npc, function(id, r, kind, side, src, of, denominator, group, map, rank, needed)
+		visit({ item = id, type = kind, [side] = src, of = of, denominator = denominator,
+			group = group, map = map, harvest = rank, needed = needed, drops = r.n, quantity = r.q, source = "Harvest" })
+		if pace then pace() end
+	end)
+end
+
+function L.Samples(item, npc)
+	local out = {}
+	L.EachSample(item, npc, function(row) out[#out + 1] = row end)
 	return out
 end
 

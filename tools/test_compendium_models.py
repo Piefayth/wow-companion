@@ -6,26 +6,29 @@ def publications():
     lua, _ = setup(17, chunks=[], headless=True)
     lua.execute("""
         local C=HarvestChecklist
-        local S,X,I,L=C.BookStore,C.BookIndex,C.BookItemModel,C.BookListModel
+        local B,S,X,I,L=C.Book,C.BookStore,C.BookIndex,C.BookItemModel,C.BookListModel
         C.Read()
         for i=1,100 do TICK(.05,true) if S.known() then break end end
         assert(S.known())
-        local function sell(npc,item,time)
-            S.onRecord({kind="vendor",npc=npc,rows={{item=item,price=500}}},time or 1,"me")
+        local function meet(npc,map)
+            S.onRecord({kind="unit",npc=npc,map=map},1,"me")
         end
-        for i=1,64 do sell(i,88) end
+        for i=1,64 do meet(i,88) end
         local read=coroutine.wrap(function()
-            return X.posting("byItem",88,coroutine.yield)
+            return X.posting("byMap",88,coroutine.yield)
         end)
         assert(not read())
-        sell(65,88)
+        meet(65,88)
         local held
         repeat held=read() until held
         local seen={}
         for _,e in ipairs(held) do assert(not seen[e.npc]); seen[e.npc]=true end
-        assert(#held==65 and seen[65] and X.forItem(88)==held)
-        sell(66,88)
-        assert(#held==65 and #X.forItem(88)==66)
+        assert(#held==65 and seen[65] and X.forMap(88)==held)
+        meet(66,88)
+        assert(#held==65 and #X.forMap(88)==66)
+        local function sell(npc,item,time)
+            S.onRecord({kind="vendor",npc=npc,rows={{item=item,price=500}}},time or 1,"me")
+        end
         local function ways(id)
             S.sliceEnd=math.huge
             I.itemWays(id)
@@ -34,9 +37,9 @@ def publications():
         end
         sell(70,99)
         assert(ways(99)[1].rows[1].src=="npc:70")
-        local rev=X.itemRevision[99]
+        local rev=B.ItemRev(99)
         sell(70,100,2)
-        assert(X.itemRevision[99]>rev and not I.itemWays(99))
+        assert(B.ItemRev(99)>rev and not I.itemWays(99))
         assert(#ways(99)==0 and ways(100)[1].rows[1].src=="npc:70")
 
         local tx=assert(C.journal.tx)

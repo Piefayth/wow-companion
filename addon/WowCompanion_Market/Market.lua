@@ -673,7 +673,8 @@ end
 -- Lows(house, id, from): the lowest price each of every record taken at or after from (none
 --   listed left out), oldest first: a month of an item's reads without their records made.
 -- Times(house): when that house was scanned, oldest first.
--- Items(house): every item the house has history of, a list.
+-- Archived(house): the last positive listing times, independent of price history.
+-- Items(house, pace): every item in either history directory, without decoding price pages.
 -- Scans(house): the scans of it still kept (KEEP), oldest first.
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
@@ -693,7 +694,7 @@ local function auctionRule()
 end
 
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "bf309e1f3bb4e86088c5eaf5f32587f26d427061002dd0d23e521a637322d438"
+local CATALOGUE_FORMAT = "aa883ff52a9ad198fd8c82d6c2acf57f71bf61cd9d567e0c218c068b9b34a756"
 WC.Market = {
 	OnOwnTrades = function(fn) session.ownTrades = fn end,
 	MIN_DAYS = 1,
@@ -853,16 +854,22 @@ WC.Market = {
 		local hist = historyOf(h)
 		return hist and hist.times or {}
 	end,
+	Archived = function(h)
+		local seen = WowCompanionMarketAPI and WowCompanionMarketAPI.seen
+		return seen and seen[h] or {}
+	end,
 	HasItem = function(h, id)
 		local hist = historyOf(h)
 		return hist and (hist.mine[id] or hist.extra and hist.extra[id]) ~= nil
 	end,
-	Items = function(h)
-		local hist, out = historyOf(h), {}
+	Items = function(h, pace)
+		local hist, out, seen = historyOf(h), {}, {}
 		if not hist then return out end
-		for _, id in ipairs(itemIDs(hist.mine)) do out[#out + 1] = id end
-		for _, id in ipairs(itemIDs(hist.extra or {})) do
-			if not hist.mine[id] then out[#out + 1] = id end
+		for _, source in ipairs({ hist.mine, hist.extra }) do
+			for _, id in ipairs(itemIDs(source)) do
+				if not seen[id] then seen[id], out[#out + 1] = true, id end
+				if pace then pace() end
+			end
 		end
 		return out
 	end,

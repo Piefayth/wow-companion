@@ -2,7 +2,7 @@
 local C = HarvestChecklist
 local Src, R, Fmt, FX = C.Sources, C.Game, C.BookFormat, C.BookIndex
 local Store, MK, P = C.BookStore, C.BookMarket, C.BookPlaces
-local itemName, me, nameOf, zoneName = Fmt.itemName, Fmt.me, Fmt.nameOf, Fmt.zoneName
+local itemName, nameOf, zoneName = Fmt.itemName, Fmt.nameOf, Fmt.zoneName
 local money, join, plural = Fmt.money, Fmt.join, Fmt.plural
 local NO_ICON, NOTE_ICON, ATLAS, costsOf, price = Fmt.NO_ICON, Fmt.NOTE_ICON, Fmt.ATLAS, Fmt.costsOf, Fmt.price
 local names = Fmt.names
@@ -10,8 +10,6 @@ local itemRow = P.itemRow
 local Recipe = WC.Kept("HarvestChecklist/BookRecipeModel")
 C.BookRecipeModel = Recipe
 
--- whether this character, and another of the player's, knows recipe spell (below)
-local knownBy
 -- The catalog's facts of a recipe (tools/make_profession_spells.py; the design,
 -- player/research/profession-catalog-design-2026-12-08.md): the skill it needs (its lesson's rank,
 -- else its pattern's; nil when neither is recorded), and its run: Blizzard's group, { name, order,
@@ -42,19 +40,20 @@ function Recipe.recipeRow(spell, right)
 	local key = "recipe:" .. spell
 	local r = prof().Recipes and prof().Recipes[spell]
 	return { key = key, name = r and r[1] or ("Recipe " .. spell), right = right or Recipe.learnShort(spell), icon = Recipe.recipeIcon(spell),
-		mark = (knownBy(spell)), link = { spell = spell }, dest = WC.Row.Place(P.thing(key)) }
+		mark = FX.knownBy(spell) == "you", link = { spell = spell }, dest = WC.Row.Place(P.thing(key)) }
 end
 local function teachers(spell)
 	local tutors = {}
-	local rt = prof().RecipeTrainers
-	for _, id in ipairs(rt and rt[spell] or {}) do tutors[id] = true end
-	for id in pairs(Store.book.trainerSpells and Store.book.trainerSpells[spell] or {}) do tutors[id] = true end
+	local shared, personal = FX.trainers(spell)
+	for _, id in ipairs(shared or {}) do tutors[id] = true end
+	for id in pairs(personal or {}) do tutors[id] = true end
 	return tutors
 end
 function Recipe.recipeAnswer(spell)
 	local p = prof()
 	local notices = p.RecipeNotices
-	return { witness=FX.recipeWitness(spell), listedBy=teachers(spell),
+	local witness, known, made, cast = FX.recipeWitness(spell)
+	return { witness=witness, known=known, made=made, cast=cast, listedBy=teachers(spell),
 		patterns=p.RecipePatterns and p.RecipePatterns[spell], official=notices and notices[spell],
 		noticeSource=notices and notices[spell] and p.RecipeNoticeSource }
 end
@@ -78,11 +77,10 @@ function Recipe.dayOf(s)
 	if not m then return nil end
 	return ("%d %s"):format(tonumber(d), MONTHS[tonumber(m)] or m)
 end
-local function newer(a, b)
-	if b and (not a or a == true or b > a) then return b end
-	return a or true
-end
 local factsMemo = {}
+-- The Items pack's facts of an item (tools/item_availability.py: other players' records and the
+-- game's own data, never one player's play, which the Compendium reads live): seen when any is an
+-- observation
 function Recipe.itemFacts(id)
 	local evidence, batch, _, types = Src.ItemAvailability(id)
 	local f = factsMemo[id]
@@ -90,13 +88,7 @@ function Recipe.itemFacts(id)
 	f = { evidence=evidence, loaded=batch ~= nil, batch=batch, types=types, lines={}, seen=false }
 	for _, fact in ipairs(types or {}) do
 		f.lines[#f.lines+1] = fact.text
-		local kind = fact.key:match("^observed:(.+)")
-		if kind then
-			f.seen = true
-			local date = fact.text:match("(%d%d%d%d%-%d%d%-%d%d)$")
-			if kind == "ah" then f.ah = newer(f.ah, date)
-			elseif kind == "harvest-loot" then f.looted = newer(f.looted, date) end
-		end
+		if fact.key:find("^observed:") then f.seen = true end
 	end
 	factsMemo[id] = f
 	return f
@@ -131,19 +123,18 @@ function Recipe.makeWays(id)
 	local making, spells = p.RecipesMaking, p.ProfessionSpells
 	for _, spell in ipairs(making and making[id] or {}) do
 		local a = Recipe.recipeAnswer(spell)
-		local mine, other = knownBy(spell)
 		local teachers = {}
 		for npc in pairs(a.listedBy) do teachers[#teachers + 1] = npc end
 		table.sort(teachers)
 		local pattern
 		for _, item in pairs(a.patterns or {}) do pattern = pattern or item end
 		out[#out + 1] = { spell = spell, line = (spells and R.SkillLineName(spells[spell])) or "a profession",
-			known = mine and "you" or other and "another" or nil, teachers = teachers, pattern = pattern, witness = a.witness }
+			known = a.known, teachers = teachers, pattern = pattern, witness = a.witness, cast = a.cast, made = a.made }
 	end
 	return out
 end
 function Recipe.rewardQuests(id)
-	local qs, personal, seen = {}, Store.rewardsFor(id), {}
+	local qs, personal, seen = {}, Store.observations(id).rewards or {}, {}
 	for q in pairs(personal) do seen[q] = true end
 	local ci = C.Claims.Item(id)
 	for _, q in ipairs(ci and ci.rewards or {}) do
@@ -161,15 +152,12 @@ function Recipe.rewardQuests(id)
 	return qs, personal
 end
 
--- An item's first way to get it, short, for a row in a list or a search (the design's right column:
--- "AH 1g 88s", "Gorhak, Desolace", "drops", "quest reward", "no known source"): its words and
--- whether no source is known (the row then in the unseen slate). Cheap: the newest scan, the
--- evidence pack's facts and other players' item index only, never the journal's every entry.
+-- A short source and whether to mark it unseen. Search reads the latest price and the
+-- market's item index, leaving dated history to the detail page.
 function Recipe.itemWayShort(id)
 	local localReady = C.Ready()
 	local f = Recipe.itemFacts(id)
-	local Mk = Src.Market()
-	local house = Mk and MK.house()
+	local house = MK.house()
 	if house then
 		local now = MK.latest(house, id)
 		if now.cheapest then return "Last scan " .. money(now.cheapest), false end
@@ -185,6 +173,10 @@ function Recipe.itemWayShort(id)
 		if m.witness then return m.line, false end
 	end
 	local kinds = {}
+	for _, row in ipairs(Store.personalSources(id)) do
+		if row.type == "vendor" and row.offer then return "sold by a vendor", false end
+		kinds[row.type] = true
+	end
 	for _, key in ipairs(ci and ci.loot or {}) do
 		local l = C.Claims.Loot(key)
 		if l then kinds[C.Claims.LootKind(l)] = true end
@@ -196,9 +188,12 @@ function Recipe.itemWayShort(id)
 		{ "drop", "drops" }, { "roll", "group-loot roll" }, { "open", "found in objects" }, { "inside", "in containers" } }) do
 		if kinds[w[1]] then return w[2], false end
 	end
-	if f.looted then return "drops", false end
 	if #Recipe.rewardQuests(id) > 0 then return "quest reward", false end
-	if f.ah then return "seen at the auction house", false end
+	if kinds.vendor then return "seen at a vendor", false end
+	if kinds.made then return "you made it", false end
+	if kinds.variant or kinds.loot then return "looted", false end
+	if kinds.opened then return "you opened it", false end
+	if Src.Listed(id) then return "seen at the auction house", false end
 	if C.Claims.BaselineItem(id) then return C.Claims.REFERENCE, true end
 	if not localReady then return "", false end
 	if f.seen then return "source not known", false end
@@ -212,15 +207,6 @@ end
 -- answers), then Make it (each material at its cheapest known price, and their total), then Makes (the
 -- item, a door). How we know is the last row, a door to the provenance (Recipe.recipeHowSections).
 
--- whether this character, and another of the player's, knows recipe spell
-function knownBy(spell)
-	local mine, other = false, false
-	for who, known in C.Checkpoint.Each(Store.book.recipes or {}) do
-		C.Checkpoint.Pace()
-		if known[spell] then if who == me() then mine = true else other = true end end
-	end
-	return mine, other
-end
 -- the trainers known to teach spell (the client's lists of other players' windows, the journal's),
 -- one this character has met first: { { npc, met } }
 function Recipe.teachersOf(spell)
@@ -252,10 +238,6 @@ function Recipe.patternRecipes(item)
 	end
 	return taughtBy[item]
 end
--- the ware of item id in a shop's rows
-local function wareIn(rows, id)
-	for _, w in ipairs(rows or {}) do if w.item == id then return w end end
-end
 -- Only unlimited stock at a known standing supports a purchase estimate.
 local function wareTerms(npc, w, mine)
 	if not w then return end
@@ -284,14 +266,13 @@ function Recipe.itemSellers(id, named)
 		end
 		out[#out + 1] = s
 	end
-	for _, e in ipairs(Store.itemSources(id)) do
-		local w = e.npc and e.vendor and wareIn(e.vendor.rows, id)
-		if w then add(e.npc, w, true) end
-	end
+	Store.vendors(id, function(npc, offer)
+		if offer then add(npc, offer, true) end
+	end)
 	local ci = C.Claims.Item(id)
 	for _, npc in ipairs(ci and ci.vendors or {}) do
 		local v = C.Claims.Vendor(npc)
-		add(npc, v and wareIn(v.rows, id), false)
+		add(npc, Store.wareIn(v, id), false)
 	end
 	return out
 end
@@ -390,8 +371,8 @@ end
 -- design's right column): "you know this", a trainer's name, "pattern, Gorhak", "teacher not known".
 -- Never the witness phrases: those are How we know's
 function Recipe.learnShort(spell)
-	local mine, other = knownBy(spell)
-	if mine then return "you know this" end
+	local known = FX.knownBy(spell)
+	if known == "you" then return "you know this" end
 	local t = Recipe.teachersOf(spell)
 	if #t > 0 then
 		local name = npcName(t[1].npc)
@@ -405,7 +386,7 @@ function Recipe.learnShort(spell)
 		if s then return "pattern, " .. (npcName(s.npc) or "a vendor") end
 	end
 	if patterns then return "pattern, seller not known" end
-	if other then return "another of yours knows this" end
+	if known then return "another of yours knows this" end
 	return C.Ready() and "teacher not known" or Fmt.PENDING
 end
 -- a trainer of spell as a Learn it row: its name and zone, the lesson's price others recorded
@@ -424,9 +405,9 @@ Recipe.LEARN_NONE = "Who teaches it: not known."
 function Recipe.learnItSection(spell)
 	local rows = {}
 	local sec = { part = "learn-it", label = "Learn it", right = "", rows = rows }
-	local mine, other = knownBy(spell)
-	if mine then rows[#rows + 1] = { key = "learn:you", note = "You know this." }
-	elseif other then rows[#rows + 1] = { key = "learn:another", note = "Another of your characters knows this." } end
+	local known = FX.knownBy(spell)
+	if known == "you" then rows[#rows + 1] = { key = "learn:you", note = "You know this." }
+	elseif known then rows[#rows + 1] = { key = "learn:another", note = "Another of your characters knows this." } end
 	-- trainers: each by name and zone while few, else one door to them all
 	local teachers = Recipe.teachersOf(spell)
 	if #teachers <= 3 then
@@ -569,31 +550,21 @@ function Recipe.teachesSection(id)
 	if #rows == 0 then return nil end
 	return { part = "teaches", label = "Teaches", right = "", rows = rows }
 end
--- the witness phrases (tools/make_profession_spells.py's) as plain sentences, and where each came from
-local WITNESS = {
-	["Cast by a player"] = "Someone was seen making it: a cast in your combat log, or your own crafting.",
-	["Known by a player"] = "One of your characters knows it.",
-	["Trainer offered"] = "A trainer was seen offering it: on your visit, or in other players' records (EG Link).",
-}
--- How we know a recipe: who was seen making, knowing or teaching it, what the game's own data says
--- (its trainers, its pattern), what Blizzard said and where; the credits last
 function Recipe.recipeHowSections(spell)
-	local rows, phrases, have = {}, {}, {}
-	local function add(p)
-		if p ~= "" and not have[p] then have[p], phrases[#phrases + 1] = true, p end
+	local rows = {}
+	local function add(words)
+		rows[#rows + 1] = { key = "rhow:" .. (#rows + 1), note = words }
 	end
 	local p = prof()
-	local r = p.Recipes and p.Recipes[spell]
-	for phrase in (r and r[4] or ""):gmatch("[^;]+") do add((phrase:gsub("^%s+", ""):gsub("%s+$", ""))) end
-	if Store.book.crafts and Store.book.crafts[spell] then add("Cast by a player") end
-	local mine, other = knownBy(spell)
-	if mine or other then add("Known by a player") end
-	if Store.book.trainerSpells and Store.book.trainerSpells[spell] then add("Trainer offered") end
-	for i, phrase in ipairs(phrases) do rows[#rows + 1] = { key = "rhow:" .. i, note = WITNESS[phrase] or (phrase .. ".") } end
-	if #phrases == 0 then
+	local t = Recipe.teachersOf(spell)
+	local _, known, made, cast = FX.recipeWitness(spell)
+	if #t > 0 then add("A trainer was seen offering it on your visit or in other players' records (EG Link).") end
+	if made then add("One of your characters made it.") end
+	if cast then add("Your combat log recorded a player casting this recipe on " .. Recipe.dayOf(cast) .. ".") end
+	if known then add("One of your characters knows it.") end
+	if #rows == 0 then
 		rows[#rows + 1] = { key = "rhow:none", note = "Nobody has been seen making it, knowing it or offering it; only the game's own recipe data lists it." }
 	end
-	local t = Recipe.teachersOf(spell)
 	if #t > 0 then
 		rows[#rows + 1] = { key = "rhow:trainers", note = ("%s listed as teaching it, from trainers' windows you or other players opened."):format(plural(#t, "trainer is", "trainers are")) }
 	end
@@ -611,5 +582,5 @@ function Recipe.recipeHowSections(spell)
 end
 
 Recipe.CHECKING = "Checking what is known…"
-Recipe.npcName, Recipe.teacherRow, Recipe.knownBy = npcName, teacherRow, knownBy
+Recipe.npcName, Recipe.teacherRow = npcName, teacherRow
 Recipe.materialsCost = materialsCost

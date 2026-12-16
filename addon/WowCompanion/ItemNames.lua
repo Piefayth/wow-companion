@@ -76,6 +76,8 @@ function WC.ItemAsk(item)
 		wake()
 		C_Item.RequestLoadItemDataByID(id)
 	end
+	-- A bare item string and its ID request the same data. Keep variant links distinct.
+	if type(item) == "string" and item == "item:" .. id then item = id end
 	of.items[item] = true
 	return true, "pending"
 end
