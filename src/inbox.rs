@@ -115,9 +115,10 @@ impl Writes {
 
     /// Reduce once against the durable winner. Only the final change in
     /// visible content needs a slot, even if several versions arrived together.
-    fn reduce(&mut self, changes: &[(String, Option<Msg>, u64)]) -> io::Result<bool> {
+    fn reduce(&mut self, batch: &[Pending]) -> io::Result<bool> {
         let mut before = std::collections::BTreeMap::new();
-        for (key, value, v) in changes {
+        for item in batch {
+            let Pending::Hold(key, value, v) = item else { continue };
             if !(1..1 << 53).contains(v) {
                 return Err(io::Error::other("held revision outside Lua's exact range"));
             }
@@ -294,13 +295,13 @@ pub(crate) fn preflight(local: &Path, addons: &Path) -> io::Result<()> {
 /// Re-read under exclusive ownership. Both original files must be recoverable
 /// before either replacement. A mixed pair after a crash follows the same path.
 pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String, u32)], outlet: ledger::Outlet)
-    -> io::Result<(Vec<crate::message::Line>, Vec<String>, u64)>
+    -> io::Result<(Vec<crate::message::Line>, Vec<String>, Writer)>
 {
     open(&mut Disk::new(addons), agents, runs, outlet)
 }
 
 fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: ledger::Outlet)
-    -> io::Result<(Vec<crate::message::Line>, Vec<String>, u64)>
+    -> io::Result<(Vec<crate::message::Line>, Vec<String>, Writer)>
 {
     let addons = disk.addons;
     let session = disk.session()?;
@@ -310,10 +311,11 @@ fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: 
     let issued = old.as_ref().map_or(&empty, |w| &w.actions);
     let (lines, queued) = ledger.open(agents, runs, issued, outlet)?;
     if backup.is_some() && let Some(old) = old.as_ref() { keep(old)?; }
-    if let Completion::Repair(err) = Writer::default().step(disk, &Batch::default(), |_| true)? {
+    let mut writer = Writer::default();
+    if let Completion::Repair(err) = writer.step(disk, &[], |_| true)? {
         ledger::mailbox_problem(Some(err.to_string()));
     }
-    Ok((lines, queued, old.as_ref().map_or(0, Writes::revision)))
+    Ok((lines, queued, writer))
 }
 
 fn keep(writes: &Writes) -> io::Result<()> {
@@ -331,7 +333,7 @@ pub(crate) trait Io {
     fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()>;
     /// The stream's join cursor as Lua, when a live writer matches `key`.
     fn stream(&mut self, key: &crate::session::Key) -> Option<String>;
-    /// A write the stream's cursor rode in reached session `number`.
+    /// A numbered stream advertisement has been published and rung.
     fn joined(&mut self, number: u64);
     /// Bell `n` of `set` reads as rung (a sound in its file).
     fn rung(&self, set: u64, n: u32) -> io::Result<bool>;
@@ -409,11 +411,11 @@ impl Io for Disk<'_> {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Batch {
-    pub events: Vec<(Option<Key>, Msg)>,
-    pub holds: Vec<(String, Option<Msg>, u64)>,
-    pub observations: Vec<Fact>,
+pub(crate) enum Pending {
+    Event(Option<Key>, Msg),
+    Hold(String, Option<Msg>, u64),
+    Observed(Fact),
+    Refresh,
 }
 
 /// An error before commit leaves the inputs pending. After commit the only
@@ -425,18 +427,28 @@ pub(crate) enum Completion {
 
 #[derive(Default)]
 pub(crate) struct Writer {
-    // Only this writer changes the active set. Takeover verifies it from disk.
-    verified: Option<(Key, u32)>,
+    // A failed projection must still remember the committed position.
+    committed: Option<(Key, usize, u64)>,
+    verified: u32,
     advertised: Option<Key>,
     // Capture can precede the new save. No second frame is guaranteed.
     waiting: Option<Fact>,
 }
 
 impl Writer {
-    pub(crate) fn step(&mut self, io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool) -> io::Result<Completion> {
+    pub(crate) fn revision(&self) -> u64 {
+        self.committed.as_ref().map_or(0, |(_, _, v)| *v)
+    }
+
+    pub(crate) fn step(&mut self, io: &mut impl Io, batch: &[Pending], allow: fn(&Msg) -> bool) -> io::Result<Completion> {
         let session = io.session()?;
         let key = session.key();
         let old = io.load()?;
+        if let Some((last, n, v)) = &self.committed
+            && old.as_ref().is_none_or(|w| w.session != *last || w.writes.len() != *n || w.revision() != *v)
+        {
+            return Err(io::Error::other("inbox.json changed outside the writer; restore the journal"));
+        }
         if let Some(saved) = &old {
             if saved.session.account.is_some() && saved.session.account != key.account {
                 return Err(io::Error::other("inbox belongs to another Link account"));
@@ -444,8 +456,6 @@ impl Writer {
             if saved.session.number > key.number {
                 return Err(io::Error::other("Link save went backwards; restore the matching save"));
             }
-        } else if self.verified.is_some() {
-            return Err(io::Error::other("inbox.json disappeared; restore the journal"));
         }
         io.bind(&session)?;
         let changed = old.as_ref().is_none_or(|w| w.session != key);
@@ -453,13 +463,17 @@ impl Writer {
             io.settle_ledger(&session, old.receipts(&session).collect())?;
         }
         let mut writes = Writes::for_session(old, &session);
-        let visible = writes.reduce(&batch.holds)?;
+        let visible = writes.reduce(batch)?;
         let count = writes.writes.len() as u32;
         if changed && session.game.is_some() { io.empty(session.set(), count)?; }
         let mut wake = false;
         if changed { io.cursor_problem(None); }
         let mut waiting = None;
-        for fact in self.waiting.iter().chain(&batch.observations) {
+        let observed = batch.iter().filter_map(|item| match item {
+            Pending::Observed(fact) => Some(fact),
+            _ => None,
+        });
+        for fact in self.waiting.iter().chain(observed) {
             let Some(read) = fact.read_at(&key).filter(|_| key.game.is_some()) else {
                 waiting = Some(fact.clone());
                 continue;
@@ -476,7 +490,8 @@ impl Writer {
         let mut accepted = Vec::new();
         let mut results = Vec::new();
         let mut alert = false;
-        for (destination, msg) in &batch.events {
+        for item in batch {
+            let Pending::Event(destination, msg) = item else { continue };
             let refusal = if destination.as_ref() != Some(&key) { Some("destination changed or unknown") }
                 else if let Some(reason) = unavailable {
                     alert |= count == SLOTS && key.game.is_some() && !writes.alerted;
@@ -485,20 +500,22 @@ impl Writer {
                     Some("last bells reserved for replies")
                 } else if !allow(msg) { Some("authorization withdrawn") }
                 else { accepted.push(msg); None };
-            results.push(refusal);
+            results.push((msg, refusal));
         }
         let stream = io.stream(&key);
         let opening = stream.is_some() && self.advertised.as_ref() != Some(&key);
         let append = unavailable.is_none() && (visible || wake || opening || !accepted.is_empty());
         if append { writes.append(accepted, io.now().0); }
         writes.alerted |= alert;
-        if changed || append || alert || !batch.holds.is_empty() {
+        if changed || append || alert || batch.iter().any(|item| matches!(item, Pending::Hold(..))) {
             io.keep(&writes)?;
         }
+        self.committed = Some((key.clone(), writes.writes.len(), writes.revision()));
+        if changed { self.verified = 0; }
         self.waiting = waiting;
         if opening && append { self.advertised = Some(key); }
         if alert { io.alert(); }
-        for ((_, msg), why) in batch.events.iter().zip(results) {
+        for (msg, why) in results {
             io.outcome(msg, why.map_or(Ok(count + 1), Err));
         }
         Ok(match self.project(io, &writes, stream.as_deref()) {
@@ -515,19 +532,15 @@ impl Writer {
         let current = io.session()?;
         if current.key() != *key { return Err(io::Error::other("destination changed before publication")); }
         io.write_mail(mail.as_ref().map_or(EMPTY, |s| s.as_bytes()))?;
-        if self.verified.as_ref().is_none_or(|(k, _)| k != key) {
-            self.verified = Some((key.clone(), 0));
-        }
         if key.game.is_none() || key.account.is_none() { return Ok(()) }
         let set = current.set();
-        let (_, verified) = self.verified.as_mut().unwrap();
-        while *verified < writes.writes.len() as u32 {
-            let n = *verified + 1;
+        while self.verified < writes.writes.len() as u32 {
+            let n = self.verified + 1;
             if !io.rung(set, n)? {
                 io.ring(set, n)?;
                 io.note("bell", &format!("rang {}", bells::bell_name(set, n)));
             }
-            *verified = n;
+            self.verified = n;
         }
         if stream.is_some() && self.advertised.as_ref() == Some(key) {
             io.joined(key.number);
@@ -945,11 +958,11 @@ mod tests {
     #[test]
     fn retired_versions_survive_restart_and_inconsistent_history_is_rejected() {
         let mut w = sent_in(&session(7, Some(1)), 0);
-        assert!(!w.reduce(&[("k".into(), None, 3)]).unwrap());
+        assert!(!w.reduce(&[Pending::Hold("k".into(), None, 3)]).unwrap());
         let mut w: Writes = serde_json::from_value(serde_json::to_value(w).unwrap()).unwrap();
-        assert!(!w.reduce(&[("k".into(), Some(Msg::new("usage")), 2)]).unwrap());
+        assert!(!w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 2)]).unwrap());
         assert_eq!(w.revision(), 3);
-        assert!(w.reduce(&[("k".into(), Some(Msg::new("usage")), 3)]).is_err());
+        assert!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 3)]).is_err());
         let mut bad = serde_json::to_value(&w).unwrap();
         bad["state"] = serde_json::json!({"k":{"v":2,"lua":"{}"}});
         assert!(serde_json::from_value::<Writes>(bad).is_err());

@@ -989,7 +989,7 @@ pub(crate) fn withheld(slot: &str, n: u64, why: &str) {
     }
 }
 
-/// Retiring a session holds the inbox. Its normal rewrite picks up these lines.
+/// A committed outcome wakes the writer to project the resulting lines.
 pub(crate) fn outcomes<'a, 'b>(items: impl Iterator<Item = (&'a (String, u64), Option<&'b str>)>) -> io::Result<Vec<Line>> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     let Some(store) = guard.as_mut() else { return Ok(Vec::new()) };

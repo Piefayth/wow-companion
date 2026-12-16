@@ -21,10 +21,19 @@ use crate::{
     typed,
 };
 
+/// Recheck launch ownership even when a disk failure delayed admission.
+fn authorized(msg: &crate::message::Msg) -> bool {
+    if let Some(job) = crate::message::progress_job(msg) {
+        return msg.slot().and_then(ledger::leader).is_some_and(|(lead, attempt)|
+            job == i128::from(lead) && msg.int_of("attempt") == Some(attempt.into()));
+    }
+    strip::authorized(msg)
+}
+
 pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     let addons = companion.addons.clone();
     let left = runs::inventory(&wow_companion_settings::made_dir()?)?;
-    let (recovered, queued, revision) = inbox::recover(
+    let (recovered, queued, writer) = inbox::recover(
         &addons,
         agents,
         &left.iter().filter_map(runs::Run::request).collect::<Vec<_>>(),
@@ -33,7 +42,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     if agents {
         if let Err(err) = crate::stream::start(&addons, crate::turn::draft::poll_panels) { eprintln!("stream unavailable: {err}"); }
     }
-    crate::channel::start(&addons, revision, strip::authorized, |name, work| {
+    crate::channel::start(&addons, writer, authorized, |name, work| {
         thread::Builder::new().name(name.into()).spawn(work)
             .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
     })?;

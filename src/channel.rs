@@ -3,7 +3,7 @@
 //! sender thread takes everything pending into one write and one bell.
 
 use std::{io, path::Path, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Mutex}, time::{Duration, Instant}};
-use crate::{context::ADDON, inbox::{self, Completion}, message::{self, Line, Msg, Out}, session::{self, Fact, Key}};
+use crate::{context::ADDON, inbox::{self, Completion, Pending}, message::{self, Line, Msg, Out}, session::{self, Fact, Key}};
 use wow_companion_voice as voice;
 
 /// A slot's .toc. Each slot is its own group in a category of its own, so the
@@ -20,13 +20,6 @@ pub(crate) fn slot_toc(slot: u32) -> String {
 /// root is taken inside the slot's folder and fails).
 pub(crate) const SLOT_XML: &str =
     "<Ui xmlns=\"http://www.blizzard.com/wow/ui/\">\n\t<Script file=\"..\\WowCompanion_Mailbox\\Mail.lua\"></Script>\n</Ui>\n";
-
-enum Pending {
-    Event(Option<Key>, Msg),
-    Hold(String, Option<Msg>, u64),
-    Observed(Fact),
-    Refresh,
-}
 
 impl Pending {
     fn progress_of(&self) -> Option<u64> {
@@ -98,7 +91,7 @@ struct Queue {
     waiting: Vec<Pending>,
     /// The sender owns a batch outside the queue lock.
     delivering: bool,
-    /// No new admissions during handover.
+    /// Drain admissions before releasing ownership.
     closed: bool,
     failure: Option<io::Error>,
 }
@@ -205,10 +198,10 @@ fn past(held: u64) {
     *last = (*last).max(held);
 }
 
-pub(crate) fn start(addons: &Path, held: u64, allow: fn(&Msg) -> bool, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>) -> io::Result<()> {
-    past(held);
+pub(crate) fn start(addons: &Path, writer: inbox::Writer, allow: fn(&Msg) -> bool, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>) -> io::Result<()> {
+    past(writer.revision());
     let destination = addons.to_path_buf();
-    spawn("sender", Box::new(move || sender(&destination, allow)))?;
+    spawn("sender", Box::new(move || sender(&destination, writer, allow)))?;
     let (out, waiting) = mpsc::channel::<(Option<Key>, Out)>();
     spawn("courier", Box::new(move || {
         for (key, message) in waiting {
@@ -260,8 +253,7 @@ pub(crate) fn close() -> io::Result<()> {
     q.failure.take().map_or(Ok(()), Err)
 }
 
-fn sender(addons: &Path, allow: fn(&Msg) -> bool) {
-    let mut writer = inbox::Writer::default();
+fn sender(addons: &Path, mut writer: inbox::Writer, allow: fn(&Msg) -> bool) {
     changed();
     loop {
         let (mut batch, due) = {
@@ -328,16 +320,7 @@ fn deliver_batch(writer: &mut inbox::Writer, io: &mut impl inbox::Io, items: Vec
     -> (Vec<Pending>, Option<io::Error>)
 {
     let items = supersede(items);
-    let mut batch = inbox::Batch::default();
-    for item in &items {
-        match item {
-            Pending::Event(key, msg) => batch.events.push((key.clone(), msg.clone())),
-            Pending::Hold(key, msg, v) => batch.holds.push((key.clone(), msg.clone(), *v)),
-            Pending::Observed(fact) => batch.observations.push(fact.clone()),
-            Pending::Refresh => {}
-        }
-    }
-    match writer.step(io, &batch, allow) {
+    match writer.step(io, &items, allow) {
         Ok(Completion::Done) => (Vec::new(), None),
         Ok(Completion::Repair(err)) => (vec![Pending::Refresh], Some(err)),
         Err(err) => (items, Some(err)),
@@ -380,7 +363,7 @@ mod tests {
     #[test]
     fn failed_worker_start_never_opens_delivery() {
         for failed in ["sender", "courier"] {
-            let error = start(Path::new("."), 0, |_| true, |name, _| {
+            let error = start(Path::new("."), inbox::Writer::default(), |_| true, |name, _| {
                 if name == failed { Err(io::Error::other(name.to_owned())) } else { Ok(()) }
             }).unwrap_err();
             assert_eq!(error.to_string(), failed);

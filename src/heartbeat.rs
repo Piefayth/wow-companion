@@ -1,13 +1,8 @@
 //! A heartbeat the game can see, so the player knows whether the companion is
 //! up before they speak or type to it.
 //!
-//! The only thing an addon can learn from the PC is whether a sound file plays.
-//! So while the companion is up, exactly one of two bells rings (the other is
-//! the quiet bell), and which one swaps every few seconds. The addon (Status.lua) checks both: a swap
-//! seen recently means up; no swap for a while, or neither file, means down. A
-//! crash freezes the swapping, so it reads as down within seconds.
-//!
-//! The bells follow bells.rs: `ring` and `silence`, never deleted.
+//! Status.lua watches two alternating pulses. A frozen pair signals a
+//! stopped companion. Mail reception and its cursor are independent.
 
 use std::{
     path::{Path, PathBuf},
