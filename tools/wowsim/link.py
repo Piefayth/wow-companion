@@ -467,6 +467,7 @@ class LinkBridge:
             "owner": self._current_owner(),
             # The last UI session left its Mail on disk.
             "session": max(1, next_loads - 1),
+            "set": 0,
             "bell": 0,
             "writes": [],
             "lines": [],
@@ -486,6 +487,7 @@ class LinkBridge:
         mail = {
             "owner": self._current_owner(),
             "session": self._current_loads(),
+            "set": 0,
             "bell": self.bell,
             "writes": self.writes,
             "stream": self._stream_descriptor(),
@@ -521,7 +523,7 @@ class LinkBridge:
             if m_mail:
                 bset = int(m_mail.group(1))
                 bnum = int(m_mail.group(2))
-                return bset == (self._current_loads() % 3) and bnum <= self.bell
+                return bset == 0 and bnum <= self.bell
             # 3. Stream bells (Stream.lua): s-<nn>.wav
             m_stream = re.search(r"\\s-(\d{2})\.wav$", low)
             if m_stream:

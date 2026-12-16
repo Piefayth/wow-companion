@@ -106,15 +106,13 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
         }
     }
 
-    // Only the active set belongs to this destination. Other sets are
-    // reconciled at their next use, when the writer owns them.
     if let Some(session) = session.filter(|s| s.game.is_some() && s.account.is_some()) {
-        match crate::inbox::sent(&session) {
-            Some(used) => {
+        match crate::inbox::sent(addons, &session) {
+            Some((set, used)) => {
                 let low = used + 16 >= crate::bells::SLOTS;
                 line(!low, "inbox", &format!("{used} of {} writes this session{}", crate::bells::SLOTS,
                     if low { ", reload soon" } else { "" }));
-                match crate::bells::check_set(&signals, session.set(), used) {
+                match crate::bells::check_set(&signals, set, used) {
                     Ok(()) => line(true, "bells", &format!("{used} complete signals, remaining slots empty")),
                     Err(e) => line(false, "bells", &e.to_string()),
                 }

@@ -157,7 +157,8 @@ pub(crate) fn patiently(path: &Path, what: &str, mut attempt: impl FnMut() -> io
 /// full game restart to be seen.
 pub(crate) const SLOTS: u32 = 512;
 
-// A session polls one set. The writer empties the others before reuse.
+// The last publication can still wake a reader, the current one delivers
+// writes, and its successor must already be quiet at the next UI load.
 pub(crate) const SETS: u64 = 3;
 
 pub(crate) const STREAM_BELLS: u16 = 16;

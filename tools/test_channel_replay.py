@@ -74,11 +74,11 @@ class ReplayBridge(LinkBridge):
             path = self._active_sounds.get(int(handle)) if handle is not None else None
             m = BELL.search(path.replace("/", "\\").lower()) if path else None
             if m:
-                self.due = int(m.group(2))
+                self.due = tuple(map(int, m.groups()))
                 if self.false_ring:
                     self.false_ring = False
                     return True
-                return (int(m.group(1)), int(m.group(2))) in self.rung
+                return self.due in self.rung
             return inherited(handle)
 
         callbacks["is_sound_playing"] = is_sound_playing
@@ -100,7 +100,7 @@ def replay(trace: list, collision=False):
     process = loads = through = delivered = highest = 0
     sent, outcomes, writes = {}, {}, {}
     status = None
-    previous = None
+    previous = stale = None
     ended = {}
     problems = []
     prefixes = {"notice": "m", "answer": "n", "action": "a", "line": "l"}
@@ -137,7 +137,7 @@ def replay(trace: list, collision=False):
             problems.append(f"R3: {destination()} expected status {step['status']}, saw {status}")
 
     def poll(step):
-        nonlocal through
+        nonlocal through, stale
         bridge.false_ring = step.get("falseRing", False)
         before = len(bridge.reads)
         # Link.lua SLOW starts the sound. ASK checks it on a separate frame.
@@ -147,9 +147,16 @@ def replay(trace: list, collision=False):
             if len(bridge.reads) != before:
                 problems.append(f"unexpected slot at {destination()}: {bridge.reads[before:]}")
             return
-        if not step["falseRing"] and any(read is None for _, _, read in bridge.reads[before:]):
-            problems.append(f"wrong-session mail at {destination()}")
-        want = (step["slot"], step["due"], step["read"])
+        for _, due, read in bridge.reads[before:]:
+            if step["falseRing"]:
+                continue
+            if stale == due:
+                problems.append(f"polled stale ring again at {destination()}")
+            if read is None or read == 0:
+                if stale or due[1] != 1:
+                    problems.append(f"extra stale read at {destination()}")
+                stale = due
+        want = (step["slot"], (step["set"], step["due"]), step["read"])
         if bridge.reads[before:] != [want]:
             problems.append(f"slot at {destination()}: expected {want}, saw {bridge.reads[before:]}")
         expected = []
@@ -177,7 +184,7 @@ def replay(trace: list, collision=False):
                 sim.lua = None
                 sim.boot(initial_frames=0)
             bridge.sample()
-            status, through = None, 0
+            status, through, stale = None, 0, None
             drain(step, ["l" + text[1:] for text in step["startup"]])
         elif "mail" in step:
             bridge.mail_text = step["mail"]

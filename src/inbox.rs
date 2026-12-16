@@ -179,11 +179,10 @@ impl Writes {
     /// ledger's `lines` and `jobs`.
     #[cfg(test)]
     fn lua(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>) -> String {
-        self.lua_at(lines, jobs, stream, SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default())
+        self.lua_at(lines, jobs, stream, 0, 0)
     }
 
-    /// `lua`, written at unix millisecond `written`.
-    fn lua_at(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>, written: u128) -> String {
+    fn lua_at(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>, written: u128, set: u64) -> String {
         let stream = stream.unwrap_or_default();
         let owner = self.session.account.as_ref().map(|m| message::lua_string(&m.id)).unwrap_or_else(|| "nil".into());
         let list = |items: Vec<String>| if items.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", items.join(", ")) };
@@ -194,10 +193,8 @@ impl Writes {
             .map(|(at, write)| format!("{{ n = {}, messages = {} }}", at + 1, list(write.iter().map(|Kept(_, lua, _)| lua.clone()).collect())))
             .collect();
         format!(
-            "-- Written by the companion (src/inbox.rs) at every send and every change of\n\
-             -- the ledger: this session's writes, every conversation line the game has\n\
-             -- not saved yet, and every request's state. Do not edit.\n\
-             WowCompanion_Mail = {{ {stream}written = {written}, owner = {owner}, session = {}, bell = {}, writes = {}, state = {}, lines = {}, jobs = {} }}\n",
+            "WowCompanion_Mail = {{ set = {set}, session = {}, bell = {},\n\
+             {stream}written = {written}, owner = {owner}, writes = {}, state = {}, lines = {}, jobs = {} }}\n",
             self.session.number,
             self.writes.len(),
             list(writes),
@@ -251,11 +248,7 @@ fn prepare(local: &Path, addons: &Path, session: &Session, agents: bool) -> io::
     let path = local.join("inbox.json");
     let (old, backup) = match ledger::disk::read::<Writes>(&path, Some((addons, session)))? {
         None => {
-            let mail = match fs::read(self::path(addons)) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                result => Some(result?),
-            };
-            if mail.is_some_and(|bytes| bytes != EMPTY) {
+            if read_mail(addons)? != EMPTY {
                 return Err(io::Error::other("Mail exists without inbox.json; recover the journal before publishing"));
             }
             (None, None)
@@ -329,7 +322,7 @@ pub(crate) trait Io {
     /// inbox.json, validated; None when there is none.
     fn load(&mut self) -> io::Result<Option<Writes>>;
     fn keep(&mut self, writes: &Writes) -> io::Result<()>;
-    /// Mail.lua replaced whole with `bytes`.
+    fn read_mail(&self) -> io::Result<Vec<u8>>;
     fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()>;
     /// The stream's join cursor as Lua, when a live writer matches `key`.
     fn stream(&mut self, key: &crate::session::Key) -> Option<String>;
@@ -369,6 +362,7 @@ impl Io for Disk<'_> {
     fn session(&mut self) -> io::Result<Session> { (self.observe)(self.addons) }
     fn load(&mut self) -> io::Result<Option<Writes>> { kept(&state()?) }
     fn keep(&mut self, writes: &Writes) -> io::Result<()> { keep(writes) }
+    fn read_mail(&self) -> io::Result<Vec<u8>> { read_mail(self.addons) }
     fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> { replace(&path(self.addons), bytes) }
     fn stream(&mut self, key: &crate::session::Key) -> Option<String> {
         self.cursor.as_ref().filter(|j| j.matches(self.addons, key)).and_then(Join::lua)
@@ -425,10 +419,45 @@ pub(crate) enum Completion {
     Repair(io::Error),
 }
 
+fn read_mail(addons: &Path) -> io::Result<Vec<u8>> {
+    match fs::read(path(addons)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(EMPTY.into()),
+        result => result,
+    }
+}
+
+// Only a successful rename advances the rotation. A journal can be many
+// destinations ahead after failed replacements. Recover from Mail itself.
+#[derive(Clone, Copy, Default)]
+struct Publication {
+    set: u64,
+    session: u64,
+    bell: u32,
+}
+
+impl Publication {
+    fn read(bytes: &[u8]) -> io::Result<Self> {
+        if bytes == EMPTY { return Ok(Self::default()) }
+        let header = || {
+            let line = std::str::from_utf8(bytes.split(|b| *b == b'\n').next()?).ok()?;
+            let (set, rest) = line.strip_prefix("WowCompanion_Mail = { set = ")?.split_once(", session = ")?;
+            let (session, bell) = rest.split_once(", bell = ")?;
+            let p = Self { set: set.parse().ok()?, session: session.parse().ok()?, bell: bell.strip_suffix(',')?.parse().ok()? };
+            (p.set < bells::SETS && p.bell <= SLOTS && (1..1 << 53).contains(&p.session)).then_some(p)
+        };
+        header().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Mail.lua publication"))
+    }
+
+    fn set_for(self, session: u64) -> u64 {
+        if self.session == session || self.bell == 0 { self.set } else { (self.set + 1) % bells::SETS }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Writer {
     // A failed projection must still remember the committed position.
     committed: Option<(Key, usize, u64)>,
+    set: Option<u64>,
     verified: u32,
     advertised: Option<Key>,
     // Capture can precede the new save. No second frame is guaranteed.
@@ -465,11 +494,6 @@ impl Writer {
         let mut writes = Writes::for_session(old, &session);
         let visible = writes.reduce(batch)?;
         let count = writes.writes.len() as u32;
-        if changed || self.committed.is_none() {
-            for set in 0..bells::SETS {
-                io.empty(set, if set == session.set() { count } else { 0 })?;
-            }
-        }
         let mut wake = false;
         if changed { io.cursor_problem(None); }
         let mut waiting = None;
@@ -515,7 +539,7 @@ impl Writer {
             io.keep(&writes)?;
         }
         self.committed = Some((key.clone(), writes.writes.len(), writes.revision()));
-        if changed { self.verified = 0; }
+        if changed { self.set = None; }
         self.waiting = waiting;
         if opening && append { self.advertised = Some(key); }
         if alert { io.alert(); }
@@ -530,15 +554,34 @@ impl Writer {
 
     fn project(&mut self, io: &mut impl Io, writes: &Writes, stream: Option<&str>) -> io::Result<()> {
         let key = &writes.session;
+        let bell = writes.writes.len() as u32;
+        let set = if let Some(set) = self.set { set } else {
+            let previous = Publication::read(&io.read_mail()?)?;
+            let set = previous.set_for(key.number);
+            if previous.session > key.number || (previous.session == key.number && previous.bell > bell) {
+                return Err(io::Error::other("Mail.lua ahead of inbox.json"));
+            }
+            // A new load may already be waiting on the first ring of a late
+            // publication. Finish that wake before retiring its Mail, even
+            // across takeover. A zero-write file never consumes a set.
+            if key.game.is_some() && previous.set != set && !io.rung(previous.set, 1)? {
+                io.ring(previous.set, 1)?;
+            }
+            io.empty(set, if previous.set == set { previous.bell } else { 0 })?;
+            io.empty((set + 1) % bells::SETS, 0)?;
+            if key.game.is_none() { io.empty((set + 2) % bells::SETS, 0)?; }
+            self.verified = 0;
+            self.set = Some(set);
+            set
+        };
         let (lines, jobs) = io.mail();
-        let mail = key.account.as_ref().map(|_| writes.lua_at(&lines, &jobs, stream, io.now().1));
+        let mail = key.account.as_ref().map(|_| writes.lua_at(&lines, &jobs, stream, io.now().1, set));
         // Even takeover and repair authorize exactly one whole-file replacement.
         let current = io.session()?;
         if current.key() != *key { return Err(io::Error::other("destination changed before publication")); }
         io.write_mail(mail.as_ref().map_or(EMPTY, |s| s.as_bytes()))?;
         if key.game.is_none() || key.account.is_none() { return Ok(()) }
-        let set = current.set();
-        while self.verified < writes.writes.len() as u32 {
+        while self.verified < bell {
             let n = self.verified + 1;
             if !io.rung(set, n)? {
                 io.ring(set, n)?;
@@ -556,9 +599,11 @@ impl Writer {
 /// The final 14 bells are reserved for replies.
 const PROGRESS_STOP: u32 = 14;
 
-pub(crate) fn sent(session: &Session) -> Option<u32> {
+pub(crate) fn sent(addons: &Path, session: &Session) -> Option<(u64, u32)> {
     let journal = kept(&state().ok()?).ok()??;
-    (journal.session == session.key()).then_some(journal.writes.len() as u32)
+    let p = Publication::read(&read_mail(addons).ok()?).ok()?;
+    (journal.session == session.key() && p.session == session.number() && p.bell as usize == journal.writes.len())
+        .then_some((p.set, p.bell))
 }
 
 /// A retry returns to the writer for a fresh destination check.
@@ -728,13 +773,6 @@ mod tests {
         Msg::new("progress").text("text", text).int("job", job)
     }
 
-    /// The file without its `written` time.
-    fn body(writes: &Writes, lines: &[Msg], jobs: &[Msg]) -> String {
-        let lua = writes.lua(lines, jobs, None);
-        let start = lua.find("session = ").unwrap();
-        lua[start..].to_string()
-    }
-
     #[test]
     fn writes_are_numbered_and_a_progress_line_leaves_the_earlier_writes() {
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
@@ -742,8 +780,8 @@ mod tests {
         assert_eq!(writes.add(&[Msg::new("progress").flag("started", true).int("job", 1)], 0), 2);
         assert_eq!(writes.add(&[progress(1, "writing")], 0), 3);
         assert_eq!(
-            body(&writes, &[], &[]),
-            "session = 8, bell = 3, writes = { \
+            writes.lua(&[], &[], None),
+            "WowCompanion_Mail = { set = 0, session = 8, bell = 3,\nwritten = 0, owner = nil, writes = { \
              { n = 1, messages = { { kind = \"heard\", job = 2 } } }, \
              { n = 2, messages = { { kind = \"progress\", started = true, job = 1 } } }, \
              { n = 3, messages = { { kind = \"progress\", text = \"writing\", job = 1 } } } }, state = { }, lines = { }, jobs = { } }\n"
@@ -791,8 +829,8 @@ mod tests {
         assert_eq!(writes.add(&[crate::message::read("42")], 0), 6);
         assert!(writes.asks.is_empty());
         assert_eq!(
-            body(&writes, &[], &[]),
-            "session = 8, bell = 6, writes = { { n = 1, messages = { } }, { n = 2, messages = { } }, { n = 3, messages = { } }, \
+            writes.lua(&[], &[], None),
+            "WowCompanion_Mail = { set = 0, session = 8, bell = 6,\nwritten = 0, owner = nil, writes = { { n = 1, messages = { } }, { n = 2, messages = { } }, { n = 3, messages = { } }, \
              { n = 4, messages = { { kind = \"stopped\" } } }, \
              { n = 5, messages = { { kind = \"read\", key = \"17969287765925\" } } }, \
              { n = 6, messages = { { kind = \"read\", key = \"42\" } } } }, state = { }, lines = { }, jobs = { } }\n"
@@ -844,11 +882,17 @@ mod tests {
         let line = crate::message::Line::new("l1", "you", "hi").msg(false);
         let job = crate::message::job_entry(5, "l1", crate::message::State::Running);
         assert_eq!(
-            body(&Writes::default(), &[line], &[job]),
-            "session = 0, bell = 0, writes = { }, state = { }, lines = { { kind = \"log\", slot = \"l1\", n = 0, who = \"you\", text = \"hi\" } }, \
+            Writes::default().lua(&[line], &[job], None),
+            "WowCompanion_Mail = { set = 0, session = 0, bell = 0,\nwritten = 0, owner = nil, writes = { }, state = { }, lines = { { kind = \"log\", slot = \"l1\", n = 0, who = \"you\", text = \"hi\" } }, \
              jobs = { { job = 5, slot = \"l1\", state = \"running\" } } }\n"
         );
-        assert!(Writes::default().lua(&[], &[], None).contains("WowCompanion_Mail = { written = "));
+        let mut w = sent_in(&session(7, Some(1)), 3);
+        for set in 0..bells::SETS {
+            let lua = w.lua_at(&[], &[], None, 0, set);
+            let p = Publication::read(lua.as_bytes()).unwrap();
+            assert_eq!((p.set, p.session, p.bell), (set, 8, w.writes.len() as u32));
+            w.add(&[Msg::new("heard")], 0);
+        }
     }
 
     /// A session's writes, as `Session::key` and `number` name it: `loads` in

@@ -793,7 +793,7 @@ class Channel(unittest.TestCase):
             local poll, link=frames[2],frames[3]
             WowCompanionLinkDB.mailOwner="Player-1"
             link:OnEvent("ADDON_LOADED","WowCompanion_Link")
-            local mail={owner="Player-1",session=1,bell=1,
+            local mail={owner="Player-1",set=0,session=1,bell=1,
                 writes={{n=1,messages={{kind="notice",text="old"}}}}}
             WowCompanion_Mail=mail
             C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
@@ -828,7 +828,7 @@ class Channel(unittest.TestCase):
             local poll, link=frames[2],frames[3]
             WowCompanionLinkDB.mailOwner="Player-1"
             link:OnEvent("ADDON_LOADED","WowCompanion_Link")
-            WowCompanion_Mail={owner="Player-1",session=1,bell=0}
+            WowCompanion_Mail={owner="Player-1",set=0,session=1,bell=0}
             C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
                 LoadAddOn=function() return false,"failed" end}
             local asked=0
@@ -855,7 +855,7 @@ class Channel(unittest.TestCase):
                 poll,link=frames[2],frames[3]
                 link:OnEvent("ADDON_LOADED","WowCompanion_Link")
                 WowCompanionLinkDB.mailOwner="Player-1"
-                WowCompanion_Mail={owner="Player-1",session=1,bell=BELL}
+                WowCompanion_Mail={owner="Player-1",set=0,session=1,bell=BELL}
                 C_AddOns={GetNumAddOns=function() return SLOTS end,GetAddOnInfo=function() return "WowCompanion_S001" end}
                 link:OnEvent("PLAYER_ENTERING_WORLD",true,false)
             """)
@@ -878,7 +878,7 @@ class Channel(unittest.TestCase):
             WC.Link.SetStrip({Fact=function(value) assert(not value) end})
             local got=0
             WC.Link.Handle("notice",function() got=got+1 end)
-            local mail={owner="Player-1",session=1,bell=1,writes={{n=1,messages={{kind="notice"}}}}}
+            local mail={owner="Player-1",set=0,session=1,bell=1,writes={{n=1,messages={{kind="notice"}}}}}
             WowCompanion_Mail=mail
             C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
                 LoadAddOn=function() WowCompanion_Mail=mail return true end}
@@ -898,13 +898,13 @@ class Channel(unittest.TestCase):
             local poll, link=frames[2],frames[3]
             link:OnEvent("ADDON_LOADED","WowCompanion_Link")
             WowCompanionLinkDB.mailOwner="Player-1"
-            WowCompanion_Mail={owner="Player-1",session=1,bell=3,stream=ad(1,1)}
+            WowCompanion_Mail={owner="Player-1",set=0,session=1,bell=3,stream=ad(1,1)}
             C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
                 LoadAddOn=function() WowCompanion_Mail=mail return true end}
             link:OnEvent("PLAYER_ENTERING_WORLD")
             assert(not WC.Stream.State().armed)
             local function receive(n,k)
-                mail={owner="Player-1",session=1,bell=n,stream=ad(k,k)}
+                mail={owner="Player-1",set=0,session=1,bell=n,stream=ad(k,k)}
                 t=t+.11 poll:OnUpdate(.11)
                 t=t+.03 poll:OnUpdate(.03)
             end
@@ -933,7 +933,7 @@ class Channel(unittest.TestCase):
         lua.execute(b"""
             drain(3)
             assert(#views==1 and creates==1)
-            mail={owner="Player-1",session=1,bell=6}
+            mail={owner="Player-1",set=0,session=1,bell=6}
             t=t+.11 frames[2]:OnUpdate(.11)
             t=t+.03 frames[2]:OnUpdate(.03)
             assert(not WC.Stream.State().armed)

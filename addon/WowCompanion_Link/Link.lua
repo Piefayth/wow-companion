@@ -720,9 +720,15 @@ local function present()
 	strip.Fact(value)
 end
 
+-- The last nonempty publication owns its set. A later load waits on
+-- the next set, even across any number of skipped or zero-write loads.
+local set = 0
 local function position(mail)
-	if ourMail(mail) and mail.session == WowCompanionLinkDB.loads and type(mail.bell) == "number"
-		and mail.bell % 1 == 0 and mail.bell >= 0 and mail.bell <= BELLS then return mail.bell end
+	if not ourMail(mail) or type(mail.bell) ~= "number" or mail.bell % 1 ~= 0
+		or mail.bell < 0 or mail.bell > BELLS then return end
+	set = mail.set
+	if mail.session == WowCompanionLinkDB.loads then return mail.bell end
+	if mail.bell > 0 then set = (set + 1) % 3 end
 end
 
 -- Running low on slots or bells (a reload refills both): a reload asked for once
@@ -778,11 +784,9 @@ local function receive(bell)
 	end
 end
 
--- The bells (docs/proposals/reliable-channel.md): bell n rings when write n of
--- the session is in the inbox, a set per session (loads % 3), each empty until
--- then and never emptied while its session runs. Every 0.1 s the bell after the
--- last write read is played and asked 20 ms later (the short bell plays
--- within 2 ms); a ring takes the next slot, which reads every newer write.
+-- A ring only wakes us. A publication already in flight at load can ring
+-- first. Its slot either advances to the next set or reads live mail.
+-- Play the due bell every 0.1 s and ask 20 ms later (it plays within 2 ms).
 -- The game opens a sound file in the background, and an empty bell reads as
 -- playing until its open has failed: within a frame at most moments, for a few
 -- frames at a busy one; such a ring finds nothing newer (receive) and spends a
@@ -795,7 +799,6 @@ end
 -- OnUpdate, which WoW keeps calling whatever happened the frame before, rather
 -- than a C_Timer ticker, which a callback error may cancel for good.
 local EVERY, SLOW, ASK = 0.1, 0.5, 0.02
-local set -- this session's set, from ADDON_LOADED
 local every = EVERY
 local clock, handle, willPlay, playedAt = 0, nil, nil, 0
 local function bellPath(n)
@@ -869,25 +872,26 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- loads of this save, counted here only: 1 after a higher count means the
 		-- save was lost and the addon loaded empty (read by src/backups.rs)
 		db.loads = (db.loads or 0) + 1
-		set = db.loads % 3
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		local initial, reload = ...
 		local db = WowCompanionLinkDB
 		local mail = ourMail(WowCompanion_Mail) and WowCompanion_Mail
 		WowCompanion_Mail = nil
 		active = type(db.mailOwner) == "string" and db.mailOwner:match("^Player%-[%w%-]+$") ~= nil
+		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
+		if not active then
+			db.mailOwner = UnitGUID("player")
+			say("Use /reload once to save this account before receiving companion messages.")
+			return
+		end
+		read, needed = position(mail), 2
 		if reload == true and initial == false then
 			read, needed = 0, 0
-		else
-			read, needed = position(mail), 2
 		end
 		due = (read or 0) + 1
-		-- An unsaved owner has no usable slots until the first reload.
-		if active then
-			for index = 1, C_AddOns.GetNumAddOns() do
-				local name = C_AddOns.GetAddOnInfo(index)
-				if name and name:find("^" .. SLOTS_PREFIX .. "_S%d+$") then slotCount = slotCount + 1 end
-			end
+		for index = 1, C_AddOns.GetNumAddOns() do
+			local name = C_AddOns.GetAddOnInfo(index)
+			if name and name:find("^" .. SLOTS_PREFIX .. "_S%d+$") then slotCount = slotCount + 1 end
 		end
 		enteredAt = GetTime()
 		pollFrame:SetScript("OnUpdate", function(_, elapsed)
@@ -898,12 +902,6 @@ frame:SetScript("OnEvent", function(_, event, ...)
 				streaming.Tick(elapsed, nextSlot ~= slot, debugprofilestop() + math.min(5-streamUsed, 8-used))
 			end
 		end)
-		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
-		if not active then
-			db.mailOwner = UnitGUID("player")
-			say("Use /reload once to save this account before receiving companion messages.")
-			return
-		end
 		frame:RegisterEvent("DISPLAY_SIZE_CHANGED")
 		frame:RegisterEvent("UI_SCALE_CHANGED")
 		askReload()

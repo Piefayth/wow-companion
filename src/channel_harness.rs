@@ -113,6 +113,8 @@ struct World {
     cursor_problem: Option<String>,
     writer: inbox::Writer,
     read: Option<u32>,
+    set: u64,
+    stale: bool,
     needed: u32,
     slots: u32,
     previous: Option<Fact>,
@@ -136,7 +138,7 @@ enum Step {
     Clear(u64, u32),
     Checkpoint(&'static str),
     Quiet,
-    Slot { slot: u32, due: u32, read: Option<u32>, false_ring: bool, admitted: bool, status: Option<u32> },
+    Slot { slot: u32, set: u64, due: u32, read: Option<u32>, false_ring: bool, admitted: bool, status: Option<u32> },
     Observed(Fact, bool),
     Outcome(u32, Option<u32>),
     /// The game's UI loads anew, after a `/reload` (saved), a crash (nothing
@@ -154,8 +156,8 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
         Step::Clear(set, count) => serde_json::json!({ "clear": set, "after": count }),
         Step::Checkpoint(end) => serde_json::json!({ "end": end }),
         Step::Quiet => serde_json::json!({ "quiet": true }),
-        Step::Slot { slot, due, read, false_ring, admitted, status } =>
-            serde_json::json!({ "slot": slot, "due": due, "read": read, "falseRing": false_ring, "admitted": admitted, "status": status }),
+        Step::Slot { slot, set, due, read, false_ring, admitted, status } =>
+            serde_json::json!({ "slot": slot, "set": set, "due": due, "read": read, "falseRing": false_ring, "admitted": admitted, "status": status }),
         Step::Observed(Fact::Read { owner, session, count }, delayed) =>
             serde_json::json!({ "observed": [owner, session, count], "delayed": delayed }),
         Step::Outcome(id, n) => serde_json::json!({ "outcome": id, "write": n }),
@@ -279,6 +281,8 @@ impl World {
                 }
                 if matches!(ev, Ev::Close) { self.game = None; }
                 self.slots = 0;
+                self.stale = false;
+                self.set = self.poll_set();
                 self.received_lines = self.published_lines.last().map_or(self.saved_lines, |(n, _)| self.saved_lines.max(*n));
                 self.read = if matches!(ev, Ev::Reload) { Some(0) } else { self.published() };
                 self.needed = if matches!(ev, Ev::Reload) { 0 } else { 2 };
@@ -334,31 +338,43 @@ impl World {
         Some(Fact::Read { owner: self.owner.clone()?, session: self.session_now().number(), count: self.read })
     }
 
+    fn poll_set(&self) -> u64 {
+        let mail = self.mail_text();
+        let set = field(&mail, "set").unwrap_or(0);
+        let prior = field(&mail, "session") != Some(self.session_now().number());
+        if prior && field(&mail, "bell").unwrap_or(0) > 0 { (set + 1) % SETS } else { set }
+    }
+
     fn poll(&mut self, false_ring: bool) {
+        let set = self.set;
         let n = self.read.unwrap_or(0) + 1;
         if self.game.is_none() || self.owner.is_none() || self.slots == SLOTS || n > SLOTS { return }
-        if !false_ring && !self.rung.contains(&(self.session_now().set(), n)) {
+        if !false_ring && !self.rung.contains(&(set, n)) {
             if matches!(self.trace.last(), Some(Step::Game(..))) { self.trace.push(Step::Quiet); }
             return
         }
         self.slots += 1;
         let count = self.published();
-        if !false_ring && count.is_none() {
-            self.violations.push(format!("K10 session {} bell {n} read Mail for {:?}", self.session_now().number(), field(&self.mail_text(), "session")));
+        self.set = self.poll_set();
+        if !false_ring && count <= self.read {
+            if self.stale || self.set == set || n != 1 {
+                self.violations.push(format!("K10 repeated or stationary stale wake at {set}/{n}"));
+            }
+            self.stale = true;
         }
         if count > self.read {
             if self.read.is_some() { self.needed = self.needed.saturating_sub(1); }
             self.read = count;
         }
         self.trace.push(Step::Slot {
-            slot: self.slots, due: n, read: count, false_ring, admitted: self.needed == 0, status: self.mail_value,
+            slot: self.slots, set, due: n, read: count, false_ring, admitted: self.needed == 0, status: self.mail_value,
         });
     }
 
     fn checkpoint(&mut self) {
         if self.game.is_none() || self.owner.is_none() { return }
         let end = if self.needed > 0 && self.cursor().is_none() { "capacity" }
-            else if !self.retry.is_empty() { "pending IO" }
+            else if !self.retry.is_empty() || self.reloads_during_mail > 0 { "pending IO" }
             else if self.needed > 0 { "before proof" }
             else if self.slots == SLOTS && self.read < self.published() { "capacity" }
             else { "ready" };
@@ -400,11 +416,15 @@ impl InboxIo for World {
         self.inbox = Some(writes.clone());
         Ok(())
     }
+    fn read_mail(&self) -> io::Result<Vec<u8>> {
+        Ok(if self.mail.is_empty() { inbox::EMPTY.to_vec() } else { self.mail.clone() })
+    }
     fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> {
         // The Writer has checked the destination. The game can still load
         // the previous complete file while the replacement is staged.
-        for _ in 0..std::mem::take(&mut self.reloads_during_mail) {
+        while self.reloads_during_mail > 0 {
             self.apply(&Ev::Reload, &mut 0);
+            self.reloads_during_mail -= 1;
         }
         self.fail(Fault::WriteMail)?;
         self.mail = bytes.to_vec();
@@ -451,10 +471,8 @@ impl InboxIo for World {
         if self.game.is_none() {
             self.violations.push(format!("K6 ring {set}-{n}: a bell rung while the game is closed"));
         }
-        // P7, C7: a ring loads a slot that reads the mail as it stands; it
-        // must find this session's write n there for an owner
         let mail = self.mail_text();
-        if !mail.contains("owner = \"") || field(&mail, "bell").is_none_or(|bell| bell < n as u64) {
+        if !mail.contains("owner = \"") || field(&mail, "set") != Some(set) || field(&mail, "bell").is_none_or(|bell| bell < n as u64) {
             self.violations.push(format!("K2 ring {set}-{n}: the mail it loads has no owner or no write {n}"));
         }
         self.rung.insert((set, n));
@@ -462,6 +480,10 @@ impl InboxIo for World {
         Ok(())
     }
     fn empty(&mut self, set: u64, count: u32) -> io::Result<()> {
+        let due = self.read.unwrap_or(0) + 1;
+        if self.game.is_some() && self.owner.is_some() && self.set == set && due > count && self.rung.contains(&(set, due)) {
+            self.violations.push(format!("K11 emptied a polled ring {set}/{due}"));
+        }
         self.trace.push(Step::Clear(set, count));
         self.rung.retain(|(s, n)| *s != set || *n <= count);
         Ok(())
@@ -585,8 +607,9 @@ const REPLAYED: &[u64] = &[6, 9, 100];
 fn the_replayed_traces_are_the_harness_s_own() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/channel_traces");
     let write = std::env::var_os("WC_HARNESS_WRITE_TRACES").is_some();
-    for (seed, events) in REPLAYED.iter().map(|seed| (*seed, history(*seed, EVENTS, false))).chain(regressions()) {
-        let (_, trace) = run(&events);
+    let histories = REPLAYED.iter().map(|seed| (*seed, history(*seed, EVENTS, false))).chain(regressions());
+    for (seed, trace) in histories.map(|(seed, events)| (seed, run(&events).1))
+        .chain([(219, capture(SLOTS, false)), (220, capture(SLOTS, true))]) {
         let text = trace_json(&trace).to_string() + "\n";
         let path = dir.join(format!("seed-{seed}.json"));
         if write {
@@ -698,7 +721,7 @@ fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
     assert_eq!(field(&w.mail_text(), "bell"), Some(2));
 }
 
-fn regressions() -> [(u64, Vec<Ev>); 14] {
+fn regressions() -> [(u64, Vec<Ev>); 18] {
     use Ev::*;
     [
         (201, vec![Open, Reload, Crash, Settle, Crash, Settle, SeenStale, Now(42), Seen]),
@@ -715,6 +738,10 @@ fn regressions() -> [(u64, Vec<Ev>); 14] {
         (212, vec![Open, Reload, Now(1), Reload, Settle, Reload, Settle, Close, Open, Settle]),
         (213, vec![Open, Reload, Now(53), Reload, Reload, Reload]),
         (214, vec![Open, Reload, Settle, ReloadDuringMail(SETS), Status(1)]),
+        (215, vec![Open, Reload, Now(1), Reload, Reload, ReloadDuringMail(1), Settle, Now(2)]),
+        (216, vec![Open, Reload, Now(1), Reload, Reload, Settle, Reload, Now(2)]),
+        (217, vec![Open, Reload, Settle, ReloadDuringMail(SETS), Fail(Fault::Ring), Now(1), Restart, Now(2)]),
+        (218, vec![Open, Reload, Now(1), Reload, Fail(Fault::WriteMail), Now(2), Reload, Fail(Fault::WriteMail), Now(3), Reload, Restart, Now(4)]),
     ]
 }
 
@@ -727,41 +754,60 @@ fn early_poll_on_reuse() {
 }
 
 #[test]
-fn a_captured_position_can_leave_two_different_bells_due() {
-    use Ev::*;
+fn a_late_prefix_wakes_both_sides_of_the_capture_even_at_capacity() {
     for extent in [1, SLOTS] {
-        let mut w = World::default();
-        for event in [Open, Reload, Settle] { w.apply(&event, &mut 0); }
-        // A single replacement can publish several committed writes together.
-        for id in 1..extent {
-            w.apply(&Fail(Fault::WriteMail), &mut 0);
-            w.apply(&Status(id), &mut 0);
-        }
-        let publication = |w: &World| {
-            let mail = w.mail_text();
-            (field(&mail, "session").unwrap(), field(&mail, "bell").unwrap())
-        };
-        let boot = publication(&w);
-        w.apply(&ReloadDuringMail(SETS), &mut 0);
-        // Split the send from its poll so the strip can be sampled in between.
-        let rev = w.next_revision();
-        w.status(extent, rev);
-        let load = w.session_now();
-        assert_eq!(load.number(), boot.0 + SETS);
-        assert_eq!(w.slots, 0);
-        assert!(w.rung.contains(&(load.set(), 1)));
-        let visible = |w: &World| (w.session_now(), w.inbox.clone(), w.mail.clone(), w.rung.clone());
-        let before = visible(&w);
+        capture(extent, false);
+        capture(extent, true);
+    }
+}
 
-        // The same captured frame can reach the sender on either side of this
-        // slot. Only Link knows which publication it has now loaded.
+fn capture(extent: u32, take: bool) -> Vec<Step> {
+    use Ev::*;
+    let mut w = World::default();
+    for event in [Open, Reload, Settle] { w.apply(&event, &mut 0); }
+    // A single replacement can publish several committed writes together.
+    for id in 1..extent {
+        w.apply(&Fail(Fault::WriteMail), &mut 0);
+        w.apply(&Status(id), &mut 0);
+    }
+    let publication = |w: &World| {
+        let mail = w.mail_text();
+        (field(&mail, "session").unwrap(), field(&mail, "bell").unwrap())
+    };
+    let boot = publication(&w);
+    w.apply(&ReloadDuringMail(SETS), &mut 0);
+    // Split the send from its poll so the strip can be sampled in between.
+    let rev = w.next_revision();
+    w.status(extent, rev);
+    let load = w.session_now();
+    assert_eq!(load.number(), boot.0 + SETS);
+    assert_eq!(w.slots, 0);
+    let first = w.set;
+    assert!(w.rung.contains(&(first, 1)));
+    let visible = |w: &World| (w.session_now(), w.inbox.clone(), w.mail.clone(), w.rung.clone());
+    let before = visible(&w);
+
+    // The same captured frame can reach the sender on either side of this
+    // slot. Only Link knows which publication it has now loaded.
+    if take {
         w.poll(false);
         assert!(matches!(w.trace.last(), Some(Step::Slot { slot: 1, due: 1, false_ring: false, read: None, .. })));
-        assert_eq!(before, visible(&w));
-        let loaded = publication(&w);
-        assert_eq!(loaded.0, boot.0);
-        assert_eq!((boot.1 + 1, loaded.1 + 1), (1, u64::from(extent) + 1));
+        assert_ne!(first, w.set);
+        w.poll(false);
+        assert_eq!(w.slots, 1);
     }
+    assert_eq!(before, visible(&w));
+    let loaded = publication(&w);
+    assert_eq!(loaded.0, boot.0);
+    assert_eq!((boot.1, loaded.1), (0, u64::from(extent)));
+    w.apply(&Now(1), &mut 0);
+    assert_eq!(w.read, Some(1));
+    assert_eq!(w.slots, 1 + u32::from(take));
+    assert_ne!(first, w.set);
+    assert!(w.rung.contains(&(first, 1)) && w.rung.contains(&(w.set, 1)));
+    assert!(w.violations.is_empty(), "{:?}", w.violations);
+    w.drain();
+    w.trace
 }
 
 #[test]
@@ -829,9 +875,9 @@ fn takeover_repairs_even_the_last_available_bell() {
         w.apply(&event, &mut 0);
     }
     assert_eq!(field(&w.mail_text(), "bell"), Some(SLOTS.into()));
-    assert!(!w.rung.contains(&(2, SLOTS)));
+    assert!(!w.rung.contains(&(w.set, SLOTS)));
     w.apply(&Ev::Restart, &mut 0);
-    assert!(w.rung.contains(&(2, SLOTS)));
+    assert!(w.rung.contains(&(w.set, SLOTS)));
     assert_eq!(w.mail_text().matches("\"m7\"").count(), 1);
 }
 
@@ -852,7 +898,7 @@ fn idle_last_ring_is_completed() {
     for event in &regressions()[2].1 { world.apply(event, &mut 0); }
     let n = field(&world.mail_text(), "bell").unwrap() as u32;
     assert_eq!(n, 1);
-    assert!(world.rung.contains(&(2, n)), "bell {n} missing from {:?}", world.rung);
+    assert!(world.rung.contains(&(world.set, n)), "bell {n} missing from {:?}", world.rung);
 }
 
 #[test]

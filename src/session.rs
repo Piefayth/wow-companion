@@ -3,7 +3,7 @@
 //! recheck the destination before each replacement.
 
 use std::{io, path::Path, sync::Mutex, thread};
-use crate::{bells::SETS, context::{LINK, Account}, game};
+use crate::{context::{LINK, Account}, game};
 use crate::savedvars::{self, Lua};
 
 /// The account folder scopes PC state. Link keeps the first character GUID in
@@ -126,11 +126,6 @@ impl Session {
         self.loads + 1
     }
 
-    /// This session's set of slot bells.
-    pub(crate) fn set(&self) -> u64 {
-        self.number() % SETS
-    }
-
     /// What tells one session from the next: a reload changes the count, a
     /// relaunch (after a crash, the count unchanged) the game's start.
     pub(crate) fn key(&self) -> Key {
@@ -228,17 +223,16 @@ mod tests {
         }
         save(&link, 7);
         let first = Session::saved(&addons, None).unwrap();
-        assert_eq!((first.number(), first.set()), (8, 8 % SETS));
+        assert_eq!(first.number(), 8);
         // another addon's save landing first is no new session (2026-11-12: read
         // from Core's save, sends started over a set early)
         fs::File::options().write(true).open(&core).unwrap().set_modified(SystemTime::now() + Duration::from_secs(5)).unwrap();
         assert_eq!(Session::saved(&addons, None).unwrap().key(), first.key());
-        // a /reload's save of Link: the next session, in the next set
         fs::write(&link, r#"WowCompanionLinkDB = {["mailOwner"]="Player-test",["loads"]=8,["actionReceipts"]={["main"]={["1"]=true}}}"#).unwrap();
         let next = Session::saved(&addons, None).unwrap();
         assert!(next.actions.contains(&("main".into(), 1)));
         assert_ne!(next.key(), first.key());
-        assert_eq!((next.number(), next.set()), (9, 9 % SETS));
+        assert_eq!(next.number(), 9);
         let _ = fs::remove_dir_all(&root);
     }
 
