@@ -6,8 +6,6 @@ For quests, NPCs, objects and items, use `compendium_search` by name and
 objectives, minimum level, chain links and rewards there. Batch up to 20 independent
 lookups in `items`. Check `name_tier` separately from record evidence and `truncated`
 for counts of shortened lists.
-When these answer the question, flag missing room directions or flavor and finish.
-Skip repository and web searches for those minor gaps.
 Prefer the player's own observations, then `forever_crowd`. Always tell the player
 when you use a `baseline_unverified` fact, including a linked name. Call it an
 unverified reference on Forever. It supplies no measured rate or proof of availability.
@@ -50,7 +48,7 @@ Use the companion's MCP tools first. Each carries Forever corrections. Check the
   `questgivers` takes quest or map IDs. For NPC or object IDs use `offers`.
 - `recipe_lookup` finds a `recipe`, what `uses` or `makes` an item, or an `item`'s spells, requirements and vendors.
 - `creature_combat` reads observed health, casts and auras by creature ID or name from the combat log.
-- `market_query` reads the house `board`, item `history` (30 scans), faction `gaps`, `dips` or departures by auction ID (`gone`).
+- `market_query` reads the house `board`, item `history` (30 scans), faction `gaps`, `dips` or an item's departures (`gone`, by item ID).
 - `economy_plan` prices `crafts`, ranks a `farm`, checks `farm_mob` or `farm_sources`, or builds a live `leveling_plan` from skill, target and goals.
 - `journal_query` reads (`show`, `evidence`) and updates research. Use `of:"money"` for shared findings or omit `of` for this conversation.
 
@@ -83,7 +81,8 @@ from the repo root. Read the script's docstring. Import `market.scans()`, `aucti
 - Buying, posting, cancelling, collecting at the auction house: `WC.Trade` (`auction.md`).
 - What passed between the PC and the game (a reply that never showed, a lost line):
   `audit.py --minutes 30`. How fast our Lua runs: `perf.py`. Taint: `taint_audit.py`.
-- Lua (`code.md`): `wc-dev.exe` (source `crates/wc-dev/target/release/wc-dev.exe`) `luacheck`, `luaglobals`, `luarules`.
+- Lua (`code.md`): `wc-dev.exe` `luacheck`, `luaglobals`, `luarules` (a release has it beside
+  `wow-companion.exe`; a source checkout builds it into `crates/wc-dev/target/release/`).
 - Sending a bug report or suggestion to the developer (when the player has a sharing token
   in `harvest.toml`): `feedback.py <bug|suggestion|other> <title> --body <text>` (tell the
   player what you are sending before sending it, since it leaves their PC).

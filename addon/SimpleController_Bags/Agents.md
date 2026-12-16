@@ -3,7 +3,7 @@
 Simple Controller: Bags, the controller bags. Ours, standalone; WowCompanion_Bags gives
 it our verdicts as its sections (addon/WowCompanion_Bags/BagsEvaluate.lua).
 
-**The window** (addon/SimpleController_Bags/, its frame `SimpleControllerBags.frame`)
+**The window** (addon/SimpleController_Bags/, its frame `SimpleControllerBags.Frame()`)
 opens Blizzard's usual ways (the pad's bag button, the bag keys, a vendor), in a fight
 too. Square uses (sells at a vendor), cross picks up and puts down, triangle opens its
 item menu (bar, split, destroy, lock), circle closes, the focus button goes to gameplay

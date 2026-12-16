@@ -22,11 +22,11 @@ looks odd, its story is there.
   is deleted.
 - **What we do next is `docs/PLAN.md`**, with the player's standing terms. Read it before
   starting anything sizeable. It lives in the source repository only.
-- **What a release ships is one rule, `packaging/shipped.ps1`** (package.ps1 copies by it);
-  its list is `docs/shipping.md`, written by `packaging/index.ps1`, never by hand (a test fails
-  while it is stale). Of `docs/` and `tools/` only what the agents are pointed at or run
-  (`$Docs`, `$Tools` there; a tool the agents' rules name, or one it imports, that is missing
-  fails a test); never this file or the Simple Controller suite.
+- **`packaging/shipped.ps1` defines what ships.** It checks README.md's inline links and
+  reference definitions against release destinations. `packaging/package.ps1` copies the files and
+  `packaging/index.ps1` generates `docs/shipping.md`. A test rejects a stale index.
+  `$Docs` and `$Tools` list the docs and tools the agents and companion need. Tests check
+  for missing tools and imports. This file and the Simple Controller suite stay in the checkout.
 - **This repository is public**: `main` is the latest development, pushed to origin; a release
   is a tag on it (`git tag v<version>`, `git push origin v<version>`;
   `.github/workflows/release.yml` builds it). Every release has notes, `docs/releases/v<version>.md`,
@@ -85,9 +85,11 @@ paddles, back buttons and touchpads are extras a player may use, never required.
 
 ## Parts
 
-One line a part: its job and its entry file, whose header holds the rest
-(`python -I tools/guard.py tools/test_claude_index.py` holds this list to the folders: every addon, crate and
-`src/*.rs` module and agent CLI has a line, and every path named exists).
+Each addon, crate, `src/*.rs` module and agent CLI has a line here. Its entry file's header holds the rest.
+`python -I tools/guard.py tools/test_repository_paths.py` checks this index and the paths in backticks
+in tracked text. It checks whitespace-separated words and values in `--option=value` arguments.
+Paths starting with a top-level repository folder must exist or be ignored by Git.
+History, looks, proposals, release notes and reviews keep the paths of their day.
 
 The PC side:
 
@@ -111,10 +113,10 @@ The PC side:
 - `src/stream/` holds activity, growing chat and panel drafts for each stable conversation ID, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
-- `src/jobs.rs`: each request's one forward-only state; a conversation's running jobs are its one run's
+- `src/jobs.rs`: a request's words while its clips gather (the pad's calls take no ledger or conversation lock), its ID and who it is from (`Sender`); once gathered the ledger owns it
 - `src/savedvars.rs`: the game's save files read as values
 - `src/game.rs`: whether the game runs (its process, the clients open) and when it last wrote a file
-- `src/requests.rs`: asking the agent: progress, auto-continue, cancels, the game's commands
+- `src/requests.rs`: the game's commands (cancel, send now, start over, compact, ask, video, the settings page's), a look resumed after a reload, a committed reply delivered, `think`
 - `src/typed.rs`: typed requests other processes leave for the running companion (`tell`); the conversation a name means
 - `src/context.rs`: what the agent is given: the export, Lua errors, the installed integrations
 - `src/session.rs`: the game's UI session read once; `subscribe` hands each new one to its subscribers
@@ -128,7 +130,7 @@ The PC side:
 - `src/agent/engine/say.rs` streams 16 KiB of Chat and validated panel prefixes on all three CLIs. It also reads selected Claude tool fields for the public labels in `src/agent/describe.rs`.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
 - `src/agent/engine/*`: one module per CLI, including the default `src/agent/engine/claude.rs` and its stream reader
-- `src/hook.rs`: the agent runs' Claude Code hooks: background, stop, precompact, fetch
+- `src/hook.rs`: the agent runs' Claude Code hooks: background, fetch, follow-ups, stop, precompact
 - `src/bells.rs`: every bell file, and the rules the game forced on them
 - `src/heartbeat.rs`: two pulse bells swapping, so the game sees the companion is up
 - `src/doctor.rs`: `doctor`, every link of the chain checked in seconds
@@ -139,7 +141,7 @@ The PC side:
 - `src/auctions.rs`: `tools/auctions.py tick` every 5 minutes from the watcher, game open or not
 - `src/combatlog.rs`: `tools/combatlog.py read` every 5 minutes while the game runs
 - `src/market.rs`: keeps Market's scans
-- `src/harvest.rs`: copies Harvest's closed journal chunks off the save
+- `src/harvest.rs` copies closed journal chunks off the save. Opt-in sharing uploads unsent chunks for the selected install.
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
 - `src/audit.rs`: audit.log, one line per thing that happened to a request
@@ -159,12 +161,12 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Settings/`: settings page and standalone row key-binding host (`SettingsPage.lua`)
 - `addon/WowCompanion_ToolPage/`: shared list/input/money tool-page toolkit for Counter and Errands (`ToolPage.lua`)
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
-- `addon/WowCompanion_Link/Stream.lua` polls on `STREAM_DEMAND` and publishes or clears previews on `STREAM_VIEW`. `addon/WowCompanion_Link/StreamDecode.lua` and `addon/WowCompanion_Link/Inflate.lua` validate snapshots.
+- `addon/WowCompanion_Link/Stream.lua` watches the stream once live Mail arms it and publishes or clears previews on `STREAM_VIEW`. `addon/WowCompanion_Link/StreamDecode.lua` and `addon/WowCompanion_Link/Inflate.lua` validate snapshots.
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
 - `addon/WowCompanion_Items/`: item names, quality, required levels and icon file IDs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
 - `addon/WowCompanion_Window/`: the neutral Companion window shell: bronze frame, dynamic tab strip, Settings and Status, controller keys (`WindowKeys.lua`), focus art (`FocusArt.lua`), and the slide-out drawer (`Drawer.lua`) (`Window.lua`)
 - `addon/WowCompanion_Panels/`: the Agent Chat side panel (`Panel.lua`) and view-model builder (`PanelBuild.lua`): rich pages, maps, charts, live values, views, and panel history persisted in `WowCompanionPanelsDB.panels` (`Panel.lua`)
-- `addon/WowCompanion_Agent/` owns the Chat tab (`ChatTab.lua`), conversations, action steps, agent code, modules and export. JobsModel signals STREAM_DEMAND and accepts STREAM_VIEW for the running leader and attempt. Chat paints disposable strings. Only Mail commits history, actions and receipts.
+- `addon/WowCompanion_Agent/` owns the Chat tab (`ChatTab.lua`), conversations, action steps, agent code, modules and export. JobsModel accepts STREAM_VIEW for the running leader and attempt. Chat paints disposable strings. Only Mail commits history, actions and receipts.
 - `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, the mailbox (`Mail.lua`: read, taken, returned, deleted), our live reads of the house (one query at a time, only while its throttle is ready; agent code never sends one: `strip --look` asks Market's own file, `ReadModel.lua`) (`Market.lua`)
 - `addon/WowCompanion_Bags/`: a verdict per bag item, bag swap, and make room (`BagsEvaluate.lua`)
 - `addon/WowCompanion_Counter/`: the Counter tab, every service's place, auction posting/buying, mailbox UI, standing in for Blizzard's auction house and mailbox (`AuctionCounter.lua`)
@@ -203,7 +205,7 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 
 ## Rules across the parts
 
-- **One addon per job** (docs/proposals/addon-split.md), all under one collapsible entry in
+- **One addon per job** (original split in `docs/proposals/addon-split.md`), all under one collapsible entry in
   the AddOns list (`## Group: WowCompanion`). Files share nothing local and talk through
   globals (`WC`, `WowCompanion_*`) and the bus (`WC.Send`, `M:On`); each addon owns its saved
   table, made by `WC.Saved` at its load.
@@ -293,7 +295,8 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 
 ## Building and checking
 
-Build with `CMAKE_CUDA_ARCHITECTURES` set to the GPU's generation (the profile says which); libclang is in
+For a local CUDA build, set `CMAKE_CUDA_ARCHITECTURES` in the environment before building
+Whisper. Use the GPU's compute capability without the decimal point. Libclang is in
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
 worktree's): the companion's files are the nearest folder holding its exe (`wow_companion_settings::home`).
 Build from the checkout root with `./crates/wc-dev/bootstrap.ps1`.
@@ -386,8 +389,8 @@ through the data strip. **A live two-way path exists and is measured, unused**: 
 states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and reread by
 `C_AddOns.ResetAddOns()`, a 16 ms round trip.
 
-- **One inbox** (docs/proposals/reliable-channel.md, `src/inbox.rs`): the mailbox's
-  `Mail.lua`, which the game reads at every load: every batch sent this session as a numbered
+- **One inbox** (`src/inbox.rs`, original trial in `docs/proposals/reliable-channel.md`). The game reads
+  the mailbox's `Mail.lua` at every load. It holds every batch sent this session as a numbered
   write, and the ledger's unsaved lines and jobs. A write keeps its number but not what the game
   will never read again: what a newer message outdates, a message past its due, and every write
   up to an ask whose strip answer the PC has read. The PC replaces it whole at every send and
@@ -453,16 +456,15 @@ The codebase keeps **player tools** and **developer tools** on separate surfaces
 
 ## The agent
 
-`claude -p`, Claude Code at full strength (`--dangerously-skip-permissions`, every tool that
-works in a turn: `src/agent/engine/claude.rs` defines `TOOLS`; no auto-memory, which is the developers'; repo root as
-working directory), **Opus**, by the player's choice, at medium effort. The prompt goes on
-stdin. Every conversation, on every engine, is given the player's profile and their findings (`player/findings.md`), in the prompt itself, never as a file to open; those that
-settings.toml's `player_rules` names (none unless set) also their own standing rules for work,
-read from their PC at each request (their Claude Code `~/.claude/CLAUDE.md`: agent.rs
-`player_rules`; nothing of it is in this repository or a release). **The character is a file the agent reads, never the prompt** (`character.txt`,
-`character-<slot>.txt` in the companion's folder): a request after a reload says only that it
-changed and where each section is. A conversation compacts at 20% of its window, or earlier in
-the background while idle, never inside the player's next request. Its answer is optional `panel`, `say` and
+Each conversation selects Claude Code (default), Gemini via `agy` or Codex. Claude runs
+`claude -p` from the repository root with `--dangerously-skip-permissions`, the `TOOLS` in
+`src/agent/engine/claude.rs` and no auto-memory. It defaults to Opus at medium effort.
+Every engine gets the player's profile, findings and conversation notes in the prompt.
+For conversations listed in `player_rules` in `settings.toml`, `src/agent.rs` also reads
+`~/.claude/CLAUDE.md` on each request. **The character export stays in a file** (`character.txt`
+or `character-<slot>.txt` in the companion's folder). After a reload the prompt tells the agent
+what changed and where to read each section. Claude Code compacts at 20% of its window or
+earlier in the background while idle. The agent's answer is optional `panel`, `say` and
 `steps`, the shapes the addon dispatches (chat, macro, reload, bar, lua, module, panel…), sent
 as one batch; what the player presses is the panel's (its actions, a reload's Reload UI). Requests run off the voice loop. **The voice loop
 must never wait on anything a request can hold** (a session's lock, a send): it reads the pad,

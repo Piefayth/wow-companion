@@ -135,7 +135,7 @@ The trading character's gold plus what it holds and has listed at each floor les
 On a planning visit, `journal_query` with `resolve` scores due predictions and shows the journal
 with any brief a thinking round left. Scans come only when the player is at the house (a Replicate
 scan, then the Reload). A visit is any time the trading character's gold or holdings change while
-the newest scan is under an hour old (`visit` runs again at any time). An old scan is an old
+the newest scan is under an hour old. An old scan is an old
 market: say so. A buy needs no scan: a buy errand's limit is checked against the house at the
 press, and a Look gives the live price. To have the player at the house when you judge the time
 right, an errand with a `due` window (agent/errands.md) puts it on their tracker, on every

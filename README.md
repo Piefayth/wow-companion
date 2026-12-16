@@ -9,13 +9,13 @@ and streaming dictation.
 * Windows (other platforms WIP)
 * WoW: Forever, and a controller or a keyboard and mouse
 * (For speech) a microphone; without one, requests are typed
-* (For agentic features only) [Claude Code](https://claude.com/claude-code), Anthropic's
-  command-line program: the agents are its `claude` command, on your own Claude
-  subscription. Install it with its Windows installer (in PowerShell:
-  `irm https://claude.ai/install.ps1 | iex`), then run `claude` once in a terminal to
-  sign in. With the agent Off (dictation only) nothing needs it. And
-  [Python 3.10 or newer](https://www.python.org/downloads/) on PATH for the agents'
-  tools (the settings window installs the packages they use)
+* For agents, install and sign in to the command-line program you use. The default,
+  [Claude Code](https://claude.com/claude-code), uses your Claude subscription.
+  Install it in PowerShell with `irm https://claude.ai/install.ps1 | iex`, then run
+  `claude` to sign in. You can also choose Gemini through Antigravity CLI (`agy`)
+  or Codex per conversation in **Chat → More → Conversation → Model**.
+* Agent tools need [Python 3.10 or newer](https://www.python.org/downloads/) on PATH.
+  Setup installs the packages they use. Dictation alone needs no agent or Python.
 
 ## Install
 
@@ -44,7 +44,7 @@ Quit the companion (its tray icon, Quit), unzip the new release, run its
 * Speech: Your transcription model
   * Whisper: More accurate, uses GPU, slower, doesn't begin until you stop talking
   * Streaming: Less accurate, uses CPU, faster, begins when you start talking
-* Agent: Which Claude model answers, or Off for dictation only
+* **Agent** sets the default Claude model. Off keeps dictation and local Compendium browsing.
 * Python: Checks Python for the agents' tools and installs the packages they use
   (lupa, Pillow) into the companion's own folder, with pip
 * Auction data (optional): a free Blizzard API client of your own (create one at
@@ -84,10 +84,21 @@ separate, installed on their own; the companion works with them when they are.
 
 Settings window (wow-companion-setup.exe), Uninstall.
 
-## Note
+## Privacy
 
-Agentic features run Claude Code with every tool and no permission prompts: it
-can change files on your PC. Transcription is local.
+Transcription runs on your PC. By default **Harvest** records your route, loot and
+other gameplay locally, even with agents off. Sharing is off by default. If you enable
+it in Setup with a contributor token, all unsent and future journal entries for the
+selected install go to the destination shown there.
+
+**Agent requests** send your words, player profile, findings and conversation notes to
+the provider for that conversation (Anthropic for Claude, Google for Gemini, OpenAI
+for Codex). Agents can send file contents, including your character details, bags
+and recent chat, to that provider. They can also search the web, run commands and
+change files on your PC without asking first.
+
+The companion downloads models, Python packages and game data. It queries Blizzard's
+API if you enable auction data.
 
 ## Licence
 

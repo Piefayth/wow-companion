@@ -4,12 +4,11 @@
 //!
 //! How it runs: one process a round, `--input-format stream-json --output-format
 //! stream-json` from the repository root, the round's whole text as one NDJSON line on
-//! stdin, `--json-schema` the default's schema, `--conversation` its thread. agy reads an
-//! agent's definition (`.agents/agents/<name>.md`: its tools) and its hooks
-//! (`.agents/hooks.json`, keyed by the agent's name) from a folder given with `--add-dir`:
-//! both live in the slot workspace (a temporary folder for thinking). A developer's
-//! agy gets no such folder. The hooks name the workspace's copy of the companion's
-//! exe (engine.rs) and take what they need as arguments (measured 2026-12-07: both read from
+//! stdin, `--json-schema` the default's schema, `--conversation` its thread. We pass the
+//! slot workspace (a temporary folder for thinking) with `--add-dir`. Inside its `.agents`
+//! folder, agy reads the tool list from `agents/<name>.md` and the hooks for that name
+//! from `hooks.json`. A developer's agy gets no such folder. The hooks run the workspace's
+//! copy of the companion (engine.rs) with arguments (measured 2026-12-07: both read from
 //! an `--add-dir` folder, on a fresh and a resumed conversation; `agy_for_real` runs them
 //! through the built exe). A hook that fails or outlasts its 5 s is passed over: agy went
 //! on with the turn (measured by an earlier build on 1.5.25). A PreToolUse hook must say
@@ -34,7 +33,7 @@
 //!   `AGY_ERROR` line agy writes to stderr (`short_error`, `status`); a quota refusal
 //!   (status RESOURCE_EXHAUSTED, code 429: "Individual quota reached ... Resets in
 //!   3h51m38s", measured on agy's stderr) is io::ErrorKind::QuotaExceeded, so the turn
-//!   after a thinking time is not started into it (requests.rs).
+//!   after a thinking time is not started into it (agent.rs `execution::rounds`).
 //!
 //! What it does differently from `claude -p` (`DIFFERENCES`, said in the log):
 //! - Changed rules and profile blocks ride in the request message.
@@ -638,7 +637,7 @@ mod tests {
     }
 
     /// A quota refusal is said in agy's words, from its stderr when the result says
-    /// nothing, and is QuotaExceeded (requests.rs starts no turn after a thinking time that
+    /// nothing, and is QuotaExceeded (agent.rs's `execution::rounds` starts no turn after a thinking time that
     /// met one). quota.err is agy's stderr at a refusal (2026-12-06, error_id as written);
     /// the result line is the shape agy gave the step limit's error (out_of_steps.jsonl).
     #[test]
@@ -804,7 +803,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         println!("<<<DRIVEN>>>");
     }
 
-    /// A conversation set to agy runs on it from end to end through `Session`, as requests.rs
+    /// A conversation set to agy runs on it from end to end through `Session`, as agent.rs's `execution`
     /// drives one: its rules, profile and request on stdin, the model asked for, its own
     /// thread kept and resumed, the character told once, a compaction refused, and starting
     /// over forgets agy's thread and leaves `claude -p`'s. Needs node on PATH.

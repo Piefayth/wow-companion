@@ -6,7 +6,7 @@ this file and the code disagree, the code's header is right and this file is sta
 
 Read these first. CLAUDE.md: "Our windows' lists", "Input mode is WoW's own", and the rules
 across the parts. `docs/game-code-rules.md`: taint, protected presses and the controller's focus.
-`docs/proposals/input-ux.md`: the input language, which is built. `docs/looks.md`: every look that
+`docs/proposals/input-ux.md` records the original input design. `docs/looks.md` records every look that
 was shown to the player, and which one they picked.
 
 ## 1. The window
@@ -35,7 +35,7 @@ the same shape, from top to bottom:
 - **Foot and legend.** Under the well is the one legend, which every tab's keys go to
   (`Style.Legend`, laid by WindowKeys.lua). With the mouse there is no legend.
 
-Every tool tab (Counter, Errands) is a `WC.ToolPage` (`addon/WowCompanion/ToolPage.lua`). Its
+Every tool tab (Counter, Errands) is a `WC.ToolPage` (`addon/WowCompanion_ToolPage/ToolPage.lua`). Its
 mouse half is `ToolMouse.lua`. Look at an existing tab before you add anything:
 
 - A **place** gives `id`, `title`, `items(tool)` (the rows), and optionally `panel` (the details
@@ -49,8 +49,8 @@ mouse half is `ToolMouse.lua`. Look at an existing tab before you add anything:
   list (an item under Drops and again under Skinned) is two rows. The cursor, the lamp, a hold, a
   click and a kept cursor hold the identity, never the key. A page never makes identities itself.
 
-The Compendium (`addon/Harvest_Checklist/BookTab.lua`) is built the same way by hand. Its header
-explains its places (Home, List, Thing, Map) and its preview pane.
+The Compendium (`addon/WowCompanion_Compendium/BookTab.lua`) is built the same way by hand. Its
+header explains its stack of places and its preview.
 
 A tab is told apart by its places and rows, never by its own chrome. If a new feature needs a page,
 it is a place on a tool page, or a new tool page. It is never a new kind of frame beside the window.
