@@ -60,7 +60,7 @@ local function window() return WC.WindowStore.Window() end
 local function built() return WC.WindowStore.Built() end
 local function panelFrame() return WC.WindowStore.Panel() end
 local function captureActive()
-	return K.capturePaused == true
+	return K.capturePaused == true or (_G.WCBindCapture ~= nil and _G.WCBindCapture:IsShown())
 end
 local function focusedRoot(w)
 	if WC.Mouse() or captureActive() then return end
@@ -253,7 +253,7 @@ local SHOULDER_CLICK = [[
 	end
 	local win = self:GetFrameRef("window")
 	local other = self:GetFrameRef("other")
-	local talk = win and win:GetFrameRef("talk")
+	local talk = self:GetFrameRef("talk")
 	if down then
 		self:SetAttribute("down", true)
 		local spoiled = (other and other:GetAttribute("down")) or (talk and talk:GetAttribute("held"))
@@ -414,6 +414,7 @@ local function wireCombatButtons(w)
 			b:SetAttribute("dir", dir)
 			pcall(SecureHandlerSetFrameRef, b, "window", w)
 			pcall(SecureHandlerSetFrameRef, b, "other", other)
+			if _G.WCTalkKey then pcall(SecureHandlerSetFrameRef, b, "talk", _G.WCTalkKey) end
 			b:SetAttribute("_onclick", SHOULDER_CLICK)
 		end
 	end
@@ -737,7 +738,10 @@ function WK.FightReady(w)
 				end
 			]])
 		end
-		WC.Tap.SetWindow(w, p)
+		if _G.WCTalkKey then
+			SecureHandlerSetFrameRef(_G.WCTalkKey, "fightTap", w)
+			if p then SecureHandlerSetFrameRef(_G.WCTalkKey, "panel", p) end
+		end
 		wireCombatButtons(w)
 	end)
 end
@@ -755,10 +759,8 @@ function WK.PanelFightReady(p, w)
 			SecureHandlerWrapScript(p, "OnHide", p, [[ self:ClearBindings() ]])
 		end
 		local win = w or built()
-		if win then
-			pcall(SecureHandlerSetFrameRef, win, "panel", p)
-			WC.Tap.SetWindow(win, p)
-		end
+		if win then pcall(SecureHandlerSetFrameRef, win, "panel", p) end
+		if _G.WCTalkKey then SecureHandlerSetFrameRef(_G.WCTalkKey, "panel", p) end
 		wireCombatButtons(win)
 	end)
 end

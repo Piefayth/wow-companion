@@ -1,6 +1,6 @@
 -- WowCompanion_Window: the neutral Companion window shell and its dynamic tab strip.
 -- Addons register tabs with WC.Window.AddTab(name, fill, opts); Settings is always last,
--- showing WowCompanion_Settings' page with neutral Status facts. One shape for every tab: the header
+-- showing Core's SettingsPage with neutral Status facts. One shape for every tab: the header
 -- in the slate band the chosen tab joins (each page's header in p.host.head), the page's room
 -- under it, and under the room the foot with the shared controller legend (WindowKeys.lua).
 

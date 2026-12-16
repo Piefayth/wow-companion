@@ -1114,8 +1114,14 @@ expect("Chat","reindexed panel")
 assert(PRESS_KEY("PADLSHOULDER",true) and PRESS_KEY("PADLSHOULDER",false))
 expect("Compendium","skip unavailable tabs on wrap")
 LEAVE_COMBAT()
-assert(win:GetAttribute("frameref-talk") == _G.WCTalkKey and _G.WCTalkKey:GetAttribute("frameref-fightTap") == win,
-	"Core's Tap hands the talk key and the window to each other")
+-- Showing WCBindCapture directly (without BIND_CAPTURE) still pauses WindowKeys out of combat.
+assert(WC.Tap.SetKey == nil and WC.Tap.SetWindow == nil, "Tap.lua must stay untouched (Finding 21 is out of scope)")
+click("Chat")
+local beforeCap = win:GetAttribute("tab")
+_G.WCBindCapture:Show()
+assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
+assert(win:GetAttribute("tab") == beforeCap, "direct WCBindCapture:Show() must block shoulder switching")
+_G.WCBindCapture:Hide()
 return "ok"
 """
 

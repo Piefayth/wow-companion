@@ -372,8 +372,7 @@ def main():
                 "WC.Companion.window = function() return WINDOW end "
                 "WC.Companion.built = function() return WINDOW end "
                 "WC.Perf = { Wrap = function(_, fn) return fn end }")
-    for rel in ("WowCompanion/Tap.lua", "WowCompanion_Window/WindowKeys.lua"):
-        lua.execute(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Window", "WindowKeys.lua"), encoding="utf-8").read())
     mo = lua.execute(MOUSE)
     problems = []
 

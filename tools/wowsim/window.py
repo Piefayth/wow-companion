@@ -571,7 +571,7 @@ def panel_runtime() -> Any:
         "WowCompanion_Errands/ErrandsPages.lua", "WowCompanion_Counter/AuctionBuy.lua",
         "WowCompanion_Counter/AuctionCounter.lua", "WowCompanion_Counter/MailPlaces.lua",
         "WowCompanion_Counter/CounterPages.lua", "WowCompanion/Motion.lua",
-        "WowCompanion/Tap.lua", "WowCompanion_Window/WindowStore.lua", "WowCompanion_Window/WindowKeys.lua",
+        "WowCompanion_Window/WindowStore.lua", "WowCompanion_Window/WindowKeys.lua",
         "WowCompanion_Panels/PanelBuild.lua", "WowCompanion_Panels/Panel.lua",
     ))
     lua.execute("WC.WindowStore.SetBuilt(WINDOW); WC.WindowStore.SetWindowBuilder(function() return WINDOW end); WowCompanion_ViewSlot = function() return VIEW_SLOT end")
@@ -1042,6 +1042,7 @@ WC.Problem = function(msg) error("WC.Problem: " .. tostring(msg), 2) end
 WC.Problems = function() return {} end
 WC.ProviderProblems = function() return {} end
 WC.Chat = { Line = function() end }
+WC.Tap = { Fire = function() end }
 WC.Pad = { State = function() return nil, {} end, Chord = function() return {} end }
 WC.Companion = {
 	LOG_KEEP = 300, modules = function() return {} end, clear = function() end,
@@ -1118,9 +1119,6 @@ def combat_engine(locked: bool) -> Any:
     lua.execute(REAL_WINDOW_HARNESS)
     luagame.engine(lua)
     lua.execute(POST_ENGINE_STUBS)
-    # Core's Tap.lua hands the talk key and the window to each other; a tap's own toggle stays off
-    load_addon_files(lua, ("WowCompanion/Tap.lua",))
-    lua.execute("WC.Tap.Fire = function() end")
     return lua
 
 

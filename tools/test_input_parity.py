@@ -240,9 +240,8 @@ CHAT.pad = {
     prompts = function() return { WC.Jobs.CancelPrompt() } end,
 }
 """)
-    for path in (os.path.join(win_addon, "..", "WowCompanion", "Tap.lua"), os.path.join(win_addon, "WindowKeys.lua")):
-        with open(path, encoding="utf-8") as source:
-            lua.execute(source.read())
+    with open(os.path.join(win_addon, "WindowKeys.lua"), encoding="utf-8") as source:
+        lua.execute(source.read())
     lua.execute(r"""
 WC.WindowKeys.MountLegend(CHAT)
 local wk = WC.Kept("Window/Keys").keys
