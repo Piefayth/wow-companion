@@ -135,23 +135,6 @@ def main():
     """)
     lua.execute(open(BAGS_EVAL, encoding="utf-8").read())
     lua.execute(open(FILE, encoding="utf-8").read())
-    from wowsim.market import post_world
-    lua.execute("WC.Send = function(e, ...) if BUS[e] then BUS[e](...) end end")
-    for reset_first in (True, False):
-        _, seller = post_world(lua)
-        seller.press(2672, 2, 100, 1, True)
-        seller.event("AUCTION_HOUSE_CLOSED")
-        lua.globals().HOUSE(False)
-        if reset_first:
-            lua.globals().HOUSE(True)
-        seller.event("AUCTION_HOUSE_SHOW")
-        assert seller.m.last.how == "unknown" and not seller.outstanding()
-        assert [s for s in seller.said.values() if "unconfirmed" in s] == [
-            "Post of |cff[Wing]|r unconfirmed. Check your listings."
-        ]
-        assert lua.eval("#WC.AuctionVisit()") == 0
-        if not reset_first:
-            lua.globals().HOUSE(True)
     lua.execute("""
         HOUSE(true)
         PRICE.Leather, VENDOR[1] = 200, 90

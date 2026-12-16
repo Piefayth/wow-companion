@@ -70,10 +70,12 @@ one item per press at the auction house, using the scanned price, configured dur
 are held back. An advised stack must beat the vendor value by the configured margin
 and gain after the house cut (default margin 1.25, gain 2 silver, shortest duration
 (2 h), set on the settings page's Auction rows). Give `/run WCAuctionPost()` as a
-panel action (each press posts the plan's first advised item through
-`WC.Trade.Post`;
-`WCAuctionPost(key)` one kind, advised or not). Each press reads the bags and prices
-now: no reload. **The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
+panel action to offer the first advised item. `WCAuctionPost(key)` selects one
+kind, advised or not. Each press checks the current bags and prices. A missing
+book needs a read first. If the house is busy, wait for its answer and press
+again. A posting warning requires confirmation on the same offer.
+
+**The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
 (`WC.AuctionPlan()`: to post, held back with why, posted this visit), beside each item its price
 history, the sellers up now with the asking price standing among them, how many units are ahead of
 it and how long they take to leave. Hold cross to post at the displayed terms. The next item takes the cursor.

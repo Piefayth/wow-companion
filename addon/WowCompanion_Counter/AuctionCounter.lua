@@ -109,11 +109,8 @@ local function wantSell(e, again)
 	local key, as = lookOf(e)
 	return X.Inspect("sell:" .. e.key, e.id, key, as, again)
 end
--- where a kind's post stands, said on the page it is pressed on (never in chat: the press is a
--- quiet one) -> words (the press's, while a press would do something now), state (its row's own
--- word), wait (what the row began is out: its post, the read of its listings), cant (why a press
--- cannot act now: the press's own question, WC.AuctionCanPost).
--- A queued selection waits even if its previous check was seconds ago.
+-- Sell shows normal post progress on the row. A post still awaiting a reply
+-- at close and its unknown outcome on reopening are announced independently.
 local function postState(row, chosen)
 	local e, asking = row.e, row.asking
 	local p = row.posting
