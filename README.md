@@ -9,13 +9,13 @@ and streaming dictation.
 * Windows (other platforms WIP)
 * WoW: Forever, and a controller or a keyboard and mouse
 * (For speech) a microphone; without one, requests are typed
-* (For agentic features only) [Claude Code](https://claude.com/claude-code), Anthropic's
-  command-line program: the agents are its `claude` command, on your own Claude
-  subscription. Install it with its Windows installer (in PowerShell:
-  `irm https://claude.ai/install.ps1 | iex`), then run `claude` once in a terminal to
-  sign in. With the agent Off (dictation only) nothing needs it. And
-  [Python 3.10 or newer](https://www.python.org/downloads/) on PATH for the agents'
-  tools (the settings window installs the packages they use)
+* For agents, install and sign in to the command-line program you use. The default,
+  [Claude Code](https://claude.com/claude-code), uses your Claude subscription.
+  Install it in PowerShell with `irm https://claude.ai/install.ps1 | iex`, then run
+  `claude` to sign in. You can also choose Gemini through Antigravity CLI (`agy`)
+  or Codex per conversation in **Chat → More → Conversation → Model**.
+* Agent tools need [Python 3.10 or newer](https://www.python.org/downloads/) on PATH.
+  Setup installs the packages they use. Dictation alone needs no agent or Python.
 
 ## Install
 
@@ -44,7 +44,9 @@ Quit the companion (its tray icon, Quit), unzip the new release, run its
 * Speech: Your transcription model
   * Whisper: More accurate, uses GPU, slower, doesn't begin until you stop talking
   * Streaming: Less accurate, uses CPU, faster, begins when you start talking
-* Agent: Which Claude model answers, or Off for dictation only
+* **Agent** sets the default Claude model. Off keeps dictation and local Compendium browsing.
+* **Harvest sharing** is off by default. Enabling it sends all pending and future journal
+  chunks for the selected install to the destination shown in Setup.
 * Python: Checks Python for the agents' tools and installs the packages they use
   (lupa, Pillow) into the companion's own folder, with pip
 * Auction data (optional): a free Blizzard API client of your own (create one at
@@ -86,8 +88,9 @@ Settings window (wow-companion-setup.exe), Uninstall.
 
 ## Note
 
-Agentic features run Claude Code with every tool and no permission prompts: it
-can change files on your PC. Transcription is local.
+Transcription runs locally. Agent requests send your words and context to the provider
+you chose for that conversation. All three agents can run commands and change files on
+your PC without asking first. See [Privacy](docs/features.md#privacy).
 
 ## Licence
 

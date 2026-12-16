@@ -5,10 +5,10 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Talking to it
 
-- **Push to talk** (SHIPS). Hold the talk button, speak; the words go to the agent and the answer arrives in game. Speech is recognised locally (Whisper on GPU or streaming on CPU); the text goes to Claude.
-- **Conversations** (SHIPS). Create, rename, reorder, archive and restore tabs in Chat. Each conversation keeps its own history, model and effort. Hold Talk for Main or use one of five voice shortcuts. Repeat a shoulder to browse the tabs and release Talk to send to the name on the board.
-- **Cost.** Each request is a `claude -p` run on the player's subscription: Opus at medium effort by default, up to 60 turns, auto-continued up to 3 more rounds (`CONTINUES`, `src/agent.rs`).
-- **Agent with full PC access** (SHIPS). Claude Code with shell, files, web and no permission prompts, run from the release folder, so it can edit the companion's own addons and code (`src/agent.rs` header, README "Note").
+- **Push to talk** (SHIPS). Hold Talk for Main or use one of five voice shortcuts. Repeat a shoulder to browse tabs. Release Talk to send the locally transcribed text to the conversation on the board. The answer arrives in game.
+- **Conversations** (SHIPS). Create, rename, reorder, archive and restore tabs in Chat. In **More → Conversation → Model**, choose Claude (default), Gemini (`agy`) or Codex for that conversation. The choice applies to the next request. Each engine resumes its own thread.
+- **Cost.** Requests use the account signed in to the selected engine. Claude Code runs `claude -p` on your Claude subscription, with Opus at medium effort by default. If Claude reaches 60 turns, the companion can continue automatically for up to three more rounds (`TURNS` and `CONTINUES` in `src/agent.rs`).
+- **PC access** (SHIPS). All three agents can run commands, change files and install addons with your permissions without asking first.
 
 ## Dictation
 
@@ -61,12 +61,13 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Data collection (Harvest)
 
-- **Harvest journal** (SHIPS, records by default). Kills, loot windows, creatures seen, your path on the map (every 0.5% of the map moved), vendors, trainers, quest hand-ins, as IDs and numbers (`addon/Harvest`). On once installed (`Settings.lua`); it is installed even with the agent Off, because Loot requires it. In-game save grows without limit (a warning past 20 MB); the companion copies each chunk to `%LOCALAPPDATA%\wow-companion\harvest\` forever. Nothing is uploaded.
+- **Harvest journal** (SHIPS). Loot requires Harvest, so it installs even with the agent Off. By default it records gameplay, locations and character progress, including kills, loot, creatures seen, your route, vendors, trainers and quests (`addon/Harvest`). The companion copies closed journal chunks to `%LOCALAPPDATA%\wow-companion\harvest\` and leaves them in the game save, which keeps growing.
+- **Harvest sharing** (SHIPS, off by default). In Setup, select one install, enter a contributor token and choose **Share selected install**. On game saves, the companion sends **all unsent chunks for that install, including earlier play, and future chunks** to the destination shown in Setup under CC BY-SA 4.0. **Stop sharing** disables further uploads.
 - **Combat log** (SHIPS, on by default). A Harvest setting that turns on WoW's combat log file at every login; read by `tools/combatlog.py`.
 
 ## Settings and keys
 
-- **Setup window** (SHIPS, `crates/setup`). Game folder, addon install, controller, mic, speech engine (downloads a Whisper model from Hugging Face or NVIDIA's streaming model from GitHub, under NVIDIA's licence), agent model (Opus, Fable, Sonnet, Haiku, Off), Python check plus `pip install lupa Pillow`, auction data, Start / Start with Windows, doctor, uninstall.
+- **Setup window** (SHIPS, `crates/setup`). Game folder, addon install, controller, mic, speech engine (downloads a Whisper model from Hugging Face or NVIDIA's streaming model from GitHub, under NVIDIA's licence), default Claude model or agents Off, Python check plus `pip install lupa Pillow`, auction data, Harvest sharing, Start / Start with Windows, doctor, uninstall.
 - **In-game settings page** (SHIPS). Set the talk and conversation keys by pressing them; feedback, speech engine, mic; changes apply live. Opened from the minimap button.
 
 ## Keyboard and mouse
@@ -88,9 +89,9 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Privacy
 
-- **Stays local**: audio and transcription; Harvest, loot, market archives; logs.
-- **Leaves the PC**: your words, character export, bags, recent chat lines and anything the agent reads go to Anthropic through Claude Code; the agent's web searches and fetches; Blizzard API calls (opt-in); one-time downloads (models, PyPI, EG Link from GitHub, wago.tools).
-- **Agent-written files**: `player/profile.md` (your preferences), notes and journals in the release folder.
+- **On your PC.** Speech recognition runs locally. The companion stores logs, loot and market archives locally. Harvest uploads are off unless you enable [sharing for an install](#data-collection-harvest).
+- **Agent requests.** Your words, player profile, findings and conversation notes go to the provider selected for that conversation (Anthropic for Claude, Google for Gemini, OpenAI for Codex). The agent can also read files and send their contents, including your character export, bags and recent chat lines, to that provider.
+- **Other network use.** Agents can search the web and fetch pages. The companion also downloads models, Python packages and game data, and calls Blizzard's API if you enable auction data.
 
 ## Not shipped (this PC only)
 

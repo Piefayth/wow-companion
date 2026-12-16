@@ -134,7 +134,7 @@ The PC side:
 - `src/auctions.rs`: `tools/auctions.py tick` every 5 minutes from the watcher, game open or not
 - `src/combatlog.rs`: `tools/combatlog.py read` every 5 minutes while the game runs
 - `src/market.rs`: keeps Market's scans
-- `src/harvest.rs`: copies Harvest's closed journal chunks off the save, and sends them on while a sharing token is set
+- `src/harvest.rs` copies closed journal chunks off the save. Opt-in sharing uploads unsent chunks for the selected install.
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
 - `src/audit.rs`: audit.log, one line per thing that happened to a request
@@ -448,16 +448,15 @@ The codebase keeps **player tools** and **developer tools** on separate surfaces
 
 ## The agent
 
-`claude -p`, Claude Code at full strength (`--dangerously-skip-permissions`, every tool that
-works in a turn: `src/agent/engine/claude.rs` defines `TOOLS`; no auto-memory, which is the developers'; repo root as
-working directory), **Opus**, by the player's choice, at medium effort. The prompt goes on
-stdin. Every conversation, on every engine, is given the player's profile and their findings (`player/findings.md`), in the prompt itself, never as a file to open; those that
-settings.toml's `player_rules` names (none unless set) also their own standing rules for work,
-read from their PC at each request (their Claude Code `~/.claude/CLAUDE.md`: agent.rs
-`player_rules`; nothing of it is in this repository or a release). **The character is a file the agent reads, never the prompt** (`character.txt`,
-`character-<slot>.txt` in the companion's folder): a request after a reload says only that it
-changed and where each section is. A conversation compacts at 20% of its window, or earlier in
-the background while idle, never inside the player's next request. Its answer is optional `panel`, `say` and
+Each conversation selects Claude Code (default), Gemini via `agy` or Codex. Claude runs
+`claude -p` from the repository root with `--dangerously-skip-permissions`, the `TOOLS` in
+`src/agent/engine/claude.rs` and no auto-memory. It defaults to Opus at medium effort.
+Every engine gets the player's profile, findings and conversation notes in the prompt.
+For conversations listed in `player_rules` in `settings.toml`, `src/agent.rs` also reads
+`~/.claude/CLAUDE.md` on each request. **The character export stays in a file** (`character.txt`
+or `character-<slot>.txt` in the companion's folder). After a reload the prompt tells the agent
+what changed and where to read each section. Claude Code compacts at 20% of its window or
+earlier in the background while idle. The agent's answer is optional `panel`, `say` and
 `steps`, the shapes the addon dispatches (chat, macro, reload, bar, lua, module, panel…), sent
 as one batch; what the player presses is the panel's (its actions, a reload's Reload UI). Requests run off the voice loop. **The voice loop
 must never wait on anything a request can hold** (a session's lock, a send): it reads the pad,
