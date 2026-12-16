@@ -1091,31 +1091,8 @@ def _run_test(name):
 if __name__ == "__main__":
     workers = guard.workers(4)
     if workers <= 1:
-        for fn in (
-            test_jump_landing_and_parapet_floor_lock,
-            test_silithus_corridor_continuity_and_zero_snap,
-            test_drop_telemetry_ring_buffer,
-            test_m3_n84_parity_and_orgrimmar_hull,
-            test_m4_plan_determinism_and_bound_reuse,
-            test_m5_silithus_live_clips_and_zeppelin_301,
-        ):
-            fn()
-            gc.collect()
-        m6_lua = test_m6_transports_nstop_zephras_and_tram()
-        test_m6_tram_horde_forbidden(m6_lua)
-        test_m6_tram_ghost_forbidden(m6_lua)
-        del m6_lua
-        gc.collect()
-        test_m7_gnomeregan_lift_entrances_and_manifest()
-        gc.collect()
-        test_m8_harvest_footing_terrain_capture_and_valley_of_honor()
-        gc.collect()
-        m9_lua = test_m9_stability_transports_lifts_ghost_and_reload()
-        test_m9_ghost_corpse_run(m9_lua)
-        del m9_lua
-        gc.collect()
-        test_m10_exact_region_field_rfd_nstop_and_determinism()
-        gc.collect()
+        for name in TESTS:
+            _run_test(name)
     else:
         with multiprocessing.Pool(min(workers, len(TESTS))) as pool:
             for _ in pool.imap_unordered(_run_test, TESTS, chunksize=1):
