@@ -267,33 +267,33 @@ impl World {
         self.revision
     }
 
-    /// The panel file written, then the panels carrier's pass: the file
-    /// numbers it (`draft::next_revision`, past the inbox's value when lost);
-    /// the carrier holds it at the panels' word (`draft::DELIVERY`) when newer
-    /// than what it carried, starting from the inbox's value
-    /// (`draft::carry_new`). None when it carries nothing.
-    fn carried(&mut self, id: u32, write: Write) -> Option<Pending> {
+    /// The panel file written, then the panels carrier's pass
+    /// (`draft::carry_new`): the file numbers past its last, a lost file
+    /// unnumbered (0); the carrier numbers the file past what it carried,
+    /// starting from the inbox's value, when it stands at or below it, and
+    /// holds it at the panels' word (`draft::DELIVERY`).
+    fn carried(&mut self, id: u32, write: Write) -> Pending {
         let key = crate::turn::draft::held_key(PANEL_SLOT);
         let inbox = self.inbox.as_ref().and_then(|w| serde_json::to_value(w).ok())
             .and_then(|w| w["held"][&key]["v"].as_u64()).unwrap_or(0);
-        let rev = crate::turn::draft::next_revision(self.panel_file, || Ok(inbox)).unwrap();
+        let mut rev = if self.panel_file == 0 { 0 } else { self.panel_file + 1 };
         if write == Write::Page || self.panel_closed || self.panel_file == 0 { self.panel_page = rev; }
+        let seen = *self.panel_seen.get_or_insert(inbox);
+        if rev <= seen { rev = seen + 1; self.panel_page = rev; }
         self.panel_file = rev;
         self.panel_closed = write == Write::Closed;
-        let seen = *self.panel_seen.get_or_insert(inbox);
-        if rev <= seen { return None }
         self.panel_seen = Some(rev);
         let body = if self.panel_closed { serde_json::Value::Null }
             else { serde_json::json!({ "title": format!("p{id}"), "to": format!("item:{id}") }) };
         let mut snapshot = crate::turn::draft::Snapshot::default();
         (snapshot.rev, snapshot.page, snapshot.body) = (rev, self.panel_page, body);
         let msg = crate::turn::draft::held(PANEL_SLOT, &snapshot);
-        Some(Pending::Hold(key, Some(msg), rev, crate::turn::draft::DELIVERY))
+        Pending::Hold(key, Some(msg), rev, crate::turn::draft::DELIVERY)
     }
 
     /// The carrier's pass sent on its own (the watcher's).
     fn panel(&mut self, id: u32, write: Write) {
-        let Some(hold) = self.carried(id, write) else { return };
+        let hold = self.carried(id, write);
         let Pending::Hold(_, _, rev, _) = &hold else { unreachable!() };
         let rev = *rev;
         // K13: a panel revision rides: alone in its batch, it appends no write
@@ -921,7 +921,7 @@ fn a_turn_s_last_panel_reaches_its_reply_s_write_only_when_queued_ahead_of_it() 
         for e in [Open, Reload, Seen, Settle] { w.apply(&e, &mut 0); }
         let mut id = 0;
         w.apply(&Panel(1, Write::Page), &mut id);
-        let mut last = Some(w.carried(2, Write::Grow).expect("a newer revision is carried"));
+        let mut last = Some(w.carried(2, Write::Grow));
         let at = field(&w.mail_text(), "bell").unwrap();
         if ahead { w.send(last.take().into_iter().collect()); }
         w.apply(&Line(100, false), &mut id);

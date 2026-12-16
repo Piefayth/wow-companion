@@ -132,15 +132,6 @@ pub(crate) fn held_key(slot: &str) -> String {
     format!("panel.{slot}")
 }
 
-/// The revision after a file's last, `prev`; a file with none (lost, or never
-/// written) numbers past `floor`, the newest one known past the file
-/// (`PanelStore::floor`), so it never numbers a value below one the game has
-/// shown. What `floor` has not yet caught up with, the carrier renumbers
-/// (`carry_new`).
-pub(crate) fn next_revision(prev: u64, floor: impl FnOnce() -> io::Result<u64>) -> io::Result<u64> {
-    Ok(if prev == 0 { floor()? } else { prev } + 1)
-}
-
 /// The addon whose save keeps the revision the game last applied for each
 /// conversation (`WowCompanionPanelsDB.panels[slot].rev`, Panel.lua `apply`).
 const PANELS: &str = "WowCompanion_Panels";
@@ -187,8 +178,9 @@ pub(crate) enum Source {
 /// `rev` is newer than the one it saved.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
 pub(crate) struct Snapshot {
-    /// Past every earlier revision; a lost file starts past the newest one
-    /// the inbox holds or the game saved for this slot (`PanelStore::floor`).
+    /// Past every earlier revision. 0 while unnumbered: a file written anew
+    /// (lost, or never written) is numbered by the carrier, past every
+    /// revision the inbox holds or the game saved (`carry_new`).
     pub(crate) rev: u64,
     /// The revision its page began at: the game keeps one history entry a page.
     pub(crate) page: u64,
@@ -217,10 +209,8 @@ impl Snapshot {
 }
 
 /// Slot-owned live panel state on disk (`panels/<slot>.json` in the
-/// companion's folder, beside the inbox.json and the settings naming the game's
-/// save that it numbers past when lost).
+/// companion's folder).
 pub(crate) struct PanelStore {
-    local: PathBuf,
     file: PathBuf,
     slot: String,
 }
@@ -229,7 +219,7 @@ impl PanelStore {
     /// `local`: the companion's folder (`made_dir`, a test's own).
     pub(crate) fn in_dir(local: &Path, slot: &str) -> Self {
         let key = wow_companion_voice::Slot::named(slot);
-        Self { local: local.into(), file: local.join("panels").join(format!("{key}.json")), slot: slot.to_string() }
+        Self { file: local.join("panels").join(format!("{key}.json")), slot: slot.to_string() }
     }
 
     // A file that is not a snapshot (an older companion's) holds no panel.
@@ -237,7 +227,7 @@ impl PanelStore {
         let file = fs::File::open(path)?;
         let snapshot: Snapshot = serde_json::from_reader(io::BufReader::new(file.take((panel::INPUT_LIMIT + 256) as u64)))
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if snapshot.rev == 0 || snapshot.page == 0 || snapshot.page > snapshot.rev {
+        if snapshot.page > snapshot.rev || (snapshot.page == 0) != (snapshot.rev == 0) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid panel revision"));
         }
         Ok(snapshot)
@@ -245,14 +235,6 @@ impl PanelStore {
 
     pub(crate) fn latest(&self) -> io::Result<Snapshot> {
         Self::read_snapshot(&self.file)
-    }
-
-    /// The newest revision of this slot's panel known past its file: the one
-    /// the inbox holds or the one the game saved, whichever is newer, so a lost
-    /// file never numbers under what the game applied even with the inbox
-    /// lost too (the upgrade steps move inbox.json away).
-    fn floor(&self) -> io::Result<u64> {
-        Ok(crate::inbox::held_of(&self.local, &held_key(&self.slot))?.0.max(shown(&self.local, &self.slot)?))
     }
 
     /// The file's lock, held while it is read and written.
@@ -275,9 +257,9 @@ impl PanelStore {
         Ok(())
     }
 
-    /// The file's value numbered again past `carried`, as a page of its own,
-    /// when the file still stands at or below it: the file was lost and numbered
-    /// a revision the carriers hold with another value. The file as it stands.
+    /// The file's value numbered past `carried`, as a page of its own, when the
+    /// file still stands at or below it: unnumbered, or numbered a revision the
+    /// carriers hold with another value. The file as it stands.
     fn renumber(&self, carried: u64) -> io::Result<Snapshot> {
         let _lock = self.lock()?;
         let mut snapshot = self.latest()?;
@@ -318,12 +300,12 @@ impl PanelStore {
                 (Some((job, attempt)), prev.owner != Some((job, attempt)))
             }
         };
-        // a closed panel's next write is a page of its own
+        // a closed panel's next write is a page of its own, a new file's first too
         let closed = prev.body.is_null();
         next.body = merge(prev.body)?;
-        next.rev = next_revision(prev.rev, || self.floor())?;
+        next.rev = if prev.rev == 0 { 0 } else { prev.rev + 1 };
         next.writer = writer;
-        if fresh || closed || prev.page == 0 {
+        if fresh || closed {
             next.page = next.rev;
             next.owner = writer;
         }
@@ -643,8 +625,8 @@ pub(crate) fn carry() {
 pub(crate) const DELIVERY: crate::channel::Delivery = crate::channel::Delivery::Ride;
 
 /// The revision carried last for each conversation and its value as the game
-/// reads it (`Msg::lua`); at first the inbox's, so a starting companion carries
-/// again only what is newer (a value held once is never held again at its
+/// reads it (`Msg::lua`); at first the inbox's or the game's saved revision,
+/// so a starting companion carries again only what is newer (a value held once is never held again at its
 /// revision: src/inbox.rs `reduce`).
 pub(crate) struct Seen([Option<(u64, Option<String>)>; crate::stream::CONVERSATIONS]);
 
@@ -655,11 +637,13 @@ impl Default for Seen {
 /// Each slot's revision on disk newer than the last carried, from any process
 /// (the companion, MCP, the CLI, subagents), to both carriers unchanged:
 /// streamed, the live carrier, and held in the inbox as `held_key(slot)` at the
-/// panels' `DELIVERY`, so a reload restores it. A file standing at or below a
-/// revision carried with another value was lost and numbered past records that
-/// had not caught up (the inbox lags the carrier until the sender writes it):
-/// the file renumbers it past, so one revision never has two values. The
-/// simulator's stream takes the same pass (`sim_carry`).
+/// panels' `DELIVERY`, so a reload restores it. A slot's first pass starts from
+/// the newest revision the inbox holds or the game saved; until both read
+/// (the game may be writing its save), the slot waits for a later pass, its
+/// file as written. An unnumbered file, or one standing at or below a revision
+/// carried with another value, is numbered past it, so the game never refuses a
+/// new value as old and one revision never has two values. The simulator's
+/// stream takes the same pass (`sim_carry`).
 pub(crate) fn carry_new(local: &Path, seen: &mut Seen, hold: &mut dyn FnMut(String, crate::message::Msg, u64, crate::channel::Delivery),
                         stream: &mut dyn FnMut(u8, crate::stream::Panel)) {
     let Ok(entries) = fs::read_dir(local.join("panels")) else { return };
@@ -672,13 +656,15 @@ pub(crate) fn carry_new(local: &Path, seen: &mut Seen, hold: &mut dyn FnMut(Stri
         let Ok(mut snapshot) = PanelStore::read_snapshot(&path) else { continue };
         let carried = match &mut seen.0[conv as usize] {
             Some(carried) => carried,
-            last @ None => match crate::inbox::held_of(local, &held_key(slot)) {
-                Ok(held) => last.insert(held),
-                Err(err) => { eprintln!("panel {slot} waits for the inbox: {err}"); continue }
+            last @ None => match crate::inbox::held_of(local, &held_key(slot)).and_then(|held| Ok((held, shown(local, slot)?))) {
+                // the game's saved revision has no value here: a file standing at it is the one it saved
+                Ok((held, shown)) => last.insert(if shown > held.0 { (shown, None) } else { held }),
+                Err(err) => { eprintln!("panel {slot} waits for the inbox and the game's save: {err}"); continue }
             },
         };
         let mut msg = held(slot, &snapshot);
-        if snapshot.rev < carried.0 || snapshot.rev == carried.0 && carried.1.as_deref() != Some(msg.lua().as_str()) {
+        if snapshot.rev == 0 || snapshot.rev < carried.0
+            || snapshot.rev == carried.0 && carried.1.as_ref().is_some_and(|lua| *lua != msg.lua()) {
             snapshot = match PanelStore::in_dir(local, slot).renumber(carried.0) {
                 Ok(snapshot) => snapshot,
                 Err(err) => { eprintln!("panel {slot} not renumbered past {}: {err}", carried.0); continue }
@@ -843,14 +829,20 @@ fn panel_store_edits_are_atomic_slot_owned_and_polled() {
     assert_eq!(panel_bytes(&cleared).unwrap(), Vec::<u8>::new());
     put(&["--to", "item:6"], "").unwrap();
     assert!(check(&json!({"to":"item:6"}), &mut seen).page > cleared.page, "a closed panel's next write starts a page");
+    // a turn's write: both carriers name its job as the writer (a cancel freezes by it)
+    store.replace(Source::Turn { job: 7, attempt: 1, at: None }, Some(json!({"to":"item:7"}))).unwrap().unwrap();
+    let turned = check(&json!({"to":"item:7"}), &mut seen);
+    assert_eq!((turned.job(), turned.writer()), (7, 7));
 }
 
 #[test]
 fn a_starting_reader_carries_only_what_the_inbox_does_not_hold() {
     let dir = &crate::stream::fixtures().0;
     let store = PanelStore::in_dir(dir, "l1");
-    let rev = store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap().unwrap();
+    store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap();
+    number(dir);
     let first = store.latest().unwrap();
+    let rev = first.rev;
     crate::inbox::hold_in(dir, &held_key("l1"), held("l1", &first), rev);
     let pass = || {
         let mut holds = Vec::new();
@@ -860,14 +852,14 @@ fn a_starting_reader_carries_only_what_the_inbox_does_not_hold() {
     assert_eq!(pass(), Vec::<u64>::new(), "the inbox holds that revision: a second hold of it would be a second value at one revision");
     // the file lost: its next write numbers past the inbox's (review N2), and is carried
     fs::remove_file(&store.file).unwrap();
-    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:2"}))).unwrap(), Some(rev + 1));
+    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:2"}))).unwrap(), Some(0), "unnumbered");
     assert_eq!(pass(), [rev + 1]);
 }
 
 #[test]
 fn a_lost_file_and_inbox_number_past_what_the_game_saved() {
-    // review F6: with panels/<slot>.json and inbox.json both lost, the game's saved
-    // revision is the floor; numbering past nothing would have every revision refused
+    // review F6: with panels/<slot>.json and inbox.json both lost, the carrier numbers
+    // past the game's saved revision; numbering past nothing would have every revision refused
     let dir = &crate::stream::fixtures().0;
     let addons = dir.join("Game").join("Interface").join("AddOns");
     let saved = dir.join("Game").join("WTF").join("Account").join("ACCOUNT").join("SavedVariables");
@@ -877,9 +869,47 @@ fn a_lost_file_and_inbox_number_past_what_the_game_saved() {
     fs::write(saved.join(format!("{}.lua", crate::context::LINK)), "WowCompanionLinkDB = {\n}\n").unwrap();
     fs::write(saved.join(format!("{PANELS}.lua")),
         "WowCompanionPanelsDB = {\n[\"panels\"] = {\n[\"l1\"] = {\n[\"rev\"] = 40,\n},\n},\n}\n").unwrap();
+    let panels = saved.join(format!("{PANELS}.lua"));
+    let shown = fs::read(&panels).unwrap();
+    // the game writing its save as the slot's first write is made: the write is kept, its carry waits
+    fs::write(&panels, "WowCompanionPanelsDB = {
+[\"panels\"] = {
+").unwrap();
     let store = PanelStore::in_dir(dir, "l1");
-    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap(), Some(41));
-    assert_eq!(PanelStore::in_dir(dir, "l2").replace(Source::Idle, None).unwrap(), Some(1), "a slot the game saved none for");
+    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap(), Some(0), "written, unnumbered");
+    let mut seen = Seen::default();
+    let mut pass = || {
+        let mut holds = Vec::new();
+        carry_new(dir, &mut seen, &mut |key, _, rev, _| holds.push((key, rev)), &mut |_, _| {});
+        holds
+    };
+    assert_eq!(pass(), [], "the carrier waits for the save");
+    fs::write(&panels, shown).unwrap();
+    assert_eq!(pass(), [("panel.l1".to_string(), 41)]);
+    assert_eq!((store.latest().unwrap().rev, &store.latest().unwrap().body), (41, &json!({"to":"item:1"})));
+    PanelStore::in_dir(dir, "l2").replace(Source::Idle, None).unwrap();
+    assert_eq!(pass(), [("panel.l2".to_string(), 1)], "a slot the game saved none for");
+    // a starting carrier, the inbox lost, the game having saved the file's revision: nothing to carry
+    fs::write(&panels, "WowCompanionPanelsDB = {
+[\"panels\"] = {
+[\"l1\"] = {
+[\"rev\"] = 41,
+},
+[\"l2\"] = {
+[\"rev\"] = 1,
+},
+},
+}
+").unwrap();
+    let mut holds = Vec::new();
+    carry_new(dir, &mut Seen::default(), &mut |_, _, rev, _| holds.push(rev), &mut |_, _| {});
+    assert_eq!(holds, Vec::<u64>::new(), "a revision the game saved is carried again");
+}
+
+/// A carrier's pass with nowhere to carry: numbers the new files in `dir`.
+#[cfg(test)]
+fn number(dir: &Path) {
+    carry_new(dir, &mut Seen::default(), &mut |_, _, _, _| {}, &mut |_, _| {});
 }
 
 #[test]
@@ -894,11 +924,13 @@ fn a_revision_carried_with_another_value_is_renumbered_past_it() {
         carry_new(dir, &mut seen, &mut |_, msg, rev, _| holds.push((rev, msg)), &mut |_, _| {});
         holds
     };
-    let rev = store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap().unwrap();
+    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap(), Some(0), "a new file unnumbered");
     assert_eq!(pass().len(), 1);
+    let rev = store.latest().unwrap().rev;
+    assert_eq!(rev, 1, "numbered by the carrier");
     assert_eq!(pass(), [], "an unchanged file is carried once");
     fs::remove_file(&store.file).unwrap();
-    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:2"}))).unwrap(), Some(rev), "the inbox had not caught up");
+    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:2"}))).unwrap(), Some(0), "unnumbered");
     let holds = pass();
     let now = store.latest().unwrap();
     assert_eq!((now.rev, now.page, &now.body), (rev + 1, rev + 1, &json!({"to":"item:2"})), "renumbered past the carried revision, a page of its own");
@@ -913,7 +945,9 @@ fn a_turn_s_writes_name_their_place_and_its_page_is_one() {
     let page = |n: u32| json!({"to": format!("item:{n}")});
     let at = |job, round, n| Source::Turn { job, attempt: 1, at: Some((round, n)) };
     let write = |source, n| store.replace(source, Some(page(n))).unwrap();
-    let first = write(at(7, 0, 1), 1).unwrap();
+    write(at(7, 0, 1), 1).unwrap();
+    number(dir);
+    let first = store.latest().unwrap().rev;
     assert_eq!(write(at(7, 0, 1), 2), None, "a replayed write is no write");
     let turn = store.latest().unwrap();
     assert_eq!((turn.body.clone(), turn.page), (page(1), first));
