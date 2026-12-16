@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from wowsim.market import post_world
 
-RANK = {"sent": 1, "warned": 2, "confirmed": 3, "withdrawn": 5, "created": 5, "failed": 5, "closed": 5}
+RANK = {"sent": 1, "warned": 2, "confirmed": 3, "withdrawn": 5, "created": 5, "failed": 5, "unknown": 5}
 POSTS = ("PostItem", "PostCommodity")
 CONFIRMS = ("ConfirmPostItem", "ConfirmPostCommodity")
 EVENTS = ["AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_WARNING", "AUCTION_HOUSE_POST_ERROR",
@@ -93,9 +93,22 @@ def scenarios():
     S.press(2672, 20, 124, 1)
     check("closed house: nothing sent", names(S).count("PostCommodity") == 1)
 
-    # a quiet press (the page it is pressed on says its states): nothing in chat, the same post, and
-    # what the page reads: the post outstanding, the one ended last with the house's words, a press
-    # that sent nothing with why; the bus says each change
+    # A warning ends the send even when its visit has ended. No confirmation is possible.
+    lua, S = post_world()
+    S.press(2672, 2, 100, 1, True)
+    S.event("AUCTION_HOUSE_CLOSED")
+    S.set("house", False)
+    S.event("AUCTION_HOUSE_POST_WARNING")
+    assert not S.outstanding() and not lua.globals().Market.queue.Busy() and S.m.last.how == "withdrawn"
+    assert "withdrawn" in S.said[len(S.said)]
+    S.event("AUCTION_HOUSE_AUCTION_CREATED", 202)
+    S.set("house", True)
+    S.event("AUCTION_HOUSE_SHOW")
+    assert names(S) == ["PostCommodity"] and S.can(2672, 2, 100, 1)[0]
+    assert [r.step for r in S.record.values()] == ["sent", "event", "withdrawn"]
+    assert [s[1] for s in S.sent.values()] == ["AUCTION_POST", "AUCTION_POST_ENDED"]
+
+    # During the visit Sell shows quiet posts and refusals on the row.
     _, S = post_world()
     S.press(2672, 20, 124, 1, True)
     check("quiet: the post is sent", names(S).count("PostCommodity") == 1)

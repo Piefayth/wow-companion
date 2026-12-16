@@ -1,7 +1,5 @@
--- One press posts one auction. A warning requires a second press on the
--- same offer, including the original instance, terms, source and visit. A post sent is answered
--- until the house opens again; still out then, it ends unknown, and no answer heard after is
--- credited to it (an auction created names no post: one from Blizzard's window draws the same).
+-- A warning answers the send. Only the same offer in the same visit can
+-- be confirmed. Other unanswered sends end unknown at the next opening.
 local P = {}
 WC.PostModel = P
 
@@ -37,7 +35,7 @@ function P.New(g)
 		m.last = p
 		p.said, p.ended = said, g.now()
 		step(p, how, { why = why })
-		if said then say(p.quiet and how ~= "unknown", said) end
+		if said then say(p.quiet and how ~= "unknown" and p.visit == g.open(), said) end
 		if how == "failed" then g.send("AH_PRESS_FAILED", p.by, why) end
 		if how == "created" then g.owned() end
 		g.send("AUCTION_POST_ENDED", p)
@@ -54,8 +52,13 @@ function P.New(g)
 			g.coins(p.each), g.lengths()[p.length], g.coins(p.deposit)))
 	end
 
+	local function withdraw(p)
+		finish(p, "withdrawn", "Post withdrawn. Review again.")
+	end
+
 	local function warned(p)
-		if p.state ~= "sent" or p.unresolved then return end
+		if p.state ~= "sent" then return end
+		if p.visit ~= g.open() then return withdraw(p) end
 		queue.Done(p, "warned")
 		p.state = "warned"
 		g.send("AUCTION_POST")
@@ -149,7 +152,7 @@ function P.New(g)
 	m.Review = ready
 	function m.Withdraw()
 		local p = m.post
-		if p and p.state == "warned" then finish(p, "withdrawn", "Post withdrawn. Review again.") end
+		if p and p.state == "warned" then withdraw(p) end
 	end
 
 	function m.Press(item, units, each, length, quiet, bid, by, expected)
@@ -232,10 +235,7 @@ function P.New(g)
 			finish(p, "failed", ("The house refused %s: %s"):format(p.link, g.error()), g.error())
 		elseif event == "AUCTION_HOUSE_CLOSED" then
 			m.Withdraw()
-			if m.post then
-				p.unresolved = true
-				g.say("Post unresolved. Waiting for its auction ID.")
-			end
+			if m.post then g.say("Post unresolved. Waiting for its auction ID.") end
 		elseif event == "AUCTION_HOUSE_SHOW" then
 			finish(p, "unknown", ("Post of %s unconfirmed. Check your listings."):format(p.link))
 		else
