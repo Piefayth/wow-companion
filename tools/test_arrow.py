@@ -1723,7 +1723,8 @@ def challenge_costs():
         end
         challenge({ kind = "jump", name = "Hearthstone", to = goal, seconds = 10 }, true)
         challenge({ kind = "jump", name = "Hearthstone", to = goal, seconds = 101, wait = 91 }, false)
-        challenge(walk(699.3), true)
+        -- Cheaper quote, identical remaining path and instruction.
+        challenge(walk(699.3), false)
         challenge(walk(700), false)
         -- The player reaches the old goal while the candidate's flight track is being prepared
         -- over several slices. From there the old route has zero seconds left.

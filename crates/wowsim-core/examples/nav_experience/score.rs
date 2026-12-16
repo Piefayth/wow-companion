@@ -20,6 +20,7 @@ pub struct Frame {
     jobs: f64,
     reason: Option<String>,
     quote: Option<f64>,
+    change: Option<Value>,
 }
 impl Frame {
     pub fn read(tick: &Function, t: f64, dt: f64, facing: f64, speed: f64) -> Result<Self> {
@@ -33,6 +34,7 @@ impl Frame {
             seq: a.get("seq")?,
             route: a.get("route")?,
             quote: a.get("quote")?,
+            change: a.get::<Option<Table>>("change")?.map(|v| json!(v)),
             left: a.get("left")?,
             action: a.get("action")?,
             line: a.get::<Option<f64>>("lx")?.zip(a.get("ly")?),
@@ -121,7 +123,10 @@ impl Stats {
             let same = self.seq.is_some() && self.last_route == f.route;
             self.swaps += self.seq.is_some() as u32;
             self.identical += same as u32;
-            let row = json!({"why":f.reason,"path":f.route,"quote":f.quote,"xy":pos});
+            let mut row = json!({"why":f.reason,"path":f.route,"quote":f.quote,"xy":pos});
+            if let Some(change) = &f.change {
+                row["change"] = change.clone();
+            }
             if self.last.is_none()
                 && hand.is_none()
                 && same

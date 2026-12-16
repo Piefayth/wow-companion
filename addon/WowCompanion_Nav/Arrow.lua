@@ -611,7 +611,7 @@ local function route(lines, marks)
 	if WC.Has("pins","route") then WC.Use("pins").route(lines, marks) end
 end
 local function clearMap() route(nil) end
-local function same(lines, marks)
+local function same(lines, marks, drawn, drawnMarks)
 	if not (drawn and #drawn == #lines) then return false end
 	if marks ~= drawnMarks then
 		local n = marks and #marks or 0
@@ -804,7 +804,7 @@ local function wayOf(legs, cont, now, pace, first)
 	return way
 end
 
-local target, show
+local target, show, adopt
 local function locate(a, c, x, y)
 	local T = WC.Travel
 	if not (T and T.Locate) then a.at, a.why = nil, nil return end
@@ -1036,7 +1036,7 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 			if job.legs and job.legs ~= issued then
 				issued = job.legs
 				local way = wayOf(issued, c, now, pace)
-				way.moved = moved0
+				way.moved, way.reason = moved0, reason
 				local n,w,_,inst=UnitPosition("player")
 				local pos = known(n,w,inst) and inst==c
 				local here = pos and locate(a,c,n,w)
@@ -1046,7 +1046,7 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 				if not old or old == a.replan and not (here and target(old,n,w,here)) then
 					if pos and (way.walks == 0 or here and not here.off and target(way,n,w,here)) then
 						a.replan, stale = nil, nil
-						show(a, way)
+						adopt(a,way,n,w,here,run,swim)
 						a.none, a.retryWait = nil, nil
 						a.hadWalk = true
 						if not done then background(a, "continue", search) end
@@ -1115,10 +1115,23 @@ target = function(w, x, y, at)
 	return cx, cy, t[3], t[4], mk
 end
 
--- The way's line on the maps (the pins capability's route), from the player (from) through the corridor's corners
--- (target's w.corners; none: the needle's point) and on along the walk from path[k + 1], then the legs after the walk
--- once a job of its own has made them (laterLegs: a flight's tracks take slices). Made again in the frame the corners
--- or k change, so nothing the corridor has left behind is drawn.
+-- Price comparisons and Pins use the same remaining points, including the moving front.
+local function geometry(way,k,hx,hy)
+	local cs = way.corners
+	local pts, head2 = {}, {}
+	if cs and #cs > 0 then
+		for i = 1, #cs do pts[i] = { x = cs[i][1], y = cs[i][2] } end
+	else
+		pts[1] = { x = hx, y = hy }
+	end
+	for i = 1, #pts do head2[i] = pts[i] end
+	for i = k + 1, #way.path do pts[#pts + 1] = way.path[i] end
+	local line = { c = way.c, kind = "walk", from = true, pts = pts }
+	local lines = { line }
+	for i = 1, way.later and #way.later or 0 do lines[i+1] = way.later[i] end
+	return lines,head2
+end
+
 local function paint(a, way, k, hx, hy)
 	way.mapK, way.mapX, way.mapY = k, hx, hy
 	if not WC.Has("pins", "route") then return end
@@ -1132,20 +1145,10 @@ local function paint(a, way, k, hx, hy)
 		end
 		if same then line.from = true return end
 	end
-	local pts, head2 = {}, {}
-	if cs and #cs > 0 then
-		for i = 1, #cs do pts[i] = { x = cs[i][1], y = cs[i][2] } end
-	else
-		pts[1] = { x = hx, y = hy }
-	end
-	for i = 1, #pts do head2[i] = pts[i] end
-	for i = k + 1, #way.path do pts[#pts + 1] = way.path[i] end
-	line = { c = way.c, kind = "walk", from = true, pts = pts }
-	local lines = { line }
-	for _, l in ipairs(way.later or lines) do if l ~= line then lines[#lines + 1] = l end end
-	way.drawn, way.head = k, head2
-	-- (another way through the same points, a challenge's that won: the line drawn kept, nothing drawn anew)
-	if same(lines, way.marks) then way.line = drawn[1] else way.line = line route(lines, way.marks) end
+	local lines, points = geometry(way,k,hx,hy)
+	way.drawn, way.head = k, points
+	if same(lines, way.marks, drawn, drawnMarks) then way.line = drawn[1]
+	else way.line = lines[1] route(lines, way.marks) end
 	if not way.later and not a.paint then
 		background(a, "paint", function(_, pace)
 			way.later, way.marks = laterLegs(way, pace)
@@ -1155,17 +1158,19 @@ local function paint(a, way, k, hx, hy)
 	end
 end
 
--- Only a leading walk needs steering. Every later leg contributes its planner cost.
-local function cost(way,x,y,at,run,swim,now)
-	local left, wet = 0, 0
-	if way.walks > 0 then
-		local _, _, yards, water = target(way,x,y,at)
-		if not yards then return end
-		left, wet = yards, water
-	end
+local function price(way,left,wet,run,swim,now)
 	local after = way.after
 	return (left-wet)/run + wet/swim - math.min(way.legs[1].wait or 0, now - way.planned)
 		+ after.dry/run + after.wet/swim + after.fixed
+end
+
+local function quote(way,x,y,at,run,swim,now)
+	local hx,hy,left,wet,k
+	if way.walks > 0 then
+		hx,hy,left,wet,k = target(way,x,y,at)
+		if not hx then return end
+	end
+	return price(way,left or 0,wet or 0,run,swim,now),hx and math.atan2(hy-y,hx-x),k,hx,hy
 end
 
 -- A way to the mapped edge is followed to it, and no further while a plan is under way. On the last leg, within EDGE
@@ -1190,30 +1195,39 @@ local function finishBearing(a,n,w)
 	end
 end
 
--- Price and adopt in the frame that steers and draws. Preparation has already finished.
-local function faster(candidate,way,x,y,at,run,swim)
-	local now = GetServerTime()
-	local fresh = cost(candidate,x,y,at,run,swim,now)
-	if not fresh then return false end
-	local current = cost(way,x,y,at,run,swim,now)
-	if not current then return true end
+local function faster(candidate,way,fresh,current,bearing,oldBearing)
 	local gap, oldgap = candidate.gap or 0, way.gap or 0
 	if gap ~= oldgap then return gap < oldgap end
 	local level, oldLevel = (candidate.legs.drops or 0)==0,(way.legs.drops or 0)==0
 	if level ~= oldLevel then return level end
-	-- Prevent near-tie walk-vs-walk challengers from reversing the player >90 degrees around an obstacle.
-	if candidate.walks > 0 and way.walks > 0 and way.hx and fresh < current and current - fresh < 1.0 then
-		local cx, cy = target(candidate, x, y, at)
-		if cx then
-			local a1 = math.atan2(way.hy - y, way.hx - x)
-			local a2 = math.atan2(cy - y, cx - x)
-			if math.abs((a2 - a1 + math.pi) % (2 * math.pi) - math.pi) > math.pi * 0.5 then
-				return false
+	if bearing and oldBearing and current-fresh < 1 and math.cos(bearing-oldBearing) < 0 then return false end
+	return fresh < current or fresh == current and not bearing and not oldBearing
+end
+
+adopt = function(a,candidate,x,y,at,run,swim)
+	local way = a.way
+	if not way then return show(a,candidate) end
+	local now = GetServerTime()
+	local fresh,bearing,k,hx,hy = quote(candidate,x,y,at,run,swim,now)
+	if not fresh then return end
+	local current,oldBearing,j,ox,oy = quote(way,x,y,at,run,swim,now)
+	if current then
+		if not faster(candidate,way,fresh,current,bearing,oldBearing) then return end
+		if candidate.text == way.text and candidate.ready == way.ready then
+			if not k and not j then
+				way.moved,way.legs.rival,way.legs.seconds = candidate.moved,candidate.legs.rival,candidate.legs.seconds
+				return
 			end
+			if k and j and hx == ox and hy == oy and same(geometry(candidate,k,hx,hy),candidate.marks,
+				geometry(way,j,ox,oy),way.marks) then return end
 		end
+	elseif way.left then
+		current = price(way,way.left,way.wet,run,swim,now)
+		oldBearing = way.bearingAtLastStep
 	end
-	-- An equally fast jump plan also renews the planner's bound for its walking rival.
-	return fresh < current or fresh == current and candidate.walks == 0 and way.walks == 0
+	candidate.change = {reason=candidate.reason,oldPrice=current,newPrice=fresh,
+		oldBearing=oldBearing,newBearing=bearing}
+	show(a,candidate)
 end
 
 local loading, entered = false, false -- between LOADING_SCREEN_ENABLED / PLAYER_LEAVING_WORLD and LOADING_SCREEN_DISABLED / PLAYER_ENTERING_WORLD
@@ -1520,8 +1534,9 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			a.challenge = true
 		end
 		if a.pending then
-			if way and not (a.want or a.replan) and a.run == run and a.swim == swim and cont == a.pending.c
-				and faster(a.pending,way,north,west,a.at,run,swim) then show(a,a.pending) end
+			if way and not (a.want or a.replan) and a.run == run and a.swim == swim and cont == a.pending.c then
+				adopt(a,a.pending,north,west,a.at,run,swim)
+			end
 			a.pending = nil
 		end
 		if ghost ~= nil and (a.ghost == true) ~= ghost and (a.way or a.search or a.continue or a.pending or a.none) then
@@ -1659,7 +1674,9 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	end
 	if dn ~= 0 or dw ~= 0 then
 		needle.kind = kind
-		needle.Guide(to,math.atan2(dw,dn),facing,elapsed,to and 1 or 0.65,north,west,math.sqrt(dn*dn+dw*dw),n,w)
+		local bearing = math.atan2(dw,dn)
+		if to then to.bearingAtLastStep = bearing end
+		needle.Guide(to,bearing,facing,elapsed,to and 1 or 0.65,north,west,math.sqrt(dn*dn+dw*dw),n,w)
 	else needle.Rest(false) end
 	crown:SetAlpha(1)
 	if crown:IsShown() then turn(facing) end

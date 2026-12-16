@@ -11,6 +11,13 @@ def check(row):
         assert not (row["gaps"] or row["stale"] or row["noLine"]), row["issues"]
         if name == "harbor":
             assert row["taken"] == ["ride"], row["taken"]
+    if name in ("gossip-474771", "gossip-448445"):
+        for route in row["routes"][1:]:
+            plan = route["plan"]
+            change = plan.get("change")
+            assert change and change["reason"] == plan["why"], plan
+            for field in ("oldPrice", "newPrice", "oldBearing", "newBearing"):
+                assert isinstance(change.get(field), (int, float)), change
 
 
 if __name__ == "__main__":

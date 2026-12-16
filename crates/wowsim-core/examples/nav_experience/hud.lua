@@ -104,7 +104,11 @@ function tick(time,dt,facing,speed)
     local a,_,issue,_,o=WC.Arrow.Observation()
     local way=a.way
     local text=not o[3] and words:GetText() or nil
-    if way and way~=last then itinerary(way) end
+    local change
+    if way and way~=last then
+        change=way.change
+        itinerary(way)
+    end
     local drawn=ROUTES[#ROUTES]
     local line=drawn and drawn.lines and drawn.lines[1] or nil
     local head=line and line.pts[1]
@@ -117,7 +121,7 @@ function tick(time,dt,facing,speed)
         at=T.Locate(p.cont,p.north,p.west,p.z,nil,p.ze)
     end
     return {angle=o[3],x=o[23],y=o[24],mode=o[2],issue=issue or text or o[10] or nil,reason=o[12],
-            seq=way and seq,route=way and summary,quote=way and way.legs.seconds,left=way and way.left,
+            seq=way and seq,route=way and summary,quote=way and way.legs.seconds,left=way and way.left,change=change,
             action=way and action and action.kind,lx=head and head.x,ly=head and head.y,
             linked=not not linked,alpha=layer.alpha,arrow=split-start,jobs=jobs,busy=runner:IsShown(),
             wet=at and not at.off and water(at) or false}
