@@ -339,13 +339,13 @@ mod imp {
         1
     }
 
-    pub fn windowed_count(image: &str) -> usize {
+    pub fn windowed_count(ids: &[u32]) -> usize {
         let mut owners: Vec<u32> = Vec::new();
         // SAFETY: the callback only pushes into `owners`, which outlives the call
         unsafe {
             EnumWindows(note_window, &mut owners as *mut Vec<u32> as isize);
         }
-        pids(image).unwrap_or_default().into_iter().filter(|pid| owners.contains(pid)).count()
+        ids.iter().filter(|pid| owners.contains(pid)).count()
     }
 
     pub fn hide_window(command: &mut Command) -> &mut Command {
@@ -402,7 +402,7 @@ mod imp {
     pub fn process_count(_image: &str) -> usize {
         0
     }
-    pub fn windowed_count(_image: &str) -> usize {
+    pub fn windowed_count(_ids: &[u32]) -> usize {
         0
     }
     pub fn pids(_image: &str) -> io::Result<Vec<u32>> { Err(unsupported()) }
@@ -453,12 +453,8 @@ pub fn process_count(image: &str) -> usize {
     imp::process_count(image)
 }
 
-/// How many processes of `image` have a window open: a game that is closing
-/// has dropped its window but still runs while it saves, and is not a client
-/// any more (at a restart it would count as a second client beside the new one).
-pub fn windowed_count(image: &str) -> usize {
-    imp::windowed_count(image)
-}
+/// Count visible, unowned windows once per process in the given snapshot.
+pub use imp::windowed_count;
 
 #[cfg(windows)]
 pub use imp::foreground;
@@ -678,7 +674,7 @@ mod tests {
         let image = me.file_name().unwrap().to_string_lossy().to_string();
         assert!(process_count(&image) >= 1);
         assert_eq!(process_count("surely-not-running-12345.exe"), 0);
-        assert_eq!(windowed_count(&image), 0, "a test runs with no window: running, not open");
+        assert_eq!(windowed_count(&[std::process::id()]), 0, "a test runs with no window: running, not open");
     }
 
     #[test]

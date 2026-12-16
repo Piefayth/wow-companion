@@ -183,7 +183,7 @@ fn watch(addons: &Path, lifetime: lifecycle::Lifetime) {
                 continue;
             }
             last_clients_check = Instant::now();
-            let clients = game::clients();
+            let clients = game::clients(&addons);
             if clients > 1 && !told_clients {
                 told_clients = true;
                 let text = format!(

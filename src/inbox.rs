@@ -368,7 +368,7 @@ impl<'a> Disk<'a> {
     }
 
     pub(crate) fn changed(&self) -> bool {
-        self.journal != modified() || self.stamp.as_ref().is_some_and(|s| s.changed(self.addons, self.identity))
+        self.journal != modified() || self.stamp.as_ref().is_some_and(|s| s.changed(self.addons, crate::game::latest()))
     }
 }
 

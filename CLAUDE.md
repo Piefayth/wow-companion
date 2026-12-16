@@ -407,10 +407,12 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   before taking its lock. Each event keeps that destination. The writer checks it again at commit and
   before each replacement. A changed process with the same load count keeps
   the write count and drops the old live messages.
-- **Observation** starts before the first watcher broadcast. The watcher uses
-  process and file changes to decide when to parse the save. A path or mtime
-  change across a read discards that read, even at startup. A sharing conflict
-  retries with a fresh process check. A stable malformed save fails validation.
+- **Observation** starts before the first watcher broadcast. The watcher and
+  parked sender compare save metadata and the last process observation. The
+  five-second client check shares its process snapshot with both. An exited
+  handle also invalidates a single client. A sharing conflict retries the
+  save read before checking the live process. A path or mtime change across
+  either step discards the read. A stable malformed save fails validation.
   The sender retries transient I/O, reports a persistent
   refusal once and waits for the process, save or journal to change.
 - **Persistence** starts with `inbox.json`. Each held key keeps its highest revision

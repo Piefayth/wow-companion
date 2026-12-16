@@ -32,7 +32,7 @@ pub(crate) struct Fact {
     pub count: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Session {
     pub(crate) account: Option<Mailbox>,
     /// Link's count of its loads in the save: the session before this one (the
@@ -77,12 +77,21 @@ pub(crate) fn link(db: &Lua) -> Option<Link> {
 
 type Save = Option<(Account, std::time::SystemTime)>;
 
-// Only a held process and file metadata are needed to detect a change.
-// Every admission and replacement still checks for a sole client.
+fn verified(identity: game::Identity) -> io::Result<Option<u64>> {
+    match identity {
+        game::Identity::None => Ok(None),
+        game::Identity::Single { created, .. } => Ok(Some(created)),
+        game::Identity::Multiple => Err(io::Error::other("multiple game processes share the mailbox")),
+        game::Identity::Unknown => Err(io::Error::other("cannot verify the game process")),
+    }
+}
+
+// A cached observation only wakes a reader. Publication always checks the
+// sole process after the save is available and rechecks the file stamp.
 #[derive(Debug)]
 pub(crate) struct Stamp {
     game: game::Identity,
-    save: io::Result<Save>,
+    save: Result<Save, io::ErrorKind>,
 }
 
 impl Stamp {
@@ -90,52 +99,37 @@ impl Stamp {
         Self::read(addons, identity, savedvars::read)
     }
 
-    pub(crate) fn changed(&self, addons: &Path, identity: fn(&Path) -> game::Identity) -> bool {
-        let same = match self.game {
-            game::Identity::Single { created, .. } => game::started() == Some(created),
-            _ => identity(addons) == self.game,
-        };
-        !same || self.save.as_ref().map_err(io::Error::kind) != Account::link(addons).as_ref().map_err(io::Error::kind)
+    pub(crate) fn changed(&self, addons: &Path, latest: Option<game::Identity>) -> bool {
+        latest.is_some_and(|now| now != self.game)
+            || self.save != Account::link(addons).map_err(|e| e.kind())
     }
 
-    // A retry takes a new process observation too. Never publish on the
-    // strength of a client seen before waiting for a save.
-    fn read(addons: &Path, identity: fn(&Path) -> game::Identity, mut read: impl FnMut(&Path) -> io::Result<String>)
+    fn read(addons: &Path, mut identity: impl FnMut(&Path) -> game::Identity, mut read: impl FnMut(&Path) -> io::Result<String>)
         -> (Self, io::Result<Session>)
     {
         let start = std::time::Instant::now();
         loop {
-            let mut stamp = Self { game: identity(addons), save: Account::link(addons) };
-            let result = stamp.session(addons, &mut read);
-            if !result.as_ref().is_err_and(|e| wait_for_file(e, start)) { return (stamp, result) }
+            let save = Account::link(addons);
+            let data = match save.as_ref() {
+                Ok(Some((account, at))) => Self::load(account, *at, &mut read),
+                _ => Ok(Session::default()),
+            };
+            if save.as_ref().err().or(data.as_ref().err()).is_some_and(|e| wait_for_file(e, start)) { continue }
+            let stamp = Self { game: identity(addons), save: save.as_ref().cloned().map_err(io::Error::kind) };
+            if stamp.changed(addons, None) { continue }
+            let result = verified(stamp.game).and_then(|game| save.and(data).map(|s| Session { game, ..s }));
+            return (stamp, result)
         }
     }
 
-    // A changed path or mtime invalidates even a failed read.
-    fn session(&mut self, addons: &Path, mut read: impl FnMut(&Path) -> io::Result<String>) -> io::Result<Session> {
-        let game = match self.game {
-            game::Identity::None => None,
-            game::Identity::Single { created, .. } => Some(created),
-            game::Identity::Multiple => return Err(io::Error::other("multiple game processes share the mailbox")),
-            game::Identity::Unknown => return Err(io::Error::other("cannot verify the game process")),
-        };
-        loop {
-            if let Err(e) = &mut self.save {
-                return Err(std::mem::replace(e, io::Error::from(e.kind())));
-            }
-            let Ok(Some((account, at))) = &self.save else {
-                return Ok(Session { account: None, loads: 0, began: 0, game, actions: Default::default() });
-            };
-            let text = account.save(LINK)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
-                .and_then(|path| read(&path));
-            let after = Account::link(addons);
-            if self.save.as_ref().ok() != after.as_ref().ok() { self.save = after; continue }
-            let began = at.duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?.as_millis();
-            let Link { id, loads, actions } = savedvars::global(&text?, "WowCompanionLinkDB")
-                .as_ref().and_then(link).filter(|s| s.loads + 1 < 1 << 53)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Link save"))?;
-            return Ok(Session { account: Some(Mailbox { account: account.clone(), id }), loads, began, game, actions })
-        }
+    fn load(account: &Account, at: std::time::SystemTime, mut read: impl FnMut(&Path) -> io::Result<String>) -> io::Result<Session> {
+        let path = account.save(LINK)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        let text = read(&path)?;
+        let began = at.duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?.as_millis();
+        let Link { id, loads, actions } = savedvars::global(&text, "WowCompanionLinkDB")
+            .as_ref().and_then(link).filter(|s| s.loads + 1 < 1 << 53)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Link save"))?;
+        Ok(Session { account: Some(Mailbox { account: account.clone(), id }), loads, began, game: None, actions })
     }
 }
 
@@ -216,9 +210,13 @@ pub(crate) fn subscribe() -> std::sync::mpsc::Receiver<Session> {
 
 pub(crate) const RETRY: std::time::Duration = std::time::Duration::from_millis(250);
 
-fn poll(last: &mut Option<Stamp>, addons: &Path, identity: fn(&Path) -> game::Identity,
-        read: impl FnMut(&Path) -> io::Result<String>) -> Option<io::Result<Session>> {
-    if last.as_ref().is_some_and(|s| !s.changed(addons, identity)) { return None }
+fn poll(last: &mut Option<Stamp>, addons: &Path, latest: Option<game::Identity>,
+        identity: impl FnMut(&Path) -> game::Identity, read: impl FnMut(&Path) -> io::Result<String>) -> Option<io::Result<Session>> {
+    if last.as_ref().is_some_and(|s| !s.changed(addons, latest)) { return None }
+    if let Some(game) = latest && let Err(err) = verified(game) {
+        *last = Some(Stamp { game, save: Account::link(addons).map_err(|e| e.kind()) });
+        return Some(Err(err))
+    }
     let (stamp, result) = Stamp::read(addons, identity, read);
     if result.as_ref().is_err_and(transient) { return None }
     *last = Some(stamp);
@@ -232,7 +230,7 @@ pub(crate) fn watch(addons: &Path, changed: fn()) -> io::Result<()> {
     thread::Builder::new().name("session".into()).spawn(move || {
         let mut last = None;
         loop {
-            if let Some(result) = poll(&mut last, &addons, game::identity, savedvars::read) {
+            if let Some(result) = poll(&mut last, &addons, game::latest(), game::identity, savedvars::read) {
                 let mut feed = feed();
                 let observed = result.ok();
                 if observed != feed.last {
@@ -262,6 +260,19 @@ mod tests {
     }
 
     #[test]
+    fn stable_unknown_clients_do_not_trigger_discovery() {
+        let addons = env::temp_dir().join(format!("wc-stable-{}/Interface/AddOns", std::process::id()));
+        for identity in [game::Identity::None, game::Identity::Multiple, game::Identity::Unknown] {
+            let mut last = None;
+            let mut walks = 0;
+            let mut tick = |latest| poll(&mut last, &addons, latest, |_| { walks += 1; identity }, savedvars::read);
+            assert!(tick(None).is_some());
+            assert!(tick(Some(identity)).is_none());
+            assert_eq!(walks, 1);
+        }
+    }
+
+    #[test]
     fn watcher_reads_once_per_change_including_a_stable_refusal() {
         let root = env::temp_dir().join(format!("wc-watch-{}", std::process::id()));
         let addons = root.join("Interface/AddOns");
@@ -270,11 +281,11 @@ mod tests {
         let path = saves.join(format!("{LINK}.lua"));
         let mut last = None;
         let mut reads = 0;
-        let mut tick = |identity| poll(&mut last, &addons, identity, |p| {
+        let mut tick = |identity| poll(&mut last, &addons, Some(identity), |_| identity, |p| {
             reads += 1;
             savedvars::read(p)
         });
-        fn closed(_: &Path) -> game::Identity { game::Identity::None }
+        let closed = game::Identity::None;
         save(&path, 7);
         assert_eq!(tick(closed).unwrap().unwrap().number(), 8);
         assert!(tick(closed).is_none());
@@ -284,7 +295,7 @@ mod tests {
         assert!(tick(closed).is_none());
         save(&path, 8);
         assert_eq!(tick(closed).unwrap().unwrap().number(), 9);
-        assert!(tick(|_| game::Identity::Multiple).unwrap().is_err());
+        assert!(tick(game::Identity::Multiple).unwrap().is_err());
         assert_eq!(tick(closed).unwrap().unwrap().number(), 9);
         assert_eq!(reads, 4);
         fs::remove_dir_all(root).unwrap();
@@ -309,13 +320,18 @@ mod tests {
         let path = saves.join(format!("{LINK}.lua"));
         save(&path, 7);
         let mut held = Some(fs::File::options().write(true).share_mode(0).open(&path).unwrap());
-        let (_, result) = Stamp::read(&addons, |_| game::Identity::None, |p| {
+        let mut walks = 0;
+        let (_, result) = Stamp::read(&addons, |_| {
+            walks += 1;
+            game::Identity::None
+        }, |p| {
             let text = savedvars::read(p);
             if held.take().is_some() { assert_eq!(text.as_ref().unwrap_err().raw_os_error(), Some(32)); }
             text
         });
         fs::remove_dir_all(root).unwrap();
         assert_eq!(result.unwrap().number(), 8);
+        assert_eq!(walks, 1);
     }
 
     #[test]
