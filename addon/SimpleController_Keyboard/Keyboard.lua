@@ -36,8 +36,9 @@
 -- one Blizzard forbids to addons or protects (itself or a frame it is in). Two auction boxes are never written to, the keyboard
 -- doing their job itself, the words in its own top row: the search (our text there
 -- made the player's Search run tainted, and the cursor then failed in the auction house
--- until a reload, 2026-11-23), where Search asks the game directly and Blizzard's list
--- shows the results; and a commodity's buy quantity (our text there made the purchase
+-- until a reload, 2026-11-23), where Market queues Search when installed. The standalone
+-- keyboard sends it directly. Blizzard displays the results. The second box
+-- is a commodity's buy quantity (our text there made the purchase
 -- run tainted and the house refused it, 2026-11-25), where Done asks the house's price
 -- for that many (StartCommoditiesPurchase, on the player's press), the row shows it,
 -- and Done again buys (ConfirmCommoditiesPurchase); typing again or closing lets the
@@ -247,16 +248,18 @@ local function search()
 		say("Open the auction house's Buy tab, then press Search.")
 		return
 	end
-	local order = Enum.AuctionHouseSortOrder
-	C_AuctionHouse.SendBrowseQuery({
-		searchString = text,
-		sorts = {
-			{ sortOrder = order.Price, reverseSort = false },
-			{ sortOrder = order.Name, reverseSort = false },
-		},
-		filters = {},
-		itemClassFilters = {},
-	})
+	if buyer then buyer.search(text)
+	else
+		local order = Enum.AuctionHouseSortOrder
+		C_AuctionHouse.SendBrowseQuery({
+			searchString = text,
+			sorts = {
+				{ sortOrder = order.Price, reverseSort = false },
+				{ sortOrder = order.Name, reverseSort = false },
+			},
+			filters = {}, itemClassFilters = {},
+		})
+	end
 	target:ClearFocus() -- rules: ok the box lets go after a search, as Blizzard's Search does
 	close()
 end

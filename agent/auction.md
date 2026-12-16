@@ -32,10 +32,14 @@ a Buy page, Buy's shelves and Find), one query at a time, and what they read is 
   A look is dropped once a purchase, post or cancel of ours changed that item's listings.
 - `game_read` with `mode:"look"` and `items` (1-12 IDs) has Market read those
   items at the house now and prints the same text for each when its read has ended, with why
-  first when it could not be read (the house closed, no answer in 5 s, the house's throttle
-  not ready for 10 s). The query is sent by Market's own file, never agent code: queued behind
-  any read of ours already out, and sent only while the house's message throttle is ready.
-  Several items are read one after another, a few seconds each. The player's character must
+  first when it could not be read (the house closed, no answer in 5 s,
+  or no dispatch within 10 s). These are caller deadlines. A timed-out
+  send still owns its reply. Market sends one request at a time, with player
+  holds ahead of waiting reads. A house error ends the current request.
+  A reply that the client cannot read ends that read's callers. Market
+  resumes its own refreshes and unused quote returns when restrictions lift.
+  If the house never answers, close and reopen it. Avoid using another auction
+  window or addon at the same time. Compatible replies carry no sender ID. The player's character must
   have the house open for a read.
 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post and cancel, each recorded,
@@ -49,29 +53,36 @@ mean of what one press buys) is checked against the house's quote at the press, 
 why. A commodity (leather, cloth, herbs) takes any quantity; any other item (gear, revealed writs)
 is one listing at a time, its cheapest buyout of every version, quoted by its own link. A post
 (length 1..3, 2 h/8 h/24 h) makes Blizzard's sell-frame checks first; its deposit and its price
-against the cheapest other listing are said; it is sent once and outstanding until the house
-answers or closes (trading.md); `game_read` with `mode:"look"` reads one item's listings now with no press.
+against the cheapest other listing are shown. Sent trades can still be answered
+while closed. Reopening ends unanswered trades as unknown. Check listings,
+bids or mail before repeating one (trading.md).
 A bid errand names one auction from a live look, e.g. `{"done":{"bid":{"auction":98765,"item":13760,"amount":310}}}`.
 Its press shows the exact bid or, when the amount reaches the buyout, the buyout price. A matching
 confirmed bid or a purchase of that auction within the amount completes it. The bids still open and their sum are `WC.Trade.OpenBids()` (from the record: a bid is over at a
 `bidEnd`, outbid: only what names its auction ends it; one nothing names again is `over` once no auction
 of its time can still run, its outcome not seen, or at a `bought` naming its auction, won); the house's own list of
 them as last read, each the player's or another's high bid, is `WC.Trade.Bids()` (our files ask the
-house for it as it opens and after each bid). At a mailbox, a `{"done":{"collected":{"source":"auction"}}}` errand takes the auction invoices, refunds and returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
-saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and
+house for it as it opens and after each bid). At a mailbox, a `{"done":{"collected":{"source":"auction"}}}` errand takes the auction invoices, refunds and returned posts. Modules hear AH_BOUGHT (itemID and quantity for a confirmed purchase through Market) and
 AUCTION_POSTED (the `posted` record with `auction`, `id`, `units`, `each`, `bid`, `length` and `by`), AH_GONE (auctionID, itemID, how: a listing of
-the player's off the house, "cancelled" by our press, "expired" or "unlisted") and AUCTION_POST_ENDED (item link, true
-when posted).
+the player's off the house, "cancelled" by our press, "sold", "expired" or "unlisted") and AUCTION_POST_ENDED (the post, with `how`
+set to `created`, `failed`, `withdrawn` or `unknown`).
+A sale of part of a stack leaves the rest active. Only sold rows covering
+the known stack establish a sellout. Treat `unlisted` as gone with the
+reason unknown.
 
 **Auctioning the bags: `WCAuctionPost()`** (addon/WowCompanion_Counter/AuctionPost.lua),
 one item per press at the auction house, using the scanned price, configured duration and bags' Auction verdict. Junk, upgrades, items marked to keep and quest items
 are held back. An advised stack must beat the vendor value by the configured margin
 and gain after the house cut (default margin 1.25, gain 2 silver, shortest duration
 (2 h), set on the settings page's Auction rows). Give `/run WCAuctionPost()` as a
-panel action (each press posts the plan's first advised item through
-`WC.Trade.Post`;
-`WCAuctionPost(key)` one kind, advised or not). Each press reads the bags and prices
-now: no reload. **The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
+panel action to offer the first advised item. `WCAuctionPost(key)` selects one
+kind, advised or not. Each press checks the current bags and prices. A missing
+book needs a read first. If the house is busy, wait for its answer and press
+again. A posting warning requires confirmation on the same offer during
+that visit. A warning received after closing withdraws the offer. Check
+the post's recorded outcome before advising another press.
+
+**The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
 (`WC.AuctionPlan()`: to post, held back with why, posted this visit), beside each item its price
 history, the sellers up now with the asking price standing among them, how many units are ahead of
 it and how long they take to leave. Hold cross to post at the displayed terms. The next item takes the cursor.

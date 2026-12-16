@@ -22,14 +22,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 from wowsim import market as sim_market  # noqa: E402
 
-ENDS = {"bought", "bid", "failed", "unavailable", "refused", "cancelled", "expired", "closed"}
+ENDS = {"bought", "bid", "failed", "unavailable", "refused", "cancelled", "expired", "closed", "unknown"}
 RANK = {"asked": 1, "quoted": 2, "sent": 3}
 
 
 def world():
     lua = luagame.runtime()
     lua.execute(sim_market.PURCHASE_GAME)
-    lua.execute(sim_market.PURCHASE_DRIVER)
+    sim_market.load_purchase(lua)
     return lua
 
 
@@ -292,11 +292,18 @@ def scenarios():
     check("and recorded a purchase at the buyout, naming its auction, never a second bid",
           [(t.get("total"), t.get("auction")) for t in rec if t.get("ev") == "bought"] == [(1000, 601)]
           and len([t for t in rec if t.get("ev") == "bid"]) == 1)
-    # Untagged signals cannot settle a particular bid.
+    # An error settles the outstanding bid. A bid notification alone never does.
     lua = world()
     g = lua.globals()
     g.M.Bid(601, 150, 9999, None)
-    for event in ("BID_ADDED", "AUCTION_HOUSE_SHOW_NOTIFICATION", "AUCTION_HOUSE_SHOW_ERROR"):
+    g.M.Event("AUCTION_HOUSE_SHOW_ERROR", 7)
+    assert g.M.Pending() is None and failures(lua) == [(None, "Auction house error 7")]
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
+    assert not any(t.get("ev") in ("bid", "bought") for t in record(lua))
+    lua = world()
+    g = lua.globals()
+    g.M.Bid(601, 150, 9999, None)
+    for event in ("BID_ADDED", "AUCTION_HOUSE_SHOW_NOTIFICATION"):
         g.M.Event(event, 0)
         assert g.M.Pending().auctionID == 601 and not any(t.get("ev") == "bid" for t in record(lua))
     g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 602)
@@ -309,11 +316,26 @@ def scenarios():
     g.M.BuyListing(501, 9500, 6539)
     g.M.Event("BID_ADDED", 501)
     check("a bid's words never end a buy sent", g.M.Pending() is not None and g.M.Pending().state == "sent")
-    lua = world()
-    g = lua.globals()
-    g.M.Bid(601, 900, 9999, 800)
-    rec = [t for t in record(lua) if t.get("ev") == "buy" and t.get("step") == "sent"]
-    check("a bid at or over the buyout is that buyout", len(rec) == 1 and rec[0].get("total") == 800 and g.M.Pending().kind == "listing")
+    # The same Bid press can place a bid or buy the listing outright.
+    for amount, total, kind, message in (
+        (150, 150, "bid", "Bid on item9999 unconfirmed. Check your bids."),
+        (900, 800, "listing", "Purchase of item9999 x1 unconfirmed. Check your mail."),
+    ):
+        lua = world()
+        g = lua.globals()
+        g.M.Bid(601, amount, 9999, 800)
+        assert g.M.Pending().kind == kind
+        assert [t["total"] for t in record(lua) if t["ev"] == "buy" and t["step"] == "sent"] == [total]
+        g.OPEN = False
+        g.M.Event("AUCTION_HOUSE_CLOSED")
+        assert g.M.Pending().state == "sent" and g.SAID[1] == "Waiting for the house's answer."
+        g.OPEN = True
+        g.M.Event("AUCTION_HOUSE_SHOW")
+        assert len(g.SAID) == 2 and g.SAID[2] == message, g.SAID[2]
+        assert g.M.Pending() is None and not failures(lua)
+        g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
+        assert [t["step"] for t in record(lua)] == ["sent", "unknown"]
+        invariants(lua, kind)
     lua = world()
     g = lua.globals()
     g.GOLD = 100
@@ -422,7 +444,7 @@ def scenarios():
     g.M.Buy(4234, 32, None, None, True)
     g.M.Buy(4234, 32, None, None, True)
     check("Buy confirmed %d times" % calls(lua).count("Confirm"), calls(lua).count("Confirm") == 1)
-    check("not sending after Buy", g.M.Sending())
+    check("Buy owns the send", g.G.queue.Out("press") is not None)
     g.M.Event("COMMODITY_PURCHASE_SUCCEEDED")
     rec = record(lua)
     check("no bought record", any(t.get("ev") == "bought" and t.get("total") == 5900 for t in rec))
@@ -434,7 +456,7 @@ def scenarios():
     g = lua.globals()
     g.M.Buy(4234, 25, None, None, True, 75)
     g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 75)
-    check("a quote at the sum shown was not bought by the press", calls(lua).count("Confirm") == 1 and g.M.Sending())
+    check("a quote at the sum shown was not bought by the press", calls(lua).count("Confirm") == 1 and g.G.queue.Out("confirm") is not None)
     g.M.Event("COMMODITY_PURCHASE_SUCCEEDED")
     check("the one-press purchase left no bought record", any(t.get("ev") == "bought" and t.get("total") == 75 for t in record(lua)))
     invariants(lua, "one press, within the sum")
@@ -483,7 +505,7 @@ def scenarios():
         assert S.m.FreshItem(2589, 60).rows[1].each == 25
         lua.execute(sim_market.PURCHASE_GAME)
         lua.globals().G.stale = S.m.Stale
-        lua.execute(sim_market.PURCHASE_DRIVER)
+        sim_market.load_purchase(lua)
         m = lua.globals().M
         m.Buy(2589, 1, 30, None, True, 25)
         m.Event("COMMODITY_PRICE_UPDATED", quote, quote)
@@ -513,6 +535,21 @@ def scenarios():
         g.M.Event("COMMODITY_PRICE_UPDATED", 25, 25)
         g.M.Event("COMMODITY_PURCHASE_SUCCEEDED")
         assert [t.get("by") for t in record(lua) if t.get("ev") == "bought"] == [second]
+
+    # Losing the terms while confirmation waits also gives the quote back.
+    for change in ("GOLD=0", "HELD=0"):
+        lua = world()
+        lua.execute("""
+            M.Buy(4234, 2, 50)
+            READY=false
+            M.Event("COMMODITY_PRICE_UPDATED", 40, 80)
+            %s
+            READY=true
+            M.Event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+            M.Tick()
+            assert(not M.Pending() and not G.queue.Busy())
+        """ % change)
+        assert calls(lua) == ["Start", "Cancel"]
 
     # a quote that runs out: cancelled at the house, recorded as expired
     lua = world()
@@ -572,14 +609,20 @@ def scenarios():
     check("within the limit not confirmed", calls(lua).count("Confirm") == 1)
     invariants(lua, "limit")
 
-    # Closing withdraws a held quote but leaves an outstanding send unresolved.
+    # Closing withdraws a held quote but leaves an outstanding send waiting for its answer, until the
+    # house opens again: then it ends unknown.
     lua = world()
     g = lua.globals()
     g.M.BuyListing(501, 9500, 6539)
     g.M.Event("AUCTION_HOUSE_SHOW_ERROR", 3)
-    assert g.M.Pending().auctionID == 501
+    assert g.M.Pending() is None and failures(lua) == [(None, "Auction house error 3")]
+    g.M.BuyListing(501, 9500, 6539)
     g.M.Event("AUCTION_HOUSE_CLOSED")
-    assert g.M.Pending().unresolved
+    assert g.M.Pending().state == "sent"
+    g.M.Event("AUCTION_HOUSE_SHOW")
+    check("a send unanswered as the house opened again still out", g.M.Pending() is None)
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 501)
+    check("an answer after the house opened again credited", not any(t.get("ev") == "bought" for t in record(lua)))
     lua = world()
     g = lua.globals()
     g.M.Buy(4234, 5, None, None, True)
@@ -631,7 +674,7 @@ def schedule(rng):
             g.OPEN = True
         if k in (0, 1, 10):
             sent = len(calls(lua)) - before
-            if can:
+            if can and g.READY:
                 check("the question said a press may buy and the press did nothing",
                       sent > 0)
             else:

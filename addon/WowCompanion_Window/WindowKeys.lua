@@ -14,7 +14,7 @@
 --   pad.scroll(pixels)             d-pad up/down, held
 --   pad.move(dx, dy)               all four d-pad directions, repeating while held
 --   pad.crossDown()                "plain" (handled on down) | "armed" (arm release) | nil
---   pad.crossUp()                  { macro = text } | { press = fn, label = s } | nil
+--   pad.crossUp()                  { macro = text } | { press = fn, label = s } | nil. Optional after() runs in PostClick.
 --   pad.cancelHold()               synchronous hold/arm cancellation on focus/combat loss
 --   pad.circle()                   back / pop one level (root: close out of combat, no-op in combat)
 --   pad.square(), pad.squareLabel()
@@ -478,6 +478,7 @@ end)
 -- No [combat] state driver: macrotext is written only in PreClick(down == false) when unlocked
 -- and cleared synchronously in PostClick of the same click.
 WC.AfterCombat(function()
+	local after
 	local b = _G.WCWinCross or CreateFrame("Button", "WCWinCross", UIParent, "SecureActionButtonTemplate")
 	b:Hide()
 	b:SetAttribute("type", "macro")
@@ -507,9 +508,14 @@ WC.AfterCombat(function()
 		end
 		local was = K.armed
 		K.armed = nil
-		if was ~= owner or not crossUp then return end
+		if was ~= owner or not crossUp then
+			if type(was) == "table" and was.cancelHold then was.cancelHold() end
+			return
+		end
 		local res = crossUp()
-		if type(res) ~= "table" or WC.InCombat() or InCombatLockdown() then return end
+		if type(res) ~= "table" then return end
+		after = res.after
+		if WC.InCombat() or InCombatLockdown() then return end
 		if res.macro then
 			self:SetAttribute("macrotext", res.macro)
 		elseif res.press then
@@ -520,6 +526,9 @@ WC.AfterCombat(function()
 	b:SetScript("PostClick", function(self)
 		K.pendingPress = nil
 		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
+		local done = after
+		after = nil
+		if done then done() end
 	end)
 	K.crossBtn = b
 	wireCombatButtons()

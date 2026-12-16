@@ -14,7 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wowsim.market import ROOT, scan_world
+from wowsim.market import ROOT, scan_world, load_scan
 
 CHECK = r"""
 local M = WC.Market
@@ -133,7 +133,7 @@ local function failed()
 	assert(not M.Reading() and M.ScanState().state == "failed" and M.Latest("Horde") == prior)
 end
 request({})
-TIMEOUT()
+FIRE("AUCTION_HOUSE_SHOW_ERROR", 3)
 failed()
 FIRE("REPLICATE_ITEM_LIST_UPDATE")
 assert(M.Latest("Horde") == prior)
@@ -151,14 +151,32 @@ scan(NOW + 3600, 500)
 FIRE("AUCTION_HOUSE_CLOSED")
 frames()
 assert(M.ScanState().state == "interrupted" and M.Latest("Horde") == prior)
+FIRE("AUCTION_HOUSE_SHOW")
+request({{1, 1, 100}})
+local count = C_AuctionHouse.GetNumReplicateItems
+C_AuctionHouse.GetNumReplicateItems = function() error("count unavailable") end
+FIRE("REPLICATE_ITEM_LIST_UPDATE")
+C_AuctionHouse.GetNumReplicateItems = count
+failed()
+assert(not M.CanScan() and M.ScanWait() > 0)
+NOW = NOW + M.ScanWait()
+TIMEOUT()
+FIRE("REPLICATE_ITEM_LIST_UPDATE")
+failed()
+assert(M.CanScan() and M.Scan())
+NOW = NOW + 3600
+TIMEOUT()
+assert(M.ScanState().state == "requested" and not M.CanScan())
+FIRE("REPLICATE_ITEM_LIST_UPDATE")
+frames()
+assert(M.ScanState().state == "published" and M.Latest("Horde").taken == NOW)
 return out
 """
 
 
 def main():
     lua = scan_world(unpack_returned_tuples=False)
-    for name in ("HouseLog.lua", "Market.lua"):
-        lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", name), encoding="utf-8").read())
+    load_scan(lua)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Price.lua"), encoding="utf-8").read())
     r = lua.execute(CHECK)
     if not r.priced:

@@ -38,6 +38,7 @@ end
 local function CROSS_UP()
 	local res = PAGE.pad.crossUp()
 	if res and res.press then WC.Press(res.label, res.press) end
+	if res and res.after then res.after() end
 	return res
 end
 local function PRESS_KIND()
@@ -827,7 +828,7 @@ do
 	local held = rows()
 	CROSS_UP()
 	-- the house's answer: bought, the look dropped, the page drawn again while the house is read anew
-	WC.Trade.Stale(8888)
+	LOOK = nil
 	RECORD = { { ev = "bought", id = 8888, units = 1, total = 70, at = NOW, auction = 801 } }
 	tool:Draw()
 	out.bag_bought = ("%s, %s then %s, the same place %s, then %s %s"):format(before, held, tostring(PRESSED[#PRESSED]),
@@ -858,7 +859,7 @@ do
 	out.bag_unknown = rows()
 	ANSWER_ITEM(8888)
 	KIND[8888] = false
-	LOOK, STALED = look0, nil
+	LOOK = look0
 	tool:Pop()
 end
 -- a bid: a bid-only auction's row opens its Bid page: the bid from the least the house takes, set coin
@@ -977,7 +978,7 @@ local refresh = pad.menu()[1]
 out.refresh_words = refresh[1]
 local looked = #ASKED_LOOKS
 refresh[2]()
-out.refreshed = ("%s %s"):format(tostring(STALED), tostring(#ASKED_LOOKS > looked and ASKED_LOOKS[#ASKED_LOOKS]))
+out.refreshed = tostring(#ASKED_LOOKS > looked and ASKED_LOOKS[#ASKED_LOOKS])
 tool:Draw()
 assert(#tool.items == 0 and not PRESS_KIND())
 LOOKING = 9999
@@ -3848,7 +3849,7 @@ def main():
     want("away, an item's Buy page is not open: back to the Counter", o["bid_away"], "counter")
     want("bid only: its preview says how many", o["bid_preview"], "x3")
     want("square on a Buy page at the house refreshes it", o["refresh_words"], "Refresh")
-    want("Refresh asks the house again, dropping nothing", o["refreshed"], "nil 9999")
+    want("Refresh asks the house again", o["refreshed"], "9999")
     want("the band says the listings shown are being read again", o["refresh_band"], "reading")
     want("a look that read nothing: the row says so", o["failed_right"], "No answer")
     want("a look that read nothing is not asked again at each draw", o["failed_reasked"], 0)

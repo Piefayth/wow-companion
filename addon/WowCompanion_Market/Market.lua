@@ -40,18 +40,10 @@ local WINDOW = 7 * 86400 -- seconds of history that trust is measured over
 local BUDGET = 3 -- ms a frame of working out the history
 local READ = 6 -- ms a frame of reading a scan's listings (2,000 a frame took 23 ms, 2026-12-04)
 
-local house       -- the house open now: the player's faction, or "Neutral"
-local reading     -- a scan being read or recorded
--- how far it is, in its three stages: 1 its listings walked, 2 the gear whose links waited on the game's
--- item data settled, 3 its records worked out (record); done of of within the stage
-local work
--- a scan asked for and not read yet: the list-update event fires again as the
--- list's item data loads, the same list each time, so only the first after
--- each ask is a scan
-local asked, outcome
+local session = WC.Kept("Market/Market")
 local function endScan(state, why)
-	outcome = { state = state, reason = why, house = house, at = time() }
-	asked, reading, work = nil, nil, nil
+	session.outcome = { state = state, reason = why, house = session.house, at = time() }
+	session.work = nil
 	if why then
 		WC.Say("Market: " .. why .. ". Scan again when available.")
 		WC.Send("MARKET_SCAN_STATE")
@@ -299,8 +291,8 @@ end
 -- A scan's records are worked out a slice a frame beside the history, and join it in one frame at the
 -- end, with its time: a reader never sees the newest time with only some items' records (Sell's rows
 -- moved and went as Evidence was read off a half-written history during a scan, 2026-12-06).
-local ownTrades
 local function record(scan, prev, done)
+	local work, ownTrades = session.work, session.ownTrades
 	local db = WowCompanionMarketDB
 	db.history = db.history or {}
 	local h = db.history[scan.house] or { times = {}, items = {} }
@@ -345,7 +337,7 @@ local function record(scan, prev, done)
 		return true
 	end
 	local function step()
-		if reading ~= scan then return end
+		if session.work ~= work then return end
 		local ok, ready = pcall(advance)
 		if not ok then return endScan("failed", "Could not verify market pages") end
 		if ready then done() else C_Timer.After(0, step) end
@@ -364,7 +356,6 @@ local function finish(scan)
 		if s.house == scan.house and (not prev or s.taken > prev.taken) then prev = s end
 	end
 	record(scan, prev, function()
-		scan.request = nil
 		table.insert(db.scans, scan)
 		local mine = 0
 		for i = #db.scans, 1, -1 do
@@ -406,10 +397,17 @@ local function withBonuses(id, row, link)
 	return b and (row .. "," .. b) or row
 end
 
--- Replication events can recur while links resolve. Only the current
--- acquisition may advance or publish.
-local function settle(scan)
-	if reading ~= scan then return end
+-- Each frame reads client data that can become unavailable between calls.
+local function decode(work, fn, ...)
+	if session.work ~= work then return end
+	local ok, err = pcall(fn, work, ...)
+	if not ok then
+		if session.work ~= work then error(err) end
+		endScan("failed", "Could not read auction listings")
+	end
+end
+
+local function settle(work, scan)
 	if work.stage == 1 then work.stage, work.of = 2, #scan.waiting end
 	local left, unready = {}, {}
 	for _, w in ipairs(scan.waiting) do
@@ -429,7 +427,7 @@ local function settle(scan)
 	scan.waiting = left
 	work.done = work.of - #left
 	if #left > 0 then
-		C_Timer.After(0.5, function() settle(scan) end)
+		C_Timer.After(0.5, function() decode(work, settle, scan) end)
 	else
 		if scan.n ~= scan.total or C_AuctionHouse.GetNumReplicateItems() ~= scan.total then
 			return endScan("failed", "Incomplete listing count")
@@ -440,8 +438,8 @@ local function settle(scan)
 end
 
 -- a slice of the listings each frame, READ ms of it
-local function read(scan, from, total)
-	if reading ~= scan then return end
+local function read(work, scan, from)
+	local total = scan.total
 	local stop, last = debugprofilestop() + READ, from - 1
 	for i = from, total - 1 do
 		if debugprofilestop() > stop then break end
@@ -473,10 +471,26 @@ local function read(scan, from, total)
 		end
 	end
 	if last + 1 < total then
-		C_Timer.After(0, function() read(scan, last + 1, total) end)
+		C_Timer.After(0, function() decode(work, read, scan, last + 1) end)
 	else
-		settle(scan)
+		settle(work, scan)
 	end
+end
+
+local function receive(work)
+	local house = session.house
+	local total = C_AuctionHouse.GetNumReplicateItems()
+	if not total or total < 1 then return endScan("failed", "No confirmed listings") end
+	local taken, bands = time(), {}
+	for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
+	local scan = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
+		items = {}, waiting = {}, versions = 1, total = total }
+	work.stage, work.done, work.of = 1, 0, total
+	-- Only local processing has a deadline. A silent send still owns the queue.
+	C_Timer.After(COOLDOWN, function()
+		if session.work == work then endScan("failed", "Incomplete scan") end
+	end)
+	read(work, scan, 0)
 end
 
 -- A failed conversion leaves every original payload intact. A scan that
@@ -517,37 +531,54 @@ local function compact()
 	step()
 end
 
-WC.KeptEvents("Market/Market", { "PLAYER_LOGIN", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" }, function(_, event)
+function session.Event(event)
 	if event == "PLAYER_LOGIN" then compact()
 	elseif event == "AUCTION_HOUSE_SHOW" then
-		if asked or reading then endScan("interrupted", "House changed") end
-		house = WC.House.Here()
+		if session.work then endScan("interrupted", "House changed") end
+		session.house = WC.House.Here()
 		local map = C_Map.GetBestMapForUnit("player")
 		local pos = map and C_Map.GetPlayerMapPosition(map, "player")
 		if pos then
 			WowCompanionMarketDB.where = WowCompanionMarketDB.where or {}
-			WowCompanionMarketDB.where[house] = { map = map, x = pos.x * 100, y = pos.y * 100 }
+			WowCompanionMarketDB.where[session.house] = { map = map, x = pos.x * 100, y = pos.y * 100 }
 		end
 		WC.Style.RedrawHeadIndicators()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
-		if asked or reading then endScan("interrupted", "House closed during scan") end
-		house = nil
+		if session.work then endScan("interrupted", "House closed during scan") end
+		session.house = nil
 		WC.Style.RedrawHeadIndicators()
-	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
-		local total = C_AuctionHouse.GetNumReplicateItems()
-		if not total or total < 1 then return endScan("failed", "No confirmed listings") end
-		local request = asked
-		asked = nil
-		local taken = time()
-		local bands = {}
-		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
-		reading = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
-			items = {}, waiting = {}, versions = 1, total = total }
-		reading.request = request
-		work = { stage = 1, done = 0, of = total }
-		read(reading, 0, total)
 	end
-end)
+end
+session.Receive = receive
+
+-- Keep the private queue in the login closures. The house must open here
+-- before Trade's listener runs, even after replacing Market's code.
+if not session.Scan then
+	local _, market = ...
+	function session.Scan()
+		if not pressing() then return nil, "Press" end
+		local ok, why = WC.Market.CanScan()
+		if not ok then return nil, why end
+		session.work = {}
+		market.queue.Add("scan", session.work, function(ah)
+			WowCompanionMarketDB.scanAsked = time()
+			ah.ReplicateItems()
+		end, function(err) endScan("failed", err) end)
+		if not session.work and session.outcome.state == "failed" then return nil, session.outcome.reason end
+		return true
+	end
+	function session.Requested()
+		return market.queue.Out("scan") ~= nil
+	end
+	WC.KeptEvents("Market/Market", { "PLAYER_LOGIN", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" }, function(_, event)
+		if event ~= "REPLICATE_ITEM_LIST_UPDATE" then return session.Event(event) end
+		local work = session.work
+		if work and market.queue.Done(work, event) then
+			decode(work, session.Receive)
+			market.queue.Pump()
+		end
+	end)
+end
 
 -- Units a second leaving at or under a price (nil: any), from the records after
 -- the window's first scan, scaled by stock/eligible as the history's note says.
@@ -662,9 +693,9 @@ local function auctionRule()
 end
 
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "54d17cbd60e9371c7b08764ac07b8f9613eb279cef35d68b763c8478e6f5bdbf"
+local CATALOGUE_FORMAT = "bf309e1f3bb4e86088c5eaf5f32587f26d427061002dd0d23e521a637322d438"
 WC.Market = {
-	OnOwnTrades = function(fn) ownTrades = fn end,
+	OnOwnTrades = function(fn) session.ownTrades = fn end,
 	MIN_DAYS = 1,
 	ItemIDs = itemIDs,
 	LISTING = LISTING,
@@ -676,58 +707,42 @@ WC.Market = {
 	-- whether a press may scan now: true | false, why in a word (the server's wait with what is left
 	-- of it, "Wait 14:32"); the page asks it for its row and Scan asks it first, so the two cannot disagree
 	CanScan = function()
-		if not house then return false, "Not here" end
+		if not session.house then return false, "Not here" end
 		if InCombatLockdown() then return false, "Combat" end
-		if reading or asked then return false, "Reading" end
+		if session.work then return false, "Reading" end
 		local wait = math.ceil(WC.Market.ScanWait())
 		if wait > 0 then return false, ("Wait %d:%02d"):format(math.floor(wait / 60), wait % 60) end
 		return true
 	end,
-	-- a scan of the house open now, the player's press: true, or nil and why not
-	Scan = function()
-		-- the player's press, or nothing (Core's gate)
-		if not pressing() then return nil, "Press" end
-		local ok, why = WC.Market.CanScan()
-		if not ok then return nil, why end
-		local request = {}
-		asked = request
-		C_Timer.After(COOLDOWN, function()
-			if asked == request then endScan("failed", "No replication response")
-			elseif reading and reading.request == request then endScan("failed", "Incomplete scan") end
-		end)
-		WowCompanionMarketDB.scanAsked = time()
-		-- the ask recorded as it is made (HouseLog.lua)
-		if not pcall(WC.HouseLog.Wrap(C_AuctionHouse).ReplicateItems) then
-			endScan("failed", "Replication refused")
-			return nil, outcome.reason
-		end
-		return true
-	end,
+	Scan = session.Scan,
 	-- seconds until the server allows the next scan (0: now)
 	ScanWait = function()
 		local last = WowCompanionMarketDB.scanAsked
 		return last and math.max(0, last + COOLDOWN - time()) or 0
 	end,
-	-- the scan being read: done, of, stage, stages (work's); asked and not answered yet: 0, nil; nil when none
+	-- A queued scan has not yet used the account cooldown.
 	ScanState = function()
-		if asked then return { state = "requested", house = house } end
-		if work then return { state = ({ "receiving", "resolving", "validating" })[work.stage], house = house } end
-		return outcome
+		local work = session.work
+		if not work then return session.outcome end
+		local state = ({ "receiving", "resolving", "validating" })[work.stage]
+		return { state = state or (session.Requested() and "requested" or "queued"), house = session.house }
 	end,
 	Reading = function()
-		if reading then return work.done, work.of, work.stage, 3 end
-		if asked then return 0, nil end
+		local work = session.work
+		if not work then return end
+		if not work.stage then return 0, nil end
+		return work.done, work.of, work.stage, 3
 	end,
 	Home = function() return UnitFactionGroup("player") end,
 	Neutral = function() return "Neutral" end,
-	Open = function() return house end,
-	House = function() return house end,
+	Open = function() return session.house end,
+	House = function() return session.house end,
 	Where = function(h) return WowCompanionMarketDB.where and WowCompanionMarketDB.where[h] end,
-	Cut = function(h) return WC.House.Cut(h or house) end,
+	Cut = function(h) return WC.House.Cut(h or session.house) end,
 	Rule = auctionRule,
 	Worth = function(p, v, q)
 		local r = auctionRule()
-		local net = WC.House.Pays(p, house)
+		local net = WC.House.Pays(p, session.house)
 		return net >= r.margin * v and q * (net - v) >= r.gain
 	end,
 	-- own: the game's scans only (a scan errand asks for one taken in the game)

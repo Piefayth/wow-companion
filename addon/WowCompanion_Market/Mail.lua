@@ -1,6 +1,7 @@
 -- dev-load: never (mailbox commands, draft and outstanding send belong to the session's event handlers)
 -- Every command re-reads its envelope. A visit owns unsent commands only.
--- An unanswered take or send remains unresolved.
+-- An unanswered take waits for the inbox to settle it. A send is answered until the mailbox opens
+-- again; still out then, it ends unknown, and no answer heard after is credited to it.
 local M = {}
 WC.Mail = M
 
@@ -17,7 +18,7 @@ local function loading()
 	local shown, total = GetInboxNumItems()
 	return not shown or not total or total < shown or shown == 0 and (not inboxUpdated or total > 0 or newMail())
 end
-local sending -- the last send: { to, items, money, cod, state = "out" | "sent" | "failed", why, at }
+local sending -- the last send: { to, items, money, cod, state = "out" | "sent" | "failed" | "unknown", why, at }
 local function me() return WC.Trade.Me() end
 
 -- The house's mail, told from the header alone, so a mail is never opened to learn whose it is (opening
@@ -373,7 +374,7 @@ end)
 -- something of ours or the game's is out at the mailbox (a command of the game's found pending is
 -- watched to its end, so a row drawn dim for it is drawn again)
 local function busy()
-	if job ~= nil or sendOut() or sending and sending.state == "unknown" then return true end
+	if job ~= nil or sendOut() then return true end
 	if not C_Mail.IsCommandPending() then return false end
 	commands:Show()
 	return true
@@ -523,13 +524,13 @@ function M.Send(review)
 	WC.Send("MAIL_SEND")
 	return true
 end
--- the last send: { to, items, money, cod, state ("out", "sent", "failed"), why, at } | nil
+-- the last send: { to, items, money, cod, state ("out", "sent", "failed", "unknown"), why, at } | nil
 function M.Sending() return sending end
 -- a send made in Blizzard's own Send tab (theirs shows while ours does not stand in: a fight, the agents
 -- off) is the same send to the bus: a post-hook on their Lua, read off what it sends, never a hook on the API
 if SendMailFrame_SendMail and SendMailNameEditBox then
 	WC.KeptSecureHook(WC.Kept("Market/Mail"), "sendMail", nil, "SendMailFrame_SendMail", function()
-		if sending and (sendOut() or sending.state == "unknown") then return end
+		if sendOut() then return end
 		local carried = {}
 		for _, it in ipairs(M.Attached()) do
 			if not it.id or not it.n then return end
@@ -727,15 +728,13 @@ WC.KeptEvents("Market/Mail", {
 	if event ~= "MAIL_CLOSED" and a ~= Enum.PlayerInteractionType.MailInfo then return end
 	local showing = event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
 	if not showing and not open then return end
+	-- a send still out from the last opening ends unknown: an answer heard now could be this opening's
+	if showing and not open then sendAnswered("unknown", "Delivery unknown") end
 	open = showing
 	if not open then
 		inboxUpdated, readFailed = false, nil
 		if job then finish("The mailbox closed.") end
 		wipe(texts)
-		if sendOut() then
-			sending.state, sending.why = "unknown", "Delivery unknown"
-			WC.Send("MAIL_SEND")
-		end
 		fresh()
 	else
 		if (GetInboxNumItems() or 0) > 0 then inboxUpdated = true end

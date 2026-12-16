@@ -22,5 +22,5 @@ standalone; with it loaded, our addons do more:
   ask in /2 Trade for a link; chat history itself is lost at a reload.
 - **Dictation into a text box**: dictation goes into a focused text box other than chat
   (a mail recipient, a search field) when the keyboard's rule says addon text may go
-  there. The auction search is never written to: the keyboard searches through
-  `C_AuctionHouse.SendBrowseQuery` instead, the words put on it one press from Search.
+  there. The auction search is never written to: Search passes the words to Market's queue.
+  With the keyboard installed alone it calls `C_AuctionHouse.SendBrowseQuery` directly.
