@@ -413,7 +413,7 @@ end
 
 -- Home and Services recommend usable stops. Both factions remain browsable.
 function List.nearestAll(entries)
-	local pmap = player()
+	local pmap, x, y = player()
 	local by = {}
 	for _,p in ipairs(FX.PICKS) do
 		by[p.key] = {here=0,all=0,unchecked=0}
@@ -424,14 +424,10 @@ function List.nearestAll(entries)
 			r[slot] = { e = e, dist = d, placed = available, map = pmap }
 		end
 	end
-	local function anchorDist(available, e, key, allowRef)
-		if not available or (available.reference and not allowRef) then return nil end
-		for _, anchor in ipairs(Store.anchors(available, pmap, e, key)) do
-			if anchor.kind == "spot" and (not anchor.surfaces or next(anchor.surfaces))
-				or allowRef and anchor.kind == "reference" then
-				return anchor.yards
-			end
-		end
+	-- forService already selected the usable siblings. Only standing
+	-- spots compete here, never an area's nearest boundary.
+	local function distance(p)
+		if p and p.spots[1] then return B.Distance(p, x, y) end
 	end
 	local function tally(e, membership)
 		local here = pmap and e.maps[pmap]
@@ -447,7 +443,7 @@ function List.nearestAll(entries)
 					placed, finding = Store.placeOf(e,pmap)
 				end
 				local available = Store.forService(e,pmap,placed,key)
-				local d = anchorDist(available, e, key, false)
+				local d = available and not available.reference and distance(available)
 				-- Only truly unsolved places count as finding; stale refreshes keep their solved distance.
 				if finding and not placed then r.finding = true end
 				note(r, a == "yes" and "best" or "near", e, d, available)
@@ -466,8 +462,8 @@ function List.nearestAll(entries)
 		if onMap then
 			C.Claims.Postings(onMap, function(kind, id)
 				if kind ~= "npc" then return end
-				local b = C.Claims.BaselineNpc(id)
-				if not (b and b.npcFlags and b.npcFlags ~= 0 and b.points[pmap]) then return end
+				local b = C.Claims.BaselineService(id)
+				if not (b and b.points[pmap]) then return end
 				local e = Store.entry("npc", id)
 				if not e or Fmt.otherSide(Fmt.npcSide(e)) then return end
 				local hints = FX.serviceHints(e, b)
@@ -479,10 +475,10 @@ function List.nearestAll(entries)
 					local r = by[key]
 					if r then
 						local available = placed and Store.forService(e, pmap, placed, key) or nil
-						local d = anchorDist(available, e, key, true)
+						local d = distance(available)
 						if not d and refPlaced then
 							available = refPlaced
-							d = anchorDist(available, e, key, true)
+							d = distance(available)
 						end
 						note(r, "near", e, d, available)
 					end
@@ -681,18 +677,15 @@ function List.homeItems(ent, loading, prevItems)
 	local reader = Store.reader()
 	local search = reader and reader.search or FX
 	if FX.asked(search) then return searchModel(ent, search, search, prevItems) end
-	local pmap = player()
+	local pmap, px = player()
 	local out = {homeField(search)}
 	local known = not loading and pmap and Store.mapsReady()
 	local by = known and List.nearestAll() or List.nearestAll({})
-	local finding, todo = false, 0
-	local _, px, py = player()
+	local todo = 0
 	if known then
 		for _, e in ipairs(pmap and FX.forMap(pmap) or {}) do
-			if e.maps[pmap] and B.Holds(e, "all") and B.QuestsAt(e) then
-				local row = Store.localRow(e,pmap,px,py)
-				finding = finding or (row.pending and not row.placed) or false
-				todo = todo + #todosOf(e,row.placed)
+			if e.maps[pmap] and B.QuestsAt(e) and B.Holds(e, "all") then
+				todo = todo + #todosOf(e)
 			end
 		end
 	end
@@ -711,7 +704,6 @@ function List.homeItems(ent, loading, prevItems)
 		if m < 60 then return ("%dm"):format(m) end
 		return ("%dh %02dm"):format(math.floor(m / 60), m % 60)
 	end
-	local placedHere = known and not finding
 	local hereName = pmap and zoneName(pmap) or "Here"
 	local herePlace = pmap and P.list("zone", pmap, hereName) or P.list("nearby", nil, "Here")
 	out[#out + 1] = { key = "home:here", name = hereName, dest = WC.Row.Place(herePlace), icon = [[Interface\Icons\INV_Misc_Map_01]], right = "" }
@@ -729,10 +721,10 @@ function List.homeItems(ent, loading, prevItems)
 		if tile.e then here = here + 1 end
 		out[#out + 1] = tile
 	end
-	if known and px and here==0 and not finding and not tileFinding then nearestHead.right = "none on this map" end
-	local facts = homeFacts(placedHere, todo)
+	if known and px and here==0 and not tileFinding then nearestHead.right = "none on this map" end
+	local facts = homeFacts(known, todo)
 	if ent then ent.homeFacts = facts end
-	return { items = out, homeFacts = facts, waiting = (loading or not placedHere or tileFinding) and true or nil }
+	return { items = out, homeFacts = facts, waiting = (not known or tileFinding) and true or nil }
 end
 
 -- A zone can show quests and landmarks before the journal or other players' records arrive.
