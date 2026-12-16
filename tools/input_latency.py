@@ -21,9 +21,10 @@ including in coroutines. Frame budgets use a fixed instruction clock. Wall time 
             vertex colour of visible widgets). The first observation follows the input op's
             own frames, normally three.
     steady  median addon instructions per frame over REFERENCE more frames
-    after   through settle, sum of each frame's addon instructions above steady
-    alloc   Lua heap growth in the press plus each frame's growth above the reference median
-            through settle, in bytes, including the simulator's Lua with collection stopped
+    after   across all measured frames, sum of each frame's addon instructions above steady
+    peak    maximum addon instructions in any single measured frame
+    alloc   Lua heap growth in the press plus each measured frame's growth above the reference
+            median, in bytes, including the simulator's Lua with collection stopped
 """
 from __future__ import annotations
 
@@ -48,7 +49,7 @@ OBSERVE = 120
 # quantum (~598 frames cold, ~577 warm); 6 * OBSERVE = 720 frames (12 s at 60 Hz) lets it settle.
 BROAD_OBSERVE = 6 * OBSERVE
 REFERENCE = 60
-METRICS = ("press", "api", "alloc", "after", "settle", "steady")
+METRICS = ("press", "api", "alloc", "after", "peak", "settle", "steady")
 
 
 def pad(button, hold=0.0):
@@ -294,14 +295,15 @@ def summarise(out):
     settle = settled(out["before"], out["states"])
     steady = statistics.median(p["ours"] for p in reference)
     steady_bytes = statistics.median(p["bytes"] for p in reference)
-    until = observe[:settle]
     return {
         "press": sum(p["ours"] for p in press),
         "api": sum(p["api"] for p in press),
-        "alloc": sum(p["bytes"] for p in press) + sum(max(0, p["bytes"] - steady_bytes) for p in until),
-        "after": sum(max(0, p["ours"] - steady) for p in until),
+        "alloc": sum(p["bytes"] for p in press) + sum(max(0, p["bytes"] - steady_bytes) for p in frames),
+        "after": sum(max(0, p["ours"] - steady) for p in frames),
+        "peak": max((p["ours"] for p in frames), default=0),
         "settle": settle,
         "steady": steady,
+        "observe": limit,
         "unsettled": settle >= limit,
         "ms": sum(p["ms"] for p in press),
     }

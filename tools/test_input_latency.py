@@ -11,20 +11,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guard
 import input_latency as il
+import work_budget
 from wowsim import native
 
-SHARED = "probe-windows-findings"
 CACHE = native.ROOT / "target" / "input-latency"
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], cwd=native.ROOT, text=True).strip()
+    return work_budget.git(*args, root=native.ROOT)
 
 
 def base():
-    if git("branch", "--show-current") == SHARED:
-        return git("rev-parse", "HEAD^1")
-    return git("merge-base", "HEAD", "refs/heads/" + SHARED)
+    return work_budget.base(native.ROOT)
 
 
 def cache_key(tree):
@@ -65,7 +63,7 @@ def reference(commit):
 
 def verdicts(sid, phase, head, before):
     if head["unsettled"]:
-        yield f"unsettled: {sid} {phase} still changing after {il.OBSERVE} frames"
+        yield f"unsettled: {sid} {phase} still changing after {head.get('observe', il.OBSERVE)} frames"
     for metric in il.METRICS:
         if head[metric] > before[metric]:
             yield f"slower: {sid} {phase} {metric} {before[metric]} -> {head[metric]}"
@@ -111,6 +109,31 @@ def test_full_bag_sell_and_broad_home_search():
     assert il.SCENARIOS["home.search"][3] == [il.key("f")], "home.search must measure broad 'f'"
 
 
+def test_verdicts_catch_peak_concentration_post_settle_work_and_observe_limit():
+    """peak catches single-frame concentration; after catches post-settle work; observe reports actual limit."""
+    def make_out(frame_ours, states, observe=10):
+        phases = [{"name": "press", "ours": 100, "api": 1, "bytes": 0, "ms": 0}]
+        phases += [{"name": "frame", "ours": v, "api": 0, "bytes": 0, "ms": 0} for v in frame_ours]
+        phases += [{"name": "frame", "ours": 10, "api": 0, "bytes": 0, "ms": 0} for _ in range(5)]
+        return {"phases": phases, "before": 0, "states": states, "observe": observe}
+
+    # Same total work (200) and same settle (2), concentrated into 1 frame vs spread across 2 frames.
+    spread = il.summarise(make_out([110, 110, 10, 10, 10], {1: 1, 2: 2, 3: 2, 4: 2, 5: 2}, observe=5))
+    spiked = il.summarise(make_out([190, 30, 10, 10, 10], {1: 1, 2: 2, 3: 2, 4: 2, 5: 2}, observe=5))
+    assert spread["after"] == spiked["after"] and spread["settle"] == spiked["settle"]
+    assert any("cold peak" in v for v in verdicts("case", "cold", spiked, spread))
+
+    # One-off post-settle work (smaller than peak) after settle frame 2.
+    post = il.summarise(make_out([110, 110, 10, 60, 10], {1: 1, 2: 2, 3: 2, 4: 2, 5: 2}, observe=5))
+    assert post["peak"] == spread["peak"] and post["steady"] == spread["steady"]
+    assert any("cold after" in v for v in verdicts("case", "cold", post, spread))
+
+    # Unsettled message reports the scenario's actual observe window (e.g., 720, not 120).
+    unsettled_out = il.summarise(make_out([10] * 720, {720: 1}, observe=il.BROAD_OBSERVE))
+    msgs = list(verdicts("home.search", "cold", unsettled_out, spread))
+    assert any(f"after {il.BROAD_OBSERVE} frames" in v for v in msgs), msgs
+
+
 def test_a_planted_slowdown_fails_the_gate():
     sid = "tab.r1.compendium-counter"
     mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
@@ -128,8 +151,48 @@ def test_a_planted_slowdown_fails_the_gate():
     assert any("cold press" in v for v in verdicts(sid, "cold", slowed, clean))
 
 
+def test_planted_slowdown_in_preexisting_coroutine_fails_the_gate():
+    """A coroutine created during setup (disarmed) must still charge measured addon instructions."""
+    sid = "tab.r1.compendium-counter"
+    mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
+
+    def run_with_work(iterations):
+        sim = il.Sim()
+        try:
+            sim.s.script("""
+                local iterations = ...
+                local co = coroutine.create(function()
+                    while true do
+                        local s = 0
+                        for i = 1, iterations do s = s + i end
+                        coroutine.yield(s)
+                    end
+                end)
+                -- Resume once during setup while counter is disarmed.
+                assert(coroutine.resume(co))
+                local select = WowCompanionLog.SelectTab
+                WowCompanionLog.SelectTab = function(...)
+                    assert(coroutine.resume(co))
+                    return select(...)
+                end
+            """, name="@WowCompanion_Window/PlantedCoroutine.lua", args=iterations)
+            sim.open(mode, screen, setup)
+            return il.summarise(sim.measure(ops))
+        finally:
+            sim.close()
+
+    base_co = run_with_work(0)
+    slow_co = run_with_work(5000)
+    clean = il.scenario(sid)["cold"]
+    # 5,000 iterations of the coroutine loop add >= 10,000 addon instructions on top of the wrapper.
+    assert slow_co["press"] - base_co["press"] >= 10000, (base_co["press"], slow_co["press"])
+    assert any("cold press" in v for v in verdicts(sid, "cold", slow_co, clean))
+
+
 if __name__ == "__main__":
     test_setup_only_settles_at_boundaries()
     test_full_bag_sell_and_broad_home_search()
+    test_verdicts_catch_peak_concentration_post_settle_work_and_observe_limit()
     test_every_input()
     test_a_planted_slowdown_fails_the_gate()
+    test_planted_slowdown_in_preexisting_coroutine_fails_the_gate()
