@@ -947,7 +947,7 @@ fn a_revision_names_its_writer_beside_its_page_s_owner() {
     let dir = &crate::stream::fixtures().0;
     let store = PanelStore::in_dir(dir, "l2");
     let turn = |round| Source::Turn { job: 7, attempt: 1, at: Some((round, 1)) };
-    let first = store.replace(turn(0), Some(json!({"to":"item:1","sections":[{"id":"a","kind":"text","text":"x"}]}))).unwrap().unwrap();
+    let first = store.replace(turn(0), Some(json!({"title":"T","sections":[{"id":"a","kind":"text","body":"x"}]}))).unwrap().unwrap();
     let written = |page, job, writer| {
         let now = store.latest().unwrap();
         assert_eq!((now.page, now.job(), now.writer()), (page, job, writer));
@@ -955,7 +955,7 @@ fn a_revision_names_its_writer_beside_its_page_s_owner() {
         assert!(msg.contains(&format!("job = {job},")) && msg.contains(&format!("writer = {writer}")), "the inbox carries both: {msg}");
     };
     written(first, 7, 7);
-    store.patch(Source::Idle, Map::from_iter([("title".to_string(), json!("Idle"))]), vec![json!({"op":"upsert_section","section":{"id":"a","kind":"text","text":"y"}})]).unwrap();
+    store.patch(Source::Idle, Map::from_iter([("title".to_string(), json!("Idle"))]), vec![json!({"op":"upsert_section","section":{"id":"a","kind":"text","body":"y"}})]).unwrap();
     written(first, 7, 0);
     store.add(turn(1), Map::new()).unwrap();
     written(first, 7, 7);
