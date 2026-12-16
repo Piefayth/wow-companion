@@ -101,24 +101,69 @@ def test_input_owns_the_first_update():
         sim.close()
 
 
-def test_a_planted_slowdown_fails_the_gate():
+def test_planted_changes():
     sid = "tab.r1.compendium-counter"
     mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
-    sim = il.Sim()
-    try:
-        sim.s.script("""
-            local select = WowCompanionLog.SelectTab
-            WowCompanionLog.SelectTab = function(...) return select(...) end
-        """, name="@WowCompanion_Window/Planted.lua")
-        sim.open(mode, screen, setup)
-        slowed = il.summarise(sim.measure(ops))
-    finally:
-        sim.close()
     clean = il.scenario(sid)["cold"]
-    assert any("cold press" in v for v in verdicts(sid, "cold", slowed, clean))
+
+    def run_planted(lua, after_open=False, args=None):
+        sim = il.Sim()
+        try:
+            if not after_open:
+                sim.s.script(lua, name="@WowCompanion_Window/Planted.lua", args=args)
+            sim.open(mode, screen, setup)
+            if after_open:
+                sim.s.script(lua, name="@WowCompanion_Window/Planted.lua", args=args)
+            return il.summarise(sim.measure(ops))
+        finally:
+            sim.close()
+
+    # Pure press slowdown fails on press.
+    press_slow = run_planted("""
+        local select = WowCompanionLog.SelectTab
+        WowCompanionLog.SelectTab = function(...) return select(...) end
+    """)
+    assert any("cold press" in v for v in verdicts(sid, "cold", press_slow, clean))
+
+    # Pure settling-frame slowdown fails on after and alloc without moving steady.
+    settle_slow = run_planted("""
+        local limit = ...
+        local n, sink = 0, {}
+        local f = CreateFrame("Frame")
+        f:SetScript("OnUpdate", function()
+            n = n + 1
+            if n <= limit then
+                local t = {}
+                for i = 1, 80 do t[i] = i end
+                sink[n] = t
+            else
+                f:Hide()
+            end
+        end)
+    """, after_open=True, args=clean["settle"])
+    settle_fail = list(verdicts(sid, "cold", settle_slow, clean))
+    assert any("cold after" in v for v in settle_fail), settle_fail
+    assert any("cold alloc" in v for v in settle_fail), settle_fail
+
+    # Pure idle work (after settle): removing it passes the gate; adding it fails on steady.
+    idle_heavy = run_planted("""
+        local settle = ...
+        local n, sink = 0, {}
+        CreateFrame("Frame"):SetScript("OnUpdate", function()
+            n = n + 1
+            if n > settle then
+                local t = {}
+                for i = 1, 80 do t[i] = i end
+                sink[n] = t
+            end
+        end)
+    """, after_open=True, args=clean["settle"])
+    assert idle_heavy["steady"] > clean["steady"]
+    assert not list(verdicts(sid, "cold", clean, idle_heavy)), list(verdicts(sid, "cold", clean, idle_heavy))
+    assert any("cold steady" in v for v in verdicts(sid, "cold", idle_heavy, clean))
 
 
 if __name__ == "__main__":
     test_every_input()
     test_input_owns_the_first_update()
-    test_a_planted_slowdown_fails_the_gate()
+    test_planted_changes()
