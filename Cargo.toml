@@ -26,6 +26,9 @@ url = "2"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 crc32fast = "1"
 
+[dev-dependencies]
+toml = "0.8"
+
 # the data strip is read with DXGI Desktop Duplication (src/duplication.rs), the
 # same crate version as crates/voice uses
 [target.'cfg(windows)'.dependencies]

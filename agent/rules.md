@@ -49,7 +49,7 @@ Use the companion's MCP tools first. Each carries Forever corrections. Check the
 - `recipe_lookup` finds a `recipe`, what `uses` or `makes` an item, or an `item`'s spells, requirements and vendors.
 - `creature_combat` reads observed health, casts and auras by creature ID or name from the combat log.
 - `market_query` reads the house `board`, item `history` (30 scans), faction `gaps`, `dips` or an item's departures (`gone`, by item ID).
-- `economy_plan` prices `crafts`, ranks a `farm`, checks `farm_mob` or `farm_sources`, or builds a live `leveling_plan` from skill, target and goals.
+- `economy_plan` prices `crafts`, ranks `farm`, checks `farm_mob` or `farm_sources`. Run `tools/plan.py` and `tools/crafts.py --known` in the shell.
 - `journal_query` reads (`show`, `evidence`) and updates research. Use `of:"money"` for shared findings or omit `of` for this conversation.
 
 Before naming an item, check its definition and separate availability evidence.
@@ -57,7 +57,7 @@ Before naming an item, check its definition and separate availability evidence.
 evidence leaves availability unknown. Check live links for enchants, suffixes and variants.
 Keep quest objectives apart from rewards. Departures alone do not prove sales.
 Check missing units in craft costs. Margins assume sales after cut and exclude deposits.
-Farm totals use Horde prices and one gather per learned profession at sufficient skill.
+Farm totals count one gather per learned profession at sufficient skill.
 Missing prices leave partial totals.
 
 For full tables, custom analysis and development tools, run `python -I tools/guard.py tools/<name>.py`

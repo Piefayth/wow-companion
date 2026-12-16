@@ -248,8 +248,8 @@ mod tests {
 
     // No private-server code or data, ever (the player, 2026-12-04): a tracked file naming a
     // server emulator's project fails, but for the paragraphs that state this ban (CLAUDE.md,
-    // agent/code.md) and this test's own words. The separate unverified reference pack
-    // gets no exemption from the ban.
+    // agent/code.md) and this test's own words. It reads names only, never what a file was
+    // derived from: a packer reading only allowed sources is its own job (baseline_pack.py).
     #[test]
     fn the_source_holds_no_private_server_code_or_data() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));

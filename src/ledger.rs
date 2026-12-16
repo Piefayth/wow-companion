@@ -271,8 +271,13 @@ impl Book {
     }
 
     fn join(&mut self, slot: &str, lead: u64, attempt: u32, ids: &[u64]) -> bool {
+        // Only cancellation can remove an offered job during this attempt.
+        // A save may already have retired the cancellation.
+        let ids: Vec<_> = ids.iter().copied().filter(|id| {
+            self.jobs.iter().any(|(job, _, state)| job == id && *state != State::Cancelled)
+        }).collect();
         let offered = self.followups(slot, lead, attempt);
-        if ids.is_empty() || !offered.iter().take(ids.len()).map(|(id, _)| id).eq(ids) { return false }
+        if ids.is_empty() || !offered.iter().take(ids.len()).map(|(id, _)| id).eq(&ids) { return false }
         for (id, key, state) in &mut self.jobs {
             if key == slot && ids.contains(id) { *state = State::Running; }
         }
@@ -1234,6 +1239,27 @@ mod tests {
         assert_eq!(book.state(4, ""), Some(State::Cancelled));
         assert_eq!(book.state(6, ""), Some(State::Queued));
         assert_eq!(book.state(2, "l1"), Some(State::Queued));
+    }
+
+    #[test]
+    fn cancelled_pickups_leave_the_rest_of_the_offer_in_order() {
+        let mut book = Book::default();
+        let player = jobs::Sender::Player;
+        book.queue(1, "", player, "start", None);
+        book.begin("").unwrap();
+        for (id, words) in [(2, "saved cancellation"), (3, "keep"), (4, "cancelled ticket"), (5, "later")] {
+            book.queue(id, "", player, words, None);
+        }
+        book.cancel("", 2);
+        book.cancel("", 4);
+        book.confirm(&held(&[], &[2]));
+        assert!(!book.join("", 1, 1, &[2, 5, 3, 4]));
+        assert!(book.join("", 1, 1, &[2, 3, 4]));
+        let reply = book.finish(Line::new("", "claude", "combined"), 1, State::Answered).unwrap();
+        assert_eq!(reply.ended, [1, 3].map(|id| (id, String::new(), State::Answered)));
+        assert_eq!(book.state(2, ""), None);
+        assert_eq!(book.state(4, ""), Some(State::Cancelled));
+        assert!(matches!(book.begin("").unwrap(), Some(Work::Launch { jobs, .. }) if jobs == [5]));
     }
 
     #[test]

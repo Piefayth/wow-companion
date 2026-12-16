@@ -4,7 +4,8 @@
 
 A stand-in of EG Link's combined pack: loot keys as EG Link writes them, a group's corpses and a
 gathering spell's windows apart; the totals, the pooling, the worth a kill, who can be attacked,
-what is a zone, and the vendors bought for gold alone.
+what is a zone, and the vendors bought for gold alone. And the house prices come from: the
+character's own.
 """
 import collections
 import os
@@ -96,10 +97,20 @@ check(unpriced == {101: 1} and abs(least - (each - 2000 / 18 + 55)) < 1e-9,
       "unpriced units are disclosed separately: %r %r" % (unpriced, by_least))
 # Net of the house cut, compared with the vendor even when no listing remains.
 farm.itemdb.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)._replace(stack=20)}
-farm.house_scans = lambda days, house: [{"items": {2: [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]}}]
-farm.market.demand = lambda house: ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
-v = farm.Values()
-assert farm.FARM_HOUSE == "Horde"
+asked = []
+farm.house_scans = lambda days, house: asked.append(house) or [{"items": {2: [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]}}]
+farm.market.demand = lambda house: asked.append(house) or ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
+v = farm.Values("Alliance")
+check(asked == ["Alliance", "Alliance"], "an Alliance character's values read the Alliance house: %r" % asked)
+# an export naming no faction prices at no house: said, never "no ? auction house scan"
+exports = farm.exports
+farm.exports = lambda: {"pell": (0, "Pell Mell", 9, "Rogue", None, {}, "character.txt")}
+try:
+    farm.character()
+    check(False, "an export with no faction was priced")
+except SystemExit as e:
+    check("names no faction" in str(e), "an export with no faction: %s" % e)
+farm.exports = exports
 types = {4: "Elemental", 7: "Humanoid"}
 assert farm.bleed({"ctype": 4}, types) == "elemental excluded"
 assert farm.bleed({"ctype": 7, "bleedImmune": True}, types) == "bleed immune"
