@@ -104,9 +104,24 @@ pub(crate) fn acquire(addons: &Path) -> io::Result<wow_companion_settings::platf
 }
 
 #[test]
+fn an_undeletable_restart_is_reported_once_and_claimed_after_release() {
+    let request = env::temp_dir().join(format!("wc-held-restart-{}", std::process::id()));
+    fs::create_dir(&request).unwrap();
+    let mut requests = Requests::default();
+    let first = requests.claim(&request, || panic!("unclaimed restart"));
+    let second = requests.claim(&request, || panic!("unclaimed restart"));
+    fs::remove_dir(&request).unwrap();
+    fs::write(&request, "").unwrap();
+    assert!(requests.claim(&request, || Ok(())).unwrap());
+    assert!(first.is_err());
+    assert!(!second.unwrap());
+}
+
+#[test]
 fn incompatible_candidate_leaves_the_incumbent_running() {
     let root = env::temp_dir().join(format!("wc-preflight-{}", std::process::id()));
     let local = root.join("wow-companion");
+    let mut requests = Requests::default();
     let flag = root.join("ready");
     fs::create_dir_all(&local).unwrap();
     fs::create_dir_all(root.join("Interface/AddOns").join(crate::inbox::MAILBOX)).unwrap();
@@ -118,7 +133,11 @@ fn incompatible_candidate_leaves_the_incumbent_running() {
             .env("LOCALAPPDATA", &root).env("WOW_COMPANION_READY_FILE", &flag)
             .env("WC_TEST_CANDIDATE", &root).stdout(std::process::Stdio::piped()).spawn().unwrap();
         let incumbent = lifecycle::Lifetime::from_identity(None).unwrap();
-        assert!(ready(&mut candidate, &flag, Duration::from_secs(5), &incumbent).is_err());
+        let request = local.join("restart.request");
+        fs::write(&request, "").unwrap();
+        let error = requests.claim(&request, || ready(&mut candidate, &flag, Duration::from_secs(5), &incumbent)).unwrap_err();
+        assert!(error.to_string().contains("replacement exited"), "{error}");
+        assert!(!requests.claim(&request, || panic!("repeated a refused handover")).unwrap());
         let output = candidate.wait_with_output().unwrap();
         assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"));
         assert!(incumbent.exit().is_none() && !flag.exists());
@@ -177,37 +196,52 @@ fn late_replacement_cannot_inherit_a_later_handover() {
     assert!(!flag.exists());
 }
 
-pub(crate) fn replace(lifetime: &lifecycle::Lifetime) -> bool {
-    let (Ok(request), Some(source)) = (restart_request(), env::var_os(wow_companion_settings::SOURCE_EXE)) else { return false };
-    if !request.exists() { return false }
-    // copy the new build now; if it is mid-build the copy fails, so try again
-    let Ok(next) = copy_aside(Path::new(&source), &format!("companion-next-{}", std::process::id())) else {
-        return false;
-    };
+#[derive(Default)]
+pub(crate) struct Requests {
+    failure: Option<io::ErrorKind>,
+}
+
+impl Requests {
+    pub(crate) fn replace(&mut self, lifetime: &lifecycle::Lifetime) -> bool {
+        let (Ok(request), Some(source)) = (restart_request(), env::var_os(wow_companion_settings::SOURCE_EXE)) else { return false };
+        self.claim(&request, || handover(Path::new(&source), lifetime)).unwrap_or_else(|err| {
+            eprintln!("restart failed, still running this build: {err}");
+            false
+        })
+    }
+
+    // Keep trying a blocked claim, reporting only changes. Once claimed,
+    // one request buys one attempt even if the replacement refuses to run.
+    fn claim(&mut self, request: &Path, attempt: impl FnOnce() -> io::Result<()>) -> io::Result<bool> {
+        match fs::remove_file(request) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                self.failure = None;
+                Ok(false)
+            }
+            Err(err) if self.failure.replace(err.kind()) == Some(err.kind()) => Ok(false),
+            Err(err) => Err(err),
+            Ok(()) => {
+                self.failure = None;
+                attempt().map(|()| true)
+            }
+        }
+    }
+}
+
+fn handover(source: &Path, lifetime: &lifecycle::Lifetime) -> io::Result<()> {
+    let next = copy_aside(source, &format!("companion-next-{}", std::process::id()))?;
     println!("restarting onto the new build");
     // The candidate validates recovery before signalling from the mutex callback.
     let flag = next.with_extension("ready");
     if let Err(err) = fs::remove_file(&flag) {
         if err.kind() != io::ErrorKind::NotFound {
-            eprintln!("cannot clear {}: {err}", flag.display());
-            return false;
+            return Err(err);
         }
     }
     let mut cmd = std::process::Command::new(&next);
     cmd.args(env::args_os().skip(1))
-        .env(wow_companion_settings::SOURCE_EXE, &source)
+        .env(wow_companion_settings::SOURCE_EXE, source)
         .env("WOW_COMPANION_READY_FILE", &flag);
-    let mut child = match wow_companion_settings::platform::hide_window(&mut cmd).spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            eprintln!("restart failed: {err}");
-            return false;
-        }
-    };
-    if let Err(err) = ready(&mut child, &flag, Duration::from_secs(120), lifetime) {
-        eprintln!("restart failed, still running this build: {err}");
-        return false;
-    }
-    let _ = fs::remove_file(request);
-    true
+    let mut child = wow_companion_settings::platform::hide_window(&mut cmd).spawn()?;
+    ready(&mut child, &flag, Duration::from_secs(120), lifetime)
 }

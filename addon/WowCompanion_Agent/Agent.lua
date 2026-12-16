@@ -334,8 +334,8 @@ function handlers.context(inbox)
 	return "context"
 end
 
-function handlers.usage(inbox)
-	K.quotas, K.quotaAt = {}, time()
+local function usage(inbox)
+	K.quotas, K.quotaAt = {}, tonumber(inbox.at) or 0
 	for _, row in ipairs(inbox.rows or {}) do K.quotas[row.slot] = row end
 	paintConversations()
 	return "usage"
@@ -500,7 +500,9 @@ local function reconcile()
 		renderPending()
 	end
 end
-bus:On("COMPANION_STATUS", function(inbox)
+-- the held status (the conversations) and an answer naming the tab it made
+-- (`created`, `restored`): the status is applied first, so the tab is listed
+local function follow(inbox)
 	if inbox.created or inbox.restored then
 		K.requested, K.created = inbox.created or inbox.restored, inbox.created
 	end
@@ -516,8 +518,11 @@ bus:On("COMPANION_STATUS", function(inbox)
 			reconcile()
 		end)
 	end
-end)
+end
+bus:On("COMPANION_STATUS", follow)
+bus:On("COMPANION_ANSWER", follow)
 WC.Board.SetPoster(function(slot, text, opts) return WowCompanion_Recent(slot, text, opts) end)
+WC.Link.Handle("usage", usage, function() usage({}) end)
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
 
 -- /wc's agent commands (WowCompanion_Link owns /wc)

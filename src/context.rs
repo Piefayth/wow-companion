@@ -229,19 +229,13 @@ impl Account {
     }
 
     pub(crate) fn sole(addons: &Path) -> io::Result<Self> {
-        let mut links = Self::links(addons)?;
-        if links.len() != 1 { return Err(io::Error::other("stream requires one Link account")) }
-        Ok(links.pop().unwrap().0)
+        Self::link(addons)?.map(|(account, _)| account).ok_or_else(|| io::Error::other("missing Link account"))
     }
 
-    pub(crate) fn latest(addons: &Path) -> io::Result<Option<(Self, std::time::SystemTime)>> {
+    pub(crate) fn link(addons: &Path) -> io::Result<Option<(Self, std::time::SystemTime)>> {
         let mut links = Self::links(addons)?;
-        links.sort_by_key(|(_, at)| *at);
-        let latest = links.pop();
-        if let (Some((_, a)), Some((_, b))) = (&latest, links.last()) {
-            if a == b { return Err(io::Error::other("ambiguous account: simultaneous Link saves")); }
-        }
-        Ok(latest)
+        if links.len() > 1 { return Err(io::Error::other("multiple Link accounts share this mailbox")); }
+        Ok(links.pop())
     }
 }
 
@@ -250,7 +244,7 @@ pub(crate) fn saved_variables(addons: &Path, addon: &str) -> Option<PathBuf> {
 }
 
 fn save_path(addons: &Path, addon: &str) -> io::Result<Option<PathBuf>> {
-    match Account::latest(addons)? {
+    match Account::link(addons)? {
         Some((account, _)) => account.save(addon),
         None => Ok(None),
     }

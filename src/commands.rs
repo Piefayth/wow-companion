@@ -162,7 +162,13 @@ const COMMANDS: &[Command] = &[
         [mic] => Some(voice::reconnect(Some(mic.as_str()))),
         _ => None,
     }),
-    command("voice", "[options]", "hold the button and speak", |a| Some(Settings::read().and_then(|file| voice::listen(&crate::run::with_settings(a, &file), || Ok(()), |_| 0, |_| Ok(()))))),
+    command("voice", "[options]", "hold the button and speak", |a| Some(Settings::read().and_then(|file| {
+        voice::Roster::read(&file).publish();
+        voice::listen(&crate::run::with_settings(a, &file), || Ok(()), |event| {
+            if let voice::Event::Log(text) = event { println!("{text}"); }
+            Ok(())
+        })
+    }))),
     command("transcribe", "<model> <clip.wav>", "Whisper alone on a recorded clip, timed", |a| match a {
         [model, wav] => Some(voice::transcribe_file(Path::new(model), Path::new(wav))),
         _ => None,

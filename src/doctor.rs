@@ -24,7 +24,8 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
         Identity::Multiple => line(false, "game", "Multiple clients. Run only the selected Forever client."),
         Identity::Unknown => line(false, "game", "Cannot verify the running Wow.exe against the selected folder."),
     }
-    match crate::session::Session::read(addons) {
+    let session = crate::session::Session::now(addons).ok();
+    match &session {
         None => line(false, "account", "Ambiguous or incomplete Link save. Log in and /reload, then restart the companion."),
         Some(s) if s.account.is_none() => line(true, "account", "First login. Use /reload to enable private mail."),
         Some(_) => line(true, "account", "Link save has a mailbox identity."),
@@ -79,6 +80,8 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     line(!pending, "restart", if pending { "a restart is waiting for the companion to go idle" } else { "none pending" });
     // every conversation line until the game has saved it, and every request's
     // state (src/ledger.rs); dictation only has no conversation, so no ledger
+    let problems = crate::ledger::problems();
+    if !problems.is_empty() { line(false, "delivery", &problems.join(" | ")); }
     let settings = wow_companion_settings::Settings::read()?;
     if settings.get("agent") == Some(wow_companion_settings::AGENT_OFF) {
         line(true, "ledger", "none: the agents are off");
@@ -87,17 +90,12 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
         match crate::ledger::on_disk() {
             Err(err) => line(false, "ledger", &format!("could not be read: {err}")),
             Ok(book) => {
-                let problems = crate::ledger::problems();
-                let mailbox = crate::inbox::path(addons).exists();
-                line(
-                    problems.is_empty() && mailbox,
-                    "ledger",
-                    &match (problems.is_empty(), mailbox) {
-                        (true, true) => format!("{} line(s) not yet saved by the game, all in the mailbox", book.waiting()),
-                        (true, false) => format!("no mailbox in {}: `install`", addons.join(crate::inbox::MAILBOX).display()),
-                        (false, _) => problems.join(" | "),
-                    },
-                );
+                let mailbox = crate::inbox::path(addons);
+                if mailbox.exists() {
+                    line(true, "ledger", &format!("{} line(s) not yet saved by the game", book.waiting()));
+                } else {
+                    line(false, "ledger", &format!("missing {}", mailbox.display()));
+                }
                 // the jobs a stopped companion left unended end at its next start
                 let open = book.jobs().iter().filter(|(_, _, state)| !state.ended()).count();
                 line(true, "agent", &match (companion, open) {
@@ -108,69 +106,27 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
         }
     }
 
-    // the inbox: this UI session's writes, of the bells a session has (the game
-    // counts its own slots, and asks for a reload when either runs low)
-    let sent = crate::inbox::sent(addons);
-    let used = sent.unwrap_or(0);
-    match sent {
-        Some(sent) => line(sent + 16 < crate::bells::SLOTS, "inbox", &format!("{sent} of {} writes this session{}", crate::bells::SLOTS,
-            if sent + 16 >= crate::bells::SLOTS { ": nearly out, a Reload starts them again" } else { "" })),
-        None => line(false, "inbox", "unknown: Link's save does not read"),
+    if let Some(session) = session.filter(|s| s.game.is_some() && s.account.is_some()) {
+        match crate::inbox::sent(addons, &session) {
+            Some((set, used)) => {
+                let low = used + 16 >= crate::bells::SLOTS;
+                line(!low, "inbox", &format!("{used} of {} writes this session{}", crate::bells::SLOTS,
+                    if low { ", reload soon" } else { "" }));
+                match crate::bells::check_set(&signals, set, used) {
+                    Ok(()) => line(true, "bells", &format!("{used} complete signals, remaining slots empty")),
+                    Err(e) => line(false, "bells", &e.to_string()),
+                }
+            }
+            None => line(false, "inbox", "No verified journal for the active destination"),
+        }
     }
-
-    // bells: what each file holds, not its size. A ringing bell has its `data`
-    // chunk right after the header; the heartbeat's quiet bell is the same size
-    // but opens with `JUNK` (bells.rs), so size alone called it ringing.
-    // This session's set rings one bell per write, none past the writes made (a
-    // ring ahead of them would be heard as a write); the other sets are all empty.
-    let set = if crate::game::running() { crate::session::Session::now(addons).ok().map(|session| session.set()) } else { None };
-    let (mut small, mut ahead, mut idle_rung, mut rung) = (Vec::new(), Vec::new(), Vec::new(), 0);
     let mut leftover = Vec::new();
     if let Ok(entries) = fs::read_dir(&signals) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.ends_with(".wav") {
-                continue;
-            }
-            if !current_bell(&name) {
-                leftover.push(name);
-                continue;
-            }
-            // the pulse bells are the heartbeat's
-            if name.starts_with("pulse-") {
-                continue;
-            }
-            match entry.metadata().map(|meta| meta.len()) {
-                // idle: slot bells are empty by design (bells.rs)
-                Ok(0) => continue,
-                Ok(len) if len < 174_763 => small.push(name.clone()),
-                _ => {}
-            }
-            if !rings(&entry.path()) {
-                continue;
-            }
-            match bell(&name) {
-                Some((bell_set, n)) if Some(bell_set) == set => {
-                    rung += 1;
-                    if n > used {
-                        ahead.push(name);
-                    }
-                }
-                Some(_) => idle_rung.push(name),
-                None => {}
-            }
+            if name.ends_with(".wav") && !current_bell(&name) { leftover.push(name); }
         }
     }
-    line(small.is_empty(), "small bells", &if small.is_empty() {
-        "none".to_string()
-    } else {
-        format!("{} (a small or empty bell gets cached and locked; reinstall, then /reload)", small.join(", "))
-    });
-    line(ahead.is_empty() && idle_rung.is_empty(), "bells", &match (ahead.is_empty(), idle_rung.is_empty()) {
-        (true, true) => format!("{rung} rung this session, none past the {used} write(s) made, the other sets empty"),
-        (false, _) => format!("{} ring past the {used} write(s) made: the game would look for writes not made", ahead.join(", ")),
-        (true, false) => format!("{} ring in a set no session uses (the companion empties those within a second)", idle_rung.join(", ")),
-    });
     line(true, "old bell files", &if leftover.is_empty() {
         "none".to_string()
     } else {
@@ -187,7 +143,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
 
     // heartbeat: both pulse files always exist (one ringing, one the quiet bell)
     // and the ringing one swaps every 4 s (heartbeat.rs)
-    let pulse = |at: &str| rings(&signals.join(at));
+    let pulse = |at: &str| crate::bells::rung(&signals.join(at)).unwrap_or(false);
     // sampled twice a second for 9 s: two snapshots 9 s apart are two swaps
     // apart, and read the same as no swap at all
     let mut swaps = 0;
@@ -245,23 +201,11 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A bell file that is ringing: a real sound right after the header. The quiet
-/// bell (bells.rs) carries a `JUNK` chunk there instead, and an emptied one is 0 bytes.
-fn rings(path: &std::path::Path) -> bool {
-    let mut head = [0u8; 40];
-    match fs::File::open(path) {
-        Ok(mut file) => {
-            use std::io::Read;
-            file.read_exact(&mut head).is_ok() && &head[36..40] == b"data"
-        }
-        Err(_) => false,
-    }
-}
-
 /// The bell names in use (bells.rs, channel.rs, heartbeat.rs, Status.lua).
 /// Anything else in Signals was left by an earlier design.
 fn current_bell(name: &str) -> bool {
-    bell(name).is_some() || matches!(name.trim_end_matches(".wav"), "doctor" | "pulse-a" | "pulse-b")
+    bell(name).is_some() || matches!(name, "doctor.wav" | "pulse-a.wav" | "pulse-b.wav")
+        || (1..=crate::bells::STREAM_BELLS).any(|n| name == crate::bells::stream_name(n))
 }
 
 /// The set and write a channel bell's name stands for.
@@ -273,31 +217,14 @@ fn bell(name: &str) -> Option<(u64, u32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{current_bell, rings};
-    use std::fs;
-
-    #[test]
-    fn a_ringing_bell_rings_and_the_quiet_and_emptied_ones_do_not() {
-        let dir = std::env::temp_dir().join(format!("wc-doctor-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let at = |name: &str, bytes: Vec<u8>| {
-            let path = dir.join(name);
-            fs::write(&path, bytes).unwrap();
-            path
-        };
-        assert!(rings(&at("bell.wav", crate::bells::bell())));
-        // the same size as a ringing bell: size alone cannot tell them apart
-        assert!(!rings(&at("quiet.wav", crate::bells::quiet())));
-        assert!(!rings(&at("empty.wav", Vec::new())));
-        assert!(!rings(&dir.join("missing.wav")));
-    }
+    use super::current_bell;
 
     #[test]
     fn only_todays_bell_names_are_current() {
-        for name in ["g0-001.wav", "g2-512.wav", "pulse-a.wav", "doctor.wav"] {
+        for name in ["g0-001.wav", "g2-512.wav", "s-16.wav", "pulse-a.wav", "doctor.wav"] {
             assert!(current_bell(name), "{name}");
         }
-        for name in ["1.wav", "m1.wav", "c3.wav", "f5.wav", "g3-001.wav", "g0-513.wav", "g0-1.wav", "t0-001.wav", "alive-a.wav", "show.wav", "always.wav", "never.wav"] {
+        for name in ["1.wav", "m1.wav", "c3.wav", "f5.wav", "g3-001.wav", "g0-513.wav", "s-17.wav", "g0-1.wav", "t0-001.wav", "alive-a.wav", "show.wav", "always.wav", "never.wav"] {
             assert!(!current_bell(name), "{name}");
         }
     }
