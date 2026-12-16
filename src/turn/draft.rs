@@ -162,9 +162,10 @@ fn shown(local: &Path, slot: &str) -> io::Result<u64> {
 /// the page, or `close` for a closed panel (a value with a revision, page and
 /// job like any other, never the key's absence: the game orders it among the
 /// others and the stream carries it with the same numbers).
-pub(crate) fn held(slot: &str, rev: u64, page: u64, job: u64, body: &Value) -> crate::message::Msg {
+pub(crate) fn held(slot: &str, snapshot: &Snapshot) -> crate::message::Msg {
+    let body = &snapshot.body;
     let msg = if body.is_null() { crate::message::Msg::new("panel").flag("close", true) } else { panel::inbox(body, "panel") };
-    msg.text("slot", slot).int("rev", rev).int("page", page).int("job", job)
+    msg.text("slot", slot).int("rev", snapshot.rev).int("page", snapshot.page).int("job", snapshot.job()).int("writer", snapshot.writer())
 }
 
 /// Who writes a slot's panel: the file says from it which page a write is on,
@@ -181,8 +182,9 @@ pub(crate) enum Source {
 }
 
 /// A slot's panel as its one owner, the file, holds it. Both carriers (the
-/// inbox's held state and the stream) carry `rev` and `page` unchanged, and the
-/// game shows a value only when its `rev` is newer than the one it saved.
+/// inbox's held state and the stream) carry `rev`, `page`, the page's job and
+/// the revision's writer unchanged, and the game shows a value only when its
+/// `rev` is newer than the one it saved.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
 pub(crate) struct Snapshot {
     /// Past every earlier revision; a lost file starts past the newest one
@@ -192,6 +194,10 @@ pub(crate) struct Snapshot {
     pub(crate) page: u64,
     /// Whose page it is: a turn's `(job, attempt)`, none after an idle replace.
     owner: Option<(u64, u32)>,
+    /// Who wrote this revision: a turn's `(job, attempt)`, none for an idle
+    /// write, which leaves the page its owner's (review N6). A cancel freezes
+    /// its job's writes, never its page (Panel.lua `P.Freeze`).
+    writer: Option<(u64, u32)>,
     /// The last answer write taken, `(job, attempt, round, n)`.
     last: Option<(u64, u32, u32, u32)>,
     pub(crate) body: Value,
@@ -202,6 +208,11 @@ impl Snapshot {
     /// runs (live) and whether it is newer than a cancelled one (Panel.lua).
     pub(crate) fn job(&self) -> u64 {
         self.owner.map_or(0, |(job, _)| job)
+    }
+
+    /// The job that wrote this revision, 0 for an idle write.
+    pub(crate) fn writer(&self) -> u64 {
+        self.writer.map_or(0, |(job, _)| job)
     }
 }
 
@@ -297,7 +308,7 @@ impl PanelStore {
             other => other?,
         };
         let mut next = prev.clone();
-        let (owner, fresh) = match source {
+        let (writer, fresh) = match source {
             Source::Idle => (None, replace),
             Source::Turn { job, attempt, at } => {
                 if let Some((round, n)) = at {
@@ -311,9 +322,10 @@ impl PanelStore {
         let closed = prev.body.is_null();
         next.body = merge(prev.body)?;
         next.rev = next_revision(prev.rev, || self.floor())?;
+        next.writer = writer;
         if fresh || closed || prev.page == 0 {
             next.page = next.rev;
-            next.owner = owner;
+            next.owner = writer;
         }
         self.write(&next)?;
         Ok(Some(next.rev))
@@ -665,19 +677,19 @@ pub(crate) fn carry_new(local: &Path, seen: &mut Seen, hold: &mut dyn FnMut(Stri
                 Err(err) => { eprintln!("panel {slot} waits for the inbox: {err}"); continue }
             },
         };
-        let mut msg = held(slot, snapshot.rev, snapshot.page, snapshot.job(), &snapshot.body);
+        let mut msg = held(slot, &snapshot);
         if snapshot.rev < carried.0 || snapshot.rev == carried.0 && carried.1.as_deref() != Some(msg.lua().as_str()) {
             snapshot = match PanelStore::in_dir(local, slot).renumber(carried.0) {
                 Ok(snapshot) => snapshot,
                 Err(err) => { eprintln!("panel {slot} not renumbered past {}: {err}", carried.0); continue }
             };
-            msg = held(slot, snapshot.rev, snapshot.page, snapshot.job(), &snapshot.body);
+            msg = held(slot, &snapshot);
         }
         if snapshot.rev <= carried.0 { continue }
         *carried = (snapshot.rev, Some(msg.lua()));
         hold(held_key(slot), msg, snapshot.rev, DELIVERY);
         match panel_bytes(&snapshot) {
-            Ok(bytes) => stream(conv, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), bytes }),
+            Ok(bytes) => stream(conv, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), writer: snapshot.writer(), bytes }),
             Err(err) => eprintln!("panel {slot} not streamed: {err}"),
         }
     }
@@ -793,8 +805,8 @@ fn panel_store_edits_are_atomic_slot_owned_and_polled() {
         assert_eq!((holds.len(), streamed.len()), (1, 1));
         let snapshot = store.latest().unwrap();
         assert_eq!(&snapshot.body, value);
-        assert_eq!(holds[0], ("panel.l1".to_string(), held("l1", snapshot.rev, snapshot.page, snapshot.job(), value), snapshot.rev));
-        assert_eq!(streamed[0], (1, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), bytes: panel_bytes(&snapshot).unwrap() }));
+        assert_eq!(holds[0], ("panel.l1".to_string(), held("l1", &snapshot), snapshot.rev));
+        assert_eq!(streamed[0], (1, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), writer: snapshot.writer(), bytes: panel_bytes(&snapshot).unwrap() }));
         assert_eq!(poll(seen), (Vec::new(), Vec::new()), "a revision is carried once");
         snapshot
     };
@@ -839,7 +851,7 @@ fn a_starting_reader_carries_only_what_the_inbox_does_not_hold() {
     let store = PanelStore::in_dir(dir, "l1");
     let rev = store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap().unwrap();
     let first = store.latest().unwrap();
-    crate::inbox::hold_in(dir, &held_key("l1"), held("l1", rev, first.page, first.job(), &first.body), rev);
+    crate::inbox::hold_in(dir, &held_key("l1"), held("l1", &first), rev);
     let pass = || {
         let mut holds = Vec::new();
         carry_new(dir, &mut Seen::default(), &mut |_, _, rev, _| holds.push(rev), &mut |_, _| {});
@@ -890,7 +902,7 @@ fn a_revision_carried_with_another_value_is_renumbered_past_it() {
     let holds = pass();
     let now = store.latest().unwrap();
     assert_eq!((now.rev, now.page, &now.body), (rev + 1, rev + 1, &json!({"to":"item:2"})), "renumbered past the carried revision, a page of its own");
-    assert_eq!(holds, [(rev + 1, held("l1", rev + 1, rev + 1, 0, &now.body))]);
+    assert_eq!(holds, [(rev + 1, held("l1", &now))]);
     assert_eq!(pass(), []);
 }
 
@@ -926,6 +938,27 @@ fn a_turn_s_writes_name_their_place_and_its_page_is_one() {
     assert_eq!(store.latest().unwrap().page, next, "a new turn starts a page");
     assert_eq!(write(at(7, 9, 9), 9), None, "an older turn's write after a newer one's is no write");
     assert!(store.latest().unwrap().rev >= next);
+}
+
+#[test]
+fn a_revision_names_its_writer_beside_its_page_s_owner() {
+    // a cancel freezes what the cancelled job wrote, never its page (the player's
+    // rule, 2026-12-16): an idle patch to that page is no write of its
+    let dir = &crate::stream::fixtures().0;
+    let store = PanelStore::in_dir(dir, "l2");
+    let turn = |round| Source::Turn { job: 7, attempt: 1, at: Some((round, 1)) };
+    let first = store.replace(turn(0), Some(json!({"to":"item:1","sections":[{"id":"a","kind":"text","text":"x"}]}))).unwrap().unwrap();
+    let written = |page, job, writer| {
+        let now = store.latest().unwrap();
+        assert_eq!((now.page, now.job(), now.writer()), (page, job, writer));
+        let msg = held("l2", &now).lua();
+        assert!(msg.contains(&format!("job = {job},")) && msg.contains(&format!("writer = {writer}")), "the inbox carries both: {msg}");
+    };
+    written(first, 7, 7);
+    store.patch(Source::Idle, Map::from_iter([("title".to_string(), json!("Idle"))]), vec![json!({"op":"upsert_section","section":{"id":"a","kind":"text","text":"y"}})]).unwrap();
+    written(first, 7, 0);
+    store.add(turn(1), Map::new()).unwrap();
+    written(first, 7, 7);
 }
 
 #[test]

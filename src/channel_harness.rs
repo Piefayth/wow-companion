@@ -285,7 +285,9 @@ impl World {
         self.panel_seen = Some(rev);
         let body = if self.panel_closed { serde_json::Value::Null }
             else { serde_json::json!({ "title": format!("p{id}"), "to": format!("item:{id}") }) };
-        let msg = crate::turn::draft::held(PANEL_SLOT, rev, self.panel_page, 0, &body);
+        let mut snapshot = crate::turn::draft::Snapshot::default();
+        (snapshot.rev, snapshot.page, snapshot.body) = (rev, self.panel_page, body);
+        let msg = crate::turn::draft::held(PANEL_SLOT, &snapshot);
         Some(Pending::Hold(key, Some(msg), rev, crate::turn::draft::DELIVERY))
     }
 
