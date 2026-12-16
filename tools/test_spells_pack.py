@@ -20,7 +20,6 @@ def setUpModule():
 
 
 ADDON = Path(luagame.ROOT) / "addon"
-SHIPPED = ADDON / "Compendium_Spells"
 
 
 def load_pack(lua, folder):
@@ -267,16 +266,12 @@ class SpellPacks(unittest.TestCase):
                 pack.write_pack(out, observed(), "mixed")
 
     def test_real_packs(self):
-        lua = reader()
-        shipped_metrics = load_pack(lua, SHIPPED)
+        def shipped(addon):
+            lua = reader(addon)
+            return lua, load_pack(lua, addon / "Compendium_Spells")
+
+        lua, shipped_metrics = work_budget.compare_to_base("spells_pack_shipped", shipped, lambda r: r[1])
         self.assertLess(shipped_metrics["max_constants"], 262143)
-        work_budget.compare_to_base(
-            "spells_pack_shipped",
-            ["addon"],
-            lambda root: load_pack(reader(root / "addon"), root / "addon" / "Compendium_Spells"),
-            head=shipped_metrics,
-            key_files=[Path(__file__)],
-        )
         lua.execute("""
             local S = HarvestChecklist.Spells
             assert(S.Get(133).name == "Fireball" and S.Get(133).classId == 8)
@@ -294,15 +289,12 @@ class SpellPacks(unittest.TestCase):
             local = Path(tmp) / "Compendium_SpellsLocal"
             data = observed()
             pack.write_pack(local, data, "test")
-            local_metrics = load_pack(lua, local)
+            def with_local(addon):
+                lua, _ = shipped(addon)
+                return lua, load_pack(lua, local)
+
+            lua, local_metrics = work_budget.compare_to_base("spells_pack_local", with_local, lambda r: r[1])
             self.assertLess(local_metrics["max_constants"], 262143)
-            work_budget.compare_to_base(
-                "spells_pack_local",
-                ["addon"],
-                lambda root: load_pack(reader(root / "addon"), local),
-                head=local_metrics,
-                key_files=[Path(__file__)],
-            )
             self.assertEqual(lua.eval("(function() local n=0 HarvestChecklist.Spells.Each(function(_,_,_,obs) if obs then n=n+1 end end) return n end)()"), len(data["bySpell"]))
             lua.execute("""
                 local S = HarvestChecklist.Spells

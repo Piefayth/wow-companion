@@ -107,7 +107,16 @@ class TestM1BootAndReload(unittest.TestCase):
             warm = sim.reload()
             return sim, cold, warm
 
-        sim, cold, warm = run_boot_and_reload(TOOLS.parent / "addon")
+        def metrics(result):
+            _, cold, warm = result
+            return {
+                "cold_boot_instructions": cold.boot_instructions,
+                "warm_reload_instructions": warm.boot_instructions,
+                "cold_files_loaded": cold.files_loaded,
+                "warm_files_loaded": warm.files_loaded,
+            }
+
+        sim, cold, warm = work_budget.compare_to_base("wowsim_boot", run_boot_and_reload, metrics)
         self.assertEqual(cold.lua_errors, [], f"Cold boot Lua errors: {cold.lua_errors}")
         self.assertEqual(cold.wc_problems, [], f"Cold boot WC.Problems: {cold.wc_problems}")
         self.assertEqual(cold.provider_problems, [], f"Cold boot provider problems: {cold.provider_problems}")
@@ -129,30 +138,6 @@ class TestM1BootAndReload(unittest.TestCase):
         self.assertEqual(sim.lua.eval("WowCompanionDB.simSentinel.count"), 7)
         self.assertEqual(sim.lua.eval("WowCompanionAgentDB.windowSize"), 3)
         self.assertEqual(sim.lua.eval("WowCompanionNavBind.zone"), "Orgrimmar")
-
-        head_work = {
-            "cold_boot_instructions": cold.boot_instructions,
-            "warm_reload_instructions": warm.boot_instructions,
-            "cold_files_loaded": cold.files_loaded,
-            "warm_files_loaded": warm.files_loaded,
-        }
-
-        def measure_base(root: Path):
-            _, c, w = run_boot_and_reload(root / "addon")
-            return {
-                "cold_boot_instructions": c.boot_instructions,
-                "warm_reload_instructions": w.boot_instructions,
-                "cold_files_loaded": c.files_loaded,
-                "warm_files_loaded": w.files_loaded,
-            }
-
-        work_budget.compare_to_base(
-            "wowsim_boot",
-            ["addon"],
-            measure_base,
-            head=head_work,
-            key_files=[Path(__file__), TOOLS / "wowsim" / "client.py"],
-        )
 
 
 class TestM2WorldEventsAndUI(unittest.TestCase):

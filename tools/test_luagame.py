@@ -1,12 +1,34 @@
-"""Each ordinary UI state and its coroutines start without a debug hook."""
+"""UI runtime isolation and the opt-in VM instruction clock."""
 import os
 import tempfile
 from pathlib import Path
 
 import luagame
+import work_budget
+
+
+def exact_clock():
+    lua = luagame.runtime()
+    work_budget.install_clock(lua)
+    span = lua.eval("""function(prefix, n)
+        local function sum(limit)
+            local s = 0
+            for i = 1, limit do s = s + i end
+            return s
+        end
+        sum(prefix)
+        local t = WORK_INSTRUCTIONS()
+        sum(n)
+        return WORK_INSTRUCTIONS() - t
+    end""")
+    base = span(0, 300)
+    for prefix in range(1024):
+        assert span(prefix, 300) == base
+        assert span(prefix, 500) == base + 400  # ADD and FORLOOP per iteration
 
 
 def main():
+    exact_clock()
     lua = luagame.ui()
     lua.execute("""
         local active = ...

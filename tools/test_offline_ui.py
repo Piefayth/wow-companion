@@ -711,26 +711,21 @@ def test_live_workbench_e2e_journeys() -> None:
         from pathlib import Path
         import work_budget
 
-        def _measure_reload(root: Path):
-            s = Session(root / "addon")
+        def _measure_reload(addon: Path):
+            s = Session(addon)
             try:
                 s.call("boot", rich=True)
                 s.call("goto", screen="compendium:home")
                 s.script("debug.counter()")
                 b0 = int(s.script("return debug.instructions()"))
-                chart = (root / "addon" / "WowCompanion" / "Chart.lua").resolve()
+                chart = (addon / "WowCompanion" / "Chart.lua").resolve()
                 s.script(chart.read_text(encoding="utf-8-sig"), name="@" + str(chart))
                 s.tick(0.05, 2)
                 return {"chart_reload_instructions": int(s.script("return debug.instructions()")) - b0}
             finally:
                 s.close()
 
-        work_budget.compare_to_base(
-            "offline_ui_reload",
-            ["addon"],
-            _measure_reload,
-            key_files=[Path(__file__), Path(work_budget.TOOLS) / "ui_workbench.py"],
-        )
+        work_budget.compare_to_base("offline_ui_reload", _measure_reload)
 
         snap = post("/api/snapshot", {"name": "e2e_verify"})
         assert os.path.isfile(snap["saved"]) and snap["saved"].lower().startswith(r"s:\wc-think\offline-ui-goal")

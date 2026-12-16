@@ -190,14 +190,7 @@ def _run_spells_phase(addon_root: Path):
 
 
 def main():
-    lua, metrics = _run_spells_phase(work_budget.ROOT / "addon")
-    work_budget.compare_to_base(
-        "compendium_spells",
-        ["addon"],
-        lambda root: _run_spells_phase(root / "addon")[1],
-        head=metrics,
-        key_files=[Path(__file__), Path(work_budget.TOOLS) / "wowsim" / "compendium.py"],
-    )
+    lua, _ = work_budget.compare_to_base("compendium_spells", _run_spells_phase, lambda result: result[1])
     # HIDDEN enables a leak tracer on every frame method for the remainder of the world.
     lua.execute("""
         local n=H.size

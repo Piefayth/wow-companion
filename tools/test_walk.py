@@ -629,37 +629,31 @@ def _walks_recs():
     return [T["silithus"]] + T["walks"]
 
 
-_WALK_RUN = {}
+def _walk_runner(root):
+    lua = luagame.runtime()
+    lua.execute(luagame.ENCODING)
+    work_budget.install_clock(lua)
+    lua.execute("WC = {} WC.Travel = {} InCombatLockdown = function() return false end")
+    lua.execute(open(os.path.join(root, "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
+    g = lua.globals()
 
+    def load(n):
+        n = luagame._raw(n).decode()
+        d = os.path.join(root, n)
+        for f in sorted(os.listdir(d)):
+            if f.endswith(".lua"):
+                lua.execute(open(os.path.join(d, f), "rb").read())
+        return True
 
-def _walk_runner(addon_root=None):
-    key = str(addon_root) if addon_root is not None else ""
-    if key not in _WALK_RUN:
-        root = str(addon_root) if addon_root is not None else os.path.join(os.path.dirname(HERE), "addon")
-        lua = luagame.runtime()
-        lua.execute(luagame.ENCODING)
-        work_budget.install_clock(lua)
-        lua.execute("WC = {} WC.Travel = {} InCombatLockdown = function() return false end")
-        lua.execute(open(os.path.join(root, "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
-        g = lua.globals()
-
-        def load(n):
-            n = luagame._raw(n).decode()
-            d = os.path.join(root, n)
-            for f in sorted(os.listdir(d)):
-                if f.endswith(".lua"):
-                    lua.execute(open(os.path.join(d, f), "rb").read())
-            return True
-
-        g.PY_LOAD = load
-        g.PY_HAS = lambda n: os.path.isdir(os.path.join(root, luagame._raw(n).decode()))
-        lua.execute("""
+    g.PY_LOAD = load
+    g.PY_HAS = lambda n: os.path.isdir(os.path.join(root, luagame._raw(n).decode()))
+    lua.execute("""
 local T = WC.Travel
 T.Game.CanLoad = function(n) return PY_HAS(n) end
 T.Game.LoadAddOn = function(n) return PY_LOAD(n) end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 """)
-        _WALK_RUN[key] = lua.eval("""function(ax, ay, bx, by, bz, policy)
+    return lua.eval("""function(ax, ay, bx, by, bz, policy)
 	local src = WC.Travel.WalkFrom({c=1,x=ax,y=ay}, {run=7,swim=4.72}, nil, policy)
 	local job = src.To({c=1,x=bx,y=by,z=bz})
 	local worst, total, worstWork, totalWork = 0, 0, 0, 0
@@ -681,12 +675,11 @@ T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUt
 	src.Close()
 	return sec, exp, worst, total, drops, reason, worstWork, totalWork
 end""" % work_budget.INSTR_PER_MS)
-    return _WALK_RUN[key]
 
 
 def _run_one_walk(item):
-    i, r = item
-    run = _walk_runner()
+    i, r, addon = item
+    run = _walk_runner(addon)
     ax, ay, bx, by, bz = r["pair"]
     # Walk 20 ended on polygon 1514 (tile 2782) in the baseline replay.
     # Keep that benchmark and separately reject its ambiguous raw pin.
@@ -709,26 +702,12 @@ def _run_one_walk(item):
     return (i, sec / r["seconds"] if sec else None, sec is None, is_slow, worst, total, worst_work, total_work, drop_check, line)
 
 
-def _measure_walks_work(root):
-    recs = _walks_recs()
-    run = _walk_runner(addon_root=root / "addon")
-    worst_step, total_work = 0, 0
-    for i, r in enumerate(recs):
-        ax, ay, bx, by, bz = r["pair"]
-        if i == 20:
-            bz = -44.408738106269
-        _, _, _, _, _, _, w_step, w_tot = run(ax, ay, bx, by, bz)
-        worst_step = max(worst_step, int(w_step))
-        total_work += int(w_tot)
-    return {"worst_step_work": worst_step, "total_work": total_work}
-
-
 def _finish_walks(all_entries):
     all_entries.sort(key=lambda e: e[0])
-    rows, slow, lost, worstFrame, cpu, worstStepWork, totalWork = [], [], [], 0, 0, 0, 0
+    rows, slow, lost, worstFrame, cpu, worstStepWork = [], [], [], 0, 0, 0
     for i, ratio, is_lost, is_slow, worst, total, worst_work, total_work, drop_check, line in all_entries:
         worstFrame, cpu = max(worstFrame, worst), cpu + total
-        worstStepWork, totalWork = max(worstStepWork, int(worst_work)), totalWork + int(total_work)
+        worstStepWork = max(worstStepWork, int(worst_work))
         if is_lost:
             lost.append(i)
         if is_slow:
@@ -743,27 +722,25 @@ def _finish_walks(all_entries):
     check("14 the 41 walks finish but the known disagreements (%s)" % lost, set(lost) <= KNOWN)
     check("14 ... none slower than today's maps but %s (%s)" % (sorted(SLOWER), slow), set(slow) <= set(SLOWER))
     print(f"14 worst walk frame {worstFrame:.3f} ms CPU ({worstStepWork} instr)")
-    work_budget.compare_to_base(
-        "walk_41",
-        ["addon"],
-        _measure_walks_work,
-        head={"worst_step_work": worstStepWork, "total_work": totalWork},
-        key_files=[tw.Path(__file__) if hasattr(tw, "Path") else work_budget.TOOLS / "test_walk.py"],
-    )
 
 
 def walks41(workers=1):
     recs = _walks_recs()
     if recs is None:
         return
-    indexed = list(enumerate(recs))
-    if workers <= 1:
-        _finish_walks([_run_one_walk(item) for item in indexed])
-        return
-    ordered = sorted(indexed, key=lambda item: -item[1]["seconds"])
-    with multiprocessing.Pool(workers) as pool:
-        entries = list(pool.imap_unordered(_run_one_walk, ordered, chunksize=1))
-    _finish_walks(entries)
+
+    def measure(addon):
+        indexed = [(i, r, addon) for i, r in enumerate(recs)]
+        if workers <= 1:
+            return list(map(_run_one_walk, indexed))
+        ordered = sorted(indexed, key=lambda item: -item[1]["seconds"])
+        with multiprocessing.Pool(workers) as pool:
+            return pool.map(_run_one_walk, ordered, chunksize=1)
+
+    def metrics(entries):
+        return {"worst_step_work": max(row[6] for row in entries), "total_work": sum(row[7] for row in entries)}
+
+    _finish_walks(work_budget.compare_to_base("walk_41", measure, metrics))
 
 
 def _fixed_contacts_one(c):

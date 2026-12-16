@@ -89,30 +89,18 @@ class ThirdPartyCompatTests(unittest.TestCase):
             tick_work = int(sim.lua.eval("WORK_INSTRUCTIONS()")) - w0
             return sim, rep, stack, tick_work
 
-        addon_root = ROOT / "addon"
-        sim, rep, stack, tick_work = run_stack(addon_root)
+        def metrics(result):
+            _, rep, _, tick_work = result
+            return {"boot_instructions": rep.boot_instructions, "tick_instructions": tick_work,
+                    "files_loaded": rep.files_loaded}
+
+        sim, rep, stack, _ = work_budget.compare_to_base("wowsim_thirdparty", run_stack, metrics)
         self.assertGreaterEqual(len(stack), 24)
         self.assertEqual(rep.lua_errors, [])
         self.assertEqual(sim.lua_errors, [])
         self.assertEqual(rep.wc_problems, [])
         self.assertEqual(rep.duplicate_files, [], f"Duplicate files loaded: {rep.duplicate_files}")
         self.assertEqual(len(rep.addons_loaded), len(set(rep.addons_loaded)), "Duplicate addons loaded")
-        head_work = {
-            "boot_instructions": rep.boot_instructions,
-            "tick_instructions": tick_work,
-            "files_loaded": rep.files_loaded,
-        }
-        work_budget.compare_to_base(
-            "wowsim_thirdparty",
-            ["addon"],
-            lambda root: (lambda r: {
-                "boot_instructions": r[1].boot_instructions,
-                "tick_instructions": r[3],
-                "files_loaded": r[1].files_loaded,
-            })(run_stack(root / "addon")),
-            head=head_work,
-            key_files=[Path(__file__), TOOLS / "wowsim" / "client.py"],
-        )
 
     @unittest.skipUnless((WOW_ADDONS / "LayerSwap").is_dir(), "LayerSwap not installed locally")
     def test_layerswap(self):

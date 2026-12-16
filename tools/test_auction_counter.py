@@ -22,7 +22,6 @@ presses, then walks the jobs with the pad as the window would press it:
     stop short of its value.
 """
 import os
-from pathlib import Path
 import re
 import sys
 
@@ -3449,16 +3448,15 @@ WORK_KEYS = (
 )
 
 
-def _measure_counter_work(root: Path):
-    lua = load(addon_root=root / "addon")
-    o = lua.execute(WALK.replace("\nreturn out", RULE + "\nreturn out"))
-    return {k: int(o[k]) for k in WORK_KEYS}
+def _walk(addon_root):
+    lua = load(addon_root=addon_root)
+    return lua, lua.execute(WALK.replace("\nreturn out", RULE + "\nreturn out"))
 
 
 def main():
-    lua = load()
-    o = lua.execute(WALK.replace("\nreturn out", RULE + "\nreturn out"))
-    work_metrics = {k: int(o[k]) for k in WORK_KEYS}
+    lua, o = work_budget.compare_to_base(
+        "auction_counter", _walk, lambda result: {k: int(result[1][k]) for k in WORK_KEYS}
+    )
     # the window's keys and foot (WindowKeys.lua), the page the window shows
     lua.execute("WC.Window = {} "
                 "WC.FocusArt = { Sync = function() end } "
@@ -3966,13 +3964,6 @@ def main():
     raw = re.findall(r"\b(?:item|quest|npc) \d+", str(o["texts"]))
     if raw:
         problems.append("raw IDs shown: %s" % raw[:3])
-    work_budget.compare_to_base(
-        "auction_counter",
-        ["addon"],
-        _measure_counter_work,
-        head=work_metrics,
-        key_files=[Path(__file__), Path(work_budget.TOOLS) / "wowsim" / "market.py"],
-    )
     for p in problems:
         print("FAIL", p)
     if problems:

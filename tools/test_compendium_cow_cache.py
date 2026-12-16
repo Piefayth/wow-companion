@@ -291,13 +291,8 @@ def warm(chunks):
     print("Cold blocks", cold.eval("C.LoadLog.read.kept.blocks"), "SV constants and byte bound", budget(cold))
     sv = "HarvestChecklistDB="+literal(saved)+"\nHarvestDB.manifest="+literal(manifest)
     print("Checklist serialized bytes", len(literal(saved).encode()))
-    lua, warm_metrics = _warm_restore(chunks, sv, work_budget.ROOT / "addon")
-    work_budget.compare_to_base(
-        "compendium_cow_warm",
-        ["addon"],
-        lambda root: _warm_restore(chunks, sv, root / "addon")[1],
-        head=warm_metrics,
-        key_files=[Path(__file__), Path(work_budget.TOOLS) / "wowsim" / "compendium.py"],
+    lua, _ = work_budget.compare_to_base(
+        "compendium_cow_warm", lambda addon: _warm_restore(chunks, sv, addon), lambda result: result[1]
     )
     lua.execute("""
         local p=S.places["7:7"]
@@ -599,14 +594,7 @@ def scale(chunks):
         """)
         return {k: int(v) for k, v in metrics.items()}
 
-    scale_metrics = _scale_restore(work_budget.ROOT / "addon")
-    work_budget.compare_to_base(
-        "compendium_cow_scale",
-        ["addon"],
-        lambda root: _scale_restore(root / "addon"),
-        head=scale_metrics,
-        key_files=[Path(__file__), Path(work_budget.TOOLS) / "wowsim" / "compendium.py"],
-    )
+    work_budget.compare_to_base("compendium_cow_scale", _scale_restore)
     plus=world(SEED,[],start=False)
     plus.execute(sv+"""
         local d,M=HarvestDB,Harvest.Model

@@ -1006,66 +1006,10 @@ def _boot_real_packs(addon_root: Path) -> Any:
     return lua
 
 
-def _measure_nearest_work(root: Path) -> dict[str, int]:
-    lua = _boot_real_packs(root / "addon")
-    metrics = lua.execute(r"""
-        local C = HarvestChecklist
-        local S = C.BookStore
-        local nav = PROVIDED.nav
-        C_TooltipInfo.GetHyperlink = function() return nil end
-        HIDE = {}
-        local PLAYER_MAP, PLAYER_X, PLAYER_Y, PLAYER_FACTION = 1429, 0.415, 0.658, "Alliance"
-        C_Map.GetBestMapForUnit = function() return PLAYER_MAP end
-        C_Map.GetPlayerMapPosition = function(m)
-            if m == PLAYER_MAP then return { x = PLAYER_X, y = PLAYER_Y } end
-        end
-        C_Map.GetMapWorldSize = function() return 1000, 1000 end
-        C_Map.GetMapInfo = function(m) return { mapID = m, name = "Zone " .. tostring(m), mapType = 3, parentMapID = 1 } end
-        C.Map = function() return { w = 1000, h = 1000, cols = 250, rows = 250 } end
-        UnitFactionGroup = function() return PLAYER_FACTION, PLAYER_FACTION end
-        C.Game.PlayerFaction = function() return PLAYER_FACTION end
-        WC.Use = function(name) return PROVIDED[name] end
-        WC.Has = function(name, method) return PROVIDED[name] and (not method or PROVIDED[name][method] ~= nil) end
-        C.Read()
-        for i = 1, 200 do TICK(0.05, true); if C.Ready() and S.known() then break end end
-        S.sliceEnd = math.huge
-        for i = 1, 200 do
-            S.solve()
-            S.resolve()
-            TICK(0.05, true)
-            if S.claimsPlaced() then break end
-        end
-        local work, peak, total = {}, 0, 0
-        for _, k in ipairs({
-            "vendor", "repair", "mailbox", "bank", "flight", "innkeeper",
-            "auction", "stable", "class", "trainer",
-        }) do
-            local w0 = WORK_INSTRUCTIONS()
-            nav.nearest(k)
-            local w = WORK_INSTRUCTIONS() - w0
-            work[k] = w
-            peak = math.max(peak, w)
-            total = total + w
-        end
-        for _, line in ipairs({ 165, 356, 185 }) do
-            local w0 = WORK_INSTRUCTIONS()
-            nav.nearest("trainer", line)
-            local w = WORK_INSTRUCTIONS() - w0
-            work["trainer_" .. line] = w
-            peak = math.max(peak, w)
-            total = total + w
-        end
-        work.peak = peak
-        work.total = total
-        return work
-    """)
-    return {k: int(v) for k, v in metrics.items()}
-
-
-def run_real_packs_suite() -> tuple[dict[str, Any], dict[str, int]]:
+def run_real_packs_suite(addon_root: Path) -> tuple[dict[str, Any], dict[str, int]]:
     """Run real-pack characterization against shipped EGLink, DropTables,
     Baseline, Items, Professions, and Spells packs."""
-    lua = _boot_real_packs(ROOT / "addon")
+    lua = _boot_real_packs(addon_root)
 
     # Load src/mcp/live/place.lua helper to test MCP live place resolution
     place_helper = (ROOT / "src" / "mcp" / "live" / "place.lua").read_text(encoding="utf-8")
@@ -1785,14 +1729,7 @@ def main() -> None:
     t0 = time.perf_counter()
     fixture = run_fixture_suite()
     t1 = time.perf_counter()
-    packs, nearest_work = run_real_packs_suite()
-    work_budget.compare_to_base(
-        "compendium_nearest",
-        ["addon"],
-        _measure_nearest_work,
-        head=nearest_work,
-        key_files=[Path(__file__), Path(work_budget.TOOLS) / "wowsim" / "compendium.py"],
-    )
+    packs, _ = work_budget.compare_to_base("compendium_nearest", run_real_packs_suite, lambda result: result[1])
     t2 = time.perf_counter()
 
     actual = {

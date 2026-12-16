@@ -384,16 +384,8 @@ def test_m4_plan_determinism_and_bound_reuse():
     3) Reverse goalSrc sharing produces valid forward paths and arrival endpoints (T.Arrived).
     """
     import work_budget
-    from pathlib import Path
 
-    metrics = _run_m4_cases()
-    work_budget.compare_to_base(
-        "nav_stability_m4",
-        ["addon"],
-        lambda root: _run_m4_cases(root / "addon"),
-        head=metrics,
-        key_files=[Path(__file__), Path(work_budget.TOOLS) / "harness_arrow.py"],
-    )
+    work_budget.compare_to_base("nav_stability_m4", _run_m4_cases)
     print("ok   M4: WalkFrom boundOnly resume exactness, reverse goalSrc endpoints, sliced==unsliced determinism")
 
 
@@ -928,16 +920,8 @@ def _run_m10_cases(addon_root=None):
 def test_m10_exact_region_field_rfd_nstop_and_determinism():
     """Milestone 10: RFD threshold, VESSEL_SPEED=30 N-stop t11167/t11391, Moonglade n63, and exact sliced/unsliced determinism."""
     import work_budget
-    from pathlib import Path
 
-    metrics = _run_m10_cases()
-    work_budget.compare_to_base(
-        "nav_stability_m10",
-        ["addon"],
-        lambda root: _run_m10_cases(root / "addon"),
-        head=metrics,
-        key_files=[Path(__file__), Path(work_budget.TOOLS) / "harness_arrow.py"],
-    )
+    work_budget.compare_to_base("nav_stability_m10", _run_m10_cases)
     print("ok   M10: RFD threshold, t11167/t11391 VESSEL_SPEED=30, Moonglade n63, and exact sliced/unsliced determinism")
 
 
