@@ -81,6 +81,22 @@ def publications():
         assert(not I.itemWays(888000), "quest arrival must invalidate cached itemWays")
         I.itemWaySections = origSections
 
+        -- Nit 4: handle-specific TOOLTIP_DATA_UPDATE must invalidate cached itemWays referencing an NPC.
+        local origId = C.Game.CreatureIdentity
+        local npcName = "Initial Vendor"
+        C.Game.CreatureIdentity = function(id)
+            if id == 72 then return npcName, nil, 727272, true end
+            return origId(id)
+        end
+        sell(72, 101, 4)
+        assert(C.NpcName(72) == "Initial Vendor")
+        assert(ways(101)[1].rows[1].src == "npc:72")
+        assert(I.itemWays(101) ~= nil)
+        npcName = "Renamed Vendor"
+        C.NpcUpdate("TOOLTIP_DATA_UPDATE", 727272, false)
+        assert(not I.itemWays(101), "handle-specific NPC tooltip update must invalidate cached itemWays")
+        C.Game.CreatureIdentity = origId
+
         local tx=assert(C.journal.tx)
         local calls={}
         local observer=S.mount(function(kind)

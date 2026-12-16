@@ -27,6 +27,7 @@ local function queue(r)
 	if not r or waiting[r] then return end
 	waiting[r]=true
 	r.pending=(r.pending or 0)+1
+	index.changes=(index.changes or 0)+1
 	WC.Background(refresh)
 end
 -- Without a handle the game cannot identify a late tooltip. Keep only these
@@ -55,7 +56,10 @@ local function read(r)
 		r.prev,index.tail=index.tail,r
 	end
 	if index.head and not index.due then index.due=GetTime()+5; C_Timer.After(5,retry) end
-	if changed then r.version = (r.version or 0) + 1 end
+	if changed then
+		r.version = (r.version or 0) + 1
+		index.changes = (index.changes or 0) + 1
+	end
 	if seen and changed and state.changed then state.changed(r.id) end
 end
 local function record(id)
@@ -91,6 +95,7 @@ function C.NpcUpdate(event,arg,searching)
 		local h=R.TooltipUpdate(arg)
 		if h==true then
 			index.revision=index.revision+1
+			index.changes=(index.changes or 0)+1
 			if searching then C.NpcIndexReady() end
 			return
 		end
@@ -117,6 +122,8 @@ function C.NpcTitle(id) return record(id).title end
 -- how many times the game has said every tooltip it sent may have changed (a title read before then is
 -- read again when next asked)
 function C.NpcRevision() return index.revision end
+-- Any NPC tooltip invalidation or materialized change (global or handle/unit-specific).
+function C.NpcChangeRevision() return index.changes or 0 end
 -- Per-NPC monotonic version covering materialized tooltip changes, global
 -- tooltip invalidations, and queued handle/unit refreshes without reading.
 function C.NpcVersion(id)

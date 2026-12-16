@@ -175,6 +175,7 @@ function Recipe.itemWayShort(id)
 	local kinds = {}
 	for _, row in ipairs(Store.personalSources(id)) do
 		if row.type == "vendor" and row.offer then return "sold by a vendor", false end
+		if row.type == "trainer" and row.offer then return "taught by a trainer", false end
 		kinds[row.type] = true
 	end
 	for _, key in ipairs(ci and ci.loot or {}) do
@@ -190,6 +191,7 @@ function Recipe.itemWayShort(id)
 	end
 	if #Recipe.rewardQuests(id) > 0 then return "quest reward", false end
 	if kinds.vendor then return "seen at a vendor", false end
+	if kinds.trainer then return "seen at a trainer", false end
 	if kinds.made then return "you made it", false end
 	if kinds.variant or kinds.loot then return "looted", false end
 	if kinds.opened then return "you opened it", false end

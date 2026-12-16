@@ -103,6 +103,12 @@ function Store.vendors(id, visit)
 		visit(npc, Store.wareIn(e and e.vendor, id), v)
 	end
 end
+function Store.trainers(id, visit)
+	for npc, v in pairs(Store.observations(id).trainers or empty) do
+		local e = Store.book.npcs[npc]
+		visit(npc, Store.wareIn(e and e.trainer, id), v)
+	end
+end
 -- Join dated sightings to the tally for the same source. Only Loot owns the trials.
 function Store.personalSources(id)
 	local facts, rows, counted = Store.observations(id), {}, {}
@@ -126,6 +132,9 @@ function Store.personalSources(id)
 	end
 	Store.vendors(id, function(npc, offer, v)
 		add({type="vendor", npc=npc, offer=offer, at=v.t, standing=v.reaction, character=v.by})
+	end)
+	Store.trainers(id, function(npc, offer, v)
+		add({type="trainer", npc=npc, offer=offer, at=v.t, character=v.by})
 	end)
 	for quest, offers in pairs(facts.rewards or empty) do
 		for who, r in pairs(offers) do
@@ -1393,6 +1402,7 @@ L.reader("zones", { words = "Counting the zones",
 	work = function() return FX.countWork(spent, pace, Store.claimsDone) end })
 -- Publish provenance changes too: an identical spelling can newly be targetable.
 function Store.npcChanged(id)
+	Fmt.arrived("npcs", id)
 	local e=Store.entry("npc",id)
 	if not e then return end
 	Store.dirty("list", keyOf(e))

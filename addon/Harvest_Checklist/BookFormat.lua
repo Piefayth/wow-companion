@@ -42,7 +42,7 @@ Fmt.PENDING = "…"
 
 -- Pages and cached sections record wanted IDs; per-ID arrival sequence numbers invalidate only awaited caches.
 local arrivedSeq = 0
-local arrivedAt = { items = {}, quests = {} }
+local arrivedAt = { items = {}, quests = {}, npcs = {} }
 Fmt.wants = Fmt.wants or { items = {}, spells = {}, quests = {}, npcs = {} }
 local curWants = Fmt.wants
 Fmt.askedItems = curWants.items

@@ -363,6 +363,20 @@ def fishing_evidence_and_version_tokens():
             end
         end
         assert(foundTaught, "trainer-taught item must appear in Taught by via Book.items.trainers")
+        -- Nit 3: trainer-only item is included in personalSources, howDoorSection, and itemWayShort.
+        local tsrc = S.personalSources(77777)
+        assert(#tsrc == 1 and tsrc[1].type == "trainer" and tsrc[1].npc == 901 and tsrc[1].offer ~= nil)
+        local shortWay, unseen = R.itemWayShort(77777)
+        assert(shortWay == "taught by a trainer" and not unseen, tostring(shortWay))
+        local door = I.howDoorSection(77777, ways)
+        assert(door.rows[1].name:find("your journal", 1, true), door.rows[1].name)
+
+        -- Nit 8: pre-schema-27 shifted variant (nil suffix/bonus) witnesses sighting without rendering in Variants seen.
+        C.journal.fold({kind="variant", item=77778}, 200004)
+        assert(S.itemSeen(77778) and #S.personalSources(77778) == 1 and S.personalSources(77778)[1].type == "variant")
+        for _, sec in ipairs(I.craftSections(77778)) do
+            assert(sec.part ~= "variants-seen", "unidentified pre-schema-27 variant must not render in Variants seen")
+        end
 
         -- QuestRev, Gen, and Creatures.NpcVersion monotonic counters.
         local qRev0, gen0 = B.QuestRev(448), B.Gen()

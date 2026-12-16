@@ -102,14 +102,16 @@ function Item.craftSections(id)
 	if #where > 0 then out[#out + 1] = { part = "where-crafted", label = "Where crafted", right = tostring(#where), rows = where } end
 	local rows = {}
 	for k, v in pairs(facts.variants or {}) do
-		-- the link's bonus IDs: their count, then each
-		local bonus = {}
-		for b in tostring(v.bonus or ""):gmatch("%d+") do bonus[#bonus + 1] = b end
-		local link = ("item:%d::::::%s::::::%s"):format(id, v.suffix or "", #bonus > 0 and (#bonus .. ":" .. table.concat(bonus, ":")) or "")
-		local vname = R.ItemLinkName(link)
-		if not vname then Fmt.want("items", id); R.LoadItem(id) end
-		rows[#rows + 1] = { key = "variant:" .. k, name = vname or Fmt.PENDING, right = "",
-			cols = { tostring(v.n) }, link = { item = id } }
+		if v.suffix or v.bonus then
+			-- the link's bonus IDs: their count, then each
+			local bonus = {}
+			for b in tostring(v.bonus or ""):gmatch("%d+") do bonus[#bonus + 1] = b end
+			local link = ("item:%d::::::%s::::::%s"):format(id, v.suffix or "", #bonus > 0 and (#bonus .. ":" .. table.concat(bonus, ":")) or "")
+			local vname = R.ItemLinkName(link)
+			if not vname then Fmt.want("items", id); R.LoadItem(id) end
+			rows[#rows + 1] = { key = "variant:" .. k, name = vname or Fmt.PENDING, right = "",
+				cols = { tostring(v.n) }, link = { item = id } }
+		end
 	end
 	table.sort(rows, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
 	if #rows > 0 then out[#out + 1] = { part = "variants-seen", label = "Variants seen", right = "", rows = rows, cols = { "Seen" } } end
@@ -261,13 +263,13 @@ local function inputs(id)
 	local evidence = Recipe.itemFacts(id).evidence
 	local map = player()
 	local solves = Store.placeRevision()
-	local names = C.NpcRevision()
+	local names = C.NpcChangeRevision()
 	return function(result)
 		if gen ~= C.Book.Gen() or ready ~= C.Ready() or rev ~= C.Book.ItemRev(id) or loot ~= Src.Loot()
 			or lootRev ~= (loot and loot.revision) or generation ~= C.Claims.Generation()
 			or evidence ~= Recipe.itemFacts(id).evidence then return false end
 		if result then
-			if result.pendingPlace and solves ~= Store.placeRevision() or result.hasNpc and names ~= C.NpcRevision() then return false end
+			if result.pendingPlace and solves ~= Store.placeRevision() or result.hasNpc and names ~= C.NpcChangeRevision() then return false end
 			if result.hasThing then
 				local m = player()
 				return map == m
@@ -340,12 +342,6 @@ function Item.itemWaySections(id, pace)
 	end
 	local sells, teaches, ways = {}, {}, {}
 	local thingRow = P.thingRows(pace)
-	for npc in pairs(Store.observations(id).trainers or {}) do
-		local e = Store.book.npcs[npc]
-		if Store.wareIn(e and e.trainer, id) then
-			teaches[#teaches + 1] = thingRow({ npc = npc })
-		end
-	end
 	out.personal = Store.personalSources(id)
 	for _, r in ipairs(out.personal) do
 		if r.type == "vendor" and r.offer then
@@ -353,6 +349,8 @@ function Item.itemWaySections(id, pace)
 			local row = thingRow(r, cost)
 			row.src, row.cost = "npc:" .. r.npc, cost
 			sells[#sells + 1] = row
+		elseif r.type == "trainer" and r.offer then
+			teaches[#teaches + 1] = thingRow(r)
 		elseif r.loot then
 			local right = r.of and join(" ", r.group and "Group", ("%d of %d %s"):format(r.drops, r.of, r.denominator))
 			local row, src
