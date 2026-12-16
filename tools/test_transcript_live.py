@@ -8,6 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from wowsim.client import LuaPool
 from wowsim.window import AGENT, AGENT_GAME, JOBS_GAME, LINK, window
 
 
@@ -985,26 +986,34 @@ end
 
 def main():
     failed = 0
-    window().execute(INLAY)
-    got = window().execute(LIVE)
+    base_pool = LuaPool(window)
+    base_pool.checkout().execute(INLAY)
+    got = base_pool.checkout().execute(LIVE)
     want = "grew"
     if got != want:
         print("FAIL the work entry's line, as its doing grows: %r, wanted %r" % (got, want))
         failed += 1
     jobs = [JOBS_GAME] + [open(os.path.join(AGENT, name), encoding="utf-8").read() for name in ("JobsModel.lua", "Jobs.lua")]
     jobs.insert(1, open(os.path.join(LINK, "Strip.lua"), encoding="utf-8").read())
-    window(jobs).execute(REJOIN)
-    got = window(jobs).execute(HEARTBEAT)
+    jobs_pool = LuaPool(lambda: window(jobs))
+    jobs_pool.checkout().execute(REJOIN)
+    got = jobs_pool.checkout().execute(HEARTBEAT)
     if got != HEARTBEAT_WANT:
         print("FAIL a running job as the heartbeat comes and goes:\n%s\nwanted:\n%s" % (got, HEARTBEAT_WANT))
         failed += 1
     drawer = open(os.path.join(os.path.dirname(AGENT), "WowCompanion_Window", "Drawer.lua"), encoding="utf-8").read()
     menu = open(os.path.join(AGENT, "ConvMenu.lua"), encoding="utf-8").read()
-    window(jobs + [drawer, menu]).execute(DETAILS)
+    lua = jobs_pool.checkout()
+    lua.execute(drawer)
+    lua.execute(menu)
+    lua.execute(DETAILS)
     agent = open(os.path.join(AGENT, "Agent.lua"), encoding="utf-8").read()
+    agent_pool = LuaPool(lambda: window(jobs + [AGENT_GAME, agent]))
     for mouse in ("true", "false"):
         for case in (SWITCH, ATOMIC):
-            window(jobs + [AGENT_GAME, agent, "MOUSE=" + mouse]).execute(case)
+            lua = agent_pool.checkout()
+            lua.execute("MOUSE=" + mouse)
+            lua.execute(case)
     if failed:
         return 1
     print("transcript live: inlay crop and seam, fixed status, capped drawer, pooling, drafts, heartbeat, anchors, combat, mouse and controller passed")

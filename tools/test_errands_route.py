@@ -25,7 +25,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame
-from wowsim.market import CORE, ROOT, load_errands, load_errands_route as load
+from wowsim.client import LuaPool
+from wowsim.market import CORE, ROOT, load_errands, load_errands_route
+
+_ROUTE_POOL = LuaPool(load_errands_route)
+
+
+def load():
+    return _ROUTE_POOL.checkout()
 
 WALK = r"""
 TAB(PAGE)

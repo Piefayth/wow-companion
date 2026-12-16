@@ -102,51 +102,51 @@ class ThirdPartyCompatTests(unittest.TestCase):
 
     @unittest.skipUnless((WOW_ADDONS / "DungeonNav").is_dir(), "DungeonNav not installed locally")
     def test_dungeonnav_interactive(self):
-        sim = WoWSim(addon_root=WOW_ADDONS, addons=["DungeonNav"], enable_ui=True)
-        sim.boot()
-        self.assertTrue(_run_slash(sim.lua, "/dnav"))
-        sim.tick(0.1)
-        self.assertTrue(_click_matching(sim.lua, "Razorclaw the Butcher"))
-        sim.tick(0.05)
-        self.assertTrue(_click_matching(sim.lua, "3D"))
-        sim.tick(0.05)
-        self.assertEqual(sim.lua_errors, [])
+        with WoWSim(addon_root=WOW_ADDONS, addons=["DungeonNav"], enable_ui=True) as sim:
+            sim.boot()
+            self.assertTrue(_run_slash(sim.lua, "/dnav"))
+            sim.tick(0.1)
+            self.assertTrue(_click_matching(sim.lua, "Razorclaw the Butcher"))
+            sim.tick(0.05)
+            self.assertTrue(_click_matching(sim.lua, "3D"))
+            sim.tick(0.05)
+            self.assertEqual(sim.lua_errors, [])
 
     @unittest.skipUnless((WOW_ADDONS / "Polestar").is_dir(), "Polestar not installed locally")
     def test_polestar_all_addons_and_lod(self):
         ps = [n for n in sorted(discover_all_addons(WOW_ADDONS)) if n.startswith("Polestar")]
         self.assertGreaterEqual(len(ps), 3)
-        sim = WoWSim(addon_root=WOW_ADDONS, addons=ps, enable_ui=True)
-        sim.boot()
-        self.assertTrue(bool(sim.lua.eval("C_AddOns.LoadAddOn('Polestar_Nav_Kalimdor')")))
-        self.assertTrue(bool(sim.lua.eval("C_AddOns.LoadAddOn('Polestar_Guides_Horde')")))
-        sim.tick(0.1)
-        self.assertTrue(_click_matching(sim.lua, "Start guide"))
-        sim.tick(0.1)
-        self.assertEqual(sim.lua_errors, [])
+        with WoWSim(addon_root=WOW_ADDONS, addons=ps, enable_ui=True, reuse_base_vm=True) as sim:
+            sim.boot()
+            self.assertTrue(bool(sim.lua.eval("C_AddOns.LoadAddOn('Polestar_Nav_Kalimdor')")))
+            self.assertTrue(bool(sim.lua.eval("C_AddOns.LoadAddOn('Polestar_Guides_Horde')")))
+            sim.tick(0.1)
+            self.assertTrue(_click_matching(sim.lua, "Start guide"))
+            sim.tick(0.1)
+            self.assertEqual(sim.lua_errors, [])
 
-        sim2 = WoWSim(addon_root=WOW_ADDONS, addons=ps, enable_ui=True)
-        sim2.boot()
-        self.assertTrue(bool(sim2.lua.eval("C_AddOns.LoadAddOn('Polestar_Nav_Kalimdor')")))
-        self.assertTrue(bool(sim2.lua.eval("C_AddOns.LoadAddOn('Polestar_Guides_Horde')")))
-        sim2.tick(0.1)
-        self.assertTrue(_click_matching(sim2.lua, "Browse guides"))
-        sim2.tick(0.1)
-        self.assertEqual(sim2.lua_errors, [])
+            sim.reset_for_boot()
+            sim.boot()
+            self.assertTrue(bool(sim.lua.eval("C_AddOns.LoadAddOn('Polestar_Nav_Kalimdor')")))
+            self.assertTrue(bool(sim.lua.eval("C_AddOns.LoadAddOn('Polestar_Guides_Horde')")))
+            sim.tick(0.1)
+            self.assertTrue(_click_matching(sim.lua, "Browse guides"))
+            sim.tick(0.1)
+            self.assertEqual(sim.lua_errors, [])
 
     @unittest.skipUnless((WOW_ADDONS / "Auctionator").is_dir(), "Auctionator not installed locally")
     def test_auctionator_ah_tabs(self):
-        sim = WoWSim(addon_root=WOW_ADDONS, addons=["Auctionator"], enable_ui=True)
-        sim.boot()
-        sim.lua.execute("AuctionHouseFrame:Show()")
-        sim.fire_event("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", sim.lua.eval("Enum.PlayerInteractionType.Auctioneer"))
-        sim.fire_event("AUCTION_HOUSE_SHOW")
-        sim.tick(0.2)
-        self.assertEqual(sim.lua_errors, [])
-        for tab_name in ("Shopping", "Selling", "Cancelling"):
-            self.assertTrue(_click_matching(sim.lua, tab_name), f"Auctionator tab missing: {tab_name}")
-            sim.tick(0.05)
-        self.assertEqual(sim.lua_errors, [])
+        with WoWSim(addon_root=WOW_ADDONS, addons=["Auctionator"], enable_ui=True) as sim:
+            sim.boot()
+            sim.lua.execute("AuctionHouseFrame:Show()")
+            sim.fire_event("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", sim.lua.eval("Enum.PlayerInteractionType.Auctioneer"))
+            sim.fire_event("AUCTION_HOUSE_SHOW")
+            sim.tick(0.2)
+            self.assertEqual(sim.lua_errors, [])
+            for tab_name in ("Shopping", "Selling", "Cancelling"):
+                self.assertTrue(_click_matching(sim.lua, tab_name), f"Auctionator tab missing: {tab_name}")
+                sim.tick(0.05)
+            self.assertEqual(sim.lua_errors, [])
 
     @unittest.skipUnless((STAGED_ADDONS / "EllesmereAddOns").is_dir(), "EllesmereAddOns not staged locally")
     def test_ellesmere_ui_20_eager_and_lod_options(self):
@@ -154,49 +154,49 @@ class ThirdPartyCompatTests(unittest.TestCase):
         specs = discover_all_addons(root)
         eager = [n for n, sp in sorted(specs.items()) if not sp.load_on_demand]
         self.assertEqual(len(eager), 20)
-        sim = WoWSim(addon_root=root, addons=eager, enable_ui=True, blizzard_ui=True)
-        sim.boot()
-        for _ in range(4):
-            sim.tick(0.2)
-        self.assertEqual(sim.lua_errors, [])
-        sim.lua.execute("""
-            EllesmereUIDB = EllesmereUIDB or {}
-            EllesmereUIDB.setupWizardDone = true
-            EllesmereUI._setupWizardDue = nil
-            EllesmereUI._setupWizardActive = nil
-            SlashCmdList.EUIOPTIONS("")
-        """)
-        for _ in range(6):
-            sim.tick(0.05)
-        self.assertTrue(bool(sim.lua.eval("C_AddOns.IsAddOnLoaded('EllesmereUIOptions')")))
-        self.assertTrue(bool(sim.lua.eval("EllesmereUI:IsShown()")))
-        for label in ("Cooldown Manager", "Unit Frames"):
-            self.assertTrue(_click_matching(sim.lua, label), f"EllesmereUI sidebar item missing: {label}")
-            for _ in range(3):
+        with WoWSim(addon_root=root, addons=eager, enable_ui=True, blizzard_ui=True) as sim:
+            sim.boot()
+            for _ in range(4):
+                sim.tick(0.2)
+            self.assertEqual(sim.lua_errors, [])
+            sim.lua.execute("""
+                EllesmereUIDB = EllesmereUIDB or {}
+                EllesmereUIDB.setupWizardDone = true
+                EllesmereUI._setupWizardDue = nil
+                EllesmereUI._setupWizardActive = nil
+                SlashCmdList.EUIOPTIONS("")
+            """)
+            for _ in range(6):
                 sim.tick(0.05)
-            self.assertTrue(bool(sim.lua.eval("EllesmereUI:GetActivePage() ~= nil")))
-        self.assertEqual(sim.lua_errors, [])
+            self.assertTrue(bool(sim.lua.eval("C_AddOns.IsAddOnLoaded('EllesmereUIOptions')")))
+            self.assertTrue(bool(sim.lua.eval("EllesmereUI:IsShown()")))
+            for label in ("Cooldown Manager", "Unit Frames"):
+                self.assertTrue(_click_matching(sim.lua, label), f"EllesmereUI sidebar item missing: {label}")
+                for _ in range(3):
+                    sim.tick(0.05)
+                self.assertTrue(bool(sim.lua.eval("EllesmereUI:GetActivePage() ~= nil")))
+            self.assertEqual(sim.lua_errors, [])
 
     @unittest.skipUnless((STAGED_ADDONS / "ElvUI_Packaged").is_dir(), "ElvUI 16.04 not staged locally")
     def test_elvui_1604_forever_and_lod_options(self):
         root = STAGED_ADDONS / "ElvUI_Packaged"
-        sim = WoWSim(
+        with WoWSim(
             addon_root=root,
             addons=["ElvUI_Libraries", "ElvUI"],
             enable_ui=True,
             blizzard_ui=True,
-        )
-        sim.boot()
-        for _ in range(8):
-            sim.tick(0.2)
-        self.assertTrue(bool(sim.lua.eval("ElvUI and ElvUI[1] and ElvUI[1].Initialized")))
-        self.assertEqual(sim.lua_errors, [])
-        self.assertTrue(_run_slash(sim.lua, "/ec"))
-        for _ in range(5):
-            sim.tick(0.2)
-        self.assertTrue(bool(sim.lua.eval("C_AddOns.IsAddOnLoaded('ElvUI_Options')")))
-        self.assertTrue(bool(sim.lua.eval("ElvUI[1].Libs.AceConfigDialog.OpenFrames.ElvUI ~= nil")))
-        self.assertEqual(sim.lua_errors, [])
+        ) as sim:
+            sim.boot()
+            for _ in range(8):
+                sim.tick(0.2)
+            self.assertTrue(bool(sim.lua.eval("ElvUI and ElvUI[1] and ElvUI[1].Initialized")))
+            self.assertEqual(sim.lua_errors, [])
+            self.assertTrue(_run_slash(sim.lua, "/ec"))
+            for _ in range(5):
+                sim.tick(0.2)
+            self.assertTrue(bool(sim.lua.eval("C_AddOns.IsAddOnLoaded('ElvUI_Options')")))
+            self.assertTrue(bool(sim.lua.eval("ElvUI[1].Libs.AceConfigDialog.OpenFrames.ElvUI ~= nil")))
+            self.assertEqual(sim.lua_errors, [])
 
 
 if __name__ == "__main__":

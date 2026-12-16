@@ -1,6 +1,7 @@
 """Combat lockdown enforcement, RegisterStateDriver, hardware-event traps, real TaintAudit.lua, and draw-loop frame-leak sentinel."""
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -290,6 +291,16 @@ class SecurityEnforcer:
         self._sim: Any = None
         self.hw_violations: List[str] = []
 
+    def snapshot(self) -> Dict[str, Any]:
+        return {
+            "enforce_hardware_events": self.enforce_hardware_events,
+            "hw_violations": copy.deepcopy(self.hw_violations),
+        }
+
+    def restore(self, snap: Dict[str, Any]) -> None:
+        self.enforce_hardware_events = snap["enforce_hardware_events"]
+        self.hw_violations = copy.deepcopy(snap["hw_violations"])
+
     def py_callbacks(self) -> Dict[str, Any]:
         return {
             "check_hw_event": self.check_hardware_event,
@@ -367,8 +378,9 @@ class SecurityEnforcer:
 
 
 def run_security_audit(sim: Any) -> Dict[str, Any]:
-    """Boot a fresh client and exercise lockdown, hardware events, taint and drawing."""
-    sim.boot()
+    """Exercise lockdown, hardware events, taint and drawing (boots `sim` if not already booted)."""
+    if sim.lua is None:
+        sim.boot()
     sim.open_companion(tab="Compendium")
 
     # Track parented frame creations during steady draw/tick loop

@@ -1208,6 +1208,7 @@ def generate_storyboard(
     cols: int = 4,
     crop_window: bool = True,
     mutate_hook: Optional[Callable[[WoWSim, str], None]] = None,
+    sim: Optional[WoWSim] = None,
 ) -> StoryboardReport:
     """Boot real addons in `WoWSim(enable_ui=True)` and capture all `(screen, state)` pairs.
 
@@ -1218,6 +1219,7 @@ def generate_storyboard(
         window_size: `"small"`, `"medium"`, or `"large"`.
         mutate_hook: Optional `(sim, phase)` hook invoked at `"phase1_cold"` and `"phase2_populated"`
             (useful for deterministic A/B visual diff verification).
+        sim: Optional pre-booted connected `WoWSim(enable_ui=True)` to reuse.
     """
     t_start = time.perf_counter()
     out_path = Path(out_dir)
@@ -1228,15 +1230,19 @@ def generate_storyboard(
     if not wanted:
         raise ValueError(f"No storyboard (screen, state) entries matched filter {screens!r}")
 
-    sim = WoWSim(
-        screen_w=screen_w,
-        screen_h=screen_h,
-        mouse_mode=(mode.strip().lower() == "mouse"),
-        enable_ui=True,
-    )
-    sim.link.connect(pump=False)
-    boot_rep = sim.boot()
-    sim.link.connect(pump=True)
+    owned = sim is None
+    if owned:
+        sim = WoWSim(
+            screen_w=screen_w,
+            screen_h=screen_h,
+            mouse_mode=(mode.strip().lower() == "mouse"),
+            enable_ui=True,
+        )
+        sim.link.connect(pump=False)
+        boot_rep = sim.boot()
+        sim.link.connect(pump=True)
+    else:
+        boot_rep = sim.last_boot
     _configure_window(sim, window_size=window_size)
     boot_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
 
@@ -1418,8 +1424,10 @@ def generate_storyboard(
     passed = sum(1 for e in entries if e.status == "PASS")
     warned = sum(1 for e in entries if e.status == "WARN")
     failed = sum(1 for e in entries if e.status == "FAIL")
-    if boot_rep.lua_errors or boot_rep.wc_problems:
+    if boot_rep is not None and (boot_rep.lua_errors or boot_rep.wc_problems):
         failed += 1
+    if owned:
+        sim.close()
 
     total_wall_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
     sheet_path = out_path / "storyboard.png"
@@ -1788,10 +1796,13 @@ def _filmstrip_sell_items_async(
     out_dir: Union[str, Path],
     mode: str = "controller",
     window_size: str = "medium",
+    sim: Optional[WoWSim] = None,
 ) -> FilmstripReport:
     """Async filmstrip: Counter Sell opens while bag items are uncached -> wave 1 & 2 item info -> prices resolve."""
-    sim = WoWSim(mouse_mode=(mode.strip().lower() == "mouse"), enable_ui=True)
-    sim.boot()
+    owned = sim is None
+    if owned:
+        sim = WoWSim(mouse_mode=(mode.strip().lower() == "mouse"), enable_ui=True)
+        sim.boot()
     _configure_window(sim, window_size=window_size)
 
     # Register three uncached bag items (GetItemInfo returns nil until GET_ITEM_INFO_RECEIVED)
@@ -1853,19 +1864,26 @@ def _filmstrip_sell_items_async(
         FilmstripStep("wave2_all_cached", step_wave2, ticks=5, probe=probe_sell),
         FilmstripStep("prices_resolved", step_resolve_prices, ticks=14, probe=probe_sell),
     ]
-    return record_filmstrip(sim, steps, out_dir=out_dir, name="sell_items_async")
+    try:
+        return record_filmstrip(sim, steps, out_dir=out_dir, name="sell_items_async")
+    finally:
+        if owned:
+            sim.close()
 
 
 def _filmstrip_agent_panel_stream(
     out_dir: Union[str, Path],
     mode: str = "controller",
     window_size: str = "medium",
+    sim: Optional[WoWSim] = None,
 ) -> FilmstripReport:
     """Async filmstrip: Agent Chat -> FSB2 `panel_draft` live updates streaming revisions 1 -> 2 -> 3."""
-    sim = WoWSim(mouse_mode=(mode.strip().lower() == "mouse"), enable_ui=True)
-    sim.link.connect(pump=False)
-    sim.boot()
-    sim.link.connect(pump=True)
+    owned = sim is None
+    if owned:
+        sim = WoWSim(mouse_mode=(mode.strip().lower() == "mouse"), enable_ui=True)
+        sim.link.connect(pump=False)
+        sim.boot()
+        sim.link.connect(pump=True)
     _configure_window(sim, window_size=window_size)
     sim.lua.execute(_STORYBOARD_POPULATE_LUA, name="@fs_agent_seed.lua")
     _pump_harvest_read(sim)
@@ -1957,7 +1975,11 @@ def _filmstrip_agent_panel_stream(
         FilmstripStep("panel_draft_v2", step_draft_v2, ticks=10, probe=probe_panel),
         FilmstripStep("panel_draft_v3", step_draft_v3, ticks=10, probe=probe_panel),
     ]
-    return record_filmstrip(sim, steps, out_dir=out_dir, name="agent_panel_stream")
+    try:
+        return record_filmstrip(sim, steps, out_dir=out_dir, name="agent_panel_stream")
+    finally:
+        if owned:
+            sim.close()
 
 
 FILMSTRIP_SCENARIOS: Dict[str, Callable[..., FilmstripReport]] = {
@@ -1971,10 +1993,11 @@ def run_filmstrip(
     out_dir: Union[str, Path],
     mode: str = "controller",
     window_size: str = "medium",
+    sim: Optional[WoWSim] = None,
 ) -> FilmstripReport:
     """Run a built-in async state filmstrip scenario by name."""
     if scenario not in FILMSTRIP_SCENARIOS:
         raise KeyError(
             f"Unknown filmstrip scenario {scenario!r}; available: {', '.join(FILMSTRIP_SCENARIOS)}"
         )
-    return FILMSTRIP_SCENARIOS[scenario](out_dir=out_dir, mode=mode, window_size=window_size)
+    return FILMSTRIP_SCENARIOS[scenario](out_dir=out_dir, mode=mode, window_size=window_size, sim=sim)

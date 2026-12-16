@@ -93,9 +93,37 @@ class YieldSim(WoWSim):
 
 
 class ForcedYields(unittest.TestCase):
-    def test_detector(self):
-        sim = YieldSim()
+    @classmethod
+    def setUpClass(cls):
+        chunk, = inputs(71346, plant=True)
+        sv = 'HarvestDB={install="A",seq=1,chunks={[1]=[=[' + chunk + ']=]}}'
+        sim = cls._sim = YieldSim(enable_ui=True, saved_vars={"Harvest": sv})
         sim.boot()
+        assert sim.lua_errors == [], sim.lua_errors
+        guard_models(sim)
+        sim.lua.execute("""
+            C = HarvestChecklist
+            S = C.BookStore
+            function untilDone(done)
+                for n=1,10000 do
+                    if done() then return n end
+                    TICK(1/60,true)
+                    assert(not SIM_LUA_ERRORS[1],SIM_LUA_ERRORS[1])
+                    assert(not SIM_PROBLEMS[1],SIM_PROBLEMS[1])
+                end
+                error("work never finished")
+            end
+            untilDone(function() return C.Ready() and HarvestChecklistDB.checkpoint and S.mapsReady() end)
+        """)
+        sim.snapshot("ready")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._sim.close()
+
+    def test_detector(self):
+        sim = self._sim
+        sim.restore("ready")
         sim.lua.execute("""
             local function pause() coroutine.yield() end
             local function trap(fn)
@@ -114,28 +142,10 @@ class ForcedYields(unittest.TestCase):
         """)
 
     def test_jobs(self):
-        chunk, = inputs(71346, plant=True)
-        sv = 'HarvestDB={install="A",seq=1,chunks={[1]=[=[' + chunk + ']=]}}'
-        sim = YieldSim(enable_ui=True, saved_vars={"Harvest": sv})
-        sim.boot()
-        self.assertEqual(sim.lua_errors, [])
-        guard_models(sim)
+        sim = self._sim
+        sim.restore("ready")
         lua = sim.lua
         run = lua.execute
-        run("""
-            C = HarvestChecklist
-            S = C.BookStore
-            function untilDone(done)
-                for n=1,10000 do
-                    if done() then return n end
-                    TICK(1/60,true)
-                    assert(not SIM_LUA_ERRORS[1],SIM_LUA_ERRORS[1])
-                    assert(not SIM_PROBLEMS[1],SIM_PROBLEMS[1])
-                end
-                error("work never finished")
-            end
-            untilDone(function() return C.Ready() and HarvestChecklistDB.checkpoint and S.mapsReady() end)
-        """)
         sim.register_item(8170, "Rugged Leather", vendor_price=500)
         sim.register_item(14047, "Runecloth", vendor_price=400)
         lua.globals().compress = lambda s: zlib.compress(s.encode())

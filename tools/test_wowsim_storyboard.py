@@ -71,11 +71,17 @@ class TestStoryboardDiffAndFilmstrip(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls._tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls._tmp.name)
+        sim = cls._sim = WoWSim(screen_w=1280, screen_h=800, mouse_mode=False, enable_ui=True, reuse_base_vm=True)
+        sim.link.connect(pump=False)
+        sim.boot()
+        sim.link.connect(pump=True)
+        sim.snapshot("connected")
         cls.sb_dir = cls.root / "storyboard_full"
-        cls.sb_report = generate_storyboard(cls.sb_dir)
+        cls.sb_report = generate_storyboard(cls.sb_dir, sim=sim)
 
     @classmethod
     def tearDownClass(cls) -> None:
+        cls._sim.close()
         cls._tmp.cleanup()
 
     def test_full_storyboard_all_screens_and_states(self) -> None:
@@ -152,7 +158,8 @@ class TestStoryboardDiffAndFilmstrip(unittest.TestCase):
         # 2. Mutated real WorldState on a fast subset => changed flagged cleanly on mutated states only
         base_sub = self.root / "sub_before"
         mut_sub = self.root / "sub_after"
-        generate_storyboard(base_sub, screens=["errands:front", "counter:front"])
+        self._sim.restore("connected")
+        generate_storyboard(base_sub, screens=["errands:front", "counter:front"], sim=self._sim)
 
         def mutate_world(sim: WoWSim, phase: str) -> None:
             if phase == "phase2_populated":
@@ -168,7 +175,8 @@ class TestStoryboardDiffAndFilmstrip(unittest.TestCase):
                     """
                 )
 
-        generate_storyboard(mut_sub, screens=["errands:front", "counter:front"], mutate_hook=mutate_world)
+        self._sim.restore("connected")
+        generate_storyboard(mut_sub, screens=["errands:front", "counter:front"], mutate_hook=mutate_world, sim=self._sim)
 
         diff_out = self.root / "diff_mutated"
         mut = diff_storyboards(base_sub, mut_sub, diff_out)
@@ -202,7 +210,9 @@ class TestStoryboardDiffAndFilmstrip(unittest.TestCase):
 
     def test_async_filmstrip_sell_items_progression(self) -> None:
         fs_dir = self.root / "filmstrip_sell"
-        rep = run_filmstrip("sell_items_async", out_dir=fs_dir)
+        self._sim.reset_for_boot()
+        self._sim.boot()
+        rep = run_filmstrip("sell_items_async", out_dir=fs_dir, sim=self._sim)
         self.assertTrue(rep.ok, f"sell_items_async failed: {[f for f in rep.frames if f.status == 'FAIL']}")
         self.assertEqual(rep.total_frames, 4)
         self.assertEqual(rep.unique_frames, 4)
@@ -232,7 +242,8 @@ class TestStoryboardDiffAndFilmstrip(unittest.TestCase):
 
     def test_async_filmstrip_agent_panel_stream(self) -> None:
         fs_dir = self.root / "filmstrip_panel"
-        rep = run_filmstrip("agent_panel_stream", out_dir=fs_dir)
+        self._sim.restore("connected")
+        rep = run_filmstrip("agent_panel_stream", out_dir=fs_dir, sim=self._sim)
         self.assertTrue(rep.ok, f"agent_panel_stream failed: {[f for f in rep.frames if f.status == 'FAIL']}")
         self.assertEqual(rep.total_frames, 4)
         self.assertEqual(rep.unique_frames, 4)
