@@ -21,8 +21,9 @@ def trade_world():
     lua.execute("""
         local function noop() end
         local function yes() return true end
-        WC={Trade={Coins=tostring},Market={Open=function() return "Horde" end, OnOwnTrades=noop},
-            Pressing=yes, AgentCode=function() return SECRET or AGENT end, Send=noop, Say=noop}
+        WC={Trade={Coins=tostring},Market={Open=function() return HOUSE_OPEN end},
+            Send=noop, Say=noop}
+        HOUSE_OPEN = "Horde"
         local waiting={}
         function WC.Held() return COMBAT or SECRET end
         function WC.AfterCombat(fn, held)
@@ -35,18 +36,29 @@ def trade_world():
             for _,fn in ipairs(list) do fn() end
         end
         WowCompanionMarketDB={}
-        Enum={AuctionStatus={Active=1,Sold=2}}
+        Enum={AuctionStatus={Active=1,Sold=2},AuctionHouseSortOrder={Price=0,Name=1}}
         time=function() return 1000 end
+        date=function() return "12-16 12:00:00" end
         GetTime=time
         UnitName=function() return "Seller" end
         UnitGUID=UnitName
+        UnitFactionGroup=function() return "Horde" end
         GetMoney=function() return 500 end
-        C_Item={GetItemInfo=function() return "Leather", "item:1" end}
+        C_Item={GetItemInfo=function() return "Leather", "item:1" end, DoesItemExistByID=yes}
+        Item={CreateFromItemID=function() return {ContinueOnItemLoad=function(_,fn) fn() end} end}
         InCombatLockdown=function() return COMBAT end
         timers={}
-        C_Timer={After=function(_,fn) timers[#timers+1]=fn end}
+        local delays={}
+        C_Timer={After=function(s,fn) delays[fn]=s timers[#timers+1]=fn end}
         function CreateFrame()
             return {RegisterEvent=noop,SetScript=function(_,k,fn) if k=="OnEvent" then event=fn end end}
+        end
+        function runTimers(delay)
+            local list = timers
+            timers = {}
+            for _,fn in ipairs(list) do
+                if delays[fn]==(delay or 0) then fn() else timers[#timers+1]=fn end
+            end
         end
         function row(status,n)
             return {status=status,quantity=n,itemLink="item:1",itemKey={itemID=1},auctionID=20,buyoutAmount=100}
@@ -55,7 +67,8 @@ def trade_world():
         function partial() rows={row(1,1), row(2,1)} end
         function sold() rows={row(2,2)} end
         queries, bids, returns = 0, 0, 0
-        C_AuctionHouse={IsThrottledMessageSystemReady=yes,
+        searchCalls, books, AH_READY = {}, {}, true
+        C_AuctionHouse={IsThrottledMessageSystemReady=function() return AH_READY end,
             QueryOwnedAuctions=function() queries=queries+1 end, QueryBids=function() bids=bids+1 end,
             HasFullOwnedAuctionResults=function() assert(not HIDDEN) return not PARTIAL end,
             GetNumOwnedAuctions=function() return #rows end,
@@ -63,11 +76,31 @@ def trade_world():
             CanCancelAuction=yes,GetCancelCost=function() return 5 end,
             CancelAuction=function(id) cancelled=id end, GetNumBids=function() return 0 end, HasFullBidResults=yes,
             MakeItemKey=function(id) return {itemID=id} end,GetItemKeyInfo=function() return {isCommodity=true} end,
+            HasSearchResults=function() return false end,
+            SendSearchQuery=function(k) searchCalls[#searchCalls+1]=k.itemID end,
+            GetCommoditySearchResultsQuantity=function(id)
+                local b = books[id] or {}
+                local n = 0
+                for _, r in ipairs(b) do n = n + r[2] end
+                return n
+            end,
+            GetNumCommoditySearchResults=function(id) return #(books[id] or {}) end,
+            GetCommoditySearchResultInfo=function(id, i)
+                local r = books[id][i]
+                return {unitPrice=r[1], quantity=r[2], numOwnerItems=0}
+            end,
+            HasFullCommoditySearchResults=yes,
             StartCommoditiesPurchase=noop,GetQuoteDurationRemaining=function() return 4 end,
             ConfirmCommoditiesPurchase=function() confirmed=true end,
             CancelCommoditiesPurchase=function() returns=returns+1 end}
     """)
-    market = lua.table(Wrap=lua.eval("function(api) return api end"))
+    luagame.gate(lua)
+    lua.execute("""
+        local agent=WC.AgentCode
+        WC.AgentCode=function() return SECRET or AGENT or agent() end
+        WC.Pressing=function() return true end
+    """)
+    market = lua.table(Wrap=lua.eval("function(api) return api end"), OnOwnTrades=lambda fn: None)
     for name in ("HouseQueue", "ReadModel", "PostModel", "PurchaseModel", "Trade"):
         lua.execute((Path(__file__).resolve().parents[1] / f"addon/WowCompanion_Market/{name}.lua").read_text(), "Market", market)
     return lua
@@ -347,8 +380,267 @@ def trade():
     """)
 
 
+def market_search():
+    trade_world().execute("""
+        local M, T = WC.Market, WC.Trade
+        assert(M.SearchBridge == nil)
+        -- Before AUCTION_HOUSE_SHOW (closed): refuses cleanly and calls onAnswer with reason="closed"
+        local closedAns, closedWhy
+        local ok, why = M.Search({ 2589, 2318 }, function(res, err) closedAns, closedWhy = res, err end)
+        assert(not ok and closedWhy == why and closedAns[2589].reason == "closed" and closedAns[2318].reason == "closed")
+        assert(#searchCalls == 0)
+
+        -- Invalid arguments and empty list
+        local badAns, badWhy
+        ok, why = M.Search("not-a-list", function(res, err) badAns, badWhy = res, err end)
+        assert(not ok and badAns == nil and badWhy == why)
+        ok, why = M.Search({ 2589, -3 })
+        assert(not ok)
+        local emptyAns
+        ok = M.Search({}, function(res) emptyAns = res end)
+        assert(ok and type(emptyAns) == "table" and next(emptyAns) == nil)
+
+        -- Open house and drain initial owned/bids queries
+        event(nil, "AUCTION_HOUSE_SHOW")
+        event(nil, "OWNED_AUCTIONS_UPDATED")
+        event(nil, "BIDS_UPDATED")
+        assert(T.Ready())
+
+        -- Combat refusal
+        COMBAT = true
+        local combatAns
+        ok = M.Search({ 2589 }, function(res) combatAns = res end)
+        assert(not ok and not combatAns and #searchCalls == 0)
+        COMBAT = false
+        resume()
+        assert(combatAns[2589].reason == "combat")
+
+        -- Agent code enqueues deduplicated list: ZERO synchronous C_AuctionHouse sends!
+        books[2589] = { { 120, 40 }, { 150, 20 } }
+        books[2318] = { { 350, 10 } }
+        local gotAns, gotErr, cbAgent
+        local agentSearch = assert(loadstring([[
+            local set = ...
+            return WC.Market.Search({ 2589, 2318, 2589 }, function(res, err)
+                set(res, err, WC.AgentCode())
+                -- Direct Trade queries remain refused inside the agent callback.
+                WC.Trade.AskOwned()
+            end)
+        ]], WC.AGENT_CHUNK .. "search"))
+        ok = WC.AsAgent(agentSearch, function(res, err, inAgent)
+            gotAns, gotErr, cbAgent = res, err, inAgent
+        end)
+        assert(ok and #searchCalls == 0, "Search must never send synchronously during agent call")
+        assert(M.Searching(2589) and M.Searching(2318))
+        runTimers()
+        assert(#searchCalls == 1 and searchCalls[1] == 2589)
+
+        -- A player press / owned refresh takes priority before item 2!
+        local ownedBefore = queries
+        T.AskOwned()
+        assert(queries == ownedBefore, "owned waits behind in-flight item 1")
+        event(nil, "COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+        assert(queries == ownedBefore + 1 and #searchCalls == 1, "owned runs ahead of search item 2")
+        event(nil, "OWNED_AUCTIONS_UPDATED")
+        runTimers()
+        assert(#searchCalls == 2 and searchCalls[2] == 2318, "item 2 runs after owned settles")
+        assert(gotAns == nil, "onAnswer waits until every item settles")
+
+        event(nil, "COMMODITY_SEARCH_RESULTS_UPDATED", 2318)
+        assert(gotAns == nil, "delivery happens in isolated timer turn, never inside OnEvent")
+        runTimers()
+        assert(gotAns and not gotErr and cbAgent == true, "onAnswer delivered in agent context")
+        assert(queries == ownedBefore + 1, "T.AskOwned inside agent callback was refused")
+        assert(gotAns[2589].ok and gotAns[2589].lowest == 120 and gotAns[2589].listed == 60 and gotAns[2589].full)
+        assert(gotAns[2318].ok and gotAns[2318].lowest == 350 and gotAns[2318].listed == 10 and gotAns[2318].full)
+        assert(not M.Searching(2589) and not M.Searching(2318) and T.Ready())
+
+        -- Throttle drop -> reason == "dropped"; AH error -> reason == "failed"
+        searchCalls = {}
+        local errAns
+        M.Search({ 2589, 2318 }, function(res) errAns = res end)
+        runTimers()
+        assert(#searchCalls == 1 and searchCalls[1] == 2589)
+        event(nil, "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+        runTimers()
+        assert(#searchCalls == 2 and searchCalls[2] == 2318)
+        event(nil, "AUCTION_HOUSE_SHOW_ERROR", 4)
+        runTimers()
+        assert(errAns and errAns[2589].ok == false and errAns[2589].reason == "dropped")
+        assert(errAns[2318].ok == false and errAns[2318].reason == "failed")
+
+        -- House closes mid-search: item 1 keeps its answer, remaining items get reason="closed"
+        searchCalls = {}
+        local closeAns, closeErr
+        M.Search({ 2589, 2318, 4306 }, function(res, err) closeAns, closeErr = res, err end)
+        runTimers()
+        event(nil, "COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+        runTimers()
+        assert(#searchCalls == 2 and searchCalls[2] == 2318)
+        HOUSE_OPEN = nil
+        event(nil, "AUCTION_HOUSE_CLOSED")
+        runTimers()
+        assert(closeAns and closeErr and closeAns[2589].ok and closeAns[2589].lowest == 120)
+        assert(closeAns[2318].ok == false and closeAns[2318].reason == "closed")
+        assert(closeAns[4306].ok == false and closeAns[4306].reason == "closed")
+        assert(not M.Searching())
+    """)
+
+
+def market_admission():
+    cases = {
+        "held book": """
+            T.LookItem(2589, function(l) assert(l) end)
+            event(nil, "COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+            assert(T.FreshItem(2589))
+            local release = T.Hold()
+            start()
+            assert(T.FreshItem(2589) and not T.LookingItem(2589))
+            release()
+            assert(#searchCalls == 2)
+        """,
+        "player browse": """
+            AH_READY=false
+            C_AuctionHouse.GetItemKeyInfo=function() return {isEquipment=true} end
+            local player
+            C_AuctionHouse.SendBrowseQuery=function(q) player=q.searchString end
+            T.Browse({words="player"}, function(why) assert(not why) end)
+            start()
+            AH_READY=true
+            event(nil,"AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+            assert(player=="player")
+        """,
+        "quote between presses": """
+            T.Buy(2,2,nil,nil,true,nil,"keyboard")
+            event(nil,"COMMODITY_PRICE_UPDATED",50,100)
+            assert(T.Pending())
+            start()
+            assert(#searchCalls==0 and T.Pending())
+        """,
+        "silence": """
+            start()
+            assert(#searchCalls==1)
+            runTimers(WC.ReadModel.ANSWER)
+            runTimers()
+            assert(answer[2589].reason=="unanswered" and answer[2318].reason=="unsent")
+            assert(answer[4306].reason=="unsent" and not T.Ready())
+            event(nil,"COMMODITY_SEARCH_RESULTS_UPDATED",2589)
+            assert(T.Ready() and #searchCalls==1)
+        """,
+        "no dispatch": """
+            AH_READY=false
+            start()
+            runTimers(WC.ReadModel.WAIT)
+            runTimers()
+            assert(answer[2589].reason=="unsent" and #searchCalls==0)
+        """,
+        "item load": """
+            C_Item.DoesItemExistByID=function() return true end
+            Item={CreateFromItemID=function() return {ContinueOnItemLoad=function(_,fn) late=fn end} end}
+            start()
+            runTimers(WC.ReadModel.WAIT)
+            runTimers()
+            late()
+            assert(answer[2589].reason=="unsent" and #searchCalls==0)
+            assert(T.FailedItem(2589), "another draw would retry the stalled load")
+        """,
+        "prepare throws": """
+            C_AuctionHouse.MakeItemKey=error
+            start({2589})
+            runTimers()
+            assert(answer[2589].reason=="failed" and not M.Searching())
+        """,
+        "unavailable item": """
+            C_Item.DoesItemExistByID=function() return false end
+            start({2589})
+            runTimers()
+            assert(answer[2589].reason=="failed" and #searchCalls==0)
+            assert(T.FailedItem(2589), "another draw would retry preparation")
+        """,
+        "failed preparation during a hold": """
+            T.LookItem(2589, function(l) assert(l) end)
+            event(nil,"COMMODITY_SEARCH_RESULTS_UPDATED",2589)
+            local release = T.Hold()
+            C_Item.DoesItemExistByID=error
+            start({2589})
+            runTimers()
+            assert(answer[2589].reason=="failed" and T.FreshItem(2589))
+            release()
+        """,
+        "key info throws": """
+            C_AuctionHouse.GetItemKeyInfo=error
+            start({2589})
+            runTimers()
+            assert(answer[2589].reason=="failed" and not T.LookingItem(2589))
+        """,
+        "loading throws": """
+            C_Item.DoesItemExistByID=error
+            start({2589})
+            runTimers()
+            assert(answer[2589].reason=="failed" and not T.LookingItem(2589))
+        """,
+        "combat continuation": """
+            start()
+            COMBAT=true
+            C_AuctionHouse.GetItemKeyInfo=function() prepared=true return {isCommodity=true} end
+            event(nil,"COMMODITY_SEARCH_RESULTS_UPDATED",2589)
+            runTimers()
+            assert(not prepared and #searchCalls==1)
+            COMBAT=false
+            resume()
+            assert(#searchCalls==2)
+        """,
+        "combat delivery": """
+            start({2589})
+            event(nil,"COMMODITY_SEARCH_RESULTS_UPDATED",2589)
+            COMBAT=true
+            runTimers()
+            assert(not answer)
+            COMBAT=false
+            resume()
+            assert(answer[2589].ok)
+        """,
+        "continuation turn": """
+            start()
+            event(nil,"COMMODITY_SEARCH_RESULTS_UPDATED",2589)
+            assert(#searchCalls==1)
+            runTimers()
+            assert(#searchCalls==2)
+        """,
+        "single flight": """
+            start()
+            assert(not M.Search({2589, 2318}))
+            assert(not M.Search({4306}))
+        """,
+        "sparse input": """
+            assert(not M.Search({[2]=2589}))
+            assert(not M.Search({bad=1}))
+        """,
+    }
+    failures = []
+    for label, code in cases.items():
+        lua = trade_world()
+        try:
+            lua.execute("""
+                local M,T=WC.Market,WC.Trade
+                event(nil,"AUCTION_HOUSE_SHOW")
+                event(nil,"OWNED_AUCTIONS_UPDATED")
+                event(nil,"BIDS_UPDATED")
+                local answer
+                local function start(ids)
+                    assert(M.Search(ids or {2589,2318,4306},function(a) answer=a end))
+                    runTimers()
+                end
+            """ + code)
+        except Exception as exc:
+            failures.append(f"{label} {str(exc).splitlines()[0]}")
+    assert not failures, "\n".join(failures)
+
+
 def main():
+    market_admission()
     trade()
+    market_search()
     order().execute("""
         M.Buy(2672, 2, nil, nil, true, 100, 12)
         assert(G.queue.Out("press") == M.Pending())

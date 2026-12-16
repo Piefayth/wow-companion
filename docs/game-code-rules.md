@@ -179,14 +179,16 @@ refused, so circle is bound the same way (measured 2026-11-27).
   2026-11-10: the game had run since 01:20, the file was added at 03:10).
 - Agent Lua runs out of combat and out of the game's restrictions, which outlast a fight with secret values (sent then, it waits; a read is told WAITING at once) in a sandbox that refuses a short list by name
   (deleting items, sending chat, trading, gold, leaving groups, the auction house's actions and
-  queries: a browse sent from agent code was never answered and held the house's message throttle
-  until the game was quit, while addon code's was answered, 2026-12-05; and every door to the real
-  environment, a global by name or code from text: getfenv, GetCurrentEnvironment, getglobal,
+  queries, and known ways to obtain
+  the real environment, a global by name or code from text including getfenv, GetCurrentEnvironment, getglobal,
   loadstring...). Our own acts and queries are refused where they act, never by name: a post, a bid,
   a buy, a cancel, a scan, a mail sent, returned or deleted and a COD paid do nothing outside a
-  press of the player's (`WC.Press`, `WC.Pressing`: a macro's press, a tool page's), and a query of
-  the house refuses agent code (`WC.AgentCode`), whatever table or name reached them (Core's gate,
-  Engine.lua); agent code offers a press as a button's macro and asks for a look with `strip --look`.
+  player press (`WC.Press`, `WC.Pressing`). Direct house queries refuse calls while
+  `WC.AgentCode()` is true. A direct agent browse went unanswered and held the throttle
+  until client exit (2026-12-05). Agent code can enqueue a look with `WC.Market.Search`.
+  Market's queue sends on its own turn. All three commodity searches answered, the
+  throttle recovered each time and no related taint was logged (2026-12-16).
+  The strip can also ask with `strip --look`.
   An action Blizzard
   refuses is recorded with its stack (blocked notices). `PlaceAction` was measured clean.
   Agent code makes plain widget types only (secure templates on them allowed): the sandbox
