@@ -286,21 +286,27 @@ function Item.itemWays(id)
 		Fmt.include(w.wants)
 		return w.sections
 	end
+	if Store.reuse(reader or "item", slot, Store.RANK.item, w) then
+		Store.wake()
+		return
+	end
 	local unchanged, made, wants, since = inputs(id), nil, { items = {}, spells = {}, quests = {}, npcs = {} }, Fmt.arrivalSeq()
 	local function valid() return Fmt.current(wants, since) and unchanged(made) end
 	local function publish()
 		w.sections, w.valid, w.wants = made or {}, valid, wants
 		Store.dirty("list")
 	end
-	local job = Store.want(reader or "item", slot, Store.RANK.item, function()
+	local job, created = Store.want(reader or "item", slot, Store.RANK.item, function()
 		since = Fmt.arrivalSeq()
 		local sections = Item.itemWaySections(id, Store.pace)
 		sections.by = Item.waySources(sections)
 		made = sections
 		return publish
 	end, w, nil, valid)
-	job.wants = wants
-	job.onError = job.onError or publish
+	if created then
+		job.wants = wants
+		job.onError = publish
+	end
 	Store.wake()
 end
 Store.registerLoader("ways", { words = "Finding where it comes from",

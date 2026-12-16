@@ -387,9 +387,17 @@ local function advance(stop,j)
 	if j.askers.saved then resumeSpot() end
 	return true
 end
+function Store.reuse(asker,slot,tier,id,id2)
+	local j = jobs[slot]
+	if j and j.id == id and j.id2 == id2 and (not j.valid or j.valid()) then
+		attach(asker,j,tier)
+		return j
+	end
+end
 function Store.want(asker,slot,tier,make,id,id2,valid)
 	local j = jobs[slot]
-	if not j or j.id ~= id or j.id2 ~= id2 or j.valid and not j.valid() then
+	local created = not j or j.id ~= id or j.id2 ~= id2 or j.valid and not j.valid()
+	if created then
 		if j then
 			WC.Schedule(j,nil)
 			stats.cancelled = stats.cancelled+1
@@ -399,7 +407,7 @@ function Store.want(asker,slot,tier,make,id,id2,valid)
 		jobs[slot] = j
 	end
 	attach(asker,j,tier)
-	return j
+	return j, created
 end
 function Store.pending(slot) return jobs[slot] ~= nil end
 function Store.eachJob(asker,visit)

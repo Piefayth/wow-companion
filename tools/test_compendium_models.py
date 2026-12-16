@@ -42,6 +42,45 @@ def publications():
         assert(B.ItemRev(99)>rev and not I.itemWays(99))
         assert(#ways(99)==0 and ways(100)[1].rows[1].src=="npc:70")
 
+        -- Re-entering Item.itemWays while ways:<id> is in flight must not clobber job.wants
+        -- or lose awaited item/quest arrivals recorded on later slices.
+        local origSections = I.itemWaySections
+        local awaitedItem, awaitedQuest = 888001, 888002
+        I.itemWaySections = function(id, pace)
+            coroutine.yield()
+            C.BookFormat.want("items", awaitedItem)
+            C.BookFormat.want("quests", awaitedQuest)
+            return { { label = "Placeholder", rows = {} } }
+        end
+        assert(not I.itemWays(888000))
+        local job1 = assert(S.jobs["ways:888000"])
+        local wants1 = assert(job1.wants)
+        -- First slice yields mid-way; a repaint calls itemWays again before completion.
+        WC.Step(job1, math.huge)
+        assert(S.jobs["ways:888000"] == job1)
+        assert(not I.itemWays(888000))
+        assert(job1.wants == wants1, "reused ways job must keep its original wants table")
+        -- Finish remaining slice so awaitedItem/awaitedQuest are recorded on the job's wants.
+        while S.jobs["ways:888000"] do WC.Step(S.jobs["ways:888000"], math.huge) end
+        I.itemWaySections = origSections
+        assert(I.itemWays(888000) ~= nil)
+        C.BookFormat.arrived("items", awaitedItem)
+        assert(not I.itemWays(888000), "item arrival must invalidate cached itemWays after reused in-flight job")
+        -- Also check quest arrival invalidation when itemWays is called twice before slice 1 runs.
+        I.itemWaySections = function(id, pace)
+            C.BookFormat.want("quests", awaitedQuest)
+            return { { label = "Placeholder", rows = {} } }
+        end
+        local job2 = assert(S.jobs["ways:888000"])
+        local wants2 = assert(job2.wants)
+        assert(not I.itemWays(888000))
+        assert(S.jobs["ways:888000"] == job2 and job2.wants == wants2)
+        while S.jobs["ways:888000"] do WC.Step(S.jobs["ways:888000"], math.huge) end
+        assert(I.itemWays(888000) ~= nil)
+        C.BookFormat.arrived("quests", awaitedQuest)
+        assert(not I.itemWays(888000), "quest arrival must invalidate cached itemWays")
+        I.itemWaySections = origSections
+
         local tx=assert(C.journal.tx)
         local calls={}
         local observer=S.mount(function(kind)
