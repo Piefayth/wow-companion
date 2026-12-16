@@ -692,8 +692,8 @@ local function auctionRule()
 	return db.auction
 end
 
--- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "bf309e1f3bb4e86088c5eaf5f32587f26d427061002dd0d23e521a637322d438"
+-- Sales.lua carries the decoder's pattern for item ID, units and optional lowest unit buyout.
+local CATALOGUE_ROW = "^(%d+)\t(%d+)\t(%d*)$"
 WC.Market = {
 	OnOwnTrades = function(fn) session.ownTrades = fn end,
 	MIN_DAYS = 1,
@@ -754,17 +754,22 @@ WC.Market = {
 		if best then open(best.items) end
 		return best
 	end,
-	-- A seed lives only in its snapshot. A local scan never inherits its listings.
 	CatalogueView = historyOf,
+	CatalogueWriter = function()
+		return CATALOGUE_ROW, function(item)
+			return table.concat({item.id, item.up, item.low and ("%.17g"):format(item.low) or ""}, "\t")
+		end
+	end,
+	-- A local scan never inherits a snapshot's stock.
 	CatalogueSeed = function(h, scan)
 		local a = api(h)
-		if a and a.scan == scan and a.catalogue and a.catalogue.format == CATALOGUE_FORMAT then return a.catalogue end
+		if a and a.scan == scan and a.catalogue and a.catalogue.format == CATALOGUE_ROW then return a.catalogue end
 	end,
 	CatalogueBlock = function(h, bytes, stop)
 		local rows = {}
 		local view = historyOf(h)
 		for line in inflate(bytes):gmatch("[^\n]+") do
-			local id, up, low = line:match("^(%d+)\t(%d+)\t(%d*)$")
+			local id, up, low = line:match(CATALOGUE_ROW)
 			id = assert(tonumber(id))
 			if stop and debugprofilestop() >= stop then stop = coroutine.yield() end
 			local ev = view and evidence(view, id)
