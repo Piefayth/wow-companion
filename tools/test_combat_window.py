@@ -968,7 +968,7 @@ assert(WC.Transcript.CopyText == nil and WC.Transcript.LastMessage == nil and WC
 win:Hide()
 local reads = BIND_READS
 FIRE("UPDATE_BINDINGS")
-assert(not driver.repeatInput and not wkK.legendTimer and BIND_READS == reads)
+assert(not WC.Kept("Background").repeatInput and not wkK.legendTimer and BIND_READS == reads)
 return "ok"
 """
 
