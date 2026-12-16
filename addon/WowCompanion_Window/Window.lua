@@ -479,7 +479,7 @@ local function buildTabs(frame)
 		local chat
 		for i, tab in ipairs(frame.Tabs) do
 			local name = names[i]
-			tab.Text:SetText(name)
+			tab.Text:SetText(names[i])
 			tab.keyNext:SetShown(i == #names)
 			tab:SetAttribute("tab", name)
 			frame:SetAttribute("combat_" .. name, tabOpts[name].combat == true)
