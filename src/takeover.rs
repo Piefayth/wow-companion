@@ -47,7 +47,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         thread::Builder::new().name(name.into()).spawn(work)
             .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
     })?;
-    if !agents { crate::channel::release("usage"); }
+    if !agents { crate::channel::release("usage", crate::channel::Delivery::Wake); }
     // after the stream and the sender, the two carriers it feeds
     if agents && let Err(err) = crate::turn::draft::watch() {
         post(&addons, Line::new("", "error", &format!("Panels will not reach the game: {err}")));

@@ -1,7 +1,7 @@
 //! Run the sender and writer against simulated external operations. Record
 //! whole snapshots, actual bell changes and read opportunities for Link replay.
 
-use super::{deliver_batch, Pending};
+use super::{deliver_batch, Delivery, Pending};
 use crate::session::Fact;
 use crate::bells::{SETS, SLOTS};
 use crate::inbox::{self, Io as InboxIo, Writes};
@@ -285,11 +285,24 @@ impl World {
         let body = if self.panel_closed { serde_json::Value::Null }
             else { serde_json::json!({ "title": format!("p{id}"), "to": format!("item:{id}") }) };
         let msg = crate::turn::draft::held(PANEL_SLOT, rev, self.panel_page, 0, &body);
-        self.send(vec![Pending::Hold(key, Some(msg), rev)]);
+        // K13: a panel revision rides: alone in its batch, it appends no write
+        let alone = self.retry.is_empty();
+        let before = self.journal_position();
+        self.send(vec![Pending::Hold(key, Some(msg), rev, Delivery::Ride)]);
+        let after = self.journal_position();
+        if alone && before.0 == after.0 && after.1 > before.1 {
+            self.violations.push(format!("K13 panel v{rev} rang: write {} became {}", before.1, after.1));
+        }
+    }
+
+    /// inbox.json's session and its count of writes (bells).
+    fn journal_position(&self) -> (serde_json::Value, usize) {
+        let v = self.inbox.as_ref().and_then(|w| serde_json::to_value(w).ok()).unwrap_or_default();
+        (v["session"].clone(), v["writes"].as_array().map_or(0, Vec::len))
     }
 
     fn status(&mut self, id: u32, rev: u64) {
-        self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev)]);
+        self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev, Delivery::Wake)]);
     }
 
     fn apply(&mut self, ev: &Ev, ids: &mut u32) {
@@ -322,7 +335,7 @@ impl World {
                 self.admit(*id, "answer");
                 let rev = self.next_revision();
                 self.send(vec![
-                    Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev),
+                    Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev, Delivery::Wake),
                     Pending::Event(Some(self.session_now().key()), Msg::new("answer").text("text", &format!("n{id}")).text("after", &format!("s{id}"))),
                 ]);
             }
@@ -362,7 +375,7 @@ impl World {
             Ev::PanelLost => self.panel_file = 0,
             Ev::Retire => {
                 let rev = self.next_revision();
-                self.send(vec![Pending::Hold("status".into(), None, rev)]);
+                self.send(vec![Pending::Hold("status".into(), None, rev, Delivery::Wake)]);
             }
             Ev::Restart => {
                 self.writer = inbox::Writer::default();
@@ -852,6 +865,41 @@ fn a_lost_panel_file_numbers_past_what_the_mail_carried() {
 }
 
 #[test]
+fn panel_revisions_ride_the_reply_write_and_a_reload_while_status_wakes_at_once() {
+    use Ev::*;
+    let mut w = World::default();
+    for e in [Open, Reload, Seen, Settle] { w.apply(&e, &mut 0); }
+    let at = field(&w.mail_text(), "bell").unwrap();
+    let rung = w.rung.len();
+    let mut id = 0;
+    w.apply(&Panel(1, Write::Page), &mut id);
+    for n in 2..40 { w.apply(&Panel(n, Write::Grow), &mut id); }
+    assert_eq!((field(&w.mail_text(), "bell"), w.rung.len()), (Some(at), rung), "a stream of panel revisions spends no bell");
+    assert!(w.mail_text().contains("title = \"p39\""), "each revision is published: {}", w.mail_text());
+    assert!(!w.trace.iter().rev().take_while(|s| !matches!(s, Step::Slot { .. })).any(|s| matches!(s, Step::Ring(..))));
+    // the turn's reply: one write, and the slot it wakes reads the newest panel
+    w.apply(&Line(100, false), &mut id);
+    assert_eq!(field(&w.mail_text(), "bell"), Some(at + 1));
+    let Some(Step::Slot { panel, .. }) = w.trace.iter().rev().find(|s| matches!(s, Step::Slot { .. })) else { panic!("no slot read the reply") };
+    assert_eq!(panel.map(|(_, page)| page), Some(Some(39)));
+    // a later revision rides to the reload, which restores it
+    w.apply(&Panel(41, Write::Grow), &mut id);
+    assert_eq!(field(&w.mail_text(), "bell"), Some(at + 1));
+    w.apply(&Reload, &mut id);
+    let Some(Step::Game(_, _, _, panel)) = w.trace.iter().rev().find(|s| matches!(s, Step::Game(..))) else { unreachable!() };
+    assert_eq!(panel.map(|(_, page)| page), Some(Some(41)));
+    // status wakes the game at once
+    w.apply(&Settle, &mut id);
+    let at = field(&w.mail_text(), "bell").unwrap();
+    w.apply(&Status(200), &mut id);
+    assert_eq!(field(&w.mail_text(), "bell"), Some(at + 1));
+    let Some(Step::Slot { status, .. }) = w.trace.iter().rev().find(|s| matches!(s, Step::Slot { .. })) else { panic!("status rang no slot") };
+    assert_eq!(*status, Some(200));
+    w.drain();
+    assert!(w.violations.is_empty(), "{:?}", w.violations);
+}
+
+#[test]
 fn a_late_prefix_wakes_both_sides_of_the_capture_even_at_capacity() {
     for extent in [1, SLOTS] {
         capture(extent, false);
@@ -933,7 +981,7 @@ fn before_watch(reloaded: bool, admit: impl FnOnce()) -> World {
 #[test]
 fn early_settings_answer_and_receipt() {
     let w = before_watch(true, || {
-        super::answer(Msg::new("answer"), vec![("status", Msg::new("status"), 1)]);
+        super::answer(Msg::new("answer"), vec![("status", Msg::new("status"), 1, Delivery::Wake)]);
         super::send(&crate::message::read("request"));
     });
     assert!(w.mail_text().contains("kind = \"answer\"") && w.mail_text().contains("kind = \"read\""), "{:?}", w.trace);
@@ -1030,8 +1078,8 @@ fn retirement_wins_over_an_earlier_value_in_the_same_batch() {
     let mut w = World::default();
     w.apply(&Ev::Open, &mut 0);
     w.apply(&Ev::Reload, &mut 0);
-    w.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", "s1")), 1),
-        Pending::Hold("status".into(), None, 2)]);
+    w.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", "s1")), 1, Delivery::Wake),
+        Pending::Hold("status".into(), None, 2, Delivery::Wake)]);
     assert!(!w.mail_text().contains("\"s1\""), "{}", w.mail_text());
 }
 

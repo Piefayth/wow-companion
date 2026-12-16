@@ -4,6 +4,7 @@
 
 use std::{io, path::Path, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Mutex, OnceLock}, time::{Duration, Instant}};
 use crate::{context::ADDON, inbox::{self, Completion, Pending}, message::{self, Line, Msg, Out}, session::{self, Fact, Key}};
+pub(crate) use crate::inbox::Delivery;
 use wow_companion_voice as voice;
 use wow_companion_settings::platform::transient;
 
@@ -155,19 +156,20 @@ pub(crate) fn revision() -> u64 {
 }
 
 /// Hold `msg` as the game's `key` at its owner's revision `rev`: state, not an
-/// event (the settings page's status, the usage footer). The inbox keeps the
-/// highest revision and carries it at every load and every slot
-/// (src/inbox.rs), so no caller tracks whether the game has it, and a value
-/// made earlier never replaces one made later, whatever order they travel in.
-/// Through the sender: off the caller's thread, drained at a handover, kept
-/// while the game is closed.
-pub(crate) fn hold(key: &str, msg: Msg, rev: u64) {
-    enqueue(Pending::Hold(key.to_string(), Some(msg), rev));
+/// event (the settings page's status, the usage footer, a conversation's
+/// panel). The inbox keeps the highest revision and carries it at every load
+/// and every slot (src/inbox.rs), so no caller tracks whether the game has it,
+/// and a value made earlier never replaces one made later, whatever order they
+/// travel in. `delivery` is the owner's word on whether a change wakes the
+/// game now or rides the next write or load. Through the sender: off the
+/// caller's thread, drained at a handover, kept while the game is closed.
+pub(crate) fn hold(key: &str, msg: Msg, rev: u64, delivery: Delivery) {
+    enqueue(Pending::Hold(key.to_string(), Some(msg), rev, delivery));
 }
 
 /// `key` is no longer held: the game's next load has no value for it.
-pub(crate) fn release(key: &str) {
-    enqueue(Pending::Hold(key.to_string(), None, revision()));
+pub(crate) fn release(key: &str, delivery: Delivery) {
+    enqueue(Pending::Hold(key.to_string(), None, revision(), delivery));
 }
 
 pub(crate) fn observe(fact: Fact) {
@@ -181,12 +183,12 @@ pub(crate) fn changed() {
 /// The answer to one of the game's commands, after the state it depends on:
 /// the held values first, in the same batch, so the game applies them before
 /// the answer and the two never disagree.
-pub(crate) fn answer(msg: Msg, state: Vec<(&str, Msg, u64)>) {
+pub(crate) fn answer(msg: Msg, state: Vec<(&str, Msg, u64, Delivery)>) {
     let destination = session::destination();
     let mut queue = queue();
     if queue.closed { return }
-    for (key, value, rev) in state {
-        queue.waiting.push(Pending::Hold(key.to_string(), Some(value), rev));
+    for (key, value, rev, delivery) in state {
+        queue.waiting.push(Pending::Hold(key.to_string(), Some(value), rev, delivery));
     }
     queue.waiting.push(Pending::Event(destination, msg));
     MOVED.notify_all();

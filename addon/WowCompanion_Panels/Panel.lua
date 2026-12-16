@@ -2150,7 +2150,7 @@ end
 
 P.Draw = draw
 
--- The panel held in the inbox (src/turn/draft.rs `carry`): read at every slot and load
+-- The panel held in the inbox (src/turn/draft.rs `carry_new`): read at every slot and load
 WC.Link.Handle("panel", function(inbox)
 	apply(inbox.slot, inbox.rev, inbox.page, not inbox.close and inbox or nil, inbox.job ~= 0 and inbox.job or nil)
 	return "panel"

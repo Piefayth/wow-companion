@@ -416,8 +416,10 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   The sender retries transient I/O, reports a persistent
   refusal once and waits for the process, save or journal to change.
 - **Persistence** starts with `inbox.json`. Each held key keeps its highest revision
-  and either a value or an explicit absence. Equal content can advance the revision
-  without a bell. The ledger owns unsaved lines and jobs. The writer projects both
+  and either a value or an explicit absence. Its producer states at hold time how a
+  change reaches the game (`inbox::Delivery`): `Wake` (status, usage) writes and rings
+  now; `Ride` (panels) is published in Mail without a bell and reaches the game with
+  the next write or load. Equal content only advances the revision, without a bell. The ledger owns unsaved lines and jobs. The writer projects both
   records into `WowCompanion_Mailbox/Mail.lua` at takeover and on changes. Failed
   I/O stays pending. After commit only publication and missing rings need repair.
   A committed batch never gets appended again for repair. Expired and superseded
@@ -478,8 +480,9 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   (a closed panel is a value with its revision, never the key's absence). The daemon's one
   reader (`carry_new`) carries each revision to both carriers unchanged, with its page and its
   job: held in the inbox under `panel.<slot>` at the file's revision (like every held value,
-  read at every slot and load, and a new value wakes the game: one write and one bell) and
-  streamed (FSB2 `kind = 2`); a starting reader carries only what the inbox does not hold.
+  read at every slot and load, riding the next write or load with no bell of its own, so a
+  revision costs no slot and a reload restores the newest) and streamed (FSB2 `kind = 2`,
+  the one live carrier); a starting reader carries only what the inbox does not hold.
   A page is live while its job runs (the game asks its own jobs, `P.SetRunning`, and redraws
   as they change). The game shows a revision only when it is newer than the one it saved
   (`WowCompanionPanelsDB.panels[slot].rev`), whichever carrier brings it; a panel the player

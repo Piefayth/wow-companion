@@ -91,8 +91,21 @@ struct Held {
     lua: Option<String>,
 }
 
+/// How a held value reaches the game, stated by its producer as it holds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Delivery {
+    /// A changed value wakes the game now: a write of its own, a bell, a slot.
+    Wake,
+    /// A changed value is published in Mail and reaches the game with the next
+    /// write or load, spending no bell or slot of its own.
+    Ride,
+}
+
+/// What a batch's held values need: nothing, a new record and Mail without a
+/// write (an equal value at a new revision, or a changed value that rides), or
+/// a write (a changed value that wakes).
 #[derive(Debug, PartialEq)]
-enum Change { None, Revision, Content }
+enum Change { None, Quiet, Wake }
 
 impl Writes {
     pub(crate) fn revision(&self) -> u64 {
@@ -114,12 +127,13 @@ impl Writes {
         }
     }
 
-    /// Reduce once against the durable winner. Only the final change in
-    /// visible content needs a slot, even if several versions arrived together.
+    /// Reduce once against the durable winner. Only a final change in visible
+    /// content whose winning revision wakes needs a slot, even if several
+    /// versions arrived together.
     fn reduce(&mut self, batch: &[Pending]) -> io::Result<Change> {
         let mut before = std::collections::BTreeMap::new();
         for item in batch {
-            let Pending::Hold(key, value, v) = item else { continue };
+            let Pending::Hold(key, value, v, delivery) = item else { continue };
             if !(1..1 << 53).contains(v) {
                 return Err(io::Error::other("held revision outside Lua's exact range"));
             }
@@ -130,12 +144,12 @@ impl Writes {
                 if old.lua != lua { return Err(io::Error::other("conflicting values for one revision")); }
                 continue;
             }
-            before.entry(key).or_insert_with(|| was.and_then(|old| old.lua.clone()));
+            before.entry(key).or_insert_with(|| (was.and_then(|old| old.lua.clone()), *delivery)).1 = *delivery;
             self.held.insert(key.clone(), Held { v: *v, lua });
         }
         Ok(if before.is_empty() { Change::None }
-            else if before.into_iter().any(|(key, old)| self.held[key].lua != old) { Change::Content }
-            else { Change::Revision })
+            else if before.into_iter().any(|(key, (old, delivery))| delivery == Delivery::Wake && self.held[key].lua != old) { Change::Wake }
+            else { Change::Quiet })
     }
 
     /// Add a batch as the next write, at unix second `now`, and return its
@@ -330,7 +344,7 @@ pub(crate) fn held_of(local: &Path, key: &str) -> io::Result<u64> {
 pub(crate) fn hold_in(local: &Path, key: &str, v: u64) {
     let session = Session { account: None, loads: 1, began: 0, game: None, actions: Default::default() };
     let mut writes = Writes::for_session(None, &session);
-    writes.reduce(&[Pending::Hold(key.into(), Some(Msg::new("panel")), v)]).unwrap();
+    writes.reduce(&[Pending::Hold(key.into(), Some(Msg::new("panel")), v, Delivery::Ride)]).unwrap();
     ledger::disk::write(&local.join("inbox.json"), &writes).unwrap();
 }
 
@@ -445,7 +459,8 @@ impl Io for Disk<'_> {
 
 pub(crate) enum Pending {
     Event(Option<Key>, Msg),
-    Hold(String, Option<Msg>, u64),
+    /// A key's value (None: no value) at its owner's revision, delivered as stated.
+    Hold(String, Option<Msg>, u64, Delivery),
     Observed(Fact),
     Refresh,
 }
@@ -577,7 +592,7 @@ impl Writer {
         }
         let stream = io.stream(&key);
         let opening = stream.is_some() && self.advertised.as_ref() != Some(&key);
-        let append = unavailable.is_none() && (held == Change::Content || wake || opening || !accepted.is_empty());
+        let append = unavailable.is_none() && (held == Change::Wake || wake || opening || !accepted.is_empty());
         if append { writes.append(accepted, io.now().0); }
         writes.alerted |= alert;
         if changed || append || alert || held != Change::None {
@@ -1061,11 +1076,11 @@ mod tests {
     #[test]
     fn retired_versions_survive_restart_and_inconsistent_history_is_rejected() {
         let mut w = sent_in(&session(7, Some(1)), 0);
-        assert_eq!(w.reduce(&[Pending::Hold("k".into(), None, 3)]).unwrap(), Change::Revision);
+        assert_eq!(w.reduce(&[Pending::Hold("k".into(), None, 3, Delivery::Wake)]).unwrap(), Change::Quiet);
         let mut w: Writes = serde_json::from_value(serde_json::to_value(w).unwrap()).unwrap();
-        assert_eq!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 2)]).unwrap(), Change::None);
+        assert_eq!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 2, Delivery::Wake)]).unwrap(), Change::None);
         assert_eq!(w.revision(), 3);
-        assert!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 3)]).is_err());
+        assert!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 3, Delivery::Wake)]).is_err());
         let mut bad = serde_json::to_value(&w).unwrap();
         bad["state"] = serde_json::json!({"k":{"v":2,"lua":"{}"}});
         assert!(serde_json::from_value::<Writes>(bad).is_err());
@@ -1073,6 +1088,19 @@ mod tests {
             w.held.get_mut("k").unwrap().v = bad;
             assert!(validate(Path::new("journal"), &w).is_err());
         }
+    }
+
+    #[test]
+    fn only_a_changed_value_that_wakes_needs_a_write() {
+        let hold = |key: &str, text: &str, v, delivery| Pending::Hold(key.into(), Some(Msg::new("held").text("text", text)), v, delivery);
+        let mut w = sent_in(&session(7, Some(1)), 0);
+        assert_eq!(w.reduce(&[hold("panel", "a", 1, Delivery::Ride)]).unwrap(), Change::Quiet);
+        assert_eq!(w.reduce(&[hold("panel", "b", 2, Delivery::Ride), hold("panel", "c", 3, Delivery::Ride)]).unwrap(), Change::Quiet);
+        assert_eq!(w.reduce(&[hold("status", "s", 4, Delivery::Wake)]).unwrap(), Change::Wake);
+        assert_eq!(w.reduce(&[hold("status", "s", 5, Delivery::Wake)]).unwrap(), Change::Quiet, "equal content: a new revision only");
+        // a riding change never holds back a waking one, and rides with it
+        assert_eq!(w.reduce(&[hold("panel", "d", 6, Delivery::Ride), hold("status", "t", 7, Delivery::Wake)]).unwrap(), Change::Wake);
+        assert_eq!(w.held["panel"].v, 6);
     }
 
     #[test]

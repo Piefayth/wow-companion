@@ -535,7 +535,7 @@ pub(crate) fn watch() -> io::Result<()> {
     std::thread::Builder::new().name("panels".into()).spawn(move || {
         let mut seen = Seen::default();
         loop {
-            carry_new(&local, &mut seen, &mut |key, msg, rev| crate::channel::hold(&key, msg, rev), &mut crate::stream::panel);
+            carry_new(&local, &mut seen, &mut |key, msg, rev| crate::channel::hold(&key, msg, rev, crate::channel::Delivery::Ride), &mut crate::stream::panel);
             let woken = WAKE.0.lock().unwrap_or_else(|p| p.into_inner());
             let (mut woken, _) = WAKE.1.wait_timeout_while(woken, POLL, |w| !*w).unwrap_or_else(|p| p.into_inner());
             *woken = false;
@@ -554,9 +554,10 @@ impl Default for Seen {
 }
 
 /// Each slot's revision on disk newer than the last carried, from any process
-/// (the companion, MCP, the CLI, subagents), to both carriers unchanged: held
-/// in the inbox as `held_key(slot)` (what every slot and load reads, the
-/// backstop) and streamed. The simulator's stream takes the same pass
+/// (the companion, MCP, the CLI, subagents), to both carriers unchanged:
+/// streamed, the live carrier, and held in the inbox as `held_key(slot)`,
+/// riding the next write or load (`Delivery::Ride`: no bell of its own), so a
+/// reload restores it. The simulator's stream takes the same pass
 /// (`sim_carry`).
 pub(crate) fn carry_new(local: &Path, seen: &mut Seen, hold: &mut dyn FnMut(String, crate::message::Msg, u64),
                         stream: &mut dyn FnMut(u8, crate::stream::Panel)) {
