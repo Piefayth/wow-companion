@@ -6,6 +6,7 @@
 use std::{fs, io, path::{Path, PathBuf}, sync::{atomic::Ordering, Mutex}, time::{SystemTime, UNIX_EPOCH}};
 use crate::{bells::{self, SLOTS}, context::LINK};
 use wow_companion_voice as voice;
+use wow_companion_settings::replace_file;
 use crate::message::{self, Msg};
 use crate::session::{Fact, Key, Session};
 use crate::ledger;
@@ -385,7 +386,7 @@ impl Io for Disk<'_> {
         Ok(())
     }
     fn read_mail(&self) -> io::Result<Vec<u8>> { read_mail(self.addons) }
-    fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> { replace(&path(self.addons), bytes) }
+    fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> { replace_file(path(self.addons), bytes) }
     fn stream(&mut self, key: &crate::session::Key) -> Option<String> {
         self.cursor.as_ref().filter(|j| j.matches(self.addons, key)).and_then(Join::lua)
     }
@@ -634,11 +635,6 @@ pub(crate) fn sent(addons: &Path, session: &Session) -> Option<(u64, u32)> {
     let p = Publication::read(&read_mail(addons).ok()?, &journal).ok()?;
     (journal.session == session.key() && p.session == session.number() && p.bell as usize == journal.writes.len())
         .then_some((p.set, p.bell))
-}
-
-/// A retry returns to the writer for a fresh destination check.
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    wow_companion_settings::replace_file(path, bytes)
 }
 
 #[cfg(test)]
@@ -1091,7 +1087,28 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Mail.lua");
         fs::write(&path, "old").unwrap();
-        replace(&path, b"new").unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use wow_companion_settings::platform::transient;
+            use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+            for share in [FILE_SHARE_READ.0, FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0] {
+                let held = fs::File::options().read(true).share_mode(share).open(&path).unwrap();
+                let err = replace_file(&path, b"new").unwrap_err();
+                drop(held);
+                assert!(transient(&err), "{err}");
+                assert_eq!(fs::read(&path).unwrap(), b"old");
+            }
+            let original = fs::metadata(&path).unwrap().permissions();
+            let mut denied = original.clone();
+            denied.set_readonly(true);
+            fs::set_permissions(&path, denied).unwrap();
+            let err = replace_file(&path, b"new").unwrap_err();
+            fs::set_permissions(&path, original).unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+            assert!(!transient(&err));
+        }
+        replace_file(&path, b"new").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left behind");
         let _ = fs::remove_dir_all(dir);

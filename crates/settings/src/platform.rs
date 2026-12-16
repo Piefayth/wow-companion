@@ -23,6 +23,23 @@ pub fn transient(error: &io::Error) -> bool {
         || cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
 }
 
+/// Windows can report ERROR_ACCESS_DENIED for both a protected destination
+/// and an open reader. Ask for exclusive DELETE access without modifying it.
+pub(crate) fn replace(part: &Path, path: &Path) -> io::Result<()> {
+    let result = std::fs::rename(part, path);
+    #[cfg(windows)]
+    if let Err(err) = &result && err.raw_os_error() == Some(5) {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE: u32 = 0x0001_0000;
+        if let Err(conflict) = std::fs::File::options().access_mode(DELETE).share_mode(0).open(path)
+            && transient(&conflict)
+        {
+            return Err(conflict);
+        }
+    }
+    result
+}
+
 /// A named mutex belongs to the thread that acquired it.
 pub struct Lock {
     handle: isize,
