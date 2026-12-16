@@ -14,7 +14,8 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "compendium",
-        "book chart checklist checklist_window checkpoint claim_zones combatlog compendium_chart_mouse
+        "book chart checklist checklist_window checkpoint claim_zones combatlog compendium_characterization
+        compendium_chart_mouse
         compendium_cow_cache compendium_find_input compendium_foundations
         compendium_layout compendium_models compendium_mouse_commands compendium_mouse_map
         compendium_pad_read compendium_pad_sections compendium_passive_facts compendium_precompute
