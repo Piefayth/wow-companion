@@ -1294,15 +1294,15 @@ def run_real_packs_suite() -> dict[str, Any]:
             known = zone1429.known, seen = zone1429.seen, pending = zone1429.pending,
         }
 
-        -- ===== B3: Full-pack nav.nearest + work-budget assertion (< 100ms, no Baseline scan) =====
+        -- B3: Measure thread work. On Windows os.clock includes time descheduled.
         local nearestFull = {
             "vendor", "repair", "mailbox", "bank", "flight", "innkeeper",
             "auction", "stable", "class", "trainer",
         }
         for _, k in ipairs(nearestFull) do
-            local t0 = os.clock()
+            local t0 = CPU_MS()
             local pt, allPts, pend = nav.nearest(k)
-            local ms = (os.clock() - t0) * 1000
+            local ms = CPU_MS() - t0
             assert(ms < 100, "nav.nearest(" .. k .. ") exceeded 100ms work budget: " .. tostring(ms))
             -- Ensure no baseline_unverified spot leaked into nav.nearest
             for _, sp in ipairs(allPts or {}) do
@@ -1315,9 +1315,9 @@ def run_real_packs_suite() -> dict[str, Any]:
             }
         end
         for _, line in ipairs({ 165, 356, 185 }) do
-            local t0 = os.clock()
+            local t0 = CPU_MS()
             local pt, allPts, pend = nav.nearest("trainer", line)
-            local ms = (os.clock() - t0) * 1000
+            local ms = CPU_MS() - t0
             assert(ms < 100, "nav.nearest(trainer," .. line .. ") exceeded 100ms budget: " .. tostring(ms))
             PACKS_RESULT.nav_nearest["trainer:" .. line] = {
                 count = #(allPts or {}), pending = pend,
