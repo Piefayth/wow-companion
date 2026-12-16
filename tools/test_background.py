@@ -27,6 +27,7 @@ InCombatLockdown = function() return FIGHT end
 local frame = { shown = true }
 function frame:Hide() self.shown = false end
 function frame:Show() self.shown = true end
+function frame:IsShown() return self.shown end
 function frame:SetScript(_, fn) self.update = fn end
 CreateFrame = function() RUNNER = frame return frame end
 PROBLEMS = {}
@@ -175,7 +176,32 @@ return out
 """
 
 
+REPLAY = r"""
+-- A runner kept from an earlier copy of this file, idle and hidden, as any earlier copy left it
+local K = WC.Kept("Background")
+K.runner = CreateFrame("Frame")
+K.runner:Hide()
+"""
+
+REPLAYED = r"""
+local ran = 0
+WC.Background(function() ran = ran + 1 return true end)
+for _ = 1, 3 do if RUNNER.shown then RUNNER.update(RUNNER) end end
+return ran
+"""
+
+
+def second_run():
+    # dev-load runs the file again over the runner an earlier copy kept: work queued after must run
+    lua = luagame.runtime()
+    lua.execute(SETUP)
+    lua.execute(REPLAY)
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion", "Background.lua"), encoding="utf-8").read())
+    return lua.execute(REPLAYED)
+
+
 def main():
+    ran = second_run()
     lua = luagame.runtime()
     lua.execute(SETUP)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion", "Background.lua"), encoding="utf-8").read())
@@ -207,6 +233,8 @@ def main():
         fails.append(f"a frame took {r.turnsWorst:.1f} ms: a draw and a whole slice stacked")
     if r.fought != 0 or r.afterFight != 1:
         fails.append(f"a fight ran {r.fought} jobs, after it {r.afterFight}")
+    if ran != 1:
+        fails.append(f"after a second run over a kept idle runner, a queued job ran {ran} times, not once")
     for f in fails:
         print("FAIL", f)
     print("background: a job that throws is stopped and said: " + ("ok" if not fails else f"{len(fails)} problems"))

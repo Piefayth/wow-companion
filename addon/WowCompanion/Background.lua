@@ -13,13 +13,14 @@ K.first, K.firstSet = K.first or {}, K.firstSet or {}
 -- While a measured job is queued, count each runner frame once (K.watched, K.counts). Missed turns are
 -- named by the last callback's registration site, not charged the time between frames.
 K.names = K.names or setmetatable({}, { __mode = "k" })
+-- awake is the runner shown: its visibility is the one record of it, so a second run of this file
+-- finds the runner as it was, hidden or not
 if not K.runner then
 	K.runner = CreateFrame("Frame")
 	K.runner:Hide()
-	K.asleep = true
 end
 local function wake()
-	if K.asleep then K.asleep = nil; K.runner:Show() end
+	if not K.runner:IsShown() then K.runner:Show() end
 end
 -- Consume even a burst of presses once, including when no work was pending.
 function WC.Input()
@@ -251,7 +252,7 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 	end
 	if not K.repeatInput and #K.first == 0 and #K.urgent == 0 and #K.jobs == 0
 		and not ready(3) and not K.deferred.head then
-		K.asleep, K.jobsFirst = true, nil
+		K.jobsFirst = nil
 		self:Hide()
 	end
 end)

@@ -204,6 +204,21 @@ def main():
         assert(table.concat(PROBLEMS, "\\n"):match("Broken[^\\n]*packer failed"))
     """)
 
+    # 3. a save named after its addon's ADDON_LOADED (a file run again by dev-load) is made at once;
+    # one named before keeps what the game loaded into it; another addon's waits for its own event
+    late = fresh().execute("""
+        WC.Saved("WowCompanion_Travel", "EarlyDB")
+        EarlyDB = { kept = 1 }
+        FIRE("ADDON_LOADED", "WowCompanion_Travel")
+        WC.Saved("WowCompanion_Travel", "LateDB")
+        WC.Saved("WowCompanion_Travel", "EarlyDB")
+        WC.Saved("NotYetLoaded", "WaitingDB")
+        return type(LateDB), EarlyDB.kept, WaitingDB == nil
+    """)
+    if tuple(late) != ("table", 1, True):
+        print("3: a late save, an early save and another addon's save came out", tuple(late))
+        problems += 1
+
     print("saveguard:", "ok" if not problems else f"{problems} problems")
     sys.exit(1 if problems else 0)
 
