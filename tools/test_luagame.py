@@ -1,5 +1,7 @@
 """Each ordinary UI state and its coroutines start without a debug hook."""
 import os
+import tempfile
+from pathlib import Path
 
 import luagame
 
@@ -124,6 +126,19 @@ def main():
     """)
     luagame.ui().execute("TICK(2) assert(not calls and not GetCurrentKeyBoardFocus())")
     lua.execute("TICK(0) assert(calls==2)")
+    # Cached chunks must run in the receiving VM, even across a same-size, same-mtime edit.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp, "addon.lua")
+        path.write_bytes(b"calls = (calls or 0) + 1")
+        stamp = path.stat()
+        luagame.execute_file(lua, path, path.name)
+        fresh = luagame.runtime()
+        luagame.execute_file(fresh, path, path.name)
+        assert lua.globals().calls == 3 and fresh.globals().calls == 1
+        path.write_bytes(b"calls = (calls or 0) + 2")
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        luagame.execute_file(fresh, path, path.name)
+        assert fresh.globals().calls == 3
     print("UI states, hooks, events, parents, focus, vocabulary and nested timers passed")
 
 

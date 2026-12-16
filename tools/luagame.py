@@ -415,6 +415,28 @@ end
 """
 
 
+# Compile only. No addon runs here, and binary chunks never pass through a text codec.
+_compiler = lua51.LuaRuntime(encoding=None)
+
+
+def bytecode(source, name):
+    return _compiler.globals().string.dump(_compiler.compile(_raw(source), name=name))
+
+
+# Lua 5.1 lundump.h defines LUAC_HEADERSIZE as 12 bytes.
+BYTECODE_HEADER = bytecode(b"", "@header")[:12]
+_FILES = {}
+
+
+def execute_file(lua, path, rel, *args):
+    """Only the source and its compiled bytes survive across VMs."""
+    source = path.read_bytes().removeprefix(b"\xef\xbb\xbf")
+    cached = _FILES.get(path)
+    if cached is None or cached[:2] != (rel, source):
+        cached = _FILES[path] = (rel, source, bytecode(source, "@" + rel))
+    return lua.execute(cached[2], *args)
+
+
 _UI_BC = None
 
 
@@ -423,14 +445,9 @@ def ui(**kw):
     global _UI_BC
     lua = runtime(**kw)
     strict(lua)
-    g = lua.globals()
     if _UI_BC is None:
-        src = Path(HERE, "luagame_ui.lua").read_bytes()
-        fn = lua.eval("function(s) return assert(loadstring(s, '@luagame_ui.lua')) end")(src)
-        _UI_BC = g.string.dump(fn)
-    else:
-        fn = lua.eval("function(b) return assert(loadstring(b, '@luagame_ui.lua')) end")(_UI_BC)
-    fn()
+        _UI_BC = bytecode(Path(HERE, "luagame_ui.lua").read_bytes(), "@luagame_ui.lua")
+    lua.execute(_UI_BC)
     return lua
 
 
@@ -627,10 +644,6 @@ def strict(lua):
     widgets' and Blizzard's mixins'); Widget, one its bare widgets have (what a stand-in for a
     frame made with no template answers)."""
     global _STRICT_BC
-    g = lua.globals()
     if _STRICT_BC is None:
-        fn = lua.eval("function(...) " + STRICT + " end")
-        _STRICT_BC = g.string.dump(fn)
-    else:
-        fn = lua.eval("function(b) return assert(loadstring(b, '@strict.lua')) end")(_STRICT_BC)
-    fn(known().__contains__, widget().__contains__)
+        _STRICT_BC = bytecode(STRICT, "@strict.lua")
+    lua.execute(_STRICT_BC, known().__contains__, widget().__contains__)
