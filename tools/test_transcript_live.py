@@ -177,7 +177,7 @@ said[#said + 1] = "ended unheard: " .. live.line.fs:GetText()
 local function command()
 	local told
 	WowCompanion_Strip.Command("compact main", function(read) told = read end)
-	local drawn = DRAWN[#DRAWN] and DRAWN[#DRAWN]:match("^WCCMD %d+ (.*)$")
+	local drawn = DRAWN[#DRAWN] and DRAWN[#DRAWN]:match("^WCCMD %d+ %d+ (.*)$")
 	DRAWN = {}
 	return ("drawn %s, told %s"):format(tostring(drawn), tostring(told))
 end

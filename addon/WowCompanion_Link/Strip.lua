@@ -60,8 +60,8 @@ do
 		return start + cells
 	end
 
-	local function draw()
-		if not fact and not showing then
+	local function draw(text)
+		if not fact and not text then
 			if frame then frame:Hide() end
 			return
 		end
@@ -73,8 +73,8 @@ do
 			cells = encode(0, fact)
 		end
 		for i = cells, (pool.used or 0) - 1 do if pool[i] then pool[i]:Hide() end end
-		if showing then
-			local finish = encode(FACT, showing.text)
+		if text then
+			local finish = encode(FACT, text)
 			-- Allocate complete rows. Padding also keeps the command background stable.
 			cells = math.ceil(finish / COLS) * COLS
 			for i = finish, cells - 1 do cell(i, 0, 0, 0) end
@@ -86,7 +86,7 @@ do
 
 	function WowCompanion_Strip.Fact(value)
 		fact = value
-		draw()
+		draw(showing and showing.text)
 	end
 
 	-- A receipt can retire only its own key.
@@ -94,7 +94,7 @@ do
 		if hideTimer then hideTimer:Cancel() end
 		showing = table.remove(queue, 1)
 		local shown = showing
-		local ok, err = WC.Perf.Call("Link strip draw", draw)
+		local ok, err = WC.Perf.Call("Link strip draw", draw, shown and shown.text)
 		if not ok then
 			if shown and shown.done then shown.done(false) end
 			WC.Problem(tostring(err))
@@ -141,7 +141,9 @@ do
 		elseif request.sending then
 			return request.key
 		end
-		local text = ("WCCMD %s %s"):format(request.key, words)
+		-- A retry is a new presentation of the same ledger claim.
+		request.attempt = (request.attempt or 0) + 1
+		local text = ("WCCMD %s %d %s"):format(request.key, request.attempt, words)
 		if #text > MAX_BYTES then
 			if done then done(false) end
 			return

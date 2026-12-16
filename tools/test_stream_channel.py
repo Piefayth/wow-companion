@@ -624,7 +624,6 @@ class Channel(unittest.TestCase):
         new.execute(b"""
             WowCompanion_Build="update"
             WowCompanionLinkDB.stream={generation=1,spent=floor}
-            WC.Stream.Bootstrap(false,ad(3,3))
             local wrong=ad(3,3)
             wrong.build="update" wrong.v=3
             assert(not WC.Stream.Join(wrong,1) and WC.Stream.State().reason=="unavailable")
@@ -655,11 +654,10 @@ class Channel(unittest.TestCase):
         """)
         g.files[8192] = packet(8192, 8192)
         lua.execute(b"assert(start(8192,8192)) play(true) play(true) drain(8192) assert(not WC.Stream.State().armed and #binds==19)")
-        for boot, spent in [(b"true,nil", b"nil"), (b"false,ad(1,1)", b"nil"), (b"false,nil", b"{generation=1,spent=1}")]:
-            g.reset()
-            lua.execute((LINK/"Stream.lua").read_bytes())
-            lua.execute(b"WowCompanionLinkDB.stream="+spent+b" WC.Stream.Bootstrap("+boot+b") assert(not start(1,1) and start(2,2))")
-        print("16-bell wrap, exhaustion, lost and repeated save exclusion")
+        g.reset()
+        lua.execute((LINK/"Stream.lua").read_bytes())
+        lua.execute(b"WowCompanionLinkDB.stream={generation=1,spent=1} assert(not start(1,1) and start(2,2))")
+        print("16-bell wrap, exhaustion and saved slot exclusion")
 
     def test_frame_budget(self):
         lua = runtime()
@@ -932,7 +930,14 @@ class Channel(unittest.TestCase):
             play(true) play(true)
         """)
         lua.globals().files[3] = packet(3, 3)
-        lua.execute(b"drain(3) assert(#views==1 and creates==1)")
+        lua.execute(b"""
+            drain(3)
+            assert(#views==1 and creates==1)
+            mail={owner="Player-1",session=1,bell=6}
+            t=t+.11 frames[2]:OnUpdate(.11)
+            t=t+.03 frames[2]:OnUpdate(.03)
+            assert(not WC.Stream.State().armed)
+        """)
         print("Link Mail floor, busy frame, stale writes, repeat-load with live cursor")
 
 

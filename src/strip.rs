@@ -73,9 +73,12 @@ fn read_in(payload: &[u8]) -> Option<(&str, &[u8])> {
     Some((std::str::from_utf8(&rest[..end]).ok()?, &rest[end + 1..]))
 }
 
-/// A command strip's nonce, the key it is answered `read` with.
-fn command_nonce(payload: &str) -> Option<&str> {
-    payload.strip_prefix("WCCMD ")?.split_whitespace().next()
+/// Every presentation changes the frame. Its receipt and ledger claim
+/// keep the same nonce across retries.
+fn command_in(payload: &str) -> Option<(&str, &str)> {
+    let (nonce, rest) = payload.strip_prefix("WCCMD ")?.split_once(' ')?;
+    let (attempt, body) = rest.split_once(' ')?;
+    (fileable(nonce) && attempt.parse::<u64>().ok()? > 0).then_some((nonce, body))
 }
 
 /// Where the companion files each read's text as `<id>`, beside its waiter's
@@ -476,14 +479,15 @@ pub(crate) fn authorized(msg: &Msg) -> bool {
 
 /// A command is decoded first. A request gets a positive read only after the
 /// ledger returns its job. On rejection the strip times out with the draft intact.
-fn command_receipt(text: &str, command: &mut impl FnMut(String) -> io::Result<Option<u64>>) -> Option<Msg> {
-    let nonce = command_nonce(text)?;
+fn command_receipt(text: &str, command: &mut impl FnMut(&str, &str) -> io::Result<Option<u64>>) -> Option<Msg> {
+    let (nonce, body) = command_in(text)?;
+    crate::audit::note("cmd", "", text);
     // A fresh font snapshot is its own receipt. Never spend Mail on it.
-    if text.split_whitespace().skip(2).eq(["stream"]) {
+    if body == "stream" {
         crate::stream::snapshot();
         return None;
     }
-    Some(match command(text.replace('\n', " ")) {
+    Some(match command(nonce, &body.replace('\n', " ")) {
         Ok(Some(job)) => crate::message::read(nonce).flag("accepted", true).int("job", job),
         Ok(None) => crate::message::read(nonce),
         Err(err) => Msg::new("notice").text("rejected", nonce).text("text", &format!("Command not accepted: {err}. Try again.")),
@@ -504,7 +508,7 @@ fn fact(bytes: &[u8]) -> Option<Fact> {
 
 /// Only validated frames replace observations. Occlusion cannot retire a
 /// fact, acknowledge a receipt or change the delivery destination.
-pub(crate) fn serve(mut command: impl FnMut(String) -> io::Result<Option<u64>>) -> ! {
+pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<Option<u64>>) -> ! {
     let mut seen = None;
     let mut current = None;
     loop {
@@ -648,19 +652,43 @@ mod tests {
     }
 
     #[test]
+    fn command_and_fact_survive_damage_to_the_other_frame() {
+        let command = b"WCCMD 17943 2 ask l2 hello";
+        let cursor = b"read Player-1 9007199254740991 510";
+        let mut shot = drawn(command, CELL, [0; 3]);
+        let source = drawn(cursor, CELL, [0; 3]);
+        let span = FACT_CELLS * CELL * 4;
+        for (row, src) in shot.pixels.chunks_mut(COLS * CELL * 4).zip(source.pixels.chunks(COLS * CELL * 4)) {
+            row[..span].copy_from_slice(&src[span..2*span]);
+        }
+        let read = |s: &Shot| fact(&frame(s, 0, FACT_CELLS).ok()?);
+        let expected = Some(Fact::Read { owner: "Player-1".into(), session: (1 << 53) - 1, count: Some(510) });
+        assert_eq!(read(&shot), expected);
+        assert_eq!(decode(&shot).unwrap(), command);
+        let pixel = ((CELL - 1 - CELL/2) * COLS * CELL + 5 * CELL + CELL/2)*4;
+        shot.pixels[pixel] ^= 1;
+        assert_eq!(read(&shot), None);
+        assert_eq!(decode(&shot).unwrap(), command);
+        shot.pixels[pixel] ^= 1;
+        shot.pixels[pixel + span] ^= 1;
+        assert_eq!(read(&shot), expected);
+        assert!(decode(&shot).is_err());
+    }
+
+    #[test]
     fn decoding_a_command_cannot_acknowledge_an_unaccepted_request() {
-        let bytes = decode(&drawn(b"WCCMD 17943 ask l2 hello", FULL_HEIGHT, [0; 3])).unwrap();
+        let bytes = decode(&drawn(b"WCCMD 17943 1 ask l2 hello", FULL_HEIGHT, [0; 3])).unwrap();
         let text = std::str::from_utf8(&bytes).unwrap();
-        assert_eq!(command_nonce(text), Some("17943"));
-        let rejected = command_receipt(text, &mut |_| Err(io::Error::other("disk full"))).unwrap();
+        assert_eq!(command_in(text), Some(("17943", "ask l2 hello")));
+        let rejected = command_receipt(text, &mut |_, _| Err(io::Error::other("disk full"))).unwrap();
         assert!(crate::message::read_of(&rejected).is_none());
         assert!(rejected.lua().contains("disk full"));
-        let accepted = command_receipt(text, &mut |_| Ok(Some(42))).unwrap();
+        let accepted = command_receipt(text, &mut |_, _| Ok(Some(42))).unwrap();
         assert_eq!(crate::message::read_of(&accepted), Some("17943"));
         assert!(accepted.has("accepted"));
         assert_eq!(accepted.int_of("job"), Some(42));
-        assert!(command_receipt("WCCMD 2 stream", &mut |_| unreachable!()).is_none());
-        let transport = command_receipt("WCCMD 1 set speech none", &mut |_| Ok(None)).unwrap();
+        assert!(command_receipt("WCCMD 2 1 stream", &mut |_, _| unreachable!()).is_none());
+        let transport = command_receipt("WCCMD 1 1 set speech none", &mut |_, _| Ok(None)).unwrap();
         assert!(!transport.has("accepted"));
     }
 
@@ -685,7 +713,7 @@ mod tests {
 
     #[test]
     fn a_damaged_strip_fails_its_checksum() {
-        let mut shot = drawn(b"WCCMD 123 stop l1", FULL_HEIGHT, [0, 0, 0]);
+        let mut shot = drawn(b"WCCMD 123 1 stop l1", FULL_HEIGHT, [0, 0, 0]);
         // one byte of cell 6 changed: the centre pixel is what is read
         let (x, y) = ((FACT_CELLS + 6) * CELL + CELL / 2, FULL_HEIGHT - 1 - CELL / 2);
         let at = (y * shot.width + x) * 4;
@@ -719,9 +747,9 @@ mod tests {
         assert_eq!(read_in(b"WCREQ frostsabre1\n"), Some(("frostsabre1", &b""[..])));
         assert_eq!(read_in(b"WCREQ 9"), None);
         assert_eq!(read_in(b"[General] hi"), None);
-        assert_eq!(command_nonce("WCCMD 17943 stop l1"), Some("17943"));
-        assert_eq!(command_nonce("WCCMDX"), None);
-        assert_eq!(command_nonce("WCREQ 9\nx"), None);
+        assert_eq!(command_in("WCCMD 17943 2 stop l1"), Some(("17943", "stop l1")));
+        assert_eq!(command_in("WCCMDX"), None);
+        assert_eq!(command_in("WCREQ 9\nx"), None);
         // the id names its file, and only a plain word can
         assert!(fileable("frostsabre1") && fileable("1794383554457") && fileable("buzz-spots_2.v1"));
         assert!(!fileable("") && !fileable("..") && !fileable("a/b") && !fileable("a\\b") && !fileable("a b"));

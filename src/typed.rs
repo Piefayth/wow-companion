@@ -159,26 +159,17 @@ pub(crate) fn named(file: &wow_companion_settings::Settings, slot: &str) -> Stri
     file.get(&format!("name_{}", voice::Slot::named(slot))).map_or_else(|| default_name(slot), str::to_owned)
 }
 
-/// An `ask` command's words: the line after "WCCMD <nonce> ask <slot> ", trimmed;
-/// None when there are none.
-pub(crate) fn asked(line: &str) -> Option<&str> {
-    Some(line.splitn(5, ' ').nth(4)?.trim()).filter(|words| !words.is_empty())
-}
-
 #[cfg(test)]
 mod command_tests {
     use super::*;
 
     #[test]
-    fn a_typed_ask_names_its_conversation_and_keeps_its_words_whole() {
+    fn a_typed_ask_names_its_conversation() {
         let roster = voice::Roster::read(&wow_companion_settings::Settings::parse("").unwrap());
         assert_eq!(conversation_in(&roster, "main"), Some(""));
         assert_eq!(conversation_in(&roster, "L2"), Some("l2"));
         assert_eq!(conversation_in(&roster, "quick"), Some("quick"));
         assert_eq!(conversation_in(&roster, "say"), None, "dictation is no conversation");
-        assert_eq!(asked("WCCMD 17943 ask l2 sell the ore  then mail it "), Some("sell the ore  then mail it"));
-        assert_eq!(asked("WCCMD 17943 ask main   "), None);
-        assert_eq!(asked("WCCMD 17943 ask main"), None);
     }
 }
 

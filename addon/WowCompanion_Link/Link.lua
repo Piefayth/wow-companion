@@ -689,7 +689,7 @@ end
 -- usage footer): the newest of each key, numbered, read at the load and at every
 -- slot, each number handled once, before the writes so an answer finds the state
 -- it depends on.
-local held = {}
+local held, releases = {}, {}
 local function hold(state, label)
 	for _, s in ipairs(type(state) == "table" and state or {}) do
 		if type(s) == "table" and type(s.key) == "string" and type(s.v) == "number"
@@ -697,8 +697,8 @@ local function hold(state, label)
 			held[s.key] = s.v
 			if s.msg then
 				dispatch(s.msg, label)
-			elseif handlers[s.key] then
-				dispatch({ kind = s.key }, label)
+			elseif releases[s.key] then
+				safely("release " .. s.key, releases[s.key])
 			end
 		end
 	end
@@ -746,6 +746,7 @@ local function receive(bell)
 	local _, loaded, reason = WC.Perf.Call("Link slot load", C_AddOns.LoadAddOn, slotName(slot))
 	local inbox = WowCompanion_Mail
 	WowCompanion_Mail = nil
+	local establishing = needed > 0
 	local last = loaded and position(inbox)
 	if last and (not read or last > read) then
 		if read and needed > 0 then needed = needed - 1 end
@@ -754,7 +755,7 @@ local function receive(bell)
 		channel.empty = channel.empty + 1
 	end
 	askReload()
-	safely("strip fact", present)
+	if establishing then safely("strip fact", present) end
 	if not loaded or type(inbox) ~= "table" then
 		report("slot " .. slot, "failed: " .. tostring(reason))
 		return
@@ -771,16 +772,16 @@ local function receive(bell)
 			end
 		end
 	end
-	if stream and inbox.stream then
-		streaming = stream
+	if stream and (inbox.stream or streaming) then
 		stream.Join(inbox.stream, last)
+		streaming = inbox.stream and stream
 	end
 end
 
 -- The bells (docs/proposals/reliable-channel.md): bell n rings when write n of
 -- the session is in the inbox, a set per session (loads % 3), each empty until
 -- then and never emptied while its session runs. Every 0.1 s the bell after the
--- last write handled is played and asked 20 ms later (the short bell plays
+-- last write read is played and asked 20 ms later (the short bell plays
 -- within 2 ms); a ring takes the next slot, which reads every newer write.
 -- The game opens a sound file in the background, and an empty bell reads as
 -- playing until its open has failed: within a frame at most moments, for a few
@@ -874,7 +875,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		local db = WowCompanionLinkDB
 		local mail = ourMail(WowCompanion_Mail) and WowCompanion_Mail
 		WowCompanion_Mail = nil
-		active = db.mailOwner ~= nil
+		active = type(db.mailOwner) == "string" and db.mailOwner:match("^Player%-[%w%-]+$") ~= nil
 		if reload == true and initial == false then
 			read, needed = 0, 0
 		else
@@ -939,7 +940,7 @@ WC.Link = {
 	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
 	HELD = HELD,
-	Handle = function(kind, fn) handlers[kind] = fn end,
+	Handle = function(kind, fn, release) handlers[kind], releases[kind] = fn, release end,
 	Run = function(step)
 		local handler = handlers[step.kind or ""]
 		if not handler or step.kind == "batch" then return false, "unknown kind" end
