@@ -406,17 +406,6 @@ C_AuctionHouse = setmetatable({
 
 COUNTER_GAME = r"""
 REGIONS = FRAMES
-function MOUSE_EVENT(marker, event)
-	local surface = marker.surface
-	local b = surface and surface:IsVisible() and surface or marker
-	local function fire(name) TRIGGER(b, name, "LeftButton") end
-	if b == surface and event == "OnClick" then
-		fire("PreClick")
-		local text = b:GetAttribute("macrotext1")
-		if text and text ~= "" then assert(loadstring(assert(text:match("^/run (.+)$"))))() end
-		fire("PostClick")
-	else fire(event) end
-end
 function CHECK_ROW_INPUT(tool, pad)
 	local it = tool:Chosen()
 	if not it or tool.formFocus or InCombatLockdown() then return end

@@ -340,6 +340,7 @@ function GetInboxItemLink(idx, attach) return W.mail_item_link(idx, attach) end
 function GetInboxText(idx) return W.mail_text(idx) end
 function TakeInboxItem(idx, attach) return W.mail_take_item(idx, attach) end
 function TakeInboxMoney(idx) return W.mail_take_money(idx) end
+function DeleteInboxItem(idx) return W.mail_delete(idx) end
 function SendMail(target, subject, body) return W.mail_send(target, subject, body) end
 function HasNewMail() return W.mail_has_new() end
 function CheckInbox() return W.mail_check() end
@@ -973,6 +974,12 @@ class WorldState:
             self.add_bag_item(mi.item_id, mi.count)
             self._fire("MAIL_INBOX_UPDATE")
 
+        def mail_delete(idx: int) -> None:
+            self._check_hw("DeleteInboxItem")
+            if self.mail_open and 1 <= idx <= len(self.inbox):
+                self.inbox.pop(int(idx) - 1)
+                self._fire("MAIL_INBOX_UPDATE")
+
         def mail_send(target: str, subject: str, body: str = "") -> None:
             self._check_hw("SendMail")
             cost = 30 + self.send_mail_money
@@ -1146,6 +1153,7 @@ class WorldState:
             "mail_text": lambda idx: (self.inbox[int(idx)-1].body, None, None, False, False) if 1 <= int(idx) <= len(self.inbox) else None,
             "mail_take_item": mail_take_item,
             "mail_take_money": mail_take_money,
+            "mail_delete": mail_delete,
             "mail_send": mail_send,
             "mail_has_new": lambda: self.has_new_mail,
             "mail_check": lambda: self._fire("MAIL_INBOX_UPDATE") if self.mail_open else None,

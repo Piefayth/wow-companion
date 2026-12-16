@@ -8,6 +8,18 @@ function TRIGGER(f, key, ...)
 	if fn then fn(f, ...) end
 	for _, hook in ipairs(f.hooks[key] or {}) do hook(f, ...) end
 end
+-- A secure overlay receives the mouse edges and chooses its macro at release.
+function MOUSE_EVENT(marker, event)
+	local surface = marker.surface
+	local b = surface and surface:IsVisible() and surface or marker
+	local function fire(name) TRIGGER(b, name, "LeftButton") end
+	if b == surface and event == "OnClick" then
+		fire("PreClick")
+		local text = b:GetAttribute("macrotext1")
+		if text and text ~= "" then assert(loadstring(assert(text:match("^/run (.+)$"))))() end
+		fire("PostClick")
+	else fire(event) end
+end
 function FIRE(event, ...)
 	for i = 1, #FRAMES do
 		local f = FRAMES[i]
