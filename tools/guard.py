@@ -13,7 +13,7 @@ _limits = {}
 
 def _say_limit(kind, value, tb):
     if kind is MemoryError or kind.__name__.endswith("MemoryError"):
-        sys.stderr.write("memory limit: this process reached its %s GB (tools/guard.py) and stopped alone: %s\n"
+        sys.stderr.write("allocation failed (process limit %s GB, system commit may also be exhausted): %s\n"
                          % (_limits.get("process_gb", PROCESS_GB), value))
     _excepthook(kind, value, tb)
 
@@ -266,6 +266,9 @@ def _enforce_player_guardrail(args):
 
 def run():
     import runpy
+    # Parallelism belongs to the gate and its workers. OpenBLAS pools in NumPy and SciPy
+    # alone committed 1,500 MB per worker on the player's PC, versus 24 MB single-threaded.
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
     sys.excepthook = _say_limit
     # The companion decodes redirected tool output as UTF-8 on every Windows locale.
     for stream in (sys.stdout, sys.stderr):
