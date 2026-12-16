@@ -49,8 +49,7 @@ def trade_world():
             return {RegisterEvent=noop,SetScript=function(_,k,fn) if k=="OnEvent" then event=fn end end}
         end
         function row(status,n)
-            return {status=status,quantity=n,itemLink="item:1",itemKey={itemID=1},auctionID=20,
-                buyoutAmount=status==2 and 100*n or 100}
+            return {status=status,quantity=n,itemLink="item:1",itemKey={itemID=1},auctionID=20,buyoutAmount=100}
         end
         rows={row(1,2)}
         function partial() rows={row(1,1), row(2,1)} end
@@ -58,7 +57,8 @@ def trade_world():
         queries, bids, returns = 0, 0, 0
         C_AuctionHouse={IsThrottledMessageSystemReady=yes,
             QueryOwnedAuctions=function() queries=queries+1 end, QueryBids=function() bids=bids+1 end,
-            HasFullOwnedAuctionResults=function() return not PARTIAL end, GetNumOwnedAuctions=function() return #rows end,
+            HasFullOwnedAuctionResults=function() assert(not HIDDEN) return not PARTIAL end,
+            GetNumOwnedAuctions=function() return #rows end,
             GetOwnedAuctionInfo=function(i) assert(not BLOCKED) return rows[i] end,
             CanCancelAuction=yes,GetCancelCost=function() return 5 end,
             CancelAuction=function(id) cancelled=id end, GetNumBids=function() return 0 end, HasFullBidResults=yes,
@@ -74,6 +74,26 @@ def trade_world():
 
 
 def trade():
+    trade_world().execute("""
+        local T=WC.Trade
+        event(nil,"AUCTION_HOUSE_SHOW")
+        SECRET,HIDDEN=true,true
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(not T.Ready() and select(2,T.Listings()).status=="unavailable" and bids==0)
+        SECRET,HIDDEN=false,false
+        resume()
+        assert(queries==1 and T.CanCancel(20) and bids==1)
+        local count=C_AuctionHouse.GetNumBids
+        C_AuctionHouse.GetNumBids=function() error("restricted") end
+        SECRET=true
+        event(nil,"BIDS_UPDATED")
+        C_AuctionHouse.GetNumBids=count
+        SECRET=false
+        resume()
+        assert(bids==2)
+        event(nil,"BIDS_UPDATED")
+        assert(T.Ready() and T.Bids().full)
+    """)
     for outcome in ("unlisted", "sold", "cancelled", "expired"):
         lua = trade_world()
         lua.globals().outcome = outcome

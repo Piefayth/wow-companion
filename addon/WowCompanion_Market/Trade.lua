@@ -34,8 +34,8 @@
 --   unlisted  auction, id, units last active. A listing vanished between full lists at the same
 --             house without a proven sellout, cancellation or expiry. WowCompanionMarketDB.listed keeps
 --             the last active listings per character and house across visits.
---   sold      auction, id, units, total: increases in the house's sold rows. Only a sellout
---             covering the known stack ends the listing.
+--   sold      auction, id, units, total: increases in the house's sold rows and visible proceeds.
+--             Only a sellout covering the known stack ends the listing.
 --   collected kind (an invoice's: buyer, seller; returned; outbid: a bid's gold back; taken for an errand), id, count, money, name,
 --             written by Mail.lua as each take lands
 --             (a seller's invoice is the sale: money after the cut, with the deposit back; a
@@ -97,7 +97,7 @@ local function invalidate(status)
 	ownedRead = { status = status, house = openHouse(), complete = false, revision = revision,
 		at = ownedRead and ownedRead.at, character = ownedRead and ownedRead.character }
 end
-local reads, onOwned, onBidsList, refreshBids
+local reads, onOwned, refreshBids
 local queue = market.queue
 
 -- Only Market's own work can wait for permission. A later visit owns new reads.
@@ -265,28 +265,44 @@ local function updateOwned(requested, full)
 	if not here then return end
 	if not requested and not (cancel or ownedRead and (ownedRead.complete or ownedRead.status == "incomplete")) then return end
 	invalidate("incomplete")
-	if full then
-		local ok, why = pcall(onOwned, here.house)
-		if not ownedRead.complete and WC.Held() then
-			invalidate("unavailable")
-			local blocked = ownedRead
-			WC.AfterCombat(function()
-				if currentVisit() ~= here or ownedRead ~= blocked then return end
-				if not cancel then return refreshOwned() end
-				-- A cancel still owns the send. Only the client's list can settle it here.
-				updateOwned(false, C_AuctionHouse.HasFullOwnedAuctionResults())
-				queue.Pump()
-			end, WC.Held)
-		elseif not ok then WC.Say(tostring(why)) end
-	end
+	local ok, why = true
+	if full then ok, why = pcall(onOwned, here.house) end
+	if full ~= false and not ownedRead.complete and WC.Held() then
+		invalidate("unavailable")
+		local blocked = ownedRead
+		WC.AfterCombat(function()
+			if currentVisit() ~= here or ownedRead ~= blocked then return end
+			if not (cancel or queue.Out("owned")) then return refreshOwned() end
+			reads.CheckOwned()
+			queue.Pump()
+		end, WC.Held)
+	elseif not ok then WC.Say(tostring(why)) end
 	WC.Send("AH_OWNED")
+end
+local function updateBids(list)
+	if list and list.full then
+		purchase.BidListed(list)
+		for _, e in ipairs(WC.PurchaseModel.BidEnds(trades(), list, openHouse())) do note("bidEnd", e) end
+		return
+	end
+	-- A pending bid can only be settled by evidence from the client,
+	-- since its own query would have to wait behind it.
+	local b = purchase.Pending()
+	if not b or b.kind ~= "bid" then return deferred(refreshBids) end
+	return deferred(function()
+		if purchase.Pending() == b then
+			reads.CheckBids()
+			queue.Pump()
+		end
+	end)
 end
 reads = WC.ReadModel.New({
 	ah = C_AuctionHouse, queue = queue, order = Enum.AuctionHouseSortOrder, agent = agentCode,
-	bidsUpdate = function(list) onBidsList(list) end,
+	bidsUpdate = updateBids,
 	ownedUpdate = updateOwned,
 	ownedFailed = function()
 		invalidate("unavailable")
+		deferred(refreshOwned)
 		WC.Send("AH_OWNED")
 	end,
 	house = openHouse,
@@ -384,14 +400,7 @@ function refreshBids()
 		local o = rows[i]
 		if o.house == h and not o.over and o.auction ~= ids[1] and #ids < BIDS_ASKED then ids[#ids + 1] = o.auction end
 	end
-	reads.Bids(ids)
-end
--- a list of the player's bids kept (ours asked, or Blizzard's own): what it names ended is noted
-function onBidsList(list)
-	if not list.full then return end
-	local h = openHouse()
-	purchase.BidListed(list)
-	for _, e in ipairs(WC.PurchaseModel.BidEnds(trades(), list, h)) do note("bidEnd", e) end
+	reads.Bids(ids, function(why) if why then deferred(refreshBids) end end)
 end
 -- The house's word on one auction of the player's bids (AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION:
 -- the notification, its text, the auction's ID), wherever the player stands: won, the bid is a
@@ -668,9 +677,9 @@ function onOwned(h)
 			up[auction] = { id = a.id, units = a.units, size = math.max(size, a.units + math.max(s.recorded, s.sold)) }
 		end
 		local units, total = s.sold - s.recorded, s.soldTotal - s.gross
-		if units > 0 and total > 0 then
+		if units > 0 then
 			local sellout = not a and not s.ended and size > 0 and s.sold >= size
-			note("sold", { auction = auction, id = s.id, units = units, total = total, sellout = sellout or nil })
+			note("sold", { auction = auction, id = s.id, units = units, total = math.max(0, total), sellout = sellout or nil })
 			if sellout then gone[auction] = "sold" end
 		end
 		if prior and not a and not s.ended and not gone[auction] then

@@ -136,6 +136,7 @@ function R.New(g)
 	-- says AH_BROWSED once (a batch at a time, every page listing the catalogue was made again at each:
 	-- ten loading bars on one shelf, 2026-12-06)
 	local function endBrowse(o)
+		o.ended = true
 		if o.read then
 			-- A complete name search can also lose every version of the requested item.
 			local item = o.browse.item
@@ -192,6 +193,18 @@ function R.New(g)
 			if g.ownedFailed then g.ownedFailed() end
 		else
 			dropBrowse(o.browse, why)
+		end
+	end
+
+	-- Retirement precedes publication. After that point no deadline owns
+	-- these callers, so a broken client buffer must end them here.
+	local function answer(o, event, read, a, full)
+		if o then queue.Done(o, event, a) end
+		local ok, err = pcall(read, o, a, full)
+		if not ok then
+			local why = "Cannot read auction results: " .. tostring(err)
+			if o and not o.ended then return fail(o, why) end
+			return why
 		end
 	end
 
@@ -297,7 +310,7 @@ function R.New(g)
 		if not read or h ~= g.house() or not bidsPending() then return read end
 		return { at = read.at, rows = read.rows, full = false }
 	end
-	local function readBids()
+	local function readBids(o)
 		local rows, me = {}, g.me()
 		local n = g.ah.GetNumBids()
 		for i = 1, n or 0 do
@@ -311,6 +324,27 @@ function R.New(g)
 		g.bids(g.house()).read = list
 		if g.bidsUpdate then g.bidsUpdate(list) end
 		g.send("AH_BIDS")
+		if o and not o.ended then
+			o.ended = true
+			endBids(o.bids)
+		end
+	end
+	function m.CheckBids()
+		local why = answer(queue.Out("bids"), "BIDS_UPDATED", readBids)
+		if why and not (g.bidsUpdate and g.bidsUpdate(nil)) then g.fail(why) end
+	end
+
+	-- A partial update still belongs to the outstanding query. If the
+	-- completeness check itself is restricted, keep ownership until verified.
+	function m.CheckOwned()
+		local o = queue.Out("owned")
+		local ok, full = pcall(g.ah.HasFullOwnedAuctionResults)
+		if not ok then full = nil end
+		if o and full then
+			queue.Done(o, "OWNED_AUCTIONS_UPDATED")
+			if o == owned then owned = nil end
+		end
+		if g.ownedUpdate and not (o and o.ended) then g.ownedUpdate(o ~= nil, full) end
 	end
 
 	local function pending()
@@ -529,15 +563,11 @@ function R.New(g)
 		return table.concat(lines, "\n")
 	end
 
-	local function readLook(event, a, full)
-		local id, l
-		local h = g.house()
-		local key = type(a) == "table" and R.As(a) or a
-		local out = queue.Out("look") or queue.Out("more")
-		if not out or out.look ~= key then return end
-		queue.Done(out, event, a)
+	local function readLook(out, a, full)
 		if out.ended then return end
 		if out.restart then return request(out.item, out.key, out.look, out.onDone) end
+		local id, l
+		local h = g.house()
 		if type(a) == "number" then
 			id = a
 			l = { id = id, house = h, at = g.now(), commodity = true, rows = {},
@@ -602,21 +632,22 @@ function R.New(g)
 		for _, row in ipairs(l.bids or {}) do units = units + row.units end
 		if units ~= l.total or l.incomplete then l.full, l.total = false, l.total or units end
 		local as = out.look
-		publish(h, as, l)
 		-- Keep reading a version while only its siblings are waiting.
 		local others = pending()
 		for _, w in pairs(looking) do if w.item ~= id then others = true end end
-		if more and not others then
-			ask("more", out, function(ah)
-				-- RequestMore can report a complete book synchronously.
-				local requestMore = l.commodity and ah.RequestMoreCommoditySearchResults or ah.RequestMoreItemSearchResults
-				if requestMore(a) then readLook("full", a, true) end
-			end)
-		else endLook(as, m.LookText(l), l) end
+		local text = (others or not more) and m.LookText(l)
+		publish(h, as, l)
+		if text then return endLook(as, text, l) end
+		ask("more", out, function(ah)
+			-- RequestMore can report a complete book synchronously.
+			local requestMore = l.commodity and ah.RequestMoreCommoditySearchResults or ah.RequestMoreItemSearchResults
+			if requestMore(a) then answer(out, "full", readLook, a, true) end
+		end)
 	end
 
 	-- the browse's batches so far (the game's results hold every batch read), kept with the query
 	local function readBrowse(o)
+		if o.ended then return end
 		local by = {}
 		for _, r in ipairs(g.ah.GetBrowseResults() or {}) do
 			local id = r.itemKey and r.itemKey.itemID
@@ -633,7 +664,9 @@ function R.New(g)
 				if r.minPrice and r.minPrice > 0 and (not b.low or r.minPrice < b.low) then b.low = r.minPrice end
 			end
 		end
-		o.read = by
+		o.read, o.full = by, g.ah.HasFullBrowseResults()
+		if o.full or pending() then endBrowse(o)
+		else ask("browse", o, function(ah) ah.RequestMoreBrowseResults() end) end
 	end
 
 	function m.Event(event, a)
@@ -654,33 +687,22 @@ function R.New(g)
 			wipe(listed)
 		elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED"
 			or event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
-			readLook(event, a)
+			local o = queue.Out("look") or queue.Out("more")
+			local key = type(a) == "table" and R.As(a) or a
+			if o and o.look == key then answer(o, event, readLook, a) end
 		elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED"
 			or event == "AUCTION_HOUSE_BROWSE_FAILURE" then
 			local o = queue.Out("browse") or queue.Out("search")
 			if not o then return end
-			queue.Done(o, event)
-			if o.ended then return end
-			if event == "AUCTION_HOUSE_BROWSE_FAILURE" then return fail(o, "Browse failed") end
-			readBrowse(o)
-			o.full = g.ah.HasFullBrowseResults()
-			if o.full or pending() then endBrowse(o)
-			else
-				ask("browse", o, function(ah) ah.RequestMoreBrowseResults() end)
-			end
-		elseif event == "OWNED_AUCTIONS_UPDATED" then
-			if not g.house() then return end
-			local o, full = queue.Out("owned"), g.ah.HasFullOwnedAuctionResults()
-			if o and full then
+			if event == "AUCTION_HOUSE_BROWSE_FAILURE" then
 				queue.Done(o, event)
-				if o == owned then owned = nil end
+				return fail(o, "Browse failed")
 			end
-			if g.ownedUpdate and not (o and o.ended) then g.ownedUpdate(o ~= nil, full) end
+			answer(o, event, readBrowse)
+		elseif event == "OWNED_AUCTIONS_UPDATED" and g.house() then
+			m.CheckOwned()
 		elseif event == "BIDS_UPDATED" and g.house() then
-			local o = queue.Out("bids")
-			if o then queue.Done(o, event) end
-			readBids()
-			if o and not o.ended then endBids(o.bids) end
+			m.CheckBids()
 		end
 	end
 

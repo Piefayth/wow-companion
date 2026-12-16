@@ -183,8 +183,56 @@ def bid_scenarios():
     assert S.publishedFull is True and len(S.sent) == 2
 
 
+def broken_replies():
+    for reader, event in (("GetCommoditySearchResultInfo", "COMMODITY_SEARCH_RESULTS_UPDATED"),
+                          ("GetItemSearchResultInfo", "ITEM_SEARCH_RESULTS_UPDATED")):
+        lua, S = fresh_world()
+        if reader.startswith("GetCommodity"):
+            S.commodity(20, lua.table(lua.table(150, 2)), True)
+            key = 20
+        else:
+            S.listings(20, lua.table(lua.table(150)), True)
+            key = lua.table(itemID=20)
+        first, joined, next_item = S.look(20), S.look(20), S.look(21)
+        original = S.ah[reader]
+        S.ah[reader] = lua.eval('function() error("unreadable row") end')
+        S.answer(event, key)
+        assert not S.m.Looking(20) and S.m.Fresh(20) is None and S.m.Listed(1) is None
+        assert S.lastQuery() == ("SendSearchQuery", 21)
+        for n in (first, joined):
+            assert S.ended[n].times == 1 and "unreadable row" in S.ended[n].text and not S.ended[n].look
+        retry = S.look(20)
+        S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 21)
+        assert S.ended[next_item].times == 1 and S.lastQuery() == ("SendSearchQuery", 20)
+        S.ah[reader] = original
+        S.answer(event, key)
+        S.tick(100)
+        assert S.m.Fresh(20, 100).full and S.ended[retry].look.rows[1].each == 150
+        assert not S.m.Looking() and S.out() is None and all(e.times == 1 for e in S.ended.values())
+
+    lua, S = fresh_world()
+    answers = []
+    S.read(lua.table(11970), answers.append)
+    S.read(lua.table(11970), answers.append)
+    S.bids(lua.table())
+    S.ah.GetBrowseResults = lua.eval('function() error("broken browse") end')
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert not S.m.LookingItem(11970) and len(answers) == 2 and all("broken browse" in a for a in answers)
+    assert S.lastQuery()[0] == "QueryBids"
+    S.answer("BIDS_UPDATED")
+    S.bids(lua.table())
+    S.look(21)
+    S.ah.GetNumBids = lua.eval('function() error("broken bids") end')
+    S.answer("BIDS_UPDATED")
+    assert S.publishedFull and S.bidsRead().full and S.lastQuery() == ("SendSearchQuery", 21)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 21)
+    S.tick(100)
+    assert len(S.bidsEnded) == 2 and "broken bids" in S.bidsEnded[2] and len(answers) == 2
+
+
 def scenarios():
     bid_scenarios()
+    broken_replies()
     lua, S = fresh_world()
     S.look(2589)
     S.commodity(2589, lua.table(lua.table(15, 5, 5), lua.table(20, 100, 1), lua.table(22, 4)), True)
