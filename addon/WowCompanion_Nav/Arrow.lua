@@ -798,7 +798,7 @@ local function wayOf(legs, cont, now, pace, first)
 		end
 	end
 	local last = legs[#legs]
-	if not way.text and last.to and (last.to.floors or last.to.visits) then way.text = "floor unverified" end
+	if not way.text and last.to and last.to.visits then way.text = "floor unverified" end
 	if not way.text and (legs.surface and legs.surface.window or last.to and last.to.visit) then way.text = "recorded approach" end
 	if last.kind == "bearing" then
 		way.gap = distance(last.to.x, last.to.y, legs[#legs-1].to)

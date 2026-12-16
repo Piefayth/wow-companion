@@ -51,12 +51,13 @@ if __name__ == "__main__":
         local g=goal(b[1],1456,b[2],b[3],"bank")
         local j=T.Plan(s,g,nil,{run=14,swim=4.72},{},"Horde")
         while not j.Step(function() return true end) do end
-        local l=j.legs[#j.legs]
-        assert(l.kind=="walk" and j.legs.drops==0 and not T.Arrived(j.legs,l.walk.endpoint))
         if b[1]==2996 then
-            assert(#l.to.floors==2 and not l.to.visit)
+            -- Both bank decks are reachable. Neither the centre nor a visit identifies one.
+            assert(not j.legs and j.reason==T.UNKNOWN_FLOOR)
         else
-            assert(l.to.visit and not l.to.floors)
+            local l=j.legs[#j.legs]
+            assert(l.kind=="walk" and j.legs.drops==0 and not T.Arrived(j.legs,l.walk.endpoint))
+            assert(l.to.visit)
         end
         g.visits=nil
         assert(run(s,g)==T.UNKNOWN_FLOOR)
@@ -67,4 +68,4 @@ if __name__ == "__main__":
     assert(not T.InPassage(nil,b.x+2,b.y,link,b.z,.1,true))
     assert(not T.InPassage(nil,(a.x+b.x)/2,(a.y+b.y)/2,link))
     """)
-    print("Tal: five saved starts and both upper landings. Bank: two recorded approaches; one unverified multi-floor plan.")
+    print("Tal and both upper landings passed. Bank had two recorded approaches and one unresolved floor.")

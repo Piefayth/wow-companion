@@ -939,14 +939,6 @@ local function standing(get, point, out, allowEdge, candBuf, wasComp)
 		if not (a and p and point.dataset and point.dataset == T.Dataset(point.c)) then return nil, "stale surface" end
 		local A = get(a)
 		if not A or A == "fail" then return nil, failedTile(A) end
-		if point.floors then
-			for i,q in ipairs(point.floors) do
-				if not A.pn[q] or not holds(A,q,(y-A.y0)/CS,(x-A.x0)/CS) then return nil,"invalid surface" end
-				local j=(i-1)*4
-				out[j+1],out[j+2],out[j+3],out[j+4]=q,a,x,y
-			end
-			return #point.floors
-		end
 		if not A.pn[p] then return nil, "invalid surface" end
 		if point.contacts then
 			local candidates = candBuf or {}
@@ -3114,16 +3106,16 @@ local function pinContact(places, src, surface, d, A, cand, pin)
 			for c in pairs(set) do extra[c] = true end
 		end
 	end
-	local floors, level, stacked = {}
+	local contact, level
 	for _,p in ipairs(cand) do
 		local c = A.pc[p]
 		if extra[c] or byte(d.fixed, c + 1) == 2 then
 			local _, h = holds(A, p, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS)
-			if floors[1] and (level ~= h or A.pc[floors[1]] ~= c) then stacked = true end
-			floors[#floors+1],level = p,h
+			if contact and (level ~= h or A.pc[contact] ~= c) then return nil, "floors" end
+			contact, level = p,h
 		end
 	end
-	return floors,stacked
+	return contact, "nowhere"
 end
 
 -- Resolve the exact endpoint before pricing walks. Only an unconstrained pin
@@ -3278,28 +3270,24 @@ function T.Approach(places, flights, memo, policy)
 				target, d, issue = surface(pin)
 			end
 		end
-		-- A map location can guide to any viable floor. A world contact
-		-- or an interaction must identify a surface without route costs.
+		-- Resolve the layer before routing. Price never selects a deck.
 		local mapPin = (pin.visits or pin.locationKind) and not (pin.z or pin.a or pin.interaction or pin.window)
 		local function resolve(point)
 			if issue ~= "floors" or point.z or point.interaction or point.a then return point end
-			local floors,stacked = pinContact(places, src, surface, d, tile, candidates, point)
-			if not floors[1] then
-				if mapPin then issue="nowhere" end
+			local p,why = pinContact(places, src, surface, d, tile, candidates, point)
+			if not p then
+				if mapPin then issue=why end
 				return point
 			end
-			if stacked and not mapPin then return point end
-			for _,p in ipairs(floors) do target[tile.pc[p]]=true end
+			target[tile.pc[p]]=true
 			issue=nil
 			return {c=point.c,x=point.x,y=point.y,visit=point.visit,visits=point.visits,radius=point.radius,
-				a=tile.key,p=floors[1],floors=stacked and floors,dataset=T.Dataset(point.c),
-				key=point.key .. "/" .. tile.key .. "/" .. table.concat(floors,",")}
+				a=tile.key,p=p,dataset=T.Dataset(point.c),key=point.key .. "/" .. tile.key .. "/" .. p}
 		end
 		pin = resolve(pin)
-		-- A single-floor visit is better evidence than an ambiguous
-		-- centre. If all reports are stacked, price the centre's floors.
+		-- A recorded visit can identify a layer even when the centre cannot.
 		local visits
-		if mapPin and (issue == "nowhere" or pin.floors) and pin.visits then
+		if mapPin and (issue == "nowhere" or issue == "floors") and pin.visits then
 			local found,prior,original={},target,issue
 			for _, v in ipairs(pin.visits) do
 				if v.c == pin.c and (v.x-pin.x)^2+(v.y-pin.y)^2 <= v.span^2 then
@@ -3308,7 +3296,7 @@ function T.Approach(places, flights, memo, policy)
 					target, d, issue, tile, candidates = surface(q)
 					q = resolve(q)
 					if issue=="unreadable" then return nil,"destination walking map unreadable" end
-					if not issue and not (pin.floors and q.floors) then
+					if not issue then
 						for comp in pairs(target) do
 							if not found[comp] or q.key<found[comp].key then found[comp]=q end
 						end
