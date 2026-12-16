@@ -514,11 +514,9 @@ pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<Option<u64
     loop {
         if let Ok(look) = capture(CELL) {
             // An unsaved relaunch can display identical proof bytes.
-            if look.marked(0) && let Ok(bytes) = frame(&look, 0, FACT_CELLS)
-                && let Some(value) = fact(&bytes)
-            {
+            if look.marked(0) && let Ok(bytes) = frame(&look, 0, FACT_CELLS) {
                 let sample = (crate::game::started(), bytes);
-                if current.as_ref() != Some(&sample) {
+                if current.as_ref() != Some(&sample) && let Some(value) = fact(&sample.1) {
                     channel::observe(value);
                     current = Some(sample);
                 }
