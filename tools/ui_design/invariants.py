@@ -201,7 +201,7 @@ local function inspect()
     }
     local win = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
     if win then
-        res.tab = win.currentTab
+        res.tab = win:GetAttribute("tab")
         if win.legend and win.legend.IsShown and win.legend:IsShown() then
             res.legend_shown = true
         end

@@ -57,15 +57,23 @@ Whenever the window holds controller focus, `w` binds the exact same 11 fixed ke
 |---|---|---|
 | `PADDUP` | `WCWinUp` | Plain `Button`, `AnyDown`, `AnyUp` |
 | `PADDDOWN` | `WCWinDown` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADDLEFT` | `WCWinLeft` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADDRIGHT` | `WCWinRight` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADLSHOULDER` | `WCWinTabPrev` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `CTRL-PADLSHOULDER` | `WCWinTabPrev` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADRSHOULDER` | `WCWinTabNext` | Plain `Button`, `AnyDown`, `AnyUp` |
+| `PADDLEFT` | `WCWinLeft` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PADDRIGHT` | `WCWinRight` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PADLSHOULDER` | `WCWinTabPrev` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `CTRL-PADLSHOULDER` | `WCWinTabPrev` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PADRSHOULDER` | `WCWinTabNext` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
 | `PAD1` | `WCWinCross` | `SecureActionButtonTemplate`, `type="macro"`, `useOnKeyDown=false`, `AnyDown`, `AnyUp` (no `[combat]` state driver) |
-| `PAD2` | `WCWinBack` | Plain `Button`, `AnyDown` |
-| `PAD3` | `WCWinSquare` | Plain `Button`, `AnyDown` |
-| `PAD4` | `WCWinTriangle` | Plain `Button`, `AnyDown` |
+| `PAD2` | `WCWinBack` | `SecureHandlerClickTemplate`, `AnyDown` |
+| `PAD3` | `WCWinSquare` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PAD4` | `WCWinTriangle` | `SecureHandlerClickTemplate`, `AnyDown` |
+
+The window's protected `tab` attribute holds the current tab's name at all times.
+The page, header, input and Chat panel read that name. At `Activating` (before
+lockdown) Lua switches off an unavailable tab and keeps clicks and shoulders
+working across combat tabs; in lockdown the secure state driver, mouse and
+shoulders share the same panel and tab change. Only a real tab move dismisses
+the menu. Code-driven switches wait during lockdown until combat ends, when the
+last requested name opens. Unavailable tabs remain dim and inert.
 
 **Why this collapses the problem:**
 - **Zero binding transitions at combat boundaries.** Entering combat (early `Activating` or late locked `PLAYER_REGEN_DISABLED`) requires **zero** binding changes on `w`. Leaving combat (`PLAYER_REGEN_ENABLED` before or after `SecureStateDriver`'s update) requires **zero** binding changes on `w`.

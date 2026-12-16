@@ -159,7 +159,7 @@ WC.AfterCombat(function()
 			end
 			window:Hide()
 		else
-			if panel and window:GetAttribute("onChat") ~= false and window:GetAttribute("panelWant") then
+			if panel and window:GetAttribute("tab") == window:GetAttribute("panelTab") and window:GetAttribute("panelWant") then
 				panel:Show()
 			end
 			window:Show()

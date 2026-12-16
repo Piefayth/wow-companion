@@ -141,7 +141,11 @@ local M = {
 	UnregisterEvent = function(s, e) if EVENTS[e] then EVENTS[e][s] = nil end end,
 	UnregisterAllEvents = function(s) for _, set in pairs(EVENTS) do set[s] = nil end end,
 	IsEventRegistered = function(s, e) return EVENTS[e] and EVENTS[e][s] ~= nil or false end,
-	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
+	SetAttribute = function(s, k, v)
+		s.attrs[k] = v
+		if s.scripts.OnAttributeChanged then s.scripts.OnAttributeChanged(s,k,v) end
+	end,
+	GetAttribute = function(s, k) return s.attrs[k] end,
 	GetChildren = function(s) return unpack(s.children) end, GetNumChildren = function(s) return #s.children end,
 	GetRegions = function() end,
 	CreateTexture = function(s, n) return frame("Texture", n, s) end,
@@ -643,7 +647,7 @@ function DEVCHECK_SIG()
 		for i, name in ipairs(names) do
 			-- (a tab's draw the stand-in cannot answer fails the same way every time: said, not stopped)
 			local ok, shown = pcall(WC.Companion.ShowTab, name)
-			chosen[#chosen + 1] = not ok and "E" or (shown and w.currentTab == i) and "y" or "N"
+			chosen[#chosen + 1] = not ok and "E" or (shown and w:GetAttribute("tab") == name) and "y" or "N"
 			local drawn = {}
 			local function walk(f)
 				if not rawget(f, "shown") then return end

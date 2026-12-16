@@ -54,7 +54,7 @@ local paintHook -- the conversations' painter, set once they exist
 local function work(slot)
 	if WC.Jobs and WC.Jobs.Work then return WC.Jobs.Work(slot) end
 end
-renderPending = function()
+renderPending = function(tabOnly)
 	local frame = logFrame()
 	local lines = {}
 	local now = GetTime()
@@ -94,14 +94,8 @@ renderPending = function()
 		end
 		if line then lines[#lines + 1] = line end
 	end
-	if paintHook then paintHook() end
-	-- the board stands in for the chat while the chat is out of sight: the
-	-- window closed, or another tab up (a tab switch redraws it)
-	if frame and not frame.boardFollowsTabs and frame.SelectTab then
-		frame.boardFollowsTabs = true
-		hooksecurefunc(frame, "SelectTab", function() K.renderPending() end)
-	end
-	local chatInView = frame ~= nil and WC.PanelShown(frame) and (frame.currentTab or 1) == 1
+	if not tabOnly and paintHook then paintHook() end
+	local chatInView = frame ~= nil and WC.PanelShown(frame) and frame:GetAttribute("tab") == frame:GetAttribute("panelTab")
 	if #lines > 0 then
 		if talking.on or not chatInView then
 			-- During Talk the board stays visible even over the Chat page.
@@ -118,8 +112,6 @@ renderPending = function()
 		toastBoard(nil)
 	end
 end
-
-K.renderPending = renderPending
 
 local unreadSet = store.UnreadSet
 -- news seen or arrived: the minimap button (Link's Status.lua) hears it
@@ -433,6 +425,9 @@ end)
 
 -- what WowCompanion_Link and the other addons say on the bus
 local bus = WC.Module("Agent")
+bus:On("TAB_CHANGED", function()
+	if K.pendingTicker or talking.on then renderPending(true) end
+end)
 local function watchWindow(win)
 	if not win then return end
 	WC.KeptHook(K, "winShowSeen", win, "OnShow", function()

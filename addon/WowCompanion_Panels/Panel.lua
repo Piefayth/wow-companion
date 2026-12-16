@@ -1144,7 +1144,7 @@ draw = function(publication)
 	if not frame then return end
 	local ui = ensureUI(frame)
 	if not ui then return end
-	if not P.IsOpen() or frame.currentTab ~= 1 then return end
+	if not P.IsOpen() or not ui.panel:IsVisible() then return end
 	ui.record, ui.slot = activeRecord(), currentSlot()
 	local built = buildCurrent()
 	if built then built = layoutRows(built) end
@@ -2048,7 +2048,7 @@ local function present(slot, keepLive)
 		end
 		K.nav, K.chosen, K.hovered, K.built, K.freeScroll = nil, nil, nil, nil, nil
 	end
-	if not frame or not frame:IsShown() or frame.currentTab ~= 1 then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
+	if not frame or not frame:IsShown() or frame:GetAttribute("tab") ~= frame:GetAttribute("panelTab") then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
 	layout({ first = not scroll, follow = follow, live = record and record.live })
 	ui = K.ui
 	if not ui or not ui.root:IsShown() then return end

@@ -366,7 +366,8 @@ WC.AuctionPlan = function() return { { key = "8170", id = 8170, name = "Rugged L
 
 WINDOW = CreateFrame("Frame", "WowCompanionLog", UIParent)
 WINDOW:SetSize(820, 560)
-WINDOW.currentTab = 1
+WINDOW:SetAttribute("tab", 1)
+WINDOW:SetAttribute("panelTab", 1)
 WINDOW.headerBand = CreateFrame("Frame", nil, WINDOW)
 WINDOW.headerBand:SetSize(800, 32)
 WINDOW.convWell = CreateFrame("Frame", nil, WINDOW.headerBand)
@@ -584,6 +585,14 @@ def panel_runtime() -> Any:
         + "\n"
         + chat_src[chat_src.index("local function layoutChatRoom"):chat_src.index("local function chatInsides")]
         + """
+        WINDOW:SetScript("OnAttributeChanged", function(self, key, val)
+            if key == "tab" then
+                for i, p in pairs(self.pages) do
+                    p:SetShown(i == val)
+                    if p.host and p.host.head then p.host.head:SetShown(i == val) end
+                end
+            end
+        end)
         WINDOW.tabOpts = { [1] = { isChat = true, onLayout = layoutChatRoom } }
         WC.WindowKeys.PublishSlots = publishSlots
         WC.Module("ChatTabSlots"):On("PANEL_SLOTS_CHANGED", publishSlots)
@@ -724,7 +733,13 @@ local function makeHandle(frame)
 		GetParent = function() return frame.parent and makeHandle(frame.parent) or nil end,
 		Hide = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Hide() SECURE_EXEC = prev end,
 		Show = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Show() SECURE_EXEC = prev end,
-		SetAttribute = function(_, k, v) frame.attrs[k] = v end,
+		SetAttribute = function(_, k, v)
+			frame.attrs[k] = v
+			local prev = SECURE_EXEC
+			SECURE_EXEC = false
+			TRIGGER(frame, "OnAttributeChanged", k, v)
+			SECURE_EXEC = prev
+		end,
 	}
 end
 local function runSnippet(frame, code, extra)

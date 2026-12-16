@@ -42,11 +42,11 @@ local function show(title, found)
     }})
 end
 local modal = {}
-WINDOW.currentTab = 2
+WINDOW:SetAttribute("tab", 2)
 FOCUSED_FRAME = modal
 show("First")
 assert(FOCUSED_FRAME==modal and not P.Frame():IsShown() and P.HistoryCount()==1)
-WINDOW.currentTab = 1
+WINDOW:SetAttribute("tab", 1)
 WC.ConvMenu.Open=function() return true end
 show("Second")
 assert(FOCUSED_FRAME==modal and not P.Frame():IsShown() and P.HistoryCount()==1)
@@ -590,13 +590,13 @@ assert(WC.Panel.Focused())
 assert(WC.Panel.Chosen().name == "Stonelash Scorpid")
 assert(WINDOW.convWell:IsShown(), "Chat header band stays intact when Panel is focused")
 -- another tab: the Chat tab's header (its conversation tabs) is never shown there
-WINDOW.currentTab = 2
+WINDOW:SetAttribute("tab", 2)
 FOCUS_LOG()
 WINDOW.placeRoom()
 assert(not WINDOW.convWell:IsShown(), "convWell stays hidden on another tab")
 WINDOW.placeRoom()
 assert(not WINDOW.convWell:IsShown(), "convWell stays hidden on another tab after a relayout")
-WINDOW.currentTab = 1
+WINDOW:SetAttribute("tab", 1)
 WINDOW.placeRoom()
 FOCUS_PANEL()
 assert(WC.Panel.Chosen().name == "Stonelash Scorpid")

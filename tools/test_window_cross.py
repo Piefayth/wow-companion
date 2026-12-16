@@ -38,7 +38,7 @@ BIDS_READ = { at = NOW - 120, rows = {
 	{ auctionID = 501, id = 9999, link = "item:9999:cinch-owl", bid = 120, minBid = 125, buyout = 900, left = 2, mine = true } } }
 OPEN_BIDS = { { auction = 501, id = 9999, total = 120, at = NOW - 300, house = "Horde" } }
 WC.Companion.window = function() return WINDOW end
-WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE }
+WINDOW:SetAttribute('tab', 2) WINDOW.pages = { [2] = PAGE }
 TAB(PAGE)
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
@@ -68,7 +68,7 @@ WC.Mail.draft.to = "Bank Alt"
 local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND" }, {})
 WC.AuctionBuying.Tool = function() return tool end
 WC.Companion.window = function() return WINDOW end
-WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE }
+WINDOW:SetAttribute('tab', 2) WINDOW.pages = { [2] = PAGE }
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
 CROSS_WALK(tool, PAGE, "Counter", MISSES, RUN_TIMERS)
@@ -92,7 +92,7 @@ return table.concat(MISSES, "\n")
 ERRANDS = r"""
 WC.Mouse = function() return false end
 WC.Companion.window = function() return WINDOW end
-WINDOW.currentTab, WINDOW.pages = 3, { [3] = PAGE }
+WINDOW:SetAttribute('tab', 3) WINDOW.pages = { [3] = PAGE }
 TAB(PAGE)
 TOOL.page.scroll:SetHeight(600)
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
@@ -123,7 +123,7 @@ COMPENDIUM = r"""
 local C, p = HarvestChecklist, BOOKPAGE
 local u, P, nav = WowCompanionCompendium.BookUI, C.BookPlaces, WowCompanionCompendium.BookNav
 WC.Companion.window = function() return WINDOW end
-WINDOW.currentTab, WINDOW.pages = 2, { [2] = p }
+WINDOW:SetAttribute('tab', 2) WINDOW.pages = { [2] = p }
 function WINDOW:GetAlpha() return 1 end -- the window full, as it is while focused (WindowKeys' fade)
 p:Show(); WowCompanionCompendium.BookMode(1)
 local function frames(n)
