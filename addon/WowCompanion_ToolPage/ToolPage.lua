@@ -258,9 +258,8 @@ function WC.ToolPage(p, home, name, messages, events)
 	end
 	local resolved
 	local function resolve(it, chosen)
-		local place = tool:Top()
-		if place.resolve and resolved[it] ~= chosen then
-			place.resolve(it, chosen)
+		if it.resolve and resolved[it] ~= chosen then
+			it.resolve(it, chosen)
 			resolved[it] = chosen
 		end
 	end
@@ -587,24 +586,23 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 	end
 
-	-- The list remembers the slot for a later removal. Only live quotes and slot grids
-	-- change their contents on selection. Ordinary rows just change their light.
 	local function light(at, on)
-		local row = list.painted[at]
+		local it = tool.items[at]
+		if not it then return end
+		resolve(it, on)
+		local row = list:Light(at, on)
 		if not row then return end
-		if tool:Top().resolve or row.entry.slots then
-			list:Refill(at)
-		else
-			row:SetChosen(on)
-			tip(row)
+		if it.resolve then
+			local hold = tool.hold
+			row:SetHold(hold and hold.ident == it.ident and hold, it.action and it.action.wait)
 		end
+		tip(row)
 	end
 	function selectRow(at)
 		local prev, item, place = tool.chosenAt, tool.items[at], tool:Top()
 		tool.chosen, tool.chosenAt = item.ident, list:Keep(tool.items, item.ident)
-		resolve(item, true)
-		if prev ~= at then light(prev, false) end
 		light(at, true)
+		if prev ~= at then light(prev, false) end
 		panel(place)
 		if WC.Mouse() then
 			if not prev and place.verbs then
@@ -642,8 +640,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		if not self.formFocus then return selectRow(best) end
 		self.formChosen = items[best].ident
 		self.formAt = formList:Keep(items, self.formChosen)
-		formList:Refill(at)
-		formList:Refill(best)
+		formList:Light(at, false)
+		formList:Light(best, true)
 		formHost:InView(formList.tops, formList.labelTops, best)
 		aim()
 	end

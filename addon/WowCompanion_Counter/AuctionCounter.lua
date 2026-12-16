@@ -325,6 +325,7 @@ function selling.head()
 end
 -- Reserve the full range accepted by the price field, even before the first quote.
 local PRICE_SAMPLE = money(2 ^ 53 - 1)
+local resolveStock
 function selling.items()
 	sellPlan = WC.AuctionPlan()
 	local posting = T().Posting()
@@ -332,7 +333,7 @@ function selling.items()
 	for i, e in ipairs(sellPlan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
 		local row = WC.Row.Thing { verbRows = 2, key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id), e.q),
-			label = i == 1 and "IN BAGS" or nil, rightSample = PRICE_SAMPLE,
+			label = i == 1 and "IN BAGS" or nil, rightSample = PRICE_SAMPLE, resolve = resolveStock,
 			icon = { file = C_Item.GetItemIconByID(e.id) }, tip = e.link or "item:" .. e.id, e = e }
 		if e.post then
 			row.asking, row.right = asking, money(asking)
@@ -370,8 +371,7 @@ function selling.items()
 	end
 	return out
 end
-function selling.resolve(row, chosen)
-	if not row.e then return end
+function resolveStock(row, chosen)
 	-- Drop the previous selection's overrides to expose the stock terms again.
 	row.look, row.check, row.step, row.right, row.action = nil, nil, nil, nil, nil
 	if chosen then
