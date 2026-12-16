@@ -191,14 +191,16 @@ impl View {
 }
 
 /// Slot-owned panel stream record (`kind = 2`). Panels belong to a conversation
-/// slot rather than a running job, so `lead`, `attempt` and `round` are zero.
-pub fn panel_record(conv: u8, revision: u32, bytes: &[u8], index: usize) -> Vec<u8> {
+/// slot rather than a running job: the header carries the panel's revision (8
+/// bytes), the job whose page it is (8, 0 for none) and how many revisions back
+/// its page began (4; src/turn/draft.rs `Snapshot`). Its flags: 1 closed.
+pub(crate) fn panel_record(conv: u8, panel: &super::Panel, index: usize) -> Vec<u8> {
+    let bytes = &panel.bytes;
     let mut dst = Vec::with_capacity(HEADER + 5 + CHUNK.min(bytes.len()));
     dst.extend([2, conv]);
-    dst.extend(0u64.to_be_bytes());
-    dst.extend(0u32.to_be_bytes());
-    dst.extend(0u32.to_be_bytes());
-    dst.extend(revision.to_be_bytes());
+    dst.extend(panel.rev.to_be_bytes());
+    dst.extend(panel.job.to_be_bytes());
+    dst.extend(u32::try_from(panel.rev - panel.page).unwrap_or(u32::MAX).to_be_bytes());
     let end = ((index + 1) * CHUNK).min(bytes.len());
     let data = &bytes[index * CHUNK..end];
     dst.extend([bytes.is_empty() as u8, index as u8, bytes.len().div_ceil(CHUNK).max(1) as u8]);

@@ -339,7 +339,7 @@ class RustChannel(unittest.TestCase):
         lua.execute(b"""
             assert(start(1,1)) calibrated() play(true) play(true) drain(1)
             local panel
-            local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end})
+            local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,command=function() end})
             model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
             for _,v in ipairs(views) do
                 if v.kind == 2 then
@@ -352,6 +352,19 @@ class RustChannel(unittest.TestCase):
             assert(model.views[""].caption=="Hi" and model:Job(42).reply.text==expected)
             assert(panel.title=="Live" and panel.sections[1].rows[1].n==42 and #panel.sections[2].entries[1].label==1500)
             assert(model.store.jobs[42].reply.text==expected)
+            -- from a cancel's press on, the job's stream shows nothing more: a newer
+            -- view is shown before the press and refused after it
+            local last
+            for _,v in ipairs(views) do if v.kind == 0 then last = v end end
+            local function newer(by)
+                local v = {}
+                for k, x in pairs(last) do v[k] = x end
+                v.revision = last.revision + by
+                return v
+            end
+            assert(model:Preview(newer(1)))
+            model:CancelJob(42)
+            assert(not model:Preview(newer(2)))
             -- Failing the job clears its chat reply, never the slot's live panel.
             model:Apply({slot="",list={{job=42,state="failed"}}})
             assert(panel.title=="Live" and not next(model.drafts) and not model.store.jobs[42].reply)
@@ -398,7 +411,8 @@ class Channel(unittest.TestCase):
         lua = runtime()
         g = lua.globals()
         def panel(index, count, data, clear=0):
-            return ONE+struct.pack(">BBQIIIBBBH", 2, 0, 42, 1, 0, 1, clear, index, count, len(data))+data
+            # a panel's header: its revision, its page, then zero (src/stream/wire.rs)
+            return ONE+struct.pack(">BBQIIIBBBH", 2, 0, 42, 0, 1, 0, clear, index, count, len(data))+data
         g.files[1] = packet(raw=panel(1, 2, b"x"))
         g.files[2] = packet(2, 2, raw=panel(0, 1, b"", 1))
         lua.execute(b"""

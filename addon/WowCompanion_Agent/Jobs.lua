@@ -44,6 +44,8 @@ local function getModel()
 end
 
 local RANK_LIVE = { hearing = true, queued = true, running = true }
+-- states a job reaches once its turn has begun
+local RANK_TURN = { running = true, answered = true, failed = true }
 -- the companion heard again, or lost: every live line redrawn (Link's Status.lua)
 WC.Module("Jobs"):On("COMPANION_HEARD", function(heard)
 	if not model then return end
@@ -107,9 +109,28 @@ local function paint(transcript, row, job)
 	end
 end
 
+-- a running job's cancel freezes its conversation's panel at the press (Panel.lua P.Freeze)
 local function cancel(job)
 	if not job or not getModel() then return end
+	if job.state == "running" and WC.Panel and WC.Panel.Freeze then WC.Panel.Freeze(job.slot, job.id) end
 	model:CancelJob(job.id)
+end
+-- a later job's turn starting in a frozen conversation lifts its panel's freeze: one
+-- turn runs at a time, so the cancelled one writes nothing more by then
+local function thaw()
+	if not (WC.Panel and WC.Panel.Frozen) or not getModel() then return end
+	for _, job in ipairs(model:Ordered()) do
+		local frozen = WC.Panel.Frozen(job.slot)
+		if frozen and job.id > frozen and RANK_TURN[job.state] then WC.Panel.Thaw(job.slot) end
+	end
+end
+WC.Module("JobsPanelThaw"):On("JOBS_CHANGED", thaw)
+-- a panel's page is live while its job runs (Panel.lua)
+if WC.Panel and WC.Panel.SetRunning then
+	WC.Panel.SetRunning(function(id)
+		local job = getModel() and model:Job(id)
+		return job and job.state == "running" or false
+	end)
 end
 local function sendNow(job)
 	if job and getModel() then model:SendNow(job.id) end

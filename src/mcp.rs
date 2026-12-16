@@ -177,16 +177,17 @@ fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
             }
             Ok(Box::new(move || {
                 let store = draft::panel_target(conversation.as_deref())?;
+                let source = store.explicit();
                 if clear {
-                    store.replace(None)?;
+                    store.replace(source, None)?;
                     return Ok("Panel cleared".into())
                 }
                 if let Some(ops) = patch {
-                    store.patch(args, ops)?;
+                    store.patch(source, args, ops)?;
                 } else if replace {
-                    store.replace(Some(Value::Object(args)))?;
+                    store.replace(source, Some(Value::Object(args)))?;
                 } else {
-                    store.add(args)?;
+                    store.add(source, args)?;
                 }
                 Ok("Panel updated".into())
             }))

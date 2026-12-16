@@ -99,9 +99,18 @@ local function records(body, e, check)
 		assert(kind <= 2 and conv < 255 and high <= 0x1fffff)
 		local lead = high*4294967296 + uint(4)
 		local attempt, round, revision = uint(4), uint(4), uint(4)
-		assert(revision > 0 and (kind == 2 or (lead > 0 and attempt > 0)))
+		local page, job
+		if kind == 2 then
+			-- a panel: its revision, the job whose page it is, how far back its page
+			-- began (src/stream/wire.rs panel_record)
+			assert(lead > 0 and attempt <= 0x1fffff and revision < lead)
+			revision, job, page = lead, attempt*4294967296 + round, lead - revision
+			lead, attempt, round = 0, 0, 0
+		else
+			assert(revision > 0 and lead > 0 and attempt > 0)
+		end
 		local v = { kind = kind, slot = original[conv+1] or ("c" .. (conv - 5)), lead = lead,
-			attempt = attempt, round = round, revision = revision }
+			attempt = attempt, round = round, revision = revision, page = page, job = job ~= 0 and job or nil }
 		if kind == 0 then
 			assert(not e.seen[conv])
 			e.seen[conv] = true

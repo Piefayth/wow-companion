@@ -318,6 +318,12 @@ fn keep(writes: &Writes) -> io::Result<()> {
     ledger::disk::write(&state()?, writes)
 }
 
+/// The revision inbox.json holds for `key`, 0 for none or an unreadable inbox:
+/// an owner that lost its own record numbers past it (src/turn/draft.rs).
+pub(crate) fn held_of(key: &str) -> u64 {
+    state().and_then(|path| kept(&path)).ok().flatten().and_then(|writes| writes.held.get(key).map(|held| held.v)).unwrap_or(0)
+}
+
 /// External operations only. The harness supplies the same boundary as Disk.
 pub(crate) trait Io {
     /// The game's UI session as its save says now.

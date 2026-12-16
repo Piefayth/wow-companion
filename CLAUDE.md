@@ -126,7 +126,7 @@ The PC side:
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/conversation.rs`: each engine and slot's saved thread, prompt stamps, notes age, static engine catalog and per-conversation CLI/model/effort selection
-- `src/turn.rs`: live turn identity (`live_turn`), chat/panel drafts (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
+- `src/turn.rs`: live turn identity (`live_turn`), chat drafts and each conversation's panel file with its watcher (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
 - `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
 - `src/agent/engine/say.rs` streams 16 KiB of Chat and validated panel prefixes on all three CLIs. It also reads selected Claude tool fields for the public labels in `src/agent/describe.rs`.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
@@ -468,12 +468,22 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   run, addon errors and channel counts. A pending `look` resumes after the requested reload.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
   with the supplied command; unclaimed messages stay queued.
-  Without a draft, a top-level `panel` before `say` streams by section or view.
-  **Live panels & drafts** Panels belong to a conversation slot (`panels/<slot>.json`),
-  not a running job: `panel_draft` (with optional `conversation`) updates any slot's live
-  panel anytime—even when idle—over the FSB2 font stream (`kind = 2`, 5,940 wire bytes,
-  zero Mail slots) straight into `WowCompanionPanelsDB.panels[slot]`. `chat_draft` stays
-  launch-scoped (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
+  **A conversation's panel is one value** with one owner, its file `panels/<slot>.json`
+  (`src/turn/draft.rs`). Every write goes through it, under its lock: `panel_draft` (any
+  slot, even idle), the answer's panel as it streams by section or view, its final `panel`
+  and panel steps. Each write gets the file's revision, one past the last (a lost file starts
+  past the last one the inbox carried, never from the clock); a turn's write names its place
+  `(job, attempt, round, n)`, so a round replayed after a restart writes nothing twice. A turn's
+  writes are one page, owned by its job; an idle replace starts a page, and a close ends one. The
+  daemon's one watcher carries each revision to both carriers unchanged, with its page and its
+  job: held in the inbox (`panel.<slot>`, read at every slot and load) and streamed (FSB2
+  `kind = 2`). A page is live while its job runs (the game asks its own jobs, `P.SetRunning`).
+  The game shows a revision only when it is newer than the one it saved
+  (`WowCompanionPanelsDB.panels[slot].rev`, `P.Apply`), whichever carrier brings it. The
+  answer batch carries no panel, only `panel_issues`. A cancel of the running turn freezes
+  that conversation's panel and chat at the press (`P.Freeze`, saved), until a later turn
+  begins there or a page of a later job arrives, whichever the game sees first. `chat_draft` stays launch-scoped
+  (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
   CLI fallback: `wow-companion panel-draft <slot> --add` or `chat-draft <slot>`. Always
   finish a turn with the full `say`.
   Compendium includes recorded quest instructions. Use Harvest for personal observations

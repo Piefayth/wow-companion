@@ -194,9 +194,18 @@ pub(super) struct Answer {
     pub(super) context: Option<(u64, u64)>,
 }
 
+/// What the answer leaves the panel as: its `panel`, else its last panel step
+/// (a page, or closed); none when it says nothing of the panel.
+fn final_panel(answer: &Value) -> Option<Option<Value>> {
+    if !answer["panel"].is_null() { return Some(Some(answer["panel"].clone())) }
+    answer["steps"].as_array()?.iter().rev()
+        .find(|step| step.get("kind").and_then(Value::as_str) == Some("panel"))
+        .map(|step| if step.get("close").and_then(Value::as_bool) == Some(true) { None } else { Some(step["panel"].clone()) })
+}
+
 fn read_stream(
     mut reader: Round,
-    panel: Option<(draft::PanelStore, u32)>,
+    panel: Option<(draft::PanelStore, draft::Source)>,
     follow: impl FnOnce(&mut dyn FnMut(Output)) -> io::Result<Followed>,
     end: impl FnOnce(Round, Ending) -> io::Result<Ended>,
     mut progress: impl FnMut(Progress),
@@ -211,22 +220,13 @@ fn read_stream(
     })? else { return Ok(None) };
     let (spoken, thread, context) = match end(reader, ending)? {
         Ended::Answered { answer, thread, context } => {
-            let fallback = panel.as_ref().and_then(|(store, start)| store.final_since(*start));
-            let spoken = super::spoken(&answer, fallback)?;
-            if let Some((store, _)) = panel {
-                if !answer["panel"].is_null() {
-                    let _ = store.replace(Some(answer["panel"].clone()));
-                } else if let Some(steps) = answer["steps"].as_array() {
-                    for step in steps {
-                        if step.get("kind").and_then(Value::as_str) == Some("panel") {
-                            if step.get("close").and_then(Value::as_bool) == Some(true) {
-                                let _ = store.replace(None);
-                            } else if !step["panel"].is_null() {
-                                let _ = store.replace(Some(step["panel"].clone()));
-                            }
-                        }
-                    }
-                }
+            let spoken = super::spoken(&answer)?;
+            // the answer's panel is its turn's last write; an invalid one is
+            // reported (spoken's panel_issues) and leaves the panel as it was
+            if let Some((store, source)) = panel
+                && let Some(page) = final_panel(&answer)
+                && let Err(err) = store.replace(source, page) {
+                eprintln!("the answer's panel was not kept: {err}");
             }
             (spoken, thread, context)
         }
@@ -450,13 +450,10 @@ pub(super) fn complete(run: &Run, progress: impl FnMut(Progress), leave: impl Fn
         Phase::Thinking { .. } => None,
         Phase::Turn(state) => state.thread.as_deref(),
     };
-    let panel = match (&run.phase, run.attempt()) {
-        (Phase::Turn(_), Some(_)) => draft::panel_store(&run.slot).ok().map(|s| {
-            let start = s.revision();
-            (s, start)
-        }),
-        _ => None,
-    };
+    // the answer's end, after every position of its round's output
+    let panel = run.attempt().and_then(|attempt| draft::panel_store(&run.slot).ok().map(|store| {
+        (store, draft::Source::Turn { job: run.job, attempt, at: Some((run.round, u32::MAX)) })
+    }));
     let answer = read_stream(
         engine.reader(resumed), panel,
         |line| crate::runs::follow(run, leave, line),
@@ -536,24 +533,23 @@ mod tests {
         let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
         let mut prefix = answer["panel"].clone();
         prefix["sections"].as_array_mut().unwrap().pop();
-        let one = crate::turn::panel::draft(&prefix).unwrap();
-        let two = crate::turn::panel::draft(&answer["panel"]).unwrap();
+        let (one, two) = (prefix, answer["panel"].clone());
         let mut panels = Vec::new();
         let mut chat = String::new();
         let reply = read_stream(engine.reader(Some("t")), None, |emit| {
             for event in events { emit(Output::Line(&event.to_string())); }
             Ok(Followed::Ended(Default::default()))
         }, |reader, ending| reader.end(ending, ""), |p| match p {
-            Progress::Panel(bytes) => panels.push((bytes, chat.clone())),
+            Progress::Panel(page) => panels.push((page, chat.clone())),
             Progress::Draft(s, _) => chat = s.into(),
             _ => {}
         }).unwrap().unwrap().spoken;
         assert_eq!(panels[0], (one, String::new()));
         assert_eq!(panels[1].0, two);
-        assert!(panels[2..].iter().all(|(bytes, _)| *bytes == two));
+        assert!(panels[2..].iter().all(|(page, _)| *page == two));
         assert_eq!(chat, "Ready");
         assert_eq!(reply.say, chat);
-        assert_eq!(reply.inbox.unwrap().lua(), include_str!("../../tools/panel_contract.txt").trim());
+        assert!(reply.inbox.is_none(), "the panel is the slot's value, not a message");
     }
 
     #[test]

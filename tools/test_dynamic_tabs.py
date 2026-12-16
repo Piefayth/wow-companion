@@ -112,7 +112,7 @@ do
     win.SelectTab("Chat")
 end
 do
-    WC.Panel.Open({title="B",sections={{kind="facts",rows={{kind="count",label="Test",n=1}}}}},"l1")
+    WC.Link.Run({kind="panel", slot="l1", rev=1, page=1, title="B",sections={{kind="facts",rows={{kind="count",label="Test",n=1}}}}})
     local panel=WC.Panel.Frame()
     assert(win:GetAttribute("convPanel2") and not win:GetAttribute("convPanel3"))
     ENTER_COMBAT()

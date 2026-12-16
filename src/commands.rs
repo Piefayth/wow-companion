@@ -114,7 +114,7 @@ const COMMANDS: &[Command] = &[
         _ => None,
     }),
     command("sim-stream", "<dir>", "headless FSB2 TTF font pump for WoWSim full-stack tests", |a| match a {
-        [dir] => Some(crate::stream::sim_stream(Path::new(dir), crate::turn::draft::poll_panels)),
+        [dir] => Some(crate::stream::sim_stream(Path::new(dir), crate::turn::draft::sim_poll)),
         _ => None,
     }),
     command("restore-save", "[file]", "the newest good copy of the save file back, game closed", |a| match a {
