@@ -1,6 +1,7 @@
 """Harvest, Checklist, and Compendium test runtimes on WoWSim's base VM."""
 from __future__ import annotations
 
+import json
 import os
 import random
 from pathlib import Path
@@ -49,6 +50,12 @@ def plain(v: Any) -> Any:
             return [d[i] for i in range(1, len(d) + 1)]
         return d
     return v
+
+
+def literal(v):
+    if isinstance(v, dict):
+        return "{" + ",".join(f"[{literal(k)}]={literal(x)}" for k, x in v.items()) + "}"
+    return json.dumps(v, ensure_ascii=False)
 
 
 def snapshot(value: Any) -> Any:

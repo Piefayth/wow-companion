@@ -5,8 +5,8 @@
 -- beside them and never folded in, what other players recorded (Claims.lua); nothing of a database.
 --
 -- The checklist's ground, all of it computed here: each map's grid from the game's own size
--- of it, the cells seen from every "at" record of Harvest's journal (HarvestDB.chunks: the
--- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), each
+-- of it, the cells seen in the archived prefix and remaining journal chunks,
+-- and this session's path as Harvest writes it (Harvest.On), each
 -- walked (seen whole: every creature's nameplate could show) or only visited (the nameplate
 -- settings of its session's header lacked something: Grid.lua's G.Trusted, a setting a header
 -- lacks counting as off; nothing recorded inside an instance stands on a map's cells, and a point
@@ -594,7 +594,9 @@ function C.Read()
 		end
 		return result
 	end
-	WC.Schedule({key="journal",step=job},3)
+	local reader = {key="journal",step=job}
+	WC.Schedule(reader,3)
+	return reader
 end
 function C.Ready() return state.ready end
 -- begun as the world first shows after a login or reload, not at the first look at a tab (the

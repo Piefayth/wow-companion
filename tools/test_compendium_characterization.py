@@ -1676,7 +1676,8 @@ def run_player_saves_suite(record: bool = False) -> dict[str, Any] | None:
             diffs = _diff(expected, actual)
             assert not diffs, "Player saves characterization diverged:\n" + "\n".join(diffs[:25])
 
-        return actual["census"]
+        census = actual["census"]
+        return {**census, "maps": len(census["maps"])}
 
 
 # ---------------------------------------------------------------------------

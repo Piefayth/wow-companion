@@ -66,6 +66,41 @@ fn prepare(
     Ok(next)
 }
 
+fn load_files(lua: &Lua, root: &Path, name: &str, toc: &Toc) -> Result<()> {
+    let namespace = lua.create_table()?;
+    for file in &toc.files {
+        let rel = format!("{name}/{file}");
+        if rel == "WowCompanion_Agent/Modules.lua" {
+            continue;
+        }
+        let path = root.join(&rel);
+        if !path.exists()
+            && matches!(
+                rel.as_str(),
+                "WowCompanion_Link/Build.lua"
+                    | "WowCompanion_Mailbox/Mail.lua"
+                    | "WowCompanion_Market/Sales.lua"
+            )
+        {
+            continue;
+        }
+        if !file.ends_with(".lua") {
+            return Err(Error::runtime(format!("unsupported TOC entry {rel}")));
+        }
+        let bytes = fs::read(&path).map_err(|e| Error::runtime(format!("{rel}: {e}")))?;
+        lua.load(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+            .set_name(format!("@{rel}"))
+            .call::<()>((name, namespace.clone()))?;
+    }
+    Ok(())
+}
+
+/// Load one TOC without dispatching login events during an offline fold.
+pub fn load_addon(lua: &Lua, root: &Path, name: &str) -> Result<()> {
+    let toc = fs::read_to_string(root.join(name).join(format!("{name}.toc")))?;
+    load_files(lua, root, name, &parse(&toc))
+}
+
 impl Simulator {
     pub fn boot(&self, root: &Path) -> Result<Vec<String>> {
         self.boot_with(root, 3, None)
@@ -92,33 +127,7 @@ impl Simulator {
             let toc = all
                 .get(&name)
                 .ok_or_else(|| Error::runtime("unknown addon"))?;
-            let namespace = lua.create_table()?;
-            for file in &toc.files {
-                let rel = format!("{name}/{file}");
-                if rel == "WowCompanion_Agent/Modules.lua" {
-                    continue;
-                }
-                let path = root.join(&rel);
-                if !path.exists()
-                    && matches!(
-                        rel.as_str(),
-                        "WowCompanion_Link/Build.lua"
-                            | "WowCompanion_Mailbox/Mail.lua"
-                            | "WowCompanion_Market/Sales.lua"
-                    )
-                {
-                    continue;
-                }
-                if !file.ends_with(".lua") {
-                    return Err(Error::runtime(format!("unsupported TOC entry {rel}")));
-                }
-                let bytes = fs::read(&path).map_err(|e| Error::runtime(format!("{rel}: {e}")))?;
-                lua.load(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
-                    .set_name(format!("@{rel}"))
-                    .call::<()>((name.as_str(), namespace.clone()))?;
-            }
-
-            Ok(())
+            load_files(lua, &root, &name, toc)
         })?;
         let dispatch = lua.named_registry_value::<Table>("dispatch")?;
         let next = prepare(lua, addons, files, dispatch.get("event")?)?;

@@ -2,8 +2,7 @@
 //! Kept strictly separate from the player-facing `wow_companion` server: normal player
 //! conversations never see these schemas or tools, and every call enforces the same
 //! `settings_page::dev_permission` boundary as `wow-companion dev-load`.
-//! Only `impact` runs through wc-dev. Run `wc-dev verify` from the shell because
-//! its Python tests launch the companion and wowsim. Scripts here use `settings::tool`.
+//! Impact and the archive compiler run natively. Only triage uses settings::tool.
 
 use super::{Call, LIMIT, flag, result, run_tool};
 use serde_json::{Map, Value, json};
@@ -68,7 +67,7 @@ fn definition(&(name, tool): &(&str, DevTool)) -> Value {
             false, true, false, true,
         ),
         DevTool::HarvestArchive => (
-            "Inspect (status: the journal and how far the companion's copies of its chunks reach), build (build), or compile-and-prune (prune) the offline Harvest_Archive LoD pack, through the last chunk with a copy of every chunk up to it. prune refuses while WoW is running, and unless the pruned save reads back as the save less those chunks and, with the companion's copies, as the same journal.",
+            "Inspect (status: the journal and how far the companion's copies of its chunks reach), build (build), or compile-and-prune (prune) the private Harvest_Archive addon, through the last chunk with a copy of every chunk up to it. prune refuses while WoW is running, and unless the pruned save reads back as the save less those chunks and, with the companion's copies, as the same journal.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "mode":{"type":"string","enum":["status","build","prune"],"default":"status"}
             }}),
@@ -86,19 +85,6 @@ pub(crate) fn tools() -> Value {
     json!({"tools":TOOLS.iter().map(definition).collect::<Vec<_>>()})
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Target {
-    Impact,
-    Python { script: &'static str, timeout_s: u64 },
-    DevLoad,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct Invocation {
-    target: Target,
-    args: Vec<String>,
-}
-
 fn non_empty_string(args: &mut Map<String, Value>, key: &str) -> io::Result<Option<String>> {
     match args.remove(key) {
         None => Ok(None),
@@ -114,7 +100,7 @@ fn reject_unknown(args: &Map<String, Value>) -> io::Result<()> {
     Ok(())
 }
 
-fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
+fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Vec<String>> {
     match tool {
         DevTool::Impact => {
             let files = match args.remove("files") {
@@ -149,7 +135,7 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
                 out.push("--json".into());
             }
             out.extend(files);
-            Ok(Invocation { target: Target::Impact, args: out })
+            Ok(out)
         }
         DevTool::Triage => {
             let sv_only = match args.remove("mode") {
@@ -171,10 +157,7 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
             if as_json {
                 out.push("--json".into());
             }
-            Ok(Invocation {
-                target: Target::Python { script: "triage.py", timeout_s: 45 },
-                args: out,
-            })
+            Ok(out)
         }
         DevTool::DevLoad => {
             let action = match args.remove("action") {
@@ -206,7 +189,7 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
                 }
                 _ => unreachable!(),
             };
-            Ok(Invocation { target: Target::DevLoad, args: out })
+            Ok(out)
         }
         DevTool::HarvestArchive => {
             let mode = match args.remove("mode") {
@@ -215,17 +198,7 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
                 _ => return Err(io::Error::other("mode: expected status, build or prune")),
             };
             reject_unknown(&args)?;
-            let mut out = Vec::new();
-            match mode.as_str() {
-                "status" => out.push("--dry-run".into()),
-                "prune" => out.push("--prune".into()),
-                _ => {}
-            }
-            let timeout_s = if mode == "status" { 30 } else { 180 };
-            Ok(Invocation {
-                target: Target::Python { script: "harvest_archive.py", timeout_s },
-                args: out,
-            })
+            Ok(vec![mode])
         }
     }
 }
@@ -237,21 +210,21 @@ impl DevTool {
         let Value::Object(args) = arguments else {
             return Err(io::Error::other("Expected tool arguments"));
         };
-        let invocation = argv(self, args)?;
-        Ok(Box::new(move || execute(invocation)))
+        let args = argv(self, args)?;
+        Ok(Box::new(move || execute(self, args)))
     }
 }
 
 fn wc_dev(command: &Command, timeout_s: u64) -> io::Result<String> {
-    // Match wc-dev's job budget for both Cargo and impact (crates/wc-dev/src/job.rs).
+    // Match wc-dev's job budget for native tools (crates/wc-dev/src/job.rs).
     let (code, bytes) = platform::capture(command, Duration::from_secs(timeout_s), LIMIT as u64 + 1,
         crate::runs::EACH_GB << 30, 8 << 30)?;
     result(code, &bytes)
 }
 
-fn execute(Invocation { target, args }: Invocation) -> io::Result<String> {
+fn execute(target: DevTool, args: Vec<String>) -> io::Result<String> {
     match target {
-        Target::Impact => {
+        DevTool::Impact => {
             let root = settings::home();
             // Cargo checks all build inputs. Keep the cold build's five-minute
             // allowance separate from the existing 30-second impact deadline.
@@ -263,7 +236,19 @@ fn execute(Invocation { target, args }: Invocation) -> io::Result<String> {
             command.arg("impact").args(args).current_dir(root);
             wc_dev(&command, 30)
         }
-        Target::Python { script, timeout_s } => {
+        DevTool::HarvestArchive => {
+            let settings = Settings::load();
+            let addons = Path::new(settings.get("addons").ok_or_else(|| io::Error::other("no AddOns folder"))?);
+            let version = crate::game::version(addons)?.ok_or_else(|| io::Error::other("no active Forever build"))?;
+            let save = crate::context::saved_variables(addons, "Harvest").ok_or_else(|| io::Error::other("no Harvest save"))?;
+            let mut command = Command::new("cargo");
+            command.current_dir(settings::home()).args(["run", "--quiet", "--manifest-path",
+                "crates/wowsim-core/Cargo.toml", "--locked", "--release", "-j", "2", "--bin", "wowsim",
+                "--", "harvest-archive"]).args(args).arg(settings::made_dir()?).arg(addons).arg(save).arg(version);
+            wc_dev(&command, 180)
+        }
+        DevTool::Triage => {
+            let script = "triage.py";
             let path = settings::home().join("tools").join(script);
             if !path.is_file() {
                 return Err(io::Error::other(format!(
@@ -272,9 +257,9 @@ fn execute(Invocation { target, args }: Invocation) -> io::Result<String> {
             }
             let mut command = settings::tool(script, &[]);
             command.args(args);
-            run_tool(&command, Duration::from_secs(timeout_s))
+            run_tool(&command, Duration::from_secs(45))
         }
-        Target::DevLoad => {
+        DevTool::DevLoad => {
             let exe = std::env::var_os("WOW_COMPANION_EXE")
                 .map(std::path::PathBuf::from)
                 .filter(|p| Path::new(p).is_file())
@@ -322,38 +307,31 @@ mod tests {
 
     #[test]
     fn argv_compiles_each_dev_tool_and_rejects_bad_combinations() {
-        let check = |t, input: Value, target, want_args: &[&str]| {
-            let inv = argv(t, input.as_object().unwrap().clone()).unwrap();
-            assert_eq!(inv.target, target);
-            assert_eq!(inv.args, want_args);
+        let check = |t, input: Value, want_args: &[&str]| {
+            assert_eq!(argv(t, input.as_object().unwrap().clone()).unwrap(), want_args);
         };
 
-        check(DevTool::Impact, json!({}), Target::Impact, &["--git"]);
+        check(DevTool::Impact, json!({}), &["--git"]);
         check(
             DevTool::Impact,
             json!({"files":["addon/WowCompanion/Row.lua"],"json":true}),
-            Target::Impact,
             &["--json", "addon/WowCompanion/Row.lua"],
         );
-        let triage = || Target::Python { script: "triage.py", timeout_s: 45 };
-        check(DevTool::Triage, json!({}), triage(), &[]);
-        check(DevTool::Triage, json!({"mode":"sv","json":true}), triage(), &["--sv-only", "--json"]);
+        check(DevTool::Triage, json!({}), &[]);
+        check(DevTool::Triage, json!({"mode":"sv","json":true}), &["--sv-only", "--json"]);
         check(
             DevTool::DevLoad,
             json!({"action":"restore","worktree":"S:/wt"}),
-            Target::DevLoad,
             &["S:/wt", "--restore"],
         );
         check(
             DevTool::DevLoad,
             json!({"action":"release","id":"abc"}),
-            Target::DevLoad,
             &["--release", "abc"],
         );
-        let archive = |timeout_s| Target::Python { script: "harvest_archive.py", timeout_s };
-        check(DevTool::HarvestArchive, json!({}), archive(30), &["--dry-run"]);
-        check(DevTool::HarvestArchive, json!({"mode":"build"}), archive(180), &[]);
-        check(DevTool::HarvestArchive, json!({"mode":"prune"}), archive(180), &["--prune"]);
+        check(DevTool::HarvestArchive, json!({}), &["status"]);
+        check(DevTool::HarvestArchive, json!({"mode":"build"}), &["build"]);
+        check(DevTool::HarvestArchive, json!({"mode":"prune"}), &["prune"]);
 
         assert!(tool(SERVER, "dev_verify").is_none());
         assert!(argv(DevTool::Triage, json!({"mode":"live"}).as_object().unwrap().clone()).is_err());

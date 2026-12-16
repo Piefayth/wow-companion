@@ -1,11 +1,10 @@
 """Guarded reload, pressure, cut isolation and spatial equivalence gates."""
 from pathlib import Path
 from time import perf_counter
-import json
 
 from wowsim.compendium import snapshot as plain
 import timing
-from wowsim.compendium import OPEN, inputs, spatial_fixture, world
+from wowsim.compendium import OPEN, inputs, literal, spatial_fixture, world
 
 SEED = 71346
 TRUST = """
@@ -157,12 +156,6 @@ def budget(lua):
         assert(constants<131072 and bytes<32000000)
         return constants,bytes
     """)
-
-
-def literal(v):
-    if isinstance(v, dict):
-        return "{" + ",".join(f"[{literal(k)}]={literal(x)}" for k,x in v.items()) + "}"
-    return json.dumps(v, ensure_ascii=False)
 
 
 def traversal():
