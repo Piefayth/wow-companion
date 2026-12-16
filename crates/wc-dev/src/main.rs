@@ -17,6 +17,7 @@ mod lexer;
 mod lua;
 mod memo;
 mod python;
+mod queue;
 mod rules;
 mod rust;
 mod seams;
@@ -108,6 +109,8 @@ fn ratchet(label: &str, found: &Set, detail: &str) -> Result<bool> {
 enum Command {
     /// Run a program with memory limits and optional timeout. Print job accounting to stderr.
     Run(contain::Run),
+    /// Queue a contained command machine-wide (1 heavy job at a time, or 5 with --light).
+    Queue(queue::Queue),
     /// Run Cargo with two build jobs.
     Cargo {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -274,6 +277,11 @@ fn run() -> Result<bool> {
     let stats = match cmd {
         Command::Run(run) => {
             let stats = run.execute()?;
+            eprintln!("{}", serde_json::to_string(&stats)?);
+            stats
+        }
+        Command::Queue(queue) => {
+            let stats = queue.execute()?;
             eprintln!("{}", serde_json::to_string(&stats)?);
             stats
         }

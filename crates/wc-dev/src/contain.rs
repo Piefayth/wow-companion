@@ -8,6 +8,7 @@ use std::{
         io::{AsRawHandle, RawHandle},
         process::CommandExt,
     },
+    path::PathBuf,
     process::Command,
     ptr::null_mut,
     time::{Duration, Instant},
@@ -37,6 +38,8 @@ unsafe extern "system" {
     fn NtResumeProcess(process: RawHandle) -> i32;
 }
 
+pub const DEFAULT_TIMEOUT: u32 = 900;
+
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Stats {
     pub exit_code: Option<i32>,
@@ -54,6 +57,8 @@ pub struct Run {
     total_gb: Option<usize>,
     #[arg(long, value_name = "SECONDS")]
     timeout: Option<u32>,
+    #[arg(long, value_name = "DIR")]
+    cwd: Option<PathBuf>,
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     program: Vec<String>,
 }
@@ -67,11 +72,27 @@ fn gib(value: &str) -> Result<usize, String> {
 }
 
 impl Run {
-    pub fn execute(self) -> Result<Stats> {
+    pub fn validate(&self) -> Result<()> {
         ensure!(
             self.mem_gb <= job::EACH && self.total_gb.is_none_or(|n| n <= job::TOTAL),
             "limits may only be tightened"
         );
+        if let Some(dir) = &self.cwd {
+            ensure!(dir.is_dir(), "working directory does not exist: {}", dir.display());
+        }
+        Ok(())
+    }
+
+    pub fn set_default_timeout(&mut self, seconds: u32) {
+        self.timeout.get_or_insert(seconds);
+    }
+
+    pub fn execute(self) -> Result<Stats> {
+        self.execute_with_env(&[])
+    }
+
+    pub fn execute_with_env(self, extra_env: &[(&str, &str)]) -> Result<Stats> {
+        self.validate()?;
         let mut command = if std::path::Path::new(&self.program[0])
             .file_stem()
             .is_some_and(|s| s.eq_ignore_ascii_case("cargo"))
@@ -82,6 +103,12 @@ impl Run {
             cmd.args(&self.program[1..]);
             cmd
         };
+        if let Some(dir) = &self.cwd {
+            command.current_dir(dir);
+        }
+        for &(k, v) in extra_env {
+            command.env(k, v);
+        }
         measure(&mut command, self.mem_gb, self.total_gb, self.timeout)
     }
 }

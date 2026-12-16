@@ -241,3 +241,193 @@ fn repository_impact() {
     assert!(has(&backups["cargo_filters"], "backups::"));
     assert!(has(&backups["linters"], "wc-dev check-deps"));
 }
+
+#[test]
+fn queue_serializes_heavy_and_allows_light_concurrently() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let ns = format!("wc-dev-test-{}-lanes", std::process::id());
+    let hold = "import sys; print('enter', flush=True); sys.stdin.readline(); print('leave', flush=True)";
+    let mut a = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .env("WC_DEV_QUEUE", &ns)
+        .args(["queue", "--", "python", "-I", "-c", hold])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut a_out = BufReader::new(a.stdout.take().unwrap());
+    let mut line = String::new();
+    a_out.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "enter");
+
+    let mut b = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .env("WC_DEV_QUEUE", &ns)
+        .args(["queue", "--", "python", "-I", "-c", "print('heavy-b')"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let light = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .env("WC_DEV_QUEUE", &ns)
+        .args(["queue", "--light", "--", "python", "-I", "-c", "print('light-ok')"])
+        .output()
+        .unwrap();
+    assert!(light.status.success(), "{light:?}");
+    assert_eq!(String::from_utf8(light.stdout).unwrap().trim(), "light-ok");
+    let light_stats: serde_json::Value = serde_json::from_slice(&light.stderr).unwrap();
+    assert_eq!(light_stats["exit_code"], 0);
+
+    // Heavy B must still be waiting because Heavy A has not been released yet.
+    assert!(b.try_wait().unwrap().is_none(), "heavy B ran while heavy A held the slot");
+
+    writeln!(a.stdin.take().unwrap(), "go").unwrap();
+    line.clear();
+    a_out.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "leave");
+    let a_out = a.wait_with_output().unwrap();
+    assert!(a_out.status.success(), "{a_out:?}");
+    let a_stats: serde_json::Value = serde_json::from_slice(&a_out.stderr).unwrap();
+    assert_eq!(a_stats["exit_code"], 0);
+
+    let b_out = b.wait_with_output().unwrap();
+    assert!(b_out.status.success(), "{b_out:?}");
+    assert_eq!(String::from_utf8(b_out.stdout).unwrap().trim(), "heavy-b");
+    let b_stats: serde_json::Value = serde_json::from_slice(&b_out.stderr).unwrap();
+    assert_eq!(b_stats["exit_code"], 0);
+}
+
+#[test]
+fn queue_cwd_containment_and_timeout() {
+    let ns = format!("wc-dev-test-{}-cwd", std::process::id());
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/queue-cwd-{}", std::process::id()));
+    let dir_a = base.join("a");
+    let dir_b = base.join("b");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+
+    let probe = "import ctypes, os, sys; assert ctypes.windll.kernel32.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000; print(os.getcwd()); sys.exit(5)";
+    let default_cwd = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .env("WC_DEV_QUEUE", &ns)
+        .current_dir(&dir_a)
+        .args(["queue", "--light", "--", "python", "-I", "-c", probe])
+        .output()
+        .unwrap();
+    assert_eq!(default_cwd.status.code(), Some(5), "{default_cwd:?}");
+    assert_eq!(
+        fs::canonicalize(String::from_utf8(default_cwd.stdout).unwrap().trim()).unwrap(),
+        fs::canonicalize(&dir_a).unwrap()
+    );
+    let stats: serde_json::Value = serde_json::from_slice(&default_cwd.stderr).unwrap();
+    assert_eq!(stats["exit_code"], 5);
+
+    let explicit_cwd = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .env("WC_DEV_QUEUE", &ns)
+        .current_dir(&dir_a)
+        .args([
+            "queue",
+            "--light",
+            "--cwd",
+            dir_b.to_str().unwrap(),
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "import os; print(os.getcwd())",
+        ])
+        .output()
+        .unwrap();
+    assert!(explicit_cwd.status.success(), "{explicit_cwd:?}");
+    assert_eq!(
+        fs::canonicalize(String::from_utf8(explicit_cwd.stdout).unwrap().trim()).unwrap(),
+        fs::canonicalize(&dir_b).unwrap()
+    );
+
+    let missing = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .env("WC_DEV_QUEUE", &ns)
+        .args([
+            "queue",
+            "--light",
+            "--cwd",
+            base.join("missing").to_str().unwrap(),
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "pass",
+        ])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("working directory does not exist"));
+
+    let timed_out = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .env("WC_DEV_QUEUE", &ns)
+        .args([
+            "queue",
+            "--light",
+            "--timeout",
+            "1",
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "import time; time.sleep(20)",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(timed_out.status.code(), Some(124), "{timed_out:?}");
+    let stats: serde_json::Value = serde_json::from_slice(&timed_out.stderr).unwrap();
+    assert!(stats["exit_code"].is_null());
+
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn queue_recovers_from_killed_holder_and_rejects_nested_heavy() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let ns = format!("wc-dev-test-{}-recover", std::process::id());
+    let hold = "import sys; print('enter', flush=True); sys.stdin.readline()";
+    let mut a = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .env("WC_DEV_QUEUE", &ns)
+        .args(["queue", "--", "python", "-I", "-c", hold])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut a_out = BufReader::new(a.stdout.take().unwrap());
+    let mut line = String::new();
+    a_out.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "enter");
+
+    // Terminate the holder abruptly; Windows abandons the mutex and wakes the next waiter.
+    a.kill().unwrap();
+    let _ = a.wait().unwrap();
+
+    let b = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .env("WC_DEV_QUEUE", &ns)
+        .args(["queue", "--", "python", "-I", "-c", "print('recovered')"])
+        .output()
+        .unwrap();
+    assert!(b.status.success(), "{b:?}");
+    assert_eq!(String::from_utf8(b.stdout).unwrap().trim(), "recovered");
+
+    let exe = env!("CARGO_BIN_EXE_wc-dev");
+    let nested = Command::new(exe)
+        .env("WC_DEV_QUEUE", &ns)
+        .args(["queue", "--", exe, "queue", "--", "python", "-I", "-c", "pass"])
+        .output()
+        .unwrap();
+    assert!(!nested.status.success(), "{nested:?}");
+    assert!(
+        String::from_utf8_lossy(&nested.stderr).contains("nesting would deadlock"),
+        "{nested:?}"
+    );
+}

@@ -45,7 +45,7 @@ pub struct Options {
     jobs: Option<NonZeroUsize>,
 }
 
-const TIMEOUT: u32 = 900;
+const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink_pack.py combined";
 const BINARY: &str = "cargo build -j 2 --locked --bin wow-companion --no-default-features";
