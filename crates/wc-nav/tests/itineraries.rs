@@ -89,6 +89,8 @@ fn itineraries_match_dijkstra() {
         D.transports = {[2] = {side = 'Both', docks = {at(4), at(52)}, stops = {at(4), at(52)}}}
         T.TransportEstimate = function() return ride end
         T.FlightsFrom = function(i) return i == 8 and {[9] = {seconds = fly, hops = {9}}} or {} end
+        T.Turn = function(step, ...) return step(...) end
+        T.Worked = function() end
         T.Approach = function(ps) return function() return true, ps[2] end end
         T.Walk = function(a, b)
             local job = {}

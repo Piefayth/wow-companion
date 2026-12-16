@@ -70,6 +70,8 @@ def main():
             end
             return job
         end
+        WC.Travel.Turn = function(step, ...) return step(...) end
+        WC.Travel.Worked = function() end
         WC.Travel.Approach = function(p) return function() return true,p[2] end end
         WC.Travel.Walk = walkFn
         function run(job, every)

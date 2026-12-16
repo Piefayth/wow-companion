@@ -84,6 +84,8 @@ from harness_arrow import ARROW, game, moving_cold_start, shipped_mesh  # noqa: 
 # where the player stands and the corridor's point (Locate, Steer) as below
 WALK_STAND_IN = r"""
 WALK_MODE, FROM_Z = "none", {}
+function WC.Travel.Turn(step, ...) return step(...) end
+function WC.Travel.Worked() end
 function WC.Travel.Approach(p) return function() return true,p[2] end end
 function WC.Travel.Walk(from, to, speeds)
     local job = {}
@@ -323,13 +325,15 @@ def challenges(lua):
 
 def floor_dispatch():
     """Real speed-change starts, synthetic contacts. A pending read owns its original position."""
-    for x, y, z, floor in ((-2064.300048828125, -369.3000183105469, -6.5, 197),
-                            (-1276.5, 95.4000015258789, 128.886, 1737)):
+    for x, y, z in ((-2064.300048828125, -369.3000183105469, -6.5),
+                    (-1276.5, 95.4000015258789, 128.886)):
         lua, _ = shipped_mesh()
         lua.execute("""
-            local x,y,z,floor = ...
+            local x,y,z = ...
             local T,p,hold = WC.Travel,Player,{}
             while not T.Load(1,x,y,hold) do end
+            -- (the floor at the measured height, located afresh: what the start must stand on)
+            local floor = assert(T.Locate(1,x,y,z)).p
             p.cont,p.north,p.west,p.speed,p.run = 1,x,y,0,7
             Maps[3000]={name="Aim",cont=1,north0=-1197,west0=29}
             ARROW_FRAME.IsVisible=ARROW_FRAME.IsShown
@@ -390,7 +394,7 @@ def floor_dispatch():
             PROVIDED.release()
             finish()
             assert(not WC.Arrow.Display() and plans==2)
-        """, x, y, z, floor)
+        """, x, y, z)
     print("ok   Both ambiguous starts: busy, speed, movement, delayed fix and release")
 
 
@@ -2495,14 +2499,19 @@ def narrow_passage_handoff():
             assert(handedOff, ("passage %d (rev=%s speed=%g) never handed off to outgoing walk"):format(idx, tostring(rev), speed))
             PROVIDED.release()
         end
-        for _, idx in ipairs({ 7, 9, 14, 15, 16, 17, 18 }) do
-            for _, rev in ipairs({ false, true }) do
-                check(idx, rev, 7)
-                check(idx, rev, 14)
+        -- the narrow passages: a tenth of a yard either side of their line or less
+        NARROW = 0
+        for idx, link in ipairs(D.passages) do
+            if link.halfWidth <= .1 then
+                NARROW = NARROW + 1
+                for _, rev in ipairs({ false, true }) do
+                    check(idx, rev, 7)
+                    check(idx, rev, 14)
+                end
             end
         end
     """)
-    print("ok   All 7 narrow passages (both directions) hand off cleanly at 60 Hz run & mount")
+    print("ok   All %d narrow passages (both directions) hand off cleanly at 60 Hz run & mount" % lua.globals().NARROW)
 
 
 def _fast_suite():

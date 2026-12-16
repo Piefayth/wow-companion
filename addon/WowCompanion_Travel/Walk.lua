@@ -734,16 +734,16 @@ local function adt(inst, d, key, hold, surface)
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
--- A point made in world yards from a cell position (x0 + v * CS) and read back in cells ((x - x0) / CS) moves by the
--- rounding of those steps: half a unit in the last place of each result, the world's largest under 2^15 yards (a map
--- reaches 32 tiles from its middle), the cells' under CELLS. -> at most this far, in cells.
-local ROUND = 3 * 2 ^ -53 * 2 ^ 15 / CS + 2 ^ -53 * CELLS
--- whether (px, pz: cells) is outside the edge from vertex a to vertex b of A: further out than ROUND (Recast winds
--- its polygons so an inner point's cross product with each edge is at most 0), the cross product with it
+-- Rays and portal walks must agree at a shared vertex, and a point on a polygon's edge or corner, made in world yards
+-- and read back in cells, must be held by it: a point is outside an edge only further out than ON cells (the rays' own
+-- allowance before 2026-12-16, not derived: the world-to-cell read-back's rounding alone, 2.1e-11 cells, stopped the
+-- ferry-mounted walk's ray at a corner). -> whether (px, pz: cells) is outside the edge from vertex a to vertex b of A
+-- (Recast winds its polygons so an inner point's cross product with each edge is at most 0), the cross product with it
+local ON = 1e-6
 local function outside(vx, vz, a, b, px, pz)
 	local ex, ez = vx[b] - vx[a], vz[b] - vz[a]
 	local ne = ex * (pz - vz[a]) - ez * (px - vx[a])
-	return ne > 0 and ne * ne > ROUND * ROUND * (ex * ex + ez * ez), ne
+	return ne > 0 and ne * ne > ON * ON * (ex * ex + ez * ez), ne
 end
 -- whether polygon p of A holds the point (px, pz: cells), its edges and corners included: a point on a corner
 -- polygons share is held by each of them (holdingAt makes them one floor, or floors a height chooses between)
@@ -1151,15 +1151,20 @@ function T.Locate(c, x, y, z, was)
 			-- (moved along the surface from was's point on its polygon, off the mesh its nearest point)
 			local nextAt = T.Advance(was,x,y)
 			if nextAt then return nextAt end
-			-- left by an edge no portal crosses, with no height given: kept on was's polygon at its point nearest, off the
-			-- mesh (Detour's moveAlongSurface keeps a move on the surface it is on; a body changes floors only by a portal
-			-- or a fall, and a fall is told by the next height). Taken as the polygon nearest at was's height, the ground
+			-- left by an edge no portal crosses, with no height given: within OFF of was's polygon (T.Locate's own reach)
+			-- kept on it at its point nearest, off the mesh (Detour's moveAlongSurface keeps a move on the surface it is
+			-- on; a body changes floors only by a portal or a fall). Taken as the polygon nearest at was's height, the ground
 			-- under the Orgrimmar gate's deck stood the player there whenever they brushed its parapet (2026-12-10), and
-			-- a player beside Ironforge's Great Forge went onto a component they never stood on (M9)
-			local bx, bz = nearestOn(A, was.p, px, pz)
-			local ax, ay = A.x0 + bz * CS, A.y0 + bx * CS
-			if was.off and was.x == ax and was.y == ay then return was end
-			return {c=c,dataset=dataset,a=was.a,p=was.p,x=ax,y=ay,off=ax ~= x or ay ~= y}
+			-- a player beside Ironforge's Great Forge went onto a component they never stood on (M9). Further out it has
+			-- fallen: the floor nearest at was's height where it left it
+			local bx, bz, dd = nearestOn(A, was.p, px, pz)
+			if dd <= OFF / CS then
+				local ax, ay = A.x0 + bz * CS, A.y0 + bx * CS
+				if was.off and was.x == ax and was.y == ay then return was end
+				return {c=c,dataset=dataset,a=was.a,p=was.p,x=ax,y=ay,off=ax ~= x or ay ~= y}
+			end
+			local h = heightAt(A, was.p, bx, bz)
+			z = h and h * CH
 		end
 	end
 	locC, locD = c, d
