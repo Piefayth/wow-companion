@@ -156,13 +156,13 @@ pub(crate) fn count_cache_resolutions<T>(f: impl FnOnce() -> T) -> (T, usize) {
 }
 
 fn apply_compile_cache(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>) {
-    apply_compile_cache_with_candidates(cmd, env, &default_cache_candidates());
+    apply_compile_cache_with_candidates(cmd, env, default_cache_candidates);
 }
 
 fn apply_compile_cache_with_candidates(
     cmd: &mut Command,
     env: impl Fn(&str) -> Option<OsString>,
-    candidates: &[PathBuf],
+    candidates: impl FnOnce() -> Vec<PathBuf>,
 ) {
     #[cfg(test)]
     CACHE_RESOLUTIONS.with(|c| c.set(c.get() + 1));
@@ -179,7 +179,8 @@ fn apply_compile_cache_with_candidates(
             let system_drive = env("SYSTEMDRIVE")
                 .and_then(|v| v.into_string().ok())
                 .unwrap_or_else(|| "C:".into());
-            let Some(dir) = non_system_cache_dir(candidates, &system_drive) else {
+            let candidates = candidates();
+            let Some(dir) = non_system_cache_dir(&candidates, &system_drive) else {
                 return;
             };
             dir
@@ -453,10 +454,20 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), OsString::from(v)))
                 .collect();
             let mut cmd = Command::new("cargo");
-            apply_compile_cache_with_candidates(&mut cmd, |k| map.get(k).cloned(), candidates);
-            cmd.get_envs()
+            let mut discovered = false;
+            apply_compile_cache_with_candidates(
+                &mut cmd,
+                |k| map.get(k).cloned(),
+                || {
+                    discovered = true;
+                    candidates.to_vec()
+                },
+            );
+            let out = cmd
+                .get_envs()
                 .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
-                .collect::<HashMap<_, _>>()
+                .collect::<HashMap<_, _>>();
+            (out, discovered)
         };
 
         let mixed = [PathBuf::from(r"C:\worktree"), PathBuf::from(r"S:\repo")];
@@ -466,24 +477,31 @@ mod tests {
             PathBuf::from(r"C:\bin\wc-dev.exe"),
         ];
 
-        // Absent from PATH: no wrapper, no env changes.
-        assert!(envs(&[("PATH", "")], &mixed).is_empty());
+        // Absent from PATH: no wrapper, no env changes, no candidate discovery.
+        let (absent, discovered) = envs(&[("PATH", "")], &mixed);
+        assert!(absent.is_empty());
+        assert!(!discovered);
 
         // Present on PATH: enables RUSTC_WRAPPER, puts SCCACHE_DIR on first non-system drive, disables incremental.
         let path_str = dir.to_str().unwrap();
-        let active = envs(&[("PATH", path_str), ("SYSTEMDRIVE", "C:")], &mixed);
+        let (active, discovered) = envs(&[("PATH", path_str), ("SYSTEMDRIVE", "C:")], &mixed);
+        assert!(discovered);
         assert!(active["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("sccache.cmd"));
         assert_eq!(active["SCCACHE_DIR"], r"S:\wc-sccache");
         assert_eq!(active["CARGO_INCREMENTAL"], "0");
 
         // Skips default cache activation when all candidate drives match SYSTEMDRIVE.
-        assert!(envs(&[("PATH", path_str), ("SYSTEMDRIVE", "C:")], &all_system).is_empty());
+        let (skipped, discovered) = envs(&[("PATH", path_str), ("SYSTEMDRIVE", "C:")], &all_system);
+        assert!(discovered);
+        assert!(skipped.is_empty());
 
-        // Explicit empty RUSTC_WRAPPER opts out.
-        assert!(envs(&[("PATH", path_str), ("RUSTC_WRAPPER", "")], &mixed).is_empty());
+        // Explicit empty RUSTC_WRAPPER opts out without discovering candidates.
+        let (opt_out, discovered) = envs(&[("PATH", path_str), ("RUSTC_WRAPPER", "")], &mixed);
+        assert!(opt_out.is_empty());
+        assert!(!discovered);
 
-        // Explicit SCCACHE_DIR (even on SYSTEMDRIVE) and CARGO_INCREMENTAL are preserved verbatim.
-        let custom = envs(
+        // Explicit SCCACHE_DIR (even on SYSTEMDRIVE) and CARGO_INCREMENTAL are preserved verbatim without discovery.
+        let (custom, discovered) = envs(
             &[
                 ("PATH", path_str),
                 ("SYSTEMDRIVE", "C:"),
@@ -492,6 +510,7 @@ mod tests {
             ],
             &all_system,
         );
+        assert!(!discovered);
         assert_eq!(custom["SCCACHE_DIR"], r"C:\explicit-cache");
         assert!(!custom.contains_key("CARGO_INCREMENTAL"));
 
