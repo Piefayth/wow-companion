@@ -105,7 +105,7 @@ function R.New(g)
 	-- reads; a page shows why, and asks again only when the player does (a Sell row re-asked at every
 	-- draw stood on "Reading" for good, 2026-12-06)
 	local failed = {}
-	local function endLook(id, text, l)
+	local function endLook(id, text, l, reason)
 		local w = looking[id]
 		if not w then return end
 		looking[id] = nil
@@ -113,7 +113,7 @@ function R.New(g)
 			failed[id] = { why = text, at = g.now() }
 			g.send("AH_LOOK", id)
 		end
-		notify(w.onDone, text, l)
+		notify(w.onDone, text, l, reason)
 	end
 
 	function m.LookText(l)
@@ -139,7 +139,7 @@ function R.New(g)
 		g.send("AH_LOOK", id)
 	end
 	-- Publish a browse once. A failed batch cannot publish the earlier batches.
-	local function endBrowse(o, why)
+	local function endBrowse(o, why, reason)
 		if not why then
 			-- A complete name search can also lose every version of the requested item.
 			local item = o.browse.item
@@ -153,8 +153,9 @@ function R.New(g)
 			g.send("AH_BROWSED")
 		end
 		o.ended = true
+		if not o.full and not why then why, reason = "incomplete browse", "failed" end
 		if o.browse.onDone then
-			local ok, err = pcall(o.browse.onDone, why or not o.full and "incomplete browse" or nil)
+			local ok, err = pcall(o.browse.onDone, why, reason)
 			if not ok then g.fail(err) end
 		end
 	end
@@ -171,20 +172,20 @@ function R.New(g)
 		end
 		notify(q.onDone, why)
 	end
-	local function fail(o, why)
+	local function fail(o, why, reason)
 		if o.ended then return end
 		o.ended = true
 		if o.look then
 			if looking[o.look] ~= o then return end
 			current[o.look] = nil
-			endLook(o.look, ("LOOK %s: %s"):format(tostring(o.look), why))
+			endLook(o.look, ("LOOK %s: %s"):format(tostring(o.look), why), nil, reason)
 		elseif o.bids then
 			endBids(o.bids, why)
 		elseif o == owned then
 			owned = nil
 			if g.ownedFailed then g.ownedFailed() end
 		elseif o.browse then
-			endBrowse(o, why)
+			endBrowse(o, why, reason)
 		end
 	end
 
@@ -195,7 +196,7 @@ function R.New(g)
 		local ok, err = pcall(read, o, a, full)
 		if not ok then
 			local why = "Cannot read auction results: " .. tostring(err)
-			if o and not o.ended then return fail(o, why) end
+			if o and not o.ended then return fail(o, why, "failed") end
 			return why
 		end
 	end
@@ -204,7 +205,7 @@ function R.New(g)
 		local previous = o.batch
 		if previous then
 			g.after(R.WAIT, function()
-				if o.batch == previous and queue.Remove(o) then fail(o, "Next batch not sent") end
+				if o.batch == previous and queue.Remove(o) then fail(o, "Next batch not sent", "unsent") end
 			end)
 		end
 		queue.Add(kind, o, function(ah)
@@ -212,39 +213,40 @@ function R.New(g)
 			o.batch = batch
 			g.after(R.ANSWER, function()
 				if o.batch == batch and queue.Out(kind) == o then
-					fail(o, ("the house did not answer in %d s. Reopen it if still waiting."):format(R.ANSWER))
+					fail(o, ("the house did not answer in %d s. Reopen it if still waiting."):format(R.ANSWER), "unanswered")
 				end
 			end)
-			run(ah)
-		end, function(why) fail(o, why) end)
+			run(ah, o)
+		end, function(why, reason) fail(o, why, reason) end)
 	end
 
 	local function wait(o, why)
 		g.after(R.WAIT, function()
-			if not o.batch and (queue.Remove(o) or o.look and looking[o.look] == o) then fail(o, why) end
+			if not o.batch and (queue.Remove(o) or o.look and looking[o.look] == o) then fail(o, why, "unsent") end
 		end)
 	end
 
 	local AGENT = "the house is asked by our pages alone: agent code asks with `strip --look`"
 	local function agents() return g.agent ~= nil and g.agent() end
+	local function sendLook(ah, w)
+		local k = w.key
+		local info = ah.HasSearchResults(k) and ah.GetItemKeyInfo(k)
+		if not info then
+			ah.SendSearchQuery(k, { { sortOrder = g.order.Price, reverseSort = false } }, true)
+		elseif info.isCommodity then ah.RefreshCommoditySearchResults(w.item)
+		else ah.RefreshItemSearchResults(k) end
+	end
 	local function request(id, key, as, callbacks)
-		local w = { look = as, item = id, onDone = callbacks }
+		local w = { look = as, item = id, key = key, onDone = callbacks }
 		for aid, entry in pairs(listed) do if entry.as == as then listed[aid] = nil end end
 		looking[as], current[as], failed[as] = w, nil, nil
 		wait(w, ("not sent within %d s."):format(R.WAIT))
-		local function loaded()
+		if key then return ask("look", w, sendLook) end
+		g.loaded(id, function()
 			if looking[as] ~= w then return end
-			local k = key or g.ah.MakeItemKey(id)
-			w.key = k
-			ask("look", w, function(ah)
-				local info = ah.HasSearchResults(k) and ah.GetItemKeyInfo(k)
-				if not info then
-					ah.SendSearchQuery(k, { { sortOrder = g.order.Price, reverseSort = false } }, true)
-				elseif info.isCommodity then ah.RefreshCommoditySearchResults(id)
-				else ah.RefreshItemSearchResults(k) end
-			end)
-		end
-		if key then loaded() else g.loaded(id, loaded) end
+			w.key = g.ah.MakeItemKey(id)
+			ask("look", w, sendLook)
+		end)
 	end
 
 	-- the one way an asker reaches a look, joining one out or queuing its own: agent code's is refused
@@ -377,7 +379,7 @@ function R.New(g)
 		if more and more.read then endBrowse(more) end
 		if previous then
 			if previous.read then endBrowse(previous)
-			else fail(previous, "another browse was asked in its place") end
+			else fail(previous, "another browse was asked in its place", "failed") end
 		end
 	end
 	function m.Browse(query, onDone) browse("browse", query, onDone) end
@@ -395,53 +397,49 @@ function R.New(g)
 		for i, key in ipairs(keys) do out[i] = { as = R.As(key), key = key } end
 		return out
 	end
-	-- An item's listings now, every version: onDone(look, why) once each version's look has ended, the
-	-- look m.FreshItem's (nil when none read), why the first that read nothing said. Equipment
-	-- is browsed for by its plain name first; one whose name the game has not sent, or whose
-	-- browse was dropped, is not looked at by its bare key alone (that reads its plain version only), and
-	-- says why (m.FailedItem)
-	local itemFailed = {} -- itemID -> { why, at }: why its versions were not looked at
-	function m.LookItem(id, onDone)
+	-- Preparation may fail before admission. Only an admitted look
+	-- invalidates current listings, including a book held for purchase.
+	local itemFailed = {}
+	function m.FailItem(id, why)
+		itemFailed[id] = { why = why, at = g.now() }
+	end
+	function m.LookItem(id, onDone, loadedKey)
 		if agents() then return onDone(nil, "LOOK refused: " .. AGENT) end
 		if not g.house() then return onDone(nil, "LOOK closed: open the auction house first.") end
+		local info = g.ah.GetItemKeyInfo(loadedKey or g.ah.MakeItemKey(id))
 		itemFailed[id] = nil
 		for as, l in pairs(current) do if l.id == id then current[as] = nil end end
 		for aid, entry in pairs(listed) do if entry.id == id then listed[aid] = nil end end
-		local function fail(why)
-			itemFailed[id] = { why = why, at = g.now() }
-			onDone(nil, why)
-		end
 		local function looks(done)
-			local vs = versions(id)
-			local left, why = #vs, nil
-			for _, v in ipairs(vs) do
-				m.Look(id, function(text, l)
-					if not l and not why then why = text end
-					left = left - 1
-					if left == 0 then done(m.FreshItem(id), why) end
-				end, v.key)
+			local vs, i = versions(id), 1
+			local function received(text, look, reason)
+				if not look then return done(nil, text, reason) end
+				i = i + 1
+				if not vs[i] then return done(m.FreshItem(id), nil, nil) end
+				m.Look(id, received, vs[i].key)
 			end
+			m.Look(id, received, vs[1].key or loadedKey)
 		end
-		local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
 		if info and info.isEquipment then
 			if browsingItem[id] then
 				browsingItem[id][#browsingItem[id] + 1] = onDone
 				return
 			end
-			local named = g.plainName(id)
-			if not named then return fail(("LOOK %d: its versions not asked: the game has not sent its name yet."):format(id)) end
 			local waiters = { onDone }
-			browsingItem[id] = waiters
-			local function failAll(why)
-				itemFailed[id] = { why = why, at = g.now() }
-				notify(waiters, nil, why)
+			local function failAll(why, reason)
+				m.FailItem(id, why)
+				notify(waiters, nil, why, reason)
 			end
-			return m.Browse({ words = named, item = id }, function(dropped)
+			local named = g.plainName(id)
+			if not named then return failAll(("LOOK %d: its versions not asked: the game has not sent its name yet."):format(id), "failed") end
+			browsingItem[id] = waiters
+			m.Browse({ words = named, item = id }, function(dropped, reason)
 				if browsingItem[id] == waiters then browsingItem[id] = nil end
-				if dropped then return failAll(("LOOK %d: its versions not asked: %s."):format(id, dropped)) end
-				if not g.house() then return failAll(("LOOK %d: the auction house closed first."):format(id)) end
-				looks(function(merged, why) notify(waiters, merged, why) end)
+				if dropped then return failAll(("LOOK %d: its versions not asked: %s."):format(id, dropped), reason) end
+				if not g.house() then return failAll(("LOOK %d: the auction house closed first."):format(id), "closed") end
+				looks(function(...) notify(waiters, ...) end)
 			end)
+			return
 		end
 		looks(onDone)
 	end
@@ -462,7 +460,7 @@ function R.New(g)
 	-- the item's newest looks within `seconds`, every version's read together as each lands (together;
 	-- partial and not full while a version has none yet), nil while none has
 	function m.FreshItem(id, seconds)
-		if browsingItem[id] or itemFailed[id] then return end
+		if browsingItem[id] then return end
 		local got, missing = {}, false
 		for _, v in ipairs(versions(id)) do
 			local l = m.Fresh(v.as, seconds)
@@ -481,13 +479,9 @@ function R.New(g)
 	end
 	function m.FailedItem(id)
 		if itemFailed[id] then return itemFailed[id] end
-		local why
 		for _, v in ipairs(versions(id)) do
-			local f = failed[v.as]
-			if not f then return nil end
-			why = why or f
+			if failed[v.as] then return failed[v.as] end
 		end
-		return why
 	end
 	function m.Browsed() return g.house() and browsed or {} end
 	-- (as: an item ID, or a version's R.As) why its last look read nothing ({ why, at }), nil when it
@@ -626,10 +620,12 @@ function R.New(g)
 		for _, row in ipairs(l.bids or {}) do units = units + row.units end
 		if units ~= l.total or l.incomplete then l.full, l.total = false, l.total or units end
 		local as = out.look
-		-- Keep reading a version while only its siblings are waiting.
-		local others = pending()
-		for _, w in pairs(looking) do if w.item ~= id then others = true end end
-		local text = (others or not more) and m.LookText(l)
+		-- A complete book never needs to inspect other callers.
+		if more then
+			if pending() then more = false end
+			for _, w in pairs(looking) do if w.item ~= id then more = false break end end
+		end
+		local text = not more and m.LookText(l)
 		publish(h, as, l)
 		if text then return endLook(as, text, l) end
 		ask("more", out, function(ah)
@@ -669,11 +665,11 @@ function R.New(g)
 			local why = "the auction house closed first"
 			for _, kind in ipairs({ "browse", "search", "bids", "owned" }) do
 				local o = queue.Out(kind)
-				if o then fail(o, why) end
+				if o then fail(o, why, "closed") end
 				local queued = queue.Waiting(kind)
-				if queued then fail(queued, why) end
+				if queued then fail(queued, why, "closed") end
 			end
-			for _, w in pairs(looking) do fail(w, why) end
+			for _, w in pairs(looking) do fail(w, why, "closed") end
 			wipe(browsingItem)
 			wipe(failed)
 			wipe(itemFailed)
@@ -690,7 +686,7 @@ function R.New(g)
 			if not o then return end
 			if event == "AUCTION_HOUSE_BROWSE_FAILURE" then
 				queue.Done(o, event)
-				return fail(o, "Browse failed")
+				return fail(o, "Browse failed", "failed")
 			end
 			answer(o, event, readBrowse)
 		elseif event == "OWNED_AUCTIONS_UPDATED" and g.house() then

@@ -377,7 +377,6 @@ pub(crate) mod execution {
 
     use std::{fs, io, path::Path, sync::{RwLock, atomic::{AtomicBool, Ordering}}};
     use crate::{agent, channel::send, context::agent_context, crash, jobs, ledger::{self, Work}, message::Msg, runs::{self, Phase, Run}};
-    use wow_companion_voice as voice;
 
     const CONTINUES: u32 = 3;
 
@@ -419,7 +418,7 @@ pub(crate) mod execution {
             let run = match launch {
                 None => Run::recover(lead, &slot)?,
                 Some((jobs, said, think)) => {
-                    voice::mark(&format!("agent starting [{slot}]"));
+                    crate::audit::mark(&format!("agent starting [{slot}]"));
                     let started = match think {
                         Some(note) => session.start_thinking(lead, &note, &said),
                         None => session.start(lead, 0, &said, agent_context(addons)),

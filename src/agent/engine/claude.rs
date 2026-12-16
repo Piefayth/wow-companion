@@ -246,7 +246,7 @@ console.log(JSON.stringify(result));
             let left = runs::left();
             let ids: Vec<_> = left.iter().filter_map(runs::Run::request).collect();
             let (lines, slots) = ledger::open(&ui, true, &ids, &Default::default(),
-                ledger::Outlet { retire: |_,_,_| {}, rewrite: |_, _| Ok(()), post: |_, _| {}, numbered: |_| {} }).unwrap();
+                ledger::Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| {}, numbered: |_, _| {} }).unwrap();
             assert!(lines.is_empty());
             slots
         };

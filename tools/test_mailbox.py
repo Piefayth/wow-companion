@@ -35,6 +35,13 @@ function CreateFrame()
 	function f:GetScript(k) return self.scripts[k] end
 	function f:Show() self.shown = true end
 	function f:Hide() self.shown = false end
+	function f:CreateFontString()
+		local text = ""
+		local fs = { Hide = function() end }
+		function fs:SetText(s) text = s or "" end
+		function fs:GetText() return text end
+		return fs
+	end
 	FRAMES[#FRAMES + 1] = f
 	return f
 end
@@ -47,7 +54,7 @@ WC = {
 	Saved = function() end, Safely = function(_, f, ...) return f(...) end,
 	Module = function() return { On = function() end } end,
 	Style = quiet(), Use = function() end,
-	Market = { Open = function() return MARKET_OPEN end, Version = function(link) return link end, OnOwnTrades = function() end },
+	Market = { Open = function() return MARKET_OPEN end, Version = function(link) return link end },
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end,
 		Pays = function(total) return math.floor(total * 0.95) end },
 }
@@ -745,6 +752,16 @@ if WAY == "control" then
 		ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo, WC.Send = num, read, send
 	end
 	pressed("C_AuctionHouse.ReplicateItems", WC.Market.Scan)
+	fresh()
+	local scan, replaced = WC.Market.Scan, false
+	WC.Market.Scan = function() replaced = true end
+	ACTED = {}
+	WCMarketScan()
+	WC.Market.Scan = scan
+	assert(not replaced and ACTED[1] == "C_AuctionHouse.ReplicateItems", "scan press follows writable slot")
+	assert(not WC.Market.OnSearch and not WC.Kept("Market/Market").search)
+	fresh()
+	assert(WC.Trade.Browse({words="cloth"}) == nil, "browse leaked queue key")
 	pressed("a COD paid", WC.Mail.Take, "cod")
 	pressed("DeleteInboxItem", WC.Mail.Delete, "sold")
 	pressed("ReturnInboxItem", WC.Mail.Return, "cod")
@@ -770,6 +787,56 @@ if WAY == "control" then
 	WC.Trade.Note("unlisted", { auction = 1, id = 4234, units = 1 })
 	house("OWNED_AUCTIONS_UPDATED")
 	assert(WC.Trade.Gone(1) == nil)
+
+	-- Agent code enqueues via WC.Market.Search; Market's queue sends on its own turn,
+	-- and an agent callback stays confined on the delivery turn.
+	do
+		C_Item.DoesItemExistByID = function() return true end
+		Item = {CreateFromItemID=function() return {ContinueOnItemLoad=function(_,fn) fn() end} end}
+		local ah = C_AuctionHouse
+		local afterOrig = C_Timer.After
+		local pendingTimers = {}
+		C_Timer.After = function(s, fn) if s == 0 then pendingTimers[#pendingTimers + 1] = fn end end
+		local function flushTimers()
+			local list = pendingTimers
+			pendingTimers = {}
+			for _, fn in ipairs(list) do fn() end
+		end
+		local realQty, realNum, realInfo, realFull = ah.GetCommoditySearchResultsQuantity, ah.GetNumCommoditySearchResults, ah.GetCommoditySearchResultInfo, ah.HasFullCommoditySearchResults
+		ah.GetCommoditySearchResultsQuantity = function() return 15 end
+		ah.GetNumCommoditySearchResults = function() return 1 end
+		ah.GetCommoditySearchResultInfo = function() return { unitPrice = 250, quantity = 15, numOwnerItems = 0 } end
+		ah.HasFullCommoditySearchResults = function() return true end
+		local agentEnqueue = loadstring("local ok, why = WC.Market.Search(...) return ok, why", WC.AGENT_CHUNK .. "search")
+		assert(not WC.Market.SearchBridge)
+		fresh()
+		ACTED = {}
+		local got
+		local ok = agentEnqueue({ 4234, 2589 }, function(res) got = res end)
+		assert(ok and #ACTED == 0, "agent Search must not send synchronously")
+		flushTimers()
+		assert(#ACTED == 1 and ACTED[1] == "C_AuctionHouse.SendSearchQuery", "Market turn sends item 1 only")
+		house("COMMODITY_SEARCH_RESULTS_UPDATED", 4234)
+		assert(#ACTED == 1)
+		flushTimers()
+		assert(#ACTED == 2 and ACTED[2] == "C_AuctionHouse.SendSearchQuery", "item 2 sent after item 1 answered")
+		house("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+		flushTimers()
+		assert(got and got[4234].ok and got[4234].lowest == 250 and got[4234].listed == 15)
+		assert(got[2589].ok and got[2589].lowest == 250 and got[2589].listed == 15)
+		-- An agent-defined callback attempting a direct house query stays confined by its chunk name.
+		local agentCb = assert(loadstring("return function() WC.Trade.AskOwned() end", WC.AGENT_CHUNK .. "searchcb"))()
+		ACTED = {}
+		assert(agentEnqueue({ 4234 }, agentCb))
+		flushTimers()
+		house("COMMODITY_SEARCH_RESULTS_UPDATED", 4234)
+		ACTED = {}
+		flushTimers()
+		assert(#ACTED == 0, "agent onAnswer callback must stay confined: " .. table.concat(ACTED, ","))
+		C_Timer.After = afterOrig
+		ah.GetCommoditySearchResultsQuantity, ah.GetNumCommoditySearchResults, ah.GetCommoditySearchResultInfo, ah.HasFullCommoditySearchResults = realQty, realNum, realInfo, realFull
+		fresh()
+	end
 	return problems, 0
 end
 -- every function there is: WC.Trade's, WC.Mail's, WC.Market's, the WC... globals
@@ -864,7 +931,7 @@ def main():
     luagame.gate(lua)
     luagame.engine(lua, "Held")
     lua.execute("WC.Link={Handle=function(kind,fn) WC.Link[kind]=fn end}")
-    market = lua.table()
+    market = lua.table(OnOwnTrades=lambda fn: None)
     for name in FILES:
         lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read(), "Market", market)
     lua.execute(r"""

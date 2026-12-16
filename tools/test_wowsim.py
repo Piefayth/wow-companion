@@ -238,9 +238,10 @@ class TestM2WorldEventsAndUI(unittest.TestCase):
         sim.open_companion(tab="Compendium")
         sim.tick(1.0 / 60.0, frames=5)
 
-        out_png = Path(r"S:\wc-think\wowsim-goal\proof\m2_compendium_home.png")
-        img = sim.screenshot(out_png, crop_window=True)
-        self.assertTrue(out_png.is_file())
+        with tempfile.TemporaryDirectory() as td:
+            out_png = Path(td) / "compendium.png"
+            img = sim.screenshot(out_png, crop_window=True)
+            self.assertTrue(out_png.is_file())
         self.assertGreater(img.width, 400)
         self.assertGreater(img.height, 300)
         std = float(np.asarray(img.convert("RGB"), dtype=np.float32).std())
@@ -250,6 +251,115 @@ class TestM2WorldEventsAndUI(unittest.TestCase):
         self.assertEqual(audit["overlap_count"], 0, f"Overlaps: {audit['overlaps']}")
         self.assertEqual(audit["overflow_count"], 0, f"Overflows: {audit['overflows']}")
         self.assertEqual(sim.lua_errors, [], f"Post-render Lua errors: {sim.lua_errors}")
+
+
+class TestMarketSearch(unittest.TestCase):
+    def setUp(self) -> None:
+        self.sim = sim = WoWSim(addons=["WowCompanion_Market", "WowCompanion_Agent"])
+        self.assertEqual(sim.boot().lua_errors, [])
+        sim.open_companion("Chat")
+        sim.register_item(2589, "Linen Cloth")
+        sim.register_item(2318, "Light Leather")
+        sim.register_item(4306, "Silk Cloth")
+        sim.world.ah_search_defer = True
+        sim.open_ah()
+        sim.tick(frames=3)
+        sim.lua.execute("""
+            local ah = C_AuctionHouse
+            assert(WC.Trade.Ready(), "opening queries must have settled")
+            ah.GetItemKeyInfo = function() return {isCommodity=true} end
+            ah.GetCommoditySearchResultsQuantity = function() return 7 end
+            ah.GetNumCommoditySearchResults = function() return 1 end
+            ah.GetCommoditySearchResultInfo = function() return {quantity=7,unitPrice=125} end
+            SAID = {}
+            WC.Say = function(text) table.insert(SAID,text) end
+        """)
+
+    def tearDown(self):
+        self.assertEqual(self.sim.lua_errors, [])
+
+    def pending(self):
+        return [key["itemID"] for key in self.sim.world.pending_ah_searches]
+
+    def test_trial(self):
+        sim = self.sim
+        docs = TOOLS.parent / "docs/trials"
+        sim.lua.globals().TRIAL = (docs / "market-search-trial.lua").read_text(encoding="utf-8")
+        sim.lua.execute("""
+            assert(WC.Link.Run({kind="module", name="market_search_trial", code=TRIAL}))
+            local runs = WC.Sandbox.Runs()
+            assert(runs[#runs].outcome=="ran", runs[#runs].outcome)
+        """)
+        sim.tick()
+        sim.security.start_draw_tracking()
+        sim.lua.execute("""
+            WCMarketSearchTrialOpen()
+            local slot = WC.Kept("Panels/Panel").ui.widgetHosts.trial
+            assert(slot.created, tostring(slot.state))
+            local state = slot.state
+            assert(slot.inner:GetHeight()==state.body:GetStringHeight()+state.btn:GetHeight())
+            TRIGGER(state.btn,"OnClick")
+            TRIGGER(state.btn,"OnClick")
+        """)
+        self.assertEqual(sim.security.stop_draw_tracking(), [])
+        self.assertEqual(self.pending(), [])
+        sim.tick()
+        self.assertEqual(self.pending(), [2589])
+        sim.fire_event("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+        sim.tick(frames=2)
+        self.assertEqual(self.pending(), [2589])
+        summary = sim.lua.eval('table.concat(SAID, " ")')
+        self.assertIn("Answered", summary)
+        self.assertIn("7 listed", summary)
+        self.assertNotIn("ready=", summary)
+        command, = [line for line in (docs / "market-search.md").read_text(encoding="utf-8").splitlines()
+                    if line.startswith("/run ") and "WC.Trade.Ready()" in line]
+        sim.lua.execute(command.removeprefix("/run "))
+        self.assertEqual(sim.lua.eval("SAID[#SAID]"), "AH throttle ready=true, Market ready=true")
+        sim.lua.execute("WC.Panel.Close()")
+        sim.close_ah()
+        sends = sim.lua.eval("WowCompanionMarketDB.houseLog[1].sends")
+        self.assertEqual(sends.count("SendSearchQuery"), 1)
+        self.assertRegex(sends, r"SendSearchQuery 2589 ready .*answer: COMMODITY_SEARCH_RESULTS_UPDATED 2589 ")
+
+        sim.open_ah()
+        sim.tick(frames=3)
+        sim.lua.execute("SAID={} WCMarketSearchTrialFollowup()")
+        sim.tick()
+        self.assertEqual(self.pending(), [2318])
+        sim.fire_event("COMMODITY_SEARCH_RESULTS_UPDATED", 2318)
+        sim.tick()
+        self.assertEqual(self.pending(), [2318, 4306])
+        sim.fire_event("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+        sim.tick()
+        summary = sim.lua.eval('table.concat(SAID, " ")')
+        self.assertIn("4306  dropped", summary)
+        self.assertIn("Incomplete", summary)
+        self.assertNotIn("Answered", summary)
+
+    def test_visible_demand(self):
+        sim = self.sim
+        sim.lua.execute("""
+            local prices = {{kind="price",id=2589},{kind="price",id=2318},{kind="price",id=2589}}
+            local panel = {title="Prices",sections={{kind="live",values=prices}}}
+            WC.Panel.Open(panel)
+            WC.Panel.Draw()
+            assert(not WC.Market.Searching(2318), "drew a backlog")
+            WC.Panel.Close()
+        """)
+        sim.tick()
+        self.assertEqual(self.pending(), [])
+        sim.lua.execute("""
+            WC.Panel.Open({title="Prices",sections={{kind="live",values={
+                {kind="price",id=2589},{kind="price",id=2318}
+            }}}})
+        """)
+        sim.tick()
+        self.assertEqual(self.pending(), [2589])
+        sim.lua.execute("WC.Panel.Close()")
+        sim.fire_event("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+        sim.tick(frames=2)
+        self.assertEqual(self.pending(), [2589])
 
 
 class TestM3SecurityAndTaint(unittest.TestCase):
@@ -346,6 +456,28 @@ class TestM3SecurityAndTaint(unittest.TestCase):
         leaks = sim.security.stop_draw_tracking()
         self.assertEqual(len(leaks), 1)
         self.assertEqual(leaks[0]["name"], "BadLeak")
+
+    def test_sandbox_module_surfaces(self) -> None:
+        sim = WoWSim(addons=["SimpleController_Wheels", "WowCompanion_Settings", "WowCompanion_Market", "WowCompanion_Agent"])
+        self.assertEqual(sim.boot().lua_errors, [])
+        sim.lua.execute(r"""
+            local code = [[
+                assert(WCWheel and type(WCWheel.Set) == "function", "WCWheel missing")
+                assert(WC.Style and type(WC.Style.Font) == "function", "WC.Style.Font missing")
+                assert(WC.SettingsPage and type(WC.SettingsPage.Add) == "function", "WC.SettingsPage missing")
+                assert(WC.Mail and type(WC.Mail.Taking) == "function", "WC.Mail.Taking missing")
+                assert(type(WC.Market.Search) == "function", "WC.Market.Search missing")
+                WowCompanionAgentDB.probeLog = { "ok" }
+                local ok = pcall(function() C_AuctionHouse.SendSearchQuery({ itemID = 2589 }, {}, true) end)
+                assert(not ok, "direct C_AuctionHouse.SendSearchQuery must stay refused")
+                return "ok"
+            ]]
+            assert(WC.Link.Run({ kind = "lua", code = code }))
+            local runs = WC.Sandbox.Runs()
+            assert(runs[#runs].outcome == "ran, returned ok", runs[#runs].outcome)
+            assert(WowCompanionAgentDB.probeLog and WowCompanionAgentDB.probeLog[1] == "ok")
+        """)
+        self.assertEqual(sim.lua_errors, [])
 
 
 if __name__ == "__main__":

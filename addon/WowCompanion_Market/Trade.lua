@@ -258,7 +258,7 @@ end)
 -- agent reads what they hold with WC.Trade.Live / LiveText, and asks for a look through the channel
 -- (`wow-companion strip --look <id> ...`: the `look` message, below).
 local function loaded(id, fn)
-	if not C_Item.DoesItemExistByID(id) then return fn() end
+	if not C_Item.DoesItemExistByID(id) then return fn(false) end
 	Item:CreateFromItemID(id):ContinueOnItemLoad(fn)
 end
 -- Combat blocks sends. A readable list still belongs to this visit.
@@ -352,7 +352,7 @@ function T.LookKey(id, loc)
 	return nil, id
 end
 -- T.LookItem(itemID, onDone): every version's listings (equipment browsed anew by name first),
--- onDone(look, why); T.FreshItem(itemID, seconds) merges current batches, partial until complete.
+-- onDone(look, why, reason); T.FreshItem(itemID, seconds) merges current batches, partial until complete.
 -- T.LookingItem(itemID), T.FailedItem(itemID) as Looking and LookFailed.
 T.LookItem, T.FreshItem, T.LookingItem, T.FailedItem = reads.LookItem, reads.FreshItem, reads.LookingItem, reads.FailedItem
 -- T.LookFailed(itemID) -> { why, at } when its last look this visit read nothing (unanswered, not sent)
@@ -779,7 +779,7 @@ end
 -- every character's purchases and cancels at a house between two times, for the
 -- market's history: bought[id] = { units (commodities), buyouts = { [buyout] = n } },
 -- cancelled[id] = { [each] = units }, each the listing's total over its units
-function T.Mine(where, from, to)
+local function ownTrades(where, from, to)
 	local got, gone = {}, {}
 	for _, list in pairs(WowCompanionMarketDB.trades or {}) do
 		for _, t in ipairs(list) do
@@ -800,7 +800,8 @@ function T.Mine(where, from, to)
 	end
 	return got, gone
 end
-WC.Market.OnOwnTrades(T.Mine)
+
+market.OnOwnTrades(ownTrades)
 
 -- this account's other characters with recorded gold
 function T.Characters()
@@ -928,6 +929,136 @@ end
 function T.Posted() return posting.last end
 function T.PostRefusal() return posting.refusal end
 
+-- One live batch at a time. Load item data before asking for an idle turn.
+local batch
+local function deliver(fn, answers, why)
+	if not fn then return end
+	local function run()
+		local ok, err = pcall(fn, answers, why)
+		if not ok then geterrorhandler()(err) end
+	end
+	if WC.Held() then WC.AfterCombat(run, WC.Held) else run() end
+end
+
+local function failure(id, reason, why)
+	return { id = id, ok = false, reason = reason, why = why }
+end
+
+local function finish(job, reason, why)
+	if job ~= batch then return end
+	batch = nil
+	queue.WhenIdle(nil)
+	for i = job.index, #job.ids do
+		local id = job.ids[i]
+		job.answers[id] = failure(id, reason, why)
+	end
+	if job.fn then C_Timer.After(0, function() deliver(job.fn, job.answers, why) end) end
+end
+local function closeSearch()
+	if batch then finish(batch, "closed", "the auction house closed first") end
+end
+
+local function advance()
+	local job = batch
+	if not job or deferred(advance) then return end
+	if job.visit ~= currentVisit() then return closeSearch() end
+	local id = job.ids[job.index]
+	local function current() return job == batch and job.ids[job.index] == id end
+	local function done(look, why, reason)
+		if not current() then return end
+		if look then
+			local first = look.rows[1]
+			job.answers[id] = { id = id, ok = true, lowest = first and first.each, listed = look.total,
+				bidOnly = not first and #look.bids > 0, full = look.full == true,
+				commodity = look.commodity, at = look.at, house = look.house }
+		else
+			job.answers[id] = failure(id, reason or "failed", why)
+		end
+		job.index = job.index + 1
+		if reason == "unanswered" or reason == "unsent" then
+			return finish(job, "unsent", why)
+		end
+		if job.index > #job.ids then return finish(job) end
+		C_Timer.After(0, function() if batch == job then advance() end end)
+	end
+	local function preparationFailed(why, reason)
+		if not current() then return end
+		reads.FailItem(id, why)
+		done(nil, why, reason)
+	end
+	local admitted
+	local function grant()
+		if not current() then return end
+		if job.wanted then
+			local ok, wanted = pcall(job.wanted, id, job.visit.house)
+			if not current() then return end
+			if not ok or not wanted or reads.FreshItem(id) or reads.LookingItem(id) or reads.FailedItem(id) then
+				return finish(job, "unsent", "Price no longer needed")
+			end
+		end
+		if purchase.Pending() then return done(nil, "Purchase pending", "unsent") end
+		admitted = true
+		local ok, err = pcall(function()
+			reads.LookItem(id, done, C_AuctionHouse.MakeItemKey(id))
+		end)
+		if not ok then preparationFailed(tostring(err)) end
+	end
+	C_Timer.After(WC.ReadModel.WAIT, function()
+		if not admitted then preparationFailed("Search not dispatched", "unsent") end
+	end)
+	local ok, err = pcall(loaded, id, function(exists)
+		if exists == false then return preparationFailed("Unknown item") end
+		if current() then queue.WhenIdle(grant) end
+	end)
+	if not ok then preparationFailed(tostring(err)) end
+end
+
+local function normalize(items)
+	if type(items) == "number" then items = { items } end
+	if type(items) ~= "table" then return nil, "Expected an item ID or list" end
+	local ids, seen, n = {}, {}, 0
+	for k in pairs(items) do
+		if type(k) ~= "number" or k < 1 or k % 1 ~= 0 then return nil, "Invalid list" end
+		n = n + 1
+	end
+	for i = 1, n do
+		local id = rawget(items, i)
+		if type(id) ~= "number" or id < 1 or id % 1 ~= 0 then return nil, "Invalid item ID" end
+		if not seen[id] then
+			seen[id] = true
+			ids[#ids+1] = id
+		end
+	end
+	return ids, seen
+end
+
+function WC.Market.Search(items, onAnswer, wanted)
+	if onAnswer ~= nil and type(onAnswer) ~= "function" or wanted ~= nil and type(wanted) ~= "function" then
+		return false, "Expected a function"
+	end
+	local ids, seen = normalize(items)
+	if not ids then deliver(onAnswer, nil, seen) return false, seen end
+	if #ids == 0 then deliver(onAnswer, {}) return true end
+	local here, held = currentVisit(), WC.Held()
+	local why = not here and "House closed" or held or batch and "Search busy"
+	if why then
+		local reason = not here and "closed" or held and "combat" or "busy"
+		local answers = {}
+		for _, id in ipairs(ids) do answers[id] = failure(id, reason, why) end
+		deliver(onAnswer, answers, why)
+		return false, why
+	end
+	local job = { visit = here, ids = ids, seen = seen, index = 1, answers = {}, fn = onAnswer, wanted = wanted }
+	batch = job
+	C_Timer.After(0, function() if batch == job then advance() end end)
+	return true
+end
+
+function WC.Market.Searching(id)
+	if not id then return batch ~= nil or reads.Looking() end
+	return batch and batch.seen[id] or reads.LookingItem(id)
+end
+
 -- The events ---------------------------------------------------------------
 
 local f = CreateFrame("Frame")
@@ -960,6 +1091,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		visit = nil
 		purchase.Event(event)
 		if cancel then finishCancel("unknown", "the house never answered; see your listings") end
+		closeSearch()
 		reads.Event(event)
 		queue.Event(event)
 		visit = { house = openHouse(), character = UnitGUID("player") }
@@ -968,6 +1100,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		return refreshBids()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		visit = nil
+		closeSearch()
 		purchase.Event("AUCTION_HOUSE_CLOSED")
 		reads.Event(event)
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then

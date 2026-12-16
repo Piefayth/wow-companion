@@ -1,19 +1,8 @@
-//! The data strip, read off the screen: the game's one fast way to the PC
-//! (`WowCompanion_Strip.Send(text)`, addon/WowCompanion_Link/Strip.lua), read here
-//! in the companion.
-//!
-//! Layout, as Strip.lua draws it: 4 px cells, 256 to a row, filling from the
-//! screen's bottom-right corner rightward along the bottom row, then rows upward.
-//! Cells 0-1 magic C0FFEE, 123456; cell 2 the byte length; cells 3-4 the sum of
-//! the bytes and the sum of the running sums (both mod 2^24); then 3 bytes a cell,
-//! zero padded. Every cell is a colour (r, g, b) read at its centre.
-//!
-//! The companion reads existing in-game command strips (`serve`: Cancel, Send
-//! now, Settings, typed ask, and registered `WCREQ` reads). The new font
-//! streaming downlink (`src/stream/`) never uses this protocol.
+//! Strip.lua frames facts and queued messages identically. Their nonoverlapping
+//! regions can be sampled independently in the same capture.
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{cells::{CELL, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel, message::Msg};
+use crate::{cells::{CELL, COLS, FACT_CELLS, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel, message::Msg, session::Fact};
 use wow_companion_settings::platform;
 
 fn number(cell: [u8; 3]) -> usize {
@@ -22,15 +11,20 @@ fn number(cell: [u8; 3]) -> usize {
 
 /// The payload a capture holds, or why there is none.
 pub(crate) fn decode(shot: &Shot) -> Result<Vec<u8>, String> {
-    let (a, b) = (shot.cell(0)?, shot.cell(1)?);
+    frame(shot, FACT_CELLS, COLS * FULL_HEIGHT / CELL)
+}
+
+fn frame(shot: &Shot, start: usize, end: usize) -> Result<Vec<u8>, String> {
+    let (a, b) = (shot.cell(start)?, shot.cell(start+1)?);
     if a != MAGIC_A || b != MAGIC_B {
         return Err(format!("no strip on screen (corner reads {a:?} {b:?})"));
     }
-    let n = number(shot.cell(2)?);
-    let want = (number(shot.cell(3)?), number(shot.cell(4)?));
+    let n = number(shot.cell(start+2)?);
+    let want = (number(shot.cell(start+3)?), number(shot.cell(start+4)?));
+    if start + 5 + n.div_ceil(3) > end { return Err("frame exceeds its region".into()) }
     let mut out = Vec::with_capacity(n + 2);
     for k in 0..n.div_ceil(3) {
-        out.extend_from_slice(&shot.cell(5 + k)?);
+        out.extend_from_slice(&shot.cell(start + 5 + k)?);
     }
     out.truncate(n);
     let (mut sum, mut sums) = (0usize, 0usize);
@@ -79,9 +73,12 @@ fn read_in(payload: &[u8]) -> Option<(&str, &[u8])> {
     Some((std::str::from_utf8(&rest[..end]).ok()?, &rest[end + 1..]))
 }
 
-/// A command strip's nonce, the key it is answered `read` with.
-fn command_nonce(payload: &str) -> Option<&str> {
-    payload.strip_prefix("WCCMD ")?.split_whitespace().next()
+/// Every presentation changes the frame. Its receipt and ledger claim
+/// keep the same nonce across retries.
+fn command_in(payload: &str) -> Option<(&str, &str)> {
+    let (nonce, rest) = payload.strip_prefix("WCCMD ")?.split_once(' ')?;
+    let (attempt, body) = rest.split_once(' ')?;
+    (fileable(nonce) && attempt.parse::<u64>().ok()? > 0).then_some((nonce, body))
 }
 
 /// Where the companion files each read's text as `<id>`, beside its waiter's
@@ -465,7 +462,7 @@ fn serve_one(Request { slot, launch, expires, seconds, what }: Request) -> Resul
     })
 }
 
-/// Check at publication, including retries after a blocked mailbox write.
+/// Check permission when admitting the message to the journal.
 pub(crate) fn authorized(msg: &Msg) -> bool {
     if msg.kind() != Some("dev_load") { return true }
     let Some(slot) = msg.slot() else { return true }; // developer terminal
@@ -482,52 +479,64 @@ pub(crate) fn authorized(msg: &Msg) -> bool {
 
 /// A command is decoded first. A request gets a positive read only after the
 /// ledger returns its job. On rejection the strip times out with the draft intact.
-fn command_receipt(text: &str, command: &mut impl FnMut(String) -> io::Result<Option<u64>>) -> Option<Msg> {
-    let nonce = command_nonce(text)?;
+fn command_receipt(text: &str, command: &mut impl FnMut(&str, &str) -> io::Result<Option<u64>>) -> Option<Msg> {
+    let (nonce, body) = command_in(text)?;
+    crate::audit::note("cmd", "", text);
     // A fresh font snapshot is its own receipt. Never spend Mail on it.
-    if text.split_whitespace().skip(2).eq(["stream"]) {
+    if body == "stream" {
         crate::stream::snapshot();
         return None;
     }
-    Some(match command(text.replace('\n', " ")) {
+    Some(match command(nonce, &body.replace('\n', " ")) {
         Ok(Some(job)) => crate::message::read(nonce).flag("accepted", true).int("job", job),
         Ok(None) => crate::message::read(nonce),
         Err(err) => Msg::new("notice").text("rejected", nonce).text("text", &format!("Command not accepted: {err}. Try again.")),
     })
 }
 
-/// The bottom row is sampled ten times a second. Only a changed row needs
-/// a full capture. A rejected command may be drawn again with the same key.
-pub(crate) fn serve(mut command: impl FnMut(String) -> io::Result<Option<u64>>) -> ! {
-    let mut seen: Option<Vec<u8>> = None;
-    let mut last_row: Option<Vec<u8>> = None;
+fn fact(bytes: &[u8]) -> Option<Fact> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut fields = text.split(' ');
+    match (fields.next()?, fields.next()?, fields.next()?, fields.next()?, fields.next()) {
+        ("read", owner, session, count, None) => Some(Fact {
+            owner: owner.into(), session: session.parse().ok()?,
+            count: if count == "?" { None } else { Some(count.parse().ok()?) },
+        }),
+        _ => None,
+    }
+}
+
+/// Only validated frames replace observations. Occlusion cannot retire a
+/// fact, acknowledge a receipt or change the delivery destination.
+pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<Option<u64>>) -> ! {
+    let mut seen = None;
+    let mut current = None;
     loop {
         if let Ok(look) = capture(CELL) {
-            if look.magic_shows() {
-                let row = look.bottom_row().to_vec();
-                if last_row.as_ref() != Some(&row) {
-                    if let Ok(payload) = capture(FULL_HEIGHT).map_err(|err| err.to_string()).and_then(|shot| decode(&shot)) {
-                        last_row = Some(row);
-                        if seen.as_ref() != Some(&payload) {
-                            if let Some((id, text)) = read_in(&payload) {
-                                match reads_dir().and_then(|dir| file_read(&dir, id, text)) {
-                                    Ok(true) => {}
-                                    Ok(false) => println!("  strip read {id}: nobody waits for it; dropped ({} bytes)", text.len()),
-                                    Err(err) => eprintln!("  strip read {id}: {err}"),
-                                }
-                                channel::send(&crate::message::read(id));
-                            } else if let Ok(text) = std::str::from_utf8(&payload) {
-                                if let Some(receipt) = command_receipt(text, &mut command) {
-                                    channel::send(&receipt);
-                                    if receipt.has("rejected") { continue }
-                                }
-                            }
-                            seen = Some(payload);
-                        }
-                    }
+            // An unsaved relaunch can display identical proof bytes.
+            if look.marked(0) && let Ok(bytes) = frame(&look, 0, FACT_CELLS) {
+                let sample = (crate::game::started(), bytes);
+                if current.as_ref() != Some(&sample) && let Some(value) = fact(&sample.1) {
+                    channel::observe(value);
+                    current = Some(sample);
                 }
-            } else {
-                last_row = None;
+            }
+            if look.magic_shows() && let Ok(shot) = capture(FULL_HEIGHT)
+                && let Ok(payload) = decode(&shot) && seen.as_ref() != Some(&payload)
+            {
+                if let Some((id, text)) = read_in(&payload) {
+                    match reads_dir().and_then(|dir| file_read(&dir, id, text)) {
+                        Ok(true) => {}
+                        Ok(false) => println!("strip read {id}: nobody waits for it"),
+                        Err(err) => eprintln!("strip read {id}: {err}"),
+                    }
+                    channel::send(&crate::message::read(id));
+                } else if let Ok(text) = std::str::from_utf8(&payload)
+                    && let Some(receipt) = command_receipt(text, &mut command)
+                {
+                    channel::send(&receipt);
+                }
+                seen = Some(payload);
             }
         }
         thread::sleep(Duration::from_millis(100));
@@ -598,7 +607,6 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cells::COLS;
 
     /// The cells Strip.lua draws for `text`, in order: the magic, the length, the
     /// two sums, the bytes three to a cell, and the last row's unused cells black.
@@ -609,7 +617,8 @@ mod tests {
             b = (b + a) % 16_777_216;
         }
         let triple = |v: u32| [(v >> 16) as u8, (v >> 8) as u8, v as u8];
-        let mut cells = vec![MAGIC_A, MAGIC_B, triple(text.len() as u32), triple(a), triple(b)];
+        let mut cells = vec![[0; 3]; FACT_CELLS];
+        cells.extend([MAGIC_A, MAGIC_B, triple(text.len() as u32), triple(a), triple(b)]);
         for chunk in text.chunks(3) {
             let mut cell = [0u8; 3];
             cell[..chunk.len()].copy_from_slice(chunk);
@@ -645,19 +654,43 @@ mod tests {
     }
 
     #[test]
+    fn command_and_fact_survive_damage_to_the_other_frame() {
+        let command = b"WCCMD 17943 2 ask l2 hello";
+        let cursor = b"read Player-1 9007199254740991 510";
+        let mut shot = drawn(command, CELL, [0; 3]);
+        let source = drawn(cursor, CELL, [0; 3]);
+        let span = FACT_CELLS * CELL * 4;
+        for (row, src) in shot.pixels.chunks_mut(COLS * CELL * 4).zip(source.pixels.chunks(COLS * CELL * 4)) {
+            row[..span].copy_from_slice(&src[span..2*span]);
+        }
+        let read = |s: &Shot| fact(&frame(s, 0, FACT_CELLS).ok()?);
+        let expected = Some(Fact { owner: "Player-1".into(), session: (1 << 53) - 1, count: Some(510) });
+        assert_eq!(read(&shot), expected);
+        assert_eq!(decode(&shot).unwrap(), command);
+        let pixel = ((CELL - 1 - CELL/2) * COLS * CELL + 5 * CELL + CELL/2)*4;
+        shot.pixels[pixel] ^= 1;
+        assert_eq!(read(&shot), None);
+        assert_eq!(decode(&shot).unwrap(), command);
+        shot.pixels[pixel] ^= 1;
+        shot.pixels[pixel + span] ^= 1;
+        assert_eq!(read(&shot), expected);
+        assert!(decode(&shot).is_err());
+    }
+
+    #[test]
     fn decoding_a_command_cannot_acknowledge_an_unaccepted_request() {
-        let bytes = decode(&drawn(b"WCCMD 17943 ask l2 hello", FULL_HEIGHT, [0; 3])).unwrap();
+        let bytes = decode(&drawn(b"WCCMD 17943 1 ask l2 hello", FULL_HEIGHT, [0; 3])).unwrap();
         let text = std::str::from_utf8(&bytes).unwrap();
-        assert_eq!(command_nonce(text), Some("17943"));
-        let rejected = command_receipt(text, &mut |_| Err(io::Error::other("disk full"))).unwrap();
+        assert_eq!(command_in(text), Some(("17943", "ask l2 hello")));
+        let rejected = command_receipt(text, &mut |_, _| Err(io::Error::other("disk full"))).unwrap();
         assert!(crate::message::read_of(&rejected).is_none());
         assert!(rejected.lua().contains("disk full"));
-        let accepted = command_receipt(text, &mut |_| Ok(Some(42))).unwrap();
+        let accepted = command_receipt(text, &mut |_, _| Ok(Some(42))).unwrap();
         assert_eq!(crate::message::read_of(&accepted), Some("17943"));
         assert!(accepted.has("accepted"));
         assert_eq!(accepted.int_of("job"), Some(42));
-        assert!(command_receipt("WCCMD 2 stream", &mut |_| unreachable!()).is_none());
-        let transport = command_receipt("WCCMD 1 set speech none", &mut |_| Ok(None)).unwrap();
+        assert!(command_receipt("WCCMD 2 1 stream", &mut |_, _| unreachable!()).is_none());
+        let transport = command_receipt("WCCMD 1 1 set speech none", &mut |_, _| Ok(None)).unwrap();
         assert!(!transport.has("accepted"));
     }
 
@@ -682,9 +715,9 @@ mod tests {
 
     #[test]
     fn a_damaged_strip_fails_its_checksum() {
-        let mut shot = drawn(b"WCCMD 123 stop l1", FULL_HEIGHT, [0, 0, 0]);
+        let mut shot = drawn(b"WCCMD 123 1 stop l1", FULL_HEIGHT, [0, 0, 0]);
         // one byte of cell 6 changed: the centre pixel is what is read
-        let (x, y) = (6 * CELL + CELL / 2, FULL_HEIGHT - 1 - CELL / 2);
+        let (x, y) = ((FACT_CELLS + 6) * CELL + CELL / 2, FULL_HEIGHT - 1 - CELL / 2);
         let at = (y * shot.width + x) * 4;
         shot.pixels[at] ^= 0x01;
         assert!(decode(&shot).unwrap_err().starts_with("checksum mismatch"));
@@ -716,9 +749,9 @@ mod tests {
         assert_eq!(read_in(b"WCREQ frostsabre1\n"), Some(("frostsabre1", &b""[..])));
         assert_eq!(read_in(b"WCREQ 9"), None);
         assert_eq!(read_in(b"[General] hi"), None);
-        assert_eq!(command_nonce("WCCMD 17943 stop l1"), Some("17943"));
-        assert_eq!(command_nonce("WCCMDX"), None);
-        assert_eq!(command_nonce("WCREQ 9\nx"), None);
+        assert_eq!(command_in("WCCMD 17943 2 stop l1"), Some(("17943", "stop l1")));
+        assert_eq!(command_in("WCCMDX"), None);
+        assert_eq!(command_in("WCREQ 9\nx"), None);
         // the id names its file, and only a plain word can
         assert!(fileable("frostsabre1") && fileable("1794383554457") && fileable("buzz-spots_2.v1"));
         assert!(!fileable("") && !fileable("..") && !fileable("a/b") && !fileable("a\\b") && !fileable("a b"));

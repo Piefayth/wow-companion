@@ -34,18 +34,15 @@ impl Shot {
         Ok(self.rgb(x, self.height - 1 - from_bottom))
     }
 
-    /// The first cell shows the magic: a strip is (or is starting to be) up.
-    pub(crate) fn magic_shows(&self) -> bool {
-        self.cell(0).is_ok_and(|cell| cell == MAGIC_A)
+    pub(crate) fn marked(&self, offset: usize) -> bool {
+        self.cell(offset).ok() == Some(MAGIC_A) && self.cell(offset + 1).ok() == Some(MAGIC_B)
     }
 
-    /// The pixel row through the bottom row of cells, to tell a new strip from
-    /// the one already read.
-    pub(crate) fn bottom_row(&self) -> &[u8] {
-        let y = self.height - 1 - CELL / 2;
-        &self.pixels[y * self.width * 4..(y + 1) * self.width * 4]
-    }
+    pub(crate) fn magic_shows(&self) -> bool { self.marked(FACT_CELLS) }
 }
+
+/// One eighth of the first row for the scoped fact (81 payload bytes).
+pub(crate) const FACT_CELLS: usize = COLS / 8;
 
 /// The first two cells: a strip is up.
 pub(crate) const MAGIC_A: [u8; 3] = [0xC0, 0xFF, 0xEE];
