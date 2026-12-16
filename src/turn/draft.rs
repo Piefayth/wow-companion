@@ -768,6 +768,7 @@ fn a_turn_s_writes_name_their_place_and_its_page_is_one() {
     store.add(Source::Idle, Map::from_iter([("title".to_string(), json!("Idle"))])).unwrap();
     let edited = store.latest().unwrap();
     assert_eq!((edited.page, edited.body["to"].clone()), (first, json!("item:4")), "one page for the turn and its idle edits");
+    assert_eq!(edited.job(), 7, "an idle edit leaves the page its turn's, live while it runs (review N6)");
     write(Source::Idle, 5).unwrap();
     let idle = store.latest().unwrap();
     assert!(idle.page > edited.page, "an idle replace starts a page");

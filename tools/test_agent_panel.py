@@ -360,6 +360,8 @@ content:Hide()
 for _, hook in ipairs(content.hooks.OnHide) do hook(content) end
 assert(not content.clipping and not inset.clipping and not K.ui.motion:IsActive())
 
+-- the saved revision is reached only through the two carriers, never a public call (review N4)
+assert(P.Apply == nil and P.ApplyStream == nil and P.Open == nil)
 -- A cancel freezes the panel where it was: what arrives from either carrier is taken
 -- (its revision saved) and not shown, and a reload's replay of it stays unshown
 PANEL_NEW("")

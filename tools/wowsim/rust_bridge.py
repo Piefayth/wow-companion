@@ -217,7 +217,7 @@ class RustFullStackSim:
         return emitted
 
     def poll_panels(self, pump: bool = True) -> List[Dict[str, Any]]:
-        """Run real Rust `draft::sim_poll()` -> real `.ttf` frames -> Lua `Stream.lua` + `Panel.lua`."""
+        """Run the daemon's pass over the panel files (`draft::sim_carry`) -> real `.ttf` frames -> Lua `Stream.lua` + `Panel.lua`."""
         return self._stream_op({"op": "poll"}, pump=pump)
 
     def send_view(

@@ -474,12 +474,16 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   and panel steps. Each write gets the file's revision, one past the last (a lost file starts
   past the last one the inbox carried, never from the clock); a turn's write names its place
   `(job, attempt, round, n)`, so a round replayed after a restart writes nothing twice. A turn's
-  writes are one page, owned by its job; an idle replace starts a page, and a close ends one. The
-  daemon's one watcher carries each revision to both carriers unchanged, with its page and its
-  job: held in the inbox (`panel.<slot>`, read at every slot and load) and streamed (FSB2
-  `kind = 2`). A page is live while its job runs (the game asks its own jobs, `P.SetRunning`).
-  The game shows a revision only when it is newer than the one it saved
-  (`WowCompanionPanelsDB.panels[slot].rev`, `P.Apply`), whichever carrier brings it. The
+  writes are one page, owned by its job; an idle replace starts a page, and a close ends one
+  (a closed panel is a value with its revision, never the key's absence). The daemon's one
+  reader (`carry_new`) carries each revision to both carriers unchanged, with its page and its
+  job: held in the inbox under `panel.<slot>` at the file's revision (like every held value,
+  read at every slot and load, and a new value wakes the game: one write and one bell) and
+  streamed (FSB2 `kind = 2`); a starting reader carries only what the inbox does not hold.
+  A page is live while its job runs (the game asks its own jobs, `P.SetRunning`, and redraws
+  as they change). The game shows a revision only when it is newer than the one it saved
+  (`WowCompanionPanelsDB.panels[slot].rev`), whichever carrier brings it; a panel the player
+  closes stays closed while its turn writes that page. The
   answer batch carries no panel, only `panel_issues`. A cancel of the running turn freezes
   that conversation's panel and chat at the press (`P.Freeze`, saved), until a later turn
   begins there or a page of a later job arrives, whichever the game sees first. `chat_draft` stays launch-scoped
