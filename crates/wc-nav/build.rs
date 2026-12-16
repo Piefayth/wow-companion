@@ -1,0 +1,45 @@
+use std::path::PathBuf;
+
+fn main() {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let recast_inc = manifest.join("recast").join("Include");
+    let recast_src = manifest.join("recast").join("Source");
+    let wrapper = manifest.join("cpp").join("rcbake_lib.cpp");
+
+    let mut cpp_files = vec![wrapper];
+    let mut entries: Vec<_> = std::fs::read_dir(&recast_src)
+        .expect("read recast/Source")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "cpp"))
+        .collect();
+    entries.sort();
+    cpp_files.extend(entries);
+
+    for f in &cpp_files {
+        println!("cargo:rerun-if-changed={}", f.display());
+    }
+    for entry in std::fs::read_dir(&recast_inc).expect("read recast/Include") {
+        let p = entry.unwrap().path();
+        println!("cargo:rerun-if-changed={}", p.display());
+    }
+
+    let mut build = cc::Build::new();
+    build
+        .cpp(true)
+        .include(&recast_inc)
+        .files(&cpp_files);
+
+    if cfg!(target_env = "msvc") {
+        // Match tools/nav/bake.py CL_FLAGS = "/nologo /O2 /EHsc /MD /std:c++17"
+        build
+            .flag("/O2")
+            .flag("/EHsc")
+            .flag("/std:c++17")
+            .flag("/nologo")
+            .warnings(false);
+    } else {
+        build.flag("-O2").flag("-std=c++17").warnings(false);
+    }
+
+    build.compile("rcbake_recast");
+}
