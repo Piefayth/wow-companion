@@ -218,15 +218,13 @@ function M.list(ent)
 		items = q.items
 		if not items then
 			if not Store.reuse(reader or "provider", q.slot, Store.RANK.spells, q) then
-				local job, created = Store.want(reader or "provider",q.slot,Store.RANK.spells,function() return build(c,q) end,q,nil,
+				local job = Store.want(reader or "provider",q.slot,Store.RANK.spells,function() return build(c,q) end,q,nil,
 					function() return c==M.catalogue() and q.live==c.live end)
-				if created then
-					job.label = q.slot
-					job.onError = function(err)
-						q.failed = tostring(err)
-						for who in pairs(job.askers) do
-							if type(who)=="table" and who.spell==q and who.notify then who.notify("list") end
-						end
+				job.label = q.slot
+				job.onError = function(err)
+					q.failed = tostring(err)
+					for who in pairs(job.askers) do
+						if type(who)=="table" and who.spell==q and who.notify then who.notify("list") end
 					end
 				end
 			end

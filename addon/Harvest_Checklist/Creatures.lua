@@ -20,23 +20,19 @@ end
 local index = state.index or { records = {}, instances = {}, waiting = {}, indexed = {},
 	revision = 0, scheduled = 0, cursor = 1, remaining = 0, limit = 0 }
 state.index = index
-local records, instances, waiting, indexed = index.records, index.instances, index.waiting, index.indexed
+index.versions = index.versions or {}
+local changes = index.changes or 0
+local records, instances, waiting, indexed, versions = index.records, index.instances, index.waiting, index.indexed, index.versions
 function C.OnNpcChanged(fn) state.changed = fn end
 local refresh
-local function queue(r)
-	if not r or waiting[r] then return end
-	waiting[r]=true
-	r.pending=(r.pending or 0)+1
-	index.changes=(index.changes or 0)+1
-	WC.Background(refresh)
-end
 -- Without a handle the game cannot identify a late tooltip. Keep only these
 -- incomplete reads in a FIFO; one retry per five seconds, not a sweep.
 local function retry()
 	local delay=index.due-GetTime()
 	if delay>0 then C_Timer.After(delay,retry); return end
 	index.due=nil
-	queue(index.head)
+	local r=index.head
+	if r then waiting[r]=true; WC.Background(refresh) end
 end
 local function read(r)
 	local seen=r.revision~=nil
@@ -56,11 +52,11 @@ local function read(r)
 		r.prev,index.tail=index.tail,r
 	end
 	if index.head and not index.due then index.due=GetTime()+5; C_Timer.After(5,retry) end
-	if changed then
-		r.version = (r.version or 0) + 1
-		index.changes = (index.changes or 0) + 1
+	if seen and changed then
+		versions[r.id] = (versions[r.id] or 0) + 2
+		changes = changes + 1; index.changes = changes
+		if state.changed then state.changed(r.id) end
 	end
-	if seen and changed and state.changed then state.changed(r.id) end
 end
 local function record(id)
 	local r=records[id]
@@ -95,7 +91,6 @@ function C.NpcUpdate(event,arg,searching)
 		local h=R.TooltipUpdate(arg)
 		if h==true then
 			index.revision=index.revision+1
-			index.changes=(index.changes or 0)+1
 			if searching then C.NpcIndexReady() end
 			return
 		end
@@ -104,7 +99,7 @@ function C.NpcUpdate(event,arg,searching)
 		r=records[R.UnitNpc(arg)]
 		if event=="NAME_PLATE_UNIT_ADDED" and r and r.complete then return end
 	end
-	queue(r)
+	if r and not waiting[r] then waiting[r]=true; WC.Background(refresh) end
 end
 function C.NpcLabel(id,claim,knownOnly)
 	local r=records[id]
@@ -123,12 +118,26 @@ function C.NpcTitle(id) return record(id).title end
 -- read again when next asked)
 function C.NpcRevision() return index.revision end
 -- Any NPC tooltip invalidation or materialized change (global or handle/unit-specific).
-function C.NpcChangeRevision() return index.changes or 0 end
--- Per-NPC monotonic version covering materialized tooltip changes, global
+function C.NpcChangeRevision()
+	for r, v in pairs(waiting) do
+		if v == true then
+			waiting[r] = 1
+			versions[r.id] = (versions[r.id] or 0) + 1
+			changes = changes + 1; index.changes = changes
+		end
+	end
+	return index.revision + changes
+end
+-- Per-NPC monotonic version covering initial reads, materialized changes, global
 -- tooltip invalidations, and queued handle/unit refreshes without reading.
 function C.NpcVersion(id)
 	local r = records[id]
-	return index.revision + (r and ((r.version or 0) + (r.pending or 0)) or 0)
+	if r and waiting[r] == true then
+		waiting[r] = 1
+		versions[id] = (versions[id] or 0) + 1
+		changes = changes + 1; index.changes = changes
+	end
+	return index.revision + (versions[id] or 0) + ((r and (r.name ~= nil or r.title ~= nil)) and 1 or 0)
 end
 -- Search subscribes only rows it indexes, not the rest of the packed bestiary.
 function C.NpcFields(id,claim)

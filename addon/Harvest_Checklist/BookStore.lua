@@ -405,8 +405,7 @@ function Store.reuse(asker,slot,tier,id,id2)
 end
 function Store.want(asker,slot,tier,make,id,id2,valid)
 	local j = jobs[slot]
-	local created = not j or j.id ~= id or j.id2 ~= id2 or j.valid and not j.valid()
-	if created then
+	if not j or j.id ~= id or j.id2 ~= id2 or j.valid and not j.valid() then
 		if j then
 			WC.Schedule(j,nil)
 			stats.cancelled = stats.cancelled+1
@@ -416,7 +415,7 @@ function Store.want(asker,slot,tier,make,id,id2,valid)
 		jobs[slot] = j
 	end
 	attach(asker,j,tier)
-	return j, created
+	return j
 end
 function Store.pending(slot) return jobs[slot] ~= nil end
 function Store.eachJob(asker,visit)

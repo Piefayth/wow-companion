@@ -460,7 +460,7 @@ function C.Read()
 		local scope = head and head.scope
 		if not base then
 			clearSaved()
-			if not K.HasMissingChunks(chunks, before) and (type(saved)~="table" or saved.format~=K.FORMAT) then
+			if saved ~= nil and not K.HasMissingChunks(chunks, before) and (type(saved)~="table" or saved.format~=K.FORMAT) then
 				HarvestChecklistDB.checkpoint=nil
 			end
 		else

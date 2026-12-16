@@ -70,6 +70,18 @@ function K.HasMissingChunks(chunks, upto)
 	return false
 end
 
+local function pickCheckpoint(saved, before, install, m, verified, pause, allowArchive, format)
+	local base, head = validCheckpoint(saved, before, install, m, verified, pause, format)
+	local fromArchive = false
+	if allowArchive ~= false and (not base or base.cut < before) and Src.Archive then
+		local arch, archHead = validCheckpoint(Src.Archive(), before, install, m, verified, pause, format)
+		if arch and (not base or arch.cut > base.cut) then
+			base, head, fromArchive = arch, archHead, true
+		end
+	end
+	return base, head, fromArchive
+end
+
 -- Legacy journals have no proof of identity. Publish nothing from them
 -- until the numbered bytes through the candidate cut have been verified.
 function K.Source(before, chunks, install, manifest, saved, pause, progress, allowArchive)
@@ -91,22 +103,11 @@ function K.Source(before, chunks, install, manifest, saved, pause, progress, all
 		end
 		progress.hashing = nil
 	end
-	local function pick(format)
-		local base, head = validCheckpoint(saved, before, install, m, verified, pause, format)
-		local fromArchive = false
-		if allowArchive ~= false and (not base or base.cut < before) and Src.Archive then
-			local arch, archHead = validCheckpoint(Src.Archive(), before, install, m, verified, pause, format)
-			if arch and (not base or arch.cut > base.cut) then
-				base, head, fromArchive = arch, archHead, true
-			end
-		end
-		return base, head, fromArchive
-	end
-	local base, head, fromArchive = pick(K.FORMAT)
+	local base, head, fromArchive = pickCheckpoint(saved, before, install, m, verified, pause, allowArchive, K.FORMAT)
 	-- When pruned chunks are absent from HarvestDB.chunks, upgrade a verified prior-format
 	-- checkpoint rather than dropping the pruned prefix.
-	if not base and K.HasMissingChunks(chunks, before) then
-		base, head, fromArchive = pick(K.FORMAT - 1)
+	if not base and (saved ~= nil or (allowArchive ~= false and Src.Archive ~= nil)) and K.HasMissingChunks(chunks, before) then
+		base, head, fromArchive = pickCheckpoint(saved, before, install, m, verified, pause, allowArchive, K.FORMAT - 1)
 	end
 	if base then return m, base, head, fromArchive end
 	return m

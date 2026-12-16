@@ -180,44 +180,45 @@ end
 
 -- Monotonic revision counters for derived caches (persisted across dev-load reloads).
 local rev = WC and WC.Kept and WC.Kept("HarvestChecklist/BookRev") or {}
-rev.gen = rev.gen or 0
-rev.npc = rev.npc or {}
-rev.obj = rev.obj or {}
-rev.item = rev.item or {}
-rev.quest = rev.quest or {}
-rev.recipe = rev.recipe or 0
+local revGen, revRecipe = rev.gen or 0, rev.recipe or 0
 local npcRev, objRev, itemRev, questRev = rev.npc, rev.obj, rev.item, rev.quest
-function B.Gen() return rev.gen end
+function B.Gen() return revGen end
 function B.TouchGen()
-	rev.gen = rev.gen + 1
-	return rev.gen
+	revGen = revGen + 1
+	rev.gen = revGen
+	return revGen
 end
 function B.EntityRev(key, id)
 	if id ~= nil then
-		if key == "npc" then return npcRev[id] or 0 end
-		if key == "object" then return objRev[id] or 0 end
+		if key == "npc" then return npcRev and npcRev[id] or 0 end
+		if key == "object" then return objRev and objRev[id] or 0 end
 		return 0
 	end
 	if type(key) ~= "string" then return 0 end
 	local side, num = key:match("^(%a+):(%d+)$")
 	num = tonumber(num)
 	if not num then return 0 end
-	if side == "npc" then return npcRev[num] or 0 end
-	if side == "object" then return objRev[num] or 0 end
+	if side == "npc" then return npcRev and npcRev[num] or 0 end
+	if side == "object" then return objRev and objRev[num] or 0 end
 	return 0
 end
-function B.ItemRev(id) return itemRev[id] or 0 end
-function B.QuestRev(id) return questRev[id] or 0 end
-function B.RecipeRev() return rev.recipe end
+function B.ItemRev(id) return itemRev and itemRev[id] or 0 end
+function B.QuestRev(id) return questRev and questRev[id] or 0 end
+function B.RecipeRev() return revRecipe end
 local function bumpItem(id)
-	if id then itemRev[id] = (itemRev[id] or 0) + 1 end
+	if not id then return end
+	if not itemRev then itemRev = {}; rev.item = itemRev end
+	itemRev[id] = (itemRev[id] or 0) + 1
 end
 local function bumpQuest(id)
-	if id then questRev[id] = (questRev[id] or 0) + 1 end
+	if not id then return end
+	if not questRev then questRev = {}; rev.quest = questRev end
+	questRev[id] = (questRev[id] or 0) + 1
 end
 
 function B.Facts()
-	rev.gen = rev.gen + 1
+	revGen = revGen + 1
+	rev.gen = revGen
 	return { npcs = {}, objects = {}, quests = {}, flights = {}, items = {} }
 end
 
@@ -642,7 +643,8 @@ byKind.recipes = function(b, rec, time, character, kind)
 	for _, r in ipairs(type(rec.rows) == "table" and rec.rows or {}) do
 		if type(r) == "table" and r.spell then known[r.spell] = true end
 	end
-	rev.recipe = rev.recipe + 1
+	revRecipe = revRecipe + 1
+	rev.recipe = revRecipe
 	return nil
 end
 byKind.vendor = function(b, rec, time, character, kind, changed)
@@ -689,7 +691,7 @@ byKind.trainer = function(b, rec, time, character, kind, changed)
 				if newer(tutors[rec.npc], time) then tutors[rec.npc] = { t = time, by = character } end
 			end
 		end
-		if anySpell then rev.recipe = rev.recipe + 1 end
+		if anySpell then revRecipe = revRecipe + 1; rev.recipe = revRecipe end
 	end
 	return byKind.vendor(b, rec, time, character, kind, changed)
 end
@@ -842,7 +844,8 @@ byKind.craft = function(b, rec, time, character)
 	if rec.line then c.line = rec.line end
 	if rec.rank then c.lo, c.hi = math.min(c.lo or rec.rank, rec.rank), math.max(c.hi or rec.rank, rec.rank) end
 	pointInto(c.places, rec.map, rec.x, rec.y)
-	rev.recipe = rev.recipe + 1
+	revRecipe = revRecipe + 1
+	rev.recipe = revRecipe
 	return nil
 end
 byKind.made = function(b, rec, time, character, kind, changed)
@@ -1060,11 +1063,14 @@ function B.Add(b, rec, time, character, changed)
 	if not add then return nil end
 	local side, id, bosses = add(b, rec, time, character, rec.kind, changed)
 	if side == "npc" and id then
+		if not npcRev then npcRev = {}; rev.npc = npcRev end
 		npcRev[id] = (npcRev[id] or 0) + 1
 	elseif side == "object" and id then
+		if not objRev then objRev = {}; rev.obj = objRev end
 		objRev[id] = (objRev[id] or 0) + 1
 	end
 	if bosses then
+		if not npcRev then npcRev = {}; rev.npc = npcRev end
 		for _, npc in ipairs(bosses) do
 			if npc ~= id then npcRev[npc] = (npcRev[npc] or 0) + 1 end
 		end

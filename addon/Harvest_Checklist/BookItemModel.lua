@@ -298,17 +298,15 @@ function Item.itemWays(id)
 		w.sections, w.valid, w.wants = made or {}, valid, wants
 		Store.dirty("list")
 	end
-	local job, created = Store.want(reader or "item", slot, Store.RANK.item, function()
+	local job = Store.want(reader or "item", slot, Store.RANK.item, function()
 		since = Fmt.arrivalSeq()
 		local sections = Item.itemWaySections(id, Store.pace)
 		sections.by = Item.waySources(sections)
 		made = sections
 		return publish
 	end, w, nil, valid)
-	if created then
-		job.wants = wants
-		job.onError = publish
-	end
+	job.wants = wants
+	job.onError = publish
 	Store.wake()
 end
 Store.registerLoader("ways", { words = "Finding where it comes from",
