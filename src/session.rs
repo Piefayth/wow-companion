@@ -3,7 +3,8 @@
 //! recheck the destination before each replacement.
 
 use std::{io, path::Path, sync::Mutex, thread};
-use crate::{context::{LINK, Account}, game, transient};
+use crate::{context::{LINK, Account}, game};
+use wow_companion_settings::platform::transient;
 use crate::savedvars::{self, Lua};
 
 /// The account folder scopes PC state. Link keeps the first character GUID in

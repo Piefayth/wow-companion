@@ -60,14 +60,6 @@ use std::env;
 
 use wow_companion_settings::Settings;
 
-// Win32 ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION are temporary
-// file conflicts. PermissionDenied alone can also be a permanent ACL.
-fn transient(error: &std::io::Error) -> bool {
-    use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
-    matches!(error.kind(), Interrupted | TimedOut | WouldBlock)
-        || cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
-}
-
 // set on a build started by another to honour `engine`, so it does not hand off again
 const ENGINE_CHOSEN: &str = "WOW_COMPANION_ENGINE";
 

@@ -15,6 +15,14 @@ use std::{
     process::Command,
 };
 
+/// Win32 ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION are temporary
+/// file conflicts. PermissionDenied alone can also mean a permanent ACL.
+pub fn transient(error: &io::Error) -> bool {
+    use io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+    matches!(error.kind(), Interrupted | TimedOut | WouldBlock)
+        || cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
 /// A named mutex belongs to the thread that acquired it.
 pub struct Lock {
     handle: isize,

@@ -5,6 +5,7 @@
 use std::{io, path::Path, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Mutex}, time::{Duration, Instant}};
 use crate::{context::ADDON, inbox::{self, Completion, Pending}, message::{self, Line, Msg, Out}, session::{self, Fact, Key}};
 use wow_companion_voice as voice;
+use wow_companion_settings::platform::transient;
 
 /// A slot's .toc. Each slot is its own group in a category of its own, so the
 /// AddOns list folds all of them under one collapsible line (Blizzard_AddOnList:
@@ -298,7 +299,7 @@ fn sender(addons: &Path, mut writer: inbox::Writer, allow: fn(&Msg) -> bool) {
                 if changed || q.closed { break }
                 q = MOVED.wait_timeout_while(q, session::RETRY, |q| !q.closed)
                     .unwrap_or_else(|p| p.into_inner()).0;
-                if crate::transient(&error) { break }
+                if transient(&error) { break }
             }
             if q.closed { q.failure = Some(error); }
             else { q.waiting.splice(..0, pending); }
@@ -349,13 +350,13 @@ mod tests {
     fn a_refusal_cannot_select_a_timed_retry() {
         use io::ErrorKind::*;
         for kind in [InvalidData, InvalidInput, PermissionDenied, Other, NotFound] {
-            assert!(!crate::transient(&io::Error::from(kind)));
+            assert!(!transient(&io::Error::from(kind)));
         }
         for kind in [Interrupted, TimedOut, WouldBlock] {
-            assert!(crate::transient(&io::Error::from(kind)));
+            assert!(transient(&io::Error::from(kind)));
         }
         #[cfg(windows)]
-        for code in [32, 33] { assert!(crate::transient(&io::Error::from_raw_os_error(code))); }
+        for code in [32, 33] { assert!(transient(&io::Error::from_raw_os_error(code))); }
     }
 
     #[test]
