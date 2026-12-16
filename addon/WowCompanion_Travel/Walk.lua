@@ -30,7 +30,7 @@
 --                          T.GroundRead says of it
 --   T.Reach(inst, points)  where walks get to on inst: from the fixed places and from the points ({ x, y, z, ze }:
 --                          world points a player walked, z the height where known, ze its error). A point stands
---                          on polygons compatible with the local height and error, seeding their components when they are
+--                          where T.Locate's contact rules put it (below), seeding their components when they are
 --                          one. A handle: .got (the components reached that no walk from a fixed place gets to),
 --                          .Step(more): true when done, false to be gone on with, nil when it cannot tell
 --                          (an ADT would not load or is not the shape its counts say). nil where inst has no maps
@@ -77,7 +77,11 @@
 --     stretch's speed, a drop's leg run: never more than the search's.
 --     Between two askings of more() a walk does one unit of work at most: a load, a piece (up to CHUNK raw bytes) of
 --     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, a polygon expansion, a slice of the straightening.
---   T.Locate(c, x, y, z, was, ze)  A new measurement always resolves afresh against local contact heights.
+--   T.Locate(c, x, y, z, was, ze)  A new measurement always resolves afresh against local contact heights:
+--                          a polygon's height at x, y (its fan; the ADT's terrain triangle where that is its layer; any
+--                          triangulation of a warped polygon) within climb and ze of z. Where the bake omits terrain
+--                          and none fits, a measured interval inside one polygon's vertex range and no other's binds
+--                          that polygon at z (the walking map has no surface height for buildings' polygons).
 --                          Without one, continuity follows portals from was until a discontinuity.
 --                          -> a place { c, a (ADT key), p (polygon), dataset, x, y } or nil, and why: "floors"
 --                          (more than one, no height to choose by), "nowhere" (none within OFF), "unread" (not read
