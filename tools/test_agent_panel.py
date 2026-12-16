@@ -3446,7 +3446,7 @@ def test_live_price_search():
     local closedSpec = { title = "Live Price", sections = {
         { id = "lp", kind = "live", label = "Market", values = { { kind = "price", id = 8170, label = "Rugged Leather" } } },
     } }
-    P.Open(closedSpec)
+    PANEL_OPEN(closedSpec)
     assert(#searches == 0 and not K.built.waiting, "closed house must not search")
 
     -- 2. House open, panel NOT visible (offline Read without opts.visible): never calls mk.search
@@ -3502,7 +3502,7 @@ def test_live_price_search():
     P.Draw()
     assert(#searches == 1 and not K.built.waiting, "failed look must not spam searches")
     liveState = "needed"
-    P.Open({ title = "Other House", sections = {
+    PANEL_OPEN({ title = "Other House", sections = {
         { id = "lp2", kind = "live", values = { { kind = "price", id = 8170, house = "Neutral" } } },
     } })
     assert(#searches == 1, "mismatched house must not trigger live search")

@@ -465,6 +465,9 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
     let panel_snap = |slot: &str| serde_json::from_slice::<Value>(&fs::read(panels.join(format!("{slot}.json"))).unwrap()).unwrap();
     let run_snap = |file: &str| serde_json::from_slice::<Value>(&fs::read(run.join(file)).unwrap()).unwrap();
     let section = json!({"kind":"map","map":1});
+    // a slot the carrier has numbered (a new file is unnumbered until it does: src/turn/draft.rs)
+    fs::create_dir_all(&panels).unwrap();
+    fs::write(panels.join("main.json"), r#"{"rev":5,"page":5,"owner":null,"writer":null,"last":null,"body":null}"#).unwrap();
     assert_eq!(call("panel_draft",json!({"sections":[section]}))["isError"], false);
     assert_eq!(call("panel_draft",json!({"title":"Route"}))["isError"], false);
     // the panel file's snapshot (src/turn/draft.rs): the leading launch's edits are one
