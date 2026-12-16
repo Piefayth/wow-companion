@@ -271,7 +271,7 @@ def bytes_cases(M_flat2, M_reach):
                 np.array_equal(u["nei"], pack.across(A, po, turn))
             check("9 unpack_tile gives back what tile_bytes packed (%d_%d, %d polygons, %d drops)" % (k + (A.m, len(u["drops"]))), ok)
             det = pack.unpack_detail(pack.read_blob(head["detail"][k]), A.m)
-            same = all(np.array_equal(V, A.dverts[i]) and np.array_equal(Tr, A.dtris[i]) for (V, Tr), i in zip(det, po))
+            same = all(np.array_equal(V, A.detail(i)[0]) and np.array_equal(Tr, A.detail(i)[1]) for (V, Tr), i in zip(det, po))
             check("9 unpack_detail gives back each polygon's detail mesh (%d_%d)" % k, same)
     M = M_reach
     tiles, head = pack.pack(M)

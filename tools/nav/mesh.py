@@ -77,14 +77,17 @@ class Adt:
         self.area = sub["areas"].astype(np.int64)
         self.links = sub["links"]
         self.m = len(self.poly)
-        # each polygon's detail mesh: its own vertices then its detail vertices (vx, vy, vz as verts), its triangles
-        vb = np.r_[0, np.cumsum(sub["dcount"][:, 0])].astype(np.int64)
-        tb = np.r_[0, np.cumsum(sub["dcount"][:, 1])].astype(np.int64)
-        # (as packed: across and along in float32, heights whole voxels)
-        dv = sub["dverts"][:, [0, 2, 1]].astype(np.float32).astype(np.float64)
-        self.dverts = [np.concatenate([self.verts[self.poly[i, :self.count[i]]].astype(np.float64), dv[vb[i]:vb[i + 1]]])
-                       for i in range(self.m)]
-        self.dtris = [sub["dtris"][tb[i]:tb[i + 1]].astype(np.int64) for i in range(self.m)]
+        # each polygon's detail mesh (detail()): its own vertices then its detail vertices (vx, vy, vz as verts, as
+        # packed: float32), its triangles; dsrc the polygon whose mesh it is (a weld's split keeps it in both halves)
+        n, e = self.count, sub["dcount"][:, 0].astype(np.int64)
+        self.dvo = np.r_[0, np.cumsum(n + e)].astype(np.int64)
+        self.dV = np.empty((self.dvo[-1], 3), np.float32)
+        runs = lambda k: np.arange(k.sum()) - np.repeat(np.r_[0, np.cumsum(k)][:-1], k)
+        self.dV[np.repeat(self.dvo[:-1], n) + runs(n)] = self.verts[self.poly[self.poly >= 0]]
+        self.dV[np.repeat(self.dvo[:-1] + n, e) + runs(e)] = sub["dverts"][:, [0, 2, 1]]
+        self.dto = np.r_[0, np.cumsum(sub["dcount"][:, 1])].astype(np.int64)
+        self.dT = sub["dtris"].astype(np.uint8)
+        self.dsrc = list(range(self.m))
         self._weld()
         self._weld_tjunctions()
         if self.m:
@@ -279,8 +282,7 @@ class Adt:
             nei_list[p] = h1_n + [-1] * (NVP - len(h1_n))
             poly_list.append(h2_v + [-1] * (NVP - len(h2_v)))
             count_list.append(len(h2_v))
-            self.dverts.append(self.dverts[p])
-            self.dtris.append(self.dtris[p])
+            self.dsrc.append(self.dsrc[p])
             nei_list.append(h2_n + [-1] * (NVP - len(h2_n)))
             area_list.append(area_list[p])
             nei_list[q1][r1] = p
@@ -334,10 +336,16 @@ class Adt:
         n = self.count[i]
         return self.verts[self.poly[i, j]], self.verts[self.poly[i, (j + 1) % n]]
 
+    def detail(self, i):
+        """Polygon i's detail mesh: its vertices (k, 3: vx, vy, vz) and triangles (t, 3: three of them)."""
+        s = self.dsrc[i]
+        return (self.dV[self.dvo[s]:self.dvo[s + 1]].astype(np.float64),
+                self.dT[self.dto[s]:self.dto[s + 1]].astype(np.int64))
+
     def height(self, i, px, pz):
         """Polygon i's height (voxels) at each point (cells, arrays): its detail triangle holding the point, else the
         nearest point of its detail triangles' edges (Detour's getPolyHeight)."""
-        V, T = self.dverts[i], self.dtris[i]
+        V, T = self.detail(i)
         px, pz = np.asarray(px, np.float64), np.asarray(pz, np.float64)
         h = np.full(px.shape, np.nan)
         for a, b, c in V[T]:
@@ -475,7 +483,9 @@ def join(map_id, log=print):
         p = bake.path(map_id, *key)
         if not os.path.exists(p):
             raise SystemExit("%d_%d is not baked: python -I tools/nav/bake.py %d" % (key + (map_id,)))
-        subs[key] = bake.load(p)
+        sub = subs[key] = bake.load(p)
+        # (the detail mesh as Adt keeps it: a continent's in bake.py's float64 and int64 outgrows a process)
+        sub["dverts"], sub["dtris"] = sub["dverts"].astype(np.float32), sub["dtris"].astype(np.uint8)
     return joined(subs, places.seeds(map_id), log, map_id)
 
 
@@ -484,7 +494,7 @@ def joined(subs, seeds, log=print, map_id=None):
     of that map (its drops are then resolved by workers)."""
     M = Mesh()
     M.map_id = map_id
-    M.adts = {key: Adt(key[0], key[1], sub) for key, sub in subs.items()}
+    M.adts = {key: Adt(key[0], key[1], subs.pop(key)) for key in sorted(subs)}
     keys = sorted(M.adts)
     M.keys = keys
     M.index = {k: i for i, k in enumerate(keys)}
@@ -624,7 +634,8 @@ def surfaces(A, polys=None):
     out = []
     for p in range(A.m) if polys is None else polys:
         sums = {}
-        for a, b, c in A.dverts[p][A.dtris[p]]:
+        V, Tr = A.detail(p)
+        for a, b, c in V[Tr]:
             den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
             if den == 0:
                 continue

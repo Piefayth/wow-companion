@@ -213,8 +213,9 @@ def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inland
 
 def detail_bytes(A, po):
     """The detail mesh of A (mesh.Adt) in order()'s polygon order (the module's docstring says the bytes)."""
-    verts = [A.dverts[i] for i in po]
-    tris = [A.dtris[i] for i in po]
+    parts = [A.detail(i) for i in po]
+    verts = [v for v, _ in parts]
+    tris = [t for _, t in parts]
     nv = np.array([len(v) for v in verts], np.int64)
     nt = np.array([len(t) for t in tris], np.int64)
     verts = np.concatenate(verts) if verts else np.zeros((0, 3))
