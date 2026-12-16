@@ -1,4 +1,5 @@
 //! Offline nav experience engine. The launcher supplies the same game stand-in as test_arrow.
+extern crate wowsim_core;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::ZlibDecoder;
 use mlua::{Function, Lua, LuaSerdeExt, Result, Table};
