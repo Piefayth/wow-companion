@@ -95,6 +95,7 @@ function C.NpcUpdate(event,arg,searching)
 		if h==true then
 			index.revision=index.revision+1
 			if searching then C.NpcIndexReady() end
+			if state.changed then state.changed() end
 			return
 		end
 		r=instances[h]

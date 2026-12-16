@@ -195,12 +195,13 @@ function Store.dirty(kind,key,...)
 		if key and (kind=="list" or kind=="place" or kind=="record") then
 			d.rows[key] = nil
 		elseif kind=="item" or kind=="quest" then
-			local bucket = kind == "item" and "items" or "quests"
-			for k, row in pairs(d.rows) do
-				if not key or (row.wants and row.wants[bucket][key]) then d.rows[k] = nil end
+			if d.objects then
+				for k in pairs(d.objects) do d.rows[k] = nil end
+				wipe(d.objects)
 			end
 		elseif not key and (kind=="list" or kind=="geometry" or kind=="npc") then
 			wipe(d.rows)
+			if d.objects then wipe(d.objects) end
 		end
 	end
 	if not next(readers) then return end
@@ -1421,6 +1422,11 @@ L.reader("zones", { words = "Counting the zones",
 	work = function() return FX.countWork(spent, pace, Store.claimsDone) end })
 -- Creatures already invalidated tooltip consumers when the update arrived.
 function Store.npcChanged(id)
+	if not id then
+		FX.clearAnswers()
+		if Store.during then wipe(Store.during.rows) end
+		return
+	end
 	local e=Store.entry("npc",id)
 	if not e then return end
 	Store.dirty("list", keyOf(e))
@@ -2086,30 +2092,17 @@ do
 		local d = map==Store.warmedMap and Store.during
 		local key = keyOf(e)
 		local row = d and d.rows[key]
-		local facts = C.Facts()
-		local pack = C.Claims.Generation()
-		local geometry = C.Map(map)
-		local ev = e.npc and T.EvidenceRev(facts, e.npc, map) or e.positionRev
-		local entityRev = B.EntityRev(e.npc and "npc" or "object", e.npc or e.object)
-		local npcVer = e.npc and C.NpcVersion(e.npc) or 0
-		if not row or row.e~=e or row.claim~=e.claims or row.pack~=pack or row.geometry~=geometry
-			or row.facts~=facts or row.ev~=ev or row.entityRev~=entityRev or row.npcVer~=npcVer
-			or (row.wants and not Fmt.current(row.wants, row.since)) then
+		if not row or row.e~=e or row.claim~=e.claims or row.rev~=e.positionRev then
 			local p,pending = resolvePlace(e,map,current or "provider")
 			if pending and d then resolvePlace(e,map,"zone") end
-			local since = Fmt.arrivalSeq()
-			local wants = { items = {}, spells = {}, quests = {}, npcs = {} }
-			local prev = Fmt.swapWants(wants)
-			local name = nameOf(e)
-			Fmt.swapWants(prev)
-			local hasWants = next(wants.items) or next(wants.quests) or next(wants.npcs)
-			if hasWants then Fmt.include(wants) else wants = nil end
-			row = {key=key,e=e,map=map,claim=e.claims,pack=pack,geometry=geometry,facts=facts,
-				ev=ev,entityRev=entityRev,npcVer=e.npc and C.NpcVersion(e.npc) or 0,
-				since=since,wants=wants,name=name,placed=p,pending=pending}
-			if d and not pending then d.rows[key] = row end
-		elseif row.wants then
-			Fmt.include(row.wants)
+			row = {key=key,e=e,map=map,claim=e.claims,rev=e.positionRev,name=nameOf(e),placed=p,pending=pending}
+			if d and not pending then
+				d.rows[key] = row
+				if e.object then
+					d.objects = d.objects or {}
+					d.objects[key] = true
+				end
+			end
 		end
 		if row.x~=x or row.y~=y then
 			row.x,row.y,row.dist = x,y,B.Distance(row.placed,x,y)
