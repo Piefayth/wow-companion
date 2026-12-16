@@ -114,7 +114,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
         watch(addons, lifetime);
         Ok(())
     };
-    voice::listen(options, take_over, voice_events::start(companion.clone(), agents)?)?;
+    voice::listen(options, take_over, voice_events::start(companion.clone(), agents, crate::audit::note)?)?;
     if let Some(reason) = early {
         lifecycle::exited(reason);
         return Ok(());

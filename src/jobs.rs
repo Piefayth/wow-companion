@@ -44,13 +44,13 @@ pub(crate) fn next_id() -> u64 {
 /// admitted by its start time regardless of its duration or recognition time.
 pub(crate) const JOIN: Duration = Duration::from_millis(500);
 
-pub(crate) fn released(slot: wow_companion_voice::Slot, start: Instant, end: Instant) -> (u64, bool) {
+pub(crate) fn released(slot: wow_companion_voice::Slot, start: Instant, end: Instant) -> (u64, bool, u32) {
     let join = slot != wow_companion_voice::Slot::DICTATION;
     record(slot.key(), join, start, end)
 }
 
-fn record(slot: &str, join: bool, start: Instant, end: Instant) -> (u64, bool) {
-    let (id, new, count) = clips(|jobs| {
+fn record(slot: &str, join: bool, start: Instant, end: Instant) -> (u64, bool, u32) {
+    clips(|jobs| {
         let joinable = jobs
             .iter()
             .find(|(_, job)| join && job.slot == slot && !job.sealed && start.saturating_duration_since(job.last_release) <= JOIN)
@@ -68,9 +68,7 @@ fn record(slot: &str, join: bool, start: Instant, end: Instant) -> (u64, bool) {
         job.clips += 1;
         job.last_release = end;
         (id, new, job.clips)
-    });
-    crate::audit::note("hear", slot, &format!("{id} clip {count}"));
-    (id, new)
+    })
 }
 
 /// A clip's words came back (empty when it held none). Returns the job they
@@ -220,7 +218,7 @@ mod tests {
 
     #[test]
     fn voice_release_gathers_without_waiting_on_lua() {
-        let (id, new) = released(wow_companion_voice::Slot::MAIN, Instant::now(), Instant::now());
+        let (id, new, _) = released(wow_companion_voice::Slot::MAIN, Instant::now(), Instant::now());
         assert!(new);
         assert_eq!(words(id, "", "check my bags"), Some((id, true)));
         assert_eq!(gathered(id, Duration::ZERO, None), Gather::Ready("check my bags".into()));
@@ -229,7 +227,7 @@ mod tests {
 
     #[test]
     fn long_continuation_joins_original_job_by_start_time() {
-        let (id, new) = record("test", true, Instant::now(), Instant::now());
+        let (id, new, _) = record("test", true, Instant::now(), Instant::now());
         assert!(new);
         let start = clips(|all| {
             let j = all.get_mut(&id).unwrap();
@@ -238,7 +236,7 @@ mod tests {
         });
         words(id, "test", "one");
         assert_eq!(gathered(id, JOIN, Some(start)), Gather::Pending);
-        assert_eq!(record("test", true, start, Instant::now()), (id, false));
+        assert_eq!(record("test", true, start, Instant::now()), (id, false, 1));
         words(id, "test", "two");
         assert_eq!(gathered(id, Duration::ZERO, None), Gather::Ready("one two".into()));
         release(id, "test");
@@ -246,10 +244,10 @@ mod tests {
 
     #[test]
     fn failed_joined_clip_releases_only_its_own_job() {
-        let (first, _) = record("t-worker", true, Instant::now(), Instant::now());
-        assert_eq!(record("t-worker", true, Instant::now(), Instant::now()), (first, false));
+        let (first, ..) = record("t-worker", true, Instant::now(), Instant::now());
+        assert_eq!(record("t-worker", true, Instant::now(), Instant::now()), (first, false, 2));
         assert_eq!(words(first, "t-worker", "one"), Some((first, true)));
-        let (next, _) = record("t-worker", false, Instant::now(), Instant::now());
+        let (next, ..) = record("t-worker", false, Instant::now(), Instant::now());
         assert_eq!(words(next, "t-worker", "two"), Some((next, true)));
         assert_eq!(gathered(first, Duration::ZERO, None), Gather::Pending);
         assert_eq!(empty(first, "t-worker"), None);
@@ -260,11 +258,11 @@ mod tests {
 
     #[test]
     fn two_clips_in_flight_stay_two_and_a_cancel_names_its_own() {
-        let (first, new) = record("t-two", true, Instant::now(), Instant::now());
+        let (first, new, _) = record("t-two", true, Instant::now(), Instant::now());
         assert!(new);
-        assert_eq!(record("t-two", true, Instant::now(), Instant::now()), (first, false), "a clip let go at once joins");
+        assert_eq!(record("t-two", true, Instant::now(), Instant::now()), (first, false, 2), "a clip let go at once joins");
         clips(|jobs| jobs.get_mut(&first).unwrap().last_release -= Duration::from_millis(1600));
-        let (second, new) = record("t-two", true, Instant::now(), Instant::now());
+        let (second, new, _) = record("t-two", true, Instant::now(), Instant::now());
         assert!(new && first != second, "a clip let go later is its own message");
         // words come back in order: the first clip's (two clips) then the second's
         assert_eq!(words(first, "t-two", "one"), Some((first, true)));
@@ -277,8 +275,8 @@ mod tests {
 
     #[test]
     fn clips_gather_into_one_job_and_a_cancel_drops_late_words() {
-        let (id, _) = record("t-hear", true, Instant::now(), Instant::now());
-        assert_eq!(record("t-hear", true, Instant::now(), Instant::now()), (id, false), "a second clip joins the first");
+        let (id, ..) = record("t-hear", true, Instant::now(), Instant::now());
+        assert_eq!(record("t-hear", true, Instant::now(), Instant::now()), (id, false, 2), "a second clip joins the first");
         assert_eq!(words(id, "t-hear", "open my"), Some((id, true)));
         release(id, "t-hear");
         assert_eq!(words(id, "t-hear", "bags"), None);
@@ -288,7 +286,7 @@ mod tests {
 
     #[test]
     fn gathering_waits_for_every_clip_then_seals() {
-        let (id, _) = record("t-gather", true, Instant::now(), Instant::now());
+        let (id, ..) = record("t-gather", true, Instant::now(), Instant::now());
         record("t-gather", true, Instant::now(), Instant::now());
         words(id, "t-gather", "one");
         assert_eq!(gathered(id, Duration::ZERO, None), Gather::Pending, "a clip is still out");
@@ -299,7 +297,7 @@ mod tests {
 
     #[test]
     fn a_clip_with_no_words_ends_its_job() {
-        let (id, _) = record("t-empty", true, Instant::now(), Instant::now());
+        let (id, ..) = record("t-empty", true, Instant::now(), Instant::now());
         assert_eq!(empty(id, "t-empty"), Some(id));
         assert!(!hearing("t-empty"));
     }
@@ -320,19 +318,19 @@ mod tests {
 
     #[test]
     fn accepting_dictated_words_ends_the_job_in_the_same_transition() {
-        let (id, _) = record("say", false, Instant::now(), Instant::now());
+        let (id, ..) = record("say", false, Instant::now(), Instant::now());
         assert_eq!(words(id, "say", "hello"), Some((id, true)));
         assert!(release(id, "say").is_none());
-        let (next, _) = record("say", false, Instant::now(), Instant::now());
+        let (next, ..) = record("say", false, Instant::now(), Instant::now());
         release(next, "say");
         assert_eq!(words(next, "say", "too late"), None);
     }
 
     #[test]
     fn dictation_clips_never_join() {
-        let (first, _) = record("t-dictate", false, Instant::now(), Instant::now());
+        let (first, ..) = record("t-dictate", false, Instant::now(), Instant::now());
         assert_eq!(words(first, "t-dictate", "hello"), Some((first, true)));
-        let (second, new) = record("t-dictate", false, Instant::now(), Instant::now());
+        let (second, new, _) = record("t-dictate", false, Instant::now(), Instant::now());
         assert!(new && second != first, "each dictation clip is its own job");
     }
 }

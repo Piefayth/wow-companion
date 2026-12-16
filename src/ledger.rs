@@ -1117,7 +1117,7 @@ mod tests {
         let (send, receive) = std::sync::mpsc::channel();
         let pad = std::thread::spawn(move || {
             let at = std::time::Instant::now();
-            let (id, _) = jobs::released(Slot::conversation("c235").unwrap(), at, at);
+            let (id, ..) = jobs::released(Slot::conversation("c235").unwrap(), at, at);
             assert_eq!(jobs::words(id, "c235", "hello"), Some((id, true)));
             assert_eq!(jobs::release(id, "c235").as_deref(), Some("hello"));
             send.send(()).unwrap();

@@ -12,10 +12,12 @@ use crate::{
     message::{Line, Msg, Out, State},
 };
 
-pub(crate) fn start(companion: Companion, agents: bool) -> io::Result<impl Fn(Event) -> io::Result<()>> {
+pub(crate) fn start(companion: Companion, agents: bool, note: impl Fn(&str, &str, &str) + Send + 'static)
+    -> io::Result<impl Fn(Event) -> io::Result<()>>
+{
     let (send, events) = mpsc::channel();
     thread::Builder::new().name("clips".into()).spawn(move || {
-        consume(events, |job, slot, text| submit(companion.clone(), job, slot, text));
+        consume(events, note, |job, slot, text| submit(companion.clone(), job, slot, text));
     })?;
     Ok(move |event| {
         if let Event::Timing(what) = event {
@@ -27,7 +29,8 @@ pub(crate) fn start(companion: Companion, agents: bool) -> io::Result<impl Fn(Ev
     })
 }
 
-fn consume(events: mpsc::Receiver<(Event, Gathering)>, mut ready: impl FnMut(u64, &'static str, String)) {
+fn consume(events: mpsc::Receiver<(Event, Gathering)>, note: impl Fn(&str, &str, &str),
+           mut ready: impl FnMut(u64, &'static str, String)) {
     let mut pending = VecDeque::new();
     let mut gathering = BTreeMap::<u64, (Slot, Gathering)>::new();
     let mut press: Option<(Slot, Instant)> = None;
@@ -62,7 +65,8 @@ fn consume(events: mpsc::Receiver<(Event, Gathering)>, mut ready: impl FnMut(u64
             Event::Press(now) => { press = now; continue }
             Event::Log(text) => { println!("{text}"); continue }
             Event::Release(slot, start, end) => {
-                let (job, new) = jobs::released(slot, start, end);
+                let (job, new, count) = jobs::released(slot, start, end);
+                note("hear", slot.key(), &format!("{job} clip {count}"));
                 pending.push_back((job, slot));
                 if !new { continue }
                 Out::Now(Msg::new("heard").int("job", job).text("slot", slot.key()).text("state", State::Hearing.name()))
@@ -117,9 +121,9 @@ fn submit(companion: Companion, job: u64, slot: &'static str, text: String) {
 mod tests {
     use super::*;
 
-    fn release(key: &str) {
+    fn release(key: &str, note: impl Fn(&str, &str, &str) + Send + 'static) {
         let companion = Companion::new(std::path::Path::new("."), crate::agent::Session::resumed());
-        let publish = start(companion, true).unwrap();
+        let publish = start(companion, true, note).unwrap();
         let at = Instant::now();
         publish(Event::Release(Slot::conversation(key).unwrap(), at, at)).unwrap();
         publish(Event::Empty("empty".into())).unwrap();
@@ -127,7 +131,7 @@ mod tests {
 
     #[test]
     fn a_voice_release_never_waits_for_the_audit_writer() {
-        crate::audit::check_writer(|| release("c238"));
+        crate::audit::check_writer(|writer| release("c238", move |what, slot, detail| writer.note(what, slot, detail)));
     }
 
     #[test]
@@ -135,7 +139,7 @@ mod tests {
         let (sent, done) = mpsc::channel();
         let result = jobs::with_clip_lock(|| {
             thread::spawn(move || {
-                release("c239");
+                release("c239", crate::audit::note);
                 sent.send(()).unwrap();
             });
             done.recv_timeout(std::time::Duration::from_secs(2))
@@ -161,7 +165,7 @@ mod tests {
         }
         drop(send);
         let mut requests = Vec::new();
-        consume(events, |id, slot, words| {
+        consume(events, crate::audit::note, |id, slot, words| {
             assert_eq!(jobs::release(id, slot), Some(words.clone()));
             requests.push((slot, words));
         });
