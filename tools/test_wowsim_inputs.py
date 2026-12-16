@@ -65,8 +65,8 @@ class Transactions(WindowInputs):
         self.edge("Cross", False)
         self.edge("Cross", False)
 
-    def calls(self):
-        return self.lua('return table.concat(calls, ",")')
+    def assert_calls(self, call=None, count=1):
+        self.assertEqual(list(self.lua("return calls").values()), [call] * count if call else [])
 
     def house(self):
         s = self.sim
@@ -94,6 +94,23 @@ class Transactions(WindowInputs):
         self.tap("Cross")
         self.assertEqual(self.lua("return row().ident"), before)
         self.assertEqual(self.lua('return prompt("PAD1")'), (reason, True))
+        self.disabled_click(reason, self.lua("return row().action.words"))
+
+    def disabled_click(self, reason, label="Post"):
+        before = self.lua("return row().ident")
+        self.sim.set_input_mode("mouse")
+        self.sim.hardware_event(self.lua, """
+            local ident, why, label = ...
+            click(t:FieldRow(ident))
+            local b = t.dock.buttons[1]
+            assert(b:GetText() == label)
+            assert(not b:IsEnabled() and b.why:IsVisible() and b.why:GetText() == why)
+            assert(not b.surface or not b.surface:IsVisible())
+            click(b)
+            assert(t.chosen == ident and not t.confirming)
+        """, before, reason, label)
+        self.sim.set_input_mode("controller")
+        self.assertEqual(self.lua("return row().ident"), before)
 
     def test_buy_and_post_require_gold(self):
         self.sim.add_bag_item(8170)
@@ -103,7 +120,7 @@ class Transactions(WindowInputs):
             with self.subTest(page=page):
                 self.counter(page)
                 self.refused("Gold")
-                self.assertEqual(self.calls(), "")
+                self.assert_calls()
 
         self.sim.set_money(500000)
         self.counter("buy")
@@ -112,12 +129,12 @@ class Transactions(WindowInputs):
         self.finish_hold()
         self.sim.set_money(0)
         self.edge("Cross", False)
-        self.assertEqual(self.calls(), "")
+        self.assert_calls()
         self.refused("Gold")
         self.sim.set_money(500000)
         self.sim.tick(.05, frames=6)
         self.repeat_cross()
-        self.assertEqual(self.calls(), "bid:10:280000")
+        self.assert_calls("bid:10:280000")
 
     def test_post_middle_row(self):
         s = self.sim
@@ -139,13 +156,13 @@ class Transactions(WindowInputs):
         self.tap("Down")
         self.assertEqual(self.lua("return row().e.id"), 8170)
         s.tick(.05, frames=6)
-        top = self.lua("return t:FieldRow(row().ident):GetTop()")
+        top = self.lua("return rowTop(t:FieldRow(row().ident))")
         self.repeat_cross()
-        self.assertEqual(self.calls(), "post:8170:1:280000")
+        self.assert_calls("post:8170:1:280000")
         s.remove_bag_item(*slot)
         s.fire_event("AUCTION_HOUSE_AUCTION_CREATED", 21)
         s.tick(.05, frames=6)
-        self.assertEqual(self.lua("return row().e.id, t.chosenAt, t:FieldRow(row().ident):GetTop()"),
+        self.assertEqual(self.lua("return row().e.id, t.chosenAt, rowTop(t:FieldRow(row().ident))"),
                          (2318, 2, top))
 
     def quote(self):
@@ -159,17 +176,18 @@ class Transactions(WindowInputs):
             function cursor()
                 local b = assert(t:FieldRow(row().ident))
                 assert(b:IsVisible())
-                return row().ident, b:GetTop(), b:GetHeight(), t.page.scroll:GetVerticalScroll()
+                return row().ident, rowTop(b), b:GetHeight(), t.page.scroll:GetVerticalScroll()
             end
             return cursor()
         """)
         self.assertEqual(self.lua("return row().right"), "Reading")
         self.tap("Cross")
-        self.assertEqual(self.calls(), "")
+        self.disabled_click("Waiting")
+        self.assert_calls()
         self.assertEqual(s.deliver_ah_searches(), [8170])
         s.tick(.05, frames=6)
         self.assertEqual(self.lua("return row().asking"), 280000)
-        self.assertEqual(self.calls(), "")
+        self.assert_calls()
         return slot, position
 
     @unittest.expectedFailure
@@ -189,31 +207,24 @@ class Transactions(WindowInputs):
         self.assertTrue(self.lua("return row().action.wait and not row().e.checking"))
         self.assertEqual(self.lua("return row().right"), "Reading")
         self.tap("Cross")
+        self.disabled_click("Waiting")
+        self.assert_calls()
         s.world.ah_listings[0].buyout = 250000
         self.assertEqual(s.deliver_ah_searches(), [8170])
         s.tick(.05, frames=6)
         self.assertEqual(self.lua("return cursor()"), position)
         self.assertEqual(self.lua("return row().asking"), 250000)
-        self.assertEqual(self.calls(), "")
+        self.assert_calls()
         self.repeat_cross()
         s.tick(.05, frames=6)
         self.assertEqual(self.lua("return row().right"), "Posting")
         self.tap("Cross")
-        self.assertEqual(self.calls(), "post:8170:1:250000")
-        s.set_input_mode("mouse")
-        s.hardware_event(self.lua, """
-            click(t:FieldRow(row().ident))
-            local post = t.dock.buttons[1]
-            assert(post:GetText() == "Post" and not post:IsEnabled())
-            assert(post.why:IsVisible() and post.why:GetText() == "Waiting")
-            assert(not post.surface or not post.surface:IsVisible())
-            click(post)
-        """)
-        s.set_input_mode("controller")
+        self.assert_calls("post:8170:1:250000")
+        self.disabled_click("Waiting")
         s.remove_bag_item(*slot)
         s.fire_event("AUCTION_HOUSE_AUCTION_CREATED", 21)
         s.tick(.05, frames=6)
-        self.assertEqual(self.calls(), "post:8170:1:250000")
+        self.assert_calls("post:8170:1:250000")
         self.assertEqual(self.lua("return t.items[1].key"), "posted:1")
 
     def test_mailbox(self):
@@ -230,12 +241,7 @@ class Transactions(WindowInputs):
         s.set_input_mode("mouse")
         s.hardware_event(self.lua, """
             click(t:FieldRow("mail:1:Trader:Order"))
-            local pay, delete = t.dock.buttons[1], t.dock.buttons[2]
-            assert(not pay:IsEnabled() and pay.why:IsVisible() and pay.why:GetText()=="Gold")
-            click(pay)
-            assert(not t.confirming)
-            assert(delete:GetText()=="Delete")
-            click(delete)
+            click(verb("Delete"))
             assert(t.confirming and t.dock.buttons[2]:GetText()=="Cancel")
             click(t.dock.buttons[2])
             assert(not t.confirming)
@@ -260,6 +266,37 @@ class Transactions(WindowInputs):
         self.assertEqual(letter.items, [])
         self.assertEqual(self.lua("return GetItemCount(8170)"), 1)
 
+    def test_delete_requires_the_letter_reviewed(self):
+        s = self.sim
+        s.open_mailbox()
+        original = s.receive_mail("Trader", "Receipt")
+        s.open_companion("Counter")
+        self.counter("inbox")
+        s.set_input_mode("mouse")
+        s.hardware_event(self.lua, """
+            click(visibleRow("mail:1:Trader:Receipt"))
+            click(verb("Delete"))
+            assert(t.confirming)
+            confirm = verb("Delete")
+            assert(confirm.surface:IsVisible())
+            MOUSE_EVENT(confirm, "OnMouseDown")
+        """)
+        self.assertEqual(s.world.inbox, [original])
+        new = s.receive_mail("Bank", "Statement")
+        s.hardware_event(self.lua, 'MOUSE_EVENT(confirm, "OnClick")')
+        s.tick(.05, frames=6)
+        self.assertEqual(s.world.inbox, [new, original])
+        self.assertFalse(self.lua("return t.confirming"))
+        s.hardware_event(self.lua, """
+            click(visibleRow("mail:2:Trader:Receipt"))
+            click(verb("Delete"))
+            assert(t.confirming)
+            click(verb("Delete"))
+        """)
+        s.tick(.05, frames=6)
+        self.assertEqual(s.world.inbox, [new])
+        self.assertFalse(self.lua("return t.confirming"))
+
     def test_send(self):
         s = self.sim
         s.open_mailbox()
@@ -282,21 +319,49 @@ class Transactions(WindowInputs):
             dict(target="Bank", subject="Thanks", body="", money=0)
         ])
 
-    def errand(self, done):
+    def errand(self, done, plan="Trip"):
         self.sim.open_companion("Errands")
         self.sim.set_input_mode("controller")
         self.lua("""
-            id = assert(WC.Errands.Add({text="Town", plan="Trip", step=1,
-                place={map=1451,x=42,y=45,name="Town"}, done=...}))
-            WC.Companion.Open("errands", {kind="plan",arg="Trip"})
-        """, self.sim.lua.table_from(done, recursive=True))
+            local done, plan = ...
+            id = assert(WC.Errands.Add({text="Town", plan=plan, step=plan and 1,
+                place={map=1451,x=42,y=45,name="Town"}, done=done}))
+            WC.Companion.Open("errands", {kind="errand",arg=id})
+        """, self.sim.lua.table_from(done, recursive=True), plan)
         self.sim.tick(.05, frames=6)
 
     def guide_errand(self):
+        self.assertFalse(self.lua('return WC.Aim.Holds("errands")'))
         self.assertEqual(self.lua("return pad().squareLabel()"), "Guide me")
         self.tap("Square")
         self.assertTrue(self.lua('return WC.Aim.Holds("errands", id)'))
         self.lua('WC.Aim.Release("errands")')
+
+    def test_standing_errand(self):
+        s = self.sim
+        self.errand(dict(cancelled=dict(item=14047, auctions=[20])), plan=None)
+        self.assertEqual(self.lua('return prompt("PAD1")'), ("Not here", True))
+        self.tap("Cross")
+        self.guide_errand()
+        self.assert_calls()
+        self.house()
+        s.open_companion("Errands")
+        self.edge("Cross", True)
+        self.guide_errand()
+        self.edge("Cross", False)
+        self.assert_calls()
+        self.repeat_cross()
+        s.tick(.05, frames=6)
+        self.assert_calls("cancel:20")
+        self.assertEqual(self.lua("return WC.Errands.State(WC.Errands.Get(id)).words"), "Cancelling")
+        self.tap("Cross")
+        self.guide_errand()
+        self.assert_calls("cancel:20")
+
+    def drop_cancel(self):
+        self.sim.fire_event("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+        self.sim.tick(.05, frames=6)
+        self.assertTrue(self.lua("return WC.Errands.Get(id).failed ~= nil"))
 
     def test_cancel(self):
         self.house()
@@ -304,15 +369,25 @@ class Transactions(WindowInputs):
         self.edge("Cross", True)
         self.guide_errand()
         self.edge("Cross", False)
-        self.assertEqual(self.calls(), "")
+        self.assert_calls()
         self.repeat_cross()
-        self.assertEqual(self.calls(), "cancel:20")
+        self.assert_calls("cancel:20")
         self.sim.tick(.05, frames=6)
         self.guide_errand()
-        self.sim.fire_event("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
-        self.sim.tick(.05, frames=6)
-        self.assertTrue(self.lua("return WC.Errands.Get(id).failed ~= nil"))
+        self.drop_cancel()
         self.guide_errand()
+        self.sim.set_input_mode("mouse")
+        self.sim.hardware_event(self.lua, """
+            click(visibleRow("step:" .. id))
+            click(verb("Guide me"))
+        """)
+        self.assertTrue(self.lua('return WC.Aim.Holds("errands", id)'))
+        self.assert_calls("cancel:20")
+        self.lua('WC.Aim.Release("errands")')
+        self.sim.hardware_event(self.lua, 'click(verb(WC.Errands.State(WC.Errands.Get(id)).press.words))')
+        self.assert_calls("cancel:20", 2)
+        self.drop_cancel()
+        self.sim.set_input_mode("controller")
         self.tap("Back")
         self.guide_errand()
         self.sim.enter_combat()
@@ -320,19 +395,32 @@ class Transactions(WindowInputs):
         self.guide_errand()
         self.sim.leave_combat()
 
+        self.tap("Cross")
+        self.assertTrue(self.lua("return WC.Errands.Get(id).failed ~= nil"))
+        self.repeat_cross()
+        self.assert_calls("cancel:20", 3)
+        self.drop_cancel()
         self.sim.open_companion("Counter")
         self.counter("posts")
         self.assertEqual(self.lua("return row().key"), "auction:20")
         self.repeat_cross()
-        self.assertEqual(self.calls(), "cancel:20,cancel:20")
+        self.assert_calls("cancel:20", 4)
         self.sim.tick(.05, frames=6)
         self.refused("Busy")
-        self.assertEqual(self.calls(), "cancel:20,cancel:20")
+        self.assert_calls("cancel:20", 4)
 
     def test_errand_mail(self):
+        self.errand(dict(have=dict(item=8170, count=1, mail="items")))
+        self.assertEqual(self.lua('return prompt("PAD1")'), ("Not here", True))
+        self.tap("Cross")
+        self.guide_errand()
+        self.assertEqual(self.lua("return #takes"), 0)
         self.sim.open_mailbox()
         self.sim.receive_mail("Trader", "Delivery", items=[(8170, 1)])
-        self.errand(dict(have=dict(item=8170, count=1, mail="items")))
+        self.sim.tick(.05, frames=6)
+        self.assertEqual(self.lua('return prompt("PAD1")'), ("Inbox", False))
+        self.lua('WC.Companion.Open("errands", {kind="errand",arg=id})')
+        self.sim.tick(.05, frames=6)
         self.assertEqual(self.lua('return prompt("PAD1")'), ("Take items", False))
         self.repeat_cross(hold=False)
         self.sim.tick(.05, frames=6)
