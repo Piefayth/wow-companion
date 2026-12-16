@@ -36,8 +36,7 @@ OPEN_S = 0.3  # from the window's open to its tab (the window is shown by its st
 
 
 def run(*args):
-    exe = os.environ.get("WOW_COMPANION_EXE") or game.companion()
-    out = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8")
+    out = subprocess.run([game.companion(), *args], capture_output=True, text=True, encoding="utf-8")
     return out.returncode, (out.stdout + out.stderr.removeprefix("error: ")).strip()
 
 

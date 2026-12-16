@@ -7,6 +7,17 @@ use wowsim_core::{
     vm::Simulator,
 };
 
+#[test]
+fn refuses_to_run_under_a_companion_tool() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wowsim"))
+        .env("WOW_COMPANION_TOOL", "harvest_archive.py")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("tools/harvest_archive.py was run by our Rust and cannot run wowsim"), "{out:?}");
+}
+
 fn simulator() -> Simulator {
     let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
     let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();

@@ -58,7 +58,7 @@ Rules that exist so we never have to untangle knots or wait on slow tools again:
 
 - **Zero-cost nested black boxes (`wc-dev seams`, `tools/seams_known.txt`).** Every addon and module owns its own mutable state behind a narrow public surface in a strict bottom-up `.toc`/module DAG. Never share mutable state bags across files (e.g. `.bind(UI, ...)`), never read or mutate another file's raw fields or global frames, never monkey-patch callbacks onto lower layers, and never add forward references or cycles (`wc-dev lint` fails on any `NEW` fact and on any `GONE` fact still listed). Keep seams zero-cost on Lua 5.1 hot paths: direct local upvalues, plain parameters, and `.toc` load order — never per-frame wrapper tables, closure allocations, or indirection shims.
 - **Standalone tab boundaries.** `Compendium` and `Counter` must never hard-depend on `WowCompanion_Agent` or `WowCompanion_Link`; shared window/drawer chrome belongs in neutral infrastructure so gameplay tabs stay technically shippable without the AI companion. Personal automations (e.g. trade/news watches) live in `player/tools/` calling generic `wow-companion tell` / `ponder`, never hardcoded into shipped Rust.
-- **One-way Rust / Python boundary, and Rust for anything over a couple seconds.** Rust owns runtime engines, dev linters/harnesses (`crates/wc-dev`), and simulator/renderer (`crates/wowsim-core`), kept in standalone excluded crates so daemon builds and root `Cargo.lock` stay untouched. Rust never shells out to Python to run Rust tools (`Rust -> Python -> Rust` is a bug). Python stays at the outer edge (thin test scripts, offline `numpy`/`scipy` pack builders, and `player/tools/`). Any pure-Python tool, analyzer, or test oracle taking more than a couple seconds gets ported to Rust — and every port deletes the replaced Python engine in the same change.
+- **One-way Rust / Python boundary, and Rust for anything over a couple seconds.** Rust owns runtime engines, dev linters and harnesses (`crates/wc-dev`), and the simulator and renderer (`crates/wowsim-core`). The latter two crates have standalone workspaces to keep their dependencies out of daemon builds and the root `Cargo.lock`. Keep Python at the outer edge (thin test scripts, offline `numpy`/`scipy` pack builders, and `player/tools/`). Never route Rust commands through Python. Only `settings::tool` sets `WOW_COMPANION_TOOL`, which makes wow-companion, wc-dev and wowsim refuse to start. The verification runner still launches unmarked Python tests that drive Rust binaries (see below). Port any pure-Python tool, analyzer or test oracle taking more than a couple seconds to Rust and delete the replaced engine in the same change.
 - **Defend timeliness while WoW is open.** Assume the player is in game while developing: always build and test through `wc-dev cargo` (which enforces `-j 2`), never run parallel Cargo invocations, and never relax `BELOW_NORMAL` priority or Job Object memory caps. Content-hash cache expensive deterministic test fixtures rather than re-running them on every test.
 - **Strict Lua 5.1 coroutine discipline.** Never `coroutine.yield()` across a C-call or metamethod boundary (`pcall`, `xpcall`, `WC.Perf.Wrap`, `table.sort`, `string.gsub`, `__index`/`__newindex`). Every cooperative coroutine path must survive forced Lua 5.1 yields (`tools/wowsim/forced_yields.py`), and failed background jobs must settle into an error state instead of spin-retrying every frame.
 
@@ -332,14 +332,15 @@ for isolation and package setup. Verification launches test interpreters directl
 its count and its readers): every field of Harvest's records, every field, part and form of the data
 addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
 with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows it, or "deliberate").
-**No input gets slower unseen** (`python -I tools/guard.py tools/input_latency.py`; `--profile <input>`
-for the functions it runs, `--saves` on a copy of this PC's saves): every navigation input of the
-Companion window (tabs, list moves, going in and back, scrolling, the panel, menus), cold and warm,
-measured offline in WoWSim's native Lua as our instructions, API calls and allocation in the press,
-frames until the window stops changing, the work until then, and the standing screen's work a frame.
-`tools/test_input_latency.py` fails a value beyond `tools/input_latency_baseline.json`'s runs by
-more than the simulator's measured noise, slower or faster: a gain is recorded with `--record`, so
-the baseline only falls.
+**No input gets slower unseen**. `wc-dev verify` runs `tools/test_input_latency.py` on the
+Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
+probe measure the working addon and the addon at the merge base with the shared branch
+(its first parent when on that branch). Only the base results are cached, by content.
+Any increase fails, as does a screen still changing at the observation limit. The gate checks
+addon instructions and API calls in the press, frames to settle, extra instructions through
+settle, Lua heap growth over the press and settling, and standing instructions per frame.
+`python -I tools/guard.py tools/input_latency.py` shows current counts. Use `--profile <input>`
+for the warm call profile or `--saves` to measure a copy of this PC's saves.
 
 ## Running it
 
@@ -451,16 +452,15 @@ files to escape a wedged one is a sign the change should not have shipped, not a
 The codebase keeps **player tools** and **developer tools** on separate surfaces so player conversations never pay schema overhead for engineering tools and cannot invoke repo/maintenance operations:
 
 - **Player MCP (`wow_companion`, `wow-companion mcp`):** 17 gameplay, Compendium, economy, navigation, errand, live-draft, and screenshot tools (`src/mcp.rs`). Attached to every in-game conversation and shipped in releases.
-- **Developer MCP (`wow_companion_dev`, `wow-companion mcp --dev`, `.mcp.json` for Claude Code, `.agents/plugins/wc/` for AGY, `.codex/config.toml` for Codex):** 8 typed engineering tools (`src/mcp/dev.rs`) running contained commands:
+- **Developer MCP (`wow_companion_dev`, `wow-companion mcp --dev`, `.mcp.json` for Claude Code, `.agents/plugins/wc/` for AGY, `.codex/config.toml` for Codex, each started through `tools/guard.py`):** 4 typed engineering tools (`src/mcp/dev.rs`) running contained commands:
   - `dev_impact` (`wc-dev impact`): cross-addon, `WC.Provide -> WC.Use`, Rust, shipping-index, and minimal test impact map.
-  - `dev_triage` (`tools/triage.py`): disk daemon/ledger/audit summary, Lua 5.1 SavedVariables constant-ceiling Doctor, and live WoW memory probe.
-  - `dev_verify` (`wc-dev verify`): plan or execute repository verification suites in native Windows jobs.
-  - `dev_preview` (`tools/preview.py`): temporary worktree hot-load, tab open, cropped PNG capture, and restore.
+  - `dev_triage` (`tools/triage.py`): disk daemon/ledger/audit summary and Lua 5.1 SavedVariables constant-ceiling Doctor.
   - `dev_load` (`wow-companion dev-load`): hot-load or restore edited Lua files in the running game without `/reload`.
-  - `dev_taint_audit` (`tools/taint_audit.py`): live Blizzard global/frame taint audit via the strip.
   - `dev_harvest_archive` (`tools/harvest_archive.py`): inspect, compile, or safely prune `Harvest.lua` into the offline `Harvest_Archive` LoD pack (refuses `--prune` while WoW is running).
-  - `dev_sim` (`tools/wowsim/cli.py`): run the offline simulated WoW client (list/run all 6 full-addon E2E scenarios, cold+warm `sim.reload()` SV roundtrips, combat/hw-event/`TaintAudit.lua` checks, and optional 1:1 PNG screenshot).
-- **Access boundary:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`triage.py`, `harvest_archive.py`, `wowsim/cli.py`) never ship in end-user releases.
+- **Executable selection.** Each external developer client runs a private copy of this checkout's `target/debug/wow-companion.exe` under `target/` and removes its own copy on exit (`tools/mcp_dev.py`). Shell tools using `game.companion()` take `WOW_COMPANION_EXE` from the agent or shell. Without it they use the checkout's debug build or the executable at the root of a release.
+- **Both servers** launch Python tools through `settings::tool`. Run scripts that drive Rust (`plan.py`, `crafts.py --known`, `preview.py`, `taint_audit.py`, `triage.py --live`, `wowsim/cli.py`) from a shell with `python -I tools/guard.py <tool>`.
+- **Run `wc-dev verify` from a shell.** Its test launcher bypasses `settings::tool`. The full-stack Python test starts wow-companion and simulator tests start wowsim. The only wc-dev command exposed over MCP is `impact`, which parses Python source in Rust.
+- **Access boundary:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`triage.py`, `harvest_archive.py`) never ship in end-user releases.
 
 ## The agent
 

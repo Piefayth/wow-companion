@@ -1,6 +1,6 @@
 # Profession plans
 
-Sections: recipes from the game; the tool first (economy_plan); the gate; the shape; facts
+Sections: recipes from the game; the tool first (tools/plan.py); the gate; the shape; facts
 from the game; materials (where leather comes from, writs, Favor).
 
 Read before any profession plan (leatherworking first, any craft).
@@ -9,7 +9,7 @@ Read before any profession plan (leatherworking first, any craft).
 
 Use `recipe_lookup` with `recipe` for reagents, the teaching item and colour ranks.
 Check `game_read` in `lua` mode with `IsPlayerSpell(craftSpellID)` for knowledge.
-For live plans use `economy_plan` with `leveling_plan` to check station requirements
+For live plans run `tools/plan.py` (below) to check station requirements
 such as Forever's Tanning Rack. Report unknown requirements before recommending a purchase.
 Judge skill gains against this build's grey rank. A closed profession window or
 an unlearned recipe can show zero difficulty.
@@ -32,17 +32,17 @@ Two kinds of fact, two sources:
   it**. Without a recorded trainer listing, report the gap. Use `compendium_lookup` for
   the NPC's name and recorded places, and `nav_tool` with `find` for trainer titles.
 
-## The tool first: `economy_plan`
+## Run `tools/plan.py` first
 
-`leveling_plan` with `skill`, `target` and optional `goals` works the whole plan from the game, live (skill, recipes known,
+`python -I tools/guard.py tools/plan.py <skill line> <target> ["<goal craft>" ...] [--plan "<name>"] [--after "<plan>"] [--errands <file>]`
+
+The planner reads live game data (skill, recipes known,
 bags + bank + worn, Favor, gold, the journal's vendor prices and Favor per hand-in,
 stations, the crates' bundles), the game's tables and the
-newest scan of the house played: the levelling recipe by expected net cost per point with its
+newest scan of the house played. It gives the levelling recipe by expected net cost per point with its
 runners-up, crafts by chance (bought for 9 runs in 10), patterns and their Favor,
-the cheapest crate per Favor, every buy less what is held, in order. To inspect the exact errand fields and dependencies, use
-`python -I tools/guard.py tools/plan.py <skill line> <target> "<goal craft>" ... --plan "<name>" [--after "<plan>"] --errands <file>`.
-Use the generated terms in `errand_tool` calls. Add each step with the IDs just returned for its prerequisites, check every refusal and route by plan. Run it for any plan; when it cannot answer something,
-it says what is missing: fix the tool or the log, never hand-plan around it.
+the cheapest crate per Favor, every buy less what is held, in order. `--errands <file>` writes the exact errand fields and
+dependencies. Use the generated terms in `errand_tool` calls. Add each step with the IDs just returned for its prerequisites, check every refusal and route by plan. When the planner reports missing information, fix the tool or the log.
 
 ## The gate: walk the plan as the player before `say`
 

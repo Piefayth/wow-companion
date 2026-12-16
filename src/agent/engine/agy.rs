@@ -923,7 +923,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             let folder = dir.join(format!("round-{turns}"));
             fs::create_dir_all(&folder).unwrap();
             let mut turn = Turn {
-                launch: None, number: 0,
+                launch: None,
                 source: &exe,
                 slot: "quick",
                 model: Some("gemini-4-neon-low"),
