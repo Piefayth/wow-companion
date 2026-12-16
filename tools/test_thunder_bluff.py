@@ -51,10 +51,12 @@ if __name__ == "__main__":
         local g=goal(b[1],1456,b[2],b[3],"bank")
         local j=T.Plan(s,g,nil,{run=14,swim=4.72},{},"Horde")
         while not j.Step(function() return true end) do end
-        if b[1]==2996 then
-            -- Both bank decks are reachable. Neither the centre nor a visit
-            -- identifies one: the walk to both decks is shared up to where
-            -- they part, which names the decks and is never an arrival.
+        do
+            -- Both bank decks are reachable: over every banker's visits the floor at 128.25 and, on the maps baked
+            -- 2026-12-16, a surface at 139.3 to 143.7 of the same component, walked to from the lift without a drop
+            -- (29 s; the one at 148 over 8356's and 2996's is a component no walk reaches, never a deck). Neither the
+            -- centre nor a visit (no height) identifies one: the walk to both decks is shared up to where they part,
+            -- which names the decks and is never an arrival.
             local split=assert(j.legs,j.reason)[#j.legs]
             local words=T.UNKNOWN_FLOOR..": lower or upper"
             assert(#j.legs==2 and j.legs[1].kind=="walk" and split.kind=="split" and split.name==words,split.name)
@@ -65,10 +67,6 @@ if __name__ == "__main__":
             local k=T.Plan(there,g,nil,{run=14,swim=4.72},{},"Horde")
             while not k.Step(function() return true end) do end
             assert(not k.legs and k.reason==words,k.reason)
-        else
-            local l=j.legs[#j.legs]
-            assert(l.kind=="walk" and j.legs.drops==0 and not T.Arrived(j.legs,l.walk.endpoint))
-            assert(l.to.visit)
         end
         -- Guided from the banker's own page (no service asked) the banker's reports are still its visits: the
         -- same way as picking Bank.
@@ -85,4 +83,4 @@ if __name__ == "__main__":
     assert(not T.InPassage(nil,b.x+2,b.y,link,b.z,.1,true))
     assert(not T.InPassage(nil,(a.x+b.x)/2,(a.y+b.y)/2,link))
     """)
-    print("Tal and both upper landings passed. Bank had two recorded approaches and one floor unknown, steered to where its decks part.")
+    print("Tal and both upper landings passed. The bank's three bankers each over two reachable floors, steered to where its decks part.")

@@ -3110,7 +3110,7 @@ T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf, heightAt = hei
 
 -- The floors under a destination's point that the start reaches without a drop (a start or a jump can also put the
 -- player on a component outside the fixed travel network): of A's polygons holding the point (holdingAt's floors),
--- those of a reachable component -> them, each one's floor (from 1), how many floors
+-- those of a reachable component -> them, each one's floor (from 1, the lowest), how many floors
 local PIN_OUT, PIN_FL = {}, {}
 local function pinFloors(places, src, surface, d, A, pin)
 	local extra = {}
@@ -3122,17 +3122,28 @@ local function pinFloors(places, src, surface, d, A, pin)
 			for c in pairs(set) do extra[c] = true end
 		end
 	end
-	local m = holdingAt(A, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS, PIN_OUT, PIN_FL)
-	local floors, fl, number, n = {}, {}, {}, 0
+	local px, pz = (pin.y - A.y0) / CS, (pin.x - A.x0) / CS
+	local m = holdingAt(A, px, pz, PIN_OUT, PIN_FL)
+	-- the floors numbered from the lowest (a floor's height: its lowest polygon's there), so the k-th floor of a
+	-- building is the same number at each of its points
+	local low, order = {}, {}
 	for i = 1, m do
-		local p = PIN_OUT[i]
-		local c = A.pc[p]
+		local c, f = A.pc[PIN_OUT[i]], PIN_FL[i]
 		if extra[c] or byte(d.fixed, c + 1) == 2 then
-			if not number[PIN_FL[i]] then n = n + 1 number[PIN_FL[i]] = n end
-			floors[#floors + 1], fl[#fl + 1] = p, number[PIN_FL[i]]
+			local h = heightAt(A, PIN_OUT[i], px, pz) or huge
+			if not low[f] then order[#order + 1] = f end
+			low[f] = math.min(low[f] or huge, h)
 		end
 	end
-	return floors, fl, n
+	table.sort(order, function(a, b) return low[a] < low[b] or low[a] == low[b] and a < b end)
+	local number = {}
+	for k, f in ipairs(order) do number[f] = k end
+	local floors, fl = {}, {}
+	for i = 1, m do
+		local f = number[PIN_FL[i]]
+		if f then floors[#floors + 1], fl[#fl + 1] = PIN_OUT[i], f end
+	end
+	return floors, fl, #order
 end
 -- a deck of a destination: the point on polygon p of A, its height there (yards); nil where p has none (Recast could
 -- not triangulate it)
@@ -3334,15 +3345,20 @@ function T.Approach(places, flights, memo, policy)
 		end
 		local visits
 		if stacked or mapPin and issue == "nowhere" then
-			local decks, byKey = {}, {}
+			-- (a polygon is one deck, whichever point named it: a visit over one floor of a component another visit stands
+			-- over two floors of is that floor, never the component a second time, Thunder Bluff's bankers 2026-12-16)
+			local decks, byKey, byPolygon = {}, {}, {}
 			local function add(q, key)
-				local at = byKey[key]
-				if not q then
-				elseif not at then
-					decks[#decks + 1], byKey[key] = q, #decks + 1
+				if not q then return end
+				local poly = q.a * 65536 + q.p
+				local at = byPolygon[poly] or byKey[key]
+				if not at then
+					decks[#decks + 1] = q
+					at = #decks
 				elseif q.key < decks[at].key then
 					decks[at] = q
 				end
+				byKey[key], byPolygon[poly] = byKey[key] or at, at
 			end
 			-- every deck point may be on, into the set; nil when the map would not read
 			local function decksOf(point)
