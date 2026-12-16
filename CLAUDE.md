@@ -289,7 +289,8 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 
 ## Building and checking
 
-Build with `CMAKE_CUDA_ARCHITECTURES` set to the GPU's generation (the profile says which); libclang is in
+For a local CUDA build, set `CMAKE_CUDA_ARCHITECTURES` in the environment before building
+Whisper. Use the GPU's compute capability without the decimal point. Libclang is in
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
 worktree's): the companion's files are the nearest folder holding its exe (`wow_companion_settings::home`).
 Build from the checkout root with `./crates/wc-dev/bootstrap.ps1`.
