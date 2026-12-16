@@ -36,6 +36,8 @@ a Buy page, Buy's shelves and Find), one query at a time, and what they read is 
   or no dispatch within 10 s). These are caller deadlines. A timed-out
   send still owns its reply. Market sends one request at a time, with player
   holds ahead of waiting reads. A house error ends the current request.
+  A reply that the client cannot read ends that read's callers. Market
+  resumes its own refreshes and unused quote returns when restrictions lift.
   If the house never answers, close and reopen it. Avoid using another auction
   window or addon at the same time. Compatible replies carry no sender ID. The player's character must
   have the house open for a read.
@@ -64,6 +66,9 @@ house for it as it opens and after each bid). At a mailbox, a `{"done":{"collect
 AUCTION_POSTED (the `posted` record with `auction`, `id`, `units`, `each`, `bid`, `length` and `by`), AH_GONE (auctionID, itemID, how: a listing of
 the player's off the house, "cancelled" by our press, "sold", "expired" or "unlisted") and AUCTION_POST_ENDED (the post, with `how`
 set to `created`, `failed`, `withdrawn` or `unknown`).
+A sale of part of a stack leaves the rest active. Only sold rows covering
+the known stack establish a sellout. Treat `unlisted` as gone with the
+reason unknown.
 
 **Auctioning the bags: `WCAuctionPost()`** (addon/WowCompanion_Counter/AuctionPost.lua),
 one item per press at the auction house, using the scanned price, configured duration and bags' Auction verdict. Junk, upgrades, items marked to keep and quest items

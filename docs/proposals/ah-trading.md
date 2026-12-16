@@ -26,7 +26,8 @@ and their confirmation, buyouts, bids and cancellations.
   still owns its reply. A confirmation under already authorized terms runs
   before reads, only while the quote is valid. A warning answers the post.
   Confirmation needs a new press on the same offer in the same visit.
-  Closing withdraws a warned offer, even if the warning arrives after close.
+  A warning after close or after confirmation withdraws the offer.
+  If the terms fail the check before confirmation, Market returns the quote.
 - Scan and keyboard Search can wait for dispatch ahead of background reads.
   The scan cooldown starts at dispatch. The ordinary read order is owned
   auctions, bids, further item search batches, item searches and browses.
@@ -36,6 +37,8 @@ and their confirmation, buyouts, bids and cancellations.
   reported drop or `AUCTION_HOUSE_SHOW_ERROR` settles the one outstanding
   request. Waiting callers can get a timeout while that request still owns
   the next reply. An expired search cannot supply a new order's book.
+  Once a reply settles a request, a client read error ends its callers
+  immediately. They can retry the same item.
   The last bids query to fail or time out restores the saved list's
   completeness and notifies readers if the list was complete.
   Reopen the house if it stays silent.
@@ -43,11 +46,21 @@ and their confirmation, buyouts, bids and cancellations.
   amount. A full owned list can prove that a listing has gone. Without a
   matching cancellation receipt its disappearance alone proves neither a
   cancellation nor a fee. A listing still up cannot prove a refusal.
-- Combat blocks new sends. Market can still read a full list of the same
+  Only explicit sold rows add sales. Market records increases over the
+  quantity already observed for that auction. Sold rows can disappear
+  when proceeds are mailed, so this can undercount sales. A sellout needs
+  sold rows covering the whole known stack, including earlier sales.
+  An unchanged sold row beside a vanished remainder leaves it `unlisted`.
+- Combat blocks new sends. Market invalidates listings on a post, cancel
+  or expiry and resumes its refreshes and quote returns when Core reports
+  the restrictions lifted. Closing discards that visit's deferred work.
+  Market can still read a full list of the same
   character's auctions at the same house. If restrictions hide the rows,
   Posts shows “Not checked” and Market asks again when restrictions lift.
-  With a cancellation outstanding, Market first checks the client's list
-  again because the cancellation still owns the next reply.
+  With a cancellation or bid outstanding, Market checks the client's
+  list again because the press still owns the next reply. A restricted
+  completeness check leaves an owned query outstanding until a full
+  result, an error or close, even if the caller times out.
 - Closing discards waiting work and reads. Sent buys, bids, posts and
   cancellations still accept replies while closed. Reopening ends any left
   as unconfirmed, releases Busy and requests fresh listings and bids.

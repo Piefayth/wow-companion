@@ -32,12 +32,15 @@ in Python (tools/game.py).
   `belief`, `retire`, `question`, `close`, `defer`, `predict`, `brief`. `resolve` scores
   what is due (the wake runs it).
 
-- **Read first, live:** `game_read` in `lua` mode with `WC.Trade.Text(40, "First Last")` reads that character's newest records (bought; posted with
-  its each and deposit; cancelled and sold with the listing's `total`, so each is
-  total / units; expired; unlisted, a listing a later list of the house's no longer had:
-  sold out or cancelled in Blizzard's window; collected), and while it is the one logged in its gold and
-  listings (auction ID, units, price each, time left, sold or active). Without the
-  name it reads whoever is logged in, which may not be the one that trades. The bags: `WowCompanion_ExportText("bag contents")`.
+- **Read first, live.** Use `game_read` in `lua` mode with
+  `WC.Trade.Text(40, "First Last")` for that character's newest records.
+  Omit the name for the logged-in character, whose gold and listings are
+  also available. Read bags with `WowCompanion_ExportText("bag contents")`.
+  A `sold` line counts additional units seen in explicit sold rows. Its
+  `total` is the increase in visible proceeds. Rows can disappear as money
+  is mailed, so use seller invoices for actual receipts. A partial sale
+  can leave the listing active. Never count missing units or an `unlisted`
+  entry as a sale, cancellation or fee.
 - **One item's history:** `market_query` with `history` and `item`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.
