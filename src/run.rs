@@ -168,6 +168,7 @@ fn leave(reason: &str) -> ! {
 fn watch(addons: &Path, lifetime: lifecycle::Lifetime) {
     let addons = addons.to_path_buf();
     thread::spawn(move || {
+        let mut requests = crate::restart::Requests::default();
         let mut told_clients = false;
         let mut last_clients_check = Instant::now() - Duration::from_secs(60);
         loop {
@@ -177,7 +178,7 @@ fn watch(addons: &Path, lifetime: lifecycle::Lifetime) {
                 println!("{}", if paused { "paused: the talk button does nothing until resumed" } else { "listening again" });
             }
             if let Some(reason) = lifetime.exit() { leave(reason); }
-            if idle() && crate::restart::replace(&lifetime) { leave("handover"); }
+            if idle() && requests.replace(&lifetime) { leave("handover"); }
             if last_clients_check.elapsed() < Duration::from_secs(5) {
                 continue;
             }
