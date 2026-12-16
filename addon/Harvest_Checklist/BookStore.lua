@@ -222,7 +222,6 @@ function Store.eachAsker(slot, fn)
 	if not j then return end
 	for who in pairs(j.askers) do fn(who) end
 end
-function Store.clearDuring() Store.during = nil end
 function Store.setSliceEnd(stop) Store.sliceEnd = stop end
 Store.stats = Store.stats or {completed=0,cancelled=0,decoded=0,reused=0,raw=0,changes=0,patches=0}
 local stats = Store.stats
@@ -432,9 +431,9 @@ local blocks = setmetatable({}, {__mode="v"})
 local function address(p)
 	return p.key or p.id
 end
-local function cached(p)
+local function cached(p, generation)
 	local b = blocks[address(p)]
-	if b and b.generation == C.Claims.Generation() then
+	if b and b.generation == generation then
 		if b.side ~= "spell" then return b end
 		local src = Src.Spells() or {}
 		if b.db==src.shipped and b.mine==src.mine then return b end
@@ -442,12 +441,13 @@ local function cached(p)
 end
 function Store.block(p)
 	local key = address(p)
-	local b = cached(p)
+	local generation = C.Claims.Generation()
+	local b = cached(p, generation)
 	if b then stats.reused = stats.reused+1; return b end
 	local side,id = key:match("^(%a+):(%d+)$")
 	id = tonumber(id)
 	local cl = C.Claims
-	b = {key=key,side=side,id=id,generation=cl.Generation()}
+	b = {key=key,side=side,id=id,generation=generation}
 	if side == "item" then
 		b.asks = cl.QuestsAsking(id)
 	elseif side == "quest" then
@@ -474,6 +474,8 @@ local function hold(o,key,b)
 end
 function fill(name,active)
 	local o = owners[name]
+	if o.next > #o.list then return end
+	local generation = C.Claims.Generation()
 	if not active then
 		active = 0
 		for slot in pairs(o.keys) do if slot:match("^read:") then active=active+1 end end
@@ -485,7 +487,7 @@ function fill(name,active)
 		local slot = "read:"..key
 		if not o.wanted[slot] then
 			o.wanted[slot] = true
-			local b = cached(p)
+			local b = cached(p, generation)
 			if b then hold(o,key,b)
 			else
 				active = active+1
@@ -505,7 +507,7 @@ function fill(name,active)
 							if target.epoch == epoch then hold(target,key,value) end
 						end
 					end
-				end,C.Claims.Generation())
+				end,generation)
 			end
 		end
 	end
@@ -554,8 +556,8 @@ local function enqueue(e,map,key,asker,kind)
 		local m = C.Map(map)
 		if not m then return end
 		local claimed,n = e.claims,e.positionRev
-		if kind == "claim" then
-			local publish = atOnce.claim.make(e,map,m,pace)
+		if kind == "claim" or kind == "habitat" then
+			local publish = atOnce[kind].make(e,map,m,pace)
 			return function()
 				if claimed == e.claims and n == e.positionRev then publish() end
 				Store.dirty("place",keyOf(e))
@@ -742,7 +744,7 @@ do
 		subscriptions[e] = sub
 		if previous or deps or view~=raw then FX.projectMaps(e) end
 		if existing then
-			Store.others[e],e.located = nil,nil
+			Store.others[e],e.located,e.habitat = nil,nil,nil
 			Store.dirty("list",keyOf(e))
 			FX.mark(e)
 		end
@@ -828,29 +830,37 @@ function Store.othersAt(e, map)
 end
 -- a cell of Drop Tables' grid's middle, thousandths of the map
 function Store.cellMiddle(cell) return { x = (cell.x0 + cell.x1) / 2, y = (cell.y0 + cell.y1) / 2 } end
--- A multi-zone request must be able to settle all its maps together.
--- Cache each map on its entry for this claim generation.
--- Openings, observations and failed uses remain separate even at identical XY.
-local function makeClaimPlace(e, map, m, pace)
+-- A stationary window and a roaming habitat are different products.
+-- Only the latter needs the filled outline displayed by BookLayers.
+local function yards(m, pts)
+	local out = {}
+	for i, p in ipairs(pts) do out[i] = {x=p.x*m.w/1000, y=p.y*m.h/1000} end
+	return out
+end
+local function windows(e, map)
+	return e.points and e.points[map] or e.claims and e.claims.points and e.claims.points[map]
+end
+local function observations(e, map)
+	local c = e.claims
+	return e.approached and e.approached[map] or c and (c.near and c.near[map]
+		or c.died and c.died[map] or c.drops and c.drops.cells[map])
+end
+local function makeWindows(e, map, m, pace)
+	local points = windows(e,map)
+	if not points then return end
+	local opened = e.points and e.points[map]
+	return {spots=B.ObjectSpots(yards(m,points), T.WINDOW, pace), areas={},
+		claimed=not (opened or e.approached and e.approached[map]), failed=e.failed and e.failed[map],
+		rank=opened and 1 or 2, source=opened and "direct_window" or "eg_window"}
+end
+local function makeHabitat(e, map, m, pace)
 	local c = e.claims or {}
-	local function yd(pts)
-		local out = {}
-		for i, p in ipairs(pts or {}) do out[i] = {x=p.x*m.w/1000, y=p.y*m.h/1000} end
-		return out
-	end
-	local opened, crowd = e.points and e.points[map], c.points and c.points[map]
 	local died, cells = c.died and c.died[map], c.drops and c.drops.cells[map]
 	local near, approached = c.near and c.near[map], e.approached and e.approached[map]
-	local place = {spots={}, areas={}, claimed=not (opened or approached), failed=e.failed and e.failed[map]}
-	if opened or crowd then
-		place.spots = B.ObjectSpots(yd(opened or crowd), T.WINDOW, pace)
-		place.rank, place.source = opened and 1 or 2, opened and "direct_window" or "eg_window"
-	end
 	local shapes = {}
 	local function discs(list, radius)
 		if not list then return end
-		local pts = yd(list)
-		shapes[#shapes+1] = G.Discs(pts,radius)
+		shapes[#shapes+1] = G.Discs(yards(m,list),radius)
 	end
 	discs(approached, T.WINDOW)
 	discs(near, T.WINDOW)
@@ -863,14 +873,30 @@ local function makeClaimPlace(e, map, m, pace)
 	if shape then
 		G.Fill(shape,pace)
 		local source = approached and "approach" or near and "eg_near" or died and "eg_died" or "drop_cells"
-		local area = {spots={}, areas={{shape=shape}}, rank=4, source=source, claimed=not approached,
-			observations=true, apart=shape, drawn=shape, failed=place.failed}
-		if place.rank then place.habitat = area else place = area end
+		return {spots={}, areas={{shape=shape}}, rank=4, source=source, claimed=not approached,
+			observations=true, apart=shape, drawn=shape, failed=e.failed and e.failed[map]}
 	end
-	return function()
-		e.located = e.located or {}
-		e.located[map] = {rev=e.positionRev, claim=e.claims, place=place.rank and place or false}
+end
+local function projection(field, build)
+	local function make(e,map,m,pace)
+		local place = build(e,map,m,pace)
+		return function()
+			e[field] = e[field] or {}
+			e[field][map] = {rev=e.positionRev, claim=e.claims, place=place or false}
+		end
 	end
+	local function have(e,map)
+		local kept = e[field] and e[field][map]
+		if kept then return kept.place, kept.rev ~= e.positionRev or e.claims ~= kept.claim end
+		local pts = build == makeWindows and windows(e,map)
+		-- Only an isolated point is an immediate answer. Mixed evidence
+		-- publishes through the same job as a multi-window claim.
+		if pts and #pts==1 and not observations(e,map) then
+			make(e,map,C.Map(map))()
+			return e[field][map].place, false
+		end
+	end
+	return {make=make, have=have}
 end
 atOnce = {
 	packed = {
@@ -890,22 +916,8 @@ atOnce = {
 			end
 		end,
 	},
-	claim = {
-		have = function(e, map)
-			local kept = e.located and e.located[map]
-			if kept then
-				return kept.place, kept.rev ~= e.positionRev or e.claims ~= kept.claim
-			end
-			local c = e.claims or {}
-			local pts = e.points and e.points[map] or c.points and c.points[map]
-			if pts and #pts==1 and not (e.approached and e.approached[map] or c.near and c.near[map]
-				or c.died and c.died[map] or c.drops and c.drops.cells[map]) then
-				makeClaimPlace(e,map,C.Map(map))()
-				return e.located[map].place, false
-			end
-		end,
-		make = makeClaimPlace,
-	},
+	claim = projection("located", makeWindows),
+	habitat = projection("habitat", makeHabitat),
 }
 local function request(e,map,key,asker,kind)
 	if not asker then return end
@@ -986,15 +998,14 @@ local function resolvePlace(e,map,asker)
 	local still = header and header.stationary and header.pins[1] and not motion
 	if still and header.meta.origin == "station" then return packed(1), staleResult end
 	local claim, pending, cStale
-	local c = e.claims or {}
-	if e.points and e.points[map] or e.approached and e.approached[map] or c.near and c.near[map] or c.points and c.points[map] or c.died and c.died[map] or c.drops and c.drops.cells[map] then
+	if not motion and windows(e,map) then
 		claim,pending,cStale = made("claim",e,map,asker)
+		return claim, pending or cStale or staleResult
+	end
+	if observations(e,map) then
+		claim,pending,cStale = made("habitat",e,map,asker)
 		if pending then return nil,true end
 		if cStale then staleResult = true end
-		if claim and claim.rank <= 2 then
-			if not motion then return claim, staleResult end
-			claim = claim.habitat
-		end
 	end
 	if first and not motion then return pins(live.spots,3,"range"), staleResult end
 	if still and not (live and live.measured_motion) then return packed(3), staleResult end
@@ -1282,10 +1293,8 @@ L.reader("travel", { words = "Reading the travel tables",
 		return (place.set == "zone" or place.kind == "thing") and C.Sources.LoadTravel()
 	end })
 L.reader("model", { words = "Reading records",
-	forPlace = function(ent)
-		return C.JournalRestored() and ent.place.kind ~= "chart" and ent.place.kind ~= "map"
-	end,
-	pending = function(_, reader) return reader and Store.pending("model:" .. tostring(reader)) end,
+	forPlace = function(_, reader) return reader.model ~= nil end,
+	pending = function(_, reader) return Store.pending(reader.model) end,
 	progress = function() return 0, 0 end })
 L.reader("index", { words = "Building the search",
 	forPlace = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) end,
@@ -1327,6 +1336,7 @@ function Store.mount(notify,stage,foreground)
 	end
 	readers[W] = true
 	function W.reset()
+		W.model = nil
 		W.awaited = {}
 	end
 	function W.close()
@@ -1335,7 +1345,7 @@ function Store.mount(notify,stage,foreground)
 		owners[W],readers[W] = nil,nil
 		W.request,W.ways,W.spell,W.place = nil,nil,nil,nil
 		W.search,W.lastSpells,W.nearby = nil,nil,nil
-		wipe(W.awaited)
+		W.awaited = {}
 	end
 	function W.state()
 		local ent = W.place
@@ -2077,7 +2087,7 @@ do
 		return row
 	end
 	local function currentMap()
-		local map = player()
+		local map = R.PlayerMap()
 		if map ~= Store.warmedMap or not Store.during or Store.during.ready ~= C.Ready() then
 			Store.warmedMap,Store.during = map,{rows={},ready=C.Ready()}
 			Store.asking("zone", map)

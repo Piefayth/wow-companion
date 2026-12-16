@@ -1092,7 +1092,6 @@ function UI.bindPage(p)
 		Store.focus(nil)
 		Store.follow("lookahead",1,{})
 		Store.asking("map",nil)
-		Store.clearDuring()
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.clearVisit()
 		UI.deferredQuote = nil
@@ -1107,10 +1106,7 @@ function UI.bindPage(p)
 		if not UI.reader then UI.reader = Store.mount(changed,Rows.stage,foreground) end
 		if p.host and p.host.setAnchor then p.host.setAnchor(10, Rows.paintedSelected() or UI.shift) end
 		C.Read()
-		-- a place that depends on where the player stands is sorted again as it is looked at anew
 		nav:Top().reorder = true
-		UI.lay()
-		UI.listDirty = true
 		draw()
 		setCircle()
 	end)
