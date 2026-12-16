@@ -188,16 +188,9 @@ local function dress(t, art)
 	t:SetSnapToPixelGrid(false)
 	t:SetTexelSnappingBias(0)
 end
--- a pool of segments (outline and core) and marks on a frame; given the pool kept
--- from this file's last run, its pieces dressed again
+-- Reapply the art to the kept segments and marks without changing which are visible.
 local function pool(frame, p)
 	p = p or { frame = frame, segs = {}, marks = {}, shownSegs = 0, shownMarks = 0 }
-	p.shownSegs = p.shownSegs or #p.segs
-	p.shownMarks = p.shownMarks or #p.marks
-	if p.dots then
-		for _, d in ipairs(p.dots) do d.under:Hide() d.core:Hide() end
-		p.dots, p.dot = nil, nil
-	end
 	local function dressSeg(s)
 		dress(s.edge, LINE_ART)
 		dress(s.core, LINE_ART)

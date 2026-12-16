@@ -16,13 +16,14 @@
   5. the layers are made with no parent and parented after (WC.ChildFrame; the stand-in's CreateFrame throws
      on a parent); a new way is on the minimap at once and on the world map at its next frame, as is the map
      opened again; a turning minimap with no facing shows no way
+  6. unchanged views skip drawing, hidden coordinates leave independent legs visible
   7. a new way morphs from the one drawn over MORPH seconds at 60 frames a second: its first frame exactly the old
      line, no point of the line moving further in a frame than a tenth of the most the two lines lie apart (the
      smoothstep's steepest step at 60 frames a second over 0.3 s is a twelfth), its last exactly the new; on the
      world map too; a frame of it makes nothing once its buffers have grown (the collector stopped)
   8. a walk dashed (on the minimap 0.8 of DASH long, DASH + GAP apart), flowing toward its end; a flight a line;
      nothing drawn with a hard edge: every line, dash and mark of the way a texture of the soft art (RouteLine,
-     RouteDot), off the pixel grid
+     RouteDot), off the pixel grid. A second load reuses the visible pieces on both maps, then clearing hides them.
 """
 import math
 import os
@@ -125,7 +126,8 @@ def main():
     lua.execute(STAND_IN)
     pins = open(os.path.join(os.path.dirname(ROUTE), "Pins.lua"), encoding="utf-8").read()
     lua.execute(pins[pins.index("-- where a world point"):pins.index("WC.Saved(")])  # WCPins.OnMinimap, Pins.lua's
-    lua.execute(open(ROUTE, encoding="utf-8").read())
+    route = open(ROUTE, encoding="utf-8").read()
+    lua.execute(route)
     G = lua.globals()
     problems = []
     for f in list(G.FRAMES.values()):  # logged in: the layers made
@@ -526,15 +528,27 @@ def main():
     if not moved or any(abs(mv - 0.67 * 12 * 0.8 * 0.1) > 1e-6 for mv in moved[1:-1]):
         problems.append("8 the dashes not flowing toward the end: %s" % moved[:4])
     world.OnUpdate(world, 0.2)
-    drawn = [t for f in (mini, world) for t in list(lua.eval("linesOf")(f).values()) + list(texturesOf(f).values())]
+    drawn = []
+    for frame in (mini, world):
+        lines, marks = G.linesOf(frame), texturesOf(frame)
+        assert len(lines) and len(marks), "expected segments and marks on both maps"
+        drawn.extend(lines.values())
+        drawn.extend(marks.values())
     hard = [t for t in drawn if t.colour or t.snap is not False or t.bias != 0
             or not (t.texture and ("RouteLine" in t.texture or "RouteDot" in t.texture))]
-    if not drawn or hard:
+    if hard:
         problems.append("8 drawn with a hard edge: %d of %d" % (len(hard), len(drawn)))
+    counts = len(G.FRAMES), len(G.LINES), len(G.TEXTURES)
+    lua.execute(route)
+    world.OnUpdate(world, 0.2)
+    assert counts == (len(G.FRAMES), len(G.LINES), len(G.TEXTURES)), "dev-load allocated new pieces"
+    assert all(piece.shown for piece in drawn), "dev-load lost visible pieces"
+    G.WCPins.Route(None, None)
+    world.OnUpdate(world, 0.2)
+    assert not any(piece.shown for piece in drawn), "clearing after dev-load left pieces visible"
     G.STEP = 1
 
     # The whole walk misses the minimap. Clip its one segment once, then idle until the view moves.
-    G.WCPins.Route(None, None)
     lua.execute("CLIPS = 0 local clip = WCPins.Clip; function WCPins.Clip(...) CLIPS = CLIPS + 1 return clip(...) end")
     G.PLAYER = lua.table_from([0, 0, 1])
     G.WCPins.Route(table([{"c": 1, "kind": "walk", "pts": pts((1000, 0), (11000, 0))}]), None)
@@ -581,27 +595,6 @@ def main():
         problems.append("chained mid-morph blew up segment pools: mini=%d world=%d" % (mini_segs, world_segs))
     G.WCPins.Route(None, None)
     world.OnUpdate(world, 0.2)
-    G.STEP = 1
-
-    # Dev-load after drawing the retired dot style. Its existing regions belong to the
-    # old pools and stay visible until that renderer releases them.
-    lua.execute("""
-        OLD_DOTS = {}
-        local k = WC.Kept("Route")
-        for _, p in ipairs({ k.miniPool, k.worldPool }) do
-            local dot = { under = p.frame:CreateTexture(), core = p.frame:CreateTexture() }
-            OLD_DOTS[#OLD_DOTS + 1] = dot
-            p.dots, p.dot = { dot }, function() return dot end
-        end
-    """)
-    lua.execute(open(ROUTE, encoding="utf-8").read())
-    lua.execute("""
-        local k = WC.Kept("Route")
-        for i, p in ipairs({ k.miniPool, k.worldPool }) do
-            assert(not (p.dots or p.dot or OLD_DOTS[i].under:IsShown() or OLD_DOTS[i].core:IsShown()),
-                "dev-load retained the previous style's dots")
-        end
-    """)
 
     for p in problems:
         print("FAILED:", p)
