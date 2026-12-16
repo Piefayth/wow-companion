@@ -556,7 +556,11 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
         "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .unwrap();
-    fs::write(dir.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        dir.join("src/main.rs"),
+        "fn main() { println!(\"{:?}\", std::env::args().skip(1).collect::<Vec<_>>()); }\n",
+    )
+    .unwrap();
     let jobs_log = dir.join("jobs.log");
     fs::write(
         dir.join("build.rs"),
@@ -586,11 +590,36 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
     new_path.push(old_path);
     let exe = env!("CARGO_BIN_EXE_wc-dev");
 
-    // Plain `wc-dev queue -- cargo` enforces -j 2 in both option orders (overriding --config build.jobs=1)
-    // and does not enable sccache.
-    for (run_id, cargo_args) in [
-        ("post", &["cargo", "check", "--offline", "--config", "build.jobs=1"][..]),
-        ("pre", &["cargo", "--config", "build.jobs=1", "check", "--offline"][..]),
+    // Plain `wc-dev queue -- cargo` enforces -j 2 across option orders, short clusters, and `run`
+    // program arguments (overriding --config build.jobs=1) without enabling sccache.
+    for (run_id, cargo_args, expected_stdout) in [
+        ("post", &["cargo", "check", "--offline", "--config", "build.jobs=1"][..], None),
+        ("pre", &["cargo", "--config", "build.jobs=1", "check", "--offline"][..], None),
+        (
+            "cluster",
+            &["cargo", "--config", "build.jobs=1", "check", "--offline", "-vj2"][..],
+            None,
+        ),
+        (
+            "run-bare",
+            &["cargo", "--config", "build.jobs=1", "run", "--offline", "hello"][..],
+            Some(r#"["hello"]"#),
+        ),
+        (
+            "run-sep",
+            &["cargo", "--config", "build.jobs=1", "run", "--offline", "--", "hello"][..],
+            Some(r#"["hello"]"#),
+        ),
+        (
+            "run-explicit",
+            &["cargo", "--config", "build.jobs=1", "run", "--offline", "-j", "2", "hello"][..],
+            Some(r#"["hello"]"#),
+        ),
+        (
+            "run-prog-j",
+            &["cargo", "--config", "build.jobs=1", "run", "--offline", "hello", "-j", "8"][..],
+            Some(r#"["hello", "-j", "8"]"#),
+        ),
     ] {
         let plain = queue_cmd(&ns)
             .env("PATH", &new_path)
@@ -604,8 +633,31 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
             .output()
             .unwrap();
         assert!(plain.status.success(), "{run_id}: {plain:?}");
+        if let Some(expected) = expected_stdout {
+            assert_eq!(String::from_utf8(plain.stdout).unwrap().trim(), expected, "{run_id}");
+        }
         assert!(!log.exists(), "plain `queue -- cargo` ({run_id}) must not enable sccache");
     }
+
+    // Short cluster with non-2 job count must be rejected before invoking Cargo.
+    let bad_cluster = queue_cmd(&ns)
+        .args([
+            "queue",
+            "--light",
+            "--cwd",
+            dir.to_str().unwrap(),
+            "--",
+            "cargo",
+            "--config",
+            "build.jobs=1",
+            "check",
+            "--offline",
+            "-vj8",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_cluster.status.success());
+    assert!(String::from_utf8_lossy(&bad_cluster.stderr).contains("requires -j 2"));
 
     // `wc-dev queue -- wc-dev cargo` enables sccache as RUSTC_WRAPPER with SCCACHE_DIR on a non-system drive
     // and enforces -j 2 even when --config precedes the subcommand.
@@ -642,7 +694,19 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
         .lines()
         .map(String::from)
         .collect();
-    assert_eq!(recorded_jobs, vec!["post:2", "pre:2", "wrapped:2"]);
+    assert_eq!(
+        recorded_jobs,
+        vec![
+            "post:2",
+            "pre:2",
+            "cluster:2",
+            "run-bare:2",
+            "run-sep:2",
+            "run-explicit:2",
+            "run-prog-j:2",
+            "wrapped:2",
+        ]
+    );
 
     fs::remove_dir_all(&dir).unwrap();
 }

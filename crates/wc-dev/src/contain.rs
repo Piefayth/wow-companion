@@ -239,66 +239,187 @@ fn git_common_checkout(start: &Path) -> Option<PathBuf> {
     Some(std::path::absolute(git).ok()?.parent()?.to_path_buf())
 }
 
-fn cargo_subcommand(options: &[String]) -> Option<&str> {
-    let mut iter = options.iter().peekable();
-    if iter.peek().is_some_and(|a| a.starts_with('+')) {
-        iter.next();
-    }
-    while let Some(arg) = iter.next() {
-        if !arg.starts_with('-') {
-            return Some(arg.as_str());
+/// Parse a Cargo invocation using Cargo's CLI grammar (`cargo --help` and build subcommand `--help`).
+/// Returns `Ok(Some(insert_at))` when a build subcommand lacks `-j`/`--jobs` and `-j 2` must be
+/// inserted immediately after the subcommand, `Ok(None)` when no insertion is needed, or `Err` when
+/// an explicit `-j`/`--jobs` value is not `2`.
+fn cargo_jobs_insertion(args: &[String]) -> Result<Option<usize>> {
+    // Phase 1: optional `+toolchain` and top-level options before the subcommand.
+    let mut i = usize::from(args.first().is_some_and(|a| a.starts_with('+')));
+    let mut z_script = false;
+    let sub_idx = loop {
+        let Some(arg) = args.get(i) else {
+            return Ok(None);
+        };
+        if arg == "--" {
+            return Ok(None);
         }
-        // Cargo top-level options that consume the next argument as their value (`cargo --help`).
-        if matches!(arg.as_str(), "-C" | "-Z" | "--config" | "--color" | "--explain") {
-            iter.next();
+        if let Some(long) = arg.strip_prefix("--") {
+            if !long.contains('=') && matches!(long, "color" | "config" | "explain") {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
         }
+        if let Some(shorts) = arg.strip_prefix('-').filter(|s| !s.is_empty()) {
+            let mut consumed_next = false;
+            for (off, ch) in shorts.char_indices() {
+                if matches!(ch, 'C' | 'Z') {
+                    let rest = &shorts[off + ch.len_utf8()..];
+                    let val = if rest.is_empty() {
+                        consumed_next = true;
+                        args.get(i + 1).map(String::as_str)
+                    } else {
+                        Some(rest.strip_prefix('=').unwrap_or(rest))
+                    };
+                    if ch == 'Z' && val == Some("script") {
+                        z_script = true;
+                    }
+                    break;
+                }
+            }
+            i += 1 + usize::from(consumed_next);
+            continue;
+        }
+        if z_script {
+            return Ok(None);
+        }
+        break i;
+    };
+
+    let sub = args[sub_idx].as_str();
+    if !matches!(
+        sub,
+        "build"
+            | "b"
+            | "test"
+            | "t"
+            | "check"
+            | "c"
+            | "clippy"
+            | "bench"
+            | "run"
+            | "r"
+            | "rustc"
+            | "doc"
+            | "d"
+            | "rustdoc"
+            | "install"
+            | "fix"
+            | "package"
+            | "publish"
+    ) {
+        return Ok(None);
     }
-    None
+
+    // `cargo run` / `cargo r` uses trailing_var_arg: the first positional argument begins the program's args.
+    let stop_at_positional = matches!(sub, "run" | "r");
+
+    // Phase 2: subcommand options up to `--` (or the first positional argument for `run`/`r`).
+    let mut jobs = false;
+    i = sub_idx + 1;
+    while let Some(arg) = args.get(i) {
+        if arg == "--" {
+            break;
+        }
+        if let Some(long) = arg.strip_prefix("--") {
+            if let Some((name, val)) = long.split_once('=') {
+                if name == "jobs" {
+                    ensure!(val == "2", "Cargo requires -j 2");
+                    jobs = true;
+                }
+                i += 1;
+            } else if long == "jobs" {
+                ensure!(args.get(i + 1).is_some_and(|n| n == "2"), "Cargo requires -j 2");
+                jobs = true;
+                i += 2;
+            } else if matches!(
+                long,
+                "artifact-dir"
+                    | "branch"
+                    | "color"
+                    | "config"
+                    | "crate-type"
+                    | "exclude"
+                    | "explain"
+                    | "features"
+                    | "git"
+                    | "index"
+                    | "manifest-path"
+                    | "message-format"
+                    | "output-format"
+                    | "path"
+                    | "print"
+                    | "profile"
+                    | "registry"
+                    | "rev"
+                    | "root"
+                    | "tag"
+                    | "target-dir"
+                    | "version"
+            ) {
+                i += 2;
+            } else if matches!(long, "bench" | "bin" | "example" | "package" | "target" | "test") {
+                let takes_next = args.get(i + 1).is_some_and(|next| !next.starts_with('-'));
+                i += 1 + usize::from(takes_next);
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if let Some(shorts) = arg.strip_prefix('-').filter(|s| !s.is_empty()) {
+            let mut consumed_next = false;
+            for (off, ch) in shorts.char_indices() {
+                match ch {
+                    'j' | 'F' | 'm' | 'Z' => {
+                        let rest = &shorts[off + ch.len_utf8()..];
+                        let val = if rest.is_empty() {
+                            consumed_next = true;
+                            args.get(i + 1).map(String::as_str)
+                        } else {
+                            Some(rest.strip_prefix('=').unwrap_or(rest))
+                        };
+                        if ch == 'j' {
+                            ensure!(val == Some("2"), "Cargo requires -j 2");
+                            jobs = true;
+                        }
+                        break;
+                    }
+                    'p' => {
+                        let rest = &shorts[off + ch.len_utf8()..];
+                        if rest.is_empty() && args.get(i + 1).is_some_and(|next| !next.starts_with('-')) {
+                            consumed_next = true;
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            i += 1 + usize::from(consumed_next);
+            continue;
+        }
+        if stop_at_positional {
+            break;
+        }
+        i += 1;
+    }
+
+    Ok((!jobs).then_some(sub_idx + 1))
 }
 
 fn cargo_program(program: &str, args: &[String]) -> Result<Command> {
     let mut command = Command::new(program);
-    let split = args.iter().position(|a| a == "--").unwrap_or(args.len());
-    let (options, tail) = args.split_at(split);
-    let mut args = options.iter();
-    let mut jobs = false;
-    while let Some(arg) = args.next() {
-        command.arg(arg);
-        if arg == "-j" || arg == "--jobs" {
-            ensure!(args.next().is_some_and(|n| n == "2"), "Cargo requires -j 2");
-            command.arg("2");
-            jobs = true;
-        } else if arg.starts_with("-j") || arg.starts_with("--jobs=") {
-            ensure!(matches!(arg.as_str(), "-j2" | "-j=2" | "--jobs=2"), "Cargo requires -j 2");
-            jobs = true;
+    match cargo_jobs_insertion(args)? {
+        Some(pos) => {
+            command.args(&args[..pos]);
+            command.args(["-j", "2"]);
+            command.args(&args[pos..]);
+        }
+        None => {
+            command.args(args);
         }
     }
-    if !jobs
-        && cargo_subcommand(options).is_some_and(|sub| {
-            matches!(
-                sub,
-                "build"
-                    | "b"
-                    | "test"
-                    | "t"
-                    | "check"
-                    | "c"
-                    | "clippy"
-                    | "bench"
-                    | "run"
-                    | "r"
-                    | "rustc"
-                    | "doc"
-                    | "d"
-                    | "rustdoc"
-                    | "install"
-                    | "fix"
-            )
-        })
-    {
-        command.args(["-j", "2"]);
-    }
-    command.args(tail);
     Ok(command)
 }
 
@@ -379,19 +500,86 @@ mod tests {
             let cmd = cargo_program("cargo", &args).unwrap();
             cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect()
         };
+        let reject = |input: &[&str]| {
+            let args: Vec<String> = input.iter().map(|s| (*s).into()).collect();
+            let err = cargo_program("cargo", &args).unwrap_err();
+            assert!(err.to_string().contains("requires -j 2"), "{input:?}: {err}");
+        };
 
+        // Inserts `-j 2` immediately after the subcommand, never after program arguments.
         assert_eq!(
             argv(&["check", "--config", "build.jobs=1"]),
-            vec!["check", "--config", "build.jobs=1", "-j", "2"]
+            vec!["check", "-j", "2", "--config", "build.jobs=1"]
         );
         assert_eq!(
             argv(&["--config", "build.jobs=1", "check"]),
             vec!["--config", "build.jobs=1", "check", "-j", "2"]
         );
         assert_eq!(
+            argv(&["--config", "build.jobs=1", "run", "--offline", "hello"]),
+            vec!["--config", "build.jobs=1", "run", "-j", "2", "--offline", "hello"]
+        );
+        assert_eq!(
+            argv(&["--config", "build.jobs=1", "run", "--offline", "--", "hello"]),
+            vec!["--config", "build.jobs=1", "run", "-j", "2", "--offline", "--", "hello"]
+        );
+        assert_eq!(
+            argv(&["--config", "build.jobs=1", "run", "--offline", "-j", "2", "hello"]),
+            vec!["--config", "build.jobs=1", "run", "--offline", "-j", "2", "hello"]
+        );
+        // For `run`, `-j` after the first positional argument belongs to the program, not Cargo.
+        assert_eq!(
+            argv(&["--config", "build.jobs=1", "run", "--offline", "hello", "-j", "8"]),
+            vec!["--config", "build.jobs=1", "run", "-j", "2", "--offline", "hello", "-j", "8"]
+        );
+        // Optional-value `--bin` consumes its value before the program's positional arguments begin.
+        assert_eq!(
+            argv(&["run", "--offline", "--bin", "app", "hello", "-j", "8"]),
+            vec!["run", "-j", "2", "--offline", "--bin", "app", "hello", "-j", "8"]
+        );
+        reject(&["run", "--offline", "--bin", "app", "-j", "8", "hello"]);
+
+        // Combined short-option clusters recognize `-j` when preceded by boolean flags,
+        // and do not mistake attached values of `-F`, `-m`, `-p`, or `-Z` for `-j`.
+        assert_eq!(
+            argv(&["--config", "build.jobs=1", "check", "--offline", "-vj2"]),
+            vec!["--config", "build.jobs=1", "check", "--offline", "-vj2"]
+        );
+        assert_eq!(
+            argv(&["--config", "build.jobs=1", "check", "--offline", "-vj=2"]),
+            vec!["--config", "build.jobs=1", "check", "--offline", "-vj=2"]
+        );
+        assert_eq!(
+            argv(&["--config", "build.jobs=1", "check", "--offline", "-vj", "2"]),
+            vec!["--config", "build.jobs=1", "check", "--offline", "-vj", "2"]
+        );
+        assert_eq!(
+            argv(&["check", "--offline", "-Fj2"]),
+            vec!["check", "-j", "2", "--offline", "-Fj2"]
+        );
+        assert_eq!(
+            argv(&["check", "--offline", "-mj2"]),
+            vec!["check", "-j", "2", "--offline", "-mj2"]
+        );
+        assert_eq!(
+            argv(&["check", "--offline", "-pj2"]),
+            vec!["check", "-j", "2", "--offline", "-pj2"]
+        );
+        for bad in [
+            &["check", "-vj8"][..],
+            &["check", "-vj=8"],
+            &["check", "-vj", "8"],
+            &["check", "-j2", "-j8"],
+            &["test", "filter", "-j", "8"],
+        ] {
+            reject(bad);
+        }
+
+        // Top-level short clusters (`-vC`, `-vZ`), `+toolchain`, `--explain`, and `-Zscript`.
+        assert_eq!(
             argv(&[
                 "+nightly",
-                "-C",
+                "-vC",
                 "crates/wc-dev",
                 "--color",
                 "never",
@@ -403,7 +591,7 @@ mod tests {
             ]),
             vec![
                 "+nightly",
-                "-C",
+                "-vC",
                 "crates/wc-dev",
                 "--color",
                 "never",
@@ -417,6 +605,7 @@ mod tests {
             ]
         );
         assert_eq!(argv(&["--explain", "build"]), vec!["--explain", "build"]);
+        assert_eq!(argv(&["-Zscript", "build"]), vec!["-Zscript", "build"]);
     }
 
     #[test]
