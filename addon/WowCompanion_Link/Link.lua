@@ -705,6 +705,19 @@ local function hold(state, label)
 	end
 end
 
+-- This load's name (its GetTime at the load: no two loads share one) and the
+-- PC's knowledge of it. The PC stamps the inbox with the load that said hello
+-- (src/inbox.rs `hello`); writes run only from an inbox stamped with this load,
+-- so a dead process's writes never run in a relaunched game, whoever wins the
+-- race to the inbox. Until stamped, the bells already rung in what was read are
+-- passed over (`quiet`): the PC answers the hello with a write of its own.
+local token, stamped, greeting, quiet = nil, false, false, 0
+local function greet()
+	if stamped or greeting or not token or not WowCompanion_Strip then return end
+	greeting = true
+	WowCompanion_Strip.Command("hello " .. token, function() greeting = false end)
+end
+
 local function receive(bell)
 	local slot = nextSlot
 	nextSlot = nextSlot + 1
@@ -717,7 +730,16 @@ local function receive(bell)
 		return
 	end
 	if ourMail(inbox) then hold(inbox.state, "state") end
-	local last = ourMail(inbox) and inbox.session == WowCompanionLinkDB.loads and tonumber(inbox.bell) or 0
+	local ours = ourMail(inbox) and inbox.session == WowCompanionLinkDB.loads
+	local last = ours and tonumber(inbox.bell) or 0
+	if ours and inbox.load ~= token then
+		-- written before the PC knew this load: none of it runs here
+		stamped, quiet = false, math.max(quiet, last)
+		audit("take", "", ("slot=%d not stamped for this load: past %d %s"):format(slot, quiet, bell))
+		greet()
+		return askReload()
+	end
+	if ours then stamped = true end
 	if last <= applied then
 		channel.empty = channel.empty + 1
 		audit("take", "", ("slot=%d nothing newer than %d %s"):format(slot, applied, bell))
@@ -792,15 +814,17 @@ local function check(elapsed)
 	if clock < every then return end
 	clock = 0
 	-- every slot or every bell spent: nothing more can arrive until a reload
-	if nextSlot > slotCount or applied >= BELLS then return end
+	local next = (stamped and applied or math.max(applied, quiet)) + 1
+	if nextSlot > slotCount or next > BELLS then return end
 	channel.plays = channel.plays + 1
-	willPlay, handle = PlaySoundFile(bellPath(applied + 1), "Master")
+	willPlay, handle = PlaySoundFile(bellPath(next), "Master")
 	playedAt = GetTime()
 end
 local UNHEARD = "companion not heard from"
 local heard = false
 local function heartbeat(fresh)
 	heard = fresh and true or false
+	if fresh then greet() end
 	local was = every
 	every = fresh and EVERY or SLOW
 	if not fresh and was ~= SLOW then channel.slowed = channel.slowed + 1 end
@@ -862,6 +886,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			stream.Bootstrap(repeated, mail.stream)
 		end
 		WowCompanion_Mail = nil
+		token = ("%.3f"):format(GetTime())
+		if ourMail(mail) and mail.session == WowCompanionLinkDB.loads then quiet = tonumber(mail.bell) or 0 end
+		greet()
 		if type(mail) == "table" then
 			hold(mail.state, "state")
 			for _, line in ipairs(type(mail.lines) == "table" and mail.lines or {}) do
@@ -902,6 +929,8 @@ WC.Link = {
 	StripReceipt = function(inbox) if strip then return strip.Receipt(inbox) end end,
 	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
+	-- this load's name, as its hello gives it to the PC (src/inbox.rs `hello`)
+	Token = function() return token end,
 	HELD = HELD,
 	Handle = function(kind, fn) handlers[kind] = fn end,
 	Run = function(step)

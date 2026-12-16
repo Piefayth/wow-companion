@@ -60,6 +60,9 @@ enum Ev {
     /// A settings answer: the status it depends on held, then the answer
     /// (`channel::answer`).
     Answer(u32),
+    /// The game's current load says hello (its command on the strip), at
+    /// whatever moment it reaches the PC.
+    Hello,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,6 +99,9 @@ struct World {
     trace: Vec<Step>,
     /// The newest status id the published mail has carried.
     mail_status: u32,
+    /// The current load's token, and how many loads there have been.
+    token: Option<String>,
+    loads_seen: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -104,12 +110,14 @@ enum Step {
     Ring(u64, u32),
     /// The game's UI loads anew, after a `/reload` (saved), a crash (nothing
     /// saved) or the game opening; or the game closes (saved).
-    Game(&'static str),
+    Game(&'static str, Option<String>),
     /// Message `id` was sent in UI session `number` of game process `process`.
     Sent { id: u32, number: u64, process: Option<u64> },
     /// Status `id` was held.
     Held(u32),
 }
+
+
 
 /// A history's trace as JSON, for the Lua replay: every Mail.lua published,
 /// every ring, every UI load, in order.
@@ -117,7 +125,7 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
     serde_json::Value::Array(trace.iter().map(|step| match step {
         Step::Mail(bytes) => serde_json::json!({ "mail": String::from_utf8_lossy(bytes) }),
         Step::Ring(set, n) => serde_json::json!({ "ring": [set, n] }),
-        Step::Game(what) => serde_json::json!({ "game": what }),
+        Step::Game(what, token) => serde_json::json!({ "game": what, "token": token }),
         Step::Sent { id, number, process } => serde_json::json!({ "sent": id, "session": number, "process": process }),
         Step::Held(id) => serde_json::json!({ "held": id }),
     }).collect())
@@ -215,25 +223,34 @@ impl World {
             Ev::Reload => {
                 if self.game.is_none() { return }
                 self.save();
-                self.trace.push(Step::Game("reload"));
+                let token = self.new_load();
+                self.trace.push(Step::Game("reload", token));
             }
             Ev::Crash => {
                 if self.game.is_none() { return }
                 self.next_process += 1;
                 self.game = Some(self.next_process);
-                self.trace.push(Step::Game("crash"));
+                let token = self.new_load();
+                self.trace.push(Step::Game("crash", token));
             }
             Ev::Close => {
                 if self.game.is_none() { return }
                 self.save();
                 self.game = None;
-                self.trace.push(Step::Game("close"));
+                self.token = None;
+                self.trace.push(Step::Game("close", None));
             }
             Ev::Open => {
                 if self.game.is_some() { return }
                 self.next_process += 1;
                 self.game = Some(self.next_process);
-                self.trace.push(Step::Game("open"));
+                let token = self.new_load();
+                self.trace.push(Step::Game("open", token));
+            }
+            Ev::Hello => {
+                if let Some(token) = self.token.clone() {
+                    let _ = inbox::hello_with(self, &token);
+                }
             }
             Ev::Fail(fault) => {
                 self.faults.insert(*fault);
@@ -246,6 +263,13 @@ impl World {
             }
         }
         self.clock += 1;
+    }
+
+    /// A new UI load: its token, as Link names it.
+    fn new_load(&mut self) -> Option<String> {
+        self.loads_seen += 1;
+        self.token = Some(format!("t{}", self.loads_seen));
+        self.token.clone()
     }
 
     /// The game's save: the load count up, the owner recorded at the first,
@@ -342,7 +366,8 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
             30..=34 => Ev::Status(id),
             35..=39 => Ev::Answer(id),
             40..=59 => Ev::Line(id, r.below(2) == 0),
-            60..=69 => Ev::Settle,
+            60..=64 => Ev::Settle,
+            65..=69 => Ev::Hello,
             70..=77 => Ev::Reload,
             78..=81 => Ev::Crash,
             82..=84 => Ev::Close,
@@ -354,6 +379,16 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
     if !bursts && seed % BURST_EVERY == 0 {
         let at = 1 + r.below(len as u64) as usize;
         out.insert(at, Ev::Burst(520));
+    }
+    // every load says hello (Link: at the load, and again on hearing the
+    // companion); it reaches the PC some steps later, before or after other events
+    let mut at = 0;
+    while at < out.len() {
+        if matches!(out[at], Ev::Open | Ev::Reload | Ev::Crash) {
+            let later = (at + 1 + r.below(6) as usize).min(out.len());
+            out.insert(later, Ev::Hello);
+        }
+        at += 1;
     }
     out
 }

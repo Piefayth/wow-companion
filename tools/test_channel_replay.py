@@ -11,9 +11,10 @@ the game's reloads, crashes, closes and opens. Checks what the game applies:
       (P4);
   R4. a settings answer is applied only after the status it was sent with (P5).
 
-F11 is known: after a crash and relaunch, a message of the dead process can be
-applied again when the game loads before the PC has settled the new session
-(requirements.md). Its findings are counted apart; anything else fails.
+F11 (a dead process's message applied again after a crash and relaunch) is a
+failure like any other: each load of the game names itself (Link.lua's hello,
+src/inbox.rs `hello`) and runs writes only from an inbox stamped for it. The
+trace's load tokens are mapped onto the real Link's own (`WC.Link.Token()`).
 
 A conversation line itself (`log`) is carried in the mailbox's `lines` until
 the game saves it and in its write too, so Link dispatches it more than once
@@ -64,15 +65,19 @@ class ReplayBridge(LinkBridge):
         super().__init__()
         self.mail_text = ""
         self.rung: set[tuple[int, int]] = set()
+        self.tokens: dict[str, str] = {}
 
     def _run_mail(self) -> None:
         g = self.sim.lua.globals()
         g.WowCompanion_Mail = None
         if self.mail_text:
-            self.sim.lua.execute(self.mail_text)
+            # the trace's load tokens are the real Link's (`tokens`, filled at each load)
+            text = re.sub(r'load = "(t\d+)"', lambda m: f'load = "{self.tokens.get(m.group(1), m.group(1))}"', self.mail_text)
+            self.sim.lua.execute(text)
 
     def load_slot(self) -> None:
         self._run_mail()
+
 
     def _seed_startup_mail(self) -> None:
         self._run_mail()
@@ -102,6 +107,7 @@ def replay(trace: list) -> list[str]:
     applied: dict[str, int] = {}
     problems: list[str] = []
     status = 0  # the newest status id applied
+    bound = False  # the game ran while the PC's mail had an owner
 
     def session() -> int:
         db = sim.lua.globals().WowCompanionLinkDB
@@ -135,7 +141,7 @@ def replay(trace: list) -> list[str]:
             if where and where != (session(), process):
                 problems.append(("F11" if dead else "R2") + f": {text} sent in session {where} applied in {(session(), process)}")
 
-    def boot(reload: bool) -> None:
+    def boot(reload: bool, token) -> None:
         nonlocal running
         if reload:
             sim.reload()
@@ -143,28 +149,31 @@ def replay(trace: list) -> list[str]:
             sim.lua = None
             sim.boot(is_reload=sim.reload_count > 0)
         sim.lua.execute(RECORD)
+        if token:
+            bridge.tokens[token] = str(sim.lua.eval("WC.Link.Token()"))
         running = True
         sim.tick(0.05, frames=6)
 
     for step in trace:
         if "game" in step:
             drain()
-            what = step["game"]
+            what, token = step["game"], step.get("token")
             if what == "open":
                 process += 1
-                boot(reload=False)
+                boot(reload=False, token=token)
             elif what == "reload":
-                boot(reload=True)
+                boot(reload=True, token=token)
             elif what == "crash":
                 process += 1
                 running = False
-                boot(reload=False)  # nothing saved
+                boot(reload=False, token=token)  # nothing saved
             elif what == "close":
                 sim.fire_event("PLAYER_LOGOUT")
                 sim.save_variables()
                 running = False
         elif "mail" in step:
             bridge.mail_text = step["mail"]
+            bound = bound or (running and 'owner = "' in step["mail"])
         elif "ring" in step:
             bridge.rung.add(tuple(step["ring"]))
             if running:
@@ -174,7 +183,10 @@ def replay(trace: list) -> list[str]:
             for prefix in "man":
                 sent[f"{prefix}{step['sent']}"] = (step["session"], process)
     drain()
-    return problems
+    # R0: a game that ran while its mail had an owner was delivered something
+    if bound and not applied:
+        problems.append(f"R0: the game ran bound to its owner, yet none of {len(sent) // 3} messages applied")
+    return problems, sum(applied.values())
 
 
 def main() -> int:
@@ -183,15 +195,14 @@ def main() -> int:
         print(f"no traces in {TRACES}: run the Rust harness with WC_HARNESS_TRACE first")
         return 1
     count = int(os.environ.get("WC_REPLAY_SEEDS", "20"))
-    failed, known = 0, 0
+    failed, delivered = 0, 0
     for path in files[:count]:
-        problems = replay(json.loads(path.read_text(encoding="utf-8")))
-        unknown = [p for p in problems if not p.startswith("F11")]
-        known += len(problems) > len(unknown)
-        if unknown:
+        problems, count_applied = replay(json.loads(path.read_text(encoding="utf-8")))
+        delivered += count_applied
+        if problems:
             failed += 1
-            print(f"{path.name}: {unknown[0]}" + (f" (+{len(unknown) - 1})" if len(unknown) > 1 else ""))
-    print(f"channel replay: {min(count, len(files))} traces, {failed} with problems, {known} showing the known F11")
+            print(f"{path.name}: {problems[0]}" + (f" (+{len(problems) - 1})" if len(problems) > 1 else ""))
+    print(f"channel replay: {min(count, len(files))} traces, {delivered} messages applied, {failed} with problems")
     return 1 if failed else 0
 
 

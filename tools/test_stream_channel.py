@@ -804,7 +804,8 @@ class Channel(unittest.TestCase):
             link:OnEvent("PLAYER_ENTERING_WORLD")
             assert(not WC.Stream.State().armed)
             local function receive(n,k)
-                mail={owner="Player-1",session=1,bell=n,stream=ad(k,k)}
+                -- stamped for this load, as the PC stamps it after the load's hello (src/inbox.rs)
+                mail={owner="Player-1",session=1,load=WC.Link.Token(),bell=n,stream=ad(k,k)}
                 t=t+.11 poll:OnUpdate(.11)
                 t=t+.03 poll:OnUpdate(.03)
             end

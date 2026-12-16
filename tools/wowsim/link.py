@@ -425,6 +425,12 @@ class LinkBridge:
             return int(db.loads)
         return 1
 
+    def _current_token(self) -> Optional[str]:
+        if self.sim is None or self.sim.lua is None:
+            return None
+        token = self.sim.lua.eval("WC and WC.Link and WC.Link.Token and WC.Link.Token()")
+        return None if token is None else str(token)
+
     def _current_owner(self) -> str:
         if self.sim is not None and self.sim.lua is not None:
             g = self.sim.lua.globals()
@@ -486,6 +492,9 @@ class LinkBridge:
         mail = {
             "owner": self._current_owner(),
             "session": self._current_loads(),
+            # stamped for the running load, as the PC stamps it once the load's hello
+            # reaches it (src/inbox.rs `hello`; the channel harness tests that exchange)
+            "load": self._current_token(),
             "bell": self.bell,
             "writes": self.writes,
             "stream": self._stream_descriptor(),

@@ -71,10 +71,11 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     // page: the game's existing command uplink (streaming downlink is strip-free)
     {
         let companion = companion.clone();
+        let addons = addons.clone();
         thread::Builder::new().name("commands".into()).spawn(move || {
             watch_commands(|slot| companion.begin(slot), |key, slot, text| {
                 companion.submit(Submission::Claim(key), slot, Sender::Player, text)
-            })
+            }, |token| crate::inbox::hello(&addons, token))
         })?;
     }
     // the bells of the sets no session uses, emptied (docs/proposals/reliable-channel.md)

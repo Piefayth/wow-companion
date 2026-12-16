@@ -123,6 +123,12 @@ pub(crate) struct Writes {
     state: std::collections::BTreeMap<String, Held>,
     #[serde(default)]
     version: u64,
+    /// The game's load these writes are for, as its hello named it (`hello`):
+    /// the game applies only writes stamped with its own load, so a dead
+    /// process's writes never run in a relaunched game, however the race with
+    /// the PC's settle goes (F11). None until this session's load says hello.
+    #[serde(default)]
+    load: Option<String>,
 }
 
 /// A held value: its number and its Lua message.
@@ -214,6 +220,7 @@ impl Writes {
     /// `lua`, written at unix millisecond `written`.
     fn lua_at(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>, written: u128) -> String {
         let stream = stream.unwrap_or_default();
+        let load = self.load.as_ref().map(|token| format!("load = {}, ", message::lua_string(token))).unwrap_or_default();
         let owner = self.session.account.as_ref().map(|m| message::lua_string(&m.id)).unwrap_or_else(|| "nil".into());
         let list = |items: Vec<String>| if items.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", items.join(", ")) };
         let writes: Vec<String> = self
@@ -226,7 +233,7 @@ impl Writes {
             "-- Written by the companion (src/inbox.rs) at every send and every change of\n\
              -- the ledger: this session's writes, every conversation line the game has\n\
              -- not saved yet, and every request's state. Do not edit.\n\
-             WowCompanion_Mail = {{ {stream}written = {written}, owner = {owner}, session = {}, bell = {}, writes = {}, state = {}, lines = {}, jobs = {} }}\n",
+             WowCompanion_Mail = {{ {stream}written = {written}, owner = {owner}, session = {}, {load}bell = {}, writes = {}, state = {}, lines = {}, jobs = {} }}\n",
             self.session.number,
             self.writes.len(),
             list(writes),
@@ -516,6 +523,48 @@ pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool
     }
     io.note("bell", &format!("ring {} (write {n})", bells::bell_name(set, n)));
     Ok(Some(n))
+}
+
+/// The game's load `token` said hello (its command on the strip, at every load
+/// and whenever it hears the companion again with its mail not yet stamped).
+pub(crate) fn hello(addons: &Path, token: &str) -> io::Result<()> {
+    let cursor = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    hello_with(&mut Disk { addons, cursor: cursor.as_ref() }, token)
+}
+
+/// `hello`'s decisions, against any `Io`: the session's writes stamped with the
+/// load, after dropping what another load of the same session number left (a
+/// dead process's: a relaunch keeps the number), then answered with a write of
+/// its own, which the game, polling past the bells it saw unstamped, takes.
+pub(crate) fn hello_with(io: &mut impl Io, token: &str) -> io::Result<()> {
+    let session = io.session()?;
+    let old = io.load()?;
+    let mut writes = settled(io, &session, old)?;
+    if writes.load.as_deref() == Some(token) {
+        return Ok(());
+    }
+    let before = writes.clone();
+    if writes.load.is_some() {
+        writes.writes.iter_mut().for_each(Vec::clear);
+        writes.asks.clear();
+    }
+    writes.load = Some(token.to_string());
+    let n = (session.account.is_some() && (writes.writes.len() as u32) < SLOTS).then(|| writes.add_with(&[], io.now().0, |_| true));
+    let (lines, jobs) = io.mail();
+    io.keep(&writes)?;
+    if let Err(err) = publish(io, &writes, &lines, &jobs) {
+        io.keep(&before)?;
+        return Err(err);
+    }
+    if let Some(n) = n {
+        let set = session.set();
+        for bell in 1..=n {
+            if (bell == n || !io.rung(set, bell)) && let Err(err) = io.ring(set, bell) {
+                io.note("bell", &format!("could not ring {}: {err}", bells::bell_name(set, bell)));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The inbox made `session`'s (`Writes::for_session`), written at once when that
