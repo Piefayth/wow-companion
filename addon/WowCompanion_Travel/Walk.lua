@@ -830,7 +830,7 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 			if inside and p ~= measured then
 				if not A.pw[p] and ground == nil then ground = contactHeight(A, p, px, pz) or false end
 				local h
-				if not A.pw[p] and ground and compatible(ground,z,ze) and nearPolyZ(A, p, ground, fan) then
+				if not A.pw[p] and ground and compatible(ground,z,ze) and abs(ground - fan) * CH <= 6.5 then
 					h = ground
 				else
 					if A.pn[p] >= 4 then
