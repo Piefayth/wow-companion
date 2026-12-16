@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import shutil
@@ -169,26 +170,29 @@ MUTANTS: tuple[Mutant, ...] = (
         ),
         note="BookStore.lua Store.entry caches Baseline-only entries by key so Store.entry==Store.entry",
     ),
-    # Disagreement 6: Harvest-only vendor item missing in Recipe.itemWayShort
+    # Disagreement 6: Harvest-only vendor item missing in Recipe.itemWayShort (fixed in Step 1; plant regression)
     Mutant(
         id="D6_harvest_vendor_itemWayShort",
         disagreement="Disagreement 6 (design.md §1.2): BookRecipeModel.itemWayShort omits Harvest-only vendor items",
         suite="lua",
         rel_path="addon/Harvest_Checklist/BookRecipeModel.lua",
-        old="\tlocal ci = C.Claims.Item(id)\n\tlocal npc = ci and ci.vendors[1]",
+        old=(
+            '\tfor _, row in ipairs(Store.personalSources(id)) do\n'
+            '\t\tif row.type == "vendor" and row.offer then return "sold by a vendor", false end\n'
+            '\t\tif row.type == "trainer" and row.offer then return "taught by a trainer", false end\n'
+            '\t\tkinds[row.type] = true\n'
+            '\tend'
+        ),
         new=(
-            '\tfor _, e in ipairs(Store.itemSources(id)) do\n'
-            '\t\tfor _, w in ipairs(e.vendor and e.vendor.rows or {}) do\n'
-            '\t\t\tif w.item == id then return "sold by a vendor", false end\n'
-            '\t\tend\n'
-            '\tend\n'
-            '\tlocal ci = C.Claims.Item(id)\n'
-            '\tlocal npc = ci and ci.vendors[1]'
+            '\tfor _, row in ipairs(Store.personalSources(id)) do\n'
+            '\t\tif row.type == "trainer" and row.offer then return "taught by a trainer", false end\n'
+            '\t\tif row.type ~= "vendor" then kinds[row.type] = true end\n'
+            '\tend'
         ),
         expect_in_failure=(
-            "K7_harvest_vendor_item_short_way.recipe_itemWayShort: '' != 'sold by a vendor'",
+            "K7_harvest_vendor_item_short_way.recipe_itemWayShort: 'sold by a vendor' != ''",
         ),
-        note="BookRecipeModel.lua itemWayShort checks Harvest Store.itemSources vendors",
+        note="BookRecipeModel.lua itemWayShort skips personal vendor rows (reintroduces Disagreement 6 / K7)",
     ),
     # Disagreement 7: Guild Vault fails role='guildBanker' in Provide.nav.find
     Mutant(
@@ -397,8 +401,16 @@ def _prepare_rust_workspace(troot: Path) -> None:
     for opt in ("crates", "addon", "agent", "docs", "tools"):
         src = ROOT / opt
         dst = troot / opt
-        if src.is_dir() and not dst.exists():
-            links.append((dst, src))
+        if not src.is_dir():
+            continue
+        if dst.exists() or dst.is_symlink():
+            if dst.resolve() == src.resolve():
+                continue
+            if os.name == "nt":
+                dst.rmdir()
+            else:
+                dst.unlink()
+        links.append((dst, src))
     cmd_lines = _link_dir_lines(links)
     if cmd_lines:
         bat = troot / "_mklinks.cmd"
@@ -529,7 +541,8 @@ def _run_rust_mutants(mutants: list[Mutant], verify_revert: bool) -> list[dict[s
     if not mutants:
         return []
     results: list[dict[str, Any]] = []
-    troot = Path(tempfile.gettempdir()) / "wc_compendium_mutant_rust_ws"
+    key = hashlib.sha1(str(ROOT.resolve()).lower().encode()).hexdigest()[:12]
+    troot = Path(tempfile.gettempdir()) / f"wc_compendium_mutant_rust_ws_{key}"
     _prepare_rust_workspace(troot)
     # Baseline pass on clean temp workspace first (also warms cargo deps once)
     base_proc = _run_rust_suite(troot)

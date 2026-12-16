@@ -386,6 +386,7 @@ class LinkBridge:
         # Uplink Strip captures (decoded directly from WowCompanionStrip RGB cells)
         self.strip_payloads: List[str] = []
         self.fact = None
+        self.stream_ad: bool = True
 
     def bind(self, sim: Any) -> None:
         """Bind onto a freshly spawned Lua VM before addons load (and before TaintAudit snapshot)."""
@@ -490,8 +491,9 @@ class LinkBridge:
             "set": 0,
             "bell": self.bell,
             "writes": self.writes,
-            "stream": self._stream_descriptor(),
         }
+        if self.stream_ad:
+            mail["stream"] = self._stream_descriptor()
         self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)
 
     # ---- Lua -> Python callbacks (sound bells, FSB2 font meter, strip capture) ----
@@ -590,7 +592,7 @@ class LinkBridge:
         kind, owner, session, count = text.split(" ")
         assert kind == "read" and owner == self._current_owner() and int(session) == self._current_loads()
         if self.connected and self.bell == (0 if count == "?" else int(count)):
-            self.send_mail([], pump=False)
+            self.send_mail([], pump=False, stream_ad=self.stream_ad)
 
     def sample(self) -> None:
         self._ensure_strip_hook()
@@ -630,6 +632,7 @@ class LinkBridge:
         stream_ad: bool = True,
     ) -> int:
         """Write a Mail batch, ring the real `g<set>-<nnn>.wav` bell, and pump Link.lua until delivered."""
+        self.stream_ad = stream_ad
         self.bell += 1
         self.writes.append({"n": self.bell, "messages": list(messages)})
         if pump and self.sim is not None and self.sim.lua is not None:
@@ -678,10 +681,11 @@ class LinkBridge:
     def ensure_stream_armed(self) -> Dict[str, Any]:
         """Ensure `WC.Stream` is armed via a real Mail advertisement and calibrated via `Cal.ttf`."""
         self._install_strip_capture_on_send()
+        self.stream_ad = True
         state = self.stream_state()
         if not state.get("armed"):
             # Deliver a real Mail write whose inbox.stream advertises (next_slot, next_seq)
-            self.send_mail([{"kind": "status", "settings": {"speech": "none"}}], pump=True)
+            self.send_mail([{"kind": "status", "settings": {"speech": "none"}}], pump=True, stream_ad=True)
         # Pump ticks so Cal.ttf calibration finishes (if not calibrated yet)
         self.sim.tick(0.05, frames=6)
         return self.stream_state()

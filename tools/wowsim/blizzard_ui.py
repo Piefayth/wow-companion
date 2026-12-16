@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from wowsim.blizzard_data import _compile_to_bc_str
+import luagame
 
 _BLIZZARD_UI_LUA = r"""
 -- Standard Blizzard Font objects used by UI skinners & font managers
@@ -1061,12 +1061,12 @@ do
 end
 """
 
-_BLIZZARD_UI_BC: Optional[str] = None
+_BLIZZARD_UI_BC: Optional[bytes] = None
 
 
 def boot_blizzard_ui(lua: Any) -> None:
     """Install the opt-in Forever 1.60.1 Blizzard UI frame/panel hierarchy into `lua`."""
     global _BLIZZARD_UI_BC
     if _BLIZZARD_UI_BC is None:
-        _BLIZZARD_UI_BC = _compile_to_bc_str(lua, _BLIZZARD_UI_LUA.encode("utf-8"), "@sim_blizzard_ui.lua")
-    lua.eval("function(b) return assert(loadstring(b, '@sim_blizzard_ui.lua')) end")(_BLIZZARD_UI_BC)()
+        _BLIZZARD_UI_BC = luagame.bytecode(_BLIZZARD_UI_LUA, "@sim_blizzard_ui.lua")
+    lua.execute(_BLIZZARD_UI_BC)

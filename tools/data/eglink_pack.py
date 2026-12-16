@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eglink  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import gamedata  # noqa: E402
+import game  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, "addon", "Compendium_EGLink")
@@ -90,7 +90,7 @@ def skill_lines():
     by its name in each of LOCALES, the client's own SkillLine table in that language"""
     out = {}
     for locale in LOCALES:
-        for r in gamedata.table("SkillLine", None if locale == "enUS" else locale):
+        for r in game.db2_table("SkillLine", None if locale == "enUS" else locale):
             if (r.get("ParentSkillLineID") or "0") == "0" and r.get("DisplayName_lang"):
                 out.setdefault(r["DisplayName_lang"], set()).add(int(r["ID"]))
     return out
@@ -117,10 +117,10 @@ def area_maps():
     (AreaTable's ParentAreaID, a subzone's zone), and so up; an empty set when none has one (an
     instance's areas, a quest sort such as Crafting). Exact data: a set of more than one map is never
     chosen from (Pack.records stops on it)."""
-    kinds = {r["ID"]: r["Type"] for r in gamedata.table("UiMap")}
-    parent = {r["ID"]: r["ParentAreaID"] for r in gamedata.table("AreaTable")}
+    kinds = {r["ID"]: r["Type"] for r in game.db2_table("UiMap")}
+    parent = {r["ID"]: r["ParentAreaID"] for r in game.db2_table("AreaTable")}
     own = {}
-    for r in gamedata.table("UiMapAssignment"):
+    for r in game.db2_table("UiMapAssignment"):
         if kinds.get(r["UiMapID"]) in PLACE_MAPS:
             own.setdefault(r["AreaID"], set()).add(int(r["UiMapID"]))
 
@@ -136,17 +136,17 @@ def area_maps():
 
 def creature_types():
     """{ creature type ID: its name }: the client's CreatureType table"""
-    return {int(r["ID"]): r["Name_lang"] for r in gamedata.table("CreatureType")}
+    return {int(r["ID"]): r["Name_lang"] for r in game.db2_table("CreatureType")}
 
 
 def encounter_names():
     """{ encounter ID: its English name }: the client's DungeonEncounter table"""
-    return {int(r["ID"]): r["Name_lang"] for r in gamedata.table("DungeonEncounter") if r.get("Name_lang")}
+    return {int(r["ID"]): r["Name_lang"] for r in game.db2_table("DungeonEncounter") if r.get("Name_lang")}
 
 
 def map_names():
     """{ instance map ID: its English name }: the client's Map table"""
-    return {int(r["ID"]): r["MapName_lang"] for r in gamedata.table("Map") if r.get("MapName_lang")}
+    return {int(r["ID"]): r["MapName_lang"] for r in game.db2_table("Map") if r.get("MapName_lang")}
 
 
 NO_TYPE = 10  # the client's CreatureType "Not specified": a type that says nothing
@@ -164,7 +164,7 @@ def type_name(ctype, types):
 
 def race_ids():
     """(the bit of each playable race: { race ID: ChrRaces.PlayableRaceBit }), from the client's table"""
-    return {int(r["ID"]): int(r["PlayableRaceBit"]) for r in gamedata.table("ChrRaces")
+    return {int(r["ID"]): int(r["PlayableRaceBit"]) for r in game.db2_table("ChrRaces")
             if r.get("PlayableRaceBit") not in (None, "", "-1")}
 
 
@@ -181,7 +181,7 @@ def races_of(mask, bits):
 def race_sides():
     """{ race ID: "A" | "H" | None }: each playable race's side (ChrRaces' Alliance column: 0 the
     Alliance, 1 the Horde; a neutral race, such as a Pandaren before it chose, None)"""
-    return {int(r["ID"]): {"0": "A", "1": "H"}.get(r.get("Alliance")) for r in gamedata.table("ChrRaces")
+    return {int(r["ID"]): {"0": "A", "1": "H"}.get(r.get("Alliance")) for r in game.db2_table("ChrRaces")
             if r.get("PlayableRaceBit") not in (None, "", "-1")}
 
 
@@ -198,7 +198,7 @@ def side_of(races, sides):
 def quest_xp():
     """level -> [the experience of each difficulty]: the client's QuestXP table"""
     out = {}
-    for r in gamedata.table("QuestXP"):
+    for r in game.db2_table("QuestXP"):
         out[int(r["ID"])] = [int(r["Difficulty_%d" % i]) for i in range(10) if ("Difficulty_%d" % i) in r]
     return out
 
@@ -206,7 +206,7 @@ def quest_xp():
 def quest_faction_reward():
     """{ 1: positive tier amounts, 2: negative tier amounts }: the client's QuestFactionReward table"""
     out = {}
-    for r in gamedata.table("QuestFactionReward"):
+    for r in game.db2_table("QuestFactionReward"):
         out[int(r["ID"])] = [int(r["Difficulty_%d" % i]) for i in range(10) if ("Difficulty_%d" % i) in r]
     return out
 
@@ -1001,7 +1001,7 @@ def combined():
     a pinned commit in the data folder (fetch.py's)."""
     import guard
     import pickle
-    folder = os.path.join(gamedata.HOME, "data", "eglink")
+    folder = os.path.join(game.HOME, "data", "eglink")
     cache = os.path.join(folder, "combined-%s-%d.pkl" % (eglink.COMMIT[:12], COMBINED_FORM))
     with guard.produce(cache) as stage:
         if stage is None:

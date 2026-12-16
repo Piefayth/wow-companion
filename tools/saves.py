@@ -51,7 +51,11 @@ def newest(addon):
     paths = glob.glob(os.path.join(client, "WTF", "Account", "*", "SavedVariables", addon + ".lua"))
     if not paths:
         return None
-    return max(paths, key=os.path.getmtime)
+    # A tie cannot identify the account for an offline write (Account::latest).
+    newest_first = sorted(((os.stat(p).st_mtime_ns, p) for p in paths), reverse=True)
+    if len(newest_first) > 1 and newest_first[0][0] == newest_first[1][0]:
+        raise ValueError(f"ambiguous account: simultaneous {addon} saves")
+    return newest_first[0][1]
 
 
 # a Lua literal's tokens as the game writes a save: strings, numbers, keys, braces

@@ -11,6 +11,7 @@ use crate::{
 use std::{
     collections::BTreeMap,
     ffi::c_void,
+    fs::File,
     path::PathBuf,
     ptr,
     rc::Rc,
@@ -32,6 +33,10 @@ pub(crate) struct Host {
     pub start: Instant,
     pub addons_root: Option<PathBuf>,
     pub addons_catalog: BTreeMap<String, Toc>,
+    /// Append-only coverage evidence state (only populated when `WC_COVERAGE` is set;
+    /// external to the VM and intentionally not rewound on restore).
+    pub coverage_chunks: Option<PathBuf>,
+    pub coverage_file: Option<File>,
 }
 
 pub(crate) unsafe extern "C" fn arena_alloc(

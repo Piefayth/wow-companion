@@ -4,7 +4,7 @@ use crate::{
     lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
     vm::Simulator,
 };
-use std::{collections::BTreeMap, ffi::c_int, fs, path::Path};
+use std::{collections::BTreeMap, env, ffi::c_int, fs, io::Write, path::Path};
 
 fn parse(src: &str) -> Toc {
     let mut t = Toc::default();
@@ -82,6 +82,59 @@ unsafe fn push_catalog(l: *mut lua_State, all: &BTreeMap<String, Toc>) {
     }
 }
 
+unsafe extern "C" fn emit_coverage(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let row = ffi::arg_bytes(l, 1)?;
+            if let Some(ref file) = (*host_ptr(l)).coverage_file {
+                (&*file).write_all(&row).map_err(|e| e.to_string())?;
+            }
+            Ok(0)
+        })
+    }
+}
+
+// Only wc-dev coverage supplies a collector. The workbench can load alternate
+// trees, so only substitute bytecode for identical files in this checkout.
+fn setup_coverage(sim: &mut Simulator) -> Result<()> {
+    let Some(dir) = env::var_os("WC_COVERAGE") else {
+        return Ok(());
+    };
+    let trace = Path::new(&dir).join(format!("{}.cells", std::process::id()));
+    let out = fs::File::options().create(true).append(true).open(trace)?;
+    let hook = env::var("WC_COVERAGE_HOOK").map_err(|e| Error(e.to_string()))?;
+    let base = Path::new(
+        &env::var_os("WC_COVERAGE_ROOT").ok_or_else(|| Error("missing coverage root".into()))?,
+    )
+    .join("chunks");
+    {
+        let host = sim.host_mut();
+        host.coverage_file = Some(out);
+        host.coverage_chunks = Some(base);
+    }
+    let cover = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/cover.lua"))?;
+    let l = sim.raw_state();
+    unsafe {
+        let top = ffi::lua_gettop(l);
+        ffi::lua_pushcfunction(l, ffi::luaopen_package);
+        ffi::lua_pushstring(l, c"package".as_ptr());
+        if let Err(e) = ffi::pcall(l, 1, 0) {
+            ffi::lua_settop(l, top);
+            return Err(e);
+        }
+        if let Err(e) = ffi::load_chunk(l, &cover, "@cover.lua") {
+            ffi::lua_settop(l, top);
+            return Err(e);
+        }
+        ffi::push_str(l, &hook);
+        ffi::lua_pushnil(l);
+        ffi::lua_pushcfunction(l, emit_coverage);
+        let res = ffi::pcall(l, 3, 0);
+        ffi::lua_settop(l, top);
+        res
+    }
+}
+
 /// Expects `(specs, roots, files_fn, event_fn)` on top of stack; pops them and pushes `next_fn`.
 unsafe fn prepare(l: *mut lua_State) -> Result<()> {
     unsafe {
@@ -111,11 +164,74 @@ unsafe fn prepare(l: *mut lua_State) -> Result<()> {
     }
 }
 
+unsafe fn load_files(
+    l: *mut lua_State,
+    root: &Path,
+    name: &str,
+    files: &[String],
+    coverage: Option<&Path>,
+) -> Result<()> {
+    unsafe {
+        let top = ffi::lua_gettop(l);
+        ffi::lua_newtable(l);
+        let ns = ffi::lua_gettop(l);
+        for file in files {
+            let rel = format!("{name}/{file}");
+            if rel == "WowCompanion_Agent/Modules.lua" {
+                continue;
+            }
+            let path = root.join(&rel);
+            if !path.exists()
+                && matches!(
+                    rel.as_str(),
+                    "WowCompanion_Link/Build.lua"
+                        | "WowCompanion_Mailbox/Mail.lua"
+                        | "WowCompanion_Market/Sales.lua"
+                )
+            {
+                continue;
+            }
+            if !file.ends_with(".lua") {
+                ffi::lua_settop(l, top);
+                return Err(Error(format!("unsupported TOC entry {rel}")));
+            }
+            let mut bytes = fs::read(&path).map_err(|e| Error(format!("{rel}: {e}")))?;
+            if let Some(chunks) = coverage {
+                let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
+                if fs::read(source.join(&rel)).is_ok_and(|original| original == bytes) {
+                    bytes = fs::read(chunks.join(&rel))?;
+                }
+            }
+            let src = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+            let chunk_name = format!("@{rel}");
+            if let Err(e) = ffi::load_chunk(l, src, &chunk_name) {
+                ffi::lua_settop(l, top);
+                return Err(e);
+            }
+            ffi::push_str(l, name);
+            ffi::lua_pushvalue(l, ns);
+            if let Err(e) = ffi::pcall(l, 2, 0) {
+                ffi::lua_settop(l, top);
+                return Err(e);
+            }
+        }
+        ffi::lua_settop(l, top);
+        Ok(())
+    }
+}
+
+/// Load one TOC without dispatching login events during an offline fold.
+pub fn load_addon(sim: &mut Simulator, root: &Path, name: &str) -> Result<()> {
+    let toc = fs::read_to_string(root.join(name).join(format!("{name}.toc")))?;
+    let parsed = parse(&toc);
+    unsafe { load_files(sim.raw_state(), root, name, &parsed.files, None) }
+}
+
 unsafe extern "C" fn load_addon_files(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let name = ffi::arg_string(l, 1)?;
-            let (root, files) = {
+            let (root, files, coverage) = {
                 let host = &*host_ptr(l);
                 let root = host
                     .addons_root
@@ -125,38 +241,9 @@ unsafe extern "C" fn load_addon_files(l: *mut lua_State) -> c_int {
                     .addons_catalog
                     .get(&name)
                     .ok_or_else(|| "unknown addon".to_owned())?;
-                (root, toc.files.clone())
+                (root, toc.files.clone(), host.coverage_chunks.clone())
             };
-            ffi::lua_newtable(l);
-            let ns = ffi::lua_gettop(l);
-            for file in &files {
-                let rel = format!("{name}/{file}");
-                if rel == "WowCompanion_Agent/Modules.lua" {
-                    continue;
-                }
-                let path = root.join(&rel);
-                if !path.exists()
-                    && matches!(
-                        rel.as_str(),
-                        "WowCompanion_Link/Build.lua"
-                            | "WowCompanion_Mailbox/Mail.lua"
-                            | "WowCompanion_Market/Sales.lua"
-                    )
-                {
-                    continue;
-                }
-                if !file.ends_with(".lua") {
-                    return Err(format!("unsupported TOC entry {rel}"));
-                }
-                let bytes = fs::read(&path).map_err(|e| format!("{rel}: {e}"))?;
-                let src = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-                let chunk_name = format!("@{rel}");
-                ffi::load_chunk(l, src, &chunk_name).map_err(|e| e.0)?;
-                ffi::push_str(l, &name);
-                ffi::lua_pushvalue(l, ns);
-                ffi::pcall(l, 2, 0).map_err(|e| e.0)?;
-            }
-            ffi::lua_pop(l, 1);
+            load_files(l, &root, &name, &files, coverage.as_deref()).map_err(|e| e.0)?;
             Ok(0)
         })
     }
@@ -180,6 +267,7 @@ impl Simulator {
         frames: u32,
         fixture: Option<&str>,
     ) -> Result<Vec<String>> {
+        setup_coverage(self)?;
         let mut all = BTreeMap::new();
         for dir in fs::read_dir(root)? {
             let dir = dir?;

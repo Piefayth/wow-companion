@@ -22,8 +22,9 @@ saying when it is new to them and the numbers behind it hold.
   predictions the scans settle. Read it before a money question; put what you test there, refuted ideas
   too (retired, with why). A trading conversation's own journal is readable the same way
   (its key in `of`).
-- **A broad question takes thinking time** (ways to make gold, a plan across characters):
-  `ponder`, rules.md's "Your machine".
+- **A broad question** (ways to make gold, a plan across characters) belongs in a background
+  thinking round (`agent/think.md`), which leaves a brief for the next turn; starting one
+  has no player MCP tool yet.
 
 ## The gate: every number said to the player
 
@@ -95,8 +96,7 @@ links are unverified references and supply no rates.
 
 ## Farms
 
-A farm is worth what its goods fetch at the house; `economy_plan` with `farm` reads both ends (`tools/farm.py`'s
-docstring says what it reads and how a figure is made). Rates come from the player's own
+A farm is worth what its goods fetch at the house; `economy_plan` with `farm` reads both ends. Rates come from the player's own
 loot record and other players' on Forever (EG Link and Drop Tables). Check the sample
 behind each figure and flag limited evidence.
 Name the character (`character`): its learned gathering professions determine which

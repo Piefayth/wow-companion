@@ -204,46 +204,143 @@ mod tests {
         assert!(found.is_empty(), "paths to player/ made outside data.rs and game.py's DATA:\n{}", found.join("\n"));
     }
 
+    fn export_identifying_strings(text: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut section = "";
+        for raw in text.lines() {
+            let line = raw.trim();
+            if let Some(rest) = line.strip_prefix("-- WowCompanion context, ") {
+                if let Some((ts, _)) = rest.split_once(',') {
+                    let ts = ts.trim();
+                    if !ts.is_empty() {
+                        out.push(ts.to_string());
+                    }
+                }
+                continue;
+            }
+            if let Some(name) = line.strip_prefix("== ").and_then(|s| s.strip_suffix(" ==")) {
+                section = name;
+                continue;
+            }
+            match section {
+                "character" => {
+                    if let Some(val) = line.strip_prefix("name:") {
+                        let name = val.trim();
+                        if !name.is_empty() {
+                            out.push(line.to_string());
+                            out.push(format!("Character: {name} ("));
+                        }
+                    }
+                }
+                "equipped" => {
+                    if let Some((_, rest)) = line.split_once(", link ") {
+                        let link = rest.split(',').next().unwrap_or("").trim();
+                        if link.starts_with("item:") {
+                            out.push(link.to_string());
+                        }
+                    }
+                    if line.contains(", durability ") {
+                        out.push(line.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     /// The source repository is public: no tracked file is under player/, and none
     /// names an account or character of this PC's game (the WTF's folders, each
-    /// account's `<realm>/<First-Last>`; their names whole, case as written). Skipped
-    /// before the game's folder is chosen.
+    /// account's `<realm>/<First-Last>`; their names whole, case as written) or
+    /// reproduces identifying lines from this PC's character exports (`character*.txt`).
     #[test]
     fn the_source_holds_none_of_the_players_data() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let tracked = git(root, &["ls-files", "--", "player"]).unwrap();
-        assert!(tracked.is_empty(), "tracked under player/, the player's own repository:
-{tracked}");
-        let Some(addons) = wow_companion_settings::Settings::load().get("addons").map(PathBuf::from) else { return };
-        let Some(accounts) = addons.parent().and_then(Path::parent).map(|client| client.join("WTF").join("Account")) else { return };
-        let folders = |dir: &Path| -> Vec<PathBuf> {
-            let mut found: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
-            found.retain(|path| path.is_dir() && !path.ends_with("SavedVariables"));
-            found
-        };
+        assert!(tracked.is_empty(), "tracked under player/, the player's own repository:\n{tracked}");
+
         let mut names: Vec<String> = Vec::new();
-        for account in folders(&accounts) {
-            names.push(account.file_name().unwrap().to_string_lossy().into_owned());
-            for character in folders(&account).iter().flat_map(|realm| folders(realm)) {
-                let name = character.file_name().unwrap().to_string_lossy().into_owned();
-                // the whole name only: a part alone is a common word or a public NPC's name
-                // ("Bank", "Penny"), and the whole name is what identifies the player
-                names.push(name.replace('-', " "));
+        if let Some(addons) = wow_companion_settings::Settings::load().get("addons").map(PathBuf::from) {
+            if let Some(accounts) = addons.parent().and_then(Path::parent).map(|client| client.join("WTF").join("Account")) {
+                let folders = |dir: &Path| -> Vec<PathBuf> {
+                    let mut found: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+                    found.retain(|path| path.is_dir() && !path.ends_with("SavedVariables"));
+                    found
+                };
+                for account in folders(&accounts) {
+                    names.push(account.file_name().unwrap().to_string_lossy().into_owned());
+                    for character in folders(&account).iter().flat_map(|realm| folders(realm)) {
+                        let name = character.file_name().unwrap().to_string_lossy().into_owned();
+                        // the whole name only: a part alone is a common word or a public NPC's name
+                        // ("Bank", "Penny"), and the whole name is what identifies the player
+                        names.push(name.replace('-', " "));
+                    }
+                }
             }
         }
         names.sort();
         names.dedup();
-        if names.is_empty() {
-            return;
+        if !names.is_empty() {
+            let mut args = vec!["grep", "-n", "-I", "-w", "-F"];
+            for name in &names {
+                args.extend(["-e", name.as_str()]);
+            }
+            let out = git_status(root, &args).unwrap();
+            let hits = String::from_utf8_lossy(&out.stdout);
+            assert!(hits.is_empty(), "tracked files name the player's accounts or characters ({names:?}):\n{hits}");
         }
-        let mut args = vec!["grep", "-n", "-I", "-w", "-F"];
-        for name in &names {
-            args.extend(["-e", name.as_str()]);
+
+        let mut export_tokens: Vec<String> = Vec::new();
+        if let Ok(made) = wow_companion_settings::made_dir() {
+            for entry in fs::read_dir(&made).into_iter().flatten().flatten() {
+                let path = entry.path();
+                let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if (fname == "character.txt" || (fname.starts_with("character-") && fname.ends_with(".txt")))
+                    && path.is_file()
+                {
+                    if let Ok(text) = fs::read_to_string(&path) {
+                        export_tokens.extend(export_identifying_strings(&text));
+                    }
+                }
+            }
         }
-        let out = git_status(root, &args).unwrap();
-        let hits = String::from_utf8_lossy(&out.stdout);
-        assert!(hits.is_empty(), "tracked files name the player's accounts or characters ({names:?}):
-{hits}");
+        export_tokens.sort();
+        export_tokens.dedup();
+        if !export_tokens.is_empty() {
+            let mut args = vec!["grep", "-n", "-I", "-F"];
+            for tok in &export_tokens {
+                args.extend(["-e", tok.as_str()]);
+            }
+            let out = git_status(root, &args).unwrap();
+            let hits = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                hits.is_empty(),
+                "tracked files reproduce identifying lines from this PC's character export(s):\n{hits}"
+            );
+        }
+    }
+
+    #[test]
+    fn export_identifying_strings_extracts_timestamp_name_links_and_durability() {
+        let sample = "\
+-- WowCompanion context, 2025-02-03 04:05:06, client 1.60.1 build 70000
+== character ==
+name: Samplechar
+level: 50
+== equipped ==
+ 1 head: Sample Helm (90001) ilvl 50, durability 41/50
+12 finger2: Sample Ring (90012) ilvl 40, link item:90012::::::::50:100:::1:5001::::::
+16 main hand: Sample Axe (90016) ilvl 55, TWO-HAND, link item:90016:1111:::::::50:::::, durability 80/100
+17 off hand: empty
+";
+        let got = export_identifying_strings(sample);
+        assert!(got.contains(&"2025-02-03 04:05:06".to_string()));
+        assert!(got.contains(&"name: Samplechar".to_string()));
+        assert!(got.contains(&"Character: Samplechar (".to_string()));
+        assert!(got.contains(&"1 head: Sample Helm (90001) ilvl 50, durability 41/50".to_string()));
+        assert!(got.contains(&"item:90012::::::::50:100:::1:5001::::::".to_string()));
+        assert!(got.contains(&"item:90016:1111:::::::50:::::".to_string()));
+        assert!(got.contains(&"16 main hand: Sample Axe (90016) ilvl 55, TWO-HAND, link item:90016:1111:::::::50:::::, durability 80/100".to_string()));
     }
 
     // No private-server code or data, ever (the player, 2026-12-04): a tracked file naming a

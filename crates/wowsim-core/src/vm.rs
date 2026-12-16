@@ -367,6 +367,8 @@ impl Simulator {
             start: Instant::now(),
             addons_root: None,
             addons_catalog: BTreeMap::new(),
+            coverage_chunks: None,
+            coverage_file: None,
         });
         let ud = (&raw mut *host).cast::<c_void>();
         let l = unsafe { ffi::lua_newstate(arena_alloc, ud) };
@@ -490,7 +492,7 @@ impl Simulator {
         Ok(sim)
     }
 
-    pub(crate) fn raw_state(&self) -> *mut lua_State {
+    pub fn raw_state(&self) -> *mut lua_State {
         self.l
     }
 

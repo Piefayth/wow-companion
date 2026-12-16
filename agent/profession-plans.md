@@ -1,6 +1,6 @@
 # Profession plans
 
-Sections: recipes from the game; the tool first (tools/plan.py); the gate; the shape; facts
+Sections: recipes from the game; the gate; the shape; facts
 from the game; materials (where leather comes from, writs, Favor).
 
 Read before any profession plan (leatherworking first, any craft).
@@ -8,9 +8,8 @@ Read before any profession plan (leatherworking first, any craft).
 ## Recipes: from the game, never a guide
 
 Use `recipe_lookup` with `recipe` for reagents, the teaching item and colour ranks.
-Check `game_read` in `lua` mode with `IsPlayerSpell(craftSpellID)` for knowledge.
-For live plans run `tools/plan.py` (below) to check station requirements
-such as Forever's Tanning Rack. Report unknown requirements before recommending a purchase.
+Check `game_read` in `lua` mode with `IsPlayerSpell(craftSpellID)` for knowledge (there is no known-only craft pricing filter or automated live leveling planner MCP tool yet).
+Report unknown station requirements (such as Forever's Tanning Rack) before recommending a purchase.
 Judge skill gains against this build's grey rank. A closed profession window or
 an unlearned recipe can show zero difficulty.
 Count materials as `agent/bags.md` says.
@@ -31,18 +30,6 @@ Two kinds of fact, two sources:
   `status=nosource` means only that nothing was recorded, **never that a trainer teaches
   it**. Without a recorded trainer listing, report the gap. Use `compendium_lookup` for
   the NPC's name and recorded places, and `nav_tool` with `find` for trainer titles.
-
-## Run `tools/plan.py` first
-
-`python -I tools/guard.py tools/plan.py <skill line> <target> ["<goal craft>" ...] [--plan "<name>"] [--after "<plan>"] [--errands <file>]`
-
-The planner reads live game data (skill, recipes known,
-bags + bank + worn, Favor, gold, the journal's vendor prices and Favor per hand-in,
-stations, the crates' bundles), the game's tables and the
-newest scan of the house played. It gives the levelling recipe by expected net cost per point with its
-runners-up, crafts by chance (bought for 9 runs in 10), patterns and their Favor,
-the cheapest crate per Favor, every buy less what is held, in order. `--errands <file>` writes the exact errand fields and
-dependencies. Use the generated terms in `errand_tool` calls. Add each step with the IDs just returned for its prerequisites, check every refusal and route by plan. When the planner reports missing information, fix the tool or the log.
 
 ## The gate: walk the plan as the player before `say`
 
@@ -112,8 +99,7 @@ bags + bank, Favor, gold. Every line must hold.
 - **Check skinning first for leather.** `compendium_lookup` for the item lists `skinnedFrom`
   in crowd records. `game_read` in `loot` mode with `npc` covers only
   the beasts already skinned, at the levels the player was then: it says nothing of
-  what their level now can skin. A farm for it: money.md's Farms (`tools/farm.py`
-  carries the Classic skinning tables).
+  what their level now can skin. For a farm, use `economy_plan` with `farm` or `farm_sources` (`agent/money.md`).
 - **Writs**: the Sealed Expert's Writs are random; the revealed ones ("Craftsman's
   Writ: <item>", 264011-264160) are no-bind and on the auction house: price the
   revealed writs of crafts the player can make and buy those. Writs are opened (Use),

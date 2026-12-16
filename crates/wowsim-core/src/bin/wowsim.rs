@@ -1,4 +1,5 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
+mod archive;
 use serde_json::{Value as V, json};
 use std::{
     collections::BTreeMap,
@@ -291,6 +292,9 @@ fn main() -> Result<()> {
     let root = env::var_os("WOWSIM_ADDONS")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"));
+    if command == "harvest-archive" {
+        return archive::run(&root, args.collect());
+    }
     let mut sim = pack::load(&root)?;
     sim.exec_named(include_str!("../session.lua"), "@session.lua")?;
     let art = sim.assets_rc();

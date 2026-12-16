@@ -4,7 +4,7 @@
 addon/Compendium_Professions/Data.lua (tools/make_profession_spells.py: each profession spell's
 skill line, from the client's tables) is the lesson's spell's own line. Held to:
   0. every line in it one of the professions it carries (ProfessionLines), and those the client's
-     own Profession table's (where the client's tables can be read here: tools/gamedata.py)
+     own Profession table's (where the client's tables can be read here: `wow-companion items`)
   1. other players' lessons (the EG Link pack's trainers): every lesson the map holds whose record
      names the skill it needs names that same line (a profession's lesson needs its own line; a
      rogue's Blind, needing Poisons, is no profession spell and not in the map)
@@ -52,8 +52,8 @@ def main():
     if not professions or stray:
         problems.append("the map's lines %s are no profession of its ProfessionLines %s" % (stray, sorted(professions)))
     try:
-        import gamedata
-        client = {int(r["SkillLineID"]) for r in gamedata.table("Profession")}
+        import game
+        client = {int(r["SkillLineID"]) for r in game.db2_table("Profession")}
     except (Exception, SystemExit) as err:  # no network and no cache here
         client = None
         print("the client's Profession table: not here (%s)" % err)

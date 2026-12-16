@@ -131,9 +131,19 @@ unsafe extern "C" {
     pub fn luaopen_string(l: *mut lua_State) -> c_int;
     pub fn luaopen_debug(l: *mut lua_State) -> c_int;
     pub fn luaopen_os(l: *mut lua_State) -> c_int;
+    pub fn luaopen_package(l: *mut lua_State) -> c_int;
 }
 
 static TRACEBACK_KEY: u8 = 0;
+
+#[inline]
+pub unsafe fn abs_index(l: *mut lua_State, idx: c_int) -> c_int {
+    if idx < 0 && idx > LUA_REGISTRYINDEX {
+        unsafe { lua_gettop(l) + idx + 1 }
+    } else {
+        idx
+    }
+}
 
 #[inline]
 pub unsafe fn lua_pop(l: *mut lua_State, n: c_int) {
