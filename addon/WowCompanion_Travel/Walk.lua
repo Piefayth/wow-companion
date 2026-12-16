@@ -56,10 +56,9 @@
 --   T.Split(from, tos, speeds, drops, hold) -> a walk job like T.Walk's along the stretch every way from to each of
 --                          tos shares, ending where they part (one search's labels are a tree); reason "parted" when
 --                          they part at the start
---   T.Turn(step, ...)      step(...) as one turn: a caller's call into Travel's jobs, the work one deadline (more) is
---                          given; a load or an unchunked inflate begins only on a turn nothing has worked on yet. A
---                          job's resume with none running is a turn of its own; T.Plan's Step is one (Plan.lua)
---   T.Worked()             a unit of work done on this turn: a job's (its pace, a load, an inflate) or a plan's own
+--   T.Worked()             a unit of Travel's work done in this slice (Background's WC.Slice): a job's (its pace, a
+--                          load, an inflate) or a plan's own; a load or an unchunked inflate begins only in a slice
+--                          nothing of Travel's has worked in yet, whichever job did that work
 --   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then job.seconds
 --                          (nil: no way) and job.path ({ { x, y, z, swim, drop }, ... }: from, each corner, to; z
 --                          only where from or to gave one (a height on the mesh is heightAt's, read where a place is
@@ -135,25 +134,16 @@ local function partAt(d, key)
 	return lo and lo + hi * 256
 end
 
--- The job running (job() below). A turn is one call into Travel's jobs from outside them (T.Turn, or a job's resume
--- with none running): the work a caller gives one deadline. A load (or an unchunked inflate) cannot be cut, so in a
--- job it begins only on a turn nothing has worked on yet (fresh()), never on top of other work under that deadline.
-local running, depth, turn, workedTurn = nil, 0, 0, nil
+-- The job running (job() below), and the slice Travel last worked in. The slice is Background's (WC.Slice: its frame's
+-- one deadline for every job it serves). A load (or an unchunked inflate) cannot be cut, so in a job it begins only in a
+-- slice nothing of Travel's has worked in yet (fresh()), never on top of other work, any job's, under that deadline.
+-- Outside a slice (a caller stepping a job itself) no deadline is shared: the caller's more() alone paces it.
+local running, workedIn
 local function fresh()
 	if not running then return end
-	while workedTurn == turn or not running.more() do coroutine.yield() end
+	while not running.more() or workedIn ~= nil and workedIn == WC.Slice() do coroutine.yield() end
 end
--- step(...) as one turn, or as part of the turn it is called within; what step returns
-function T.Turn(step, ...)
-	if depth == 0 and not running then turn = turn + 1 end
-	depth = depth + 1
-	local ok, a, b, c = pcall(step, ...)
-	depth = depth - 1
-	if not ok then error(a, 0) end
-	return a, b, c
-end
--- a unit of work done on this turn: a job's (its pace, a load, an inflate) or a plan's own
-function T.Worked() workedTurn = turn end
+function T.Worked() workedIn = WC.Slice() end
 
 -- A load or an inflate, counted into the running job's trace (when passed to Step): n and ms of each kind ("load",
 -- "inflate")
@@ -198,8 +188,8 @@ function T.Dataset(c)
 end
 
 -- Check each package once per session. A load replaces that answer with "ready" (registered),
--- "corrupt" (loaded without registering) or "none" (refused). Jobs share one load a turn.
-local packages, loadedTurn = {}
+-- "corrupt" (loaded without registering) or "none" (refused).
+local packages = {}
 local function answer(id)
 	if not packages[id] then packages[id] = T.Game.CanLoad(id) and "available" or "none" end
 	return packages[id]
@@ -213,12 +203,12 @@ local function load(inst, part, has)
 	fresh()
 	if registered() then return true end
 	local state = answer(id)
-	if state == "loading" or state == "available" and running and loadedTurn == turn then
+	if state == "loading" then
 		if running then coroutine.yield() end
 		return true
 	end
 	if state ~= "available" then return nil end
-	loadedTurn, packages[id] = turn, "loading"
+	packages[id] = "loading"
 	local ok = counted("load", T.Game.LoadAddOn, id)
 	packages[id] = registered() and "ready" or ok and "corrupt" or "none"
 	if running then coroutine.yield() end
@@ -1280,7 +1270,6 @@ local function job(body)
 	local co = coroutine.create(function() return body(task) end)
 	function task.resume(more, tracing)
 		task.more, task.tracing = more or always, tracing
-		if depth == 0 and not running then turn = turn + 1 end
 		local was = running
 		running = task
 		local ok, a, b, c = coroutine.resume(co)

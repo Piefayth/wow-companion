@@ -895,30 +895,36 @@ def _slice(lua):
 
 
 def test_slices_paced():
-    """A plan stepped in WC.SLICE slices from cold maps (Silithus to Undercity, every map read on the way)."""
+    """Two plans from cold maps served in the same frames by Background.lua itself, as the arrow's search (urgent,
+    combat) and an errand route's quote (WC.Arrow.Trip's T.Plan, an ordinary job) are: Silithus to Undercity and
+    Orgrimmar to Thunder Bluff, every map read on the way."""
     lua, _ = harness_arrow.shipped_mesh()
-    _slice(lua)
     import luagame
-    lua.globals().PY_CPU_MS = luagame.cpu_ms
+    g = lua.globals()
+    g.PY_CPU_MS = luagame.cpu_ms
+    lua.execute("""
+        function WC.Problem(text) error(text, 0) end
+        debugprofilestop = PY_CPU_MS
+    """)
+    lua.execute((ADDON / "WowCompanion" / "Background.lua").read_bytes())
     lua.execute("""
         local T, D = WC.Travel, WC.Travel.Data
-        -- The pacing, each slice (a Step given a deadline): a load or an inflate (the units the maps' reads are cut into)
-        -- runs only after more() said there was time, one between two askings; once more() says no, nothing more is
-        -- asked or done; and a load, which cannot be cut, is the first work of its slice (WC.SLICE, the player's budget).
-        -- A slice then ends within WC.SLICE of its start, past it only by the unit under way when it ran out, or by a
-        -- load alone (its own cost; the slowest is reported).
+        -- The pacing, each frame (Background's one deadline, WC.SLICE, for every job it serves): a load or an inflate (the
+        -- units the maps' reads are cut into) runs only after its job's more() said there was time, one between two
+        -- askings; once more() says no, that job asks and does nothing more; and a load, which cannot be cut, is the first
+        -- of Travel's work in its frame, whichever job did the rest.
         local G, loads = T.Game, {}
         local load, inflate, worked = G.LoadAddOn, G.Inflate, T.Worked
-        local slice, broken
+        local frame, running, broken
         local function unit(kind)
-            if not slice then return end
-            if slice.refused then broken = broken or kind .. " after more() said no" end
-            slice.units = slice.units + 1
-            if slice.units > 1 then broken = broken or "two units between askings: " .. kind end
+            if not running then return end
+            if running.refused then broken = broken or kind .. " after more() said no" end
+            running.units = running.units + 1
+            if running.units > 1 then broken = broken or "two units between askings: " .. kind end
         end
-        function T.Worked() if slice then slice.worked = true end return worked() end
+        function T.Worked(...) if frame then frame.worked = true end return worked(...) end
         function G.LoadAddOn(...)
-            if slice and slice.worked then broken = broken or "a load after other work of its slice" end
+            if frame and frame.worked then broken = broken or "a load after other work of its frame" end
             unit("a load")
             local t = PY_CPU_MS()
             local ok = load(...)
@@ -928,25 +934,45 @@ def test_slices_paced():
         function G.Inflate(...) unit("an inflate") return inflate(...) end
         local function node(id) local n = D.nodes[id] return {c=n.c, x=n.x, y=n.y, z=n.z} end
         local allH = function(id) local n = D.nodes[id] return n and (n.side == "H" or n.side == "B") end
-        local job = T.Plan(node(72), node(11), allH, {run=14, swim=4.72}, {}, "Horde")
-        local worst, done = 0
-        repeat
-            local s0 = PY_CPU_MS()
-            local dl = s0 + WC.SLICE
-            slice = { units = 0 }
-            done = job.Step(function()
-                if slice.refused then broken = broken or "asked again after more() said no" end
-                local yes = PY_CPU_MS() < dl
-                slice.units, slice.refused = 0, not yes
+        -- a plan as its caller steps it (Arrow.lua's background(), Route.lua's run): a coroutine resumed once a turn,
+        -- its more() the turn's deadline
+        local plans = {}
+        local function queue(label, from, to, urgent, combat)
+            local p, stop = { label = label }
+            local function more()
+                if p.refused then broken = broken or label .. " asked again after more() said no" end
+                local yes = debugprofilestop() < stop
+                p.units, p.refused = 0, not yes
                 return yes
+            end
+            local co = coroutine.create(function()
+                local job = T.Plan(from, to, allH, {run=14, swim=4.72}, {}, "Horde")
+                while not job.Step(more) do coroutine.yield() end
+                p.job = job
             end)
-            slice = nil
-            worst = math.max(worst, PY_CPU_MS() - s0)
-        until done
-        assert(job.legs, "Silithus to Undercity: " .. tostring(job.reason))
+            WC.Background(function(deadline)
+                stop, running, p.units, p.refused = deadline, p, 0, false
+                local ok, err = coroutine.resume(co)
+                running = nil
+                assert(ok, err)
+                return coroutine.status(co) == "dead"
+            end, nil, urgent, combat)
+            plans[#plans + 1] = p
+        end
+        queue("the arrow's search", node(72), node(11), true, true)
+        queue("a route's quote", node(23), node(22))
+        local runner, frames = WC.Kept("Background").runner, 0
+        while runner:IsShown() do
+            frame, frames = {}, frames + 1
+            runner.OnUpdate(runner)
+            frame = nil
+            assert(frames < 1e6, "the plans never finished")
+        end
+        for _, p in ipairs(plans) do assert(p.job and p.job.legs, p.label .. ": " .. tostring(p.job and p.job.reason)) end
         assert(not broken, "paced wrong: " .. tostring(broken))
         table.sort(loads)
-        print(string.format("ok   slices paced: worst %.2f ms; %d loads, the slowest %.2f ms", worst, #loads, loads[#loads] or 0))
+        print(string.format("ok   slices paced: two plans in %d frames; %d loads, the slowest %.2f ms", frames, #loads,
+            loads[#loads] or 0))
     """)
 
 

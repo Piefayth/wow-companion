@@ -188,7 +188,8 @@ pub fn lua_runtime() -> Result<Lua> {
 /// Create a Lua 5.1 runtime with `TravelData.lua`, `Travel.lua`, and `Walk.lua` loaded.
 pub fn walker(checkout: &Path, addon_root: Option<&Path>) -> Result<Lua> {
     let lua = lua_runtime()?;
-    lua.load("WC = {}").exec()?;
+    // (no runner: no slice of Background's, each caller its own deadline)
+    lua.load("WC = {} function WC.Slice() end").exec()?;
     let tdir = checkout.join("addon").join("WowCompanion_Travel");
     for name in ["TravelData", "Travel", "Walk"] {
         let p = tdir.join(format!("{name}.lua"));

@@ -9,8 +9,13 @@ use std::time::Instant;
 
 use crate::places;
 
-/// The game's slice of a frame for background work: `WC.WorkStats`' budget, the 8 ms the walk's steps are cut to.
-pub const SLICE_MS: f64 = 8.0;
+/// The game's slice of a frame for background work, the ms the walk's steps are cut to: `WC.SLICE`, read from the
+/// `Background.lua` of `addon` (its owner).
+pub fn slice_ms(addon: &Path) -> Result<f64> {
+    let src = std::fs::read_to_string(addon.join("WowCompanion/Background.lua"))?;
+    let line = src.lines().find_map(|l| l.strip_prefix("WC.SLICE = ")).ok_or_else(|| anyhow::anyhow!("Background.lua sets no WC.SLICE"))?;
+    Ok(line.trim().parse()?)
+}
 
 #[derive(Default, Debug, Clone)]
 pub struct Cost {
@@ -48,7 +53,9 @@ pub struct Ops {
 /// in `addon` as the game loads them, each part's load and each piece's inflate timed (wall clock).
 pub fn runtime(addon: &Path) -> Result<(Lua, Arc<Mutex<Ops>>)> {
     let lua = places::lua_runtime()?;
-    lua.load("WC = { Travel = {} } InCombatLockdown = function() return false end").exec()?;
+    // Background's slice (WC.Slice), each step's own: walk() runs every step as a slice of its own
+    lua.load("WC = { Travel = {} } InCombatLockdown = function() return false end function WC.Slice() return SLICE_START end")
+        .exec()?;
     // every coroutine sampled every SAMPLE instructions while a step runs past its slice: where work that is not cut
     // runs (PAST[where] = samples)
     lua.load(
@@ -127,8 +134,8 @@ pub fn runtime(addon: &Path) -> Result<(Lua, Arc<Mutex<Ops>>)> {
 }
 
 /// One walk on map `c` from (ax, ay, az) to (bx, by, bz) in `lua` (Walk.lua's T.WalkFrom, the level policy), each step
-/// cut at SLICE_MS of wall clock as the game cuts it.
-pub fn walk(lua: &Lua, ops: &Arc<Mutex<Ops>>, c: u32, from: (f64, f64, f64), to: (f64, f64, f64)) -> Result<Cost> {
+/// a slice of its own (Background's) cut at `slice` ms of wall clock as the game cuts it.
+pub fn walk(lua: &Lua, ops: &Arc<Mutex<Ops>>, slice: f64, c: u32, from: (f64, f64, f64), to: (f64, f64, f64)) -> Result<Cost> {
     *ops.lock().unwrap() = Ops::default();
     let run: Function = lua
         .load(
@@ -140,9 +147,9 @@ pub fn walk(lua: &Lua, ops: &Arc<Mutex<Ops>>, c: u32, from: (f64, f64, f64), to:
                 while true do
                     local t0 = CLOCK_MS()
                     local stop = t0 + slice
-                    PAST_AT = stop + slice
+                    SLICE_START, PAST_AT = t0, stop + slice
                     local done = job.Step(function() return CLOCK_MS() < stop end)
-                    PAST_AT = math.huge
+                    SLICE_START, PAST_AT = nil, math.huge
                     local dt = CLOCK_MS() - t0
                     steps, total = steps + 1, total + dt
                     if dt > worst then worst = dt end
@@ -154,7 +161,7 @@ pub fn walk(lua: &Lua, ops: &Arc<Mutex<Ops>>, c: u32, from: (f64, f64, f64), to:
         )
         .eval()?;
     let (seconds, reason, steps, worst, total): (Option<f64>, Option<String>, usize, f64, f64) =
-        run.call((c, from.0, from.1, from.2, to.0, to.1, to.2, SLICE_MS))?;
+        run.call((c, from.0, from.1, from.2, to.0, to.1, to.2, slice))?;
     let mut past: Vec<(String, usize)> = lua.globals().get::<Table>("PAST")?.pairs::<String, usize>().collect::<mlua::Result<_>>()?;
     past.sort_by(|a, b| b.1.cmp(&a.1));
     lua.gc_collect()?;

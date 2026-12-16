@@ -84,7 +84,6 @@ from harness_arrow import ARROW, game, moving_cold_start, shipped_mesh  # noqa: 
 # where the player stands and the corridor's point (Locate, Steer) as below
 WALK_STAND_IN = r"""
 WALK_MODE, FROM_Z = "none", {}
-function WC.Travel.Turn(step, ...) return step(...) end
 function WC.Travel.Worked() end
 function WC.Travel.Approach(p) return function() return true,p[2] end end
 function WC.Travel.Walk(from, to, speeds)
@@ -2337,6 +2336,7 @@ def loader():
     import plan_replay as replay
 
     lua = replay.runtime(60)
+    lua.execute("RUNNER = Made[#Made]")
     lua.execute(Path(replay.ADDON, "Harvest_Checklist", "Sources.lua").read_bytes())
     lua.execute("""
         local T=WC.Travel
@@ -2351,15 +2351,16 @@ def loader():
         end
         local hold={}
         local function position() return 1707.59,-4295.71,nil,1 end
-        local function more() return true end
-        local left,right=T.Footing(hold,nil,position),T.Footing({},nil,position)
-        local frames=0
-        repeat
-            frames=frames+1
-            WC.WorkStats.active=frames
-            local done=left(more)
-            if not done then right(more) end
-        until done
+        -- two readers of the same map, each a job of Background's, served in the same frames
+        local done={}
+        for i,read in ipairs({T.Footing(hold,nil,position),T.Footing({},nil,position)}) do
+            WC.Background(function(stop)
+                done[i]=read(function() return debugprofilestop()<stop end)
+                return done[i]
+            end)
+        end
+        while RUNNER:IsShown() do RUNNER:OnUpdate(1/60) NEXT_FRAME() end
+        assert(done[1] and done[2], "a reader never finished")
         local at=T.Locate(1,1707.59,-4295.71,30.9)
         assert(at and at.p)
         for _,n in pairs(calls) do assert(n==1, "a package loaded again") end
@@ -2367,7 +2368,6 @@ def loader():
         assert(A.loc and A.stage=="ready")
         A.stage,A.b="fail",nil
         assert(T.Mesh.adt(1,T.Maps[1],at.a,hold,true)=="fail")
-        WC.WorkStats.active=nil
         local checks=0
         C_AddOns.IsAddOnLoadable=function(id,character,demandLoaded)
             assert(character==UnitGUID("player") and demandLoaded==true)
@@ -2389,11 +2389,7 @@ def loader():
         assert(S.HasGround(11))
         local refused=0
         T.Game.LoadAddOn=function() refused=refused+1 return false,"DISABLED" end
-        for i=1,50 do
-            WC.WorkStats.active=i
-            assert(T.WalkMaps(11)==nil, "a refused map answered as loading")
-        end
-        WC.WorkStats.active=nil
+        for i=1,50 do assert(T.WalkMaps(11)==nil, "a refused map answered as loading") end
         assert(refused==1 and select(2,T.Locate(11,0,0))=="no map", "a refused map asked again")
         assert(not T.HasWalkMaps(9) and not T.HasWalkMaps(11) and T.HasWalkMaps(10), "two answers to whether a map is there")
         assert(not S.HasGround(11) and not S.HasGround(12) and S.HasGround(10))

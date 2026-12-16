@@ -625,18 +625,12 @@ end
 
 -- Each surface is an independent observation in world yards. Never mix a
 -- height from one observation with the coordinates of another.
--- a job its caller steps: each Step one turn of Travel's (T.Turn)
-local function turned(job)
-	local step = job.Step
-	function job.Step(more) return T.Turn(step, more) end
-	return job
-end
 function T.Plan(from,to,knows,speeds,kept,side,jumps,trace,clock)
 	local surfaces = to.surfaces
 	local function plan(p)
 		return decked(from,p,knows,speeds,kept,side,jumps,trace,clock)
 	end
-	if not surfaces then return turned(plan(to)) end
+	if not surfaces then return plan(to) end
 	kept = kept or {}
 	local job, i, current, best = {}, 1
 	function job.Step(more)
@@ -672,5 +666,5 @@ function T.Plan(from,to,knows,speeds,kept,side,jumps,trace,clock)
 		else job.reason = job.reason or T.UNKNOWN_FLOOR end
 		return true
 	end
-	return turned(job)
+	return job
 end

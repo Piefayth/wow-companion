@@ -618,7 +618,7 @@ fn walkmaps_shipped_repack_and_read() {
             continue;
         }
         let lua = places::lua_runtime().unwrap();
-        lua.load("WC = { Travel = {} } InCombatLockdown = function() return false end")
+        lua.load("WC = { Travel = {} } function WC.Slice() end InCombatLockdown = function() return false end")
             .exec()
             .unwrap();
         let walk_src = std::fs::read(addon.join("WowCompanion_Travel/Walk.lua")).unwrap();

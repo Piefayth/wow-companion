@@ -216,8 +216,9 @@ fn main() -> Result<()> {
             let root = env::checkout_root()?;
             let addon = dir.unwrap_or_else(|| root.join("addon"));
             let (lua, ops) = cost::runtime(&addon)?;
+            let slice = cost::slice_ms(&addon)?;
             for w in coords.chunks_exact(6) {
-                let c = cost::walk(&lua, &ops, map_id, (w[0], w[1], w[2]), (w[3], w[4], w[5]))?;
+                let c = cost::walk(&lua, &ops, slice, map_id, (w[0], w[1], w[2]), (w[3], w[4], w[5]))?;
                 println!(
                     "{} {} -> {} {}: {} ({} steps, worst {:.1} ms, all {:.0} ms); {} loads ({:.1} MB, {:.0} ms, worst {:.1} ms), {} inflates ({:.0} ms, worst {:.1} ms); Lua heap {:.1} MB",
                     w[0], w[1], w[3], w[4],

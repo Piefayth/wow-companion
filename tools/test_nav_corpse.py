@@ -127,7 +127,6 @@ C_Spell = {
 -- Straight-line walking stand-in over real TravelData + Travel + Plan
 local here = {}
 function SETUP_WALK_STAND_IN()
-	function WC.Travel.Turn(step, ...) return step(...) end
 	function WC.Travel.Worked() end
 	function WC.Travel.Approach(p) return function() return true, p[2] end end
 	function WC.Travel.Walk(from, to, speeds)
