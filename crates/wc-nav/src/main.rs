@@ -296,6 +296,24 @@ fn overlap_report(m: &mesh::Mesh) {
         }
     }
     println!("{reflex} polygons not convex");
+    // what the kept detail meshes hold: their own vertices again, the extra samples (and how many lie on whole cells),
+    // and their triangles
+    let (mut own, mut extra, mut whole, mut tris, mut kept) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    for a in &m.adts {
+        for i in 0..a.m {
+            if !a.keeps[i] {
+                continue;
+            }
+            kept += 1;
+            let (v, t) = a.detail_slice(i);
+            let n = a.count[i].min(v.len());
+            own += n;
+            extra += v.len() - n;
+            whole += v[n..].iter().filter(|p| p[0].fract() == 0.0 && p[2].fract() == 0.0).count();
+            tris += t.len();
+        }
+    }
+    println!("{kept} detail meshes kept: {own} own vertices again, {extra} samples ({whole} on whole cells), {tris} triangles");
     let over = mesh::overlapping(&m.adts, &m.offset).iter().filter(|&&o| o).count();
     println!("{} polygons, {over} overlapping another; {} pairs: {cross} across an ADT border, {water} with water, {bent} with a polygon not convex", total, pairs.len());
     println!("height ranges apart (voxels) -> pairs: {gaps:?} (0: ranges meet; 8: within a body; 16: within two; 1000: more)");
