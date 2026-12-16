@@ -10,9 +10,14 @@ companion cannot switch to this version with `restart`.
    companion tray menu or run `wow-companion stop`.
 2. Remove `%LOCALAPPDATA%\wow-companion\restart.request` if present. Delete
    `Interface\AddOns\WowCompanion_Mailbox\Mail.lua` in the Forever game folder.
+   In `Interface\AddOns\WowCompanion_Link\Signals`, remove `g0-001.wav` through
+   `g0-512.wav` if present. Setup recreates missing bells empty. Leftover sounds
+   can consume message slots if you log in before the companion starts.
    Keep your game saves. Keep `inbox.json` and `ledger.json` for account-bound mail.
 3. Unzip this release, run its `wow-companion-setup.exe` and choose **Save and install**.
    Wait for installation to finish. It creates a fresh `Mail.lua` only when the file is missing.
+   If you use **Start with Windows** and changed folders, turn that option off
+   and back on in the new Setup. Verify the displayed path uses the new folder.
 4. Choose **Start now** or run `wow-companion start`, then launch WoW.
 
 If you are upgrading directly from v0.6.4, the older journals and Link save also

@@ -104,7 +104,7 @@ The PC side:
 - `src/usage.rs`: periodic context and account-quota usage snapshots sent to the chat footer
 - `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
 - `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
-- `src/voice_events.rs`: the voice loop's events turned into jobs and messages, never waiting on a request
+- `src/voice_events.rs`: the clip worker pairs releases and results in order and submits gathered speech
 - `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/python.rs` maps typed player requests to guarded scripts.
 - `src/compendium.rs` reads the bundled records and searches their names in process
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
@@ -114,7 +114,7 @@ The PC side:
 - `src/stream/` holds activity, growing chat and panel drafts for each stable conversation ID, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
-- `src/jobs.rs`: a request's words while its clips gather (the pad's calls take no ledger or conversation lock), its ID and who it is from (`Sender`); once gathered the ledger owns it
+- `src/jobs.rs` holds words, clip counts and release times until a request enters the ledger
 - `src/savedvars.rs`: the game's save files read as values
 - `src/game.rs`: whether the game runs (its process, the clients open) and when it last wrote a file
 - `src/requests.rs`: the game's commands (cancel, send now, start over, compact, ask, video, the settings page's), a look resumed after a reload, a committed reply delivered, `think`
@@ -145,7 +145,7 @@ The PC side:
 - `src/harvest.rs` copies closed journal chunks off the save. Opt-in sharing uploads unsent chunks for the selected install.
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
-- `src/audit.rs`: audit.log, one line per thing that happened to a request
+- `src/audit.rs` owns the background writer for audit.log and timing.log
 - `src/crash.rs`: crash.log; a request ended failed (a panic's too); a crash said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
 - `src/strip.rs` samples the live read position in the background and decodes full strips on request.
@@ -462,7 +462,8 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   Keep the companion and addons on the same protocol. Takeover rejects nonempty
   Mail without the publication header or ahead of the journal. For the first
   upgrade follow **Update** in README.md. Stop after a clean game exit, remove
-  the old Mail.lua, install, start the watcher and then launch WoW.
+  the old Mail.lua and set 0 bells, then install. Refresh Start with Windows
+  if the folder changed. Start the watcher and then launch WoW.
 - **SavedVariables** supply character, bars, chords, macros, spellbook, reach, steps
   run, addon errors and channel counts. A pending `look` resumes after the requested reload.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
@@ -519,8 +520,9 @@ what changed and where to read each section. Claude Code compacts at 20% of its 
 earlier in the background while idle. The agent's answer is optional `panel`, `say` and
 `steps`, the shapes the addon dispatches (chat, macro, reload, bar, lua, module, panel…), sent
 as one batch; what the player presses is the panel's (its actions, a reload's Reload UI). Requests run off the voice loop. **The voice loop
-must never wait on anything a request can hold** (a session's lock, a send): it reads the pad,
-so a wait there is a dead controller; locks, sends and lookups go on the request's own thread.
+must never wait on anything a request can hold**. The pad publishes events to the clip
+worker over an unbounded channel. File writes, model loading, clip gathering, session
+lookups and ledger admission all run off the pad thread.
 The agent must never wait for the player inside a turn (drafts are read-only):
 waiting goes to a detached process.
 

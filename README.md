@@ -40,9 +40,14 @@ will leave messages stuck.
    so it saves them. Quit the old companion from its tray icon or run `wow-companion stop`.
 2. Once stopped, remove `%LOCALAPPDATA%\wow-companion\restart.request` if present.
    In the Forever game folder delete `Interface\AddOns\WowCompanion_Mailbox\Mail.lua`.
+   In `Interface\AddOns\WowCompanion_Link\Signals`, remove the bell files
+   `g0-001.wav` through `g0-512.wav` if present. Setup recreates missing bells
+   empty. A leftover sound can use up a message slot before the companion starts.
    Keep your SavedVariables and the companion's `inbox.json` and `ledger.json`.
 3. Unzip the new release. In its `wow-companion-setup.exe`, choose **Save and install**
    and wait for success. This creates an empty mailbox for the companion to rebuild.
+   If you moved to a new folder and use **Start with Windows**, turn it off
+   and back on in the new Setup. Check that the path shown points to the new folder.
 4. Choose **Start now** (or run `wow-companion start`) to start the watcher, then
    launch WoW. The watcher starts the companion as the game opens.
 
