@@ -6,9 +6,15 @@ import sys
 
 def check(row):
     name = row["name"]
-    if name.startswith("passage-") or name in ("pier-lip", "pier-return", "harbor"):
-        assert row["visible"] and row["result"] == "near", row["result"]
+    if name.startswith(("passage-", "coast-")) or name in (
+        "pier-lip", "pier-return", "harbor", "lift", "org-to-bluff", "capitals",
+        "ragefire", "gnomeregan", "to-flight", "t303-2-1", "ferry-mounted",
+    ):
+        expected = "entrance" if name in ("gnomeregan", "ragefire") else "near"
+        assert row["visible"] and row["result"] == expected, row["result"]
         assert not (row["gaps"] or row["stale"] or row["noLine"]), row["issues"]
+        if name in ("t303-2-1", "ferry-mounted"):
+            assert row["choice"] == "slower declined", row["choice"]
         if name == "harbor":
             assert row["taken"] == ["ride"], row["taken"]
     if name in ("gossip-474771", "gossip-448445"):
@@ -19,7 +25,7 @@ def check(row):
             for field in ("oldPrice", "newPrice", "oldBearing", "newBearing"):
                 assert isinstance(change.get(field), (int, float)), change
     if name == "lift":
-        assert row["taken"] == ["lift"] and row["result"] == "near" and not row["gaps"], row["issues"]
+        assert row["taken"] == ["lift"], row["taken"]
     if name == "gossip-455805":
         # No measured height or entry into the surveyed strip on these stacked floors.
         assert all(p["issue"] == "Need your floor" for p in row["observations"][-12:]), name

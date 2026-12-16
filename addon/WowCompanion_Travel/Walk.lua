@@ -1094,9 +1094,29 @@ local function segDist2(px, py, ax, ay, bx, by)
 	local dx, dy = ax + ex * t - px, ay + ey * t - py
 	return dx * dx + dy * dy, t
 end
--- from polygon from of map c at x0, y0 toward x, y: breadth first through the portals within the circle on the move
--- (its middle, half its length), until polygon to, or without to the first polygon holding the point -> into VIS the
--- polygons from from to it, how many; nil when none is reached
+-- Rays and portal walks must agree at a shared vertex. Allow the same
+-- world-to-cell roundoff (1e-6 cells, squared) on each edge.
+local ON2 = 1e-12
+local function exitEdge(A,p,sx,sz,fx,fz)
+	local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
+	-- where the line leaves the polygon: of the edges whose outside its end is in, the crossing nearest its start
+	-- (each edge's side: at most 0 inside, Recast's winding); none: it ends inside
+	local out, jo = 1, nil
+	for j = 1, n do
+		local a, b = pv[e + j], pv[e + j % n + 1]
+		local ex, ez = vx[b] - vx[a], vz[b] - vz[a]
+		local ne = ex * (fz - vz[a]) - ez * (fx - vx[a])
+		if ne > 0 and ne * ne > ON2 * (ex * ex + ez * ez) then
+			local ns = ex * (sz - vz[a]) - ez * (sx - vx[a])
+			local f = ns < 0 and ns / (ns - ne) or 0
+			if f < out then out, jo = f, j end
+		end
+	end
+	return jo,out
+end
+
+-- Search portals intersecting the movement disk. VIS holds the path to
+-- the requested polygon, or the first polygon containing the endpoint.
 local QK, QP, VIS = {}, {}, {}
 local function moveAlong(c, from, x0, y0, x, y, to, slack)
 	local cx, cy = (x0 + x) / 2, (y0 + y) / 2
@@ -1109,7 +1129,11 @@ local function moveAlong(c, from, x0, y0, x, y, to, slack)
 		head = head + 1
 		local key = QK[i]
 		local A, p = polyAt(c, key)
-		if key == to or not to and A and holds(A, p, (y - A.y0) / CS, (x - A.x0) / CS) then found = i break end
+		if key == to then found = i break end
+		if not to and A then
+			local px,pz = (y-A.y0)/CS,(x-A.x0)/CS
+			if not exitEdge(A,p,px,pz,px,pz) then found = i break end
+		end
 		for k = 0, A and around(c, A, p) - 1 or -1 do
 			local nk = NB[5 * k + 1]
 			local seen = false
@@ -1153,18 +1177,8 @@ function T.Locate(c, x, y, z, was, ze)
 				was.x, was.y = x, y
 				return was
 			end
-			-- moved along the surface from where it was last located, across the portals the move crosses (an edge, or a seam into the
-			-- ADT beyond), to the first polygon holding the point: the walk's corridor moves the same way (T.Steer). (Any
-			-- neighbour holding the point, polygons over each other at a vertex three share put the player on one the move
-			-- never crossed into, and the corridor, moved as Detour's is, could not follow them there: planned again,
-			-- Silithus, tools/arrow_follow.py --busy, 2026-12-10)
-			local fromKey = was.a * 65536 + was.p
-			local n = moveAlong(c, fromKey, was.x, was.y, x, y)
-			if not n then n = moveAlong(c, fromKey, was.x, was.y, x, y, nil, 0.5) end
-			if n then
-				local key = VIS[n]
-				return { c = c, dataset = dataset, a = floor(key / 65536), p = key % 65536, x = x, y = y }
-			end
+			local nextAt = T.Advance(was,x,y)
+			if nextAt then return nextAt end
 			-- left by an edge no portal crosses, with no height given: at was's height where it left it (taken as the only
 			-- polygon holding the point, the ground under the Orgrimmar gate's deck stood the player there whenever they
 			-- brushed its parapet, and the arrow sent them along the ground, 2026-12-10)
@@ -1828,10 +1842,9 @@ end
 -- The simple stupid funnel: the corners ({ x, y, z }) from start to end through the portals pre[1..] (each { left,
 -- right }) and then items[i0..i1] (each { "P", left, right, ... }; their ends { x, y, z }), into out; with marks, each
 -- corner's portal's index in items at the corner's own; with stop (x to y to a path index), none past the first corner
--- it holds that is not the start itself (MIN_TARGET2 its square distance). Nothing is made: the corners are the portals'
+-- it holds that is not the start itself. Nothing is made: the corners are the portals'
 -- own ends.
 -- -> the index in items of the last corner's portal (i0 - 1 - #pre: none), and stop's index when it stopped
-local MIN_TARGET2 = 0.01 ^ 2 -- (yards: Detour's findCorners prunes corners this near the start, MIN_TARGET_DIST)
 local F_FROM, F_TO = { 0, 0 }, { 0, 0 }
 local function tri(ax, ay, bx, by, cx, cy) return (cx - ax) * (by - ay) - (bx - ax) * (cy - ay) end
 local function funnel(sx, sy, ex, ey, items, i0, i1, out, pace, marks, pre, stop)
@@ -1878,7 +1891,7 @@ local function funnel(sx, sy, ex, ey, items, i0, i1, out, pace, marks, pre, stop
 			if marks then marks[#out] = ai end
 			local s = stop and stop[corner[1]]
 			s = s and s[corner[2]]
-			if s and (corner[1] - sx) ^ 2 + (corner[2] - sy) ^ 2 > MIN_TARGET2 then return ai, s end
+			if s and (corner[1] ~= sx or corner[2] ~= sy) then return ai, s end
 			apex, left, right, li, ri = corner, corner, corner, ai, ai
 			i = ai + 1
 		else
@@ -2568,9 +2581,6 @@ end
 -- polygon, at's first), at most RES of them, as raycast's path. Only ADTs read already (a frame's read): one not read
 -- is no sight. Nothing is made.
 local seen = {} -- the polygons of a run of crossings that made no way along the line (through a vertex several share)
--- (a point counts as on an edge's line within 1e-6 cells of it (ON2 its square): the rounding of world points carried through cells, far
--- under the mesh's own cell, so that a line along a wall, from a corner of it to the next, stays on the mesh)
-local ON2 = 1e-12
 local RES = 32 -- polygons a ray's path holds (Detour's optimizePathVisibility and optimizePathTopology: MAX_RES)
 function T.Sight(c, at, x, y, tx, ty, res)
 	if at.c ~= c or at.dataset ~= T.Dataset(c) then return false, 0 end
@@ -2583,20 +2593,8 @@ function T.Sight(c, at, x, y, tx, ty, res)
 	while true do
 		local sx, sz = (y - A.y0) / CS, (x - A.x0) / CS
 		local fx, fz = (ty - A.y0) / CS, (tx - A.x0) / CS
-		local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
-		-- where the line leaves the polygon: of the edges whose outside its end is in, the crossing nearest its start
-		-- (each edge's side: at most 0 inside, Recast's winding); none: it ends inside
-		local out, jo = 1, nil
-		for j = 1, n do
-			local a, b = pv[e + j], pv[e + j % n + 1]
-			local ex, ez = vx[b] - vx[a], vz[b] - vz[a]
-			local ne = ex * (fz - vz[a]) - ez * (fx - vx[a])
-			if ne > 0 and ne * ne > ON2 * (ex * ex + ez * ez) then
-				local ns = ex * (sz - vz[a]) - ez * (sx - vx[a])
-				local f = ns < 0 and ns / (ns - ne) or 0
-				if f < out then out, jo = f, j end
-			end
-		end
+		local e = (p - 1) * NVP
+		local jo,out = exitEdge(A,p,sx,sz,fx,fz)
 		if not jo then return true, 1, A.key, p end
 		local dx, dz = fx - sx, fz - sz
 		neighbours(A, p)
@@ -2837,7 +2835,7 @@ local function corners(C, x, y)
 	if not pre then return nil end
 	clear(CORNERS)
 	local _, pk = funnel(x, y, fx, fy, items, i0, j - 1, CORNERS, always, nil, pre, C.corner[j])
-	while CORNERS[1] and (CORNERS[1][1] - x) ^ 2 + (CORNERS[1][2] - y) ^ 2 <= MIN_TARGET2 do table.remove(CORNERS, 1) end
+	while CORNERS[1] and CORNERS[1][1] == x and CORNERS[1][2] == y do table.remove(CORNERS, 1) end
 	return fx, fy, j, C.at[j], pk, i0
 end
 
@@ -2859,19 +2857,22 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 	if not at or not at.a or not at.p or at.c ~= a.c or at.dataset ~= T.Dataset(a.c) then return false end
 	local A, p = polyAt(at.c, at.a*65536+at.p)
 	if not A then return false end
-	local inside,h = holds(A,p,(at.y-A.y0)/CS,(at.x-A.x0)/CS)
-	return inside and compatible(h,floorZ),floorZ,t
+	return holding(A,at.x,at.y,locCand,floorZ,nil,p)>0,floorZ,t
 end
 
--- The surveyed strip joins the outgoing walk at its first contact. Follow
--- portals from that contact across any distance travelled past the lip.
-function T.PassageExit(start,x,y)
-	if start.dataset ~= T.Dataset(start.c) then return end
-	local n = moveAlong(start.c,start.a*65536+start.p,start.x,start.y,x,y)
-	if n then
-		local key = VIS[n]
-		return {c=start.c,dataset=start.dataset,a=floor(key/65536),p=key%65536,x=x,y=y}
+-- A clear ray establishes the exact polygon at a shared vertex. Between
+-- sparse observations, follow connected portals around any intervening bend.
+function T.Advance(start,x,y)
+	local c = start.c
+	if start.off or start.dataset ~= T.Dataset(c) then return end
+	local open,_,a,p = T.Sight(c,start,start.x,start.y,x,y)
+	if not open then
+		local from = start.a*65536+start.p
+		local n = moveAlong(c,from,start.x,start.y,x,y) or moveAlong(c,from,start.x,start.y,x,y,nil,0.5)
+		if not n then return end
+		a,p = floor(VIS[n]/65536),VIS[n]%65536
 	end
+	return {c=c,dataset=start.dataset,a=a,p=p,x=x,y=y}
 end
 
 -- A cached walk can serve several plans. Each follower owns its moving front.

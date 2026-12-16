@@ -818,7 +818,7 @@ local function locate(a, c, x, y)
 		w.inside = c == b.c and inside
 		if w.inside and t == b.stop-1 then
 			local nextWay = w.outgoing
-			local exit = T.PassageExit(nextWay.walk.startpoint,x,y)
+			local exit = T.Advance(nextWay.walk.startpoint,x,y)
 			if exit and target(nextWay,x,y,exit) then
 				a.at,a.why = exit,nil
 				nextWay.moved = w.moved

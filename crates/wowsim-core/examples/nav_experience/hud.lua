@@ -150,25 +150,24 @@ function move(x,y,run)
             return x,y
         end
     end
-    crossing=nil
     if not at or at.off then return nil,nil,"no contact" end
     local open,t,a,b=T.Sight(p.cont,at,p.north,p.west,x,y)
     if not open then
-        -- Project the attempted endpoint onto the wall. Only accept motion on a clear ray.
-        local q=T.Locate(p.cont,x,y,nil,at)
-        if q and not q.off then
-            -- Sight can stop at a shore or at a shared vertex. Require an exact
-            -- Locate contact and full horizontal coverage by the two rays.
+        -- Require a connected surface as well as full ray coverage at a shore or vertex.
+        local q=T.Advance(at,x,y)
+        if q then
             local _,reverse=T.Sight(p.cont,q,x,y,p.north,p.west)
             if reverse+t>=1 then a,b=q.a,q.p end
         end
         if not a then
+            q=T.Locate(p.cont,x,y,nil,at)
             if q and q.off then x,y=q.x,q.y
             else x,y=p.north+t*(x-p.north),p.west+t*(y-p.west) end
             open,t,a,b=T.Sight(p.cont,at,p.north,p.west,x,y)
             if not open or x==p.north and y==p.west then return nil,nil,"ray stopped" end
         end
     end
+    crossing=nil
     at={c=p.cont,dataset=at.dataset,a=a,p=b,x=x,y=y}
     p.north,p.west,p.z,p.ze=x,y,nil,nil
     return x,y
