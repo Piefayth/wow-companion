@@ -1261,6 +1261,7 @@ function Store.onRecord(rec, time, character)
 	Store.dirty("record", key, e, rec.kind, time)
 end
 
+local workLoaders = {}
 local STAGE_ORDER = {
 	identity = 1, journal = 2, claims = 3, travel = 4, model = 5,
 	index = 6, matches = 7, ways = 8, places = 9, zones = 10,
@@ -1277,6 +1278,9 @@ function L.reader(key, definition)
 	reader.key = key
 	reader.order = STAGE_ORDER[key] or 99
 	table.sort(L.R, function(a, b) return (a.order or 99) < (b.order or 99) end)
+	local w = {}
+	for i = 1, #L.R do if L.R[i].work then w[#w + 1] = L.R[i] end end
+	workLoaders = w
 end
 function Store.registerLoader(key, definition) return L.reader(key, definition) end
 function Store.journalProgress() return L.journal.progress() end
@@ -1304,7 +1308,7 @@ local function needsClaims(ent)
 end
 L.reader("claims", { words = "Checking map coverage",
 	forPlace = needsClaims,
-	pending = function(ent) return C.Ready() and needsClaims(ent) and not Store.mapsReady() and not Store.claimsFailed() end,
+	pending = function(ent) return not Store.mapsReady() and C.Ready() and needsClaims(ent) and not Store.claimsFailed() end,
 	progress = function()
 		local c = Store.claims
 		if not c then return 0, 1 end
@@ -1319,7 +1323,7 @@ L.reader("claims", { words = "Checking map coverage",
 -- and flight nodes' names wait on them; loaded as background work, out of a fight, never in a draw
 L.reader("travel", { words = "Reading the travel tables",
 	forPlace = function(ent) return ent.place.set == "zone" or ent.place.kind == "thing" end,
-	pending = function(ent) return (ent.place.set == "zone" or ent.place.kind == "thing") and C.Sources.TravelWaits() end,
+	pending = function(ent) return C.Sources.TravelWaits() and (ent.place.set == "zone" or ent.place.kind == "thing") end,
 	progress = function() return 0, 0 end,
 	work = function(ent)
 		local place = ent.place
@@ -1398,7 +1402,8 @@ function Store.mount(notify,stage,foreground)
 		if not ent then W.wait = nil; return nil end
 		local firstIdx
 		for i = 1, #L.R do
-			if L.R[i].pending(ent, W) then firstIdx = i; break end
+			local r = L.R[i]
+			if (not r.forPlace or r.forPlace(ent, W)) and r.pending(ent, W) then firstIdx = i; break end
 		end
 		if not firstIdx then
 			W.wait = nil
@@ -2160,18 +2165,21 @@ do
 		end)
 		return not pending
 	end)
+	local function searchDue(s) return s.job and (s~=FX or visible(home)) end
 	function Store.search()
-		if FX.eachSearch(function(s) return s.job and (s~=FX or visible(home)) end) then return search() end
+		if FX.eachSearch(searchDue) then return search() end
 	end
 	local foreground = task("viewport",0,function(n)
 		if not visible() then return true end
 		Store.frameNo = WC.WorkStats.frames
+		local w = workLoaders
 		for reader in pairs(readers) do
 			local top = reader.place
 			if reader.foreground and top then
-				for _,r in ipairs(L.R) do
+				for i = 1, #w do
 					if spent() then break end
-					if r.work and r.pending(top,reader) and r.work(top) then Store.dirty("list") end
+					local r = w[i]
+					if r.pending(top,reader) and r.work(top) then Store.dirty("list") end
 				end
 				reader.foreground()
 			end
@@ -2313,18 +2321,21 @@ do
 	end,visible)
 	FX.subscribe(Store.search)
 	function Store.wake()
-		if not C.Ready() then C.Read(); claimState() end
+		local ready = C.Ready()
+		if not ready then C.Read(); claimState(); ready = C.Ready() end
 		if visible() then foreground() end
 		Store.search()
 		currentMap()
 		if FX.searching() and not FX.isNamesDone() then index() end
-		if C.Ready() then
+		if ready then
 			local known = Store.known()
 			if not known and not (Store.claims and Store.claims.failed) then claims() end
-			local ready = known and Store.claimsPlaced()
-			if ready and Store.during and not Store.during.warmed then prewarmZone() end
-			if FX.needsWork() then index() end
-			if visible(needsCounts) and ready and (not FX.isZonesCaught() or not FX.counted()) then counts() end
+			if known then
+				local d = Store.during
+				if d and not d.warmed and Store.claimsPlaced() then prewarmZone() end
+				if FX.needsWork() then index() end
+				if (not FX.isZonesCaught() or not FX.counted()) and visible(needsCounts) and Store.claimsPlaced() then counts() end
+			end
 		end
 	end
 	Store.recent = recent
