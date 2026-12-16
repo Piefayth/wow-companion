@@ -24,8 +24,8 @@ pub(super) fn instrument(file: &str, code: &str) -> Result<String> {
             ),
         ],
         "WowCompanion_Window/Window.lua" => &[(
-            "WC.WindowKeys.AimPage(frame)\n\tend\n\tframe.pages",
-            "WC.WindowKeys.AimPage(frame) __wc.tab(pages[id], names[id])\n\tend\n\tframe.pages",
+            "WC.WindowKeys.AimPage(frame)\n\tend",
+            "WC.WindowKeys.AimPage(frame) __wc.tab(pages[id], id)\n\tend",
         )],
         "WowCompanion_ToolPage/ToolPage.lua" => &[
             (
@@ -109,4 +109,24 @@ pub(super) fn instrument(file: &str, code: &str) -> Result<String> {
         text = text.replace(at, replace);
     }
     Ok(text)
+}
+
+#[test]
+fn probes_match_current_addon_sources() -> Result<()> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
+    for file in [
+        "WowCompanion_Window/WindowKeys.lua",
+        "WowCompanion_Window/Window.lua",
+        "WowCompanion_ToolPage/ToolPage.lua",
+        "WowCompanion_Compendium/BookTab.lua",
+        "WowCompanion_Panels/Panel.lua",
+        "WowCompanion/StyleList.lua",
+        "WowCompanion_Compendium/BookList.lua",
+        "WowCompanion/PageChrome.lua",
+    ] {
+        let code = crate::source::read(root.join(file))?;
+        let out = instrument(file, code.trim_start_matches('\u{feff}'))?;
+        assert_ne!(out, code.trim_start_matches('\u{feff}'), "{file}");
+    }
+    Ok(())
 }
