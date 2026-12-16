@@ -19,19 +19,6 @@ function K.ShardOf(name, key)
 	if not n then return key end
 	return (Src.Digest(tostring(key)) % n) + 1
 end
-local intact, archived = {}, nil
-local function settled(name,key,blob)
-	local seen,arch = intact[name],archived and archived[name]
-	return seen~=nil and seen[key]==blob or arch~=nil and arch[key]==blob
-end
-local function settle(name,key,blob)
-	local seen = intact[name]
-	if not seen then
-		seen = {}
-		intact[name] = seen
-	end
-	seen[key] = blob
-end
 function K.UnpackDir(name, rows, cut)
 	local out = {}
 	local sharded = K.SHARDS[name] ~= nil
@@ -97,38 +84,25 @@ function K.Source(before, chunks, install, manifest, saved, pause, progress, all
 		progress.hashing = nil
 	end
 	local base, head = validCheckpoint(saved, before, install, m, verified, pause)
-	local fromArchive = false
-	intact, archived = {}, nil
+	local arch, archHead
 	if allowArchive ~= false and Src.Archive then
-		local arch, archHead = validCheckpoint(Src.Archive(), before, install, m, verified, pause)
-		if arch then
-			archived = arch.blocks
-			if not base or arch.cut > base.cut then base, head, fromArchive = arch, archHead, true end
-		end
+		arch, archHead = validCheckpoint(Src.Archive(), before, install, m, verified, pause)
+		if arch and (not base or arch.cut > base.cut) then base, head = arch, archHead end
 	end
-	if base then return m, base, head, fromArchive end
-	return m
+	return m, base, head, arch
 end
 
 -- Bind payloads to their address as well as the sequence and line number.
--- Whether a block is intact is settled once, for its exact bytes at its address
--- (Lua 5.1 interns strings, so the comparison is a pointer's): blocks encoded or
--- hashed since the last Source, and the blocks of the archive Source accepted,
--- which the offline compiler verified by loading the file it wrote.
 function K.Encode(name,key,value,seq,line,pause)
 	local data,bytes = R.Pack(value)
 	assert(data,"a block would not pack")
 	local body = seq..":"..line..":"..data
-	local blob = Src.Digest(body,Src.Digest(name..":"..key..":"),pause)..":"..body
-	settle(name,key,blob)
-	return blob,bytes
+	return Src.Digest(body,Src.Digest(name..":"..key..":"),pause)..":"..body,bytes
 end
-function K.Decode(name,key,blob,pause)
+-- A caller that knows these exact bytes are intact at this address skips the hash.
+function K.Decode(name,key,blob,pause,intact)
 	local digest,body = blob:match("^(%d+):(.+)$")
-	if not settled(name,key,blob) then
-		assert(tonumber(digest)==Src.Digest(body,Src.Digest(name..":"..key..":"),pause),"damaged "..name.." block")
-		settle(name,key,blob)
-	end
+	assert(intact or tonumber(digest)==Src.Digest(body,Src.Digest(name..":"..key..":"),pause),"damaged "..name.." block")
 	local seq,line,data = body:match("^(%d+):(%d+):(.+)$")
 	local value,bytes = R.Unpack(data)
 	assert(value~=nil,"missing "..name.." block")
@@ -185,6 +159,18 @@ local function retainShard(d,b,bucket,bytes)
 	c.last,d.shardCache[b],c.bytes = n,n,c.bytes+n.bytes
 	trim(c)
 end
+-- A damaged or misplaced block rejects the whole transaction.
+local function decodeBlock(d,key)
+	local tx,blob = d.tx,d.blocks[key]
+	local ok,value,bytes,seq,line = pcall(K.Decode,d.name,key,blob,nil,d.intact[key]==blob)
+	if not ok or d.shards and type(value)~="table" or not seq or seq>tx.cut or not line or line<1 then
+		tx.rejected = true
+		tx.reject(d.name)
+		return
+	end
+	d.intact[key] = blob
+	return value,bytes
+end
 local function decodeShard(d,b,force)
 	if not force then
 		local n = d.shardCache[b]
@@ -196,20 +182,15 @@ local function decodeShard(d,b,force)
 		local old = d.shardCache[b]
 		if old then unlink(d.tx,old) end
 	end
-	local blob = d.blocks[b]
-	if not blob or d.tx.rejected then return end
-	local ok,bucket,bytes,seq,line = pcall(K.Decode,d.name,b,blob)
-	if not ok or type(bucket)~="table" or not seq or seq>d.tx.cut or not line or line<1 then
-		d.tx.rejected = true
-		d.tx.reject(d.name)
-		return
-	end
+	if not d.blocks[b] or d.tx.rejected then return end
+	local bucket,bytes = decodeBlock(d,b)
+	if not bucket then return end
 	local count = 0
 	for k in pairs(bucket) do
 		count = count+1
 		if d.values[k]~=nil or d.cache[k]~=nil or d.weak[k]~=nil then bucket[k] = POPPED end
 	end
-	d.shardBytes[b],d.shardCount[b] = bytes,count
+	d.shardPer[b] = math.max(1,math.floor(bytes/math.max(1,count)))
 	retainShard(d,b,bucket,bytes)
 	return bucket
 end
@@ -319,10 +300,15 @@ local function access(d,key,v)
 	d.values[key] = v
 	return v
 end
-local function directory(tx,name,blocks,count)
+-- A directory's intact holds, by key, the exact bytes it has hashed or written
+-- there, over the blocks of the archive Source accepted, which the offline
+-- compiler verified by loading the file it wrote: a block is hashed at most
+-- once a session, however often the cache drops and decodes it again.
+local function directory(tx,name,blocks,count,archived)
 	local shards = K.SHARDS[name]
 	local d = {tx=tx,name=name,shards=shards,blocks=blocks or {},count=count or 0,dirty={},values={},pins={},
-		cache={},shardCache={},shardBytes={},shardCount={},added={},live={},
+		cache={},shardCache={},shardPer={},added={},live={},
+		intact=archived and setmetatable({},{__index=archived}) or {},
 		weak=setmetatable({},{__mode="v"})}
 	tx.dirs[name] = d
 	function d.__index(_,key)
@@ -344,7 +330,7 @@ local function directory(tx,name,blocks,count)
 						end
 						if v~=nil and v~=POPPED then
 							bucket[key] = POPPED
-							local ebytes = math.max(1,math.floor((d.shardBytes[b] or 64)/math.max(1,d.shardCount[b] or 1)))
+							local ebytes = d.shardPer[b]
 							if type(v)=="table" then d.weak[key],tx.sizes[v] = v,ebytes end
 							retain(d,key,v,ebytes)
 						else
@@ -354,13 +340,9 @@ local function directory(tx,name,blocks,count)
 				end
 			elseif d.blocks[key] then
 				if tx.rejected then return end
-				local ok,bytes,seq,line
-				ok,v,bytes,seq,line = pcall(K.Decode,name,key,d.blocks[key])
-				if not ok or not seq or seq>tx.cut or not line or line<1 then
-					tx.rejected = true
-					tx.reject(name)
-					return
-				end
+				local bytes
+				v,bytes = decodeBlock(d,key)
+				if v==nil then return end
 				if type(v)=="table" then d.weak[key],tx.sizes[v] = v,bytes end
 				retain(d,key,v,bytes)
 			end
@@ -375,7 +357,7 @@ local function directory(tx,name,blocks,count)
 	return setmetatable({},d)
 end
 
-function K.Open(roots,saved,head,reject)
+function K.Open(roots,saved,head,reject,archive)
 	local tx = {restored=saved~=nil,dirs={},changes=0,bytes=0,roots=roots,reject=reject,cut=saved and saved.cut or 0,
 		sizes=setmetatable({},{__mode="k"})}
 	local blocks = saved and saved.blocks or {}
@@ -384,7 +366,7 @@ function K.Open(roots,saved,head,reject)
 		for field in pairs(fields) do root[field]={} end
 		for field,v in pairs(root) do
 			local name = scope.."."..field
-			if type(v)=="table" then root[field]=directory(tx,name,blocks[name],fields[field]) end
+			if type(v)=="table" then root[field]=directory(tx,name,blocks[name],fields[field],archive and archive.blocks[name]) end
 		end
 		for field,v in pairs(head and head.scalars[scope] or {}) do root[field]=v end
 		setmetatable(root,{__newindex=function(t,k,v)
@@ -431,7 +413,7 @@ function K.Freeze(tx,source,cut,install,scope)
 				for _,b in ipairs(order) do
 					pause()
 					local prior,pbytes = {},0
-					if old[b] then prior,pbytes=K.Decode(name,b,old[b],pause) end
+					if old[b] then prior,pbytes=K.Decode(name,b,old[b],pause,d.intact[b]==old[b]) end
 					local changed,maxSeq,maxLine = false,0,1
 					local list = byShard[b]
 					for _,entry in ipairs(list) do
@@ -458,6 +440,7 @@ function K.Freeze(tx,source,cut,install,scope)
 						end
 						if next(prior)~=nil then
 							new[b],bytes = K.Encode(name,b,prior,maxSeq,maxLine,pause)
+							d.intact[b] = new[b]
 							if not old[b] then count=count+1 end
 						else
 							if old[b] then count=count-1 end
@@ -478,7 +461,7 @@ function K.Freeze(tx,source,cut,install,scope)
 						return d.values[key]
 					end
 					local prior,bytes
-					if old[key] then prior,bytes=K.Decode(name,key,old[key],pause) end
+					if old[key] then prior,bytes=K.Decode(name,key,old[key],pause,d.intact[key]==old[key]) end
 					if not equal(value(),prior) then
 						if new==old then
 							new = {}
@@ -489,6 +472,7 @@ function K.Freeze(tx,source,cut,install,scope)
 							end
 						end
 						new[key],bytes = K.Encode(name,key,value(),change.seq,change.line,pause)
+						d.intact[key] = new[key]
 						if not old[key] then count=count+1 end
 						stats.blocks = stats.blocks+1
 					end

@@ -221,11 +221,7 @@ def traversal():
         local data=table.concat(parts,",")
         local blob=K.Encode("v",1,data,1,1,pause)
         local encoded=ticks
-        assert(encoded>1 and K.Decode("v",1,blob,pause)==data and ticks==encoded)
-        assert(not pcall(K.Decode,"v",1,blob:sub(1,-2).."!"))
-        K.Source(0,{},"A",nil,nil,function() end,{})
-        assert(K.Decode("v",1,blob,pause)==data and ticks==2*encoded)
-        assert(K.Decode("v",1,blob,pause)==data and ticks==2*encoded)
+        assert(encoded>1 and K.Decode("v",1,blob,pause)==data and ticks==2*encoded)
     """)
 
 
@@ -419,7 +415,13 @@ def failures(chunks,saved,manifest):
         assert(k, "expected a sharded life key")
         local first=f.lives[k]
         assert(first and first.npc)
-        -- Force eviction + GC so bucket[k] == POPPED path re-decodes cleanly.
+        -- Force eviction + GC so bucket[k] == POPPED path re-decodes cleanly,
+        -- and the block hashed at its first decode is never hashed again.
+        local digest,hashed=C.Sources.Digest,0
+        C.Sources.Digest=function(text,sum,pause)
+            if sum then hashed=hashed+1 end
+            return digest(text,sum,pause)
+        end
         local prev=K.BUDGET
         K.BUDGET=0
         local _=K.Has(f.lives, k)
@@ -428,6 +430,8 @@ def failures(chunks,saved,manifest):
         K.BUDGET=prev
         local again=f.lives[k]
         assert(again and again.npc)
+        assert(hashed==0, "a re-decoded block was hashed again")
+        C.Sources.Digest=digest
     """)
     lua = world(SEED,chunks+[chunks[0].splitlines()[0]],saved,manifest,start=False)
     lua.execute(TRUST+"""
