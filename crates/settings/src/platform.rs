@@ -39,19 +39,20 @@ pub(crate) fn replace(part: &Path, path: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
+const DELETE: u32 = 0x0001_0000;
+
+#[cfg(windows)]
 fn replacement_error(path: &Path, err: io::Error) -> io::Error {
     use std::os::windows::fs::OpenOptionsExt;
     const ERROR_ACCESS_DENIED: i32 = 5;
-    const DELETE: u32 = 0x0001_0000;
     const FILE_WRITE_DATA: u32 = 2;
     if err.raw_os_error() != Some(ERROR_ACCESS_DENIED) { return err }
 
     // DELETE alone opens read-only files. If the destination is writable
     // or gone, let the caller revalidate before trying to publish again.
     match std::fs::File::options().access_mode(FILE_WRITE_DATA | DELETE).share_mode(0).open(path) {
-        Ok(_) => io::Error::new(io::ErrorKind::WouldBlock, err),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => io::Error::new(io::ErrorKind::WouldBlock, err),
-        Err(e) => e,
+        Err(e) if e.kind() != io::ErrorKind::NotFound => e,
+        _ => io::Error::new(io::ErrorKind::WouldBlock, err),
     }
 }
 
@@ -627,7 +628,7 @@ mod tests {
 
     #[test]
     fn replacement_of_read_only_files_and_directories_stays_denied() {
-        use std::fs;
+        use std::{fs, os::windows::fs::OpenOptionsExt};
         let root = std::env::temp_dir().join(format!("wc-denied-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let path = root.join("Mail.lua");
@@ -638,12 +639,14 @@ mod tests {
         let mut protected = original.clone();
         protected.set_readonly(true);
         fs::set_permissions(&path, protected).unwrap();
+        let delete_only = fs::File::options().access_mode(DELETE).share_mode(0).open(&path).map(drop);
         let file = replace(&part, &path).unwrap_err();
         fs::set_permissions(&path, original).unwrap();
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         let directory = replace(&part, &path).unwrap_err();
         fs::remove_dir_all(root).unwrap();
+        delete_only.expect("DELETE alone opens a read-only NTFS file");
         for err in [file, directory] {
             assert_eq!(err.raw_os_error(), Some(5));
             assert!(!transient(&err));
