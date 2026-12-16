@@ -4,7 +4,7 @@
 
 use std::{io, path::Path, sync::{Arc, Mutex}, thread};
 use crate::{context::{LINK, Account}, game};
-use wow_companion_settings::platform::transient;
+use wow_companion_settings::platform::{transient, wait_for_file};
 use crate::savedvars::{self, Lua};
 
 /// The account folder scopes PC state. Link keeps the first character GUID in
@@ -86,8 +86,8 @@ pub(crate) struct Stamp {
 }
 
 impl Stamp {
-    pub(crate) fn new(addons: &Path, game: game::Identity) -> Self {
-        Self { game, save: Account::link(addons) }
+    pub(crate) fn observe(addons: &Path, identity: fn(&Path) -> game::Identity) -> (Self, io::Result<Session>) {
+        Self::read(addons, identity, savedvars::read)
     }
 
     pub(crate) fn changed(&self, addons: &Path) -> bool {
@@ -98,14 +98,21 @@ impl Stamp {
         !same || self.save.as_ref().map_err(io::Error::kind) != Account::link(addons).as_ref().map_err(io::Error::kind)
     }
 
-    pub(crate) fn session(&mut self, addons: &Path) -> io::Result<Session> {
-        self.read(|| Account::link(addons), savedvars::read)
+    // A retry takes a new process observation too. Never publish on the
+    // strength of a client seen before waiting for a save.
+    fn read(addons: &Path, identity: fn(&Path) -> game::Identity, mut read: impl FnMut(&Path) -> io::Result<String>)
+        -> (Self, io::Result<Session>)
+    {
+        let start = std::time::Instant::now();
+        loop {
+            let mut stamp = Self { game: identity(addons), save: Account::link(addons) };
+            let result = stamp.session(addons, &mut read);
+            if !result.as_ref().is_err_and(|e| wait_for_file(e, start)) { return (stamp, result) }
+        }
     }
 
-    // A changed path or mtime discards even a failed read. A stable invalid
-    // save gives no evidence that retrying would help.
-    fn read(&mut self, mut locate: impl FnMut() -> io::Result<Save>,
-            mut read: impl FnMut(&Path) -> io::Result<String>) -> io::Result<Session> {
+    // A changed path or mtime invalidates even a failed read.
+    fn session(&mut self, addons: &Path, mut read: impl FnMut(&Path) -> io::Result<String>) -> io::Result<Session> {
         let game = match self.game {
             game::Identity::None => None,
             game::Identity::Single { created, .. } => Some(created),
@@ -121,7 +128,7 @@ impl Stamp {
             };
             let text = account.save(LINK)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
                 .and_then(|path| read(&path));
-            let after = locate();
+            let after = Account::link(addons);
             if self.save.as_ref().ok() != after.as_ref().ok() { self.save = after; continue }
             let began = at.duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?.as_millis();
             let Link { id, loads, actions } = savedvars::global(&text?, "WowCompanionLinkDB")
@@ -134,11 +141,11 @@ impl Stamp {
 
 impl Session {
     pub(crate) fn saved(addons: &Path) -> io::Result<Session> {
-        Stamp::new(addons, game::Identity::None).session(addons)
+        Stamp::observe(addons, |_| game::Identity::None).1
     }
 
     pub(crate) fn now(addons: &Path) -> io::Result<Session> {
-        Stamp::new(addons, game::identity(addons)).session(addons)
+        Stamp::observe(addons, game::identity).1
     }
 
     pub(crate) fn owner(&self, addons: &Path) -> io::Result<(Account, u32, u64)> {
@@ -217,8 +224,7 @@ pub(crate) fn watch(addons: &Path, changed: fn()) -> io::Result<()> {
         let mut last: Option<Stamp> = None;
         loop {
             if last.as_ref().is_none_or(|s| s.changed(&addons)) {
-                let mut stamp = Stamp::new(&addons, game::identity(&addons));
-                let result = stamp.session(&addons);
+                let (stamp, result) = Stamp::observe(&addons, game::identity);
                 if !result.as_ref().is_err_and(transient) {
                     last = Some(stamp);
                     let mut feed = feed();
@@ -259,16 +265,35 @@ mod tests {
     }
 
     #[test]
-    fn only_a_changed_save_restarts_a_read() {
+    #[cfg(windows)]
+    fn a_held_link_save_retries_even_when_the_stamp_is_unchanged() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = env::temp_dir().join(format!("wc-held-link-{}", std::process::id()));
+        let addons = root.join("Interface/AddOns");
+        let saves = root.join("WTF/Account/Test/SavedVariables");
+        fs::create_dir_all(&saves).unwrap();
+        let path = saves.join(format!("{LINK}.lua"));
+        save(&path, 7);
+        let mut held = Some(fs::File::options().write(true).share_mode(0).open(&path).unwrap());
+        let (_, result) = Stamp::read(&addons, |_| game::Identity::None, |p| {
+            let text = savedvars::read(p);
+            if held.take().is_some() { assert_eq!(text.as_ref().unwrap_err().raw_os_error(), Some(32)); }
+            text
+        });
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(result.unwrap().number(), 8);
+    }
+
+    #[test]
+    fn a_changed_save_restarts_a_read_but_stable_malformed_data_fails_once() {
         let root = env::temp_dir().join(format!("wc-mid-save-{}", std::process::id()));
         let addons = root.join("Interface/AddOns");
         let saves = root.join("WTF/Account/Test/SavedVariables");
         fs::create_dir_all(&saves).unwrap();
         let path = saves.join(format!("{LINK}.lua"));
         fs::write(&path, "WowCompanionLinkDB = {").unwrap();
-        let mut stamp = Stamp::new(&addons, game::Identity::None);
         let mut reads = 0;
-        let result = stamp.read(|| Account::link(&addons), |p| {
+        let (_, result) = Stamp::read(&addons, |_| game::Identity::None, |p| {
             reads += 1;
             let partial = savedvars::read(p)?;
             if reads == 1 {
@@ -278,11 +303,11 @@ mod tests {
             Ok(partial)
         });
         assert_eq!((result.unwrap().number(), reads), (8, 2));
-        let err = stamp.read(|| Account::link(&addons), |_| {
+        let (_, result) = Stamp::read(&addons, |_| game::Identity::None, |_| {
             reads += 1;
             Ok("WowCompanionLinkDB = {".into())
-        }).unwrap_err();
-        assert_eq!((err.kind(), reads), (io::ErrorKind::InvalidData, 3));
+        });
+        assert_eq!((result.unwrap_err().kind(), reads), (io::ErrorKind::InvalidData, 3));
         fs::remove_dir_all(root).unwrap();
     }
 

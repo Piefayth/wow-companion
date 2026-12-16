@@ -36,16 +36,14 @@
 use std::{
     fs, io,
     path::Path,
-    sync::LazyLock, thread,
-    time::{Duration, Instant},
+    sync::LazyLock,
+    time::Instant,
 };
-use wow_companion_settings::platform::transient;
+use wow_companion_settings::platform::{transient, wait_for_file};
 
 const RATE: u32 = 96_000;
 const CHANNELS: u16 = 2;
 const MILLIS: u32 = 500;
-// how long to keep at a locked bell before calling it stuck
-const PATIENCE: Duration = Duration::from_secs(3);
 
 /// The bell's bytes: half a second of silence, over the cache threshold.
 static BELL: LazyLock<Vec<u8>> = LazyLock::new(|| {
@@ -138,9 +136,7 @@ pub(crate) fn patiently(path: &Path, what: &str, mut attempt: impl FnMut() -> io
                 }
                 return Ok(());
             }
-            Err(err) if transient(&err) && start.elapsed() < PATIENCE => {
-                thread::sleep(Duration::from_millis(25));
-            }
+            Err(err) if wait_for_file(&err, start) => {}
             Err(err) => {
                 let kind = if transient(&err) { io::ErrorKind::WouldBlock } else { err.kind() };
                 return Err(io::Error::new(kind, format!("could not {what} {}: {err}", path.display())));

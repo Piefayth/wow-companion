@@ -23,6 +23,14 @@ pub fn transient(error: &io::Error) -> bool {
         || cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
 }
 
+/// Share the bell writer's file contention budget with Link save reads.
+pub fn wait_for_file(error: &io::Error, start: std::time::Instant) -> bool {
+    use std::time::Duration;
+    if !transient(error) || start.elapsed() >= Duration::from_secs(3) { return false }
+    std::thread::sleep(Duration::from_millis(25));
+    true
+}
+
 /// Windows can report ERROR_ACCESS_DENIED for both a protected destination
 /// and an open reader. Ask for exclusive DELETE access without modifying it.
 pub(crate) fn replace(part: &Path, path: &Path) -> io::Result<()> {

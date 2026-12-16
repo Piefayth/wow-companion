@@ -377,7 +377,9 @@ impl<'a> Disk<'a> {
 
 impl Io for Disk<'_> {
     fn session(&mut self) -> io::Result<Session> {
-        self.stamp.insert(crate::session::Stamp::new(self.addons, (self.identity)(self.addons))).session(self.addons)
+        let (stamp, session) = crate::session::Stamp::observe(self.addons, self.identity);
+        self.stamp = Some(stamp);
+        session
     }
     fn load(&mut self) -> io::Result<Option<Writes>> { kept(&state()?) }
     fn keep(&mut self, writes: &Writes) -> io::Result<()> {
