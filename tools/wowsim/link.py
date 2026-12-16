@@ -108,25 +108,27 @@ def encode_panel_records(
     revision: int,
     page: Optional[int] = None,
     job: int = 0,
+    writer: int = 0,
     clear: bool = False,
 ) -> List[bytes]:
     """Encode a kind=2 panel revision (or close) into 1..6 FSB2 record byte chunks: the header
     carries the panel file's revision, the job whose page it is (0 for none), and how many
-    revisions back its page began; flags 1 closed (src/stream/wire.rs panel_record)."""
+    revisions back its page began; the tail the closed flag, the chunk, the chunks, the job
+    that wrote the revision (0 for none) and the chunk's length (src/stream/wire.rs panel_record)."""
     conv = conv_index(slot)
     page = revision if page is None else page
 
     def header(flags: int, idx: int, count: int, size: int) -> bytes:
-        return struct.pack(">BBQIIIBBBH", 2, conv, revision, job >> 32, job & 0xFFFFFFFF, revision - page,
-                           flags, idx, count, size)
+        return struct.pack(">BBQIIIBBBQH", 2, conv, revision, job >> 32, job & 0xFFFFFFFF, revision - page,
+                           flags, idx, count, writer, size)
 
     if clear or spec is None:
         return [header(1, 0, 1, 0)]
     payload = encode_panel_value(spec)
-    chunk_size = 990
+    chunk_size = 984  # src/stream/wire.rs PANEL_CHUNK
     chunks = [payload[i : i + chunk_size] for i in range(0, len(payload), chunk_size)]
     if not chunks or len(chunks) > 6:
-        raise ValueError(f"Panel payload must split into 1..6 chunks of <=990B, got {len(chunks)}")
+        raise ValueError(f"Panel payload must split into 1..6 chunks of <={chunk_size}B, got {len(chunks)}")
     return [header(0, idx, len(chunks), len(ch)) + ch for idx, ch in enumerate(chunks)]
 
 
@@ -732,6 +734,7 @@ class LinkBridge:
         revision: Optional[int] = None,
         page: Optional[int] = None,
         job: int = 0,
+        writer: int = 0,
         clear: bool = False,
         compress: bool = False,
         pump: bool = True,
@@ -743,7 +746,7 @@ class LinkBridge:
         self._panel_revisions[slot] = revision
         page = revision if page is None else page
         self._panel_pages[slot] = page
-        recs = encode_panel_records(slot=slot, spec=spec, revision=revision, page=page, job=job, clear=clear)
+        recs = encode_panel_records(slot=slot, spec=spec, revision=revision, page=page, job=job, writer=writer, clear=clear)
         if pump:
             self.ensure_stream_armed()
         self.stage_fsb2_records(recs, compress=compress)
