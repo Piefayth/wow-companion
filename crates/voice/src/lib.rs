@@ -794,9 +794,14 @@ mod slot_tests {
     #[test]
     fn startup_keeps_the_configured_choice_visible() {
         let options = vec!["speech=streaming".to_owned()];
-        let (choice, persist) = super::startup(&options).unwrap();
-        assert_eq!(super::speech_of(&options), "streaming");
-        assert_eq!((choice.as_str(), persist), ("streaming", false));
+        let mut observed = None;
+        let result = super::listen(&options, || {
+            observed = Some(super::running());
+            Err(std::io::Error::other("stop before hardware polling"))
+        }, |_| unreachable!());
+        assert!(result.is_err());
+        assert_eq!(observed.as_ref(), Some(&options));
+        assert_eq!(super::startup(&options), Some(("streaming".into(), false)));
         assert!(super::startup(&[]).is_none());
     }
 
