@@ -2,7 +2,7 @@
   "mcpServers": {
     "dev": {
       "command": "python",
-      "args": ["-I", "tools/mcp_dev.py"],
+      "args": ["-I", "tools/guard.py", "tools/mcp_dev.py"],
       "cwd": "../../.."
     }
   }

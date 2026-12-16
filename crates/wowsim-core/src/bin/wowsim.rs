@@ -240,6 +240,10 @@ impl Session<'_> {
     }
 }
 fn main() -> Result<()> {
+    // wow_companion_settings::TOOL: a Python tool the companion's Rust runs never runs our Rust in turn
+    if let Some(script) = env::var_os("WOW_COMPANION_TOOL") {
+        return Err(format!("tools/{} was run by our Rust and cannot run wowsim in turn (Rust -> Python -> Rust)", script.to_string_lossy()).into());
+    }
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
     let root = env::var_os("WOWSIM_ADDONS")
