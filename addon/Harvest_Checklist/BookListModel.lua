@@ -1221,11 +1221,18 @@ function List.prepare(ent,links,reader)
 	local q = reader.request
 	local sameEnt = reader.place == ent
 	if not q or not sameEnt or not matches(q,ent,links) then
+		local p = ent.place
+		local a = q and q.place
+		local samePage = sameEnt and a ~= nil
+			and q.address==ent.address and q.filter==ent.filter and q.source==ent.source and q.find==ent.find
+			and q.part==ent.part and q.home==(p.kind=="home" and (ent.find or FX.want))
+			and a.id==p.id and a.key==p.key and a.kind==p.kind and a.set==p.set and a.arg==p.arg
+			and a.map==p.map and a.to==p.to and a.variant==p.variant and a.part==p.part
 		local held = sameEnt and q and (q.last or q.held) or nil
 		q = snapshot(ent,links)
 		if q.place.kind ~= "home" then q.held = held and keepField(held, ent) end
 		Store.asking(reader,q.place)
-		reader.reset()
+		reader.reset(samePage)
 		if reader.search then FX.unregisterSearch(reader.search); reader.search = nil end
 		if q.place.kind=="home" and q.find~=nil then
 			reader.search = {}

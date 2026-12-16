@@ -1289,10 +1289,19 @@ local function needsClaims(ent)
 	end
 	return false
 end
-L.reader("claims", { words = "Reading records",
+L.reader("claims", { words = "Checking map coverage",
 	forPlace = needsClaims,
-	pending = function(ent) return needsClaims(ent) and C.Ready() and not Store.mapsReady() and not (Store.claims and Store.claims.failed) end,
-	progress = function() return 0, 0 end })
+	pending = function(ent) return needsClaims(ent) and C.Ready() and not Store.mapsReady() and not Store.claimsFailed() end,
+	progress = function()
+		local c = Store.claims
+		if not c then return 0, 0 end
+		local pending = C.LoadLog.pendingClaimZones or 0
+		if Store.claimsDone then
+			if pending > 0 then return c.done or 0, (c.done or 0) + pending end
+			return 1, 1
+		end
+		return c.done or 0, (c.total or 0) + pending
+	end })
 -- our own navigation's client tables (WowCompanion_Travel, load on demand): a zone's dungeon entrances
 -- and flight nodes' names wait on them; loaded as background work, out of a fight, never in a draw
 L.reader("travel", { words = "Reading the travel tables",
@@ -1331,9 +1340,21 @@ L.reader("places", { words = "Finding where things stand",
 	-- how far: of every place this wait has asked for, those found
 	progress = function(_, _, reader)
 		local n, d = 0, 0
+		local tracked = reader.wait and reader.wait.places
+		if tracked then
+			for k in pairs(tracked) do
+				if found(k) then
+					n, d = n + 1, d + 1
+				elseif reader.awaited[k] then
+					n = n + 1
+				end
+			end
+		end
 		for k in pairs(reader.awaited) do
-			n = n + 1
-			if found(k) then d = d + 1 end
+			if not (tracked and tracked[k]) then
+				n = n + 1
+				if found(k) then d = d + 1 end
+			end
 		end
 		return d, n
 	end,
@@ -1346,39 +1367,76 @@ function Store.mount(notify,stage,foreground)
 		if notify then notify(kind,...) end
 	end
 	readers[W] = true
-	function W.reset()
+	function W.reset(keepWait)
 		W.model = nil
 		W.awaited = {}
+		if not keepWait then W.wait = nil end
 	end
 	function W.close()
 		Store.asking(W,nil)
 		if W.search then FX.unregisterSearch(W.search) end
 		owners[W],readers[W] = nil,nil
 		W.request,W.ways,W.spell,W.place = nil,nil,nil,nil
-		W.search,W.lastSpells,W.nearby = nil,nil,nil
+		W.search,W.lastSpells,W.nearby,W.wait = nil,nil,nil,nil
 		W.awaited = {}
 	end
 	function W.state()
 		local ent = W.place
-		if not ent then return end
-		local lead, stage, stages = nil, 0, 0
+		if not ent then W.wait = nil; return nil end
+		local w = W.wait
+		if w and w.place ~= ent then w, W.wait = nil, nil end
+		local pending, pendingByKey = {}, {}
 		for _, r in ipairs(L.R) do
-			if not r.forPlace or r.forPlace(ent, W) then
-				stages = stages + 1
-				if not lead and r.pending(ent, W) then
-					lead, stage = r, stages
+			if (not r.forPlace or r.forPlace(ent, W)) and r.pending(ent, W) then
+				pending[#pending + 1] = r
+				pendingByKey[r.key] = r
+			end
+		end
+		if #pending == 0 then
+			W.wait = nil
+			return nil
+		end
+		if not w then
+			w = { place = ent, places = {}, base = 0, high = 0 }
+			W.wait = w
+		end
+		for k in pairs(W.awaited) do w.places[k] = true end
+		if pendingByKey.places then w.hasPlaces = true end
+		-- Never move backwards in STAGE_ORDER during one wait: once places has
+		-- started, interleaving model rebuilds stay inside the places wait.
+		local minOrder = w.lead and w.lead.order or 0
+		local lead
+		for _, r in ipairs(pending) do
+			if r.order >= minOrder then lead = r; break end
+		end
+		lead = lead or w.lead or pending[1]
+		if w.lead and lead ~= w.lead then w.base = w.high end
+		w.lead = lead
+		local d, t = lead.progress(lead, ent, W)
+		if lead.key == "places" and t and t > 0 then t = t + 1 end
+		local measured = t ~= nil and t > 0
+		local share = measured and math.max(0, math.min(1, (d or 0) / t)) or 0
+		local rem = 1
+		local claimsNeed = needsClaims(ent) and not Store.mapsReady() and not Store.claimsFailed()
+		for _, r in ipairs(L.R) do
+			if r.order > lead.order and (not r.forPlace or r.forPlace(ent, W)) then
+				if pendingByKey[r.key]
+					or (r.key == "claims" and claimsNeed)
+					or (r.key == "zones" and not FX.isZonesCaught())
+					or (r.key == "places" and (not C.Ready() or claimsNeed))
+					or (r.key == "matches" and (W.search or FX).job ~= nil) then
+					rem = rem + 1
 				end
 			end
 		end
-		if lead then
-			local words = type(lead.words) == "function" and lead.words(ent, W) or lead.words
-			local d, t = lead.progress(lead, ent, W)
-			local measured = t ~= nil and t > 0
-			local f = measured and math.max(0, math.min(1, (d or 0) / t)) or 0
-			local said = measured and ("%d%%"):format(math.floor(f * 100)) or ""
-			return words, math.floor(f * 1000), measured and 1000 or 0, said, stage, stages, measured
-		end
-		return nil
+		local f = w.base + (1 - w.base) * (share / rem)
+		if f < w.high then f = w.high end
+		if f >= 1 then f = 0.999 end
+		w.high = f
+		local words = type(lead.words) == "function" and lead.words(ent, W) or lead.words
+		local showMeasured = measured or w.high > 0
+		local said = showMeasured and ("%d%%"):format(math.floor(f * 100)) or ""
+		return words, math.floor(f * 1000), showMeasured and 1000 or 0, said, 1, 1, showMeasured
 	end
 	function W.log(on)
 		if on and not W.began then
@@ -1621,22 +1679,31 @@ local function claimState()
 		Store.during = nil
 	end
 	FX.resetForClaims(old ~= nil, Store.search)
-	local c = {generation=C.Claims.Generation()}
+	local c = {generation=C.Claims.Generation(), done=0, total=0}
 	c.mine,c.shipped = C.Fused.Packs()
 	c.run = coroutine.create(function()
 		local packed = C.Fused.Index(c.mine,c.shipped,pace)
 		if not currentPacks(c) then return end
 		FX.setPackedMaps(packed)
 		Store.during = nil
+		local total = 0
+		for _ in pairs(packed) do total = total + 1 end
+		local indexes = C.Claims.Indexes()
+		for _,pack in ipairs(indexes) do
+			for _ in pairs(pack.byMap) do total = total + 1 end
+		end
+		c.total = total
 		for id,maps in pairs(packed) do
 			FX.projectMaps({npc=id,maps=maps})
+			c.done = c.done + 1
 			pace()
 		end
 		-- Narrow postings are final. Only continent points require a
 		-- live client projection, including deferred map-type answers.
-		for _,pack in ipairs(C.Claims.Indexes()) do
+		for _,pack in ipairs(indexes) do
 			for map,list in pairs(pack.byMap) do
 				Store.projectMap(map,list,pace)
+				c.done = c.done + 1
 				pace()
 			end
 		end
