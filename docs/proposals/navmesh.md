@@ -19,7 +19,8 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
   - **bands**: a heightfield per band of walkable heights more than a fall and a body apart (a span holds 2,048 yd;
     Teldrassil's ADT reaches from the sea floor to the tree's top);
   - **drops**: one-way links off ground polygons' open edges (below);
-  - **detail**: each polygon's detail mesh (`rcBuildPolyMeshDetail`), its height at every point (below, Settings).
+  - **detail**: each polygon's detail mesh (`rcBuildPolyMeshDetail`), its height at every point (below, Settings);
+    the pack keeps it only for polygons whose footprint overlaps another's (below, `wc-nav pack`).
 - `wc-nav bake <map>` (`crates/wc-nav/src/bake.rs`): feeds each ADT (its terrain's triangles, 4 a quad to its middle height, holes out; its models'
   collision; liquids; water the game does not tire you in also as a walkable surface SWIM under its top) and caches
   the result in `target/nav/<build>/<map>-<settings>/` (a settings change never mixes bakes), using all cores allowed
@@ -29,7 +30,14 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
   heights further apart: Thousand Needles' ramps were cut, walks 35 and 38); seams between ADTs (the edges of both on the border line, over their overlap, where their
   heights agree within a climb at both ends of the overlap, the weld's rule), drops resolved to
   the polygon they land on, walk components (polygons joined by edges and seams), drops between components, and reach
-  from the fixed places (the client's flight and transport nodes). `mesh::surfaces` is the Compendium's cells of it.
+  from the fixed places (the client's flight and transport nodes). First it finds which polygons' footprints overlap
+  another polygon's (`mesh::overlapping`: two convex footprints are apart exactly when an edge of one has the other
+  wholly on or outside its line, the separating axis theorem, exact in whole cells, across ADT borders too; polygons
+  meeting along an edge or at a corner do not overlap). Only there can a height tell which floor a point is on, so
+  only those keep their detail mesh; every other polygon's height is Detour's for a polygon without detail
+  (`dtCreateNavMeshData`'s triangulation: a fan from its first vertex as packed). That one height mesh a polygon
+  (`Adt::tri`, Walk.lua's `heightAt`) is every height: drop landings, fixed places' contacts, T.Locate's floors, decks,
+  and the Compendium's cells (`mesh::surfaces`).
 - `crates/wc-nav/src/bound.rs`: the walk's lower bound (below, "The bound"): an ADT's regions, the relaxed graph and its landmarks' labels.
 - `wc-nav pack <map>` (`crates/wc-nav/src/pack.rs`): the data addons, one string an ADT (its header says the bytes): the edges whose neighbour (`mesh.rs`'s
   `nei`) is not the shared-vertex rule's (the weld's joins, and Recast's few others: `Walk.lua` applies the rule and then
@@ -92,16 +100,19 @@ were resolved, so a link that then found no polygon could hide one that would ha
 
 ## The data (`addon/WowCompanion_Walk*`)
 
-An ADT's string (pack.py's docstring says the bytes): vertices in Morton order (delta coded, byte planes), polygons each
+An ADT's string (`pack.rs`'s `tile_bytes` says the bytes): vertices in Morton order (delta coded, byte planes), polygons each
 begun at its least vertex and ordered by them, a component index a polygon, a region a polygon, the drops landing in
 the ADT, then those landing in another (takeoff polygon, edge, piece, the landing cell's offset, the landing polygon),
 the edges joined otherwise than the shared-vertex rule, the seams over its borders as this side sees them (border,
 polygon, edge, the overlap's columns, the polygon across) with each crossing point's `2K` labels (`K` backward
 `d(u, L)`, `K` forward `d(L, u)`), the groups of its drops into other ADTs (takeoff polygon and edge, the landing ADT
 and polygon, the arc's yards) with their landing polygons' `2K` labels, and the ADT's distinct incoming cross-ADT
-landing polygons (`inlands`) with their `K` forward labels `d(L, q)`. The map's part holds `K` (`marks`). Same addon
-names as the old maps; a part at most 1 MB (pack.py's FILE: its load cannot be cut and is held under a frame's 8 ms
-slice, measured 2026-12-10); the number of part folders is what `pack.py` prints.
+landing polygons (`inlands`) with their `K` forward labels `d(L, q)`. The map's part holds `K` (`marks`). Each ADT's
+detail meshes are bytes of their own (`pack.rs`'s `detail_bytes`: a polygon's vertex and triangle counts, 0 and 0 where
+it keeps none, then the kept meshes), in pieces the map's `details` directory places in parts. Same addon names as the
+old maps; a part at most 384 KiB (`pack.rs`'s FILE: its load cannot be cut and is held under a frame's 8 ms slice,
+measured 2026-12-10); a map at most 255 parts (the directories' part index is a byte); `wc-nav pack <map>` prints the
+addons, `--measure` the parts and bytes without writing.
 
 ## In game (`addon/WowCompanion_Travel/Walk.lua`)
 
@@ -193,7 +204,7 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
   neighbour holding the point, polygons over each other at a vertex three share put the player on one the move never
   crossed into, and the corridor planned again, Silithus, 2026-12-10). With a height, one rule, Detour's
   `dtNavMeshQuery::findNearestPoly`: of the polygons within OFF, the nearest; one the point is over at the height
-  between (its detail mesh's height there) less a climb, at least 0, any other at the distance to its nearest point.
+  between (its height there, `heightAt`) less a climb, at least 0, any other at the distance to its nearest point.
   Polygons meeting at the point (joined across an edge it lies on) are one floor; two floors as near are "floors".
   With no height and nothing kept, the floor holding the point, "floors" when there are more. Left by an edge no
   portal crosses, with no height given, the height is the kept polygon's where the player left it (a body changes

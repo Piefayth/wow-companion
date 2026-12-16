@@ -8,10 +8,12 @@
 --
 -- The mesh. An ADT (tx, ty; key ty * 64 + tx; its least corner x0 = (31 - ty) * TILE, y0 = (31 - tx) * TILE) is
 -- 1024 cells of CS (0.52 yd) a side: convex polygons, each ground or water swum, over vertices (vx, vz cells
--- along world y and x from the least corner; a height in voxels of CH). A polygon's height at a point is its detail
--- mesh's (Recast's rcPolyMeshDetail, sampled every cell to within a voxel; Detour's getPolyHeight: heightAt), its own
--- bytes in pieces of the map's parts, read with the locate grid. Two polygons of an ADT are joined across
--- an edge they share; across an ADT's border by a seam (mesh.py's rule, packed on both sides); a drop
+-- along world y and x from the least corner; a height in voxels of CH). A polygon's height at a point is heightAt's
+-- (Detour's getPolyHeight), over one height mesh a polygon: its detail mesh (Recast's rcPolyMeshDetail, sampled every
+-- cell to within a voxel) where its footprint overlaps another polygon's, the only place a height can tell floors
+-- apart; else Detour's triangulation of a polygon without one, a fan of its own vertices. The detail meshes are bytes
+-- of their own in pieces of the map's parts, read with the locate grid. Two polygons of an ADT are joined across
+-- an edge they share; across an ADT's border by a seam (crates/wc-nav's mesh.rs, packed on both sides); a drop
 -- leads one way from a ground polygon's open edge to the polygon it lands on. Polygons joined by edges and seams
 -- are a component; the map's part says which components a walk from a fixed place (the client's flight and
 -- transport nodes) gets to, and which a drop leads to from which.
@@ -46,7 +48,7 @@
 --                          the one under it). The map keeps one raster per ADT. Each reach filters its
 --                          component-dependent cells from the same samples. A cell holds a polygon where the polygon holds one of the cell's
 --                          4 x 4 sample points (every 2 cells of the mesh, at their middles); the polygon's
---                          surface there is its height (its detail mesh's) at those points, their mean
+--                          surface there is its height (heightAt's height mesh) at those points, their mean
 --   T.WalkFrom(from, speeds, closures, policy, hold) -> S.To(to) returns a walk job.
 --                          Supply hold to prepare and retain corridors for steering.
 --                          S.To(to, true, price) refines a lower bound up to the quoted price.
@@ -81,7 +83,7 @@
 --     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, a polygon expansion, a slice of the straightening.
 --   T.Locate(c, x, y, z, was)  where the player stands. With a height z (yards, measured), afresh, by one rule, Detour's
 --                          dtNavMeshQuery::findNearestPoly: of the polygons within OFF, the nearest: a polygon the
---                          point is over at the height between (its detail mesh's there) less a climb, at least 0; any
+--                          point is over at the height between (heightAt's there) less a climb, at least 0; any
 --                          other at the distance to its nearest point. Polygons meeting at the point are one floor
 --                          (holdingAt: the one owner of that); two floors as near are "floors". Without z,
 --                          continuity: the polygon kept while it holds the point, else portals followed from was
@@ -233,7 +235,7 @@ function T.WalkMaps(inst)
 			if got and #got % 8 ~= 0 then got = nil end
 			if got then d.dropBytes, d.dropCount = got, #got / 8 end
 		elseif not d.detailOf then
-			-- each ADT's detail pieces' parts: uint16 key, uint8 pieces, a byte a piece (pack.py)
+			-- each ADT's detail pieces' parts: uint16 key, uint8 pieces, a byte a piece (wc-nav's pack.rs)
 			got = inflateStep(d, d.details)
 			if got then
 				local of, at = {}, 1
@@ -562,8 +564,9 @@ local function indexSurface(A)
 	if stop == A.np then A.grid, A.buckets = loc, nil end
 end
 
--- A's detail mesh read (pack.py's bytes: its pieces, D[key * 256 + piece] of the parts the map's details name), a
--- piece a call (its part loaded first), then each polygon's first detail vertex and triangle, DECODE a call; true
+-- A's detail meshes read (pack.rs's detail_bytes: its pieces, D[key * 256 + piece] of the parts the map's details
+-- name; a polygon that keeps none has 0 vertices), a piece a call (its part loaded first), then each polygon's first
+-- detail vertex and triangle, DECODE a call; true
 -- when there is more, nil when it would not load or is not the shape its counts say. Read, the locate grid is A's.
 local function detailStep(A)
 	local d, key = A.map, A.key
@@ -2013,7 +2016,7 @@ local function straighten(W, chain, vias, pace)
 end
 
 -- Packed standing components for a fixed travel place (d.places[id] = { x, y, z or false, comp, ... },
--- written offline by pack.py); verified against coordinates so stale or synthetic places fall back to standing().
+-- written offline by wc-nav pack); verified against coordinates so stale or synthetic places fall back to standing().
 local function packedComps(d, p)
 	if not (p and transit(p) and p.id and d and d.places) then return nil end
 	local e = d.places[p.id]
