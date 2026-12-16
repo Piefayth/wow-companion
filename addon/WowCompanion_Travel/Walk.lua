@@ -2294,167 +2294,167 @@ local function field(W)
 	return result
 end
 
-local function seek(W, to, walk, J, boundOnly, limit)
-	if to.c ~= W.inst then walk.reason = "different maps" return end
-	local d = W.d
-	if not d then
-		d = T.WalkMaps(W.inst)
-		while d == true do J.pace() d = T.WalkMaps(W.inst) end
-		if not d then walk.reason = T.NO_WALK_MAP return end
-		W.d = d
-	end
-	if W.fromFail then walk.reason = W.fromFail return end
-	local pf, pt = W.fromComps or packedComps(d, W.from), packedComps(d, to)
-	if pf and pt then
-		if not next(pf) or not next(pt) then walk.reason = T.NO_FOOTING return end
-		if not connected(W, pf, pt, J) then walk.reason = "no way" return end
-	end
-	local inst, hold = W.inst, W.hold
-	local function get(key) return need(J, inst, d, key, hold, not W.drops and "mesh") end
-	W.get = get
-	local contact = contacts(J, inst, d, hold, true)
-	if not W.fromComps then
-		local out = {}
-		local m, why = standing(contact, W.from, out, transit(W.from))
-		if not m then
-			W.fromFail = why == "nowhere" and T.NO_FOOTING or why
-			walk.reason = W.fromFail
+-- A walk searched and straightened (T.Walk's header). With walk.crossings the search's chain of crossings and
+-- the polygons they lead on in are answered instead; given them (T.Split's), only that chain is straightened.
+local function stepWalk(W, to, walk, J, boundOnly, limit, chain, via)
+	if not chain then
+		if to.c ~= W.inst then walk.reason = "different maps" return end
+		local d = W.d
+		if not d then
+			d = T.WalkMaps(W.inst)
+			while d == true do J.pace() d = T.WalkMaps(W.inst) end
+			if not d then walk.reason = T.NO_WALK_MAP return end
+			W.d = d
+		end
+		if W.fromFail then walk.reason = W.fromFail return end
+		local pf, pt = W.fromComps or packedComps(d, W.from), packedComps(d, to)
+		if pf and pt then
+			if not next(pf) or not next(pt) then walk.reason = T.NO_FOOTING return end
+			if not connected(W, pf, pt, J) then walk.reason = "no way" return end
+		end
+		local inst, hold = W.inst, W.hold
+		local function get(key) return need(J, inst, d, key, hold, not W.drops and "mesh") end
+		W.get = get
+		local contact = contacts(J, inst, d, hold, true)
+		if not W.fromComps then
+			local out = {}
+			local m, why = standing(contact, W.from, out, transit(W.from))
+			if not m then
+				W.fromFail = why == "nowhere" and T.NO_FOOTING or why
+				walk.reason = W.fromFail
+				return
+			end
+			local fromComps = {}
+			for i = 0, m - 1 do fromComps[hold[inst * 4096 + out[4 * i + 2]].pc[out[4 * i + 1]]] = true end
+			W.fromStands, W.fromComps = { m = m, out = out }, fromComps
+		end
+		local gout = {}
+		local gm, gwhy = standing(contact, to, gout, transit(to))
+		if not gm then
+			walk.reason = gwhy == "nowhere" and T.NO_FOOTING or gwhy
 			return
 		end
-		local fromComps = {}
-		for i = 0, m - 1 do fromComps[hold[inst * 4096 + out[4 * i + 2]].pc[out[4 * i + 1]]] = true end
-		W.fromStands, W.fromComps = { m = m, out = out }, fromComps
-	end
-	local gout = {}
-	local gm, gwhy = standing(contact, to, gout, transit(to))
-	if not gm then
-		walk.reason = gwhy == "nowhere" and T.NO_FOOTING or gwhy
-		return
-	end
-	-- the goal's polygons: the point on each and the seconds from it to the goal (run, off the mesh)
-	local goals, want = {}, {}
-	for i = 0, gm - 1 do
-		local p, key, x, y = gout[4 * i + 1], gout[4 * i + 2], gout[4 * i + 3], gout[4 * i + 4]
-		local dx, dy = x - to.x, y - to.y
-		goals[key * 65536 + p] = { x, y, sqrt(dx * dx + dy * dy) * W.sr, hold[inst * 4096 + key].pw[p] and W.ss or W.sr }
-		want[hold[inst * 4096 + key].pc[p]] = true
-	end
-	-- the start's components lead to the goal's (the map's drops), or there is no way
-	if not connected(W, W.fromComps, want, J) then walk.reason = "no way" return end
-	W.to, W.gx, W.gy, W.goals = to, to.x, to.y, goals
-	if not W.drops then
-		W.filters = nil
-		-- Each region allows a straight chord all the way to the requested
-		-- coordinates, including any off-mesh leg. By the triangle inequality
-		-- the field to one goal bounds another in the same region after
-		-- subtracting their separation.
-		local region
-		for via in pairs(goals) do
-			local A = W.adtOf(floor(via/65536))
-			local id = A.key*65536+plane2(A.b,A.org,A.np,via%65536)
-			if region and region~=id then region=to break end
-			region=id
+		-- the goal's polygons: the point on each and the seconds from it to the goal (run, off the mesh)
+		local goals, want = {}, {}
+		for i = 0, gm - 1 do
+			local p, key, x, y = gout[4 * i + 1], gout[4 * i + 2], gout[4 * i + 3], gout[4 * i + 4]
+			local dx, dy = x - to.x, y - to.y
+			goals[key * 65536 + p] = { x, y, sqrt(dx * dx + dy * dy) * W.sr, hold[inst * 4096 + key].pw[p] and W.ss or W.sr }
+			want[hold[inst * 4096 + key].pc[p]] = true
 		end
-		local cached = W.fields[region]
-		if not cached then
-			cached = field(W)
-			if not cached then walk.reason = "unreadable" return end
-			W.fields[region] = cached
-		end
-		W.field = cached
-		local dx,dy = cached.x-W.gx,cached.y-W.gy
-		W.offset = sqrt(dx*dx+dy*dy)
-		walk.bound,walk.pending = W.field.advance(nil,boundOnly and limit)
-		if not walk.bound then walk.reason = "unreadable" return end
-		if walk.bound == huge then walk.reason = "no way" return end
-	end
-	if boundOnly then return end
-	W.best, W.meet, W.last = huge, nil, nil
-	W.checked = walk.bound or 0
-	local open = W.open
-	local function rekey()
-		if W.field then W.field.dirty = false end
-		for i = 1,open.n do
-			local v = open[i]
-			v[10] = v[6]+potential(W,v)
-			if i%128 == 0 then J.pace() end
-		end
-		for i = floor((open.n+2)*0.25),1,-1 do
-			sink(open,i,open[i])
-			if i%64 == 0 then J.pace() end
-		end
-	end
-	W.filters = {}
-	rekey()
-	local s = W.fromStands
-	for i = 0,s.m-1 do
-		local p,key,x,y = s.out[4*i+1],s.out[4*i+2],s.out[4*i+3],s.out[4*i+4]
-		local via = key*65536+p
-		local start = W.starts[i]
-		if not start then
-			local dx,dy = x-W.from.x,y-W.from.y
-			start = {x,y,via,nil,nil,sqrt(dx*dx+dy*dy)*W.sr}
-			W.starts[i] = start
-			if not expand(W,start,via,open) then walk.reason = "unreadable" return end
-		else finishAt(W,start,via,start[6]) end
-		J.pace()
-	end
-	for gk in pairs(goals) do
-		local tile = W.tiles[floor(gk/65536)]
-		local list = tile and tile[gk%65536] or NONE
-		for i = 1,#list do
-			local v = list[i]
-			if v[6] then finishAt(W,v,gk,v[6]) end
-		end
-		local landed = W.closedLandings[gk] or NONE
-		for i = 1,#landed do finishAt(W,landed[i],gk,landed[i][6]) end
-		J.pace()
-	end
-	while open.n > 0 do
-		local n = open[1]
-		if n[10] >= W.best then
-			-- Every cheaper route has a reverse entry below the incumbent
-			-- in each region it visits. Refresh affected priorities before
-			-- accepting a route.
-			if W.field and not W.field.advance(W.best) then walk.reason = "unreadable" return end
-			if W.field and W.field.dirty then rekey() else break end
-		else
-			local last = open[open.n]
-			open[open.n],open.n,n[9] = nil,open.n-1,0
-			if open.n > 0 then sink(open,1,last) end
-			local via = n[3]
-			if n[4] then
-				if via == n[8] then via = n[4] end
-			else
-				local landed = W.closedLandings[via]
-				if not landed then landed = {} W.closedLandings[via] = landed end
-				landed[#landed+1] = n
+		-- the start's components lead to the goal's (the map's drops), or there is no way
+		if not connected(W, W.fromComps, want, J) then walk.reason = "no way" return end
+		W.to, W.gx, W.gy, W.goals = to, to.x, to.y, goals
+		if not W.drops then
+			W.filters = nil
+			-- Each region allows a straight chord all the way to the requested
+			-- coordinates, including any off-mesh leg. By the triangle inequality
+			-- the field to one goal bounds another in the same region after
+			-- subtracting their separation.
+			local region
+			for via in pairs(goals) do
+				local A = W.adtOf(floor(via/65536))
+				local id = A.key*65536+plane2(A.b,A.org,A.np,via%65536)
+				if region and region~=id then region=to break end
+				region=id
 			end
-			walk.expanded = walk.expanded+1
-			if not expand(W,n,via,open) then walk.reason = "unreadable" return end
+			local cached = W.fields[region]
+			if not cached then
+				cached = field(W)
+				if not cached then walk.reason = "unreadable" return end
+				W.fields[region] = cached
+			end
+			W.field = cached
+			local dx,dy = cached.x-W.gx,cached.y-W.gy
+			W.offset = sqrt(dx*dx+dy*dy)
+			walk.bound,walk.pending = W.field.advance(nil,boundOnly and limit)
+			if not walk.bound then walk.reason = "unreadable" return end
+			if walk.bound == huge then walk.reason = "no way" return end
+		end
+		if boundOnly then return end
+		W.best, W.meet, W.last = huge, nil, nil
+		W.checked = walk.bound or 0
+		local open = W.open
+		local function rekey()
+			if W.field then W.field.dirty = false end
+			for i = 1,open.n do
+				local v = open[i]
+				v[10] = v[6]+potential(W,v)
+				if i%128 == 0 then J.pace() end
+			end
+			for i = floor((open.n+2)*0.25),1,-1 do
+				sink(open,i,open[i])
+				if i%64 == 0 then J.pace() end
+			end
+		end
+		W.filters = {}
+		rekey()
+		local s = W.fromStands
+		for i = 0,s.m-1 do
+			local p,key,x,y = s.out[4*i+1],s.out[4*i+2],s.out[4*i+3],s.out[4*i+4]
+			local via = key*65536+p
+			local start = W.starts[i]
+			if not start then
+				local dx,dy = x-W.from.x,y-W.from.y
+				start = {x,y,via,nil,nil,sqrt(dx*dx+dy*dy)*W.sr}
+				W.starts[i] = start
+				if not expand(W,start,via,open) then walk.reason = "unreadable" return end
+			else finishAt(W,start,via,start[6]) end
 			J.pace()
 		end
+		for gk in pairs(goals) do
+			local tile = W.tiles[floor(gk/65536)]
+			local list = tile and tile[gk%65536] or NONE
+			for i = 1,#list do
+				local v = list[i]
+				if v[6] then finishAt(W,v,gk,v[6]) end
+			end
+			local landed = W.closedLandings[gk] or NONE
+			for i = 1,#landed do finishAt(W,landed[i],gk,landed[i][6]) end
+			J.pace()
+		end
+		while open.n > 0 do
+			local n = open[1]
+			if n[10] >= W.best then
+				-- Every cheaper route has a reverse entry below the incumbent
+				-- in each region it visits. Refresh affected priorities before
+				-- accepting a route.
+				if W.field and not W.field.advance(W.best) then walk.reason = "unreadable" return end
+				if W.field and W.field.dirty then rekey() else break end
+			else
+				local last = open[open.n]
+				open[open.n],open.n,n[9] = nil,open.n-1,0
+				if open.n > 0 then sink(open,1,last) end
+				local via = n[3]
+				if n[4] then
+					if via == n[8] then via = n[4] end
+				else
+					local landed = W.closedLandings[via]
+					if not landed then landed = {} W.closedLandings[via] = landed end
+					landed[#landed+1] = n
+				end
+				walk.expanded = walk.expanded+1
+				if not expand(W,n,via,open) then walk.reason = "unreadable" return end
+				J.pace()
+			end
+		end
+		if not W.meet then walk.reason = "no way" return end
+		walk.searched = W.best
+		local back,n = {},W.meet
+		while n do
+			back[#back+1] = n
+			n = n[7]
+			if #back%256 == 0 then J.pace() end
+		end
+		chain,via = {},{}
+		for j = #back,1,-1 do
+			local v = back[j]
+			chain[#chain+1],via[#chain+1] = v,v[8]
+		end
+		chain[#chain+1],via[#chain+1] = {},W.last
+		if walk.crossings then return chain, via end
 	end
-	if not W.meet then walk.reason = "no way" return end
-	walk.searched = W.best
-	local back,n = {},W.meet
-	while n do
-		back[#back+1] = n
-		n = n[7]
-		if #back%256 == 0 then J.pace() end
-	end
-	local chain,via = {},{}
-	for j = #back,1,-1 do
-		local v = back[j]
-		chain[#chain+1],via[#chain+1] = v,v[8]
-	end
-	chain[#chain+1],via[#chain+1] = {},W.last
-	return chain, via
-end
-
--- The chain of crossings ending at W.to, straightened into the walk (T.Walk's header)
-local function finish(W, walk, chain, via, J)
-	local d, inst, to = W.d, W.inst, W.to
+	local d, inst = W.d, W.inst
 	local pts, items = straighten(W, chain, via, J.pace)
 	local seconds, path = 0, {}
 	for i, p in ipairs(pts) do
@@ -2514,11 +2514,6 @@ local function finish(W, walk, chain, via, J)
 	walk.endpoint = { c=inst, dataset=T.Dataset(inst), a=floor(last / 65536), p=last % 65536, x=to.x, y=to.y }
 	walk.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, inst = inst,
 		run = W.run, swim = W.swim, adts = adts }
-end
-
-local function stepWalk(W, to, walk, J, boundOnly, limit)
-	local chain, via = seek(W, to, walk, J, boundOnly, limit)
-	if chain then finish(W, walk, chain, via, J) end
 end
 
 local function frontier(from, speeds, closures, drops)
@@ -2601,7 +2596,9 @@ function T.Split(from, tos, speeds, drops, hold)
 		W.pace = J.pace
 		local first, k
 		for i, to in ipairs(tos) do
-			local chain = seek(W, to, walk, J)
+			walk.crossings = true
+			local chain = stepWalk(W, to, walk, J)
+			walk.crossings = nil
 			if not chain then return end
 			if not first then first, k = chain, #chain - 1
 			else
@@ -2618,7 +2615,7 @@ function T.Split(from, tos, speeds, drops, hold)
 		-- (past a crossing the way goes on in the polygon on its far side)
 		chain[k + 1], via[k + 1] = {}, e[4] and (e[3] == e[8] and e[4] or e[3]) or e[3]
 		W.to, W.goals = { c = W.inst, x = e[1], y = e[2] }, {}
-		finish(W, walk, chain, via, J)
+		stepWalk(W, W.to, walk, J, nil, nil, chain, via)
 		if hold then
 			while not T.Hold(walk, hold) do J.pace() end
 		end
@@ -3304,6 +3301,12 @@ local function approachContact(J, d, hold, pin)
 	return {c=c,x=w.x,y=w.y,a=tile.key,p=floor,dataset=at.dataset,interaction=true,
 		key=table.concat({pin.key,"window",tile.key,floor,("%.17g"):format(w.x),("%.17g"):format(w.y)}, "/")}
 end
+-- a deck of a destination: the point on polygon p of A, its height there (yards)
+local function deck(point, A, p)
+	local _, h = holds(A, p, (point.y - A.y0) / CS, (point.x - A.x0) / CS)
+	return {c=point.c,x=point.x,y=point.y,a=A.key,p=p,dataset=T.Dataset(point.c),radius=point.radius,
+		visit=point.visit,h=h*CH,key=point.key .. "/deck/" .. A.key .. "/" .. p}
+end
 function T.Approach(places, flights, memo, policy)
 	local J = job(function(J)
 		local hold = {}
@@ -3348,12 +3351,6 @@ function T.Approach(places, flights, memo, policy)
 		-- deck the report stands over is a candidate (T.Plan's decks).
 		local mapPin = (pin.visits or pin.locationKind) and not (pin.z or pin.a or pin.interaction or pin.window)
 		local decks
-		-- a deck: the point on polygon p of A, its height there (yards)
-		local function deck(point, A, p)
-			local _, h = holds(A, p, (point.y - A.y0) / CS, (point.x - A.x0) / CS)
-			return {c=point.c,x=point.x,y=point.y,a=A.key,p=p,dataset=T.Dataset(point.c),radius=point.radius,
-				visit=point.visit,h=h*CH,key=point.key .. "/deck/" .. A.key .. "/" .. p}
-		end
 		local function resolve(point)
 			if issue ~= "floors" or point.z or point.interaction or point.a then return point end
 			local floors,stacked = pinContact(places, src, surface, d, tile, candidates, point)

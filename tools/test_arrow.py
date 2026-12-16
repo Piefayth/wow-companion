@@ -1857,6 +1857,56 @@ def pending_pairs():
     print("ok   A challenger prepared against one way is never compared with the way a passage handed off to")
 
 
+def floor_unknown():
+    """A service over stacked decks: the arrow steers the stretch the decks' ways share, saying the floor is unknown
+    and which decks remain; where they part it keeps saying so with no needle, plans again as the player moves, and
+    never says arrived."""
+    lua = luagame.runtime()
+    game(lua)
+    lua.execute(open(ARROW, encoding="utf8").read())
+    lua.execute(r"""
+        Player.cont, Player.north, Player.west, Player.run, Player.speed = 1, 0, 0, 7, 7
+        Maps[3000] = { name = "Goal", cont = 1, north0 = 700, west0 = 0 }
+        local here = { c = 1, a = 0, p = 1 }
+        ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
+        ARROW_FRAME.GetEffectiveAlpha = function(self) return self.alpha end
+        local words = "Destination floor unknown: lower or upper"
+        local split = { c = 1, x = 650, y = 0 }
+        local plans, answer = 0
+        WC.Travel = {
+            Data = { nodes = {} }, Locate = function() return here end, UNKNOWN_FLOOR = "Destination floor unknown",
+            NO_FOOTING = "no mapped footing here", Footing = function() return function() return true end end,
+            -- (past where the ways part the shared walk's corridor cannot be followed)
+            Steer = function(w, at, x) if x <= split.x then return split.x, split.y, split.x - x, false, 2, 1 end end,
+            Arrived = function(legs) return legs[#legs].kind == "walk" end,
+            Plan = function()
+                plans = plans + 1
+                return { legs = answer and answer.legs, reason = answer and answer.reason, Step = function() return true end }
+            end,
+        }
+        local function tick() ARROW_FRAME:OnUpdate(1/60) RunJobs() end
+        answer = { legs = { { kind = "walk", to = split, path = { { x = 0, y = 0 }, split }, walk = {} },
+                            { kind = "split", to = split, name = words } } }
+        PROVIDED.aim(3000, 0, 0, "Bank")
+        tick() tick()
+        local a, mode = WC.Arrow.Display()
+        assert(mode == "route" and a.way.text == words and WC.Arrow.At(), mode)
+        assert(not PROVIDED.arrived())
+        -- where the ways part: the words alone, again after each move, never an arrival
+        answer = { reason = words }
+        Player.north = 651
+        tick() tick()
+        a, mode = WC.Arrow.Display()
+        assert(mode == words and not WC.Arrow.At() and not PROVIDED.arrived(), mode)
+        local before = plans
+        Player.north = 655
+        for _ = 1, 90 do tick() end
+        a, mode = WC.Arrow.Display()
+        assert(plans > before and mode == words and not PROVIDED.arrived(), "not planned again after a move")
+    """)
+    print("ok   Floor unknown: the decks' shared stretch steered, then the words alone, planned again on moving, never arrived")
+
+
 def jump_first():
     """A way that begins with a jump (the hearth), the player riding on toward the aim (the player in Silithus,
     2026-12-10): moving never leaves it, so it is not planned again frame after frame ("lost route"); it is compared
@@ -2436,6 +2486,7 @@ def _fast_suite():
     floor_dispatch()
     challenge_costs()
     pending_pairs()
+    floor_unknown()
     footing_and_drawn()
     jump_first()
     recovery_and_paint()
