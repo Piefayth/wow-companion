@@ -144,6 +144,16 @@ pub(crate) fn destination() -> Option<Key> {
 }
 
 static CURRENT: Mutex<Option<Session>> = Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn before_watch<T>(watched: Option<Session>, admit: impl FnOnce() -> T) -> T {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    let _guard = SERIAL.lock().unwrap();
+    *CURRENT.lock().unwrap() = watched;
+    let batch = admit();
+    *CURRENT.lock().unwrap() = None;
+    batch
+}
 static SUBSCRIBERS: Mutex<Vec<std::sync::mpsc::Sender<Session>>> = Mutex::new(Vec::new());
 
 /// The session as the watcher last read it; None before its first read.

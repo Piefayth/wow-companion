@@ -132,6 +132,7 @@ enum Step {
     Ring(u64, u32),
     Clear(u64, u32),
     Checkpoint(&'static str),
+    Quiet,
     Slot { slot: u32, due: u32, read: Option<u32>, false_ring: bool, admitted: bool, status: Option<u32> },
     Observed(Fact, bool),
     Outcome(u32, Option<u32>),
@@ -149,6 +150,7 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
         Step::Mail(bytes) => serde_json::json!({ "mail": String::from_utf8_lossy(bytes) }),
         Step::Clear(set, count) => serde_json::json!({ "clear": set, "after": count }),
         Step::Checkpoint(end) => serde_json::json!({ "end": end }),
+        Step::Quiet => serde_json::json!({ "quiet": true }),
         Step::Slot { slot, due, read, false_ring, admitted, status } =>
             serde_json::json!({ "slot": slot, "due": due, "read": read, "falseRing": false_ring, "admitted": admitted, "status": status }),
         Step::Observed(Fact::Read { owner, session, count }, delayed) =>
@@ -309,7 +311,7 @@ impl World {
         if let Some((id, rev)) = late {
             self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev)]);
         }
-        if !matches!(ev, Ev::Open | Ev::Reload | Ev::Crash | Ev::FalseRing | Ev::Fail(_)) { self.poll(false); }
+        if !matches!(ev, Ev::FalseRing | Ev::Fail(_)) { self.poll(false); }
         self.clock += 1;
     }
 
@@ -329,9 +331,15 @@ impl World {
     fn poll(&mut self, false_ring: bool) {
         let n = self.read.unwrap_or(0) + 1;
         if self.game.is_none() || self.owner.is_none() || self.slots == SLOTS || n > SLOTS { return }
-        if !false_ring && !self.rung.contains(&(self.session_now().set(), n)) { return }
+        if !false_ring && !self.rung.contains(&(self.session_now().set(), n)) {
+            if matches!(self.trace.last(), Some(Step::Game(..))) { self.trace.push(Step::Quiet); }
+            return
+        }
         self.slots += 1;
         let count = self.published();
+        if !false_ring && count.is_none() {
+            self.violations.push(format!("K10 session {} bell {n} read Mail for {:?}", self.session_now().number(), field(&self.mail_text(), "session")));
+        }
         if count > self.read {
             if self.read.is_some() { self.needed = self.needed.saturating_sub(1); }
             self.read = count;
@@ -679,7 +687,7 @@ fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
     assert_eq!(field(&w.mail_text(), "bell"), Some(2));
 }
 
-fn regressions() -> [(u64, Vec<Ev>); 10] {
+fn regressions() -> [(u64, Vec<Ev>); 12] {
     use Ev::*;
     [
         (201, vec![Open, Reload, Crash, Settle, Crash, Settle, SeenStale, Now(42), Seen]),
@@ -692,7 +700,63 @@ fn regressions() -> [(u64, Vec<Ev>); 10] {
         (209, vec![Open, Reload, Status(1), StatusLate(2), Status(1), Now(3), Restart, Reload, Now(4)]),
         (210, vec![Open, Reload, Status(1), Fail(Fault::Keep), Status(2), Retire, Restart, Reload, Status(3)]),
         (205, vec![Open, Reload, Crash, Settle, Reload, Settle, SeenStale, Now(42), Seen]),
+        (211, vec![Open, Reload, Now(1), Reload, Settle, Reload, Settle, Reload, Settle]),
+        (212, vec![Open, Reload, Now(1), Reload, Settle, Reload, Settle, Close, Open, Settle]),
     ]
+}
+
+#[test]
+fn early_poll_on_reuse() {
+    for (seed, events) in regressions() {
+        let (errors, _) = run(&events);
+        assert!(errors.is_empty(), "seed {seed}: {errors:?}");
+    }
+}
+
+#[test]
+fn early_logout_clears_idle_sets() {
+    let mut w = World::default();
+    for event in [Ev::Open, Ev::Reload, Ev::Now(1), Ev::Close, Ev::Settle] { w.apply(&event, &mut 0); }
+    assert!(w.rung.is_empty(), "{:?}", w.rung);
+}
+
+fn before_watch(reloaded: bool, admit: impl FnOnce()) -> World {
+    let mut w = World::default();
+    for event in [Ev::Open, Ev::Reload, Ev::Settle] { w.apply(&event, &mut 0); }
+    let watched = reloaded.then(|| w.session_now());
+    if reloaded { w.apply(&Ev::Reload, &mut 0); }
+    let batch = crate::session::before_watch(watched, || {
+        admit();
+        std::mem::take(&mut super::queue().waiting)
+    });
+    w.outstanding.extend(1..=batch.iter().filter(|p| matches!(p, Pending::Event(..))).count() as u32);
+    w.send(batch);
+    w
+}
+
+#[test]
+fn early_settings_answer_and_receipt() {
+    let w = before_watch(true, || {
+        super::answer(Msg::new("answer"), vec![("status", Msg::new("status"), 1)]);
+        super::send(&crate::message::read("request"));
+    });
+    assert!(w.mail_text().contains("kind = \"answer\"") && w.mail_text().contains("kind = \"read\""), "{:?}", w.trace);
+}
+
+#[test]
+fn early_action() {
+    let w = before_watch(true, || {
+        let mut line = Line::new("", "claude", "reply").steps(Some(Msg::new("macro")));
+        line.n = 1;
+        super::numbered(line);
+    });
+    assert!(w.withheld.is_empty() && w.mail_text().contains("andThen"), "withheld {:?}", w.withheld);
+}
+
+#[test]
+fn early_takeover_line() {
+    let w = before_watch(false, || super::send(&Line::new("", "error", "recovered").msg(false)));
+    assert!(w.mail_text().contains("recovered"), "{}", w.mail_text());
 }
 
 #[test]

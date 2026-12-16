@@ -138,11 +138,17 @@ def replay(trace: list, collision=False):
 
     def poll(step):
         nonlocal through
-        bridge.false_ring = step["falseRing"]
+        bridge.false_ring = step.get("falseRing", False)
         before = len(bridge.reads)
         # Link.lua SLOW starts the sound. ASK checks it on a separate frame.
         sim.tick(0.5, frames=1)
         sim.tick(0.02, frames=1)
+        if "quiet" in step:
+            if len(bridge.reads) != before:
+                problems.append(f"unexpected slot at {destination()}: {bridge.reads[before:]}")
+            return
+        if not step["falseRing"] and any(read is None for _, _, read in bridge.reads[before:]):
+            problems.append(f"wrong-session mail at {destination()}")
         want = (step["slot"], step["due"], step["read"])
         if bridge.reads[before:] != [want]:
             problems.append(f"slot at {destination()}: expected {want}, saw {bridge.reads[before:]}")
@@ -179,7 +185,7 @@ def replay(trace: list, collision=False):
             bridge.rung = {r for r in bridge.rung if r[0] != step["clear"] or r[1] <= step["after"]}
         elif "ring" in step:
             bridge.rung.add(tuple(step["ring"]))
-        elif "slot" in step:
+        elif "slot" in step or "quiet" in step:
             poll(step)
         elif "observed" in step:
             actual = previous if step["delayed"] else bridge.fact
