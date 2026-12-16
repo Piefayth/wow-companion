@@ -283,10 +283,11 @@ def test_m3_n84_parity_and_orgrimmar_hull():
             plaza = plaza or A.pc[at.p]
             assert(A.pc[at.p] == plaza, "Orgrimmar plaza points on two components")
         end
+        -- (the plaza holds the point, just shown: on the mesh, never off it)
         for _, z in ipairs({10.0, 26.0}) do
             local at, why = T.Locate(1, 1657.4, -4417.0, z)
-            assert(at or why == "floors", ("z=%.1f refused: %s"):format(z, tostring(why)))
-            if at and not at.off then
+            assert(at and not at.off or why == "floors", ("z=%.1f: %s"):format(z, at and "off the mesh" or tostring(why)))
+            if at then
                 local A = hold1[4096 + at.a]
                 local px, pz = (-4417.0 - A.y0) / CS, (1657.4 - A.x0) / CS
                 local function off(p) return math.max(0, math.abs(T.Mesh.heightAt(A, p, px, pz) * CH - z) - CLIMB) end
@@ -742,9 +743,27 @@ def test_m8_harvest_footing_terrain_capture_and_valley_of_honor():
             { 1,  1480.5, -4812.5,  82.8,   3.97, "Durotar zeppelin midair" },
             { 1, -1285.4,   188.0, 108.6,   0.78, "Thunder Bluff elevator shaft midair" },
         }
+        -- (off the mesh only by the same rule: the point nearest on a polygon that does not hold it, straight-line, is
+        -- nearer than every floor holding it is, less a climb)
+        local function nearer(c, x, y, z, at)
+            local A = T.Mesh.adt(c, T.Maps[c], T.TileAt(x, y), hold, true)
+            assert(type(A) == "table", "the point's ADT unread")
+            local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+            local floor = math.huge
+            for p = 1, A.np do
+                if T.Mesh.holds(A, p, px, pz) then
+                    floor = math.min(floor, math.max(0, math.abs(T.Mesh.heightAt(A, p, px, pz) * CH - z) - CLIMB))
+                end
+            end
+            local B = T.Mesh.adt(c, T.Maps[c], at.a, hold, true)
+            local sx, sz = (at.y - B.y0) / CS, (at.x - B.x0) / CS
+            local h = T.Mesh.heightAt(B, at.p, sx, sz) * CH
+            return math.sqrt((at.x - x) ^ 2 + (at.y - y) ^ 2 + (h - z) ^ 2) < floor
+        end
         for _, b in ipairs(bad) do
             local at, why = loc(b[1], b[2], b[3], b[4])
             assert(at or why == "floors", ("M8 %s refused: %s"):format(b[6], tostring(why)))
+            assert(not (at and at.off) or nearer(b[1], b[2], b[3], b[4], at), ("M8 %s off the mesh, a floor nearer"):format(b[6]))
             if at and not at.off then
                 local A = hold[b[1] * 4096 + at.a]
                 local px, pz = (b[3] - A.y0) / CS, (b[2] - A.x0) / CS
