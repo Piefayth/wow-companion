@@ -111,11 +111,6 @@ impl Kind {
     }
 }
 
-fn panels_dir() -> io::Result<PathBuf> {
-    let dir = wow_companion_settings::made_dir()?.join("panels");
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
 
 /// Resolve a panel target (an explicit conversation name/key, else the caller's
 /// `WOW_COMPANION_SLOT`). Works whether that conversation is running or idle.
@@ -128,7 +123,28 @@ pub(crate) fn panel_target(target: Option<&str>) -> io::Result<PanelStore> {
 }
 
 pub(crate) fn panel_store(slot: &str) -> io::Result<PanelStore> {
-    Ok(PanelStore::in_dir(&panels_dir()?, slot))
+    Ok(PanelStore::in_dir(&wow_companion_settings::made_dir()?, slot))
+}
+
+/// The key a slot's panel is held under in the inbox (src/inbox.rs).
+pub(crate) fn held_key(slot: &str) -> String {
+    format!("panel.{slot}")
+}
+
+/// The revision after a file's last, `prev`; a file with none (lost, or never
+/// written) numbers past the last one the inbox carried for its slot (`held`),
+/// so it never numbers a value below one the game has shown.
+pub(crate) fn next_revision(prev: u64, held: impl FnOnce() -> io::Result<u64>) -> io::Result<u64> {
+    Ok(if prev == 0 { held()? } else { prev } + 1)
+}
+
+/// A revision as the inbox holds it under `held_key(slot)`, with its numbers:
+/// the page, or `close` for a closed panel (a value with a revision, page and
+/// job like any other, never the key's absence: the game orders it among the
+/// others and the stream carries it with the same numbers).
+pub(crate) fn held(slot: &str, rev: u64, page: u64, job: u64, body: &Value) -> crate::message::Msg {
+    let msg = if body.is_null() { crate::message::Msg::new("panel").flag("close", true) } else { panel::inbox(body, "panel") };
+    msg.text("slot", slot).int("rev", rev).int("page", page).int("job", job)
 }
 
 /// Who writes a slot's panel: the file says from it which page a write is on,
@@ -170,16 +186,19 @@ impl Snapshot {
     }
 }
 
-/// Slot-owned live panel state on disk (`panels/<slot>.json`).
+/// Slot-owned live panel state on disk (`panels/<slot>.json` in the
+/// companion's folder, beside the inbox.json it numbers past when lost).
 pub(crate) struct PanelStore {
+    local: PathBuf,
     file: PathBuf,
     slot: String,
 }
 
 impl PanelStore {
-    pub(crate) fn in_dir(dir: &Path, slot: &str) -> Self {
+    /// `local`: the companion's folder (`made_dir`, a test's own).
+    pub(crate) fn in_dir(local: &Path, slot: &str) -> Self {
         let key = wow_companion_voice::Slot::named(slot);
-        Self { file: dir.join(format!("{key}.json")), slot: slot.to_string() }
+        Self { local: local.into(), file: local.join("panels").join(format!("{key}.json")), slot: slot.to_string() }
     }
 
     // A file that is not a snapshot (an older companion's) holds no panel.
@@ -232,8 +251,7 @@ impl PanelStore {
         // a closed panel's next write is a page of its own
         let closed = prev.body.is_null();
         next.body = merge(prev.body)?;
-        let floor = if prev.rev == 0 { crate::inbox::held_of(&format!("panel.{}", self.slot)) } else { 0 };
-        next.rev = prev.rev.max(floor) + 1;
+        next.rev = next_revision(prev.rev, || crate::inbox::held_of(&self.local, &held_key(&self.slot)))?;
         if fresh || closed || prev.page == 0 {
             next.page = next.rev;
             next.owner = owner;
@@ -509,17 +527,14 @@ fn changed() {
     WAKE.1.notify_one();
 }
 
-/// The daemon's one reader of the panel files. Each new revision goes to both
-/// carriers at once, unchanged: held in the inbox as `panel.<slot>` (what every
-/// slot and load reads, the backstop) and streamed.
+/// The daemon's one reader of the panel files: `carry_new` from a thread, woken
+/// by this process's writes and polled for other processes'.
 pub(crate) fn watch() -> io::Result<()> {
-    let dir = panels_dir()?;
+    let local = wow_companion_settings::made_dir()?;
     std::thread::Builder::new().name("panels".into()).spawn(move || {
-        let mut seen = vec![0u64; crate::stream::CONVERSATIONS];
+        let mut seen = Seen::default();
         loop {
-            for (slot, conv, snapshot) in poll_panels_in(&dir, &mut seen) {
-                carry(slot, conv, &snapshot);
-            }
+            carry_new(&local, &mut seen, &mut |key, msg, rev| crate::channel::hold(&key, msg, rev), &mut crate::stream::panel);
             let woken = WAKE.0.lock().unwrap_or_else(|p| p.into_inner());
             let (mut woken, _) = WAKE.1.wait_timeout_while(woken, POLL, |w| !*w).unwrap_or_else(|p| p.into_inner());
             *woken = false;
@@ -528,35 +543,23 @@ pub(crate) fn watch() -> io::Result<()> {
     Ok(())
 }
 
-/// One revision of a slot's panel, as both carriers take it.
-fn carry(slot: &str, conv: u8, snapshot: &Snapshot) {
-    let msg = if snapshot.body.is_null() { crate::message::Msg::new("panel").flag("close", true) } else { panel::inbox(&snapshot.body, "panel") };
-    let msg = msg.text("slot", slot).int("rev", snapshot.rev).int("page", snapshot.page).int("job", snapshot.job());
-    crate::channel::hold(&format!("panel.{slot}"), msg, snapshot.rev);
-    match panel_bytes(snapshot) {
-        Ok(bytes) => crate::stream::panel(conv, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), bytes }),
-        Err(err) => eprintln!("panel {slot} not streamed: {err}"),
-    }
+/// The revision carried last for each conversation; at first the one the inbox
+/// holds, so a starting companion carries again only what is newer (a value
+/// held once is never held again at its revision: src/inbox.rs `reduce`).
+pub(crate) struct Seen([Option<u64>; crate::stream::CONVERSATIONS]);
+
+impl Default for Seen {
+    fn default() -> Self { Self([None; crate::stream::CONVERSATIONS]) }
 }
 
-/// The simulator's read of the panels on disk (`stream::sim_stream`).
-pub(crate) fn sim_poll(seen: &mut [u64]) -> Vec<(u8, crate::stream::Panel)> {
-    let Ok(dir) = panels_dir() else { return Vec::new() };
-    poll_panels_in(&dir, seen).into_iter().filter_map(|(_, conv, s)| {
-        Some((conv, crate::stream::Panel { rev: s.rev, page: s.page, job: s.job(), bytes: panel_bytes(&s).ok()? }))
-    }).collect()
-}
-
-/// The stream's form of a snapshot: none for a closed panel.
-pub(crate) fn panel_bytes(snapshot: &Snapshot) -> io::Result<Vec<u8>> {
-    if snapshot.body.is_null() { Ok(Vec::new()) } else { panel::draft(&snapshot.body) }
-}
-
-/// Every slot's panel on disk newer than `seen[conv]`, from any process (the
-/// companion, MCP, the CLI, subagents).
-pub(crate) fn poll_panels_in(dir: &Path, seen: &mut [u64]) -> Vec<(&'static str, u8, Snapshot)> {
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
-    let mut updates = Vec::new();
+/// Each slot's revision on disk newer than the last carried, from any process
+/// (the companion, MCP, the CLI, subagents), to both carriers unchanged: held
+/// in the inbox as `held_key(slot)` (what every slot and load reads, the
+/// backstop) and streamed. The simulator's stream takes the same pass
+/// (`sim_carry`).
+pub(crate) fn carry_new(local: &Path, seen: &mut Seen, hold: &mut dyn FnMut(String, crate::message::Msg, u64),
+                        stream: &mut dyn FnMut(u8, crate::stream::Panel)) {
+    let Ok(entries) = fs::read_dir(local.join("panels")) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") { continue }
@@ -564,11 +567,34 @@ pub(crate) fn poll_panels_in(dir: &Path, seen: &mut [u64]) -> Vec<(&'static str,
         let Some(slot) = crate::typed::conversation(stem) else { continue };
         let Some(conv) = crate::stream::conversation(slot) else { continue };
         let Ok(snapshot) = PanelStore::read_snapshot(&path) else { continue };
-        if snapshot.rev <= seen[conv as usize] { continue }
-        seen[conv as usize] = snapshot.rev;
-        updates.push((slot, conv, snapshot));
+        let last = match seen.0[conv as usize] {
+            Some(last) => last,
+            None => match crate::inbox::held_of(local, &held_key(slot)) {
+                Ok(held) => *seen.0[conv as usize].insert(held),
+                Err(err) => { eprintln!("panel {slot} waits for the inbox: {err}"); continue }
+            },
+        };
+        if snapshot.rev <= last { continue }
+        seen.0[conv as usize] = Some(snapshot.rev);
+        hold(held_key(slot), held(slot, snapshot.rev, snapshot.page, snapshot.job(), &snapshot.body), snapshot.rev);
+        match panel_bytes(&snapshot) {
+            Ok(bytes) => stream(conv, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), bytes }),
+            Err(err) => eprintln!("panel {slot} not streamed: {err}"),
+        }
     }
-    updates
+}
+
+/// The simulator's stream (`stream::sim_stream`) takes the daemon's pass; it
+/// has no inbox, so only the stream carries.
+pub(crate) fn sim_carry(seen: &mut Seen, stream: &mut dyn FnMut(u8, crate::stream::Panel)) {
+    if let Ok(local) = wow_companion_settings::made_dir() {
+        carry_new(&local, seen, &mut |_, _, _| {}, stream);
+    }
+}
+
+/// The stream's form of a snapshot: none for a closed panel.
+pub(crate) fn panel_bytes(snapshot: &Snapshot) -> io::Result<Vec<u8>> {
+    if snapshot.body.is_null() { Ok(Vec::new()) } else { panel::draft(&snapshot.body) }
 }
 
 fn read_json(input: &mut dyn Read) -> io::Result<Value> {
@@ -657,13 +683,20 @@ fn panel_store_edits_are_atomic_slot_owned_and_polled() {
         let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
         Edit::parse(Panel, &args).unwrap().submit_panel(&store, &mut input.as_bytes())
     };
-    let mut seen = vec![0u64; crate::stream::CONVERSATIONS];
-    let check = |value: &Value, seen: &mut [u64]| {
-        let mut updates = poll_panels_in(dir, seen);
-        assert_eq!(updates.len(), 1);
-        let (slot, conv, snapshot) = updates.remove(0);
-        assert_eq!((slot, conv, &snapshot.body), ("l1", 1, value));
-        assert!(poll_panels_in(dir, seen).is_empty());
+    let mut seen = Seen::default();
+    let poll = |seen: &mut Seen| {
+        let (mut holds, mut streamed) = (Vec::new(), Vec::new());
+        carry_new(dir, seen, &mut |key, msg, rev| holds.push((key, msg, rev)), &mut |conv, panel| streamed.push((conv, panel)));
+        (holds, streamed)
+    };
+    let check = |value: &Value, seen: &mut Seen| {
+        let (holds, streamed) = poll(seen);
+        assert_eq!((holds.len(), streamed.len()), (1, 1));
+        let snapshot = store.latest().unwrap();
+        assert_eq!(&snapshot.body, value);
+        assert_eq!(holds[0], ("panel.l1".to_string(), held("l1", snapshot.rev, snapshot.page, snapshot.job(), value), snapshot.rev));
+        assert_eq!(streamed[0], (1, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), bytes: panel_bytes(&snapshot).unwrap() }));
+        assert_eq!(poll(seen), (Vec::new(), Vec::new()), "a revision is carried once");
         snapshot
     };
     assert!(put(&["--title", "Empty"], "").is_err());

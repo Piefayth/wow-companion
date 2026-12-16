@@ -240,9 +240,6 @@ pub(crate) fn maintain(addons: &Path) {
     }
 }
 
-/// The panels on disk newer than `seen` (the simulator's read: src/turn/draft.rs).
-pub(crate) type PanelPoller = fn(&mut [u64]) -> Vec<(u8, Panel)>;
-
 pub(crate) fn start(addons: &Path) -> io::Result<()> {
     let mut worker = WORKER.lock().unwrap();
     if worker.is_some() {
@@ -386,14 +383,15 @@ fn publish(
 }
 
 /// Headless FSB2 font pump for full-stack offline simulation (`tools/wowsim/rust_bridge.py`).
-/// Reads JSON line ops on stdin, polls real panel files from `LOCALAPPDATA` (`draft::sim_poll`), encodes
+/// Reads JSON line ops on stdin, takes the daemon's pass over real panel files from `LOCALAPPDATA` (`draft::sim_carry`), encodes
 /// real `Queue`/`wire`/`ttf` frames into `dir/Bank/NNNNN.ttf`, and prints JSON emission lines.
-pub(crate) fn sim_stream(dir: &Path, poll_panels: PanelPoller) -> io::Result<()> {
+/// `carry_panels`: the daemon's pass over the panel files, streaming only
+/// (src/turn/draft.rs `sim_carry`).
+pub(crate) fn sim_stream(dir: &Path, mut carry_panels: impl FnMut(&mut dyn FnMut(u8, Panel))) -> io::Result<()> {
     use std::io::{BufRead, Write};
     let bank_dir = dir.join("Bank");
     fs::create_dir_all(&bank_dir)?;
     fs::write(dir.join("Cal.ttf"), ttf::FONT.calibration())?;
-    let mut seen_panels = vec![0u64; CONVERSATIONS];
     let mut queue = Queue::default();
     let generation: u32 = 1;
     let mut next_seq: u16 = 1;
@@ -436,9 +434,7 @@ pub(crate) fn sim_stream(dir: &Path, poll_panels: PanelPoller) -> io::Result<()>
         let req: serde_json::Value = serde_json::from_str(&line).map_err(io::Error::other)?;
         match req.get("op").and_then(|v| v.as_str()) {
             Some("poll") => {
-                for (conv, panel) in poll_panels(&mut seen_panels) {
-                    queue.cells[conv as usize].set_panel(panel);
-                }
+                carry_panels(&mut |conv, panel| queue.cells[conv as usize].set_panel(panel));
                 let emitted = flush(&mut queue, &mut next_seq, &mut next_slot, &mut font)?;
                 writeln!(out, "{}", serde_json::json!({ "ok": true, "emitted": emitted, "next_seq": next_seq, "next_slot": next_slot }))?;
             }

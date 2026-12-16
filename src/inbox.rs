@@ -318,10 +318,11 @@ fn keep(writes: &Writes) -> io::Result<()> {
     ledger::disk::write(&state()?, writes)
 }
 
-/// The revision inbox.json holds for `key`, 0 for none or an unreadable inbox:
-/// an owner that lost its own record numbers past it (src/turn/draft.rs).
-pub(crate) fn held_of(key: &str) -> u64 {
-    state().and_then(|path| kept(&path)).ok().flatten().and_then(|writes| writes.held.get(key).map(|held| held.v)).unwrap_or(0)
+/// The revision the inbox.json in `local` (the companion's folder) holds for
+/// `key`, 0 for none: an owner that lost its own record numbers past it
+/// (src/turn/draft.rs).
+pub(crate) fn held_of(local: &Path, key: &str) -> io::Result<u64> {
+    Ok(kept(&local.join("inbox.json"))?.and_then(|writes| writes.held.get(key).map(|held| held.v)).unwrap_or(0))
 }
 
 /// External operations only. The harness supplies the same boundary as Disk.
