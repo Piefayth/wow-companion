@@ -261,6 +261,7 @@ fn prepare(local: &Path, addons: &Path, session: &Session, agents: bool) -> io::
         Some(record) => {
             let mut old = record.body;
             validate(&path, &old)?;
+            Publication::read(&read_mail(addons)?, &old)?;
             if old.session.account.is_some() && old.session.account != session.account {
                 return Err(io::Error::other("inbox.json belongs to another Link account or mailOwner"));
             }
@@ -457,7 +458,7 @@ struct Publication {
 }
 
 impl Publication {
-    fn read(bytes: &[u8]) -> io::Result<Self> {
+    fn read(bytes: &[u8], journal: &Writes) -> io::Result<Self> {
         if bytes == EMPTY { return Ok(Self::default()) }
         let header = || {
             let line = std::str::from_utf8(bytes.split(|b| *b == b'\n').next()?).ok()?;
@@ -466,7 +467,11 @@ impl Publication {
             let p = Self { set: set.parse().ok()?, session: session.parse().ok()?, bell: bell.strip_suffix(',')?.parse().ok()? };
             (p.set < bells::SETS && p.bell <= SLOTS && (1..1 << 53).contains(&p.session)).then_some(p)
         };
-        header().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Mail.lua publication"))
+        let p = header().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Mail.lua publication"))?;
+        if (p.session, p.bell as usize) > (journal.session.number, journal.writes.len()) {
+            return Err(io::Error::other("Mail.lua ahead of inbox.json"));
+        }
+        Ok(p)
     }
 
     fn set_for(self, session: u64) -> u64 {
@@ -582,11 +587,8 @@ impl Writer {
         let key = &writes.session;
         let bell = writes.writes.len() as u32;
         let set = if let Some(set) = self.set { set } else {
-            let previous = Publication::read(&io.read_mail()?)?;
+            let previous = Publication::read(&io.read_mail()?, writes)?;
             let set = previous.set_for(key.number);
-            if previous.session > key.number || (previous.session == key.number && previous.bell > bell) {
-                return Err(io::Error::other("Mail.lua ahead of inbox.json"));
-            }
             // A new load may already be waiting on the first ring of a late
             // publication. Finish that wake before retiring its Mail, even
             // across takeover. A zero-write file never consumes a set.
@@ -629,7 +631,7 @@ const PROGRESS_STOP: u32 = 14;
 
 pub(crate) fn sent(addons: &Path, session: &Session) -> Option<(u64, u32)> {
     let journal = kept(&state().ok()?).ok()??;
-    let p = Publication::read(&read_mail(addons).ok()?).ok()?;
+    let p = Publication::read(&read_mail(addons).ok()?, &journal).ok()?;
     (journal.session == session.key() && p.session == session.number() && p.bell as usize == journal.writes.len())
         .then_some((p.set, p.bell))
 }
@@ -725,6 +727,12 @@ mod tests {
         fs::copy(&link, other.join("WowCompanion_Link.lua")).unwrap();
         rejected(&book, &journal);
         fs::remove_dir_all(other).unwrap();
+        let mail = super::path(&addons);
+        fs::write(&mail, "WowCompanion_Mail = { session = 8 }").unwrap();
+        rejected(&book, &journal);
+        fs::write(&mail, "WowCompanion_Mail = { set = 0, session = 8, bell = 3,\n}").unwrap();
+        rejected(&book, &journal);
+        fs::write(&mail, EMPTY).unwrap();
         let wrong = serde_json::json!({"account":account,"id":"Player-B"}).to_string();
         rejected(&book.replace(&path, &wrong), &journal);
         rejected(&book, &journal.replace(&path, &wrong));
@@ -916,7 +924,7 @@ mod tests {
         let mut w = sent_in(&session(7, Some(1)), 3);
         for set in 0..bells::SETS {
             let lua = w.lua_at(&[], &[], None, 0, set);
-            let p = Publication::read(lua.as_bytes()).unwrap();
+            let p = Publication::read(lua.as_bytes(), &w).unwrap();
             assert_eq!((p.set, p.session, p.bell), (set, 8, w.writes.len() as u32));
             w.add(&[Msg::new("heard")], 0);
         }
