@@ -292,17 +292,25 @@ def bytes_cases(M_flat2, M_reach):
     want = mesh.cells(A)
     # Count visits to the polygons in the sampler. Start the terrain read and suspend it;
     # the creature read must be able to finish the same tile while that caller is paused.
-    resume = lua.eval("""function(A, key)
-        local water, visits = A.pw, 0
-        A.pw = setmetatable({}, { __index = function(_, p) visits = visits + 1 return water[p] end })
+    def visits(runtime):
+        return runtime.eval("""function(A)
+            local water = A.pw
+            A.visits = 0
+            A.pw = setmetatable({}, { __index = function(_, p) A.visits = A.visits + 1 return water[p] end })
+            return function() return A.visits end
+        end""")(lua_adt(runtime, 1, key))
+
+    sampled = visits(lua)
+    resume = lua.eval("""function(key)
         local job = WC.Travel.GroundRead(1, key, { got = {} })
         assert(job.Step(function() return false end) == false)
-        return function() while job.Step() == false do end return visits end
-    end""")(L, key)
+        return function() while job.Step() == false do end end
+    end""")(key)
     got = ground_read(lua, 1, key, budget=3)
     same_cells(want, got, "9 ... read in slices (%d)" % got[3])
     check("9 ... slices were taken", got[3] > 10)
-    check("9 interleaved reads sample each polygon once", resume() == npl)
+    resume()
+    check("9 interleaved reads sample each polygon once", sampled() == npl)
     warm = ground_read(lua, 1, key, budget=1)
     same_cells(want, warm, "9 the kept tile answers the next creature read")
     check("9 the kept read is ready on its first step", warm[3] == 1)
@@ -326,31 +334,37 @@ end""")(S)
     check("9 the Compendium's Sources.lua reads them through it", s[0] is not None and luagame._raw(s[0]) == want[0].tobytes() and
           s[1] == 0 and s[2] == 0 and s[4] == 128)
 
-    check("9 changing reach and asking the Compendium for ground never resample a polygon", resume() == npl)
+    check("9 changing reach and asking the Compendium for ground never resample a polygon", sampled() == npl)
 
     # Only SavedVariables cross this boundary. The second session can answer
     # both readers with no polygon data, including a different player's reach.
     save = lua.eval("SAVE_LITERAL(WowCompanionGroundDB)")
 
-    def reload_tile(digest, corrupt=False):
+    def reload_tile():
         fresh, _ = lua_maps({1: (tiles, head)})
         fresh.execute("WowCompanionGroundDB=" + save)
         d = fresh.globals().WC.Travel.Maps[1]
-        d.dataset = digest
-        if corrupt:
-            fresh.globals().WowCompanionGroundDB[1].tiles[key] = "broken"
+        d.dataset = dataset(tiles)
         return fresh, d
 
-    fresh, d = reload_tile(dataset(tiles))
+    fresh, d = reload_tile()
     d.tiles[key] = None
     same_cells(want, ground_read(fresh, 1, key), "9 saved ground without loading the tile")
     same_cells((kinds, spread, floors), ground_read(fresh, 1, key, reach=fresh.eval("{got={}}")),
                "9 saved samples filtered by this session's reach")
-    for digest, corrupt in [(dataset({}), False), (dataset(tiles), True)]:
-        fresh, d = reload_tile(digest, corrupt)
+    for change in ("dataset", "fixed", "damage"):
+        fresh, d = reload_tile()
+        saved = fresh.globals().WowCompanionGroundDB[1]
+        if change == "dataset":
+            d.dataset = dataset({})
+        elif change == "fixed":
+            saved.fixed = ""
+        else:
+            saved.tiles[key] = "broken"
+        sampled = visits(fresh)
         rebuilt = ground_read(fresh, 1, key, budget=3)
-        same_cells(want, rebuilt, "9 changed or damaged ground resampled")
-        assert rebuilt[3] == got[3]
+        same_cells(want, rebuilt, "9 rebuilt ground after " + change)
+        assert sampled() == npl, change
 
     # seams: Lua's the same as Python's
     M = M_flat2
