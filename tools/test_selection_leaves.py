@@ -35,6 +35,7 @@ end, panel = function(t, item)
 	end
 	t:Lines({})
 end }
+WC.Mouse = function() return true end
 local tool = WC.ToolPage(P, home, "Leaves")
 for _, h in ipairs(P.hooks.OnShow or {}) do h(P) end
 local function verbs()
@@ -42,8 +43,7 @@ local function verbs()
 	for _, v in ipairs(tool.verbs or {}) do t[#t + 1] = v.label end
 	return table.concat(t, ",")
 end
-WC.Mouse = function() return true end
-tool:Draw()
+assert(not tool.chosen)
 local function move(list, from, to, act)
 	local painted = {}
 	for i, r in pairs(list.painted) do

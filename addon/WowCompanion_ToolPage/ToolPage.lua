@@ -151,8 +151,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		layItem(self, foot, high >= least and high or nil)
 	end
 
-	-- Selection only updates the pane. The row's kind determines what its release can do.
-	local list, formList, formScroll
+	local list, formList, formScroll, selectRow
 	local function choose(item)
 		if not R.IsStop(item) then return end
 		if WC.Mouse() then
@@ -161,9 +160,7 @@ function WC.ToolPage(p, home, name, messages, events)
 			-- click (a letter's envelope) takes it again
 			tool.selection = (tool.selection or 0) + 1
 		end
-		tool.formFocus = nil
-		tool.chosen = item.ident
-		tool:Draw()
+		selectRow(item.index)
 	end
 	local function choices(item, row)
 		local c, page, subject = item.choices, tool:Top(), tool.formSubject
@@ -262,9 +259,9 @@ function WC.ToolPage(p, home, name, messages, events)
 	local resolved
 	local function resolve(it, chosen)
 		local place = tool:Top()
-		if place.resolve and not resolved[it] then
+		if place.resolve and resolved[it] ~= chosen then
 			place.resolve(it, chosen)
-			resolved[it] = true
+			resolved[it] = chosen
 		end
 	end
 	local function paintRow(row, it, i, selected, viewport)
@@ -359,7 +356,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		formHost:Width(self.detailWidth)
 		formList.at, formList.h = formScroll:GetVerticalScroll(), body:GetHeight()
 		formList:Lay(fields, 0, 0, nil, true, function(row, it, i)
-			paintRow(row, it, i, self.formFocus and at, formScroll)
+			paintRow(row, it, i, self.formFocus and self.formAt, formScroll)
 		end)
 		formList:Through()
 		formContent:SetHeight(math.max(1, -formList.y + 8))
@@ -471,8 +468,7 @@ function WC.ToolPage(p, home, name, messages, events)
 
 
 	function tool:Top() return self.nav:Top().place end
-	-- the chosen row, found outward from where the list last picked (a walk from the top read a long
-	-- shelf's thousands at every draw at its end)
+	-- A link can request a new identity before the next draw.
 	function tool:Chosen()
 		local i = self.chosen ~= nil and list:Find(self.items, self.chosen)
 		return i and self.items[i] or nil
@@ -572,6 +568,54 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		host:InView(list.tops, list.labelTops, i)
 	end
+	local function panel(place)
+		tool:ShowChart(false)
+		tool.linesTop = nil
+		tool.hovered = tool:Pointed()
+		local at = tool.hovered and list:Find(tool.items, tool.hovered) or tool.chosenAt
+		local shown = tool.items[at]
+		local item = shown and shown.tip or place.tip and place.tip(tool) or nil
+		tool.itemTip = tool.layout ~= "full" and item or nil
+		local tipLines = tool.itemTip and S.ItemTip(tool.itemTip)
+		tool.itemLines = tipLines and #tipLines > 0 and tipLines or nil
+		tool.hasForm = nil
+		tool:BeginPanel(shown)
+		if place.panel then place.panel(tool, shown) else tool:Lines({}) end
+		if not tool.hasForm then
+			tool.formFocus, tool.formSubject, tool.fields = nil, nil, nil
+			formScroll:Hide()
+		end
+	end
+
+	-- The list remembers the slot for a later removal. Only live quotes and slot grids
+	-- change their contents on selection. Ordinary rows just change their light.
+	local function light(at, on)
+		local row = list.painted[at]
+		if not row then return end
+		if tool:Top().resolve or row.entry.slots then
+			list:Refill(at)
+		else
+			row:SetChosen(on)
+			tip(row)
+		end
+	end
+	function selectRow(at)
+		local prev, item, place = tool.chosenAt, tool.items[at], tool:Top()
+		tool.chosen, tool.chosenAt = item.ident, list:Keep(tool.items, item.ident)
+		resolve(item, true)
+		if prev ~= at then light(prev, false) end
+		light(at, true)
+		panel(place)
+		if WC.Mouse() then
+			if not prev and place.verbs then
+				tool.pageVerbs = place.verbs(tool) or {}
+				header(place, progress:IsShown())
+			end
+		else
+			inView(at)
+		end
+		aim()
+	end
 	function tool:Move(dy)
 		local items = self.formFocus and self.fields or self.items
 		local n = #items
@@ -594,14 +638,14 @@ function WC.ToolPage(p, home, name, messages, events)
 			if R.IsStop(items[i]) then best = i end
 			i = i + step
 		end
-		if best then
-			if self.formFocus then
-				self.formChosen = S.Ident(items, best)
-			else
-				self.chosen = S.Ident(items, best)
-			end
-			self:Draw()
-		end
+		if not best then return end
+		if not self.formFocus then return selectRow(best) end
+		self.formChosen = items[best].ident
+		self.formAt = formList:Keep(items, self.formChosen)
+		formList:Refill(at)
+		formList:Refill(best)
+		formHost:InView(formList.tops, formList.labelTops, best)
+		aim()
 	end
 
 	function header(place, reading)
@@ -746,25 +790,9 @@ function WC.ToolPage(p, home, name, messages, events)
 			content:SetHeight(math.max(1, -list.y + 8))
 			place.decorate(self)
 		end
-		self:ShowChart(false)
-		self.linesTop = nil
-		-- the reason for the chosen row: the cursor's; with the mouse, the door or command under the
-		-- pointer, else the selected thing
-		self.hovered = self:Pointed()
-		local overAt = self.hovered and list:Find(items, self.hovered)
-		local shown = overAt and items[overAt] or at and items[at] or nil
-		-- its item: the row's, else the place's own; its lines read once, before the panel is laid
-		local item = shown and shown.tip or place.tip and place.tip(self) or nil
-		self.itemTip = self.layout ~= "full" and item or nil
-		local tipLines = self.itemTip and S.ItemTip(self.itemTip)
-		self.itemLines = tipLines and #tipLines > 0 and tipLines or nil
-		self.hasForm = nil
-		self:BeginPanel(shown)
-		if place.panel then place.panel(self, shown) else self:Lines({}) end
-		if not self.hasForm then
-			self.formFocus, self.formSubject, self.fields = nil, nil, nil
-			formScroll:Hide()
-		end
+		local wasInForm = self.formFocus
+		panel(place)
+		if wasInForm and not self.formFocus then light(at, true) end
 		header(place, barred)
 		overflow()
 		if at and not mouse and not self.formFocus then inView(at) end

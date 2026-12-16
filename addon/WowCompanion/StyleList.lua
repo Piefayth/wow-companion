@@ -1030,8 +1030,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local width = math.max(1, content:GetWidth() - indent)
 		chevrons = chevrons and true or false
 		self.fill = fill
-		-- the same list again (a draw for the cursor's move): what is laid stands, each row's words
-		-- checked as it is painted (a long list re-laid to the cursor at every move was 3 to 4 ms)
+		-- Reuse published geometry. Paint checks the visible rows for changed text.
 		local padL, padR = self.sidePad or 0, self.rightPad or self.sidePad or 0
 		if entries == self.entries and #entries == self.n and width == self.width and indent == self.indent
 			and padL == self.laidPadL and padR == self.laidPadR
@@ -1475,6 +1474,15 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if row.barShare then row.bar:SetWidth(math.max(2, w * 0.4 * math.min(1, row.barShare))) end
 		row:Paint()
 	end
+	-- Update the contents of an existing slot without rebuilding the run or its neighbours.
+	function list:Refill(i)
+		local row = self.painted[i]
+		if not row then return end
+		local e, s = row.entry, self.tops[i]
+		if self.fill then self.fill(row, e, i) end
+		if e.cells and not s.cols then row:SetLines(e.name, s.detail) end
+		layRow(row, e, i, self.indent)
+	end
 	-- frames for the entries within a view's height of the view, the rest none
 	function list:Paint()
 		local entries = self.entries or {}
@@ -1615,9 +1623,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				if row.entry ~= e or row.ident ~= s.ident then row.press = nil end
 				row.entry, row.at, row.ident = e, i, s.ident
 				self.painted[i] = row
-				if self.fill then self.fill(row, e, i) end
-				if e.cells and not s.cols then row:SetLines(e.name, s.detail) end
-				layRow(row, e, i, indent)
+				self:Refill(i)
 				-- a hairline under each row; boxed/bare runs omit the rule under a run's last row
 				local hideRule = e.field or e.slab or e.spine or lastOf[i]
 				row.rule:SetShown(not hideRule)
