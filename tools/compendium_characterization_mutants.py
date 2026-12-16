@@ -178,11 +178,13 @@ MUTANTS: tuple[Mutant, ...] = (
         old=(
             '\tfor _, row in ipairs(Store.personalSources(id)) do\n'
             '\t\tif row.type == "vendor" and row.offer then return "sold by a vendor", false end\n'
+            '\t\tif row.type == "trainer" and row.offer then return "taught by a trainer", false end\n'
             '\t\tkinds[row.type] = true\n'
             '\tend'
         ),
         new=(
             '\tfor _, row in ipairs(Store.personalSources(id)) do\n'
+            '\t\tif row.type == "trainer" and row.offer then return "taught by a trainer", false end\n'
             '\t\tif row.type ~= "vendor" then kinds[row.type] = true end\n'
             '\tend'
         ),
