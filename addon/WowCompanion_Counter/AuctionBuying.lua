@@ -384,6 +384,7 @@ K.events:SetScript("OnEvent", function(self, event)
 		startCatalogue()
 	else
 		clearBrowse()
+		X.StopInspecting()
 		if event == "AUCTION_HOUSE_SHOW" then K.visitStart = #T().Record() + 1 end
 	end
 end)
@@ -491,11 +492,14 @@ local function readAge()
 	local scan = Mk().Latest(house())
 	return scan and ago(scan.taken) or "never read"
 end
--- A cursor move requests a new book, not one that happens to be under the age limit.
--- While another row is being read, remember only the last selection. Its next draw
--- (AH_LOOK, including timeouts) starts the read; crossing rows never builds a queue.
+-- Only the selection still visible on the next frame asks for a new book.
+-- AH_LOOK redraws the page when another request finishes.
 local inspected, expires
+local agentCode = WC.AgentCode
 function X.StopInspecting() inspected = nil end
+function X.Inspecting(row, as)
+	return T().Looking(as) or inspected and inspected.row == row and inspected.as == as and inspected.state == "queued"
+end
 function X.Expires(l)
 	if l.at then expires = math.min(expires or math.huge, l.at + WC.ReadModel.FRESH) end
 end
@@ -513,19 +517,27 @@ function X.Inspect(row, id, key, as, force)
 		inspected = { row = row, as = as, house = house() }
 	end
 	if as and t.Looking(as) or not as and t.LookingItem(id) then
-		inspected.asked = true
+		inspected.state = "asked"
 		return nil, "reading"
 	end
-	if force then inspected.asked = nil end
-	if inspected.asked then
+	if inspected.state == "queued" then return nil, "reading" end
+	if not force and inspected.state == "asked" then
 		if as and t.LookFailed(as) or not as and t.FailedItem(id) then return nil, "no answer" end
 		local l
 		if as then l = t.Fresh(as) else l = t.FreshItem(id, WC.ReadModel.FRESH) end
 		if l then X.Expires(l); return l, l.full and "live" or "incomplete" end
 	end
-	if not t.Looking() then
-		inspected.asked = true
-		if as then t.Look(id, redraw, key) else t.LookItem(id, redraw) end
+	inspected.state = nil
+	if not t.Looking() and not agentCode() then
+		local selection = inspected
+		selection.state = "queued"
+		C_Timer.After(0, function()
+			if inspected ~= selection or selection.state ~= "queued" then return end
+			selection.state = nil
+			if selection.house ~= Mk().Open() or t.Looking() then return end
+			selection.state = "asked"
+			if as then t.Look(id, redraw, key) else t.LookItem(id, redraw) end
+		end)
 	end
 	return nil, "reading"
 end

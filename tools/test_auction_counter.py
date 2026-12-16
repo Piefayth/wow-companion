@@ -190,9 +190,10 @@ tool:Draw()
 pad.move(0, 1) -- down to Sell
 out.selling_prompt = prompt("PAD1")
 pad.crossDown()
--- Revisit with another read in flight, all in one second.
+assert(not LOOKING and not PRESS_KIND(), "opening Sell sent a query or offered a stale post in the press")
 local function settleSell()
 	for _ = 1, 3 do
+		RUN_TIMERS(0)
 		if not LOOK_ANSWER then return end
 		LOOK_ANSWER()
 		tool:Draw()
@@ -226,12 +227,15 @@ do
 	local old, said = tool.Lines
 	tool.Lines = function(self, lines) said = lines; return old(self, lines) end
 	tool.chosen = "sell:2318"; tool:Draw()
+	assert(not LOOKING and not PRESS_KIND(), "moving the selection sent a query or offered a stale post in the press")
+	RUN_TIMERS(0)
 	assert(LOOKING == 2318)
 	tool.chosen = "sell:4234"; tool:Draw()
 	assert(LOOKING == 2318 and not PRESS_KIND() and said[1].value == "reading")
 	assert(not tool:Chosen().step, "queued row could step through the previous prices")
 	for _, line in ipairs(said) do assert(not line.pick, "queued row leaked old listing") end
 	LOOK_ANSWER(); tool:Draw()
+	RUN_TIMERS(0)
 	assert(LOOKING == 4234 and not PRESS_KIND())
 	LOOK = {id=4234,full=true,rows={{each=213,units=4}}}
 	settleSell()
@@ -240,6 +244,7 @@ do
 end
 -- The next item takes the same slot even if it is still loading.
 pad.move(0, 1)
+RUN_TIMERS(0)
 out.chosen_before = tool.chosen
 do
 	local soldTop = tool.list.tops[2].y
@@ -322,6 +327,7 @@ WC.AuctionVisit = function() return {} end
 -- the row's bag item a version (its exact item key): its look is that key's (the buy search of that
 -- version), kept as its own
 -- (the read the selection above asked comes in first: one look of ours out at a time)
+RUN_TIMERS(0)
 if LOOK_ANSWER then LOOK_ANSWER() end
 PLAN[1].bag, PLAN[1].slot = 0, 1
 KEYS = { ["0:1"] = { itemID = 4234, itemLevel = 0, itemSuffix = 7 } }
@@ -330,6 +336,7 @@ tool:Draw()
 out.reading_right = rowOf("sell:4234").right
 out.reading_button = PRESS_KIND()
 out.reading_other = rowOf("sell:2318").right
+RUN_TIMERS(0)
 out.reading_asked = table.concat(ASKED_LOOKS, ",")
 -- its look read nothing (the house never answered): said, never asked again at each draw; Refresh asks
 FAILED = { ["4234:7"] = { why = "LOOK 4234:7: the house did not answer in 5 s." } }
@@ -348,6 +355,7 @@ tool:Draw()
 out.posting_right, out.posting_button = rowOf("sell:4234").right, PRESS_KIND()
 tool.chosen = "sell:2318"
 tool:Draw()
+RUN_TIMERS(0)
 if LOOK_ANSWER then LOOK_ANSWER() end -- its own read, asked as it was selected
 tool:Draw()
 out.waiting_right, out.waiting_button = rowOf("sell:2318").right, WC.Row.Action(rowOf("sell:2318"))
@@ -357,6 +365,7 @@ tool.chosen = "sell:4234"
 POSTING = { link = "L4234", state = "warned" }
 tool:Draw()
 out.warned_right, out.warned_words, out.warned_button = rowOf("sell:4234").right, prompt("PAD1"), PRESS_KIND()
+RUN_TIMERS(0)
 if LOOK_ANSWER then LOOK_ANSWER() end -- the read its selection asked
 POSTING, THROTTLED = nil, true
 tool:Draw()
@@ -444,6 +453,7 @@ pad.move(0, 1) -- Length
 pad.move(1, 0)
 out.page_length = LASTS["4234"]
 out.page_length_right = rowOf("length").right
+RUN_TIMERS(0)
 while LOOK_ANSWER do LOOK_ANSWER() tool:Draw() end
 pad.move(0, 1) -- Post is available once the selected stock has a fresh read.
 out.page_post_button = PRESS_KIND()
@@ -568,6 +578,7 @@ do
 	local before = positions()
 	out.sell_checking_head = select(2, tool:Top().head())
 	out.sell_checking_rows = rowOf("sell:4234").right .. "|" .. rowOf("sell:2318").right .. "|" .. rowOf("sell:3820").right
+	RUN_TIMERS(0)
 	out.sell_checking_asked1 = table.concat(ASKED_LOOKS, ",")
 	pad.move(0, 2)
 	assert(positions() == before and tool.chosen == "sell:3820")
@@ -578,6 +589,7 @@ do
 	PLAN[1] = { key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 }
 	tool:Draw()
 	out.sell_checking_head2 = select(2, tool:Top().head())
+	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 	out.sell_checking_next = tostring(LOOKING) .. "|" .. rowOf("sell:2318").right
 	assert(positions() == before and tool.chosen == "sell:3820")
 	-- Finishing 2318 leaves the failed row waiting for an explicit retry.
@@ -593,6 +605,8 @@ do
 	-- Pressing Cross (Retry listings) on the NO ANSWER row explicitly retries it
 	FAILED = nil
 	pad.crossDown()
+	tool:Draw()
+	RUN_TIMERS(0)
 	out.sell_failed_retried = tostring(LOOKING)
 	if LOOK_ANSWER then LOOK_ANSWER() end
 	NOLOOKS, FAILED, PLAN, ASK, UNITS, MARKS = nil, nil, kept, keptAsk, keptUnits, keptMarks
@@ -1543,11 +1557,13 @@ do
 	tool.chosen = "yours"
 	tool:Draw()
 	pad.crossDown()
+	RUN_TIMERS(0)
 	out.posts_entered = table.concat(ASKED_LOOKS, ",") -- the row the page opens on
 	if LOOK_ANSWER then LOOK_ANSWER() end
 	ASKED_LOOKS = {}
 	tool.chosen = "auction:7"
 	local lit = seen()
+	RUN_TIMERS(0)
 	out.posts_lit = ("%s|%s"):format(table.concat(ASKED_LOOKS, ","), lit)
 	-- another lit while it is out: nothing more asked
 	tool.chosen = "auction:8"
@@ -1561,6 +1577,7 @@ do
 	-- a look that read nothing: said in the band, not asked again by a draw; square asks
 	tool.chosen = "auction:8"
 	tool:Draw()
+	RUN_TIMERS(0)
 	FAILED = { [2318] = { why = "LOOK 2318: the house did not answer in 5 s." } }
 	if LOOK_ANSWER then LOOK_ANSWER() end
 	local n = #ASKED_LOOKS
@@ -1569,6 +1586,7 @@ do
 	local refresh = pad.menu()[1]
 	out.posts_failed = ("%s|%d|%s"):format(seen(), #ASKED_LOOKS - n, refresh[1])
 	refresh[2]()
+	RUN_TIMERS(0)
 	out.posts_refresh = table.concat(ASKED_LOOKS, ",")
 	FAILED = nil
 	if LOOK_ANSWER then LOOK_ANSWER() end
@@ -2703,7 +2721,7 @@ do
 	local function at(key)
 		tool.chosen = key
 		tool:Draw()
-		while LOOK_ANSWER do LOOK_ANSWER() tool:Draw() end
+		settleSell()
 		return itemBy(key), tool.list:RowOf(key)
 	end
 	-- walk every usable row top-to-bottom and back bottom-to-top: must never stop on a row that is no
@@ -2815,7 +2833,7 @@ do
 	into("selling")
 	-- a row that is not the cursor's is dim with it (its question asked as it is drawn)
 	-- (the reads the selections before asked come in first: a row being read waits, it is not refused)
-	while LOOK_ANSWER do LOOK_ANSWER() tool:Draw() end
+	settleSell()
 	CANT.post = "Busy"
 	at("sell:4234")
 	local refused = tool.list:RowOf("sell:2318")
@@ -3148,6 +3166,7 @@ local function postOK()
 end
 assert(not postOK(), "queued row allowed the prior price")
 for _ = 1, 3 do
+	RUN_TIMERS(0)
 	if not LOOK_ANSWER then break end
 	LOOK_ANSWER()
 	tool:Draw()
@@ -3255,6 +3274,7 @@ tool:Top().panel = panel
 -- Holding back is a named verb of the kind's, and in its right click's menu
 click("sell:4234")
 assert(not postOK(), "a new selection requires its own price")
+RUN_TIMERS(0)
 for _ = 1, 3 do if LOOK_ANSWER then LOOK_ANSWER(); tool:Draw() end end
 out.menu_opened = ("%s %s"):format(tool:Top().id, verbs())
 local menu
