@@ -1,3 +1,6 @@
+# Keep Cargo from discovering an outer checkout when this worktree is nested.
+[workspace]
+
 [package]
 name = "wc-dev"
 version = "0.1.0"
