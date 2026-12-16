@@ -9,10 +9,8 @@
 -- The mesh. An ADT (tx, ty; key ty * 64 + tx; its least corner x0 = (31 - ty) * TILE, y0 = (31 - tx) * TILE) is
 -- 1024 cells of CS (0.52 yd) a side: convex polygons, each ground or water swum, over vertices (vx, vz cells
 -- along world y and x from the least corner; a height in voxels of CH). A polygon's height at a point is heightAt's
--- (Detour's getPolyHeight), over one height mesh a polygon: its detail mesh (Recast's rcPolyMeshDetail, sampled every
--- cell to within a voxel) where its footprint overlaps another polygon's, the only place a height can tell floors
--- apart; else Detour's triangulation of a polygon without one, a fan of its own vertices. The detail meshes are bytes
--- of their own in pieces of the map's parts, read with the locate grid. Two polygons of an ADT are joined across
+-- (Detour's getPolyHeight), over its detail mesh (Recast's rcPolyMeshDetail, sampled every cell to within a voxel).
+-- The detail meshes are bytes of their own in pieces of the map's parts, read with the locate grid. Two polygons of an ADT are joined across
 -- an edge they share; across an ADT's border by a seam (crates/wc-nav's mesh.rs, packed on both sides); a drop
 -- leads one way from a ground polygon's open edge to the polygon it lands on. Polygons joined by edges and seams
 -- are a component; the map's part says which components a walk from a fixed place (the client's flight and
@@ -25,9 +23,10 @@
 --                          crates/wc-nav/tests/walkmaps.rs stands in for it
 --   T.HasWalkMaps(inst)    whether the map is loaded or loadable on demand for this character, even if corrupt
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
---                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
---                          ADT); true while it is being loaded (ask again: its load, then each piece of its three
---                          blobs inflated, a call each); nil where none is installed or it would not load
+--                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; detailOf: each ADT's
+--                          detail pieces' parts; partOf: a uint16 an ADT, its tile's part, partAt reads it); true
+--                          while it is being loaded (ask again: its load, then each piece of its four blobs
+--                          inflated, a call each); nil where none is installed or it would not load
 --   T.TileAt(x, y)         the key of the ADT holding world point x, y (x north, y west) and its least corner x0,
 --                          y0 (yards); nil off the maps. For the Compendium an ADT is T.CELLS cells of T.CELL a side:
 --                          cell (I, J) is I cells along x from x0 and J along y from y0, I * T.CELLS + J + 1 in what
@@ -48,7 +47,7 @@
 --                          the one under it). The map keeps one raster per ADT. Each reach filters its
 --                          component-dependent cells from the same samples. A cell holds a polygon where the polygon holds one of the cell's
 --                          4 x 4 sample points (every 2 cells of the mesh, at their middles); the polygon's
---                          surface there is its height (heightAt's height mesh) at those points, their mean
+--                          surface there is its height (heightAt's detail mesh) at those points, their mean
 --   T.WalkFrom(from, speeds, closures, policy, hold) -> S.To(to) returns a walk job.
 --                          Supply hold to prepare and retain corridors for steering.
 --                          S.To(to, true, price) refines a lower bound up to the quoted price.
@@ -124,6 +123,13 @@ T.Game = {
 }
 
 local function name(inst, part) return "WowCompanion_Walk" .. inst .. (part and "_" .. part or "") end
+-- the uint16 at pos (from 1) of b, low byte first
+local function u16(b, pos) return byte(b, pos) + byte(b, pos + 1) * 256 end
+-- the part holding ADT key's tile (0: the map holds none there; nil: not a key), from the map's partOf
+local function partAt(d, key)
+	local lo, hi = byte(d.partOf, 2 * key + 1, 2 * key + 2)
+	return lo and lo + hi * 256
+end
 
 -- The job running (job() below), and whether work has already been done in this Background frame: a load (or an
 -- unchunked inflate) cannot be cut, so in a job it begins a frame of its own (fresh()), never on top of a slice.
@@ -235,22 +241,23 @@ function T.WalkMaps(inst)
 			if got and #got % 8 ~= 0 then got = nil end
 			if got then d.dropBytes, d.dropCount = got, #got / 8 end
 		elseif not d.detailOf then
-			-- each ADT's detail pieces' parts: uint16 key, uint8 pieces, a byte a piece (wc-nav's pack.rs)
+			-- each ADT's detail pieces' parts: uint16 key, uint16 pieces, a uint16 a piece (wc-nav's pack.rs)
 			got = inflateStep(d, d.details)
 			if got then
 				local of, at = {}, 1
 				while got and at <= #got do
-					local key, n = byte(got, at) + byte(got, at + 1) * 256, byte(got, at + 2)
-					if not n or at + 2 + n > #got then got = nil break end
+					if at + 3 > #got then got = nil break end
+					local key, n = u16(got, at), u16(got, at + 2)
+					if at + 3 + 2 * n > #got then got = nil break end
 					local parts = {}
-					for i = 1, n do parts[i] = byte(got, at + 2 + i) end
-					of[key], at = parts, at + 3 + n
+					for i = 1, n do parts[i] = u16(got, at + 2 + 2 * i) end
+					of[key], at = parts, at + 4 + 2 * n
 				end
 				if got then d.detailOf = of end
 			end
 		else
 			got = inflateStep(d, d.parts)
-			if got and #got ~= 4096 then got = nil end
+			if got and #got ~= 8192 then got = nil end
 			if got then d.partOf = got end
 		end
 		if got == nil then
@@ -264,7 +271,7 @@ end
 
 -- the ADT's string: false where the map holds none, true while its part is loaded, nil when it would not load
 local function source(d, inst, key)
-	local part = byte(d.partOf, key + 1)
+	local part = partAt(d, key)
 	if part == 0 then return false end
 	if not part then return nil end
 	if d.tiles[key] then return d.tiles[key] end
@@ -341,7 +348,6 @@ local function u32(b, pos)
 	local a, c, d, e = byte(b, pos, pos + 3)
 	return a + c * 256 + d * 65536 + e * 16777216
 end
-local function u16(b, pos) return byte(b, pos) + byte(b, pos + 1) * 256 end
 
 local delta, sign = {}, {}
 for i = 0, 255 do
@@ -564,9 +570,9 @@ local function indexSurface(A)
 	if stop == A.np then A.grid, A.buckets = loc, nil end
 end
 
--- A's detail meshes read (pack.rs's detail_bytes: its pieces, D[key * 256 + piece] of the parts the map's details
--- name; a polygon that keeps none has 0 vertices), a piece a call (its part loaded first), then each polygon's first
--- detail vertex and triangle, DECODE a call; true
+-- A's detail meshes read (pack.rs's detail_bytes: its pieces, D[piece * 4096 + key] of the parts the map's details
+-- name, pack.rs's piece_id), a piece a call (its part loaded first), then each polygon's first detail vertex and
+-- triangle, DECODE a call; true
 -- when there is more, nil when it would not load or is not the shape its counts say. Read, the locate grid is A's.
 local function detailStep(A)
 	local d, key = A.map, A.key
@@ -574,7 +580,7 @@ local function detailStep(A)
 		local parts = d.detailOf[key]
 		if not parts then return nil end
 		local i = (A.dat or 0) + 1
-		local id = key * 256 + i
+		local id = i * 4096 + key
 		local src = d.detail[id]
 		if not src then return load(A.inst, parts[i], function(m) return m.detail[id] end) end
 		fresh()
@@ -689,7 +695,7 @@ local function adt(inst, d, key, hold, surface)
 		return A
 	end
 	if not hold then
-		local part = d.partOf and byte(d.partOf,key+1)
+		local part = d.partOf and partAt(d, key)
 		if part==0 then return false end
 		if part and not d.tiles[key] then
 			local state = answer(name(inst, part))
@@ -750,21 +756,12 @@ local function dvert(A, i)
 	return f32(s, o, n, i), f32(s, o + 4 * n, n, i), A.base + plane2(s, o + 8 * n, n, i)
 end
 
--- Polygon p's height mesh, the one source of its heights (crates/wc-nav's Adt::tri): its detail mesh where it keeps
--- one (a polygon whose footprint overlaps another polygon's: only there can a height tell two floors apart), else
--- Detour's triangulation of a polygon without one (dtCreateNavMeshData: a fan from its first vertex, triangle t its
--- vertices 1, t + 1, t + 2) -> how many triangles
-local function trisOf(A, p)
-	if A.dvb[p + 1] > A.dvb[p] then return A.dtb[p + 1] - A.dtb[p] end
-	return A.pn[p] - 2
-end
+-- how many triangles polygon p's detail mesh has, the one source of its heights (crates/wc-nav's Adt::tri)
+local function trisOf(A, p) return A.dtb[p + 1] - A.dtb[p] end
 
--- corner k (0 to 2) of triangle t (from 1) of polygon p's height mesh: x, z (cells), height (voxels)
+-- corner k (0 to 2) of triangle t (from 1) of polygon p's detail mesh: x, z (cells), height (voxels)
 local function corner(A, p, t, k)
-	local v0 = A.dvb[p]
-	if A.dvb[p + 1] > v0 then return dvert(A, v0 + 1 + byte(A.db, A.dot + k * A.dt + A.dtb[p] + t)) end
-	local v = A.pv[(p - 1) * NVP + (k == 0 and 1 or t + k)]
-	return A.vx[v], A.vz[v], A.vh[v]
+	return dvert(A, A.dvb[p] + 1 + byte(A.db, A.dot + k * A.dt + A.dtb[p] + t))
 end
 
 -- Polygon p's height (voxels) at (px, pz: cells; Detour's dtNavMeshQuery::getPolyHeight): the triangle of its height
@@ -1396,7 +1393,7 @@ local function sampleGround(inst, d, key)
 			local component = byte(d.fixed, c + 1) > 0 and 1 or c + 2
 			local tag = A.pw[p] and -component or component
 			local sums, counts = {}, {}
-			-- the polygon's height mesh (heightAt's)
+			-- the polygon's detail mesh (heightAt's)
 			for t = 1, trisOf(A, p) do
 				local ax, az, ha = corner(A, p, t, 0)
 				local bx, bz, hb = corner(A, p, t, 1)
@@ -1483,7 +1480,7 @@ function T.GroundRead(inst, key, reach, more)
 	d.ground = d.ground or {}
 	local tile = d.ground[key]
 	if not tile then
-		if byte(d.partOf, key + 1) == 0 then return false end
+		if partAt(d, key) == 0 then return false end
 		tile = sampleGround(inst, d, key)
 		d.ground[key] = tile
 	end
@@ -3206,10 +3203,23 @@ local function approachContact(J, d, hold, pin)
 	end
 	-- A footstep at the window itself already fixes its unique surface.
 	if pin.x == w.x and pin.y == w.y then return pin end
-	local n, why, tile, candidates = standing(get, {x=w.x, y=w.y, z=pin.z, ze=pin.ze+w.span}, dest, false)
-	if n ~= 1 and why ~= "floors" then return false end
+	-- The window's floors the interaction reached from the pin: those at most the span from its height by T.Locate's
+	-- distance (the height between less a climb). One is the window's; several are "floors".
+	local tile = get((T.TileAt(w.x, w.y)))
+	if type(tile) ~= "table" then return false end
+	local px, pz = (w.y - tile.y0) / CS, (w.x - tile.x0) / CS
+	local m = holdingAt(tile, px, pz, dest, FL)
+	local candidates, reached, n = {}, {}, 0
+	for i = 1, m do
+		local h = heightAt(tile, dest[i], px, pz)
+		if h and abs(h * CH - pin.z) - CLIMB * CH <= w.span then
+			candidates[#candidates + 1] = dest[i]
+			if not reached[FL[i]] then n, reached[FL[i]] = n + 1, true end
+		end
+	end
+	if n == 0 then return false end
 	-- At a tile corner the ray can also cross either of the other two tiles.
-	if src[2] ~= (tile and tile.key or dest[2]) then
+	if src[2] ~= tile.key then
 		get(T.TileAt(pin.x, w.y))
 		get(T.TileAt(w.x, pin.y))
 	end
@@ -3220,11 +3230,13 @@ local function approachContact(J, d, hold, pin)
 		return
 	end
 	if n == 1 and clear then
-		if a == dest[2] and p == dest[1] then return pin end
+		if a == tile.key then
+			for _, q in ipairs(candidates) do if q == p then return pin end end
+		end
 		return
 	end
-	if n == 1 then tile, candidates = get(dest[2]), {dest[1]} end
 	if clear and a ~= tile.key then return end
+	if n == 1 then candidates = {candidates[1]} end
 	local floor = localFloor(J, get, pin, at, tile, candidates, clear and p)
 	if not floor then return end
 	if clear then
@@ -3390,7 +3402,7 @@ function T.Approach(places, flights, memo, policy)
 				for tx = ptx - ring, ptx + ring do
 					for ty = pty - ring, pty + ring do
 						if (abs(tx - ptx) == ring or abs(ty - pty) == ring) and tx >= 0 and tx <= 63 and ty >= 0 and ty <= 63
-							and byte(d.partOf, ty * 64 + tx + 1) > 0 then
+							and partAt(d, ty * 64 + tx) > 0 then
 							local ax0, ay0 = (31 - ty) * TILE, (31 - tx) * TILE
 							local adx = ax0 > pin.x and ax0 - pin.x or (pin.x > ax0 + TILE and pin.x - ax0 - TILE or 0)
 							local ady = ay0 > pin.y and ay0 - pin.y or (pin.y > ay0 + TILE and pin.y - ay0 - TILE or 0)

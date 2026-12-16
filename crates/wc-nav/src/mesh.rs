@@ -1,5 +1,5 @@
-//! Joined walking mesh across ADTs: welds, T-junctions, seams, which polygons overlap (and so keep their detail
-//! mesh), drop landings, components, reach, and the Compendium's cell surfaces.
+//! Joined walking mesh across ADTs: welds, T-junctions, seams, drop landings, components, reach, and the Compendium's
+//! cell surfaces.
 use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -20,125 +20,6 @@ pub fn spacing_cells() -> i32 {
     bake::spacing_cells()
 }
 
-/// The Morton code of a vertex's (vx, vz): the pack's vertex order.
-pub fn morton(x: i32, z: i32) -> i64 {
-    let mut out = 0i64;
-    for bit in 0..11 {
-        out |= (((x as i64 >> bit) & 1) << (2 * bit)) | (((z as i64 >> bit) & 1) << (2 * bit + 1));
-    }
-    out
-}
-
-/// Whether some edge of convex polygon p (cells) has every vertex of q on or beyond its line, away from p: on the
-/// side its winding puts outside (Recast winds a polygon so an inner point's cross product with each edge is at most
-/// 0; a few slivers come wound the other way, and a polygon with no area has both sides outside).
-fn edge_parts(p: &[[i64; 2]], q: &[[i64; 2]]) -> bool {
-    let n = p.len();
-    let area: i64 = (0..n).map(|j| p[j][0] * p[(j + 1) % n][1] - p[j][1] * p[(j + 1) % n][0]).sum();
-    (0..n).any(|j| {
-        let a = p[j];
-        let b = p[(j + 1) % n];
-        let (ex, ez) = (b[0] - a[0], b[1] - a[1]);
-        if ex == 0 && ez == 0 {
-            return false;
-        }
-        let side = |v: &[i64; 2]| ex * (v[1] - a[1]) - ez * (v[0] - a[0]);
-        match area.signum() {
-            -1 => q.iter().all(|v| side(v) >= 0),
-            1 => q.iter().all(|v| side(v) <= 0),
-            _ => q.iter().all(|v| side(v) >= 0) || q.iter().all(|v| side(v) <= 0),
-        }
-    })
-}
-
-/// Which polygons' footprints overlap another polygon's (`joined`'s global numbering): two convex footprints'
-/// insides meet unless an edge of one has the other wholly on or outside its line (the separating axis theorem;
-/// polygons meeting only along an edge or at a corner do not overlap). Exact in whole cells, across ADT borders
-/// too. Only there can a height tell which of two floors a point is on, so only these keep their detail mesh.
-pub fn overlapping(adts: &[Adt], offset: &[usize]) -> Vec<bool> {
-    let mut over = vec![false; *offset.last().unwrap_or(&0)];
-    for (p, q) in overlaps(adts) {
-        over[p as usize] = true;
-        over[q as usize] = true;
-    }
-    over
-}
-
-/// Every pair of polygons (`joined`'s global numbering, the lesser first) whose footprints overlap (`overlapping`).
-pub fn overlaps(adts: &[Adt]) -> Vec<(u32, u32)> {
-    let side = GRID as i64;
-    // each polygon's footprint in whole cells of the map (ADT (tx, ty)'s least corner is (31 - tx, 31 - ty) ADTs)
-    let feet: Vec<Vec<[i64; 2]>> = adts
-        .par_iter()
-        .flat_map_iter(|a| {
-            let (ox, oz) = ((31 - a.tx) as i64 * CELLS as i64, (31 - a.ty) as i64 * CELLS as i64);
-            (0..a.m).map(move |i| {
-                (0..a.count[i])
-                    .map(|j| {
-                        let v = a.verts[a.poly[i][j] as usize];
-                        [v[0] as i64 + ox, v[2] as i64 + oz]
-                    })
-                    .collect()
-            })
-        })
-        .collect();
-    let boxes: Vec<[i64; 4]> = feet
-        .par_iter()
-        .map(|f| {
-            let mut b = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
-            for v in f {
-                b = [b[0].min(v[0]), b[1].min(v[1]), b[2].max(v[0]), b[3].max(v[1])];
-            }
-            b
-        })
-        .collect();
-    // every bucket a polygon's box touches; a pair is tried once, in the bucket holding its boxes' common least corner
-    let mut rows: Vec<(i64, i64, u32)> = boxes
-        .par_iter()
-        .enumerate()
-        .flat_map_iter(|(g, b)| {
-            let (x0, x1) = (b[0].div_euclid(side), b[2].div_euclid(side));
-            let (z0, z1) = (b[1].div_euclid(side), b[3].div_euclid(side));
-            (x0..=x1).flat_map(move |bx| (z0..=z1).map(move |bz| (bx, bz, g as u32)))
-        })
-        .collect();
-    rows.par_sort_unstable();
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    let mut at = 0;
-    while at < rows.len() {
-        let mut end = at + 1;
-        while end < rows.len() && (rows[end].0, rows[end].1) == (rows[at].0, rows[at].1) {
-            end += 1;
-        }
-        runs.push((at, end));
-        at = end;
-    }
-    runs
-        .par_iter()
-        .flat_map_iter(|&(s, e)| {
-            let run = &rows[s..e];
-            let mut out = Vec::new();
-            for (k, &(bx, bz, p)) in run.iter().enumerate() {
-                let a = boxes[p as usize];
-                for &(_, _, q) in &run[k + 1..] {
-                    let b = boxes[q as usize];
-                    if !(a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) {
-                        continue;
-                    }
-                    if (a[0].max(b[0]).div_euclid(side), a[1].max(b[1]).div_euclid(side)) != (bx, bz) {
-                        continue;
-                    }
-                    let (fp, fq) = (&feet[p as usize], &feet[q as usize]);
-                    if !edge_parts(fp, fq) && !edge_parts(fq, fp) {
-                        out.push((p, q));
-                    }
-                }
-            }
-            out
-        })
-        .collect()
-}
-
 pub struct Adt {
     pub tx: i32,
     pub ty: i32,
@@ -153,9 +34,8 @@ pub struct Adt {
     pub area: Vec<u8>,
     pub links: Vec<[i32; 8]>,
     pub m: usize,
-    // Compact detail mesh (one array per ADT, float32 vertices + u8 triangles), kept only for the sources of
-    // polygons that keep one (`keeps`, set by `joined`); `dsrc` is usize::MAX for a polygon without
-    pub keeps: Vec<bool>,
+    // Compact detail mesh (one array per ADT, float32 vertices + u8 triangles); `dsrc` is the detail mesh a
+    // polygon reads (a T-junction's split polygon reads its source's)
     pub dvo: Vec<usize>,
     pub dv: Vec<[f32; 3]>,
     pub dto: Vec<usize>,
@@ -257,7 +137,6 @@ impl Adt {
             area: sub.areas,
             links: sub.links,
             m,
-            keeps: Vec::new(),
             dvo,
             dv,
             dto,
@@ -274,30 +153,6 @@ impl Adt {
             adt.compute_bounds_and_buckets();
         }
         adt
-    }
-
-    /// Keep the detail mesh of the polygons that overlap another (`overlapping`) and let the rest go.
-    fn keep_detail(&mut self, over: &[bool]) {
-        let mut renum = vec![usize::MAX; self.dvo.len().saturating_sub(1)];
-        let (mut dvo, mut dv, mut dto, mut dt) = (vec![0], Vec::new(), vec![0], Vec::new());
-        for i in 0..self.m {
-            if !over[i] {
-                continue;
-            }
-            let s = self.dsrc[i];
-            if renum[s] == usize::MAX {
-                renum[s] = dvo.len() - 1;
-                dv.extend_from_slice(&self.dv[self.dvo[s]..self.dvo[s + 1]]);
-                dt.extend_from_slice(&self.dt[self.dto[s]..self.dto[s + 1]]);
-                dvo.push(dv.len());
-                dto.push(dt.len());
-            }
-        }
-        self.dsrc = (0..self.m)
-            .map(|i| if over[i] { renum[self.dsrc[i]] } else { usize::MAX })
-            .collect();
-        (self.dvo, self.dv, self.dto, self.dt) = (dvo, dv, dto, dt);
-        self.keeps = over.to_vec();
     }
 
     fn weld(&mut self) {
@@ -745,7 +600,7 @@ impl Adt {
         )
     }
 
-    /// Polygon i's kept detail mesh (`keeps[i]`): its vertices (its own first) and triangles.
+    /// Polygon i's detail mesh: its vertices (its own first) and triangles.
     #[inline]
     pub fn detail_slice(&self, i: usize) -> (&[[f32; 3]], &[[u8; 3]]) {
         let s = self.dsrc[i];
@@ -755,53 +610,24 @@ impl Adt {
         )
     }
 
-    /// The vertex (index into the polygon's list) its packed list begins with: pack's order, the least by Morton
-    /// code of (vx, vz), then vy, then vertex index.
-    pub fn lead(&self, i: usize) -> usize {
-        (0..self.count[i])
-            .min_by_key(|&j| {
-                let v = self.poly[i][j];
-                let p = self.verts[v as usize];
-                (morton(p[0], p[2]), p[1], v)
-            })
-            .unwrap_or(0)
-    }
-
-    /// How many triangles polygon i's height mesh has (`tri`).
+    /// How many triangles polygon i's detail mesh has (`tri`).
     #[inline]
     pub fn tris(&self, i: usize) -> usize {
-        if self.keeps[i] {
-            let s = self.dsrc[i];
-            self.dto[s + 1] - self.dto[s]
-        } else {
-            self.count[i].saturating_sub(2)
-        }
+        let s = self.dsrc[i];
+        self.dto[s + 1] - self.dto[s]
     }
 
-    /// Triangle t of polygon i's height mesh, the one source of its heights, corners (x, height voxels, z) in
-    /// cells: its detail mesh where it keeps one (a polygon whose footprint overlaps another's: `overlapping`), else
-    /// Detour's triangulation of a polygon without a detail mesh (dtCreateNavMeshData's: a fan from its first
-    /// vertex as packed, `lead`, triangle t its vertices 0, t + 1, t + 2).
+    /// Triangle t of polygon i's detail mesh, the one source of its heights: corners (x, height voxels, z) in cells.
     #[inline]
     pub fn tri(&self, i: usize, t: usize) -> [[f64; 3]; 3] {
         let f = |v: [f32; 3]| [v[0] as f64, v[1] as f64, v[2] as f64];
-        if self.keeps[i] {
-            let (v, tr) = self.detail_slice(i);
-            let k = tr[t];
-            [f(v[k[0] as usize]), f(v[k[1] as usize]), f(v[k[2] as usize])]
-        } else {
-            let n = self.count[i];
-            let l = self.lead(i);
-            let g = |j: usize| {
-                let v = self.verts[self.poly[i][(l + j) % n] as usize];
-                [v[0] as f64, v[1] as f64, v[2] as f64]
-            };
-            [g(0), g(t + 1), g(t + 2)]
-        }
+        let (v, tr) = self.detail_slice(i);
+        let k = tr[t];
+        [f(v[k[0] as usize]), f(v[k[1] as usize]), f(v[k[2] as usize])]
     }
 
     /// Polygon `i`'s height (voxels) at `(px, pz)` in cells (Detour's `getPolyHeight`, Walk.lua's heightAt): the
-    /// triangle of its height mesh (`tri`) holding the point, else the nearest point of its triangles' edges; `NaN`
+    /// triangle of its detail mesh (`tri`) holding the point, else the nearest point of its triangles' edges; `NaN`
     /// when it has no triangle (a polygon Recast could not triangulate).
     pub fn height(&self, i: usize, px: f64, pz: f64) -> f64 {
         let nt = self.tris(i);
@@ -1124,13 +950,8 @@ pub fn joined(
         offset.push(offset.last().unwrap() + a.m);
     }
     let total = *offset.last().unwrap();
-    let over = overlapping(&adts, &offset);
-    adts.par_iter_mut().enumerate().for_each(|(ki, a)| {
-        a.keep_detail(&over[offset[ki]..offset[ki + 1]])
-    });
     if verbose {
-        let kept = over.iter().filter(|&&o| o).count();
-        println!("{} ADTs, {total} polygons, {kept} overlapping another (their detail kept)", keys.len());
+        println!("{} ADTs, {total} polygons", keys.len());
     }
 
     let mut edges: Vec<(usize, usize)> = Vec::new();
@@ -1372,7 +1193,7 @@ pub fn locate(m: &Mesh, x: f64, y: f64, z: Option<f64>) -> Vec<usize> {
     }
 }
 
-/// The Compendium's cells (128x128 per ADT): Walk.lua's sampleGround, over each polygon's height mesh (`Adt::tri`).
+/// The Compendium's cells (128x128 per ADT): Walk.lua's sampleGround, over each polygon's detail mesh (`Adt::tri`).
 pub fn surfaces(a: &Adt, polys: Option<&[usize]>) -> (Vec<usize>, Vec<f64>, Vec<bool>) {
     let mut out: Vec<(usize, f64, bool)> = Vec::new();
     let iter_polys: Vec<usize> = match polys {
@@ -1503,32 +1324,4 @@ pub fn join_dir(
         subs.insert(k, sub);
     }
     joined(subs, seeds, Some(map_id), verbose)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::edge_parts;
-
-    fn apart(p: &[[i64; 2]], q: &[[i64; 2]]) -> bool {
-        edge_parts(p, q) || edge_parts(q, p)
-    }
-
-    #[test]
-    fn footprints_overlap_whatever_the_winding() {
-        // Recast's winding: an inner point's cross product with each edge at most 0
-        let square = [[0, 0], [0, 10], [10, 10], [10, 0]];
-        let beside = [[10, 0], [10, 10], [20, 10], [20, 0]];
-        let corner = [[10, 10], [10, 20], [20, 20], [20, 10]];
-        assert!(apart(&square, &beside), "an edge shared is no overlap");
-        assert!(apart(&square, &corner), "a corner shared is no overlap");
-        let inside = [[2, 2], [2, 4], [4, 4]];
-        let reversed = [[2, 2], [4, 4], [2, 4]];
-        assert!(!apart(&square, &inside));
-        assert!(!apart(&square, &reversed), "a sliver wound the other way still overlaps");
-        let wound_back = [[0, 0], [10, 0], [10, 10], [0, 10]];
-        assert!(!apart(&wound_back, &inside), "a polygon wound the other way still holds what it holds");
-        let flat = [[2, 2], [4, 4], [6, 6]];
-        assert!(!apart(&square, &flat), "a polygon with no area inside another");
-        assert!(apart(&square, &[[12, 2], [14, 4], [16, 6]]));
-    }
 }

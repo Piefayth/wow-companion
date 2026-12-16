@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use wc_nav::{bake, env, fieldlap, mesh, pack, passages, places, travel, walkedpath};
+use wc_nav::{bake, cost, env, fieldlap, mesh, pack, passages, places, travel, walkedpath};
 
 #[derive(Parser)]
 #[command(name = "wc-nav", about = "WoW Companion walking-map pipeline (CASC, Recast bake, join, pack)")]
@@ -33,10 +33,6 @@ enum Cmd {
     Join {
         map_id: u32,
     },
-    /// Which polygons' footprints overlap another's (the ones that keep their detail mesh), and what the pairs are.
-    Overlaps {
-        map_id: u32,
-    },
     /// Join and pack a map's walking addons (`addon/WowCompanion_Walk<map>*`).
     Pack {
         map_id: u32,
@@ -45,6 +41,16 @@ enum Cmd {
         /// Write addons to an alternate output directory instead of `<checkout>/addon`.
         #[arg(long)]
         out_dir: Option<PathBuf>,
+    },
+    /// What walks cost the game on the packed maps: parts loaded, pieces inflated, the longest step, the Lua heap.
+    /// Walks are `ax ay bx by` in fours, run in turn in one runtime (the first cold, the rest on what it read).
+    Cost {
+        map_id: u32,
+        #[arg(allow_negative_numbers = true)]
+        coords: Vec<f64>,
+        /// The walking-map addons' folder (defaults to `<checkout>/addon`).
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
     /// Build `addon/WowCompanion_Travel/TravelData.lua` (and `LICENSE-DATA.txt`) from DB2 tables + EG Link.
     Travel {
@@ -122,13 +128,6 @@ fn main() -> Result<()> {
             let _m = mesh::join_dir(&ctx, map_id, &dir, &seeds, true)?;
             println!("join finished in {:.2}s", t0.elapsed().as_secs_f64());
         }
-        Cmd::Overlaps { map_id } => {
-            let root = env::checkout_root()?;
-            let ctx = bake::BakeContext::open(&root)?;
-            let seeds = places::seeds(&root, map_id)?;
-            let m = mesh::join_dir(&ctx, map_id, &ctx.folder(map_id), &seeds, false)?;
-            overlap_report(&m);
-        }
         Cmd::Pack {
             map_id,
             measure,
@@ -146,7 +145,7 @@ fn main() -> Result<()> {
                 let raw: usize = head.detail.values().map(|b| b.decode().map(|d| d.len())).sum::<Result<usize>>()?;
                 let mb = |b: usize| b as f64 / (1024.0 * 1024.0);
                 println!(
-                    "map {map_id}: {} ADTs, {} parts (the part index holds 255), tiles {:.1} MB + detail {:.1} MB in the addons ({:.1} MB raw detail) ({:.2}s)",
+                    "map {map_id}: {} ADTs, {} parts, tiles {:.1} MB + detail {:.1} MB in the addons ({:.1} MB raw detail) ({:.2}s)",
                     tiles.len(),
                     l.parts.len(),
                     mb(l.tile_bytes),
@@ -169,6 +168,26 @@ fn main() -> Result<()> {
                     total as f64 / 1024.0 / tiles.len().max(1) as f64,
                     t0.elapsed().as_secs_f64()
                 );
+            }
+        }
+        Cmd::Cost { map_id, coords, dir } => {
+            ensure!(!coords.is_empty() && coords.len() % 4 == 0, "expected walks as ax ay bx by");
+            let root = env::checkout_root()?;
+            let addon = dir.unwrap_or_else(|| root.join("addon"));
+            let (lua, ops) = cost::runtime(&addon)?;
+            for w in coords.chunks_exact(4) {
+                let c = cost::walk(&lua, &ops, map_id, (w[0], w[1]), (w[2], w[3], None))?;
+                println!(
+                    "{} {} -> {} {}: {} ({} steps, worst {:.1} ms, all {:.0} ms); {} loads ({:.1} MB, {:.0} ms, worst {:.1} ms), {} inflates ({:.0} ms, worst {:.1} ms); Lua heap {:.1} MB",
+                    w[0], w[1], w[2], w[3],
+                    c.seconds.map_or_else(|| c.reason.clone().unwrap_or_default(), |s| format!("{s:.1} s")),
+                    c.steps, c.worst_step_ms, c.total_ms,
+                    c.loads, c.load_bytes as f64 / (1024.0 * 1024.0), c.load_ms, c.worst_load_ms,
+                    c.inflates, c.inflate_ms, c.worst_inflate_ms, c.heap_mb
+                );
+                for (at, n) in c.past.iter().take(8) {
+                    println!("  past twice the slice: {n} samples at {at}");
+                }
             }
         }
         Cmd::Travel { write, build } => {
@@ -246,75 +265,4 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// The overlapping pairs told apart by what they are: across an ADT border, water, convexity, and how far apart their
-/// polygons' height ranges lie (in voxels; a body is HEIGHT over its feet).
-fn overlap_report(m: &mesh::Mesh) {
-    let at = |g: u32| {
-        let ki = m.offset.partition_point(|&o| o <= g as usize) - 1;
-        (ki, g as usize - m.offset[ki])
-    };
-    let convex = |a: &mesh::Adt, i: usize| {
-        let n = a.count[i];
-        (0..n).all(|j| {
-            let p = a.verts[a.poly[i][j] as usize];
-            let q = a.verts[a.poly[i][(j + 1) % n] as usize];
-            let r = a.verts[a.poly[i][(j + 2) % n] as usize];
-            let c = (q[0] - p[0]) as i64 * (r[2] - p[2]) as i64 - (q[2] - p[2]) as i64 * (r[0] - p[0]) as i64;
-            c <= 0
-        })
-    };
-    let range = |a: &mesh::Adt, i: usize| {
-        let ys = (0..a.count[i]).map(|j| a.base + a.verts[a.poly[i][j] as usize][1] as i64);
-        (ys.clone().min().unwrap(), ys.max().unwrap())
-    };
-    let pairs = mesh::overlaps(&m.adts);
-    let (mut cross, mut water, mut bent, mut gaps) = (0usize, 0usize, 0usize, BTreeMap::<i64, usize>::new());
-    for &(p, q) in &pairs {
-        let ((ka, i), (kb, j)) = (at(p), at(q));
-        let (a, b) = (&m.adts[ka], &m.adts[kb]);
-        cross += (ka != kb) as usize;
-        water += (a.area[i] == wc_nav::bake::A_WATER || b.area[j] == wc_nav::bake::A_WATER) as usize;
-        bent += (!convex(a, i) || !convex(b, j)) as usize;
-        let ((la, ha), (lb, hb)) = (range(a, i), range(b, j));
-        let gap = la.max(lb) - ha.min(hb);
-        let bucket = if gap <= 0 { 0 } else if gap <= 8 { 8 } else if gap <= 16 { 16 } else { 1000 };
-        *gaps.entry(bucket).or_default() += 1;
-    }
-    let total = *m.offset.last().unwrap_or(&0);
-    let mut reflex = 0usize;
-    for a in &m.adts {
-        for i in 0..a.m {
-            if !convex(a, i) {
-                reflex += 1;
-                if reflex <= 5 {
-                    let vs: Vec<[i32; 3]> = (0..a.count[i]).map(|j| a.verts[a.poly[i][j] as usize]).collect();
-                    println!("not convex: ADT {}_{} polygon {i}: {vs:?}", a.tx, a.ty);
-                }
-            }
-        }
-    }
-    println!("{reflex} polygons not convex");
-    // what the kept detail meshes hold: their own vertices again, the extra samples (and how many lie on whole cells),
-    // and their triangles
-    let (mut own, mut extra, mut whole, mut tris, mut kept) = (0usize, 0usize, 0usize, 0usize, 0usize);
-    for a in &m.adts {
-        for i in 0..a.m {
-            if !a.keeps[i] {
-                continue;
-            }
-            kept += 1;
-            let (v, t) = a.detail_slice(i);
-            let n = a.count[i].min(v.len());
-            own += n;
-            extra += v.len() - n;
-            whole += v[n..].iter().filter(|p| p[0].fract() == 0.0 && p[2].fract() == 0.0).count();
-            tris += t.len();
-        }
-    }
-    println!("{kept} detail meshes kept: {own} own vertices again, {extra} samples ({whole} on whole cells), {tris} triangles");
-    let over = mesh::overlapping(&m.adts, &m.offset).iter().filter(|&&o| o).count();
-    println!("{} polygons, {over} overlapping another; {} pairs: {cross} across an ADT border, {water} with water, {bent} with a polygon not convex", total, pairs.len());
-    println!("height ranges apart (voxels) -> pairs: {gaps:?} (0: ranges meet; 8: within a body; 16: within two; 1000: more)");
 }

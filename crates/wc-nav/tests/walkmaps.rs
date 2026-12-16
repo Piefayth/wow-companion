@@ -164,44 +164,8 @@ fn walkmaps_shard_limits() {
     let err = pack::sources(1, &tiles, &make_head(None)).unwrap_err();
     assert!(err.to_string().contains("tile"), "{err}");
 
-    let blob = Blob::Single("A".repeat(pack::FILE / 2));
-    let mut tiles = BTreeMap::new();
-    for k in 0..256 {
-        tiles.insert((k % 64, k / 64), blob.clone());
-    }
-    let err = pack::sources(1, &tiles, &make_head(None)).unwrap_err();
-    assert!(err.to_string().contains("255"), "{err}");
-
     let err = pack::sources(1, &BTreeMap::new(), &make_head(Some(" ".repeat(pack::FILE)))).unwrap_err();
     assert!(err.to_string().contains("header"), "{err}");
-}
-
-#[test]
-fn walkmaps_overlap_keeps_detail() {
-    // ground over two ADTs and a deck over their border: the polygons under the deck and on it overlap each other's
-    // footprints and keep their detail meshes, on both sides; ground elsewhere (polygons meeting only along edges)
-    // keeps none
-    let root = checkout();
-    let mut tris = harness::ground(0.0, -20.0, 2.0 * TILE + 20.0, -20.0, TILE + 20.0, 16.0, 0.0, 0.0, None);
-    tris.extend(harness::slab(TILE - 40.0, TILE + 40.0, 140.0, 180.0, 6.5, 6.3, true));
-    let mut scenes = BTreeMap::new();
-    scenes.insert((31, 31), (tris.clone(), vec![]));
-    scenes.insert((31, 30), (tris, vec![]));
-    let m = harness::joined_scenes(&root, scenes, &[]).unwrap();
-    let keeps = |g: usize| {
-        let ki = m.offset.partition_point(|&o| o <= g) - 1;
-        m.adts[ki].keeps[g - m.offset[ki]]
-    };
-    for x in [TILE - 20.0, TILE + 20.0] {
-        let held = at(&m, x, 160.0, None);
-        assert!(held.len() >= 2, "deck and ground over {x}");
-        assert!(held.iter().all(|&g| keeps(g)), "a floor over {x} without its detail mesh");
-    }
-    for (x, y) in [(100.0, 400.0), (TILE + 300.0, 400.0)] {
-        let held = at(&m, x, y, None);
-        assert_eq!(held.len(), 1);
-        assert!(!keeps(held[0]), "lone ground at {x}, {y} kept a detail mesh");
-    }
 }
 
 #[test]
@@ -233,8 +197,6 @@ fn walkmaps_scenes_reach_and_bytes() {
     let m = harness::one_scene(&root, tris.clone(), vec![], &[]).unwrap();
     let got = height(&m, 148.0, 148.0);
     assert_eq!(got.len(), 1);
-    // nothing over or under the mound: no polygon keeps a detail mesh, each answers from its own vertices
-    assert!(m.adts.iter().all(|a| a.keeps.iter().all(|&k| !k)));
 
     tris.extend(harness::slab(140.0, 156.0, 140.0, 156.0, 6.5, 6.3, true));
     let m = harness::one_scene(&root, tris, vec![], &[]).unwrap();
@@ -420,10 +382,6 @@ fn walkmaps_scenes_reach_and_bytes() {
             assert_eq!(u.nei, pack::across(a, &ord.po, &ord.turn).unwrap());
             let det = pack::unpack_detail(&head.detail[&k].decode().unwrap(), a.m).unwrap();
             for ((dv, dt), &i) in det.iter().zip(ord.po.iter()) {
-                if !a.keeps[i] {
-                    assert!(dv.is_empty() && dt.is_empty());
-                    continue;
-                }
                 let (ev, et) = a.detail_slice(i);
                 assert_eq!(dv.len(), ev.len());
                 for (a_v, e_v) in dv.iter().zip(ev.iter()) {
@@ -723,7 +681,7 @@ fn walkmaps_shipped_repack_and_read() {
         }
         let mut detail_pieces: BTreeMap<(i32, i32), Vec<String>> = BTreeMap::new();
         for (&k, v) in &details_by_key {
-            let tk = k / 256;
+            let tk = k % 4096;
             detail_pieces
                 .entry(((tk % 64) as i32, (tk / 64) as i32))
                 .or_default()
@@ -765,7 +723,6 @@ fn walkmaps_shipped_repack_and_read() {
         lua.load(&map_lua).set_name("Map.lua").exec().unwrap();
         let new_m: Table = lua.load(format!("return WC.Travel.Maps[{m}]")).eval().unwrap();
         assert_eq!(new_m.get::<String>("dataset").unwrap(), orig_dataset);
-        assert!(files.len() <= 255);
         for i in 1..=files.len() {
             let pname = pack::addon_name(m, Some(i));
             let pfiles = &files[&pname];
@@ -785,7 +742,7 @@ fn walkmaps_shipped_repack_and_read() {
             .load(format!("local T = WC.Travel local d repeat d = T.WalkMaps({m}) until d ~= true return d"))
             .eval()
             .unwrap();
-        assert_eq!(d_tbl.get::<mlua::String>("partOf").unwrap().as_bytes().len(), 4096);
+        assert_eq!(d_tbl.get::<mlua::String>("partOf").unwrap().as_bytes().len(), 8192);
 
         keys.sort_unstable();
         let step = (keys.len() / 4).max(1);

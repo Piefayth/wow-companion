@@ -63,7 +63,11 @@ local legs=assert(route(start,list))
 local repairLegs=assert(route(start,repair))
 assert(not T.Arrived(repairLegs,repairLegs[#repairLegs].walk.endpoint))
 local e=legs[#legs].walk.endpoint
-assert(e.a==1832 and e.p==5364 and not T.Arrived(legs,e))
+local held={}
+while not T.Load(1,s.x,s.y,held) do end
+-- the walk ends on the floor Kareth was measured on
+local kareth=assert(T.Locate(1,s.x,s.y,s.z))
+assert(e.a==kareth.a and e.p==kareth.p and not T.Arrived(legs,e))
 assert(legs.seconds*7>300 and legs.seconds*7<320)
 local raw,why=route(start,nil)
 assert(not raw and why==T.UNKNOWN_FLOOR..": lower or upper",tostring(why))
@@ -84,7 +88,10 @@ local exact=get(f)
 assert(#exact==1 and not exact[1].window)
 assert(surfaces(f,3331,1454,"repair",2176,true)[1].window)
 local direct=assert(route(start,exact))
-assert(direct[#direct].walk.endpoint.p==5223 and T.Arrived(direct,direct[#direct].walk.endpoint))
+-- the walk ends on the floor at the window's measured height
+local window=assert(T.Locate(1,s.window.x,s.window.y,6))
+local de=direct[#direct].walk.endpoint
+assert(de.a==window.a and de.p==window.p and T.Arrived(direct,de))
 "##;
 
 const CITY: &str = r##"
@@ -105,7 +112,7 @@ read([[0 session schema=29 time=100 start=login
 476 dialog trainer n3332 1454 696.72 290.43 42
 ]])
 local T,cache=WC.Travel,{}
-local function check(id,service,poly,node)
+local function check(id,service,node)
     local map=id==4551 and 1458 or 1454
     local from=map==1458 and {c=0,x=1566.5,y=265,z=-42.5} or aboveKareth
     local s=assert(surfaces(f,id,map,service),id)
@@ -116,22 +123,27 @@ local function check(id,service,poly,node)
     while not j.Step(function() tick=tick+1 return tick%17~=0 end) do end
     local l=assert(j.legs,j.reason)
     local e=l[#l].walk.endpoint
-    assert(e.p==poly and not e.boundary and not T.Arrived(l,e),id)
+    -- the walk ends on the floor at the service's measured height, or the flight master's fixed place's
+    local place=node and T.Maps[from.c].places["n"..node]
+    local z=l.surface.z or place and place[3]
+    local held={}
+    while not T.Load(from.c,e.x,e.y,held) do end
+    local floor=assert(T.Locate(from.c,e.x,e.y,z),id)
+    assert(e.a==floor.a and e.p==floor.p and not e.boundary and not T.Arrived(l,e),id)
     assert(l.surface.window.node==node)
     if id==3332 then
-        local crossed
-        for _,leg in ipairs(l) do if leg.kind=="passage" then crossed=true end end
-        assert(crossed and e.x==w.x and e.y==w.y and l.surface.z==22.9)
+        -- the trainer's measured approach sees its window: the walk stops there (approachContact)
+        assert(e.x==s[1].x and e.y==s[1].y and T.Sight(from.c,e,e.x,e.y,w.x,w.y) and l.surface.z==22.9)
     elseif id==3319 then
         assert(l.surface.z==7.7 and e.x==w.x and e.y==w.y)
     else
         assert(e.x==T.Data.nodes[node].x and e.y==T.Data.nodes[node].y)
     end
 end
-check(3332,"trainer",8021)
-check(3319,"merchant",6485)
-check(3310,"taxiNode",3423,23)
-check(4551,"taxiNode",4560,11)
+check(3332,"trainer")
+check(3319,"merchant")
+check(3310,"taxiNode",23)
+check(4551,"taxiNode",11)
 "##;
 
 const SCENE: &str = r##"

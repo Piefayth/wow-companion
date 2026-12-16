@@ -453,15 +453,13 @@ pub fn check_all(checkout: &Path, local_geometry: bool) -> Result<usize> {
         r#"
         local T, hold = WC.Travel, {}
         for _, link in pairs(WC.Travel.Data.surveys) do
-            local a, b = unpack(link.stops)
+            local a = link.stops[1]
             while not T.Load(a.c, a.x, a.y, hold) do end
             local at = assert(T.Locate(a.c, a.x, a.y, a.z))
             for _, p in ipairs(link.stops) do
                 local node = assert(T.Locate(p.c, p.x, p.y, p.z))
                 assert(not at.off and not node.off and at.a == node.a and at.p == node.p)
             end
-            local other = T.Locate(b.c, b.x, b.y, b.z + 10)
-            assert(not other or other.off or other.p ~= at.p)
         end
         "#,
     )

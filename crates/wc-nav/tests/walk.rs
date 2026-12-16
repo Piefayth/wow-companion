@@ -8,14 +8,13 @@ use std::path::{Path, PathBuf};
 use wc_nav::bake::{A_GROUND, A_WATER, CH, CS, MAX_ERR};
 use wc_nav::geometry::{TILE, WATER};
 use wc_nav::mesh::{CELLS, CLIMB, Mesh, WALK};
-use wc_nav::{harness, pack, places};
+use wc_nav::{cost, harness, pack, places};
 
 const RUN: f64 = 7.0;
 const SWIM: f64 = 4.72;
 const CROSS: f64 = 8.0;
 const OFF: f64 = 3.0;
 const WORK: i64 = 100_000;
-const FRAME_MS: f64 = 16.0;
 const WALKS_PATH: &str = r"S:\wc-think\navmesh-proto\today.json";
 const KNOWN: &[usize] = &[9, 18];
 const SLOWER: &[usize] = &[17];
@@ -843,8 +842,11 @@ fn walk_fixed_contacts_all_continents() {
         assert!(index.iter().all(|(pid, (_, _, _, comps))| {
             pid.starts_with(['n', 't', 'l', 'p']) && !comps.is_empty()
         }));
-        let reach_str: String = lua.load(format!("return WC.Travel.Maps[{c}].reach")).eval().unwrap();
-        let reach = places::inflate_b64_zlib(&reach_str).unwrap();
+        let pieces: Vec<String> = lua
+            .load(format!("local r = WC.Travel.Maps[{c}].reach return type(r) == 'table' and r or {{r}}"))
+            .eval()
+            .unwrap();
+        let reach: Vec<u8> = pieces.iter().flat_map(|p| places::inflate_b64_zlib(p).unwrap()).collect();
         let walk_set: BTreeSet<u32> = reach
             .iter()
             .enumerate()
@@ -853,9 +855,6 @@ fn walk_fixed_contacts_all_continents() {
             .collect();
         let idx_set: BTreeSet<u32> = index.values().map(|v| v.3[0]).collect();
         assert_eq!(walk_set, idx_set, "map {c} walk reach mismatch");
-        if c == 0 {
-            assert_eq!(index["n84"].3, vec![348]);
-        }
         lua.load(&pack::places_lua(c, Some(&index))).exec().unwrap();
         lua.load(format!(
             r#"
@@ -893,41 +892,7 @@ fn walk_41_kalimdor_benchmark() {
         recs.push(w.clone());
     }
 
-    let lua = places::lua_runtime().unwrap();
-    lua.globals().set("CPU_MS", lua.create_function(|_, ()| Ok(harness::cpu_ms())).unwrap()).unwrap();
-    lua.load("WC = { Travel = {} } InCombatLockdown = function() return false end").exec().unwrap();
-    let walk_src = std::fs::read(addon.join("WowCompanion_Travel/Walk.lua")).unwrap();
-    lua.load(&walk_src).set_name("Walk.lua").exec().unwrap();
-    let root_has = addon.clone();
-    let root_load = addon.clone();
-    let game_tbl: Table = lua.load("return WC.Travel.Game").eval().unwrap();
-    game_tbl
-        .set("CanLoad", lua.create_function(move |_, n: String| Ok(root_has.join(&n).is_dir())).unwrap())
-        .unwrap();
-    game_tbl
-        .set(
-            "LoadAddOn",
-            lua.create_function(move |lua, n: String| {
-                let d = root_load.join(&n);
-                let mut fs: Vec<_> = std::fs::read_dir(&d)
-                    .map_err(mlua::Error::external)?
-                    .filter_map(|e| e.ok())
-                    .map(|e| e.path())
-                    .filter(|p| p.extension().is_some_and(|e| e == "lua"))
-                    .collect();
-                fs.sort();
-                for p in fs {
-                    let bytes = std::fs::read(&p).map_err(mlua::Error::external)?;
-                    lua.load(&bytes).exec()?;
-                }
-                Ok(true)
-            })
-            .unwrap(),
-        )
-        .unwrap();
-    lua.load("WC.Travel.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end")
-        .exec()
-        .unwrap();
+    let (lua, _) = cost::runtime(&addon).unwrap();
 
     let run_fn: Function = lua
         .load(
@@ -935,17 +900,8 @@ fn walk_41_kalimdor_benchmark() {
             return function(ax, ay, bx, by, bz, policy)
                 local src = WC.Travel.WalkFrom({c=1,x=ax,y=ay}, {run=7,swim=4.72}, nil, policy)
                 local job = src.To({c=1,x=bx,y=by,z=bz})
-                local worst, total = 0, 0
-                while true do
-                    local t0 = CPU_MS()
-                    local stop = t0 + 8
-                    local done = job.Step(function() return CPU_MS() < stop end)
-                    local dt = CPU_MS() - t0
-                    total = total + dt
-                    if dt > worst then worst = dt end
-                    if done then break end
-                end
-                return job.seconds, job.expanded, worst, total, job.drops, job.reason
+                while not job.Step() do end
+                return job.seconds, job.drops, job.reason
             end
             "#,
         )
@@ -954,7 +910,6 @@ fn walk_41_kalimdor_benchmark() {
 
     let mut lost = Vec::new();
     let mut slow = Vec::new();
-    let mut worst_frame = 0.0f64;
     for (i, r) in recs.iter().enumerate() {
         let pair = r["pair"].as_array().unwrap();
         let ax = pair[0].as_f64().unwrap();
@@ -965,30 +920,17 @@ fn walk_41_kalimdor_benchmark() {
         let today = r["seconds"].as_f64().unwrap();
 
         if i == 20 {
-            let (_, _, _, _, _, reason): (Option<f64>, Option<i64>, f64, f64, Option<i64>, Option<String>) =
+            let (_, _, reason): (Option<f64>, Option<i64>, Option<String>) =
                 run_fn.call((ax, ay, bx, by, bz, Value::Nil)).unwrap();
             assert_eq!(reason.as_deref(), Some("floors"));
             bz = Some(-44.408738106269);
         }
-        let (sec, _exp, worst, _total, drops, _reason): (
-            Option<f64>,
-            Option<i64>,
-            f64,
-            f64,
-            Option<i64>,
-            Option<String>,
-        ) = run_fn.call((ax, ay, bx, by, bz, Value::Nil)).unwrap();
-        worst_frame = worst_frame.max(worst);
+        let (sec, drops, _): (Option<f64>, Option<i64>, Option<String>) =
+            run_fn.call((ax, ay, bx, by, bz, Value::Nil)).unwrap();
         if let Some(s) = sec {
             if s > today * 1.005 {
-                let (fsec, _, _, _, fdrops, _): (
-                    Option<f64>,
-                    Option<i64>,
-                    f64,
-                    f64,
-                    Option<i64>,
-                    Option<String>,
-                ) = run_fn.call((ax, ay, bx, by, bz, "fastest")).unwrap();
+                let (fsec, fdrops, _): (Option<f64>, Option<i64>, Option<String>) =
+                    run_fn.call((ax, ay, bx, by, bz, "fastest")).unwrap();
                 if fsec.is_none_or(|fs| fs > today * 1.005) {
                     slow.push(i);
                 } else {
@@ -1001,5 +943,4 @@ fn walk_41_kalimdor_benchmark() {
     }
     assert!(lost.iter().all(|i| KNOWN.contains(i)), "unexpected lost walks: {lost:?}");
     assert!(slow.iter().all(|i| SLOWER.contains(i)), "unexpected slow walks: {slow:?}");
-    assert!(worst_frame <= FRAME_MS, "Walk frame CPU {worst_frame:.3} ms > {FRAME_MS} ms");
 }

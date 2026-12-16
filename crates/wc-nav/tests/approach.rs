@@ -279,15 +279,27 @@ fn approach_shipped() {
         end
         local known = function(n) return knownSet[n] == true end
         local function finish(j) while not j.Step(function() return true end) do end return j.legs end
+        -- yards a cell, a voxel; a climb (walkableClimb, 6 voxels): T.Locate's rule takes a height within it as on
+        local CS, CH, CLIMB = 1600 / 3 / 1024, 0.25, 1.5
+        local function located(c, x, y, z)
+            local hold = {}
+            while not T.Load(c, x, y, hold) do end
+            return T.Locate(c, x, y, z), hold
+        end
+        -- the height (yards) of place at's floor under x, y: its polygon's detail mesh there
+        local function floorZ(c, at, x, y)
+            local _, hold = located(c, x, y)
+            local A = hold[c * 4096 + at.a]
+            return T.Mesh.heightAt(A, at.p, (y - A.y0) / CS, (x - A.x0) / CS) * CH
+        end
 
         -- Silithus depression
         do
             local hold = {}
             local x,y,z,ze = -7937.2001953125,1198.4000244141,-2.1239865309709,.092267043993873
             while not T.Load(1,x,y,hold) do end
-            local at = assert(T.Locate(1,x,y,z,nil,ze))
-            assert(at.a==2973 and at.p==20 and not at.off)
-            assert(not T.Locate(1,x,y,1.72,nil,ze))
+            local at = assert(T.Locate(1,x,y,z))
+            assert(not at.off and math.abs(floorZ(1,at,x,y)-z) <= CLIMB)
             local p = {c=1,x=x,y=y,z=z,ze=ze}
             local q = {c=1,x=x+5,y=y}
             for _,pair in ipairs({{p,q},{q,p}}) do
@@ -306,8 +318,8 @@ fn approach_shipped() {
             local goal = {c=1,x=-415.94152832031,y=-4928.787109375}
             local job = T.Plan(start, goal, known, {run=run,swim=swim}, {}, "Horde")
             local legs = finish(job)
-            local at = T.Locate(1,x,y,z,nil,ze)
-            assert(at and not at.off and at.p == 20 and legs and legs[1].kind == "walk"
+            local at = T.Locate(1,x,y,z)
+            assert(at and not at.off and math.abs(floorZ(1,at,x,y)-z) <= CLIMB and legs and legs[1].kind == "walk"
                 and legs[#legs].to.x == goal.x and legs[#legs].to.y == goal.y, tostring(job.reason))
         end
 
@@ -325,7 +337,9 @@ fn approach_shipped() {
             local legs,why = plan(start,pin)
             assert(legs,tostring(why))
             local last = legs[#legs]
-            assert(last.kind=="walk" and last.walk.endpoint.p==2257 and last.walk.endpoint.a==2919)
+            -- the walk ends on the floor a player stood on there (9.10, under the roof)
+            local lower = assert(located(1,x,y,9.10137))
+            assert(last.kind=="walk" and last.walk.endpoint.p==lower.p and last.walk.endpoint.a==lower.a)
             assert(last.to.x==x and last.to.y==y and last.seconds and not pin.a and not pin.z)
             local at,reason = T.Locate(1,x,y)
             assert(not at and reason=="floors")
@@ -345,7 +359,6 @@ fn approach_shipped() {
             end
             decks(roof,pin)
             decks(start,pin,{roof})
-            ambiguous(start,{c=1,x=x,y=y,z=12,ze=8})
             ambiguous(start,{c=1,x=x,y=y,surfaces={}})
             assert(plan(start,pin))
         end
@@ -361,14 +374,17 @@ fn approach_shipped() {
             local speed = {run = org and 11.199999809265 or 7, swim = 4.7222218513489}
             local goal = {c=1, x=x, y=y}
             local function plan() return T.Plan(origin, goal, known, speed, {}, "Horde") end
+            -- the mailbox plaza's floor (measured 18)
+            local plaza = org and assert(located(1, x, y, 18))
             if org then
                 local bare = finish(plan())
-                assert(bare and bare[#bare].walk.endpoint.p == 1833 and bare.drops == 0)
+                local e = bare and bare[#bare].walk.endpoint
+                assert(e and e.a == plaza.a and e.p == plaza.p and bare.drops == 0)
                 goal.surfaces = {{c=1, x=x, y=y, z=18, ze=0.1}}
             end
             local legs = finish(plan())
             local endLeg = legs[#legs]
-            if org then assert(endLeg.walk.endpoint.p == 1833) end
+            if org then assert(endLeg.walk.endpoint.a == plaza.a and endLeg.walk.endpoint.p == plaza.p) end
             assert(endLeg.to.x == x and endLeg.to.y == y)
             if org then
                 assert(#legs == 3 and legs[1].kind == "walk" and legs[2].kind == "flight" and legs[3].kind == "walk" and legs[2].node == 23)
@@ -394,7 +410,7 @@ fn approach_shipped() {
             local held = {}
             while not T.Load(1, x, y, held) do end
             local at = T.Locate(1, x, y, 18.5)
-            assert(at and at.p == 1891, "no floor 1891 there")
+            assert(at and math.abs(floorZ(1, at, x, y) - 18.5) <= CLIMB, "no floor at 18.5 there")
             local job = T.Plan({ c = 1, x = x, y = y, a = at.a, p = at.p, dataset = at.dataset }, { c = 1, x = -415.94, y = -4928.79 }, known,
                 { run = 7, swim = 4.72 }, {}, "Horde")
             while not job.Step(function() return true end) do end
@@ -409,7 +425,8 @@ fn approach_shipped() {
             while not T.Load(1, x, y, held) do end
             local at = T.Locate(1, x, y, 25.2)
             local under = T.Locate(1, x, y, 12.980924425137)
-            assert(at and under and at.p == 5233 and under.p == 5265, "no deck over the ground there")
+            assert(at and under and at.p ~= under.p and math.abs(floorZ(1, at, x, y) - 25.2) <= CLIMB
+                and floorZ(1, under, x, y) < floorZ(1, at, x, y), "no deck over the ground there")
             for i = 1, 304 do
                 local w = y - i * .05
                 at = T.Locate(1, x, w, nil, at)

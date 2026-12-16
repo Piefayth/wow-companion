@@ -2348,7 +2348,7 @@ def loader():
         assert(not S.HasGround(12) and not T.Reach(12,{}), "disabled map offered before the first load")
         assert(not T.WalkMaps(12) and select(2,T.Locate(12,0,0))=="no map" and checks==1)
         assert(select(2,T.Locate(9,0,0))=="no map" and not T.WalkMaps(9))
-        T.Maps[13]={partOf=string.rep(string.char(1),4096),tiles={}}
+        T.Maps[13]={partOf=string.rep(string.char(1,0),4096),tiles={}}
         assert(S.HasGround(13) and select(2,T.Locate(13,1,1))=="unreadable")
         assert(T.Load(13,1,1,{}), "disabled tile package still pending")
         T.Game.LoadAddOn=function() return true end

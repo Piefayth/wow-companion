@@ -11,7 +11,7 @@ use std::path::Path;
 
 use crate::bake::{A_WATER, NVP};
 use crate::bound::{self, Bound, UNREACHED};
-use crate::mesh::{self, Adt, CELLS, Mesh, morton};
+use crate::mesh::{self, Adt, CELLS, Mesh};
 use crate::places::{self, PlaceContacts};
 
 // Maximum emitted ASCII Lua source per synchronous addon load, including LF.
@@ -148,6 +148,15 @@ fn per_poly_undelta(poly: &[i64], deltas: &[i64], mask_u16: bool) -> Vec<i64> {
     out
 }
 
+/// The Morton code of a vertex's (vx, vz): the pack's vertex order.
+pub fn morton(x: i32, z: i32) -> i64 {
+    let mut out = 0i64;
+    for bit in 0..11 {
+        out |= (((x as i64 >> bit) & 1) << (2 * bit)) | (((z as i64 >> bit) & 1) << (2 * bit + 1));
+    }
+    out
+}
+
 pub struct OrderedAdt {
     pub verts: Vec<[i32; 3]>,
     pub polys: Vec<[i32; NVP]>,
@@ -175,7 +184,7 @@ pub fn order(a: &Adt) -> OrderedAdt {
         for j in 0..n {
             row[j] = new_v[a.poly[i][j] as usize];
         }
-        let min_pos = a.lead(i);
+        let min_pos = (0..n).min_by_key(|&j| row[j]).unwrap_or(0);
         turn[i] = min_pos;
         let mut rolled = [-1i32; NVP];
         for j in 0..n {
@@ -524,9 +533,10 @@ pub fn tile_bytes(t: &TileInput) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The ADT's kept detail meshes in packed polygon order: per polygon its vertex and triangle counts (0 and 0 for a
-/// polygon that keeps none: `mesh::overlapping`; one that keeps one has its own vertices first, so at least 3),
-/// then the vertices' x and z (float32 planes) and heights (uint16 voxels over the base), then the triangles' corners.
+/// The ADT's detail meshes in packed polygon order: per polygon its vertex and triangle counts (a byte each:
+/// rcBuildPolyMeshDetail holds a polygon's at MAX_VERTS 127 and MAX_TRIS 255, and its triangles' corners are bytes;
+/// its own vertices come first, so at least 3), then the vertices' x and z (float32 planes) and heights (uint16 voxels
+/// over the base), then the triangles' corners.
 pub fn detail_bytes(a: &Adt, po: &[usize]) -> Result<Vec<u8>> {
     let np = po.len();
     let mut nv = Vec::with_capacity(np);
@@ -539,13 +549,8 @@ pub fn detail_bytes(a: &Adt, po: &[usize]) -> Result<Vec<u8>> {
     let mut tc: Vec<u8> = Vec::new();
 
     for &i in po {
-        if !a.keeps[i] {
-            nv.push(0);
-            nt.push(0);
-            continue;
-        }
         let (v, t) = a.detail_slice(i);
-        ensure!(v.len() <= 255 && t.len() <= 255, "a polygon's detail past a byte");
+        ensure!(v.len() <= 255 && t.len() <= 255, "a polygon's detail past Recast's own limits");
         nv.push(v.len() as u8);
         nt.push(t.len() as u8);
         for vert in v {
@@ -843,17 +848,31 @@ pub struct PackHead {
     pub places_raw: Option<String>,
 }
 
-pub fn details_dir_blob(parts: &BTreeMap<(i32, i32), Vec<u8>>) -> String {
-    let mut ordered: Vec<(&(i32, i32), &Vec<u8>)> = parts.iter().collect();
+/// Piece i (from 1) of ADT key's detail bytes in the map's `detail` table (Walk.lua's detailStep): one id an ADT a
+/// piece, whatever the pieces.
+pub fn piece_id(key: i32, i: usize) -> i64 {
+    i as i64 * 4096 + key as i64
+}
+
+/// Which part holds each ADT's tile: a uint16 a key (0: none), the map's `parts`.
+pub fn parts_dir_blob(which: &[u16]) -> String {
+    compress_text(&which.iter().flat_map(|p| p.to_le_bytes()).collect::<Vec<u8>>())
+}
+
+/// Each ADT's detail pieces' parts, the map's `details`: uint16 key, uint16 pieces, a uint16 part a piece.
+pub fn details_dir_blob(parts: &BTreeMap<(i32, i32), Vec<u16>>) -> Result<String> {
+    let mut ordered: Vec<(&(i32, i32), &Vec<u16>)> = parts.iter().collect();
     ordered.sort_by_key(|&(&(tx, ty), _)| ty * 64 + tx);
     let mut out = Vec::new();
     for (&(tx, ty), list) in ordered {
-        let key = (ty * 64 + tx) as u16;
-        out.extend_from_slice(&key.to_le_bytes());
-        out.push(list.len() as u8);
-        out.extend_from_slice(list);
+        let n = u16::try_from(list.len()).context("an ADT's detail in more pieces than two bytes count")?;
+        out.extend_from_slice(&((ty * 64 + tx) as u16).to_le_bytes());
+        out.extend_from_slice(&n.to_le_bytes());
+        for p in list {
+            out.extend_from_slice(&p.to_le_bytes());
+        }
     }
-    compress_text(&out)
+    Ok(compress_text(&out))
 }
 
 pub fn fill_memory_map(
@@ -862,10 +881,10 @@ pub fn fill_memory_map(
     tiles: &BTreeMap<(i32, i32), Blob>,
     head: &PackHead,
 ) -> Result<()> {
-    let mut directory = vec![0u8; 4096];
+    let mut directory = vec![0u16; 4096];
     let rows = lua.create_table()?;
     let detail_tbl = lua.create_table()?;
-    let mut holds: BTreeMap<(i32, i32), Vec<u8>> = BTreeMap::new();
+    let mut holds: BTreeMap<(i32, i32), Vec<u16>> = BTreeMap::new();
 
     let blob_to_lua = |b: &Blob| -> mlua::Result<mlua::Value> {
         match b {
@@ -887,21 +906,20 @@ pub fn fill_memory_map(
     }
     for (&(tx, ty), blob) in &head.detail {
         let pieces = blob.pieces();
-        let key = (ty * 64 + tx) as usize;
         for (i, piece) in pieces.iter().enumerate() {
-            detail_tbl.set(key * 256 + i + 1, *piece)?;
+            detail_tbl.set(piece_id(ty * 64 + tx, i + 1), *piece)?;
         }
-        holds.insert((tx, ty), vec![1u8; pieces.len()]);
+        holds.insert((tx, ty), vec![1u16; pieces.len()]);
     }
 
     let map_tbl = lua.create_table()?;
     map_tbl.set("reach", blob_to_lua(&head.reach)?)?;
     map_tbl.set("drops", blob_to_lua(&head.drops)?)?;
     map_tbl.set("marks", head.marks)?;
-    map_tbl.set("parts", compress_text(&directory))?;
+    map_tbl.set("parts", parts_dir_blob(&directory))?;
     map_tbl.set("tiles", rows)?;
     map_tbl.set("detail", detail_tbl)?;
-    map_tbl.set("details", details_dir_blob(&holds))?;
+    map_tbl.set("details", details_dir_blob(&holds)?)?;
 
     let maps: Table = lua.load("return WC.Travel.Maps").eval()?;
     maps.set(map_id, map_tbl)?;
@@ -1324,8 +1342,8 @@ pub struct Layout {
     pub preamble: String,
     pub parts: Vec<Vec<String>>,
     /// the part holding each ADT's tile (by key), and each ADT's detail pieces' parts
-    pub which: Vec<u8>,
-    pub holds: BTreeMap<(i32, i32), Vec<u8>>,
+    pub which: Vec<u16>,
+    pub holds: BTreeMap<(i32, i32), Vec<u16>>,
     pub tile_bytes: usize,
     pub detail_bytes: usize,
 }
@@ -1344,13 +1362,13 @@ pub fn layout(map_id: u32, tiles: &BTreeMap<(i32, i32), Blob>, head: &PackHead) 
         if let Some(d_blob) = head.detail.get(&(tx, ty)) {
             for (i, piece) in d_blob.pieces().into_iter().enumerate() {
                 lines.push(((tx, ty), i + 1, format!("D[{}]=\"{piece}\"
-", key * 256 + (i as i32) + 1)));
+", piece_id(key, i + 1))));
             }
         }
     }
 
-    let mut which = vec![0u8; 4096];
-    let mut holds: BTreeMap<(i32, i32), Vec<u8>> = BTreeMap::new();
+    let mut which = vec![0u16; 4096];
+    let mut holds: BTreeMap<(i32, i32), Vec<u16>> = BTreeMap::new();
     let mut parts: Vec<Vec<String>> = Vec::new();
     let mut part: Vec<String> = Vec::new();
     let mut size = preamble.len();
@@ -1370,15 +1388,12 @@ pub fn layout(map_id: u32, tiles: &BTreeMap<(i32, i32), Blob>, head: &PackHead) 
             part = Vec::new();
             size = preamble.len();
         }
-        let part_idx = parts.len() + 1;
+        let part_num = u16::try_from(parts.len() + 1).context("more parts than the part index's two bytes count")?;
         part.push(line);
-        if part_idx <= 255 {
-            let part_num = part_idx as u8;
-            if idx > 0 {
-                holds.entry((tx, ty)).or_default().push(part_num);
-            } else {
-                which[(ty * 64 + tx) as usize] = part_num;
-            }
+        if idx > 0 {
+            holds.entry((tx, ty)).or_default().push(part_num);
+        } else {
+            which[(ty * 64 + tx) as usize] = part_num;
         }
         size += len;
     }
@@ -1393,15 +1408,7 @@ pub fn sources(
     tiles: &BTreeMap<(i32, i32), Blob>,
     head: &PackHead,
 ) -> Result<BTreeMap<String, Vec<(String, String)>>> {
-    let Layout { preamble, parts, which, holds, tile_bytes, detail_bytes } = layout(map_id, tiles, head)?;
-    ensure!(
-        parts.len() <= 255,
-        "more than 255 parts ({} parts, {:.1} MB: tiles {:.1} MB + detail {:.1} MB)",
-        parts.len(),
-        (tile_bytes + detail_bytes) as f64 / (1024.0 * 1024.0),
-        tile_bytes as f64 / (1024.0 * 1024.0),
-        detail_bytes as f64 / (1024.0 * 1024.0),
-    );
+    let Layout { preamble, parts, which, holds, .. } = layout(map_id, tiles, head)?;
 
     let fingerprint = dataset_fingerprint(tiles, &head.detail)?;
     let places_str = if head.places.is_some() {
@@ -1417,8 +1424,8 @@ pub fn sources(
         "{registry}={registry} or {{reach={},drops={},parts=\"{}\",details=\"{}\",marks={},dataset=\"{fingerprint}\",tiles={{}},detail={{}}}}\n{places_str}",
         head.reach.to_lua_literal(),
         head.drops.to_lua_literal(),
-        compress_text(&which),
-        details_dir_blob(&holds),
+        parts_dir_blob(&which),
+        details_dir_blob(&holds)?,
         head.marks
     );
     ensure!(map_lua.len() <= FILE, "map header exceeds 384 KiB");

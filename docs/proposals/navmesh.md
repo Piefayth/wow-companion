@@ -19,8 +19,7 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
   - **bands**: a heightfield per band of walkable heights more than a fall and a body apart (a span holds 2,048 yd;
     Teldrassil's ADT reaches from the sea floor to the tree's top);
   - **drops**: one-way links off ground polygons' open edges (below);
-  - **detail**: each polygon's detail mesh (`rcBuildPolyMeshDetail`), its height at every point (below, Settings);
-    the pack keeps it only for polygons whose footprint overlaps another's (below, `wc-nav pack`).
+  - **detail**: each polygon's detail mesh (`rcBuildPolyMeshDetail`), its height at every point (below, Settings).
 - `wc-nav bake <map>` (`crates/wc-nav/src/bake.rs`): feeds each ADT (its terrain's triangles, 4 a quad to its middle height, holes out; its models'
   collision; liquids; water the game does not tire you in also as a walkable surface SWIM under its top) and caches
   the result in `target/nav/<build>/<map>-<settings>/` (a settings change never mixes bakes), using all cores allowed
@@ -30,14 +29,10 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
   heights further apart: Thousand Needles' ramps were cut, walks 35 and 38); seams between ADTs (the edges of both on the border line, over their overlap, where their
   heights agree within a climb at both ends of the overlap, the weld's rule), drops resolved to
   the polygon they land on, walk components (polygons joined by edges and seams), drops between components, and reach
-  from the fixed places (the client's flight and transport nodes). First it finds which polygons' footprints overlap
-  another polygon's (`mesh::overlapping`: two convex footprints are apart exactly when an edge of one has the other
-  wholly on or outside its line, the separating axis theorem, exact in whole cells, across ADT borders too; polygons
-  meeting along an edge or at a corner do not overlap). Only there can a height tell which floor a point is on, so
-  only those keep their detail mesh; every other polygon's height is Detour's for a polygon without detail
-  (`dtCreateNavMeshData`'s triangulation: a fan from its first vertex as packed). That one height mesh a polygon
-  (`Adt::tri`, Walk.lua's `heightAt`) is every height: drop landings, fixed places' contacts, T.Locate's floors, decks,
-  and the Compendium's cells (`mesh::surfaces`).
+  from the fixed places (the client's flight and transport nodes). A polygon's detail mesh (`Adt::tri`, Walk.lua's
+  `heightAt`) is every height: drop landings, fixed places' contacts, T.Locate's floors, decks, and the Compendium's
+  cells (`mesh::surfaces`). (Detail kept only where footprints overlap, with a vertex fan elsewhere, lost Kalimdor
+  80,550 of 5.5 M drops, 2026-12-16: a lone polygon's height decides where a fall lands.)
 - `crates/wc-nav/src/bound.rs`: the walk's lower bound (below, "The bound"): an ADT's regions, the relaxed graph and its landmarks' labels.
 - `wc-nav pack <map>` (`crates/wc-nav/src/pack.rs`): the data addons, one string an ADT (its header says the bytes): the edges whose neighbour (`mesh.rs`'s
   `nei`) is not the shared-vertex rule's (the weld's joins, and Recast's few others: `Walk.lua` applies the rule and then
@@ -108,11 +103,12 @@ polygon, edge, the overlap's columns, the polygon across) with each crossing poi
 `d(u, L)`, `K` forward `d(L, u)`), the groups of its drops into other ADTs (takeoff polygon and edge, the landing ADT
 and polygon, the arc's yards) with their landing polygons' `2K` labels, and the ADT's distinct incoming cross-ADT
 landing polygons (`inlands`) with their `K` forward labels `d(L, q)`. The map's part holds `K` (`marks`). Each ADT's
-detail meshes are bytes of their own (`pack.rs`'s `detail_bytes`: a polygon's vertex and triangle counts, 0 and 0 where
-it keeps none, then the kept meshes), in pieces the map's `details` directory places in parts. Same addon names as the
+detail meshes are bytes of their own (`pack.rs`'s `detail_bytes`: a polygon's vertex and triangle counts, a byte each
+as Recast's own limits are, then the meshes), in pieces the map's `details` directory places in parts. Same addon names as the
 old maps; a part at most 384 KiB (`pack.rs`'s FILE: its load cannot be cut and is held under a frame's 8 ms slice,
-measured 2026-12-10); a map at most 255 parts (the directories' part index is a byte); `wc-nav pack <map>` prints the
-addons, `--measure` the parts and bytes without writing.
+measured 2026-12-10). The map's `parts` directory is a uint16 an ADT key (its tile's part, 0 for none) and `details`
+each ADT's uint16 key, uint16 piece count and a uint16 part a piece; piece i of ADT key is `detail[i * 4096 + key]`
+(`pack.rs`'s `piece_id`). `wc-nav pack <map>` prints the addons, `--measure` the parts and bytes without writing.
 
 ## In game (`addon/WowCompanion_Travel/Walk.lua`)
 
@@ -239,7 +235,7 @@ addons, `--measure` the parts and bytes without writing.
   defined beyond the voxels (polygons too thin to hold a cell's middle, and polygon points over two of a region's
   surfaces 2 yd apart, 2026-12-16). A water polygon's height is its swim surface's (SWIM under the water's).
 - A floor the bake never voxelised (Cenarion Hold's middle deck) is not on the maps.
-- The detail mesh takes 30 to 50 s an ADT to bake (Kalimdor about 64 minutes at 4 jobs), and at one cell it does not fit the pack: Kalimdor 401 MB, 1,166 parts against 255 (2026-12-16, unresolved).
+- The detail mesh takes 30 to 50 s an ADT to bake (Eastern Kingdoms 1,470 s, Kalimdor 2,062 s in Rust, 2026-12-16).
 - Walks 15 and 18 of the 41: a surface crossing the body's band within a sample's width, which the old maps stepped
   past and Recast's columns block; walk 9 is slower for the same reason. Only play says which is right: try
   (-5032.6, -2596.2) and (-7477, 1778).
