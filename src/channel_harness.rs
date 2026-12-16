@@ -3,7 +3,7 @@
 
 use super::{deliver_batch, Pending};
 use crate::session::Fact;
-use crate::bells::SLOTS;
+use crate::bells::{SETS, SLOTS};
 use crate::inbox::{self, Io as InboxIo, Writes};
 use crate::message::{Line, Msg};
 use crate::session::{Key, Mailbox, Session};
@@ -40,6 +40,8 @@ enum Ev {
     /// `/reload`: the save written (the load count up; the first one also
     /// records the owner), the UI loads again in the same process.
     Reload,
+    /// Reload this many times during the next Mail replacement, before rename.
+    ReloadDuringMail(u64),
     /// The game process dies and is relaunched: nothing saved.
     Crash,
     /// Logout: the save written, the game closed.
@@ -94,6 +96,7 @@ struct World {
     mail: Vec<u8>,
     rung: BTreeSet<(u64, u32)>,
     faults: BTreeSet<Fault>,
+    reloads_during_mail: u64,
     clock: u64,
     /// The ledger's unsaved lines.
     lines: Vec<Line>,
@@ -258,6 +261,7 @@ impl World {
                     Pending::Event(Some(self.session_now().key()), Msg::new("answer").text("text", &format!("n{id}")).text("after", &format!("s{id}"))),
                 ]);
             }
+            Ev::ReloadDuringMail(n) => self.reloads_during_mail = *n,
             Ev::Reload | Ev::Crash | Ev::Close | Ev::Open => {
                 if self.game.is_some() == matches!(ev, Ev::Open) { return }
                 if self.game.is_some() {
@@ -395,6 +399,11 @@ impl InboxIo for World {
         Ok(())
     }
     fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> {
+        // The Writer has checked the destination. The game can still load
+        // the previous complete file while the replacement is staged.
+        for _ in 0..std::mem::take(&mut self.reloads_during_mail) {
+            self.apply(&Ev::Reload, &mut 0);
+        }
         self.fail(Fault::WriteMail)?;
         self.mail = bytes.to_vec();
         if self.owner.is_some() {
@@ -687,7 +696,7 @@ fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
     assert_eq!(field(&w.mail_text(), "bell"), Some(2));
 }
 
-fn regressions() -> [(u64, Vec<Ev>); 13] {
+fn regressions() -> [(u64, Vec<Ev>); 14] {
     use Ev::*;
     [
         (201, vec![Open, Reload, Crash, Settle, Crash, Settle, SeenStale, Now(42), Seen]),
@@ -703,15 +712,16 @@ fn regressions() -> [(u64, Vec<Ev>); 13] {
         (211, vec![Open, Reload, Now(1), Reload, Settle, Reload, Settle, Reload, Settle]),
         (212, vec![Open, Reload, Now(1), Reload, Settle, Reload, Settle, Close, Open, Settle]),
         (213, vec![Open, Reload, Now(53), Reload, Reload, Reload]),
+        (214, vec![Open, Reload, Settle, ReloadDuringMail(SETS), Status(1)]),
     ]
 }
 
 #[test]
 fn early_poll_on_reuse() {
-    for (seed, events) in regressions() {
-        let (errors, _) = run(&events);
-        assert!(errors.is_empty(), "seed {seed}: {errors:?}");
-    }
+    let errors: Vec<_> = regressions().into_iter()
+        .flat_map(|(seed, events)| run(&events).0.into_iter().map(move |error| (seed, error)))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 #[test]
