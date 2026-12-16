@@ -18,11 +18,12 @@ def walker(root=None):
     """Load service controls before Walk builds its survey index."""
     lua = luagame.runtime()
     lua.execute("WC = {}")
+    lua.execute(luagame.SAVED)
+    lua.execute(luagame.ENCODING)
     tdir = Path(ROOT, "addon", "WowCompanion_Travel")
     for name in ("TravelData", "Travel", "Walk"):
         lua.execute((tdir / (name + ".lua")).read_bytes())
     game = lua.globals().WC.Travel.Game
-    lua.execute("WC.Travel.Game.Inflate = function(s) return PY_DECOMPRESS(PY_B64DEC(s), 1) end")
     if root is not None:
         def load(name):
             lua.execute(Path(root, name, "Tiles.lua").read_bytes())

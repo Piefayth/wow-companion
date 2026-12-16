@@ -225,6 +225,7 @@ def shipped():
         return
     lua = luagame.runtime(encoding="latin1")
     lua.execute("WC={}")
+    lua.execute(luagame.SAVED)
     for name in ("TravelData", "Travel", "Walk", "Plan"):
         lua.execute((root / "WowCompanion_Travel" / (name + ".lua")).read_bytes())
 

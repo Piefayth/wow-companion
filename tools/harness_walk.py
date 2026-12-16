@@ -97,7 +97,8 @@ def one(tris, liquids=(), seeds=()):
 def walk_reader():
     lua = luagame.runtime()
     lua.execute(luagame.ENCODING)
-    lua.execute("WC = {Travel={}, Saved=function(_,name) _G[name]={} end} InCombatLockdown = function() return false end")
+    lua.execute("WC = {Travel={}} InCombatLockdown = function() return false end")
+    lua.execute(luagame.SAVED)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
     return lua
 
@@ -111,7 +112,6 @@ local t = 0 debugprofilestop = function() t = t + 0.01 return t end
 local T = WC.Travel
 T.Game.AddOnExists = function(n) return MAPS_HAVE[n] == true end
 T.Game.LoadAddOn = function(n) return true end
-T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 MAPS_HAVE = {}
 """)
     g = lua.globals()

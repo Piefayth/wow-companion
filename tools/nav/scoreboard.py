@@ -65,6 +65,7 @@ def _load_walk_runtime(with_arrow=False, with_route=False):
         harness_arrow.game(lua)
     else:
         lua.execute("WC = {}")
+        lua.execute(luagame.SAVED)
     tdir = ADDON / "WowCompanion_Travel"
     for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
         lua.execute((tdir / name).read_bytes())
