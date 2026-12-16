@@ -92,12 +92,13 @@ pub(super) fn instrument(file: &str, code: &str) -> Result<String> {
                 "marker.page, marker.owner, marker.action = page, owner, action __wc.verb(tool, action)",
             ),
             (
-                "local action = marker.action",
-                "local action = marker.action __wc.verb(tool, action, true)",
+                "self.down = valid() and marker.action",
+                "__wc.press(tool, marker, button) self.down = valid() and marker.action",
             ),
+            ("self.pressed = true", "__wc.press(owner, self, button) self.pressed = true"),
             (
-                "owner:Act(a, self.owner)",
-                "__wc.verb(owner, a, true) owner:Act(a, self.owner)",
+                "if not self.pressed and self.action then self.down = self.action end",
+                "if not self.pressed and self.action then __wc.press(owner, self, button) self.down = self.action end",
             ),
         ],
         _ => &[],

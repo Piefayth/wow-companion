@@ -17,9 +17,9 @@ HERE = Path(__file__).resolve().parent
 def observe_storyboard(module):
     capture = module._capture_one
 
-    def observe(sim, screen, state, *args, **kwargs):
-        sim.lua.globals().__wc.story(screen, state)
-        return capture(sim, screen, state, *args, **kwargs)
+    def observe(sim, screen, *args, **kwargs):
+        sim.lua.globals().__wc.story(screen)
+        return capture(sim, screen, *args, **kwargs)
 
     module._capture_one = observe
 

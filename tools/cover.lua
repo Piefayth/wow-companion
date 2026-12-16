@@ -107,12 +107,11 @@ local function action(screen, press)
         ["Counter/send"]="send", ["Counter/inbox"]="mail", ["Counter/bids"]="bid"})[screen]
 end
 
-local function observe(d, actual, story)
+local function observe(d, actual)
     if not d or not d.page or not d.page.pad and not d.pad then return end
     local pad = d.pad or d.page.pad
     local screen, state, item = snapshot(d)
     if not screen then return end
-    if story then state = "story " .. story end
     local function bound(input, verb)
         record(screen, state, input .. (verb and " / " .. verb or ""), input == actual)
     end
@@ -249,15 +248,22 @@ function C.click(b, button, double)
 end
 function C.verb(owner, a, hit)
     local d = owners[owner]
-    if not d or not a or a.disabled or not WC.Mouse() then return end
+    if not d or not a or not WC.Mouse() then return end
     local screen, state = snapshot(d)
     if not screen then return end
     local verb = action(screen, a.press or a)
     record(screen, state, "Click verb" .. (verb and " / " .. verb or ""), hit)
 end
-function C.story(screen, state)
+-- Sample the visible terms before a redraw or refusal can replace them.
+function C.press(owner, marker, button)
+    if (not button or button == "LeftButton") and marker:IsVisible() and marker.page == owner:Top() then
+        C.verb(owner, marker.action, true)
+    end
+end
+-- A capture only witnesses bindings in the same live state used at dispatch.
+function C.story(screen)
     local w = WC.WindowStore.Built()
     if not w then return end
     local p = screen == "agent:panel" and WC.WindowStore.PanelProvider().page() or w.pages[w.currentTab]
-    observe(pages[p], nil, screen .. " " .. state)
+    observe(pages[p])
 end
