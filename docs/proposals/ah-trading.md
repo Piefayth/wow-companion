@@ -24,8 +24,9 @@ and their confirmation, buyouts, bids and cancellations.
   later event would lose the hardware input.
 - Returning a commodity quote expects no response. A withdrawn price request
   still owns its reply. A confirmation under already authorized terms runs
-  before reads, only while the quote is valid. A warning on a post ends
-  that request and requires a new press with the original terms.
+  before reads, only while the quote is valid. A warning answers the post.
+  Confirmation needs a new press on the same offer in the same visit.
+  Closing withdraws a warned offer, even if the warning arrives after close.
 - Scan and keyboard Search can wait for dispatch ahead of background reads.
   The scan cooldown starts at dispatch. The ordinary read order is owned
   auctions, bids, further item search batches, item searches and browses.
@@ -35,11 +36,18 @@ and their confirmation, buyouts, bids and cancellations.
   reported drop or `AUCTION_HOUSE_SHOW_ERROR` settles the one outstanding
   request. Waiting callers can get a timeout while that request still owns
   the next reply. An expired search cannot supply a new order's book.
+  The last bids query to fail or time out restores the saved list's
+  completeness and notifies readers if the list was complete.
   Reopen the house if it stays silent.
 - A full bids list can confirm a pending bid by auction, item, bidder and
   amount. A full owned list can prove that a listing has gone. Without a
   matching cancellation receipt its disappearance alone proves neither a
   cancellation nor a fee. A listing still up cannot prove a refusal.
+- Combat blocks new sends. Market can still read a full list of the same
+  character's auctions at the same house. If restrictions hide the rows,
+  Posts shows “Not checked” and Market asks again when restrictions lift.
+  With a cancellation outstanding, Market first checks the client's list
+  again because the cancellation still owns the next reply.
 - Closing discards waiting work and reads. Sent buys, bids, posts and
   cancellations still accept replies while closed. Reopening ends any left
   as unconfirmed, releases Busy and requests fresh listings and bids.

@@ -73,7 +73,9 @@ and gain after the house cut (default margin 1.25, gain 2 silver, shortest durat
 panel action to offer the first advised item. `WCAuctionPost(key)` selects one
 kind, advised or not. Each press checks the current bags and prices. A missing
 book needs a read first. If the house is busy, wait for its answer and press
-again. A posting warning requires confirmation on the same offer.
+again. A posting warning requires confirmation on the same offer during
+that visit. A warning received after closing withdraws the offer. Check
+the post's recorded outcome before advising another press.
 
 **The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
 (`WC.AuctionPlan()`: to post, held back with why, posted this visit), beside each item its price
