@@ -18,6 +18,13 @@ def check(row):
             assert change and change["reason"] == plan["why"], plan
             for field in ("oldPrice", "newPrice", "oldBearing", "newBearing"):
                 assert isinstance(change.get(field), (int, float)), change
+    if name == "lift":
+        assert row["taken"] == ["lift"] and row["result"] == "near" and not row["gaps"], row["issues"]
+    if name == "gossip-455805":
+        # No measured height or entry into the surveyed strip on these stacked floors.
+        assert all(p["issue"] == "Need your floor" for p in row["observations"][-12:]), name
+    if name in ("mailInfo-493829", "auctioneer-475440"):
+        assert row["startContact"] == row["goalContact"] == "exact" and row["visible"], row["issues"]
 
 
 if __name__ == "__main__":

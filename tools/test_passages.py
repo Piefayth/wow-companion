@@ -73,6 +73,14 @@ def jump_sweep(T, A, a, b, length, r, basis, origin):
 
 def check(link, triangles):
     a, b = link.stops[1], link.stops[2]
+    if len(link.stops) == 3:
+        if triangles:
+            ty, tx = 31 - np.floor(np.array([a.x, a.y]) / TILE).astype(int)
+            faces, kinds = triangles(int(a.c), int(tx), int(ty))[:2]
+            face = np.array([[p.x, p.y, p.z] for p in (a, b, link.stops[3])])
+            assert any(np.any(np.all(faces[kinds == bake.A_GROUND] == np.roll(face, i, 0), axis=(1, 2)))
+                       for i in range(3)), "missing collision face"
+        return
     assert a.c == b.c
     s, e = np.array([a.x, a.y]), np.array([b.x, b.y])
     length = np.linalg.norm(e-s)
@@ -182,8 +190,10 @@ if __name__ == "__main__":
             local a,b=unpack(link.stops)
             while not T.Load(a.c,a.x,a.y,hold) do end
             local at=assert(T.Locate(a.c,a.x,a.y,a.z))
-            local node=assert(T.Locate(b.c,b.x,b.y,b.z))
-            assert(not at.off and not node.off and at.a==node.a and at.p==node.p)
+            for _,p in ipairs(link.stops) do
+                local node=assert(T.Locate(p.c,p.x,p.y,p.z))
+                assert(not at.off and not node.off and at.a==node.a and at.p==node.p)
+            end
             local other=T.Locate(b.c,b.x,b.y,b.z+10)
             assert(not other or other.off or other.p~=at.p)
         end""")(link)

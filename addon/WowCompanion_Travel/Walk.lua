@@ -846,23 +846,44 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 	end
 	return m, level
 end
--- A surveyed segment identifies one polygon by its control point.
--- On stacked geometry the control height must select it uniquely.
+function T.TileAt(x, y)
+	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
+	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil end
+	return ty * 64 + tx, (31 - ty) * TILE, (31 - tx) * TILE
+end
+
 local surveys = {}
 for _,survey in ipairs(T.Data and T.Data.surveys or {}) do
-	for _,p in ipairs(survey.stops) do surveys[p.x] = survey.stops end
+	local p = survey.stops[1]
+	local key = T.TileAt(p.x,p.y)
+	local list = surveys[key] or {}
+	surveys[key],list[#list+1] = list,survey.stops
+end
+local function surveyed(stops,x,y)
+	local a,b,c = stops[1],stops[2],stops[3]
+	if not c then
+		if x==a.x and y==a.y then return a.z end
+		if x==b.x and y==b.y then return b.z end
+		return
+	end
+	local bx,by,cx,cy = b.x-a.x,b.y-a.y,c.x-a.x,c.y-a.y
+	local det = bx*cy-by*cx
+	local u,v = ((x-a.x)*cy-(y-a.y)*cx)/det, ((y-a.y)*bx-(x-a.x)*by)/det
+	if u>=0 and v>=0 and u+v<=1 then return a.z+u*(b.z-a.z)+v*(c.z-a.z) end
 end
 local function holding(A, x, y, out, z, ze, only)
 	local px,pz = (y-A.y0)/CS, (x-A.x0)/CS
-	local survey = z and surveys[x]
-	if survey then
-		for _,p in ipairs(survey) do
-			if p.c==A.inst and p.x==x and p.y==y then
-				local a,control = survey[1],{}
+	local list = z and surveys[A.key]
+	if list then
+		for _,stops in ipairs(list) do
+			local a = stops[1]
+			local h = a.c==A.inst and surveyed(stops,x,y)
+			if h then
+				local control = {}
 				local u,v = (a.y-A.y0)/CS,(a.x-A.x0)/CS
 				local n = contactsAt(A,u,v,control)
 				if n>1 then n=contactsAt(A,u,v,control,a.z) end
-				if n==1 then return contactsAt(A,px,pz,out,z,ze,only,control[1],p.z/CH) end
+				if n==1 then return contactsAt(A,px,pz,out,z,ze,only,control[1],h/CH) end
 			end
 		end
 	end
@@ -1224,12 +1245,6 @@ local COMPENDIUM = 128 -- the Compendium's cells an ADT a side
 local NONE = {}
 local function always() return true end
 T.CELL, T.CELLS = TILE / COMPENDIUM, COMPENDIUM
-
-function T.TileAt(x, y)
-	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
-	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil end
-	return ty * 64 + tx, (31 - ty) * TILE, (31 - tx) * TILE
-end
 
 -- The walk over the map's component drops: from the components in from, as far as it needs to know whether one of
 -- want is reached (drops sorted by the component left, 64 at most between two askings of more()); r.beyond: the
@@ -2846,6 +2861,17 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 	if not A then return false end
 	local inside,h = holds(A,p,(at.y-A.y0)/CS,(at.x-A.x0)/CS)
 	return inside and compatible(h,floorZ),floorZ,t
+end
+
+-- The surveyed strip joins the outgoing walk at its first contact. Follow
+-- portals from that contact across any distance travelled past the lip.
+function T.PassageExit(start,x,y)
+	if start.dataset ~= T.Dataset(start.c) then return end
+	local n = moveAlong(start.c,start.a*65536+start.p,start.x,start.y,x,y)
+	if n then
+		local key = VIS[n]
+		return {c=start.c,dataset=start.dataset,a=floor(key/65536),p=key%65536,x=x,y=y}
+	end
 end
 
 -- A cached walk can serve several plans. Each follower owns its moving front.
