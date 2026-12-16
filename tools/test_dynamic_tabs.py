@@ -50,7 +50,9 @@ end
 for _, slot in ipairs({"main","l1","l2","r1","r2","quick"}) do add(slot, slot ~= "main" and slot or "") end
 local function status(created, restored)
     WC.Conversations.Apply(settings)
-    WC.Send("COMPANION_STATUS", {settings=settings, created=created, restored=restored})
+    -- the held status first, then the answer naming the tab (src/requests.rs, Link.lua)
+    WC.Send("COMPANION_STATUS", {settings=settings})
+    if created or restored then WC.Send("COMPANION_ANSWER", {created=created, restored=restored}) end
 end
 local function pad(key, duration)
     assert(PRESS_KEY(key,true), key)

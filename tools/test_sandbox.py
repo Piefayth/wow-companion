@@ -21,6 +21,7 @@ from wowsim.security import sandbox_runtime as sandbox
 
 CASES = [
     # (what, code, refused?, words the outcome must hold)
+    ("direct auction search", 'C_AuctionHouse.SendSearchQuery({itemID=2589},{},true)', True, "SendSearchQuery"),
     ("a plain frame", 'local f = CreateFrame("Frame") return f.kind', False, "Frame"),
     ("a plain button by any case", 'local f = CreateFrame("BUTTON", nil, nil, "UIPanelButtonTemplate") return f.kind', False, "BUTTON"),
     ("a status bar", 'return CreateFrame("StatusBar").kind', False, "StatusBar"),

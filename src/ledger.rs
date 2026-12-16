@@ -12,7 +12,7 @@
 //!   opens.
 
 use std::{fs, io, path::{Path, PathBuf}, sync::Mutex};
-use crate::{context::AGENT, session::Mailbox, jobs};
+use crate::{context::AGENT, session::{self, Key, Mailbox}, jobs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use wow_companion_voice::Slot;
@@ -418,14 +418,12 @@ struct Store {
     outlet: Outlet,
 }
 
-/// Where the ledger is published, given at `open` by what sits above it: the inbox
-/// rewritten with its mail after each change, and a problem said as a line of the
-/// main conversation. Breaks the `channel -> inbox -> ledger` module cycle.
+/// The writer takes the latest snapshot after the ledger lock is released.
 #[derive(Clone, Copy)]
 pub(crate) struct Outlet {
-    pub(crate) rewrite: fn(&Path, fn() -> (Vec<Msg>, Vec<Msg>)) -> io::Result<()>,
+    pub(crate) changed: fn(),
     pub(crate) post: fn(&Path, Line),
-    pub(crate) numbered: fn(Line),
+    pub(crate) numbered: fn(Option<Key>, Line),
     pub(crate) retire: fn(&str, u64, u32),
 }
 
@@ -482,29 +480,12 @@ pub(crate) fn running_mail() -> (Vec<Msg>, Vec<Msg>) {
     LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|store| store.book.mail()).unwrap_or_default()
 }
 
-/// The inbox rewritten with the ledger as it stands then: called after each
-/// change, with the ledger's lock let go (the inbox takes its own first).
-/// Returns a problem new since the last write, to say in the window.
-fn publish(addons: &Path) -> Vec<String> {
-    let Some(outlet) = outlet() else { return Vec::new() };
-    let written = (outlet.rewrite)(addons, running_mail);
-    problem(
-        "mailbox",
-        written.err().map(|err| {
-            let mut held: BTreeMap<String, (u64, u64)> = BTreeMap::new();
-            if let Some(store) = LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
-                for line in &store.book.lines {
-                    let range = held.entry(line.slot.clone()).or_insert((line.n, line.n));
-                    range.0 = range.0.min(line.n);
-                    range.1 = range.1.max(line.n);
-                }
-            }
-            let named: Vec<String> = held.iter().map(|(slot, (a, b))| format!("{} {a}-{b}", crate::typed::name(slot))).collect();
-            format!("the mailbox could not be written: {err}. It should hold lines {}.", if named.is_empty() { "(none yet)".into() } else { named.join(", ") })
-        }),
-    )
-    .into_iter()
-    .collect()
+pub(crate) fn cursor_problem(error: Option<String>) {
+    problem("cursor", error);
+}
+
+pub(crate) fn mailbox_problem(error: Option<String>) {
+    problem("mailbox", error);
 }
 
 /// Report a newly observed problem once, after releasing the store lock.
@@ -567,7 +548,7 @@ pub(crate) mod disk {
     {
         let bytes = match fs::read(path) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-            result => result.map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?,
+            result => result?,
         };
         let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", path.display()));
         let mut json: Value = serde_json::from_slice(&bytes).map_err(|_| invalid("invalid or incomplete JSON"))?;
@@ -661,7 +642,7 @@ pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64
     let saves = local.join("WTF/Account/Test/SavedVariables");
     fs::create_dir_all(&saves)?;
     fs::write(saves.join("WowCompanion_Link.lua"), format!(r#"WowCompanionLinkDB = {{["mailOwner"]="Player-Test",["loads"]={}}}"#, session.loads))?;
-    let verified = crate::session::Session::now(&addons)?;
+    let verified = crate::session::Session::saved(&addons).unwrap();
     prepare(local.join("ledger.json"), &addons, &verified, agents)?.open(agents, runs, issued, outlet)
 }
 
@@ -694,7 +675,7 @@ impl Recovery {
 /// Number `line` in its conversation and keep it; handed back unnumbered when
 /// there is no ledger (the agents are off, so there is no conversation, or this
 /// is not the running companion).
-pub(crate) fn number(addons: &Path, line: Line) -> Result<Line, Line> {
+pub(crate) fn number(line: Line) -> Result<Line, Line> {
     let mut guard = LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) else { return Err(line) };
     let mut next = store.book.clone();
@@ -704,7 +685,6 @@ pub(crate) fn number(addons: &Path, line: Line) -> Result<Line, Line> {
         return Err(line);
     }
     drop(guard);
-    say(addons, publish(addons));
     Ok(numbered)
 }
 
@@ -714,6 +694,7 @@ impl Store {
         if next.account.is_none() { return Err(io::Error::other("save Link with /reload before recording requests")); }
         persist(&self.ledger, &next)?;
         let previous = std::mem::replace(&mut self.book, next);
+        (self.outlet.changed)();
         for (slot, old) in &previous.leaders {
             if !old.interrupted && !self.book.active(old.lead, slot) {
                 (self.outlet.retire)(slot, old.lead, old.attempt);
@@ -862,23 +843,31 @@ pub(crate) fn interrupt(slot: &str, req: u64) -> io::Result<bool> {
 }
 
 pub(crate) fn cancel(slot: &str, req: u64) -> io::Result<Vec<(u64, String, State)>> {
-    let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(store) = guard.as_mut() {
-        if store.book.state(req, slot).is_some() {
+    let mut destination = None;
+    loop {
+        let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(store) = guard.as_mut().filter(|s| s.book.state(req, slot).is_some()) {
             return store.change(|book| book.cancel(slot, req));
         }
+        let Some(words) = jobs::heard(req, slot) else { return Ok(Vec::new()) };
+        let end = (req, slot.to_owned(), State::Cancelled);
+        if let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) {
+            // Only spoken words need a new line. Recheck ownership in case
+            // submission finished while we were reading its destination.
+            if !words.is_empty() && destination.is_none() {
+                drop(guard);
+                destination = Some(session::destination());
+                continue;
+            }
+            let line = store.change(|book| {
+                book.jobs.push(end.clone());
+                (!words.is_empty()).then(|| book.number(Line::new(slot, "you", &words).job(req, State::Cancelled)))
+            })?;
+            if let Some(line) = line { (store.outlet.numbered)(destination.flatten(), line); }
+        }
+        jobs::release(req, slot);
+        return Ok(vec![end])
     }
-    let Some(words) = jobs::heard(req, slot) else { return Ok(Vec::new()) };
-    let end = (req, slot.to_owned(), State::Cancelled);
-    if let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) {
-        let line = store.change(|book| {
-            book.jobs.push(end.clone());
-            (!words.is_empty()).then(|| book.number(Line::new(slot, "you", &words).job(req, State::Cancelled)))
-        })?;
-        if let Some(line) = line { (store.outlet.numbered)(line); }
-    }
-    jobs::release(req, slot);
-    Ok(vec![end])
 }
 
 pub(crate) fn dictate(job: u64) -> io::Result<bool> {
@@ -945,16 +934,27 @@ pub(crate) fn fail(lead: u64, quota: bool) -> io::Result<Option<Line>> {
     }))
 }
 
+// An archive's busy check and commit must be indivisible to admission.
+// Neither the ledger nor the pad snapshot is locked during the settings write.
+static ADMISSION: Mutex<()> = Mutex::new(());
+
+pub(crate) fn edit_roster(save: impl FnOnce() -> io::Result<wow_companion_settings::Settings>) -> io::Result<()> {
+    let _admission = ADMISSION.lock().unwrap_or_else(|p| p.into_inner());
+    wow_companion_voice::Roster::update(save)
+}
+
 pub(crate) fn submit(submission: Submission, slot: &str, from: jobs::Sender, words: &str) -> io::Result<u64> {
+    let destination = session::destination();
+    let _admission = ADMISSION.lock().unwrap_or_else(|p| p.into_inner());
     with_store(|store| {
-        let request = if store.book.account.is_none() || crate::session::current().is_some_and(|s| s.account != store.book.account) {
+        let request = if store.book.account.is_none() || destination.as_ref().is_some_and(|key| key.account != store.book.account) {
             Err(io::Error::other("save Link with /reload before submitting requests"))
         } else {
             store.request(slot, from, words, submission)
         };
         if let Submission::Voice(id) = submission { jobs::release(id, slot); }
         let (id, line) = request?;
-        if let Some(line) = line { (store.outlet.numbered)(line); }
+        if let Some(line) = line { (store.outlet.numbered)(destination, line); }
         Ok(id)
     })
 }
@@ -964,7 +964,7 @@ pub(crate) fn resume_look(words: &str) -> io::Result<Option<u64>> {
     bind(&session)?;
     with_store(|store| {
         let Some((id, line)) = store.resume_look(session.began, words)? else { return Ok(None) };
-        (store.outlet.numbered)(line);
+        (store.outlet.numbered)(Some(session.key()), line);
         Ok(Some(id))
     })
 }
@@ -996,20 +996,19 @@ pub(crate) fn settle<'a>(session: &crate::session::Session, items: impl Iterator
 }
 
 /// Resolve each promise and record its explanation in the same ledger replacement.
-pub(crate) fn withheld(addons: &Path, slot: &str, n: u64, why: &str) {
+pub(crate) fn withheld(slot: &str, n: u64, why: &str) {
     let id = (slot.to_owned(), n);
     match outcomes(std::iter::once((&id, Some(why)))) {
         Ok(lines) => {
-            say(addons, publish(addons));
             if let Some(outlet) = outlet() {
-                for line in lines { (outlet.numbered)(line); }
+                for line in lines { (outlet.numbered)(session::destination(), line); }
             }
         }
         Err(err) => eprintln!("reply {n}: could not record the withheld action ({why}): {err}"),
     }
 }
 
-/// Retiring a session holds the inbox. Its normal rewrite picks up these lines.
+/// A committed outcome wakes the writer to project the resulting lines.
 pub(crate) fn outcomes<'a, 'b>(items: impl Iterator<Item = (&'a (String, u64), Option<&'b str>)>) -> io::Result<Vec<Line>> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     let Some(store) = guard.as_mut() else { return Ok(Vec::new()) };
@@ -1060,7 +1059,6 @@ pub(crate) fn confirm(addons: &Path, account: &Mailbox) {
     }
     drop(guard);
     problem("save", None);
-    say(addons, publish(addons));
 }
 
 /// The ledger as the running companion last wrote it, for other processes
@@ -1108,11 +1106,70 @@ mod tests {
     }
 
     #[test]
+    fn speech_during_an_archive_is_checked_against_the_committed_roster() {
+        use wow_companion_settings::Settings;
+        use std::time::Instant;
+
+        let root = env::temp_dir().join(format!("wc-admission-{}", std::process::id()));
+        if env::var_os("WC_ARCHIVE_PROFILE").is_none() {
+            let output = std::process::Command::new(env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env("LOCALAPPDATA", &root).env("WC_ARCHIVE_PROFILE", &root).output().unwrap();
+            fs::remove_dir_all(root).unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            return
+        }
+        assert_eq!(env::var_os("LOCALAPPDATA"), env::var_os("WC_ARCHIVE_PROFILE"));
+        let outlet = Outlet { retire: |_,_,_| {}, changed: || {}, post: |_,_| {}, numbered: |_, _| {} };
+        open(&session::Session::default(), true, &[], &Default::default(), outlet).unwrap();
+        let slot = Slot::conversation("l2").unwrap();
+        let record = || {
+            let at = Instant::now();
+            let (job, ..) = jobs::released(slot, at, at);
+            assert_eq!(jobs::words(job, slot.key(), "hello"), Some((job, true)));
+            job
+        };
+        let mut speech = None;
+        edit_roster(|| Settings::update(|file| {
+            assert!(!busy(slot.key()));
+            assert!(LEDGER.try_lock().is_ok());
+            assert!(ADMISSION.try_lock().is_err(), "admission raced the archive");
+            file.set("conversations", "main -l2");
+            let id = record();
+            speech = Some(std::thread::spawn(move || submit(Submission::Voice(id), "l2", jobs::Sender::Player, "hello")));
+            Ok(())
+        })).unwrap();
+        assert!(speech.unwrap().join().unwrap().is_err());
+        assert!(!busy("l2"));
+        edit_roster(|| Settings::update(|file| { file.set("conversations", "main l2"); Ok(()) })).unwrap();
+        let id = record();
+        assert_eq!(submit(Submission::Voice(id), "l2", jobs::Sender::Player, "hello").unwrap(), id);
+        assert!(busy("l2"));
+    }
+
+    #[test]
+    fn admission_reads_the_session_before_locking_the_ledger() {
+        let (tell, result) = std::sync::mpsc::channel();
+        crate::session::before_watch(None, move || {
+            tell.send(()).unwrap();
+            None
+        }, || {
+            let guard = LEDGER.lock().unwrap();
+            let request = std::thread::spawn(|| submit(Submission::Automatic, "", jobs::Sender::Player, "closed"));
+            let read = result.recv_timeout(std::time::Duration::from_secs(2));
+            drop(guard);
+            assert!(request.join().unwrap().is_err());
+            read
+        }).unwrap();
+    }
+
+    #[test]
     fn the_pad_can_gather_clips_while_a_commit_holds_the_ledger() {
         let guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
         let (send, receive) = std::sync::mpsc::channel();
         let pad = std::thread::spawn(move || {
-            let (id, _) = jobs::released(Slot::conversation("c235").unwrap(), std::time::Instant::now());
+            let at = std::time::Instant::now();
+            let (id, ..) = jobs::released(Slot::conversation("c235").unwrap(), at, at);
             assert_eq!(jobs::words(id, "c235", "hello"), Some((id, true)));
             assert_eq!(jobs::release(id, "c235").as_deref(), Some("hello"));
             send.send(()).unwrap();
@@ -1127,7 +1184,7 @@ mod tests {
     fn a_failed_transition_exposes_no_state_or_effect_and_a_retry_commits_once() {
         let root = env::temp_dir().join(format!("wc-transition-{}", std::process::id()));
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let request = |s: &mut Store| s.request("l2", jobs::Sender::Player, "hello", Submission::Claim("17943"));
         assert!(request(&mut store).is_err());
         assert_eq!(store.book, bound());
@@ -1375,7 +1432,7 @@ mod tests {
         let root = env::temp_dir().join(format!("wc-claim-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let submit = |store: &mut Store| store.request("l2", jobs::Sender::Dev, "héllo", Submission::Claim("claim")).unwrap();
         let (job, Some(_)) = submit(&mut store) else { panic!() };
         store.book = load(&store.ledger).unwrap().unwrap();
@@ -1390,7 +1447,7 @@ mod tests {
     fn only_a_durably_accepted_answer_owns_module_changes() {
         let root = env::temp_dir().join(format!("wc-accept-{}", std::process::id()));
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let answer = || Line::new("l2", "claude", "installed");
         let edit = [("Example".into(), Some("return 1".into()))];
         let state = |s| vec![(42, "l2".into(), s)];
@@ -1416,7 +1473,7 @@ mod tests {
         let root = env::temp_dir().join(format!("wc-look-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let answer = || Line::new("", "claude", "Reload to see the result").steps(Some(Msg::new("reload")));
         let state = |state| vec![(1, String::new(), state)];
         let wait = Some(Look { since: Some(10), reply: 1 });

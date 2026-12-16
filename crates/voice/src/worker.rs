@@ -4,7 +4,7 @@ use super::{mic, option, speech_of, stream, transcribe, vocabulary};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     sync::mpsc::{self, Receiver, Sender, SyncSender},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use wow_companion_settings::platform;
 
@@ -30,14 +30,8 @@ pub(super) struct Engine {
     pub streaming: bool,
 }
 
-pub(super) struct Loading {
-    pub engine: Engine,
-    pub ready: Receiver<io::Result<String>>,
-    pub deadline: Instant,
-}
-
 impl Engine {
-    pub fn launch(options: &[String]) -> io::Result<Loading> {
+    pub fn launch(options: &[String]) -> io::Result<Self> {
         let speech = speech_of(options);
         let key = match speech {
             "streaming" => "stream_model",
@@ -66,7 +60,11 @@ impl Engine {
             if let Err(err) = pump(input, replies_rx, loaded, queue) { eprintln!("speech worker: {err}"); }
         })?;
         let engine = Engine { _process: process, feed, streaming: speech == "streaming" };
-        Ok(Loading { engine, ready, deadline: Instant::now() + DEADLINE })
+        ready.recv_timeout(DEADLINE).map_err(|e| match e {
+            mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, "worker timed out"),
+            mpsc::RecvTimeoutError::Disconnected => io::Error::other("worker exited"),
+        })??;
+        Ok(engine)
     }
 
     fn send(&self, item: Feed) -> bool { self.feed.try_send(item).is_ok() }

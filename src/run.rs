@@ -58,7 +58,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     logfile::tee();
     crash::install();
     // the game's UI session, watched once for everything that follows it
-    session::watch(addons)?;
+    session::watch(addons, channel::changed)?;
     // the names each clip's prompt carries, from the save as it lands
     {
         let addons = addons.to_path_buf();
@@ -114,7 +114,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
         watch(addons, lifetime);
         Ok(())
     };
-    voice::listen(options, take_over, |edge| voice_events::edge(edge, agents), |event| voice_events::on(&companion, agents, event))?;
+    voice::listen(options, take_over, voice_events::start(companion.clone(), agents, crate::audit::note)?)?;
     if let Some(reason) = early {
         lifecycle::exited(reason);
         return Ok(());
@@ -168,6 +168,7 @@ fn leave(reason: &str) -> ! {
 fn watch(addons: &Path, lifetime: lifecycle::Lifetime) {
     let addons = addons.to_path_buf();
     thread::spawn(move || {
+        let mut requests = crate::restart::Requests::default();
         let mut told_clients = false;
         let mut last_clients_check = Instant::now() - Duration::from_secs(60);
         loop {
@@ -177,12 +178,12 @@ fn watch(addons: &Path, lifetime: lifecycle::Lifetime) {
                 println!("{}", if paused { "paused: the talk button does nothing until resumed" } else { "listening again" });
             }
             if let Some(reason) = lifetime.exit() { leave(reason); }
-            if idle() && crate::restart::replace(&lifetime) { leave("handover"); }
+            if idle() && requests.replace(&lifetime) { leave("handover"); }
             if last_clients_check.elapsed() < Duration::from_secs(5) {
                 continue;
             }
             last_clients_check = Instant::now();
-            let clients = game::clients();
+            let clients = game::clients(&addons);
             if clients > 1 && !told_clients {
                 told_clients = true;
                 let text = format!(

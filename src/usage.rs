@@ -63,39 +63,33 @@ fn snapshot() -> Option<Msg> {
         if row["estimated"].as_bool() == Some(true) { msg = msg.flag("estimated", true); }
         Some(msg)
     }).collect();
-    Some(Msg::new("usage").list("rows", rows))
+    // its own time: a held snapshot is as old as it is when the game applies it
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
+    Some(Msg::new("usage").int("at", at).list("rows", rows))
 }
 
+/// Snapshot every 180 s while the game runs, and at once after a settings
+/// change; each is held as `usage` (channel::hold), which the game reads at
+/// every load and slot, so nothing here tracks whether it has it.
 pub(crate) fn start(ready: fn() -> bool) {
     thread::spawn(move || {
-        let mut sent = None;
         let mut next = Instant::now();
-        let mut report: Option<Msg> = None;
         let mut settings_mtime = None;
         loop {
             if wow_companion_voice::SHUTDOWN.load(Ordering::SeqCst) {
                 break;
             }
-            if ready() {
-                if let Some(session) = crate::session::current().filter(|s| s.game.is_some()) {
-                    let mtime = Settings::path().and_then(|p| fs::metadata(p).ok()?.modified().ok());
-                    if mtime != settings_mtime {
-                        settings_mtime = mtime;
-                        next = Instant::now();
+            if ready() && crate::game::running() {
+                let mtime = Settings::path().and_then(|p| fs::metadata(p).ok()?.modified().ok());
+                if mtime != settings_mtime {
+                    settings_mtime = mtime;
+                    next = Instant::now();
+                }
+                if Instant::now() >= next {
+                    if let Some(fresh) = snapshot() {
+                        crate::channel::hold("usage", fresh, crate::channel::revision());
                     }
-                    if Instant::now() >= next {
-                        if let Some(fresh) = snapshot() {
-                            report = Some(fresh);
-                            sent = None;
-                        }
-                        next = Instant::now() + Duration::from_secs(180);
-                    }
-                    if let Some(ref msg) = report {
-                        if sent.as_ref() != Some(&session) && ready() {
-                            crate::channel::send(msg);
-                            sent = Some(session);
-                        }
-                    }
+                    next = Instant::now() + Duration::from_secs(180);
                 }
             }
             thread::sleep(Duration::from_secs(4));

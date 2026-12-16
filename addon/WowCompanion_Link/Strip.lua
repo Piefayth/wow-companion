@@ -1,28 +1,22 @@
 -- dev-load: never (the channel, never changed in the live game: CLAUDE.md, Changing the channel)
--- The data strip: game-to-PC without a reload. Bytes
--- drawn as solid colour cells, three bytes a cell, in the very bottom-right
--- corner, shown only for a moment and then gone; the PC screenshots that corner
--- and decodes it (src/strip.rs). Pixel-exact: the frame ignores the UI scale
--- and is scaled so one unit is one screen pixel.
---   cell 0, 1: magic C0FFEE, 123456   cell 2: byte length
---   cell 3: sum of bytes, cell 4: sum of running sums (both mod 2^24)
---   cell 5 on: the bytes, 3 per cell, zero padded
--- Cells fill left to right along the bottom row, then rows upward.
---   WowCompanion_Strip.Send(text, seconds)   a payload (a data read), queued
---   WowCompanion_Strip.Command(words, done) returns the nonce. For ask and compact,
---   success means the ledger accepted the request. Other commands report transport.
+-- One pixel grid, two independent lifetimes. The first eighth of row one
+-- carries the current fact even while a queued command occupies the rest.
+-- Both frames use the same two marks, byte count and two 24-bit sums.
 WowCompanion_Strip = WowCompanion_Strip or {}
 WC.Strip = WowCompanion_Strip
 do
 	local CELL, COLS = 4, 256
-	local frame, pool, hideTimer
+	local FACT = COLS / 8
+	local MAX_BYTES = (64 * COLS - FACT - 5) * 3
+	local frame, pool, hideTimer, fact, showing
+	local queue = {}
 	local function build()
-		frame = WC.ChildFrame("Frame", UIParent, true, "WowCompanionStrip")
-		frame:SetIgnoreParentScale(true)
-		frame:SetFrameStrata("TOOLTIP")
-		frame:SetFrameLevel(9999)
-		frame:Hide()
-		pool = {}
+		local grid = WC.ChildFrame("Frame", UIParent, true, "WowCompanionStrip")
+		grid:SetIgnoreParentScale(true)
+		grid:SetFrameStrata("TOOLTIP")
+		grid:SetFrameLevel(9999)
+		grid:Hide()
+		frame, pool = grid, {}
 	end
 	local function place()
 		local _, h = GetPhysicalScreenSize()
@@ -46,9 +40,7 @@ do
 	local function triple(v)
 		return math.floor(v / 65536) % 256, math.floor(v / 256) % 256, v % 256
 	end
-	local function draw(text)
-		if not frame then build() end
-		place()
+	local function encode(start, text)
 		local n = #text
 		local a, b = 0, 0
 		for i = 1, n do
@@ -56,41 +48,63 @@ do
 			b = (b + a) % 16777216
 		end
 		local cells = 5 + math.ceil(n / 3)
-		local rows = math.ceil(cells / COLS)
-		frame:SetSize(COLS * CELL, rows * CELL)
-		cell(0, 0xC0, 0xFF, 0xEE)
-		cell(1, 0x12, 0x34, 0x56)
-		cell(2, triple(n))
-		cell(3, triple(a))
-		cell(4, triple(b))
+		cell(start, 0xC0, 0xFF, 0xEE)
+		cell(start+1, 0x12, 0x34, 0x56)
+		cell(start+2, triple(n))
+		cell(start+3, triple(a))
+		cell(start+4, triple(b))
 		for k = 0, math.ceil(n / 3) - 1 do
 			local p = k * 3
-			cell(5 + k, text:byte(p + 1) or 0, text:byte(p + 2) or 0, text:byte(p + 3) or 0)
+			cell(start + 5 + k, text:byte(p + 1) or 0, text:byte(p + 2) or 0, text:byte(p + 3) or 0)
 		end
-		local total = rows * COLS
-		for i = total, (pool.used or 0) - 1 do pool[i]:Hide() end
-		pool.used = total
-		-- unused cells of the last row stay black, which decodes as padding
-		for i = cells, total - 1 do cell(i, 0, 0, 0) end
-		frame:Show()
+		return start + cells
 	end
 
-	-- One strip at a time. A receipt can retire only its own key.
-	local queue, showing = {}, nil -- showing: the entry drawn now
-	local function nextStrip()
-		if hideTimer then hideTimer:Cancel() end
-		showing = table.remove(queue, 1)
-		if not showing then
+	local function draw(text, value)
+		if not value and not text then
 			if frame then frame:Hide() end
 			return
 		end
-		local shown = showing
-		local ok, err = WC.Perf.Call("Link strip draw", draw, shown.text)
-		if not ok then
-			if shown.done then shown.done(false) end
-			geterrorhandler()(err)
-			return nextStrip()
+		if not frame then build() end
+		place()
+		local cells = 0
+		if value then
+			assert(#value <= (FACT - 5) * 3, "strip fact exceeds reserved cells")
+			cells = encode(0, value)
 		end
+		for i = cells, (pool.used or 0) - 1 do if pool[i] then pool[i]:Hide() end end
+		if text then
+			local finish = encode(FACT, text)
+			-- Allocate complete rows. Padding also keeps the command background stable.
+			cells = math.ceil(finish / COLS) * COLS
+			for i = finish, cells - 1 do cell(i, 0, 0, 0) end
+		end
+		pool.used = cells
+		frame:SetSize(COLS * CELL, math.ceil(cells / COLS) * CELL)
+		frame:Show()
+	end
+
+	function WowCompanion_Strip.Fact(value)
+		if value == fact then
+			if frame then place() end
+			return
+		end
+		draw(showing and showing.text, value)
+		fact = value
+	end
+
+	-- A receipt can retire only its own key.
+	local function nextStrip()
+		if hideTimer then hideTimer:Cancel() end
+		showing = table.remove(queue, 1)
+		local shown = showing
+		local ok, err = WC.Perf.Call("Link strip draw", draw, shown and shown.text, fact)
+		if not ok then
+			if shown and shown.done then shown.done(false) end
+			WC.Problem(tostring(err))
+			if shown then return nextStrip() end
+		end
+		if not shown then return end
 		hideTimer = C_Timer.NewTimer(shown.seconds, function()
 			if showing ~= shown then return end
 			if shown.done then shown.done(false) end
@@ -101,13 +115,7 @@ do
 		queue[#queue + 1] = { text = text, key = key, seconds = seconds, done = done, request = request }
 		if not showing then nextStrip() end
 	end
-	-- text: the payload (any bytes); seconds: how long it may wait to be read once
-	-- drawn (default 3)
-	-- The reader takes the corner 256 px tall (src/cells.rs FULL_HEIGHT): 64 rows of
-	-- 256 cells, 5 of them the header. A longer strip was drawn whole and never read,
-	-- so the read timed out saying nothing arrived (2026-12-09: "steps run" was 55 KB).
-	-- Past it, the reader is told so instead, under the same key.
-	local MAX_BYTES = (64 * COLS - 5) * 3
+	-- The reader captures 64 rows. Preserve the request key on overflow.
 	function WowCompanion_Strip.Send(text, seconds)
 		text = tostring(text or "")
 		if #text > MAX_BYTES then
@@ -137,8 +145,15 @@ do
 		elseif request.sending then
 			return request.key
 		end
+		-- A retry is a new presentation of the same ledger claim.
+		request.attempt = (request.attempt or 0) + 1
+		local text = ("WCCMD %s %d %s"):format(request.key, request.attempt, words)
+		if #text > MAX_BYTES then
+			if done then done(false) end
+			return
+		end
 		request.sending, request.done = true, done
-		enqueue(("WCCMD %s %s"):format(request.key, words), request.key, 2.5, function(ok, inbox)
+		enqueue(text, request.key, 2.5, function(ok, inbox)
 			request.sending = false
 			if done then done(ok, inbox) end
 		end, request)

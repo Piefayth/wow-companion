@@ -32,11 +32,14 @@ do
 	K.enabled = enabled()
 	K.frame, K.last = K.frame or {}, K.last or {}
 
-	-- GetTime is constant during a rendered frame, including timer callbacks
-	-- before OnUpdate. Charge only outer calls to the current frame.
+	-- Timers can run before OnUpdate. The first caller opens the frame
+	-- budget and only outer calls charge it.
 	function P.Used(label)
 		local frame = GetTime()
-		if K.at ~= frame then K.at, K.used = frame, 0 end
+		if K.at ~= frame then
+			K.at, K.used = frame, 0
+			return 0, 0
+		end
 		local span = K.spans[label]
 		return K.used, span and span.frame == frame and span.used or 0
 	end
