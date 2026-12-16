@@ -8,8 +8,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-import harness_arrow
-import luagame
 import plan_replay
 from nav import walkedpath
 
@@ -83,10 +81,7 @@ def main():
         print(len(rows), "walks", sum(len(r["samples"]) for r in rows), "positions")
         return
     rows = json.loads(args.walks.read_text()) if args.walks else []
-    payload = dict(harness="function debugstack() return 'nav' end\n" + luagame.KEPT + harness_arrow.STAND_IN,
-                   strict=luagame.STRICT, widget=dict.fromkeys(luagame.widget(), True), masters=plan_replay.KNOWN,
-                   rows=rows, names=args.trips, listing=args.list,
-                   out=str(args.json) if args.json else "")
+    payload = plan_replay.native(rows=rows, names=args.trips, listing=args.list, out=str(args.json) if args.json else "")
     cmd = ["cargo", "run", "--locked", "--offline", "--quiet", "--release", "--manifest-path",
            "crates/wowsim-core/Cargo.toml", "--example", "nav_experience"]
     return subprocess.run(cmd, input=json.dumps(payload).encode()).returncode
