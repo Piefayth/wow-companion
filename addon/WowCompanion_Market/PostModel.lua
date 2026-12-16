@@ -38,10 +38,10 @@ function P.New(g)
 		m.last = p
 		p.said, p.ended = said, g.now()
 		step(p, how, { why = why })
-		if said then say(p.quiet, said) end
+		if said then say(p.quiet and how ~= "unknown", said) end
 		if how == "failed" then g.send("AH_PRESS_FAILED", p.by, why) end
 		if how == "created" then g.owned() end
-		g.send("AUCTION_POST_ENDED", p.link, how == "created", p)
+		g.send("AUCTION_POST_ENDED", p)
 	end
 
 	local function created(p, auctionID)
@@ -239,7 +239,7 @@ function P.New(g)
 				g.say("Post unresolved. Waiting for its auction ID.")
 			end
 		elseif event == "AUCTION_HOUSE_SHOW" then
-			finish(p, "unknown", ("%s: the house never answered; see your listings."):format(p.link))
+			finish(p, "unknown", ("Post of %s unconfirmed. Check your listings."):format(p.link))
 		else
 			-- anything else the game says meanwhile (the throttle, searches, errors, system
 			-- lines), the first 40 of a post

@@ -442,6 +442,21 @@ if WAY == "control" then
 		local function bid(amount)
 			WC.Press("Bid", t.Bid, 77, amount, 25, 42)
 		end
+		-- A completion names an auction, not the kind of order. This bid never spent the buyout.
+		ACTED = {}
+		bid(100)
+		fresh()
+		row.bidder, row.bidAmount = UnitGUID("player"), 100
+		read()
+		local before = #SENT
+		house("AUCTION_HOUSE_PURCHASE_COMPLETED", 77)
+		local placed = 0
+		for _, call in ipairs(ACTED) do if call == "C_AuctionHouse.PlaceBid" then placed = placed + 1 end end
+		assert(placed == 1)
+		for _, r in ipairs(t.Record()) do assert(r.ev ~= "bought" and r.ev ~= "bid") end
+		for i = before + 1, #SENT do assert(SENT[i] ~= "AH_LISTING_TAKEN" and SENT[i] ~= "AH_BOUGHT") end
+		row.bidder, row.bidAmount = nil, nil
+		read()
 		bid(100)
 		assert(t.Pending().by == 42 and t.Pending().auctionID == 77)
 		house("BID_ADDED")

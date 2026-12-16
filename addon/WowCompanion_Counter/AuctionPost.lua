@@ -37,16 +37,14 @@ function WC.AuctionAsking(key, each)
 end
 
 local M = WC.Module("AuctionPost")
-M:On("AUCTION_POST_ENDED", function(link, ok, post)
+M:On("AUCTION_POST_ENDED", function(post)
+	if post.how ~= "created" and post.how ~= "failed" then return end
 	local price = WC.Use("price")
-	local key = price and price.kind(link)
+	local key = price and price.kind(post.link)
 	if not key then return end
-	post = post or (WC.Trade and WC.Trade.Posted and WC.Trade.Posted())
-	local q = post and post.units or nil
-	local each = post and post.each or nil
-	if not ok and post and post.quiet and post.how == "failed" then failed[key] = true end
+	if post.quiet and post.how == "failed" then failed[key] = true end
 	seen[key] = nil
-	visit[#visit + 1] = { link = link, q = q, each = each, ok = ok and true or false }
+	visit[#visit + 1] = { link = post.link, q = post.units, each = post.each, ok = post.how == "created" }
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 

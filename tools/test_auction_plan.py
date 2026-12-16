@@ -135,6 +135,23 @@ def main():
     """)
     lua.execute(open(BAGS_EVAL, encoding="utf-8").read())
     lua.execute(open(FILE, encoding="utf-8").read())
+    from wowsim.market import post_world
+    lua.execute("WC.Send = function(e, ...) if BUS[e] then BUS[e](...) end end")
+    for reset_first in (True, False):
+        _, seller = post_world(lua)
+        seller.press(2672, 2, 100, 1, True)
+        seller.event("AUCTION_HOUSE_CLOSED")
+        lua.globals().HOUSE(False)
+        if reset_first:
+            lua.globals().HOUSE(True)
+        seller.event("AUCTION_HOUSE_SHOW")
+        assert seller.m.last.how == "unknown" and not seller.outstanding()
+        assert [s for s in seller.said.values() if "unconfirmed" in s] == [
+            "Post of |cff[Wing]|r unconfirmed. Check your listings."
+        ]
+        assert lua.eval("#WC.AuctionVisit()") == 0
+        if not reset_first:
+            lua.globals().HOUSE(True)
     lua.execute("""
         HOUSE(true)
         PRICE.Leather, VENDOR[1] = 200, 90
@@ -156,6 +173,23 @@ def main():
     lua.execute(GAME)
     luagame.gate(lua)
     lua.execute(open(FILE, encoding="utf-8").read())
+    from wowsim.market import post_world
+    lua.execute("WC.Send = function(e, ...) if BUS[e] then BUS[e](...) end end")
+    for reset_first in (True, False):
+        _, seller = post_world(lua)
+        seller.press(2672, 2, 100, 1, True)
+        seller.event("AUCTION_HOUSE_CLOSED")
+        lua.globals().HOUSE(False)
+        if reset_first:
+            lua.globals().HOUSE(True)
+        seller.event("AUCTION_HOUSE_SHOW")
+        assert seller.m.last.how == "unknown" and not seller.outstanding()
+        assert [s for s in seller.said.values() if "unconfirmed" in s] == [
+            "Post of |cff[Wing]|r unconfirmed. Check your listings."
+        ]
+        assert lua.eval("#WC.AuctionVisit()") == 0
+        if not reset_first:
+            lua.globals().HOUSE(True)
     plan = lua.eval("PLAN")
 
     lua.execute("""
@@ -233,11 +267,11 @@ def main():
          plan().split(" | ")[1], "Leather q25 max25 post len2")
 
     # a non-Sell post (Errand/macro) records its own units/each from PostModel and never poisons Sell's failed set
-    lua.execute('BUS.AUCTION_POST_ENDED("Leather", false, { link = "Leather", units = 3, each = 777 })')
+    lua.execute('BUS.AUCTION_POST_ENDED({ how = "failed", link = "Leather", units = 3, each = 777 })')
     want("non-Sell failed post: records exact units/each without blocking Sell",
          lua.eval('WC.AuctionVisit()[1].q .. ":" .. WC.AuctionVisit()[1].each .. ":" .. (WC.AuctionPlan()[2].blocked or "ok")'),
          "3:777:ok")
-    lua.execute('WCAuctionPost("Leather") BUS.AUCTION_POST_ENDED("Leather", false, { link = "Leather", units = 25, each = 100, quiet = true, how = "failed" })')
+    lua.execute('WCAuctionPost("Leather") BUS.AUCTION_POST_ENDED({ link = "Leather", units = 25, each = 100, quiet = true, how = "failed" })')
     want("Sell failed post: blocks item for this visit and records exact units/each",
          lua.eval('(function() local b for _, e in ipairs(WC.AuctionPlan()) do if e.key == "Leather" then b = e.blocked end end return WC.AuctionVisit()[2].q .. ":" .. WC.AuctionVisit()[2].each .. ":" .. (b or "ok") end)()'),
          "25:100:refused this visit")

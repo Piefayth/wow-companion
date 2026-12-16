@@ -120,7 +120,10 @@ m = WC.ReadModel.New({
 	name = function(id) return "item " .. id end, coins = function(c) return c .. "c" end,
 	plainName = function(id) return id == 11970 and "Spinel Ring" or nil end,
 	loaded = function(id, fn) if HELD_DATA and HELD_DATA[id] == false then HELD_DATA[id] = fn else fn() end end,
-	send = function(msg) S.sent[#S.sent + 1] = msg end,
+	send = function(msg)
+		S.sent[#S.sent + 1] = msg
+		if msg == "AH_BIDS" then S.publishedFull = m.BidsRead().full end
+	end,
 	fail = function(err) error(err) end,
 	bids = function(h) db.bids = db.bids or {} db.bids[h] = db.bids[h] or {} return db.bids[h] end,
 	me = function() return "Player-1" end,
@@ -217,7 +220,10 @@ local m = WC.PostModel.New({
 	end,
 	look = function(id, fn, loc) LOOK_AT = loc log("look", id) end,
 	say = function(text) said[#said + 1] = text end,
-	send = function(msg, ...) sent[#sent + 1] = { msg, ... } end,
+	send = function(msg, ...)
+		sent[#sent + 1] = { msg, ... }
+		if WC.Send then WC.Send(msg, ...) end
+	end,
 	owned = function() log("owned") end,
 	lengths = function() return { "2 h", "8 h", "24 h" } end,
 	warning = function() return "Maintenance soon." end,

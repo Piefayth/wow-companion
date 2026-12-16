@@ -552,9 +552,7 @@ function R.New(g)
 		if l and l.full then return r end
 	end
 	function m.Unlist(auctionID)
-		local prev = listed[auctionID]
 		listed[auctionID] = nil
-		return prev
 	end
 
 	-- Neither a cached book nor an outstanding read predating a changed order can price its successor.
@@ -778,22 +776,12 @@ function R.New(g)
 			failedQuery(o, "Query dropped")
 			pump()
 		elseif event == "BIDS_UPDATED" then
-			if not g.house() or nextBids then
-				if out and out.bids then
-					local q = out.bids
-					out = nil
-					endBids(q, "Superseded")
-					pump()
-				end
-				return
-			end
+			if not g.house() then return end
+			local q = out and out.bids
+			if q then out = nil end
 			readBids()
-			if out and out.bids then
-				local o = out
-				out = nil
-				endBids(o.bids)
-				pump()
-			end
+			if q then endBids(q) end
+			pump()
 		elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
 			if out and out.browse then
 				local o = out

@@ -226,17 +226,6 @@ function T.Bid(auctionID, amount, itemID, by)
 	return purchase.Bid(auctionID, amount, itemID, nil, by)
 end
 
-local function onBuyEvent(event, a, b)
-	local ours = purchase.Event(event, a, b)
-	if event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
-		-- a listing seen this visit bought by Blizzard's window (ours is the purchase's own record)
-		local l = reads.Unlist(a)
-		if l and l.buyout and not ours and not find("bought", a) then
-			note("bought", { id = l.id, units = 1, total = l.buyout, commodity = false, auction = a })
-			WC.Send("AH_BOUGHT", l.id, 1, nil, openHouse())
-		end
-	end
-end
 local tick = CreateFrame("Frame")
 local since = 0
 tick:SetScript("OnUpdate", function(_, dt)
@@ -981,7 +970,8 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	elseif event == "AUCTION_HOUSE_AUCTIONS_EXPIRED" then
 		onExpired(a)
 	else
-		onBuyEvent(event, a, b)
+		purchase.Event(event, a, b)
+		if event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then reads.Unlist(a) end
 		reads.Event(event, a)
 		if event == "BIDS_UPDATED" then onBidsList() end
 	end

@@ -121,10 +121,17 @@ def bid_scenarios():
     check("bids: the list says it is whole", read.full is True)
     check("bids: the bus says so", "AH_BIDS" in list(S.sent.values()))
     check("bids: nothing left out, nothing sent into a busy throttle", S.out()[0] is None and not violations(S))
+    S.bids(lua.table())
+    S.bids(lua.table(501))
+    S.bidList(lua.table())
+    S.answer("BIDS_UPDATED")
+    assert S.publishedFull is False and not S.bidsRead().full
+    S.answer("BIDS_UPDATED")
+    assert S.publishedFull is True and S.bidsRead().full and len(S.bidsRead().rows) == 0
     # the house's own update of the list, unasked: kept as read, no query of ours
     S.bidList(lua.table(lua.table(501, 9999, 150, "Player-7")))
     S.event("BIDS_UPDATED")
-    check("bids: an update unasked is kept", S.bidsRead().rows[1].mine is False and calls(S).count("QueryBids") == 1)
+    check("bids: an update unasked is kept", S.bidsRead().rows[1].mine is False and calls(S).count("QueryBids") == 3)
     # unanswered: its asker told, the last list stands; then the house closing ends one waiting
     S.bids(lua.table(501))
     S.tick(6)
