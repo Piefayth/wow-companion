@@ -3,8 +3,6 @@
 Pass the characterization suite's private saves-cp file and generated Archive.lua
 to also compare a real journal snapshot. Report only aggregate counts.
 """
-import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -116,16 +114,18 @@ def main():
 
         # Give both hosts the same synthetic map dimensions.
         binary = native.executable()
-        shutil.copytree(native.PACK.parent / "fonts", root / "fonts")
-        for folder in ("textures", "atlases"):
-            (root / folder).mkdir()
-        (root / "native.json").write_text('{"aliases":{},"items":[],"art":{}}')
-        (root / "maps.tsv").write_text(f"{MAP}\tTest Zone\t3\t1\t0\t{W}\t0\t0\t{H}\n")
         version, build = full.eval("GetBuildInfo()")[:2]
+        gd = root / "gamedata" / f"{version}.{build}"
+        gd.mkdir(parents=True)
+        (gd / "UiMap.csv").write_text(f"Name_lang,ID,ParentUiMapID,Type\nTest Zone,{MAP},1,3\n")
+        (gd / "UiMapAssignment.csv").write_text(
+            "UiMin_0,UiMin_1,UiMax_0,UiMax_1,Region_0,Region_1,Region_3,Region_4,UiMapID,OrderIndex,MapID\n"
+            f"0,0,1,1,0,0,{H},{W},{MAP},0,0\n"
+        )
 
         def run(mode, ok=True):
             p = subprocess.run([binary, "harvest-archive", mode, root, addons, sv_path, f"{version}.{build}"],
-                               env=dict(os.environ, WC_UI_CACHE=tmp), capture_output=True, text=True)
+                               capture_output=True, text=True)
             assert (p.returncode == 0) == ok, p.stderr
             return p.stdout if ok else p.stderr
 
