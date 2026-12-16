@@ -169,26 +169,27 @@ MUTANTS: tuple[Mutant, ...] = (
         ),
         note="BookStore.lua Store.entry caches Baseline-only entries by key so Store.entry==Store.entry",
     ),
-    # Disagreement 6: Harvest-only vendor item missing in Recipe.itemWayShort
+    # Disagreement 6: Harvest-only vendor item missing in Recipe.itemWayShort (fixed in Step 1; plant regression)
     Mutant(
         id="D6_harvest_vendor_itemWayShort",
         disagreement="Disagreement 6 (design.md §1.2): BookRecipeModel.itemWayShort omits Harvest-only vendor items",
         suite="lua",
         rel_path="addon/Harvest_Checklist/BookRecipeModel.lua",
-        old="\tlocal ci = C.Claims.Item(id)\n\tlocal npc = ci and ci.vendors[1]",
+        old=(
+            '\tfor _, row in ipairs(Store.personalSources(id)) do\n'
+            '\t\tif row.type == "vendor" and row.offer then return "sold by a vendor", false end\n'
+            '\t\tkinds[row.type] = true\n'
+            '\tend'
+        ),
         new=(
-            '\tfor _, e in ipairs(Store.itemSources(id)) do\n'
-            '\t\tfor _, w in ipairs(e.vendor and e.vendor.rows or {}) do\n'
-            '\t\t\tif w.item == id then return "sold by a vendor", false end\n'
-            '\t\tend\n'
-            '\tend\n'
-            '\tlocal ci = C.Claims.Item(id)\n'
-            '\tlocal npc = ci and ci.vendors[1]'
+            '\tfor _, row in ipairs(Store.personalSources(id)) do\n'
+            '\t\tif row.type ~= "vendor" then kinds[row.type] = true end\n'
+            '\tend'
         ),
         expect_in_failure=(
-            "K7_harvest_vendor_item_short_way.recipe_itemWayShort: '' != 'sold by a vendor'",
+            "K7_harvest_vendor_item_short_way.recipe_itemWayShort: 'sold by a vendor' != ''",
         ),
-        note="BookRecipeModel.lua itemWayShort checks Harvest Store.itemSources vendors",
+        note="BookRecipeModel.lua itemWayShort skips personal vendor rows (reintroduces Disagreement 6 / K7)",
     ),
     # Disagreement 7: Guild Vault fails role='guildBanker' in Provide.nav.find
     Mutant(

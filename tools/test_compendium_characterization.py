@@ -1415,8 +1415,12 @@ def _ensure_cached_checkpoint(harvest_copy: Path, cache_key: str) -> Path:
     cp_path = CACHE_DIR / f"saves-cp-{cache_key}.lua"
     with guard.produce(cp_path) as stage:
         if stage is not None:
+            import harvest
+            db = saves.read(harvest_copy).variables["HarvestDB"]
+            _, full_chunks = harvest.journal_chunks(db, harvest.archive(db))
             lua, _ = setup(17, chunks=[], headless=True)
             lua.execute(harvest_copy.read_bytes(), name="@Harvest.lua")
+            lua.globals().HarvestDB.chunks = lua.table_from(full_chunks)
             lua.execute(r"""
                 local C = HarvestChecklist
                 C.Game.MapInfo = function(m) return { mapID = m, mapType = 3, name = "Zone " .. tostring(m) } end
@@ -1424,11 +1428,12 @@ def _ensure_cached_checkpoint(harvest_copy: Path, cache_key: str) -> Path:
                 C.journal.before = HarvestDB.seq
                 C.journal.liveSeq = HarvestDB.seq
                 C.Read()
-                for i = 1, 5000 do
+                for i = 1, 50000 do
                     TICK(0.05, true)
                     if C.LoadLog.read.ended then break end
                 end
-                for i = 1, 500 do
+                assert(C.LoadLog.read and C.LoadLog.read.ended, "checkpoint fold did not finish")
+                for i = 1, 5000 do
                     TICK(0.05, true)
                     if HarvestChecklistDB and HarvestChecklistDB.checkpoint then break end
                 end
@@ -1554,7 +1559,7 @@ def run_player_saves_suite(record: bool = False) -> dict[str, Any] | None:
             local npcIds = sortedKeys(S.book.npcs)
             local objIds = sortedKeys(S.book.objects)
             local questIds = sortedKeys(S.book.quests)
-            local itemIds = sortedKeys(X.personal.byItem)
+            local itemIds = sortedKeys(S.book.items)
             local npcMaps = {}
 
             for _, id in ipairs(npcIds) do
