@@ -475,8 +475,8 @@ class Mesh:
     landing x, z in the landing ADT's cells), comp (per global polygon), reach (per component)."""
 
 
-def join(map_id, log=print):
-    """The baked ADTs of map_id joined (bake.py's cache)."""
+def join(map_id, log=print, jobs=bake.JOBS):
+    """The baked ADTs of map_id joined (bake.py's cache), its drops resolved by jobs workers."""
     _, tiles = bake.setup(map_id)
     subs = {}
     for key in sorted(tiles):
@@ -486,10 +486,10 @@ def join(map_id, log=print):
         sub = subs[key] = bake.load(p)
         # (the detail mesh as Adt keeps it: a continent's in bake.py's float64 and int64 outgrows a process)
         sub["dverts"], sub["dtris"] = sub["dverts"].astype(np.float32), sub["dtris"].astype(np.uint8)
-    return joined(subs, places.seeds(map_id), log, map_id)
+    return joined(subs, places.seeds(map_id), log, map_id, jobs)
 
 
-def joined(subs, seeds, log=print, map_id=None):
+def joined(subs, seeds, log=print, map_id=None, jobs=bake.JOBS):
     """ADTs ({(tx, ty): rcbake's tile}) joined, reach from seeds ([(x, y, z)]); map_id when they are bake.py's cache
     of that map (its drops are then resolved by workers)."""
     M = Mesh()
@@ -526,7 +526,7 @@ def joined(subs, seeds, log=print, map_id=None):
     r, c = np.concatenate(rows), np.concatenate(cols)
     n, M.comp = connected_components(coo_matrix((np.ones(len(r)), (r, c)), shape=(total, total)), directed=False)
     log("%d components" % n)
-    M.drops = landings(M, log)
+    M.drops = landings(M, log, jobs)
     for A in M.adts.values():
         del A.links  # the drops now
     col = lambda i: M.drops[:, i].astype(np.int64)
@@ -538,15 +538,15 @@ def joined(subs, seeds, log=print, map_id=None):
     return M
 
 
-def landings(M, log):
+def landings(M, log, jobs=bake.JOBS):
     """Every drop resolved: rows (takeoff ADT index, polygon, edge, slot, slots, landing ADT index, polygon, x, z):
     the landing's x, z in its ADT's cells (float). A map read from bake.py's cache (M.map_id) is resolved by
-    bake.JOBS workers, an ADT each at a time (each reads the ADTs it needs from the cache)."""
+    jobs workers, an ADT each at a time (each reads the ADTs it needs from the cache)."""
     keys = [k for k in M.keys if M.adts[k].m and len(M.adts[k].links)]
     map_id = getattr(M, "map_id", None)
-    if map_id is not None and bake.JOBS > 1 and len(keys) > 1:
+    if map_id is not None and jobs > 1 and len(keys) > 1:
         import multiprocessing
-        with multiprocessing.Pool(bake.JOBS, _worker, (map_id, M.index)) as pool:
+        with multiprocessing.Pool(jobs, _worker, (map_id, M.index)) as pool:
             done = pool.map(_landed, keys, chunksize=8)
     else:
         done = [land(k, M.adts.get, M.index) for k in keys]

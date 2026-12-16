@@ -1,6 +1,6 @@
 """Our walking mesh as data addons: one string an ADT, and the map's components.
 
-    python tools/guard.py tools/nav/pack.py <map id> [--measure]
+    python tools/guard.py tools/nav/pack.py <map id> [--measure] [--jobs=N]
         joins the baked ADTs (mesh.py) and writes addon/WowCompanion_Walk<map>/ (the map's part: reach, drops
         between components, which part holds each ADT) and addon/WowCompanion_Walk<map>_<n>/ (the ADTs, at most
         FILE, 384 KiB, a part), all load on demand, read by addon/WowCompanion_Travel/Walk.lua (a part when an ADT in it is first
@@ -669,8 +669,8 @@ def _write_addons(map_id, root, out):
     return sorted(out), total
 
 
-def write(map_id, root, M=None, B=None):
-    tiles, head = pack(M or mesh.join(map_id), log=print, B=B)
+def write(map_id, root, M=None, B=None, jobs=mesh.bake.JOBS):
+    tiles, head = pack(M or mesh.join(map_id, jobs=jobs), log=print, B=B)
     out = sources(map_id, tiles, head)
     names, total = _write_addons(map_id, root, out)
     return names, total, head, len(tiles)
@@ -678,11 +678,13 @@ def write(map_id, root, M=None, B=None):
 
 if __name__ == "__main__":
     root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "addon")
+    # workers resolving the drops (--jobs=N): each holds its ADTs, beside the whole map this process holds
+    jobs = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--jobs=")), mesh.bake.JOBS)
     if "--measure" in sys.argv:
-        tiles, head = pack(mesh.join(int(sys.argv[1])))
+        tiles, head = pack(mesh.join(int(sys.argv[1]), jobs=jobs))
         out = sources(int(sys.argv[1]), tiles, head)
         print("%d addons, %d ADTs, %.1f MB" % (len(out), len(tiles), sum(len(b) for fs in out.values() for _, b in fs) / 2 ** 20))
         sys.exit(0)
-    names, total, head, n = write(int(sys.argv[1]), root)
+    names, total, head, n = write(int(sys.argv[1]), root, jobs=jobs)
     print("%s: %d addons, %d ADTs, %d polygons, %d components, %.1f MB (%.1f KB an ADT)" % (
         names[0], len(names), n, head["polygons"], head["components"], total / 2 ** 20, total / 1024.0 / max(n, 1)))
