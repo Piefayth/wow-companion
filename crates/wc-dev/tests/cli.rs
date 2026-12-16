@@ -105,10 +105,9 @@ fn edits_and_dependency_ratchet() {
 #[test]
 fn native_tree_limits_accounting_and_exit_code() {
     let code = r#"
-import ctypes, os, subprocess, sys
+import ctypes, subprocess, sys
 k = ctypes.windll.kernel32
 assert k.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000
-assert os.environ['CARGO_BUILD_JOBS'] == '2'
 probe = """import ctypes
 assert ctypes.windll.kernel32.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000
 try:
@@ -132,7 +131,6 @@ sys.exit(7)
             "-c",
             code,
         ])
-        .env("CARGO_BUILD_JOBS", "32")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(7), "{output:?}");
@@ -161,14 +159,29 @@ fn timeout_and_cargo_job_override() {
     let stats: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
     assert!(stats["exit_code"].is_null());
     assert_eq!(stats["processes"], 2);
+    // User-supplied `-j`/`--jobs` collides with the inserted `-j 2` and is refused by Cargo itself.
     for args in [
         &["cargo", "test", "-j8"][..],
         &["cargo", "--", "build", "--jobs", "3"],
         &["run", "cargo", "check", "--jobs=5"],
+        &["cargo", "check", "-j", "2"],
     ] {
         let output = run(args);
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("requires -j 2"));
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cannot be used multiple times"), "{args:?}: {stderr}");
+    }
+    // Unknown subcommands, aliases, and `-Zscript` are refused by wc-dev before invoking Cargo.
+    for args in [
+        &["cargo", "bogus"][..],
+        &["run", "cargo", "bx"],
+        &["cargo", "-Zscript", "build"],
+    ] {
+        let output = run(args);
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("known subcommands:"), "{args:?}: {stderr}");
+        assert!(stderr.contains("build"), "{args:?}: {stderr}");
     }
 }
 
@@ -551,14 +564,21 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
     let dir = std::env::temp_dir().join(format!("wc-dev-cargo-cache-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join(".cargo")).unwrap();
     fs::write(
         dir.join("Cargo.toml"),
-        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"x\"\npath = \"src/main.rs\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".cargo/config.toml"),
+        "[alias]\nbx = \"build\"\nb8 = \"build -j 8\"\n",
     )
     .unwrap();
     fs::write(
         dir.join("src/main.rs"),
-        "fn main() { println!(\"{:?}\", std::env::args().skip(1).collect::<Vec<_>>()); }\n",
+        "fn main() { println!(\"{:?}\", std::env::args().skip(1).collect::<Vec<_>>()); }\n\
+         #[test] fn t() { println!(\"PROBE_TEST_RAN\"); }\n",
     )
     .unwrap();
     let jobs_log = dir.join("jobs.log");
@@ -590,100 +610,170 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
     new_path.push(old_path);
     let exe = env!("CARGO_BIN_EXE_wc-dev");
 
-    // Plain `wc-dev queue -- cargo` enforces -j 2 across option orders, short clusters, and `run`
-    // program arguments (overriding --config build.jobs=1) without enabling sccache.
-    for (run_id, cargo_args, expected_stdout) in [
-        ("post", &["cargo", "check", "--offline", "--config", "build.jobs=1"][..], None),
-        ("pre", &["cargo", "--config", "build.jobs=1", "check", "--offline"][..], None),
-        (
-            "cluster",
-            &["cargo", "--config", "build.jobs=1", "check", "--offline", "-vj2"][..],
-            None,
-        ),
-        (
-            "run-bare",
-            &["cargo", "--config", "build.jobs=1", "run", "--offline", "hello"][..],
-            Some(r#"["hello"]"#),
-        ),
-        (
-            "run-sep",
-            &["cargo", "--config", "build.jobs=1", "run", "--offline", "--", "hello"][..],
-            Some(r#"["hello"]"#),
-        ),
-        (
-            "run-explicit",
-            &["cargo", "--config", "build.jobs=1", "run", "--offline", "-j", "2", "hello"][..],
-            Some(r#"["hello"]"#),
-        ),
-        (
-            "run-prog-j",
-            &["cargo", "--config", "build.jobs=1", "run", "--offline", "hello", "-j", "8"][..],
-            Some(r#"["hello", "-j", "8"]"#),
-        ),
-    ] {
-        let plain = queue_cmd(&ns)
+    let run_queued = |run_id: &str, args: &[&str]| {
+        queue_cmd(&ns)
             .env("PATH", &new_path)
             .env("SYSTEMDRIVE", "Z:")
+            .env("CARGO_BUILD_JOBS", "8")
             .env("PROBE_RUN", run_id)
             .env_remove("RUSTC_WRAPPER")
             .env_remove("SCCACHE_DIR")
             .env_remove("CARGO_TARGET_DIR")
             .args(["queue", "--light", "--cwd", dir.to_str().unwrap(), "--"])
-            .args(cargo_args)
+            .args(args)
             .output()
-            .unwrap();
-        assert!(plain.status.success(), "{run_id}: {plain:?}");
-        if let Some(expected) = expected_stdout {
-            assert_eq!(String::from_utf8(plain.stdout).unwrap().trim(), expected, "{run_id}");
-        }
-        assert!(!log.exists(), "plain `queue -- cargo` ({run_id}) must not enable sccache");
+            .unwrap()
+    };
+
+    // Plain `wc-dev queue -- cargo` always inserts -j 2 after known build subcommands
+    // (overriding hostile --config build.jobs=1/8 and hostile CARGO_BUILD_JOBS=8)
+    // without enabling sccache or altering program/test arguments.
+    let mut cases: Vec<(&str, Vec<&str>, Option<&str>)> = vec![
+        ("check-post-1", vec!["cargo", "check", "--offline", "--config", "build.jobs=1"], None),
+        ("check-post-8", vec!["cargo", "check", "--offline", "--config", "build.jobs=8"], None),
+        ("check-pre-1", vec!["cargo", "--config", "build.jobs=1", "check", "--offline"], None),
+        ("check-pre-8", vec!["cargo", "--config", "build.jobs=8", "check", "--offline"], None),
+        (
+            "run-bare",
+            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "hello"],
+            Some(r#"["hello"]"#),
+        ),
+        (
+            "run-sep",
+            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "--", "hello"],
+            Some(r#"["hello"]"#),
+        ),
+        (
+            "r-prog-j",
+            vec!["cargo", "--config", "build.jobs=8", "r", "--offline", "hi", "-j", "8"],
+            Some(r#"["hi", "-j", "8"]"#),
+        ),
+        (
+            "run-bin-prog-jobs",
+            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "--bin", "x", "hi", "--jobs", "8"],
+            Some(r#"["hi", "--jobs", "8"]"#),
+        ),
+        (
+            "run-pkg-bin-prog-j",
+            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "-p", "probe", "--bin", "x", "hello", "-j", "8"],
+            Some(r#"["hello", "-j", "8"]"#),
+        ),
+        (
+            "run-bin-sep-j",
+            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "--bin", "x", "--", "-j", "8"],
+            Some(r#"["-j", "8"]"#),
+        ),
+        (
+            "test-nocapture",
+            vec!["cargo", "--config", "build.jobs=8", "test", "--offline", "--", "--nocapture"],
+            Some("PROBE_TEST_RAN"),
+        ),
+        (
+            "t-nocapture",
+            vec!["cargo", "--config", "build.jobs=8", "t", "--offline", "--", "--nocapture"],
+            Some("PROBE_TEST_RAN"),
+        ),
+        (
+            "test-bin-filter",
+            vec!["cargo", "--config", "build.jobs=8", "test", "--offline", "--bin", "x", "t", "--", "--nocapture"],
+            Some("PROBE_TEST_RAN"),
+        ),
+        (
+            "pre-config-build",
+            vec!["cargo", "--config", "build.jobs=1", "build", "--offline"],
+            None,
+        ),
+        (
+            "stable-toolchain",
+            vec!["cargo", "+stable", "--config", "build.jobs=8", "build", "--offline"],
+            None,
+        ),
+    ];
+    if Command::new("cargo")
+        .args(["+nightly", "--version"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        cases.push((
+            "nightly-build",
+            vec!["cargo", "+nightly", "--config", "build.jobs=8", "build", "--offline"],
+            None,
+        ));
+        cases.push((
+            "nightly-z-c-run",
+            vec![
+                "cargo",
+                "+nightly",
+                "-Zunstable-options",
+                "-C",
+                ".",
+                "--config",
+                "build.jobs=8",
+                "run",
+                "--offline",
+                "hi",
+            ],
+            Some(r#"["hi"]"#),
+        ));
     }
 
-    // Short cluster with non-2 job count must be rejected before invoking Cargo.
-    let bad_cluster = queue_cmd(&ns)
-        .args([
-            "queue",
-            "--light",
-            "--cwd",
-            dir.to_str().unwrap(),
-            "--",
-            "cargo",
-            "--config",
-            "build.jobs=1",
-            "check",
-            "--offline",
-            "-vj8",
-        ])
-        .output()
-        .unwrap();
-    assert!(!bad_cluster.status.success());
-    assert!(String::from_utf8_lossy(&bad_cluster.stderr).contains("requires -j 2"));
+    let mut expected_jobs = Vec::new();
+    for (run_id, cargo_args, expected_stdout) in &cases {
+        let plain = run_queued(run_id, cargo_args);
+        assert!(plain.status.success(), "{run_id}: {plain:?}");
+        if let Some(expected) = expected_stdout {
+            let stdout = String::from_utf8(plain.stdout).unwrap();
+            assert!(stdout.contains(expected), "{run_id}: expected {expected:?} in {stdout:?}");
+        }
+        assert!(!log.exists(), "plain `queue -- cargo` ({run_id}) must not enable sccache");
+        expected_jobs.push(format!("{run_id}:2"));
+    }
+
+    // Any user `-j`/`--jobs` (including `-j 2` and `-vj2`) is refused by Cargo as a duplicate.
+    for (run_id, cargo_args) in [
+        ("dup-j1", &["cargo", "check", "--offline", "-j", "1"][..]),
+        ("dup-j2", &["cargo", "check", "--offline", "-j", "2"]),
+        ("dup-j8", &["cargo", "check", "--offline", "-j", "8"]),
+        ("dup-vj2", &["cargo", "check", "--offline", "-vj2"]),
+        ("dup-vj8", &["cargo", "check", "--offline", "-vj8"]),
+        ("dup-run-j2", &["cargo", "run", "--offline", "-j", "2", "hello"]),
+    ] {
+        let out = run_queued(run_id, cargo_args);
+        assert!(!out.status.success(), "{run_id}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("cannot be used multiple times"), "{run_id}: {stderr}");
+    }
+
+    // Top-level `-vj2` before a subcommand is rejected by Cargo (not a top-level option).
+    let bad_top = run_queued("bad-top", &["cargo", "-vj2", "check", "--offline"]);
+    assert!(!bad_top.status.success(), "{bad_top:?}");
+    assert!(
+        !String::from_utf8_lossy(&bad_top.stderr).contains("known subcommands:"),
+        "expected Cargo itself to reject -vj2: {bad_top:?}"
+    );
+
+    // Aliases (`bx`, `b8`), unknown subcommands, and `-Zscript` fail closed in wc-dev before Cargo runs.
+    for (run_id, cargo_args) in [
+        ("alias-bx", &["cargo", "--config", "build.jobs=8", "bx", "--offline"][..]),
+        ("alias-b8", &["cargo", "b8", "--offline"]),
+        ("unknown-sub", &["cargo", "bogus"]),
+        ("z-script", &["cargo", "-Zscript", "build"]),
+    ] {
+        let out = run_queued(run_id, cargo_args);
+        assert!(!out.status.success(), "{run_id}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("known subcommands:"), "{run_id}: {stderr}");
+        assert!(stderr.contains("build"), "{run_id}: {stderr}");
+    }
 
     // `wc-dev queue -- wc-dev cargo` enables sccache as RUSTC_WRAPPER with SCCACHE_DIR on a non-system drive
-    // and enforces -j 2 even when --config precedes the subcommand.
-    let wrapped = queue_cmd(&ns)
-        .env("PATH", &new_path)
-        .env("SYSTEMDRIVE", "Z:")
-        .env("PROBE_RUN", "wrapped")
-        .env_remove("RUSTC_WRAPPER")
-        .env_remove("SCCACHE_DIR")
-        .env_remove("CARGO_TARGET_DIR")
-        .args([
-            "queue",
-            "--light",
-            "--cwd",
-            dir.to_str().unwrap(),
-            "--",
-            exe,
-            "cargo",
-            "--config",
-            "build.jobs=1",
-            "check",
-            "--offline",
-        ])
-        .output()
-        .unwrap();
+    // and enforces -j 2 even when --config precedes the subcommand and CARGO_BUILD_JOBS=8 is set.
+    let wrapped = run_queued(
+        "wrapped",
+        &[exe, "cargo", "--config", "build.jobs=1", "check", "--offline"],
+    );
     assert!(wrapped.status.success(), "{wrapped:?}");
+    expected_jobs.push("wrapped:2".into());
     let logged = fs::read_to_string(&log).expect("`queue -- wc-dev cargo` should invoke sccache");
     assert!(
         logged.lines().any(|l| l.ends_with(r":\wc-sccache")),
@@ -694,19 +784,7 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
         .lines()
         .map(String::from)
         .collect();
-    assert_eq!(
-        recorded_jobs,
-        vec![
-            "post:2",
-            "pre:2",
-            "cluster:2",
-            "run-bare:2",
-            "run-sep:2",
-            "run-explicit:2",
-            "run-prog-j:2",
-            "wrapped:2",
-        ]
-    );
+    assert_eq!(recorded_jobs, expected_jobs);
 
     fs::remove_dir_all(&dir).unwrap();
 }

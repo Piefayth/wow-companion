@@ -48,15 +48,15 @@ pub struct Options {
 const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink_pack.py combined";
-const BINARY: &str = "cargo build -j 2 --locked --bin wow-companion --no-default-features";
+const BINARY: &str = "cargo build --locked --bin wow-companion --no-default-features";
 const LINT: &str = "wc-dev lint";
-const WORKSPACE: &str = "cargo test -j 2 --no-default-features --workspace --locked --quiet";
+const WORKSPACE: &str = "cargo test --no-default-features --workspace --locked --quiet";
 // Building the integration tests also builds the release CLI. Charge each ported
 // suite for its own CPU time, excluding compilation.
 macro_rules! dev_test {
     ($args:literal) => {
         concat!(
-            "cargo test --manifest-path crates/wc-dev/Cargo.toml -j 2 --release --locked --quiet ",
+            "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet ",
             $args
         )
     };
@@ -65,7 +65,7 @@ const DEV: &str = dev_test!("--no-run");
 const TESTS: &str = dev_test!("--bin wc-dev");
 const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
-const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml -j 2 --locked --quiet";
+const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 const PREPARE: &[(&str, &str)] = &[
     (LINT, DEV),
     (TRAVEL, BINARY),
