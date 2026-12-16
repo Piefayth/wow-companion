@@ -1,4 +1,4 @@
-"""The second-run check sees contributions to a published table, including the walking addons'."""
+"""Check that rerunning Walk.lua preserves both contributed maps and saved terrain."""
 import os
 from pathlib import Path
 import sys
@@ -65,7 +65,13 @@ def main():
     addon, file = "WowCompanion_Travel", "Walk.lua"
     root = Path(luagame.ROOT) / "addon"
     source = (root / addon / file).read_text(encoding="utf-8")
+    lua.execute(luagame.SAVED)
     lua.execute(source, name="@" + addon + "/" + file)
+    check_ground = lua.execute("""
+        local ground, map = WowCompanionGroundDB, {}
+        ground[0] = map
+        return function() assert(WowCompanionGroundDB == ground and ground[0] == map) end
+    """)
     pack = "WowCompanion_Walk0"
     def load_pack(name):
         assert name == pack and not lua.globals().LOADED[name]
@@ -80,7 +86,8 @@ def main():
         for text, expected in [(source, 0), (bad, 1)]:
             (Path(scratch) / file).write_text(text, encoding="utf-8")
             assert load_all.again(lua, addons, lambda dt: None, [addon + "/" + file], snapshot) == expected
-    print("Walk.lua preserves the populated map. Its scratch regression was detected.")
+            check_ground()
+    print("Walk.lua preserved the populated map and saved terrain. The planted map reset was detected.")
 
 
 if __name__ == "__main__":
