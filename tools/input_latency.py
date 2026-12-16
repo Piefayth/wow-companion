@@ -8,23 +8,21 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
 
 tools/test_input_latency.py runs these scenarios against the working addon's files and a Git
 archive of the base addon with the same simulator, fixtures and probe. Any increase fails. So
-does a screen still changing at the end of OBSERVE. Only the base measurements are cached.
+does a visual change at or beyond the scenario's limit. Only base measurements are cached.
 
-Each scenario boots a fresh native process. Open the screen with Navigate, wait SETTLE frames
+Each scenario boots a fresh native process. Open the screen with Navigate, let WoWSim settle
 after navigation, explicit WAIT boundaries and setup, then press a WCWin* binding button, type,
 click or wheel at a frame's centre. Repeat in that session for warm. The VM counts every instruction,
 including in coroutines. Frame budgets use a fixed instruction clock. Wall time is diagnostic only.
 
-    press   addon instructions in non-frame dispatches, including release
-    api     calls from the addon to the simulated API in those dispatches
-    settle  last change of ScreenState in OBSERVE frames (geometry, alpha, text, texture,
-            vertex colour of visible widgets). The first observation follows the input op's
-            own frames, normally three.
-    steady  median addon instructions per frame over REFERENCE more frames
-    after   across all measured frames, sum of each frame's addon instructions above steady
-    peak    maximum addon instructions in any single measured frame
-    alloc   Lua heap growth in the press plus each measured frame's growth above the reference
-            median, in bytes, including the simulator's Lua with collection stopped
+    press, api, press_alloc   addon instructions, API calls and bytes in non-frame dispatches
+                              including release
+    settle                    last frame with a changed ScreenState, zero if unchanged
+    after, alloc              addon instructions and bytes across all observation frames
+    steady, steady_alloc      addon instructions and bytes across all reference frames
+    peak                      most addon instructions in one frame across both intervals
+
+Bytes measure Lua heap growth with collection stopped, including simulator Lua.
 """
 from __future__ import annotations
 
@@ -44,15 +42,15 @@ from work_budget import INSTR_PER_MS  # noqa: E402
 from wowsim.native import ROOT, Session  # noqa: E402
 
 PROBE = TOOLS / "input_latency.lua"
-SETTLE = 120
+# Frozen scenario windows at WoWSim's 60 Hz. 6ad33332 recorded 120 observation
+# and 60 reference frames. The extended window from 33516b54 covers the cold
+# spell catalogue and full-bag Sell (185 and 191 frames on e77fa8a7).
+# 5b25ca6d recorded the broad Home search window (596 frames on e77fa8a7).
 OBSERVE = 120
-# Cold Spells catalogue builds 31,176 entries under Background.lua's 0.2 ms quantum (~184 frames cold, ~54 warm).
-SPELLS_OBSERVE = 2 * OBSERVE
-# Broad single-letter Home search ("f") matches >6,000 entries under Background.lua's 0.2 ms
-# quantum (~598 frames cold, ~577 warm); 6 * OBSERVE = 720 frames (12 s at 60 Hz) lets it settle.
-BROAD_OBSERVE = 6 * OBSERVE
+EXTENDED_OBSERVE = 240
+BROAD_OBSERVE = 720
 REFERENCE = 60
-METRICS = ("press", "api", "alloc", "after", "peak", "settle", "steady")
+METRICS = ("press", "api", "press_alloc", "settle", "after", "alloc", "peak", "steady", "steady_alloc")
 
 
 def pad(button, hold=0.0):
@@ -128,7 +126,7 @@ TRADE_GOODS = SHELVES + [WAIT] + [pad("DOWN")] * 4 + [pad("CROSS")]
 CLOTH = TRADE_GOODS + [WAIT, pad("CROSS")]
 SEARCH = [pad("CROSS"), key("BACKSPACE")]
 
-# id: (mode, screen, setup ops, input ops, optional fixture Lua run once before cold)
+# Arguments to Sim.replay. Verify the destination after each measured Counter door press.
 SCENARIOS = {
     "tab.r1.chat-compendium": ("controller", "chat", [], [pad("R1")]),
     "tab.r1.compendium-counter": ("controller", "compendium:home", [], [pad("R1")]),
@@ -160,9 +158,11 @@ SCENARIOS = {
     "mouse.row.counter-front": ("mouse", "counter:front", [], [click(ROW % 1)]),
     "mouse.row.errands-front": ("mouse", "errands:front", [], [click(ROW % 1)]),
     "house.counter": ("controller", "compendium:home", [], [pad("R1")], FULL_BAG),
-    "house.sell": ("controller", "counter:sell", [WAIT, pad("CIRCLE")], [pad("CROSS")], FULL_BAG),
+    "house.sell": ("controller", "counter:front", [pad("DOWN")], [pad("CROSS")], FULL_BAG,
+                   EXTENDED_OBSERVE, 'assert(Live().counter_id == "selling")'),
     "house.sell.next": ("controller", "counter:sell", [WAIT, pad("DOWN")], [pad("DOWN")], FULL_BAG),
-    "house.buy": ("controller", "counter:front", [pad("DOWN")] * 4, [pad("CROSS")], HOUSE),
+    "house.buy": ("controller", "counter:front", [pad("DOWN")] * 4, [pad("CROSS")], HOUSE,
+                  OBSERVE, 'assert(Live().counter_id == "buying")'),
     "house.search": ("controller", "counter:buy", SEARCH, [key("b")], HOUSE),
     "house.search.mouse": ("mouse", "counter:buy", [click(ROW % 1), key("BACKSPACE")], [key("b")], HOUSE),
     "house.shelves": ("controller", "counter:buy", [pad("DOWN")], [pad("CROSS")], HOUSE),
@@ -172,8 +172,8 @@ SCENARIOS = {
     "house.item": ("controller", "counter:buy", TRADE_GOODS + [WAIT, pad("DOWN"), pad("CROSS")], [pad("CROSS")], HOUSE),
     "house.last": ("controller", "counter:buy", CLOTH + [
         WAIT, "local t = WC.AuctionBuying.Tool() t:Move(#t.items - 2)"], [pad("DOWN")], HOUSE),
-    "spells.filter": ("controller", "compendium:spells", [pad("CROSS"), key("ESCAPE")], [pad("RIGHT")], KEYBOARD, SPELLS_OBSERVE),
-    "spells.search": ("controller", "compendium:spells", SEARCH, [key("f")], KEYBOARD, SPELLS_OBSERVE),
+    "spells.filter": ("controller", "compendium:spells", [pad("CROSS"), key("ESCAPE")], [pad("RIGHT")], KEYBOARD, EXTENDED_OBSERVE),
+    "spells.search": ("controller", "compendium:spells", SEARCH, [key("f")], KEYBOARD, EXTENDED_OBSERVE),
     "home.search": ("mouse", "compendium:home", [click(ROW % 1), key("ESCAPE"), click(ROW % 1)], [key("f")], "", BROAD_OBSERVE),
 }
 
@@ -215,7 +215,8 @@ class Sim:
         self.s = Session(addons)
         self.s.script(PROBE.read_text(encoding="utf-8"), name="@input_latency.lua",
                       args=INSTR_PER_MS if counting else False)
-        self.s.call("boot", rich=not saves, saves=[str(p) for p in saves])
+        self.rich = not saves
+        self.s.call("boot", rich=self.rich, saves=[str(p) for p in saves])
         self.s.script(HELPERS, name="@input_latency_helpers")
         self.height = 800
 
@@ -243,94 +244,76 @@ class Sim:
         self.s.call("size", size="medium")
         self.s.call("mode", mode=mode)
         self.s.call("goto", screen=screen)
-        self.s.tick(frames=SETTLE)
+        self.s.settle()
         for op in setup:
             if op is WAIT:
-                self.s.tick(frames=SETTLE)
+                self.s.settle()
             elif isinstance(op, str):
                 self.s.script(op)
             else:
                 self.run(op)
         if setup:
-            self.s.tick(frames=SETTLE)
+            self.s.settle()
         # what the boot or the setup said is not the input's
         self.s.script("Diagnostics(true)")
 
     def measure(self, ops, profile=False, observe=OBSERVE):
-        """The input's phases and every frame to observe then REFERENCE more, with the screen's
-        state (ScreenState) before the input and after each frame watched."""
-        before = self.s.script("return ScreenState()")
-        self.s.script("_INPUT_LATENCY.Arm(...)", args=profile)
+        """Frames run by the input itself count toward the fixed observation interval."""
+        self.s.script("_INPUT_LATENCY.Arm(...)", args=dict(observe=observe, profile=profile))
         for op in ops:
             self.run(op)
-        # the simulator's input ops run their own frames (3 after a press): the first state read
-        # is after them; the remaining observe and reference frames run in one batch
-        seen = self.s.script("return _INPUT_LATENCY.Watch(..., ScreenState)", args=observe)
-        self.s.tick(frames=max(0, observe - seen) + REFERENCE)
+        remaining = self.s.script("return _INPUT_LATENCY.Remaining()")
+        self.s.tick(frames=remaining + REFERENCE)
         out = self.s.script("return _INPUT_LATENCY.Disarm()")
         problems = self.s.script("return Diagnostics(true)")
         if problems["errors"] or problems["problems"]:
             raise RuntimeError("the input raised: %s" % json.dumps(problems)[:2000])
-        out["before"] = before
-        out["states"] = {frame: state for frame, state in out["states"]}
-        out["observe"] = observe
         return out
 
-
-def settled(before, states):
-    """The frame after which the screen no longer changes: the last frame whose state differs from
-    the one before it (the first state read stands for every frame up to it)."""
-    frames = sorted(states)
-    last, prev = 0, before
-    for n in frames:
-        if states[n] != prev:
-            last = n
-        prev = states[n]
-    return last
+    def replay(self, mode, screen, setup, ops, fixture="", observe=OBSERVE, check="", *, profile):
+        if self.rich and fixture:
+            self.s.script(fixture)
+        result = {}
+        for phase in ("cold", "warm"):
+            self.open(mode, screen, setup)
+            out = self.measure(ops, profile=profile and phase == "warm", observe=observe)
+            if self.rich and check:
+                self.s.script(check)
+            result[phase] = summarise(out)
+            if "profile" in out:
+                result["profile"] = out["profile"]
+        return result
 
 
 def summarise(out):
     phases = out["phases"]
     frames = [p for p in phases if p["name"] == "frame"]
-    # the dispatches that are not frames are the press (a held press's release among them)
     press = [p for p in phases if p["name"] != "frame"]
-    limit = out.get("observe", OBSERVE)
+    limit = out["observe"]
+    if len(frames) != limit + REFERENCE:
+        raise ValueError(f"expected {limit} observation and {REFERENCE} reference frames, got {len(frames)}")
     observe, reference = frames[:limit], frames[limit:]
-    settle = settled(out["before"], out["states"])
-    steady = statistics.median(p["ours"] for p in reference)
-    steady_bytes = statistics.median(p["bytes"] for p in reference)
     return {
         "press": sum(p["ours"] for p in press),
         "api": sum(p["api"] for p in press),
-        "alloc": sum(p["bytes"] for p in press) + sum(max(0, p["bytes"] - steady_bytes) for p in frames),
-        "after": sum(max(0, p["ours"] - steady) for p in frames),
-        "peak": max((p["ours"] for p in frames), default=0),
-        "settle": settle,
-        "steady": steady,
+        "press_alloc": sum(p["bytes"] for p in press),
+        "after": sum(p["ours"] for p in observe),
+        "alloc": sum(p["bytes"] for p in observe),
+        "peak": max(p["ours"] for p in frames),
+        "settle": out["settle"],
+        "steady": sum(p["ours"] for p in reference),
+        "steady_alloc": sum(p["bytes"] for p in reference),
         "observe": limit,
-        "unsettled": settle >= limit,
+        "unsettled": out["settle"] >= limit,
         "ms": sum(p["ms"] for p in press),
     }
 
 
 def scenario(sid, saves=(), counting=True, profile=False, addons=ROOT / "addon"):
     """Cold then warm for one scenario, each a summary; with profile, the warm input's functions."""
-    mode, screen, setup, ops, *rest = SCENARIOS[sid]
-    observe = rest.pop() if rest and isinstance(rest[-1], int) else OBSERVE
     sim = Sim(saves, counting, addons)
     try:
-        if not saves:
-            for fixture in rest:
-                if fixture:
-                    sim.s.script(fixture)
-        result = {}
-        for phase in ("cold", "warm"):
-            sim.open(mode, screen, setup)
-            out = sim.measure(ops, profile=profile and phase == "warm", observe=observe)
-            result[phase] = summarise(out)
-            if profile and phase == "warm":
-                result["profile"] = {k: out.get(k, {}) for k in ("incl", "self", "api")}
-        return result
+        return sim.replay(*SCENARIOS[sid], profile=profile)
     finally:
         sim.close()
 
@@ -350,14 +333,15 @@ def copy_saves():
     sys.exit("no saves of our addons found under the game's WTF folder")
 
 
-HEAD = "%-32s %5s " % ("input", "") + " ".join("%9s" % m for m in METRICS)
+HEAD = "%-32s %5s " % ("input", "") + " ".join(m.rjust(9) for m in METRICS)
 
 
 def rows(sid, r):
     for phase in ("cold", "warm"):
         v = r[phase]
         print("%-32s %5s " % (sid if phase == "cold" else "", phase)
-              + " ".join("%9.15g" % v[m] for m in METRICS) + ("  UNSETTLED" if v["unsettled"] else ""), flush=True)
+              + " ".join(str(v[m]).rjust(max(9, len(m))) for m in METRICS)
+              + ("  UNSETTLED" if v["unsettled"] else ""), flush=True)
 
 
 def show_profile(sid, prof, top=30):

@@ -1,7 +1,5 @@
 -- Count VM instructions in the simulator and addon, and calls across their boundary.
 local getinfo, gc = debug.getinfo, collectgarbage
-local P = { armed = false, phases = {} }
-_INPUT_LATENCY = P
 local per_ms = ...
 local wall = debugprofilestop
 if per_ms then
@@ -30,10 +28,17 @@ for _, name in ipairs({ "GetTime", "debugprofilestop", "GetCursorPosition", "IsH
 	if _G[name] then library[_G[name]] = nil end
 end
 
-local phase, profileKB
+local run, phase, profileKB, frames, previous
+local function screen()
+	if per_ms then debug.counter(false) end
+	local state = ScreenState()
+	if per_ms then debug.counter() end
+	return state
+end
+
 local function sample(value)
 	local before = gc("count")
-	local prof = P.profile
+	local prof = run.profile
 	if type(value) ~= "number" then
 		local name = value or "?"
 		prof.api[name] = (prof.api[name] or 0) + 1
@@ -58,22 +63,21 @@ end
 
 local function phased(name, fn)
 	return function(...)
-		if not P.armed or phase then return fn(...) end
+		if not run or phase then return fn(...) end
 		phase, profileKB = true, 0
-		if per_ms then debug.counter(library, P.sampling and sample) end
+		if per_ms then debug.counter(library, run.profile and frames < run.observe and sample) end
 		local before, start = gc("count"), not per_ms and wall()
 		local ok, err = pcall(fn, ...)
 		local bytes = (gc("count") - before - profileKB) * 1024
 		local ms = start and wall() - start or 0
 		local ours, api
 		if per_ms then ours, api = debug.counter() end
-		P.phases[#P.phases + 1] = {name=name, ours=ours or 0, api=api or 0, bytes=bytes, ms=ms}
+		run.phases[#run.phases + 1] = {name=name, ours=ours or 0, api=api or 0, bytes=bytes, ms=ms}
 		if name == "frame" then
-			P.frames = P.frames + 1
-			if P.watch and P.frames <= P.observe then
-				P.states[#P.states + 1] = { P.frames, P.Quiet(P.watch) }
-				if P.frames == P.observe then P.sampling = false end
-			end
+			frames = frames + 1
+			local state = screen()
+			if state ~= previous then run.settle = frames end
+			previous = state
 		end
 		phase = false
 		if not ok then error(err, 0) end
@@ -87,34 +91,21 @@ end
 -- L2 and R2: the host calls session.lua's PanelFocus, standing in for Blizzard's focus paging
 PanelFocus = phased("focus", PanelFocus)
 
-function P.Arm(profile)
-	P.phases, P.states, P.frames, P.observe, P.watch = {}, {}, 0, 0, nil
-	P.profile = profile and { incl = {}, self = {}, api = {} } or nil
-	-- sampling: the profile collects while true; the caller turns it off before the standing frames
-	P.sampling = not not profile
+_INPUT_LATENCY = {}
+function _INPUT_LATENCY.Arm(options)
+	frames, previous = 0, screen()
 	gc("collect")
 	gc("stop")
-	P.armed = true
+	run = { phases = {}, settle = 0, observe = options.observe }
+	if options.profile then run.profile = { incl = {}, self = {}, api = {} } end
 end
-function P.Watch(observe, fn)
-	P.observe, P.watch = observe, fn
-	P.states[#P.states + 1] = { P.frames, P.Quiet(fn) }
-	if P.frames >= observe then P.sampling = false end
-	return P.frames
+function _INPUT_LATENCY.Remaining()
+	assert(frames <= run.observe, "input exceeded observation interval")
+	return run.observe - frames
 end
-function P.Quiet(fn)
-	if per_ms then debug.counter(false) end
-	local state = fn()
-	if per_ms then debug.counter() end
-	return state
-end
-function P.Disarm()
-	P.armed, P.watch = false, nil
+function _INPUT_LATENCY.Disarm()
+	local out = run
+	run = nil
 	gc("restart")
-	local out = { phases = P.phases, states = P.states }
-	if P.profile then
-		out.incl, out.self, out.api = P.profile.incl, P.profile.self, P.profile.api
-	end
-	P.phases, P.states, P.profile, P.sampling = {}, {}, nil, false
 	return out
 end

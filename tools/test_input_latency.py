@@ -7,6 +7,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guard
@@ -15,14 +16,6 @@ import work_budget
 from wowsim import native
 
 CACHE = native.ROOT / "target" / "input-latency"
-
-
-def git(*args):
-    return work_budget.git(*args, root=native.ROOT)
-
-
-def base():
-    return work_budget.base(native.ROOT)
 
 
 def cache_key(tree):
@@ -49,28 +42,30 @@ def measure(addons):
 
 
 def reference(commit):
-    tree = git("rev-parse", commit + ":addon")
+    tree = work_budget.git("rev-parse", commit + ":addon")
     path = CACHE / (cache_key(tree) + ".json")
     with guard.produce(path) as stage:
         if stage:
             with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
                 archive = Path(tmp) / "addon.tar"
-                git("archive", "--format=tar", "--output=" + str(archive), tree)
+                work_budget.git("archive", "--format=tar", "--output=" + str(archive), tree)
                 subprocess.run(["tar", "-xf", archive, "-C", tmp], check=True)
                 stage.write(json.dumps(measure(Path(tmp))).encode())
     return json.loads(path.read_bytes())
 
 
 def verdicts(sid, phase, head, before):
+    if head["observe"] != before["observe"]:
+        raise ValueError(f"{sid} {phase} observation intervals differ")
     if head["unsettled"]:
-        yield f"unsettled: {sid} {phase} still changing after {head.get('observe', il.OBSERVE)} frames"
+        yield f"unsettled: {sid} {phase} changed at frame {head['settle']} (limit {head['observe']} frames)"
     for metric in il.METRICS:
         if head[metric] > before[metric]:
             yield f"slower: {sid} {phase} {metric} {before[metric]} -> {head[metric]}"
 
 
 def test_every_input():
-    commit = base()
+    commit = work_budget.base()
     print("comparing inputs to", commit, flush=True)
     before = reference(commit)
     head = measure(native.ROOT / "addon")
@@ -81,26 +76,13 @@ def test_every_input():
 
 def test_setup_only_settles_at_boundaries():
     """Sim.open() settles after navigation, explicit WAITs and once after setup, not per step."""
-    ticks = []
-
-    class FakeSession:
-        def call(self, *_, **__):
-            pass
-
-        def script(self, *_, **__):
-            pass
-
-        def tick(self, frames=1):
-            ticks.append(frames)
-
     sim = il.Sim.__new__(il.Sim)
-    sim.s = FakeSession()
-    sim.run = lambda op: None
+    sim.s = Mock(spec=native.Session)
     sim.open("controller", "counter:front", [il.pad("DOWN")] * 4)
-    assert ticks == [il.SETTLE, il.SETTLE], f"expected 2 settles for 4 cursor steps, got {ticks}"
-    ticks.clear()
+    assert sim.s.settle.call_count == 2
+    sim.s.reset_mock()
     sim.open("controller", "counter:buy", il.TRADE_GOODS)
-    assert ticks == [il.SETTLE, il.SETTLE, il.SETTLE], f"expected 3 settles for TRADE_GOODS, got {ticks}"
+    assert sim.s.settle.call_count == 3
 
 
 def test_full_bag_sell_and_broad_home_search():
@@ -109,29 +91,39 @@ def test_full_bag_sell_and_broad_home_search():
     assert il.SCENARIOS["home.search"][3] == [il.key("f")], "home.search must measure broad 'f'"
 
 
-def test_verdicts_catch_peak_concentration_post_settle_work_and_observe_limit():
-    """peak catches single-frame concentration; after catches post-settle work; observe reports actual limit."""
-    def make_out(frame_ours, states, observe=10):
-        phases = [{"name": "press", "ours": 100, "api": 1, "bytes": 0, "ms": 0}]
-        phases += [{"name": "frame", "ours": v, "api": 0, "bytes": 0, "ms": 0} for v in frame_ours]
-        phases += [{"name": "frame", "ours": 10, "api": 0, "bytes": 0, "ms": 0} for _ in range(5)]
-        return {"phases": phases, "before": 0, "states": states, "observe": observe}
+def test_fixed_intervals():
+    def trace(work, *, settle=2, press_bytes=0, frame_bytes=0, idle=0, idle_bytes=0):
+        phases = [dict(name="press", ours=0, api=1, bytes=press_bytes, ms=0)]
+        phases.extend(dict(name="frame", ours=n, bytes=0) for n in work)
+        phases[-1]["bytes"] = frame_bytes
+        phases.extend(dict(name="frame", ours=idle, bytes=idle_bytes) for _ in range(il.REFERENCE))
+        return il.summarise(dict(phases=phases, settle=settle, observe=len(work)))
 
-    # Same total work (200) and same settle (2), concentrated into 1 frame vs spread across 2 frames.
-    spread = il.summarise(make_out([110, 110, 10, 10, 10], {1: 1, 2: 2, 3: 2, 4: 2, 5: 2}, observe=5))
-    spiked = il.summarise(make_out([190, 30, 10, 10, 10], {1: 1, 2: 2, 3: 2, 4: 2, 5: 2}, observe=5))
-    assert spread["after"] == spiked["after"] and spread["settle"] == spiked["settle"]
-    assert any("cold peak" in v for v in verdicts("case", "cold", spiked, spread))
+    def compare(head, before):
+        return list(verdicts("case", "cold", head, before))
 
-    # One-off post-settle work (smaller than peak) after settle frame 2.
-    post = il.summarise(make_out([110, 110, 10, 60, 10], {1: 1, 2: 2, 3: 2, 4: 2, 5: 2}, observe=5))
-    assert post["peak"] == spread["peak"] and post["steady"] == spread["steady"]
-    assert any("cold after" in v for v in verdicts("case", "cold", post, spread))
+    spread = trace([110, 110, 10, 10, 10])
+    spike = trace([190, 30, 10, 10, 10])
+    assert compare(spike, spread) == ["slower: case cold peak 110 -> 190"]
+    post = trace([110, 110, 10, 60, 10])
+    assert compare(post, spread) == ["slower: case cold after 250 -> 300"]
+    assert not compare(spread, post)
 
-    # Unsettled message reports the scenario's actual observe window (e.g., 720, not 120).
-    unsettled_out = il.summarise(make_out([10] * 720, {720: 1}, observe=il.BROAD_OBSERVE))
-    msgs = list(verdicts("home.search", "cold", unsettled_out, spread))
-    assert any(f"after {il.BROAD_OBSERVE} frames" in v for v in msgs), msgs
+    # Moving a single byte between intervals must charge its destination.
+    work = [1, 1, 1]
+    press = trace(work, press_bytes=1)
+    last = trace(work, frame_bytes=1)
+    idle = trace(work, idle_bytes=1)
+    assert compare(last, press) == ["slower: case cold alloc 0 -> 1"]
+    assert compare(press, last) == ["slower: case cold press_alloc 0 -> 1"]
+    assert compare(idle, last) == [f"slower: case cold steady_alloc 0 -> {il.REFERENCE}"]
+    assert not compare(trace(work), trace(work, idle=1, idle_bytes=1))
+
+    limit = il.BROAD_OBSERVE
+    unsettled = trace([0] * limit, settle=limit)
+    assert compare(unsettled, unsettled) == [
+        f"unsettled: case cold changed at frame {limit} (limit {limit} frames)"
+    ]
 
 
 def test_a_planted_slowdown_fails_the_gate():
@@ -192,7 +184,7 @@ def test_planted_slowdown_in_preexisting_coroutine_fails_the_gate():
 if __name__ == "__main__":
     test_setup_only_settles_at_boundaries()
     test_full_bag_sell_and_broad_home_search()
-    test_verdicts_catch_peak_concentration_post_settle_work_and_observe_limit()
+    test_fixed_intervals()
     test_every_input()
     test_a_planted_slowdown_fails_the_gate()
     test_planted_slowdown_in_preexisting_coroutine_fails_the_gate()

@@ -337,9 +337,14 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
 probe measure the working addon and the addon at the merge base with the shared branch
 (its first parent when on that branch). Only the base results are cached, by content.
-Any increase fails, as does a screen still changing at the observation limit. The gate checks
-addon instructions and API calls in the press, frames to settle, extra instructions through
-settle, Lua heap growth over the press and settling, and standing instructions per frame.
+Any increase fails. Compare addon instructions and Lua heap growth separately for the press
+(including release), every observation frame summed together, and all 60 subsequent idle
+frames summed together. Also compare press API calls, the busiest single frame across both
+intervals, and the last visible change. A change at or beyond the observation limit fails.
+Both sides use the recorded 120-frame observation and 60-frame reference from `6ad33332`,
+with observation extended to 240 frames for Spells and full-bag Sell (`33516b54` window)
+and 720 for broad Home search (`5b25ca6d`). An earlier paint never shortens a measurement.
+Work past the final reference frame is outside the gate.
 `python -I tools/guard.py tools/input_latency.py` shows current counts. Use `--profile <input>`
 for the warm call profile or `--saves` to measure a copy of this PC's saves.
 
