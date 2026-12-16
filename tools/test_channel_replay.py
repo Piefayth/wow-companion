@@ -32,13 +32,19 @@ WC.Link.Handle("answer", function(inbox)
     REPLAY_APPLIED[#REPLAY_APPLIED + 1] = tostring(inbox.text) .. "<" .. tostring(inbox.after)
 end)
 """
-# The main conversation's panel as Panel.lua saved it: its revision, and its page's title
-# while open (the harness's pages are titled p<id>).
+# The main conversation's panel as Panel.lua saved it: its revision, its page's title
+# while open (the harness's pages are titled p<id>), and a page its history holds twice
+# (false: none; the game keeps one entry a page, its revisions updating it in place).
 PANEL = """
 local st = WowCompanionPanelsDB and WowCompanionPanelsDB.panels and WowCompanionPanelsDB.panels[""]
 if type(st) ~= "table" or not st.rev then return nil end
 local top = st.open and st.history[st.active or #st.history]
-return st.rev, top and top.spec and top.spec.title or false
+local pages, twice = {}, false
+for _, entry in ipairs(st.history) do
+    if pages[entry.page] then twice = entry.page end
+    if entry.page then pages[entry.page] = true end
+end
+return st.rev, top and top.spec and top.spec.title or false, twice
 """
 
 
@@ -145,10 +151,11 @@ def replay(trace: list, collision=False):
         if status != step["status"]:
             problems.append(f"R3: {destination()} expected status {step['status']}, saw {status}")
         # R5: the panel the game keeps is the one the mail it read holds, numbered as the
-        # panel file numbered it: a page open under its title, a close closed
+        # panel file numbered it: a page open under its title, a close closed, and each
+        # page one history entry
         if step.get("panel") is not None:
             rev, page = step["panel"]
-            want = (rev, f"p{page}" if page is not None else False)
+            want = (rev, f"p{page}" if page is not None else False, False)
             saw = tuple(sim.lua.execute(PANEL) or ())
             if saw != want:
                 problems.append(f"R5: {destination()} expected panel {want}, Panel.lua has {saw}")
