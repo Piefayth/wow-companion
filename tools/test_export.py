@@ -165,6 +165,26 @@ def main():
     for name in sorted(named - set(names)):
         fails.append(f'agent/*.md names WowCompanion_ExportText("{name}"), which is no section')
 
+    # A failed primary read falls back to C_SkillInfo. Only a complete fallback clears the warning.
+    lua.execute("""
+        function GetProfessionInfo() error("unavailable") end
+        mining = { name = "Mining", skillLineID = 186, rank = 42, maxRank = 75 }
+        C_SkillInfo = {
+            GetNumSkillLines = function() return 1 end,
+            GetSkillLineInfo = function() return mining end,
+        }
+    """)
+    skills = lua.eval('WowCompanion_ExportText("skills")')
+    assert "Mining (186) 42/75" in skills and "-- incomplete:" not in skills
+    for field, row in (("rank", "Mining (186) nil/75"), ("maxRank", "Mining (186) 42/nil"),
+                       ("skillLineID", "Mining 42/75")):
+        mining = lua.globals().mining
+        saved = mining[field]
+        mining[field] = None
+        skills = lua.eval('WowCompanion_ExportText("skills")')
+        assert row in skills and "-- incomplete: some skills were not read" in skills, skills
+        mining[field] = saved
+
     # equipped variant links (enchants/suffixes/bonus IDs) are preserved, bare links stay compact
     lua.execute(r'''
     GetInventoryItemLink = function(_, slot)
