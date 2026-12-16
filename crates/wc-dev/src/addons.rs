@@ -502,9 +502,8 @@ impl Addons {
                     let sub = after("WC");
                     if !sub {
                         let rest = text[m.end()..].trim_start();
-                        if prefix.ends_with(['.', ':']) && !after("_G")
+                        if !after("_G") && (prefix.trim_end().ends_with(['.', ':']) || mine.contains(w))
                             || rest.starts_with('=') && !rest.starts_with("==")
-                            || mine.contains(w)
                             || matches!(
                                 w,
                                 "_G" | "self"
@@ -609,6 +608,23 @@ impl Addons {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_globals_ignore_local_bindings() {
+        for expr in ["_G.WCTalkKey", "_G['WCTalkKey']"] {
+            let mut addons = Addons::default();
+            let mut raw = Sources::new();
+            for (name, lua) in [
+                ("A", "CreateFrame('Button', 'WCTalkKey')".to_owned()),
+                ("B", format!("local WCTalkKey = {expr}")),
+            ] {
+                raw.insert(Path::new("addon").join(name).join("Main.lua"), lua);
+                addons.parts.entry(name.into()).or_default().files.push(("Main.lua".into(), String::new()));
+            }
+            scan(&mut addons, &raw, &Parsed::new(), true).unwrap();
+            assert_eq!(addons.violations(), Set::from(["undeclared B -> A (WCTalkKey)".into()]));
+        }
+    }
 
     #[test]
     fn reads_are_checked_against_owners_and_declared_edges() {
