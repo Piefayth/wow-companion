@@ -363,8 +363,7 @@ class LinkBridge:
     def __init__(self, build: str = "sim-build-1", slot_count: int = SLOT_COUNT) -> None:
         self.build: str = build
         self.slot_count: int = slot_count
-        self.slot_names: List[str] = [f"WowCompanion_S{i:03d}" for i in range(1, slot_count + 1)]
-        self.slot_name_set: set[str] = set(self.slot_names)
+        self.slot_names = frozenset(f"WowCompanion_S{i:03d}" for i in range(1, slot_count + 1))
 
         self.sim: Any = None
         self.connected: bool = False
@@ -482,13 +481,8 @@ class LinkBridge:
         if g.WowCompanionStrip is not None and g._SIM_INSTALL_STRIP_HOOK is not None:
             g._SIM_INSTALL_STRIP_HOOK()
 
-    # ---- Virtual LoD Slot Addon integration for WoWSim.C_AddOns ----
-    def is_slot_addon(self, name: str) -> bool:
-        return name in self.slot_name_set
-
-    def load_slot_addon(self, name: str) -> Tuple[bool, Optional[str]]:
-        if name not in self.slot_name_set or self.sim is None:
-            return False, "MISSING"
+    def load_slot(self) -> None:
+        """Run a virtual slot's Mail.lua when the addon loader reaches it."""
         mail = {
             "owner": self._current_owner(),
             "session": self._current_loads(),
@@ -497,7 +491,6 @@ class LinkBridge:
             "stream": self._stream_descriptor(),
         }
         self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)
-        return True, None
 
     # ---- Lua -> Python callbacks (sound bells, FSB2 font meter, strip capture) ----
     def _py_callbacks(self) -> Dict[str, Any]:

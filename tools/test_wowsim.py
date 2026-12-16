@@ -12,14 +12,11 @@ if str(TOOLS) not in sys.path:
 
 from wowsim import (  # noqa: E402
     LUA51_CONST_LIMIT,
-    AddonSpec,
     AuctionListing,
     MerchantEntry,
     WoWSim,
     count_lua51_constants,
     discover_companion_addons,
-    parse_toc,
-    resolve_load_order,
 )
 
 
@@ -37,13 +34,11 @@ class TestM1BootAndReload(unittest.TestCase):
                 (d / f"{name}.toc").write_text(toc, encoding="utf-8")
                 (d / f"{name}.lua").write_text("local n, t = ...\n", encoding="utf-8")
 
-            spec_a = parse_toc(root / "A")
-            spec_b = parse_toc(root / "B")
-            spec_c = parse_toc(root / "C")
-            with self.assertRaisesRegex(ValueError, "cycle"):
-                resolve_load_order({"A": spec_a, "B": spec_b})
-            with self.assertRaisesRegex(ValueError, "missing"):
-                resolve_load_order({"C": spec_c})
+            for names, reason in [(["A", "B"], "DEP_CIRCULAR"), (["C"], "DEP_MISSING")]:
+                sim = WoWSim(addon_root=root, addons=names)
+                with self.assertRaisesRegex(ValueError, reason):
+                    sim.boot()
+                self.assertEqual(sim.loaded_addons, [])
 
     def test_optional_deps_ordering_and_varargs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -72,11 +67,11 @@ class TestM1BootAndReload(unittest.TestCase):
                 A.DisableAddOn("Header")
                 assert(A.DoesAddOnExist("Header") and A.GetAddOnEnableState("Header") == 0)
                 assert(A.GetAddOnEnableState("Tile") == 2)
-                for _, id in ipairs({"Header", "Tile"}) do
+                for id, expected in pairs({Header="DISABLED", Tile="DEP_DISABLED"}) do
                     local ok, why = A.IsAddOnLoadable(id, player, true)
-                    assert(not ok and why == "DISABLED", id .. " offered with disabled header")
+                    assert(not ok and why == expected, id .. " offered with disabled header")
                     ok, why = A.LoadAddOn(id)
-                    assert(not ok and why == "DISABLED", id .. " loaded with disabled header")
+                    assert(not ok and why == expected, id .. " loaded with disabled header")
                 end
                 assert(not A.IsAddOnLoaded("Header") and not A.IsAddOnLoaded("Tile"))
                 A.EnableAddOn("Header")

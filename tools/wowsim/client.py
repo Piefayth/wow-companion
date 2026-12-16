@@ -24,8 +24,6 @@ from wowsim.boot import (  # noqa: E402
     AddonSpec,
     count_lua51_constants,
     discover_all_addons,
-    discover_companion_addons,
-    resolve_load_order,
 )
 from wowsim.blizzard_data import install_enums_and_constants, install_global_strings  # noqa: E402
 from wowsim.blizzard_shared import boot_blizzard_shared, install_shared_xml_templates  # noqa: E402
@@ -79,8 +77,8 @@ def _compile_cached(lua: Any, path: Path, rel: str) -> Any:
 _SIM_BASE_BC: Optional[str] = None
 
 
-def _run_sim_base_lua(lua: Any, py_api_table: Any) -> None:
-    """Execute `_SIM_BASE_LUA` using a process-wide compiled Lua 5.1 bytecode cache."""
+def _run_sim_base_lua(lua, py_api_table, specs, files, event):
+    """Install the base UI and the same addon API used by native WoWSim."""
     global _SIM_BASE_BC
     g = lua.globals()
     if _SIM_BASE_BC is None:
@@ -89,6 +87,17 @@ def _run_sim_base_lua(lua: Any, py_api_table: Any) -> None:
     else:
         fn = lua.eval("function(b) return assert(loadstring(b, '@sim_base.lua')) end")(_SIM_BASE_BC)
     fn(py_api_table)
+    plan = luagame.addon_loader(lua, specs, files, event)
+    lua.execute("""
+        LoadAddOn = C_AddOns.LoadAddOn
+        IsAddOnLoaded = C_AddOns.IsAddOnLoaded
+        GetAddOnMetadata = C_AddOns.GetAddOnMetadata
+        GetNumAddOns = C_AddOns.GetNumAddOns
+        GetAddOnInfo = C_AddOns.GetAddOnInfo
+        DisableAddOn = C_AddOns.DisableAddOn
+        EnableAddOn = C_AddOns.EnableAddOn
+    """)
+    return plan
 
 
 def spawn_base_vm(mouse_mode: bool = False, screen_w: int = 1280, screen_h: int = 800, **ui_kwargs: Any) -> Any:
@@ -103,7 +112,7 @@ def spawn_base_vm(mouse_mode: bool = False, screen_w: int = 1280, screen_h: int 
     g.SIM_LOGGED_IN = False
     g.UIParent._pw = screen_w
     g.UIParent._ph = screen_h
-    _run_sim_base_lua(lua, lua.table())
+    _run_sim_base_lua(lua, lua.table(), {}, None, None)
     boot_blizzard_shared(lua)
     return lua
 
@@ -303,8 +312,7 @@ InputDeviceIconSetManager = {
 	GetIconForKey = function(_, key) return "Interface\\Buttons\\UI-Quickslot2" end,
 	GetAtlasForKey = function(_, key) return "gamepad_gen_a_32" end,
 	GetMarkupForKey = function(_, key) return tostring(key or "") end,
-	GetCurrentIconSet = function() return "Generic" end,
-	GetIconSet = function() return "Generic" end,
+	GetActiveInputDeviceIconSet = function() return "Generic" end,
 	SetIconSet = function() end,
 	RegisterActiveInputDeviceIconSetUpdatedCallback = function(self, cb, owner)
 		self._callbacks[#self._callbacks + 1] = { cb = cb, owner = owner }
@@ -315,6 +323,12 @@ InputDeviceIconSetManager = {
 		end
 	end,
 }
+-- ActionButtonTemplate layers its text above the button and exposes both regions on it.
+ActionButtonTextOverlayContainerMixin = {}
+function ActionButtonTextOverlayContainerMixin:OnLoad()
+	local button = self:GetParent()
+	button.HotKey, button.Count = self.HotKey, self.Count
+end
 function GetBindingAction() return "" end
 function GetBindingKey() return nil end
 do
@@ -483,74 +497,19 @@ TooltipDataProcessor = {
 	end,
 }
 
-local function setEnabled(name, enabled)
-	if SIM_PY.set_enabled then SIM_PY.set_enabled(name, enabled) end
-end
-local function resetAddOns() setEnabled(nil, true) end
 C_AddOns = {
-	LoadAddOn = function(name)
-		if SIM_PY.load_addon then return SIM_PY.load_addon(tostring(name)) end
-		return false, "MISSING"
-	end,
-	IsAddOnLoaded = function(name)
-		local loaded = SIM_PY.addon_loaded and SIM_PY.addon_loaded(tostring(name)) or false
-		return loaded, loaded
-	end,
-	DoesAddOnExist = function(name)
-		if SIM_PY and SIM_PY.addon_exists then return SIM_PY.addon_exists(tostring(name)) end
-		return false
-	end,
-	GetAddOnEnableState = function(name)
-		return SIM_PY.addon_enabled and SIM_PY.addon_enabled(tostring(name)) and 2 or 0
-	end,
-	GetAddOnMetadata = function(name, field)
-		if SIM_PY and SIM_PY.addon_metadata then return SIM_PY.addon_metadata(tostring(name), tostring(field)) end
-		return nil
-	end,
-	GetNumAddOns = function()
-		if SIM_PY and SIM_PY.num_addons then return SIM_PY.num_addons() end
-		return 0
-	end,
-	GetAddOnInfo = function(idx)
-		if SIM_PY and SIM_PY.addon_info then return SIM_PY.addon_info(idx) end
-		return nil
-	end,
-	IsAddOnLoadOnDemand = function(name)
-		if SIM_PY and SIM_PY.addon_is_lod then return SIM_PY.addon_is_lod(tostring(name)) end
-		return false
-	end,
-	IsAddOnLoadable = function(name, _, demand)
-		if SIM_PY.addon_loadable then return SIM_PY.addon_loadable(tostring(name), demand) end
-		return false, "MISSING"
-	end,
-	DisableAddOn = function(name) setEnabled(tostring(name), false) end,
-	EnableAddOn = function(name) setEnabled(tostring(name), true) end,
-	DisableAllAddOns = function() setEnabled(nil, false) end,
-	EnableAllAddOns = resetAddOns,
-	ResetAddOns = resetAddOns,
-	ResetDisabledAddOns = resetAddOns,
 	SaveAddOns = function() return true end,
 	GetAddOnName = function(idx) local n = C_AddOns.GetAddOnInfo(idx); return n end,
 	GetAddOnTitle = function(idx) local _, t = C_AddOns.GetAddOnInfo(idx); return t end,
 	GetAddOnNotes = function(idx) local _, _, notes = C_AddOns.GetAddOnInfo(idx); return notes end,
-	GetAddOnDependencies = function(idx) return end,
-	GetAddOnOptionalDependencies = function(idx) return end,
 	GetAddOnInterfaceVersion = function() return 16001 end,
 	GetAddOnSecurity = function() return "INSECURE" end,
 	GetAddOnLocalTable = function(name) return SIM_ADDON_TABLES[tostring(name)] end,
 	DoesAddOnHaveLoadError = function() return false end,
-	IsAddOnDefaultEnabled = function() return true end,
 	IsAddonVersionCheckEnabled = function() return true end,
 	SetAddonVersionCheck = function(on) SIM_ADDON_VER_CHECK = not not on end,
 	GetScriptsDisallowedForBeta = function() return false end,
 }
-LoadAddOn = C_AddOns.LoadAddOn
-IsAddOnLoaded = C_AddOns.IsAddOnLoaded
-GetAddOnMetadata = C_AddOns.GetAddOnMetadata
-GetNumAddOns = C_AddOns.GetNumAddOns
-GetAddOnInfo = C_AddOns.GetAddOnInfo
-DisableAddOn = C_AddOns.DisableAddOn
-EnableAddOn = C_AddOns.EnableAddOn
 
 -- Blizzard C++ UI/input/audio namespaces (CvarUtil.lua exposes global GetCVar/SetCVar/etc. on top of C_CVar)
 C_CVar = {
@@ -2672,13 +2631,11 @@ class WoWSim:
         self.in_hardware_event: bool = False
 
         self.all_specs: Dict[str, AddonSpec] = discover_all_addons(self.addon_root)
-        if addons is None:
-            self.boot_specs: Dict[str, AddonSpec] = discover_companion_addons(
-                self.addon_root, include_walk=include_walk, include_lod=include_lod_at_boot
-            )
-        else:
-            self.boot_specs = {n: self.all_specs[n] for n in addons}
-        self.boot_order: List[str] = resolve_load_order(self.boot_specs)
+        self._roots = list(addons) if addons is not None else [
+            name for name, spec in self.all_specs.items()
+            if spec.group == "WowCompanion" and (include_walk or not name.startswith("WowCompanion_Walk"))
+        ]
+        self._demand = addons is not None or include_lod_at_boot
 
         # In-memory SavedVariables files: addon_name -> Lua source string (account + per-char)
         self.sv_account: Dict[str, str] = dict(saved_vars or {})
@@ -2687,8 +2644,6 @@ class WoWSim:
 
         self.lua: Any = None
         self.loaded_addons: List[str] = []
-        self._loaded_set: set[str] = set()
-        self._disabled: set[str] = set()
         self._xml_templates: Dict[str, Any] = {}
         self._xml_intrinsics: Dict[str, Any] = {}
         self._defer_xml_onload: bool = False
@@ -2705,60 +2660,6 @@ class WoWSim:
 
     # ---- Python callbacks exposed to Lua as SIM_PY ----
     def _py_api(self) -> Dict[str, Any]:
-        all_names = sorted(self.all_specs.keys()) + self.link.slot_names
-
-        def set_enabled(name: Optional[str], enabled: bool) -> None:
-            names = all_names if name is None else [name]
-            if enabled:
-                self._disabled.difference_update(names)
-            else:
-                self._disabled.update(names)
-
-        def addon_loadable(name: str, demand: bool) -> Tuple[bool, Optional[str]]:
-            _, reason = self._addon_order(name, demand)
-            return reason is None, reason
-
-        def addon_exists(name: str) -> bool:
-            return name in self.all_specs or self.link.is_slot_addon(name)
-
-        def addon_metadata(name: str, field: str) -> Optional[str]:
-            spec = self.all_specs.get(name)
-            if not spec:
-                return None
-            f = field.lower()
-            if f == "version":
-                return spec.version or "1.0"
-            if f == "title":
-                return spec.title or spec.name
-            if f == "group":
-                return spec.group or None
-            for k, v in spec.metadata:
-                if k == f:
-                    return v
-            return None
-
-        def num_addons() -> int:
-            return len(all_names)
-
-        def addon_info(idx: Any) -> Tuple[Any, ...]:
-            if isinstance(idx, str):
-                name = idx
-                spec = self.all_specs.get(idx)
-            else:
-                i = int(idx) - 1
-                name = all_names[i] if 0 <= i < len(all_names) else None
-                spec = self.all_specs.get(name) if name else None
-            if not name or not addon_exists(name):
-                return (None, None, None, False, "MISSING", "INSECURE", False)
-            title = spec.title if spec else None
-            return (name, title or name, "", *addon_loadable(name, False), "INSECURE", False)
-
-        def addon_is_lod(name: str) -> bool:
-            if self.link.is_slot_addon(name):
-                return True
-            spec = self.all_specs.get(name)
-            return bool(spec and spec.load_on_demand)
-
         def get_atlas_info(name: str) -> Any:
             if self._renderer:
                 info = self._renderer.script("return C_Texture.GetAtlasInfo(...)", args=name)
@@ -2815,16 +2716,6 @@ class WoWSim:
             return self.lua.table_from(names)
 
         api: Dict[str, Any] = {
-            "load_addon": self.load_addon,
-            "addon_loaded": self._loaded_set.__contains__,
-            "set_enabled": set_enabled,
-            "addon_enabled": lambda name: addon_exists(name) and name not in self._disabled,
-            "addon_loadable": addon_loadable,
-            "addon_exists": addon_exists,
-            "addon_metadata": addon_metadata,
-            "num_addons": num_addons,
-            "addon_info": addon_info,
-            "addon_is_lod": addon_is_lod,
             "get_atlas_info": get_atlas_info,
             "apply_xml_template": apply_xml_template,
             "resolve_xml_intrinsic": resolve_xml_intrinsic,
@@ -2840,7 +2731,7 @@ class WoWSim:
             api.update(self.security.py_callbacks())
         return api
 
-    def _spawn_vm(self) -> None:
+    def _spawn_vm(self):
         self.lua = luagame.ui()
         self.lua.execute(luagame.ENCODING, name="@luagame_encoding.lua")
         self.lua.execute(luagame.DEBUGSTACK, name="@luagame_debugstack.lua")
@@ -2852,13 +2743,16 @@ class WoWSim:
         g.UIParent._pw = self.screen_w
         g.UIParent._ph = self.screen_h
 
-        # Run base WoW client environment passing SIM_PY callbacks as a real Lua table (no raw Python dict indexing)
-        api = self._py_api()
-        self._py_api_ref = api
         self._xml_templates.clear()
         self._xml_intrinsics.clear()
         self._defer_xml_onload = False
-        _run_sim_base_lua(self.lua, self.lua.table_from(api))
+        specs = {
+            name: dict(meta=dict(spec.metadata), requires=spec.dependencies, optional=spec.optional_deps)
+            for name, spec in self.all_specs.items()
+        }
+        for name in self.link.slot_names:
+            specs[name] = dict(meta={"LoadOnDemand": "1"}, requires=(), optional=())
+        plan = _run_sim_base_lua(self.lua, self.lua.table_from(self._py_api()), specs, self._load_files, self.fire_event)
         boot_blizzard_shared(self.lua)
         install_shared_xml_templates(self)
         if self.blizzard_ui:
@@ -2876,6 +2770,7 @@ class WoWSim:
             self.link.bind(self)
         if self.security is not None:
             self.security.bind(self)
+        return plan
 
     def _compile_lua(self, src_bytes: bytes, chunk_name: str) -> Any:
         g = self.lua.globals()
@@ -2913,56 +2808,16 @@ class WoWSim:
             end
         """, name="@sim_problem_hook.lua")
 
-    def _addon_order(self, name: str, demand: bool) -> Tuple[List[str], Optional[str]]:
-        """Check the whole required chain before executing any addon files."""
-        order: List[str] = []
-        visiting: set[str] = set()
-
-        def visit(key: str) -> Optional[str]:
-            if key in self._loaded_set or key in order:
-                return None
-            if key in visiting:
-                return "DEP_CIRCULAR"
-            spec = self.all_specs.get(key)
-            if spec is None and not self.link.is_slot_addon(key):
-                return "MISSING"
-            if key in self._disabled:
-                return "DISABLED"
-            if not demand and (spec is None or spec.load_on_demand):
-                return "DEMAND_LOADED"
-            visiting.add(key)
-            for dep in spec.dependencies if spec else ():
-                reason = visit(dep)
-                if reason:
-                    return reason
-            visiting.remove(key)
-            order.append(key)
-            return None
-
-        reason = visit(name)
-        return order, reason
-
-    def load_addon(self, name: str) -> Tuple[bool, Optional[str]]:
-        order, reason = self._addon_order(name, True)
-        if reason:
-            return False, reason
-        for key in order:
-            if self.link.is_slot_addon(key):
-                ok, reason = self.link.load_slot_addon(key)
-                if not ok:
-                    return False, reason
-            elif key not in self._loaded_set:
-                self._load_files(self.all_specs[key])
-        return True, None
-
-    def _load_files(self, spec: AddonSpec) -> None:
-        name = spec.name
+    def _load_files(self, name: str) -> None:
+        if name in self.link.slot_names:
+            self.link.load_slot()
+            return
+        spec = self.all_specs[name]
         g = self.lua.globals()
         ns = self.lua.table()
         g.SIM_ADDON_TABLES[name] = ns
 
-        toc_files = spec.files if spec.files else spec.lua_files
-        for fpath in toc_files:
+        for fpath in spec.files:
             # Modules.lua is gitignored player-local agent code that may hook
             # arbitrary third-party addons outside the simulated boot set.
             if (
@@ -2983,11 +2838,7 @@ class WoWSim:
             self._hook_wc_problem()
 
         self._restore_addon_sv(spec)
-        self._loaded_set.add(name)
         self.loaded_addons.append(name)
-
-        # Dispatch ADDON_LOADED(addonName) safely (matching WoW's per-handler pcall isolation)
-        self.fire_event("ADDON_LOADED", name)
 
     def fire_event(self, event: str, *args: Any) -> None:
         """Dispatch a WoW event to all registered frames in creation order with per-handler error capture."""
@@ -3044,16 +2895,15 @@ class WoWSim:
         """Boot all configured addons in exact .toc order and pump initial frames."""
         t0 = time.perf_counter()
         self.loaded_addons = []
-        self._loaded_set = set()
-        self._disabled.clear()
         if self._renderer is not None:
             self._renderer.close()
             self._renderer = None
 
-        self._spawn_vm()
-
-        for name in self.boot_order:
-            self.load_addon(name)
+        plan = self._spawn_vm()
+        step, problem = plan(self.lua.table_from(self._roots), self._demand)
+        if problem:
+            raise ValueError(problem)
+        self.boot_order = list(iter(step, None))
 
         g = self.lua.globals()
         g.SIM_LOGGED_IN = True
