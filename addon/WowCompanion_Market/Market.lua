@@ -42,17 +42,11 @@ local BUDGET = 3 -- ms a frame of working out the history
 local READ = 6 -- ms a frame of reading a scan's listings (2,000 a frame took 23 ms, 2026-12-04)
 
 local house       -- the house open now: the player's faction, or "Neutral"
-local reading     -- a scan being read or recorded
--- how far it is, in its three stages: 1 its listings walked, 2 the gear whose links waited on the game's
--- item data settled, 3 its records worked out (record); done of of within the stage
-local work
--- a scan asked for and not read yet: the list-update event fires again as the
--- list's item data loads, the same list each time, so only the first after
--- each ask is a scan
-local asked, outcome
+-- The queue key becomes the progress record when the house answers.
+local work, outcome
 local function endScan(state, why)
 	outcome = { state = state, reason = why, house = house, at = time() }
-	asked, reading, work = nil, nil, nil
+	work = nil
 	if why then
 		WC.Say("Market: " .. why .. ". Scan again when available.")
 		WC.Send("MARKET_SCAN_STATE")
@@ -345,8 +339,9 @@ local function record(scan, prev, done)
 		h.listed[scan.taken] = n
 		return true
 	end
+	local progress = work
 	local function step()
-		if reading ~= scan then return end
+		if work ~= progress then return end
 		local ok, ready = pcall(advance)
 		if not ok then return endScan("failed", "Could not verify market pages") end
 		if ready then done() else C_Timer.After(0, step) end
@@ -406,10 +401,17 @@ local function withBonuses(id, row, link)
 	return b and (row .. "," .. b) or row
 end
 
--- Replication events can recur while links resolve. Only the current
--- acquisition may advance or publish.
+-- Each frame reads client data that can become unavailable between calls.
+local function decode(progress, fn, ...)
+	if work ~= progress then return end
+	local ok, err = pcall(fn, ...)
+	if not ok then
+		if work ~= progress then error(err) end
+		endScan("failed", "Could not read auction listings")
+	end
+end
+
 local function settle(scan)
-	if reading ~= scan then return end
 	if work.stage == 1 then work.stage, work.of = 2, #scan.waiting end
 	local left, unready = {}, {}
 	for _, w in ipairs(scan.waiting) do
@@ -429,7 +431,8 @@ local function settle(scan)
 	scan.waiting = left
 	work.done = work.of - #left
 	if #left > 0 then
-		C_Timer.After(0.5, function() settle(scan) end)
+		local progress = work
+		C_Timer.After(0.5, function() decode(progress, settle, scan) end)
 	else
 		if scan.n ~= scan.total or C_AuctionHouse.GetNumReplicateItems() ~= scan.total then
 			return endScan("failed", "Incomplete listing count")
@@ -441,7 +444,6 @@ end
 
 -- a slice of the listings each frame, READ ms of it
 local function read(scan, from, total)
-	if reading ~= scan then return end
 	local stop, last = debugprofilestop() + READ, from - 1
 	for i = from, total - 1 do
 		if debugprofilestop() > stop then break end
@@ -473,10 +475,27 @@ local function read(scan, from, total)
 		end
 	end
 	if last + 1 < total then
-		C_Timer.After(0, function() read(scan, last + 1, total) end)
+		local progress = work
+		C_Timer.After(0, function() decode(progress, read, scan, last + 1, total) end)
 	else
 		settle(scan)
 	end
+end
+
+local function receive()
+	local total = C_AuctionHouse.GetNumReplicateItems()
+	if not total or total < 1 then return endScan("failed", "No confirmed listings") end
+	local taken, bands = time(), {}
+	for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
+	local scan = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
+		items = {}, waiting = {}, versions = 1, total = total }
+	work.stage, work.done, work.of = 1, 0, total
+	-- Only local processing has a deadline. A silent send still owns the queue.
+	local progress = work
+	C_Timer.After(COOLDOWN, function()
+		if work == progress then endScan("failed", "Incomplete scan") end
+	end)
+	read(scan, 0, total)
 end
 
 -- A failed conversion leaves every original payload intact. A scan that
@@ -520,7 +539,7 @@ end
 WC.KeptEvents("Market/Market", { "PLAYER_LOGIN", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" }, function(_, event)
 	if event == "PLAYER_LOGIN" then compact()
 	elseif event == "AUCTION_HOUSE_SHOW" then
-		if asked or reading then endScan("interrupted", "House changed") end
+		if work then endScan("interrupted", "House changed") end
 		house = WC.House.Here()
 		local map = C_Map.GetBestMapForUnit("player")
 		local pos = map and C_Map.GetPlayerMapPosition(map, "player")
@@ -530,27 +549,12 @@ WC.KeptEvents("Market/Market", { "PLAYER_LOGIN", "AUCTION_HOUSE_SHOW", "AUCTION_
 		end
 		WC.Style.RedrawHeadIndicators()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
-		if asked or reading then endScan("interrupted", "House closed during scan") end
+		if work then endScan("interrupted", "House closed during scan") end
 		house = nil
 		WC.Style.RedrawHeadIndicators()
-	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
-		if not market.queue.Done(asked, event) then return end
+	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and work and market.queue.Done(work, event) then
+		decode(work, receive)
 		market.queue.Pump()
-		local total = C_AuctionHouse.GetNumReplicateItems()
-		if not total or total < 1 then return endScan("failed", "No confirmed listings") end
-		asked = nil
-		local taken = time()
-		local bands = {}
-		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
-		reading = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
-			items = {}, waiting = {}, versions = 1, total = total }
-		-- Local decoding may be waiting on item data when the next scan becomes available.
-		work = { stage = 1, done = 0, of = total }
-		local progress = work
-		C_Timer.After(COOLDOWN, function()
-			if work == progress then endScan("failed", "Incomplete scan") end
-		end)
-		read(reading, 0, total)
 	end
 end)
 
@@ -667,7 +671,7 @@ local function auctionRule()
 end
 
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "4cb9c397493a7362fe37618f5501b84d9e47824312ce00257204dac9d305668d"
+local CATALOGUE_FORMAT = "0fc03adda9f54a4ceb394339ca71d96e942416889a85427868675987c4e87de5"
 WC.Market = {
 	OnOwnTrades = function(fn) ownTrades = fn end,
 	MIN_DAYS = 1,
@@ -683,7 +687,7 @@ WC.Market = {
 	CanScan = function()
 		if not house then return false, "Not here" end
 		if InCombatLockdown() then return false, "Combat" end
-		if reading or asked then return false, "Reading" end
+		if work then return false, "Reading" end
 		local wait = math.ceil(WC.Market.ScanWait())
 		if wait > 0 then return false, ("Wait %d:%02d"):format(math.floor(wait / 60), wait % 60) end
 		return true
@@ -693,12 +697,12 @@ WC.Market = {
 		if not pressing() then return nil, "Press" end
 		local ok, why = WC.Market.CanScan()
 		if not ok then return nil, why end
-		asked = {}
-		market.queue.Add("scan", asked, function(ah)
+		work = {}
+		market.queue.Add("scan", work, function(ah)
 			WowCompanionMarketDB.scanAsked = time()
 			ah.ReplicateItems()
 		end, function(err) endScan("failed", err) end)
-		if outcome and outcome.state == "failed" and not (asked or reading) then return nil, outcome.reason end
+		if not work and outcome.state == "failed" then return nil, outcome.reason end
 		return true
 	end,
 	-- seconds until the server allows the next scan (0: now)
@@ -708,13 +712,14 @@ WC.Market = {
 	end,
 	-- A queued scan has not yet used the account cooldown.
 	ScanState = function()
-		if asked then return { state = market.queue.Out("scan") and "requested" or "queued", house = house } end
-		if work then return { state = ({ "receiving", "resolving", "validating" })[work.stage], house = house } end
-		return outcome
+		if not work then return outcome end
+		local state = ({ "receiving", "resolving", "validating" })[work.stage]
+		return { state = state or (market.queue.Out("scan") and "requested" or "queued"), house = house }
 	end,
 	Reading = function()
-		if reading then return work.done, work.of, work.stage, 3 end
-		if asked then return 0, nil end
+		if not work then return end
+		if not work.stage then return 0, nil end
+		return work.done, work.of, work.stage, 3
 	end,
 	Home = function() return UnitFactionGroup("player") end,
 	Neutral = function() return "Neutral" end,

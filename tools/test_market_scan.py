@@ -151,6 +151,25 @@ scan(NOW + 3600, 500)
 FIRE("AUCTION_HOUSE_CLOSED")
 frames()
 assert(M.ScanState().state == "interrupted" and M.Latest("Horde") == prior)
+FIRE("AUCTION_HOUSE_SHOW")
+request({{1, 1, 100}})
+local count = C_AuctionHouse.GetNumReplicateItems
+C_AuctionHouse.GetNumReplicateItems = function() error("count unavailable") end
+FIRE("REPLICATE_ITEM_LIST_UPDATE")
+C_AuctionHouse.GetNumReplicateItems = count
+failed()
+assert(not M.CanScan() and M.ScanWait() > 0)
+NOW = NOW + M.ScanWait()
+TIMEOUT()
+FIRE("REPLICATE_ITEM_LIST_UPDATE")
+failed()
+assert(M.CanScan() and M.Scan())
+NOW = NOW + 3600
+TIMEOUT()
+assert(M.ScanState().state == "requested" and not M.CanScan())
+FIRE("REPLICATE_ITEM_LIST_UPDATE")
+frames()
+assert(M.ScanState().state == "published" and M.Latest("Horde").taken == NOW)
 return out
 """
 
