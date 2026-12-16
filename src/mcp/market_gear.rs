@@ -758,6 +758,7 @@ fn read_api_snap(house: &str, house_id: u32, taken: u64, path: &Path) -> io::Res
         ));
     }
     let mut items: BTreeMap<u32, ListingSummary> = BTreeMap::new();
+    let mut seen_auctions: BTreeSet<u64> = BTreeSet::new();
     let mut line_no = 1usize;
     loop {
         line.clear();
@@ -768,7 +769,7 @@ fn read_api_snap(house: &str, house_id: u32, taken: u64, path: &Path) -> io::Res
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() { continue }
         let mut cols = trimmed.split('\t');
-        let (Some(_auction_id), Some(item_str), Some(bonuses), Some(units_str), Some(each_str)) =
+        let (Some(auction_id_str), Some(item_str), Some(bonuses), Some(units_str), Some(each_str)) =
             (cols.next(), cols.next(), cols.next(), cols.next(), cols.next())
         else {
             return Err(io::Error::new(
@@ -776,6 +777,15 @@ fn read_api_snap(house: &str, house_id: u32, taken: u64, path: &Path) -> io::Res
                 format!("malformed snapshot row at {}:{}", path.display(), line_no),
             ));
         };
+        let auction_id = auction_id_str.parse::<u64>().map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("bad auction ID at {}:{}", path.display(), line_no))
+        })?;
+        if !seen_auctions.insert(auction_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("duplicate auction ID {auction_id} at {}:{}", path.display(), line_no),
+            ));
+        }
         let item_id = item_str.parse::<u32>().map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidData, format!("bad item ID at {}:{}", path.display(), line_no))
         })?;
@@ -797,6 +807,20 @@ fn read_api_snap(house: &str, house_id: u32, taken: u64, path: &Path) -> io::Res
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LuaScanObservation {
+    unlinked: usize,
+    /// Per-item decoded listings: `(count, total_buyout, band, bonus)`.
+    rows: BTreeMap<u32, Vec<(u64, u64, String, String)>>,
+}
+
+struct SeenLuaScan {
+    taken: u64,
+    house: String,
+    raw: String,
+    decoded: Option<LuaScanObservation>,
+}
+
 fn latest_lua_scan_header(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<Option<(u64, String, PathBuf)>> {
     let dir = base.join("market");
     let entries = match fs::read_dir(&dir) {
@@ -815,7 +839,7 @@ fn latest_lua_scan_header(base: &Path, house: &str, as_of: Option<u64>) -> io::R
     }
     files.sort();
     let mut best: Option<(u64, String, PathBuf)> = None;
-    let mut seen_ids: BTreeMap<String, (u64, String, PathBuf)> = BTreeMap::new();
+    let mut seen_ids: BTreeMap<String, SeenLuaScan> = BTreeMap::new();
     for path in files {
         let text = savedvars::read(&path)?;
         savedvars::assignments(&text, |name, db| {
@@ -848,16 +872,37 @@ fn latest_lua_scan_header(base: &Path, house: &str, as_of: Option<u64>) -> io::R
                         }
                         _ => savedvars::skip_value(v),
                     })?;
+                    let raw_scan = &scan_src[..scan_src.len() - after.len()];
                     if scan_house.is_empty() && !id.is_empty() {
                         scan_house = id.split('@').next().unwrap_or("").split_whitespace().last().unwrap_or("").to_owned();
                     }
                     if !id.is_empty() && as_of.is_none_or(|cap| taken <= cap) {
-                        if let Some((prev_taken, prev_house, _)) = seen_ids.get(&id) {
-                            if *prev_taken != taken || !prev_house.eq_ignore_ascii_case(&scan_house) {
+                        if let Some(prev) = seen_ids.get_mut(&id) {
+                            if prev.taken != taken || !prev.house.eq_ignore_ascii_case(&scan_house) {
                                 return Err(format!("conflicting market scan {id}"));
                             }
+                            if prev.raw != raw_scan {
+                                if prev.decoded.is_none() {
+                                    prev.decoded = Some(
+                                        decode_lua_scan_source(&prev.raw, &id).map_err(|e| e.to_string())?,
+                                    );
+                                }
+                                let current =
+                                    decode_lua_scan_source(raw_scan, &id).map_err(|e| e.to_string())?;
+                                if prev.decoded.as_ref() != Some(&current) {
+                                    return Err(format!("conflicting market scan {id}"));
+                                }
+                            }
                         } else {
-                            seen_ids.insert(id.clone(), (taken, scan_house.clone(), path.clone()));
+                            seen_ids.insert(
+                                id.clone(),
+                                SeenLuaScan {
+                                    taken,
+                                    house: scan_house.clone(),
+                                    raw: raw_scan.to_owned(),
+                                    decoded: None,
+                                },
+                            );
                         }
                     }
                     if scan_house.eq_ignore_ascii_case(house)
@@ -916,11 +961,11 @@ fn decode_market_page(encoded: &str) -> io::Result<String> {
     Ok(out)
 }
 
-fn record_lua_item_rows(item_id: u32, raw: &str, items: &mut BTreeMap<u32, ListingSummary>) -> io::Result<usize> {
+fn parse_lua_item_rows(item_id: u32, raw: &str) -> io::Result<Vec<(u64, u64, String, String)>> {
     if raw.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("empty market listing row for item {item_id}")));
     }
-    let mut rows = 0usize;
+    let mut out = Vec::new();
     for listing in raw.split(';') {
         let mut fields = listing.split(',');
         let (Some(count_str), Some(buyout_str)) = (fields.next(), fields.next()) else {
@@ -929,24 +974,115 @@ fn record_lua_item_rows(item_id: u32, raw: &str, items: &mut BTreeMap<u32, Listi
                 format!("malformed market listing for item {item_id}: {listing:?}"),
             ));
         };
-        let _band = fields.next();
-        let bonus = fields.next().unwrap_or("");
+        let band = fields.next().unwrap_or("").to_owned();
+        let bonus = fields.next().unwrap_or("").to_owned();
         let count = count_str.parse::<u64>().map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidData, format!("invalid listing count for item {item_id}: {count_str:?}"))
         })?;
         let total_buyout = buyout_str.parse::<u64>().map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidData, format!("invalid listing buyout for item {item_id}: {buyout_str:?}"))
         })?;
-        rows += 1;
-        if count > 0 && total_buyout > 0 {
-            // In Market's game scan rows, `buyout` is the whole listing's total (`agent/money.md`).
-            let each = total_buyout / count;
-            if each > 0 {
-                items.entry(item_id).or_default().record(each, count, bonus);
+        out.push((count, total_buyout, band, bonus));
+    }
+    Ok(out)
+}
+
+fn decode_lua_scan_value(scan: &Lua, target_id: &str) -> io::Result<LuaScanObservation> {
+    let items_tbl = scan.get("items")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing items table"))?;
+    let has_unlinked = scan.get("unlinked").is_some();
+    let has_pages = items_tbl.get("pages").is_some() || items_tbl.get("directory").is_some();
+    let mut rows_by_item: BTreeMap<u32, Vec<(u64, u64, String, String)>> = BTreeMap::new();
+    let mut seen_ids = BTreeSet::new();
+    let mut total_listings = 0usize;
+    let mut unlinked = 0usize;
+
+    let mut ingest = |id: u32, raw: &str| -> io::Result<()> {
+        if id == 0 && has_unlinked {
+            unlinked += raw.split(';').count();
+            return Ok(());
+        }
+        if id == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market item ID 0"));
+        }
+        if !seen_ids.insert(id) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("duplicate market item ID {id}")));
+        }
+        let parsed = parse_lua_item_rows(id, raw)?;
+        total_listings += parsed.len();
+        rows_by_item.insert(id, parsed);
+        Ok(())
+    };
+
+    if has_pages {
+        let (Some(pages), Some(directory)) = (items_tbl.get("pages"), items_tbl.get("directory")) else {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "paged market scan missing pages or directory"));
+        };
+        let page_entries = pages.entries();
+        let dir_entries = directory.entries();
+        if page_entries.len() != dir_entries.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("mismatched market page/directory count ({} vs {})", page_entries.len(), dir_entries.len()),
+            ));
+        }
+        for ((_, page_val), (_, dir_val)) in page_entries.iter().zip(dir_entries.iter()) {
+            let page_text = decode_market_page(&page_val.text())?;
+            let dir_text = decode_market_page(&dir_val.text())?;
+            let rows: Vec<&str> = page_text.lines().collect();
+            let keys: Vec<&str> = if dir_text.is_empty() { Vec::new() } else { dir_text.split(',').collect() };
+            if rows.len() != keys.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("mismatched market page row/directory length ({} vs {})", rows.len(), keys.len()),
+                ));
+            }
+            for (row, key) in rows.into_iter().zip(keys.into_iter()) {
+                let Some((name, raw)) = row.split_once('\t') else {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed market page row (missing tab)"));
+                };
+                if name != key {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market page directory"));
+                }
+                let id = name.parse::<u32>().map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("invalid market item ID {name:?}"))
+                })?;
+                ingest(id, raw)?;
             }
         }
+    } else {
+        for (k, v) in items_tbl.entries() {
+            let id = match k {
+                Some(Lua::Number(n)) if *n >= 0.0 && n.fract() == 0.0 => *n as u32,
+                Some(Lua::Text(s)) => s.parse::<u32>().map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("invalid market item ID {s:?}"))
+                })?,
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market item key")),
+            };
+            ingest(id, &v.text())?;
+        }
     }
-    Ok(rows)
+    if has_pages || scan.get("n").is_some() {
+        let expected = scan.get("n").and_then(Lua::number).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("incomplete market scan {target_id}: missing listing count n"))
+        })?;
+        if expected.fract() != 0.0 || expected < 0.0 || (total_listings + unlinked) != expected as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "incomplete market scan {target_id}: decoded {} listings + {} unlinked, expected {expected}",
+                    total_listings, unlinked
+                ),
+            ));
+        }
+    }
+    Ok(LuaScanObservation { unlinked, rows: rows_by_item })
+}
+
+fn decode_lua_scan_source(raw_scan: &str, target_id: &str) -> io::Result<LuaScanObservation> {
+    let (val, _) = Lua::parse(raw_scan)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("invalid market scan {target_id}: {e}")))?;
+    decode_lua_scan_value(&val, target_id)
 }
 
 fn read_lua_scan(house: &str, target_id: &str, path: &Path) -> io::Result<MarketScan> {
@@ -960,90 +1096,17 @@ fn read_lua_scan(house: &str, target_id: &str, path: &Path) -> io::Result<Market
             continue;
         }
         let taken = scan.get("taken").and_then(Lua::number).unwrap_or(0.0) as u64;
-        let items_tbl = scan.get("items")
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing items table"))?;
-        let has_unlinked = scan.get("unlinked").is_some();
-        let has_pages = items_tbl.get("pages").is_some() || items_tbl.get("directory").is_some();
-        let mut items = BTreeMap::new();
-        let mut seen_ids = BTreeSet::new();
-        let mut total_listings = 0usize;
-        let mut unlinked = 0usize;
-
-        let mut ingest = |id: u32, raw: &str| -> io::Result<()> {
-            if id == 0 && has_unlinked {
-                unlinked += raw.split(';').count();
-                return Ok(());
-            }
-            if id == 0 {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market item ID 0"));
-            }
-            if !seen_ids.insert(id) {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("duplicate market item ID {id}")));
-            }
-            total_listings += record_lua_item_rows(id, raw, &mut items)?;
-            Ok(())
-        };
-
-        if has_pages {
-            let (Some(pages), Some(directory)) = (items_tbl.get("pages"), items_tbl.get("directory")) else {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "paged market scan missing pages or directory"));
-            };
-            let page_entries = pages.entries();
-            let dir_entries = directory.entries();
-            if page_entries.len() != dir_entries.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("mismatched market page/directory count ({} vs {})", page_entries.len(), dir_entries.len()),
-                ));
-            }
-            for ((_, page_val), (_, dir_val)) in page_entries.iter().zip(dir_entries.iter()) {
-                let page_text = decode_market_page(&page_val.text())?;
-                let dir_text = decode_market_page(&dir_val.text())?;
-                let rows: Vec<&str> = page_text.lines().collect();
-                let keys: Vec<&str> = if dir_text.is_empty() { Vec::new() } else { dir_text.split(',').collect() };
-                if rows.len() != keys.len() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("mismatched market page row/directory length ({} vs {})", rows.len(), keys.len()),
-                    ));
-                }
-                for (row, key) in rows.into_iter().zip(keys.into_iter()) {
-                    let Some((name, raw)) = row.split_once('\t') else {
-                        return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed market page row (missing tab)"));
-                    };
-                    if name != key {
-                        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market page directory"));
+        let obs = decode_lua_scan_value(scan, target_id)?;
+        let mut items: BTreeMap<u32, ListingSummary> = BTreeMap::new();
+        for (item_id, listings) in obs.rows {
+            for (count, total_buyout, _, bonus) in listings {
+                if count > 0 && total_buyout > 0 {
+                    // In Market's game scan rows, `buyout` is the whole listing's total (`agent/money.md`).
+                    let each = total_buyout / count;
+                    if each > 0 {
+                        items.entry(item_id).or_default().record(each, count, &bonus);
                     }
-                    let id = name.parse::<u32>().map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidData, format!("invalid market item ID {name:?}"))
-                    })?;
-                    ingest(id, raw)?;
                 }
-            }
-        } else {
-            for (k, v) in items_tbl.entries() {
-                let id = match k {
-                    Some(Lua::Number(n)) if *n >= 0.0 && n.fract() == 0.0 => *n as u32,
-                    Some(Lua::Text(s)) => s.parse::<u32>().map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidData, format!("invalid market item ID {s:?}"))
-                    })?,
-                    _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market item key")),
-                };
-                ingest(id, &v.text())?;
-            }
-        }
-        if has_pages || scan.get("n").is_some() {
-            let expected = scan.get("n").and_then(Lua::number).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("incomplete market scan {target_id}: missing listing count n"))
-            })?;
-            if expected.fract() != 0.0 || expected < 0.0 || (total_listings + unlinked) != expected as usize {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "incomplete market scan {target_id}: decoded {} listings + {} unlinked, expected {expected}",
-                        total_listings, unlinked
-                    ),
-                ));
             }
         }
         return Ok(MarketScan {
@@ -1146,36 +1209,52 @@ fn classify_ah_gear(item: &ItemFact, character: &CharacterExport, needs_dw_verif
     }
 
     // Skill requirement (`ItemSparse.RequiredSkill` / `RequiredSkillRank`).
-    if let Some(req_skill) = item.skill
-        && req_skill != 0
-    {
-        let req_rank = item.skill_rank.unwrap_or(1);
-        if is_exported_profession(req_skill) {
-            match &character.skills {
-                SkillsState::Complete(map) => {
-                    if map.get(&req_skill).copied().unwrap_or(0) < req_rank {
-                        return Eligibility::Ineligible;
+    // Check known facts independently of missing ones: a known disqualifying rank excludes
+    // the item even in a partial export, and a missing required rank never defaults to 1.
+    match item.skill {
+        None => unverified.push("skill requirement unknown".into()),
+        Some(0) => {}
+        Some(req_skill) => {
+            let char_rank = match &character.skills {
+                SkillsState::Complete(map) | SkillsState::Unknown { known: map, .. } => {
+                    map.get(&req_skill).copied()
+                }
+            };
+            if char_rank.is_none()
+                && is_exported_profession(req_skill)
+                && matches!(&character.skills, SkillsState::Complete(_))
+            {
+                return Eligibility::Ineligible;
+            }
+            match item.skill_rank {
+                Some(req_rank) => {
+                    if let Some(rank) = char_rank {
+                        if rank < req_rank {
+                            return Eligibility::Ineligible;
+                        }
+                    } else if is_exported_profession(req_skill) {
+                        if let SkillsState::Unknown { reason, .. } = &character.skills {
+                            unverified.push(format!("req skill {req_skill} ({req_rank}; skills unknown: {reason})"));
+                        }
+                    } else {
+                        unverified.push(format!("req skill {req_skill} ({req_rank}; not in export)"));
                     }
                 }
-                SkillsState::Unknown { known, reason } => {
-                    if known.get(&req_skill).copied().unwrap_or(0) < req_rank {
-                        unverified.push(format!("req skill {req_skill} ({req_rank}; skills unknown: {reason})"));
-                    }
+                None => {
+                    unverified.push(format!("req skill {req_skill} (required rank unknown)"));
                 }
             }
-        } else {
-            unverified.push(format!("req skill {req_skill} ({req_rank}; not in export)"));
         }
     }
 
     // Reputation requirement (`ItemSparse.MinFactionID` / `MinReputation`) is not exported.
-    if let Some(fac) = item.min_faction
-        && fac != 0
-    {
-        unverified.push(format!(
-            "req faction {fac} rep {} (reputation not in export)",
-            item.min_reputation.unwrap_or(0)
-        ));
+    match item.min_faction {
+        None => unverified.push("reputation requirement unknown".into()),
+        Some(0) => {}
+        Some(fac) => {
+            let rep = item.min_reputation.map_or_else(|| "unknown".into(), |r| r.to_string());
+            unverified.push(format!("req faction {fac} rep {rep} (reputation not in export)"));
+        }
     }
 
     if unverified.is_empty() {
@@ -1776,6 +1855,44 @@ faction: Horde
         assert_eq!(inventory_slots(13, None), &[(SlotGroup::MainHand, false), (SlotGroup::OffHand, true)]);
         let dagger = sample_item(91007, "Synthetic Dagger", 3, 55, 50, 13, 2, 15);
         assert!(matches!(classify_ah_gear(&dagger, &ch, true), Eligibility::Unverified(_)));
+
+        // Missing required skill rank MUST NOT default to 1 (known rank 210 cannot verify unknown req rank).
+        let mut missing_rank = sample_item(91008, "Unknown Rank Gloves", 3, 55, 50, 10, 4, 2);
+        missing_rank.skill = Some(165);
+        missing_rank.skill_rank = None;
+        match classify_ah_gear(&missing_rank, &complete_ch, false) {
+            Eligibility::Unverified(reasons) => {
+                assert!(reasons.iter().any(|r| r.contains("req skill 165") && r.contains("required rank unknown")), "{reasons:?}");
+            }
+            other => panic!("expected Unverified for missing required skill rank, got {other:?}"),
+        }
+        // Complete export lacking the required skill is still Ineligible even when required rank is unknown.
+        missing_rank.skill = Some(202);
+        assert_eq!(classify_ah_gear(&missing_rank, &complete_ch, false), Eligibility::Ineligible);
+
+        // Partial skills export: a known rank (210) below required (225) MUST be excluded as Ineligible,
+        // while a known rank (210) meeting required (200) is Verified, and an absent profession stays Unverified.
+        let partial = "\
+== character ==
+name: Partial
+level: 58
+class: Druid (11)
+faction: Alliance
+dual wield: no
+== equipped ==
+== skills ==
+-- incomplete: some skills were not read
+Leatherworking (165) 210/300
+";
+        let partial_ch = parse_character_export(partial, "partial.txt".into()).unwrap();
+        assert!(matches!(partial_ch.skills, SkillsState::Unknown { .. }));
+        let mut lw_high = sample_item(91009, "High LW Gloves", 3, 55, 50, 10, 4, 2);
+        lw_high.skill = Some(165);
+        lw_high.skill_rank = Some(225);
+        assert_eq!(classify_ah_gear(&lw_high, &partial_ch, false), Eligibility::Ineligible);
+        lw_high.skill_rank = Some(200);
+        assert_eq!(classify_ah_gear(&lw_high, &partial_ch, false), Eligibility::Verified);
+        assert!(matches!(classify_ah_gear(&eng_trinket, &partial_ch, false), Eligibility::Unverified(_)));
     }
 
     #[test]
@@ -1919,13 +2036,54 @@ faction: Horde
         let err = load_newest_scan(&dir, "Horde", None).unwrap_err();
         assert!(err.to_string().contains("duplicate market item ID"), "{err}");
 
-        // Conflicting scan ID across files MUST fail!
+        // Conflicting scan ID across files with differing headers MUST fail!
         fs::write(
             dir.join("market/2600.lua"),
             "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@1500\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 1501,\n[\"items\"] = {},\n},\n},\n}\n",
         ).unwrap();
         let err = load_newest_scan(&dir, "Horde", None).unwrap_err();
         assert!(err.to_string().contains("conflicting market scan"), "{err}");
+
+        // Equal-header archives with conflicting prices for the same scan ID MUST fail!
+        let _ = fs::remove_file(dir.join("market/2500.lua"));
+        let _ = fs::remove_file(dir.join("market/2600.lua"));
+        fs::write(
+            dir.join("market/90.lua"),
+            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"items\"] = {\n[2246] = \"1,100,2\",\n},\n},\n},\n}\n",
+        ).unwrap();
+        fs::write(
+            dir.join("market/91.lua"),
+            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"items\"] = {\n[2246] = \"1,200,2\",\n},\n},\n},\n}\n",
+        ).unwrap();
+        let err = load_newest_scan(&dir, "Horde", Some(100)).unwrap_err();
+        assert!(err.to_string().contains("conflicting market scan Horde@90"), "{err}");
+
+        // Equal-header archives with identical observations (even paged vs unpaged) MUST pass!
+        let page90 = encode_b64_zlib("2246\t1,100,2\n");
+        let dir90 = encode_b64_zlib("2246");
+        fs::write(
+            dir.join("market/91.lua"),
+            format!(
+                "WowCompanionMarketDB = {{\n[\"scans\"] = {{\n{{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"items\"] = {{\n[\"pages\"] = {{\"{page90}\"}},\n[\"directory\"] = {{\"{dir90}\"}},\n}},\n}},\n}},\n}}\n"
+            ),
+        ).unwrap();
+        let ok90 = load_newest_scan(&dir, "Horde", Some(100)).unwrap();
+        assert_eq!(ok90.id, "Horde@90");
+        assert_eq!(ok90.items[&2246].lowest_buyout, 100);
+        let _ = fs::remove_file(dir.join("market/90.lua"));
+        let _ = fs::remove_file(dir.join("market/91.lua"));
+
+        // Duplicate auction ID in API snapshot MUST fail!
+        let dup_snap = dir.join("api/snap/114/2100.tsv.gz");
+        {
+            let mut gz = GzEncoder::new(fs::File::create(&dup_snap).unwrap(), Compression::fast());
+            writeln!(gz, "before\t2000").unwrap();
+            writeln!(gz, "77\t2246\t\t1\t100\tLONG").unwrap();
+            writeln!(gz, "77\t2246\t\t1\t200\tLONG").unwrap();
+            gz.finish().unwrap();
+        }
+        let err = load_newest_scan(&dir, "Horde", None).unwrap_err();
+        assert!(err.to_string().contains("duplicate auction ID 77"), "{err}");
 
         let _ = fs::remove_dir_all(&dir);
     }

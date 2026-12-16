@@ -10,6 +10,7 @@ character's own.
 import collections
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
@@ -133,6 +134,40 @@ check(farm.where([(2437, 1, 1)], maps) is None, "an instance's map is no farm")
 
 v = sorted(farm.vendors(pack))
 check(v == [(1, 100, 0), (1, 101, 3)], "coin-only sources and stock: %r" % v)
+
+# Actual Export.lua format (stable numeric SkillLine IDs, locale-independent labels):
+# gathering skills must be read from == skills == and feed worth().
+old_home = game.HOME
+with tempfile.TemporaryDirectory() as tmp:
+    game.HOME = tmp
+    export_text = (
+        "-- WowCompanion context, 2026-01-15 12:00:00\n"
+        "== character ==\n"
+        "name: Gatherer\n"
+        "level: 50\n"
+        "class: Druid (11)\n"
+        "faction: Horde\n"
+        "== equipped ==\n"
+        "16 main hand: Some Pick (186) 1/1\n"
+        "== skills ==\n"
+        "-- professions and secondary skills, rank / max\n"
+        "Mining (186) 42/75\n"
+        "Kraeuterkunde (182) 150/150\n"
+        "Skinning (393) 225/225\n"
+        "== quest log ==\n"
+    )
+    with open(os.path.join(tmp, "character.txt"), "w", encoding="utf-8") as fh:
+        fh.write(export_text)
+    got_exports = farm.exports()
+game.HOME = old_home
+check("gatherer" in got_exports, "export parsed: %r" % got_exports)
+parsed_skills = got_exports["gatherer"][5]
+check(parsed_skills == {"mine": 42, "herb": 150, "skin": 225},
+      "gathering skill IDs parsed from Export.lua format: %r" % parsed_skills)
+g_total, g_parts, _, g_missing = farm.worth(p, Values(), parsed_skills)
+check(not g_missing and set(g_parts) == {"drop", "mine", "herb", "skin"}
+      and abs(g_total - (each + 55 + 12.5 + 150)) < 1e-9,
+      "parsed Export.lua gathering skills feed worth(): %r %r" % (g_total, g_parts))
 
 if problems:
     print("farm: %d problems" % len(problems))

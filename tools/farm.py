@@ -26,6 +26,7 @@ CRITTER = 8       # the game's CreatureType for critters
 ZONE = "3"        # the game's UiMap type of a zone (an instance's map is another)
 SORTS = ("per_kill", "corpses")
 GATHERS = {"skin": "Skinning", "herb": "Herbalism", "mine": "Mining"}
+GATHER_SKILL_IDS = {393: "skin", 182: "herb", 186: "mine"}  # Forever SkillLine.ID: Skinning, Herbalism, Mining
 NORMAL = ("normal", 0)  # EG's classification: the creatures dataset's word, the details' number
 
 
@@ -296,8 +297,20 @@ def exports():
         at = time.mktime(time.strptime(at.group(1), "%Y-%m-%d %H:%M:%S")) if at else os.path.getmtime(path)
         side = re.search(r"^faction: (\w+)", text, re.M)
         cls = re.search(r"^class: (.+)$", text, re.M)
-        skills = {k: int(hit[1]) for k, profession in GATHERS.items()
-                  if (hit := re.search(rf"^{profession} (\d+)/", text, re.M))}
+        skills = {}
+        in_skills = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("== ") and stripped.endswith(" =="):
+                in_skills = stripped == "== skills =="
+                continue
+            if not in_skills or stripped.startswith("--"):
+                continue
+            hit = re.search(r"\((\d+)\)\s+(\d+)/", stripped)
+            if hit:
+                method = GATHER_SKILL_IDS.get(int(hit.group(1)))
+                if method:
+                    skills[method] = int(hit.group(2))
         got = (at, name.group(1).strip(), int(level.group(1)), cls.group(1).strip() if cls else "?",
                side and side.group(1), skills, os.path.basename(path))
         key = got[1].split()[0].lower()
