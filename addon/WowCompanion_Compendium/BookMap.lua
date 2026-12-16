@@ -674,7 +674,7 @@ Store.registerLoader("map", {
 })
 
 Layers.onMapUpdate(function(old, view, changed, nextPass, accepted)
-	if nextPass or not accepted then Map.refresh = true end
+	if nextPass or not accepted then Map.refresh = true; Store.viewport() end
 	if old and view and E.fused == old then
 		E.fused, E.drawn = view, view.outline or view.shape
 		if changed then Map.layShapes(true) end
@@ -869,6 +869,7 @@ function Map.drawFog()
 		L.map, L.stamp, L.kb, L.c0, L.c1, L.r0, L.r1 = map, stamp, kb, C0, C1, R0, R1
 		local x = { m = m, clear = C.Clear(map), cw = cw, ch = ch, CW = f.CW, CH = f.CH, n = 0, left = {}, at = 1 }
 		Map.fogCtx = x
+		Store.viewport()
 		local mid = math.floor((r0 + r1) / 2)
 		for k = 0, 2 * (r1 - r0) do
 			local row = k % 2 == 0 and mid + k / 2 or mid - (k + 1) / 2
@@ -1232,7 +1233,7 @@ function Map.drawnFor(e, map) return E.sub and E.sub.e == e and E.sub.map == map
 function Map.stops() return Map.mapSet end
 function Map.chosen() return Map.mapChosen end
 function Map.ground() return Map.mapGround end
-function Map.markRefresh() Map.refresh = true end
+function Map.markRefresh() Map.refresh = true; Store.viewport() end
 function Map.clearFog() Map.fogMap = nil; Map.drawFog() end
 function Map.stopPointer() if Map.mini then MP.stop(Map.mini) end end
 function Map.follow() E.follow() end

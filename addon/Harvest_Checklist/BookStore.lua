@@ -109,8 +109,9 @@ function Store.visits(e,map)
 	local inst,top,left = R.MapOrigin(map)
 	return T.Visits(claim,map,inst,top,left,C.Map(map))
 end
-Store.loading = Store.loading or { R = {} }
+Store.loading = Store.loading or { R = {}, work = {} }
 local L = Store.loading
+L.work = L.work or {}
 local readers = setmetatable({}, {__mode="k"})
 local current
 -- Synchronous model reads nest. Scheduled reads restore their owner on
@@ -1173,6 +1174,10 @@ function L.reader(key, definition)
 	reader.key = key
 	reader.order = STAGE_ORDER[key] or 99
 	table.sort(L.R, function(a, b) return (a.order or 99) < (b.order or 99) end)
+	wipe(L.work)
+	for i = 1, #L.R do
+		if L.R[i].work then L.work[#L.work + 1] = L.R[i] end
+	end
 end
 function Store.registerLoader(key, definition) return L.reader(key, definition) end
 function Store.journalProgress() return L.journal.progress() end
@@ -1217,7 +1222,7 @@ L.reader("model", { words = "Reading records",
 	forPlace = function(ent)
 		return C.JournalRestored() and ent.place.kind ~= "chart" and ent.place.kind ~= "map"
 	end,
-	pending = function(_, reader) return reader and Store.pending("model:" .. tostring(reader)) end,
+	pending = function(_, reader) return reader and Store.pending(reader.modelKey) end,
 	progress = function() return 0, 0 end })
 L.reader("index", { words = "Building the search",
 	forPlace = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) end,
@@ -1253,6 +1258,7 @@ L.reader("places", { words = "Finding where things stand",
 C.LoadLog.waits = C.LoadLog.waits or {}
 function Store.mount(notify,stage,foreground)
 	local W = {stage=stage,foreground=foreground,awaited={},revision=0}
+	W.modelKey = "model:" .. tostring(W)
 	function W.notify(kind,...)
 		if kind=="list" then W.revision = W.revision + 1 end
 		if notify then notify(kind,...) end
@@ -1978,15 +1984,29 @@ do
 	function Store.search()
 		if FX.eachSearch(function(s) return s.job and (s~=FX or visible(home)) end) then return search() end
 	end
-	Store.viewport = task("viewport",0,function()
-		if not visible() then return true end
-		Store.frameNo = WC.WorkStats.frames
+	local function hasViewportWork()
+		local work = L.work
 		for reader in pairs(readers) do
 			local top = reader.place
 			if reader.foreground and top then
-				for _,r in ipairs(L.R) do
+				for i = 1, #work do
+					if work[i].pending(top, reader) then return true end
+				end
+			end
+		end
+		return false
+	end
+	Store.viewport = task("viewport",0,function()
+		if not visible() then return true end
+		Store.frameNo = WC.WorkStats.frames
+		local work = L.work
+		for reader in pairs(readers) do
+			local top = reader.place
+			if reader.foreground and top then
+				for i = 1, #work do
 					if spent() then break end
-					if r.work and r.pending(top,reader) and r.work(top) then Store.dirty("list") end
+					local r = work[i]
+					if r.pending(top,reader) and r.work(top) then Store.dirty("list") end
 				end
 				reader.foreground()
 			end
@@ -2051,7 +2071,7 @@ do
 	function Store.wake()
 		if not C.Ready() then C.Read(); claimState() end
 		-- Journal publication can make a loader runnable inside the current slice.
-		if Store.finding() then Store.viewport() end
+		if hasViewportWork() then Store.viewport() end
 		Store.search()
 		currentMap()
 		if FX.searching() and not FX.isNamesDone() then index() end

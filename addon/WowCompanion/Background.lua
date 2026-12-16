@@ -9,6 +9,8 @@ local K = WC.Kept("Background")
 K.urgent, K.jobs, K.queued, K.moves = K.urgent or {turn=1}, K.jobs or {turn=1}, K.queued or {}, K.moves or {}
 K.combat = K.combat or {}
 K.first, K.firstSet = K.first or {}, K.firstSet or {}
+K.ready = K.ready or {[0]={},{},{},{}}
+K.deferred = K.deferred or {}
 -- K.jobsFirst: the draws ran first last time both wanted the frame: the jobs' turn now
 -- While a measured job is queued, count each runner frame once (K.watched, K.counts). Missed turns are
 -- named by the last callback's registration site, not charged the time between frames.
@@ -19,13 +21,21 @@ if not K.runner then
 	K.runner = CreateFrame("Frame")
 	K.runner:Hide()
 end
-local function wake()
-	if not K.runner:IsShown() then K.runner:Show() end
+local ready0, ready1, ready2, ready3, deferred = K.ready[0], K.ready[1], K.ready[2], K.ready[3], K.deferred
+local first, urgent, jobs = K.first, K.urgent, K.jobs
+local function hasWork()
+	return #first > 0 or #urgent > 0 or #jobs > 0
+		or ready0.head ~= nil or ready1.head ~= nil or ready2.head ~= nil
+		or ready3.head ~= nil or deferred.head ~= nil
 end
--- Consume even a burst of presses once, including when no work was pending.
-function WC.Input()
-	K.input = true
-	wake()
+local function noop() end
+local function markInput() K.input = true end
+-- Yield the next update only while work is already queued (never wake an idle runner
+-- or delay work newly scheduled by the input itself). Derived from the kept queues at load.
+WC.Input = hasWork() and markInput or noop
+local function wake()
+	WC.Input = markInput
+	K.runner:Show()
 end
 function WC.InputHandler(fn)
 	return function(...)
@@ -37,9 +47,10 @@ end
 function WC.RepeatInput(fn, held)
 	if held then
 		K.repeatInput = fn
-		wake()
+		K.runner:Show()
 	elseif K.repeatInput == fn then
 		K.repeatInput = nil
+		if not hasWork() then K.runner:Hide() end
 	end
 end
 local function problem(fn, err)
@@ -47,8 +58,6 @@ local function problem(fn, err)
 end
 -- Each resumable product is its own queue link. Relinking never discards
 -- a suspended stack. A nil tier parks the product until its input arrives.
-K.ready = K.ready or {[0]={},{},{},{}}
-K.deferred = K.deferred or {}
 K.stats = K.stats or {steps=0,overruns=0,maxMS=0,frames=0,maxAge=0}
 WC.WorkStats = K.stats
 local function unlink(n)
@@ -250,10 +259,10 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 		frame()
 		K.stats.active = nil
 	end
-	if not K.repeatInput and #K.first == 0 and #K.urgent == 0 and #K.jobs == 0
-		and not ready(3) and not K.deferred.head then
+	if not hasWork() then
 		K.jobsFirst = nil
-		self:Hide()
+		WC.Input = noop
+		if not K.repeatInput then self:Hide() end
 	end
 end)
 function WC.First(fn)

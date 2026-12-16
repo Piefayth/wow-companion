@@ -67,13 +67,13 @@ local function focusedRoot(w)
 	if p and p:IsShown() and WC.IsFocused(p) then return p end
 	if w and w:IsShown() and WC.IsFocused(w) then return w end
 end
-local function glyphAlpha()
+local function glyphAlpha(root)
 	if WC.Mouse() then return 0 end
-	local w = built()
-	return focusedRoot(w) and 1 or DIM
+	if root == nil then root = focusedRoot(built()) end
+	return root and 1 or DIM
 end
-local function paintGlyphs()
-	local a = glyphAlpha()
+local function paintGlyphs(root)
+	local a = glyphAlpha(root)
 	for _, g in ipairs(glyphs) do g:SetAlpha(a) end
 end
 
@@ -95,8 +95,8 @@ local function tabPage(w)
 	if frame then return frame, frame.pad end
 end
 
-local function page(w)
-	local root = focusedRoot(w)
+local function page(w, root)
+	if root == nil then root = focusedRoot(w) end
 	local pp = WC.WindowStore.PanelProvider()
 	if root and root ~= w and pp and pp.isOpen and pp.isOpen() and pp.page then
 		return pp.page()
@@ -109,12 +109,12 @@ local function repeats()
 	WC.RepeatInput(repeatHeld, K.scrolling or K.moving)
 end
 
-local function clearHeld(keepShoulder)
+local function clearHeld(keepShoulder, w)
 	if not keepShoulder then K.held, K.spoiled = nil, nil end
 	K.scrolling, K.moving, K.moveWait = nil, nil, nil
 	repeats()
 	K.armed, K.pendingPress = nil, nil
-	local w = built()
+	w = w or built()
 	if w then
 		local _, tpad = tabPage(w)
 		if tpad and tpad.cancelHold then tpad.cancelHold() end
@@ -317,7 +317,7 @@ local function secureClickBtn(name, clicks, fn)
 	else
 		b:RegisterForClicks("AnyDown")
 	end
-	WC.KeptHook(K, name .. "Click", b, "OnClick", WC.InputHandler(fn))
+	WC.KeptHook(K, name .. "Click", b, "OnClick", fn)
 	return b
 end
 
@@ -331,8 +331,9 @@ voice:On("TALK_UP", function() talkHeld = false end)
 -- In combat lockdown only the secure handler consumes either edge of the press.
 local function shoulderClick(key, dir)
 	return function(_, _, down)
+		WC.Input()
 		if InCombatLockdown() then return end
-		local w = built()
+		local w = WC.WindowStore.Built()
 		if down then
 			if not focusedRoot(w) then return end
 			K.held, K.spoiled = key, talkHeld or othersDown(key)
@@ -346,9 +347,11 @@ end
 
 local function dirHandler(dx, dy)
 	return function(_, _, down)
+		WC.Input()
 		local w = built()
-		if not focusedRoot(w) then
-			if not down then clearHeld() end
+		local root = focusedRoot(w)
+		if not root then
+			if not down then clearHeld(false, w) end
 			return
 		end
 		-- A press can change the page or open a menu before its release.
@@ -364,7 +367,7 @@ local function dirHandler(dx, dy)
 			elseif dx ~= 0 then WC.Drawer.Close() end
 			return
 		end
-		local _, pad = page(w)
+		local _, pad = page(w, root)
 		if not pad then return end
 		if pad.move then
 			K.moving, K.moveWait = { dx, dy }, MOVE_WAIT
@@ -391,7 +394,7 @@ end
 local function vertical(name, dy)
 	local b = _G[name] or CreateFrame("Button", name, UIParent)
 	b:RegisterForClicks("AnyDown", "AnyUp")
-	b:SetScript("OnClick", WC.InputHandler(dirHandler(0, dy)))
+	b:SetScript("OnClick", dirHandler(0, dy))
 end
 vertical("WCWinUp", -1)
 vertical("WCWinDown", 1)
@@ -445,20 +448,24 @@ WC.AfterCombat(function()
 	dirLeftBtn = secureClickBtn("WCWinLeft", "both", dirHandler(-1, 0))
 	dirRightBtn = secureClickBtn("WCWinRight", "both", dirHandler(1, 0))
 	backBtn = secureClickBtn("WCWinBack", "down", function(_, _, down)
+		WC.Input()
 		if not down then return end
 		local w = built()
-		if not focusedRoot(w) then return end
+		local root = focusedRoot(w)
+		if not root then return end
 		if WC.Drawer and WC.Drawer.Open() then return WC.Drawer.Back() end
-		local _, pad = page(w)
+		local _, pad = page(w, root)
 		if pad and pad.circle then return pad.circle() end
 		-- Standing term: Circle is always Back in combat; Minus tap closes the window.
 		if not WC.InCombat() and not InCombatLockdown() then WC.HidePanel(w) end
 	end)
 	squareBtn = secureClickBtn("WCWinSquare", "both", function(_, _, down)
+		WC.Input()
 		local w = built()
-		if not focusedRoot(w) then return clearHeld() end
+		local root = focusedRoot(w)
+		if not root then return clearHeld(false, w) end
 		local menu = WC.Drawer and WC.Drawer.Open()
-		local _, pad = page(w)
+		local _, pad = page(w, root)
 		if not menu and pad and pad.squarePress then
 			return pad.squarePress(down)
 		end
@@ -469,8 +476,9 @@ WC.AfterCombat(function()
 		if pad and pad.square then pad.square() end
 	end)
 	triBtn = secureClickBtn("WCWinTriangle", "down", function(_, _, down)
+		WC.Input()
 		if not down then return end
-		local w = built()
+		local w = WC.WindowStore.Built()
 		if w then
 			local _, tpad = tabPage(w)
 			if tpad and tpad.cancelHold then tpad.cancelHold() end
@@ -478,7 +486,7 @@ WC.AfterCombat(function()
 		local root = focusedRoot(w)
 		if not root then return end
 		if WC.Drawer and WC.Drawer.Open() then return WC.Drawer.Close() end
-		local anchor, pad = page(w)
+		local anchor, pad = page(w, root)
 		if pad and pad.openMenu then return pad.openMenu() end
 		if pad and type(pad.menu) == "function" then
 			local list = pad.menu()
@@ -503,15 +511,16 @@ WC.AfterCombat(function()
 		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
 		K.pendingPress = nil
 		local w = built()
-		if not focusedRoot(w) then
-			clearHeld()
+		local root = focusedRoot(w)
+		if not root then
+			clearHeld(false, w)
 			return
 		end
 		local owner, crossDown, crossUp
 		if WC.Drawer and WC.Drawer.Open() then
 			owner, crossDown, crossUp = "menu", WC.Drawer.CrossDown, WC.Drawer.CrossUp
 		else
-			local _, pad = page(w)
+			local _, pad = page(w, root)
 			owner, crossDown, crossUp = pad, pad and pad.crossDown, pad and pad.crossUp
 		end
 		if down then
@@ -554,7 +563,7 @@ function WK.Menu()
 	local w = window()
 	if not w then return end
 	local root = focusedRoot(w) or w
-	local anchor, pad = page(w)
+	local anchor, pad = page(w, root)
 	if pad and pad.openMenu then return pad.openMenu() end
 	if pad and type(pad.menu) == "function" then
 		local list = pad.menu()
@@ -618,7 +627,7 @@ local function syncFocus(w)
 	WC.Input()
 	if prev and not InCombatLockdown() then ClearOverrideBindings(prev) end
 	validateBindings(root)
-	clearHeld(root ~= nil)
+	clearHeld(root ~= nil, w)
 	if prev and WC.Drawer and WC.Drawer.Open() and not WC.Mouse() then
 		WC.Drawer.Close()
 	end
@@ -626,7 +635,7 @@ local function syncFocus(w)
 	if root then aim(w, root) end
 	if w.placeRoom then w.placeRoom() end
 	if K.refreshLegend then K.refreshLegend() end
-	paintGlyphs()
+	paintGlyphs(root or false)
 	WC.FocusArt.Sync()
 end
 
@@ -637,14 +646,14 @@ end
 -- Secure glow scripts own combat transitions. Outside combat a binding
 -- change can displace an override without a change of focus.
 WC.KeptEvents("Window/Keys", "UPDATE_BINDINGS", function() validateBindings(focusedRoot(built())) end)
-WC.KeptEvents("Window/Mouse", {"GLOBAL_MOUSE_DOWN", "GLOBAL_MOUSE_UP"}, WC.Input)
+WC.KeptEvents("Window/Mouse", {"GLOBAL_MOUSE_DOWN", "GLOBAL_MOUSE_UP"}, function() WC.Input() end)
 repeatHeld = function(elapsed)
 	local w = built()
 	if not w then return clearHeld() end
 	local root = focusedRoot(w)
 	if root ~= K.focusedRoot then syncFocus(w) end
 	if root and not (WC.Drawer and WC.Drawer.Open()) then
-		local _, pad = page(w)
+		local _, pad = page(w, root)
 		if K.scrolling and pad and pad.scroll then
 			WC.Input()
 			pad.scroll(K.scrolling * SCROLL_SPEED * elapsed)
