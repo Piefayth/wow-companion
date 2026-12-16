@@ -80,6 +80,15 @@ in Python (tools/game.py).
 - **The player's presses** are errands (errands.md). Pass the following JSON fields to
   `errand_tool` with `action` set to `add` and a task `text`. Use real listing IDs and prices.
   Use `{"place":{"nearest":"auction"}}` for trades and `{"place":{"nearest":"mailbox"}}` for mail.
+  - Market handles one house request at a time. The player's hold takes the next
+    turn ahead of reads. Wait for Release. A sent trade may be answered after
+    closing. If it is still unanswered when the house reopens, check mail for
+    purchases, the bids list for bids and listings for posts or cancels before
+    asking the player to repeat it. Never count an unconfirmed trade as a success
+    or a refusal. A house error ends the current request. A silent request
+    can still block sends after the read caller stops waiting. Close and reopen
+    the house to recover. Avoid concurrent trading through other windows or
+    addons because the house does not identify which one sent a request.
   - A buy, `{"done":{"bought":{"item":13760,"count":5,"limit":310}}}`, caps average unit cost in copper per press. Buy only
     while the house's price is within it, else nothing and the step says why.
     Always give the limit for a trade.
@@ -87,12 +96,9 @@ in Python (tools/game.py).
     2 = 8 h (inferred), 3 = 24 h. It first checks what Blizzard's sell frame checks
     (the house takes the item; the game says whether it sells by quantity; units within
     `C_AuctionHouse.GetAvailablePostCount`; the deposit named and affordable; the
-    throttle ready) and sends nothing when one fails, saying which. The notice says the
-    deposit and the price against the cheapest other listing in a look under 3 minutes
-    old ("1s24c each, above the cheapest at 69c (x40)"); the step reads the listings as it is
-    selected, and its press posts against a look under 3 minutes old. A post is sent once and stays outstanding until the house answers or closes:
-    presses meanwhile send nothing. A warning from the house (the coming maintenance)
-    waits for the same press again.
+    throttle ready). The step reads listings on selection. A post uses a
+    complete look at most 60 seconds old and sends once. A warning from the
+    house requires the same press again.
   - A bid, `{"done":{"bid":{"auction":98765,"item":13760,"amount":300}}}`, names the listing and the
     amount. Its press shows the buyout price if the amount reaches it.
   - Cancelling is a cancel errand's own press (errands.md; no macro): it says the cost; the
@@ -102,7 +108,7 @@ in Python (tools/game.py).
     the returned posts, each recorded.
   - **The record of each post:** `post` lines with its number and `step` (sent, with
     the facts it was sent with; pressed; event: what the house, the throttle, UI errors
-    and system lines said; confirmed; then created, failed or closed), and a `posted`
+    and system lines said; confirmed; then created, failed, withdrawn or unknown), and a `posted`
     line per auction made. `WC.Trade.PostTrace()` reads the last post's lines.
 - **Items now, no press** (while the player's character has the house open):
   `game_read` with `mode:"look"` and `items:[13760,13932]` prints, a line each, `LOOK <house> <time> <id> (<name>) ...:

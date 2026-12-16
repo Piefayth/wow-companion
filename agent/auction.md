@@ -32,10 +32,12 @@ a Buy page, Buy's shelves and Find), one query at a time, and what they read is 
   A look is dropped once a purchase, post or cancel of ours changed that item's listings.
 - `game_read` with `mode:"look"` and `items` (1-12 IDs) has Market read those
   items at the house now and prints the same text for each when its read has ended, with why
-  first when it could not be read (the house closed, no answer in 5 s, the house's throttle
-  not ready for 10 s). The query is sent by Market's own file, never agent code: queued behind
-  any read of ours already out, and sent only while the house's message throttle is ready.
-  Several items are read one after another, a few seconds each. The player's character must
+  first when it could not be read (the house closed, no answer in 5 s,
+  or no dispatch within 10 s). These are caller deadlines. A timed-out
+  send still owns its reply. Market sends one request at a time, with player
+  holds ahead of waiting reads. A house error ends the current request.
+  If the house never answers, close and reopen it. Avoid using another auction
+  window or addon at the same time. Compatible replies carry no sender ID. The player's character must
   have the house open for a read.
 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post and cancel, each recorded,
@@ -49,8 +51,9 @@ mean of what one press buys) is checked against the house's quote at the press, 
 why. A commodity (leather, cloth, herbs) takes any quantity; any other item (gear, revealed writs)
 is one listing at a time, its cheapest buyout of every version, quoted by its own link. A post
 (length 1..3, 2 h/8 h/24 h) makes Blizzard's sell-frame checks first; its deposit and its price
-against the cheapest other listing are said; it is sent once and outstanding until the house
-answers or closes (trading.md); `game_read` with `mode:"look"` reads one item's listings now with no press.
+against the cheapest other listing are shown. Sent trades can still be answered
+while closed. Reopening ends unanswered trades as unknown. Check listings,
+bids or mail before repeating one (trading.md).
 A bid errand names one auction from a live look, e.g. `{"done":{"bid":{"auction":98765,"item":13760,"amount":310}}}`.
 Its press shows the exact bid or, when the amount reaches the buyout, the buyout price. A matching
 confirmed bid or a purchase of that auction within the amount completes it. The bids still open and their sum are `WC.Trade.OpenBids()` (from the record: a bid is over at a
