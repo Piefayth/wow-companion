@@ -23,7 +23,10 @@ WC = {
 	Module = function() return { On = function(_, _, fn) SCAN = fn end, Event = function(_, name, fn) EVENTS[name] = fn end } end,
 	Professions = function() return SKILLS, not PENDING end,
 	House = { Cut = function() return 0.05 end },
-	Use = function(cap) if cap == "price" then return { valuation = function(id) ASKED = ASKED + 1 return id * 10, "Horde" end } end end,
+	Use = function(cap) if cap == "price" then return { valuation = function(id, house)
+		-- no house named: Market values at the player's own (Price.lua: Mk.Home())
+		assert(house == nil, "Loot named a house: " .. tostring(house))
+		ASKED = ASKED + 1 return id * 10, "Horde" end } end end,
 	Has = function() return false end,
 }
 Harvest = { On = function() end, Model = { KEEP = 600 } }

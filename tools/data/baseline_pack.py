@@ -1,4 +1,8 @@
-"""Pack bare reference facts from the pinned, unpacked Forever release. Only local Book code runs."""
+"""Pack bare reference facts from the pinned, unpacked Forever release. Only local Book code runs.
+
+Only QuestieDB's own tables (the toc's baked Quest, Item, Npc and Object rows, its zone maps) are
+read: never support/Forever/DropTables/classicItemDrops.lua, whose tables were generated from a server
+emulator's database and from Wowhead (CLAUDE.md: no private-server code or data)."""
 import argparse
 from hashlib import sha256
 import sys
@@ -19,7 +23,7 @@ OUT = ADDON / "Compendium_Baseline"
 SOURCE = Path(tempfile.gettempdir()) / "tier3-baseline/QuestieDB-Forever/QuestieDB"
 VERSION = "1.1.14"
 COMMIT = "1fe38c78a2b4cebe09f8d8a0e50181f0d59681b3"
-PACKED = "2026-12-13"
+PACKED = "2026-12-15"
 
 
 def decode(data):
@@ -150,19 +154,6 @@ def maps(source):
     return used, zone, locations, trigger
 
 
-def drops(path):
-    out = defaultdict(set)
-    for line in path.read_text(encoding="utf-8").splitlines():
-        match = re.match(r"\s*\[(\d+)\] = ([\d.{]+)", line)
-        if match:
-            key, value = match.groups()
-            if value == "{":
-                item = int(key)
-            elif float(value) > 0:
-                out[item].add(int(key))
-    return out
-
-
 def write(name, text):
     (OUT / name).write_text(text, encoding="utf-8", newline="\n")
 
@@ -172,7 +163,6 @@ def pack(source):
     instances, zone, locations, trigger = maps(source)
     client = {int(line.partition("\t")[0]) for line in (ADDON / "WowCompanion_Items/Data.lua")
               .read_text(encoding="utf-8").splitlines() if line.partition("\t")[0].isdigit()}
-    extra = drops(source / "support/Forever/DropTables/classicItemDrops.lua")
     OUT.mkdir(exist_ok=True)
 
     starts, ends, loot = defaultdict(list), defaultdict(list), defaultdict(list)
@@ -195,9 +185,9 @@ def pack(source):
 
     def items():
         records = dict(rows("Item", 2, 3, 6, 14))
-        for key in client & (records.keys() | extra.keys()):
-            r = records.get(key, {})
-            mobs = set(r.get(2) or []) | extra.get(key, set())
+        for key in client & records.keys():
+            r = records[key]
+            mobs = r.get(2) or []
             objects = r.get(3) or []
             for kind, sources in (("n", mobs), ("o", objects)):
                 for ident in sources:

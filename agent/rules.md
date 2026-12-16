@@ -57,7 +57,7 @@ Before naming an item, check its definition and separate availability evidence.
 evidence leaves availability unknown. Check live links for enchants, suffixes and variants.
 Keep quest objectives apart from rewards. Departures alone do not prove sales.
 Check missing units in craft costs. Margins assume sales after cut and exclude deposits.
-Farm totals use Horde prices and one gather per learned profession at sufficient skill.
+Farm totals count one gather per learned profession at sufficient skill.
 Missing prices leave partial totals.
 
 For full tables, custom analysis and development tools, run `python -I tools/guard.py tools/<name>.py`
