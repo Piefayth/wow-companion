@@ -1144,6 +1144,23 @@ ENTER_COMBAT_LATE(true)
 assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
 expect("Chat", "R1 continues cleanly into lockdown")
 LEAVE_COMBAT()
+-- A layout that does not change the tab must not touch any tab header.
+do
+	local touches, saved = 0, {}
+	for _, p in pairs(win.pages) do
+		local h = p.host.head
+		saved[h] = { h.SetShown, h.Show, h.Hide }
+		h.SetShown = function(self, ...) touches = touches + 1 return saved[h][1](self, ...) end
+		h.Show = function(self, ...) touches = touches + 1 return saved[h][2](self, ...) end
+		h.Hide = function(self, ...) touches = touches + 1 return saved[h][3](self, ...) end
+	end
+	win.placeRoom()
+	WC.Window.LayoutRoom(win)
+	for h, fns in pairs(saved) do
+		h.SetShown, h.Show, h.Hide = fns[1], fns[2], fns[3]
+	end
+	assert(touches == 0, "non-tab-change layout touched tab headers " .. touches .. " times")
+end
 return "ok"
 """
 

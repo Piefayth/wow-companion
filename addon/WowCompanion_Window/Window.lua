@@ -96,11 +96,9 @@ local RULE_FOOT, FOOT = 37, 32
 local RULE_H, MOUSE_FOOT = RULE_FOOT - BAND, 7
 local FOOT_TOP = RIM + FOOT + RULE_H
 
-function WC.Window.LayoutRoom(frame, publication)
-	local tab = frame:GetAttribute("tab")
+function WC.Window.LayoutRoom(frame, publication, tab)
+	tab = tab or frame:GetAttribute("tab")
 	for i, opts in pairs(frame.tabOpts or {}) do
-		local p = frame.pages and frame.pages[i]
-		if p then p.host.head:SetShown(i == tab) end
 		if opts.onLayout then opts.onLayout(frame, publication, i == tab) end
 	end
 end
@@ -351,11 +349,11 @@ local function buildTabs(frame)
 		format = function(value) return ("%d%%"):format(math.floor(value + 0.5)) end })
 
 	function frame.placeRoom(publication)
-		local mouse = WC.Mouse()
-		local opts = tabOpts[frame:GetAttribute("tab")]
+		local mouse, tab = WC.Mouse(), frame:GetAttribute("tab")
+		local opts = tabOpts[tab]
 		local footH = opts and opts.footHeight and opts.footHeight(mouse) or (mouse and MOUSE_FOOT or FOOT)
 		foot:SetHeight(footH)
-		WC.Window.LayoutRoom(frame, publication)
+		WC.Window.LayoutRoom(frame, publication, tab)
 	end
 
 	-- Each rule's shadow into the room: over the content, under the pages' vines (WC.Style.OVER_SHADE).
@@ -503,7 +501,11 @@ local function buildTabs(frame)
 		end
 		frame.UpdateTabCombat()
 		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)
-		for i, p in ipairs(pages) do p:SetShown(i == frame:GetAttribute("tab")) end
+		for i, p in ipairs(pages) do
+			local chosen = i == id
+			p:SetShown(chosen)
+			p.host.head:SetShown(chosen)
+		end
 		frame.placeRoom()
 		WC.WindowKeys.AimPage(frame)
 	end
@@ -514,6 +516,7 @@ local function buildTabs(frame)
 		-- A page can install its prompts on first show. Read them after it renders.
 		render()
 		WC.WindowKeys.TabChanged()
+		if WC.WindowStore.Built() == frame then WC.Send("TAB_CHANGED") end
 	end)
 
 	K.addTab = function(name, fill, opts)

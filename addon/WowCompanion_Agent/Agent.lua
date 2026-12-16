@@ -425,11 +425,9 @@ end)
 
 -- what WowCompanion_Link and the other addons say on the bus
 local bus = WC.Module("Agent")
+bus:On("TAB_CHANGED", renderPending)
 local function watchWindow(win)
 	if not win then return end
-	WC.KeptHook(K, "winTab", win, "OnAttributeChanged", function(_, key)
-		if key == "tab" then renderPending() end
-	end)
 	WC.KeptHook(K, "winShowSeen", win, "OnShow", function()
 		WC.Companion.seen(WowCompanion_ViewSlot())
 	end)

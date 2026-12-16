@@ -585,6 +585,14 @@ def panel_runtime() -> Any:
         + "\n"
         + chat_src[chat_src.index("local function layoutChatRoom"):chat_src.index("local function chatInsides")]
         + """
+        WINDOW:SetScript("OnAttributeChanged", function(self, key, val)
+            if key == "tab" then
+                for i, p in pairs(self.pages) do
+                    p:SetShown(i == val)
+                    if p.host and p.host.head then p.host.head:SetShown(i == val) end
+                end
+            end
+        end)
         WINDOW.tabOpts = { [1] = { isChat = true, onLayout = layoutChatRoom } }
         WC.WindowKeys.PublishSlots = publishSlots
         WC.Module("ChatTabSlots"):On("PANEL_SLOTS_CHANGED", publishSlots)
