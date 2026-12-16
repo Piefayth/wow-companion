@@ -136,7 +136,7 @@ impl Session<'_> {
                     .get(name)
                     .ok_or_else(|| format!("unknown snapshot {name}"))?;
                 let start = Instant::now();
-                sim.restore(&snap.sim)?;
+                sim.restore_with_gc(&snap.sim, flag("gc"))?;
                 if self.width != snap.width || self.height != snap.height {
                     self.width = snap.width;
                     self.height = snap.height;

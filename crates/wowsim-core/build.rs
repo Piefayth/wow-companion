@@ -165,6 +165,9 @@ fn main() {
         "unsigned long long wowsim_table_mut_seq (lua_State *L, int idx) {\n\
   return hvalue(L->base + (idx - 1))->mut_seq;\n\
 }\n\
+void wowsim_table_set_mut_seq (lua_State *L, int idx, unsigned long long seq) {\n\
+  hvalue(L->base + (idx - 1))->mut_seq = seq;\n\
+}\n\
 void wowsim_table_caps (lua_State *L, int idx, int *nasize, int *nhsize) {\n\
   Table *t = hvalue(L->base + (idx - 1));\n\
   *nasize = t->sizearray;\n\
@@ -172,8 +175,7 @@ void wowsim_table_caps (lua_State *L, int idx, int *nasize, int *nhsize) {\n\
 }\n\
 void wowsim_table_resize (lua_State *L, int idx, int nasize, int nhsize) {\n\
   Table *t = hvalue(L->base + (idx - 1));\n\
-  int cur_nh = (t->node == dummynode) ? 0 : sizenode(t);\n\
-  if (t->sizearray != nasize || cur_nh != nhsize) resize(L, t, nasize, nhsize);\n\
+  resize(L, t, nasize, nhsize);\n\
 }\n\
 void luaH_resizearray (lua_State *L, Table *t, int nasize) {",
     );

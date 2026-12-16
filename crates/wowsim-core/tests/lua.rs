@@ -552,5 +552,31 @@ fn snapshot_rejects_live_coroutines_and_restores_full_companion_boot() -> mlua::
         .load("return WowCompanion_TaintAudit.result.count")
         .eval()?;
     assert_eq!(count, 0);
+
+    // Restoring with GC must also restore Lua stack/CallInfo/string-table capacities so
+    // allocation measurements repeat byte-for-byte across resets (no period-2 stack growth drift).
+    let measure = r#"
+        collectgarbage("collect")
+        collectgarbage("stop")
+        local b = collectgarbage("count")
+        local function deep(n)
+            if n == 0 then return { a = "str_" .. n, b = n } end
+            local t = deep(n - 1)
+            t[n] = "s" .. n
+            return t
+        end
+        local _ = deep(120)
+        local d = (collectgarbage("count") - b) * 1024
+        collectgarbage("restart")
+        return d
+    "#;
+    let mut allocs = Vec::new();
+    for _ in 0..4 {
+        full.restore_with_gc(&snap, true)?;
+        allocs.push(full.lua.load(measure).eval::<f64>()?);
+    }
+    assert_eq!(allocs[0], allocs[1]);
+    assert_eq!(allocs[1], allocs[2]);
+    assert_eq!(allocs[2], allocs[3]);
     Ok(())
 }

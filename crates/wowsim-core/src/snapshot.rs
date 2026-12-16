@@ -19,6 +19,11 @@ struct WowsimVmState {
     hook: Option<ffi::lua_Hook>,
     hookmask: c_int,
     hookcount: c_int,
+    main_stacksize: c_int,
+    main_size_ci: c_int,
+    cur_stacksize: c_int,
+    cur_size_ci: c_int,
+    strt_size: c_int,
 }
 
 unsafe extern "C" {
@@ -28,6 +33,7 @@ unsafe extern "C" {
     fn wowsim_gc_ptr(L: *mut ffi::lua_State, idx: c_int) -> *const c_void;
     fn wowsim_thread_is_dead(L: *mut ffi::lua_State, idx: c_int) -> c_int;
     fn wowsim_table_mut_seq(L: *mut ffi::lua_State, idx: c_int) -> u64;
+    fn wowsim_table_set_mut_seq(L: *mut ffi::lua_State, idx: c_int, seq: u64);
     fn wowsim_table_caps(L: *mut ffi::lua_State, idx: c_int, nasize: *mut c_int, nhsize: *mut c_int);
     fn wowsim_table_resize(L: *mut ffi::lua_State, idx: c_int, nasize: c_int, nhsize: c_int);
 }
@@ -273,6 +279,11 @@ impl Simulator {
             hook: None,
             hookmask: 0,
             hookcount: 0,
+            main_stacksize: 0,
+            main_size_ci: 0,
+            cur_stacksize: 0,
+            cur_size_ci: 0,
+            strt_size: 0,
         };
         let mut tables = Vec::new();
         let mut closures = Vec::new();
@@ -289,8 +300,17 @@ impl Simulator {
 
                 wowsim_vm_state_get(l, &mut vm_state);
                 ffi::lua_sethook(l, None, 0, 0);
-                // Reclaim unreachable objects so weak tables capture only live state.
+                // Reclaim unreachable objects (2 cycles to free __gc userdata) so weak tables capture only live state.
                 ffi::lua_gc(l, ffi::LUA_GCCOLLECT, 0);
+                ffi::lua_gc(l, ffi::LUA_GCCOLLECT, 0);
+                // Re-capture stack/CallInfo/string-table capacities after GC so restore matches them byte-for-byte.
+                let mut post_gc = vm_state;
+                wowsim_vm_state_get(l, &mut post_gc);
+                vm_state.main_stacksize = post_gc.main_stacksize;
+                vm_state.main_size_ci = post_gc.main_size_ci;
+                vm_state.cur_stacksize = post_gc.cur_stacksize;
+                vm_state.cur_size_ci = post_gc.cur_size_ci;
+                vm_state.strt_size = post_gc.strt_size;
 
                 // Root 1: _G
                 ffi::lua_pushvalue(l, ffi::LUA_GLOBALSINDEX);
@@ -408,6 +428,11 @@ impl Simulator {
 
     /// Restore the widget tree and Lua 5.1 VM to an exact prior snapshot.
     pub fn restore(&self, snap: &Snapshot) -> Result<()> {
+        self.restore_with_gc(snap, false)
+    }
+
+    /// Restore the widget tree and Lua 5.1 VM, optionally running a full GC before restoring counters.
+    pub fn restore_with_gc(&self, snap: &Snapshot, gc: bool) -> Result<()> {
         self.lua.app_data_mut::<Tree>().unwrap().restore(&snap.tree);
         let anchor_table: Table = self.lua.registry_value(&snap.anchor)?;
 
@@ -515,6 +540,7 @@ impl Simulator {
                         }
                     }
                     wowsim_table_resize(l, t_idx, ts.nasize, ts.nhsize);
+                    wowsim_table_set_mut_seq(l, t_idx, ts.mut_seq);
                     ffi::lua_settop(l, top0);
                 }
 
@@ -578,8 +604,12 @@ impl Simulator {
                     ffi::lua_settop(l, top0);
                 }
 
-                // 6. Restart GC in case a test stopped it
+                // 6. Restart GC in case a test stopped it, and optionally collect (2 cycles for __gc userdata)
                 ffi::lua_gc(l, ffi::LUA_GCRESTART, 0);
+                if gc {
+                    ffi::lua_gc(l, ffi::LUA_GCCOLLECT, 0);
+                    ffi::lua_gc(l, ffi::LUA_GCCOLLECT, 0);
+                }
 
                 // 7. Restore VM serial, instruction/API counters, and debug hook
                 wowsim_vm_state_set(l, &snap.vm_state);
