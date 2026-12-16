@@ -125,12 +125,13 @@ Compendium_Baseline fills gaps only. Identify each such reference as unverified 
 
 ## Speed and errors
 
-**Speed of our Lua** (Perf.lua, `WC.Perf`): `game_read` in `lua` mode with `WC.Perf.Text()` (or
-`python -I tools/guard.py tools/perf.py`, `reset`, `bench '<function>' n`) gives each addon's ms per frame
+**Speed of our Lua** (Perf.lua, `WC.Perf`): `game_read` in `lua` mode with `WC.Perf.Text()` gives each addon's ms per frame
 (the game's profiler), our timed spans, and the saved spikes (frames over 5 ms: which
 addons, which spans ran, where). Every module's events and messages are spans already;
 time anything else with `WC.Perf.Wrap(label, fn)` or `WC.Perf.Call(label, fn, ...)` where a
-spike points, and prove a fix with `WC.Perf.Bench(fn, n)` before and after.
+spike points, and prove a fix with `WC.Perf.Bench(fn, n)` before and after. Offline Lua
+validation (syntax, globals, rules), delivery audit, taint audit and PC-side benchmark
+helpers have no player MCP tool yet.
 
 ## Changing the companion
 

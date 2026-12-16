@@ -3,7 +3,7 @@ anchors for the player's height (Height.lua).
 
     python -I tools/guard.py tools/make_anchors.py
 
-From the client's own TaxiNodes table for the game's build (tools/gamedata.py): each node's
+From the client's own TaxiNodes table for the game's build (`wow-companion items`): each node's
 ID, the instance map it stands on (ContinentID, UnitPosition's fourth value) and its Pos (x
 north, y west, z up: UnitPosition's frame). Left out: a node with no place (Pos 0, 0, 0:
 the ship and zeppelin routes' stand-ins) and one at the very place of a node with a lower ID
@@ -16,7 +16,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import gamedata  # noqa: E402
+import game  # noqa: E402
 
 OUT = os.path.join(HERE, "..", "addon", "Harvest", "Anchors.lua")
 
@@ -39,9 +39,9 @@ def number(v):
 
 
 def main():
-    found = anchors(gamedata.table("TaxiNodes"))
+    found = anchors(game.db2_table("TaxiNodes"))
     lines = [
-        "-- Written by tools/make_anchors.py from the client's TaxiNodes table, build %s: never by hand." % gamedata.BUILD,
+        "-- Written by tools/make_anchors.py from the client's TaxiNodes table, build %s: never by hand." % game.BUILD,
         "-- Harvest.Anchors[instance map] = { id, x, y, z, id, x, y, z, ... }: each flight master's node",
         "-- and where it stands, in UnitPosition's frame (x north, y west, z up), in yards.",
         "Harvest.Anchors = {",

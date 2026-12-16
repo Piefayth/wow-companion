@@ -28,10 +28,16 @@ never reads the user's own site-packages, where `pip install --user` puts them.
 
     python -I tools/guard.py tools/game.py packages    PACKAGES, then each requirement not in reach
 """
+import collections
+import csv
+import json
 import math
 import os
 import re
+import subprocess
 import sys
+
+csv.field_size_limit(1 << 30)
 
 _TOOLS = os.path.dirname(os.path.abspath(__file__))
 if _TOOLS not in sys.path:
@@ -228,6 +234,201 @@ def lacking():
         except importlib.metadata.PackageNotFoundError:
             out.append(name)
     return out
+
+
+# --- Rust item & DB2 client (single owner: src/items.rs, CLI: wow-companion items) --------------
+
+Item = collections.namedtuple(
+    "Item",
+    ("id", "state", "name", "quality", "level", "required_level", "inventory", "sell", "buy",
+     "stack", "bonding", "skill", "skill_rank", "cls", "sub", "icon"),
+    defaults=(None,) * 14,
+)
+
+BUILD = None
+_ITEMS_SNAP = None
+_ITEMS_EVERY = None
+_ALLOWED_NON_ITEM_TABLES = None
+_LOCALE_RE = re.compile(r"^[a-z]{2}[A-Z]{2}$")
+_BUILD_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
+
+
+def _allowed_non_item_tables():
+    """Single allowlist owner is Rust (`src/items.rs`). Standalone Python always asks
+    `wow-companion items allowed-tables`; only a Rust-launched tool (`WOW_COMPANION_TOOL`)
+    reads the `WC_GAMEDATA_ALLOWED` list Rust supplied."""
+    global _ALLOWED_NON_ITEM_TABLES
+    if _ALLOWED_NON_ITEM_TABLES is None:
+        if os.environ.get("WOW_COMPANION_TOOL"):
+            env_allowed = os.environ.get("WC_GAMEDATA_ALLOWED")
+            if not env_allowed:
+                raise RuntimeError("Rust-launched tool missing WC_GAMEDATA_ALLOWED")
+            names = json.loads(env_allowed)
+        else:
+            names = json.loads(_run_items("allowed-tables"))
+        _ALLOWED_NON_ITEM_TABLES = {n.lower(): n for n in names}
+    return _ALLOWED_NON_ITEM_TABLES
+
+
+def _run_items(*args):
+    if os.environ.get("WOW_COMPANION_TOOL"):
+        raise RuntimeError(f"cannot call wow-companion items from Rust-launched tool ({os.environ['WOW_COMPANION_TOOL']})")
+    p = subprocess.run([companion(), "items", *args], capture_output=True, text=True, encoding="utf-8")
+    if p.returncode != 0:
+        msg = (p.stderr or p.stdout).strip() or f"wow-companion items {' '.join(args)} exited {p.returncode}"
+        raise RuntimeError(msg)
+    return p.stdout.strip()
+
+
+def _items_snapshot():
+    global _ITEMS_SNAP
+    if _ITEMS_SNAP is None:
+        path = os.environ.get("WC_ITEMS_SNAPSHOT")
+        if not path:
+            path = _run_items("snapshot")
+        with open(path, encoding="utf-8") as f:
+            _ITEMS_SNAP = json.load(f)
+    return _ITEMS_SNAP
+
+
+def items_every():
+    global _ITEMS_EVERY
+    if _ITEMS_EVERY is None:
+        snap = _items_snapshot()
+        _ITEMS_EVERY = {int(k): Item(int(k), *v) for k, v in snap["items"].items()}
+    return _ITEMS_EVERY
+
+
+def item(i):
+    return items_every().get(int(i))
+
+
+def item_name(i):
+    it = item(i)
+    return it.name if it else None
+
+
+def items_named(text):
+    """Exact case-insensitive item name lookup from Rust's pre-sorted `by_name` index."""
+    return list(_items_snapshot()["by_name"].get(text.strip().lower(), ()))
+
+
+def items_resolve(text):
+    """Resolve an item ID or name query through Rust (`WC_ITEMS_RESOLVED` or `wow-companion items resolve`)."""
+    env_resolved = os.environ.get("WC_ITEMS_RESOLVED")
+    if env_resolved:
+        pre = json.loads(env_resolved)
+        if text in pre:
+            return list(pre[text])
+        if text.strip() in pre:
+            return list(pre[text.strip()])
+    return json.loads(_run_items("resolve", text))
+
+
+def item_availability_read(path=None):
+    """Decode Availability.lua through Rust (`wow-companion items availability`), returning `(rows, stamp)`."""
+    args = ["availability"] if path is None else ["availability", str(path)]
+    doc = json.loads(_run_items(*args))
+    return doc["rows"], doc["stamp"]
+
+
+def item_effects():
+    return [(iid, row) for iid, row in _items_snapshot()["effects"]]
+
+
+def db2_build():
+    global BUILD
+    if BUILD:
+        return BUILD
+    if os.environ.get("WOW_COMPANION_TOOL"):
+        env_b = os.environ.get("WC_GAMEDATA_BUILD")
+        if env_b:
+            BUILD = env_b
+            return BUILD
+    BUILD = _run_items("build").split()[0]
+    return BUILD
+
+
+def db2_bake_build():
+    global BUILD
+    try:
+        target = _run_items("bake-build")
+    except RuntimeError as e:
+        raise ValueError(str(e)) from e
+    if BUILD and BUILD != target:
+        raise ValueError(f"Already loaded tables for {BUILD}, not {target}")
+    BUILD = target
+    return target
+
+
+def db2_table(name, locale=None):
+    """Non-item client DB2 CSV rows via Rust (`wow-companion items table-path`).
+    Rust owns the closed allowlist; invalid locales/builds and disallowed tables are refused."""
+    if locale is not None and not _LOCALE_RE.fullmatch(locale):
+        raise PermissionError(f"invalid locale identifier: {locale!r}")
+    canonical = _allowed_non_item_tables().get(name.lower())
+    if canonical is None:
+        raise PermissionError(f"{name} is not an allowed non-item table")
+    global BUILD
+    filename = canonical + ("." + locale if locale else "") + ".csv"
+    if os.environ.get("WOW_COMPANION_TOOL"):
+        env_dir = os.environ.get("WC_GAMEDATA_DIR")
+        env_build = os.environ.get("WC_GAMEDATA_BUILD")
+        if env_dir and env_build and _BUILD_RE.fullmatch(env_build) and (not BUILD or BUILD == env_build):
+            path = os.path.join(env_dir, filename)
+            if os.path.isfile(path):
+                BUILD = BUILD or env_build
+                with open(path, encoding="utf-8", newline="") as f:
+                    return list(csv.DictReader(f))
+    args = ["table-path", canonical]
+    if locale:
+        args += ["--locale", locale]
+    if BUILD:
+        if not _BUILD_RE.fullmatch(BUILD):
+            raise PermissionError(f"invalid build identifier: {BUILD!r}")
+        args += ["--build", BUILD]
+    path = _run_items(*args)
+    if not BUILD:
+        BUILD = os.path.basename(os.path.dirname(path))
+    with open(path, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def db2_by(rows, col):
+    out = {}
+    for r in rows:
+        out.setdefault(r[col], []).append(r)
+    return out
+
+
+def spell_names():
+    return {r["ID"]: r["Name_lang"] for r in db2_table("SpellName")}
+
+
+def spell_category(cat):
+    return next((r["Name_lang"] for r in db2_table("SpellCategory") if r["ID"] == cat), "category %s" % cat)
+
+
+def spell_cooldowns():
+    cat_of = {r["SpellID"]: r["Category"] for r in db2_table("SpellCategories") if r["DifficultyID"] == "0"}
+    out = {}
+    for r in db2_table("SpellCooldowns"):
+        if r["DifficultyID"] != "0":
+            continue
+        own, shared = int(r["RecoveryTime"] or 0), int(r["CategoryRecoveryTime"] or 0)
+        if shared > own:
+            out[r["SpellID"]] = (shared, spell_category(cat_of.get(r["SpellID"])))
+        elif own:
+            out[r["SpellID"]] = (own, None)
+    return out
+
+
+def format_duration(ms):
+    if ms < 60000:
+        return "%g s" % (ms / 1000)
+    if ms < 3600000:
+        return "%g min" % round(ms / 60000, 1)
+    return "%g h" % round(ms / 3.6e6, 1)
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["packages"]:
