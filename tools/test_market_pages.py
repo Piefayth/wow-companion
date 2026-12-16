@@ -5,9 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
 import auction_catalogue as cat
-from wowsim.market import scan_world
-
-ADDON = Path(__file__).resolve().parents[1] / "addon"
+from wowsim.market import load_scan, scan_world
 
 
 def constants(lua, source):
@@ -27,7 +25,7 @@ def constants(lua, source):
 
 def main():
     lua = scan_world()
-    lua.execute((ADDON / "WowCompanion_Market/Market.lua").read_text())
+    load_scan(lua)
     rows = [(i, f"1,{i*913},3,15:2;10,{i*513},4") for i in range(10001, 14001)]
     rows.append((20000, ";".join(["3,300,2"] * 7000)))
     raw = "items={" + ",".join(f'[{k}]="{v}"' for k, v in rows) + "}"
