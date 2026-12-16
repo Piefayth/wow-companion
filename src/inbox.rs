@@ -76,15 +76,12 @@ pub(crate) struct Writes {
     /// The asks still unanswered (`Msg::answer`): the read each is answered
     /// under, and the write it rode in.
     asks: std::collections::BTreeMap<String, u32>,
-    /// The pad has been told this session's bells are all rung: a refusal is
-    /// final for its session, so it is said once (the review 2026-12-15:
-    /// every later send buzzed it again).
+    /// One exhaustion alert per destination.
     #[serde(default)]
     alerted: bool,
     /// Every key keeps its winning revision, including a retired key.
     #[serde(default)]
     held: std::collections::BTreeMap<String, Held>,
-
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -288,19 +285,22 @@ pub(crate) fn preflight(local: &Path, addons: &Path) -> io::Result<()> {
     let agents = wow_companion_settings::Settings::read()
         .ok()
         .is_none_or(|s| s.get("agent") != Some(wow_companion_settings::AGENT_OFF));
-    prepare(local, addons, &Session::now(addons)?, agents).map(drop)
+    // Validate the files independently before checking the running destination.
+    let saved = Session::saved(addons, None).ok_or_else(|| io::Error::other("cannot verify the Link save"))?;
+    prepare(local, addons, &saved, agents)?;
+    Session::now(addons).map(drop)
 }
 
 /// Re-read under exclusive ownership. Both original files must be recoverable
 /// before either replacement. A mixed pair after a crash follows the same path.
 pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String, u32)], outlet: ledger::Outlet)
-    -> io::Result<(Vec<crate::message::Line>, Vec<String>)>
+    -> io::Result<(Vec<crate::message::Line>, Vec<String>, u64)>
 {
     open(&mut Disk::new(addons), agents, runs, outlet)
 }
 
 fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: ledger::Outlet)
-    -> io::Result<(Vec<crate::message::Line>, Vec<String>)>
+    -> io::Result<(Vec<crate::message::Line>, Vec<String>, u64)>
 {
     let addons = disk.addons;
     let session = disk.session()?;
@@ -308,22 +308,16 @@ fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: 
     for snapshot in [ledger.backup.as_ref(), backup.as_ref()].into_iter().flatten() { snapshot.save()?; }
     let empty = Default::default();
     let issued = old.as_ref().map_or(&empty, |w| &w.actions);
-    let recovered = ledger.open(agents, runs, issued, outlet)?;
+    let (lines, queued) = ledger.open(agents, runs, issued, outlet)?;
     if backup.is_some() && let Some(old) = old.as_ref() { keep(old)?; }
     if let Completion::Repair(err) = Writer::default().step(disk, &Batch::default(), |_| true)? {
         ledger::mailbox_problem(Some(err.to_string()));
     }
-    Ok(recovered)
+    Ok((lines, queued, old.as_ref().map_or(0, Writes::revision)))
 }
 
 fn keep(writes: &Writes) -> io::Result<()> {
     ledger::disk::write(&state()?, writes)
-}
-
-/// The highest revision inbox.json has held (`Writes::revision`): a starting
-/// companion numbers its values past it (channel::revision).
-pub(crate) fn held_revision() -> io::Result<u64> {
-    Ok(kept(&state()?)?.map_or(0, |writes| writes.revision()))
 }
 
 /// External operations only. The harness supplies the same boundary as Disk.
@@ -343,8 +337,8 @@ pub(crate) trait Io {
     fn rung(&self, set: u64, n: u32) -> io::Result<bool>;
     fn outcome(&mut self, msg: &Msg, result: Result<u32, &str>);
     fn ring(&mut self, set: u64, n: u32) -> io::Result<()>;
-    /// Every bell of `set` emptied.
-    fn empty(&mut self, set: u64) -> io::Result<()>;
+    /// Clear only the unused suffix when this set changes hands.
+    fn empty(&mut self, set: u64, count: u32) -> io::Result<()>;
     /// The pad's alert: nothing can reach the game to say what it must.
     fn alert(&mut self);
     fn bind(&mut self, session: &Session) -> io::Result<()>;
@@ -397,8 +391,8 @@ impl Io for Disk<'_> {
     fn ring(&mut self, set: u64, n: u32) -> io::Result<()> {
         bells::ring(&self.addons.join(LINK).join("Signals").join(bells::bell_name(set, n)))
     }
-    fn empty(&mut self, set: u64) -> io::Result<()> {
-        bells::empty_rung(&self.addons.join(LINK).join("Signals"), (1..=SLOTS).map(|n| bells::bell_name(set, n)), "left rung at the session's start")
+    fn empty(&mut self, set: u64, count: u32) -> io::Result<()> {
+        bells::empty_rung(&self.addons.join(LINK).join("Signals"), (count + 1..=SLOTS).map(|n| bells::bell_name(set, n)), "left rung at the session's start")
     }
     fn alert(&mut self) { voice::ALERT.store(true, Ordering::SeqCst) }
     fn bind(&mut self, session: &Session) -> io::Result<()> { crate::ledger::bind(session) }
@@ -453,11 +447,11 @@ impl Writer {
         let changed = old.as_ref().is_none_or(|w| w.session != key);
         if changed {
             if let Some(old) = &old { io.settle_ledger(&session, old.receipts(&session).collect())?; }
-            if session.game.is_some() { io.empty(session.set())?; }
         }
         let mut writes = Writes::for_session(old, &session);
         let visible = writes.reduce(&batch.holds)?;
         let count = writes.writes.len() as u32;
+        if changed && session.game.is_some() { io.empty(session.set(), count)?; }
         let mut wake = false;
         for fact in &batch.observations {
             if let Some(read) = fact.read_at(&key) {

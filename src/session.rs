@@ -1,6 +1,6 @@
 //! A Link observation couples the account, saved load, action receipts and
 //! game process. The watcher publishes changes to subscribers. Inbox writes
-//! recheck the destination under the writer lock.
+//! recheck the destination before each replacement.
 
 use std::{io, path::Path, sync::Mutex, thread};
 use crate::{bells::SETS, context::{LINK, Account}, game};
@@ -163,23 +163,28 @@ pub(crate) fn subscribe() -> std::sync::mpsc::Receiver<Session> {
     told
 }
 
+pub(crate) const RETRY: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Start the watcher (once per process).
-pub(crate) fn watch(addons: &Path) -> io::Result<()> {
+pub(crate) fn watch(addons: &Path, changed: fn()) -> io::Result<()> {
     let addons = addons.to_path_buf();
     thread::Builder::new().name("session".into()).spawn(move || {
         loop {
             let observed = Session::read(&addons);
-            {
+            let different = {
                 let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(|p| p.into_inner());
                 let mut current = CURRENT.lock().unwrap_or_else(|p| p.into_inner());
-                if *current != observed {
+                let different = *current != observed;
+                if different {
                     *current = observed;
                     if let Some(session) = current.as_ref() {
                         subscribers.retain(|tell| tell.send(session.clone()).is_ok());
                     }
                 }
-            }
-            thread::sleep(std::time::Duration::from_millis(250));
+                different
+            };
+            if different { changed(); }
+            thread::sleep(RETRY);
         }
     })?;
     Ok(())

@@ -66,7 +66,7 @@ enum Ev {
     /// agents go off).
     Retire,
     /// The companion restarts while the game runs: its owners number past what
-    /// inbox.json has held (`channel::start`, inbox::held_revision).
+    /// inbox.json has held (`channel::start`).
     Restart,
 }
 
@@ -130,7 +130,7 @@ struct World {
 enum Step {
     Mail(Vec<u8>),
     Ring(u64, u32),
-    Clear(u64),
+    Clear(u64, u32),
     Checkpoint,
     Expired,
     Slot(u32, u32, Option<u32>, bool),
@@ -152,7 +152,7 @@ enum Step {
 fn trace_json(trace: &[Step]) -> serde_json::Value {
     serde_json::Value::Array(trace.iter().map(|step| match step {
         Step::Mail(bytes) => serde_json::json!({ "mail": String::from_utf8_lossy(bytes) }),
-        Step::Clear(set) => serde_json::json!({ "clear": set }),
+        Step::Clear(set, count) => serde_json::json!({ "clear": set, "after": count }),
         Step::Expired => serde_json::json!({ "capacity": false }),
         Step::Checkpoint => serde_json::json!({ "ready": true }),
         Step::Slot(slot, due, read, false_ring) => serde_json::json!({ "slot": slot, "due": due, "read": read, "falseRing": false_ring }),
@@ -444,9 +444,9 @@ impl InboxIo for World {
         self.trace.push(Step::Ring(set, n));
         Ok(())
     }
-    fn empty(&mut self, set: u64) -> io::Result<()> {
-        self.trace.push(Step::Clear(set));
-        self.rung.retain(|(s, _)| *s != set);
+    fn empty(&mut self, set: u64, count: u32) -> io::Result<()> {
+        self.trace.push(Step::Clear(set, count));
+        self.rung.retain(|(s, n)| *s != set || *n <= count);
         Ok(())
     }
     fn alert(&mut self) {

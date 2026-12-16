@@ -104,7 +104,7 @@ def replay(trace: list, collision=False):
     previous = None
     exhausted = set()
     ready = set()
-    order = {}
+    order, last_order = {}, {}
     problems = []
     prefixes = {"notice": "m", "answer": "n", "action": "a", "line": "l"}
 
@@ -140,8 +140,9 @@ def replay(trace: list, collision=False):
             if where != destination():
                 problems.append(f"F11: {text} sent at {where} applied at {destination()}")
             index = order[text]
-            if any(order[other] > index and sent[other][0] == where for other in applied):
+            if index <= last_order.get(where, -1):
                 problems.append(f"R1: {text} applied out of order at {where}")
+            last_order[where] = index
             applied.add(text)
 
     def poll(step):
@@ -188,7 +189,7 @@ def replay(trace: list, collision=False):
         elif "mail" in step:
             bridge.mail_text = step["mail"]
         elif "clear" in step:
-            bridge.rung = {r for r in bridge.rung if r[0] != step["clear"]}
+            bridge.rung = {r for r in bridge.rung if r[0] != step["clear"] or r[1] <= step["after"]}
         elif "ring" in step:
             bridge.rung.add(tuple(step["ring"]))
         elif "slot" in step:

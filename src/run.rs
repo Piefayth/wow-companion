@@ -58,7 +58,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     logfile::tee();
     crash::install();
     // the game's UI session, watched once for everything that follows it
-    session::watch(addons)?;
+    session::watch(addons, channel::changed)?;
     // the names each clip's prompt carries, from the save as it lands
     {
         let addons = addons.to_path_buf();

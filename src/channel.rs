@@ -96,14 +96,14 @@ pub(crate) fn retire(slot: &str, lead: u64, attempt: u32) {
 struct Queue {
     progress: [Cell; voice::Slot::COUNT],
     waiting: Vec<Pending>,
-    /// A batch is being delivered (taken off `waiting`, its bell not yet silent).
+    /// The sender owns a batch outside the queue lock.
     delivering: bool,
-    /// This copy is leaving (run::wind_down): it sends nothing more, since
-    /// the companion taking over may already be sending.
+    /// No new admissions during handover.
     closed: bool,
+    failure: Option<io::Error>,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue { progress: [const { Cell { latest: None, retired: None } }; voice::Slot::COUNT], waiting: Vec::new(), delivering: false, closed: false });
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { progress: [const { Cell { latest: None, retired: None } }; voice::Slot::COUNT], waiting: Vec::new(), delivering: false, closed: false, failure: None });
 static MOVED: std::sync::Condvar = std::sync::Condvar::new();
 
 fn queue() -> std::sync::MutexGuard<'static, Queue> {
@@ -199,14 +199,14 @@ static COURIER: AtomicUsize = AtomicUsize::new(0);
 /// The courier's mailbox, published only after all delivery workers start.
 static MAILBOX: Mutex<Option<mpsc::Sender<(Option<Key>, Out)>>> = Mutex::new(None);
 
-/// Number from past `held` (inbox::held_revision), before anything is held.
+/// Seed the revision counter from the recovered journal.
 fn past(held: u64) {
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
     *last = (*last).max(held);
 }
 
-pub(crate) fn start(addons: &Path, allow: fn(&Msg) -> bool, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>) -> io::Result<()> {
-    past(crate::inbox::held_revision()?);
+pub(crate) fn start(addons: &Path, held: u64, allow: fn(&Msg) -> bool, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>) -> io::Result<()> {
+    past(held);
     let destination = addons.to_path_buf();
     spawn("sender", Box::new(move || sender(&destination, allow)))?;
     let (out, waiting) = mpsc::channel::<(Option<Key>, Out)>();
@@ -257,7 +257,7 @@ pub(crate) fn close() -> io::Result<()> {
     while q.delivering || !q.waiting.is_empty() {
         q = MOVED.wait(q).unwrap_or_else(|p| p.into_inner());
     }
-    Ok(())
+    q.failure.take().map_or(Ok(()), Err)
 }
 
 fn sender(addons: &Path, allow: fn(&Msg) -> bool) {
@@ -296,11 +296,11 @@ fn sender(addons: &Path, allow: fn(&Msg) -> bool) {
         q.delivering = false;
         if !pending.is_empty() {
             if q.closed {
-                eprintln!("channel stopped with pending I/O: {}", error.unwrap());
+                q.failure = error;
             } else {
                 q.waiting.splice(..0, pending);
                 // Pace only failed I/O at the session watcher's cadence.
-                drop(MOVED.wait_timeout(q, Duration::from_millis(250)).unwrap_or_else(|p| p.into_inner()));
+                drop(MOVED.wait_timeout(q, session::RETRY).unwrap_or_else(|p| p.into_inner()));
             }
         }
         MOVED.notify_all();
@@ -380,7 +380,7 @@ mod tests {
     #[test]
     fn failed_worker_start_never_opens_delivery() {
         for failed in ["sender", "courier"] {
-            let error = start(Path::new("."), |_| true, |name, _| {
+            let error = start(Path::new("."), 0, |_| true, |name, _| {
                 if name == failed { Err(io::Error::other(name.to_owned())) } else { Ok(()) }
             }).unwrap_err();
             assert_eq!(error.to_string(), failed);

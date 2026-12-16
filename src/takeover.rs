@@ -24,7 +24,7 @@ use crate::{
 pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     let addons = companion.addons.clone();
     let left = runs::inventory(&wow_companion_settings::made_dir()?)?;
-    let (recovered, queued) = inbox::recover(
+    let (recovered, queued, revision) = inbox::recover(
         &addons,
         agents,
         &left.iter().filter_map(runs::Run::request).collect::<Vec<_>>(),
@@ -33,7 +33,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     if agents {
         if let Err(err) = crate::stream::start(&addons, crate::turn::draft::poll_panels) { eprintln!("stream unavailable: {err}"); }
     }
-    crate::channel::start(&addons, strip::authorized, |name, work| {
+    crate::channel::start(&addons, revision, strip::authorized, |name, work| {
         thread::Builder::new().name(name.into()).spawn(work)
             .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
     })?;
@@ -119,7 +119,6 @@ fn keep_saves(addons: &Path) {
     let mut market = market::Index::new();
     let mut began = None;
     for session in session::subscribe() {
-        crate::channel::changed();
         let Some(owner) = &session.account else { continue };
         let account = &owner.account;
         let save = (account.clone(), session.began, session.loads);
