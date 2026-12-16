@@ -330,7 +330,7 @@ local function advance(stop,j)
 	Store.sliceEnd = stop
 	local ok,publish = true
 	if not j.valid or j.valid() then
-		local previous, wants = current, Fmt.wants
+		local previous, wants = current, Fmt.getWants()
 		local reader = j.reader
 		local awaited = reader and reader.awaited
 		current = reader
@@ -340,8 +340,9 @@ local function advance(stop,j)
 		end
 		ok,publish = coroutine.resume(j.co)
 		current = previous
-		if Fmt.wants ~= wants then
-			j.wants = Fmt.wants
+		local after = Fmt.getWants()
+		if after ~= wants then
+			j.wants = after
 			Fmt.setWants(wants)
 		end
 		if reader then j.awaited, reader.awaited = reader.awaited, awaited end
