@@ -64,22 +64,56 @@ fn main() {
         "GCObject *next; unsigned int hash; lu_byte tt;",
     );
     edit(
+        "lobject.h",
+        "  lu_byte maxstacksize;\n} Proto;",
+        "  lu_byte maxstacksize;\n  lu_byte is_addon;\n} Proto;",
+    );
+    edit(
+        "lfunc.c",
+        "  f->maxstacksize = 0;",
+        "  f->maxstacksize = 0;\n  f->is_addon = 0;",
+    );
+    edit(
         "lstate.h",
         "stringtable strt;",
-        "stringtable strt; unsigned int serial; struct { lua_Number clock, ours, api; int active, profile, clock_on, last_addon; const void *last_proto; } counts;",
+        "stringtable strt; unsigned int serial; struct { lua_Number clock, ours, api; int active, profile, clock_on; } counts;",
+    );
+    edit(
+        "lstate.h",
+        "LUAI_FUNC void luaE_freethread (lua_State *L, lua_State *L1);",
+        "LUAI_FUNC void luaE_freethread (lua_State *L, lua_State *L1);\nLUAI_FUNC int wowsim_proto_addon (Proto *p);\nLUAI_FUNC void wowsim_profile_tick (lua_State *L);\nLUAI_FUNC void wowsim_count_call (lua_State *L);",
     );
     edit(
         "lstate.c",
         "L->tt = LUA_TTHREAD;",
         "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;
-         g->counts.active = g->counts.profile = g->counts.clock_on = g->counts.last_addon = 0;
-         g->counts.last_proto = NULL;
+         g->counts.active = g->counts.profile = g->counts.clock_on = 0;
          g->counts.clock = g->counts.ours = g->counts.api = 0;",
     );
     edit(
         "lvm.c",
+        "  const Instruction *pc;\n reentry:",
+        "  const Instruction *pc;\n  int is_addon;\n reentry:",
+    );
+    edit(
+        "lvm.c",
+        "  k = cl->p->k;",
+        "  k = cl->p->k;\n  is_addon = cl->p->is_addon ? (cl->p->is_addon == 2) : wowsim_proto_addon(cl->p);",
+    );
+    edit(
+        "lvm.c",
         "const Instruction i = *pc++;",
-        "const Instruction i = *pc++;\n    if (G(L)->counts.clock_on) G(L)->counts.clock++;",
+        "const Instruction i = *pc++;\n    if (G(L)->counts.clock_on && L->allowhook) G(L)->counts.clock++;\n    if (G(L)->counts.active && L->allowhook && is_addon) {\n      G(L)->counts.ours++;\n      if (G(L)->counts.profile) {\n        L->savedpc = pc;\n        wowsim_profile_tick(L);\n        base = L->base;\n      }\n    }",
+    );
+    edit(
+        "ldo.c",
+        "    if (L->hookmask & LUA_MASKCALL) {\n      L->savedpc++;  /* hooks assume 'pc' is already incremented */\n      luaD_callhook(L, LUA_HOOKCALL, -1);\n      L->savedpc--;  /* correct 'pc' */\n    }",
+        "    if (L->hookmask & LUA_MASKCALL) {\n      L->savedpc++;  /* hooks assume 'pc' is already incremented */\n      luaD_callhook(L, LUA_HOOKCALL, -1);\n      L->savedpc--;  /* correct 'pc' */\n    }\n    if (G(L)->counts.active && L->allowhook) {\n      L->savedpc++;\n      wowsim_count_call(L);\n      L->savedpc--;\n    }",
+    );
+    edit(
+        "ldo.c",
+        "    if (L->hookmask & LUA_MASKCALL)\n      luaD_callhook(L, LUA_HOOKCALL, -1);",
+        "    if (L->hookmask & LUA_MASKCALL)\n      luaD_callhook(L, LUA_HOOKCALL, -1);\n    if (G(L)->counts.active && L->allowhook)\n      wowsim_count_call(L);",
     );
     edit(
         "lgc.c",

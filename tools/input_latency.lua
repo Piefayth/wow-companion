@@ -105,7 +105,7 @@ function P.Watch(observe, fn)
 	return P.frames
 end
 function P.Quiet(fn)
-	debug.sethook()
+	if counting then debug.counter(false) end
 	local state = fn()
 	if counting then debug.counter() end
 	return state
