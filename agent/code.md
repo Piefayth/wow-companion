@@ -139,7 +139,7 @@ Build only in a developer checkout. Read the guarded Cargo command in the checko
 `CLAUDE.md` before building. Use `wc-dev cargo` (`crates/wc-dev/target/release/wc-dev.exe`)
 for every invocation. Never invoke Cargo directly. If `wc-dev` is missing, build it with
 `./crates/wc-dev/bootstrap.ps1` or skip builds and report that limitation.
-In worktrees append `test -j 2 --no-default-features`. In the main checkout append
+In worktrees append `test --no-default-features`. In the main checkout append
 `build` (set `CMAKE_CUDA_ARCHITECTURES` for CUDA) or, for an authorized install from a clean commit,
 `run -- install <AddOns>`.
 Reload the UI, or restart the game for new folders. To switch the running companion to the
