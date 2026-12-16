@@ -1,6 +1,10 @@
 pub mod bake;
+pub mod bound;
 pub mod casc;
 pub mod env;
 pub mod gamedata;
 pub mod geometry;
+pub mod mesh;
 pub mod npz;
+pub mod pack;
+pub mod places;
