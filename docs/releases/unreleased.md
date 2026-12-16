@@ -25,3 +25,15 @@ need attention. After step 2, with all replies saved in game, move `inbox.json`
 and `ledger.json` from `%LOCALAPPDATA%\wow-companion` to a backup folder. After
 step 3, log in with the companion stopped, use `/reload` once to save your
 account, then exit WoW normally before step 4.
+
+## Panels
+
+- Each conversation's panel is one value, numbered where it is kept. A reload, a crash
+  or a companion restart shows the same panel, and a page already replaced never comes back.
+- Cancelling a reply freezes its chat and panel where they were at the press, until
+  your next request in that conversation.
+- A panel you close stays closed while its reply keeps writing that page. The next
+  reply's page opens.
+- A reply page the game cannot show leaves the panel as it was. The problem is recorded.
+- Panels saved by an earlier version are not carried over: each conversation starts
+  without one.
