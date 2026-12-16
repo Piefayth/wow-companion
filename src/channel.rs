@@ -3,7 +3,7 @@
 //! sender thread takes everything pending into one write and one bell.
 
 use std::{io, path::Path, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Mutex}, thread, time::{Duration, Instant}};
-use crate::{bells::{bell_name, empty_rung, SETS, SLOTS}, context::{ADDON, LINK}, game};
+use crate::{bells::{bell_name, empty_rung, SETS, SLOTS}, context::{ADDON, LINK}};
 use wow_companion_voice as voice;
 use crate::message::{Line, Msg, Out};
 
@@ -169,14 +169,14 @@ pub(crate) fn send(msg: &Msg) {
     enqueue(Pending::Now(msg.clone()));
 }
 
+static LAST: Mutex<u64> = Mutex::new(0);
+
 /// The next revision for a held value, taken by its owner as it makes the value
 /// (never by a carrier): numbers only grow, past every earlier one in this
-/// process and past the clock, so a restarted companion's values are newer.
+/// process and, from `start`, past every one an earlier companion held.
 pub(crate) fn revision() -> u64 {
-    static LAST: Mutex<u64> = Mutex::new(0);
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default();
-    *last = (*last + 1).max(now);
+    *last += 1;
     *last
 }
 
@@ -219,7 +219,14 @@ static MAILBOX: Mutex<Option<mpsc::Sender<Out>>> = Mutex::new(None);
 /// threads hand it (`deliver`). The voice loop never sends anything itself: a send waits
 /// for any other send, and for a bell file the game may hold, and the voice loop is
 /// what reads the pad, so a send from it would freeze the buttons and the cues.
+/// Number from past `held` (inbox::held_revision), before anything is held.
+fn past(held: u64) {
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    *last = (*last).max(held);
+}
+
 pub(crate) fn start(addons: &Path, allow: fn(&Msg) -> bool, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>) -> io::Result<()> {
+    past(crate::inbox::held_revision()?);
     let destination = addons.to_path_buf();
     spawn("sender", Box::new(move || sender(&destination, allow)))?;
     let (out, waiting) = mpsc::channel::<Out>();
@@ -360,12 +367,11 @@ fn supersede(batch: Vec<Pending>) -> Vec<Pending> {
 }
 
 /// The inbox's part of a batch: its events, its held values, its opening.
-fn inbox_batch(batch: &[Pending], quiet: bool) -> crate::inbox::Batch {
+fn inbox_batch(batch: &[Pending]) -> crate::inbox::Batch {
     crate::inbox::Batch {
         messages: batch.iter().filter(|item| item.event()).map(Pending::msg).collect(),
         holds: batch.iter().filter_map(|item| match item { Pending::Hold(key, msg, rev) => Some((key.clone(), msg.clone(), *rev)), _ => None }).collect(),
         retire: batch.iter().filter_map(|item| match item { Pending::Retire(key) => Some(key.clone()), _ => None }).collect(),
-        quiet,
     }
 }
 
@@ -393,7 +399,6 @@ fn set_aside(io: &mut impl Io, items: Vec<Pending>, why: &str) {
 /// run. `Live` is the companion's; the channel harness gives its own world, so
 /// `deliver_batch` runs as the same code in both.
 pub(crate) trait Io {
-    fn game_running(&mut self) -> bool;
     /// The writes of this UI session so far (`inbox::sent`).
     fn sent(&mut self) -> Option<u32>;
     fn send(&mut self, batch: &crate::inbox::Batch, allow: fn(&Msg) -> bool) -> Result<Option<u32>, crate::inbox::Refused>;
@@ -410,7 +415,6 @@ struct Live<'a> {
 }
 
 impl Io for Live<'_> {
-    fn game_running(&mut self) -> bool { game::running() }
     fn sent(&mut self) -> Option<u32> { crate::inbox::sent(self.addons) }
     fn send(&mut self, batch: &crate::inbox::Batch, allow: fn(&Msg) -> bool) -> Result<Option<u32>, crate::inbox::Refused> {
         crate::inbox::send(self.addons, batch, allow)
@@ -427,26 +431,6 @@ impl Io for Live<'_> {
 fn deliver_batch(io: &mut impl Io, batch: Vec<Pending>, retry: bool, allow: fn(&Msg) -> bool) -> Option<Vec<Pending>> {
     let mut batch = supersede(batch);
     if batch.is_empty() { return None }
-    if !io.game_running() {
-        // the held values wait for the game's next load, tried again while a
-        // moment's refusal lasts; the rest is set aside
-        let (state, rest): (Vec<Pending>, Vec<Pending>) = batch.into_iter().partition(|item| matches!(item, Pending::Hold(..) | Pending::Retire(_)));
-        if !rest.is_empty() {
-            set_aside(io, rest, "the game is closed");
-        }
-        if state.is_empty() { return None }
-        return match io.send(&inbox_batch(&state, true), allow) {
-            Err(crate::inbox::Refused::Later(err)) if retry => {
-                println!("  held values not kept yet ({err}): tried again");
-                Some(state)
-            }
-            Err(err) => {
-                eprintln!("  held values not kept: {err}");
-                None
-            }
-            Ok(_) => None,
-        };
-    }
     // the last bells are for replies: what a request is doing can go unsaid
     if io.sent().is_some_and(|sent| sent + PROGRESS_STOP >= SLOTS) {
         batch.retain(|item| item.progress_of().is_none());
@@ -455,7 +439,7 @@ fn deliver_batch(io: &mut impl Io, batch: Vec<Pending>, retry: bool, allow: fn(&
         return None;
     }
     // every message of the batch in order: the game applies each as if it came alone
-    let parts = inbox_batch(&batch, false);
+    let parts = inbox_batch(&batch);
     // a message as the logs say it: its start (a dev_load's files are megabytes)
     let said: Vec<String> = parts.messages.iter().map(|msg| msg.lua().chars().take(200).collect()).collect();
     for msg in &said {
@@ -607,6 +591,14 @@ mod tests {
         assert!(kept[5].contains("stopped"));
         assert!(!kept.iter().any(|lua| lua.contains("reading a") || lua.contains("\"thinking\", job = 2")));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_starting_companion_numbers_past_what_an_earlier_one_held() {
+    // whatever the clock says: an earlier companion held revision 2^40
+    past(1 << 40);
+    assert!(revision() > 1 << 40);
 }
 
 #[cfg(test)]

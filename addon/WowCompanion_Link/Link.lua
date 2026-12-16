@@ -712,13 +712,27 @@ end
 -- race to the inbox. Until stamped, the bells already rung in what was read are
 -- passed over (`quiet`): the PC answers the hello with a write of its own.
 local token, stamped, greeting, quiet = nil, false, false, 0
--- said from the poll, every frame it is due: unstamped, the companion heard (a
--- command is refused while it is not), no hello on screen. A refused, lost or
--- timed-out hello is said again; once stamped, never.
+-- the next bell to wait for: past the writes applied, or, unstamped, past the
+-- bells passed over too. Kept as they change, so the poll reckons nothing.
+local due = 1
+local function reckon()
+	due = (stamped and applied or math.max(applied, quiet)) + 1
+end
+-- this load's first login: the account is saved only at its first reload, and
+-- until then the PC cannot write for it (src/inbox.rs: no owner yet)
+local unsaved = false
+-- Said at the load, when the companion is heard, and again as soon as one ends
+-- unanswered (refused or lost); never once stamped, and never while this load
+-- knows the PC cannot answer it (its account unsaved, or every bell or slot
+-- spent: askReload says so). Events only: the poll does nothing for it.
 local function greet()
-	if stamped or greeting or not token or not strip or WC.Link.Unheard() then return end
+	if stamped or greeting or not token or not strip or WC.Link.Unheard()
+		or unsaved or due > BELLS or nextSlot > slotCount then return end
 	greeting = true
-	strip.Command("hello " .. token, function() greeting = false end)
+	strip.Command("hello " .. token, function(ok)
+		greeting = false
+		if not ok then greet() end
+	end)
 end
 
 local function receive(bell)
@@ -738,10 +752,11 @@ local function receive(bell)
 	if ours and inbox.load ~= token then
 		-- written before the PC knew this load: none of it runs here
 		stamped, quiet = false, math.max(quiet, last)
+		reckon()
 		audit("take", "", ("slot=%d not stamped for this load: past %d %s"):format(slot, quiet, bell))
 		return askReload()
 	end
-	if ours then stamped = true end
+	if ours then stamped = true reckon() end
 	if last <= applied then
 		channel.empty = channel.empty + 1
 		audit("take", "", ("slot=%d nothing newer than %d %s"):format(slot, applied, bell))
@@ -750,6 +765,7 @@ local function receive(bell)
 	audit("take", "", ("slot=%d writes %d-%d %s"):format(slot, applied + 1, last, bell))
 	local from = applied
 	applied = last
+	reckon()
 	for _, write in ipairs(type(inbox.writes) == "table" and inbox.writes or {}) do
 		if type(write) == "table" and type(write.n) == "number" and write.n > from and write.n <= last then
 			for _, message in ipairs(type(write.messages) == "table" and write.messages or {}) do
@@ -801,7 +817,6 @@ local function bellPath(n)
 end
 local function check(elapsed)
 	clock = clock + elapsed
-	greet()
 	if handle then
 		if clock < ASK then return end
 		local playing = C_Sound.IsPlaying(handle)
@@ -817,16 +832,16 @@ local function check(elapsed)
 	if clock < every then return end
 	clock = 0
 	-- every slot or every bell spent: nothing more can arrive until a reload
-	local next = (stamped and applied or math.max(applied, quiet)) + 1
-	if nextSlot > slotCount or next > BELLS then return end
+	if nextSlot > slotCount or due > BELLS then return end
 	channel.plays = channel.plays + 1
-	willPlay, handle = PlaySoundFile(bellPath(next), "Master")
+	willPlay, handle = PlaySoundFile(bellPath(due), "Master")
 	playedAt = GetTime()
 end
 local UNHEARD = "companion not heard from"
 local heard = false
 local function heartbeat(fresh)
 	heard = fresh and true or false
+	if heard then greet() end
 	local was = every
 	every = fresh and EVERY or SLOW
 	if not fresh and was ~= SLOW then channel.slowed = channel.slowed + 1 end
@@ -872,13 +887,14 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		set = db.loads % 3
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		-- the first only, after every addon's PLAYER_LOGIN (the Agent's window is
-		-- built and refilled by then): this load named (the poll says its hello
-		-- and the PC stamps the inbox for it); the inbox (the mailbox's Mail.lua,
+		-- built and refilled by then): this load named (its hello said, and the PC
+		-- stamps the inbox for it); the inbox (the mailbox's Mail.lua,
 		-- src/inbox.rs): its held state, then its lines (every one the game has not
 		-- saved yet) applied as a write's; then the bells, polled until the session
 		-- ends, past the ones already rung while the inbox is not stamped for this load
 		local mail = ourMail(WowCompanion_Mail) and WowCompanion_Mail
-		if not WowCompanionLinkDB.mailOwner then
+		unsaved = not WowCompanionLinkDB.mailOwner
+		if unsaved then
 			WowCompanionLinkDB.mailOwner = UnitGUID("player")
 			say("Use /reload once to save this account before receiving companion messages.")
 		end
@@ -892,6 +908,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		WowCompanion_Mail = nil
 		token = ("%.3f"):format(GetTime())
 		if ourMail(mail) and mail.session == WowCompanionLinkDB.loads then quiet = tonumber(mail.bell) or 0 end
+		reckon()
 		if type(mail) == "table" then
 			hold(mail.state, "state")
 			for _, line in ipairs(type(mail.lines) == "table" and mail.lines or {}) do
@@ -903,6 +920,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			local name = C_AddOns.GetAddOnInfo(index)
 			if name and name:find("^" .. SLOTS_PREFIX .. "_S%d+$") then slotCount = slotCount + 1 end
 		end
+		greet()
 		enteredAt = GetTime()
 		pollFrame:SetScript("OnUpdate", function(_, elapsed)
 			local slot = nextSlot

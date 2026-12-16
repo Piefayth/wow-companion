@@ -788,42 +788,61 @@ class Channel(unittest.TestCase):
         """)
         print("Offline TaintAudit.lua walk: positive control detected, zero writes to mock Blizzard roots")
 
-    def test_hello_until_stamped(self):
-        # a load says hello from the poll while unstamped and heard, again after a
-        # refused or lost one, and never once its inbox is stamped (src/inbox.rs hello)
-        lua = runtime()
-        lua.execute((LINK/"Link.lua").read_bytes())
+    def test_hello_on_events_until_stamped(self):
+        # a load says hello at the load, when the companion is heard, and again as
+        # soon as one ends unanswered; never once stamped, never while it knows the
+        # PC cannot answer (account unsaved, bells spent), and never from the poll
+        def load(saved, bell):
+            lua = runtime()
+            lua.execute((LINK/"Link.lua").read_bytes())
+            g = lua.globals()
+            g.SAVED, g.BELL = saved, bell
+            lua.execute(b"""
+                heard, notices = false, {}
+                WC.Say=function(text) notices[#notices+1]=text end
+                WC.Link.Unheard=function() return not heard and "unheard" or nil end
+                function UnitGUID() return "Player-1" end
+                said, finish = {}, nil
+                WC.Link.SetStrip({Command=function(words, done) said[#said+1]=words finish=done return "k" end})
+                poll, link=frames[2],frames[3]
+                link:OnEvent("ADDON_LOADED","WowCompanion_Link")
+                WowCompanionLinkDB.mailOwner=SAVED and "Player-1" or nil
+                WowCompanion_Mail={owner="Player-1",session=1,bell=BELL}
+                C_AddOns={GetNumAddOns=function() return 8 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
+                    LoadAddOn=function() WowCompanion_Mail=mail return true end}
+                link:OnEvent("PLAYER_ENTERING_WORLD")
+                function hear() heard=true WC.Link.Heartbeat(true) end
+            """)
+            return lua
+        lua = load(True, 0)
         lua.execute(b"""
-            local heard = false
-            WC.Link.Unheard=function() return not heard and "unheard" or nil end
-            function UnitGUID() return "Player-1" end
-            local said, finish = {}, nil
-            WC.Link.SetStrip({Command=function(words, done) said[#said+1]=words finish=done return "k" end})
-            local poll, link=frames[2],frames[3]
-            link:OnEvent("ADDON_LOADED","WowCompanion_Link")
-            WowCompanionLinkDB.mailOwner="Player-1"
-            WowCompanion_Mail={owner="Player-1",session=1,bell=0}
-            C_AddOns={GetNumAddOns=function() return 8 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
-                LoadAddOn=function() WowCompanion_Mail=mail return true end}
-            link:OnEvent("PLAYER_ENTERING_WORLD")
             local token=WC.Link.Token()
-            t=t+.03 poll:OnUpdate(.03)
             assert(#said==0, "no hello while the companion is unheard")
-            heard=true
-            t=t+.03 poll:OnUpdate(.03)
+            for _=1,6 do t=t+.06 poll:OnUpdate(.06) end
+            assert(#said==0, "the poll says nothing")
+            hear()
             assert(#said==1 and said[1]=="hello "..token)
-            t=t+.03 poll:OnUpdate(.03)
-            assert(#said==1, "one hello on screen at a time")
+            for _=1,6 do t=t+.06 poll:OnUpdate(.06) end
+            assert(#said==1, "one hello on screen at a time, none from the poll")
             finish(false)
-            t=t+.03 poll:OnUpdate(.03)
-            assert(#said==2, "a refused or lost hello is said again")
+            assert(#said==2, "a refused or lost hello is said again at once")
             finish(true)
             -- the PC stamped the inbox and answered with a write of its own
             mail={owner="Player-1",session=1,load=token,bell=1}
             for _=1,6 do t=t+.06 poll:OnUpdate(.06) end
-            local before=#said
-            for _=1,6 do t=t+.06 poll:OnUpdate(.06) end
-            assert(#said==before, "no hello once stamped")
+            heard=false WC.Link.Heartbeat(false) hear()
+            assert(#said==2, "no hello once stamped")
+        """)
+        lua = load(False, 0)
+        lua.execute(b"""
+            hear()
+            assert(#said==0, "the first login's account is unsaved: the PC cannot answer")
+            assert(notices[1]:find("/reload once"))
+        """)
+        lua = load(True, 512)
+        lua.execute(b"""
+            hear()
+            assert(#said==0, "every bell spent: the PC cannot answer")
         """)
 
     def test_link_and_reload(self):

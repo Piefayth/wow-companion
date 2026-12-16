@@ -401,12 +401,17 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
 
 - **One inbox** (`src/inbox.rs`, original trial in `docs/proposals/reliable-channel.md`). The game reads
   the mailbox's `Mail.lua` at every load. It holds every batch sent this session as a numbered
-  write, the ledger's unsaved lines and jobs, and **held state** (`channel::hold`: the newest
-  value per key, such as the settings page's status and the usage footer, applied newest-only at
-  every load and slot, so no producer tracks delivery; a settings answer is its own message,
-  sent after the status it depends on). Each UI load **says hello** over the strip with a name of
-  its own; the PC stamps the inbox for that load (`inbox::hello`) and the game runs writes only
-  from an inbox stamped for it, so a crashed process's writes never run again. `src/channel_harness.rs`
+  write, the ledger's unsaved lines and jobs, and **held state** (`channel::hold`: each key's
+  value at its owner's revision, such as the settings page's status and the usage footer,
+  applied newest-only at every load and slot, so no producer tracks delivery; a settings answer
+  carries the status it depends on in the same batch). Revisions only grow: a companion numbers
+  past every one inbox.json holds (`channel::revision`), never from the clock. Whether the game
+  runs is decided once, by the inbox under its lock: a closed game's held values are kept and its
+  events refused, set aside like every refusal. Each UI load **says hello** over the strip with a
+  name of its own, on events only (the load, the companion heard, a hello ending unanswered),
+  never while it knows the PC cannot answer (account unsaved, bells or slots spent); the PC
+  stamps the inbox for that load (`inbox::hello`) and the game runs writes only from an inbox
+  stamped for it, so a crashed process's writes never run again. `src/channel_harness.rs`
   and `tools/test_channel_replay.py` hold these promises over random histories. **A change to
   this protocol installs in one order**: the new companion first (`restart`), then the addons and
   an immediate `/reload`; new addons never run against an older companion. A write keeps its number but not what the game

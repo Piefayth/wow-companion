@@ -345,6 +345,13 @@ fn keep(writes: &Writes) -> io::Result<()> {
     ledger::disk::write(&state()?, writes)
 }
 
+/// The highest revision a held value has in inbox.json: a starting companion
+/// numbers its values past it (channel::revision), so they are newer than every
+/// value an earlier one held, whatever the clock says.
+pub(crate) fn held_revision() -> io::Result<u64> {
+    Ok(kept(&state()?)?.map_or(0, |writes| writes.state.values().map(|held| held.v).max().unwrap_or(0)))
+}
+
 /// Everything the inbox touches outside itself: the game's save, inbox.json,
 /// Mail.lua, the bells, the pad, the ledger, the stream's cursor, the audit and
 /// the clock. The decisions (`send`, `settled`, `rewrite`, `sent`, `publish`)
@@ -455,14 +462,14 @@ pub(crate) struct Batch {
     pub(crate) holds: Vec<(String, Msg, u64)>,
     /// Held keys gone.
     pub(crate) retire: Vec<String>,
-    /// Keep the held values and write nothing: the game is closed.
-    pub(crate) quiet: bool,
 }
 
 /// `send`'s decisions, against any `Io`: the batch's values held, then a write
-/// for its events (or a changed value, or the opening) when a bell is left and
-/// the game can read it. Ok(None): nothing to write, or values held for the
-/// next slot or load.
+/// for its events when the game runs (as its save says, read under this lock:
+/// the one place that decides), a bell is left and the game can read it.
+/// Ok(None): nothing to write, or values held for the next slot or load. The
+/// events of a batch the game cannot take are refused, never dropped: the
+/// sender sets them aside (channel.rs `set_aside`).
 pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool) -> Result<Option<u32>, Refused> {
     let session = io.session().map_err(Refused::Later)?;
     if !io.mailbox() {
@@ -477,9 +484,8 @@ pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool
     let held = batch.holds.iter().fold(retired, |any, (key, msg, rev)| writes.hold(key, msg.lua(), *rev) | any);
     let events = batch.messages.iter().any(|msg| allow(msg));
     let full = writes.writes.len() as u32 >= SLOTS;
-    // the game closed (as the save says, under this lock): held values kept, nothing written
-    let quiet = batch.quiet || session.game.is_none();
-    if session.account.is_none() || full || quiet || !(events || held) {
+    let closed = session.game.is_none();
+    if session.account.is_none() || full || closed || !(events || held) {
         if held {
             // kept for the game's next slot or load; the record never holds
             // what the inbox does not
@@ -490,8 +496,10 @@ pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool
                 return Err(Refused::Later(err));
             }
         }
-        // a quiet batch (the game closed) keeps its values and writes nothing
-        if !events || quiet { return Ok(None) }
+        if !events { return Ok(None) }
+    }
+    if closed {
+        return Err(Refused::Never(io::Error::other("the game is closed")));
     }
     // no owner yet: the game reads an empty inbox, so no write is made and no
     // bell rung for it; lines wait in the ledger's mailbox until the first

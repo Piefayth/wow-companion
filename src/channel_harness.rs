@@ -98,6 +98,8 @@ struct World {
     /// Alerts, by the UI session they fell in.
     alerts: BTreeMap<(u64, Option<u64>), u32>,
     violations: Vec<String>,
+    /// Actions the sender reported as not run (ledger::withheld).
+    withheld: Vec<u64>,
     /// Every Mail.lua published and every ring, for the Lua replay (stage B).
     trace: Vec<Step>,
     /// The newest status id the published mail has carried.
@@ -371,14 +373,13 @@ impl InboxIo for World {
 }
 
 impl ChannelIo for World {
-    fn game_running(&mut self) -> bool { self.game.is_some() }
     fn sent(&mut self) -> Option<u32> { inbox::sent_with(self) }
     fn send(&mut self, batch: &inbox::Batch, allow: fn(&Msg) -> bool) -> Result<Option<u32>, Refused> { inbox::send_with(self, batch, allow) }
     fn rewrite(&mut self) -> io::Result<()> {
         let mail = InboxIo::mail(self);
         inbox::rewrite_with(self, move || mail)
     }
-    fn withheld(&mut self, _: &str, _: u64, _: &str) {}
+    fn withheld(&mut self, _: &str, n: u64, _: &str) { self.withheld.push(n); }
     fn note(&mut self, _: &str, _: &str) {}
 }
 
@@ -539,9 +540,10 @@ fn the_record_and_the_mail_hold_the_same_value_after_a_failed_write() {
 }
 
 #[test]
-fn nothing_is_written_for_a_game_the_save_says_is_closed() {
-    // the sender saw the game running, then the save said it had closed before
-    // the inbox's lock was taken: the inbox decides by what it reads itself
+fn a_closed_game_s_events_are_set_aside_and_its_values_kept() {
+    // the save says the game closed, whatever the sender last saw: the inbox,
+    // the one decider, keeps the held value and refuses the events, which the
+    // sender sets aside like every refusal (an action reported as not run)
     let mut world = World::default();
     let mut ids = 0;
     for ev in [Ev::Open, Ev::Reload, Ev::Hello] {
@@ -550,9 +552,12 @@ fn nothing_is_written_for_a_game_the_save_says_is_closed() {
     let rings = world.trace.iter().filter(|s| matches!(s, Step::Ring(..))).count();
     world.game = None;
     let batch = inbox::Batch { messages: vec![Msg::new("notice").text("text", "late")], ..Default::default() };
-    let sent = inbox::send_with(&mut world, &batch, |_| true);
-    assert!(matches!(sent, Ok(None)), "{sent:?}");
+    assert!(matches!(inbox::send_with(&mut world, &batch, |_| true), Err(inbox::Refused::Never(_))));
+    world.apply(&Ev::Line(9, true), &mut ids);
+    world.apply(&Ev::Status(7), &mut ids);
     assert_eq!(world.trace.iter().filter(|s| matches!(s, Step::Ring(..))).count(), rings, "no bell rung for a closed game");
+    assert_eq!(world.withheld.len(), 1, "the line's action is reported as not run");
+    assert!(world.mail_text().contains("text = \"s7\""), "the held value is kept for the next load");
     assert!(world.violations.is_empty(), "{:?}", world.violations);
 }
 
