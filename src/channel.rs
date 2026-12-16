@@ -31,10 +31,9 @@ enum Pending {
     Line(Line),
     Now(Msg),
     Progress(Summary),
-    /// State (`hold`): the newest value of a key, kept by the inbox.
-    Hold(String, Msg),
-    /// A running game's new session opens with a write of its own (`tend_bells`).
-    Open,
+    /// State (`hold`): a key's value with its owner's revision; the inbox keeps
+    /// the highest.
+    Hold(String, Msg, u64),
     /// A held key gone (`release`).
     Retire(String),
 }
@@ -43,16 +42,15 @@ impl Pending {
     fn msg(&self) -> Msg {
         match self {
             Pending::Line(line) => line.msg(true),
-            Pending::Now(msg) | Pending::Hold(_, msg) => msg.clone(),
+            Pending::Now(msg) | Pending::Hold(_, msg, _) => msg.clone(),
             Pending::Progress(s) => s.message(),
-            Pending::Open => Msg::new("open"),
             Pending::Retire(key) => Msg::new("retire").text("key", key),
         }
     }
 
     /// A message the game applies as it arrives: not a held value, not the opening.
     fn event(&self) -> bool {
-        !matches!(self, Pending::Hold(..) | Pending::Open | Pending::Retire(_))
+        !matches!(self, Pending::Hold(..) | Pending::Retire(_))
     }
 
     fn progress_of(&self) -> Option<u64> {
@@ -171,13 +169,26 @@ pub(crate) fn send(msg: &Msg) {
     enqueue(Pending::Now(msg.clone()));
 }
 
-/// Hold `msg` as the game's `key`: state, not an event (the settings page's
-/// status, the usage footer). The inbox keeps the newest and carries it at
-/// every load and every slot (src/inbox.rs), so no caller tracks whether the
-/// game has it. Through the sender: off the caller's thread, drained at a
-/// handover, kept while the game is closed.
-pub(crate) fn hold(key: &str, msg: Msg) {
-    enqueue(Pending::Hold(key.to_string(), msg));
+/// The next revision for a held value, taken by its owner as it makes the value
+/// (never by a carrier): numbers only grow, past every earlier one in this
+/// process and past the clock, so a restarted companion's values are newer.
+pub(crate) fn revision() -> u64 {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default();
+    *last = (*last + 1).max(now);
+    *last
+}
+
+/// Hold `msg` as the game's `key` at its owner's revision `rev`: state, not an
+/// event (the settings page's status, the usage footer). The inbox keeps the
+/// highest revision and carries it at every load and every slot
+/// (src/inbox.rs), so no caller tracks whether the game has it, and a value
+/// made earlier never replaces one made later, whatever order they travel in.
+/// Through the sender: off the caller's thread, drained at a handover, kept
+/// while the game is closed.
+pub(crate) fn hold(key: &str, msg: Msg, rev: u64) {
+    enqueue(Pending::Hold(key.to_string(), msg, rev));
 }
 
 /// `key` is no longer held: the game's next load has no value for it.
@@ -188,11 +199,11 @@ pub(crate) fn release(key: &str) {
 /// The answer to one of the game's commands, after the state it depends on:
 /// the held values first, in the same batch, so the game applies them before
 /// the answer and the two never disagree.
-pub(crate) fn answer(msg: Msg, state: Vec<(&str, Msg)>) {
+pub(crate) fn answer(msg: Msg, state: Vec<(&str, Msg, u64)>) {
     let mut queue = queue();
     if queue.closed { return }
-    for (key, value) in state {
-        queue.waiting.push(Pending::Hold(key.to_string(), value));
+    for (key, value, rev) in state {
+        queue.waiting.push(Pending::Hold(key.to_string(), value, rev));
     }
     queue.waiting.push(Pending::Now(msg));
     MOVED.notify_all();
@@ -328,20 +339,22 @@ fn sender(addons: &Path, allow: fn(&Msg) -> bool) {
 /// one request, only the newest stays. Order is kept.
 fn supersede(batch: Vec<Pending>) -> Vec<Pending> {
     let mut newest: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
-    let mut held: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut held: std::collections::HashMap<String, (usize, u64)> = std::collections::HashMap::new();
     for (at, item) in batch.iter().enumerate() {
         if let Some(job) = item.progress_of() {
             newest.insert(job, at);
         }
-        if let Pending::Hold(key, _) = item {
-            held.insert(key.clone(), at);
+        // the highest revision of each key, wherever it sits in the batch
+        if let Pending::Hold(key, _, rev) = item
+            && held.get(key).is_none_or(|&(_, best)| *rev > best) {
+            held.insert(key.clone(), (at, *rev));
         }
     }
     batch
         .into_iter()
         .enumerate()
         .filter(|(at, item)| item.progress_of().is_none_or(|job| newest.get(&job) == Some(at)))
-        .filter(|(at, item)| match item { Pending::Hold(key, _) => held.get(key) == Some(at), _ => true })
+        .filter(|(at, item)| match item { Pending::Hold(key, ..) => held.get(key).map(|&(i, _)| i) == Some(*at), _ => true })
         .map(|(_, item)| item)
         .collect()
 }
@@ -350,8 +363,7 @@ fn supersede(batch: Vec<Pending>) -> Vec<Pending> {
 fn inbox_batch(batch: &[Pending], quiet: bool) -> crate::inbox::Batch {
     crate::inbox::Batch {
         messages: batch.iter().filter(|item| item.event()).map(Pending::msg).collect(),
-        holds: batch.iter().filter_map(|item| match item { Pending::Hold(key, msg) => Some((key.clone(), msg.clone())), _ => None }).collect(),
-        open: batch.iter().any(|item| matches!(item, Pending::Open)),
+        holds: batch.iter().filter_map(|item| match item { Pending::Hold(key, msg, rev) => Some((key.clone(), msg.clone(), *rev)), _ => None }).collect(),
         retire: batch.iter().filter_map(|item| match item { Pending::Retire(key) => Some(key.clone()), _ => None }).collect(),
         quiet,
     }
@@ -370,7 +382,7 @@ fn set_aside(io: &mut impl Io, items: Vec<Pending>, why: &str) {
                     io.withheld(&line.slot, line.n, &format!("did not run because {why}"));
                 }
             }
-            Pending::Hold(..) | Pending::Open | Pending::Retire(_) => {}
+            Pending::Hold(..) | Pending::Retire(_) => {}
             item => println!("  not sent ({why}): {}", item.msg().lua().chars().take(120).collect::<String>()),
         }
     }
@@ -416,13 +428,24 @@ fn deliver_batch(io: &mut impl Io, batch: Vec<Pending>, retry: bool, allow: fn(&
     let mut batch = supersede(batch);
     if batch.is_empty() { return None }
     if !io.game_running() {
-        // the held values wait for the game's next load; the rest is set aside
-        let state = inbox_batch(&batch, true);
-        if !(state.holds.is_empty() && state.retire.is_empty()) && let Err(err) = io.send(&state, allow) {
-            eprintln!("  held values not kept: {err}");
+        // the held values wait for the game's next load, tried again while a
+        // moment's refusal lasts; the rest is set aside
+        let (state, rest): (Vec<Pending>, Vec<Pending>) = batch.into_iter().partition(|item| matches!(item, Pending::Hold(..) | Pending::Retire(_)));
+        if !rest.is_empty() {
+            set_aside(io, rest, "the game is closed");
         }
-        set_aside(io, batch, "the game is closed");
-        return None;
+        if state.is_empty() { return None }
+        return match io.send(&inbox_batch(&state, true), allow) {
+            Err(crate::inbox::Refused::Later(err)) if retry => {
+                println!("  held values not kept yet ({err}): tried again");
+                Some(state)
+            }
+            Err(err) => {
+                eprintln!("  held values not kept: {err}");
+                None
+            }
+            Ok(_) => None,
+        };
     }
     // the last bells are for replies: what a request is doing can go unsaid
     if io.sent().is_some_and(|sent| sent + PROGRESS_STOP >= SLOTS) {
@@ -441,7 +464,7 @@ fn deliver_batch(io: &mut impl Io, batch: Vec<Pending>, retry: bool, allow: fn(&
     voice::mark("send has the channel");
     match io.send(&parts, allow) {
         Ok(Some(n)) => {
-            let held: Vec<&str> = parts.holds.iter().map(|(key, _)| key.as_str()).collect();
+            let held: Vec<&str> = parts.holds.iter().map(|(key, ..)| key.as_str()).collect();
             println!("sent as write {n}: {}{}", said.join(", "), if held.is_empty() { String::new() } else { format!(" (holding {})", held.join(", ")) });
             voice::mark(&format!("bell rung, write {n}"));
             None
@@ -492,14 +515,7 @@ pub(crate) fn tend_bells(addons: &Path) {
                 .map_err(|err| format!("the inbox: {err}"))
                 .and_then(|()| empty_idle_sets(&signals, session.game.map(|_| session.set())).map_err(|err| format!("slot bells: {err}")));
             match done {
-                Ok(()) => {
-                    // a running game's session opens with a write of its own: its
-                    // first slot, which the stream joins on, waits for no other message
-                    if session.game.is_some() {
-                        enqueue(Pending::Open);
-                    }
-                    tended = Some(session)
-                }
+                Ok(()) => tended = Some(session),
                 Err(err) => println!("{err}"),
             }
         }

@@ -44,7 +44,8 @@ pub(crate) fn command(
     // after the status it depends on (a new tab listed before `created` names it)
     let page = |key: &str, answer: Option<Msg>| {
         if let Some(answer) = answer {
-            crate::channel::answer(answer.text("submission", key), vec![("status", crate::settings_page::current())]);
+            let (status, rev) = crate::settings_page::current();
+            crate::channel::answer(answer.text("submission", key), vec![("status", status, rev)]);
         }
     };
     crate::audit::note("cmd", "", line);

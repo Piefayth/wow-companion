@@ -229,9 +229,20 @@ pub(crate) fn status(mic: bool, mics: &[voice::Input]) -> Msg {
     Msg::new("status").flag("mic", mic).msg("settings", settings)
 }
 
-/// `status` as it stands now: the state an answer holds before it (requests.rs).
-pub(crate) fn current() -> Msg {
-    status(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
+/// `status` and its revision, made together under one lock: a status read
+/// earlier is never numbered after one read later, whichever thread made it
+/// (the heartbeat, an answer) and whatever order they travel in.
+pub(crate) fn snapshot(mic: bool, mics: &[voice::Input]) -> (Msg, u64) {
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = MAKING.lock().unwrap_or_else(|p| p.into_inner());
+    let msg = status(mic, mics);
+    (msg, crate::channel::revision())
+}
+
+/// `status` as it stands now, numbered: the state an answer holds before it
+/// (requests.rs).
+pub(crate) fn current() -> (Msg, u64) {
+    snapshot(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
 }
 
 /// The answer saying what went wrong in the row of `key`: `bind` or `set`.
@@ -270,11 +281,12 @@ pub(crate) fn bind(key: &str, id: &str, what: &str) -> Option<Msg> {
             } else {
                 bound(key, pad::Bound { presses, names })
             };
-            // taken: the held status shows the new binding once the voice loop has it
-            match result {
-                Ok(()) => None,
-                Err(why) => Some(refused(&why)),
-            }
+            // taken: answered at once (an edit that changes nothing is done now);
+            // the held status shows the new binding once the voice loop has it
+            Some(match result {
+                Ok(()) => Msg::new("answer"),
+                Err(why) => refused(&why),
+            })
         }
     }
 }
@@ -637,10 +649,11 @@ pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
         }
         _ => Err(format!("{key} cannot be {value:?}.")),
     };
-    match result {
-        Err(why) => Some(refuse("set", key, &why)),
-        Ok(()) => None,
-    }
+    Some(match result {
+        Err(why) => refuse("set", key, &why),
+        // taken: the held status shows it once the voice loop has it
+        Ok(()) => Msg::new("answer"),
+    })
 }
 
 /// Write `key = value` and hand it to the voice loop, unless it already runs

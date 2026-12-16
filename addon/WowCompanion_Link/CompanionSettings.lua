@@ -187,9 +187,15 @@ end)
 -- the companion's answer to one edit (src/settings_page.rs): refused, or collecting a press
 bus:On("COMPANION_ANSWER", function(inbox)
 	local refusal = inbox.set or inbox.bind
+	local now = WC.Link.Settings and WC.Link.Settings() or {}
 	for key, edit in pairs(K.pending) do
-		if inbox.submission == edit.key and refusal and refusal.key == key then
-			K.errors[key] = refusal.error or "The companion refused it."
+		if inbox.submission == edit.key then
+			if refusal and refusal.key == key then
+				K.errors[key] = refusal.error or "The companion refused it."
+			elseif not refusal and now[key] == edit.value then
+				-- taken, and the held status already shows it (an edit that changes nothing)
+				K.pending[key], K.errors[key] = nil, nil
+			end
 		end
 	end
 	-- collecting: the press can be taken now

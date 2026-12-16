@@ -57,6 +57,9 @@ enum Ev {
     Burst(u32),
     /// A new status held (`channel::hold`).
     Status(u32),
+    /// A status made now (its revision taken) but delivered only after the next
+    /// event: the heartbeat's snapshot racing an answer's.
+    StatusLate(u32),
     /// A settings answer: the status it depends on held, then the answer
     /// (`channel::answer`).
     Answer(u32),
@@ -102,6 +105,10 @@ struct World {
     /// The current load's token, and how many loads there have been.
     token: Option<String>,
     loads_seen: u32,
+    /// A status made but not yet delivered (`StatusLate`).
+    late: Option<(u32, u64)>,
+    /// The owners' revision counter (channel::revision's role).
+    revision: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -159,15 +166,7 @@ impl World {
     fn check(&mut self, step: usize) {
         let now = self.session_now();
         let mail = self.mail_text();
-        // P4: what the game can read never goes back to an older status
-        const MARK: &str = "kind = \"status\", text = \"s";
-        if let Some(at) = mail.find(MARK) {
-            let id: u32 = mail[at + MARK.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok()).unwrap_or(0);
-            if id < self.mail_status {
-                self.violations.push(format!("K5 step {step}: the mail went back from status s{} to s{id}", self.mail_status));
-            }
-            self.mail_status = self.mail_status.max(id);
-        }
+
         // rule 12: what the game reads and what the PC keeps agree on the count
         if let Some(kept) = self.inbox.as_ref()
             && let Ok(v) = serde_json::to_value(kept)
@@ -183,11 +182,25 @@ impl World {
     }
 
     fn send(&mut self, items: Vec<Pending>) {
-        // the sender's retry is a later step: one try each here
-        let _ = deliver_batch(self, items, false, |_| true);
+        // the sender tries a batch the game cannot take now again (its 60 s
+        // window): a fault here is one operation's, so the second try is clean
+        let mut batch = items;
+        for _ in 0..2 {
+            match deliver_batch(self, batch, true, |_| true) {
+                Some(again) => batch = again,
+                None => return,
+            }
+        }
+    }
+
+    fn next_revision(&mut self) -> u64 {
+        self.revision += 1;
+        self.revision
     }
 
     fn apply(&mut self, ev: &Ev, ids: &mut u32) {
+        // a status made at the last step arrives after this step's own events
+        let late = self.late.take();
         match ev {
             Ev::Now(id) => {
                 self.trace.push(Step::Sent { id: *id, number: self.session_now().number(), process: self.game });
@@ -202,21 +215,26 @@ impl World {
                 self.send(vec![Pending::Line(line)]);
             }
             Ev::Settle => {
-                // as tend_bells: the session settled, then a running game's opened
+                // as tend_bells
                 let session = self.session_now();
-                if inbox::settle_with(self, &session).is_ok() && session.game.is_some() {
-                    self.send(vec![Pending::Open]);
-                }
+                let _ = inbox::settle_with(self, &session);
             }
             Ev::Status(id) => {
+                let rev = self.next_revision();
                 self.trace.push(Step::Held(*id));
-                self.send(vec![Pending::Hold("status".into(), Msg::new("status").text("text", &format!("s{id}")))]);
+                self.send(vec![Pending::Hold("status".into(), Msg::new("status").text("text", &format!("s{id}")), rev)]);
+            }
+            Ev::StatusLate(id) => {
+                let rev = self.next_revision();
+                self.trace.push(Step::Held(*id));
+                self.late = Some((*id, rev));
             }
             Ev::Answer(id) => {
                 self.trace.push(Step::Held(*id));
                 self.trace.push(Step::Sent { id: *id, number: self.session_now().number(), process: self.game });
+                let rev = self.next_revision();
                 self.send(vec![
-                    Pending::Hold("status".into(), Msg::new("status").text("text", &format!("s{id}"))),
+                    Pending::Hold("status".into(), Msg::new("status").text("text", &format!("s{id}")), rev),
                     Pending::Now(Msg::new("answer").text("text", &format!("n{id}")).text("after", &format!("s{id}"))),
                 ]);
             }
@@ -262,6 +280,9 @@ impl World {
                 }
             }
         }
+        if let Some((id, rev)) = late {
+            self.send(vec![Pending::Hold("status".into(), Msg::new("status").text("text", &format!("s{id}")), rev)]);
+        }
         self.clock += 1;
     }
 
@@ -297,6 +318,16 @@ impl InboxIo for World {
     fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.fail(Fault::WriteMail)?;
         self.mail = bytes.to_vec();
+        // P4: what the game can read never goes back to an older status, at any write
+        const MARK: &str = "kind = \"status\", text = \"s";
+        let mail = self.mail_text();
+        if let Some(at) = mail.find(MARK) {
+            let id: u32 = mail[at + MARK.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok()).unwrap_or(0);
+            if id < self.mail_status {
+                self.violations.push(format!("K5 write: the mail went back from status s{} to s{id}", self.mail_status));
+            }
+            self.mail_status = self.mail_status.max(id);
+        }
         self.trace.push(Step::Mail(self.mail.clone()));
         Ok(())
     }
@@ -363,7 +394,8 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
         id += 1;
         out.push(match r.below(if bursts { 100 } else { 97 }) {
             0..=29 => Ev::Now(id),
-            30..=34 => Ev::Status(id),
+            30..=32 => Ev::Status(id),
+            33..=34 => Ev::StatusLate(id),
             35..=39 => Ev::Answer(id),
             40..=59 => Ev::Line(id, r.below(2) == 0),
             60..=64 => Ev::Settle,
@@ -464,6 +496,64 @@ fn the_replayed_traces_are_the_harness_s_own() {
                 "{} is stale: WC_HARNESS_WRITE_TRACES=1 rewrites it from the harness", path.display());
         }
     }
+}
+
+#[test]
+fn a_status_made_earlier_never_replaces_one_made_later() {
+    // the heartbeat's snapshot (made first, delivered last) racing an answer's
+    let history = [Ev::Open, Ev::Reload, Ev::Hello, Ev::StatusLate(1), Ev::Answer(2), Ev::Now(3), Ev::Now(4)];
+    let (violations, trace) = run(&history);
+    let last_mail = trace.iter().rev().find_map(|s| match s { Step::Mail(m) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default();
+    assert!(violations.is_empty(), "{violations:?}");
+    assert!(last_mail.contains("text = \"s2\""), "the newer status is what the game reads: {last_mail}");
+}
+
+fn last_mail(trace: &[Step]) -> String {
+    trace.iter().rev().find_map(|s| match s { Step::Mail(m) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default()
+}
+
+#[test]
+fn a_held_value_survives_a_failed_write() {
+    // the inbox could not be written as the status was held: it is tried again
+    for fault in [Fault::WriteMail, Fault::Keep] {
+        let history = [Ev::Open, Ev::Reload, Ev::Hello, Ev::Fail(fault), Ev::Status(7)];
+        let (violations, trace) = run(&history);
+        assert!(violations.is_empty(), "{violations:?}");
+        assert!(last_mail(&trace).contains("text = \"s7\""), "{fault:?}: the held status reached the mail: {}", last_mail(&trace));
+    }
+}
+
+#[test]
+fn the_record_and_the_mail_hold_the_same_value_after_a_failed_write() {
+    // held while the game is closed (nothing written, only the value kept), with
+    // the mail held by the game's read: tried again, the record and the mail agree
+    let mut world = World::default();
+    let mut ids = 0;
+    for ev in [Ev::Open, Ev::Reload, Ev::Hello, Ev::Close, Ev::Settle, Ev::Fail(Fault::WriteMail), Ev::Status(7)] {
+        world.apply(&ev, &mut ids);
+    }
+    let kept = serde_json::to_string(&world.inbox).unwrap();
+    let mail = world.mail_text();
+    assert_eq!(kept.contains("s7"), mail.contains("\"s7\""), "inbox.json and Mail.lua disagree: {mail}");
+    assert!(mail.contains("\"s7\""), "the held status reached the mail: {mail}");
+}
+
+#[test]
+fn nothing_is_written_for_a_game_the_save_says_is_closed() {
+    // the sender saw the game running, then the save said it had closed before
+    // the inbox's lock was taken: the inbox decides by what it reads itself
+    let mut world = World::default();
+    let mut ids = 0;
+    for ev in [Ev::Open, Ev::Reload, Ev::Hello] {
+        world.apply(&ev, &mut ids);
+    }
+    let rings = world.trace.iter().filter(|s| matches!(s, Step::Ring(..))).count();
+    world.game = None;
+    let batch = inbox::Batch { messages: vec![Msg::new("notice").text("text", "late")], ..Default::default() };
+    let sent = inbox::send_with(&mut world, &batch, |_| true);
+    assert!(matches!(sent, Ok(None)), "{sent:?}");
+    assert_eq!(world.trace.iter().filter(|s| matches!(s, Step::Ring(..))).count(), rings, "no bell rung for a closed game");
+    assert!(world.violations.is_empty(), "{:?}", world.violations);
 }
 
 /// The gate's fixed histories.

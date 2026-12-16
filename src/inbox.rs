@@ -128,8 +128,6 @@ pub(crate) struct Writes {
     /// replaces it, so no sender tracks whether the game has it.
     #[serde(default)]
     state: std::collections::BTreeMap<String, Held>,
-    #[serde(default)]
-    version: u64,
     /// The game's load these writes are for, as its hello named it (`hello`):
     /// the game applies only writes stamped with its own load, so a dead
     /// process's writes never run in a relaunched game, however the race with
@@ -158,23 +156,22 @@ impl Writes {
             Some(writes) if writes.session.account.is_none() || writes.session.account == key.account => {
                 // the held state outlives the session; its writes do not
                 let count = if writes.session.number == key.number { writes.writes.len() } else { 0 };
-                Writes { session: key, writes: vec![Vec::new(); count], state: writes.state, version: writes.version, ..Writes::default() }
+                Writes { session: key, writes: vec![Vec::new(); count], state: writes.state, ..Writes::default() }
             }
             _ => Writes { session: key, ..Writes::default() },
         }
     }
 
-    /// Hold `lua` as `key`'s value, at unix millisecond `now`; false when it
-    /// already is. Numbers only grow, past every earlier one and past the
-    /// clock, so a lost inbox.json never numbers a value below one the game
-    /// has already applied.
-    fn hold(&mut self, key: &str, lua: String, now: u64) -> bool {
-        if self.state.get(key).is_some_and(|held| held.lua == lua) {
-            return false;
+    /// Hold `lua` as `key`'s value at its owner's revision `rev`
+    /// (channel::revision): kept only when newer than what is held, so a value
+    /// made earlier never replaces one made later. True when what the game
+    /// would read changed.
+    fn hold(&mut self, key: &str, lua: String, rev: u64) -> bool {
+        match self.state.get_mut(key) {
+            Some(held) if held.v >= rev => false,
+            Some(held) if held.lua == lua => { held.v = rev; false }
+            _ => { self.state.insert(key.to_string(), Held { v: rev, lua }); true }
         }
-        self.version = (self.version + 1).max(now);
-        self.state.insert(key.to_string(), Held { v: self.version, lua });
-        true
     }
 
     /// Add a batch as the next write, at unix second `now`, and return its
@@ -454,11 +451,8 @@ pub(crate) fn send(addons: &Path, batch: &Batch, allow: fn(&Msg) -> bool) -> Res
 pub(crate) struct Batch {
     /// Events, in order: each applied once, in this session or never.
     pub(crate) messages: Vec<Msg>,
-    /// State: the newest value of each key.
-    pub(crate) holds: Vec<(String, Msg)>,
-    /// Open the session with a write of its own when it has none yet: the
-    /// game's first slot, which its stream joins on.
-    pub(crate) open: bool,
+    /// State: each key's value with its owner's revision.
+    pub(crate) holds: Vec<(String, Msg, u64)>,
     /// Held keys gone.
     pub(crate) retire: Vec<String>,
     /// Keep the held values and write nothing: the game is closed.
@@ -480,19 +474,24 @@ pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool
     let before = writes.clone();
     let now = io.now();
     let retired = batch.retire.iter().fold(false, |any, key| writes.state.remove(key).is_some() | any);
-    let held = batch.holds.iter().fold(retired, |any, (key, msg)| writes.hold(key, msg.lua(), now.1 as u64) | any);
+    let held = batch.holds.iter().fold(retired, |any, (key, msg, rev)| writes.hold(key, msg.lua(), *rev) | any);
     let events = batch.messages.iter().any(|msg| allow(msg));
-    let open = batch.open && writes.writes.is_empty();
     let full = writes.writes.len() as u32 >= SLOTS;
-    if session.account.is_none() || full || batch.quiet || !(events || held || open) {
+    // the game closed (as the save says, under this lock): held values kept, nothing written
+    let quiet = batch.quiet || session.game.is_none();
+    if session.account.is_none() || full || quiet || !(events || held) {
         if held {
-            // kept for the game's next slot or load
+            // kept for the game's next slot or load; the record never holds
+            // what the inbox does not
             let (lines, jobs) = io.mail();
             io.keep(&writes).map_err(Refused::Later)?;
-            publish(io, &writes, &lines, &jobs).map_err(Refused::Later)?;
+            if let Err(err) = publish(io, &writes, &lines, &jobs) {
+                io.keep(&before).map_err(Refused::Later)?;
+                return Err(Refused::Later(err));
+            }
         }
         // a quiet batch (the game closed) keeps its values and writes nothing
-        if !events || batch.quiet { return Ok(None) }
+        if !events || quiet { return Ok(None) }
     }
     // no owner yet: the game reads an empty inbox, so no write is made and no
     // bell rung for it; lines wait in the ledger's mailbox until the first
@@ -556,7 +555,10 @@ pub(crate) fn hello_with(io: &mut impl Io, token: &str) -> io::Result<()> {
         writes.asks.clear();
     }
     writes.load = Some(token.to_string());
-    let n = (session.account.is_some() && (writes.writes.len() as u32) < SLOTS).then(|| writes.add_with(&[], io.now().0, |_| true));
+    // the answer is this load's first write: the game, polling past the bells it
+    // saw unstamped, takes it (none for an unbound, full or closed session)
+    let n = (session.account.is_some() && session.game.is_some() && (writes.writes.len() as u32) < SLOTS)
+        .then(|| writes.add_with(&[], io.now().0, |_| true));
     let (lines, jobs) = io.mail();
     io.keep(&writes)?;
     if let Err(err) = publish(io, &writes, &lines, &jobs) {

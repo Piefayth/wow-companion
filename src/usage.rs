@@ -87,7 +87,7 @@ pub(crate) fn start(ready: fn() -> bool) {
                 }
                 if Instant::now() >= next {
                     if let Some(fresh) = snapshot() {
-                        crate::channel::hold("usage", fresh);
+                        crate::channel::hold("usage", fresh, crate::channel::revision());
                     }
                     next = Instant::now() + Duration::from_secs(180);
                 }

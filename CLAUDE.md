@@ -407,7 +407,9 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   sent after the status it depends on). Each UI load **says hello** over the strip with a name of
   its own; the PC stamps the inbox for that load (`inbox::hello`) and the game runs writes only
   from an inbox stamped for it, so a crashed process's writes never run again. `src/channel_harness.rs`
-  and `tools/test_channel_replay.py` hold these promises over random histories. A write keeps its number but not what the game
+  and `tools/test_channel_replay.py` hold these promises over random histories. **A change to
+  this protocol installs in one order**: the new companion first (`restart`), then the addons and
+  an immediate `/reload`; new addons never run against an older companion. A write keeps its number but not what the game
   will never read again: what a newer message outdates, a message past its due, and every write
   up to an ask whose strip answer the PC has read. The PC replaces it whole at every send and
   ledger change (written beside, renamed over): the game reports an empty or half-written Lua

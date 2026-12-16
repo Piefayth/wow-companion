@@ -58,7 +58,8 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
             }
             let now = (!wow_companion_voice::MIC_GONE.load(Ordering::Relaxed), wow_companion_voice::APPLIED.load(Ordering::SeqCst), mics.clone(), settings_mtime);
             if held.as_ref() != Some(&now) {
-                crate::channel::hold("status", crate::settings_page::status(now.0, &now.2));
+                let (status, rev) = crate::settings_page::snapshot(now.0, &now.2);
+                crate::channel::hold("status", status, rev);
                 held = Some(now);
             }
             if !beat {

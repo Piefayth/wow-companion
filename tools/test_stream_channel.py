@@ -788,6 +788,44 @@ class Channel(unittest.TestCase):
         """)
         print("Offline TaintAudit.lua walk: positive control detected, zero writes to mock Blizzard roots")
 
+    def test_hello_until_stamped(self):
+        # a load says hello from the poll while unstamped and heard, again after a
+        # refused or lost one, and never once its inbox is stamped (src/inbox.rs hello)
+        lua = runtime()
+        lua.execute((LINK/"Link.lua").read_bytes())
+        lua.execute(b"""
+            local heard = false
+            WC.Link.Unheard=function() return not heard and "unheard" or nil end
+            function UnitGUID() return "Player-1" end
+            local said, finish = {}, nil
+            WowCompanion_Strip={Command=function(words, done) said[#said+1]=words finish=done return "k" end}
+            local poll, link=frames[2],frames[3]
+            link:OnEvent("ADDON_LOADED","WowCompanion_Link")
+            WowCompanionLinkDB.mailOwner="Player-1"
+            WowCompanion_Mail={owner="Player-1",session=1,bell=0}
+            C_AddOns={GetNumAddOns=function() return 8 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
+                LoadAddOn=function() WowCompanion_Mail=mail return true end}
+            link:OnEvent("PLAYER_ENTERING_WORLD")
+            local token=WC.Link.Token()
+            t=t+.03 poll:OnUpdate(.03)
+            assert(#said==0, "no hello while the companion is unheard")
+            heard=true
+            t=t+.03 poll:OnUpdate(.03)
+            assert(#said==1 and said[1]=="hello "..token)
+            t=t+.03 poll:OnUpdate(.03)
+            assert(#said==1, "one hello on screen at a time")
+            finish(false)
+            t=t+.03 poll:OnUpdate(.03)
+            assert(#said==2, "a refused or lost hello is said again")
+            finish(true)
+            -- the PC stamped the inbox and answered with a write of its own
+            mail={owner="Player-1",session=1,load=token,bell=1}
+            for _=1,6 do t=t+.06 poll:OnUpdate(.06) end
+            local before=#said
+            for _=1,6 do t=t+.06 poll:OnUpdate(.06) end
+            assert(#said==before, "no hello once stamped")
+        """)
+
     def test_link_and_reload(self):
         lua = runtime()
         lua.execute((LINK/"Link.lua").read_bytes())

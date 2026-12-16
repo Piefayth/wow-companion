@@ -712,8 +712,11 @@ end
 -- race to the inbox. Until stamped, the bells already rung in what was read are
 -- passed over (`quiet`): the PC answers the hello with a write of its own.
 local token, stamped, greeting, quiet = nil, false, false, 0
+-- said from the poll, every frame it is due: unstamped, the companion heard (a
+-- command is refused while it is not), no hello on screen. A refused, lost or
+-- timed-out hello is said again; once stamped, never.
 local function greet()
-	if stamped or greeting or not token or not WowCompanion_Strip then return end
+	if stamped or greeting or not token or not WowCompanion_Strip or WC.Link.Unheard() then return end
 	greeting = true
 	WowCompanion_Strip.Command("hello " .. token, function() greeting = false end)
 end
@@ -736,7 +739,6 @@ local function receive(bell)
 		-- written before the PC knew this load: none of it runs here
 		stamped, quiet = false, math.max(quiet, last)
 		audit("take", "", ("slot=%d not stamped for this load: past %d %s"):format(slot, quiet, bell))
-		greet()
 		return askReload()
 	end
 	if ours then stamped = true end
@@ -799,6 +801,7 @@ local function bellPath(n)
 end
 local function check(elapsed)
 	clock = clock + elapsed
+	greet()
 	if handle then
 		if clock < ASK then return end
 		local playing = C_Sound.IsPlaying(handle)
@@ -824,7 +827,6 @@ local UNHEARD = "companion not heard from"
 local heard = false
 local function heartbeat(fresh)
 	heard = fresh and true or false
-	if fresh then greet() end
 	local was = every
 	every = fresh and EVERY or SLOW
 	if not fresh and was ~= SLOW then channel.slowed = channel.slowed + 1 end
@@ -870,8 +872,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		set = db.loads % 3
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		-- the first only, after every addon's PLAYER_LOGIN (the Agent's window is
-		-- built and refilled by then): this load named and its hello said (the PC
-		-- stamps the inbox for it); the inbox (the mailbox's Mail.lua,
+		-- built and refilled by then): this load named (the poll says its hello
+		-- and the PC stamps the inbox for it); the inbox (the mailbox's Mail.lua,
 		-- src/inbox.rs): its held state, then its lines (every one the game has not
 		-- saved yet) applied as a write's; then the bells, polled until the session
 		-- ends, past the ones already rung while the inbox is not stamped for this load
@@ -890,7 +892,6 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		WowCompanion_Mail = nil
 		token = ("%.3f"):format(GetTime())
 		if ourMail(mail) and mail.session == WowCompanionLinkDB.loads then quiet = tonumber(mail.bell) or 0 end
-		greet()
 		if type(mail) == "table" then
 			hold(mail.state, "state")
 			for _, line in ipairs(type(mail.lines) == "table" and mail.lines or {}) do
