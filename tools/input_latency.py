@@ -82,7 +82,13 @@ def tab(name):
 
 ROW = "PageRow(%d)"
 
-# id: (mode, screen, setup ops, input ops)
+# The rich session has one plan. Add a standing errand so Down changes rows.
+MAIL_ERRAND = """
+assert(WC.Errands.Add({text="Collect auction sales", done={collected={source="auction"}},
+    place={map=1454, x=74, y=29, name="Valley of Honor Mailbox"}}))
+"""
+
+# id: (mode, screen, setup ops, input ops, optional fixture Lua run once before cold)
 SCENARIOS = {
     "tab.r1.chat-compendium": ("controller", "chat", [], [pad("R1")]),
     "tab.r1.compendium-counter": ("controller", "compendium:home", [], [pad("R1")]),
@@ -97,6 +103,7 @@ SCENARIOS = {
     "list.down.compendium-item": ("controller", "compendium:item", [], [pad("DOWN")]),
     "list.down.counter-front": ("controller", "counter:front", [], [pad("DOWN")]),
     "list.down.counter-sell": ("controller", "counter:sell", [], [pad("DOWN")]),
+    "list.down.errands-front": ("controller", "errands:front", [], [pad("DOWN")], MAIL_ERRAND),
     "list.down.settings": ("controller", "settings", [], [pad("DOWN")]),
     "list.hold.compendium-zone": ("controller", "compendium:zone", [], [pad("DOWN", 0.5)]),
     "open.compendium-home": ("controller", "compendium:home", [pad("DOWN")], [pad("CROSS")]),
@@ -301,9 +308,12 @@ def measure_rate():
 
 def scenario(sid, saves=(), counting=True, profile=False, clock=None):
     """Cold then warm for one scenario, each a summary; with profile, the warm input's functions."""
-    mode, screen, setup, ops = SCENARIOS[sid]
+    mode, screen, setup, ops, *fixtures = SCENARIOS[sid]
     sim = Sim(saves, counting, clock or rate())
     try:
+        if not saves:
+            for fixture in fixtures:
+                sim.s.script(fixture)
         result = {}
         for phase in ("cold", "warm"):
             sim.open(mode, screen, setup)
