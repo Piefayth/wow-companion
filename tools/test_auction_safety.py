@@ -16,14 +16,17 @@ def order():
     return lua
 
 
-def trade():
+def trade_world():
     lua = luagame.runtime()
     lua.execute("""
         local function noop() end
         local function yes() return true end
-        local function no() return false end
         WC={Trade={Coins=tostring},Market={Open=function() return "Horde" end, OnOwnTrades=noop},
-            Pressing=yes, AgentCode=no, Send=noop, Say=noop}
+            Pressing=yes, AgentCode=function() return SECRET end, Send=noop, Say=noop}
+        function WC.Held() return COMBAT or SECRET end
+        function WC.AfterCombat(fn, held)
+            if held() then resume=fn else fn() end
+        end
         WowCompanionMarketDB={}
         Enum={AuctionStatus={Active=1,Sold=2}}
         time=function() return 1000 end
@@ -44,9 +47,12 @@ def trade():
         rows={row(1,2)}
         function partial() rows={row(1,1), row(2,1)} end
         function sold() rows={row(2,2)} end
-        C_AuctionHouse={IsThrottledMessageSystemReady=yes, QueryOwnedAuctions=noop,QueryBids=noop,
+        queries, bids = 0, 0
+        C_AuctionHouse={IsThrottledMessageSystemReady=yes,
+            QueryOwnedAuctions=function() queries=queries+1 end, QueryBids=function() bids=bids+1 end,
             HasFullOwnedAuctionResults=function() return not PARTIAL end, GetNumOwnedAuctions=function() return #rows end,
-            GetOwnedAuctionInfo=function(i) return rows[i] end, CanCancelAuction=yes,GetCancelCost=function() return 5 end,
+            GetOwnedAuctionInfo=function(i) assert(not BLOCKED) return rows[i] end,
+            CanCancelAuction=yes,GetCancelCost=function() return 5 end,
             CancelAuction=function(id) cancelled=id end, GetNumBids=function() return 0 end, HasFullBidResults=yes,
             MakeItemKey=function(id) return {itemID=id} end,GetItemKeyInfo=function() return {isCommodity=true} end,
             StartCommoditiesPurchase=noop,GetQuoteDurationRemaining=function() return 4 end,
@@ -55,7 +61,75 @@ def trade():
     market = lua.table(Wrap=lua.eval("function(api) return api end"))
     for name in ("HouseQueue", "ReadModel", "PostModel", "PurchaseModel", "Trade"):
         lua.execute((Path(__file__).resolve().parents[1] / f"addon/WowCompanion_Market/{name}.lua").read_text(), "Market", market)
-    lua.execute("""
+    return lua
+
+
+def trade():
+    trade_world().execute("""
+        local T=WC.Trade
+        event(nil,"AUCTION_HOUSE_SHOW")
+        COMBAT, SECRET=true,true
+        event(nil,"PLAYER_REGEN_DISABLED")
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(select(2,T.Listings()).complete and not T.CanCancel(20) and bids==0)
+        COMBAT, SECRET=false,false
+        event(nil,"PLAYER_REGEN_ENABLED")
+        assert(queries==1 and bids==1)
+        event(nil,"BIDS_UPDATED")
+        for _,fn in ipairs(timers) do fn() end
+        assert(T.CanCancel(20))
+        T.Cancel(20)
+        assert(T.Cancelling())
+        COMBAT, SECRET=true,true
+        event(nil,"PLAYER_REGEN_DISABLED")
+        sold()
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(not T.Cancelling() and T.Gone(20)=="sold")
+        COMBAT, SECRET=false,false
+        event(nil,"PLAYER_REGEN_ENABLED")
+        assert(T.CanBuy(2,2) and T.Ready())
+    """)
+    trade_world().execute("""
+        local T=WC.Trade
+        event(nil,"AUCTION_HOUSE_SHOW")
+        COMBAT, SECRET, BLOCKED=true,true,true
+        event(nil,"PLAYER_REGEN_DISABLED")
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(select(2,T.Listings()).status=="unavailable" and queries==1 and bids==0)
+        COMBAT=false
+        event(nil,"PLAYER_REGEN_ENABLED")
+        assert(queries==1 and bids==0)
+        SECRET, BLOCKED=false,false
+        resume()
+        assert(queries==2 and bids==0)
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        event(nil,"BIDS_UPDATED")
+        assert(T.CanCancel(20))
+        T.Cancel(20)
+        T.AskBids()
+        SECRET, BLOCKED=true,true
+        sold()
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(T.Cancelling() and select(2,T.Listings()).status=="unavailable")
+        SECRET, BLOCKED=false,false
+        resume()
+        assert(not T.Cancelling() and T.Gone(20)=="sold" and queries==2 and bids==2)
+        event(nil,"BIDS_UPDATED")
+        assert(T.Ready())
+    """)
+    trade_world().execute("""
+        event(nil,"AUCTION_HOUSE_SHOW")
+        SECRET, BLOCKED=true,true
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        event(nil,"AUCTION_HOUSE_CLOSED")
+        SECRET, BLOCKED=false,false
+        event(nil,"AUCTION_HOUSE_SHOW")
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        event(nil,"BIDS_UPDATED")
+        resume()
+        assert(queries==2 and WC.Trade.Ready() and WC.Trade.CanCancel(20))
+    """)
+    trade_world().execute("""
         local T=WC.Trade
         assert(T.Stale==nil, "a look dropped and asked again is Trade's own, never published")
         event(nil,"AUCTION_HOUSE_SHOW")

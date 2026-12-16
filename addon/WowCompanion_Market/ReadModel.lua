@@ -669,13 +669,13 @@ function R.New(g)
 				ask("browse", o, function(ah) ah.RequestMoreBrowseResults() end)
 			end
 		elseif event == "OWNED_AUCTIONS_UPDATED" then
-			local o = queue.Out("owned")
 			if not g.house() then return end
-			if o and g.ah.HasFullOwnedAuctionResults() then
+			local o, full = queue.Out("owned"), g.ah.HasFullOwnedAuctionResults()
+			if o and full then
 				queue.Done(o, event)
 				if o == owned then owned = nil end
 			end
-			if g.ownedUpdate and not (o and o.ended) then g.ownedUpdate(o ~= nil) end
+			if g.ownedUpdate and not (o and o.ended) then g.ownedUpdate(o ~= nil, full) end
 		elseif event == "BIDS_UPDATED" and g.house() then
 			local o = queue.Out("bids")
 			if o then queue.Done(o, event) end

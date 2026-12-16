@@ -85,9 +85,11 @@ local pressing, agentCode = WC.Pressing, WC.AgentCode
 local openHouse = WC.Market.Open
 local cancel   -- out until its reply or a full list settles it; still out when the house opens again, it ends unknown
 local visit
+local function currentVisit()
+	if visit and openHouse() == visit.house and UnitGUID("player") == visit.character then return visit end
+end
 local function activeVisit()
-	if visit and openHouse() == visit.house and UnitGUID("player") == visit.character
-		and not InCombatLockdown() and not agentCode() then return visit end
+	if not InCombatLockdown() and not agentCode() then return currentVisit() end
 end
 local posting -- the one post path (below)
 
@@ -238,17 +240,32 @@ local function loaded(id, fn)
 	if not C_Item.DoesItemExistByID(id) then return fn() end
 	Item:CreateFromItemID(id):ContinueOnItemLoad(fn)
 end
+-- Combat blocks sends. A readable list still belongs to this visit.
+local function updateOwned(requested, full)
+	local here = currentVisit()
+	if not here then return end
+	if not requested and not (cancel or ownedRead and (ownedRead.complete or ownedRead.status == "incomplete")) then return end
+	invalidate("incomplete")
+	if full then
+		local ok, why = pcall(onOwned, here.house)
+		if not ownedRead.complete and WC.Held() then
+			invalidate("unavailable")
+			local blocked = ownedRead
+			WC.AfterCombat(function()
+				if currentVisit() ~= here or ownedRead ~= blocked then return end
+				if not cancel then return T.AskOwned() end
+				-- A cancel still owns the send. Only the client's list can settle it here.
+				updateOwned(false, C_AuctionHouse.HasFullOwnedAuctionResults())
+				queue.Pump()
+			end, WC.Held)
+		elseif not ok then WC.Say(tostring(why)) end
+	end
+	WC.Send("AH_OWNED")
+end
 reads = WC.ReadModel.New({
 	ah = C_AuctionHouse, queue = queue, order = Enum.AuctionHouseSortOrder, agent = agentCode,
 	bidsUpdate = function(list) onBidsList(list) end,
-	ownedUpdate = function(requested)
-		if not activeVisit() then return end
-		if not requested and not (cancel or ownedRead and (ownedRead.complete or ownedRead.status == "incomplete")) then return end
-		invalidate("incomplete")
-		local ok, why = pcall(onOwned)
-		if not ok then WC.Say(tostring(why)) end
-		WC.Send("AH_OWNED")
-	end,
+	ownedUpdate = updateOwned,
 	ownedFailed = function()
 		invalidate("unavailable")
 		WC.Send("AH_OWNED")
@@ -606,10 +623,7 @@ local function finishCancel(how, why)
 	WC.Send("AH_CANCEL")
 end
 
-function onOwned()
-	local h = openHouse()
-	if not h then return end
-	if not C_AuctionHouse.HasFullOwnedAuctionResults() then return end
+function onOwned(h)
 	local n = C_AuctionHouse.GetNumOwnedAuctions()
 	if type(n) ~= "number" or n < 0 or n ~= math.floor(n) then return end
 	local rows, active, seen = {}, {}, {}
@@ -648,22 +662,20 @@ function onOwned()
 	end
 	soldSince(seen)
 	local through = #trades()
-	if h then
-		local db = WowCompanionMarketDB
-		db.listed = db.listed or {}
-		db.listed[me()] = db.listed[me()] or {}
-		local previous, up = db.listed[me()][h] or {}, {}
-		for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units, through = through } end
-		for auction, a in pairs(previous) do
-			if not up[auction] and seen[auction] then
-				WC.Send("AH_GONE", auction, a.id, "sold")
-			elseif not up[auction] and not find("cancelled", auction) and not find("expired", auction) then
-				note("unlisted", { auction = auction, id = a.id, units = a.units })
-				WC.Send("AH_GONE", auction, a.id, "unlisted")
-			end
+	local db = WowCompanionMarketDB
+	db.listed = db.listed or {}
+	db.listed[me()] = db.listed[me()] or {}
+	local previous, up = db.listed[me()][h] or {}, {}
+	for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units, through = through } end
+	for auction, a in pairs(previous) do
+		if not up[auction] and seen[auction] then
+			WC.Send("AH_GONE", auction, a.id, "sold")
+		elseif not up[auction] and not find("cancelled", auction) and not find("expired", auction) then
+			note("unlisted", { auction = auction, id = a.id, units = a.units })
+			WC.Send("AH_GONE", auction, a.id, "unlisted")
 		end
-		db.listed[me()][h] = up
 	end
+	db.listed[me()][h] = up
 	-- The owned list omits deposits. Only a post receipt for this exact auction can supply one.
 	if next(active) then
 		for _, r in ipairs(trades()) do

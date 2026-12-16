@@ -840,6 +840,7 @@ def gate_holds():
         luagame.strict(lua)
         lua.execute(GAME)
         luagame.gate(lua)
+        luagame.engine(lua, "Held")
         lua.globals().REFUSED = lua.table_from({m: True for m in members})
         lua.globals().WAY = way
         lua.execute(GATE)
