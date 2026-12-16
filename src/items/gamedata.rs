@@ -192,6 +192,48 @@ pub(crate) fn bake_build(home: &Path, client: Option<&Path>) -> io::Result<Strin
     }
 }
 
+/// Validate a WoW client build identifier (`A.B.C.D`, four non-empty ASCII digit segments).
+pub(crate) fn validate_build(build: &str) -> io::Result<()> {
+    let mut count = 0usize;
+    for seg in build.split('.') {
+        if seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("invalid build identifier: {build:?}"),
+            ));
+        }
+        count += 1;
+    }
+    if count != 4 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("invalid build identifier: {build:?}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Validate an optional WoW client locale identifier (`llCC`, e.g. `enUS`, `koKR`).
+pub(crate) fn validate_locale(locale: Option<&str>) -> io::Result<Option<&str>> {
+    let Some(loc) = locale else {
+        return Ok(None);
+    };
+    let b = loc.as_bytes();
+    if b.len() == 4
+        && b[0].is_ascii_lowercase()
+        && b[1].is_ascii_lowercase()
+        && b[2].is_ascii_uppercase()
+        && b[3].is_ascii_uppercase()
+    {
+        Ok(Some(loc))
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("invalid locale identifier: {loc:?}"),
+        ))
+    }
+}
+
 /// HTTP GET via system `curl` (present on Windows 10/11 and POSIX), bounded by any active thread deadline.
 pub(crate) fn fetch_url(url: &str) -> io::Result<Vec<u8>> {
     let max_time = match FETCH_DEADLINE.with(Cell::get) {
@@ -203,7 +245,7 @@ pub(crate) fn fetch_url(url: &str) -> io::Result<Vec<u8>> {
                     format!("preparation deadline exceeded before fetching {url}"),
                 ));
             }
-            rem.as_secs().max(1).min(60).to_string()
+            format!("{:.3}", rem.as_secs_f64().min(60.0))
         }
         None => "60".to_owned(),
     };
@@ -222,7 +264,8 @@ pub(crate) fn fetch_url(url: &str) -> io::Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-/// Serialize first-time creation of an immutable cached file across processes (`guard.produce` equivalent).
+/// Serialize first-time creation of an immutable cached file across processes (`guard.produce` equivalent),
+/// honoring any active thread deadline while waiting for the lock.
 pub(crate) fn produce_file(path: &Path, make: impl FnOnce() -> io::Result<Vec<u8>>) -> io::Result<()> {
     if path.exists() {
         return Ok(());
@@ -232,7 +275,7 @@ pub(crate) fn produce_file(path: &Path, make: impl FnOnce() -> io::Result<Vec<u8
     }
     let mut lock_os = path.as_os_str().to_owned();
     lock_os.push(".lock");
-    let _lock = settings::lock_file(&PathBuf::from(lock_os))?;
+    let _lock = settings::lock_file_until(&PathBuf::from(lock_os), FETCH_DEADLINE.with(Cell::get))?;
     if path.exists() {
         return Ok(());
     }
@@ -242,16 +285,18 @@ pub(crate) fn produce_file(path: &Path, make: impl FnOnce() -> io::Result<Vec<u8
 
 /// Ensure `%LOCALAPPDATA%\wow-companion\gamedata\<build>\<name>[.<locale>].csv` exists and return its path.
 pub(crate) fn table_path(name: &str, locale: Option<&str>, build: &str) -> io::Result<PathBuf> {
+    validate_build(build)?;
+    let locale = validate_locale(locale)?;
     let folder = home_dir()?.join("gamedata").join(build);
     let filename = match locale {
-        Some(loc) if !loc.is_empty() => format!("{name}.{loc}.csv"),
-        _ => format!("{name}.csv"),
+        Some(loc) => format!("{name}.{loc}.csv"),
+        None => format!("{name}.csv"),
     };
     let path = folder.join(filename);
     produce_file(&path, || {
         let loc_q = match locale {
-            Some(loc) if !loc.is_empty() => format!("&locale={loc}"),
-            _ => String::new(),
+            Some(loc) => format!("&locale={loc}"),
+            None => String::new(),
         };
         let url = format!("https://wago.tools/db2/{name}/csv?product=wowf&build={build}{loc_q}");
         let data = fetch_url(&url)?;

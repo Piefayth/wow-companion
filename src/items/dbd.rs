@@ -376,69 +376,106 @@ pub(crate) fn cache_path_in(client: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Parse all hotfix rows for one DB2 `table_hash` from an already-read `DBCache.bin` byte slice.
-pub(crate) fn parse_hotfixes_bytes(b: &[u8], table_hash: u32) -> (HashMap<u32, (u8, Vec<u8>)>, Option<u32>) {
+/// Validated `DBCache.bin` (`XFTH`) file parsed once for all hotfix tables.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HotfixFile {
+    pub(crate) build: u32,
+    pub(crate) by_table: HashMap<u32, HashMap<u32, (u8, Vec<u8>)>>,
+}
+
+/// Validate and parse every record of a `DBCache.bin` byte buffer.
+/// Any truncated header, bad record magic, or truncated record payload returns `Err` so
+/// incomplete hotfix files are never silently treated as empty or cached.
+pub(crate) fn parse_hotfix_file(b: &[u8]) -> Result<HotfixFile, String> {
     if b.len() < 44 || &b[0..4] != b"XFTH" {
-        return (HashMap::new(), None);
+        return Err("DBCache.bin header is invalid or truncated".into());
     }
     let build = u32::from_le_bytes(b[8..12].try_into().unwrap());
-    let mut out = HashMap::new();
+    let mut by_table: HashMap<u32, HashMap<u32, (u8, Vec<u8>)>> = HashMap::new();
     let mut off = 44usize;
-    while off + 32 <= b.len() && &b[off..off + 4] == b"XFTH" {
+    while off < b.len() {
+        if off + 32 > b.len() {
+            return Err(format!("DBCache.bin truncated record header at offset {off}"));
+        }
+        if &b[off..off + 4] != b"XFTH" {
+            return Err(format!("DBCache.bin invalid record magic at offset {off}"));
+        }
         let th = u32::from_le_bytes(b[off + 16..off + 20].try_into().unwrap());
         let rid = u32::from_le_bytes(b[off + 20..off + 24].try_into().unwrap());
         let size = u32::from_le_bytes(b[off + 24..off + 28].try_into().unwrap()) as usize;
         let status = b[off + 28];
         let Some(end) = off.checked_add(32).and_then(|v| v.checked_add(size)) else {
-            break;
+            return Err(format!("DBCache.bin record size overflow at offset {off}"));
         };
         if end > b.len() {
-            break;
+            return Err(format!(
+                "DBCache.bin truncated record payload at offset {off} (need {size} bytes, have {})",
+                b.len() - (off + 32)
+            ));
         }
-        if th == table_hash {
-            out.insert(rid, (status, b[off + 32..end].to_vec()));
-        }
+        by_table
+            .entry(th)
+            .or_default()
+            .insert(rid, (status, b[off + 32..end].to_vec()));
         off = end;
     }
-    (out, Some(build))
+    Ok(HotfixFile { build, by_table })
 }
 
 /// Decoded hotfix rows for `table_hash` (`name`) from an already-read `DBCache.bin` buffer,
-/// validating the cache's build matches `client`.
+/// validating both file integrity and that the cache's build matches `client`.
+#[cfg(test)]
 pub(crate) fn served_from_bytes(
     bytes: Option<&[u8]>,
     table_hash: u32,
     name: &str,
     client: &str,
 ) -> io::Result<(HashMap<u32, (u8, Option<HashMap<String, FieldValue>>)>, Option<u32>, Option<String>)> {
-    let (rows, build) = match bytes {
-        Some(b) => parse_hotfixes_bytes(b, table_hash),
-        None => (HashMap::new(), None),
+    let Some(b) = bytes else {
+        return Ok((HashMap::new(), None, None));
     };
+    let parsed = match parse_hotfix_file(b) {
+        Ok(f) => f,
+        Err(reason) => return Ok((HashMap::new(), None, Some(reason))),
+    };
+    served_from_file(&parsed, table_hash, name, client)
+}
+
+/// Decoded hotfix rows for `table_hash` (`name`) from an already-validated `HotfixFile`.
+pub(crate) fn served_from_file(
+    file: &HotfixFile,
+    table_hash: u32,
+    name: &str,
+    client: &str,
+) -> io::Result<(HashMap<u32, (u8, Option<HashMap<String, FieldValue>>)>, Option<u32>, Option<String>)> {
     let client_build = parse_version(client).and_then(|v| v.last().copied());
-    if let (Some(b), Some(cb)) = (build, client_build)
-        && u64::from(b) != cb
+    if let Some(cb) = client_build
+        && u64::from(file.build) != cb
     {
         return Ok((
             HashMap::new(),
-            Some(b),
+            Some(file.build),
             Some(format!(
-                "the cache is of build {b}, the client {client}: not read until the game writes it again"
+                "the cache is of build {}, the client {client}: not read until the game writes it again",
+                file.build
             )),
         ));
     }
+    let Some(rows) = file.by_table.get(&table_hash) else {
+        return Ok((HashMap::new(), Some(file.build), None));
+    };
     let has_served = rows.values().any(|(s, _)| *s == SERVED);
     let fields = if has_served { Some(layout(name, client)?) } else { None };
     let mut out = HashMap::with_capacity(rows.len());
-    for (rid, (status, data)) in rows {
-        let decoded = if status == SERVED {
-            Some(decode_record(fields.as_ref().unwrap(), &data)?)
+    for (&rid, (status, data)) in rows {
+        let decoded = if *status == SERVED {
+            Some(decode_record(fields.as_ref().unwrap(), data)?)
         } else {
             None
         };
-        out.insert(rid, (status, decoded));
+        out.insert(rid, (*status, decoded));
     }
-    Ok((out, build, None))
+    Ok((out, Some(file.build), None))
 }
 
 /// Decoded hotfix rows for `table_hash` (`name`), validating the cache's build matches `client`.

@@ -20,12 +20,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 use wow_companion_settings as settings;
 
-use casc::{CascTables, ITEMSET_HASH, ITEMSETSPELL_HASH};
+use casc::{CascRangeStamp, CascTables, ITEMSET_HASH, ITEMSETSPELL_HASH};
 use dbd::{FieldValue, REFUSED, REMOVED, SERVED};
 
 const ITEMSPARSE_HASH: u32 = 0x919B_E54E;
 const ITEM_HASH: u32 = 0x5023_8EC2;
-const SCHEMA: u32 = 6;
+const SCHEMA: u32 = 7;
 const CASTER_WEAPON_FLAG4: i64 = 0x100;
 
 /// Closed allowlist of non-item client DB2 tables actually consumed by Python tools.
@@ -76,6 +76,10 @@ const ALLOWED_NON_ITEM_TABLES: &[&str] = &[
     "WorldMapOverlay",
     "WorldMapOverlayTile",
 ];
+
+pub(crate) fn allowed_non_item_tables_json() -> io::Result<String> {
+    serde_json::to_string(ALLOWED_NON_ITEM_TABLES).map_err(io::Error::other)
+}
 
 fn canonical_non_item_table(name: &str) -> io::Result<&'static str> {
     if name.to_ascii_lowercase().starts_with("item") {
@@ -461,12 +465,32 @@ pub(crate) struct CacheKey {
     pub(crate) build_info: FileStamp,
     pub(crate) casc_config: FileStamp,
     pub(crate) casc_indices: Vec<FileStamp>,
-    pub(crate) casc_data: Vec<FileStamp>,
+    pub(crate) casc_ranges: Vec<CascRangeStamp>,
     pub(crate) sparse_csv: FileStamp,
     pub(crate) item_csv: FileStamp,
     pub(crate) effect_csv: FileStamp,
     pub(crate) x_effect_csv: FileStamp,
     pub(crate) spell_name_csv: FileStamp,
+}
+
+impl CacheKey {
+    /// Compare every non-archive input stamp (all content-hashed).
+    pub(crate) fn matches_base(&self, other: &Self) -> bool {
+        self.schema == other.schema
+            && self.build == other.build
+            && self.cache == other.cache
+            && self.probes == other.probes
+            && self.dbd_item_sparse == other.dbd_item_sparse
+            && self.dbd_item == other.dbd_item
+            && self.build_info == other.build_info
+            && self.casc_config == other.casc_config
+            && self.casc_indices == other.casc_indices
+            && self.sparse_csv == other.sparse_csv
+            && self.item_csv == other.item_csv
+            && self.effect_csv == other.effect_csv
+            && self.x_effect_csv == other.x_effect_csv
+            && self.spell_name_csv == other.spell_name_csv
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -481,6 +505,8 @@ pub(crate) struct PersistedCensus {
 
 pub(crate) struct Census {
     key: CacheKey,
+    validated: bool,
+    inputs_changed: bool,
     pub(crate) rows: BTreeMap<u32, Item>,
     pub(crate) tables: Option<CascTables>,
     pub(crate) source: SourceInfo,
@@ -491,7 +517,7 @@ pub(crate) struct Census {
 }
 
 impl Census {
-    fn from_persisted(p: PersistedCensus) -> Self {
+    fn from_persisted(p: PersistedCensus, validated: bool, inputs_changed: bool) -> Self {
         let mut effects_by_item: HashMap<u32, Vec<ItemEffectInfo>> = HashMap::new();
         for eff in &p.raw_effects {
             if let Some(iid) = eff.item_id {
@@ -541,6 +567,8 @@ impl Census {
         }
         Self {
             key: p.key,
+            validated,
+            inputs_changed,
             rows: p.rows,
             tables: p.tables,
             source: p.source,
@@ -1209,14 +1237,14 @@ fn prepare_inputs(build: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn compute_cache_key(build: &str) -> io::Result<CacheKey> {
+fn compute_base_cache_key(build: &str) -> io::Result<CacheKey> {
     let home = gamedata::home_dir()?;
     let dbd_dir = home.join("gamedata").join("dbd").join(dbd::DBD_COMMIT);
     let gdir = home.join("gamedata").join(build);
     let cache = dbd::cache_path();
     let probes = probe::probe_files();
     let build_info = gamedata::build_info_path();
-    let (casc_cfg, casc_idxs, casc_data) = casc::input_paths();
+    let (casc_cfg, casc_idxs) = casc::input_paths();
     Ok(CacheKey {
         schema: SCHEMA,
         build: build.to_owned(),
@@ -1227,7 +1255,7 @@ fn compute_cache_key(build: &str) -> io::Result<CacheKey> {
         build_info: file_stamp_hashed(build_info.as_deref()),
         casc_config: file_stamp_hashed(casc_cfg.as_deref()),
         casc_indices: casc_idxs.iter().map(|p| file_stamp_hashed(Some(p.as_path()))).collect(),
-        casc_data: casc_data.iter().map(|p| file_stamp_meta(Some(p.as_path()))).collect(),
+        casc_ranges: Vec::new(),
         sparse_csv: file_stamp_hashed(Some(&gdir.join("ItemSparse.csv"))),
         item_csv: file_stamp_hashed(Some(&gdir.join("Item.csv"))),
         effect_csv: file_stamp_hashed(Some(&gdir.join("ItemEffect.csv"))),
@@ -1237,22 +1265,46 @@ fn compute_cache_key(build: &str) -> io::Result<CacheKey> {
 }
 
 fn should_persist_census(key_before: &CacheKey, key_after: &CacheKey, source: &SourceInfo) -> bool {
-    key_before == key_after && source.casc_unread.is_none() && source.cache_unread.is_none()
+    key_before == key_after
+        && source.casc_unread.is_none()
+        && source.cache_unread.is_none()
+        && !key_before.casc_ranges.is_empty()
 }
 
-fn make_persisted(key_before: CacheKey) -> io::Result<(PersistedCensus, bool)> {
+fn make_persisted(key_before: CacheKey) -> io::Result<(PersistedCensus, bool, bool)> {
     let client = key_before.build.clone();
     let (probe_map, probe_done) = probe::read_probe(None);
 
-    // Read DBCache.bin ONCE and decode all four hotfix tables from that single generation.
+    // Read and validate DBCache.bin ONCE and decode all four hotfix tables from that single generation.
     let dbcache_bytes = match dbd::cache_path() {
         Some(p) => Some(fs::read(&p)?),
         None => None,
     };
-    let (cache_sparse, cache_build, cache_unread) =
-        dbd::served_from_bytes(dbcache_bytes.as_deref(), ITEMSPARSE_HASH, "ItemSparse", &client)?;
-    let (cache_item, _, _) =
-        dbd::served_from_bytes(dbcache_bytes.as_deref(), ITEM_HASH, "Item", &client)?;
+    let (cache_sparse, cache_item, cache_build, cache_unread, item_set_hotfixes, item_set_spell_hotfixes) =
+        match dbcache_bytes.as_deref() {
+            None => (HashMap::new(), HashMap::new(), None, None, 0, 0),
+            Some(bytes) => match dbd::parse_hotfix_file(bytes) {
+                Err(reason) => (HashMap::new(), HashMap::new(), None, Some(reason), 0, 0),
+                Ok(hf) => {
+                    let (sparse, build, unread) =
+                        dbd::served_from_file(&hf, ITEMSPARSE_HASH, "ItemSparse", &client)?;
+                    if unread.is_some() {
+                        (HashMap::new(), HashMap::new(), build, unread, 0, 0)
+                    } else {
+                        let (item, _, _) = dbd::served_from_file(&hf, ITEM_HASH, "Item", &client)?;
+                        let set_cnt = hf
+                            .by_table
+                            .get(&ITEMSET_HASH)
+                            .map_or(0, |m| m.values().filter(|(s, _)| *s == SERVED).count());
+                        let setsp_cnt = hf
+                            .by_table
+                            .get(&ITEMSETSPELL_HASH)
+                            .map_or(0, |m| m.values().filter(|(s, _)| *s == SERVED).count());
+                        (sparse, item, build, None, set_cnt, setsp_cnt)
+                    }
+                }
+            },
+        };
 
     let mut sparse_cols: Vec<String> = vec![
         "Display_lang",
@@ -1309,17 +1361,7 @@ fn make_persisted(key_before: CacheKey) -> io::Result<(PersistedCensus, bool)> {
     let item_map = parse_csv_row_map(&ih, irows, &["ClassID", "SubclassID", "IconFileDataID"], &[], &[]);
 
     let rows = build_census(&sparse_map, &item_map, &cache_sparse, &cache_item, &probe_map);
-    let (tables, casc_version, casc_unread) = casc::load_casc_tables();
-    let (set_hf, _) = dbcache_bytes
-        .as_deref()
-        .map(|b| dbd::parse_hotfixes_bytes(b, ITEMSET_HASH))
-        .unwrap_or_default();
-    let (setsp_hf, _) = dbcache_bytes
-        .as_deref()
-        .map(|b| dbd::parse_hotfixes_bytes(b, ITEMSETSPELL_HASH))
-        .unwrap_or_default();
-    let item_set_hotfixes = set_hf.values().filter(|(s, _)| *s == SERVED).count();
-    let item_set_spell_hotfixes = setsp_hf.values().filter(|(s, _)| *s == SERVED).count();
+    let (tables, casc_version, casc_unread, casc_ranges) = casc::load_casc_tables();
 
     let cache_time = key_before
         .cache
@@ -1343,21 +1385,39 @@ fn make_persisted(key_before: CacheKey) -> io::Result<(PersistedCensus, bool)> {
         item_set_spell_hotfixes,
     };
 
-    // Re-stamp inputs after reading: decline to persist if any input changed mid-read or was incomplete.
-    let persistable = compute_cache_key(&client)
-        .map(|key_after| should_persist_census(&key_before, &key_after, &source))
-        .unwrap_or(false);
+    let mut key_read = key_before;
+    key_read.casc_ranges = casc_ranges;
+
+    // Re-stamp every consumed input after reading: detect mid-read changes across both
+    // non-archive files and consumed CASC archive byte ranges.
+    let (inputs_changed, validated) = match compute_base_cache_key(&client) {
+        Ok(mut key_after) => {
+            let ranges_unchanged = if key_read.casc_ranges.is_empty() {
+                true
+            } else {
+                casc::verify_archive_ranges_installed(&key_read.casc_ranges)
+            };
+            if ranges_unchanged {
+                key_after.casc_ranges = key_read.casc_ranges.clone();
+            }
+            let changed = !key_read.matches_base(&key_after) || !ranges_unchanged;
+            let persist = !changed && should_persist_census(&key_read, &key_after, &source);
+            (changed, persist)
+        }
+        Err(_) => (true, false),
+    };
 
     Ok((
         PersistedCensus {
-            key: key_before,
+            key: key_read,
             rows,
             tables,
             source,
             raw_effects,
             spell_names,
         },
-        persistable,
+        validated,
+        inputs_changed,
     ))
 }
 
@@ -1376,9 +1436,9 @@ fn key_digest_hex(key: &CacheKey) -> io::Result<String> {
     Ok(format!("{h:032x}"))
 }
 
-fn py_snapshot_path(build: &str, key: &CacheKey) -> io::Result<PathBuf> {
+fn py_snapshot_path_in(items_dir: &Path, build: &str, key: &CacheKey) -> io::Result<PathBuf> {
     let digest = key_digest_hex(key)?;
-    Ok(gamedata::home_dir()?.join("items").join(format!("{build}-{digest}.py.json")))
+    Ok(items_dir.join(format!("{build}-{digest}.py.json")))
 }
 
 pub(crate) fn with_deadline<T>(deadline: std::time::Instant, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
@@ -1387,21 +1447,25 @@ pub(crate) fn with_deadline<T>(deadline: std::time::Instant, f: impl FnOnce() ->
 
 pub(crate) fn gamedata_build_dir() -> io::Result<(String, PathBuf)> {
     let build = gamedata::game_build()?;
+    gamedata::validate_build(&build)?;
     let dir = gamedata::home_dir()?.join("gamedata").join(&build);
     Ok((build, dir))
 }
 
-/// Load the item census, reusing the in-process copy or on-disk compact binary cache when inputs match.
-/// Corrupted cache files are treated as misses; incomplete or mid-read changing inputs are never cached.
+/// Load the item census, reusing the in-process copy or on-disk compact binary cache when every
+/// consumed input (including CASC archive byte ranges) matches. Corrupted cache files are treated
+/// as misses; incomplete or mid-read changing inputs are never cached.
 pub(crate) fn load() -> io::Result<Arc<Census>> {
     static CACHED: Mutex<Option<Arc<Census>>> = Mutex::new(None);
     let build = gamedata::game_build()?;
     prepare_inputs(&build)?;
-    let key = compute_cache_key(&build)?;
+    let base_key = compute_base_cache_key(&build)?;
     {
         let guard = CACHED.lock().unwrap();
         if let Some(c) = guard.as_ref()
-            && c.key == key
+            && c.validated
+            && c.key.matches_base(&base_key)
+            && casc::verify_archive_ranges_installed(&c.key.casc_ranges)
         {
             return Ok(Arc::clone(c));
         }
@@ -1410,23 +1474,33 @@ pub(crate) fn load() -> io::Result<Arc<Census>> {
     let path = cache_file_path(&build)?;
     if let Some(kept) = fs::read(&path)
         .ok()
-        .and_then(|bytes| cache::decode_if_matching(&bytes, &key).ok())
+        .and_then(|bytes| {
+            cache::decode_if_matching(&bytes, &base_key, casc::verify_archive_ranges_installed).ok()
+        })
         .flatten()
     {
-        let census = Arc::new(Census::from_persisted(kept));
+        let census = Arc::new(Census::from_persisted(kept, true, false));
         *CACHED.lock().unwrap() = Some(Arc::clone(&census));
         return Ok(census);
     }
 
-    let (built, persistable) = make_persisted(key)?;
-    if persistable {
+    let (mut built, mut validated, mut inputs_changed) = make_persisted(base_key)?;
+    if inputs_changed {
+        // Inputs moved mid-read: retry once against the settled generation before returning.
+        let retry_key = compute_base_cache_key(&build)?;
+        let (b2, v2, c2) = make_persisted(retry_key)?;
+        built = b2;
+        validated = v2;
+        inputs_changed = c2;
+    }
+    if validated {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
         let _ = settings::replace_file(&path, &cache::encode(&built));
     }
-    let census = Arc::new(Census::from_persisted(built));
-    if persistable {
+    let census = Arc::new(Census::from_persisted(built, validated, inputs_changed));
+    if validated {
         *CACHED.lock().unwrap() = Some(Arc::clone(&census));
     }
     Ok(census)
@@ -1437,15 +1511,29 @@ pub(crate) fn resolve_ids(text: &str) -> io::Result<Vec<u32>> {
     Ok(census.resolve(text))
 }
 
-/// Immutable content-addressed JSON projection for Python tools (`WC_ITEMS_SNAPSHOT`), keyed on
-/// the validated `CacheKey` digest so concurrent producers never overwrite an in-flight child's file
-/// and warm calls reuse it in O(1) without re-reading or rewriting.
-pub(crate) fn ensure_snapshot() -> io::Result<PathBuf> {
-    let census = load()?;
-    let path = py_snapshot_path(&census.source.client, &census.key)?;
-    if path.is_file() {
-        return Ok(path);
+/// Handle to a Python snapshot JSON file. Shared validated snapshots stay on disk at their
+/// content-addressed path; ephemeral unvalidated snapshots (for degraded in-process child runs)
+/// are private temp files removed when dropped and never published to the shared cache.
+pub(crate) struct SnapshotFile {
+    path: PathBuf,
+    ephemeral: bool,
+}
+
+impl SnapshotFile {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
+}
+
+impl Drop for SnapshotFile {
+    fn drop(&mut self) {
+        if self.ephemeral {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn serialize_snapshot_json(census: &Census) -> io::Result<Vec<u8>> {
     let mut items = serde_json::Map::new();
     for (&id, it) in &census.rows {
         if it.name.is_none()
@@ -1490,20 +1578,96 @@ pub(crate) fn ensure_snapshot() -> io::Result<PathBuf> {
         "by_name": census.by_name,
         "effects": effects,
     });
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+    serde_json::to_vec(&payload).map_err(io::Error::other)
+}
+
+fn unvalidated_snapshot_reason(census: &Census) -> String {
+    if census.inputs_changed {
+        return "inputs changed during read".into();
     }
-    settings::replace_file(&path, &serde_json::to_vec(&payload)?)?;
-    Ok(path)
+    let mut parts = Vec::new();
+    if let Some(r) = &census.source.cache_unread {
+        parts.push(format!("DBCache: {r}"));
+    }
+    if let Some(r) = &census.source.casc_unread {
+        parts.push(format!("CASC: {r}"));
+    }
+    if parts.is_empty() {
+        "generation did not pass cache validation".into()
+    } else {
+        parts.join("; ")
+    }
+}
+
+fn ensure_snapshot_for_census(
+    census: &Census,
+    items_dir: &Path,
+    allow_ephemeral: bool,
+) -> io::Result<SnapshotFile> {
+    if census.inputs_changed {
+        return Err(io::Error::other(
+            "item inputs changed during read; refusing to publish snapshot",
+        ));
+    }
+    if census.validated {
+        let path = py_snapshot_path_in(items_dir, &census.source.client, &census.key)?;
+        gamedata::produce_file(&path, || serialize_snapshot_json(census))?;
+        return Ok(SnapshotFile {
+            path,
+            ephemeral: false,
+        });
+    }
+    if !allow_ephemeral {
+        return Err(io::Error::other(format!(
+            "refusing to publish unvalidated item snapshot ({})",
+            unvalidated_snapshot_reason(census)
+        )));
+    }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    fs::create_dir_all(items_dir)?;
+    let path = items_dir.join(format!(
+        ".ephemeral-{}-{}.py.json",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let bytes = serialize_snapshot_json(census)?;
+    settings::replace_file(&path, &bytes)?;
+    Ok(SnapshotFile {
+        path,
+        ephemeral: true,
+    })
+}
+
+/// Immutable content-addressed JSON projection for Python tools (`WC_ITEMS_SNAPSHOT`), keyed on
+/// the validated `CacheKey` digest. Refuses to publish any generation rejected by the binary cache,
+/// and serializes concurrent producers via `produce_file` locking.
+pub(crate) fn ensure_snapshot() -> io::Result<PathBuf> {
+    let census = load()?;
+    let items_dir = gamedata::home_dir()?.join("items");
+    let snap = ensure_snapshot_for_census(&census, &items_dir, false)?;
+    Ok(snap.path.clone())
+}
+
+/// Load the census ONCE and produce a Python snapshot bound to that exact census (using the
+/// shared content-addressed cache when validated, or a private RAII ephemeral file when running
+/// without a local client install). Never publishes unvalidated generations to the shared cache.
+pub(crate) fn prepare_python_snapshot() -> io::Result<(SnapshotFile, Arc<Census>)> {
+    let census = load()?;
+    let items_dir = gamedata::home_dir()?.join("items");
+    let snap = ensure_snapshot_for_census(&census, &items_dir, true)?;
+    Ok((snap, census))
 }
 
 /// Ensure non-item DB2 CSV tables exist for the active build, propagating any fetch failure,
 /// and return `(build, gamedata/<build>)`.
 pub(crate) fn ensure_gamedata_tables(tables: &[(&str, Option<&str>)]) -> io::Result<(String, PathBuf)> {
     let build = gamedata::game_build()?;
+    gamedata::validate_build(&build)?;
     let dir = gamedata::home_dir()?.join("gamedata").join(&build);
     for &(t, locale) in tables {
         let canonical = canonical_non_item_table(t)?;
+        let locale = gamedata::validate_locale(locale)?;
         let filename = match locale {
             Some(loc) => format!("{canonical}.{loc}.csv"),
             None => format!("{canonical}.csv"),
@@ -2284,6 +2448,10 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
             println!("{build}");
             Ok(())
         }
+        Some("allowed-tables") => {
+            println!("{}", allowed_non_item_tables_json()?);
+            Ok(())
+        }
         Some("table-path") => {
             let name = args
                 .get(1)
@@ -2295,19 +2463,28 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
             while i < args.len() {
                 match args[i].as_str() {
                     "--locale" => {
-                        locale = args.get(i + 1).map(String::as_str);
+                        let val = args
+                            .get(i + 1)
+                            .map(String::as_str)
+                            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "--locale requires a value"))?;
+                        locale = gamedata::validate_locale(Some(val))?;
                         i += 2;
                     }
                     "--build" => {
-                        build = args.get(i + 1).cloned();
+                        let val = args
+                            .get(i + 1)
+                            .cloned()
+                            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "--build requires a value"))?;
+                        gamedata::validate_build(&val)?;
+                        build = Some(val);
                         i += 2;
                     }
                     other => return Err(io::Error::other(format!("unknown option {other}"))),
                 }
             }
             let build = match build {
-                Some(b) if !b.is_empty() => b,
-                _ => gamedata::game_build()?,
+                Some(b) => b,
+                None => gamedata::game_build()?,
             };
             let path = gamedata::table_path(canonical, locale, &build)?;
             println!("{}", path.display());
@@ -2583,21 +2760,25 @@ Display_lang
             build_info: file_stamp_meta(None),
             casc_config: file_stamp_meta(None),
             casc_indices: Vec::new(),
-            casc_data: Vec::new(),
+            casc_ranges: Vec::new(),
             sparse_csv: file_stamp_meta(None),
             item_csv: file_stamp_meta(None),
             effect_csv: file_stamp_meta(None),
             x_effect_csv: file_stamp_meta(None),
             spell_name_csv: file_stamp_meta(None),
         };
-        let census = Census::from_persisted(PersistedCensus {
-            key: dummy_key,
-            rows,
-            tables: Some(tbls),
-            source: src,
-            raw_effects: Vec::new(),
-            spell_names: HashMap::from([(14056, "Attack Power 50".into())]),
-        });
+        let census = Census::from_persisted(
+            PersistedCensus {
+                key: dummy_key,
+                rows,
+                tables: Some(tbls),
+                source: src,
+                raw_effects: Vec::new(),
+                spell_names: HashMap::from([(14056, "Attack Power 50".into())]),
+            },
+            true,
+            false,
+        );
         let s1 = census.stats(100).unwrap();
         let s2 = census.stats(103).unwrap();
         assert_eq!(s1.armor, Some(104));
@@ -2655,7 +2836,12 @@ Display_lang
             build_info: file_stamp_meta(None),
             casc_config: file_stamp_meta(None),
             casc_indices: Vec::new(),
-            casc_data: Vec::new(),
+            casc_ranges: vec![CascRangeStamp {
+                archive: 0,
+                offset: 64,
+                size: 128,
+                crc32: 0x1122_3344,
+            }],
             sparse_csv: file_stamp_meta(None),
             item_csv: file_stamp_meta(None),
             effect_csv: file_stamp_meta(None),
@@ -2724,26 +2910,30 @@ Display_lang
         };
 
         let encoded = cache::encode(&persisted);
-        let decoded = cache::decode_if_matching(&encoded, &dummy_key).unwrap().unwrap();
+        let decoded = cache::decode_if_matching(&encoded, &dummy_key, |r| r == dummy_key.casc_ranges)
+            .unwrap()
+            .unwrap();
         assert_eq!(decoded.rows[&77].sell, Some(12345));
+        // Archive byte-range mismatch must invalidate the cache hit even when base key matches.
+        assert!(cache::decode_if_matching(&encoded, &dummy_key, |_| false).unwrap().is_none());
 
         // 1. Single-byte corruption (e.g. same-width price flip) MUST fail CRC32 check.
         let mut flipped = encoded.clone();
         let last = flipped.len() - 1;
         flipped[last] ^= 0x01;
-        assert!(cache::decode_if_matching(&flipped, &dummy_key).is_err());
+        assert!(cache::decode_if_matching(&flipped, &dummy_key, |_| true).is_err());
 
         // 2. Trailing bytes with recomputed CRC32 MUST fail exact EOF check.
         let mut trailing = encoded.clone();
         trailing.push(0xAA);
         let new_crc = crc32fast::hash(&trailing[12..]);
         trailing[8..12].copy_from_slice(&new_crc.to_le_bytes());
-        assert!(cache::decode_if_matching(&trailing, &dummy_key).is_err());
+        assert!(cache::decode_if_matching(&trailing, &dummy_key, |_| true).is_err());
 
         // 3. Oversized count in key (e.g. n_probes = u32::MAX) MUST fail bounds check without OOM.
         let mut bad_count = Vec::new();
         bad_count.extend_from_slice(b"WCIC");
-        bad_count.extend_from_slice(&2u32.to_le_bytes());
+        bad_count.extend_from_slice(&3u32.to_le_bytes());
         bad_count.extend_from_slice(&0u32.to_le_bytes());
         bad_count.extend_from_slice(&SCHEMA.to_le_bytes());
         bad_count.extend_from_slice(&0u32.to_le_bytes()); // build ""
@@ -2751,21 +2941,182 @@ Display_lang
         bad_count.extend_from_slice(&u32::MAX.to_le_bytes()); // giant n_probes
         let crc = crc32fast::hash(&bad_count[12..]);
         bad_count[8..12].copy_from_slice(&crc.to_le_bytes());
-        assert!(cache::decode_if_matching(&bad_count, &dummy_key).is_err());
+        assert!(cache::decode_if_matching(&bad_count, &dummy_key, |_| true).is_err());
 
-        // 4. Persist policy: decline incomplete CASC, incomplete DBCache, or mid-read key change.
+        // 4. Real truncated DBCache.bin hotfix (matching build 70000, record claims 100 bytes, only 10 present)
+        // MUST produce cache_unread = Some(...) and fail should_persist_census without supplying the flag manually.
+        let mut trunc_hf = vec![0u8; 44 + 32 + 10];
+        trunc_hf[0..4].copy_from_slice(b"XFTH");
+        trunc_hf[8..12].copy_from_slice(&70000u32.to_le_bytes());
+        trunc_hf[44..48].copy_from_slice(b"XFTH");
+        trunc_hf[44 + 16..44 + 20].copy_from_slice(&ITEMSPARSE_HASH.to_le_bytes());
+        trunc_hf[44 + 20..44 + 24].copy_from_slice(&100u32.to_le_bytes());
+        trunc_hf[44 + 24..44 + 28].copy_from_slice(&100u32.to_le_bytes()); // claims 100 bytes
+        trunc_hf[44 + 28] = SERVED;
+        let (hf_rows, _, hf_unread) =
+            dbd::served_from_bytes(Some(&trunc_hf), ITEMSPARSE_HASH, "ItemSparse", "1.60.1.70000").unwrap();
+        assert!(hf_rows.is_empty());
+        assert!(hf_unread.is_some(), "truncated DBCache.bin must set cache_unread");
+        let mut trunc_src = src.clone();
+        trunc_src.cache_unread = hf_unread;
+        assert!(!should_persist_census(&dummy_key, &dummy_key, &trunc_src));
+
+        // 5. Real partial CASC decode (only 1 of 14 required tables present) MUST produce casc_unread = Some(...)
+        // and fail should_persist_census without supplying the flag manually.
+        let mut partial_blobs: HashMap<u32, Vec<u8>> = HashMap::new();
+        let mut valid_aloc = vec![0u8; 204];
+        valid_aloc[0..4].copy_from_slice(b"WDC5");
+        valid_aloc[152..156].copy_from_slice(&0xB191_1544u32.to_le_bytes()); // ArmorLocation hash
+        partial_blobs.insert(1284818, valid_aloc);
+        let (partial_tbls, _, partial_unread) = casc::decode_casc_tables(&partial_blobs, Some("1.60.1.70000".into()));
+        assert!(partial_tbls.is_none(), "partial CASC must not return Some(tables)");
+        assert!(partial_unread.is_some(), "partial CASC must set casc_unread");
+        let mut partial_src = src.clone();
+        partial_src.casc_unread = partial_unread;
+        assert!(!should_persist_census(&dummy_key, &dummy_key, &partial_src));
+
+        // 6. Real synthetic CASC archive byte replacement (identical size AND identical mtime)
+        // MUST be detected by verify_archive_ranges and change the key digest.
+        let casc_root = std::env::temp_dir().join(format!("wc-casc-fp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&casc_root);
+        let data_dir = casc_root.join("Data");
+        let dfolder = data_dir.join("data");
+        let cfg_dir = data_dir.join("config").join("aa").join("bb");
+        fs::create_dir_all(&dfolder).unwrap();
+        fs::create_dir_all(&cfg_dir).unwrap();
+        let wrap_blte_n = |payload: &[u8]| -> Vec<u8> {
+            let mut out = Vec::with_capacity(30 + 8 + 1 + payload.len());
+            out.extend_from_slice(&[0u8; 30]); // 30-byte CASC data entry header
+            out.extend_from_slice(b"BLTE");
+            out.extend_from_slice(&0u32.to_be_bytes()); // header = 0 (single block)
+            out.push(b'N');
+            out.extend_from_slice(payload);
+            out
+        };
+        let fdid_table: u32 = 1284818;
+        let table_payload = b"SYNTHETIC-CASC-BLOB-A";
+        let table_ckey: [u8; 16] = [0x22; 16];
+        let table_ekey: [u8; 16] = [0x33; 16];
+        let root_ckey: [u8; 16] = [0x11; 16];
+        let root_ekey: [u8; 16] = [0x44; 16];
+        let enc_ekey: [u8; 16] = [0x55; 16];
+
+        // Build minimal TSFM v0 root containing 1 entry for fdid_table.
+        let mut root_buf = Vec::new();
+        root_buf.extend_from_slice(b"TSFM");
+        root_buf.extend_from_slice(&100u32.to_le_bytes()); // >=100 -> rver=0, at=12
+        root_buf.extend_from_slice(&0u32.to_le_bytes());
+        root_buf.extend_from_slice(&1u32.to_le_bytes()); // n = 1
+        root_buf.extend_from_slice(&0x1000_0000u32.to_le_bytes()); // no name hashes
+        root_buf.extend_from_slice(&0x2u32.to_le_bytes()); // locale enUS bit
+        root_buf.extend_from_slice(&(fdid_table as i32).to_le_bytes()); // delta from -1 -> fdid_table
+        root_buf.extend_from_slice(&table_ckey);
+
+        // Build minimal EN encoding table with 1 page (1024 bytes) holding root_ckey and table_ckey.
+        let mut enc_buf = Vec::new();
+        enc_buf.extend_from_slice(b"EN");
+        enc_buf.push(1); // ver
+        enc_buf.push(16); // ck
+        enc_buf.push(16); // ek
+        enc_buf.extend_from_slice(&1u16.to_be_bytes()); // cpage = 1 KiB
+        enc_buf.extend_from_slice(&1u16.to_be_bytes()); // epage = 1 KiB
+        enc_buf.extend_from_slice(&1u32.to_be_bytes()); // cpages = 1
+        enc_buf.extend_from_slice(&0u32.to_be_bytes()); // epages = 0
+        enc_buf.push(0); // unk
+        enc_buf.extend_from_slice(&0u32.to_be_bytes()); // espec = 0
+        // Page header: first_key (16 bytes) + md5 (16 bytes) = 32 bytes (root_ckey < table_ckey).
+        enc_buf.extend_from_slice(&root_ckey);
+        enc_buf.extend_from_slice(&[0u8; 16]);
+        let mut page = vec![0u8; 1024];
+        let mut po = 0usize;
+        for (ck, ek) in [(&root_ckey, &root_ekey), (&table_ckey, &table_ekey)] {
+            page[po] = 1; // cnt = 1
+            page[po + 6..po + 22].copy_from_slice(ck);
+            page[po + 22..po + 38].copy_from_slice(ek);
+            po += 38;
+        }
+        enc_buf.extend_from_slice(&page);
+
+        // Pack all 3 BLTE entries into data.000 and index them in 0000000001.idx.
+        let mut arc = Vec::new();
+        let mut idx_entries: Vec<([u8; 9], u64, u32)> = Vec::new();
+        for (ek, payload) in [
+            (&enc_ekey, enc_buf.as_slice()),
+            (&root_ekey, root_buf.as_slice()),
+            (&table_ekey, table_payload.as_slice()),
+        ] {
+            let off = arc.len() as u64;
+            let entry = wrap_blte_n(payload);
+            let sz = entry.len() as u32;
+            arc.extend_from_slice(&entry);
+            idx_entries.push((ek[0..9].try_into().unwrap(), off, sz));
+        }
+        let table_entry_off = idx_entries[2].1 as usize;
+        let arc_path = dfolder.join("data.000");
+        fs::write(&arc_path, &arc).unwrap();
+        let orig_mtime = fs::metadata(&arc_path).unwrap().modified().unwrap();
+
+        let mut idx = vec![0u8; 24];
+        let head = 8u32;
+        idx[0..4].copy_from_slice(&head.to_le_bytes());
+        idx[15] = 30; // off_bits = 30 -> archive 0, offset in low 30 bits
+        let start = (8 + head as usize + 15) / 16 * 16; // 32
+        idx.resize(start + 8 + idx_entries.len() * 18, 0);
+        idx[start..start + 4].copy_from_slice(&((idx_entries.len() * 18) as u32).to_le_bytes());
+        for (i, (k9, off, sz)) in idx_entries.iter().enumerate() {
+            let p = start + 8 + i * 18;
+            idx[p..p + 9].copy_from_slice(k9);
+            idx[p + 9] = ((off >> 32) & 0xFF) as u8;
+            idx[p + 10..p + 14].copy_from_slice(&(*off as u32).to_be_bytes());
+            idx[p + 14..p + 18].copy_from_slice(&sz.to_le_bytes());
+        }
+        fs::write(dfolder.join("0000000001.idx"), &idx).unwrap();
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        fs::write(
+            cfg_dir.join("aabbccdd"),
+            format!("encoding = {} {}\nroot = {}\n", hex(&[0u8; 16]), hex(&enc_ekey), hex(&root_ckey)),
+        )
+        .unwrap();
+
+        let (blobs1, _, unread1, ranges1) =
+            casc::read_casc_blobs_in(&data_dir, "1.60.1.70000".into(), "aabbccdd", &[fdid_table]).unwrap();
+        assert!(unread1.is_none(), "{unread1:?}");
+        assert_eq!(blobs1[&fdid_table], table_payload);
+        assert_eq!(ranges1.len(), 3);
+        assert!(casc::verify_archive_ranges(&dfolder, &ranges1));
+
+        // Requesting an additional missing fdid MUST fail with unread instead of partial success.
+        let (miss_blobs, _, miss_unread, miss_ranges) =
+            casc::read_casc_blobs_in(&data_dir, "1.60.1.70000".into(), "aabbccdd", &[fdid_table, 9999999]).unwrap();
+        assert!(miss_blobs.is_empty());
+        assert!(miss_unread.is_some());
+        assert!(miss_ranges.is_empty());
+
+        // Flip 1 byte in data.000 inside the consumed table payload, keeping EXACT SAME size and mtime!
+        let mut arc2 = arc.clone();
+        let last_payload_byte = table_entry_off + 30 + 8 + 1 + table_payload.len() - 1;
+        arc2[last_payload_byte] = b'B';
+        assert_eq!(arc2.len(), arc.len());
+        fs::write(&arc_path, &arc2).unwrap();
+        fs::OpenOptions::new().write(true).open(&arc_path).unwrap().set_modified(orig_mtime).unwrap();
+        assert_eq!(fs::metadata(&arc_path).unwrap().len(), arc.len() as u64);
+        assert_eq!(fs::metadata(&arc_path).unwrap().modified().unwrap(), orig_mtime);
+        assert!(
+            !casc::verify_archive_ranges(&dfolder, &ranges1),
+            "same-size same-mtime archive replacement MUST fail range verification"
+        );
+        let (_, _, unread2, ranges2) =
+            casc::read_casc_blobs_in(&data_dir, "1.60.1.70000".into(), "aabbccdd", &[fdid_table]).unwrap();
+        assert!(unread2.is_none());
+        assert_ne!(ranges1, ranges2);
+        let _ = fs::remove_dir_all(&casc_root);
+
         assert!(should_persist_census(&dummy_key, &dummy_key, &src));
-        let mut bad_casc = src.clone();
-        bad_casc.casc_unread = Some("archive locked".into());
-        assert!(!should_persist_census(&dummy_key, &dummy_key, &bad_casc));
-        let mut bad_cache = src.clone();
-        bad_cache.cache_unread = Some("build mismatch".into());
-        assert!(!should_persist_census(&dummy_key, &dummy_key, &bad_cache));
         let mut changed_key = dummy_key.clone();
         changed_key.cache.crc32 = Some(0xDEAD_BEEF);
         assert!(!should_persist_census(&dummy_key, &changed_key, &src));
 
-        // 5. Equal-size content replacement detected via FileStamp CRC32.
+        // 7. Equal-size content replacement detected via FileStamp CRC32.
         let tmp = std::env::temp_dir().join(format!("wc-stamp-{}", std::process::id()));
         fs::write(&tmp, b"AAAA").unwrap();
         let s1 = file_stamp_hashed(Some(&tmp));
@@ -2777,8 +3128,8 @@ Display_lang
     }
 
     #[test]
-    fn wdc5_bounds_checks_truncated_and_oversized_headers() {
-        // Exact reproducer from review finding 8: 204-byte WDC5 header with expected hash and sec_cnt = 1.
+    fn wdc5_and_encoding_bounds_checks_reject_malformed_inputs() {
+        // 1. Exact reproducer from review finding 8: 204-byte WDC5 header with expected hash and sec_cnt = 1.
         let mut buf = vec![0u8; 204];
         buf[0..4].copy_from_slice(b"WDC5");
         let hash = 0x1234_5678u32;
@@ -2794,10 +3145,87 @@ Display_lang
         buf[200..204].copy_from_slice(&0u32.to_le_bytes());
         buf[188..192].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(casc::read_wdc5(&buf, hash).is_none());
+
+        // 2. Zero-width WDC5 section (rec_sz = 0, flags = 0, no ID list) with 1,000 and u32::MAX records
+        // in a 244-byte fixture MUST be rejected without allocating.
+        let mut zw = vec![0u8; 244];
+        zw[0..4].copy_from_slice(b"WDC5");
+        zw[144..148].copy_from_slice(&0u32.to_le_bytes()); // rec_sz = 0
+        zw[152..156].copy_from_slice(&hash.to_le_bytes());
+        zw[172..174].copy_from_slice(&0u16.to_le_bytes()); // flags = 0 (no ID list)
+        zw[200..204].copy_from_slice(&1u32.to_le_bytes()); // sec_cnt = 1
+        zw[204 + 8..204 + 12].copy_from_slice(&244u32.to_le_bytes()); // file_off = 244
+        zw[204 + 12..204 + 16].copy_from_slice(&1000u32.to_le_bytes()); // s_recs = 1000
+        assert!(casc::read_wdc5(&zw, hash).is_none(), "zero-width section with 1000 recs must fail");
+        zw[204 + 12..204 + 16].copy_from_slice(&u32::MAX.to_le_bytes()); // s_recs = u32::MAX
+        assert!(casc::read_wdc5(&zw, hash).is_none(), "zero-width section with u32::MAX recs must fail");
+
+        // 3. Out-of-record field read (rec_sz = 4, field reads 8 bytes even though 16 trailing bytes exist)
+        // MUST fail per-record bounds check.
+        let mut oor = vec![0u8; 204 + 40 + 24 + 20];
+        oor[0..4].copy_from_slice(b"WDC5");
+        oor[144..148].copy_from_slice(&4u32.to_le_bytes()); // rec_sz = 4
+        oor[152..156].copy_from_slice(&hash.to_le_bytes());
+        oor[188..192].copy_from_slice(&24u32.to_le_bytes()); // fsi_sz = 24 (1 field)
+        oor[200..204].copy_from_slice(&1u32.to_le_bytes()); // sec_cnt = 1
+        let data_off = (204 + 40 + 24) as u32;
+        oor[204 + 8..204 + 12].copy_from_slice(&data_off.to_le_bytes());
+        oor[204 + 12..204 + 16].copy_from_slice(&1u32.to_le_bytes()); // s_recs = 1
+        let fsi_off = 204 + 40;
+        oor[fsi_off..fsi_off + 2].copy_from_slice(&0u16.to_le_bytes()); // boff = 0
+        oor[fsi_off + 2..fsi_off + 4].copy_from_slice(&64u16.to_le_bytes()); // bsiz = 64 bits (8 bytes > rec_sz 4!)
+        oor[fsi_off + 8..fsi_off + 12].copy_from_slice(&0u32.to_le_bytes()); // stype = 0
+        assert!(casc::read_wdc5(&oor, hash).is_none(), "stype 0 out-of-record field must fail");
+        oor[fsi_off + 8..fsi_off + 12].copy_from_slice(&1u32.to_le_bytes()); // stype = 1 (bitpacked)
+        assert!(casc::read_wdc5(&oor, hash).is_none(), "stype 1 out-of-record bitfield must fail");
+
+        // 4. Cross-field pallet index (field 0 pallet is 4 bytes, field 1 pallet is 4 bytes;
+        // field 0 uses idx = 1 which would read into field 1's pallet slice) MUST fail.
+        let mut xpal = vec![0u8; 204 + 40 + 48 + 8 + 4];
+        xpal[0..4].copy_from_slice(b"WDC5");
+        xpal[144..148].copy_from_slice(&4u32.to_le_bytes()); // rec_sz = 4
+        xpal[152..156].copy_from_slice(&hash.to_le_bytes());
+        xpal[188..192].copy_from_slice(&48u32.to_le_bytes()); // fsi_sz = 48 (2 fields)
+        xpal[196..200].copy_from_slice(&8u32.to_le_bytes()); // pallet_sz = 8 (4 + 4)
+        xpal[200..204].copy_from_slice(&1u32.to_le_bytes()); // sec_cnt = 1
+        let rec_off = (204 + 40 + 48 + 8) as u32;
+        xpal[204 + 8..204 + 12].copy_from_slice(&rec_off.to_le_bytes());
+        xpal[204 + 12..204 + 16].copy_from_slice(&1u32.to_le_bytes()); // s_recs = 1
+        let f0 = 204 + 40;
+        xpal[f0 + 2..f0 + 4].copy_from_slice(&8u16.to_le_bytes());
+        xpal[f0 + 4..f0 + 8].copy_from_slice(&4u32.to_le_bytes());
+        xpal[f0 + 8..f0 + 12].copy_from_slice(&3u32.to_le_bytes());
+        let f1 = f0 + 24;
+        xpal[f1..f1 + 2].copy_from_slice(&8u16.to_le_bytes());
+        xpal[f1 + 2..f1 + 4].copy_from_slice(&8u16.to_le_bytes());
+        xpal[f1 + 4..f1 + 8].copy_from_slice(&4u32.to_le_bytes());
+        xpal[f1 + 8..f1 + 12].copy_from_slice(&3u32.to_le_bytes());
+        xpal[rec_off as usize] = 1;
+        xpal[rec_off as usize + 1] = 0;
+        assert!(casc::read_wdc5(&xpal, hash).is_none(), "cross-field pallet read must fail");
+
+        // 5. Malformed CASC EncodingTable (unchecked page offsets / truncated page entry) MUST fail cleanly.
+        let mut bad_enc = vec![0u8; 32];
+        bad_enc[0..2].copy_from_slice(b"EN");
+        bad_enc[3] = 16;
+        bad_enc[4] = 16;
+        bad_enc[5..7].copy_from_slice(&1u16.to_be_bytes());
+        bad_enc[9..13].copy_from_slice(&100u32.to_be_bytes());
+        assert!(casc::EncodingTable::parse(&bad_enc).is_none());
+
+        let mut trunc_page_enc = vec![0u8; 22 + 32 + 1024];
+        trunc_page_enc[0..2].copy_from_slice(b"EN");
+        trunc_page_enc[3] = 16;
+        trunc_page_enc[4] = 16;
+        trunc_page_enc[5..7].copy_from_slice(&1u16.to_be_bytes());
+        trunc_page_enc[9..13].copy_from_slice(&1u32.to_be_bytes());
+        trunc_page_enc[22 + 32] = 200;
+        let tbl = casc::EncodingTable::parse(&trunc_page_enc).unwrap();
+        assert!(tbl.lookup_ekey(&[0u8; 16]).is_err());
     }
 
     #[test]
-    fn snapshot_path_is_content_addressed_and_fetch_respects_deadline() {
+    fn snapshot_publication_locks_deadlines_and_rejection_policy() {
         let mut k1 = CacheKey {
             schema: SCHEMA,
             build: "1.60.1.70000".into(),
@@ -2808,7 +3236,12 @@ Display_lang
             build_info: file_stamp_meta(None),
             casc_config: file_stamp_meta(None),
             casc_indices: Vec::new(),
-            casc_data: Vec::new(),
+            casc_ranges: vec![CascRangeStamp {
+                archive: 0,
+                offset: 0,
+                size: 64,
+                crc32: 1,
+            }],
             sparse_csv: file_stamp_meta(None),
             item_csv: file_stamp_meta(None),
             effect_csv: file_stamp_meta(None),
@@ -2818,13 +3251,93 @@ Display_lang
         let d1 = key_digest_hex(&k1).unwrap();
         assert_eq!(d1.len(), 32);
         assert_eq!(d1, key_digest_hex(&k1).unwrap());
-        k1.cache.crc32 = Some(1);
+        k1.casc_ranges[0].crc32 = 2;
         let d2 = key_digest_hex(&k1).unwrap();
         assert_ne!(d1, d2);
 
         let expired = std::time::Instant::now() - std::time::Duration::from_secs(1);
         let err = with_deadline(expired, || gamedata::fetch_url("https://example.invalid/test")).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+
+        // Lock wait in produce_file MUST honor FETCH_DEADLINE rather than blocking indefinitely.
+        let lock_dir = std::env::temp_dir().join(format!("wc-lock-dl-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&lock_dir);
+        fs::create_dir_all(&lock_dir).unwrap();
+        let target = lock_dir.join("table.csv");
+        let lock_path = lock_dir.join("table.csv.lock");
+        let held = settings::lock_file(&lock_path).unwrap();
+        let start = std::time::Instant::now();
+        let dl = start + std::time::Duration::from_millis(80);
+        let lock_err = with_deadline(dl, || gamedata::produce_file(&target, || Ok(b"ID\n".to_vec()))).unwrap_err();
+        assert_eq!(lock_err.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        drop(held);
+
+        // Snapshot publication policy (Item 10):
+        // 1. Unvalidated census (e.g. rejected by binary cache) MUST NOT publish to content-addressed path.
+        let snap_dir = lock_dir.join("items");
+        let src_ok = SourceInfo {
+            client: "1.60.1.70000".into(),
+            cache_build: None,
+            cache_time: None,
+            cache_unread: None,
+            probe_done: None,
+            casc_version: Some("1.60.1.70000".into()),
+            casc_unread: None,
+            casc_tables: 7,
+            item_set_hotfixes: 0,
+            item_set_spell_hotfixes: 0,
+        };
+        let make_census = |key: CacheKey, validated: bool, inputs_changed: bool| {
+            Census::from_persisted(
+                PersistedCensus {
+                    key,
+                    rows: BTreeMap::new(),
+                    tables: None,
+                    source: src_ok.clone(),
+                    raw_effects: Vec::new(),
+                    spell_names: HashMap::new(),
+                },
+                validated,
+                inputs_changed,
+            )
+        };
+        let shared_path = py_snapshot_path_in(&snap_dir, "1.60.1.70000", &k1).unwrap();
+        let unvalidated = make_census(k1.clone(), false, false);
+        assert!(ensure_snapshot_for_census(&unvalidated, &snap_dir, false).is_err());
+        assert!(!shared_path.exists(), "rejected generation must never be published to shared snapshot path");
+
+        // Ephemeral child snapshot for degraded non-changing census uses private temp path and cleans up on Drop.
+        let eph_path = {
+            let eph = ensure_snapshot_for_census(&unvalidated, &snap_dir, true).unwrap();
+            assert_ne!(eph.path(), shared_path.as_path());
+            assert!(eph.path().is_file());
+            assert!(!shared_path.exists());
+            eph.path().to_path_buf()
+        };
+        assert!(!eph_path.exists(), "ephemeral snapshot must be deleted on Drop");
+
+        // 2. Mid-read changed census MUST fail even with allow_ephemeral = true and never poison shared_path.
+        let mid_read = make_census(k1.clone(), false, true);
+        assert!(ensure_snapshot_for_census(&mid_read, &snap_dir, false).is_err());
+        assert!(ensure_snapshot_for_census(&mid_read, &snap_dir, true).is_err());
+        assert!(!shared_path.exists());
+
+        // 3. Validated census publishes under lock to shared_path and concurrent producers serialize cleanly.
+        let validated = Arc::new(make_census(k1.clone(), true, false));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let c = Arc::clone(&validated);
+            let d = snap_dir.clone();
+            handles.push(std::thread::spawn(move || {
+                ensure_snapshot_for_census(&c, &d, false).unwrap().path().to_path_buf()
+            }));
+        }
+        for h in handles {
+            assert_eq!(h.join().unwrap(), shared_path);
+        }
+        assert!(shared_path.is_file());
+        let _ = fs::remove_dir_all(&lock_dir);
     }
 
     #[test]
@@ -2834,6 +3347,30 @@ Display_lang
         }
         assert_eq!(canonical_non_item_table("skillline").unwrap(), "SkillLine");
         assert_eq!(canonical_non_item_table("SpellName").unwrap(), "SpellName");
+
+        // Locale and build identifier validation MUST block path traversal to ItemSparse.csv.
+        for bad_loc in ["../ItemSparse", "..\\ItemSparse", "", "en", "enUS/..", "enUS&x=1", "ENus"] {
+            assert_eq!(
+                gamedata::validate_locale(Some(bad_loc)).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied,
+                "locale {bad_loc:?} must be rejected"
+            );
+            assert_eq!(
+                gamedata::table_path("SpellName", Some(bad_loc), "1.60.1.71427").unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied,
+                "table_path with locale {bad_loc:?} must be rejected"
+            );
+        }
+        assert_eq!(gamedata::validate_locale(Some("koKR")).unwrap(), Some("koKR"));
+        assert_eq!(gamedata::validate_locale(None).unwrap(), None);
+        for bad_build in ["../1.60.1.71427", "1.60.1", "1.60.1.71427/..", "", "1.60.a.71427"] {
+            assert_eq!(
+                gamedata::validate_build(bad_build).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied,
+                "build {bad_build:?} must be rejected"
+            );
+        }
+        assert!(gamedata::validate_build("1.60.1.71427").is_ok());
 
         // EG Link read errors must not render as "none recorded".
         let err_line = format_eglink_quests(Err(io::Error::other("corrupt index")));
@@ -2853,32 +3390,36 @@ Display_lang
             build_info: file_stamp_meta(None),
             casc_config: file_stamp_meta(None),
             casc_indices: Vec::new(),
-            casc_data: Vec::new(),
+            casc_ranges: Vec::new(),
             sparse_csv: file_stamp_meta(None),
             item_csv: file_stamp_meta(None),
             effect_csv: file_stamp_meta(None),
             x_effect_csv: file_stamp_meta(None),
             spell_name_csv: file_stamp_meta(None),
         };
-        let census = Census::from_persisted(PersistedCensus {
-            key: dummy_key,
-            rows: BTreeMap::new(),
-            tables: None,
-            source: SourceInfo {
-                client: "1.60.1.70000".into(),
-                cache_build: None,
-                cache_time: None,
-                cache_unread: None,
-                probe_done: None,
-                casc_version: None,
-                casc_unread: None,
-                casc_tables: 0,
-                item_set_hotfixes: 0,
-                item_set_spell_hotfixes: 0,
+        let census = Census::from_persisted(
+            PersistedCensus {
+                key: dummy_key,
+                rows: BTreeMap::new(),
+                tables: None,
+                source: SourceInfo {
+                    client: "1.60.1.70000".into(),
+                    cache_build: None,
+                    cache_time: None,
+                    cache_unread: None,
+                    probe_done: None,
+                    casc_version: None,
+                    casc_unread: None,
+                    casc_tables: 0,
+                    item_set_hotfixes: 0,
+                    item_set_spell_hotfixes: 0,
+                },
+                raw_effects: Vec::new(),
+                spell_names: HashMap::new(),
             },
-            raw_effects: Vec::new(),
-            spell_names: HashMap::new(),
-        });
+            true,
+            false,
+        );
         let st = ItemStats {
             item_id: 2243,
             name: Some("Test Mace".into()),

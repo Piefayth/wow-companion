@@ -32,6 +32,7 @@ use fs2::FileExt;
 use std::{
     collections::BTreeMap, env, fs, io,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 /// The companion's own folder, `%LOCALAPPDATA%\wow-companion`: settings, conversations,
@@ -220,9 +221,37 @@ impl Settings {
 
 /// Keep the lock file in place so every process locks the same file object.
 pub fn lock_file(path: &Path) -> io::Result<fs::File> {
+    lock_file_until(path, None)
+}
+
+/// Acquire an exclusive cross-process file lock, failing with `TimedOut` if `deadline` elapses
+/// while another process holds the lock.
+pub fn lock_file_until(path: &Path, deadline: Option<Instant>) -> io::Result<fs::File> {
     let file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
-    file.lock_exclusive()?;
-    Ok(file)
+    let Some(dl) = deadline else {
+        file.lock_exclusive()?;
+        return Ok(file);
+    };
+    let contended_os = fs2::lock_contended_error().raw_os_error();
+    loop {
+        match file.try_lock_exclusive() {
+            Ok(()) => return Ok(file),
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    || (contended_os.is_some() && e.raw_os_error() == contended_os) =>
+            {
+                let rem = dl.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!("timed out waiting for lock {}", path.display()),
+                    ));
+                }
+                std::thread::sleep(rem.min(Duration::from_millis(20)));
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Publish a complete file by renaming beside its destination. Each writer owns its staging file.

@@ -9,11 +9,11 @@ use std::{
 
 use super::{
     CacheKey, FileStamp, Item, PersistedCensus, RawItemEffect, SourceInfo,
-    casc::{CascTables, ItemSetDef},
+    casc::{CascRangeStamp, CascTables, ItemSetDef},
 };
 
 const MAGIC: &[u8; 4] = b"WCIC";
-const FORMAT_VER: u32 = 2;
+const FORMAT_VER: u32 = 3;
 const HEADER_LEN: usize = 12; // 4 magic + 4 version + 4 payload crc32
 
 struct Writer(Vec<u8>);
@@ -125,9 +125,12 @@ impl Writer {
         for p in &k.casc_indices {
             self.stamp(p);
         }
-        self.u32(k.casc_data.len() as u32);
-        for p in &k.casc_data {
-            self.stamp(p);
+        self.u32(k.casc_ranges.len() as u32);
+        for r in &k.casc_ranges {
+            self.u32(r.archive);
+            self.u64(r.offset);
+            self.u32(r.size);
+            self.u32(r.crc32);
         }
         self.stamp(&k.sparse_csv);
         self.stamp(&k.item_csv);
@@ -383,6 +386,21 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
+    fn casc_range_vec(&mut self) -> io::Result<Vec<CascRangeStamp>> {
+        // Each CascRangeStamp is 4 (archive) + 8 (offset) + 4 (size) + 4 (crc32) = 20 bytes.
+        let n = self.checked_count(20)?;
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            out.push(CascRangeStamp {
+                archive: self.u32()?,
+                offset: self.u64()?,
+                size: self.u32()?,
+                crc32: self.u32()?,
+            });
+        }
+        Ok(out)
+    }
+
     fn key(&mut self) -> io::Result<CacheKey> {
         let schema = self.u32()?;
         let build = self.str()?;
@@ -398,7 +416,7 @@ impl<'a> Reader<'a> {
             build_info: self.stamp()?,
             casc_config: self.stamp()?,
             casc_indices: self.stamp_vec()?,
-            casc_data: self.stamp_vec()?,
+            casc_ranges: self.casc_range_vec()?,
             sparse_csv: self.stamp()?,
             item_csv: self.stamp()?,
             effect_csv: self.stamp()?,
@@ -622,10 +640,14 @@ pub(crate) fn encode(p: &PersistedCensus) -> Vec<u8> {
     w.finish()
 }
 
-pub(crate) fn decode_if_matching(buf: &[u8], expected: &CacheKey) -> io::Result<Option<PersistedCensus>> {
+pub(crate) fn decode_if_matching(
+    buf: &[u8],
+    expected_base: &CacheKey,
+    verify_ranges: impl FnOnce(&[CascRangeStamp]) -> bool,
+) -> io::Result<Option<PersistedCensus>> {
     let mut r = Reader::new(buf)?;
     let key = r.key()?;
-    if &key != expected {
+    if !key.matches_base(expected_base) || !verify_ranges(&key.casc_ranges) {
         return Ok(None);
     }
     let source = SourceInfo {
