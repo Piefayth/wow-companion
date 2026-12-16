@@ -662,20 +662,6 @@ local function dispatch(inbox, label)
 	current = nil
 end
 
--- Running low on slots or bells (a reload refills both): a reload asked for once
--- (the Agent's panel takes it), while some remain for what is on its way.
-local asked = false
-local function askReload()
-	if asked or math.min(slotCount - (nextSlot - 1), BELLS - applied) > RELOAD_AT then return end
-	asked = true
-	if handlers.reload then
-		local ok, err = pcall(handlers.reload, { kind = "reload" })
-		if ok then return end
-		report("Reload request failed", err)
-	end
-	say("Messages from the companion are running low for this session: reload soon.")
-end
-
 -- The inbox, read through the next slot: every write of this session newer than
 -- the last handled is handled, in order. A ring that finds none newer was
 -- false (the game reads an empty bell as playing at a busy moment,
@@ -705,34 +691,37 @@ local function hold(state, label)
 	end
 end
 
--- This load's name (its GetTime at the load: no two loads share one) and the
--- PC's knowledge of it. The PC stamps the inbox with the load that said hello
--- (src/inbox.rs `hello`); writes run only from an inbox stamped with this load,
--- so a dead process's writes never run in a relaunched game, whoever wins the
--- race to the inbox. Until stamped, the bells already rung in what was read are
--- passed over (`quiet`): the PC answers the hello with a write of its own.
-local token, stamped, greeting, quiet = nil, false, false, 0
+-- This load's name (its GetTime at the load, in ms: no two loads share one) and
+-- the PC's knowledge of it. Writes run only from an inbox the PC stamped with
+-- this load (src/inbox.rs `stamp`), so a dead process's writes never run in a
+-- relaunched game, whoever wins the race to the inbox. The PC learns the name
+-- from the screen's corner (Strip.lua `Name`), shown while the companion is
+-- heard and the load unstamped: nothing asks, waits for an answer or says it
+-- again; the PC stamps when it sees it, and answers with a write of its own.
+-- Until stamped, the bells already rung in what was read are passed over (`quiet`).
+local name, token, stamped, quiet, heard = nil, nil, false, 0, false
+local function show()
+	if strip then strip.Name(heard and not stamped and name or nil) end
+end
 -- the next bell to wait for: past the writes applied, or, unstamped, past the
 -- bells passed over too. Kept as they change, so the poll reckons nothing.
 local due = 1
 local function reckon()
 	due = (stamped and applied or math.max(applied, quiet)) + 1
 end
--- this load's first login: the account is saved only at its first reload, and
--- until then the PC cannot write for it (src/inbox.rs: no owner yet)
-local unsaved = false
--- Said at the load, when the companion is heard, and again as soon as one ends
--- unanswered (refused or lost); never once stamped, and never while this load
--- knows the PC cannot answer it (its account unsaved, or every bell or slot
--- spent: askReload says so). Events only: the poll does nothing for it.
-local function greet()
-	if stamped or greeting or not token or not strip or WC.Link.Unheard()
-		or unsaved or due > BELLS or nextSlot > slotCount then return end
-	greeting = true
-	strip.Command("hello " .. token, function(ok)
-		greeting = false
-		if not ok then greet() end
-	end)
+
+-- Running low on slots or bells (a reload refills both): a reload asked for once
+-- (the Agent's panel takes it), while some remain for what is on its way.
+local asked = false
+local function askReload()
+	if asked or math.min(slotCount - (nextSlot - 1), BELLS - (due - 1)) > RELOAD_AT then return end
+	asked = true
+	if handlers.reload then
+		local ok, err = pcall(handlers.reload, { kind = "reload" })
+		if ok then return end
+		report("Reload request failed", err)
+	end
+	say("Messages from the companion are running low for this session: reload soon.")
 end
 
 local function receive(bell)
@@ -751,12 +740,14 @@ local function receive(bell)
 	local last = ours and tonumber(inbox.bell) or 0
 	if ours and inbox.load ~= token then
 		-- written before the PC knew this load: none of it runs here
+		local was = stamped
 		stamped, quiet = false, math.max(quiet, last)
 		reckon()
+		if was then show() end
 		audit("take", "", ("slot=%d not stamped for this load: past %d %s"):format(slot, quiet, bell))
 		return askReload()
 	end
-	if ours then stamped = true reckon() end
+	if ours and not stamped then stamped = true reckon() show() end
 	if last <= applied then
 		channel.empty = channel.empty + 1
 		audit("take", "", ("slot=%d nothing newer than %d %s"):format(slot, applied, bell))
@@ -838,10 +829,9 @@ local function check(elapsed)
 	playedAt = GetTime()
 end
 local UNHEARD = "companion not heard from"
-local heard = false
 local function heartbeat(fresh)
 	heard = fresh and true or false
-	if heard then greet() end
+	show()
 	local was = every
 	every = fresh and EVERY or SLOW
 	if not fresh and was ~= SLOW then channel.slowed = channel.slowed + 1 end
@@ -887,14 +877,13 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		set = db.loads % 3
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		-- the first only, after every addon's PLAYER_LOGIN (the Agent's window is
-		-- built and refilled by then): this load named (its hello said, and the PC
+		-- built and refilled by then): this load named (shown to the PC, which
 		-- stamps the inbox for it); the inbox (the mailbox's Mail.lua,
 		-- src/inbox.rs): its held state, then its lines (every one the game has not
 		-- saved yet) applied as a write's; then the bells, polled until the session
 		-- ends, past the ones already rung while the inbox is not stamped for this load
 		local mail = ourMail(WowCompanion_Mail) and WowCompanion_Mail
-		unsaved = not WowCompanionLinkDB.mailOwner
-		if unsaved then
+		if not WowCompanionLinkDB.mailOwner then
 			WowCompanionLinkDB.mailOwner = UnitGUID("player")
 			say("Use /reload once to save this account before receiving companion messages.")
 		end
@@ -906,7 +895,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			stream.Bootstrap(repeated, mail.stream)
 		end
 		WowCompanion_Mail = nil
-		token = ("%.3f"):format(GetTime())
+		name = math.floor(GetTime() * 1000) % 68719476736
+		token = ("%.0f"):format(name)
 		if ourMail(mail) and mail.session == WowCompanionLinkDB.loads then quiet = tonumber(mail.bell) or 0 end
 		reckon()
 		if type(mail) == "table" then
@@ -920,7 +910,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			local name = C_AddOns.GetAddOnInfo(index)
 			if name and name:find("^" .. SLOTS_PREFIX .. "_S%d+$") then slotCount = slotCount + 1 end
 		end
-		greet()
+		show()
+		-- a load's slots are all fresh; a crashed load before it may have spent
+		-- every bell, and then nothing can arrive until a reload
+		if due > BELLS then askReload() end
 		enteredAt = GetTime()
 		pollFrame:SetScript("OnUpdate", function(_, elapsed)
 			local slot = nextSlot
@@ -945,12 +938,12 @@ WC.Link = {
 	Unheard = function() return not heard and UNHEARD or nil end,
 	Loads = function() return WowCompanionLinkDB and WowCompanionLinkDB.loads or 0 end,
 	OnStatus = function(fn) onStatus = fn end,
-	SetStrip = function(api) strip = api end,
+	SetStrip = function(api) strip = api show() end,
 	StripSend = function(text, seconds) return strip and strip.Send(text, seconds) end,
 	StripReceipt = function(inbox) if strip then return strip.Receipt(inbox) end end,
 	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
-	-- this load's name, as its hello gives it to the PC (src/inbox.rs `hello`)
+	-- this load's name, as the PC reads it off the corner (src/inbox.rs `stamp`)
 	Token = function() return token end,
 	HELD = HELD,
 	Handle = function(kind, fn) handlers[kind] = fn end,

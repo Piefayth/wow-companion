@@ -12,8 +12,8 @@ the game's reloads, crashes, closes and opens. Checks what the game applies:
   R4. a settings answer is applied only after the status it was sent with (P5).
 
 F11 (a dead process's message applied again after a crash and relaunch) is a
-failure like any other: each load of the game names itself (Link.lua's hello,
-src/inbox.rs `hello`) and runs writes only from an inbox stamped for it. The
+failure like any other: each load of the game names itself (Link.lua's name in
+the corner, src/inbox.rs `stamp`) and runs writes only from an inbox stamped for it. The
 trace's load tokens are mapped onto the real Link's own (`WC.Link.Token()`).
 
 A conversation line itself (`log`) is carried in the mailbox's `lines` until

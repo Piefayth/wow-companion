@@ -492,8 +492,8 @@ class LinkBridge:
         mail = {
             "owner": self._current_owner(),
             "session": self._current_loads(),
-            # stamped for the running load, as the PC stamps it once the load's hello
-            # reaches it (src/inbox.rs `hello`; the channel harness tests that exchange)
+            # stamped for the running load, as the PC stamps it once it sees the load
+            # named in the corner (src/inbox.rs `stamp`; the channel harness tests that)
             "load": self._current_token(),
             "bell": self.bell,
             "writes": self.writes,

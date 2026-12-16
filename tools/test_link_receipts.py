@@ -6,19 +6,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import luagame
 
 link = Path(luagame.ROOT, "addon/WowCompanion_Link/Link.lua").read_text(encoding="utf-8")
-dispatch = link[link.index("-- One message,"):link.index("-- Running low on slots")]
+dispatch = link[link.index("-- One message,"):link.index("-- The inbox, read through")]
 from wowsim import window as sim_window
 from wowsim.window import AGENT_GAME, JOBS_GAME
 
 addon = Path(luagame.ROOT, "addon")
 agent = addon / "WowCompanion_Agent"
 luagame.runtime().execute("""
-local slotCount, nextSlot, BELLS, applied, RELOAD_AT = 1, 1, 1, 0, 1
+local slotCount, nextSlot, BELLS, due, RELOAD_AT = 1, 1, 1, 1, 1
 local attempts, reports = 0, {}
 local handlers = {reload=function() attempts=attempts+1 error("panel failed") end}
 local function say(message) reports[#reports+1]=message end
 local function report(key,value) say(key .. value) end
-""" + link[link.index("-- Running low on slots"):link.index("-- The inbox, read through")] + """
+""" + link[link.index("-- Running low on slots"):link.index("local function receive")] + """
 askReload()
 askReload()
 assert(attempts==1 and #reports==2)

@@ -594,13 +594,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[test]
-fn a_starting_companion_numbers_past_what_an_earlier_one_held() {
-    // whatever the clock says: an earlier companion held revision 2^40
-    past(1 << 40);
-    assert!(revision() > 1 << 40);
-}
-
-#[cfg(test)]
 #[path = "channel_harness.rs"]
 mod harness;

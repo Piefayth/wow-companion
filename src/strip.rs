@@ -498,7 +498,9 @@ fn command_receipt(text: &str, command: &mut impl FnMut(String) -> io::Result<Op
 
 /// The bottom row is sampled ten times a second. Only a changed row needs
 /// a full capture. A rejected command may be drawn again with the same key.
-pub(crate) fn serve(mut command: impl FnMut(String) -> io::Result<Option<u64>>) -> ! {
+/// With no strip up, the corner may name the game's load, unstamped
+/// (Strip.lua `Name`): `named` is given it each time it appears.
+pub(crate) fn serve(mut command: impl FnMut(String) -> io::Result<Option<u64>>, named: impl Fn(&str) -> io::Result<()>) -> ! {
     let mut seen: Option<Vec<u8>> = None;
     let mut last_row: Option<Vec<u8>> = None;
     loop {
@@ -524,6 +526,14 @@ pub(crate) fn serve(mut command: impl FnMut(String) -> io::Result<Option<u64>>) 
                             }
                             seen = Some(payload);
                         }
+                    }
+                }
+            } else if let Some(name) = look.name() {
+                let row = look.bottom_row().to_vec();
+                if last_row.as_ref() != Some(&row) {
+                    last_row = Some(row);
+                    if let Err(err) = named(&name.to_string()) {
+                        eprintln!("  load {name}: {err}");
                     }
                 }
             } else {

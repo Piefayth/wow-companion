@@ -38,7 +38,6 @@ pub(crate) fn command(
     line: &str,
     begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
-    hello: impl Fn(&str) -> io::Result<()>,
 ) -> io::Result<Option<u64>> {
     // the settings page's answer (src/settings_page.rs), if a command has one,
     // after the status it depends on (a new tab listed before `created` names it)
@@ -74,8 +73,6 @@ pub(crate) fn command(
         ["WCCMD", _nonce, "video", words @ ..] => {
             let _ = crate::video::send(&words.join(" "));
         }
-        // a load of the game names itself: its writes are stamped for it (inbox::hello)
-        ["WCCMD", _nonce, "hello", token] => hello(token)?,
         ["WCCMD", nonce, "bind", key, id, what] => page(nonce, crate::settings_page::bind(key, id, what)),
         // the value is the rest of the line as drawn (a mic's name has spaces)
         ["WCCMD", nonce, "set", key, ..] => {
@@ -87,13 +84,14 @@ pub(crate) fn command(
     Ok(None)
 }
 
-/// Serve the game's existing command uplink via `strip::serve`.
+/// Serve the game's existing command uplink via `strip::serve`, and stamp the
+/// inbox for each load the corner names (`named`, inbox::stamp).
 pub(crate) fn watch_commands(
     begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
-    hello: impl Fn(&str) -> io::Result<()>,
+    named: impl Fn(&str) -> io::Result<()>,
 ) {
-    crate::strip::serve(|line| command(&line, &begin, &submit, &hello))
+    crate::strip::serve(|line| command(&line, &begin, &submit), named)
 }
 
 #[test]
@@ -101,7 +99,7 @@ fn command_submission_keeps_the_original_key_without_a_screen_reader() {
     let job = command("WCCMD 17943 ask l2 hello", |_| unreachable!(), |key, slot, text| {
         assert_eq!((key, slot, text), ("17943", "l2", "hello"));
         Ok(42)
-    }, |_| unreachable!());
+    });
     assert_eq!(job.unwrap(), Some(42));
 }
 

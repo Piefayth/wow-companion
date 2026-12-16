@@ -63,9 +63,15 @@ enum Ev {
     /// A settings answer: the status it depends on held, then the answer
     /// (`channel::answer`).
     Answer(u32),
-    /// The game's current load says hello (its command on the strip), at
-    /// whatever moment it reaches the PC.
-    Hello,
+    /// The PC sees the game's current load named in the screen's corner
+    /// (Strip.lua `Name`), at whatever moment.
+    Seen,
+    /// A held key is no longer held (`channel::release`: the usage footer when
+    /// agents go off).
+    Retire,
+    /// The companion restarts while the game runs: its owners number past what
+    /// inbox.json has held (`channel::start`, inbox::held_revision).
+    Restart,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -102,8 +108,10 @@ struct World {
     withheld: Vec<u64>,
     /// Every Mail.lua published and every ring, for the Lua replay (stage B).
     trace: Vec<Step>,
-    /// The newest status id the published mail has carried.
+    /// The newest status id the published mail has carried, and the highest
+    /// revision it has carried for it.
     mail_status: u32,
+    mail_v: u64,
     /// The current load's token, and how many loads there have been.
     token: Option<String>,
     loads_seen: u32,
@@ -267,10 +275,15 @@ impl World {
                 let token = self.new_load();
                 self.trace.push(Step::Game("open", token));
             }
-            Ev::Hello => {
+            Ev::Seen => {
                 if let Some(token) = self.token.clone() {
-                    let _ = inbox::hello_with(self, &token);
+                    let _ = inbox::stamp_with(self, &token);
                 }
+            }
+            Ev::Retire => self.send(vec![Pending::Retire("status".into())]),
+            Ev::Restart => {
+                self.late = None;
+                self.revision = self.inbox.as_ref().map_or(0, Writes::revision);
             }
             Ev::Fail(fault) => {
                 self.faults.insert(*fault);
@@ -329,6 +342,17 @@ impl InboxIo for World {
                 self.violations.push(format!("K5 write: the mail went back from status s{} to s{id}", self.mail_status));
             }
             self.mail_status = self.mail_status.max(id);
+        }
+        // K9: a held value is numbered past every one the mail carried for its
+        // key, across a retirement and a companion's restart: the open game
+        // applies only a number past the one it holds (Link.lua `hold`)
+        const V: &str = "key = \"status\", v = ";
+        if let Some(at) = mail.find(V) {
+            let v: u64 = mail[at + V.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse().ok()).unwrap_or(0);
+            if v < self.mail_v {
+                self.violations.push(format!("K9 write: status numbered {v}, below the {} the mail carried", self.mail_v));
+            }
+            self.mail_v = self.mail_v.max(v);
         }
         self.trace.push(Step::Mail(self.mail.clone()));
         Ok(())
@@ -399,8 +423,10 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
             33..=34 => Ev::StatusLate(id),
             35..=39 => Ev::Answer(id),
             40..=59 => Ev::Line(id, r.below(2) == 0),
-            60..=64 => Ev::Settle,
-            65..=69 => Ev::Hello,
+            60..=62 => Ev::Settle,
+            63 => Ev::Retire,
+            64 => Ev::Restart,
+            65..=69 => Ev::Seen,
             70..=77 => Ev::Reload,
             78..=81 => Ev::Crash,
             82..=84 => Ev::Close,
@@ -413,13 +439,13 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
         let at = 1 + r.below(len as u64) as usize;
         out.insert(at, Ev::Burst(520));
     }
-    // every load says hello (Link: at the load, and again on hearing the
-    // companion); it reaches the PC some steps later, before or after other events
+    // every load is named in the corner (Link: from the load while the companion
+    // is heard); the PC sees it some steps later, before or after other events
     let mut at = 0;
     while at < out.len() {
         if matches!(out[at], Ev::Open | Ev::Reload | Ev::Crash) {
             let later = (at + 1 + r.below(6) as usize).min(out.len());
-            out.insert(later, Ev::Hello);
+            out.insert(later, Ev::Seen);
         }
         at += 1;
     }
@@ -502,7 +528,7 @@ fn the_replayed_traces_are_the_harness_s_own() {
 #[test]
 fn a_status_made_earlier_never_replaces_one_made_later() {
     // the heartbeat's snapshot (made first, delivered last) racing an answer's
-    let history = [Ev::Open, Ev::Reload, Ev::Hello, Ev::StatusLate(1), Ev::Answer(2), Ev::Now(3), Ev::Now(4)];
+    let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::StatusLate(1), Ev::Answer(2), Ev::Now(3), Ev::Now(4)];
     let (violations, trace) = run(&history);
     let last_mail = trace.iter().rev().find_map(|s| match s { Step::Mail(m) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default();
     assert!(violations.is_empty(), "{violations:?}");
@@ -514,10 +540,20 @@ fn last_mail(trace: &[Step]) -> String {
 }
 
 #[test]
+fn a_restarted_companion_numbers_past_a_retired_key() {
+    // the highest-numbered value retired (usage, as agents go off), then a new
+    // companion while the game stays open: its values still number past it
+    let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::Status(1), Ev::Status(2), Ev::Retire, Ev::Restart, Ev::Status(3)];
+    let (violations, trace) = run(&history);
+    assert!(violations.is_empty(), "{violations:?}");
+    assert!(last_mail(&trace).contains("v = 3,"), "{}", last_mail(&trace));
+}
+
+#[test]
 fn a_held_value_survives_a_failed_write() {
     // the inbox could not be written as the status was held: it is tried again
     for fault in [Fault::WriteMail, Fault::Keep] {
-        let history = [Ev::Open, Ev::Reload, Ev::Hello, Ev::Fail(fault), Ev::Status(7)];
+        let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::Fail(fault), Ev::Status(7)];
         let (violations, trace) = run(&history);
         assert!(violations.is_empty(), "{violations:?}");
         assert!(last_mail(&trace).contains("text = \"s7\""), "{fault:?}: the held status reached the mail: {}", last_mail(&trace));
@@ -530,7 +566,7 @@ fn the_record_and_the_mail_hold_the_same_value_after_a_failed_write() {
     // the mail held by the game's read: tried again, the record and the mail agree
     let mut world = World::default();
     let mut ids = 0;
-    for ev in [Ev::Open, Ev::Reload, Ev::Hello, Ev::Close, Ev::Settle, Ev::Fail(Fault::WriteMail), Ev::Status(7)] {
+    for ev in [Ev::Open, Ev::Reload, Ev::Seen, Ev::Close, Ev::Settle, Ev::Fail(Fault::WriteMail), Ev::Status(7)] {
         world.apply(&ev, &mut ids);
     }
     let kept = serde_json::to_string(&world.inbox).unwrap();
@@ -546,7 +582,7 @@ fn a_closed_game_s_events_are_set_aside_and_its_values_kept() {
     // sender sets aside like every refusal (an action reported as not run)
     let mut world = World::default();
     let mut ids = 0;
-    for ev in [Ev::Open, Ev::Reload, Ev::Hello] {
+    for ev in [Ev::Open, Ev::Reload, Ev::Seen] {
         world.apply(&ev, &mut ids);
     }
     let rings = world.trace.iter().filter(|s| matches!(s, Step::Ring(..))).count();

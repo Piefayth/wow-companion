@@ -11,6 +11,7 @@
 --   WowCompanion_Strip.Send(text, seconds)   a payload (a data read), queued
 --   WowCompanion_Strip.Command(words, done) returns the nonce. For ask and compact,
 --   success means the ledger accepted the request. Other commands report transport.
+--   WowCompanion_Strip.Name(name)           this load's name in the corner, or nil (Link.lua)
 WowCompanion_Strip = WowCompanion_Strip or {}
 WC.Strip = WowCompanion_Strip
 do
@@ -73,6 +74,46 @@ do
 		-- unused cells of the last row stay black, which decodes as padding
 		for i = cells, total - 1 do cell(i, 0, 0, 0) end
 		frame:Show()
+	end
+
+	-- This load's name, shown to the PC while it is unanswered (Link.lua): four
+	-- cells in the screen's very corner, under any strip (the last four of the
+	-- bottom row, src/cells.rs `Shot::token`): two marks, then the name, 36 bits
+	-- in 6-bit channels so the cells stay dark. Drawn once; nothing per frame.
+	local named, nameCells = nil, {}
+	function WowCompanion_Strip.Name(name)
+		if not name then
+			if named then named:Hide() end
+			return
+		end
+		if not named then
+			named = WC.ChildFrame("Frame", UIParent, true, "WowCompanionStripName")
+			named:SetIgnoreParentScale(true)
+			named:SetFrameStrata("TOOLTIP")
+			named:SetFrameLevel(9998)
+			named:SetSize(4 * CELL, CELL)
+		end
+		local _, h = GetPhysicalScreenSize()
+		named:SetScale(768 / h)
+		named:ClearAllPoints()
+		named:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0, 0)
+		local hi, lo = math.floor(name / 262144), name % 262144
+		local cells = {
+			{ 0x21, 0x0A, 0x33 }, { 0x0D, 0x2E, 0x17 },
+			{ math.floor(hi / 4096), math.floor(hi / 64) % 64, hi % 64 },
+			{ math.floor(lo / 4096), math.floor(lo / 64) % 64, lo % 64 },
+		}
+		for i, c in ipairs(cells) do
+			local t = nameCells[i]
+			if not t then
+				t = named:CreateTexture(nil, "OVERLAY")
+				t:SetSize(CELL, CELL)
+				t:SetPoint("BOTTOMLEFT", named, "BOTTOMLEFT", (i - 1) * CELL, 0)
+				nameCells[i] = t
+			end
+			t:SetColorTexture(c[1] / 255, c[2] / 255, c[3] / 255, 1)
+		end
+		named:Show()
 	end
 
 	-- One strip at a time. A receipt can retire only its own key.

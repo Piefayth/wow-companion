@@ -9,7 +9,7 @@
 //! each key (the settings page's status, the usage footer), numbered, kept
 //! across sessions and applied by the game at every load and slot, newest only,
 //! so nothing that holds one tracks whether the game has it. And it is stamped
-//! with the game's load (`hello`): each load names itself, the PC stamps the
+//! with the game's load (`stamp`): each load names itself in the screen's corner, the PC stamps the
 //! writes for it, and the game runs writes only from an inbox stamped for its
 //! own load, so a dead process's writes never run in a relaunched game. A write
 //! keeps its number for the session but not what the game will never read
@@ -123,17 +123,22 @@ pub(crate) struct Writes {
     #[serde(default)]
     alerted: bool,
     /// State (`hold`): the newest value of each key (the settings page's
-    /// status, the usage footer), numbered by `version`, kept across sessions
+    /// status, the usage footer), numbered by its owner's revision, kept across sessions
     /// and carried in Mail.lua at every load and every slot until a newer value
     /// replaces it, so no sender tracks whether the game has it.
     #[serde(default)]
     state: std::collections::BTreeMap<String, Held>,
-    /// The game's load these writes are for, as its hello named it (`hello`):
+    /// The game's load these writes are for, as its corner named it (`stamp`):
     /// the game applies only writes stamped with its own load, so a dead
     /// process's writes never run in a relaunched game, however the race with
-    /// the PC's settle goes (F11). None until this session's load says hello.
+    /// the PC's settle goes (F11). None until the PC has seen this session's load.
     #[serde(default)]
     load: Option<String>,
+    /// The highest revision ever held (`hold`), kept when its key is retired:
+    /// a starting companion numbers past it (channel::revision), so its values
+    /// are newer than every one a game still open has applied.
+    #[serde(default)]
+    revision: u64,
 }
 
 /// A held value: its number and its Lua message.
@@ -144,6 +149,11 @@ pub(crate) struct Held {
 }
 
 impl Writes {
+    /// The highest revision ever held (`revision`).
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The writes for `key`, numbered `number`, from those kept: the same
     /// session's as they are; another's with its number (the game relaunched
     /// after a crash, or closed: the next process loads with that number) its
@@ -156,7 +166,7 @@ impl Writes {
             Some(writes) if writes.session.account.is_none() || writes.session.account == key.account => {
                 // the held state outlives the session; its writes do not
                 let count = if writes.session.number == key.number { writes.writes.len() } else { 0 };
-                Writes { session: key, writes: vec![Vec::new(); count], state: writes.state, ..Writes::default() }
+                Writes { session: key, writes: vec![Vec::new(); count], state: writes.state, revision: writes.revision, ..Writes::default() }
             }
             _ => Writes { session: key, ..Writes::default() },
         }
@@ -167,6 +177,7 @@ impl Writes {
     /// made earlier never replaces one made later. True when what the game
     /// would read changed.
     fn hold(&mut self, key: &str, lua: String, rev: u64) -> bool {
+        self.revision = self.revision.max(rev);
         match self.state.get_mut(key) {
             Some(held) if held.v >= rev => false,
             Some(held) if held.lua == lua => { held.v = rev; false }
@@ -345,11 +356,10 @@ fn keep(writes: &Writes) -> io::Result<()> {
     ledger::disk::write(&state()?, writes)
 }
 
-/// The highest revision a held value has in inbox.json: a starting companion
-/// numbers its values past it (channel::revision), so they are newer than every
-/// value an earlier one held, whatever the clock says.
+/// The highest revision inbox.json has held (`Writes::revision`): a starting
+/// companion numbers its values past it (channel::revision).
 pub(crate) fn held_revision() -> io::Result<u64> {
-    Ok(kept(&state()?)?.map_or(0, |writes| writes.state.values().map(|held| held.v).max().unwrap_or(0)))
+    Ok(kept(&state()?)?.map_or(0, |writes| writes.revision()))
 }
 
 /// Everything the inbox touches outside itself: the game's save, inbox.json,
@@ -539,18 +549,18 @@ pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool
     Ok(Some(n))
 }
 
-/// The game's load `token` said hello (its command on the strip, at every load
-/// and whenever it hears the companion again with its mail not yet stamped).
-pub(crate) fn hello(addons: &Path, token: &str) -> io::Result<()> {
+/// The game's load `token`, seen named in the screen's corner (Strip.lua
+/// `Name`: shown while the companion is heard and the load is unstamped).
+pub(crate) fn stamp(addons: &Path, token: &str) -> io::Result<()> {
     let cursor = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    hello_with(&mut Disk { addons, cursor: cursor.as_ref() }, token)
+    stamp_with(&mut Disk { addons, cursor: cursor.as_ref() }, token)
 }
 
-/// `hello`'s decisions, against any `Io`: the session's writes stamped with the
+/// `stamp`'s decisions, against any `Io`: the session's writes stamped with the
 /// load, after dropping what another load of the same session number left (a
 /// dead process's: a relaunch keeps the number), then answered with a write of
 /// its own, which the game, polling past the bells it saw unstamped, takes.
-pub(crate) fn hello_with(io: &mut impl Io, token: &str) -> io::Result<()> {
+pub(crate) fn stamp_with(io: &mut impl Io, token: &str) -> io::Result<()> {
     let session = io.session()?;
     let old = io.load()?;
     let mut writes = settled(io, &session, old)?;
