@@ -369,19 +369,35 @@ def fishing_evidence_and_version_tokens():
         assert(B.QuestRev(448) > qRev0)
         assert(B.TouchGen() > gen0 and B.Gen() > gen0)
         local v0 = C.NpcVersion(999123)
-        assert(v0 == 0)
+        assert(C.NpcLabel(999123, { name = "Packed" }, true) == "Packed")
+        assert(C.NpcVersion(999123) == v0)
         local origId = C.Game.CreatureIdentity
         local curName, curTitle = "First Name", nil
         C.Game.CreatureIdentity = function(id)
-            if id == 999123 then return curName, curTitle, "h999", true end
+            if id == 999123 then return curName, curTitle, 9991230, true end
             return origId(id)
         end
+        -- First live tooltip read must advance NpcVersion past the knownOnly fallback.
         assert(C.NpcName(999123) == "First Name")
-        assert(C.NpcVersion(999123) == v0)
+        local v1 = C.NpcVersion(999123)
+        assert(v1 > v0, "initial tooltip read must advance C.NpcVersion")
+        assert(C.NpcVersion(999123) == v1)
+        -- Global TOOLTIP_DATA_UPDATE must advance NpcVersion BEFORE C.NpcTitle is called (no cache deadlock).
         curTitle = "Riding Trainer"
         C.NpcUpdate("TOOLTIP_DATA_UPDATE", nil, false)
+        local v2 = C.NpcVersion(999123)
+        assert(v2 > v1, "global TOOLTIP_DATA_UPDATE must advance C.NpcVersion before lazy read")
         assert(C.NpcTitle(999123) == "Riding Trainer")
-        assert(C.NpcVersion(999123) > v0)
+        local v3 = C.NpcVersion(999123)
+        assert(v3 >= v2 and C.NpcVersion(999123) == v3)
+        -- Handle-specific TOOLTIP_DATA_UPDATE must also advance NpcVersion BEFORE lazy read / refresh.
+        curTitle = "Master Riding Trainer"
+        C.NpcUpdate("TOOLTIP_DATA_UPDATE", 9991230, false)
+        local v4 = C.NpcVersion(999123)
+        assert(v4 > v3, "handle TOOLTIP_DATA_UPDATE must advance C.NpcVersion before lazy read")
+        assert(C.NpcTitle(999123) == "Master Riding Trainer")
+        local v5 = C.NpcVersion(999123)
+        assert(v5 >= v4 and C.NpcVersion(999123) == v5)
         C.Game.CreatureIdentity = origId
     """)
 

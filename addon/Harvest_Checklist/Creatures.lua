@@ -23,14 +23,19 @@ state.index = index
 local records, instances, waiting, indexed = index.records, index.instances, index.waiting, index.indexed
 function C.OnNpcChanged(fn) state.changed = fn end
 local refresh
+local function queue(r)
+	if not r or waiting[r] then return end
+	waiting[r]=true
+	r.pending=(r.pending or 0)+1
+	WC.Background(refresh)
+end
 -- Without a handle the game cannot identify a late tooltip. Keep only these
 -- incomplete reads in a FIFO; one retry per five seconds, not a sweep.
 local function retry()
 	local delay=index.due-GetTime()
 	if delay>0 then C_Timer.After(delay,retry); return end
 	index.due=nil
-	local r=index.head
-	if r then waiting[r]=true; WC.Background(refresh) end
+	queue(index.head)
 end
 local function read(r)
 	local seen=r.revision~=nil
@@ -50,10 +55,8 @@ local function read(r)
 		r.prev,index.tail=index.tail,r
 	end
 	if index.head and not index.due then index.due=GetTime()+5; C_Timer.After(5,retry) end
-	if seen and changed then
-		r.version = (r.version or 0) + 1
-		if state.changed then state.changed(r.id) end
-	end
+	if changed then r.version = (r.version or 0) + 1 end
+	if seen and changed and state.changed then state.changed(r.id) end
 end
 local function record(id)
 	local r=records[id]
@@ -96,7 +99,7 @@ function C.NpcUpdate(event,arg,searching)
 		r=records[R.UnitNpc(arg)]
 		if event=="NAME_PLATE_UNIT_ADDED" and r and r.complete then return end
 	end
-	if r and not waiting[r] then waiting[r]=true; WC.Background(refresh) end
+	queue(r)
 end
 function C.NpcLabel(id,claim,knownOnly)
 	local r=records[id]
@@ -114,10 +117,11 @@ function C.NpcTitle(id) return record(id).title end
 -- how many times the game has said every tooltip it sent may have changed (a title read before then is
 -- read again when next asked)
 function C.NpcRevision() return index.revision end
--- Per-NPC monotonic counter, bumped whenever tooltip name or title changes.
+-- Per-NPC monotonic version covering materialized tooltip changes, global
+-- tooltip invalidations, and queued handle/unit refreshes without reading.
 function C.NpcVersion(id)
 	local r = records[id]
-	return r and r.version or 0
+	return index.revision + (r and ((r.version or 0) + (r.pending or 0)) or 0)
 end
 -- Search subscribes only rows it indexes, not the rest of the packed bestiary.
 function C.NpcFields(id,claim)
