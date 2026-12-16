@@ -788,6 +788,61 @@ class Channel(unittest.TestCase):
         """)
         print("Offline TaintAudit.lua walk: positive control detected, zero writes to mock Blizzard roots")
 
+    def test_a_jump_and_equal_reads_cannot_admit_a_dead_process(self):
+        lua = runtime()
+        lua.execute((LINK/"Link.lua").read_bytes())
+        lua.execute(b"""
+            local poll, link=frames[2],frames[3]
+            WowCompanionLinkDB.mailOwner="Player-1"
+            link:OnEvent("ADDON_LOADED","WowCompanion_Link")
+            local mail={owner="Player-1",session=1,bell=1,load="0",
+                writes={{n=1,messages={{kind="notice",text="old"}}}}}
+            WowCompanion_Mail=mail
+            C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
+                LoadAddOn=function() WowCompanion_Mail=mail return true end}
+            local got={}
+            WC.Link.Handle("notice",function(m) table.insert(got,m.text) end)
+            link:OnEvent("PLAYER_ENTERING_WORLD",true,false)
+            local function read(n)
+                mail.bell=n
+                t=t+.11 poll:OnUpdate(.11)
+                t=t+.03 poll:OnUpdate(.03)
+            end
+            read(1)
+            assert(#got==0,"a false ring dispatched the boot file")
+            read(4) read(4)
+            assert(#got==0,"a single late publication was admitted")
+            mail.writes={{n=3,messages={{kind="notice",text="early"}}},{n=5,messages={{kind="notice",text="now"}}}}
+            read(5) read(5)
+            assert(table.concat(got,",")=="early,now","the whole current backlog must run once")
+        """)
+
+    def test_receiver_survives_a_broken_display(self):
+        lua = runtime()
+        lua.execute((LINK/"Link.lua").read_bytes())
+        lua.execute(b"""
+            WC.ChildFrame=function() error("paint failed") end
+            WC.Say=function() end
+            WC.Problem=function() end
+        """)
+        lua.execute((LINK/"Strip.lua").read_bytes())
+        lua.execute(b"""
+            local poll, link=frames[2],frames[3]
+            WowCompanionLinkDB.mailOwner="Player-1"
+            link:OnEvent("ADDON_LOADED","WowCompanion_Link")
+            WowCompanion_Mail={owner="Player-1",session=1,bell=0}
+            C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
+                LoadAddOn=function() return false,"failed" end}
+            local asked=0
+            WC.Link.Handle("reload",function() asked=asked+1 end)
+            WC.Link.Heartbeat(true)
+            local ok,err=pcall(link.OnEvent,link,"PLAYER_ENTERING_WORLD",true,false)
+            assert(poll.OnUpdate, "painting prevented poll installation: "..tostring(err))
+            assert(ok,err)
+            for i=1,513 do t=t+.11 poll:OnUpdate(.11) end
+            assert(asked==1, "failed slot loads must request a reload")
+        """)
+
     def test_load_named_while_heard_and_unstamped(self):
         # the load's name shows in the corner (Strip.lua Name) while the companion
         # is heard and the inbox is not stamped for this load; nothing asks, waits
