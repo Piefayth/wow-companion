@@ -14,7 +14,15 @@
 // out.bin: per Recast tile (tilesPerSide^2, ix fastest) and band of its heights (below): int ix, iz; float bmin[3]; int nverts, npolys, nvp;
 //          u16 verts[3n]; u16 polys[2*nvp*npolys]; u8 areas[npolys];
 //          int nlinks; per link 8 ints: poly, edge, slot, slots, take (voxels), landing cell x, z
-//          (the heightfield's, border included), landing y (voxels)
+//          (the heightfield's, border included), landing y (voxels);
+//          the detail mesh (rcPolyMeshDetail): int nverts, ntris; u32 meshes[4*npolys] (vertex base, vertices,
+//          triangle base, triangles: a polygon's first vertices are its own); float verts[3n] (Recast's frame);
+//          u8 tris[4*ntris] (three of the polygon's detail vertices, flags)
+//
+// The detail mesh is each polygon's height at every point (Detour's getPolyHeight): Recast samples the polygon's own
+// spans at a sample distance and adds samples until none lies further than a sample error from it. Both are the
+// heightfield's own: its cell size (every column is sampled) and its cell height (the heightfield is not more exact
+// than a voxel; one cell height is also RecastDemo's default error, whose default distance is 6 cells).
 //
 // Three things of ours around Recast's calls:
 //  - sunk: a span deeper in the lowest liquid over it than SWIM (water), or under magma or slime at all, is no
@@ -187,7 +195,7 @@ int main(int argc, char** argv) {
                 fwrite(&ix, 4, 1, o); fwrite(&iz, 4, 1, o);
                 float b3[3] = {bmin[0] + p.border * p.cs, 0, bmin[2] + p.border * p.cs};
                 int hdr[3] = {0, 0, p.nvp}, none = 0;
-                fwrite(b3, 4, 3, o); fwrite(hdr, 4, 3, o); fwrite(&none, 4, 1, o);
+                fwrite(b3, 4, 3, o); fwrite(hdr, 4, 3, o); fwrite(&none, 4, 1, o); fwrite(&none, 4, 1, o); fwrite(&none, 4, 1, o);
                 continue;
             }
             for (const auto& band : bands) {
@@ -376,6 +384,8 @@ int main(int argc, char** argv) {
                         }
                 }
             }
+            rcPolyMeshDetail* dm = rcAllocPolyMeshDetail();
+            if (!rcBuildPolyMeshDetail(&ctx, *pm, *chf, p.cs, p.ch, *dm)) return 9;
             fwrite(pm->bmin, 4, 3, o);
             int hdr[3] = {pm->nverts, pm->npolys, pm->nvp};
             fwrite(hdr, 4, 3, o);
@@ -388,6 +398,12 @@ int main(int argc, char** argv) {
                 int row[8] = {L.poly, L.edge, L.slot, L.slots, L.take, L.lx, L.lz, L.ly};
                 fwrite(row, 4, 8, o);
             }
+            int dhdr[2] = {dm->nverts, dm->ntris};
+            fwrite(dhdr, 4, 2, o);
+            fwrite(dm->meshes, 4, (size_t)dm->nmeshes * 4, o);
+            fwrite(dm->verts, 4, (size_t)dm->nverts * 3, o);
+            fwrite(dm->tris, 1, (size_t)dm->ntris * 4, o);
+            rcFreePolyMeshDetail(dm);
             rcFreePolyMesh(pm);
             rcFreeContourSet(cset);
             rcFreeCompactHeightfield(chf);

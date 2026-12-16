@@ -185,200 +185,6 @@ def tile(map_id, tx, ty):
     return cache[key]
 
 
-def _wmo_surface_quads(wmo_tris, x0, y0):
-    """Vectorized lowest walkable floor Z on a tile's 129x129 outer & 128x128 inner grid for a large outdoor WMO."""
-    n = np.cross(wmo_tris[:, 1] - wmo_tris[:, 0], wmo_tris[:, 2] - wmo_tris[:, 0])
-    L = np.linalg.norm(n, axis=1)
-    ok = (L > 0) & (n[:, 2] >= math.cos(math.radians(SLOPE)) * L)
-    wt = wmo_tris[ok]
-    if not len(wt):
-        return None, None, None
-
-    def rasterize(gx_off, gz_off, shape):
-        nz, nx = shape
-        xs, ys, zs = wt[:, :, 0], wt[:, :, 1], wt[:, :, 2]
-        iz0 = np.clip(np.ceil((xs.min(1) - x0) / UNIT - gz_off).astype(np.int32), 0, nz - 1)
-        iz1 = np.clip(np.floor((xs.max(1) - x0) / UNIT - gz_off).astype(np.int32), 0, nz - 1)
-        ix0 = np.clip(np.ceil((ys.min(1) - y0) / UNIT - gx_off).astype(np.int32), 0, nx - 1)
-        ix1 = np.clip(np.floor((ys.max(1) - y0) / UNIT - gx_off).astype(np.int32), 0, nx - 1)
-        ns_z, ns_x = iz1 - iz0 + 1, ix1 - ix0 + 1
-        m = (ns_z > 0) & (ns_x > 0)
-        if not m.any():
-            return np.full(shape, np.nan, np.float32)
-        xs, ys, zs = xs[m], ys[m], zs[m]
-        iz0, ix0, ns_z, ns_x = iz0[m], ix0[m], ns_z[m], ns_x[m]
-        counts = ns_z * ns_x
-        total = int(counts.sum())
-        tri_id = np.repeat(np.arange(len(counts), dtype=np.int32), counts)
-        starts = np.cumsum(counts) - counts
-        local = np.arange(total, dtype=np.int32) - np.repeat(starts, counts)
-        nx_rep = np.repeat(ns_x, counts)
-        gz = np.repeat(iz0, counts) + (local // nx_rep)
-        gx = np.repeat(ix0, counts) + (local % nx_rep)
-        wx = x0 + (gz + gz_off) * UNIT
-        wy = y0 + (gx + gx_off) * UNIT
-        ax, ay, az = xs[tri_id, 0], ys[tri_id, 0], zs[tri_id, 0]
-        bx, by, bz = xs[tri_id, 1], ys[tri_id, 1], zs[tri_id, 1]
-        cx, cy, cz = xs[tri_id, 2], ys[tri_id, 2], zs[tri_id, 2]
-        den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
-        vd = np.abs(den) > 1e-9
-        gz, gx, wx, wy = gz[vd], gx[vd], wx[vd], wy[vd]
-        ax, ay, az, bx, by, bz, cx, cy, cz, den = (
-            ax[vd], ay[vd], az[vd], bx[vd], by[vd], bz[vd], cx[vd], cy[vd], cz[vd], den[vd]
-        )
-        inv = 1.0 / den
-        l1 = ((by - cy) * (wx - cx) + (cx - bx) * (wy - cy)) * inv
-        l2 = ((cy - ay) * (wx - cx) + (ax - cx) * (wy - cy)) * inv
-        l3 = 1.0 - l1 - l2
-        hit = (l1 >= -1e-5) & (l2 >= -1e-5) & (l3 >= -1e-5)
-        gz, gx = gz[hit], gx[hit]
-        hz = (l1[hit] * az[hit] + l2[hit] * bz[hit] + l3[hit] * cz[hit]).astype(np.float32)
-        zmin = np.full(shape, np.inf, np.float32)
-        np.minimum.at(zmin, (gz, gx), hz)
-        return np.where(np.isfinite(zmin), zmin, np.nan)
-
-    outer = rasterize(0.0, 0.0, (129, 129))
-    inner = rasterize(0.5, 0.5, (128, 128))
-    c00, c10, c01, c11 = outer[:-1, :-1], outer[1:, :-1], outer[:-1, 1:], outer[1:, 1:]
-    has_all = np.isfinite(inner) & np.isfinite(c00) & np.isfinite(c10) & np.isfinite(c01) & np.isfinite(c11)
-    qmin = np.minimum(np.minimum(c00, c10), np.minimum(c01, c11))
-    qmax = np.maximum(np.maximum(c00, c10), np.maximum(c01, c11))
-    valid = has_all & (qmax - qmin <= 8.0) & (inner >= qmin - 4.0) & (inner <= qmax + 4.0)
-    return outer, inner, valid
-
-
-def bare_terrain(map_id, keys):
-    """Retain terrain outside projected collision triangles' boxes and liquids, ignoring high overhead canopies
-    (> 30 yd above terrain) and capturing smooth outdoor city WMO ground floors where ADT terrain is covered.
-    Single pass over CASC tiles; a placement can cross tile borders, so mask in world coordinates."""
-    _, tiles = setup(map_id)
-    models = _state["models"]
-    wanted = set(keys)
-    if not wanted:
-        return
-    ground, seen, bounds = {}, set(), {}
-    indices = np.array(sorted(wanted))[:, ::-1]
-    lo_tile = (63-indices.max(0))*128
-    size = (64-indices.min(0))*128 - lo_tile
-    origin_xy = (lo_tile-4096)*UNIT
-    chunk_zmax = np.full((64 * 16, 64 * 16), np.inf, np.float32)
-    placements = []
-    # Single pass over tiles so CASC ADTs are never evicted and re-read.
-    for tx, ty in sorted(tiles):
-        t = tile(map_id, tx, ty)
-        if (tx, ty) in wanted:
-            ground[tx, ty] = t.quads
-            inner, there = t.quads[1], t.quads[2]
-            cz = np.where(there, inner, -np.inf).reshape(16, 8, 16, 8).max((1, 3))
-            ci, cj = (63 - ty) * 16, (63 - tx) * 16
-            chunk_zmax[ci:ci + 16, cj:cj + 16] = np.where(np.isfinite(cz), cz, np.inf)
-        for key, pl in t.placements.items():
-            if key not in seen:
-                seen.add(key)
-                placements.append((key, pl))
-    cover = np.zeros(size+1, np.int32)
-    large_wmos = []  # (xy_lo, xy_hi, world_walkable_wmo_tris)
-    cos_slope = math.cos(math.radians(SLOPE))
-    for key, (name, pos, rot, scale, doodads) in placements:
-        model = (key[0], name, doodads)
-        if model not in bounds:
-            if key[0] == "m2":
-                tris = models.m2(name)
-                wtris = None
-            else:
-                wtris = models.wmo(name, doodads)
-                tris = np.concatenate((wtris, models.liquid(name)[0]))
-            if not len(tris):
-                bounds[model] = None
-            else:
-                lo, hi = tris.min((0, 1)), tris.max((0, 1))
-                bounds[model] = ((lo.astype(float)+hi)/2, (hi.astype(float)-lo)/2, tris, wtris)
-        if bounds[model] is None:
-            continue
-        center, extent, tris, wtris = bounds[model]
-        mat, origin = geometry.placement(pos, rot, scale)
-        xy = mat[:2] @ center + origin[:2]
-        radius = np.abs(mat[:2]) @ extent + RADIUS
-        if np.any(xy+radius < origin_xy) or np.any(xy-radius >= origin_xy+size*UNIT):
-            continue
-        mat32 = mat.astype(np.float32)
-        org32 = origin.astype(np.float32)
-        world_xy = tris @ mat32[:2].T + org32[:2]
-        is_city_wmo = wtris is not None and len(wtris) >= 50000
-        if is_city_wmo:
-            # Major city WMOs (e.g. Orgrimmar over dummy ADT ground) always mask underlying terrain.
-            wxy = world_xy
-        else:
-            # Exclude overhead canopies (> 30 yd above local terrain max, e.g. trees and Nordrassil) so bare ground stays valid.
-            world_z = tris @ mat32[2].T + org32[2]
-            tri_zmin = world_z.min(1)
-            mid_xy = world_xy.mean(1)
-            ci = np.clip(np.floor(mid_xy[:, 0] / (UNIT * 8)).astype(np.int32) + 512, 0, 1023)
-            cj = np.clip(np.floor(mid_xy[:, 1] / (UNIT * 8)).astype(np.int32) + 512, 0, 1023)
-            wxy = world_xy[tri_zmin <= chunk_zmax[ci, cj] + 30.0]
-        if len(wxy):
-            i, j = np.clip(np.floor((wxy.min(1)-RADIUS)/UNIT).astype(int)+4096-lo_tile, 0, size).T
-            u, v = np.clip(np.floor((wxy.max(1)+RADIUS)/UNIT).astype(int)+4097-lo_tile, 0, size).T
-            np.add.at(cover, (i, j), 1)
-            np.add.at(cover, (i, v), -1)
-            np.add.at(cover, (u, j), -1)
-            np.add.at(cover, (u, v), 1)
-        # Pre-transform walkable triangles ONCE per major outdoor city WMO (>= 50k tris)
-        if is_city_wmo:
-            wt = wtris @ mat32.T + org32
-            n = np.cross(wt[:, 1] - wt[:, 0], wt[:, 2] - wt[:, 0])
-            L = np.linalg.norm(n, axis=1)
-            ok = (L > 0) & (n[:, 2] >= cos_slope * L)
-            if ok.any():
-                wt_ok = wt[ok]
-                large_wmos.append((xy - radius, xy + radius, wt_ok, wt_ok[:, :, 0].min(1), wt_ok[:, :, 0].max(1), wt_ok[:, :, 1].min(1), wt_ok[:, :, 1].max(1)))
-    cover.cumsum(0, out=cover)
-    cover.cumsum(1, out=cover)
-    for (tx, ty), (outer, inner, there, wet) in ground.items():
-        i, j = (63-ty)*128-lo_tile[0], (63-tx)*128-lo_tile[1]
-        valid = there & (cover[i:i+128, j:j+128] == 0)
-        if len(wet):
-            valid[wet[:, 0].astype(int), wet[:, 1].astype(int)] = False
-        # Supplement covered non-wet quads of major city WMOs without altering any existing bare-terrain corner
-        if large_wmos:
-            cx, cy = geometry.corner(tx, ty)
-            x0, y0 = cx - geometry.TILE, cy - geometry.TILE
-            tlo, thi = np.array([x0, y0]), np.array([cx, cy])
-            parts = []
-            for wlo, whi, wt_ok, xmn, xmx, ymn, ymx in large_wmos:
-                if np.all(whi >= tlo) and np.all(wlo <= thi):
-                    m = (xmx >= x0) & (xmn <= cx) & (ymx >= y0) & (ymn <= cy)
-                    if m.any():
-                        parts.append(wt_ok[m])
-            if parts:
-                wouter, winner, wvalid = _wmo_surface_quads(np.concatenate(parts), x0, y0)
-                if wvalid is not None and wvalid.any():
-                    if len(wet):
-                        wi, wj, wz = wet[:, 0].astype(int), wet[:, 1].astype(int), wet[:, 2]
-                        # Only mask WMO quads actually submerged by liquid (not dummy ADT water far underneath a city WMO)
-                        sub = wz > np.where(np.isfinite(winner[wi, wj]), winner[wi, wj], -1e9) - SWIM
-                        if sub.any():
-                            wvalid[wi[sub], wj[sub]] = False
-                    bare_c = np.zeros((129, 129), bool)
-                    bare_c[:-1, :-1] |= valid
-                    bare_c[1:, :-1] |= valid
-                    bare_c[:-1, 1:] |= valid
-                    bare_c[1:, 1:] |= valid
-                    safe_q = (~valid) & wvalid & (~bare_c[:-1, :-1]) & (~bare_c[1:, :-1]) & (~bare_c[:-1, 1:]) & (~bare_c[1:, 1:])
-                    if safe_q.any():
-                        outer = outer.copy()
-                        inner = inner.copy()
-                        fill_c = np.zeros((129, 129), bool)
-                        fill_c[:-1, :-1] |= safe_q
-                        fill_c[1:, :-1] |= safe_q
-                        fill_c[:-1, 1:] |= safe_q
-                        fill_c[1:, 1:] |= safe_q
-                        outer = np.where(fill_c, wouter, outer)
-                        inner = np.where(safe_q, winner, inner)
-                        valid = valid | safe_q
-        yield (tx, ty), outer, inner, valid
-
-
 def widen(around):
     """The tile's quads with PAD more on every side from its neighbours: around[(du, dv)] is the quads of the tile
     du tiles further along u and dv along v (0, 0 the tile itself), None where the map has none. A line or corner
@@ -492,7 +298,8 @@ LINK = ("poly", "edge", "slot", "slots", "take", "lx", "lz", "ly")
 
 
 def read_out_bytes(b):
-    """rcbake's answer from raw bytes: per Recast tile {ix, iz, bmin, verts (n,3 u16), polys (m, 2 nvp u16), areas, links (k,8 i32: LINK)}."""
+    """rcbake's answer from raw bytes: per Recast tile {ix, iz, bmin, verts (n,3 u16), polys (m, 2 nvp u16), areas, links
+    (k,8 i32: LINK), and the detail mesh (detail())}."""
     o, out = 0, []
     while o < len(b):
         ix, iz = struct.unpack_from("<2i", b, o)
@@ -508,8 +315,39 @@ def read_out_bytes(b):
         nl = struct.unpack_from("<i", b, o)[0]
         links = np.frombuffer(b, "<i4", nl * 8, o + 4).reshape(nl, 8).copy()
         o += 4 + nl * 32
-        out.append(dict(ix=ix, iz=iz, bmin=bmin, verts=verts, polys=polys, areas=areas, links=links))
+        ndv, ndt = struct.unpack_from("<2i", b, o)
+        o += 8
+        meshes = np.frombuffer(b, "<u4", npl * 4, o).reshape(npl, 4).astype(np.int64)
+        o += npl * 16
+        dv = np.frombuffer(b, "<f4", ndv * 3, o).reshape(ndv, 3).astype(np.float64)
+        o += ndv * 12
+        dt = np.frombuffer(b, "u1", ndt * 4, o).reshape(ndt, 4)[:, :3].astype(np.int64)
+        o += ndt * 4
+        out.append(dict(ix=ix, iz=iz, bmin=bmin, verts=verts, polys=polys, areas=areas, links=links,
+                        **detail(bmin, verts, polys, meshes, dv, dt)))
     return out
+
+
+def detail(bmin, verts, polys, meshes, dv, dt):
+    """rcbake's detail mesh in the polygon mesh's frame: dcount (m, 2: each polygon's detail vertices past its own,
+    its triangles), dverts (those vertices in polygon order: vx, vz in cells, float; vy in voxels, whole) and dtris
+    (k, 3: a triangle's three of its polygon's detail vertices, its own first). Recast puts every detail vertex a
+    cell height over the heightfield ("Is this offset necessary?", RecastMeshDetail.cpp): taken off, a polygon's own
+    vertices are its polygon mesh's (held here)."""
+    nvp = polys.shape[1] // 2
+    own = (polys[:, :nvp] != 0xFFFF).sum(1)
+    cell = np.stack([(dv[:, 0] - bmin[0]) / CS, (dv[:, 1] - bmin[1]) / CH - 1, (dv[:, 2] - bmin[2]) / CS], 1)
+    # (Recast's heights are whole voxels over its base, in float32: off them by no more than float32 holds there)
+    if len(cell) and np.abs(cell[:, 1] - np.rint(cell[:, 1])).max() > 4 * np.spacing(np.float32(np.abs(dv[:, 1]).max())) / CH:
+        raise ValueError("a detail vertex off the heightfield's voxels")
+    cell[:, 1] = np.rint(cell[:, 1])
+    keep = np.ones(len(cell), bool)
+    for i, (vb, vn, _, _) in enumerate(meshes):
+        if vn < own[i] or not (np.rint(cell[vb:vb + own[i]]) == verts[polys[i, :own[i]]]).all():
+            raise ValueError("a polygon's detail does not begin with its own vertices")
+        keep[vb:vb + own[i]] = False
+    return dict(dcount=np.stack([meshes[:, 1] - own, meshes[:, 3]], 1).reshape(-1, 2),
+                dverts=cell[keep][:, [0, 2, 1]], dtris=dt)
 
 
 def read_out(path):
@@ -575,7 +413,7 @@ def merged(subs):
     if len(subs) == 1:
         return subs[0]
     low = min(float(s["bmin"][1]) for s in subs)
-    verts, polys, areas, links = [], [], [], []
+    verts, polys, areas, links, dcount, dverts, dtris = [], [], [], [], [], [], []
     nv = npl = 0
     for s in subs:
         up = int(round((float(s["bmin"][1]) - low) / CH))
@@ -593,6 +431,9 @@ def merged(subs):
         polys.append(np.concatenate([idx, nei], 1))
         areas.append(s["areas"])
         links.append(L)
+        dcount.append(s["dcount"])
+        dverts.append(s["dverts"] + np.array([0, 0, up]))
+        dtris.append(s["dtris"])
         nv, npl = nv + len(v), npl + len(P)
     if nv > 65535:
         raise ValueError("more than 65535 vertices in a tile's bands")
@@ -600,7 +441,8 @@ def merged(subs):
     bmin[1] = low
     return dict(ix=subs[0]["ix"], iz=subs[0]["iz"], bmin=bmin, verts=np.concatenate(verts).astype(np.uint16),
                 polys=np.concatenate(polys).astype(np.uint16), areas=np.concatenate(areas),
-                links=np.concatenate(links).astype(np.int32))
+                links=np.concatenate(links).astype(np.int32), dcount=np.concatenate(dcount),
+                dverts=np.concatenate(dverts), dtris=np.concatenate(dtris))
 
 
 def path(map_id, tx, ty):
@@ -624,7 +466,7 @@ def bake(map_id, tx, ty, force=False):
 
 def load(p):
     with np.load(p) as z:
-        if set(z.files) != {"ix", "iz", "bmin", "verts", "polys", "areas", "links"} or z["ix"] or z["iz"]:
+        if set(z.files) != {"ix", "iz", "bmin", "verts", "polys", "areas", "links", "dcount", "dverts", "dtris"} or z["ix"] or z["iz"]:
             raise ValueError(f"{p}: expected one complete ADT at (0, 0)")
         return dict(z)
 
