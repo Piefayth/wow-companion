@@ -685,7 +685,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         std::fs::create_dir_all(&own.local).unwrap();
         std::fs::create_dir_all(own.home.join("addon").join("WowCompanion")).unwrap();
         std::fs::create_dir_all(own.home.join("agent")).unwrap();
-        for topic in std::fs::read_dir(wow_companion_settings::home().join("agent")).unwrap() {
+        // the agent's rules of the checkout this test was built from, never of whatever
+        // folder holds the test's exe (a target dir outside the checkout found an old copy)
+        for topic in std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("agent")).unwrap() {
             let topic = topic.unwrap();
             std::fs::copy(topic.path(), own.home.join("agent").join(topic.file_name())).unwrap();
         }

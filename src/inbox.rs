@@ -133,7 +133,7 @@ impl Writes {
     fn reduce(&mut self, batch: &[Pending]) -> io::Result<Change> {
         let mut before = std::collections::BTreeMap::new();
         for item in batch {
-            let Pending::Hold(key, value, v, delivery) = item else { continue };
+            let Pending::Hold(key, value, v, delivery, _) = item else { continue };
             if !(1..1 << 53).contains(v) {
                 return Err(io::Error::other("held revision outside Lua's exact range"));
             }
@@ -344,7 +344,7 @@ pub(crate) fn held_of(local: &Path, key: &str) -> io::Result<(u64, Option<String
 pub(crate) fn hold_in(local: &Path, key: &str, value: Msg, v: u64) {
     let session = Session { account: None, loads: 1, began: 0, game: None, actions: Default::default() };
     let mut writes = Writes::for_session(None, &session);
-    writes.reduce(&[Pending::Hold(key.into(), Some(value), v, Delivery::Ride)]).unwrap();
+    writes.reduce(&[Pending::Hold(key.into(), Some(value), v, Delivery::Ride, None)]).unwrap();
     ledger::disk::write(&local.join("inbox.json"), &writes).unwrap();
 }
 
@@ -377,6 +377,8 @@ pub(crate) trait Io {
     fn note(&mut self, kind: &str, text: &str);
     /// Unix time: seconds, milliseconds.
     fn now(&self) -> (u64, u128);
+    /// What the last step read has changed since: a failed step's retry.
+    fn changed(&self) -> bool;
 }
 
 pub(crate) struct Disk<'a> {
@@ -395,10 +397,6 @@ impl<'a> Disk<'a> {
     pub(crate) fn new(addons: &'a Path) -> Self {
         Self { addons, identity: crate::game::identity, stamp: None, journal: modified(),
             cursor: STREAM.lock().unwrap_or_else(|p| p.into_inner()).clone() }
-    }
-
-    pub(crate) fn changed(&self) -> bool {
-        self.journal != modified() || self.stamp.as_ref().is_some_and(|s| s.changed(self.addons, crate::game::latest()))
     }
 }
 
@@ -455,12 +453,20 @@ impl Io for Disk<'_> {
         let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         (d.as_secs(), d.as_millis())
     }
+    fn changed(&self) -> bool {
+        self.journal != modified() || self.stamp.as_ref().is_some_and(|s| s.changed(self.addons, crate::game::latest()))
+    }
 }
+
+/// What runs on the sender once inbox.json keeps the hold it travels with,
+/// whether or not that hold changed what inbox.json holds.
+pub(crate) type Then = Box<dyn FnOnce() + Send>;
 
 pub(crate) enum Pending {
     Event(Option<Key>, Msg),
-    /// A key's value (None: no value) at its owner's revision, delivered as stated.
-    Hold(String, Option<Msg>, u64, Delivery),
+    /// A key's value (None: no value) at its owner's revision, delivered as
+    /// stated, and what runs once inbox.json keeps it.
+    Hold(String, Option<Msg>, u64, Delivery, Option<Then>),
     Observed(Fact),
     Refresh,
 }
@@ -1076,11 +1082,11 @@ mod tests {
     #[test]
     fn retired_versions_survive_restart_and_inconsistent_history_is_rejected() {
         let mut w = sent_in(&session(7, Some(1)), 0);
-        assert_eq!(w.reduce(&[Pending::Hold("k".into(), None, 3, Delivery::Wake)]).unwrap(), Change::Quiet);
+        assert_eq!(w.reduce(&[Pending::Hold("k".into(), None, 3, Delivery::Wake, None)]).unwrap(), Change::Quiet);
         let mut w: Writes = serde_json::from_value(serde_json::to_value(w).unwrap()).unwrap();
-        assert_eq!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 2, Delivery::Wake)]).unwrap(), Change::None);
+        assert_eq!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 2, Delivery::Wake, None)]).unwrap(), Change::None);
         assert_eq!(w.revision(), 3);
-        assert!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 3, Delivery::Wake)]).is_err());
+        assert!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 3, Delivery::Wake, None)]).is_err());
         let mut bad = serde_json::to_value(&w).unwrap();
         bad["state"] = serde_json::json!({"k":{"v":2,"lua":"{}"}});
         assert!(serde_json::from_value::<Writes>(bad).is_err());
@@ -1092,7 +1098,7 @@ mod tests {
 
     #[test]
     fn only_a_changed_value_that_wakes_needs_a_write() {
-        let hold = |key: &str, text: &str, v, delivery| Pending::Hold(key.into(), Some(Msg::new("held").text("text", text)), v, delivery);
+        let hold = |key: &str, text: &str, v, delivery| Pending::Hold(key.into(), Some(Msg::new("held").text("text", text)), v, delivery, None);
         let mut w = sent_in(&session(7, Some(1)), 0);
         assert_eq!(w.reduce(&[hold("panel", "a", 1, Delivery::Ride)]).unwrap(), Change::Quiet);
         assert_eq!(w.reduce(&[hold("panel", "b", 2, Delivery::Ride), hold("panel", "c", 3, Delivery::Ride)]).unwrap(), Change::Quiet);

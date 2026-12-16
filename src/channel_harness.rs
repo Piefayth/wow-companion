@@ -263,7 +263,7 @@ impl World {
         batch.extend(items);
         if batch.is_empty() { return }
         let mut writer = std::mem::take(&mut self.writer);
-        self.retry = deliver_batch(&mut writer, self, batch, Vec::new(), |_| true).0;
+        self.retry = deliver_batch(&mut writer, self, batch, |_| true).0;
         self.writer = writer;
     }
 
@@ -319,13 +319,13 @@ impl World {
         }
         let msg = draft::held(PANEL_SLOT, &snapshot);
         self.panel_seen = Some((snapshot.rev, Some(msg.lua())));
-        Some(Pending::Hold(key, Some(msg), snapshot.rev, draft::DELIVERY))
+        Some(Pending::Hold(key, Some(msg), snapshot.rev, draft::DELIVERY, None))
     }
 
     /// The carrier's pass sent on its own (the watcher's).
     fn panel(&mut self, id: u32, write: Write) {
         let Some(hold) = self.carried(id, write) else { return };
-        let Pending::Hold(_, _, rev, _) = &hold else { unreachable!() };
+        let Pending::Hold(_, _, rev, ..) = &hold else { unreachable!() };
         let rev = *rev;
         // K13: a panel revision rides: alone in its batch, it appends no write
         let alone = self.retry.is_empty();
@@ -344,7 +344,7 @@ impl World {
     }
 
     fn status(&mut self, id: u32, rev: u64) {
-        self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev, Delivery::Wake)]);
+        self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev, Delivery::Wake, None)]);
     }
 
     fn apply(&mut self, ev: &Ev, ids: &mut u32) {
@@ -377,7 +377,7 @@ impl World {
                 self.admit(*id, "answer");
                 let rev = self.next_revision();
                 self.send(vec![
-                    Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev, Delivery::Wake),
+                    Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev, Delivery::Wake, None),
                     Pending::Event(Some(self.session_now().key()), Msg::new("answer").text("text", &format!("n{id}")).text("after", &format!("s{id}"))),
                 ]);
             }
@@ -419,7 +419,7 @@ impl World {
             Ev::PanelLost => self.panel_file = 0,
             Ev::Retire => {
                 let rev = self.next_revision();
-                self.send(vec![Pending::Hold("status".into(), None, rev, Delivery::Wake)]);
+                self.send(vec![Pending::Hold("status".into(), None, rev, Delivery::Wake, None)]);
             }
             Ev::Restart => {
                 self.writer = inbox::Writer::default();
@@ -622,6 +622,8 @@ impl InboxIo for World {
     fn cursor_problem(&mut self, error: Option<String>) { self.cursor_problem = error; }
     fn note(&mut self, _: &str, _: &str) {}
     fn now(&self) -> (u64, u128) { (self.clock, self.clock as u128 * 1000) }
+    /// The world moves only by its events, never under a retry's wait.
+    fn changed(&self) -> bool { false }
 }
 
 /// A history from `seed`, `len` events long. Spending every bell (a burst of
@@ -930,21 +932,92 @@ fn a_starting_panels_carrier_waits_for_the_game_s_save_and_numbers_past_it() {
 }
 
 #[test]
-fn a_hold_s_kept_work_runs_only_once_the_hold_is_kept() {
+fn a_hold_s_step_travels_with_it_and_runs_once_it_is_kept() {
     // the panels' stream follows its hold into inbox.json (`channel::hold_then`): a
     // revision the game took from the stream is one a restarted carrier finds there
+    use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
+    let mut w = World::default();
+    for e in [Ev::Open, Ev::Reload, Ev::Seen] { w.apply(&e, &mut 0); }
+    let ran = Arc::new(AtomicU32::new(0));
+    let Some(Pending::Hold(key, msg, rev, delivery, None)) = w.carried(1, Write::Page) else { unreachable!() };
+    let hold = |ran: &Arc<AtomicU32>| { let ran = ran.clone();
+        Pending::Hold(key.clone(), msg.clone(), rev, delivery, Some(Box::new(move || { ran.fetch_add(1, Ordering::SeqCst); }))) };
+    w.faults.insert(Fault::Keep);
+    let mut writer = std::mem::take(&mut w.writer);
+    let (pending, error) = deliver_batch(&mut writer, &mut w, vec![hold(&ran)], |_| true);
+    assert!(error.is_some() && ran.load(Ordering::SeqCst) == 0, "nothing runs before the hold is kept");
+    w.faults.clear();
+    let (pending, error) = deliver_batch(&mut writer, &mut w, pending, |_| true);
+    assert!(error.is_none() && pending.is_empty());
+    assert_eq!(ran.load(Ordering::SeqCst), 1, "the retried hold carried its step");
+    // the same hold again changes nothing in inbox.json; its step still runs
+    let (_, error) = deliver_batch(&mut writer, &mut w, vec![hold(&ran)], |_| true);
+    assert!(error.is_none());
+    assert_eq!(ran.load(Ordering::SeqCst), 2, "a hold that commits nothing still runs its step");
+}
+
+#[test]
+fn a_panicking_step_leaves_the_writer_alive() {
     use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
     let mut w = World::default();
     for e in [Ev::Open, Ev::Reload, Ev::Seen] { w.apply(&e, &mut 0); }
+    let Some(Pending::Hold(key, msg, rev, delivery, None)) = w.carried(1, Write::Page) else { unreachable!() };
+    let channel = super::Channel::new();
     let ran = Arc::new(AtomicBool::new(false));
-    let then = { let ran = ran.clone(); move || ran.store(true, Ordering::SeqCst) };
-    let hold = w.carried(1, Write::Page).unwrap();
+    channel.enqueue(Pending::Hold(key.clone(), msg.clone(), rev, delivery, Some(Box::new(|| panic!("a broken step")))));
+    channel.enqueue(Pending::Hold(key, msg, rev, delivery, Some(Box::new({ let ran = ran.clone(); move || ran.store(true, Ordering::SeqCst) }))));
+    let writer = std::mem::take(&mut w.writer);
+    let mut world = Some(w);
+    std::thread::scope(|scope| {
+        let sender = scope.spawn(|| channel.sender(writer, |_| true, move || world.take().expect("one batch")));
+        channel.close().unwrap();
+        assert!(sender.join().is_ok(), "the sender saw the close instead of unwinding");
+    });
+    assert!(ran.load(Ordering::SeqCst), "the batch's next step ran after the broken one");
+}
+
+#[test]
+fn a_panel_kept_at_a_handover_rides_the_next_companion_s_first_write() {
+    // run.rs wind_down closes the stream before the channel drains: a step drained
+    // there streams nothing, and its hold, kept in inbox.json, reaches the game
+    // with the next companion's first write
+    use Ev::*;
+    let mut w = World::default();
+    for e in [Open, Reload, Seen, Settle] { w.apply(&e, &mut 0); }
+    let mut id = 0;
+    w.apply(&Panel(1, Write::Page), &mut id);
+    w.apply(&Restart, &mut id);
+    w.apply(&Line(100, false), &mut id);
+    let Some(Step::Slot { panel, .. }) = w.trace.iter().rev().find(|s| matches!(s, Step::Slot { .. })) else { panic!("no slot read the first write") };
+    assert_eq!(panel.map(|(_, page)| page), Some(Some(1)));
+    w.drain();
+    assert!(w.violations.is_empty(), "{:?}", w.violations);
+}
+
+#[test]
+fn the_carrier_streams_a_revision_only_once_its_hold_is_kept() {
+    // through the daemon's own carry (`draft::to_channel`) and the process's channel
+    let mut w = World::default();
+    for e in [Ev::Open, Ev::Reload, Ev::Seen] { w.apply(&e, &mut 0); }
+    let Some(Pending::Hold(key, msg, rev, ..)) = w.carried(1, Write::Page) else { unreachable!() };
+    let conv = crate::stream::conversation(PANEL_SLOT).unwrap();
+    let before = crate::stream::panel_due(conv);
+    crate::turn::draft::to_channel(key.clone(), msg.unwrap(), rev, Some((conv, crate::stream::Panel { rev, page: rev, ..Default::default() })));
+    let hold = {
+        let mut q = super::queue();
+        let at = q.waiting.iter().position(|p| matches!(p, Pending::Hold(k, _, v, _, Some(_)) if *k == key && *v == rev)).expect("the carry queued its hold with its step");
+        q.waiting.remove(at)
+    };
+    assert_eq!(crate::stream::panel_due(conv), before, "nothing streamed before the hold is kept");
     w.faults.insert(Fault::Keep);
     let mut writer = std::mem::take(&mut w.writer);
-    let (pending, kept, error) = deliver_batch(&mut writer, &mut w, vec![hold], vec![Box::new(then)], |_| true);
-    assert!(error.is_some() && !ran.load(Ordering::SeqCst), "nothing runs before the hold is kept");
-    let (_, kept, error) = deliver_batch(&mut writer, &mut w, pending, kept, |_| true);
-    assert!(error.is_none() && kept.is_empty() && ran.load(Ordering::SeqCst));
+    let (pending, error) = deliver_batch(&mut writer, &mut w, vec![hold], |_| true);
+    assert!(error.is_some());
+    assert_eq!(crate::stream::panel_due(conv), before, "nothing streamed while the hold is not kept");
+    w.faults.clear();
+    let (_, error) = deliver_batch(&mut writer, &mut w, pending, |_| true);
+    assert!(error.is_none());
+    assert_eq!(crate::stream::panel_due(conv), rev, "streamed once kept");
 }
 
 #[test]
@@ -1188,8 +1261,8 @@ fn retirement_wins_over_an_earlier_value_in_the_same_batch() {
     let mut w = World::default();
     w.apply(&Ev::Open, &mut 0);
     w.apply(&Ev::Reload, &mut 0);
-    w.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", "s1")), 1, Delivery::Wake),
-        Pending::Hold("status".into(), None, 2, Delivery::Wake)]);
+    w.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", "s1")), 1, Delivery::Wake, None),
+        Pending::Hold("status".into(), None, 2, Delivery::Wake, None)]);
     assert!(!w.mail_text().contains("\"s1\""), "{}", w.mail_text());
 }
 

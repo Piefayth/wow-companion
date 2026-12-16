@@ -10,7 +10,7 @@ use crate::{
 use std::{
     fs, io,
     path::Path,
-    sync::{Condvar, Mutex},
+    sync::{Condvar, Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
 };
@@ -183,8 +183,24 @@ static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
 static MOVED: Condvar = Condvar::new();
 static WORKER: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
 
+/// The queue, whoever panicked holding it: its callers include the channel's
+/// only writer (`panel`, a kept hold's step), which a poisoned lock must not
+/// unwind.
+fn queue() -> MutexGuard<'static, Option<Queue>> {
+    QUEUE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A test's view of the stream: its queue (made, with no worker, when there is
+/// none) and the panel revision conversation `conv` would publish next.
+#[cfg(test)]
+pub(crate) fn panel_due(conv: u8) -> u64 {
+    let mut q = queue();
+    let cell = &q.get_or_insert_with(Queue::default).cells[conv as usize];
+    cell.next_panel.as_ref().map_or(cell.panel.rev, |next| next.rev)
+}
+
 fn joined(session: u64) {
-    if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+    if let Some(q) = queue().as_mut() {
         if q.session != Some(session) {
             q.session = Some(session);
             q.snapshot();
@@ -194,7 +210,7 @@ fn joined(session: u64) {
 }
 
 pub(crate) fn snapshot() {
-    if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+    if let Some(q) = queue().as_mut() {
         q.snapshot();
         MOVED.notify_one();
     }
@@ -202,7 +218,7 @@ pub(crate) fn snapshot() {
 
 pub(crate) fn offer(view: View) {
     if view.valid() {
-        if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+        if let Some(q) = queue().as_mut() {
             q.cells[view.conv as usize].offer(view);
             MOVED.notify_one();
         }
@@ -225,14 +241,14 @@ pub(crate) struct Panel {
 /// Stream a panel revision: the panels carrier's, run by the sender once
 /// inbox.json keeps its hold (src/turn/draft.rs `watch`).
 pub(crate) fn panel(conv: u8, panel: Panel) {
-    if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+    if let Some(q) = queue().as_mut() {
         q.cells[conv as usize].set_panel(panel);
         MOVED.notify_one();
     }
 }
 
 pub(crate) fn retire(conv: u8, lead: u64, attempt: u32) {
-    if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+    if let Some(q) = queue().as_mut() {
         q.retire(conv, lead, attempt)
     }
 }
@@ -244,7 +260,7 @@ pub(crate) fn maintain(addons: &Path) {
 }
 
 pub(crate) fn start(addons: &Path) -> io::Result<()> {
-    let mut worker = WORKER.lock().unwrap();
+    let mut worker = WORKER.lock().unwrap_or_else(|p| p.into_inner());
     if worker.is_some() {
         return Err(io::Error::other("stream writer already started"));
     }
@@ -252,7 +268,7 @@ pub(crate) fn start(addons: &Path) -> io::Result<()> {
     let cleanup = leftover(&bank)?;
     bank.check()?;
     inbox::advertise_stream(Some(bank.join()));
-    *QUEUE.lock().unwrap() = Some(Queue::default());
+    *queue() = Some(Queue::default());
     *worker = Some(
         thread::Builder::new()
             .name("stream".into())
@@ -263,7 +279,7 @@ pub(crate) fn start(addons: &Path) -> io::Result<()> {
                 }
             })
             .inspect_err(|_| {
-                *QUEUE.lock().unwrap() = None;
+                *queue() = None;
                 inbox::advertise_stream(None)
             })?,
     );
@@ -273,14 +289,14 @@ pub(crate) fn start(addons: &Path) -> io::Result<()> {
 struct Withdraw;
 impl Drop for Withdraw {
     fn drop(&mut self) {
-        *QUEUE.lock().unwrap() = None;
+        *queue() = None;
         inbox::advertise_stream(None);
     }
 }
 
 pub(crate) fn close() {
-    let mut worker = WORKER.lock().unwrap();
-    *QUEUE.lock().unwrap() = None;
+    let mut worker = WORKER.lock().unwrap_or_else(|p| p.into_inner());
+    *queue() = None;
     MOVED.notify_one();
     if let Some(w) = worker.take() {
         if w.join().is_err() {
@@ -324,7 +340,7 @@ fn clean(bank: &mut bank::Bank, times: &mut Cleanup, now: Instant) -> io::Result
 
 fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
     loop {
-        let mut guard = QUEUE.lock().unwrap();
+        let mut guard = queue();
         let Some(q) = guard.as_mut() else {
             return Ok(());
         };
@@ -346,8 +362,8 @@ fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
         if !due.is_some_and(|d| d <= now) {
             // nothing due: what moves the queue (an offer, a panel) wakes it
             match next.into_iter().chain(due).min() {
-                Some(wake) => drop(MOVED.wait_timeout(guard, wake.saturating_duration_since(now)).unwrap()),
-                None => drop(MOVED.wait(guard).unwrap()),
+                Some(wake) => drop(MOVED.wait_timeout(guard, wake.saturating_duration_since(now)).unwrap_or_else(|p| p.into_inner())),
+                None => drop(MOVED.wait(guard).unwrap_or_else(|p| p.into_inner())),
             }
             continue;
         }
@@ -356,7 +372,7 @@ fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
         let s = &bank.state;
         let frames = records.frames(s.generation, s.next_seq, s.next_slot)?;
         let at = publish(bank, &frames, bank::Bank::check, inbox::advertise_stream)?;
-        if let Some(q) = QUEUE.lock().unwrap().as_mut() { q.earliest = Some(at + SPACING); }
+        if let Some(q) = queue().as_mut() { q.earliest = Some(at + SPACING); }
         cleanup[j as usize - 1] = Some(at + COOLDOWN);
     }
 }

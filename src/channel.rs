@@ -2,7 +2,7 @@
 //! is sent goes into the one inbox (src/inbox.rs), which every slot reads. One
 //! sender thread takes everything pending into one write and one bell.
 
-use std::{io, path::Path, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Mutex, OnceLock}, time::{Duration, Instant}};
+use std::{io, path::Path, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Condvar, Mutex, MutexGuard, OnceLock}, time::{Duration, Instant}};
 use crate::{context::ADDON, inbox::{self, Completion, Pending}, message::{self, Line, Msg, Out}, session::{self, Fact, Key}};
 pub(crate) use crate::inbox::Delivery;
 use wow_companion_voice as voice;
@@ -75,7 +75,7 @@ pub(crate) fn progress(slot: &str, lead: u64, attempt: u32, order: (u32, u32), t
     if q.closed { return }
     let due = (!immediate).then(|| Instant::now() + Duration::from_secs(15));
     q.progress[conv as usize].update(Summary { destination, slot: slot.into(), lead, attempt, order, text, due });
-    MOVED.notify_one();
+    CHANNEL.moved.notify_one();
 }
 
 /// Called by the ledger on the committed transition, before any terminal post.
@@ -92,8 +92,6 @@ pub(crate) fn retire(slot: &str, lead: u64, attempt: u32) {
 struct Queue {
     progress: [Cell; voice::Slot::COUNT],
     waiting: Vec<Pending>,
-    /// What waits on the holds in `waiting` (`hold_then`), taken with them.
-    kept: Vec<Then>,
     /// The sender owns a batch outside the queue lock.
     delivering: bool,
     /// Drain admissions before releasing ownership.
@@ -101,21 +99,23 @@ struct Queue {
     failure: Option<io::Error>,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue { progress: [const { Cell { latest: None, retired: None } }; voice::Slot::COUNT], waiting: Vec::new(), kept: Vec::new(), delivering: false, closed: false, failure: None });
-static MOVED: std::sync::Condvar = std::sync::Condvar::new();
-
-fn queue() -> std::sync::MutexGuard<'static, Queue> {
-    QUEUE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+/// The queue and what wakes its sender.
+struct Channel {
+    queue: Mutex<Queue>,
+    moved: Condvar,
 }
 
-/// Everything goes through one sender thread (one per process), which takes
-/// all that is waiting when it is free: one write and one bell per batch, not
-/// per message.
+/// The process's one channel. Everything goes through its one sender thread,
+/// which takes all that is waiting when it is free: one write and one bell per
+/// batch, not per message.
+static CHANNEL: Channel = Channel::new();
+
+fn queue() -> MutexGuard<'static, Queue> {
+    CHANNEL.queue()
+}
+
 fn enqueue(item: Pending) {
-    let mut queue = queue();
-    if queue.closed { return }
-    queue.waiting.push(item);
-    MOVED.notify_all();
+    CHANNEL.enqueue(item)
 }
 
 /// A conversation line: numbered and kept by the ledger (src/ledger.rs), then
@@ -166,26 +166,21 @@ pub(crate) fn revision() -> u64 {
 /// game now or rides the next write or load. Through the sender: off the
 /// caller's thread, drained at a handover, kept while the game is closed.
 pub(crate) fn hold(key: &str, msg: Msg, rev: u64, delivery: Delivery) {
-    enqueue(Pending::Hold(key.to_string(), Some(msg), rev, delivery));
+    enqueue(Pending::Hold(key.to_string(), Some(msg), rev, delivery, None));
 }
 
-/// What runs once the holds queued before it are kept in inbox.json.
-type Then = Box<dyn FnOnce() + Send>;
-
-/// `hold`, then `kept` on the sender once inbox.json keeps the hold: what
+/// `hold`, then `then` on the sender once inbox.json keeps this hold: what
 /// reaches the game another way (the panels' stream) after it, never before,
 /// so a restarted owner numbering past what inbox.json holds numbers past it.
-pub(crate) fn hold_then(key: &str, msg: Msg, rev: u64, delivery: Delivery, kept: impl FnOnce() + Send + 'static) {
-    let mut queue = queue();
-    if queue.closed { return }
-    queue.waiting.push(Pending::Hold(key.to_string(), Some(msg), rev, delivery));
-    queue.kept.push(Box::new(kept));
-    MOVED.notify_all();
+/// The step travels with its hold, through retries and supersession, and runs
+/// even when the hold changed nothing.
+pub(crate) fn hold_then(key: &str, msg: Msg, rev: u64, delivery: Delivery, then: impl FnOnce() + Send + 'static) {
+    enqueue(Pending::Hold(key.to_string(), Some(msg), rev, delivery, Some(Box::new(then))));
 }
 
 /// `key` is no longer held: the game's next load has no value for it.
 pub(crate) fn release(key: &str, delivery: Delivery) {
-    enqueue(Pending::Hold(key.to_string(), None, revision(), delivery));
+    enqueue(Pending::Hold(key.to_string(), None, revision(), delivery, None));
 }
 
 pub(crate) fn observe(fact: Fact) {
@@ -204,10 +199,10 @@ pub(crate) fn answer(msg: Msg, state: Vec<(&str, Msg, u64, Delivery)>) {
     let mut queue = queue();
     if queue.closed { return }
     for (key, value, rev, delivery) in state {
-        queue.waiting.push(Pending::Hold(key.to_string(), Some(value), rev, delivery));
+        queue.waiting.push(Pending::Hold(key.to_string(), Some(value), rev, delivery, None));
     }
     queue.waiting.push(Pending::Event(destination, msg));
-    MOVED.notify_all();
+    CHANNEL.moved.notify_all();
 }
 
 /// Handover waits for the courier to drain.
@@ -232,7 +227,7 @@ impl Courier {
             }
         }))?;
         let destination = addons.to_path_buf();
-        spawn("sender", Box::new(move || sender(&destination, writer, allow)))?;
+        spawn("sender", Box::new(move || CHANNEL.sender(writer, allow, || inbox::Disk::new(&destination))))?;
         *last = (*last).max(revision);
         self.0.set(out).unwrap();
         Ok(())
@@ -274,82 +269,101 @@ pub(crate) fn queued() -> usize {
 
 /// Drain accepted work. A pending disk error stays visible until resolved.
 pub(crate) fn close() -> io::Result<()> {
-    let mut q = queue();
-    q.closed = true;
-    MOVED.notify_all();
-    while q.delivering || !q.waiting.is_empty() {
-        q = MOVED.wait(q).unwrap_or_else(|p| p.into_inner());
-    }
-    q.failure.take().map_or(Ok(()), Err)
+    CHANNEL.close()
 }
 
-fn sender(addons: &Path, mut writer: inbox::Writer, allow: fn(&Msg) -> bool) {
-    changed();
-    loop {
-        let (mut batch, kept, due) = {
-            let mut q = queue();
-            loop {
-                let now = Instant::now();
-                let deadline = q.progress.iter().filter_map(|c| c.latest.as_ref().map(|s| s.due.unwrap_or(now))).min();
-                if !q.waiting.is_empty() || deadline.is_some_and(|d| d <= now) {
-                    q.delivering = true;
-                    let due = q.progress.iter_mut().filter_map(|cell|
-                        cell.latest.take_if(|s| s.due.is_none_or(|d| d <= now))).collect::<Vec<_>>();
-                    break (std::mem::take(&mut q.waiting), std::mem::take(&mut q.kept), due);
+impl Channel {
+    const fn new() -> Self {
+        let progress = [const { Cell { latest: None, retired: None } }; voice::Slot::COUNT];
+        Self { queue: Mutex::new(Queue { progress, waiting: Vec::new(), delivering: false, closed: false, failure: None }), moved: Condvar::new() }
+    }
+
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn enqueue(&self, item: Pending) {
+        let mut queue = self.queue();
+        if queue.closed { return }
+        queue.waiting.push(item);
+        self.moved.notify_all();
+    }
+
+    fn close(&self) -> io::Result<()> {
+        let mut q = self.queue();
+        q.closed = true;
+        self.moved.notify_all();
+        while q.delivering || !q.waiting.is_empty() {
+            q = self.moved.wait(q).unwrap_or_else(|p| p.into_inner());
+        }
+        q.failure.take().map_or(Ok(()), Err)
+    }
+
+    /// The sender: each batch through `io`, made afresh for it.
+    fn sender<I: inbox::Io>(&self, mut writer: inbox::Writer, allow: fn(&Msg) -> bool, mut io: impl FnMut() -> I) {
+        self.enqueue(Pending::Refresh);
+        loop {
+            let (mut batch, due) = {
+                let mut q = self.queue();
+                loop {
+                    let now = Instant::now();
+                    let deadline = q.progress.iter().filter_map(|c| c.latest.as_ref().map(|s| s.due.unwrap_or(now))).min();
+                    if !q.waiting.is_empty() || deadline.is_some_and(|d| d <= now) {
+                        q.delivering = true;
+                        let due = q.progress.iter_mut().filter_map(|cell|
+                            cell.latest.take_if(|s| s.due.is_none_or(|d| d <= now))).collect::<Vec<_>>();
+                        break (std::mem::take(&mut q.waiting), due);
+                    }
+                    if q.closed { return }
+                    q = match deadline {
+                        Some(d) => self.moved.wait_timeout(q, d - now).unwrap_or_else(|p| p.into_inner()).0,
+                        None => self.moved.wait(q).unwrap_or_else(|p| p.into_inner()),
+                    };
                 }
-                if q.closed { return }
-                q = match deadline {
-                    Some(d) => MOVED.wait_timeout(q, d - now).unwrap_or_else(|p| p.into_inner()).0,
-                    None => MOVED.wait(q).unwrap_or_else(|p| p.into_inner()),
-                };
+            };
+            // Never acquire the ledger under the queue lock. Only the sender pays for persistence.
+            for s in due {
+                match crate::ledger::reserve_progress(&s.slot, s.lead, s.attempt, s.order) {
+                    Ok(true) => batch.push(Pending::Event(s.destination.clone(), s.message())),
+                    Ok(false) => {}
+                    Err(err) => eprintln!("cannot reserve progress: {err}"),
+                }
             }
-        };
-        // Never acquire the ledger under the queue lock. Only the sender pays for persistence.
-        for s in due {
-            match crate::ledger::reserve_progress(&s.slot, s.lead, s.attempt, s.order) {
-                Ok(true) => batch.push(Pending::Event(s.destination.clone(), s.message())),
-                Ok(false) => {}
-                Err(err) => eprintln!("cannot reserve progress: {err}"),
-            }
+            let mut disk = io();
+            let (pending, error) = deliver_batch(&mut writer, &mut disk, batch, allow);
+            crate::ledger::mailbox_problem(error.as_ref().map(ToString::to_string));
+            self.finish(pending, error, || disk.changed());
         }
-        let mut disk = inbox::Disk::new(addons);
-        let (pending, kept, error) = deliver_batch(&mut writer, &mut disk, batch, kept, allow);
-        crate::ledger::mailbox_problem(error.as_ref().map(ToString::to_string));
-        finish(pending, kept, error, || disk.changed());
     }
-}
 
-fn finish(mut pending: Vec<Pending>, kept: Vec<Then>, error: Option<io::Error>, mut changed: impl FnMut() -> bool) {
-    let mut q = queue();
-    if let Some(error) = error {
-        let retry = transient(&error).then(|| Instant::now() + session::RETRY);
-        while !q.closed {
-            // Fold earlier refreshes into the retry. Any refresh arriving
-            // during the unlocked check must wake us for another check.
-            let refresh = |p: &Pending| matches!(p, Pending::Refresh);
-            if q.waiting.iter().any(refresh) {
-                q.waiting.retain(|p| !refresh(p));
-                if !pending.iter().any(refresh) { pending.push(Pending::Refresh); }
+    fn finish(&self, mut pending: Vec<Pending>, error: Option<io::Error>, mut changed: impl FnMut() -> bool) {
+        let mut q = self.queue();
+        if let Some(error) = error {
+            let retry = transient(&error).then(|| Instant::now() + session::RETRY);
+            while !q.closed {
+                // Fold earlier refreshes into the retry. Any refresh arriving
+                // during the unlocked check must wake us for another check.
+                let refresh = |p: &Pending| matches!(p, Pending::Refresh);
+                if q.waiting.iter().any(refresh) {
+                    q.waiting.retain(|p| !refresh(p));
+                    if !pending.iter().any(refresh) { pending.push(Pending::Refresh); }
+                }
+                drop(q);
+                let moved = changed();
+                q = self.queue();
+                if moved || q.closed { break }
+                let wait = retry.map_or(session::RETRY, |at| at.saturating_duration_since(Instant::now()));
+                if wait.is_zero() { break }
+                let (guard, timeout) = self.moved.wait_timeout_while(q, wait, |q|
+                    !q.closed && !q.waiting.iter().any(refresh)).unwrap_or_else(|p| p.into_inner());
+                q = guard;
+                if timeout.timed_out() && retry.is_some() { break }
             }
-            drop(q);
-            let moved = changed();
-            q = queue();
-            if moved || q.closed { break }
-            let wait = retry.map_or(session::RETRY, |at| at.saturating_duration_since(Instant::now()));
-            if wait.is_zero() { break }
-            let (guard, timeout) = MOVED.wait_timeout_while(q, wait, |q|
-                !q.closed && !q.waiting.iter().any(refresh)).unwrap_or_else(|p| p.into_inner());
-            q = guard;
-            if timeout.timed_out() && retry.is_some() { break }
+            if q.closed { q.failure = Some(error); } else { q.waiting.splice(..0, pending); }
         }
-        if q.closed { q.failure = Some(error); }
-        else {
-            q.waiting.splice(..0, pending);
-            q.kept.splice(..0, kept);
-        }
+        q.delivering = false;
+        self.moved.notify_all();
     }
-    q.delivering = false;
-    MOVED.notify_all();
 }
 
 /// The batch without what it supersedes, exactly: of the progress lines about
@@ -369,20 +383,31 @@ fn supersede(batch: Vec<Pending>) -> Vec<Pending> {
         .collect()
 }
 
-/// The batch delivered: once its commit has kept its holds, what waits on them
-/// (`kept`) runs; before, both stay pending.
-fn deliver_batch(writer: &mut inbox::Writer, io: &mut impl inbox::Io, items: Vec<Pending>, kept: Vec<Then>, allow: fn(&Msg) -> bool)
-    -> (Vec<Pending>, Vec<Then>, Option<io::Error>)
+/// The batch delivered: once its commit has kept its holds, each hold's step
+/// runs; before, the batch stays pending with its steps.
+fn deliver_batch(writer: &mut inbox::Writer, io: &mut impl inbox::Io, items: Vec<Pending>, allow: fn(&Msg) -> bool)
+    -> (Vec<Pending>, Option<io::Error>)
 {
     let items = supersede(items);
     let completion = match writer.step(io, &items, allow) {
         Ok(completion) => completion,
-        Err(err) => return (items, kept, Some(err)),
+        Err(err) => return (items, Some(err)),
     };
-    kept.into_iter().for_each(|then| then());
+    for item in items {
+        if let Pending::Hold(.., Some(then)) = item { run(then) }
+    }
     match completion {
-        Completion::Done => (Vec::new(), Vec::new(), None),
-        Completion::Repair(err) => (vec![Pending::Refresh], Vec::new(), Some(err)),
+        Completion::Done => (Vec::new(), None),
+        Completion::Repair(err) => (vec![Pending::Refresh], Some(err)),
+    }
+}
+
+/// A step is another module's code on the channel's only writer: one that
+/// unwinds (its panic already told by the panic hook) is reported here, once,
+/// and the sender goes on.
+fn run(then: inbox::Then) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(then)).is_err() {
+        eprintln!("a step after a kept hold panicked; the sender goes on");
     }
 }
 
@@ -401,7 +426,7 @@ mod tests {
             let (checks, waiting) = session::before_watch(None, || None, || {
                 let mut checks = 0;
                 queue().delivering = true;
-                finish(vec![progress(1, "pending")], Vec::new(), Some(kind.into()), || {
+                CHANNEL.finish(vec![progress(1, "pending")], Some(kind.into()), || {
                     checks += 1;
                     if checks == 1 { changed(); }
                     checks == 2

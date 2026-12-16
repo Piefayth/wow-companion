@@ -603,8 +603,7 @@ pub(crate) fn carrier(local: PathBuf, carry: fn(String, crate::message::Msg, u64
 /// is one a restarted carrier finds there and numbers past, even with the
 /// panel file lost.
 pub(crate) fn watch() -> io::Result<()> {
-    carrier(wow_companion_settings::made_dir()?, |key, msg, rev, streamed| crate::channel::hold_then(&key, msg, rev, DELIVERY,
-        move || if let Some((conv, panel)) = streamed { crate::stream::panel(conv, panel) }))?;
+    carrier(wow_companion_settings::made_dir()?, to_channel)?;
     std::thread::Builder::new().name("panels".into()).spawn(|| loop {
         carry();
         let woken = WAKE.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -612,6 +611,12 @@ pub(crate) fn watch() -> io::Result<()> {
         *woken = false;
     })?;
     Ok(())
+}
+
+/// The daemon's carry: the hold into the sender queue, its stream the hold's
+/// step (`channel::hold_then`).
+pub(crate) fn to_channel(key: String, msg: crate::message::Msg, rev: u64, streamed: Option<(u8, crate::stream::Panel)>) {
+    crate::channel::hold_then(&key, msg, rev, DELIVERY, move || if let Some((conv, panel)) = streamed { crate::stream::panel(conv, panel) })
 }
 
 /// The carrier's pass (`carry_new`) into the one sender queue. The watcher
