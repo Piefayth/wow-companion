@@ -140,7 +140,7 @@ def postings():
 
 
 def reference_answers():
-    """Only an unseen vendor can use the baseline repair claim."""
+    """A vendor with unknown repair stays unchecked in both the list and Home."""
     lua, _ = setup(17, chunks=[])
     baseline = Path(__file__).resolve().parents[1] / "addon/Compendium_Baseline"
     for file in ("Data_Init.lua", "Data_npc.lua"):
@@ -149,6 +149,7 @@ def reference_answers():
         local C=HarvestChecklist
         local S,X=C.BookStore,C.BookIndex
         C.Game.MapInfo=function(m) return {mapID=m,mapType=3,name="Zone "..m} end
+        C.Game.PlayerFaction=function() return "Alliance" end
         C.Read()
         for i=1,100 do TICK(.05,true) if S.known() then break end end
         local repair=X.pick("repair")
@@ -160,6 +161,8 @@ def reference_answers():
         local row=C.BookListModel.pickRow(seen,repair)
         assert(row.unchecked and row.why=="? Open its shop" and not row.relation,
             "a seen vendor's unchecked repair must not become the pack's reference answer")
+        local tally=C.BookListModel.nearestAll({seen}).repair
+        assert(tally.unchecked==1 and tally.all==0)
         local unseen=C.Book.blank(228)
         assert(X.answers(unseen,repair)=="no")
         row=C.BookListModel.pickRow(unseen,repair)
