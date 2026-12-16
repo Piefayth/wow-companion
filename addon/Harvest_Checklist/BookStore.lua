@@ -2050,6 +2050,8 @@ do
 	FX.subscribe(Store.search)
 	function Store.wake()
 		if not C.Ready() then C.Read(); claimState() end
+		-- Journal publication can make a loader runnable inside the current slice.
+		if Store.finding() then Store.viewport() end
 		Store.search()
 		currentMap()
 		if FX.searching() and not FX.isNamesDone() then index() end
