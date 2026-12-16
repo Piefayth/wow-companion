@@ -50,15 +50,16 @@ def test_feed_a_assets() -> None:
 
 @cache
 def renderer():
-    return Session()
+    sim = Session()
+    sim.snapshot("clean")
+    return sim
 
 
 def canvas(w, h, **display):
     sim = renderer()
+    sim.restore("clean")
     sim.call("display", width=w, height=h, **display)
     sim.script("""
-        for _,frame in ipairs({UIParent:GetChildren()}) do frame:Hide() end
-        for _,region in ipairs({UIParent:GetRegions()}) do region:Hide() end
         bg=UIParent:CreateTexture(nil,"BACKGROUND")
         bg:SetColorTexture(0,0,0,1)
         bg:SetAllPoints()
@@ -759,8 +760,7 @@ def test_live_workbench_e2e_journeys() -> None:
 
 
 def test_font_parity_linebox_baseline_fallback_and_flags() -> None:
-    sim = canvas(220, 60)
-    sim.script(r"""
+    LABEL_HELPER = r"""
         function label(text,x,y,pt,flags)
             local fs=UIParent:CreateFontString()
             fs:SetFont("Fonts\\FRIZQT__.TTF",pt,flags or "")
@@ -770,6 +770,9 @@ def test_font_parity_linebox_baseline_fallback_and_flags() -> None:
             fs:SetText(text)
             return fs
         end
+    """
+    sim = canvas(220, 60)
+    sim.script(LABEL_HELPER + r"""
         for _,h in ipairs({12,13,16,20,32}) do
             local fs=label("Rugged Leather",0,0,h)
             assert(fs:GetStringHeight()==h)
@@ -792,7 +795,7 @@ def test_font_parity_linebox_baseline_fallback_and_flags() -> None:
     assert abs(bottom(10) - bottom(110)) <= 1
     assert ink[35:].max() > 0
     sim = canvas(140, 50)
-    sim.script("""
+    sim.script(LABEL_HELPER + """
         fs=label("YOURS",10,10,16)
         fs:SetWidth(24)
         fs:SetWordWrap(true)

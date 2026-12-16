@@ -10,7 +10,8 @@ tools/test_input_latency.py runs these scenarios against the working addon's fil
 archive of the base addon with the same simulator, fixtures and probe. Any increase fails. So
 does a screen still changing at the end of OBSERVE. Only the base measurements are cached.
 
-Each scenario boots a fresh native process. Open the screen with Navigate, wait SETTLE frames
+Each worker boots one native process, settles startup, snapshots the VM and restores that
+snapshot before each scenario. Open the screen with Navigate, wait SETTLE frames
 after navigation and each setup input, then press a WCWin* binding button or click or wheel at
 a frame's centre. Repeat in that session for warm. The VM counts every instruction, including
 in coroutines. Frame budgets use a fixed instruction clock. Wall time is diagnostic only.
@@ -158,14 +159,20 @@ end
 
 
 class Sim:
-    """One fresh simulator for one scenario: the probe in before anything boots."""
+    """One native simulator, optionally snapshotted after startup settles for clean reuse."""
 
-    def __init__(self, saves=(), counting=True, addons=ROOT / "addon"):
+    def __init__(self, saves=(), counting=True, addons=ROOT / "addon", snapshot=False):
         self.s = Session(addons)
         self.s.script(PROBE.read_text(encoding="utf-8"), name="@input_latency.lua", args=counting)
         self.s.call("boot", rich=not saves, saves=[str(p) for p in saves])
         self.s.script(HELPERS, name="@input_latency_helpers")
         self.height = 800
+        if snapshot:
+            self.s.tick(frames=SETTLE)
+            self.s.snapshot("boot")
+
+    def reset(self):
+        self.s.restore("boot", gc=True)
 
     def close(self):
         self.s.close()
@@ -258,10 +265,14 @@ def summarise(out):
     }
 
 
-def scenario(sid, saves=(), counting=True, profile=False, addons=ROOT / "addon"):
+def scenario(sid, saves=(), counting=True, profile=False, addons=ROOT / "addon", sim=None):
     """Cold then warm for one scenario, each a summary; with profile, the warm input's functions."""
     mode, screen, setup, ops, *fixtures = SCENARIOS[sid]
-    sim = Sim(saves, counting, addons)
+    owned = sim is None
+    if owned:
+        sim = Sim(saves, counting, addons)
+    else:
+        sim.reset()
     try:
         if not saves:
             for fixture in fixtures:
@@ -275,7 +286,8 @@ def scenario(sid, saves=(), counting=True, profile=False, addons=ROOT / "addon")
                 result["profile"] = {k: out.get(k, {}) for k in ("incl", "self", "api")}
         return result
     finally:
-        sim.close()
+        if owned:
+            sim.close()
 
 
 def copy_saves():
@@ -325,17 +337,19 @@ def main(argv):
     saves = ()
     if args.saves:
         folder, saves = copy_saves()
+    sim = None
     try:
+        sim = Sim(saves, counting=not args.time, snapshot=True)
         if args.time:
             for sid in ids:
-                ms = [scenario(sid, saves, counting=False)["warm"]["ms"] for _ in range(5)]
+                ms = [scenario(sid, saves, counting=False, sim=sim)["warm"]["ms"] for _ in range(5)]
                 print("%-32s warm press %.2f ms median of 5 (%.2f..%.2f)" % (sid, statistics.median(ms), min(ms), max(ms)))
             return
         print(HEAD)
         failed = []
         for sid in ids:
             try:
-                r = scenario(sid, saves, profile=args.profile)
+                r = scenario(sid, saves, profile=args.profile, sim=sim)
             except RuntimeError as e:
                 failed.append(sid)
                 print("%-32s failed: %s" % (sid, str(e).splitlines()[0][:300]), flush=True)
@@ -346,6 +360,8 @@ def main(argv):
         if failed:
             sys.exit("%d inputs failed: %s" % (len(failed), " ".join(failed)))
     finally:
+        if sim is not None:
+            sim.close()
         if saves:
             shutil.rmtree(folder, ignore_errors=True)
 

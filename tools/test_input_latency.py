@@ -5,7 +5,6 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -45,9 +44,25 @@ def cache_key(tree):
 
 
 def measure(addons):
-    with ThreadPoolExecutor(guard.workers()) as pool:
-        runs = pool.map(partial(il.scenario, addons=addons), il.SCENARIOS)
-        return dict(zip(il.SCENARIOS, runs))
+    workers = guard.workers()
+    buckets = [[] for _ in range(workers)]
+    for i, sid in enumerate(il.SCENARIOS):
+        buckets[i % workers].append(sid)
+
+    def run_bucket(sids):
+        if not sids:
+            return {}
+        sim = il.Sim(addons=addons, snapshot=True)
+        try:
+            return {sid: il.scenario(sid, addons=addons, sim=sim) for sid in sids}
+        finally:
+            sim.close()
+
+    with ThreadPoolExecutor(workers) as pool:
+        merged = {}
+        for part in pool.map(run_bucket, buckets):
+            merged.update(part)
+        return {sid: merged[sid] for sid in il.SCENARIOS}
 
 
 def reference(commit):
@@ -84,17 +99,20 @@ def test_every_input():
 def test_a_planted_slowdown_fails_the_gate():
     sid = "tab.r1.compendium-counter"
     mode, screen, setup, ops = il.SCENARIOS[sid]
-    sim = il.Sim()
+    sim = il.Sim(snapshot=True)
     try:
+        clean = il.scenario(sid, sim=sim)["cold"]
+        sim.reset()
         sim.s.script("""
             local select = WowCompanionLog.SelectTab
             WowCompanionLog.SelectTab = function(...) return select(...) end
         """, name="@WowCompanion_Window/Planted.lua")
         sim.open(mode, screen, setup)
         slowed = il.summarise(sim.measure(ops))
+        after = il.scenario(sid, sim=sim)["cold"]
     finally:
         sim.close()
-    clean = il.scenario(sid)["cold"]
+    assert after == clean, f"cross-scenario leak survived reset: {after} vs {clean}"
     assert any("cold press" in v for v in verdicts(sid, "cold", slowed, clean))
 
 
