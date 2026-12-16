@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 
 @dataclass
@@ -58,7 +58,7 @@ class MailItem:
     count: int = 1
 
 
-@dataclass
+@dataclass(eq=False)
 class MailEntry:
     mail_id: int
     sender: str
@@ -248,6 +248,8 @@ C_Container.GetContainerItemQuestInfo = function(b, s) return { isQuestItem = fa
 C_Container.GetContainerItemEquipmentSetInfo = function(b, s) return false end
 C_Container.UseContainerItem = function(b, s) return W.use_bag_item(b, s) end
 C_Container.PickupContainerItem = function(b, s) return W.pickup_bag_item(b, s) end
+function GetCursorInfo() return W.cursor_info() end
+function ClearCursor() W.clear_cursor() end
 function GetInventoryItemID(u, slot) return W.get_equipped_id(u, slot) end
 function GetInventoryItemLink(u, slot) return W.get_equipped_link(u, slot) end
 function GetInventoryItemTexture(u, slot) return W.get_equipped_icon(u, slot) end
@@ -345,6 +347,13 @@ function TakeInboxItem(idx, attach) return W.mail_take_item(idx, attach) end
 function TakeInboxMoney(idx) return W.mail_take_money(idx) end
 function DeleteInboxItem(idx) return W.mail_delete(idx) end
 function ReturnInboxItem(idx) return W.mail_return(idx) end
+function ClickSendMailItemButton(slot)
+    if slot >= 1 and slot <= ATTACHMENTS_MAX_SEND then return W.mail_click(slot) end
+end
+function HasSendMailItem(slot) return W.mail_has_attachment(slot) end
+function GetSendMailItem(slot) return W.mail_attachment(slot) end
+function GetSendMailItemLink(slot) return W.mail_attachment_link(slot) end
+function GetSendMailPrice() return W.mail_price() end
 function SendMail(target, subject, body) return W.mail_send(target, subject, body) end
 function HasNewMail() return W.mail_has_new() end
 function CheckInbox() return W.mail_check() end
@@ -444,7 +453,7 @@ class WorldState:
         self.ah_open: bool = False
         self.ah_listings: List[AuctionListing] = []
         self.ah_next_id: int = 1000
-        self.ah_sell_cursor: Optional[Tuple[int, int]] = None  # (bag, slot) on cursor
+        self.bag_cursor: Optional[Tuple[int, int]] = None  # (bag, slot) on cursor
         self.ah_sell_slot: Optional[Tuple[int, int]] = None    # (bag, slot) placed in sell box
         self.ah_search_defer: bool = False
         self.pending_ah_searches: List[Dict[str, Any]] = []
@@ -457,7 +466,9 @@ class WorldState:
         self.mail_next_id: int = 1
         self.send_mail_money: int = 0
         self.send_mail_cod: int = 0
-        self.mail_command_pending: bool = False
+        self._pending_mail: Optional[Callable[[], None]] = None
+        self._send_slots: Dict[int, Tuple[int, int, BagSlot]] = {}
+        self.postage = 30  # GetSendMailPrice fixture in tools/test_mailbox.py
         self.has_new_mail: bool = False
 
         self.merchant_open: bool = False
@@ -589,7 +600,15 @@ class WorldState:
                 self._fire("PLAYER_MONEY")
 
         def pickup_bag_item(b: int, s: int) -> None:
-            self.ah_sell_cursor = (int(b), int(s))
+            self.bag_cursor = (int(b), int(s))
+
+        def cursor_info() -> Any:
+            if self.bag_cursor:
+                bag, pos = self.bag_cursor
+                stack = self.bags.get(bag, {}).get(pos)
+                if stack and stack.item_id in self.items:
+                    return "item", stack.item_id, self.items[stack.item_id].link()
+            return None
 
         def ah_list(list_type: str) -> List[AuctionListing]:
             lt = str(list_type or "list").lower()
@@ -638,9 +657,9 @@ class WorldState:
             self._fire("AUCTION_ITEM_LIST_UPDATE")
 
         def ah_click_sell_slot() -> None:
-            if self.ah_sell_cursor is not None:
-                self.ah_sell_slot = self.ah_sell_cursor
-                self.ah_sell_cursor = None
+            if self.bag_cursor is not None:
+                self.ah_sell_slot = self.bag_cursor
+                self.bag_cursor = None
                 self._fire("NEW_AUCTION_UPDATE")
 
         def ah_sell_slot_info() -> Any:
@@ -983,89 +1002,157 @@ class WorldState:
                 True,
             )
 
-        def mail_take_money(idx: int) -> None:
-            i = int(idx) - 1
-            if not (0 <= i < len(self.inbox)):
+        # Blizzard_MailFrame/MailFrame.lua:1633-1691 waits for one command and handles
+        # MAIL_FAILED(itemID). Closing the mailbox cancels that specific completion.
+        def mail_command(commit: Callable[[], bool], item_id: Optional[int] = None) -> None:
+            if not self.mail_open or self._pending_mail is not None:
                 return
-            m = self.inbox[i]
-            if m.money > 0:
-                self.money += m.money
-                m.money = 0
+
+            def complete() -> None:
+                if self._pending_mail is not complete:
+                    return
+                self._pending_mail = None
+                if not commit():
+                    self._fire("MAIL_FAILED", item_id)
+
+            self._pending_mail = complete
+            _schedule_lua(complete)
+
+        def mail_take_money(idx: int) -> None:
+            if not 1 <= idx <= len(self.inbox):
+                return
+            letter = self.inbox[idx - 1]
+            amount = letter.money
+
+            def take() -> bool:
+                if letter not in self.inbox or amount <= 0 or letter.money != amount:
+                    return False
+                self.money += amount
+                letter.money = 0
                 self._fire("PLAYER_MONEY")
                 self._fire("MAIL_INBOX_UPDATE")
+                return True
+
+            mail_command(take)
 
         def mail_take_item(idx: int, attach: int) -> None:
-            i, ai = int(idx) - 1, int(attach) - 1
-            if not (0 <= i < len(self.inbox)) or not (0 <= ai < len(self.inbox[i].items)):
+            if not 1 <= idx <= len(self.inbox):
                 return
-            m = self.inbox[i]
-            if m.cod > 0:
-                if m.cod > self.money:
-                    return
-                self.money -= m.cod
-                m.cod = 0
-                self._fire("PLAYER_MONEY")
-            mi = m.items.pop(ai)
-            self.add_bag_item(mi.item_id, mi.count)
-            self._fire("MAIL_INBOX_UPDATE")
+            letter = self.inbox[idx - 1]
+            if not 1 <= attach <= len(letter.items):
+                return
+            item = letter.items[attach - 1]
+            cod = letter.cod
 
-        def _mail_remove(idx: int, returning: bool) -> None:
-            # api-surface.tsv:6238,9957: DeleteInboxItem and ReturnInboxItem are `change`,
-            # not hardware-event protected. Complete asynchronously with C_Mail.IsCommandPending()
-            # and CLOSE_INBOX_ITEM + MAIL_INBOX_UPDATE (MailFrame.lua:158-162,1685).
-            i = int(idx) - 1
-            if not self.mail_open or self.mail_command_pending or not (0 <= i < len(self.inbox)):
-                return
-            if mail_can_delete(idx) == returning:
-                return
-            target = self.inbox[i]
-            self.mail_command_pending = True
+            def take() -> bool:
+                if (letter not in self.inbox or attach > len(letter.items)
+                        or letter.items[attach - 1] is not item or letter.cod != cod or cod > self.money):
+                    return False
+                slot = next(self._free_slots(self.bag_sizes), None)
+                if slot is None:
+                    return False
+                # Publish no events until observers can see the entire transfer.
+                letter.items.pop(attach - 1)
+                letter.cod = 0
+                self.money -= cod
+                self.add_bag_item(item.item_id, item.count, *slot)
+                if cod:
+                    self._fire("PLAYER_MONEY")
+                self._fire("MAIL_INBOX_UPDATE")
+                return True
 
-            def _complete() -> None:
-                self.mail_command_pending = False
-                if not self.mail_open or target not in self.inbox:
-                    return
-                pos = self.inbox.index(target)
+            mail_command(take, item.item_id)
+
+        def mail_remove(idx: int, returning: bool) -> None:
+            if not 1 <= idx <= len(self.inbox) or mail_can_delete(idx) == returning:
+                return
+            letter = self.inbox[idx - 1]
+
+            def remove() -> bool:
+                if letter not in self.inbox:
+                    return False
+                pos = self.inbox.index(letter)
+                if mail_can_delete(pos + 1) == returning:
+                    return False
                 self.inbox.pop(pos)
                 if returning:
-                    self.returned_mail.append(target)
+                    self.returned_mail.append(letter)
                 self._fire("CLOSE_INBOX_ITEM", pos + 1)
                 self._fire("MAIL_INBOX_UPDATE")
-            _schedule_lua(_complete)
+                return True
 
-        def mail_delete(idx: int) -> None:
-            _mail_remove(idx, returning=False)
+            mail_command(remove)
 
-        def mail_return(idx: int) -> None:
-            _mail_remove(idx, returning=True)
+        def mail_amount(copper: int, cod: bool) -> None:
+            # SetSendMailMoney was measured callable by addons (WowCompanion_Market/Mail.lua).
+            amount = max(0, int(copper))
+            if cod:
+                self._check_hw("SetSendMailCOD")
+                self.send_mail_cod = amount
+                if amount:
+                    self.send_mail_money = 0
+            else:
+                self.send_mail_money = amount
+                if amount:
+                    self.send_mail_cod = 0
 
-        def mail_set_send_cod(copper: int) -> None:
-            # api-surface.tsv:10272: SetSendMailCOD is hardware-event protected.
-            self._check_hw("SetSendMailCOD")
-            self.send_mail_cod = max(0, int(copper or 0))
-            if self.send_mail_cod > 0:
-                self.send_mail_money = 0
+        def mail_click(slot: int) -> None:
+            if not self.mail_open or self._pending_mail:
+                return
+            cursor = self.bag_cursor
+            if cursor:
+                bag, pos = cursor
+                stack = self.bags[bag].get(pos)
+                if not stack or stack.locked or stack.item_id not in self.items:
+                    return
+                stack.locked = True
+            previous = self._send_slots.pop(slot, None)
+            if previous:
+                previous[2].locked = False
+            self.bag_cursor = previous[:2] if previous else None
+            if cursor:
+                self._send_slots[slot] = (bag, pos, stack)
+            self._fire("MAIL_SEND_INFO_UPDATE")
 
-        def mail_clear_send() -> None:
-            self.send_mail_money = 0
-            self.send_mail_cod = 0
+        def mail_attachment(slot: int) -> Any:
+            if slot not in self._send_slots:
+                return None
+            stack = self._send_slots[slot][2]
+            item = self.items[stack.item_id]
+            return item.name, item.item_id, item.icon, stack.count, item.quality
 
         def mail_send(target: str, subject: str, body: str = "") -> None:
             self._check_hw("SendMail")
-            cost = 30 + (0 if self.send_mail_cod > 0 else self.send_mail_money)
-            if cost <= self.money:
+            money, cod = self.send_mail_money, self.send_mail_cod
+            attachments = self._send_slots.copy()
+            items = [MailItem(stack.item_id, stack.count) for _, _, stack in attachments.values()]
+
+            def send() -> bool:
+                # MailFrame.lua:1322-1353 gates COD on attachments and checks postage.
+                cost = self.postage + money
+                if (not target or not subject or (cod and not items) or cost > self.money
+                        or (money, cod) != (self.send_mail_money, self.send_mail_cod)
+                        or self._send_slots != attachments):
+                    return False
+                for (bag, pos, stack), item in zip(attachments.values(), items):
+                    if (self.bags[bag].get(pos) is not stack or not stack.locked
+                            or (stack.item_id, stack.count) != (item.item_id, item.count)):
+                        return False
                 self.money -= cost
-            self.sent_mail.append({
-                "target": str(target),
-                "subject": str(subject),
-                "body": str(body or ""),
-                "money": self.send_mail_money,
-                "cod": self.send_mail_cod,
-            })
-            self.send_mail_money = 0
-            self.send_mail_cod = 0
-            self._fire("PLAYER_MONEY")
-            self._fire("MAIL_SEND_SUCCESS")
+                for bag, pos, _ in attachments.values():
+                    del self.bags[bag][pos]
+                self.sent_mail.append(dict(target=target, subject=subject, body=body or "",
+                                           money=money, cod=cod, items=items))
+                self.clear_send_mail()
+                for bag in sorted({bag for bag, _, _ in attachments.values()}):
+                    self._fire("BAG_UPDATE", bag)
+                if items:
+                    self._fire("BAG_UPDATE_DELAYED")
+                self._fire("PLAYER_MONEY")
+                self._fire("MAIL_SEND_SUCCESS")
+                return True
+
+            mail_command(send)
 
         def merchant_buy(idx: int, qty: int = 1) -> None:
             self._check_hw("BuyMerchantItem")
@@ -1160,6 +1247,8 @@ class WorldState:
             "bag_item_info": bag_item_info,
             "use_bag_item": use_bag_item,
             "pickup_bag_item": pickup_bag_item,
+            "cursor_info": cursor_info,
+            "clear_cursor": lambda: setattr(self, "bag_cursor", None),
             "get_equipped_id": lambda u, slot: self.equipped.get(int(slot)) if u == "player" else None,
             "get_equipped_link": lambda u, slot: self.items[self.equipped[int(slot)]].link() if (u == "player" and int(slot) in self.equipped and self.equipped[int(slot)] in self.items) else None,
             "get_equipped_icon": lambda u, slot: self.items[self.equipped[int(slot)]].icon if (u == "player" and int(slot) in self.equipped and self.equipped[int(slot)] in self.items) else None,
@@ -1226,17 +1315,22 @@ class WorldState:
             "mail_text": lambda idx: (self.inbox[int(idx)-1].body, None, None, False, False) if 1 <= int(idx) <= len(self.inbox) else None,
             "mail_take_item": mail_take_item,
             "mail_take_money": mail_take_money,
-            "mail_delete": mail_delete,
-            "mail_return": mail_return,
+            "mail_delete": lambda idx: mail_remove(idx, returning=False),
+            "mail_return": lambda idx: mail_remove(idx, returning=True),
+            "mail_click": mail_click,
+            "mail_has_attachment": self._send_slots.__contains__,
+            "mail_attachment": mail_attachment,
+            "mail_attachment_link": lambda slot: self.items[self._send_slots[slot][2].item_id].link() if slot in self._send_slots else None,
+            "mail_price": lambda: self.postage,
             "mail_send": mail_send,
             "mail_has_new": lambda: self.has_new_mail,
             "mail_check": lambda: self._fire("MAIL_INBOX_UPDATE") if self.mail_open else None,
-            "mail_clear_send": mail_clear_send,
-            "mail_set_send_money": lambda c: setattr(self, "send_mail_money", max(0, int(c or 0))),
+            "mail_clear_send": self.clear_send_mail,
+            "mail_set_send_money": lambda c: mail_amount(c, cod=False),
             "mail_get_send_money": lambda: self.send_mail_money,
-            "mail_set_send_cod": mail_set_send_cod,
+            "mail_set_send_cod": lambda c: mail_amount(c, cod=True),
             "mail_get_send_cod": lambda: self.send_mail_cod,
-            "mail_command_pending": lambda: self.mail_command_pending,
+            "mail_command_pending": lambda: self._pending_mail is not None,
             "merchant_num_items": lambda: len(self.merchant_items),
             "merchant_item_info": lambda idx: (
                 self.items[self.merchant_items[int(idx)-1].item_id].name if self.merchant_items[int(idx)-1].item_id in self.items else f"Item {self.merchant_items[int(idx)-1].item_id}",
@@ -1312,17 +1406,20 @@ class WorldState:
         self.money = max(0, int(copper))
         self._fire("PLAYER_MONEY")
 
+    def _free_slots(self, bags: Iterable[int]) -> Iterator[Tuple[int, int]]:
+        for bag in bags:
+            for slot in range(1, self.bag_sizes[bag] + 1):
+                if slot not in self.bags[bag]:
+                    yield bag, slot
+
     def add_bag_item(self, item_id: int, count: int = 1, bag: int = 0, slot: Optional[int] = None) -> Tuple[int, int]:
         bag = int(bag)
         slots = self.bags.setdefault(bag, {})
-        max_slots = self.bag_sizes.get(bag, 16)
         if slot is None:
-            for s in range(1, max_slots + 1):
-                if s not in slots:
-                    slot = s
-                    break
-            if slot is None:
-                raise RuntimeError(f"Bag {bag} is full ({max_slots} slots)")
+            free = next(self._free_slots([bag]), None)
+            if free is None:
+                raise RuntimeError(f"Bag {bag} is full ({self.bag_sizes[bag]} slots)")
+            _, slot = free
         slots[int(slot)] = BagSlot(int(item_id), int(count))
         self._fire("BAG_UPDATE", bag)
         self._fire("BAG_UPDATE_DELAYED")
@@ -1365,6 +1462,17 @@ class WorldState:
             self._fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
         self.pending_ah_searches = keep
         return delivered
+
+    def close_mailbox(self) -> None:
+        self.mail_open = False
+        self._pending_mail = None
+        self.clear_send_mail()
+
+    def clear_send_mail(self) -> None:
+        for _, _, stack in self._send_slots.values():
+            stack.locked = False
+        self._send_slots.clear()
+        self.send_mail_money = self.send_mail_cod = 0
 
     def clear_inbox(self) -> None:
         self.inbox.clear()

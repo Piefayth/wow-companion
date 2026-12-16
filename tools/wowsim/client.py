@@ -279,7 +279,6 @@ function UnitInRange() return true, true end
 function UnitIsAFK() return false end
 function UnitIsDND() return false end
 function UnitPowerType() return 0, "MANA" end
-function GetCursorInfo() return end
 function CursorHasItem() return GetCursorInfo() == "item" end
 function UnitThreatSituation() return nil end
 function GetThreatStatusColor(status)
@@ -1099,26 +1098,13 @@ function GetItemInfo() return nil end
 function GetItemInfoInstant(id) return tonumber(id) end
 function GetItemCount() return 0 end
 function GetItemIcon() return 134400 end
-function GetInboxNumItems() return 0, 0 end
-function GetInboxHeaderInfo() return nil end
-function GetInboxItem() return nil end
-function GetInboxText() return nil end
-function InboxItemCanDelete() return false end
-function ReturnInboxItem() end
 function GetInboxInvoiceInfo() return nil end
 ATTACHMENTS_MAX_RECEIVE = 12
 ATTACHMENTS_MAX_SEND = 12
-function HasSendMailItem() return false end
-function GetSendMailItem() return nil end
-function GetSendMailItemLink() return nil end
-function GetSendMailMoney() return 0 end
-function GetSendMailCOD() return 0 end
 function SetSendMailShowing(on) SIM_SEND_MAIL_SHOWING = on end
-function SetSendMailCOD() end
 do
 	local _mailOpening = false
 	C_Mail = {
-		IsCommandPending = function() return false end,
 		CanCheckInbox = function() return true, 0 end,
 		IsCODEnabled = function() return true end,
 		HasInboxMoney = function() return false end,
@@ -1126,9 +1112,6 @@ do
 		SetOpeningAll = function(on) _mailOpening = not not on end,
 	}
 end
-function HasNewMail() return false end
-function CheckInbox() end
-function GetSendMailPrice() return 30 end
 function GetMerchantNumItems() return 0 end
 function GetMerchantItemInfo() return nil end
 function GetMerchantItemLink() return nil end
@@ -2494,7 +2477,6 @@ UnitLeadsAnyGroup = UnitLeadsAnyGroup or function() return false end
 GetCursorMoney = GetCursorMoney or function() return 0 end
 GetPlayerTradeMoney = GetPlayerTradeMoney or function() return 0 end
 GetTargetTradeMoney = GetTargetTradeMoney or function() return 0 end
-GetSendMailMoney = GetSendMailMoney or function() return 0 end
 GetUnitPowerBarInfo = GetUnitPowerBarInfo or function() return nil end
 GetUnitPowerBarInfoByID = GetUnitPowerBarInfoByID or function() return nil end
 GetArenaOpponentSpec = GetArenaOpponentSpec or function() return 0 end
@@ -3096,10 +3078,7 @@ class WoWSim:
         self.fire_event("MAIL_INBOX_UPDATE")
 
     def close_mailbox(self) -> None:
-        self.world.mail_open = False
-        self.world.mail_command_pending = False
-        self.world.send_mail_money = 0
-        self.world.send_mail_cod = 0
+        self.world.close_mailbox()
         g = self.lua.globals()
         if g.MailFrame is not None:
             g.MailFrame.Hide(g.MailFrame)

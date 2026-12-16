@@ -160,7 +160,7 @@ class Transactions(WindowInputs):
         self.assertEqual(self.lua("return row().e.id, t.chosenAt, rowTop(t:FieldRow(row().ident))"),
                          (2318, 2, top))
 
-    def quote(self):
+    def test_sell(self):
         s = self.sim
         slot = s.add_bag_item(8170)
         self.house()
@@ -183,17 +183,7 @@ class Transactions(WindowInputs):
         s.tick(.05, frames=6)
         self.assertEqual(self.lua("return row().asking"), 280000)
         self.assert_calls()
-        return slot, position
-
-    def test_sell_row_keeps_height_when_reading_becomes_a_price(self):
-        _, position = self.quote()
         self.assertEqual(self.lua("return cursor()"), position)
-
-    def test_sell(self):
-        s = self.sim
-        slot, before = self.quote()
-        position = self.lua("return cursor()")
-        self.assertEqual(position, before)
         self.tap("Triangle")
         self.tap("Down")
         self.tap("Down")
@@ -258,6 +248,11 @@ class Transactions(WindowInputs):
         self.assertTrue(self.lua('return row().action.words:match("^Pay ") ~= nil'))
         self.repeat_cross()
         self.assertEqual(self.lua('return table.concat(takes, ",")'), "1:1")
+        self.assertTrue(self.lua("return C_Mail.IsCommandPending()"))
+        self.assertEqual((len(letter.items), letter.cod, s.world.money), (1, 2000, 500000))
+        self.assertEqual(self.lua("return GetItemCount(8170)"), 0)
+        s.tick()
+        self.assertFalse(self.lua("return C_Mail.IsCommandPending()"))
         self.assertEqual(letter.items, [])
         self.assertEqual(s.world.money, 498000)
         self.assertEqual(self.lua("return GetItemCount(8170)"), 1)
@@ -336,9 +331,15 @@ class Transactions(WindowInputs):
         s.set_input_mode("controller")
         self.step_to_row("send")
         self.repeat_cross()
+        self.assertTrue(self.lua("return C_Mail.IsCommandPending()"))
+        self.assertEqual(s.world.sent_mail, [])
+        postage = self.lua("return GetSendMailPrice()")
+        s.tick()
+        self.assertFalse(self.lua("return C_Mail.IsCommandPending()"))
+        self.assertEqual(s.world.money, 500000 - postage)
         self.assertEqual(self.lua("return GetSendMailCOD()"), 0)
         self.assertEqual(self.sim.world.sent_mail, [
-            dict(target="Bank", subject="Thanks", body="", money=0, cod=0)
+            dict(target="Bank", subject="Thanks", body="", money=0, cod=0, items=[])
         ])
 
     def errand(self, done, plan="Trip"):
