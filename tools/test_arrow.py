@@ -2117,7 +2117,10 @@ def stationary():
 
     tal = dict(c=1, x=-1198.700073, y=29.600000, z=176.6, ze=.275)
     hearth = dict(name="Hearthstone", cast=10, c=1, x=1677.59, y=-4315.71, z=61.17)
-    for x, y, z, ze in ((-6865.800293, 737.600037, 45.695947, .074429), (-6838., 736.200012, 41.986875, .057870)):
+    # At the first position the building's middle floor has no polygon.
+    # The mailbox is on 532 (client 1.60.1.71427, ADT 30_44).
+    for x, y, z, ze, poly in ((-6865.800293, 737.600037, 45.695947, .074429, None),
+                              (-6838., 736.200012, 41.986875, .057870, 532)):
         for jumps in ([], [hearth]):
             for busy in (0, 4):
                 lua = replay.runtime(60)
@@ -2129,9 +2132,12 @@ def stationary():
                     assert busy < frames < g.FRAMES, text
                     t = g.TRACES[len(g.TRACES)]
                     a = t.starts[1]
-                    assert t.attempts == 1 and a.height == "measured" and a.z == z and a.ze == ze and a.castOnly, text
+                    assert t.attempts == 1 and a.height == "measured" and a.z == z and a.ze == ze, text
+                    assert a.o == poly and a.castOnly == (poly is None), text
                     if jumps:
                         assert g.LAST.way.legs[1].kind == "jump" and t.result == "first direction", text
+                    elif poly:
+                        assert g.LAST.way.legs[1].kind == "walk" and t.result == "first direction", text
                     else:
                         assert t.result == g.WC.Travel.NO_FOOTING and not g.LAST.way, text
     r = replay.request((0, -12400., 160., None, 1, hearth["x"], hearth["y"]))

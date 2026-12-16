@@ -827,7 +827,7 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 			if inside and p ~= measured then
 				if not A.pw[p] and ground == nil then ground = contactHeight(A, p, px, pz) or false end
 				local h
-				if not A.pw[p] and ground and nearPolyZ(A, p, ground, fan) then
+				if not A.pw[p] and ground and compatible(ground,z,ze) and nearPolyZ(A, p, ground, fan) then
 					h = ground
 				else
 					if A.pn[p] >= 4 then
@@ -837,7 +837,7 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 					-- Where the bake omits local ground, a measurement
 					-- supplies Z at this XY only. Require its full interval
 					-- inside one layer and disjoint from every other layer.
-					if ze and not A.pw[p] then
+					if ze and not ground and not A.pw[p] then
 						local low, high = (z - ze) / CH, (z + ze) / CH
 						local lo, hi = extent(A, p)
 						if low <= hi and high >= lo then
