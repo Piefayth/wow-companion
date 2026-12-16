@@ -92,11 +92,12 @@ def test_full_bag_sell_and_broad_home_search():
 
 
 def test_fixed_intervals():
-    def trace(work, *, settle=2, press_bytes=0, frame_bytes=0, idle=0, idle_bytes=0):
+    def trace(work, *, settle=2, press_bytes=0, frame_bytes=0, idle_bytes=0, last_idle=0):
         phases = [dict(name="press", ours=0, api=1, bytes=press_bytes, ms=0)]
         phases.extend(dict(name="frame", ours=n, bytes=0) for n in work)
         phases[-1]["bytes"] = frame_bytes
-        phases.extend(dict(name="frame", ours=idle, bytes=idle_bytes) for _ in range(il.REFERENCE))
+        phases.extend(dict(name="frame", ours=0, bytes=idle_bytes) for _ in range(il.REFERENCE))
+        phases[-1]["ours"] = last_idle
         return il.summarise(dict(phases=phases, settle=settle, observe=len(work)))
 
     def compare(head, before):
@@ -117,7 +118,10 @@ def test_fixed_intervals():
     assert compare(last, press) == ["slower: case cold alloc 0 -> 1"]
     assert compare(press, last) == ["slower: case cold press_alloc 0 -> 1"]
     assert compare(idle, last) == [f"slower: case cold steady_alloc 0 -> {il.REFERENCE}"]
-    assert not compare(trace(work), trace(work, idle=1, idle_bytes=1))
+    busy = trace(work, last_idle=1)
+    assert compare(busy, trace(work)) == ["slower: case cold steady 0 -> 1"]
+    assert not compare(trace(work), busy)
+    assert not compare(trace(work), idle)
 
     limit = il.BROAD_OBSERVE
     unsettled = trace([0] * limit, settle=limit)
@@ -199,50 +203,61 @@ def planted(*, mouse=False, paint=3, iterations=3000, **plan):
 
 
 def test_planted_regressions():
-    def check(label, head, before, *required):
-        failures = list(verdicts(label, "plant", head, before))
-        print(*(failures or [f"{label} passed"]), sep="\n", flush=True)
+    iterations = 5000
+    cases = {
+        "clean": {},
+        "late": dict(paint=10),
+        "masked": dict(frame=2, iterations=1100),
+        "press": dict(press=True),
+        "press_co": dict(press=True, resume=True),
+        "frame2": dict(frame=2),
+        "frame2_co": dict(frame=2, resume=True),
+        "frame4": dict(frame=4),
+        "frame4_co": dict(frame=4, resume=True),
+        "small": dict(frame=2, entries=32),
+        "large": dict(frame=4, entries=8192),
+        "every": dict(every=True, iterations=2000),
+        "third": dict(third=True, iterations=2000),
+        "mouse": dict(mouse=True, paint=False),
+        "filled": dict(mouse=True, paint=False, frame=1, entries=100000),
+    }
+    for metric, location in (("press", dict(press=True)), ("after", dict(frame=4))):
+        cases[metric + "_empty"] = dict(location, resume=True, iterations=0)
+        cases[metric + "_full"] = dict(location, resume=True, iterations=iterations)
+    with ThreadPoolExecutor(guard.workers()) as pool:
+        results = dict(zip(cases, pool.map(lambda plan: planted(**plan), cases.values())))
+
+    def check(name, before, *required):
+        failures = list(verdicts(name, "plant", results[name], results[before]))
         if not required:
             assert not failures, failures
         for metric in required:
-            assert any(f"plant {metric} " in v for v in failures), (metric, failures)
+            assert any(f"plant {metric} " in v for v in failures), (name, before, metric, failures)
 
-    clean = planted()
-    late = planted(paint=10)
-    assert (clean["settle"], late["settle"]) == (3, 10)
-    check("earlier paint", clean, late)
-    check("earlier paint with extra work", planted(frame=2, iterations=1100), late, "after")
-    small = planted(frame=2, entries=32)
-    check("frame 2 table", small, clean, "alloc")
-    check("later paint with less work", late, small, "settle")
+    assert (results["clean"]["settle"], results["late"]["settle"]) == (3, 10)
+    check("clean", "late")
+    check("masked", "late", "after")
+    check("small", "clean", "alloc")
+    check("late", "small", "settle")
+    check("large", "clean", "alloc")
+    check("press", "clean", "press")
+    check("press_co", "clean", "press")
+    for name in ("frame2", "frame4"):
+        check(name, "clean", "after")
+        check(name, "press", "after")
+        check(name + "_co", "clean", "after")
 
-    press = planted(press=True)
-    check("press", press, clean, "press")
-    check("press coroutine", planted(press=True, resume=True), clean, "press")
     # ADD and FORLOOP each execute once per extra iteration in Lua 5.1.
-    iterations = 5000
-    for location, metric in ((dict(press=True), "press"), (dict(frame=4), "after")):
-        empty = planted(**location, resume=True, iterations=0)
-        full = planted(**location, resume=True, iterations=iterations)
-        assert full[metric] - empty[metric] == 2 * iterations, (empty, full)
-        check(f"preexisting coroutine {metric}", full, empty, metric)
-
-    for frame in (2, 4):
-        work = planted(frame=frame)
-        check(f"frame {frame}", work, clean, "after")
-        check(f"press moved to {frame}", work, press, "after")
-        check(f"frame {frame} coroutine", planted(frame=frame, resume=True), clean, "after")
-    check("frame 4 table", planted(frame=4, entries=8192), clean, "alloc")
-
+    for metric in ("press", "after"):
+        full, empty = metric + "_full", metric + "_empty"
+        assert results[full][metric] - results[empty][metric] == 2 * iterations
+        check(full, empty, metric)
     for cadence in ("every", "third"):
-        busy = planted(iterations=2000, **{cadence: True})
-        check(f"{cadence} frame", busy, clean, "steady")
-        check(f"remove {cadence} frame work", clean, busy)
+        check(cadence, "clean", "steady")
+        check("clean", cadence)
 
-    unchanged = planted(mouse=True, paint=False)
-    filled = planted(mouse=True, paint=False, frame=1, entries=100000)
-    assert unchanged["settle"] == filled["settle"] == 0
-    check("warm mouse without paint", filled, unchanged, "after", "alloc", "peak")
+    assert results["mouse"]["settle"] == results["filled"]["settle"] == 0
+    check("filled", "mouse", "after", "alloc", "peak")
 
 
 if __name__ == "__main__":
