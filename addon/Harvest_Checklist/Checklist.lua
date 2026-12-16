@@ -616,9 +616,9 @@ end)
 -- than G.REACH (a plate's reach counts height), each level's patches seen by the path's points with a height (lift) when the
 -- walking maps give the levels' heights. Where the walking maps
 -- cannot tell (a part that would not load), cells stay as they are and the map is read again
--- when next asked. Where none are installed (instances), nothing is read and every cell is ground.
+-- when next asked. A missing, disabled or refused map leaves every cell as ground.
 local reads = state.reads -- uiMapID -> reading, read, checking updated seeds, or partial
-local jobs = state.jobs -- { map, m, inst, top, left, tiles, found, unknown, partial, own }, oldest first
+local jobs = state.jobs -- pending map reads, oldest first
 local reaches, mapInstance, changes = state.reaches, state.mapInstance, state.changes
 state.runTiles = state.runTiles or function(stop) return state.readTiles(stop) end
 -- Adding a seed can add connected ground and one-way drops. Replacing one
@@ -737,29 +737,27 @@ local function readMap(job, stop)
 		until r.done ~= false
 	end
 	if not r.done then
-		-- An unreadable seed tile leaves reach unknown, not unrestricted.
+		-- A refused map or an unreadable seed leaves reach unknown.
 		reaches[job.inst], reads[job.map], job.partial = nil, "partial", true
 		count(nil)
 		return true
 	end
-	for i = #job.tiles, 1, -1 do
-		local tile = job.tiles[i]
+	G.Tiles(job.m, job.top, job.left, function(x, y, eachCell)
 		local s, x0, y0, cs, cells, spread, floors
 		count("tileMS", "read terrain tile")
 		repeat
 			pause()
-			s, x0, y0, cs, cells, spread, floors = C.Sources.Ground(job.inst, tile.x, tile.y, r.handle, stop)
+			s, x0, y0, cs, cells, spread, floors = C.Sources.Ground(job.inst, x, y, r.handle, stop)
 			if s == true then resumeNextFrame() end
 		until s ~= true
 		count("gridMS", "paint terrain row")
 		if s == nil then
 			job.partial = true
-			tile.cells(function(cell) job.unknown[cell] = true end)
+			eachCell(function(cell) job.unknown[cell] = true end)
 		elseif s then
 			G.Ground(job.m, job.top, job.left, s, x0, y0, cs, cells, spread, G.REACH, job.found, floors, job.own, pause)
 		end
-		job.tiles[i] = nil
-	end
+	end)
 	count("gridMS", "classify cells")
 	finish(job, pause, count)
 	count(nil)
@@ -857,11 +855,8 @@ function C.Walk(map)
 		if id == map then return nil end
 		return id or false
 	end
-	local job = { workMS = 0, map = map, m = m, inst = inst, top = top, left = left, tiles = {}, unknown = {}, own = own,
+	local job = { workMS = 0, map = map, m = m, inst = inst, top = top, left = left, unknown = {}, own = own,
 		found = { best = {}, elsewhere = {}, levels = {} } }
-	G.Tiles(job.m, job.top, job.left, function(x, y, cells)
-		job.tiles[#job.tiles + 1] = { x = x, y = y, cells = cells }
-	end)
 	job.run = coroutine.create(function(stop) return readMap(job, stop) end)
 	reads[map] = "reading"
 	jobs[#jobs + 1] = job

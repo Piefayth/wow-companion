@@ -135,7 +135,7 @@ function WC.Conversations.Rename(slot, name)
 		end)
 end
 
-WC.Module("Conversations"):On("COMPANION_STATUS", function(inbox)
+WC.Module("Conversations"):On("COMPANION_ANSWER", function(inbox)
 	local refused = type(inbox.set) == "table" and inbox.set
 	if refused and (tostring(refused.key):find("^name_") or tostring(refused.key):find("^agent_") or tostring(refused.key):find("^tab_")) then
 		WC.Say(tostring(refused.error))

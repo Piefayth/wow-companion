@@ -57,15 +57,23 @@ Whenever the window holds controller focus, `w` binds the exact same 11 fixed ke
 |---|---|---|
 | `PADDUP` | `WCWinUp` | Plain `Button`, `AnyDown`, `AnyUp` |
 | `PADDDOWN` | `WCWinDown` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADDLEFT` | `WCWinLeft` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADDRIGHT` | `WCWinRight` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADLSHOULDER` | `WCWinTabPrev` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `CTRL-PADLSHOULDER` | `WCWinTabPrev` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADRSHOULDER` | `WCWinTabNext` | Plain `Button`, `AnyDown`, `AnyUp` |
+| `PADDLEFT` | `WCWinLeft` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PADDRIGHT` | `WCWinRight` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PADLSHOULDER` | `WCWinTabPrev` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `CTRL-PADLSHOULDER` | `WCWinTabPrev` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PADRSHOULDER` | `WCWinTabNext` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
 | `PAD1` | `WCWinCross` | `SecureActionButtonTemplate`, `type="macro"`, `useOnKeyDown=false`, `AnyDown`, `AnyUp` (no `[combat]` state driver) |
-| `PAD2` | `WCWinBack` | Plain `Button`, `AnyDown` |
-| `PAD3` | `WCWinSquare` | Plain `Button`, `AnyDown` |
-| `PAD4` | `WCWinTriangle` | Plain `Button`, `AnyDown` |
+| `PAD2` | `WCWinBack` | `SecureHandlerClickTemplate`, `AnyDown` |
+| `PAD3` | `WCWinSquare` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PAD4` | `WCWinTriangle` | `SecureHandlerClickTemplate`, `AnyDown` |
+
+The window's protected `tab` attribute holds the current tab's name at all times.
+The page, header, input and Chat panel read that name. At `Activating` (before
+lockdown) Lua switches off an unavailable tab and keeps clicks and shoulders
+working across combat tabs; in lockdown the secure state driver, mouse and
+shoulders share the same panel and tab change. Only a real tab move dismisses
+the menu. Code-driven switches wait during lockdown until combat ends, when the
+last requested name opens. Unavailable tabs remain dim and inert.
 
 **Why this collapses the problem:**
 - **Zero binding transitions at combat boundaries.** Entering combat (early `Activating` or late locked `PLAYER_REGEN_DISABLED`) requires **zero** binding changes on `w`. Leaving combat (`PLAYER_REGEN_ENABLED` before or after `SecureStateDriver`'s update) requires **zero** binding changes on `w`.
@@ -75,10 +83,10 @@ Whenever the window holds controller focus, `w` binds the exact same 11 fixed ke
   - **Decoupled `pad` callbacks (`CLAUDE.md:181` module separation — `ToolPage` in `WowCompanion` and `BookTab` in `Harvest_Checklist` never depend on `WowCompanion_Agent`):**
     - `pad.crossDown()` -> returns `"plain"` (page handled a plain tap immediately on press), `"armed"` (page armed a release action: a hold with row charge ring & `LEGEND_HOLD`, or an out-of-combat non-hold macro/press such as `BookModels` `Target and mark` or `Panel` reload/macro), or `nil` (nothing to do).
     - `pad.crossUp()` -> invoked ONLY when `down == false` AND `K.armed == activePageRef` (`K.armed` is cleared immediately before calling). Returns `{ macro = text }`, `{ press = fn, label = label }`, or `nil` (for non-secure release actions the page executed itself, such as **Remove errand** in combat, or aborted holds where `tool:Draw()`-before-verify, `press.expect`/`ready`, or `Held()` failed).
-    - `pad.cancelHold()` -> called synchronously by `onFocusLost`, `COMBAT_CHANGED(true)`, `INPUT_MODE`, tab/page switch, and `PostClick` cleanup to clear row charge rings, `LEGEND_HOLD`, and armed target tokens across `ToolPage`, `Panel`, `BookTab`, and `Drawer`.
+    - `pad.cancelHold()` -> called synchronously by `onFocusLost`, `COMBAT_CHANGED(true)`, `INPUT_MODE`, tab/page switch, and `PostClick` cleanup to clear row charge rings, `LEGEND_HOLD`, and armed target tokens across `ToolPage`, `Panel`, `BookTab`, and `ConvMenu`.
   - **Door-tap-to-macro non-misfire invariant:** When `pad.crossDown()` returns `"plain"` (e.g., opening a door into a detail page whose row 1 is `Target and mark`), `WCWinCross` sets `K.armed = nil`, so the matching `down == false` edge is guaranteed to be a no-op and never executes row 1's macro.
   - **`WC.Press` stack contract:** Global `WCWinPress()` pops `local p = K.pendingPress; K.pendingPress = nil`, aborts if `not p or WC.InCombat() or InCombatLockdown()`, and invokes `WC.Press(p.label, p.fn)` **as a statement** (never `return WC.Press(...)`, which `Engine.lua:98` rejects as a tail call). `K.pendingPress` is also cleared on `PostClick`, `COMBAT_CHANGED(true)`, `INPUT_MODE`, and `onFocusLost`. Update `Sandbox.lua:111` to name `WCWinCross`.
-- **Single Circle button (`WCWinBack`):** Priority order: (1) close `WC.Drawer` if open; (2) call active page's `pad.circle()` if set (pop one level / exit Chat panel / exit map zoom); (3) at root: out of combat (`not WC.InCombat() and not InCombatLockdown()`), close the window (`WC.HidePanel(w)`); in combat, no-op (standing term: Circle is always Back in combat, Minus tap closes).
+- **Single Circle button (`WCWinBack`):** Priority order: (1) close `ConvMenu` drawer if open; (2) call active page's `pad.circle()` if set (pop one level / exit Chat panel / exit map zoom); (3) at root: out of combat (`not WC.InCombat() and not InCombatLockdown()`), close the window (`WC.HidePanel(w)`); in combat, no-op (standing term: Circle is always Back in combat, Minus tap closes).
 - **Chat's Square & Triangle unified in `chat.pad` (Finding 5):** Move Chat's `PAD3` (`WCJobsCancelKey` -> `pad.square` / `pad.squareLabel` via `WC.Jobs.Cancel()` / `CancelLabel()`) and `PAD4` (`pad.menu`) directly into `chat.pad`, deleting `Jobs.lua`'s `WC.Keys("jobs", ...)` layer and collapsing `Jobs.lua`'s combat vs free-play legend branches into one combat-agnostic updater.
 - **Out-of-combat binding-stack re-assertion (`docs/taint-model.md:76`):** While `not InCombatLockdown()` and `FOCUSED` and `not WC.Mouse()` and `not captureActive()`, if `GetBindingAction(key, true)` drifts from `w`'s 11 keys, `w` re-applies the exact same 11 keys via `SetOverrideBindingClick(w, true, ...)`. No second owner is created.
 

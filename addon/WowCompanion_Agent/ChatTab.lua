@@ -86,9 +86,8 @@ end)
 
 -- The two focus roots share one room. Only the secure bindings move protected
 -- visibility in lockdown. The unprotected content follows the actual root.
-local function layoutChatRoom(frame, publication, active)
+local function layoutChatRoom(frame, publication, chat)
 	local mouse = WC.Mouse()
-	local chat = active ~= nil and active or ((frame.currentTab or 1) == 1)
 	if frame.modelBadge then frame.modelBadge:EnableMouse(mouse) end
 	if frame.askWell then frame.askWell:SetShown(mouse and chat) end
 	if frame.askLine then frame.askLine:Fit() end
@@ -189,7 +188,6 @@ local function fillChat(p, frame)
 	frame.chatPage = p
 	local footRule = frame.footRule
 
-	-- Conversation header strip inside p.host.head (shown/hidden automatically by RefreshPage).
 	local well = WC.ChildFrame("Frame", p.host.head, true)
 	well:SetAllPoints()
 	WC.MarkIgnored(well)
@@ -491,5 +489,4 @@ WC.Window.AddTab("Chat", fillChat, {
 WC.ChatTab = {
 	PublishSlots = publishSlots,
 	StepConversation = stepConversation,
-	LayoutRoom = layoutChatRoom,
 }

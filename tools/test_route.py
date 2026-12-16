@@ -16,13 +16,14 @@
   5. the layers are made with no parent and parented after (WC.ChildFrame; the stand-in's CreateFrame throws
      on a parent); a new way is on the minimap at once and on the world map at its next frame, as is the map
      opened again; a turning minimap with no facing shows no way
+  6. unchanged views skip drawing, hidden coordinates leave independent legs visible
   7. a new way morphs from the one drawn over MORPH seconds at 60 frames a second: its first frame exactly the old
      line, no point of the line moving further in a frame than a tenth of the most the two lines lie apart (the
      smoothstep's steepest step at 60 frames a second over 0.3 s is a twelfth), its last exactly the new; on the
      world map too; a frame of it makes nothing once its buffers have grown (the collector stopped)
   8. a walk dashed (on the minimap 0.8 of DASH long, DASH + GAP apart), flowing toward its end; a flight a line;
      nothing drawn with a hard edge: every line, dash and mark of the way a texture of the soft art (RouteLine,
-     RouteDot), off the pixel grid
+     RouteDot), off the pixel grid. A second load reuses the visible pieces on both maps, then clearing hides them.
 """
 import math
 import os
@@ -75,8 +76,12 @@ local function widget(kind, parent)
     return setmetatable(w, { __index = function(_, k) if m[k] or k:match("^%l") then return m[k] end error("the stand-in lacks " .. k, 2) end })
 end
 LINES, TEXTURES, FRAMES, DRAWS, PLACED = {}, {}, {}, 0, 0
-function frameOf(parent) for _, f in ipairs(FRAMES) do if f.parent == parent then return f end end end
+function routeLayer(map)
+    for _, line in ipairs(LINES) do if line.parent.parent == map then return line.parent end end
+    error("no route drawn on map")
+end
 function linesOf(frame) local out = {} for _, l in ipairs(LINES) do if l.parent == frame and l.shown and l.thick then out[#out + 1] = l end end return out end
+function texturesOf(frame) local out = {} for _, t in ipairs(TEXTURES) do if t.parent == frame and t.shown then out[#out + 1] = t end end return out end
 function marksOf(frame, size) local out = {} for _, t in ipairs(TEXTURES) do if t.parent == frame and t.shown and t.at and t.size and t.size[1] == size then out[#out + 1] = t end end return out end
 function CreateFrame(kind, name, parent)
     if parent then error("a frame made with a parent (docs/game-code-rules.md: WC.ChildFrame)", 2) end
@@ -84,25 +89,26 @@ function CreateFrame(kind, name, parent)
     FRAMES[#FRAMES + 1] = f
     return f
 end
-WC = { ChildFrame = function(kind, parent) local f = CreateFrame(kind) f.parent = parent return f end }
+WC = {
+    ChildFrame = function(kind, parent) local f = CreateFrame(kind) f.parent = parent return f end,
+    Saved = function(_, name) _G[name] = {} end,
+    SettingsPage = { Add = function() end },
+}
 Minimap = widget("Frame")
 Minimap.width = 140
 RADIUS, ROTATE, FACING = 200, "0", 0
 C_Minimap = { GetViewRadius = function() return RADIUS end }
 function GetCVar() return ROTATE end
 function GetPlayerFacing() return FACING end
-TICK = nil
 -- the game's clock: STEP seconds on at every read (1: any morph of a new way over at once; 0: held at NOW)
 NOW, STEP = 0, 1
 function GetTime() NOW = NOW + STEP return NOW end
-C_Timer = { NewTicker = function(_, fn) TICK = fn return { Cancel = function() if TICK == fn then TICK = nil end end } end }
 -- (the type names the stand-in's type() reads kept, as the game's own C function never makes one: collected, the next
 -- read made the name again, 31 bytes counted as the frame's)
 TYPE_NAMES = { "number", "string", "table", "boolean", "nil", "function" }
 issecretvalue = function(v) return type(v) == "table" and v.secret end
 PLAYER = { 0, 0, 1 }
 function UnitPosition() if not PLAYER then error("hidden") end return PLAYER[1], PLAYER[2], 0, PLAYER[3] end
-WCPins = {}
 function CreateVector2D(x, y) return { x = x, y = y, GetXY = function(self) return self.x, self.y end } end
 -- the world map: map 900 covers continent 1 from north 1000, west 1000, 2000 yards a side
 SHOWN, MAPSHOWN, CANVASSCALE = 900, true, 2
@@ -120,39 +126,15 @@ WorldMapFrame = { IsShown = function() return MAPSHOWN end, GetMapID = function(
 """
 
 
-def saved_route_settings(pins):
-    lua = luagame.runtime()
-    lua.execute(STAND_IN)
-    lua.execute("WC.Saved = function() end; WC.SettingsPage = { Add = function() end, Remove = function() end }")
-    lua.execute(pins)
-    lua.execute("""
-        local places = { { map = 900, x = 50, y = 50 } }
-        WowCompanionPinsDB = { routeStyle = "Glow", routeDot = "Large", pins = places }
-        for _, f in ipairs(FRAMES) do
-            if f.events and f.events.ADDON_LOADED then f:OnEvent("ADDON_LOADED", "WowCompanion_Pins") end
-        end
-        assert(not WowCompanionPinsDB.routeStyle and not WowCompanionPinsDB.routeDot
-            and WowCompanionPinsDB.pins == places, "obsolete route settings survived addon load")
-        WowCompanionPinsDB.routeStyle, WowCompanionPinsDB.routeDot = "Dots", "Small"
-    """)
-    lua.execute(pins)
-    lua.execute("assert(not WowCompanionPinsDB.routeStyle and not WowCompanionPinsDB.routeDot)")
-
-
 def main():
     lua = luagame.runtime()
     lua.execute(STAND_IN)
-    pins = open(os.path.join(os.path.dirname(ROUTE), "Pins.lua"), encoding="utf-8").read()
-    saved_route_settings(pins)
-    lua.execute(pins[pins.index("-- where a world point"):pins.index("WC.Saved(")])  # WCPins.OnMinimap, Pins.lua's
-    lua.execute(open(ROUTE, encoding="utf-8").read())
+    lua.execute(open(os.path.join(os.path.dirname(ROUTE), "Pins.lua"), encoding="utf-8").read())
+    route = open(ROUTE, encoding="utf-8").read()
+    lua.execute(route)
     G = lua.globals()
     problems = []
-    for f in list(G.FRAMES.values()):  # logged in: the layers made
-        if f.OnEvent:
-            f.OnEvent(None, "PLAYER_LOGIN")
-    world = lua.eval("frameOf")(G.CANVAS)
-    texturesOf = lua.eval("function(frame) local out = {} for _, t in ipairs(TEXTURES) do if t.parent == frame and t.shown then out[#out + 1] = t end end return out end")
+    lua.execute('for _, f in ipairs(FRAMES) do if f.events and f.events.PLAYER_LOGIN then f:OnEvent("PLAYER_LOGIN") end end')
 
     def table(rows):
         return lua.table_from([lua.table_from(r) if isinstance(r, dict) else r for r in rows])
@@ -161,7 +143,7 @@ def main():
         return table([{"x": x, "y": y} for x, y in ps])
 
     def shown(frame):
-        out = list(lua.eval("linesOf")(frame).values())
+        out = list(G.linesOf(frame).values())
         cores = [l for l in out if l.vertex and tuple(l.vertex.values())[:3] != (0, 0, 0)]
         edges = [l for l in out if l.vertex and tuple(l.vertex.values())[:3] == (0, 0, 0)]
         return cores, edges
@@ -177,7 +159,7 @@ def main():
     away = {"c": 1, "kind": "ride", "later": True, "pts": pts((500, 500), (600, 600))}
     other = {"c": 2, "kind": "ride", "pts": pts((0, 0), (10, 0))}
     G.WCPins.Route(table([way, later, away, other]), table([{"c": 1, "x": 50, "y": -100}, {"c": 1, "x": 900, "y": 0}]))
-    mini = lua.eval("frameOf")(G.Minimap)
+    mini = G.routeLayer(G.Minimap)
     def tick_mini():
         fn = G.rawget(mini, "OnUpdate")
         if fn:
@@ -237,7 +219,8 @@ def main():
             break
 
     # 3: the world map (its stand-in: x = (1000 - west) / 2000, y = (1000 - north) / 2000)
-    world.OnUpdate(world, 0.2)
+    lua.execute("for _, f in ipairs(FRAMES) do if f.parent == CANVAS then f:OnUpdate(0.2) end end")
+    world = G.routeLayer(G.CANVAS)
     cores, edges = shown(world)
     W, H = 1000, 800
 
@@ -546,15 +529,27 @@ def main():
     if not moved or any(abs(mv - 0.67 * 12 * 0.8 * 0.1) > 1e-6 for mv in moved[1:-1]):
         problems.append("8 the dashes not flowing toward the end: %s" % moved[:4])
     world.OnUpdate(world, 0.2)
-    drawn = [t for f in (mini, world) for t in list(lua.eval("linesOf")(f).values()) + list(texturesOf(f).values())]
+    drawn = []
+    for frame in (mini, world):
+        lines, marks = G.linesOf(frame), G.texturesOf(frame)
+        assert len(lines) and len(marks), "expected segments and marks on both maps"
+        drawn.extend(lines.values())
+        drawn.extend(marks.values())
     hard = [t for t in drawn if t.colour or t.snap is not False or t.bias != 0
             or not (t.texture and ("RouteLine" in t.texture or "RouteDot" in t.texture))]
-    if not drawn or hard:
+    if hard:
         problems.append("8 drawn with a hard edge: %d of %d" % (len(hard), len(drawn)))
+    counts = len(G.FRAMES), len(G.LINES), len(G.TEXTURES)
+    lua.execute(route)
+    world.OnUpdate(world, 0.2)
+    assert counts == (len(G.FRAMES), len(G.LINES), len(G.TEXTURES)), "dev-load allocated new pieces"
+    assert all(piece.shown for piece in drawn), "dev-load lost visible pieces"
+    G.WCPins.Route(None, None)
+    world.OnUpdate(world, 0.2)
+    assert not any(piece.shown for piece in drawn), "clearing after dev-load left pieces visible"
     G.STEP = 1
 
     # The whole walk misses the minimap. Clip its one segment once, then idle until the view moves.
-    G.WCPins.Route(None, None)
     lua.execute("CLIPS = 0 local clip = WCPins.Clip; function WCPins.Clip(...) CLIPS = CLIPS + 1 return clip(...) end")
     G.PLAYER = lua.table_from([0, 0, 1])
     G.WCPins.Route(table([{"c": 1, "kind": "walk", "pts": pts((1000, 0), (11000, 0))}]), None)
@@ -580,7 +575,7 @@ def main():
     G.WCPins.Route(None, None)
     world.OnUpdate(world, 0.2)
     if (G.rawget(mini, "OnUpdate") is not None or shown(mini)[0] or shown(world)[0] or list(lua.eval("marksOf")(mini, 9).values())
-            or any(t.at for t in texturesOf(world).values())):
+            or any(t.at for t in G.texturesOf(world).values())):
         problems.append("4 no way, yet drawn")
 
     # Chained mid-morph route updates must never accumulate redundant collinear/sub-pixel points or explode segment pools.
@@ -595,33 +590,15 @@ def main():
         G.WCPins.Route(table([osc_a if step_i % 2 == 0 else osc_b]), None)
         tick_mini()
         world.OnUpdate(world, 1 / 60)
-    mini_segs = lua.eval("#WC.Kept('Route').miniPool.segs")
-    world_segs = lua.eval("#WC.Kept('Route').worldPool.segs")
+    # Count every allocated line, including hidden ones. Each segment has an edge and a core.
+    def segments(frame):
+        return sum(G.rawequal(line.parent, frame) for line in G.LINES.values()) / 2
+
+    mini_segs, world_segs = segments(mini), segments(world)
     if mini_segs > 60 or world_segs > 120:
         problems.append("chained mid-morph blew up segment pools: mini=%d world=%d" % (mini_segs, world_segs))
     G.WCPins.Route(None, None)
     world.OnUpdate(world, 0.2)
-    G.STEP = 1
-
-    # Dev-load after drawing the retired dot style. Its existing regions belong to the
-    # old pools and stay visible until that renderer releases them.
-    lua.execute("""
-        OLD_DOTS = {}
-        local k = WC.Kept("Route")
-        for _, p in ipairs({ k.miniPool, k.worldPool }) do
-            local dot = { under = p.frame:CreateTexture(), core = p.frame:CreateTexture() }
-            OLD_DOTS[#OLD_DOTS + 1] = dot
-            p.dots, p.dot = { dot }, function() return dot end
-        end
-    """)
-    lua.execute(open(ROUTE, encoding="utf-8").read())
-    lua.execute("""
-        local k = WC.Kept("Route")
-        for i, p in ipairs({ k.miniPool, k.worldPool }) do
-            assert(not (p.dots or p.dot or OLD_DOTS[i].under:IsShown() or OLD_DOTS[i].core:IsShown()),
-                "dev-load retained the previous style's dots")
-        end
-    """)
 
     for p in problems:
         print("FAILED:", p)

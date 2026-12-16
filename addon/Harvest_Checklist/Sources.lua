@@ -2,12 +2,11 @@
 -- here that names another addon. All addons of ours: the items' names (WowCompanion_Items), the
 -- journal (Harvest's schema, chunks, live records and character ID), walking maps
 -- (WowCompanion_Travel's reader of them, Walk.lua, loaded here out of a fight), optional places and spell packs,
--- and other players' records (Compendium_EGLink, Compendium_DropTables). Where no walking maps are
--- installed (an instance map they do not cover, or no WowCompanion_Travel), the ground functions answer
--- nothing, and every cell is ground; a tile that cannot be told (a part that would not load) is ground too.
+-- and other players' records (Compendium_EGLink, Compendium_DropTables). Without Travel or a walking
+-- map the game will load for this character, the checklist leaves every cell as ground. An unreadable
+-- tile likewise leaves its cells unclassified.
 -- tools/test_checklist.py holds every other file of the addon to naming none.
---   S.HasGround(inst)  whether walking maps of instance map inst are installed (while
---                    WowCompanion_Travel is not yet loaded, whether it is)
+--   S.HasGround(inst)  Travel's T.HasWalkMaps(inst), or S.TravelWaits() until Travel loads
 --   S.Ground(inst, x, y, reach, stop)  the walking maps' tile holding world point x, y (x north,
 --                    y west) of instance map inst, as Travel's T.GroundRead reads it (with reach, an S.Reach
 --                    handle done): kinds, x0, y0 (the tile's least corner), cell size, C (cells a side),

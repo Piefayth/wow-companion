@@ -333,6 +333,11 @@ fn check(cmd: Command) -> Result<bool> {
 }
 
 fn main() -> ExitCode {
+    // wow_companion_settings::TOOL: a Python tool the companion's Rust runs never runs our Rust in turn
+    if let Some(script) = std::env::var_os("WOW_COMPANION_TOOL") {
+        eprintln!("tools/{} was run by our Rust and cannot run wc-dev in turn (Rust -> Python -> Rust)", script.to_string_lossy());
+        return ExitCode::FAILURE;
+    }
     match run() {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,

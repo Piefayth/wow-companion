@@ -1,15 +1,13 @@
 """The window's controls with the keyboard and mouse, as Blizzard's work (python -I tools/guard.py tools/test_mouse_controls.py;
 needs lupa).
 
-Loads the real Style.lua, ScrollBar.lua and SettingsPage.lua (Core), Status.lua and
-CompanionSettings.lua (Link) on a stand-in of the game's frames (luagame.strict: a method no frame
-has reads nil), and holds:
+Loads the real controls from Core, Settings, Pins and Link on luagame's client frames and checks:
   - the scroll bar: an arrow at its end is greyed; an arrow held repeats, its release adding no step
     of its own; the thumb dragged follows the pointer; a click on the groove moves a view toward it;
   - a settings slider: its track pressed or dragged sets the value under the pointer, at its steps;
-  - the minimap button and the addon drawer's entry are the Companion button's tap (WC.Tap.Fire: the
-    Companion window, or the settings window with the agents off), and the button takes the left
-    button's release alone;
+  - a saved pin survives addon load until the player clicks Clear map pins;
+  - the minimap button and the addon drawer entry call WC.Tap.Fire. The minimap button
+    registers only for left-button release.
   - a mouse button set as the talk button is named as Key Bindings names it (BUTTON6, never Button6);
   - Talk feedback offers rumble only with a controller to rumble.
 """
@@ -21,8 +19,6 @@ import luagame  # noqa: E402
 from wowsim.client import STYLE_FILES  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-CORE = os.path.join(ROOT, "addon", "WowCompanion")
-SETTINGS_ADDON = os.path.join(ROOT, "addon", "WowCompanion_Settings")
 LINK = os.path.join(ROOT, "addon", "WowCompanion_Link")
 
 GAME = r"""
@@ -44,7 +40,8 @@ ClearOverrideBindings = function() end
 SetOverrideBindingClick = function() end
 BUS = {}
 TAPS = 0
-WC = { 
+WC = {
+	Saved = function() end,
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	Send = function() end, HasAtlas = function() return true end, Mouse = function() return true end,
 	InCombat = function() return InCombatLockdown() end,
@@ -219,12 +216,12 @@ local firstStart = COMMANDS[#COMMANDS]
 talk.onClick()
 talk.onClick()
 assert(firstStart ~= COMMANDS[#COMMANDS], "restarting the same row must give the capture a new identity")
-for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "5.2", settings = {} }) end
+for _, fn in ipairs(BUS.COMPANION_ANSWER or {}) do fn({ binding = "5.2" }) end
 local capture = _G.WCBindCapture
 capture.scripts.OnMouseDown(capture, "Button6")
 out.bound = COMMANDS[#COMMANDS]
 talk.onClick()
-for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "5.3", settings = {} }) end
+for _, fn in ipairs(BUS.COMPANION_ANSWER or {}) do fn({ binding = "5.3" }) end
 capture.scripts.OnMouseDown(capture, "MiddleButton")
 out.middle = COMMANDS[#COMMANDS]
 -- a command the companion never reads (it is not running; the strip gives it up): the row says so,
@@ -270,29 +267,22 @@ def main():
     for rel in (*STYLE_FILES, "WowCompanion/ScrollBar.lua", "WowCompanion_Settings/Rows.lua", "WowCompanion_Settings/SettingsPage.lua"):
         lua.execute(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read())
     o = lua.execute(CHECK)
-    # Run the updated Pins files in a session which has already displayed the style picker.
+    rows = lua.eval("WC.SettingsPage.Count()")
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Pins", "Pins.lua"), encoding="utf-8").read())
     lua.execute("""
-        WC.Saved = function() end
-        WCPins = { RouteStyle = function() end, RouteDot = function() end, ROUTE_STYLES = {}, ROUTE_DOTS = {} }
-        local function oldButton() LEGACY_READS = LEGACY_READS + 1 return "Pick" end
-        LEGACY_READS = 0
-        for _, name in ipairs({ "Route style", "Route dot size" }) do
-            WC.SettingsPage.Add({ kind = "button", section = "Map", label = name, button = oldButton })
+        local pins = { { map = 900, x = 50, y = 50 } }
+        WowCompanionPinsDB = { pins = pins }
+        FIRE("ADDON_LOADED", "WowCompanion_Pins")
+        assert(WCPins.List() == pins and #pins == 1, "addon load lost the saved pin")
+        assert(WC.SettingsPage.Count() == ... + 1, "expected one Pins control")
+        local clear
+        for _, f in ipairs(FRAMES) do
+            if f.text == "Clear" and f.scripts.OnClick then clear = f end
         end
-        WC.SettingsPage.Add({ kind = "button", section = "Map", label = "Other", button = "Keep" })
-        WC.SettingsPage.ShowIn(UIParent)
-        assert(LEGACY_READS > 0)
-        OLD_COUNT = WC.SettingsPage.Count()
-    """)
-    for name in ("Pins.lua", "Route.lua"):
-        lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Pins", name), encoding="utf-8").read())
-    lua.execute("""
-        assert(WC.SettingsPage.Count() == OLD_COUNT - 2 + 1, "retired route rows survived dev-load")
-        assert(not (WCPins.RouteStyle or WCPins.RouteDot or WCPins.ROUTE_STYLES or WCPins.ROUTE_DOTS))
-        local before = LEGACY_READS
-        WC.SettingsPage.Refresh()
-        assert(LEGACY_READS == before, "refresh called a retired row")
-    """)
+        assert(clear and clear.parent.name:GetText() == "Clear map pins", "missing Clear map pins button")
+        TRIGGER(clear, "OnClick", "LeftButton")
+        assert(#WCPins.List() == 0, "Clear map pins left the pin in the save")
+    """, rows)
     # Link's: the settings page's rows recorded, the companion's link and the pad stood in for
     lua.execute("ROWS = {} WC.SettingsPage.Add = function(r) ROWS[#ROWS + 1] = r end "
                 "COMMANDS, DONES = {}, {} WowCompanion_Strip = { Command = function(c, done) COMMANDS[#COMMANDS + 1] = c DONES[#DONES + 1] = done or false end } "

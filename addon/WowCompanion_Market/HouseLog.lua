@@ -1,7 +1,7 @@
 -- The timeline records every event heard, including other senders' traffic.
 -- Only the queue can mark a send answered. Throttle events are grouped by
 -- time between sends and have no request ID.
-local _, market = ...
+local log = WC.Kept("Market/HouseLog")
 
 -- WowCompanionMarketDB.houseLog: the last VISITS visits, oldest first, each
 --   { at (time() as it opened), house, who (the character's first name), ended ("closed", or "logout":
@@ -40,8 +40,6 @@ local OTHER = {
 	"AUCTION_HOUSE_PURCHASE_COMPLETED", "BID_ADDED", "AUCTION_HOUSE_SHOW_NOTIFICATION", "AUCTION_CANCELED",
 }
 
-local visit -- the visit open: { at, house, who, opened (GetTime), lines = { { t, text, n } }, cut, sends = { ... } }
-
 -- the item a send or an answer names: an item ID, or an item key's
 local function itemOf(v)
 	if type(v) == "number" then return v end
@@ -49,6 +47,7 @@ local function itemOf(v)
 end
 
 local function line(text)
+	local visit = log.visit
 	local lines, t = visit.lines, GetTime() - visit.opened
 	local last = lines[#lines]
 	if last and last.text == text then last.n = last.n + 1 return end
@@ -56,7 +55,8 @@ local function line(text)
 	lines[#lines + 1] = { t = t, text = text, n = 1 }
 end
 
-local function sent(name, a)
+function log.Sent(name, a)
+	local visit = log.visit
 	if not visit then return end
 	local item
 	if name == "SendBrowseQuery" then item = type(a) == "table" and ("%q"):format(a.searchString or "") or nil
@@ -69,6 +69,7 @@ local function sent(name, a)
 end
 
 local function heard(event, a, b)
+	local visit = log.visit
 	local t = GetTime() - visit.opened
 	local short = THROTTLE[event]
 	if short then
@@ -89,7 +90,8 @@ local function heard(event, a, b)
 	end
 end
 
-function market.Answer(event, a)
+function log.Answer(event, a)
+	local visit = log.visit
 	local s = visit and visit.latest
 	if not s or s.answer then return end
 	local item = itemOf(a)
@@ -97,8 +99,8 @@ function market.Answer(event, a)
 end
 
 local function close(ended)
-	local v = visit
-	visit = nil
+	local v = log.visit
+	log.visit = nil
 	local lines, sends = {}, {}
 	for i, l in ipairs(v.lines) do
 		lines[i] = ("%.2f %s%s"):format(l.t, l.text, l.n > 1 and (" x" .. l.n) or "")
@@ -110,22 +112,19 @@ local function close(ended)
 	end
 	local db = WowCompanionMarketDB
 	db.houseLog = db.houseLog or {}
-	local log = db.houseLog
-	log[#log + 1] = { at = v.at, house = v.house, who = v.who, ended = ended, cut = v.cut > 0 and v.cut or nil,
+	local visits = db.houseLog
+	visits[#visits + 1] = { at = v.at, house = v.house, who = v.who, ended = ended, cut = v.cut > 0 and v.cut or nil,
 		lines = table.concat(lines, "\n"), sends = table.concat(sends, "\n") }
-	while #log > VISITS do table.remove(log, 1) end
+	while #visits > VISITS do table.remove(visits, 1) end
 end
 
-local events = { AUCTION_HOUSE_SHOW = true, AUCTION_HOUSE_CLOSED = true, PLAYER_LOGOUT = true }
-for e in pairs(THROTTLE) do events[e] = true end
-for _, e in ipairs(OTHER) do events[e] = true end
-WC.KeptEvents("Market/HouseLog", events, function(_, event, a, b)
+local function onEvent(_, event, a, b)
 	if event == "AUCTION_HOUSE_SHOW" then
-		if visit then close("closed") end
-		visit = { at = time(), house = WC.House.Here(), who = (UnitName("player")), opened = GetTime(),
+		if log.visit then close("closed") end
+		log.visit = { at = time(), house = WC.House.Here(), who = (UnitName("player")), opened = GetTime(),
 			lines = {}, cut = 0, sends = {} }
 		line("SHOW")
-	elseif not visit then
+	elseif not log.visit then
 		return
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		line("CLOSED")
@@ -135,19 +134,33 @@ WC.KeptEvents("Market/HouseLog", events, function(_, event, a, b)
 	else
 		heard(event, a, b)
 	end
-end)
+end
 
-function market.Wrap(api)
+local function wrap(api)
 	local out = setmetatable({}, { __index = api })
 	for _, name in ipairs(SENDS) do
 		local real = api[name]
 		if real then
 			out[name] = function(...)
-				local ok, err = pcall(sent, name, ...)
+				local ok, err = pcall(log.Sent, name, ...)
 				if not ok then geterrorhandler()(err) end
 				return real(...)
 			end
 		end
 	end
 	return out
+end
+
+-- The visit must open before Trade sends its first query. Keep the listener's
+-- registration order and let the existing wrappers call the current recorder.
+if not log.frame then
+	local _, market = ...
+	market.Wrap = wrap
+	function market.Answer(...) log.Answer(...) end
+	local events = { AUCTION_HOUSE_SHOW = true, AUCTION_HOUSE_CLOSED = true, PLAYER_LOGOUT = true }
+	for e in pairs(THROTTLE) do events[e] = true end
+	for _, e in ipairs(OTHER) do events[e] = true end
+	log.frame = WC.KeptEvents("Market/HouseLog", events, onEvent)
+else
+	log.frame:SetScript("OnEvent", onEvent)
 end

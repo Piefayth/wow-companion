@@ -9,11 +9,11 @@ end
 
 local q, waiting = {}, {}
 market.queue = q
-local ah, active
-function q.Connect(api, enabled)
-	ah, active = api, enabled
+local ah, active, deferred
+function q.Connect(api, enabled, defer)
+	ah, active, deferred = api, enabled, defer
 end
-local out, held
+local out, held, idle
 function q.Out(kind)
 	if out and out.kind == kind then return out.key end
 end
@@ -45,13 +45,26 @@ local function send(job)
 	if not ok then
 		if out ~= job then error(err) end
 		q.Done(job.key, "send failed")
-		job.fail("Auction request failed: " .. tostring(err))
+		job.fail("Auction request failed: " .. tostring(err), "failed")
 	end
 end
 function q.Pump()
-	while waiting[1] and (not held or rank[waiting[1].kind] <= rank.confirm) and q.Ready() do
+	while not out and (waiting[1] or idle) do
+		if held and (not waiting[1] or rank[waiting[1].kind] > rank.confirm) then return end
+		if deferred and deferred(q.Pump) or not q.Ready() then return end
+		if not waiting[1] then
+			local grant = idle
+			idle = nil
+			return grant()
+		end
 		send(table.remove(waiting, 1))
 	end
+end
+-- Market has one background reader. It may construct a request only
+-- after the last player request and any reservation have cleared.
+function q.WhenIdle(grant)
+	idle = grant
+	if grant then q.Pump() end
 end
 function q.Add(kind, key, run, fail)
 	local i = #waiting + 1
@@ -60,7 +73,7 @@ function q.Add(kind, key, run, fail)
 	q.Pump()
 end
 function q.Press(key, run, fail)
-	if not q.Ready() then return fail("House busy") end
+	if not q.Ready() then return fail("House busy", "unsent") end
 	send({ kind = "press", key = key, send = run, fail = fail })
 	q.Pump()
 end
@@ -73,7 +86,7 @@ function q.Hold()
 end
 function q.Event(event, a)
 	if event == "AUCTION_HOUSE_CLOSED" or event == "AUCTION_HOUSE_SHOW" then
-		held, waiting = nil, {}
+		held, idle, waiting = nil, nil, {}
 		if event == "AUCTION_HOUSE_SHOW" or not (q.Out("press") or q.Out("confirm")) then out = nil end
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		held = nil
@@ -81,7 +94,8 @@ function q.Event(event, a)
 		local job = out
 		if job then
 			q.Done(job.key, event, a)
-			job.fail(event == "AUCTION_HOUSE_SHOW_ERROR" and ("Auction house error " .. tostring(a)) or "Message dropped")
+			local dropped = event == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED"
+			job.fail(dropped and "Message dropped" or ("Auction house error " .. tostring(a)), dropped and "dropped" or "failed")
 		end
 	end
 	q.Pump()

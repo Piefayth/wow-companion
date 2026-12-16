@@ -18,7 +18,7 @@ use super::{Progress, Session, Spoken};
 use crate::{
     conversation::{Catalog, Conversation, selection},
     runs::{Ending, Followed, Output, Phase, Run},
-    turn::{ROUND_ENV, draft, followups},
+    turn::{ROUND_ENV, draft},
 };
 
 mod say;
@@ -77,7 +77,6 @@ pub(super) struct Turn<'a> {
     pub(super) thinking: bool,
     /// Only live conversation turns can pick up follow-ups and publish drafts.
     pub(super) launch: Option<&'a str>,
-    pub(super) number: u32,
     pub(super) source: &'a Path,
     /// the model calls it may make before it ends out of steps
     pub(super) turns: &'a str,
@@ -103,7 +102,6 @@ impl Turn<'_> {
         });
         if let Some(id) = self.launch {
             env[draft::LAUNCH] = id.into();
-            env[followups::ROUND] = self.number.to_string().into();
         }
         let mut map = serde_json::Map::new();
         map.insert(
@@ -372,7 +370,6 @@ impl Session {
                 message: &message,
                 thinking,
                 launch,
-                number: round,
                 source: &source,
                 turns: super::TURNS,
                 folder: &folder,
@@ -381,7 +378,7 @@ impl Session {
             })?;
             command.env(wow_companion_settings::AGENT_SLOT, &self.slot);
             command.env_remove(draft::LAUNCH);
-            if let Some(launch) = launch { command.env(draft::LAUNCH, launch).env(followups::ROUND, round.to_string()); }
+            if let Some(launch) = launch { command.env(draft::LAUNCH, launch); }
             if namespace(name).is_some() { command.env(wow_companion_settings::SOURCE_EXE, source); }
             let phase = match then {
                 Some(said) => Phase::Thinking { then: said.to_owned() },
@@ -749,9 +746,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     fn pickup_owner() {
         if std::env::var_os(OWN).is_none() { return }
         use crate::{jobs::Sender, ledger, message::{Line, State}, turn::{ROUND_ENV, draft, followups}};
-        let session = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default() };
-        let outlet = ledger::Outlet { retire: |_,_,_| {}, rewrite: |_,_| Ok(()), post: |_,_| {}, numbered: |_| {} };
-        ledger::open(&session, true, &[], &Default::default(), outlet).unwrap();
+        open_pickups();
         let submit = |words| ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, words).unwrap();
         let lead = submit("start");
         ledger::begin("r1").unwrap().unwrap();
@@ -769,7 +764,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let tool = || std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "agent::engine::tests::pickup_tool", "--ignored", "--nocapture"])
             .env(wow_companion_settings::AGENT_SLOT, "r1").env(draft::LAUNCH, draft::launch("r1", lead, 1))
-            .env(followups::ROUND, "0").env(ROUND_ENV, "turn fixture").env("WC_TICKET", ticket.to_string())
+            .env(ROUND_ENV, "turn fixture")
             .stdout(std::process::Stdio::piped()).spawn().unwrap();
         let tools = [tool(), tool()];
         let outputs = tools.map(|tool| {
@@ -779,26 +774,112 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         });
         assert_eq!(outputs.iter().filter(|text| text.lines().any(|line| line == "RECEIVED")).count(), 1, "{outputs:?}");
         assert_eq!(outputs.iter().filter(|text| text.contains("change one") && text.contains("change two")).count(), 1);
+        assert!(!String::from_utf8(tool().wait_with_output().unwrap().stdout).unwrap().contains("RECEIVED"));
         let late = submit("too late");
         for id in [first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Queued); }
-        let receipt = format!("{lead}:1:0:{ticket}");
-        assert!(followups::acknowledged(lead, 1, 0, None).is_none());
-        assert!(followups::acknowledged(lead, 2, 0, Some(&receipt)).is_none());
-        assert!(followups::acknowledged(lead, 1, 1, Some(&receipt)).is_none());
-        let ids = followups::acknowledged(lead, 1, 0, Some(&receipt)).unwrap();
+        let receipt = outputs.iter().find_map(|text| text.split_once("set \"followups\" to \""))
+            .and_then(|(_, rest)| rest.split('"').next()).unwrap();
+        assert_eq!(receipt, format!("{lead}:1:{ticket}"));
+        assert!(followups::acknowledged(lead, 1, None).is_none());
+        assert!(followups::acknowledged(lead, 2, Some(receipt)).is_none());
+        assert!(followups::acknowledged(ticket, 1, Some(receipt)).is_none());
+        let ids = followups::acknowledged(lead, 1, Some(receipt)).unwrap();
         assert_eq!(ids, [first, ticket]);
         ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, &ids).unwrap().unwrap();
         for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Answered); }
         assert_eq!(ledger::state("r1", late)[0].2, State::Queued);
         assert!(!crate::strip::authorized(&edit));
+        assert!(matches!(ledger::begin("r1").unwrap(), Some(ledger::Work::Launch { jobs, .. }) if jobs == [late]));
         println!("joined once");
     }
 
     #[test]
-    #[ignore = "launched by pickup_owner"]
+    #[ignore = "pickup hook in the isolated companion"]
     fn pickup_tool() {
         if std::env::var_os(OWN).is_none() { return }
-        let _ = crate::turn::followups::command(&std::env::var("WC_TICKET").unwrap());
+        if let Some((ticket, _)) = crate::turn::followups::notice() {
+            let _ = crate::turn::followups::command(&ticket.to_string());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pickup_survives_the_step_limit_with_and_without_restart() {
+        // The stand-in carries the issued receipt in its thread ID so only
+        // resuming the same conversation can return it.
+        let cli = r#"
+const resume = process.argv.indexOf('--resume');
+if (resume < 0) {
+    const output = require('child_process').execFileSync(process.env.WOW_COMPANION_EXE,
+        ['--exact', 'agent::engine::tests::pickup_tool', '--ignored', '--nocapture'], {encoding:'utf8'});
+    const pickup = output.match(/set "followups" to "([^"]+)"/);
+    require('assert').ok(output.includes('also this'));
+    console.log(JSON.stringify({type:'result', subtype:'error_max_turns', session_id:pickup[1]}));
+} else {
+    const receipt = process.argv[resume+1];
+    console.log(JSON.stringify({type:'result', session_id:receipt,
+        structured_output:{say:'combined', steps:[], followups:receipt}}));
+}
+"#;
+        let files = [("cli.js", cli), ("claude.cmd", "@node \"%~dp0cli.js\" %*\r\n")];
+        let (out, own) = in_own_companion("agent::engine::tests::pickup_continuation", &files);
+        std::fs::remove_dir_all(own.root).unwrap();
+        assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn open_pickups() {
+        use crate::{ledger, runs};
+        let ui = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default() };
+        let outlet = ledger::Outlet { retire: |_,_,_| {}, changed: || {}, post: |_,_| {}, numbered: |_, _| {} };
+        let left: Vec<_> = runs::left().iter().filter_map(runs::Run::request).collect();
+        let (errors, _) = ledger::open(&ui, true, &left, &Default::default(), outlet).unwrap();
+        assert!(errors.is_empty());
+    }
+
+    fn start_pickup(slot: &str, session: &mut Session) -> crate::runs::Run {
+        use crate::{jobs::Sender, ledger};
+        let submit = |words| ledger::submit(ledger::Submission::Automatic, slot, Sender::Player, words).unwrap();
+        let lead = submit("start");
+        ledger::begin(slot).unwrap().unwrap();
+        submit("also this");
+        session.start(lead, 0, "start", None).unwrap()
+    }
+
+    #[test]
+    #[ignore = "exits between the pickup and the continuation"]
+    fn pickup_before_restart() {
+        if std::env::var_os(OWN).is_none() { return }
+        open_pickups();
+        let mut session = Session::resumed_slot("r2");
+        let run = start_pickup("r2", &mut session);
+        assert!(session.finish(&run, |_| {}, || false).unwrap().unwrap().out_of_steps);
+    }
+
+    #[test]
+    #[ignore = "private companion and ledger only"]
+    fn pickup_continuation() {
+        if std::env::var_os(OWN).is_none() { return }
+        use crate::{agent::execution, ledger, message::State};
+        let before = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "agent::engine::tests::pickup_before_restart", "--ignored", "--nocapture"])
+            .output().unwrap();
+        assert!(before.status.success(), "{}", String::from_utf8_lossy(&before.stderr));
+        open_pickups();
+        for slot in ["r2", "r1"] {
+            let mut session = Session::resumed_slot(slot);
+            let _live = (slot == "r1").then(|| start_pickup(slot, &mut session));
+            let jobs: Vec<_> = ledger::on_disk().unwrap().jobs().iter()
+                .filter(|(_, key, _)| key == slot).map(|(id, _, state)| (*id, *state)).collect();
+            let &[(lead, State::Running), (ticket, State::Queued)] = jobs.as_slice() else { panic!("{jobs:?}") };
+            let delivered = std::cell::Cell::new(0);
+            execution::begin(&wow_companion_settings::made_dir().unwrap(), &mut session, |reply| {
+                assert_eq!(reply.text, "combined");
+                assert_eq!(reply.ended, [lead, ticket].map(|id| (id, slot.into(), State::Answered)));
+                delivered.set(delivered.get() + 1);
+            }).unwrap();
+            assert_eq!(delivered.get(), 1);
+            assert!(ledger::begin(slot).unwrap().is_none());
+        }
     }
 
     #[cfg(windows)]
@@ -922,7 +1003,6 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                         message: &message,
                         thinking,
                         launch: None,
-                        number: 0,
                         source: &exe,
                         turns: super::super::TURNS,
                         folder: &folder,

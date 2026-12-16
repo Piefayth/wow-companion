@@ -46,6 +46,7 @@ WowCompanion_Link/Link.lua: the channel, never changed in the live game: CLAUDE.
 WowCompanion_Link/Status.lua: the heartbeat, the channel's bells, never changed in the live game: CLAUDE.md, The channel
 WowCompanion_Link/Strip.lua: the channel, never changed in the live game: CLAUDE.md, Changing the channel
 WowCompanion_Market/Coins.lua: its second run left the session broken: changed published state at WC.Trade.As
+WowCompanion_Market/HouseQueue.lua: Trade and all its request handlers retain this queue for the session
 WowCompanion_Market/Mail.lua: mailbox commands, draft and outstanding send belong to the session's event handlers
 WowCompanion_Market/Trade.lua: pending purchases, posts and reads belong to the transaction models constructed at login
 WowCompanion_Pins/Pins.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.10.frame

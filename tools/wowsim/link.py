@@ -363,8 +363,7 @@ class LinkBridge:
     def __init__(self, build: str = "sim-build-1", slot_count: int = SLOT_COUNT) -> None:
         self.build: str = build
         self.slot_count: int = slot_count
-        self.slot_names: List[str] = [f"WowCompanion_S{i:03d}" for i in range(1, slot_count + 1)]
-        self.slot_name_set: set[str] = set(self.slot_names)
+        self.slot_names = frozenset(f"WowCompanion_S{i:03d}" for i in range(1, slot_count + 1))
 
         self.sim: Any = None
         self.connected: bool = False
@@ -386,6 +385,7 @@ class LinkBridge:
 
         # Uplink Strip captures (decoded directly from WowCompanionStrip RGB cells)
         self.strip_payloads: List[str] = []
+        self.fact = None
 
     def bind(self, sim: Any) -> None:
         """Bind onto a freshly spawned Lua VM before addons load (and before TaintAudit snapshot)."""
@@ -447,7 +447,7 @@ class LinkBridge:
         }
 
     def _seed_startup_mail(self) -> None:
-        """Populate `WowCompanion_Mail` before PLAYER_ENTERING_WORLD so Link.lua sets `floor` & bootstraps Stream."""
+        """Populate `WowCompanion_Mail` before PLAYER_ENTERING_WORLD for the first Mail read."""
         if self.sim is None or self.sim.lua is None:
             return
         # Predict the `loads` value after Link's ADDON_LOADED increments it (+1)
@@ -465,9 +465,9 @@ class LinkBridge:
             next_loads = 2
         mail = {
             "owner": self._current_owner(),
-            # Startup Mail.lua carries the previous session number so Link.lua treats this boot
-            # as a fresh session (repeated=false, floor=0) rather than a crash-relogin.
+            # The last UI session left its Mail on disk.
             "session": max(1, next_loads - 1),
+            "set": 0,
             "bell": 0,
             "writes": [],
             "lines": [],
@@ -482,22 +482,17 @@ class LinkBridge:
         if g.WowCompanionStrip is not None and g._SIM_INSTALL_STRIP_HOOK is not None:
             g._SIM_INSTALL_STRIP_HOOK()
 
-    # ---- Virtual LoD Slot Addon integration for WoWSim.C_AddOns ----
-    def is_slot_addon(self, name: str) -> bool:
-        return name in self.slot_name_set
-
-    def load_slot_addon(self, name: str) -> Tuple[bool, Optional[str]]:
-        if name not in self.slot_name_set or self.sim is None:
-            return False, "MISSING"
+    def load_slot(self) -> None:
+        """Run a virtual slot's Mail.lua when the addon loader reaches it."""
         mail = {
             "owner": self._current_owner(),
             "session": self._current_loads(),
+            "set": 0,
             "bell": self.bell,
             "writes": self.writes,
             "stream": self._stream_descriptor(),
         }
         self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)
-        return True, None
 
     # ---- Lua -> Python callbacks (sound bells, FSB2 font meter, strip capture) ----
     def _py_callbacks(self) -> Dict[str, Any]:
@@ -528,7 +523,7 @@ class LinkBridge:
             if m_mail:
                 bset = int(m_mail.group(1))
                 bnum = int(m_mail.group(2))
-                return bset == (self._current_loads() % 3) and bnum <= self.bell
+                return bset == 0 and bnum <= self.bell
             # 3. Stream bells (Stream.lua): s-<nn>.wav
             m_stream = re.search(r"\\s-(\d{2})\.wav$", low)
             if m_stream:
@@ -576,8 +571,11 @@ class LinkBridge:
             cells: Dict[int, Tuple[int, int, int]] = {}
             for idx, rgb in lua_cells.items():
                 cells[int(idx)] = (int(rgb[1]), int(rgb[2]), int(rgb[3]))
-            text = decode_strip_cells(cells)
-            self.strip_payloads.append(text)
+            if 0 in cells:
+                self.observe(decode_strip_cells(cells))
+            start = 256 // 8
+            if start in cells:
+                self.strip_payloads.append(decode_strip_cells({k-start: v for k, v in cells.items() if k >= start}))
 
         return {
             "play_sound_file": play_sound_file,
@@ -588,12 +586,23 @@ class LinkBridge:
             "on_strip_drawn": on_strip_drawn,
         }
 
+    def observe(self, text: str) -> None:
+        kind, owner, session, count = text.split(" ")
+        assert kind == "read" and owner == self._current_owner() and int(session) == self._current_loads()
+        if self.connected and self.bell == (0 if count == "?" else int(count)):
+            self.send_mail([], pump=False)
+
+    def sample(self) -> None:
+        self._ensure_strip_hook()
+        self.sim.lua.execute("if WowCompanionStrip and WowCompanionStrip:IsShown() then WowCompanionStrip:Show() end")
+
     # ---- High-level PC Companion Actions ----
     def connect(self, pump: bool = True) -> None:
         """Bring the simulated PC companion online and establish the real heartbeat (`COMPANION_HEARD(true)`)."""
         self.connected = True
         if self.sim is None or self.sim.lua is None:
             return
+        self.sample()
         # Ensure Status.lua observes two distinct heartbeat bells ("a" then "b") so changedAt is set
         self.heartbeat_bell = "a"
         if pump:

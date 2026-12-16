@@ -1,11 +1,10 @@
-"""Exact WoW .toc parser, topological dependency resolver, and SavedVariables Lua 5.1 serializer."""
+"""WoW .toc discovery and Lua 5.1 SavedVariables checks."""
 from __future__ import annotations
 
-import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
 LUA51_CONST_LIMIT = 262_143
 _LUA_CONST_RE = re.compile(r'"(?:\\.|[^"\\])*"|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b')
@@ -44,11 +43,8 @@ class AddonSpec:
     load_on_demand: bool = False
     saved_variables: Tuple[str, ...] = ()
     saved_variables_per_char: Tuple[str, ...] = ()
-    lua_files: Tuple[Path, ...] = ()
     files: Tuple[Path, ...] = ()
     missing_files: Tuple[str, ...] = ()
-    title: str = ""
-    version: str = ""
     metadata: Tuple[Tuple[str, str], ...] = ()
 
 
@@ -74,14 +70,11 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
         raise FileNotFoundError(f"Missing .toc file in: {addon_dir}")
 
     group = ""
-    title = ""
-    version = ""
     deps: List[str] = []
     opt_deps: List[str] = []
     lod = False
     sv: List[str] = []
     sv_char: List[str] = []
-    lua_files: List[Path] = []
     all_files: List[Path] = []
     missing_files: List[str] = []
     meta_dict: Dict[str, str] = {}
@@ -105,11 +98,7 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
             meta_dict[key.lower()] = val
             if key == "Group":
                 group = val
-            elif key == "Title":
-                title = val
-            elif key == "Version":
-                version = val
-            elif key in ("Dependencies", "RequiredDeps", "Deps", "Dep"):
+            elif key == "RequiredDeps" or key.startswith("Dep"):
                 deps.extend(_split_csv(val))
             elif key == "OptionalDeps":
                 opt_deps.extend(_split_csv(val))
@@ -131,8 +120,6 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
             fpath = addon_dir / rel
             if fpath.is_file():
                 all_files.append(fpath)
-                if low.endswith(".lua"):
-                    lua_files.append(fpath)
             else:
                 missing_files.append(rel)
 
@@ -146,11 +133,8 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
         load_on_demand=lod,
         saved_variables=tuple(dict.fromkeys(sv)),
         saved_variables_per_char=tuple(dict.fromkeys(sv_char)),
-        lua_files=tuple(lua_files),
         files=tuple(all_files),
         missing_files=tuple(missing_files),
-        title=title,
-        version=version,
         metadata=tuple(meta_dict.items()),
     )
 
@@ -211,58 +195,6 @@ def discover_companion_addons(
             continue
         out[name] = spec
     return out
-
-
-def resolve_load_order(
-    specs: Dict[str, AddonSpec],
-    target_names: Optional[Iterable[str]] = None,
-) -> List[str]:
-    """Topologically sort addons by Dependencies + present OptionalDeps, preserving ordinal tie-break.
-    Fails loudly on missing required dependencies or dependency cycles."""
-    targets: List[str] = sorted(specs.keys() if target_names is None else set(target_names))
-    target_set: Set[str] = set(targets)
-
-    # Validate required dependencies exist in target_set (or specs)
-    for name in targets:
-        if name not in specs:
-            raise KeyError(f"Unknown addon in load set: {name}")
-        spec = specs[name]
-        for dep in spec.dependencies:
-            if dep not in target_set:
-                raise ValueError(
-                    f"Addon {name!r} requires {dep!r} (Dependencies/RequiredDeps), "
-                    f"which is missing from the boot set"
-                )
-
-    # DFS topological sort with explicit cycle stack for clear diagnostics
-    state: Dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=done
-    order: List[str] = []
-    stack: List[str] = []
-
-    def visit(name: str) -> None:
-        st = state.get(name, 0)
-        if st == 2:
-            return
-        if st == 1:
-            cyc = stack[stack.index(name):] + [name]
-            raise ValueError("Addon .toc dependency cycle detected: " + " -> ".join(cyc))
-        state[name] = 1
-        stack.append(name)
-        spec = specs[name]
-        # Required dependencies first, then present OptionalDeps, in deterministic order
-        edges: List[str] = list(spec.dependencies)
-        for opt in spec.optional_deps:
-            if opt in target_set and opt not in edges:
-                edges.append(opt)
-        for dep in edges:
-            visit(dep)
-        stack.pop()
-        state[name] = 2
-        order.append(name)
-
-    for name in targets:
-        visit(name)
-    return order
 
 
 def count_lua51_constants(lua_text: str) -> int:

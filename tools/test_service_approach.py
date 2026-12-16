@@ -51,7 +51,7 @@ assert(not get(fold(edge,at,unit:gsub("558.189","558.2"),shop)))
 assert(not get(fold(edge,at,unit,shop:gsub("3331","3332"),"")))
 local T,cache=WC.Travel,{}
 local function route(from,options)
-    local j=T.Plan(from,{c=1,x=s.window.x,y=s.window.y,surfaces=options},0,nil,{run=7,swim=4.72},cache,"Horde")
+    local j=T.Plan(from,{c=1,x=s.window.x,y=s.window.y,surfaces=options},nil,{run=7,swim=4.72},cache,"Horde")
     local i=0
     while not j.Step(function() i=i+1 return i%17~=0 end) do end
     return j.legs,j.reason
@@ -103,7 +103,7 @@ local function check(id,service,poly,node)
     local s=assert(surfaces(f,id,map,service),id)
     assert(not surfaces(f,id,map,"bank"))
     local w=s[1].window
-    local j=T.Plan(from,{c=from.c,x=w.x,y=w.y,surfaces=s},0,nil,{run=7,swim=4.72},cache,"Horde")
+    local j=T.Plan(from,{c=from.c,x=w.x,y=w.y,surfaces=s},nil,{run=7,swim=4.72},cache,"Horde")
     local tick=0
     while not j.Step(function() tick=tick+1 return tick%17~=0 end) do end
     local l=assert(j.legs,j.reason)
@@ -130,7 +130,7 @@ SCENE = """
 local T, cache=WC.Travel,{}
 local function test(x,y,tx,ty,z,expect,entryX,entryY)
     local s={c=1,x=x,y=y,z=z,ze=.1,window={x=tx,y=ty,span=23.2,entryX=entryX,entryY=entryY}}
-    local j=T.Plan({c=1,x=x-1,y=y,z=z},{c=1,x=tx,y=ty,surfaces={s}},0,nil,{run=7,swim=4.72},cache,"test")
+    local j=T.Plan({c=1,x=x-1,y=y,z=z},{c=1,x=tx,y=ty,surfaces={s}},nil,{run=7,swim=4.72},cache,"test")
     while not j.Step(function() return true end) do end
     assert((j.legs~=nil)==expect,table.concat({x,y,tx,ty,z,tostring(entryX),tostring(j.reason)},","))
     if expect then
@@ -232,7 +232,7 @@ table.sort(rejected)
 local finished={}
 for id,options in pairs(routes) do
     local w=options[1].window
-    local j=T.Plan(aboveKareth,{c=1,x=w.x,y=w.y,surfaces=options},0,nil,{run=7,swim=4.72},cache,"Horde")
+    local j=T.Plan(aboveKareth,{c=1,x=w.x,y=w.y,surfaces=options},nil,{run=7,swim=4.72},cache,"Horde")
     local tick=0
     while not j.Step(function() tick=tick+1 return tick%17~=0 end) do end
     if j.legs then

@@ -2,7 +2,7 @@
 needs lupa).
 
 addon/WowCompanion_Counter/AuctionPost.lua on a stand-in of the bags, the house and Market's prices:
-  - only eligible stock is offered, at the price and quantity shown
+  - only eligible stock is offered, in bag order regardless of price or status
   - gear requires complete ownership and no active copy of the same version
 """
 import os
@@ -135,23 +135,6 @@ def main():
     """)
     lua.execute(open(BAGS_EVAL, encoding="utf-8").read())
     lua.execute(open(FILE, encoding="utf-8").read())
-    from wowsim.market import post_world
-    lua.execute("WC.Send = function(e, ...) if BUS[e] then BUS[e](...) end end")
-    for reset_first in (True, False):
-        _, seller = post_world(lua)
-        seller.press(2672, 2, 100, 1, True)
-        seller.event("AUCTION_HOUSE_CLOSED")
-        lua.globals().HOUSE(False)
-        if reset_first:
-            lua.globals().HOUSE(True)
-        seller.event("AUCTION_HOUSE_SHOW")
-        assert seller.m.last.how == "unknown" and not seller.outstanding()
-        assert [s for s in seller.said.values() if "unconfirmed" in s] == [
-            "Post of |cff[Wing]|r unconfirmed. Check your listings."
-        ]
-        assert lua.eval("#WC.AuctionVisit()") == 0
-        if not reset_first:
-            lua.globals().HOUSE(True)
     lua.execute("""
         HOUSE(true)
         PRICE.Leather, VENDOR[1] = 200, 90
@@ -206,19 +189,18 @@ def main():
     VENDOR = { [1] = 10, [2] = 100, [3] = 1, [4] = 50 }
     HOUSE(true)
     """)
-    want("the plan: all of a commodity, one of an item, the unpriced, the kept; nothing bound",
-         plan(), "Ring q1 max1 post len2 | Leather q25 max25 post len2 | Oddity q1 max1 no price len1")
+    want("each kind stands at its first bag slot, even when the second is worth more",
+         plan(), "Leather q25 max25 post len2 | Ring q1 max1 post len2 | Oddity q1 max1 no price len1")
 
     lua.execute('LOOK = { id=1, full=true, rows={{each=73}} }')
-    assert lua.eval('WC.AuctionPlan()[2].p') == 73
+    assert lua.eval('WC.AuctionPlan()[1].p') == 73
     lua.execute('LOOK.rows={} WCAuctionPost("Leather")')
     assert not len(lua.eval("POSTS")) and "Leather q25 max25 no price" in plan()
     lua.execute('LOOK=nil FAIL=1 WCAuctionPost("Leather")')
     assert not len(lua.eval("POSTS")) and "Leather q25 max25 no answer" in plan()
-    # Unchecked live stock is "checking" (not "no price"), partial live look is "no answer",
-    # and refreshing an already-verified item keeps its section stable until the refresh lands.
+    # Waiting, live prices and refusals change the value in the same slot.
     lua.execute('FAIL=nil UNCHECKED={[1]=true} POSTS={}')
-    assert "Leather q25 max25 checking" in plan()
+    assert plan().startswith("Leather q25 max25 checking")
     lua.execute('local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Leather" then assert(e.checking and not e.unpriced and not e.failed and not e.blocked) end end')
     lua.execute('WCAuctionPost("Leather")')
     assert not len(lua.eval("POSTS"))
@@ -229,8 +211,8 @@ def main():
     lua.execute('LOOK=nil PENDING=999')
     lua.execute('local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Ring" then assert(e.checking and e.why=="reading listings" and not e.blocked) end end')
     lua.execute('PENDING=nil')
-    # Already-verified item keeps its price/section while a refresh look is in flight
-    lua.execute('assert(WC.AuctionPlan()[2].post and WC.AuctionPlan()[2].p == 100)')
+    # Keep the verified price during refresh.
+    lua.execute('assert(WC.AuctionPlan()[1].post and WC.AuctionPlan()[1].p == 100)')
     lua.execute('UNCHECKED={[1]=true} PENDING=1')
     lua.execute('local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Leather" then assert(e.post and e.p==100 and not e.checking) end end')
     lua.execute('UNCHECKED=nil PENDING=nil SAID={}')
@@ -238,7 +220,7 @@ def main():
     # the player's own: how many, how long, a price for what has none
     lua.execute('WC.AuctionUnits("Leather", 8) WC.AuctionUnits("Ring", 9) WC.AuctionLasts("Leather", 3) WC.AuctionAsking("Oddity", 250)')
     want("the player's units (never past the house's count), length and price",
-         plan(), "Ring q1 max1 post len2 | Leather q8 max25 post len3 | Oddity q1 max1 post len2")
+         plan(), "Leather q8 max25 post len3 | Ring q1 max1 post len2 | Oddity q1 max1 post len2")
     lua.execute('WCAuctionPost("Leather") WCAuctionPost("Oddity")')
     want("the press: quiet, the units, price and length shown",
          list(lua.eval("POSTS").values()), ["Leather x8 at 100 for 3 quiet", "Oddity x1 at 250 for 2 quiet"])
@@ -264,12 +246,12 @@ def main():
 
     # the visit's own settings go when the house opens again
     want("a new visit: the plan's own units and lengths",
-         plan().split(" | ")[1], "Leather q25 max25 post len2")
+         plan().split(" | ")[0], "Leather q25 max25 post len2")
 
     # a non-Sell post (Errand/macro) records its own units/each from PostModel and never poisons Sell's failed set
     lua.execute('BUS.AUCTION_POST_ENDED({ how = "failed", link = "Leather", units = 3, each = 777 })')
     want("non-Sell failed post: records exact units/each without blocking Sell",
-         lua.eval('WC.AuctionVisit()[1].q .. ":" .. WC.AuctionVisit()[1].each .. ":" .. (WC.AuctionPlan()[2].blocked or "ok")'),
+         lua.eval('WC.AuctionVisit()[1].q .. ":" .. WC.AuctionVisit()[1].each .. ":" .. (WC.AuctionPlan()[1].blocked or "ok")'),
          "3:777:ok")
     lua.execute('WCAuctionPost("Leather") BUS.AUCTION_POST_ENDED({ link = "Leather", units = 25, each = 100, quiet = true, how = "failed" })')
     want("Sell failed post: blocks item for this visit and records exact units/each",

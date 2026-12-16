@@ -235,7 +235,7 @@ def test_m3_n84_parity_and_orgrimmar_hull():
         local more = function() return true end
         local aub, rut = D.nodes[26], D.nodes[27]
         local plan = T.Plan({c=aub.c,x=aub.x,y=aub.y,z=aub.z}, {c=rut.c,x=rut.x,y=rut.y,z=rut.z},
-            0, function() return false end, {run=7, swim=4.72}, {}, "Alliance")
+            function() return false end, {run=7, swim=4.72}, {}, "Alliance")
         while not plan.Step(more) do end
         assert(plan.legs, "Auberdine -> Rut'theran failed: " .. tostring(plan.reason))
         local rode293 = false
@@ -246,7 +246,7 @@ def test_m3_n84_parity_and_orgrimmar_hull():
 
         local men, the = D.nodes[7], D.nodes[32]
         local p2 = T.Plan({c=men.c,x=men.x,y=men.y,z=men.z}, {c=the.c,x=the.x,y=the.y,z=the.z},
-            0, function() return false end, {run=7, swim=4.72}, {}, "Alliance")
+            function() return false end, {run=7, swim=4.72}, {}, "Alliance")
         while not p2.Step(more) do end
         assert(p2.legs, "Menethil -> Theramore failed: " .. tostring(p2.reason))
         local rode292 = false
@@ -294,13 +294,13 @@ def test_m4_plan_determinism_and_bound_reuse():
             local out = {}
             for i, l in ipairs(legs) do
                 out[i] = table.concat({l.kind, tostring(l.node or l.transport or l.transfer or ""),
-                    l.at and ("%.2f"):format(l.at) or "-"}, ":")
+                    l.seconds and ("%.2f"):format(l.seconds) or "-"}, ":")
             end
             return table.concat(out, "|")
         end
         local function solve(fr, to, side, ks, stride)
             local n = 0
-            local job = T.Plan(fr, to, 1000, ks, {run=14, swim=4.72}, {}, side)
+            local job = T.Plan(fr, to, ks, {run=14, swim=4.72}, {}, side)
             while not job.Step(function() n = n + 1 return stride == 0 or (n % stride ~= 0) end) do end
             assert(job.legs, "plan failed: " .. tostring(job.reason))
             return job.legs
@@ -394,23 +394,25 @@ def test_m5_silithus_live_clips_and_zeppelin_301():
             PROVIDED.release()
         end
 
-        -- 2. Horde Grom'gol -> Undercity via scheduled zeppelin 301 + lift
-        local tr301 = D.transports[301]
-        local savedTimes = tr301.times
-        tr301.times = { period = 300, phase = 0, leave = { 60, 210 } }
+        -- 2. Horde Grom'gol <-> Undercity by zeppelin 301 (one continent: a walk is a way too), priced by its estimate
         local gg, uc = D.nodes[20], D.nodes[11]
-        local plan = T.Plan({c=gg.c,x=gg.x,y=gg.y,z=gg.z}, {c=uc.c,x=uc.x,y=uc.y,z=uc.z},
-            50, function() return false end, {run=14, swim=4.72}, {}, "Horde")
-        while not plan.Step(function() return true end) do end
-        tr301.times = savedTimes
-        assert(plan.legs, "Grom'gol -> Undercity via 301 failed: " .. tostring(plan.reason))
-        local rode301 = false
-        for _, l in ipairs(plan.legs) do
-            if l.kind == "ride" and l.transport == 301 then rode301 = true end
+        local function zeppelin(a, b, what)
+            local plan = T.Plan({c=a.c,x=a.x,y=a.y,z=a.z}, {c=b.c,x=b.x,y=b.y,z=b.z},
+                function() return false end, {run=14, swim=4.72}, {}, "Horde")
+            while not plan.Step(function() return true end) do end
+            assert(plan.legs, what .. " via 301 failed: " .. tostring(plan.reason))
+            local rode, sum = false, 0
+            for _, l in ipairs(plan.legs) do
+                if l.kind == "ride" and l.transport == 301 then rode = true end
+                sum = sum + (l.seconds or 0)
+            end
+            assert(rode, what .. " did not ride zeppelin 301")
+            assert(math.abs(sum - plan.legs.seconds) < 1e-6, what .. ": its legs' seconds are not its score")
         end
-        assert(rode301, "Grom'gol -> Undercity did not ride scheduled zeppelin 301")
+        zeppelin(gg, uc, "Grom'gol -> Undercity")
+        zeppelin({c=0,x=2062.0,y=237.0,z=99.76}, {c=0,x=-12405.9,y=208.2,z=31.68}, "Undercity -> Grom'gol")
     """)
-    print("ok   M5: all 6 Silithus live-play clips (0 blanks) + Grom'gol->UC zeppelin 301")
+    print("ok   M5: all 6 Silithus live-play clips (0 blanks) + Grom'gol <-> UC zeppelin 301")
 
 
 def test_m6_transports_nstop_zephras_and_tram(lua=None):
@@ -423,8 +425,8 @@ def test_m6_transports_nstop_zephras_and_tram(lua=None):
         local T = WC.Travel
         local D = T.Data
         local spd = { run = 14, swim = 4.72 }
-        local function solve(from, to, now, knows, side, speeds)
-            local job = T.Plan(from, to, now or 0, knows or function() return false end, speeds or spd, {}, side)
+        local function solve(from, to, knows, side, speeds)
+            local job = T.Plan(from, to, knows or function() return false end, speeds or spd, {}, side)
             while not job.Step(function() return true end) do end
             return job.legs, job.reason
         end
@@ -448,75 +450,72 @@ def test_m6_transports_nstop_zephras_and_tram(lua=None):
         assert(D.transports[11167].docks and #D.transports[11167].docks == 3, "t11167 must have 3 docks")
 
         -- 1. 3-stop t11167 (Menethil <-> Southshore Ferry <-> Auberdine)
-        local tr11167 = D.transports[11167]
-        local saved11167 = tr11167.times
-        tr11167.times = { period = 540, phase = 0, leave = { 60, 240, 420 } }
         -- Menethil -> Southshore (stop 1 -> stop 2)
         local men = D.nodes[7]
         local ss = D.nodes[14]
-        local legs_ms, why_ms = solve({c=men.c,x=men.x,y=men.y,z=men.z}, {c=ss.c,x=ss.x,y=ss.y,z=ss.z}, 10, nil, "Alliance")
+        local legs_ms, why_ms = solve({c=men.c,x=men.x,y=men.y,z=men.z}, {c=ss.c,x=ss.x,y=ss.y,z=ss.z}, nil, "Alliance")
         assert(legs_ms and hasRide(legs_ms, 11167, 2), "Menethil -> Southshore did not ride t11167 to stop 2: " .. tostring(why_ms))
         -- Southshore -> Auberdine (stop 2 -> stop 3)
         local aub = D.nodes[26]
-        local legs_sa, why_sa = solve({c=ss.c,x=ss.x,y=ss.y,z=ss.z}, {c=aub.c,x=aub.x,y=aub.y,z=aub.z}, 150, nil, "Alliance")
+        local legs_sa, why_sa = solve({c=ss.c,x=ss.x,y=ss.y,z=ss.z}, {c=aub.c,x=aub.x,y=aub.y,z=aub.z}, nil, "Alliance")
         assert(legs_sa and hasRide(legs_sa, 11167, 3), "Southshore -> Auberdine did not ride t11167 to stop 3: " .. tostring(why_sa))
         -- Auberdine -> Menethil (stop 3 -> stop 1 direct)
-        local legs_am, why_am = solve({c=aub.c,x=aub.x,y=aub.y,z=aub.z}, {c=men.c,x=men.x,y=men.y,z=men.z}, 350, nil, "Alliance")
+        local legs_am, why_am = solve({c=aub.c,x=aub.x,y=aub.y,z=aub.z}, {c=men.c,x=men.x,y=men.y,z=men.z}, nil, "Alliance")
         assert(legs_am and hasRide(legs_am, 11167, 1), "Auberdine -> Menethil did not ride t11167 to stop 1: " .. tostring(why_am))
-        tr11167.times = saved11167
 
         -- 2. t11616 (Stormwind Harbor <-> Auberdine) beats 3-stop t11167 from Stormwind
         local sw = D.nodes[2]
-        local legs_swa, why_swa = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=aub.c,x=aub.x,y=aub.y,z=aub.z}, 0, nil, "Alliance")
+        local legs_swa, why_swa = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=aub.c,x=aub.x,y=aub.y,z=aub.z}, nil, "Alliance")
         assert(legs_swa and hasRide(legs_swa, 11616, 1), "SW -> Auberdine should ride direct t11616: " .. tostring(why_swa))
-        local legs_asw, why_asw = solve({c=aub.c,x=aub.x,y=aub.y,z=aub.z}, {c=sw.c,x=sw.x,y=sw.y,z=sw.z}, 0, nil, "Alliance")
+        local legs_asw, why_asw = solve({c=aub.c,x=aub.x,y=aub.y,z=aub.z}, {c=sw.c,x=sw.x,y=sw.y,z=sw.z}, nil, "Alliance")
         assert(legs_asw and hasRide(legs_asw, 11616, 2), "Auberdine -> SW should ride direct t11616: " .. tostring(why_asw))
 
         -- 3. t11391 (Steamwheedle Port <-> Powderfuse Port) works for both Horde and Alliance
         local pf = { c = 0, x = -8229.30, y = -5786.79, z = 6.25 }
         local swp = { c = 1, x = -6931.60, y = -4936.78, z = 5.75 }
-        local legs_h, why_h = solve(swp, pf, 0, nil, "Horde")
+        local legs_h, why_h = solve(swp, pf, nil, "Horde")
         assert(legs_h and hasRide(legs_h, 11391, 2), "Horde Steamwheedle -> Powderfuse failed t11391: " .. tostring(why_h))
-        local legs_a, why_a = solve(pf, swp, 0, nil, "Alliance")
+        local legs_a, why_a = solve(pf, swp, nil, "Alliance")
         assert(legs_a and hasRide(legs_a, 11391, 1), "Alliance Powderfuse -> Steamwheedle failed t11391: " .. tostring(why_a))
 
-        -- 4. 3-stop loop t303 (Feathermoon <-> Feralas): 0-drop pier ramp passage & no self-ride
-        local tr303 = D.transports[303]
-        local saved303 = tr303.times
-        tr303.times = { period = 180, phase = 0, leave = { 30, 100, 170 } }
+        -- 4. t303 visits Feathermoon twice. Ride from the pier, swim from the flight master when mounted.
+        local docks = D.transports[303].docks
+        assert(docks[1] == docks[3] and docks[1] ~= docks[2], "t303 must return to the same Feathermoon dock")
         local fm = D.nodes[41]
         local fer = { c = 1, x = -4347.81, y = 2429.37, z = 7.75 }
-        local legs_fm, why_fm = solve({c=fm.c,x=fm.x,y=fm.y,z=fm.z}, fer, 10, nil, "Alliance")
-        tr303.times = saved303
+        local legs_fm, why_fm = solve({c=1,x=-4228.31,y=3286.63,z=11.0}, fer, nil, "Alliance", {run=7, swim=4.72})
         assert(legs_fm and legs_fm.drops == 0 and hasRide(legs_fm, 303, 2),
-            "Feathermoon -> Feralas did not take 0-drop t303 ferry: " .. tostring(why_fm))
+            "Feathermoon dock -> Feralas did not take 0-drop t303 ferry: " .. tostring(why_fm))
+        local legs_sw = solve({c=fm.c,x=fm.x,y=fm.y,z=fm.z}, fer, nil, "Alliance")
+        assert(legs_sw and legs_sw.drops == 0 and not hasRide(legs_sw, 303) and legs_sw.seconds < T.TransportEstimate(303, 1, 2),
+            "mounted Feathermoon -> Feralas did not swim the faster strait")
         for k, l in ipairs(legs_fm) do
-            if l.kind == "ride" and k > 1 then
+            if l.kind == "ride" then
                 local prev = legs_fm[k - 1].to
-                assert(not (prev.c == l.to.c and (prev.x - l.to.x)^2 + (prev.y - l.to.y)^2 < 1), "degenerate self-ride on t303")
+                assert(l.transport == 303 and docks[prev.stop] ~= docks[l.to.stop], "degenerate self-ride on t303")
             end
         end
 
         -- 5. Zephras Isle (Map 2991) via t11398 (Alliance Dalaran) & t11457 (Horde Thunder Bluff)
         local zeph = { c = 2991, x = 1960.0, y = 700.0, z = 649.50 }
         local dal = { c = 0, x = 533.80, y = 423.21, z = 110.25 }
-        local legs_za, why_za = solve(dal, zeph, 0, nil, "Alliance")
+        local legs_za, why_za = solve(dal, zeph, nil, "Alliance")
         assert(legs_za and hasRide(legs_za, 11398, 2), "Alliance Dalaran -> Zephras Isle failed t11398: " .. tostring(why_za))
-        local legs_za_back, why_zab = solve(zeph, dal, 0, nil, "Alliance")
+        local legs_za_back, why_zab = solve(zeph, dal, nil, "Alliance")
         assert(legs_za_back and hasRide(legs_za_back, 11398, 1), "Alliance Zephras -> Dalaran failed t11398: " .. tostring(why_zab))
 
         local tb = { c = 1, x = -768.03, y = 394.52, z = 187.00 }
-        local legs_zh, why_zh = solve(tb, zeph, 0, nil, "Horde")
+        local legs_zh, why_zh = solve(tb, zeph, nil, "Horde")
         assert(legs_zh and legs_zh.drops == 0 and hasRide(legs_zh, 11457, 2),
             "Horde Thunder Bluff -> Zephras Isle failed 0-drop t11457: " .. tostring(why_zh))
-        local legs_zh_back, why_zhb = solve(zeph, tb, 0, nil, "Horde")
+        local legs_zh_back, why_zhb = solve(zeph, tb, nil, "Horde")
         assert(legs_zh_back and hasRide(legs_zh_back, 11457, 1), "Horde Zephras -> Thunder Bluff failed t11457: " .. tostring(why_zhb))
 
         -- 6. Deeprun Tram (176080): bidirectional for Alliance
         local ifn = D.nodes[6]
-        local legs_sw_if, why_t1 = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, 0, nil, "Alliance")
+        local legs_sw_if, why_t1 = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, nil, "Alliance")
         assert(legs_sw_if and hasLift(legs_sw_if, 176080), "Alliance SW -> IF did not take Deeprun Tram: " .. tostring(why_t1))
-        local legs_if_sw, why_t2 = solve({c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, {c=sw.c,x=sw.x,y=sw.y,z=sw.z}, 0, nil, "Alliance")
+        local legs_if_sw, why_t2 = solve({c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, {c=sw.c,x=sw.x,y=sw.y,z=sw.z}, nil, "Alliance")
         assert(legs_if_sw and hasLift(legs_if_sw, 176080), "Alliance IF -> SW did not take Deeprun Tram: " .. tostring(why_t2))
     """)
     print("ok   M6: 12 active transports (N-stop t11167/t303, t11391, t11616, Zephras 2991 t11398/t11457) + Deeprun Tram", flush=True)
@@ -531,7 +530,7 @@ def test_m6_tram_horde_forbidden(lua=None):
         local T, D = WC.Travel, WC.Travel.Data
         local sw, ifn = D.nodes[2], D.nodes[6]
         local job = T.Plan({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z},
-            0, function() return false end, {run=14, swim=4.72}, {}, "Horde")
+            function() return false end, {run=14, swim=4.72}, {}, "Horde")
         while not job.Step(function() return true end) do end
         for _, l in ipairs(job.legs or {}) do
             assert(not (l.kind == "lift" and l.transfer == 176080), "Horde must not route through Alliance Deeprun Tram")
@@ -549,7 +548,7 @@ def test_m6_tram_ghost_forbidden(lua=None):
         local T, D = WC.Travel, WC.Travel.Data
         local sw, ifn = D.nodes[2], D.nodes[6]
         local job = T.Plan({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z},
-            0, function() return false end, {run=14, swim=4.72, ghost=true}, {}, "Alliance")
+            function() return false end, {run=14, swim=4.72, ghost=true}, {}, "Alliance")
         while not job.Step(function() return true end) do end
         for _, l in ipairs(job.legs or {}) do
             assert(not (l.kind == "lift" and l.transfer == 176080), "Ghost must not route through Deeprun Tram instance portal")
@@ -570,7 +569,7 @@ def test_m7_gnomeregan_lift_entrances_and_manifest():
         local D = T.Data
         local spd = { run = 14, swim = 4.72 }
         local function solve(from, to, side)
-            local job = T.Plan(from, to, 0, function() return true end, spd, {}, side)
+            local job = T.Plan(from, to, function() return true end, spd, {}, side)
             while not job.Step(function() return true end) do end
             return job.legs, job.reason
         end
@@ -680,7 +679,7 @@ def test_m8_harvest_footing_terrain_capture_and_valley_of_honor():
         local vos = { c = 1, x = 1629.0, y = -4373.0, z = 31.2 }
         local voh = { c = 1, x = 1951.2, y = -4690.5, z = 25.7 }
         local function plan(a, b)
-            local job = T.Plan(a, b, 0, function() return false end, spd, {}, "Horde")
+            local job = T.Plan(a, b, function() return false end, spd, {}, "Horde")
             while not job.Step(function() return true end) do end
             return job.legs, job.reason
         end
@@ -763,7 +762,7 @@ def test_m9_stability_transports_lifts_ghost_and_reload():
             while not T.Load(landPt.c, landPt.x, landPt.y, hold) do end
             while not T.Load(goalPt.c, goalPt.x, goalPt.y, hold) do end
             -- Phase 1: pre-boarding plan includes expected transit kind
-            local j1 = T.Plan(fromPt, goalPt, 1000, nil, {run=14, swim=4.72}, {}, side)
+            local j1 = T.Plan(fromPt, goalPt, nil, {run=14, swim=4.72}, {}, side)
             while not j1.Step(function() return true end) do end
             assert(j1.legs, "M9 transit " .. name .. " pre-board failed: " .. tostring(j1.reason))
             local sawKind = false
@@ -774,7 +773,7 @@ def test_m9_stability_transports_lifts_ghost_and_reload():
             assert(la, "M9 transit " .. name .. " disembark locate failed")
             local j2 = T.Plan(
                 {c=landPt.c, x=landPt.x, y=landPt.y, z=landPt.z, a=not la.off and la.a or nil, p=not la.off and la.p or nil, dataset=la.dataset},
-                goalPt, 1180, nil, {run=14, swim=4.72}, {}, side)
+                goalPt, nil, {run=14, swim=4.72}, {}, side)
             while not j2.Step(function() return true end) do end
             assert(j2.legs and j2.legs[1].kind == "walk", "M9 transit " .. name .. " post-disembark failed: " .. tostring(j2.reason))
             local cx, cy = T.Steer(j2.legs[1].walk, la, landPt.x, landPt.y)
@@ -795,7 +794,7 @@ def test_m9_ghost_corpse_run(lua=None):
         local jg = T.Plan(
             {c=sw.c, x=sw.x, y=sw.y, z=sw.z},
             {c=ifn.c, x=ifn.x, y=ifn.y, z=ifn.z},
-            1000, function() return true end, {run=14, swim=4.72, ghost=true}, {}, "Alliance",
+            function() return true end, {run=14, swim=4.72, ghost=true}, {}, "Alliance",
             {{name="Hearthstone", cast=10, c=ifn.c, x=ifn.x, y=ifn.y, z=ifn.z}})
         while not jg.Step(function() return true end) do end
         assert(jg.legs, "M9 ghost SW->IF failed: " .. tostring(jg.reason))
@@ -827,7 +826,7 @@ def test_m10_exact_region_field_rfd_nstop_and_determinism():
         local function plan_pair(fromPt, toPt, side, knownFn, sliceMs)
             collectgarbage("collect")
             local t0 = PY_CPU_MS()
-            local job = T.Plan(fromPt, toPt, 1000, knownFn, {run=14, swim=4.72}, {}, side)
+            local job = T.Plan(fromPt, toPt, knownFn, {run=14, swim=4.72}, {}, side)
             local ws = 0
             repeat
                 local s0 = PY_CPU_MS()

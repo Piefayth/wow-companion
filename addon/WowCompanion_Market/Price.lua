@@ -18,7 +18,8 @@
 -- seen (the reads that saw it) and weekdays (those reads by weekday, 1 Sunday: { reads, floor, the
 -- median of their cheapest listings, nil when none listed one }) }, nil with no house;
 -- lines(item, house) -> those facts as WC.Lines rows, the one block every page shows them by.
-local Mk = WC.Market
+local Mk, T = WC.Market, WC.Trade
+local search, searching = Mk.Search, Mk.Searching
 -- one listing with its bonuses: count, buyout, band, bonuses ("" when none)
 local ROW = "([^,;]+),([^,;]+),[^,;]+,?([^;]*)"
 
@@ -123,6 +124,29 @@ local provided
 provided = {
 	letters = function() return WC.Mail.Letters() end,
 	house = resolveHouse,
+	search = search,
+	livePrice = function(item, houseName)
+		local id = idOf(item)
+		local open = id and Mk.Open()
+		if not open or resolveHouse(houseName) ~= open then return nil, nil end
+		local l = T.FreshItem(id)
+		if l then
+			local first = l.rows and l.rows[1]
+			local bidUnits = 0
+			for _, b in ipairs(l.bids or {}) do bidUnits = bidUnits + (b.units or 0) end
+			return {
+				id = id, house = l.house or open,
+				floor = first and first.each or nil,
+				listed = l.total or 0,
+				bidOnly = bidUnits,
+				at = l.at, full = l.full == true,
+			}, "fresh"
+		end
+		if searching(id) then return nil, "searching" end
+		if T.FailedItem(id) then return nil, "failed" end
+		if WC.Held() or T.Pending() or searching() or not T.Ready() then return nil, "held" end
+		return nil, "needed"
+	end,
 	scanAge = function(houseName)
 		local h = resolveHouse(houseName)
 		local latest = h and Mk.Latest(h)

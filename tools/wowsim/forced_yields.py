@@ -67,7 +67,7 @@ def forced_source(path, key, sites):
 
 class YieldSim(WoWSim):
     def _spawn_vm(self):
-        super()._spawn_vm()
+        plan = super()._spawn_vm()
         self.sites = set()
         self.lua.execute("""
             assert(_VERSION=="Lua 5.1")
@@ -88,6 +88,7 @@ class YieldSim(WoWSim):
             end
             coroutine.resume = function(co, ...) return observe(co, resume(co, ...)) end
         """)
+        return plan
 
     def _execute_lua_file(self, path, addon_name, addon_ns):
         key = path.relative_to(self.addon_root).as_posix()

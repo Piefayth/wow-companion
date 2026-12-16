@@ -2,9 +2,11 @@
 //! in `HarvestDB.chunks` is closed and never changed, so each one not copied yet is
 //! written to `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt` (beside, then
 //! renamed over, and read back to check), using the save reader's text representation.
-//! This is the copies' one writer: tools/harvest.py reads them in place of the chunks
-//! tools/harvest_archive.py --prune deleted from the save, and harvest_upload.py sends
-//! their bytes.
+//! This is the copies' one writer. The companion never edits the save:
+//! `tools/harvest_archive.py --prune` takes copied chunks out of it offline with the game
+//! closed, and tools/harvest.py then reads these copies in place of the pruned chunks. With
+//! sharing enabled in `harvest.toml`, `tools/harvest_upload.py` sends unsent copies' bytes for
+//! the selected install.
 
 use crate::savedvars::Lua;
 use std::{
@@ -15,8 +17,7 @@ use std::{
 
 static UPLOADING: AtomicBool = AtomicBool::new(false);
 
-/// Upload any local chunks not yet sent, in a background thread, when a Harvest token
-/// is configured in `harvest.toml`. At most one upload pass runs at a time.
+/// Start at most one background upload pass at a time.
 pub(crate) fn upload_pending() {
     if wow_companion_settings::harvest::token().is_none() {
         return;

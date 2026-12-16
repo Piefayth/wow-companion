@@ -323,7 +323,8 @@ class PageChromeTests(unittest.TestCase):
             assert(#ASKED_LOOKS==0 and not row.ident and not row._mw)
             POSTING = {link=row.e.link, made=9, total=11}
             local post = selling.items(t)[1]
-            assert(post.right=="Posting 9 of 11" and post.rightSample=="Posting 99 of 11")
+            assert(post.right=="Posting 9 of 11" and post.rightSample==row.rightSample)
+            assert(post.rightSample==STYLE_MONEY(2^53-1))
             POSTING = nil
             t:Push(selling)
             assert(#ASKED_LOOKS==1)

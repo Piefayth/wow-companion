@@ -5,8 +5,8 @@ and the arrow; where the player stands (T.Locate) on a deck over the ground; and
 
   1. a cliff (the high ground x > 200, 12 yd over the low): down it one walk (its drop); up it, a walk to the mapped
      edge (the nearest point of the mesh a walk from the start reaches, worked out here over every polygon) and a
-     bearing on; no map, no way; a known flight or a measured ride up it; a ride's stop on another map; the walks'
-     cache keyed by their ends; an unknown timetable or an ineligible service; a jump to the aim first while it is the
+     bearing on; no map, no way; a known flight or a ride up it, the ride's seconds its T.TransportEstimate; a ride's
+     stop on another map; the walks' cache keyed by their ends; an ineligible service; a jump to the aim first while it is the
      faster, the fastest way without it its rival. The arrow: the needle at the edge, its
      words, then the bearing at the edge, for 100 frames of walking past it planning nothing
   2. footing on a deck over the ground: off the mesh, "no mapped footing here"; an ADT not read yet is read in the
@@ -68,7 +68,7 @@ local function place(x, y) return { c = 1, x = x, y = y } end
 local low, high = place(100, 100), place(300, 100)
 local memo, know = {}, false
 function route(a, b, jumps)
-    local j = T.Plan(a, b, 42, function() return know end, { run = 7, swim = 4.72 }, memo, "test", jumps)
+    local j = T.Plan(a, b, function() return know end, { run = 7, swim = 4.72 }, memo, "test", jumps)
     local k = 0
     repeat local done = j.Step(function() k = k + 1 return k % 9 ~= 0 end) until done
     return j.legs
@@ -80,11 +80,11 @@ assert(walk(route(high, low)), "directed drop")
 local hearth = { { name = "Hearthstone", c = 1, x = 180, y = 100, ready = 0, cast = 10 } }
 local walked, jumped = route(low, place(180, 100)), route(low, place(180, 100), hearth)
 assert(walk(walked) and walked.seconds > 10 and jumped[1].kind == "jump" and jumped.seconds == 10 + jumped[2].seconds
-    and jumped.rival == walked.seconds and not jumped.rivalTimed, "a jump's way and its rival")
+    and jumped.rival == walked.seconds, "a jump's way and its rival")
 local near = route(low, place(130, 100), hearth)
 assert(walk(near) and near.seconds < 10 and near.rival == nil, "walking the faster")
 local up = route(low, high)
-assert(#up == 2 and up[2].kind == "bearing" and not up[2].at and up[1].to.x < 204, "disconnected goal")
+assert(#up == 2 and up[2].kind == "bearing" and not up[2].seconds and up[1].to.x < 204, "disconnected goal")
 assert(math.abs(up[1].to.x - EDGE_X) < 1e-6 and math.abs(up[1].to.y - EDGE_Y) < 1e-6, "the mapped edge not the nearest reachable point")
 assert(not route(low, { c = 99, x = 100, y = 100 }))
 local function p(x) return { x = x, y = 100, z = x < 204 and 0 or 12, c = 1, wait = 2 } end
@@ -95,12 +95,12 @@ local fly = route(low, high)
 assert(#fly == 3 and fly[2].kind == "flight" and fly[3].to.x == high.x)
 know = false
 local tr = { stops = { p(110), p(290) } }
+tr.stops[1].nextYards, tr.stops[2].nextYards = 180, 180
 T.Data.transports = { [12] = tr }
-assert(route(low, high)[2].kind == "bearing", "unmeasured ride")
+assert(route(low, high)[2].kind == "bearing", "a ride with no docks")
 tr.docks, tr.side = tr.stops, "test"
-tr.times = { period = 60, phase = 0, leave = { 20, 40 } }
 local ride = route(low, high)
-assert(#ride == 3 and ride[2].kind == "ride" and ride[3].to.x == high.x)
+assert(#ride == 3 and ride[2].kind == "ride" and ride[2].seconds == T.TransportEstimate(12, 1, 2) and ride[3].to.x == high.x)
 -- identical component numbers on another map must not make a route by themselves
 T.Maps[0] = T.Maps[1]
 local far = { c = 0, x = 300, y = 100 }
@@ -113,9 +113,6 @@ local again = route(low, far2)
 local path = again[#again].path
 assert(path[#path].x == far2.x and path[#path].y == far2.y, "walk cache does not alias a different destination")
 tr.stops[2].c = 1
-tr.times = nil
-local un = route(low, high)
-assert(un[2].kind == "ride" and un[1].at and not un[2].at and not un[3].at and un[3].seconds, "unknown ride keeps actual walks only")
 tr.side = "other"
 assert(route(low, high)[2].kind == "bearing", "ineligible service")
 T.Data.nodes, T.Data.transports = {}, {}
@@ -233,7 +230,7 @@ def shipped():
             lua.execute(file.read_bytes())
         return True
     T = lua.globals().WC.Travel
-    T.Game = lua.table(AddOnExists=lambda name: (root / name).is_dir(), LoadAddOn=load,
+    T.Game = lua.table(CanLoad=lambda name: (root / name).is_dir(), LoadAddOn=load,
                        Inflate=lambda s: zlib.decompress(base64.b64decode(s.encode("latin1"))).decode("latin1"))
     known = {22, 23, 25, 29, 30, 38, 40, 42, 44, 48, 53, 55, 58, 61, 69, 72, 77, 79, 80, 559, 3242}
     finish = lua.eval("function(j) while not j.Step(function() return true end) do end; return j.legs end")
@@ -249,7 +246,7 @@ def shipped():
         local p = {c=1,x=x,y=y,z=z,ze=ze}
         local q = {c=1,x=x+5,y=y}
         for _,pair in ipairs({{p,q},{q,p}}) do
-            local l=assert(finish(T.Plan(pair[1],pair[2],0,nil,{run=11.2,swim=4.72},{},"Horde")))
+            local l=assert(finish(T.Plan(pair[1],pair[2],nil,{run=11.2,swim=4.72},{},"Horde")))
             local w=l[1].walk
             assert(w and w.endpoint.x==pair[2].x and w.endpoint.y==pair[2].y)
         end
@@ -261,7 +258,7 @@ def shipped():
     ]:
         start = lua.table(c=1, x=x, y=y, z=z, ze=ze)
         goal = lua.table(c=1, x=-415.94152832031, y=-4928.787109375)
-        job = T.Plan(start, goal, 0, known.__contains__, lua.table(run=run,swim=swim), lua.table(), "Horde")
+        job = T.Plan(start, goal, known.__contains__, lua.table(run=run,swim=swim), lua.table(), "Horde")
         legs = finish(job)
         at = T.Locate(1,x,y,z,None,ze)
         check("3 Silithus %.1f, %.1f to Durotar: %s" % (x,y,job.reason or "route"),
@@ -276,14 +273,14 @@ def shipped():
         local pin = {c=1,x=x,y=y}
         local roof = {c=1,x=x,y=y,z=17.48668}
         local function plan(from,to,jumps)
-            local j = T.Plan(from,to,0,known,{run=7,swim=4.72},cache,"Horde",jumps)
+            local j = T.Plan(from,to,known,{run=7,swim=4.72},cache,"Horde",jumps)
             return finish(j),j.reason
         end
         local legs,why = plan(start,pin)
         assert(legs,tostring(why))
         local last = legs[#legs]
         assert(last.kind=="walk" and last.walk.endpoint.p==2257 and last.walk.endpoint.a==2919)
-        assert(last.to.x==x and last.to.y==y and last.at and not pin.a and not pin.z)
+        assert(last.to.x==x and last.to.y==y and last.seconds and not pin.a and not pin.z)
         local at,reason = T.Locate(1,x,y)
         assert(not at and reason=="floors")
         assert(not T.Arrived(legs,T.Locate(1,x,y,roof.z)))
@@ -307,7 +304,7 @@ def shipped():
         goal = lua.table(c=1, x=x, y=y)
 
         def plan():
-            return T.Plan(origin, goal, 0, known.__contains__, speed, lua.table(), "Horde")
+            return T.Plan(origin, goal, known.__contains__, speed, lua.table(), "Horde")
 
         if org:
             bare = finish(plan())
@@ -324,7 +321,7 @@ def shipped():
               (kinds == ["walk", "flight", "walk"] and legs[2].node == 23 if org else end.kind in ("walk", "bearing")))
     speed = lua.table(run=11.199999809265, swim=4.7222218513489)
     # Start on the upper contact, above the lower passage at -3.
-    job = T.Plan(lua.table(c=1, x=1650.4, y=-4417, z=19), lua.table(c=0, x=-14270.037, y=491.515), 0, known.__contains__, speed, lua.table(), "Horde")
+    job = T.Plan(lua.table(c=1, x=1650.4, y=-4417, z=19), lua.table(c=0, x=-14270.037, y=491.515), known.__contains__, speed, lua.table(), "Horde")
     legs = finish(job)
     kinds = [legs[i].kind for i in range(1, len(legs) + 1)] if legs else []
     check("3 errand 808's crossing: %s" % kinds, bool(legs) and "ride" in kinds and kinds[0] == "walk" and
@@ -336,7 +333,7 @@ def shipped():
         while not T.Load(1, x, y, held) do end
         local at = T.Locate(1, x, y, 18.5)
         if not at or at.p ~= 1891 then return "no floor 1891 there" end
-        local job = T.Plan({ c = 1, x = x, y = y, a = at.a, p = at.p, dataset = at.dataset }, { c = 1, x = -415.94, y = -4928.79 }, 0, known,
+        local job = T.Plan({ c = 1, x = x, y = y, a = at.a, p = at.p, dataset = at.dataset }, { c = 1, x = -415.94, y = -4928.79 }, known,
             { run = 7, swim = 4.72 }, {}, "Horde")
         while not job.Step(function() return true end) do end
         local l = job.legs and job.legs[1]

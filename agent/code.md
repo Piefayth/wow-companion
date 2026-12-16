@@ -137,9 +137,9 @@ spike points, and prove a fix with `WC.Perf.Bench(fn, n)` before and after.
 Build only in a developer checkout. Read the guarded Cargo command in the checkout's
 `CLAUDE.md` before building. Use `wc-dev cargo` (`crates/wc-dev/target/release/wc-dev.exe`)
 for every invocation. Never invoke Cargo directly. If `wc-dev` is missing, build it with
-`./crates/wc-dev/bootstrap.ps1` or skip builds and report that limitation (the packaged app omits it).
+`./crates/wc-dev/bootstrap.ps1` or skip builds and report that limitation.
 In worktrees append `test -j 2 --no-default-features`. In the main checkout append
-`build` (set `CUDAARCHS` for CUDA) or, for an authorized install from a clean commit,
+`build` (set `CMAKE_CUDA_ARCHITECTURES` for CUDA) or, for an authorized install from a clean commit,
 `run -- install <AddOns>`.
 Reload the UI, or restart the game for new folders. To switch the running companion to the
 new build, run `target/debug/wow-companion.exe restart`. It moves within seconds, even
@@ -152,7 +152,7 @@ at the watcher's next start. When you build something other agents should call, 
 
 ## Subagents & Handoff Contract
 Use foreground helpers for read-only exploration and independent diff verification. Await them.
-Give each writer a dedicated branch and worktree under `S:\wc-worktrees\<slot>-<slug>`, never `C:`.
+Give each writer a dedicated branch and worktree (where the profile says worktrees go).
 Assign disjoint files. Keep `player/` untouched in worktrees. Coordinate a single guarded build runner.
 Never install uncommitted changes. Coordinate live installs with the owner.
 Hand off the branch, HEAD and base SHAs, and absolute worktree path.

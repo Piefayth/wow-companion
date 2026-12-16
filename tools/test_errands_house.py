@@ -216,9 +216,14 @@ do
 	assert(confirm.words:find("^Post anyway"))
 	confirm.fn()
 	assert(CONFIRMED[2] == 2 and CONFIRMED[3] == 1 and CONFIRMED[4] == 50 and CONFIRMED[5] == 100)
+	local sent = assert(POSTS.post)
+	OPEN = nil
 	POSTS.Event("AUCTION_HOUSE_CLOSED")
-	assert(POSTS.post and POSTS.post.unresolved)
+	Market.queue.Event("AUCTION_HOUSE_CLOSED")
+	assert(POSTS.post == sent and sent.state == "confirmed" and Market.queue.Out("press") == sent)
 	POSTS.Event("AUCTION_HOUSE_AUCTION_CREATED", 2)
+	assert(not POSTS.post and POSTS.last == sent and sent.how == "created" and not Market.queue.Busy())
+	OPEN = "Horde"
 	c.count = 4
 	c.bid, KIND[2318] = nil, nil
 end
@@ -361,7 +366,7 @@ def main():
                 "GetBindingAction = GetBindingAction or function() return '' end "
                 "SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end "
                 "SecureHandlerWrapScript = SecureHandlerWrapScript or function() end "
-                "WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE } "
+                "WINDOW:SetAttribute('tab', 2) WINDOW.pages = { [2] = PAGE } "
                 "WC.WindowStore = { Window = function() return WINDOW end, Built = function() return WINDOW end, Panel = function() return nil end, PanelProvider = function() return nil end } "
                 "WC.Drawer = { Open = function() return false end, Close = function() end, CancelHold = function() end } "
                 "WC.Companion.window = function() return WINDOW end "

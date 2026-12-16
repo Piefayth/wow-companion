@@ -1,12 +1,13 @@
-"""Source checks for the always-loaded prompt, on-demand getter list and developer commands."""
+"""Hold the agents' prompts and getter list to their limits and guard build commands in living Markdown."""
 from pathlib import Path
 import re
-import subprocess
+import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from living import ROOT, living
+
 LIMITS = {"rules.md": 22872, "think.md": 3565, "dev-load.md": 1212}
-DOCS = ("CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/review.md", "docs/game-code-rules.md")
 ESTIMATE = re.compile(r"[\x7e\uff5e][ \t]*(?=[+-]?(?:[0-9]|[.][0-9]))")
 GUARDED = re.compile(r"(?<![\w.-])wc-dev(?:\.exe)?[ \t]+cargo\b")
 CARGO = re.compile(r"(?i)(?<![\w.-])cargo(?:\.exe|\.py)?(?![\w.-])")
@@ -67,17 +68,16 @@ def mutations(registry):
 
 
 def main():
-    files = subprocess.check_output(["git", "ls-files", "-z", "--", "agent/*.md"], cwd=ROOT)
-    paths = files.decode().rstrip("\0").split("\0")
-    assert {"agent/" + name for name in (*LIMITS, "code.md")} <= set(paths)
+    docs = living("ls-files", "-z", "--", "*.md")
+    assert {"agent/" + name for name in (*LIMITS, "code.md")} <= docs
     source = (ROOT / "src/mcp/live.rs").read_text(encoding="utf-8")
     literal, = re.findall(r'const GETTERS: &str = "([^"]+)";', source)
     names = literal.replace("\\\n", "").split()
     assert len(names) == len(set(names)) == 58
-    for path in (*paths, *DOCS):
+    for path in sorted(docs):
         check(ROOT / path, set(names))
     mutations(set(names))
-    print(f"{len(paths)} agent documents, {len(DOCS)} developer documents, 58 getters and negative cases passed")
+    print(f"{len(docs)} documents, 58 getters and negative cases passed")
 
 
 if __name__ == "__main__":

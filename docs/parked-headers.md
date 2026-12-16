@@ -1,46 +1,35 @@
 # Parked: header facts for files other agents were editing
 
 CLAUDE.md was cut to rules and an index on 2026-12-05 (player/research/code-review-structure-2026-12-05.md,
-item 1): each part's facts moved into its entry file's header. These files were being edited by other
-agents that day, so their facts could not be moved: below is CLAUDE.md's text about them, verbatim. The
-next change to each file moves what its header lacks into it and deletes that part here; this file is
-deleted when it is empty. Where the code says otherwise, the code is right.
+item 1). These notes are for files other agents were editing that day. On the next change to each
+file, check the notes against the code, move any missing facts into the header and delete the
+corresponding notes. Delete this file when it is empty.
 
 - `addon/WowCompanion/Style.lua`
 - `addon/WowCompanion_Market/*`, `addon/WowCompanion_Bags/*`, `addon/WowCompanion_Counter/*` (the Counter tab)
-- `addon/Harvest_Checklist/BookTab.lua`, `addon/Harvest_Checklist/Places.lua`
+- `addon/WowCompanion_Compendium/BookTab.lua`, `addon/Harvest_Checklist/Places.lua`
 
 ## Style.lua
 
     `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; the tool pages' three sizes of words, `Style.FONT` (title, row, caption: nothing smaller); `List`, each run of rows in its container (`Container`: the lighter stone in a one-pixel bronze frame), the chosen one lit (`Lamp`: Blizzard's selection light in our bronze, never paint; its name gold), a field to type in sunk in a pixel line (`Field`), every icon through `Icon` (a picture cropped of its baked bevel, in a pixel line at a row's size and the bark rim from 32 up; a glyph whole; one set never both, `IconKind`), an entry's `label` over a run of them (small gold capitals on a thin vine, the rows under it set in); **a list of any length is whole**: `list:Lay` lays its entries as numbers (each height from its words on a probe, kept on the entry), what the view reaches at once and the rest a slice a frame after, and frames are made only for the rows within a view of the view (`list:View`, a pool; `list.painted`, `list:RowOf`), as the Compendium's `UI.slots` does; `list:Pick(keys, key)`, **one cursor**: a chosen row that leaves gives the choice to the row now at its position, which is lit, the only row lit; the page is one stop for Blizzard's pointer, so the lit row is the only cursor and cross only ever presses it (the Auction critique, 2026-12-04: a cancel then a cross cancelled another auction; `tools/test_auction_counter.py`); every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `Chips`, `Button`. **Every stop in a list is one of the list's things, and a press never changes the list in place** (the player, 2026-12-04: "forcing it into the existing list box because it's a list"; player/research/grouped-lists-review-2026-12-04.md): a group is never a row, no heading the cursor lands on, nothing that opens or closes. Ask what the group is to the player: a set they pick one of is a level (cross in, circle back: the Compendium's stack of places, Nav.lua) or, few and fixed, a view (`Style.Chips`, a list's filter strip, left and right); a property of rows they read through is their order and a label between runs (an entry's `label`, never a stop); a part of one thing is a section of its page (a Compendium thing's sections). A tree only where the game's own screen for that data is one, built as Blizzard's is. A new shape is a new part in Style.lua first, agreed, never an improvisation inside a tab (the Loot tab's folds spread to the Compendium by citation); `tools/test_checklist_window.py` presses every row of the Compendium's lists and fails a press that changes the rows under the same head),
 
-## Market and Bags (the Extras bullet)
+## Market, Bags and Counter
 
-  - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Market:
-    `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
-    `BagSwap.lua`, `MakeRoom.lua`),
-    `WowCompanion_Counter` (needs Window and Market: `AuctionPost.lua` which of the bags to post (posted through
-    `WC.Trade`), `AuctionLength.lua`; the Counter tab, rebuilt from its design without adapting the old page (player/research/window-information-design-2026-12-04.md section 3, ah-browse-buy-design-2026-12-04.md; the player, 2026-12-04: designers and builders who start from the old code polish its shapes; the old tab deleted): the Counter is `AuctionCounter.lua`'s header; Buy is `AuctionBuying.lua`'s header; its rules `AuctionBuy.lua` (pure); every place on Core's tool page (`ToolPage.lua`, below) (`python -I tools/test_auction_counter.py` walks the design's jobs)),
-    `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
-    `WowCompanion_Market` (`Market.lua` every replicate scan and the price
-    history, `WC.Market`; a scan is the player's press, Scan on the Counter tab's Counter
-    (`WCMarketScan`, `WC.Market.Scan`: one in 15 minutes across the account, the server's; Market
-    reads only the scans it asks for, never a hook on the game's API); `Price.lua` the one price
-    source of ours, the `price` capability from the house's newest read (the game's scans and
-    Blizzard's hourly data), held by `python -I tools/test_market_price.py`;
-    `PostModel.lua` the one post path (`WC.Trade.Post`, inside a press, its one way in: Blizzard's sell-frame
-    checks, sent once and outstanding until the house answers or closes, every step recorded),
-    pure, tested by `python tools/test_post.py`;
-    `PurchaseModel.lua` the one purchase path, its twin (one purchase open, forward only: asking or looking,
-    priced, sent, ended; a press never sent twice nor past the gold; a held quote let go at circle, the page
-    left or its time out, cancelled at the house; every step a `buy` record), pure, tested by
-    `python -I tools/test_purchase.py`; `MailModel.lua` what the mail holds of the house's (the mailbox's own
-    while it is open, else the record's as of its last opening; `WC.Mail.Waiting`), tested by
-    `python -I tools/test_mailbox.py`;
-    `Stats.lua`; its prices are read
-    on the Compendium's item pages (Price: now, usual, leaving a day; History, the Chart level) and its Market list
-    (Yours, Most sold, Under and Over usual, All), drawn by Core's `Chart.lua` (`WC.Chart`, `python -I tools/test_chart.py`);
-    `AuctionSearch.lua` the player's last search, `WCAHResults`).
+  - In `WowCompanion_Bags`, `BagsEvaluate.lua` gives a verdict per item. Simple Controller
+    Bags uses these verdicts as sections. See also `BagSwap.lua` and `MakeRoom.lua`.
+  - In `WowCompanion_Counter`, `AuctionPost.lua` selects eligible stacks and calls
+    `WC.Trade.Post`. `AuctionLength.lua` sets the duration. See the headers of `AuctionCounter.lua`
+    and `AuctionBuying.lua` and the buying rules in `AuctionBuy.lua`. The Counter tab uses
+    `addon/WowCompanion_ToolPage/ToolPage.lua`. `tools/test_auction_counter.py`
+    exercises the December 4 design (player/research/window-information-design-2026-12-04.md
+    section 3, ah-browse-buy-design-2026-12-04.md).
+  - In `WowCompanion_Market`, `Market.lua` reads only scans it requests. The player starts
+    a scan from Counter. The server allows one per account every 15 minutes. `Price.lua`
+    uses those scans and Blizzard's hourly snapshots (`tools/test_market_price.py`).
+    `Trade.lua` records the steps of posts (`PostModel.lua`, `tools/test_post.py`) and
+    purchases (`PurchaseModel.lua`, `tools/test_purchase.py`). `AuctionSearch.lua` exposes
+    the player's last search through `WCAHResults`.
+  - Core's `Chart.lua` draws price history. `tools/test_chart.py` checks `WC.ChartLayout`.
 
 ## Places.lua, the Compendium tab (BookTab.lua), and what they draw
 
@@ -83,7 +72,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     Wowhead that discovers by itself and guides to its gaps; its navigation designed without reading this code,
     player/research/compendium-navigation-design-2026-12-04.md, the player: "go ahead w the design as long as we can
     revert if big miss": the tag `pre-compendium-nav` is the state before it): what Harvest saw and what the game says
-    of a thing, nothing of a database. **Places one at a time, a stack** (Core's `Nav.lua`, `WC.Nav`, pure, `python -I tools/test_nav.py`):
+    of a thing, nothing of a database. **Places one at a time, a stack** (Core's `Nav.lua`, `WC.Nav`, pure, `tools/test_nav.py`):
     Home at the bottom, cross on a row pushes the place it names, circle pops one, nothing else changes depth; a place
     already on the stack pops back to it; the trail along the top is the stack's names (the middle folded into "N
     more", never an ellipsis), circle's word in the foot names the place behind ("Close" at Home), each entry keeps its
@@ -169,29 +158,25 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     the readers), the last search's rows shown whole until then, the first 100 kept in a bounded heap as they are
     scored (a first letter's 1,232 matches were 41 ms in one frame), the hits shown and drawn in a frame after the
     scoring's last; the box living while its row is on screen. The Map's fog is laid over the view at once
-    and its margin a slice a frame after (`UI.fogMore`). `Book.lua`'s pure fold, `python -I tools/test_book.py`; full-addon
-    scenarios in `tools/test_wowsim_e2e.py` (every list in the
-    order its words say, every entry reachable, no draw for a record that changes no row, frames under 8 ms at a
-    player's pace, the preview framing its thing, every creature a window placed a spot, a thing's page under 8 ms).
-    The solver against ground truth: `python -I tools/sim_places.py [seed] [minutes]` (a simulated city walk, sensed only as
-    measured, written by Harvest's Model.lua and folded as the game folds it: each creature's true places while seen and
-    over its lives in the drawn ground, the ground drawn over the ground stood on; `tools/test_sim_places.py` runs the
-    seeds it once got wrong and fails unless every creature's true places are all drawn).
+    and its margin a slice a frame after (`UI.fogMore`).
+    `tools/test_book.py` checks how `Book.lua` turns journal records into entries.
+    `tools/test_wowsim_e2e.py` visits Compendium pages and switches between mouse and controller.
+    `tools/sim_places.py` compares the solver's results with known positions on a simulated city walk.
+    `tools/test_sim_places.py` checks coverage for stationary creatures and reports it for moving ones.
     **Every read of another addon is `Sources.lua`'s** (the walking maps, through WowCompanion_Travel's reader, and `S.EGLink`, `S.DropTables`, below; the test holds every other file to it). **The Compendium is the companion's source of places** (`Provide.lua`, the player, 2026-12-05): the `itemSource` capability (`npc`, `object`: its places; `sources`: every shop a read of ours or theirs holds an item, every creature whose corpses held it; `npcName`) and nav's `nearest` (its needs, the player's continent first) and `find`, so Errands, Loot's names and the agents read what Harvest and other players recorded, a creature's place asked of the solver in the background (`C.BookWarm`).
-    **The walking maps are ours** (docs/proposals/navmesh.md), a Recast navigation mesh baked offline from the game
-    client's own files by `tools/nav/` (`casc.py` reads the client's local storage, `geometry.py` terrain, holes, liquids,
-    buildings and doodads' collision, `bake.py` feeds them to `rcbake.cpp` (upstream Recast, vendored, with our sunk
-    ground, step-over and drops) per ADT, `mesh.py` joins the ADTs (seams, drops' landings, walk components and their
-    reach from `TaxiNodes`' flight and transport nodes), `pack.py` the data addons; `bake.py <map>`, `pack.py <map>`,
-    about 20 minutes a continent, cached in the checkout's `target/nav/`; Polestar's maps are never an input; `python tools/guard.py tools/test_walkmaps.py`). Each continent is
+    **The walking maps are ours** (`docs/proposals/navmesh.md`). `tools/nav/casc.py` reads the game client's
+    files. Polestar's maps are never an input. `tools/nav/geometry.py` extracts terrain and collision data.
+    `tools/nav/bake.py` feeds each ADT to Recast (`tools/nav/rcbake.cpp`) and caches the mesh in `target/nav/`.
+    `tools/nav/mesh.py` joins the tiles and `tools/nav/pack.py` writes the data addons.
+    `tools/test_walkmaps.py` checks the mesh and its Lua reader. Each continent is
     load-on-demand data addons in the WowCompanion group needing WowCompanion_Travel: `WowCompanion_Walk<map>` (its
     components' reach, the drops between them, which part holds each ADT) and `WowCompanion_Walk<map>_<n>` (the ADTs'
-    polygons, about 2 MB each). Travel's `Walk.lua` loads the map's addon when the map is first asked about and a part
+    polygons). Travel's `Walk.lua` loads the map's addon when the map is first asked about and a part
     when an ADT in it is, in a fight too (Walk.lua's header); `Sources.lua` reads an ADT's cells in slices (`S.Ground`, the last 4 kept: a
     cell holds a polygon where the polygon holds one of its 4 x 4 sample points) and seeds the reach from the player's
     walked points (`S.Reach`: a point seeds the component of the polygons its height allows, nothing where they are
     more than one), a walk over components and drops, not cells; an instance map with no maps (instances) is every
-    cell ground, and an ADT that cannot be told (a part that would not load) is ground too. **Other players' records are claims beside Harvest's, never folded into them** (the player, 2026-12-04: "integrate them, though the compendium still should distinguish between seen/unseen, even if subtly"): `Compendium_EGLink`, a data addon of our own in the WowCompanion group (install lays it down; loaded at login, 2.6 MB, read in 31 ms in Lua 5.1), holds EG Link's Forever data (Efficient Games, CC BY 4.0, credited in its `LICENSE-DATA.txt` and the Compendium's Credits page), made by `python -I tools/data/eglink_pack.py` (`tools/data/eglink.py` fetches the source at a pinned commit, cached in `%LOCALAPPDATA%\wow-companion\data\`; every build combined as EG Link combines contributions: facts the newest, counts added, positions unions), one string a record, parsed when first asked (`Claims.lua`). Beside it `Compendium_DropTables` (in the group, 651 KB, read in 9 ms in Lua 5.1), Forever Drop Tables' shared drop counts (valcheffnet/DropTables at a pinned commit, CC BY-SA 4.0, so the pack is CC BY-SA 4.0 too: its `LICENSE-DATA.txt` carries their credit and the notices of what they import), made by `python -I tools/data/droptables_pack.py`: each mob's kills, corpses, drops, coin, skinning, the cells of its 50 x 50 grid it was killed in, and how many of its corpses were counted on the Forever beta (Blackthornes Farmer's import; the merged counts never say which drops were); never its names (a mob no player named takes QuestieDB's, untold). `Cl.Npc` carries its counts as `drops`, a creature only it counted is an unseen entry placed in its cells (each on the zone the game puts at a continent's cell), and its pages and an item's show them under "(Drop Tables)" labels, its own source rows saying the beta's share, never summed with EG Link's. `Book.lua`'s `B.Claim` keeps a thing's claims beside its entry (`e.claims`) and makes one Harvest never recorded `unseen` (its maps the claims'; a record of ours makes it seen and its maps ours alone); its kind, services and quests count its claims, its one gap is a visit (none for a creature or an object: To do never floods with every mob others killed), `B.Claimed` says a fact of theirs (a need answered by it, as Repair's). The tab folds them a slice a frame once the journal is read; an unseen thing's row is a little greyer with its icon fainter, its pins fainter, its place theirs (`FX.claimPlace`: spots within a window's reach of where they stood at it, drawn fainter; else the ground within 42.3 yd of where it died, `G.Discs`, which answers how far and whether inside, drawn as faint dots where its killers stood, never a traced shape: a hundred discs' edge made each frame of the map's ease 15 ms); the search holds no creature or object only others saw (thousands: each letter's list was 52 ms), its rows made for its first 100 hits in its order (`FX.SHOWN`); a page shows theirs under "(others)" labels (services and quests ours lack, their shop or lessons, each ware confirmed or not by a whole read of ours, what its windows gave them by each way, `Cl.LootOf`'s keys of it, a group's corpses, its quest's drops and each gathering, skinning or opening spell's apart (a creature's, an object's, a container item's), beside ours, never a rate confirmed) and a Source section last (the build, how many players' files, the file's link at the commit). A quest's page has
+    cell ground, and an ADT that cannot be told (a part that would not load) is ground too. **Other players' records are claims beside Harvest's, never folded into them** (the player, 2026-12-04: "integrate them, though the compendium still should distinguish between seen/unseen, even if subtly"): `Compendium_EGLink`, a data addon of our own in the WowCompanion group (install lays it down; loaded at login, 2.6 MB, read in 31 ms in Lua 5.1), holds EG Link's Forever data (Efficient Games, CC BY 4.0, credited in its `LICENSE-DATA.txt` and the Compendium's Credits page), made by `tools/data/eglink_pack.py` (`tools/data/eglink.py` fetches the source at a pinned commit, cached in `%LOCALAPPDATA%\wow-companion\data\`; every build combined as EG Link combines contributions: facts the newest, counts added, positions unions), one string a record, parsed when first asked (`Claims.lua`). Beside it `Compendium_DropTables` (in the group, 651 KB, read in 9 ms in Lua 5.1), Forever Drop Tables' shared drop counts (valcheffnet/DropTables at a pinned commit, CC BY-SA 4.0, so the pack is CC BY-SA 4.0 too: its `LICENSE-DATA.txt` carries their credit and the notices of what they import), made by `tools/data/droptables_pack.py`: each mob's kills, corpses, drops, coin, skinning, the cells of its 50 x 50 grid it was killed in, and how many of its corpses were counted on the Forever beta (Blackthornes Farmer's import; the merged counts never say which drops were); never its names (a mob no player named takes QuestieDB's, untold). `Cl.Npc` carries its counts as `drops`, a creature only it counted is an unseen entry placed in its cells (each on the zone the game puts at a continent's cell), and its pages and an item's show them under "(Drop Tables)" labels, its own source rows saying the beta's share, never summed with EG Link's. `Book.lua`'s `B.Claim` keeps a thing's claims beside its entry (`e.claims`) and makes one Harvest never recorded `unseen` (its maps the claims'; a record of ours makes it seen and its maps ours alone); its kind, services and quests count its claims, its one gap is a visit (none for a creature or an object: To do never floods with every mob others killed), `B.Claimed` says a fact of theirs (a need answered by it, as Repair's). The tab folds them a slice a frame once the journal is read; an unseen thing's row is a little greyer with its icon fainter, its pins fainter, its place theirs (`FX.claimPlace`: spots within a window's reach of where they stood at it, drawn fainter; else the ground within 42.3 yd of where it died, `G.Discs`, which answers how far and whether inside, drawn as faint dots where its killers stood, never a traced shape: a hundred discs' edge made each frame of the map's ease 15 ms); the search holds no creature or object only others saw (thousands: each letter's list was 52 ms), its rows made for its first 100 hits in its order (`FX.SHOWN`); a page shows theirs under "(others)" labels (services and quests ours lack, their shop or lessons, each ware confirmed or not by a whole read of ours, what its windows gave them by each way, `Cl.LootOf`'s keys of it, a group's corpses, its quest's drops and each gathering, skinning or opening spell's apart (a creature's, an object's, a container item's), beside ours, never a rate confirmed) and a Source section last (the build, how many players' files, the file's link at the commit). A quest's page has
     theirs too (its levels, the quests before and after it, what it asks and gives, who gives and takes it), an item's
     who sells it and each way it came with its sample ("2 of 5 looted"), a flight master's where they flew from its
     node (cost and time); a thing we saw keeps faint marks where they saw it on its map, never one of its places. **Every read of the game is `Game.lua`'s** (`HarvestChecklist.Game`, as

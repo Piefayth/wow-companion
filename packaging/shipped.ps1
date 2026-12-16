@@ -107,7 +107,7 @@ function Get-ShippedFiles([string] $Root) {
     foreach ($listed in $Docs + $Tools + $RootFiles + @($ProfileTemplate)) {
         if ($listed -notin $tracked) { throw "$listed is listed to ship but git does not track it" }
     }
-    foreach ($file in $tracked) {
+    $files = foreach ($file in $tracked) {
         if ($file -match '^addon/WowCompanion_Link/Stream/') { continue }
         $include = ($file -match '^addon/([^/]+)/' -and $Matches[1] -in $addons) -or
                    ($file -match '^(agent|integrations|src|crates)/') -or
@@ -117,7 +117,21 @@ function Get-ShippedFiles([string] $Root) {
         if (-not $include) { continue }
         [pscustomobject]@{ From = $file; To = $file }
     }
-    # only the template: unzipping an update over an install must not overwrite the
-    # profile the agent keeps (the companion makes profile.md from it when missing)
-    [pscustomobject]@{ From = $ProfileTemplate; To = "player/profile.template.md" }
+    # Unzipping an update must preserve the player's profile.
+    $files += [pscustomobject]@{ From = $ProfileTemplate; To = "player/profile.template.md" }
+
+    $readme = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $Root "README.md")
+    Assert-ReadmeLinks $readme $files.To
+    $files
+}
+
+# Check inline links and reference definitions against destinations in the extracted zip.
+function Assert-ReadmeLinks([string] $Readme, [string[]] $Destinations) {
+    $links = '(?m)(?:\]\(|^[ \t]*\[[^\]\r\n]+\]:)\s*(?:<(?<url>[^>\r\n]+)>|(?<url>[^\s)]+))'
+    foreach ($link in [regex]::Matches($Readme, $links)) {
+        $url = $link.Groups['url'].Value
+        if ($url -match '^(https?://|#)') { continue }
+        $path = [uri]::UnescapeDataString(($url -split '[?#]', 2)[0]) -replace '^\./', ''
+        if ($path -cnotin $Destinations) { throw "README.md links to missing release file $path" }
+    }
 }

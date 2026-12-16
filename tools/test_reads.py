@@ -147,9 +147,92 @@ def bid_scenarios():
     check("bids: asked with the house closed, told so, nothing sent", "closed" in list(S.bidsEnded.values())[-1] and not violations(S))
     check("bids: away, the list as last read at the player's house", S.bidsRead().rows[1].auctionID == 501)
 
+    for end in ("error", "deadline", "unsent"):
+        lua, S = fresh_world()
+        S.bids(lua.table())
+        S.bids(lua.table(501))
+        S.bidList(lua.table())
+        if end == "unsent":
+            S.event("BIDS_UPDATED")  # throttle still closed
+        else:
+            S.answer("BIDS_UPDATED")
+        assert S.publishedFull is False and not S.bidsRead().full
+        if end == "deadline":
+            S.tick(lua.globals().WC.ReadModel.ANSWER)
+            assert S.out() is not None
+        elif end == "unsent":
+            S.tick(lua.globals().WC.ReadModel.WAIT)
+            assert S.out() is None
+        else:
+            S.answer("AUCTION_HOUSE_SHOW_ERROR")
+            assert S.out() is None
+        assert S.publishedFull is True and S.bidsRead().full and len(S.bidsRead().rows) == 0, end
+        assert list(S.sent.values()) == ["AH_BIDS", "AH_BIDS"]
+        assert len(S.bidsEnded) == 2
+        if end == "deadline":
+            S.answer("AUCTION_HOUSE_SHOW_ERROR")
+            assert S.out() is None and len(S.bidsEnded) == 2 and len(S.sent) == 2
+
+    lua, S = fresh_world()
+    S.event("BIDS_UPDATED")
+    S.bids(lua.table())
+    S.bids(lua.table())
+    S.answer("AUCTION_HOUSE_SHOW_ERROR")
+    assert not S.bidsRead().full and len(S.sent) == 1
+    S.answer("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+    assert S.publishedFull is True and len(S.sent) == 2
+
+
+def broken_replies():
+    for reader, event in (("GetCommoditySearchResultInfo", "COMMODITY_SEARCH_RESULTS_UPDATED"),
+                          ("GetItemSearchResultInfo", "ITEM_SEARCH_RESULTS_UPDATED")):
+        lua, S = fresh_world()
+        if reader.startswith("GetCommodity"):
+            S.commodity(20, lua.table(lua.table(150, 2)), True)
+            key = 20
+        else:
+            S.listings(20, lua.table(lua.table(150)), True)
+            key = lua.table(itemID=20)
+        first, joined, next_item = S.look(20), S.look(20), S.look(21)
+        original = S.ah[reader]
+        S.ah[reader] = lua.eval('function() error("unreadable row") end')
+        S.answer(event, key)
+        assert not S.m.Looking(20) and S.m.Fresh(20) is None and S.m.Listed(1) is None
+        assert S.lastQuery() == ("SendSearchQuery", 21)
+        for n in (first, joined):
+            assert S.ended[n].times == 1 and "unreadable row" in S.ended[n].text and not S.ended[n].look
+        retry = S.look(20)
+        S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 21)
+        assert S.ended[next_item].times == 1 and S.lastQuery() == ("SendSearchQuery", 20)
+        S.ah[reader] = original
+        S.answer(event, key)
+        S.tick(100)
+        assert S.m.Fresh(20, 100).full and S.ended[retry].look.rows[1].each == 150
+        assert not S.m.Looking() and S.out() is None and all(e.times == 1 for e in S.ended.values())
+
+    lua, S = fresh_world()
+    answers = []
+    S.read(lua.table(11970), answers.append)
+    S.read(lua.table(11970), answers.append)
+    S.bids(lua.table())
+    S.ah.GetBrowseResults = lua.eval('function() error("broken browse") end')
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert not S.m.LookingItem(11970) and len(answers) == 2 and all("broken browse" in a for a in answers)
+    assert S.lastQuery()[0] == "QueryBids"
+    S.answer("BIDS_UPDATED")
+    S.bids(lua.table())
+    S.look(21)
+    S.ah.GetNumBids = lua.eval('function() error("broken bids") end')
+    S.answer("BIDS_UPDATED")
+    assert S.publishedFull and S.bidsRead().full and S.lastQuery() == ("SendSearchQuery", 21)
+    S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 21)
+    S.tick(100)
+    assert len(S.bidsEnded) == 2 and "broken bids" in S.bidsEnded[2] and len(answers) == 2
+
 
 def scenarios():
     bid_scenarios()
+    broken_replies()
     lua, S = fresh_world()
     S.look(2589)
     S.commodity(2589, lua.table(lua.table(15, 5, 5), lua.table(20, 100, 1), lua.table(22, 4)), True)
@@ -246,7 +329,7 @@ def scenarios():
     lua, S = fresh_world()
     S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(3000, 5), lua.table(1500)), True)
     got = []
-    S.m.LookItem(11970, lambda l, why: got.append((l, why)))
+    S.m.LookItem(11970, lambda l, why, reason: got.append((l, why, reason)))
     check(f"an item's look: browsed for by its plain name first ({calls(S)})", calls(S) == ["SendBrowseQuery"]
           and S.browseSent.searchString == "Spinel Ring")
     S.browse(lua.table(lua.table(11970, 2, 2099, 5), lua.table(11970, 1, 1990, 9), lua.table(11970, 1, 1500)), True)
@@ -270,7 +353,7 @@ def scenarios():
     check(f"an item's look: a look a version, each read whole, read together ({sent}, {each})", sent.count("SendSearchQuery") == 3
           and sent.count("RequestMoreItemSearchResults") == 1 and each == [1500, 1990, 2099, 3000] and l.full is True)
     # Another version listed since the last selection; none of the old keys are current.
-    S.m.LookItem(11970, lambda l, why: got.append((l, why)))
+    S.m.LookItem(11970, lambda l, why, reason: got.append((l, why, reason)))
     assert S.m.FreshItem(11970) is None and calls(S)[-1] == "SendBrowseQuery"
     S.browse(lua.table(lua.table(11970, 1, 840, 8)), True)
     S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
@@ -282,17 +365,35 @@ def scenarios():
     lua, S = fresh_world()
     S.m.Event("AUCTION_HOUSE_SHOW")
     got = []
-    S.m.LookItem(11971, lambda l, why: got.append(why))
+    S.m.LookItem(11971, lambda l, why, reason: got.append((why, reason)))
     check(f"an item's look: an unnamed item's versions not asked ({calls(S)}, {got})", calls(S) == [] and got
           and "name" in str(got[0]) and S.m.FailedItem(11971) is not None)
     # its name browse dropped for a newer browse: why said, never its plain version alone
     lua, S = fresh_world()
     got = []
     S.set("ready", False)
-    S.m.LookItem(11970, lambda l, why: got.append(why))
+    S.m.LookItem(11970, lambda l, why, reason: got.append((why, reason)))
     S.m.Browse(lua.table(words="linen"))
     check(f"an item's look: a dropped name browse says why ({got})", got and "another browse" in str(got[0])
           and S.m.FailedItem(11970) is not None)
+
+    assert got[0][1] == "failed"
+    lua, S = fresh_world()
+    got = []
+    S.m.LookItem(11970, lambda l, why, reason: got.append(reason))
+    S.event("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+    assert got == ["dropped"], "a dropped equipment browse must report its own failure"
+
+    lua, S = fresh_world()
+    got = []
+    S.m.LookItem(11970, lambda l, why, reason: got.append(reason))
+    S.browse(lua.table(lua.table(11970, 1, 2099, 5), lua.table(11970, 1, 1990, 9)), True)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    S.tick(lua.globals().WC.ReadModel.ANSWER)
+    assert got == ["unanswered"]
+    assert S.m.FailedItem(11970) is not None
+    S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970, itemSuffix=5))
+    assert calls(S).count("SendSearchQuery") == 1, "a late answer launched the next version"
 
     # a deep ladder: the rest asked batch by batch while the throttle allows, past six, until full;
     # each batch the item's look at once, the bus told
@@ -417,7 +518,7 @@ def scenarios():
           and S.m.Browsed()[11970].up == 3)
     lua, S = fresh_world()
     browse_err = []
-    S.m.Browse(lua.table(words="ring"), lambda err=None: browse_err.append(err))
+    S.m.Browse(lua.table(words="ring"), lambda err, reason: browse_err.append(err))
     S.browse(lua.table(lua.table(11970, 3, 2000)), False)
     S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     S.tick(R.ANSWER + 0.1)

@@ -370,7 +370,7 @@ debugprofilestop = function() CLOCK = CLOCK + 0.5 return CLOCK end
 time = function() return NOW end
 WC = { Saved = function() end, House = { Here = function() return "Horde" end, Cut = function() return 0.05 end },
 	Say = function() end, Send = function() end, Style = any, Stats = { Middle = function() return nil end },
-	Trade = { Mine = function() return {}, {} end }, Provide = function(_, _, t) PRICE = t end,
+	Provide = function(_, _, t) PRICE = t end,
 	ItemAsk = function() return true end,
 	Pressing = function() return true end }
 WowCompanionMarketDB = {}
@@ -699,14 +699,11 @@ WC.AuctionPlan = function()
 		c.max = c.max or c.q
 		c.q, c.length = UNITS[c.key] or c.q, LASTS[c.key] or c.length or 1
 		if c.unpriced and ASK[c.key] then c.unpriced, c.post, c.why = nil, true, nil end
-		if MARKS[c.key] == "hold" and c.post then c.post, c.why = false, "you held it back" end
+		if MARKS[c.key] == "hold" and c.post then c.post, c.why, c.held = false, "held by you", true end
 		if MARKS[c.key] == "post" and not c.post then c.post, c.why = true, nil end
 		out[#out + 1] = c
 	end
-	local sorted = {}
-	for _, e in ipairs(out) do if e.post then sorted[#sorted + 1] = e end end
-	for _, e in ipairs(out) do if not e.post then sorted[#sorted + 1] = e end end
-	return sorted
+	return out
 end
 WC.AuctionPost = function(key) PRESSED_IN[#PRESSED_IN + 1] = WC.Pressing() WCAuctionPost(key) end
 WC.AuctionAsking = function(key, each) if each then ASK[key] = each end return ASK[key] end

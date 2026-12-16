@@ -11,6 +11,9 @@ Verifies real packed EG Link records through Claims.lua, the Compendium models a
 - #8: quest turn-in payouts (quests/withLegacy, race, level, standing/result, Diplomat, XP
   settings, faction, change, bonus, repFrom), creature rep/XP, cache reward factions, and
   Harvest/Character.lua standings joined in Provide.lua.
+- the Baseline's drops: every creature a shipped item drops from is one QuestieDB's own Item row
+  names, never one from the emulator- and Wowhead-generated drop tables beside it (read where the
+  pinned upstream release is unpacked, tools/data/baseline_pack.py's SOURCE; said and skipped elsewhere).
 """
 from pathlib import Path
 import os
@@ -487,6 +490,39 @@ end
 """)
 
 
+def uncompact(text):
+    """tools/data/baseline_pack.py's compact() read back: sorted integers, delta encoded in 5-bit groups"""
+    out, value, scale, last = [], 0, 1, 0
+    for ch in text:
+        x = ord(ch) - 63
+        value += (x % 32) * scale
+        if x < 32:
+            last += value
+            out.append(last)
+            value, scale = 0, 1
+        else:
+            scale *= 32
+    return out
+
+
+def check_baseline_drops(problems):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("baseline_pack", os.path.join(HERE, "data", "baseline_pack.py"))
+    bp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bp)
+    if not bp.SOURCE.exists():
+        print("baseline drops: upstream release not unpacked at %s, not checked" % bp.SOURCE)
+        return
+    own = {key: set(row.get(2) or []) for key, row in bp.tables(bp.SOURCE)("Item", 2)}
+    for line in (bp.OUT / "Data_item.lua").read_text(encoding="utf-8").splitlines()[1:]:
+        key, _, value = line.partition("]=\"")
+        item = int(key.removeprefix("d["))
+        mobs = value.split("\t", 1)[0].replace("\\\\", "\\")
+        extra = set(uncompact(mobs)) - own.get(item, set())
+        if extra:
+            problems.append("baseline: item %d drops from %s, which QuestieDB's own Item row does not name" % (item, sorted(extra)[:5]))
+
+
 def main():
     lua, _ = tw.setup(0, chunks=[], packs=True)
     problems = []
@@ -494,6 +530,7 @@ def main():
     check_gap6(lua, problems)
     check_gap8(lua, problems)
     check_baseline()
+    check_baseline_drops(problems)
     for p in problems:
         print("FAIL", p)
     print("eglink gaps: %d problems" % len(problems))

@@ -53,7 +53,7 @@ Style.Ledger, as now).
 - **Mouse**: doors are tabs clicked; rows hovered and clicked; right click is the menu; the wheel
   scrolls lists and zooms the map face.
 
-### The three window sizes (WowCompanion_Window's SIZES: 560x340, 760x520, 980x700)
+### The three window sizes (WowCompanion_Agent's SIZES: 560x340, 760x520, 980x700)
 
 | Size | List | Details | Map |
 |---|---|---|---|
@@ -226,7 +226,7 @@ Removed in the stage that absorbs Explore's last feature (stage 3):
 
 Kept: `Checklist.lua` (walked, visited, levels, the walking maps), `Grid.lua` (cells, fog, places,
 G.Nearest), `MapArt.lua`, `Records.lua`, `Sources.lua` (walking maps and ground only), the fog art and
-`tools/art/make_fog_art.py`.
+`tools/make_fog_art.py`.
 
 ## 7. What must hold (the critique rounds' lessons)
 
@@ -266,8 +266,10 @@ G.Nearest), `MapArt.lua`, `Records.lua`, `Sources.lua` (walking maps and ground 
   through a stand-in keyboard; quick picks; the map face (pins, fog, a thing cursor walking by
   direction); no leftover map in any state; the contrast minimums; the cursor kept on its entry while
   records arrive; empty and "reading" states replaced once; every text inside its box.
-- **`tools/test_wowsim_e2e.py`**: full-addon E2E scenarios covering Compendium navigation,
-  search, and frame cost.
+- **`tools/book_replay.py`** (the real journal, counts only): every entry reachable from Nearby or Find;
+  a search for each entry's name finds it first among those of that name; no list shown partial;
+  frame cost at a player's pace; index size and build time.
+- **`tools/book_real.py`**: counts of To do items per section, before and after a visit's records.
 - **`tools/test_checklist.py`**: the ground and level questions unchanged by the move.
 
 ## 10. Open questions for the player, and the answers (2026-12-04)

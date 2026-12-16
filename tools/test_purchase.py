@@ -536,6 +536,21 @@ def scenarios():
         g.M.Event("COMMODITY_PURCHASE_SUCCEEDED")
         assert [t.get("by") for t in record(lua) if t.get("ev") == "bought"] == [second]
 
+    # Losing the terms while confirmation waits also gives the quote back.
+    for change in ("GOLD=0", "HELD=0"):
+        lua = world()
+        lua.execute("""
+            M.Buy(4234, 2, 50)
+            READY=false
+            M.Event("COMMODITY_PRICE_UPDATED", 40, 80)
+            %s
+            READY=true
+            M.Event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+            M.Tick()
+            assert(not M.Pending() and not G.queue.Busy())
+        """ % change)
+        assert calls(lua) == ["Start", "Cancel"]
+
     # a quote that runs out: cancelled at the house, recorded as expired
     lua = world()
     g = lua.globals()

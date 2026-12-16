@@ -9,7 +9,7 @@ use std::{io, path::Path, thread, time::Duration};
 
 use crate::{
     backups,
-    channel::{post, send, tend_bells},
+    channel::{post, send},
     companion::Companion,
     crash, harvest, inbox,
     jobs::{Sender, COMPACT},
@@ -21,22 +21,33 @@ use crate::{
     typed,
 };
 
+/// Recheck launch ownership even when a disk failure delayed admission.
+fn authorized(msg: &crate::message::Msg) -> bool {
+    if let Some(job) = crate::message::progress_job(msg) {
+        return msg.slot().and_then(ledger::leader).is_some_and(|(lead, attempt)|
+            job == i128::from(lead) && msg.int_of("attempt") == Some(attempt.into()));
+    }
+    strip::authorized(msg)
+}
+
 pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
+    crate::audit::open()?;
     let addons = companion.addons.clone();
     let left = runs::inventory(&wow_companion_settings::made_dir()?)?;
-    let (recovered, queued) = inbox::recover(
+    let (recovered, queued, writer) = inbox::recover(
         &addons,
         agents,
         &left.iter().filter_map(runs::Run::request).collect::<Vec<_>>(),
-        ledger::Outlet { retire: crate::channel::retire, rewrite: inbox::rewrite, post, numbered: crate::channel::numbered },
+        ledger::Outlet { retire: crate::channel::retire, changed: crate::channel::changed, post, numbered: crate::channel::numbered_to },
     ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
     if agents {
         if let Err(err) = crate::stream::start(&addons, crate::turn::draft::poll_panels) { eprintln!("stream unavailable: {err}"); }
     }
-    crate::channel::start(&addons, strip::authorized, |name, work| {
+    crate::channel::COURIER.start(&addons, writer, authorized, |name, work| {
         thread::Builder::new().name(name.into()).spawn(work)
             .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
     })?;
+    if !agents { crate::channel::release("usage"); }
     if let Err(err) = ledger::apply_modules(&addons) {
         post(&addons, Line::new("", "error", &format!("Committed module files are still pending: {err}")));
     }
@@ -44,7 +55,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         let addons = addons.clone();
         thread::Builder::new().name("recovery".into()).spawn(move || {
             for line in recovered {
-                send_line_now(line);
+                send(&line.msg(false));
             }
             crash::after_start(&addons);
         })?;
@@ -76,11 +87,6 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
                 companion.submit(Submission::Claim(key), slot, Sender::Player, text)
             })
         })?;
-    }
-    // the bells of the sets no session uses, emptied (docs/proposals/reliable-channel.md)
-    {
-        let addons = addons.clone();
-        thread::Builder::new().name("bells".into()).spawn(move || tend_bells(&addons))?;
     }
     // Compact an idle conversation before the player's next request.
     if agents {
@@ -150,13 +156,5 @@ fn keep_saves(addons: &Path) {
             Err(err) => eprintln!("  market: {err}"),
             _ => {}
         }
-    }
-}
-
-/// A line the ledger has numbered already (the ones it made at the start):
-/// sent live if the game runs; it is in the mailbox either way.
-fn send_line_now(line: Line) {
-    if crate::game::running() {
-        send(&line.msg(false));
     }
 }

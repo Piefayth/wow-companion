@@ -36,18 +36,17 @@
 use std::{
     fs, io,
     path::Path,
-    thread,
-    time::{Duration, Instant},
+    sync::LazyLock,
+    time::Instant,
 };
+use wow_companion_settings::platform::{transient, wait_for_file};
 
 const RATE: u32 = 96_000;
 const CHANNELS: u16 = 2;
 const MILLIS: u32 = 500;
-// how long to keep at a locked bell before calling it stuck
-const PATIENCE: Duration = Duration::from_secs(3);
 
 /// The bell's bytes: half a second of silence, over the cache threshold.
-pub fn bell() -> Vec<u8> {
+static BELL: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let bits = 16u16;
     let block = u32::from(CHANNELS) * u32::from(bits / 8);
     let data = RATE * block * MILLIS / 1000;
@@ -66,6 +65,10 @@ pub fn bell() -> Vec<u8> {
     wav.extend_from_slice(&data.to_le_bytes());
     wav.resize(44 + data as usize, 0);
     wav
+});
+
+pub fn bell() -> &'static [u8] {
+    &BELL
 }
 
 /// The silent bell: 10 ms of sound, finished long before the addon asks at
@@ -103,6 +106,12 @@ pub fn empty(path: &Path) -> io::Result<()> {
     patiently(path, "silence", || fs::write(path, []))
 }
 
+/// The writer verifies the whole signal on takeover. A partial file, the
+/// quiet WAV (same length), and a read error cannot certify a completed ring.
+pub(crate) fn rung(path: &Path) -> io::Result<bool> {
+    Ok(fs::metadata(path)?.len() == bell().len() as u64 && fs::read(path)? == bell())
+}
+
 /// Ring: half a second of sound, still playing when the addon checks.
 pub fn ring(path: &Path) -> io::Result<()> {
     patiently(path, "ring", || fs::write(path, bell()))
@@ -114,7 +123,7 @@ pub fn silence(path: &Path) -> io::Result<()> {
 }
 
 /// `attempt` retried while the game holds `path` (rule 4), as `what` in what it
-/// reports; the inbox trial's rename too (src/inbox.rs).
+/// reports.
 pub(crate) fn patiently(path: &Path, what: &str, mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let start = Instant::now();
     let mut tries = 0;
@@ -127,16 +136,10 @@ pub(crate) fn patiently(path: &Path, what: &str, mut attempt: impl FnMut() -> io
                 }
                 return Ok(());
             }
-            Err(err) if start.elapsed() < PATIENCE => {
-                let _ = err;
-                thread::sleep(Duration::from_millis(25));
-            }
+            Err(err) if wait_for_file(&err, start) => {}
             Err(err) => {
-                return Err(io::Error::other(format!(
-                    "could not {what} {} for {:?}: {err} (the game is holding it)",
-                    path.display(),
-                    PATIENCE
-                )));
+                let kind = if transient(&err) { io::ErrorKind::WouldBlock } else { err.kind() };
+                return Err(io::Error::new(kind, format!("could not {what} {}: {err}", path.display())));
             }
         }
     }
@@ -147,11 +150,8 @@ pub(crate) fn patiently(path: &Path, what: &str, mut attempt: impl FnMut() -> io
 /// full game restart to be seen.
 pub(crate) const SLOTS: u32 = 512;
 
-// The bells (docs/proposals/reliable-channel.md): bell n of a set rings when
-// write n of its session is in the inbox, and is never emptied while that
-// session runs, so nothing has to change while the game holds it; a set per
-// session, so a ring never outlives its session. The game asks the bell after
-// the last write it applied every 0.1 s.
+// The last publication can still wake a reader, the current one delivers
+// writes, and its successor must already be quiet at the next UI load.
 pub(crate) const SETS: u64 = 3;
 
 pub(crate) const STREAM_BELLS: u16 = 16;
@@ -165,22 +165,64 @@ pub(crate) fn bell_name(set: u64, n: u32) -> String {
     format!("g{set}-{n:03}.wav")
 }
 
-/// Empty each of the bells `names` in `signals` that is rung, saying `why`.
-pub(crate) fn empty_rung(signals: &Path, names: impl IntoIterator<Item = String>, why: &str) -> io::Result<()> {
-    for name in names {
+pub(crate) fn clear_suffix(signals: &Path, set: u64, count: u32) -> io::Result<()> {
+    for n in count + 1..=SLOTS {
+        let name = bell_name(set, n);
         let path = signals.join(&name);
-        if fs::metadata(&path).is_ok_and(|meta| meta.len() > 0) {
-            crate::audit::note("bell", "", &format!("empty {name} ({why})"));
+        if fs::metadata(&path)?.len() > 0 {
             empty(&path)?;
+            crate::audit::note("bell", "", &format!("emptied {name}"));
         }
     }
     Ok(())
 }
 
+pub(crate) fn check_set(signals: &Path, set: u64, count: u32) -> io::Result<()> {
+    for n in 1..=SLOTS {
+        let path = signals.join(bell_name(set, n));
+        let valid = if n <= count { rung(&path) } else { fs::metadata(&path).map(|m| m.len() == 0) };
+        match valid {
+            Ok(true) => {}
+            Ok(false) => return Err(io::Error::other(format!("{} disagrees with write count {count}", path.display()))),
+            Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+        }
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
     use super::{bell, bell_name, SETS, SLOTS};
+
+    #[test]
+    fn only_a_complete_ring_proves_publication() {
+        let path = std::env::temp_dir().join(format!("wc-check-bell-{}.wav", std::process::id()));
+        for bytes in [Vec::new(), bell()[..12].to_vec(), super::quiet()] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(!super::rung(&path).unwrap());
+        }
+        super::ring(&path).unwrap();
+        assert!(super::rung(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert!(super::rung(&path).is_err());
+    }
+
+    #[test]
+    fn a_reused_set_preserves_its_prefix_and_ignores_other_sets() {
+        let dir = std::env::temp_dir().join(format!("wc-bell-set-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in 1..=SLOTS { super::empty(&dir.join(bell_name(0, n))).unwrap(); }
+        let first = dir.join(bell_name(0, 1));
+        let idle = dir.join(bell_name(1, 1));
+        for path in [&first, &idle, &dir.join(bell_name(0, SLOTS))] { super::ring(path).unwrap(); }
+        assert!(super::check_set(&dir, 0, 1).is_err());
+        super::clear_suffix(&dir, 0, 1).unwrap();
+        super::check_set(&dir, 0, 1).unwrap();
+        assert!(super::rung(&idle).unwrap());
+        super::empty(&first).unwrap();
+        assert!(super::check_set(&dir, 0, 1).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn every_write_has_its_own_bell_in_each_set() {

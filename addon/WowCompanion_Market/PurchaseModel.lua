@@ -134,18 +134,28 @@ function P.New(g)
 		if buy ~= b then return end
 		queue.Done(b, how, b.auctionID)
 		queue.Remove(b)
-		authorized = nil
+		local held = b.kind == "commodity" and b.state == "priced" and how ~= "closed"
+		buy, authorized = nil, nil
 		b.state = "ended"
 		fields = fields or {}
 		if ok == false then fields.why = why end
 		step(b, how, fields)
-		buy = nil
+		-- An unused quote belongs to the visit. Its return expects no reply.
+		if held then
+			queue.Add("release", b, function(ah)
+				ah.CancelCommoditiesPurchase()
+				queue.Done(b, "returned")
+			end, g.say)
+		end
 		if said then g.say(said) end
 		if ok == false then
 			g.stale(b.id)
 			failed(b.by, why)
 		end
-		if b.onDone then b.onDone(ok) end
+		if b.onDone then
+			local delivered, err = pcall(b.onDone, ok)
+			if not delivered then g.say(tostring(err)) end
+		end
 		g.send("AH_BUY")
 	end
 
@@ -192,6 +202,8 @@ function P.New(g)
 	end
 
 	local function start(b)
+		-- A reply can arrive after item data becomes restricted.
+		b.name = b.link or g.name(b.id)
 		serial = serial + 1
 		b.n_ = serial
 		b.visit, b.house = g.open(), g.house and g.house()
@@ -203,7 +215,7 @@ function P.New(g)
 	local function failure(b)
 		return function(why)
 			if b.state == "withdrawn" then return finish(b, "cancelled", nil) end
-			finish(b, "failed", false, ("%s: %s."):format(g.name(b.id), why), why)
+			finish(b, "failed", false, ("%s: %s."):format(b.name, why), why)
 		end
 	end
 
@@ -274,15 +286,7 @@ function P.New(g)
 		return place("bid", auctionID, amount, id, by)
 	end
 
-	-- Returning a quote has no reply. If the price request is still out,
-	-- withdraw the authorization now and return the quote when it arrives.
-	local function release()
-		local key = {}
-		queue.Add("release", key, function(ah)
-			ah.CancelCommoditiesPurchase()
-			queue.Done(key, "returned")
-		end, g.say)
-	end
+	-- A withdrawn price request still owns its answer.
 	function m.Cancel(why)
 		local b = buy
 		if not b or b.state == "sent" or b.state == "withdrawn" then return end
@@ -291,8 +295,6 @@ function P.New(g)
 			b.state = "withdrawn"
 			return
 		end
-		queue.Remove(b)
-		release()
 		finish(b, "cancelled", nil, nil, nil, { why = why })
 	end
 
@@ -301,9 +303,7 @@ function P.New(g)
 		if not b or b.state ~= "priced" then return end
 		if not g.open() or g.open() ~= b.visit then return m.Cancel("visit ended") end
 		if (g.ah.GetQuoteDurationRemaining() or 0) <= 0 then
-			queue.Remove(b)
-			release()
-			finish(b, "expired", false, ("The price of %s was no longer held: press Price again."):format(g.name(b.id)),
+			finish(b, "expired", false, ("The price of %s was no longer held: press Price again."):format(b.name),
 				"its price was no longer held")
 		else
 			queue.Pump()
@@ -313,7 +313,7 @@ function P.New(g)
 
 	local function bidTaken(b)
 		g.note("bid", { house = b.house, id = b.id, total = b.total, auction = b.auctionID, by = b.by })
-		finish(b, "bid", true, ("Bid %s on %s."):format(g.coins(b.total), g.name(b.id)))
+		finish(b, "bid", true, ("Bid %s on %s."):format(g.coins(b.total), b.name))
 	end
 	function m.BidListed(list)
 		local b = buy
@@ -333,7 +333,7 @@ function P.New(g)
 		end
 		if event == "AUCTION_HOUSE_SHOW" then
 			if b and b.state == "sent" then
-				local item = g.name(b.id)
+				local item = b.name
 				local message = b.kind == "bid" and ("Bid on %s unconfirmed. Check your bids."):format(item)
 					or ("Purchase of %s x%d unconfirmed. Check your mail."):format(item, b.n)
 				finish(b, "unknown", nil, message)
@@ -344,49 +344,45 @@ function P.New(g)
 		if event == "COMMODITY_PRICE_UPDATED" or event == "COMMODITY_PRICE_UNAVAILABLE" then
 			if b.kind ~= "commodity" or b.state == "sent" then return false end
 			local automatic = queue.Done(b, event) or queue.Remove(b)
-			if b.state == "withdrawn" or g.open() ~= b.visit then
-				if event == "COMMODITY_PRICE_UPDATED" then release() end
-				return finish(b, "cancelled", nil)
-			end
+			local withdrawn = b.state == "withdrawn" or g.open() ~= b.visit
+			b.state = event == "COMMODITY_PRICE_UPDATED" and "priced" or "unavailable"
+			if withdrawn then return finish(b, "cancelled", nil) end
 			if event == "COMMODITY_PRICE_UNAVAILABLE" then
-				finish(b, "unavailable", false, ("%s: not %d listed at any price."):format(g.name(b.id), b.n), ("not %d listed"):format(b.n))
+				finish(b, "unavailable", false, ("%s: not %d listed at any price."):format(b.name, b.n), ("not %d listed"):format(b.n))
 				return true
 			end
 			local total = b_
 			if type(total) ~= "number" or total <= 0 or total % 1 ~= 0 then
-				release()
 				finish(b, "unavailable", false, "Price unavailable.", "Price unavailable")
 				return true
 			end
 			if b.limit and total > b.limit * b.n then
-				release()
 				local why = ("%d for %s total, maximum average %s"):format(b.n, g.coins(total), g.coins(b.limit))
-				finish(b, "failed", false, ("%s: %s; not bought."):format(g.name(b.id), why), why, { total = total })
+				finish(b, "failed", false, ("%s: %s; not bought."):format(b.name, why), why, { total = total })
 				return true
 			end
 			if automatic then authorized.total = total end
 			b.total = total
-			b.state = "priced"
 			step(b, "quoted", { total = total })
 			-- Once a price changes, returning to the original amount cannot revive that press.
 			if automatic and b.expect and total ~= b.expect then
 				g.say(("%s x%d is %s now, not %s. Press again to buy at the new price."):format(
-					g.name(b.id), b.n, g.coins(total), g.coins(b.expect)))
+					b.name, b.n, g.coins(total), g.coins(b.expect)))
 			elseif automatic and (b.expect or b.limit and not b.hold) then
 				queue.Add("confirm", b, function(ah) confirm(ah, b, true) end, failure(b))
 			else
-				if not b.hold then g.say(("%s x%d for %s. Press again to buy."):format(g.name(b.id), b.n, g.coins(total))) end
+				if not b.hold then g.say(("%s x%d for %s. Press again to buy."):format(b.name, b.n, g.coins(total))) end
 			end
 			g.send("AH_BUY")
 			return true
 		elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
 			if b.kind ~= "commodity" or b.state ~= "sent" then return false end
 			g.note("bought", { house = b.house, id = b.id, units = b.n, total = b.total, commodity = true, by = b.by, limit = b.limit })
-			finish(b, "bought", true, ("Bought %s x%d for %s; it comes by mail."):format(g.name(b.id), b.n, g.coins(b.total)))
+			finish(b, "bought", true, ("Bought %s x%d for %s; it comes by mail."):format(b.name, b.n, g.coins(b.total)))
 			return true
 		elseif event == "COMMODITY_PURCHASE_FAILED" then
 			if b.kind ~= "commodity" or b.state ~= "sent" then return false end
-			finish(b, "failed", false, ("Buying %s x%d failed; press Price again for a new price."):format(g.name(b.id), b.n),
+			finish(b, "failed", false, ("Buying %s x%d failed; press Price again for a new price."):format(b.name, b.n),
 				"the house failed it: press again")
 			return true
 		elseif b.kind == "bid" and b.state == "sent" and event == "AUCTION_HOUSE_PURCHASE_COMPLETED" and a == b.auctionID then
@@ -395,7 +391,7 @@ function P.New(g)
 		elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
 			if not (b.kind == "listing" and b.auctionID == a and b.state == "sent") then return false end
 			g.note("bought", { house = b.house, id = b.id, units = 1, total = b.total, commodity = false, by = b.by, link = b.link, auction = b.auctionID })
-			finish(b, "bought", true, ("Bought %s for %s; it comes by mail."):format(b.link or g.name(b.id), g.coins(b.total)))
+			finish(b, "bought", true, ("Bought %s for %s; it comes by mail."):format(b.name, g.coins(b.total)))
 			return true
 		end
 		return false

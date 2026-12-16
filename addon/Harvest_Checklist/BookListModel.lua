@@ -299,10 +299,10 @@ local function zonesList(ent)
 	return grouped(items, o, groups), false
 end
 
--- Only the browser fills missing service facts from the reference pack.
+-- Keep unchecked services and their leads in step with Home's tally.
 function List.pickRow(e, p, pmap, px, py)
 	local a = FX.answers(e, p)
-	if a ~= "yes" and e.npc and FX.serviceHints(e, C.Claims.BaselineNpc(e.npc))[p.key] then a = "reference" end
+	if a == "no" and e.npc and FX.serviceHints(e, C.Claims.BaselineNpc(e.npc))[p.key] then a = "reference" end
 	if a == "no" then return nil end
 	local here = Store.located(e,pmap)
 	local it = P.thingRow(e, here and pmap, here, px, py, p.key)

@@ -1,5 +1,5 @@
-"""Every installed addon of ours loaded as the game loads it at a /reload, on this PC's real saves, every
-step timed (the developers'; never run by the agents). Lua 5.1 as the client's (luagame), on a broad
+"""Time a /reload of our loadable addons on this PC's real saves (for developers only).
+Lua 5.1 as the client's (luagame), on a broad
 stand-in of the game: every function and frame method the client has answers (nothing, unless this
 stand-in keeps it), so what runs is our code as it runs at a reload, not the game's answers. The maps
 answer from the client's own tables (tools/gamedata.py's UiMap and UiMapAssignment: every map's name,
@@ -8,18 +8,18 @@ put on their zones, the walking maps) runs as in the game.
 
     python -I tools/guard.py tools/load_all.py [--open [nearby]] [--search WORDS] [--thing KEY [--heat]] [--repo] [--frames N] [--character Name-Realm] [--all] [--keep ADDON] [--again [Addon/File.lua ...]]
 
-The game's order: each enabled addon that is not load-on-demand by folder name, what it requires
-first; for each its files, then its saved variables (the account's and the character's, from WTF),
-then ADDON_LOADED. Then PLAYER_LOGIN, PLAYER_ENTERING_WORLD as a reload (Harvest's calendar known),
+WoWSim checks each eager addon's required chain before running any files. Required addons load
+first. Optional dependencies order addons already selected. Each addon runs its files, restores
+account and character saves from WTF and receives ADDON_LOADED. Then PLAYER_LOGIN, PLAYER_ENTERING_WORLD as a reload (Harvest's calendar known),
 and N frames (default 3600, a minute at 60 a second) of every shown frame's OnUpdate and the timers
 due, the game's clock 1/60 s a frame. --repo (implicit with --again) loads this checkout's addons over the installed copies
 (a change measured before it is installed). --open opens the Companion window on the Compendium tab after
 the first frame (--open nearby on its Nearby; --search WORDS on Home, those words asked; --thing KEY on that
 thing's page, "npc:11737", its map watched each frame: what it draws, in the look picked or another, the stars,
 the heat map with --heat on, what it says it still works out, the frames to each; --keep Harvest_Checklist
-twice in a row is two reloads; --again, after the frames, loads our enabled on-demand addons, then runs
-every loaded file of ours (or those named)
-a second time as `wow-companion dev-load` does, through Link.lua's own dev_load, and says what each one's
+twice in a row is two reloads. After the frames, --again requests our on-demand addons through the
+same loader and runs each loaded file of ours (or those named) a second time as
+`wow-companion dev-load` does, through Link.lua's own dev_load, and says what each one's
 second run raised, then a second of frames, and what the window is after: what a builder's preview of that
 file meets). Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
 call running past WATCHDOG_MS is stopped where it stands and its stack said (a hang shows as that,
@@ -27,8 +27,8 @@ never as a harness that never returns), and the Lua heap is said as it grows. Er
 addon and the first few said: the stand-in answers nothing, so a nil the game would have answered
 is expected; what this looks for is time and memory.
 
-By default only the companion's addons and the Simple Controller suite (ours, installed or not by
-install), Harvest's and the data packs; --all every enabled addon (other authors' too).
+By default request the Companion, Simple Controller, Harvest and data packs. --all includes
+other authors' addons. Required dependencies of either selection may load too.
 """
 import gc
 import glob
@@ -141,7 +141,11 @@ local M = {
 	UnregisterEvent = function(s, e) if EVENTS[e] then EVENTS[e][s] = nil end end,
 	UnregisterAllEvents = function(s) for _, set in pairs(EVENTS) do set[s] = nil end end,
 	IsEventRegistered = function(s, e) return EVENTS[e] and EVENTS[e][s] ~= nil or false end,
-	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
+	SetAttribute = function(s, k, v)
+		s.attrs[k] = v
+		if s.scripts.OnAttributeChanged then s.scripts.OnAttributeChanged(s,k,v) end
+	end,
+	GetAttribute = function(s, k) return s.attrs[k] end,
 	GetChildren = function(s) return unpack(s.children) end, GetNumChildren = function(s) return #s.children end,
 	GetRegions = function() end,
 	CreateTexture = function(s, n) return frame("Texture", n, s) end,
@@ -311,17 +315,7 @@ C_Timer = {
 		return t
 	end,
 }
-local addons = ADDONS
-C_AddOns = over("C_AddOns", {
-	IsAddOnLoaded = function(n) return LOADED[n] == true, LOADED[n] == true end,
-	GetAddOnMetadata = function(n, k) local a = addons[n] return a and a.meta[k] end,
-	DoesAddOnExist = function(n) return addons[n] ~= nil end,
-	GetNumAddOns = function() return #ADDONLIST end,
-	GetAddOnInfo = function(i) local n = type(i) == "number" and ADDONLIST[i] or i local a = addons[n] if a then return n, a.meta.Title, a.meta.Notes, true, "INSECURE", false end end,
-	GetAddOnEnableState = function(n) return addons[n] and addons[n].enabled and 2 or 0 end,
-	IsAddOnLoadOnDemand = function(n) return addons[n] and addons[n].lod or false end,
-	LoadAddOn = function(n) return LOADADDON(n) end,
-})
+C_AddOns = over("C_AddOns", {})
 -- the game's maps from the client's own tables (UIMAPS, client_maps()): each map's name, parent and
 -- type, and where its whole lies in the world (its instance and the region's corners, yards)
 rawset(Enum, "UIMapType", { Cosmic = 0, World = 1, Continent = 2, Zone = 3, Dungeon = 4, Micro = 5, Orphan = 6 })
@@ -452,27 +446,32 @@ def blizzard_globals():
 
 
 def tocs(folder):
-    """{name: {path, meta, files, deps, optional, lod, saved, perChar}} of every addon installed."""
+    """Read the installed TOCs, preserving dependency declarations in file order."""
+    def names(value):
+        return [n.strip() for n in value.split(",") if n.strip()]
+
     out = {}
     for d in sorted(os.listdir(folder)):
         toc = os.path.join(folder, d, d + ".toc")
         if not os.path.isfile(toc):
             continue
-        meta, files = {}, []
+        meta, files, required, optional = {}, [], [], []
         for line in open(toc, encoding="utf-8-sig", errors="replace"):
             line = line.strip()
             m = re.match(r"^##\s*([\w-]+)\s*:\s*(.*)$", line)
             if m:
-                meta[m.group(1)] = m.group(2).strip()
+                key, value = m.group(1), m.group(2).strip()
+                meta[key] = value
+                if key == "RequiredDeps" or key.startswith("Dep"):
+                    required.extend(names(value))
+                elif key == "OptionalDeps":
+                    optional.extend(names(value))
             elif line and not line.startswith("#"):
                 files.append(line.replace("\\", os.sep))
 
-        def names(*keys):
-            return [n.strip() for k in keys for n in meta.get(k, "").split(",") if n.strip()]
         out[d] = {"path": os.path.join(folder, d), "meta": meta, "files": files,
-                  "deps": names("Dependencies", "RequiredDeps", "Dependancies"), "optional": names("OptionalDeps"),
-                  "lod": meta.get("LoadOnDemand") == "1", "saved": names("SavedVariables"),
-                  "perChar": names("SavedVariablesPerCharacter"), "enabled": meta.get("DefaultState", "enabled") != "disabled"}
+                  "requires": required, "optional": optional, "saved": names(meta.get("SavedVariables", "")),
+                  "perChar": names(meta.get("SavedVariablesPerCharacter", ""))}
     return out
 
 
@@ -485,25 +484,21 @@ def enabled(addons, character_dir):
             if m:
                 states[m.group(1)] = m.group(2) == "enabled"
     for name, a in addons.items():
-        a["enabled"] = states.get(name, a["enabled"])
+        a["enabled"] = states.get(name)
 
 
-def order(addons, only, on_demand=False):
-    """The game's order: by folder name, each one's required addons first (optional ones too, when
-    they load at all)."""
-    out, seen = [], set()
+def addon_loader(lua, addons, files, event):
+    """Install WoWSim's C_AddOns. A reload skips refused roots and runs the rest in order."""
+    specs = {name: {k: a.get(k) for k in ("meta", "requires", "optional", "enabled")}
+             for name, a in addons.items()}
+    plan = luagame.addon_loader(lua, specs, files, event)
 
-    def visit(n):
-        a = addons.get(n)
-        if n in seen or not a or not a["enabled"] or (a["lod"] and not on_demand) or not only(n):
-            return
-        seen.add(n)
-        for d in a["deps"] + a["optional"]:
-            visit(d)
-        out.append(n)
-    for n in sorted(addons, key=str.lower):
-        visit(n)
-    return out
+    def load(roots, demand=False):
+        step, problem = plan(lua.table_from(roots), demand)
+        if problem:
+            print("Unavailable addon:", problem)
+        return iter(step, None)
+    return load
 
 
 DRIVE = r"""
@@ -652,7 +647,7 @@ function DEVCHECK_SIG()
 		for i, name in ipairs(names) do
 			-- (a tab's draw the stand-in cannot answer fails the same way every time: said, not stopped)
 			local ok, shown = pcall(WC.Companion.ShowTab, name)
-			chosen[#chosen + 1] = not ok and "E" or (shown and w.currentTab == i) and "y" or "N"
+			chosen[#chosen + 1] = not ok and "E" or (shown and w:GetAttribute("tab") == name) and "y" or "N"
 			local drawn = {}
 			local function walk(f)
 				if not rawget(f, "shown") then return end
@@ -837,17 +832,15 @@ end
 """
 
 
-def again(lua, addons, tick, only, snapshot):
+def again(lua, addons, load, tick, only, snapshot):
     """--again: every loaded file of ours (or only those named, "Addon/File.lua") run a second time, in
     load order, as `wow-companion dev-load` runs it (Link.lua's dev_load block, the real one), each
     followed by a few frames and the session asked again (DEVCHECK): a file whose second run raised an
     error or left anything other than it was is broken. A file that uses its addon's private table is not
     sendable (the game hands that table only to the addon's own load). A whole run writes both lists to
     REFUSED, which dev-load refuses; any broken file fails the run. -> the number of broken files."""
-    names = order(addons, lambda n: os.path.isdir(os.path.join(luagame.ROOT, "addon", n)), on_demand=True)
-    for name in names:
-        if not lua.globals().LOADED[name]:
-            lua.globals().LOADADDON(name)
+    ours = {n for n in addons if os.path.isdir(os.path.join(luagame.ROOT, "addon", n))}
+    names = [n for n in load(sorted(ours), demand=True) if n in ours]
     link = open(os.path.join(luagame.ROOT, "addon", "WowCompanion_Link", "Link.lua"), encoding="utf-8").read()
     lua.execute(re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", link).group(1) + "\nDEV_LOAD_AGAIN = runFile")
     again_ = lua.eval(r"""function(path, text)
@@ -973,7 +966,6 @@ def main():
         # other authors') stays the installed one
         for name, a in tocs(os.path.join(luagame.ROOT, "addon")).items():
             if name in addons:
-                a["enabled"] = addons[name]["enabled"]
                 installed = addons[name]["path"]
                 for rel in addons[name]["files"]:
                     if not os.path.exists(os.path.join(a["path"], rel)) and os.path.exists(os.path.join(installed, rel)):
@@ -982,8 +974,8 @@ def main():
             elif a["meta"].get("Group") == "WowCompanion":
                 addons[name] = a
     enabled(addons, chardir)
-    names = order(addons, (lambda n: True) if everything else (lambda n: bool(OURS.match(n))))
-    print(f"{len(names)} addons for {who}, as a reload (Harvest's calendar known)")
+    roots = [name for name in addons if everything or OURS.match(name)]
+    print(f"Reload for {who} (Harvest's calendar known)")
 
     lua = luagame.runtime()
     luagame.strict(lua)
@@ -1000,10 +992,6 @@ def main():
         known.add(m.group(2) or m.group(1))
     known |= luagame.known()
     lapi = lua.table_from({k: (True if v is True else lua.table_from({f: True for f in v})) for k, v in api.items()})
-    g.ADDONS = lua.table_from({n: lua.table_from({"meta": lua.table_from(a["meta"]), "lod": a["lod"], "enabled": a["enabled"]})
-                               for n, a in addons.items()})
-    g.ADDONLIST = lua.table_from(sorted(addons))
-    g.LOADED = lua.table()
     g.PLAYER, g.REALM = player, realm
     g.MAP, g.PX, g.PY = 1454, 0.793, 0.310
     g.UIMAPS = client_maps(lua)
@@ -1064,8 +1052,9 @@ def main():
         return total
 
     background = None
+    per = {}
 
-    def load(name):
+    def files(name):
         nonlocal background
         a = addons[name]
         t = 0.0
@@ -1080,7 +1069,7 @@ def main():
             times.append((parse + ms, f"file {name}/{rel}"))
             t += parse + ms
         saved(name, a)
-        g.LOADED[name] = True
+        per[name] = t
         if name == "WowCompanion":
             # each background job timed on its own (WC.Background's runner runs several in a frame):
             # a job over 8 ms said by where it was made
@@ -1106,8 +1095,13 @@ def main():
                     return add(w, ...)
                 end
 """)
-        t += fire("ADDON_LOADED", name)
-        return t
+
+    def loaded(event, name):
+        per[name] += fire(event, name)
+        if g.FRAMENO is not None:
+            size = sum(os.path.getsize(os.path.join(addons[name]["path"], f)) for f in addons[name]["files"]
+                       if os.path.exists(os.path.join(addons[name]["path"], f)))
+            print(f"  loaded on demand at frame {g.FRAMENO}: {name} ({size / 1e6:.1f} MB) in {per[name]:.1f} ms")
 
     # every frame made remembers the addon whose code made it (its events said by addon)
     lua.execute("""local cf = CreateFrame
@@ -1119,24 +1113,14 @@ def main():
             return f
         end
 """)
-    def loadaddon(n):
-        if n not in addons:
-            return False
-        if not g.LOADED[n]:
-            size = sum(os.path.getsize(os.path.join(addons[n]["path"], f)) for f in addons[n]["files"]
-                       if os.path.exists(os.path.join(addons[n]["path"], f)))
-            print(f"  loaded on demand at frame {g.FRAMENO}: {n} ({size / 1e6:.1f} MB) in {load(n):.1f} ms")
-        return True
-    g.LOADADDON = loadaddon
+    load = addon_loader(lua, addons, files, loaded)
     snapshot = lua.execute(PUBLISHED) if "--again" in args else None
     began = time.perf_counter()
-    per = {}
-    for name in names:
-        per[name] = load(name)
+    for name in load(roots):
         if g.OVER:
             print(f"STOPPED loading {name}: the Lua heap passed {HEAP_LIMIT_MB} MB in {g.OVER}")
             return 1
-    print(f"files, saves and ADDON_LOADED: {sum(per.values()):.0f} ms; heap {heap():.0f} MB")
+    print(f"{len(per)} addons, files, saves and ADDON_LOADED: {sum(per.values()):.0f} ms; heap {heap():.0f} MB")
     for name, ms in sorted(per.items(), key=lambda kv: -kv[1])[:8]:
         print(f"  {ms:8.1f} ms  {name}")
     lua.execute("for _, k in ipairs({ 'HarvestDB' }) do if _G[k] then _G[k].calendarKnown = true end end")
@@ -1290,7 +1274,7 @@ def main():
             if arg.startswith("--"):
                 break
             only.append(arg.replace("\\", "/").removeprefix("addon/"))
-        broken = again(lua, addons, tick, only, snapshot)
+        broken = again(lua, addons, load, tick, only, snapshot)
         del snapshot
     print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")
     print(f"{nframes} frames: {work:.0f} ms of work, {over} over 8 ms, the longest {longest[0]:.1f} ms (frame {longest[1]}, "

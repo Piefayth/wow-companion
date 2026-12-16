@@ -99,9 +99,11 @@ Compendium's quest pages hold who takes it and what it asks), and add each one d
 or elite area above all. Follow each chain in the log forward too (a later quest's
 `preAny`/`pre` names this one): a follow-up done in the plan's places is named, with
 what unlocks it.
-Name any left out, and why, in `say`. A routed plan keeps the leg times it was solved
-from (`game_read` in `lua` mode with `WC.Errands.RouteRecord("name")`: `from`, `stops`, `given` "a>b seconds"): when
-an order looks wrong, check it against them.
+Name any left out, and why, in `say`. If the order looks wrong, read
+`WC.Errands.RouteRecord("name")` with `game_read` in `lua` mode after routing.
+`sequence` lists task IDs in order. For each task with a destination, match
+`stops[id]` to `legs[i].stop`. Consecutive tasks at the same stop share a leg.
+`legs[i].seconds` estimates the time to that stop and `total` estimates the whole route in seconds.
 
 **Before choosing what to do (which writs, which quests), weigh where each one sends
 the player**: price alone is not a plan. Score candidates by gold plus minutes at a

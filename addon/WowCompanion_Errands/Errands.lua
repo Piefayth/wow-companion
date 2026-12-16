@@ -179,8 +179,8 @@ kind("posted", {
 	end,
 })
 -- those listings of the player's off the house, each as Trade ends it (WC.Trade.Gone; AH_GONE as it
--- happens): cancelled by our press, expired, or unlisted (a full list of the house's without it: sold
--- out, or cancelled in Blizzard's own window; the player, 2026-12-10: gone for any reason counts). auctions:
+-- happens): cancelled by our press, sold, expired, or unlisted (gone without a known reason).
+-- The player, 2026-12-10: gone for any reason counts. auctions:
 -- their auction IDs (one listing's until it is gone: a repost is a new one), all of one item. Its press is
 -- its own (E.State): the next listing still up, cancelled for the house's fee
 kind("cancelled", {
@@ -1181,7 +1181,7 @@ function Bought:Enable()
 		sweep()
 		E.Changed()
 	end)
-	-- a listing off the house (Trade's AH_GONE: cancelled, expired or unlisted): had by every open errand
+	-- a listing off the house (Trade's AH_GONE: cancelled, sold, expired or unlisted): had by every open errand
 	-- naming it
 	self:On("AH_GONE", function(auction)
 		if not E.Ready() then return end

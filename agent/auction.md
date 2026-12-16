@@ -36,6 +36,8 @@ a Buy page, Buy's shelves and Find), one query at a time, and what they read is 
   or no dispatch within 10 s). These are caller deadlines. A timed-out
   send still owns its reply. Market sends one request at a time, with player
   holds ahead of waiting reads. A house error ends the current request.
+  A reply that the client cannot read ends that read's callers. Market
+  resumes its own refreshes and unused quote returns when restrictions lift.
   If the house never answers, close and reopen it. Avoid using another auction
   window or addon at the same time. Compatible replies carry no sender ID. The player's character must
   have the house open for a read.
@@ -62,18 +64,25 @@ of its time can still run, its outcome not seen, or at a `bought` naming its auc
 them as last read, each the player's or another's high bid, is `WC.Trade.Bids()` (our files ask the
 house for it as it opens and after each bid). At a mailbox, a `{"done":{"collected":{"source":"auction"}}}` errand takes the auction invoices, refunds and returned posts. Modules hear AH_BOUGHT (itemID and quantity for a confirmed purchase through Market) and
 AUCTION_POSTED (the `posted` record with `auction`, `id`, `units`, `each`, `bid`, `length` and `by`), AH_GONE (auctionID, itemID, how: a listing of
-the player's off the house, "cancelled" by our press, "expired" or "unlisted") and AUCTION_POST_ENDED (the post, with `how`
+the player's off the house, "cancelled" by our press, "sold", "expired" or "unlisted") and AUCTION_POST_ENDED (the post, with `how`
 set to `created`, `failed`, `withdrawn` or `unknown`).
+A sale of part of a stack leaves the rest active. Only sold rows covering
+the known stack establish a sellout. Treat `unlisted` as gone with the
+reason unknown.
 
 **Auctioning the bags: `WCAuctionPost()`** (addon/WowCompanion_Counter/AuctionPost.lua),
 one item per press at the auction house, using the scanned price, configured duration and bags' Auction verdict. Junk, upgrades, items marked to keep and quest items
 are held back. An advised stack must beat the vendor value by the configured margin
 and gain after the house cut (default margin 1.25, gain 2 silver, shortest duration
 (2 h), set on the settings page's Auction rows). Give `/run WCAuctionPost()` as a
-panel action (each press posts the plan's first advised item through
-`WC.Trade.Post`;
-`WCAuctionPost(key)` one kind, advised or not). Each press reads the bags and prices
-now: no reload. **The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
+panel action to offer the first advised item. `WCAuctionPost(key)` selects one
+kind, advised or not. Each press checks the current bags and prices. A missing
+book needs a read first. If the house is busy, wait for its answer and press
+again. A posting warning requires confirmation on the same offer during
+that visit. A warning received after closing withdraws the offer. Check
+the post's recorded outcome before advising another press.
+
+**The Companion window's Counter tab** opens on its Counter; its Sell is the same plan live
 (`WC.AuctionPlan()`: to post, held back with why, posted this visit), beside each item its price
 history, the sellers up now with the asking price standing among them, how many units are ahead of
 it and how long they take to leave. Hold cross to post at the displayed terms. The next item takes the cursor.

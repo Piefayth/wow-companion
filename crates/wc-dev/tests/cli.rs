@@ -1,6 +1,18 @@
 use std::{fs, path::Path, process::Command};
 
 #[test]
+fn refuses_to_run_under_a_companion_tool() {
+    let out = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .env("WOW_COMPANION_TOOL", "triage.py")
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("tools/triage.py was run by our Rust and cannot run wc-dev"), "{out:?}");
+}
+
+#[test]
 fn edits_and_dependency_ratchet() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/cli-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
@@ -173,6 +185,15 @@ fn repository_impact() {
         serde_json::from_slice(&output.stdout).unwrap()
     };
     let has = |values: &Value, name: &str| values.as_array().unwrap().contains(&json!(name));
+    for (paths, file) in [
+        (&[".mcp.json", "./.mcp.json"][..], ".mcp.json"),
+        (&[r".\.codex\config.toml"], ".codex/config.toml"),
+        (&[".agents/plugins/wc/mcp_config.json"], ".agents/plugins/wc/mcp_config.json"),
+    ] {
+        let config = analyze(paths);
+        assert_eq!(config["files"], json!([file]));
+        assert!(has(&config["cargo_filters"], "mcp::"));
+    }
     let arrow = analyze(&["addon/WowCompanion_Nav/Arrow.lua"]);
     assert!(has(&arrow["addons"], "WowCompanion_Nav"));
     assert!(has(&arrow["addon_dependents"], "WowCompanion_Errands"));
@@ -192,6 +213,7 @@ fn repository_impact() {
         ("tools/wowsim/client.py", "fullstack_sim"),
         ("tools/ui_design/filmstrips.py", "ui_design"),
         ("crates/wowsim-core/src/layout.rs", "offline_ui"),
+        ("crates/wowsim-core/src/addons.lua", "load_all"),
         ("tools/wowsim/native.py", "ui_design"),
         ("tools/wowsim/snapshot.lua", "wowsim_storyboard"),
     ] {

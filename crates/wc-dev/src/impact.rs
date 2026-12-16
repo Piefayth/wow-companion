@@ -22,15 +22,7 @@ pub fn paths(mut files: Vec<String>, git: bool) -> Result<Set> {
     files
         .into_iter()
         .filter(|f| !f.trim().is_empty())
-        .map(|f| {
-            let p = Path::new(&f);
-            let rel = if p.is_absolute() {
-                source::slash(&source::relative(p)?)
-            } else {
-                source::slash(p)
-            };
-            Ok(rel.trim_start_matches(['.', '/']).to_owned())
-        })
+        .map(|f| Ok(source::slash(&source::relative(Path::new(&f))?)))
         .collect()
 }
 
@@ -217,7 +209,7 @@ pub fn analyze(index: &Index, files: Set) -> Impact {
         if f.starts_with("crates/wowsim-core/") {
             result.tool_modules.insert("wowsim/native".into());
         }
-        if f == "crates/wowsim-core/src/cbor.lua" {
+        if matches!(f.as_str(), "crates/wowsim-core/src/cbor.lua" | "crates/wowsim-core/src/addons.lua") {
             result.tool_modules.insert("luagame".into());
         }
         if f == "tools/wowsim/snapshot.lua" {
@@ -225,6 +217,9 @@ pub fn analyze(index: &Index, files: Set) -> Impact {
         }
         let parts: Vec<_> = f.split('/').collect();
         match parts.as_slice() {
+            [".mcp.json"] | [".codex", "config.toml"] | [".agents", "plugins", "wc", "mcp_config.json"] => {
+                result.rust_modules.insert("mcp".into());
+            }
             ["addon", name, ..] => {
                 if index.addons.parts.contains_key(*name) {
                     result.addons.insert(name.to_string());

@@ -466,9 +466,10 @@ local ROW = { __index = function(r, k)
 	if not ask then return nil end
 	return ask(r)
 end }
+local resolvePrice
 local function itemRow(id, says, it, kind)
 	local make = kind == "door" and WC.Row.Door or WC.Row.Thing
-	return setmetatable(make { key = "item:" .. id, id = id, it = it, says = says }, ROW)
+	return setmetatable(make { key = "item:" .. id, id = id, it = it, says = says, resolve = resolvePrice }, ROW)
 end
 local function upSays(it)
 	return ("%s up"):format(WC.Style.Count(it.up)), it.low and money(it.low) or "bid only"
@@ -531,11 +532,7 @@ end
 
 -- The selected catalogue row and its preview quote the same search. Source rows
 -- are reused across draws; release overrides when the cursor moves on.
-local function resolvePrice(row, chosen)
-	if not row.it then
-		if chosen then X.StopInspecting() end
-		return
-	end
+function resolvePrice(row, chosen)
 	row.right, row.detail = nil, nil
 	if not chosen and not (WC.Mouse() and K.tool:Pointed() == row.ident) then return end
 	local l, status = X.Inspect(row.id, row.id)
@@ -622,7 +619,7 @@ local function listPlace(id, title, set, viewed)
 		if now.rows then shown = now end
 		return now
 	end
-	place = { id = id, title = title, lists = true, resolve = resolvePrice, head = function() return money(GetMoney()), readAge() end,
+	place = { id = id, title = title, lists = true, head = function() return money(GetMoney()), readAge() end,
 	views = viewed and function()
 		local m = current()
 		if not (m and m.rows and m.items) then return nil end
@@ -1360,7 +1357,7 @@ K.frontView = K.frontView or "browse"
 local frontViews = { { key = "browse", name = "Browse" }, { key = "recent", name = "Recent" }, { key = "bought", name = "Bought this visit" } }
 X.front = X.front or { id = "buying", title = "Buy", layout = "full", empty = "never read" }
 X.front.progress = progress
-X.front.resolve, X.front.hidden, X.front.leave = resolvePrice, X.StopInspecting, X.StopInspecting
+X.front.hidden, X.front.leave = X.StopInspecting, X.StopInspecting
 function X.front.panel(tool, item)
 	if not (item and item.it) then X.StopInspecting() end
 	tool:Lines({})
