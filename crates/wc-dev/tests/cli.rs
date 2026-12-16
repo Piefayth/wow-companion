@@ -242,6 +242,12 @@ fn repository_impact() {
     assert!(has(&backups["linters"], "wc-dev check-deps"));
 }
 
+fn queue_cmd(ns: &str) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wc-dev"));
+    cmd.env("WC_DEV_QUEUE", ns).env_remove("WC_DEV_QUEUE_HELD");
+    cmd
+}
+
 #[test]
 fn queue_serializes_heavy_and_allows_light_concurrently() {
     use std::io::{BufRead, BufReader, Write};
@@ -249,8 +255,7 @@ fn queue_serializes_heavy_and_allows_light_concurrently() {
 
     let ns = format!("wc-dev-test-{}-lanes", std::process::id());
     let hold = "import sys; print('enter', flush=True); sys.stdin.readline(); print('leave', flush=True)";
-    let mut a = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-        .env("WC_DEV_QUEUE", &ns)
+    let mut a = queue_cmd(&ns)
         .args(["queue", "--", "python", "-I", "-c", hold])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -263,16 +268,14 @@ fn queue_serializes_heavy_and_allows_light_concurrently() {
     a_out.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "enter");
 
-    let mut b = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-        .env("WC_DEV_QUEUE", &ns)
+    let mut b = queue_cmd(&ns)
         .args(["queue", "--", "python", "-I", "-c", "print('heavy-b')"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
 
-    let light = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-        .env("WC_DEV_QUEUE", &ns)
+    let light = queue_cmd(&ns)
         .args(["queue", "--light", "--", "python", "-I", "-c", "print('light-ok')"])
         .output()
         .unwrap();
@@ -303,15 +306,14 @@ fn queue_serializes_heavy_and_allows_light_concurrently() {
 #[test]
 fn queue_cwd_containment_and_timeout() {
     let ns = format!("wc-dev-test-{}-cwd", std::process::id());
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/queue-cwd-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("wc-dev-queue-cwd-{}", std::process::id()));
     let dir_a = base.join("a");
     let dir_b = base.join("b");
     fs::create_dir_all(&dir_a).unwrap();
     fs::create_dir_all(&dir_b).unwrap();
 
     let probe = "import ctypes, os, sys; assert ctypes.windll.kernel32.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000; print(os.getcwd()); sys.exit(5)";
-    let default_cwd = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-        .env("WC_DEV_QUEUE", &ns)
+    let default_cwd = queue_cmd(&ns)
         .current_dir(&dir_a)
         .args(["queue", "--light", "--", "python", "-I", "-c", probe])
         .output()
@@ -324,8 +326,7 @@ fn queue_cwd_containment_and_timeout() {
     let stats: serde_json::Value = serde_json::from_slice(&default_cwd.stderr).unwrap();
     assert_eq!(stats["exit_code"], 5);
 
-    let explicit_cwd = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-        .env("WC_DEV_QUEUE", &ns)
+    let explicit_cwd = queue_cmd(&ns)
         .current_dir(&dir_a)
         .args([
             "queue",
@@ -346,8 +347,7 @@ fn queue_cwd_containment_and_timeout() {
         fs::canonicalize(&dir_b).unwrap()
     );
 
-    let missing = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-        .env("WC_DEV_QUEUE", &ns)
+    let missing = queue_cmd(&ns)
         .args([
             "queue",
             "--light",
@@ -364,8 +364,7 @@ fn queue_cwd_containment_and_timeout() {
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("working directory does not exist"));
 
-    let timed_out = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-        .env("WC_DEV_QUEUE", &ns)
+    let timed_out = queue_cmd(&ns)
         .args([
             "queue",
             "--light",
@@ -387,14 +386,43 @@ fn queue_cwd_containment_and_timeout() {
 }
 
 #[test]
-fn queue_recovers_from_killed_holder_and_rejects_nested_heavy() {
+fn queue_uses_global_mutex_and_recovers_abandoned_holder() {
+    use std::ffi::c_void;
     use std::io::{BufRead, BufReader};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
     use std::process::Stdio;
+    use std::ptr::null_mut;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenMutexW(desired_access: u32, inherit: i32, name: *const u16) -> RawHandle;
+        fn WaitForSingleObject(handle: RawHandle, milliseconds: u32) -> u32;
+        fn LocalFree(mem: *mut c_void) -> *mut c_void;
+    }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn GetSecurityInfo(
+            handle: RawHandle,
+            object_type: u32,
+            security_info: u32,
+            owner: *mut *mut c_void,
+            group: *mut *mut c_void,
+            dacl: *mut *mut c_void,
+            sacl: *mut *mut c_void,
+            sd: *mut *mut c_void,
+        ) -> u32;
+        fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd: *mut c_void,
+            revision: u32,
+            security_info: u32,
+            string_sd: *mut *mut u16,
+            string_sd_len: *mut u32,
+        ) -> i32;
+    }
 
     let ns = format!("wc-dev-test-{}-recover", std::process::id());
     let hold = "import sys; print('enter', flush=True); sys.stdin.readline()";
-    let mut a = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-        .env("WC_DEV_QUEUE", &ns)
+    let mut a = queue_cmd(&ns)
         .args(["queue", "--", "python", "-I", "-c", hold])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -407,27 +435,219 @@ fn queue_recovers_from_killed_holder_and_rejects_nested_heavy() {
     a_out.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "enter");
 
-    // Terminate the holder abruptly; Windows abandons the mutex and wakes the next waiter.
+    // Verify the lock lives in the machine-wide Global\ namespace with cross-session access,
+    // and hold an open handle across kill so Windows keeps the kernel object in the abandoned state.
+    let global_name: Vec<u16> = format!("Global\\{ns}-heavy-0").encode_utf16().chain([0]).collect();
+    let raw = unsafe { OpenMutexW(0x0012_0001, 0, global_name.as_ptr()) };
+    assert!(!raw.is_null(), "expected Global\\{ns}-heavy-0 mutex while slot is held");
+    let kept = unsafe { OwnedHandle::from_raw_handle(raw) };
+    assert_eq!(unsafe { WaitForSingleObject(kept.as_raw_handle(), 0) }, 258);
+
+    let mut sd = null_mut();
+    assert_eq!(
+        unsafe { GetSecurityInfo(kept.as_raw_handle(), 6, 4 | 16, null_mut(), null_mut(), null_mut(), null_mut(), &mut sd) },
+        0
+    );
+    let mut out = null_mut();
+    assert_ne!(
+        unsafe { ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 4 | 16, &mut out, null_mut()) },
+        0
+    );
+    let mut len = 0;
+    while unsafe { *out.add(len) } != 0 {
+        len += 1;
+    }
+    let sddl = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(out, len) });
+    unsafe {
+        let _ = LocalFree(out.cast());
+        let _ = LocalFree(sd);
+    }
+    assert!(sddl.contains("(A;;0x100001;;;AU)"), "missing AU access: {sddl}");
+    assert!(sddl.contains("(ML;;NW;;;LW)"), "missing Low mandatory label: {sddl}");
+
+    // Terminate the holder abruptly while `kept` holds the kernel object open: b must recover via WAIT_ABANDONED_0.
     a.kill().unwrap();
     let _ = a.wait().unwrap();
 
-    let b = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
-        .env("WC_DEV_QUEUE", &ns)
+    let b = queue_cmd(&ns)
         .args(["queue", "--", "python", "-I", "-c", "print('recovered')"])
         .output()
         .unwrap();
     assert!(b.status.success(), "{b:?}");
     assert_eq!(String::from_utf8(b.stdout).unwrap().trim(), "recovered");
+    drop(kept);
+}
 
+#[test]
+fn queue_refuses_all_nested_lanes_before_waiting() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Child, Stdio};
+
+    let ns = format!("wc-dev-test-{}-nest", std::process::id());
     let exe = env!("CARGO_BIN_EXE_wc-dev");
-    let nested = Command::new(exe)
-        .env("WC_DEV_QUEUE", &ns)
-        .args(["queue", "--", exe, "queue", "--", "python", "-I", "-c", "pass"])
+    let hold = "import sys; print('enter', flush=True); sys.stdin.readline()";
+
+    let spawn_holder = |args: &[&str]| -> Child {
+        let mut child = queue_cmd(&ns)
+            .args(args)
+            .args(["--", "python", "-I", "-c", hold])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "enter");
+        child
+    };
+    let release_holder = |mut child: Child| {
+        writeln!(child.stdin.take().unwrap(), "go").unwrap();
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{status:?}");
+    };
+    let assert_refused = |args: &[&str]| {
+        let out = queue_cmd(&ns).args(args).output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(out.stdout.is_empty(), "inner command should not run: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("already inside wc-dev queue"),
+            "{out:?}"
+        );
+    };
+
+    // 1. All four lane combinations refuse immediately (even with free slots).
+    assert_refused(&["queue", "--", exe, "queue", "--", "python", "-I", "-c", "print('bad')"]);
+    assert_refused(&["queue", "--", exe, "queue", "--light", "--", "python", "-I", "-c", "print('bad')"]);
+    assert_refused(&["queue", "--light", "--", exe, "queue", "--", "python", "-I", "-c", "print('bad')"]);
+    assert_refused(&[
+        "queue",
+        "--light",
+        "--",
+        exe,
+        "queue",
+        "--light",
+        "--",
+        "python",
+        "-I",
+        "-c",
+        "print('bad')",
+    ]);
+
+    // 2. heavy -> light refuses BEFORE waiting even when all 5 light slots are occupied.
+    let mut light_holders: Vec<Child> = (0..5).map(|_| spawn_holder(&["queue", "--light"])).collect();
+    assert_refused(&["queue", "--", exe, "queue", "--light", "--", "python", "-I", "-c", "print('bad')"]);
+
+    // 3. light -> light recursion refuses BEFORE waiting even when all 5 light slots are occupied
+    // (4 external holders + the outer light command holding the 5th slot).
+    release_holder(light_holders.pop().unwrap());
+    assert_refused(&[
+        "queue",
+        "--light",
+        "--",
+        exe,
+        "queue",
+        "--light",
+        "--",
+        "python",
+        "-I",
+        "-c",
+        "print('bad')",
+    ]);
+    for holder in light_holders {
+        release_holder(holder);
+    }
+
+    // 4. light -> heavy refuses BEFORE waiting even when the heavy slot is occupied.
+    let heavy_holder = spawn_holder(&["queue"]);
+    assert_refused(&["queue", "--light", "--", exe, "queue", "--", "python", "-I", "-c", "print('bad')"]);
+    release_holder(heavy_holder);
+
+    // Inner commands can still run via `wc-dev run` directly under both lanes.
+    for outer in [&["queue", "--"][..], &["queue", "--light", "--"]] {
+        let ok = queue_cmd(&ns)
+            .args(outer)
+            .args([exe, "run", "--", "python", "-I", "-c", "print('inner-run-ok')"])
+            .output()
+            .unwrap();
+        assert!(ok.status.success(), "{ok:?}");
+        assert_eq!(String::from_utf8(ok.stdout).unwrap().trim(), "inner-run-ok");
+    }
+}
+
+#[test]
+fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
+    let ns = format!("wc-dev-test-{}-cargo-cache", std::process::id());
+    let dir = std::env::temp_dir().join(format!("wc-dev-cargo-cache-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/lib.rs"), "").unwrap();
+    let log = dir.join("wrapper.log");
+    fs::write(
+        dir.join("sccache.cmd"),
+        format!("@echo off\r\necho %SCCACHE_DIR%>>\"{}\"\r\n%*\r\n", log.display()),
+    )
+    .unwrap();
+    let old_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut new_path = std::ffi::OsString::from(dir.as_os_str());
+    new_path.push(";");
+    new_path.push(old_path);
+    let exe = env!("CARGO_BIN_EXE_wc-dev");
+
+    // Plain `wc-dev queue -- cargo` enforces -j 2 alone and does not enable sccache.
+    let plain = queue_cmd(&ns)
+        .env("PATH", &new_path)
+        .env("SYSTEMDRIVE", "Z:")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("SCCACHE_DIR")
+        .env_remove("CARGO_TARGET_DIR")
+        .args([
+            "queue",
+            "--light",
+            "--cwd",
+            dir.to_str().unwrap(),
+            "--",
+            "cargo",
+            "check",
+            "--offline",
+        ])
         .output()
         .unwrap();
-    assert!(!nested.status.success(), "{nested:?}");
+    assert!(plain.status.success(), "{plain:?}");
+    assert!(!log.exists(), "plain `queue -- cargo` must not enable sccache");
+
+    // `wc-dev queue -- wc-dev cargo` enables sccache as RUSTC_WRAPPER with SCCACHE_DIR on a non-system drive.
+    let wrapped = queue_cmd(&ns)
+        .env("PATH", &new_path)
+        .env("SYSTEMDRIVE", "Z:")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("SCCACHE_DIR")
+        .env_remove("CARGO_TARGET_DIR")
+        .args([
+            "queue",
+            "--light",
+            "--cwd",
+            dir.to_str().unwrap(),
+            "--",
+            exe,
+            "cargo",
+            "check",
+            "--offline",
+        ])
+        .output()
+        .unwrap();
+    assert!(wrapped.status.success(), "{wrapped:?}");
+    let logged = fs::read_to_string(&log).expect("`queue -- wc-dev cargo` should invoke sccache");
     assert!(
-        String::from_utf8_lossy(&nested.stderr).contains("nesting would deadlock"),
-        "{nested:?}"
+        logged.lines().any(|l| l.ends_with(r":\wc-sccache")),
+        "unexpected SCCACHE_DIR log: {logged:?}"
     );
+
+    fs::remove_dir_all(&dir).unwrap();
 }

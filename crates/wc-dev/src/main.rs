@@ -109,7 +109,7 @@ fn ratchet(label: &str, found: &Set, detail: &str) -> Result<bool> {
 enum Command {
     /// Run a program with memory limits and optional timeout. Print job accounting to stderr.
     Run(contain::Run),
-    /// Queue a contained command machine-wide (1 heavy job at a time, or 5 with --light).
+    /// Queue a contained command machine-wide via Global\ mutexes (1 heavy job, or 5 with --light; outermost only).
     Queue(queue::Queue),
     /// Run Cargo with two build jobs.
     Cargo {
