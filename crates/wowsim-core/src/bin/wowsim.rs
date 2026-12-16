@@ -2,6 +2,7 @@
 use mlua::{Function, LuaSerdeExt};
 use serde_json::{Value as V, json};
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::{self, BufRead, BufWriter, Write},
     path::{Path, PathBuf},
@@ -11,17 +12,26 @@ use wowsim_core::{
     assets::Assets,
     inspect, pack,
     render::Renderer,
+    snapshot::Snapshot,
     tree::{NodeId, Rect, Tree},
     vm::Simulator,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+struct SessionSnapshot {
+    sim: Snapshot,
+    width: u32,
+    height: u32,
+}
 
 struct Session<'a> {
     sim: &'a Simulator,
     root: &'a Path,
     assets: &'a Assets,
     paint: Renderer<'a>,
+    width: u32,
     height: u32,
+    snapshots: BTreeMap<String, SessionSnapshot>,
 }
 impl Session<'_> {
     fn tick(&self, dt: f64, n: u64) -> Result<()> {
@@ -105,6 +115,37 @@ impl Session<'_> {
                 }
                 return Ok(json!({"addons":names,"boot_ms":start.elapsed().as_secs_f64()*1000.}));
             }
+            "snapshot" => {
+                let name = q["name"].as_str().unwrap_or("default").to_owned();
+                let start = Instant::now();
+                let snap = sim.snapshot()?;
+                self.snapshots.insert(
+                    name.clone(),
+                    SessionSnapshot {
+                        sim: snap,
+                        width: self.width,
+                        height: self.height,
+                    },
+                );
+                return Ok(json!({"name":name,"snapshot_ms":start.elapsed().as_secs_f64()*1000.}));
+            }
+            "restore" => {
+                let name = q["name"].as_str().unwrap_or("default");
+                let snap = self
+                    .snapshots
+                    .get(name)
+                    .ok_or_else(|| format!("unknown snapshot {name}"))?;
+                let start = Instant::now();
+                sim.restore(&snap.sim)?;
+                if self.width != snap.width || self.height != snap.height {
+                    self.width = snap.width;
+                    self.height = snap.height;
+                    self.paint = Renderer::new(self.assets, self.width, self.height);
+                } else {
+                    self.paint.missing.clear();
+                }
+                return Ok(json!({"name":name,"restore_ms":start.elapsed().as_secs_f64()*1000.}));
+            }
             "script" => {
                 let v = l
                     .load(s("code"))
@@ -137,6 +178,7 @@ impl Session<'_> {
                 if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) || scale <= 0. {
                     return Err("invalid display".into());
                 }
+                self.width = w;
                 self.height = h;
                 self.paint = Renderer::new(self.assets, w, h);
                 {
@@ -260,7 +302,9 @@ fn main() -> Result<()> {
         assets: &art,
         root: &root,
         paint: Renderer::new(&art, 1280, 800),
+        width: 1280,
         height: 800,
+        snapshots: BTreeMap::new(),
     };
     match command.as_str() {
         "stdio" => {

@@ -404,3 +404,153 @@ fn setting_controls_step_and_report_changes() -> mlua::Result<()> {
         )
         .exec()
 }
+
+#[test]
+fn snapshot_and_restore_eliminates_all_cross_test_leaks() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+        local shared = 10
+        local box = { a = 1, b = { nested = "clean" } }
+        function get_state() return shared, box.a, box.b.nested end
+        function set_shared(v) shared = v end
+        function mutate_box(a, n) box.a, box.b.nested, box.extra = a, n, "leak" end
+
+        local env = { tag = "orig" }
+        function read_env() return tag end
+        setfenv(read_env, env)
+
+        local frame = CreateFrame("Frame", "SnapFrame", UIParent)
+        frame:SetSize(100, 40)
+        frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 10, -20)
+        frame.custom = "before"
+        local fired = 0
+        frame:RegisterEvent("SNAP_TEST")
+        frame:SetScript("OnEvent", function() fired = fired + 1 end)
+        function get_fired() return fired end
+    "#,
+        )
+        .exec()?;
+    let snap = sim.snapshot()?;
+    let serial_before: String = sim.lua.load("return tostring({})").eval()?;
+    let time_before: f64 = sim.lua.load("return GetTime()").eval()?;
+    sim.restore(&snap)?;
+
+    // Plant heavy mutations across globals, upvalues, fenv, metatables, widgets, events, timers, combat.
+    sim.lua
+        .load(
+            r#"
+        LEAKED_GLOBAL = { poison = true }
+        set_shared(999)
+        mutate_box(77, "dirty")
+        setfenv(read_env, { tag = "mutated" })
+        SnapFrame:SetSize(500, 500)
+        SnapFrame.custom = "after"
+        SnapFrame.leakedField = true
+        SnapFrame:Hide()
+        local rogue = CreateFrame("Frame", "RogueFrame", UIParent)
+        rogue:SetSize(20, 20)
+        rogue:Show()
+        C_Timer.After(0.01, function() LEAKED_TIMER = true end)
+        C_Sound.probe = 123
+    "#,
+        )
+        .exec()?;
+    sim.combat(true)?;
+    sim.event("SNAP_TEST", ())?;
+    sim.tick(0.5)?;
+    assert_eq!(sim.lua.load("return get_fired()").eval::<i32>()?, 1);
+    assert_eq!(sim.lua.load("return LEAKED_TIMER").eval::<bool>()?, true);
+
+    // Restore snapshot: every single mutation must vanish without a trace.
+    sim.restore(&snap)?;
+    let serial_after: String = sim.lua.load("return tostring({})").eval()?;
+    let time_after: f64 = sim.lua.load("return GetTime()").eval()?;
+    assert_eq!(serial_before, serial_after);
+    assert_eq!(time_before, time_after);
+    sim.lua
+        .load(
+            r#"
+        assert(LEAKED_GLOBAL == nil, "leaked global")
+        assert(LEAKED_TIMER == nil, "leaked timer")
+        assert(C_Sound.probe == nil, "leaked blizzard table write")
+        assert(RogueFrame == nil, "leaked named frame")
+        assert(not InCombatLockdown(), "leaked combat state")
+        local s, a, n = get_state()
+        assert(s == 10 and a == 1 and n == "clean", tostring(s).."/"..tostring(a).."/"..tostring(n))
+        assert(read_env() == "orig", "leaked fenv")
+        assert(SnapFrame:IsShown() and SnapFrame:GetWidth() == 100 and SnapFrame:GetHeight() == 40)
+        assert(SnapFrame.custom == "before" and SnapFrame.leakedField == nil)
+        assert(get_fired() == 0, "leaked upvalue counter")
+    "#,
+        )
+        .exec()?;
+    // Timer from before restore must not fire on subsequent tick.
+    sim.tick(1.0)?;
+    sim.lua
+        .load("assert(LEAKED_TIMER == nil, 'stale timer fired after restore')")
+        .exec()?;
+    // Repeat restore to confirm snapshots are reusable and non-destructive.
+    sim.restore(&snap)?;
+    assert_eq!(sim.lua.load("return GetTime()").eval::<f64>()?, time_before);
+    Ok(())
+}
+
+#[test]
+fn snapshot_rejects_live_coroutines_and_restores_full_companion_boot() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load("LIVE_CO = coroutine.create(function() coroutine.yield(1) end) coroutine.resume(LIVE_CO)")
+        .exec()?;
+    let err = sim.snapshot().err().expect("live coroutine must fail snapshot");
+    assert!(err.to_string().contains("live coroutine"), "{err}");
+
+    // Finish the coroutine -> dead coroutine is immutable and snapshots cleanly.
+    sim.lua.load("coroutine.resume(LIVE_CO)").exec()?;
+    let _ = sim.snapshot()?;
+
+    // Full production Companion boot -> snapshot -> mutate -> restore -> clean taint & state.
+    let full = simulator();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
+    full.boot(&root)?;
+    full.lua.load(include_str!("../src/session.lua")).exec()?;
+    let snap = full.snapshot()?;
+    let widgets_before = full.lua.app_data_ref::<Tree>().unwrap().widgets().count();
+    full.lua
+        .load(
+            r#"
+        C_Sound.probe = "taint"
+        PLANTED_LEAK = 42
+        Navigate("compendium:home")
+        Resize("large")
+    "#,
+        )
+        .exec()?;
+    full.tick(0.5)?;
+    assert!(full.lua.app_data_ref::<Tree>().unwrap().widgets().count() > widgets_before);
+
+    full.restore(&snap)?;
+    assert_eq!(
+        full.lua.app_data_ref::<Tree>().unwrap().widgets().count(),
+        widgets_before
+    );
+    full.lua
+        .load(
+            r#"
+        assert(PLANTED_LEAK == nil and C_Sound.probe == nil)
+        assert(not WowCompanionLog or not WowCompanionLog:IsVisible())
+        WowCompanion_TaintAudit.Start()
+    "#,
+        )
+        .exec()?;
+    for _ in 0..8 {
+        full.tick(0.016)?;
+    }
+    let count: u32 = full
+        .lua
+        .load("return WowCompanion_TaintAudit.result.count")
+        .eval()?;
+    assert_eq!(count, 0);
+    Ok(())
+}

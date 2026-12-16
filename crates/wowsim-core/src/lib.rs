@@ -11,6 +11,8 @@ mod layout;
 #[cfg(feature = "lua")]
 pub mod pack;
 pub mod render;
+#[cfg(feature = "lua")]
+pub mod snapshot;
 pub mod text;
 pub mod tree;
 #[cfg(feature = "lua")]
