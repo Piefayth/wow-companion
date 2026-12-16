@@ -269,12 +269,13 @@ def archive_evidence():
         WowCompanionItems.evidence="\n1\tOther\tobserved:eglink-use=Used by a player\n"
         local tally={type="fish",item=424241,map=7,object=444,drops=1,of=97,denominator="windows"}
         WC.LootData.ItemSamples=function(id) return id==424241 and {tally} or {} end
-        -- The archive's blocks were verified when it was built: none is hashed again in game.
-        local decode,trusted,hashed=C.Checkpoint.Decode,0,0
+        -- Nothing in game binds the archive's bytes: each block read is hashed, once.
+        local decode,hashed=C.Checkpoint.Decode,{}
         C.Checkpoint.Decode=function(name,key,blob,pause,intact)
-            local rows=HarvestArchiveDB.blocks[name]
-            if rows and rows[key]==blob then
-                if intact then trusted=trusted+1 else hashed=hashed+1 end
+            if not intact then
+                local address=name..":"..key
+                assert(not hashed[address],"hashed twice: "..address)
+                hashed[address]=true
             end
             return decode(name,key,blob,pause,intact)
         end
@@ -289,8 +290,6 @@ def archive_evidence():
             assert(not C.LoadLog.jobError,C.LoadLog.jobError)
         end
         settle()
-        assert(trusted>0 and hashed==0, "an archive block was hashed in game")
-        C.Checkpoint.Decode=decode
         assert(X.ix.entries["recipe:19049"] and X.knownBy(19049)=="you")
         local function check(id,kind,t)
             assert(q.hits["item:"..id] and S.itemSeen(id),id)
@@ -311,6 +310,8 @@ def archive_evidence():
             if i==5 then assert(r.quest==448 and r.choice) end
         end
         check(424248,"made",100001)
+        assert(hashed["book.items:424241"], "an archive block was trusted unhashed")
+        C.Checkpoint.Decode=decode
         C.journal.fold({kind="vendor",npc=447,rows={}},100010)
         assert(not check(424244,"vendor",100004).offer)
         for i,r in ipairs({

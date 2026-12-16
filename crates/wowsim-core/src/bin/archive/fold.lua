@@ -24,7 +24,7 @@ assert(C.Ready() and log.ended and not log.missing and not log.restored and log.
 local cp = assert(HarvestChecklistDB.checkpoint)
 return cp, function()
 	local _,base,_,archive = K.Source(db.seq,{},db.install,db.manifest,nil,function() end,{})
-	assert(archive and base == archive and base.cut == db.seq, "archive failed checkpoint selection")
+	assert(archive and base.cut == db.seq, "archive failed checkpoint selection")
 	same(cp,base)
 	local restored = K.UnpackDir("book.items",base.blocks["book.items"],base.cut)
 	same(items,restored)

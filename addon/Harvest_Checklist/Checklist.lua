@@ -454,15 +454,15 @@ function C.Read()
 	local function pause() if spent() then coroutine.yield() end end
 	local function work()
 		mark("journal identity")
-		local source,base,head,archive = K.Source(before,chunks,install,manifest,saved,pause,state,not state.archiveRejected)
-		usingArchive = base~=nil and base==archive
+		local source,base,head,fromArchive = K.Source(before,chunks,install,manifest,saved,pause,state,not state.archiveRejected)
+		usingArchive = fromArchive
 		local cut = base and base.cut or 0
 		local scope = head and head.scope
 		if not base then
 			clearSaved()
 		else
 			log.restored = cut
-			if usingArchive then log.restoredFrom = "archive" end
+			if fromArchive then log.restoredFrom = "archive" end
 		end
 		state.source,state.total,state.done = source,source.bytes,head and head.bytes or 0
 		log.bytes,log.chunks,log.dropped = state.total,before,0
@@ -470,7 +470,7 @@ function C.Read()
 		local ground = {whole={},visited={},points={},lifted={},heights={},clear={}}
 		local roots = {ground=ground}
 		for name in pairs(kept) do roots[name]=C.Journal(name) end
-		local tx = K.Open(roots,base,head,reject,archive)
+		local tx = K.Open(roots,base,head,reject)
 		state.tx = tx
 		for name,t in pairs(ground) do state[name]=t end
 		for map in pairs(base and base.blocks["ground.clear"] or {}) do stamps[map]=(stamps[map] or 0)+1 end
@@ -518,7 +518,7 @@ function C.Read()
 		elseif before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
 			write = K.Freeze(tx,source,before,install,scope)
 			log.kept = {began=GetTime(),cut=before,blocks=0,done=0,total=tx.changes+1}
-		elseif usingArchive then
+		elseif fromArchive then
 			HarvestChecklistDB.checkpoint = base
 		end
 		mark("publish")

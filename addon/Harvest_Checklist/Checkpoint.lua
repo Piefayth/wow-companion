@@ -84,12 +84,15 @@ function K.Source(before, chunks, install, manifest, saved, pause, progress, all
 		progress.hashing = nil
 	end
 	local base, head = validCheckpoint(saved, before, install, m, verified, pause)
-	local arch, archHead
-	if allowArchive ~= false and Src.Archive then
-		arch, archHead = validCheckpoint(Src.Archive(), before, install, m, verified, pause)
-		if arch and (not base or arch.cut > base.cut) then base, head = arch, archHead end
+	local fromArchive = false
+	if allowArchive ~= false and (not base or base.cut < before) and Src.Archive then
+		local arch, archHead = validCheckpoint(Src.Archive(), before, install, m, verified, pause)
+		if arch and (not base or arch.cut > base.cut) then
+			base, head, fromArchive = arch, archHead, true
+		end
 	end
-	return m, base, head, arch
+	if base then return m, base, head, fromArchive end
+	return m
 end
 
 -- Bind payloads to their address as well as the sequence and line number.
@@ -125,7 +128,26 @@ end
 
 -- The byte budget counts uncompressed CBOR. Entries retained by an active
 -- consumer keep their identity via weak references after leaving the LRU.
-local POPPED = {}
+-- Kept on K: a second run of this file (dev-load) meets buckets the first marked.
+K.popped = K.popped or {}
+local POPPED = K.popped
+-- Each of a bucket's count entries is charged an equal part of its bytes.
+local function entryBytes(bytes,count)
+	return math.max(1,math.floor(bytes/math.max(1,count)))
+end
+-- By directory and key, the exact bytes hashed or written there this session:
+-- a block is hashed at most once, however often the cache drops and decodes it
+-- again. Owned here, not by the directory, so directories an earlier run of
+-- this file built (dev-load) are verified by the same rule.
+local intact = setmetatable({},{__mode="k"})
+local function verified(d)
+	local v = intact[d]
+	if not v then
+		v = {}
+		intact[d] = v
+	end
+	return v
+end
 local function unlink(c,n)
 	if n.prev then n.prev.next=n.next else c.first=n.next end
 	if n.next then n.next.prev=n.prev else c.last=n.prev end
@@ -150,10 +172,10 @@ local function retain(d,key,value,bytes)
 	c.last,d.cache[key],c.bytes = n,n,c.bytes+n.bytes
 	trim(c)
 end
-local function retainShard(d,b,bucket,bytes)
+local function retainShard(d,b,bucket,bytes,per)
 	local c = d.tx
 	local n = d.shardCache[b]
-	if n then unlink(c,n) else n={dir=d,key=b,value=bucket,bytes=bytes,shard=true} end
+	if n then unlink(c,n) else n={dir=d,key=b,value=bucket,bytes=bytes,per=per,shard=true} end
 	n.prev = c.last
 	if c.last then c.last.next=n else c.first=n end
 	c.last,d.shardCache[b],c.bytes = n,n,c.bytes+n.bytes
@@ -161,14 +183,14 @@ local function retainShard(d,b,bucket,bytes)
 end
 -- A damaged or misplaced block rejects the whole transaction.
 local function decodeBlock(d,key)
-	local tx,blob = d.tx,d.blocks[key]
-	local ok,value,bytes,seq,line = pcall(K.Decode,d.name,key,blob,nil,d.intact[key]==blob)
+	local tx,blob,known = d.tx,d.blocks[key],verified(d)
+	local ok,value,bytes,seq,line = pcall(K.Decode,d.name,key,blob,nil,known[key]==blob)
 	if not ok or d.shards and type(value)~="table" or not seq or seq>tx.cut or not line or line<1 then
 		tx.rejected = true
 		tx.reject(d.name)
 		return
 	end
-	d.intact[key] = blob
+	known[key] = blob
 	return value,bytes
 end
 local function decodeShard(d,b,force)
@@ -176,7 +198,7 @@ local function decodeShard(d,b,force)
 		local n = d.shardCache[b]
 		if n then
 			if n~=d.tx.last then retainShard(d,b,n.value) end
-			return n.value
+			return n.value,n.per
 		end
 	else
 		local old = d.shardCache[b]
@@ -190,9 +212,9 @@ local function decodeShard(d,b,force)
 		count = count+1
 		if d.values[k]~=nil or d.cache[k]~=nil or d.weak[k]~=nil then bucket[k] = POPPED end
 	end
-	d.shardPer[b] = math.max(1,math.floor(bytes/math.max(1,count)))
-	retainShard(d,b,bucket,bytes)
-	return bucket
+	local per = entryBytes(bytes,count)
+	retainShard(d,b,bucket,bytes,per)
+	return bucket,per
 end
 
 -- A traversal owns an immutable directory and a fixed prefix of the
@@ -252,7 +274,8 @@ function K.Has(t,key)
 	return rawget(t,key)~=nil or d and d.blocks and (d.blocks[key]~=nil or d.values[key]~=nil)
 end
 -- Yield between reads in scheduled models. Lua 5.1 cannot yield inside __index or a for-loop iterator.
-local readers = setmetatable({},{__mode="k"})
+K.readers = K.readers or setmetatable({},{__mode="k"})
+local readers = K.readers
 function K.Slice(pause) readers[coroutine.running()]=pause end
 function K.Pace()
 	local pause=readers[coroutine.running()]
@@ -300,16 +323,10 @@ local function access(d,key,v)
 	d.values[key] = v
 	return v
 end
--- A directory's intact holds, by key, the exact bytes it has hashed or written
--- there, over the blocks of the archive Source accepted, which the offline
--- compiler verified by loading the file it wrote: a block is hashed at most
--- once a session, however often the cache drops and decodes it again.
-local function directory(tx,name,blocks,count,archived)
+local function directory(tx,name,blocks,count)
 	local shards = K.SHARDS[name]
 	local d = {tx=tx,name=name,shards=shards,blocks=blocks or {},count=count or 0,dirty={},values={},pins={},
-		cache={},shardCache={},shardPer={},added={},live={},
-		intact=archived and setmetatable({},{__index=archived}) or {},
-		weak=setmetatable({},{__mode="v"})}
+		cache={},shardCache={},added={},live={},weak=setmetatable({},{__mode="v"})}
 	tx.dirs[name] = d
 	function d.__index(_,key)
 		local v = d.values[key]
@@ -321,18 +338,17 @@ local function directory(tx,name,blocks,count,archived)
 			elseif shards then
 				local b = K.ShardOf(name,key)
 				if d.blocks[b] then
-					local bucket = decodeShard(d,b,false)
+					local bucket,per = decodeShard(d,b,false)
 					if bucket then
 						v = bucket[key]
 						if v==POPPED then
-							bucket = decodeShard(d,b,true)
+							bucket,per = decodeShard(d,b,true)
 							v = bucket and bucket[key]
 						end
 						if v~=nil and v~=POPPED then
 							bucket[key] = POPPED
-							local ebytes = d.shardPer[b]
-							if type(v)=="table" then d.weak[key],tx.sizes[v] = v,ebytes end
-							retain(d,key,v,ebytes)
+							if type(v)=="table" then d.weak[key],tx.sizes[v] = v,per end
+							retain(d,key,v,per)
 						else
 							v = nil
 						end
@@ -357,7 +373,7 @@ local function directory(tx,name,blocks,count,archived)
 	return setmetatable({},d)
 end
 
-function K.Open(roots,saved,head,reject,archive)
+function K.Open(roots,saved,head,reject)
 	local tx = {restored=saved~=nil,dirs={},changes=0,bytes=0,roots=roots,reject=reject,cut=saved and saved.cut or 0,
 		sizes=setmetatable({},{__mode="k"})}
 	local blocks = saved and saved.blocks or {}
@@ -366,7 +382,7 @@ function K.Open(roots,saved,head,reject,archive)
 		for field in pairs(fields) do root[field]={} end
 		for field,v in pairs(root) do
 			local name = scope.."."..field
-			if type(v)=="table" then root[field]=directory(tx,name,blocks[name],fields[field],archive and archive.blocks[name]) end
+			if type(v)=="table" then root[field]=directory(tx,name,blocks[name],fields[field]) end
 		end
 		for field,v in pairs(head and head.scalars[scope] or {}) do root[field]=v end
 		setmetatable(root,{__newindex=function(t,k,v)
@@ -396,7 +412,7 @@ function K.Freeze(tx,source,cut,install,scope)
 		stats.done = 0
 		for name,d in pairs(dirs) do
 			local old,new = d.blocks,d.blocks
-			local count = d.count
+			local count,known = d.count,verified(d)
 			if d.shards then
 				local byShard,order = {},{}
 				for key,change in pairs(d.dirty) do
@@ -413,7 +429,7 @@ function K.Freeze(tx,source,cut,install,scope)
 				for _,b in ipairs(order) do
 					pause()
 					local prior,pbytes = {},0
-					if old[b] then prior,pbytes=K.Decode(name,b,old[b],pause,d.intact[b]==old[b]) end
+					if old[b] then prior,pbytes=K.Decode(name,b,old[b],pause,known[b]==old[b]) end
 					local changed,maxSeq,maxLine = false,0,1
 					local list = byShard[b]
 					for _,entry in ipairs(list) do
@@ -440,7 +456,7 @@ function K.Freeze(tx,source,cut,install,scope)
 						end
 						if next(prior)~=nil then
 							new[b],bytes = K.Encode(name,b,prior,maxSeq,maxLine,pause)
-							d.intact[b] = new[b]
+							known[b] = new[b]
 							if not old[b] then count=count+1 end
 						else
 							if old[b] then count=count-1 end
@@ -450,7 +466,9 @@ function K.Freeze(tx,source,cut,install,scope)
 						local cached = d.shardCache[b]
 						if cached then unlink(tx,cached) end
 					end
-					local per = math.max(1,math.floor((bytes or 64)/math.max(1,#list)))
+					local entries = 0
+					for _ in pairs(prior) do entries = entries+1 end
+					local per = entryBytes(bytes,entries)
 					for _,entry in ipairs(list) do entry.change.bytes = per end
 				end
 			else
@@ -461,7 +479,7 @@ function K.Freeze(tx,source,cut,install,scope)
 						return d.values[key]
 					end
 					local prior,bytes
-					if old[key] then prior,bytes=K.Decode(name,key,old[key],pause,d.intact[key]==old[key]) end
+					if old[key] then prior,bytes=K.Decode(name,key,old[key],pause,known[key]==old[key]) end
 					if not equal(value(),prior) then
 						if new==old then
 							new = {}
@@ -472,7 +490,7 @@ function K.Freeze(tx,source,cut,install,scope)
 							end
 						end
 						new[key],bytes = K.Encode(name,key,value(),change.seq,change.line,pause)
-						d.intact[key] = new[key]
+						known[key] = new[key]
 						if not old[key] then count=count+1 end
 						stats.blocks = stats.blocks+1
 					end
