@@ -75,7 +75,7 @@ function E.Spots(e)
 		local sources,ready = src.sources(p.sells)
 		if ready==false then return out,true end
 		for _, row in ipairs(sources or {}) do
-			if row.type == "vendor" and row.npc and not seen[row.npc] then
+			if row.type == "vendor" and row.offer and row.npc and not seen[row.npc] then
 				seen[row.npc] = true
 				add("npc", row.npc, side)
 			end

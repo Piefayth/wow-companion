@@ -120,6 +120,16 @@ def main():
     w, _ = window.setup(71309, plant=True, claims=True)
     w.execute("""local c,p=HarvestChecklist,CompendiumProfessions;local b=c.BookStore.book
         local s=987654;p.Recipes[s]={"Test",{},{}}
+        local spellKnown=c.Game.SpellKnown
+        c.Game.SpellKnown=function(id) return id==s end
+        local model=c.BookRecipeModel
+        local row=model.recipeRow(s)
+        assert(row.mark and row.right=="you know this")
+        assert(model.recipeAnswer(s).witness=="Known by a player")
+        assert(model.learnItSection(s).rows[1].key=="learn:you")
+        assert(c.BookItemModel.recipePeek(s).facts[2].text=="You know this")
+        assert(model.recipeHowSections(s)[1].rows[1].note=="One of your characters knows it.")
+        c.Game.SpellKnown=spellKnown
         p.RecipePatterns[s]={1};p.RecipeNotices[s]={"test date"}
         assert(not c.BookRecipeModel.recipeAnswer(s).witness and not next(c.BookRecipeModel.recipeAnswer(s).listedBy))
         c.Book.Add(b,{kind="trainer",npc=22,map=7,rows={{spell=s}}},1000,"test")
@@ -153,7 +163,7 @@ def main():
         -- the evidence pack not loaded (once local records are ready): explicit absence, never spinning forever
         assert(notes(424242)=="No source recorded. The item evidence pack is unavailable.", notes(424242))
         I.baked="1.60.1.71309 / 2026-12-07 21:15"
-        I.evidence="\n25\tSeen at auction\tobserved:ah=Auction listing (house 114) 2026-12-08"
+        I.evidence="\n25\tRecorded by EG Link players\tobserved:eglink-use=Used by a player (EG Link, Forever 1.60.1.71139 dataset)"
             .."\n424243\tGame data only\tclient:recipe=Recipe in client data: 424299"
             .."\n424244\tGame data only\tclient:quest=Listed in quest 424245 reward data (not an observed offer)\n"
         -- the journal still read: packed per-item facts show immediately while pending local evidence stays explicit;
@@ -182,7 +192,7 @@ def main():
         local q;for _,r in ipairs(rows(424244)) do if r.key=="get:quest:424245" then q=r end end
         assert(q and q.unseen and q.dest and q.name:find("^Reward from "), keys(424244))
         assert(notes(424244)=="", notes(424244))
-        -- seen only at the auction house: where it comes from not known, said once
+        -- seen only used by other players: where it comes from not known, said once
         assert(keys(25)=="get:note:1" and notes(25)=="Where it comes from: not known.", keys(25).." "..notes(25))
         -- other players' records of 159: its seller by name and zone, a door; drops a door to their list
         local k=keys(159)
@@ -206,10 +216,109 @@ def main():
         assert(not all:find("Availability evidence",1,true) and labels[#labels]=="How we know" and (labels[1]=="Get it" or labels[2]=="Get it"), all)
         -- How we know: plain sentences and when they were gathered
         local recs=made("known:25",25)[1]
-        assert(recs.label=="Records" and recs.rows[1].note=="Listed at the auction house, 8 Dec." and recs.rows[2].note=="These facts were gathered on 7 Dec at 21:15.", recs.rows[1].note)
+        assert(recs.label=="Records" and recs.rows[1].note=="Other players used one (EG Link)." and recs.rows[2].note=="These facts were gathered on 7 Dec at 21:15.", recs.rows[1].note)
         -- a search's item row: its first way, short; only no known source in slate
         local it={item=159,name="x"};c.BookItemModel.itemHit(it);assert(it.right~="" and not it.unseen, it.right)
         it={item=424242,name="x"};c.BookItemModel.itemHit(it);assert(it.right=="no known source" and it.unseen)
+        -- A past listing stays visible after an empty scan. Only a positive read dates it.
+        local market=WC.Market
+        WC.Market={LISTING=market.LISTING,Home=function() return "Alliance" end, Latest=function() return {items={}} end,
+            Archived=market.Archived, HasItem=function(h,id) return h=="Alliance" and id==424242 end,
+            Series=function() return {{taken=100000,low=25},{taken=200000,low=0}} end}
+        assert(notes(424242)=="Seen at the auction house.")
+        assert(c.BookRecipeModel.itemWayShort(424242)=="seen at the auction house")
+        local how=made("known:424242",424242)[1].rows
+        assert(how[1].key=="how:house:Alliance" and how[1].note=="Listed at the Alliance auction house on 2 Jan.")
+        WC.Market=market
+        assert(notes(424242):find("No known way",1,true))
+        local loot=c.Sources.Loot
+        c.Sources.Loot=function() return nil end
+        c.journal.fold({kind="loot",src="object",id=3,window="open",items={[424242]=1}},100000)
+        local ways=c.BookItemModel.itemWaySections(424242)
+        assert(ways.personal[1].loot)
+        local label,unseen=c.BookRecipeModel.itemWayShort(424242)
+        assert(label=="found in objects" and not unseen,label)
+        local itemWays=c.BookItemModel.itemWays
+        c.BookItemModel.itemWays=function() return ways end
+        assert(c.BookItemModel.howSections(424242)[1].rows[1].note:find("You looted one from"))
+        c.BookItemModel.itemWays,c.Sources.Loot=itemWays,loot
+    """)
+    # Search joins names to evidence, including a past listing, a journal-only find
+    # and a new listing without a buyout while the search is open.
+    search, _ = window.setup(71309, chunks=[], claims=True)
+    search.execute(r"""
+        local c=HarvestChecklist
+        local fx,store=c.BookIndex,c.BookStore
+        local mk,query=WC.Market,{}
+        WowCompanionItems.data="\n25\tWorn Shortsword\t\t\t0\n26\tJournal Trinket\t\t\t0\n27\tAuction Trinket\t\t\t0\n28\tArchived Trinket\t\t\t0\n"
+        WowCompanionItems.evidence="\n"
+        local scan={house="Alliance",taken=1000,items={}}
+        mk.Home=function() return "Alliance" end
+        local neutral
+        mk.Latest=function(h) if h=="Neutral" then return neutral elseif h=="Alliance" then return scan end end
+        mk.Archived=function(h) return h=="Neutral" and {[28]=999} or {} end
+        mk.Items=function(h) return h=="Horde" and {25,29} or {} end
+        mk.HasItem=function(h,id) return h=="Horde" and (id==25 or id==29) end
+        local liveName,asked
+        local load=c.Game.LoadItem
+        c.Game.LoadItem=function(id) if id==29 then asked=true end return load(id) end
+        c.Game.ItemName=function(id) if id==29 then return liveName end end
+        local function settle()
+            store.wake()
+            for i=1,4000 do
+                TICK(.05,true)
+                if store.known() and fx.indexIdle() and not query.job then return end
+            end
+            error(c.LoadLog.jobError or "catalogue did not settle")
+        end
+        local function hit(name,id)
+            for _,key in ipairs(fx.match(name).keys) do if key=="item:"..id then return true end end
+        end
+        c.Read()
+        settle()
+        assert(not c.Claims.ItemIds()[25] and not c.Claims.ItemIds()[26])
+        c.journal.fold({kind="loot",src="object",id=3,window="open",items={[26]=1},map=MAP,x=100,y=200},1000)
+        fx.search("Worn Shortsword",query)
+        settle()
+        assert(hit("Worn Shortsword",25) and query.hits["item:25"] and store.itemSeen(25))
+        assert(asked and hit("Item 29",29))
+        assert(hit("Archived Trinket",28) and store.itemSeen(28))
+        local past=assert(PROVIDED.compendium.thing("item",28).sources[1])
+        assert(past.type=="auction" and past.house=="Neutral" and past.at==999)
+        liveName="Auction Buckler"
+        WC.Send("ITEM_ARRIVED",{[29]=true})
+        settle()
+        assert(hit("Auction Buckler",29) and not hit("Item 29",29))
+        assert(hit("Journal Trinket",26) and store.itemSeen(26))
+        assert(c.BookRecipeModel.itemWayShort(26)=="found in objects")
+        fx.search("Auction Trinket",query)
+        settle()
+        assert(not hit("Auction Trinket",27))
+        neutral={house="Neutral",taken=1999,items={[27]="1,0,3"}}
+        WC.Send("MARKET_SCAN",neutral)
+        settle()
+        assert(hit("Auction Trinket",27) and store.itemSeen(27))
+        local row=assert(PROVIDED.compendium.thing("item",27).sources[1])
+        assert(row.house=="Neutral" and row.at==1999)
+        neutral=nil
+        scan={house="Alliance",taken=2000,items={[27]="1,0,3"}}
+        WC.Send("MARKET_SCAN",scan)
+        settle()
+        assert(hit("Auction Trinket",27) and query.hits["item:27"] and store.itemSeen(27))
+        assert(c.BookRecipeModel.itemWayShort(27)=="seen at the auction house")
+        scan={house="Alliance",taken=3000,items={}}
+        WC.Send("MARKET_SCAN",scan)
+        settle()
+        assert(not hit("Auction Trinket",27) and not query.hits["item:27"])
+        assert(hit("Worn Shortsword",25) and hit("Journal Trinket",26))
+        scan={house="Alliance",taken=4000,items={[27]="1,0,3"}}
+        WC.Send("MARKET_SCAN",scan)
+        settle()
+        c.journal.fold({kind="loot",src="object",id=3,window="open",items={[27]=1},map=MAP,x=100,y=200},4001)
+        scan={house="Alliance",taken=5000,items={}}
+        WC.Send("MARKET_SCAN",scan)
+        settle()
+        assert(hit("Auction Trinket",27) and c.BookRecipeModel.itemWayShort(27)=="found in objects")
     """)
     # Fresh Compendium instance: item ways & provenance use packed per-item facts immediately while
     # journal/global claims are unfinished, settle right after local item indexing without waiting on
@@ -245,7 +354,7 @@ def main():
         local origClaim = c.BookStore.claimWork
         c.BookStore.claimWork = function() return false end
         for _=1,400 do if c.Ready() then break end tick(1) end
-        assert(c.Ready() and not c.BookStore.claimsReady() and select(2,c.BookStore.itemSources(424242)))
+        assert(c.Ready() and not c.BookStore.claimsReady())
         local p2 = WC.Pages.Resolve("item:159", { owner = owner })
         for _=1,30 do local w=c.BookItemModel.itemWays(159); if w and not w.localPending then break end tick(1) end
         local p3 = WC.Pages.Resolve("item:159", { owner = owner })
@@ -256,10 +365,11 @@ def main():
         for _=1,30 do local w=c.BookItemModel.itemWays(424242); if w and not w.localPending then break end tick(1) end
         local empty2 = WC.Pages.Resolve("item:424242", { owner = owner })
         assert(empty2 and not empty2.waiting, "item with no sources reaches definitive state without claimsDone")
-        -- Unrelated global place solves must not re-queue itemWays for an item with no pending places
+        -- A place solve or item arrival cannot invalidate unrelated source rows.
         local runs, origBuild = 0, c.BookItemModel.itemWaySections
         c.BookItemModel.itemWaySections = function(...) runs = runs + 1 return origBuild(...) end
         c.BookStore.solves = (c.BookStore.solves or 0) + 50
+        WC.Send("ITEM_ARRIVED",{[159]=true})
         c.BookItemModel.itemWays(424242); tick(2)
         assert(runs == 0, "unrelated global churn must not rebuild itemWays: " .. runs)
         c.BookItemModel.itemWaySections = origBuild
@@ -343,8 +453,8 @@ def main():
         assert(recs.label=="Records" and #recs.rows>0)
         for _,r in ipairs(recs.rows) do assert(r.note and not r.note:find("^Cast by a player") and not r.note:find("^Trainer offered"), r.note) end
         -- a witnessed recipe's row: its first way to learn, never the phrases
-        for spell,r in pairs(CompendiumProfessions.Recipes) do
-            if r[4] then
+        for spell in pairs(CompendiumProfessions.Recipes) do
+            if CompendiumProfessions.RecipeTrainers[spell] then
                 local right=c.BookRecipeModel.recipeRow(spell).right
                 assert(not right:find("Cast by a player",1,true) and not right:find("Trainer offered",1,true) and not right:find("Known by a player",1,true), right)
             end
@@ -385,9 +495,7 @@ def main():
         -- An official notice is evidence of a fix, not a witnessed cast.
         local t=c.BookRecipeModel.teachesSection(id)
         assert(#t.rows==1 and t.rows[1].key=="teach:notice:"..s)
-        local book=c.Journal("book")
-        book.crafts=book.crafts or {}
-        book.crafts[s]=true
+        c.journal.fold({kind="craft",spell=s},100000)
         t=c.BookRecipeModel.teachesSection(id)
         assert(t and t.label=="Teaches" and t.rows[1].key=="recipe:"..s, t and t.rows[1].key)
         assert(t.rows[#t.rows].note=="Blizzard fixed learning from this pattern on 23 Nov.", t.rows[#t.rows].note)
