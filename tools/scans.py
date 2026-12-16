@@ -1,16 +1,11 @@
-"""Archived auction house scan reader (game scans + Blizzard hourly snapshots).
-
-The market reports and research journal read the same archive.
-"""
+"""Immutable batches of archived in-game auction house scans."""
 from collections.abc import Mapping
-from functools import cache
 from pathlib import Path
 import os
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import auctions  # noqa: E402
 import saves  # noqa: E402
 from auction_catalogue import decode  # noqa: E402
 
@@ -78,7 +73,6 @@ def archived_items(scan):
     return items, versions
 
 
-@cache
 def archive(path):
     views = []
     # Some saves hold no scans; older copies wrote the house with a leading space.
@@ -87,6 +81,18 @@ def archive(path):
         s = {**s, "house": house}
         views.append((s, Scan(lambda s=s: archived_items(s), house, s["taken"], s["bands"])))
     return views
+
+
+def game_listings(batches):
+    """Fold each immutable batch once, without thinning nearby scans for research."""
+    for path in Path(MARKET).glob("*.lua"):
+        if path.name in batches:
+            continue
+        for _, view in archive(path):
+            for item, rows in view["items"].items():
+                if any(n > 0 for n, _, _ in rows):
+                    yield view["house"], item, view["taken"]
+        batches.add(path.name)
 
 
 def game_scans(since=0, until=None):
@@ -103,25 +109,3 @@ def game_scans(since=0, until=None):
                 raise ValueError(f"conflicting market scan {sid}")
             found[sid] = scan, view
     return {sid: view for sid, (_, view) in found.items()}
-
-
-@cache
-def scans(since=0, until=AS_OF):
-    """Combine observations for research, keeping the latest per house within a minute."""
-    found = game_scans(since, until)
-    for sid, house, taken, bands, read in auctions.scans(since, until):
-        found[sid] = Scan(read, house, taken, bands)
-    return research_series(found)
-
-
-def research_series(found):
-    """Thin close observations only after the source observations have been identified."""
-    keep, latest = {}, {}
-    for sid, scan in sorted(found.items(), key=lambda kv: kv[1]["taken"]):
-        house = scan["house"]
-        previous = latest.get(house)
-        if previous and scan["taken"] - keep[previous]["taken"] <= 60:
-            del keep[previous]
-        keep[sid] = scan
-        latest[house] = sid
-    return keep

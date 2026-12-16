@@ -161,13 +161,16 @@ def fold_archive(
     manifest: dict,
     cut: int,
 ) -> dict:
-    """Fold chunks 1..cut, verified by the save's manifest, with the real Harvest_Checklist Lua code."""
+    """Fold chunks 1..cut (and carried import 0 when present), verified by the save's manifest."""
+    prefix = {n: chunks[n] for n in range(1, cut + 1)}
+    if 0 in chunks:
+        prefix[0] = harvest.carried(chunks[0], install)
     lua = _load_checklist_runtime(build_str)
     g = lua.globals()
     hdb = g.HarvestDB
     hdb.install = install
     hdb.seq = cut
-    hdb.chunks = lua.table_from({n: chunks[n] for n in range(1, cut + 1)})
+    hdb.chunks = lua.table_from(prefix)
     hdb.manifest = lua.table_from(manifest, recursive=True)
     lua.execute(
         """
@@ -177,6 +180,7 @@ def fold_archive(
         RUN_TASKS()
         assert(C.Ready(), "archive fold did not become ready")
         assert(C.LoadLog.read and C.LoadLog.read.ended, "archive fold did not end")
+        assert(not C.LoadLog.read.missing, "missing journal chunks")
         assert(not C.LoadLog.read.error, "archive fold error: " .. tostring(C.LoadLog.read.error))
         assert(C.LoadLog.read.kept and C.LoadLog.read.kept.ended, "archive checkpoint write did not finish")
         assert(not C.LoadLog.read.kept.error, "archive checkpoint write error: " .. tostring(C.LoadLog.read.kept.error))
@@ -421,8 +425,8 @@ def main():
     if not journal.db:
         sys.exit("no Harvest save")
     install, seq, cut = journal.prefix["install"], journal.prefix["seq"], journal.copied_through
-    chunks = {n: text for n, text in journal.chunks.items() if n}
-    build_str = detect_build(chunks)
+    chunks = dict(journal.chunks)
+    build_str = detect_build({n: text for n, text in chunks.items() if n})
     print(f"Harvest install={install[:8]} build={build_str} journal_chunks={seq} "
           f"sv_chunks={len(journal.db.get('chunks') or {})} copied_through={cut} (the archive's and the prune's cut)")
     if args.dry_run:
