@@ -1,5 +1,5 @@
-//! Joined walking mesh across ADTs: welds, T-junctions, seams, drop landings, components, reach, and cell surfaces.
-//! ADT welding, cross-border seams, drop landing resolution, components, and reach.
+//! Joined walking mesh across ADTs: welds, T-junctions, seams, which polygons overlap (and so keep their detail
+//! mesh), drop landings, components, reach, and the Compendium's cell surfaces.
 use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -20,6 +20,112 @@ pub fn spacing_cells() -> i32 {
     bake::spacing_cells()
 }
 
+/// The Morton code of a vertex's (vx, vz): the pack's vertex order.
+pub fn morton(x: i32, z: i32) -> i64 {
+    let mut out = 0i64;
+    for bit in 0..11 {
+        out |= (((x as i64 >> bit) & 1) << (2 * bit)) | (((z as i64 >> bit) & 1) << (2 * bit + 1));
+    }
+    out
+}
+
+/// Whether some edge of convex polygon p (cells, wound as Recast winds: an inner point's cross product with each edge
+/// at most 0) has every vertex of q on or outside its line.
+fn edge_parts(p: &[[i64; 2]], q: &[[i64; 2]]) -> bool {
+    let n = p.len();
+    (0..n).any(|j| {
+        let a = p[j];
+        let b = p[(j + 1) % n];
+        let (ex, ez) = (b[0] - a[0], b[1] - a[1]);
+        (ex != 0 || ez != 0) && q.iter().all(|v| ex * (v[1] - a[1]) - ez * (v[0] - a[0]) >= 0)
+    })
+}
+
+/// Which polygons' footprints overlap another polygon's (`joined`'s global numbering): two convex footprints'
+/// insides meet unless an edge of one has the other wholly on or outside its line (the separating axis theorem;
+/// polygons meeting only along an edge or at a corner do not overlap). Exact in whole cells, across ADT borders
+/// too. Only there can a height tell which of two floors a point is on, so only these keep their detail mesh.
+pub fn overlapping(adts: &[Adt], offset: &[usize]) -> Vec<bool> {
+    let total = *offset.last().unwrap_or(&0);
+    let side = GRID as i64;
+    // each polygon's footprint in whole cells of the map (ADT (tx, ty)'s least corner is (31 - tx, 31 - ty) ADTs)
+    let feet: Vec<Vec<[i64; 2]>> = adts
+        .par_iter()
+        .flat_map_iter(|a| {
+            let (ox, oz) = ((31 - a.tx) as i64 * CELLS as i64, (31 - a.ty) as i64 * CELLS as i64);
+            (0..a.m).map(move |i| {
+                (0..a.count[i])
+                    .map(|j| {
+                        let v = a.verts[a.poly[i][j] as usize];
+                        [v[0] as i64 + ox, v[2] as i64 + oz]
+                    })
+                    .collect()
+            })
+        })
+        .collect();
+    let boxes: Vec<[i64; 4]> = feet
+        .par_iter()
+        .map(|f| {
+            let mut b = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+            for v in f {
+                b = [b[0].min(v[0]), b[1].min(v[1]), b[2].max(v[0]), b[3].max(v[1])];
+            }
+            b
+        })
+        .collect();
+    // every bucket a polygon's box touches; a pair is tried once, in the bucket holding its boxes' common least corner
+    let mut rows: Vec<(i64, i64, u32)> = boxes
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(g, b)| {
+            let (x0, x1) = (b[0].div_euclid(side), b[2].div_euclid(side));
+            let (z0, z1) = (b[1].div_euclid(side), b[3].div_euclid(side));
+            (x0..=x1).flat_map(move |bx| (z0..=z1).map(move |bz| (bx, bz, g as u32)))
+        })
+        .collect();
+    rows.par_sort_unstable();
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0;
+    while at < rows.len() {
+        let mut end = at + 1;
+        while end < rows.len() && (rows[end].0, rows[end].1) == (rows[at].0, rows[at].1) {
+            end += 1;
+        }
+        runs.push((at, end));
+        at = end;
+    }
+    let pairs: Vec<(u32, u32)> = runs
+        .par_iter()
+        .flat_map_iter(|&(s, e)| {
+            let run = &rows[s..e];
+            let mut out = Vec::new();
+            for (k, &(bx, bz, p)) in run.iter().enumerate() {
+                let a = boxes[p as usize];
+                for &(_, _, q) in &run[k + 1..] {
+                    let b = boxes[q as usize];
+                    if !(a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) {
+                        continue;
+                    }
+                    if (a[0].max(b[0]).div_euclid(side), a[1].max(b[1]).div_euclid(side)) != (bx, bz) {
+                        continue;
+                    }
+                    let (fp, fq) = (&feet[p as usize], &feet[q as usize]);
+                    if !edge_parts(fp, fq) && !edge_parts(fq, fp) {
+                        out.push((p, q));
+                    }
+                }
+            }
+            out
+        })
+        .collect();
+    let mut over = vec![false; total];
+    for (p, q) in pairs {
+        over[p as usize] = true;
+        over[q as usize] = true;
+    }
+    over
+}
+
 pub struct Adt {
     pub tx: i32,
     pub ty: i32,
@@ -34,7 +140,9 @@ pub struct Adt {
     pub area: Vec<u8>,
     pub links: Vec<[i32; 8]>,
     pub m: usize,
-    // Compact detail mesh (one array per ADT, float32 vertices + u8 triangles)
+    // Compact detail mesh (one array per ADT, float32 vertices + u8 triangles), kept only for the sources of
+    // polygons that keep one (`keeps`, set by `joined`); `dsrc` is usize::MAX for a polygon without
+    pub keeps: Vec<bool>,
     pub dvo: Vec<usize>,
     pub dv: Vec<[f32; 3]>,
     pub dto: Vec<usize>,
@@ -136,6 +244,7 @@ impl Adt {
             area: sub.areas,
             links: sub.links,
             m,
+            keeps: Vec::new(),
             dvo,
             dv,
             dto,
@@ -152,6 +261,30 @@ impl Adt {
             adt.compute_bounds_and_buckets();
         }
         adt
+    }
+
+    /// Keep the detail mesh of the polygons that overlap another (`overlapping`) and let the rest go.
+    fn keep_detail(&mut self, over: &[bool]) {
+        let mut renum = vec![usize::MAX; self.dvo.len().saturating_sub(1)];
+        let (mut dvo, mut dv, mut dto, mut dt) = (vec![0], Vec::new(), vec![0], Vec::new());
+        for i in 0..self.m {
+            if !over[i] {
+                continue;
+            }
+            let s = self.dsrc[i];
+            if renum[s] == usize::MAX {
+                renum[s] = dvo.len() - 1;
+                dv.extend_from_slice(&self.dv[self.dvo[s]..self.dvo[s + 1]]);
+                dt.extend_from_slice(&self.dt[self.dto[s]..self.dto[s + 1]]);
+                dvo.push(dv.len());
+                dto.push(dt.len());
+            }
+        }
+        self.dsrc = (0..self.m)
+            .map(|i| if over[i] { renum[self.dsrc[i]] } else { usize::MAX })
+            .collect();
+        (self.dvo, self.dv, self.dto, self.dt) = (dvo, dv, dto, dt);
+        self.keeps = over.to_vec();
     }
 
     fn weld(&mut self) {
@@ -599,6 +732,7 @@ impl Adt {
         )
     }
 
+    /// Polygon i's kept detail mesh (`keeps[i]`): its vertices (its own first) and triangles.
     #[inline]
     pub fn detail_slice(&self, i: usize) -> (&[[f32; 3]], &[[u8; 3]]) {
         let s = self.dsrc[i];
@@ -608,29 +742,58 @@ impl Adt {
         )
     }
 
-    /// Polygon `i`'s height (voxels) at `(px, pz)` in cells (Detour's `getPolyHeight`), matching `mesh.py`;
-    /// returns `NaN` when Recast could not triangulate the polygon (`t.is_empty()`).
-    pub fn height(&self, i: usize, px: f64, pz: f64) -> f64 {
-        let (v, t) = self.detail_slice(i);
-        if t.is_empty() {
-            return f64::NAN;
+    /// The vertex (index into the polygon's list) its packed list begins with: pack's order, the least by Morton
+    /// code of (vx, vz), then vy, then vertex index.
+    pub fn lead(&self, i: usize) -> usize {
+        (0..self.count[i])
+            .min_by_key(|&j| {
+                let v = self.poly[i][j];
+                let p = self.verts[v as usize];
+                (morton(p[0], p[2]), p[1], v)
+            })
+            .unwrap_or(0)
+    }
+
+    /// How many triangles polygon i's height mesh has (`tri`).
+    #[inline]
+    pub fn tris(&self, i: usize) -> usize {
+        if self.keeps[i] {
+            let s = self.dsrc[i];
+            self.dto[s + 1] - self.dto[s]
+        } else {
+            self.count[i].saturating_sub(2)
         }
-        for tri in t {
-            let a = [
-                v[tri[0] as usize][0] as f64,
-                v[tri[0] as usize][1] as f64,
-                v[tri[0] as usize][2] as f64,
-            ];
-            let b = [
-                v[tri[1] as usize][0] as f64,
-                v[tri[1] as usize][1] as f64,
-                v[tri[1] as usize][2] as f64,
-            ];
-            let c = [
-                v[tri[2] as usize][0] as f64,
-                v[tri[2] as usize][1] as f64,
-                v[tri[2] as usize][2] as f64,
-            ];
+    }
+
+    /// Triangle t of polygon i's height mesh, the one source of its heights, corners (x, height voxels, z) in
+    /// cells: its detail mesh where it keeps one (a polygon whose footprint overlaps another's: `overlapping`), else
+    /// Detour's triangulation of a polygon without a detail mesh (dtCreateNavMeshData's: a fan from its first
+    /// vertex as packed, `lead`, triangle t its vertices 0, t + 1, t + 2).
+    #[inline]
+    pub fn tri(&self, i: usize, t: usize) -> [[f64; 3]; 3] {
+        let f = |v: [f32; 3]| [v[0] as f64, v[1] as f64, v[2] as f64];
+        if self.keeps[i] {
+            let (v, tr) = self.detail_slice(i);
+            let k = tr[t];
+            [f(v[k[0] as usize]), f(v[k[1] as usize]), f(v[k[2] as usize])]
+        } else {
+            let n = self.count[i];
+            let l = self.lead(i);
+            let g = |j: usize| {
+                let v = self.verts[self.poly[i][(l + j) % n] as usize];
+                [v[0] as f64, v[1] as f64, v[2] as f64]
+            };
+            [g(0), g(t + 1), g(t + 2)]
+        }
+    }
+
+    /// Polygon `i`'s height (voxels) at `(px, pz)` in cells (Detour's `getPolyHeight`, Walk.lua's heightAt): the
+    /// triangle of its height mesh (`tri`) holding the point, else the nearest point of its triangles' edges; `NaN`
+    /// when it has no triangle (a polygon Recast could not triangulate).
+    pub fn height(&self, i: usize, px: f64, pz: f64) -> f64 {
+        let nt = self.tris(i);
+        for t in 0..nt {
+            let [a, b, c] = self.tri(i, t);
             let den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
             if den == 0.0 {
                 continue;
@@ -642,36 +805,29 @@ impl Adt {
                 return l1 * a[1] + l2 * b[1] + l3 * c[1];
             }
         }
-        // Fallback: nearest point on detail triangles' edges (matching mesh.py line 362 order)
         let mut best_d = f64::INFINITY;
-        let mut best_h = 0.0f64;
-        let mut check_edge = |ia: u8, ib: u8| {
-            let a = v[ia as usize];
-            let b = v[ib as usize];
-            let ax = a[0] as f64;
-            let ay = a[1] as f64;
-            let az = a[2] as f64;
-            let ex = b[0] as f64 - ax;
-            let ez = b[2] as f64 - az;
-            let l = ex * ex + ez * ez;
-            let param = if l == 0.0 {
-                0.0
-            } else {
-                (((px - ax) * ex + (pz - az) * ez) / l).clamp(0.0, 1.0)
-            };
-            let dx = ax + param * ex - px;
-            let dz = az + param * ez - pz;
-            let d = dx * dx + dz * dz;
-            if d < best_d {
-                best_d = d;
-                best_h = ay + param * (b[1] as f64 - ay);
+        let mut best_h = f64::NAN;
+        for t in 0..nt {
+            let tr = self.tri(i, t);
+            for k in 0..3 {
+                let a = tr[k];
+                let b = tr[(k + 1) % 3];
+                let ex = b[0] - a[0];
+                let ez = b[2] - a[2];
+                let l = ex * ex + ez * ez;
+                let f = if l > 0.0 {
+                    (((px - a[0]) * ex + (pz - a[2]) * ez) / l).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let dx = a[0] + f * ex - px;
+                let dz = a[2] + f * ez - pz;
+                let d = dx * dx + dz * dz;
+                if d < best_d {
+                    best_d = d;
+                    best_h = a[1] + f * (b[1] - a[1]);
+                }
             }
-        };
-        for tri in t {
-            check_edge(tri[0], tri[1]);
-        }
-        for tri in t {
-            check_edge(tri[1], tri[2]);
         }
         best_h
     }
@@ -955,8 +1111,13 @@ pub fn joined(
         offset.push(offset.last().unwrap() + a.m);
     }
     let total = *offset.last().unwrap();
+    let over = overlapping(&adts, &offset);
+    adts.par_iter_mut().enumerate().for_each(|(ki, a)| {
+        a.keep_detail(&over[offset[ki]..offset[ki + 1]])
+    });
     if verbose {
-        println!("{} ADTs, {total} polygons", keys.len());
+        let kept = over.iter().filter(|&&o| o).count();
+        println!("{} ADTs, {total} polygons, {kept} overlapping another (their detail kept)", keys.len());
     }
 
     let mut edges: Vec<(usize, usize)> = Vec::new();
@@ -1198,7 +1359,7 @@ pub fn locate(m: &Mesh, x: f64, y: f64, z: Option<f64>) -> Vec<usize> {
     }
 }
 
-/// The Compendium's cells (128x128 per ADT) matching `mesh.surfaces(A, polys)`.
+/// The Compendium's cells (128x128 per ADT): Walk.lua's sampleGround, over each polygon's height mesh (`Adt::tri`).
 pub fn surfaces(a: &Adt, polys: Option<&[usize]>) -> (Vec<usize>, Vec<f64>, Vec<bool>) {
     let mut out: Vec<(usize, f64, bool)> = Vec::new();
     let iter_polys: Vec<usize> = match polys {
@@ -1207,23 +1368,8 @@ pub fn surfaces(a: &Adt, polys: Option<&[usize]>) -> (Vec<usize>, Vec<f64>, Vec<
     };
     for p in iter_polys {
         let mut sums: HashMap<usize, (f64, usize)> = HashMap::new();
-        let (v, tr) = a.detail_slice(p);
-        for tri in tr {
-            let va = [
-                v[tri[0] as usize][0] as f64,
-                v[tri[0] as usize][1] as f64,
-                v[tri[0] as usize][2] as f64,
-            ];
-            let vb = [
-                v[tri[1] as usize][0] as f64,
-                v[tri[1] as usize][1] as f64,
-                v[tri[1] as usize][2] as f64,
-            ];
-            let vc = [
-                v[tri[2] as usize][0] as f64,
-                v[tri[2] as usize][1] as f64,
-                v[tri[2] as usize][2] as f64,
-            ];
+        for t in 0..a.tris(p) {
+            let [va, vb, vc] = a.tri(p, t);
             let den = (vb[2] - vc[2]) * (va[0] - vc[0]) + (vc[0] - vb[0]) * (va[2] - vc[2]);
             if den == 0.0 {
                 continue;
@@ -1318,12 +1464,11 @@ pub fn cells(a: &Adt, polys: Option<&[usize]>) -> (Vec<u8>, Vec<u8>, BTreeMap<us
     (kinds, spread, floors)
 }
 
-/// Join all baked ADTs of `map_id` from a directory of `.adt` or `.npz` files.
+/// Join all baked ADTs of `map_id` from its bake folder's `.adt` files.
 pub fn join_dir(
     ctx: &bake::BakeContext,
     map_id: u32,
     dir: &std::path::Path,
-    use_npz: bool,
     seeds: &[(f64, f64, f64)],
     verbose: bool,
 ) -> Result<Mesh> {
@@ -1333,14 +1478,9 @@ pub fn join_dir(
     let loaded: Vec<Result<((i32, i32), BakedAdt)>> = keys
         .par_iter()
         .map(|&(tx, ty)| {
-            let ext = if use_npz { "npz" } else { "adt" };
-            let p = dir.join(format!("{tx}_{ty}.{ext}"));
+            let p = dir.join(format!("{tx}_{ty}.adt"));
             ensure!(p.is_file(), "{tx}_{ty} is not baked at {}", p.display());
-            let sub = if use_npz {
-                bake::load_npz(&p)?
-            } else {
-                bake::load_adt(&p)?
-            };
+            let sub = bake::load_adt(&p)?;
             Ok(((tx, ty), sub))
         })
         .collect();

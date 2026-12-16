@@ -7,7 +7,6 @@ pub mod gamedata;
 pub mod geometry;
 pub mod harness;
 pub mod mesh;
-pub mod npz;
 pub mod pack;
 pub mod passages;
 pub mod places;

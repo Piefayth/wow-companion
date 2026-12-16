@@ -11,7 +11,7 @@ use std::path::Path;
 
 use crate::bake::{A_WATER, NVP};
 use crate::bound::{self, Bound, UNREACHED};
-use crate::mesh::{self, Adt, CELLS, Mesh};
+use crate::mesh::{self, Adt, CELLS, Mesh, morton};
 use crate::places::{self, PlaceContacts};
 
 // Maximum emitted ASCII Lua source per synchronous addon load, including LF.
@@ -148,16 +148,6 @@ fn per_poly_undelta(poly: &[i64], deltas: &[i64], mask_u16: bool) -> Vec<i64> {
     out
 }
 
-#[inline]
-pub fn morton(x: i32, z: i32) -> i64 {
-    let mut out = 0i64;
-    for bit in 0..11 {
-        out |= (((x as i64 >> bit) & 1) << (2 * bit))
-            | (((z as i64 >> bit) & 1) << (2 * bit + 1));
-    }
-    out
-}
-
 pub struct OrderedAdt {
     pub verts: Vec<[i32; 3]>,
     pub polys: Vec<[i32; NVP]>,
@@ -185,7 +175,7 @@ pub fn order(a: &Adt) -> OrderedAdt {
         for j in 0..n {
             row[j] = new_v[a.poly[i][j] as usize];
         }
-        let min_pos = (0..n).min_by_key(|&j| row[j]).unwrap_or(0);
+        let min_pos = a.lead(i);
         turn[i] = min_pos;
         let mut rolled = [-1i32; NVP];
         for j in 0..n {
@@ -534,6 +524,9 @@ pub fn tile_bytes(t: &TileInput) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The ADT's kept detail meshes in packed polygon order: per polygon its vertex and triangle counts (0 and 0 for a
+/// polygon that keeps none: `mesh::overlapping`; one that keeps one has its own vertices first, so at least 3),
+/// then the vertices' x and z (float32 planes) and heights (uint16 voxels over the base), then the triangles' corners.
 pub fn detail_bytes(a: &Adt, po: &[usize]) -> Result<Vec<u8>> {
     let np = po.len();
     let mut nv = Vec::with_capacity(np);
@@ -546,6 +539,11 @@ pub fn detail_bytes(a: &Adt, po: &[usize]) -> Result<Vec<u8>> {
     let mut tc: Vec<u8> = Vec::new();
 
     for &i in po {
+        if !a.keeps[i] {
+            nv.push(0);
+            nt.push(0);
+            continue;
+        }
         let (v, t) = a.detail_slice(i);
         ensure!(v.len() <= 255 && t.len() <= 255, "a polygon's detail past a byte");
         nv.push(v.len() as u8);
@@ -1321,22 +1319,32 @@ pub fn dataset_fingerprint(
     Ok(hex)
 }
 
-pub fn sources(
-    map_id: u32,
-    tiles: &BTreeMap<(i32, i32), Blob>,
-    head: &PackHead,
-) -> Result<BTreeMap<String, Vec<(String, String)>>> {
-    let preamble = format!("local M=WC.Travel.Maps[{map_id}] local T,D=M.tiles,M.detail\n");
+/// The map's lines dealt into parts of at most FILE bytes: each ADT's tile, then its detail pieces.
+pub struct Layout {
+    pub preamble: String,
+    pub parts: Vec<Vec<String>>,
+    /// the part holding each ADT's tile (by key), and each ADT's detail pieces' parts
+    pub which: Vec<u8>,
+    pub holds: BTreeMap<(i32, i32), Vec<u8>>,
+    pub tile_bytes: usize,
+    pub detail_bytes: usize,
+}
+
+pub fn layout(map_id: u32, tiles: &BTreeMap<(i32, i32), Blob>, head: &PackHead) -> Result<Layout> {
+    let preamble = format!("local M=WC.Travel.Maps[{map_id}] local T,D=M.tiles,M.detail
+");
     let mut ordered: Vec<((i32, i32), &Blob)> = tiles.iter().map(|(&k, v)| (k, v)).collect();
     ordered.sort_by_key(|&((tx, ty), _)| ty * 64 + tx);
 
     let mut lines: Vec<((i32, i32), usize, String)> = Vec::new();
     for ((tx, ty), blob) in ordered {
         let key = ty * 64 + tx;
-        lines.push(((tx, ty), 0, format!("T[{key}]={}\n", blob.to_lua_literal())));
+        lines.push(((tx, ty), 0, format!("T[{key}]={}
+", blob.to_lua_literal())));
         if let Some(d_blob) = head.detail.get(&(tx, ty)) {
             for (i, piece) in d_blob.pieces().into_iter().enumerate() {
-                lines.push(((tx, ty), i + 1, format!("D[{}]=\"{piece}\"\n", key * 256 + (i as i32) + 1)));
+                lines.push(((tx, ty), i + 1, format!("D[{}]=\"{piece}\"
+", key * 256 + (i as i32) + 1)));
             }
         }
     }
@@ -1346,15 +1354,15 @@ pub fn sources(
     let mut parts: Vec<Vec<String>> = Vec::new();
     let mut part: Vec<String> = Vec::new();
     let mut size = preamble.len();
-    let mut tile_bytes_total = 0usize;
-    let mut detail_bytes_total = 0usize;
+    let mut tile_bytes = 0usize;
+    let mut detail_bytes = 0usize;
 
     for ((tx, ty), idx, line) in lines {
         let len = line.len();
         if idx > 0 {
-            detail_bytes_total += len;
+            detail_bytes += len;
         } else {
-            tile_bytes_total += len;
+            tile_bytes += len;
         }
         ensure!(preamble.len() + len <= FILE, "tile {tx},{ty} exceeds 384 KiB");
         if size + len > FILE {
@@ -1377,13 +1385,22 @@ pub fn sources(
     if !part.is_empty() {
         parts.push(part);
     }
+    Ok(Layout { preamble, parts, which, holds, tile_bytes, detail_bytes })
+}
+
+pub fn sources(
+    map_id: u32,
+    tiles: &BTreeMap<(i32, i32), Blob>,
+    head: &PackHead,
+) -> Result<BTreeMap<String, Vec<(String, String)>>> {
+    let Layout { preamble, parts, which, holds, tile_bytes, detail_bytes } = layout(map_id, tiles, head)?;
     ensure!(
         parts.len() <= 255,
         "more than 255 parts ({} parts, {:.1} MB: tiles {:.1} MB + detail {:.1} MB)",
         parts.len(),
-        (tile_bytes_total + detail_bytes_total) as f64 / (1024.0 * 1024.0),
-        tile_bytes_total as f64 / (1024.0 * 1024.0),
-        detail_bytes_total as f64 / (1024.0 * 1024.0),
+        (tile_bytes + detail_bytes) as f64 / (1024.0 * 1024.0),
+        tile_bytes as f64 / (1024.0 * 1024.0),
+        detail_bytes as f64 / (1024.0 * 1024.0),
     );
 
     let fingerprint = dataset_fingerprint(tiles, &head.detail)?;

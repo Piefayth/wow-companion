@@ -757,16 +757,32 @@ local function dvert(A, i)
 	return f32(s, o, n, i), f32(s, o + 4 * n, n, i), A.base + plane2(s, o + 8 * n, n, i)
 end
 
--- Polygon p's height (voxels) at (px, pz: cells): its detail mesh's (Recast's rcPolyMeshDetail; Detour's
--- dtNavMeshQuery::getPolyHeight): the detail triangle holding the point, else the nearest point of its detail
--- triangles' edges (a point on an edge that rounding put outside every triangle, or the sliver a weld added)
+-- Polygon p's height mesh, the one source of its heights (crates/wc-nav's Adt::tri): its detail mesh where it keeps
+-- one (a polygon whose footprint overlaps another polygon's: only there can a height tell two floors apart), else
+-- Detour's triangulation of a polygon without one (dtCreateNavMeshData: a fan from its first vertex, triangle t its
+-- vertices 1, t + 1, t + 2) -> how many triangles
+local function trisOf(A, p)
+	if A.dvb[p + 1] > A.dvb[p] then return A.dtb[p + 1] - A.dtb[p] end
+	return A.pn[p] - 2
+end
+
+-- corner k (0 to 2) of triangle t (from 1) of polygon p's height mesh: x, z (cells), height (voxels)
+local function corner(A, p, t, k)
+	local v0 = A.dvb[p]
+	if A.dvb[p + 1] > v0 then return dvert(A, v0 + 1 + byte(A.db, A.dot + k * A.dt + A.dtb[p] + t)) end
+	local v = A.pv[(p - 1) * NVP + (k == 0 and 1 or t + k)]
+	return A.vx[v], A.vz[v], A.vh[v]
+end
+
+-- Polygon p's height (voxels) at (px, pz: cells; Detour's dtNavMeshQuery::getPolyHeight): the triangle of its height
+-- mesh holding the point, else the nearest point of its triangles' edges (a point on an edge that rounding put
+-- outside every triangle, or the sliver a weld added); nil when it has no triangle (Recast could not triangulate it)
 local function heightAt(A, p, px, pz)
-	local s, nt, ot, v0 = A.db, A.dt, A.dot, A.dvb[p] + 1
-	local t0, t1 = A.dtb[p] + 1, A.dtb[p + 1]
-	for t = t0, t1 do
-		local ax, az, ah = dvert(A, v0 + byte(s, ot + t))
-		local bx, bz, bh = dvert(A, v0 + byte(s, ot + nt + t))
-		local cx, cz, hc = dvert(A, v0 + byte(s, ot + 2 * nt + t))
+	local n = trisOf(A, p)
+	for t = 1, n do
+		local ax, az, ah = corner(A, p, t, 0)
+		local bx, bz, bh = corner(A, p, t, 1)
+		local cx, cz, hc = corner(A, p, t, 2)
 		local den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
 		if den ~= 0 then
 			local l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / den
@@ -776,10 +792,10 @@ local function heightAt(A, p, px, pz)
 		end
 	end
 	local best, h
-	for t = t0, t1 do
+	for t = 1, n do
 		for k = 0, 2 do
-			local ax, az, ah = dvert(A, v0 + byte(s, ot + k * nt + t))
-			local bx, bz, bh = dvert(A, v0 + byte(s, ot + (k + 1) % 3 * nt + t))
+			local ax, az, ah = corner(A, p, t, k)
+			local bx, bz, bh = corner(A, p, t, (k + 1) % 3)
 			local ex, ez = bx - ax, bz - az
 			local L = ex * ex + ez * ez
 			local f = L > 0 and max(0, min(1, ((px - ax) * ex + (pz - az) * ez) / L)) or 0
@@ -1382,18 +1398,16 @@ local function sampleGround(inst, d, key)
 		if not A then d.ground[key] = nil return nil end
 		local surf = {}
 		local changes, work = {}, 0
-		local s, nt, ot = A.db, A.dt, A.dot
 		for p = 1, A.np do
 			local c = A.pc[p]
 			local component = byte(d.fixed, c + 1) > 0 and 1 or c + 2
 			local tag = A.pw[p] and -component or component
 			local sums, counts = {}, {}
-			local v0 = A.dvb[p] + 1
-			-- the polygon's detail triangles (its height: heightAt's)
-			for t = A.dtb[p] + 1, A.dtb[p + 1] do
-				local ax, az, ha = dvert(A, v0 + byte(s, ot + t))
-				local bx, bz, hb = dvert(A, v0 + byte(s, ot + nt + t))
-				local cx, cz, hc = dvert(A, v0 + byte(s, ot + 2 * nt + t))
+			-- the polygon's height mesh (heightAt's)
+			for t = 1, trisOf(A, p) do
+				local ax, az, ha = corner(A, p, t, 0)
+				local bx, bz, hb = corner(A, p, t, 1)
+				local cx, cz, hc = corner(A, p, t, 2)
 				local den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
 				if den ~= 0 then
 					local x0, x1 = min(ax, bx, cx), max(ax, bx, cx)

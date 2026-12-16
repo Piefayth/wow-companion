@@ -177,6 +177,34 @@ fn walkmaps_shard_limits() {
 }
 
 #[test]
+fn walkmaps_overlap_keeps_detail() {
+    // ground over two ADTs and a deck over their border: the polygons under the deck and on it overlap each other's
+    // footprints and keep their detail meshes, on both sides; ground elsewhere (polygons meeting only along edges)
+    // keeps none
+    let root = checkout();
+    let mut tris = harness::ground(0.0, -20.0, 2.0 * TILE + 20.0, -20.0, TILE + 20.0, 16.0, 0.0, 0.0, None);
+    tris.extend(harness::slab(TILE - 40.0, TILE + 40.0, 140.0, 180.0, 6.5, 6.3, true));
+    let mut scenes = BTreeMap::new();
+    scenes.insert((31, 31), (tris.clone(), vec![]));
+    scenes.insert((31, 30), (tris, vec![]));
+    let m = harness::joined_scenes(&root, scenes, &[]).unwrap();
+    let keeps = |g: usize| {
+        let ki = m.offset.partition_point(|&o| o <= g) - 1;
+        m.adts[ki].keeps[g - m.offset[ki]]
+    };
+    for x in [TILE - 20.0, TILE + 20.0] {
+        let held = at(&m, x, 160.0, None);
+        assert!(held.len() >= 2, "deck and ground over {x}");
+        assert!(held.iter().all(|&g| keeps(g)), "a floor over {x} without its detail mesh");
+    }
+    for (x, y) in [(100.0, 400.0), (TILE + 300.0, 400.0)] {
+        let held = at(&m, x, y, None);
+        assert_eq!(held.len(), 1);
+        assert!(!keeps(held[0]), "lone ground at {x}, {y} kept a detail mesh");
+    }
+}
+
+#[test]
 fn walkmaps_scenes_reach_and_bytes() {
     let root = checkout();
 
@@ -205,7 +233,8 @@ fn walkmaps_scenes_reach_and_bytes() {
     let m = harness::one_scene(&root, tris.clone(), vec![], &[]).unwrap();
     let got = height(&m, 148.0, 148.0);
     assert_eq!(got.len(), 1);
-    assert!((got[0] - 4.0).abs() <= 2.0 * CH);
+    // nothing over or under the mound: no polygon keeps a detail mesh, each answers from its own vertices
+    assert!(m.adts.iter().all(|a| a.keeps.iter().all(|&k| !k)));
 
     tris.extend(harness::slab(140.0, 156.0, 140.0, 156.0, 6.5, 6.3, true));
     let m = harness::one_scene(&root, tris, vec![], &[]).unwrap();
@@ -391,6 +420,10 @@ fn walkmaps_scenes_reach_and_bytes() {
             assert_eq!(u.nei, pack::across(a, &ord.po, &ord.turn).unwrap());
             let det = pack::unpack_detail(&head.detail[&k].decode().unwrap(), a.m).unwrap();
             for ((dv, dt), &i) in det.iter().zip(ord.po.iter()) {
+                if !a.keeps[i] {
+                    assert!(dv.is_empty() && dt.is_empty());
+                    continue;
+                }
                 let (ev, et) = a.detail_slice(i);
                 assert_eq!(dv.len(), ev.len());
                 for (a_v, e_v) in dv.iter().zip(ev.iter()) {
