@@ -24,8 +24,7 @@ function WC.AuctionLasts(key, length)
 	if length then lasts[key] = length end
 	return lasts[key]
 end
--- the player's own marks this visit, kind -> "hold" (Hold back in the row's menu) or "post"
--- (cross on a held row: moved up to post, never posted by that press); a blocked kind stays blocked
+-- Holding or restoring a kind changes its action in place. Neither press posts it.
 local marks = {}
 function WC.AuctionMark(key, how)
 	marks[key] = how
@@ -190,21 +189,13 @@ function WC.AuctionPlan()
 		else
 			e.post = true
 		end
-	end
-	for _, e in ipairs(plan) do
 		if marks[e.key] == "hold" and e.post then
 			e.post, e.why, e.held = false, "held by you", true
 		elseif marks[e.key] == "post" and not e.post and not e.blocked and not e.checking and not e.failed and not e.unpriced then
 			e.post, e.why = true, nil
 		end
 	end
-	table.sort(plan, function(a, b)
-		if a.post ~= b.post then return a.post == true end
-		if a.worth ~= b.worth then return a.worth == true end
-		local va, vb = (asking[a.key] or a.p or 0) * a.q, (asking[b.key] or b.p or 0) * b.q
-		if va ~= vb then return va > vb end
-		return (a.name or a.key) < (b.name or b.key)
-	end)
+	-- First eligible bag slot fixes each kind's position through price and status changes.
 	return plan
 end
 

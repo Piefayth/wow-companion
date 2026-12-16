@@ -1,7 +1,8 @@
 [workspace]
 members = ["crates/pad", "crates/voice", "crates/settings"]
-# Keep GUI, developer tooling, and offline simulator dependencies out of daemon builds.
-exclude = ["crates/setup", "crates/wc-dev", "crates/wowsim-core"]
+# crates/setup, crates/wc-dev and crates/wowsim-core are workspaces of their own (each
+# manifest's `[workspace]`), so GUI, developer tooling and simulator dependencies stay
+# out of daemon builds wherever the checkout sits.
 
 # Three crates rather than one with a feature flag. A feature kept CUDA out of the
 # default build but left one manifest and one fingerprint: adding a dependency for

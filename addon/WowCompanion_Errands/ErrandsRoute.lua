@@ -96,33 +96,40 @@ end
 
 local function selectErrand(row) E.Select(row and row.e) end
 
--- An errand's row, one shape wherever it stands (a plan's step, a standing errand, the agent's
--- panel): self-executing, never a door into an inner page. Cross is its verb (tap or hold),
--- greyed with its word when it cannot act; square guides there; triangle opens its menu.
-function E.Row(e, distance, key)
+local resolveErrand
+local function errandRow(e, distance, key)
 	local row = WC.Row.Thing { key = key .. e.id, name = stepName(e), e = e, select = selectErrand, menu = menu(e),
+		verbRows = 2, widget = { type = "state", away = distance }, resolve = resolveErrand,
 		icon = { atlas = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", size = 14,
 		tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } } }
-	local st = E.State(e)
-	row.widget = { type = "state", words = st.words, tone = st.tone, count = st.count, away = distance }
-	if st.press or st.cant or st.wait then
-		row.action = setmetatable({ wait = st.wait, cant = st.cant, words = st.press and st.press.words or st.verb }, { __index = st.press or {} })
-	end
 	row.spot = E.Where(e)
 	if not e.doneAt and row.spot then row.secondary = { words = "Guide me", fn = function() E.Aim(e) end } end
 	return row
 end
-local errandRow = E.Row
+-- One read supplies the row, the action and the pane, including when the house
+-- closes between the last draw and selection.
+function resolveErrand(row)
+	local st = E.State(row.e)
+	local widget = row.widget
+	widget.words, widget.tone, widget.count, widget.facts = st.words, st.tone, st.count, st.facts
+	row.action = nil
+	if st.press or st.cant or st.wait then
+		row.action = setmetatable({ wait = st.wait, cant = st.cant, words = st.press and st.press.words or st.verb }, { __index = st.press or {} })
+	end
+end
+function E.Row(e, distance, key)
+	local row = errandRow(e, distance, key)
+	resolveErrand(row)
+	return row
+end
 -- Beside an errand or a plan, one panel (its route's map over it): the place (a stop's name, a standing
 -- errand's place) as its title, then the errand's state in its tone, and one label and value a fact in
 -- the same order every time, each laid whether its value is known yet or not (the player, 2026-12-09:
 -- the panels "misalign when the data differs"): Progress, Away, To do (a stop's steps left), then its
 -- order's terms (WC.Errands.State's facts, which differ by kind), the note.
--- e: the errand (nil: a plan's next stop alone); place: its name; first: the stop's first step (its
--- distance); open: the stop's steps not done (nil: no stop)
-local function panelLines(e, place, first, open)
+local function panelLines(row, place, first, open)
 	local lines = { { text = place or "No place", kind = "title" } }
-	local st = e and E.State(e)
+	local e, st = row and row.e, row and row.widget
 	local quest = e and e.done and e.done.quest
 	if quest and not e.doneAt and quest.state == "turnedin" and WC.QuestState(quest.id) == "complete" then
 		lines[#lines + 1] = { text = "Objectives complete. Turn in the quest." }
@@ -264,7 +271,7 @@ local function planPlace(plan)
 		local s = item and item.stop or place.to
 		drawRoute(stops, s)
 		selectErrand(item)
-		t:Lines(panelLines(item and item.e, s and (s.name or "A stop"), s and (s.open or s.steps[1]), s and openSteps(s)))
+		t:Lines(panelLines(item, s and (s.name or "A stop"), s and (s.open or s.steps[1]), s and openSteps(s)))
 	end
 	return place
 end
@@ -340,7 +347,7 @@ function front.panel(t, item)
 	local w = e and E.Where(e)
 	local map = w and w.map or not e and C_Map.GetBestMapForUnit("player")
 	drawRoute(w and { { where = w, n = 1, done = e.doneAt ~= nil } } or {}, { where = { map = map } })
-	t:Lines(e and panelLines(e, w and w.name, e) or {})
+	t:Lines(e and panelLines(item, w and w.name, e) or {})
 end
 
 WC.Window.AddTab("Errands", function(p)

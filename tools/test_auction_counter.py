@@ -198,7 +198,7 @@ tool:Draw()
 out.trail = header()
 out.back = prompt("PAD2")
 out.sell_rows = rows()
-out.sell_labels_shown = onScreen("TO POST", "HELD BACK")
+out.sell_labels_shown = onScreen("IN BAGS", "keep: worn")
 out.sell_button = PRESS_KIND()
 out.sell_words = prompt("PAD1")
 -- a post is held, as a buy and a cancel are: a tap posts nothing
@@ -231,11 +231,20 @@ do
 	assert(said[1].value == "live" and said[3].text == "213c" and said[3].count == "x4")
 	tool.Lines, LOOK = old, nil
 end
--- one cursor: choose the second row, then it leaves
+-- The next item takes the same slot even if it is still loading.
 pad.move(0, 1)
 out.chosen_before = tool.chosen
-table.remove(PLAN, 2)
-tool:Draw()
+do
+	local soldTop = tool.list.tops[2].y
+	table.remove(PLAN, 2)
+	local nextItem = PLAN[2]
+	PLAN[2] = { key = "3820", id = 3820, link = "L3820", name = "Stranglekelp", q = 3, checking = true }
+	tool:Draw()
+	assert(tool:InputRow().key == "sell:3820" and tool.list.tops[2].y == soldTop and not PRESS_KIND())
+	PLAN[2] = nextItem
+	tool:Draw()
+	assert(tool.list.tops[2].y == soldTop)
+end
 out.chosen_after = tool.chosen
 -- and it is the row lit, the only one, and a press is its own
 local lit = {}
@@ -464,8 +473,8 @@ typeCoin("x5")
 out.typed_bad = WC.AuctionAsking("4234")
 pad.circle()
 tool:Pop()
--- what the reads have no price for: a row of its own run, cross focuses its form; no post until a price
-out.unpriced_label = rowOf("sell:77").label
+-- With no price, cross focuses the form.
+out.unpriced_value = rowOf("sell:77").right
 out.unpriced_plain = tostring(rowOf("sell:77").detail)
 out.version_row = tostring(rowOf("sell:9999:1003").right)
 -- its Sell page: Other versions, a level; each version a row, cross prices this one at its cheapest
@@ -527,7 +536,7 @@ SimpleControllerKeyboard = nil
 C_Timer.After = after2
 -- the frame after: the draw the typing asked for is made
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
--- 5-state Sell machine: CHECKING + NO ANSWER sections, honest headers/door, sequential background queue, explicit Retry
+-- Live checks and changes in value or eligibility fill the original slots.
 do
 	local kept, keptAsk, keptUnits, keptMarks = PLAN, ASK, UNITS, MARKS
 	ASK, UNITS, MARKS = {}, {}, {}
@@ -541,26 +550,39 @@ do
 	tool:Home()
 	out.sell_door_checking = rowOf("selling").detail
 	tool:Push(rowOf("selling").dest.place)
-	out.sell_checking_labels = rowOf("sell:4234").label .. "|" .. rowOf("sell:3820").label
+	local function positions()
+		local slots = {}
+		for i, it in ipairs(tool.items) do
+			local top = tool.list.tops[i]
+			slots[i] = it.key .. ":" .. top.y .. ":" .. top.h
+		end
+		return table.concat(slots, ",")
+	end
+	local before = positions()
 	out.sell_checking_head = select(2, tool:Top().head())
 	out.sell_checking_rows = rowOf("sell:4234").right .. "|" .. rowOf("sell:2318").right .. "|" .. rowOf("sell:3820").right
 	out.sell_checking_asked1 = table.concat(ASKED_LOOKS, ",")
-	-- Selecting a NO ANSWER row must not re-ask the house until the player presses Retry listings
-	tool.chosen = "sell:3820"
-	tool:Draw()
+	pad.move(0, 2)
+	assert(positions() == before and tool.chosen == "sell:3820")
 	out.sell_failed_no_reask = #ASKED_LOOKS
 	out.sell_failed_prompt = prompt("PAD1")
-	-- Finishing 4234 moves it to TO POST and automatically advances the background queue to 2318
+	-- Answering 4234 advances the background queue to 2318.
 	LOOK_ANSWER()
 	PLAN[1] = { key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 }
 	tool:Draw()
 	out.sell_checking_head2 = select(2, tool:Top().head())
 	out.sell_checking_next = tostring(LOOKING) .. "|" .. rowOf("sell:2318").right
-	-- Finishing 2318 drains CHECKING cleanly without retrying 3820
+	assert(positions() == before and tool.chosen == "sell:3820")
+	-- Finishing 2318 leaves the failed row waiting for an explicit retry.
 	LOOK_ANSWER()
 	PLAN[2] = { key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 }
 	tool:Draw()
 	out.sell_checking_done = tostring(LOOKING) .. "|" .. table.concat(ASKED_LOOKS, ",")
+	assert(positions() == before and tool.chosen == "sell:3820")
+	PLAN[1].post, PLAN[1].why = nil, "under +25%"
+	PLAN[2].p = 12345678901
+	tool:Draw()
+	assert(positions() == before and tool.chosen == "sell:3820")
 	-- Pressing Cross (Retry listings) on the NO ANSWER row explicitly retries it
 	FAILED = nil
 	pad.crossDown()
@@ -1180,7 +1202,7 @@ do
 	end
 	-- a read moved a price under the rule: nothing is to post, and the door and its panel say what Sell
 	-- holds and why (the door said "none" over two rows held back: the player, 2026-12-06, "sellable item
-	-- in bags but nothing on Sell or To post"); on Sell every bag item is a row under a heading
+	-- in bags but nothing on Sell or To post").
 	do
 		local kept = PLAN
 		PLAN = { { key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 1, p = 88, why = "under +25%" },
@@ -1192,19 +1214,18 @@ do
 		out.sell_table_held = tableOf("selling")
 		tool:Push(door.dest.place)
 		local rows = {}
-		for _, it in ipairs(tool.items) do rows[#rows + 1] = ("%s[%s]%s"):format(it.key, tostring(it.label), it.detail and (" " .. it.detail) or "") end
+		for _, it in ipairs(tool.items) do rows[#rows + 1] = it.key .. "=" .. it.right end
 		out.sell_rows_held = table.concat(rows, ",")
 		tool:Pop()
-		-- the plan's own order (post, worth, value) puts a blocked kind with no price among the unpriced:
-		-- each row is under its own heading all the same
+		-- The selected item refreshes. Its blocked and unpriced neighbours stay put.
 		PLAN = { { key = "a", id = 4234, link = "La", name = "A", q = 1, unpriced = true, why = "no price" },
 			{ key = "b", id = 4234, link = "Lb", name = "B", q = 1, blocked = "no deposit named", why = "no deposit named" },
 			{ key = "c", id = 4234, link = "Lc", name = "C", q = 1, unpriced = true, why = "no price" } }
 		tool:Draw()
 		tool:Push(door.dest.place)
 		rows = {}
-		for _, it in ipairs(tool.items) do rows[#rows + 1] = ("%s%s%s"):format(it.key, it.label and ("[" .. it.label .. "]") or "", it.detail and (" " .. it.detail) or "") end
-		out.sell_grouped = table.concat(rows, ",")
+		for _, it in ipairs(tool.items) do rows[#rows + 1] = it.key .. "=" .. it.right end
+		out.sell_blocked = table.concat(rows, ",")
 		tool:Pop()
 		-- many to post and many not, in a panel of every height from the Small window's up: what the
 		-- panel shows (the words laid in it, never the lines handed to it) has both runs, nothing under
@@ -3506,13 +3527,13 @@ def main():
     want("and its panel each with why", o["sell_table_held"],
          "striped units,asking|TO POST|none|NOT TO POST|@Heavy Leather=under +25%|@Odd Trinket=no price")
     want("the front builds the auction plan once a draw (the door and the panel's runs share it)", o["front_plans"], 1)
-    want("a blocked kind with no price is under HELD BACK, never among the unpriced", o["sell_grouped"],
-         "sell:a[NO PRICE],sell:c,sell:b[HELD BACK] no deposit named")
+    want("a blocked kind keeps its position and reason during a refresh", o["sell_blocked"],
+         "sell:a=Reading,sell:b=no deposit named,sell:c=No price")
     want("beside Sell, in a panel of any height: both runs in sight, nothing under its foot, a run cut says how many more",
          o["sell_panel_seen"], "held")
     want("the same behind Buy and the Inbox (the one part)", o["door_panels_seen"], "held")
-    want("on Sell each is a row under its heading with its reason", o["sell_rows_held"],
-         "sell:78[NO PRICE],sell:4234[HELD BACK] under +25%")
+    want("Sell shows the reason in bag order", o["sell_rows_held"],
+         "sell:4234=under +25%,sell:78=No price")
     want("beside Sell: the one table part (columns, pictures, cells, bands), the total on its rule", o["sell_table"],
          "striped units,asking|TO POST|@Heavy Leather[18 217602c]|@Light Leather[10 1100c]|@Odd Trinket[1 85c]|Total=218787c")
     want("beside Buy: the same part for what was bought this visit", o["buy_table"],
@@ -3579,7 +3600,7 @@ def main():
     want("the band at neither: both lights off", o["band_neither"], "10 min ago nil Interface\\Icons\\INV_BannerPVP_01 false false")
     want("Posts: the sold under their own label, what each pays, no cancel", o["yours_rows"],
          "ACTIVE:Heavy Leather x10:180c:Cancel for 12c|:Stranglekelp x5:40c:Cancel for 12c|:Heavy Leather x4:190c:Cancel for 12c|SOLD:Heavy Leather x2:950c:nil")
-    want("Sell's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
+    want("Sell shows stock with its reason", o["sell_labels_shown"], "IN BAGS,keep: worn")
     want("Buy's headings on screen", o["front_labels_shown"], "THE HOUSE")
     want("the cursor held on the page's one stop", o["held"], True)
     want("cross on Sell names it", o["selling_prompt"], "Sell")
@@ -3649,7 +3670,7 @@ def main():
     want("cross in the money field types the coin", (o["type_words"], o["type_shown"]), ("Type", True))
     want("typed coins are the asking price", o["typed"], 12089)
     want("words that are no number change nothing", o["typed_bad"], 12089)
-    want("an unpriced kind's run", o["unpriced_label"], "NO PRICE")
+    want("an unpriced kind's value", o["unpriced_value"], "No price")
     want("an unpriced plain item says nothing of versions", o["unpriced_plain"], "nil")
     want("an unpriced gear version says none of it is up", o["version_row"], "none up")
     want("other versions are scan references, not live listings", o["version_panel"], "V1001=Scan: 95c|V1002=Scan: 120c")
@@ -3662,7 +3683,6 @@ def main():
     want("a price typed: the post is pressable", o["priced_post"], "hold")
     want("a coin typed on an unpriced kind is its price", o["unpriced_typed"], 85)
     want("Front Counter Sell door counts unchecked and unanswered separately from no price", o["sell_door_checking"], "2 to check, 1 no answer")
-    want("Sell groups unchecked under CHECKING and failed under NO ANSWER", o["sell_checking_labels"], "CHECKING|NO ANSWER")
     want("Sell header says Checking N while items are checking", o["sell_checking_head"], "Checking 2")
     want("Sell rows show Reading, Waiting, and No answer honestly", o["sell_checking_rows"], "Reading|Waiting|No answer")
     want("Sell asks one live look at a time", o["sell_checking_asked1"], "4234")
