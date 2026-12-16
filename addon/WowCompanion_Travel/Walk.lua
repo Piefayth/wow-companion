@@ -830,8 +830,10 @@ end
 local function nearestFloor(A, px, pz, out, fl, m, z)
 	local best, bf, tie
 	for i = 1, m do
-		local d = max(0, abs(heightAt(A, out[i], px, pz) * CH - z) - CLIMB * CH)
-		if not best or d < best then best, bf, tie = d, fl[i], false
+		local h = heightAt(A, out[i], px, pz)
+		local d = h and max(0, abs(h * CH - z) - CLIMB * CH)
+		if not d then
+		elseif not best or d < best then best, bf, tie = d, fl[i], false
 		elseif d == best and fl[i] ~= bf then tie = true end
 	end
 	return bf, best, tie
@@ -968,8 +970,9 @@ local function standing(get, point, out, allowEdge, candBuf)
 								local sx, sz, dd = nearestOn(B, q, qx, qz)
 								if dd <= r and not holds(B, q, qx, qz) then
 									local dist = dd * CS
-									if z then dist = sqrt(dist * dist + (heightAt(B, q, sx, sz) * CH - z) ^ 2) end
-									if not best or dist < best then
+									local h = z and heightAt(B, q, sx, sz)
+									if z then dist = h and sqrt(dist * dist + (h * CH - z) ^ 2) end
+									if dist and (not best or dist < best) then
 										best, bq, bk, bx, by = dist, q, B.key, B.x0 + sz * CS, B.y0 + sx * CS
 									end
 								end
@@ -1118,12 +1121,14 @@ function T.Locate(c, x, y, z, was)
 			-- polygon holding the point, the ground under the Orgrimmar gate's deck stood the player there whenever they
 			-- brushed its parapet, and the arrow sent them along the ground, 2026-12-10)
 			local bx, bz = nearestOn(A, was.p, px, pz)
-			z = heightAt(A, was.p, bx, bz) * CH
+			local h = heightAt(A, was.p, bx, bz)
+			z = h and h * CH
 		end
 	elseif not z and was and was.off and was.c == c and was.dataset == dataset then
 		local A = adt(c,d,was.a,nil,true)
 		if A and A~="fail" then
-			z = heightAt(A, was.p, (was.y - A.y0) / CS, (was.x - A.x0) / CS) * CH
+			local h = heightAt(A, was.p, (was.y - A.y0) / CS, (was.x - A.x0) / CS)
+			z = h and h * CH
 		end
 	end
 	locC, locD = c, d
@@ -3106,10 +3111,12 @@ local function pinFloors(places, src, surface, d, A, pin)
 	end
 	return floors, fl, n
 end
--- a deck of a destination: the point on polygon p of A, its height there (yards)
+-- a deck of a destination: the point on polygon p of A, its height there (yards); nil where p has none (Recast could
+-- not triangulate it)
 local function deck(point, A, p)
-	return {c=point.c,x=point.x,y=point.y,a=A.key,p=p,dataset=T.Dataset(point.c),radius=point.radius,
-		visit=point.visit,h=heightAt(A, p, (point.y - A.y0) / CS, (point.x - A.x0) / CS)*CH,
+	local h = heightAt(A, p, (point.y - A.y0) / CS, (point.x - A.x0) / CS)
+	return h and {c=point.c,x=point.x,y=point.y,a=A.key,p=p,dataset=T.Dataset(point.c),radius=point.radius,
+		visit=point.visit,h=h*CH,
 		key=point.key .. "/deck/" .. A.key .. "/" .. p}
 end
 
@@ -3292,7 +3299,8 @@ function T.Approach(places, flights, memo, policy)
 			local decks, byKey = {}, {}
 			local function add(q, key)
 				local at = byKey[key]
-				if not at then
+				if not q then
+				elseif not at then
 					decks[#decks + 1], byKey[key] = q, #decks + 1
 				elseif q.key < decks[at].key then
 					decks[at] = q
@@ -3399,7 +3407,7 @@ function T.Approach(places, flights, memo, policy)
 											local old = found[c]
 											if not old or A.key < old.a or A.key == old.a and p < old.p then
 												local x,y = A.x0+sz*CS,A.y0+sx*CS
-												found[c] = {c=pin.c,x=x,y=y,z=heightAt(A,p,sx,sz)*CH,a=A.key,p=p,dataset=T.Dataset(pin.c),
+												found[c] = {c=pin.c,x=x,y=y,z=heightAt(A,p,sx,sz) and heightAt(A,p,sx,sz)*CH,a=A.key,p=p,dataset=T.Dataset(pin.c),
 													boundary=true,key=("s%d/%d/%d/%.17g/%.17g"):format(pin.c,A.key,p,x,y)}
 											end
 										end

@@ -344,8 +344,11 @@ class Adt:
 
     def height(self, i, px, pz):
         """Polygon i's height (voxels) at each point (cells, arrays): its detail triangle holding the point, else the
-        nearest point of its detail triangles' edges (Detour's getPolyHeight)."""
+        nearest point of its detail triangles' edges (Detour's getPolyHeight); nan where Recast could not triangulate
+        it (no detail triangles: Detour's getPolyHeight fails)."""
         V, T = self.detail(i)
+        if not len(T):
+            return np.full(np.shape(px), np.nan)
         px, pz = np.asarray(px, np.float64), np.asarray(pz, np.float64)
         h = np.full(px.shape, np.nan)
         for a, b, c in V[T]:
