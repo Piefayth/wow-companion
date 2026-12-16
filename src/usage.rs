@@ -79,7 +79,7 @@ pub(crate) fn start(ready: fn() -> bool) {
             if wow_companion_voice::SHUTDOWN.load(Ordering::SeqCst) {
                 break;
             }
-            if ready() && crate::session::current().is_some_and(|s| s.game.is_some()) {
+            if ready() && crate::game::running() {
                 let mtime = Settings::path().and_then(|p| fs::metadata(p).ok()?.modified().ok());
                 if mtime != settings_mtime {
                     settings_mtime = mtime;

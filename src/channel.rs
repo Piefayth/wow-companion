@@ -68,10 +68,11 @@ impl Cell {
 
 pub(crate) fn progress(slot: &str, lead: u64, attempt: u32, order: (u32, u32), text: String, immediate: bool) {
     let Some(conv) = crate::stream::conversation(slot) else { return };
+    let destination = session::destination();
     let mut q = queue();
     if q.closed { return }
     let due = (!immediate).then(|| Instant::now() + Duration::from_secs(15));
-    q.progress[conv as usize].update(Summary { destination: session::destination(), slot: slot.into(), lead, attempt, order, text, due });
+    q.progress[conv as usize].update(Summary { destination, slot: slot.into(), lead, attempt, order, text, due });
     MOVED.notify_one();
 }
 
@@ -177,12 +178,13 @@ pub(crate) fn changed() {
 /// the held values first, in the same batch, so the game applies them before
 /// the answer and the two never disagree.
 pub(crate) fn answer(msg: Msg, state: Vec<(&str, Msg, u64)>) {
+    let destination = session::destination();
     let mut queue = queue();
     if queue.closed { return }
     for (key, value, rev) in state {
         queue.waiting.push(Pending::Hold(key.to_string(), Some(value), rev));
     }
-    queue.waiting.push(Pending::Event(session::destination(), msg));
+    queue.waiting.push(Pending::Event(destination, msg));
     MOVED.notify_all();
 }
 

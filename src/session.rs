@@ -133,64 +133,66 @@ impl Session {
     }
 }
 
-/// A live event keeps the exact observed destination, even across queue delays.
-pub(crate) fn destination() -> Option<Key> {
-    CURRENT.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(Session::key)
+// The watcher keeps a snapshot for new subscribers only. Every admission
+// takes the same live observation as a Writer check, even before the first tick.
+#[derive(Default)]
+struct Feed {
+    read: Option<Box<dyn Fn() -> Option<Session> + Send>>,
+    last: Option<Session>,
+    subscribers: Vec<std::sync::mpsc::Sender<Session>>,
 }
 
-static CURRENT: Mutex<Option<Session>> = Mutex::new(None);
+static FEED: Mutex<Feed> = Mutex::new(Feed { read: None, last: None, subscribers: Vec::new() });
+
+fn feed() -> std::sync::MutexGuard<'static, Feed> {
+    FEED.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+pub(crate) fn current() -> Option<Session> {
+    feed().read.as_ref()?()
+}
+
+pub(crate) fn destination() -> Option<Key> {
+    current().as_ref().map(Session::key)
+}
 
 #[cfg(test)]
-pub(crate) fn before_watch<T>(watched: Option<Session>, admit: impl FnOnce() -> T) -> T {
+pub(crate) fn before_watch<T>(last: Option<Session>, live: Session, admit: impl FnOnce() -> T) -> T {
     static SERIAL: Mutex<()> = Mutex::new(());
     let _guard = SERIAL.lock().unwrap();
-    *CURRENT.lock().unwrap() = watched;
+    *feed() = Feed { last, read: Some(Box::new(move || Some(live.clone()))), ..Feed::default() };
     let batch = admit();
-    *CURRENT.lock().unwrap() = None;
+    *feed() = Feed::default();
     batch
 }
-static SUBSCRIBERS: Mutex<Vec<std::sync::mpsc::Sender<Session>>> = Mutex::new(Vec::new());
 
-/// The session as the watcher last read it; None before its first read.
-pub(crate) fn current() -> Option<Session> {
-    CURRENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
-}
-
-/// Every new session from now on, the current one first (once read): a reload,
-/// a logout, the game closing or starting.
 pub(crate) fn subscribe() -> std::sync::mpsc::Receiver<Session> {
     let (tell, told) = std::sync::mpsc::channel();
-    let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(now) = current() {
-        let _ = tell.send(now);
-    }
-    subscribers.push(tell);
+    let mut feed = feed();
+    if let Some(now) = &feed.last { let _ = tell.send(now.clone()); }
+    feed.subscribers.push(tell);
     told
 }
 
 pub(crate) const RETRY: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// Start the watcher (once per process).
 pub(crate) fn watch(addons: &Path, changed: fn()) -> io::Result<()> {
     let addons = addons.to_path_buf();
-    thread::Builder::new().name("session".into()).spawn(move || {
-        loop {
-            let observed = Session::read(&addons);
-            let different = {
-                let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(|p| p.into_inner());
-                let mut current = CURRENT.lock().unwrap_or_else(|p| p.into_inner());
-                let different = *current != observed;
-                if different {
-                    *current = observed;
-                    if let Some(session) = current.as_ref() {
-                        subscribers.retain(|tell| tell.send(session.clone()).is_ok());
-                    }
-                }
-                different
-            };
-            if different { changed(); }
-            thread::sleep(RETRY);
+    feed().read = Some(Box::new(move || Session::read(&addons)));
+    thread::Builder::new().name("session".into()).spawn(move || loop {
+        let observed = current();
+        let mut feed = feed();
+        if feed.last != observed {
+            if let Some(session) = &observed {
+                feed.subscribers.retain(|tell| tell.send(session.clone()).is_ok());
+            }
+            feed.last = observed;
+            drop(feed);
+            changed();
+        } else {
+            drop(feed);
         }
+        thread::sleep(RETRY);
     })?;
     Ok(())
 }
