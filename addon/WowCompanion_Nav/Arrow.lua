@@ -1072,7 +1072,13 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 					end
 					stale = true
 				else
-					if way.walks > 0 then way.later, way.marks = laterLegs(way, pace) end
+					if way.walks > 0 then
+						way.later, way.marks = laterLegs(way, pace)
+						if old.walks > 0 and not old.later then
+							old.later, old.marks = laterLegs(old, pace)
+							old.drawn = nil
+						end
+					end
 					a.pending = way
 				end
 			end
@@ -1238,8 +1244,13 @@ adopt = function(a,candidate,x,y,at,run,swim)
 				way.moved,way.legs.rival,way.legs.seconds = candidate.moved,candidate.legs.rival,candidate.legs.seconds
 				return
 			end
-			if k and j and hx == ox and hy == oy and same(geometry(candidate,k,hx,hy),candidate.marks,
-				geometry(way,j,ox,oy),way.marks) then return end
+			if k and j and hx == ox and hy == oy then
+				local function noop() end
+				if not way.later then way.later, way.marks = laterLegs(way, noop) end
+				if not candidate.later then candidate.later, candidate.marks = laterLegs(candidate, noop) end
+				if same(geometry(candidate,k,hx,hy),candidate.marks,
+					geometry(way,j,ox,oy),way.marks) then return end
+			end
 		end
 	elseif way.left then
 		current = price(way,way.left,way.wet or 0,run,swim,now)
