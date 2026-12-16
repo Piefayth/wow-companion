@@ -3484,7 +3484,7 @@ def startup_page():
 
 
 def hidden_loading():
-    """The hidden tab publishes membership without solving the current zone."""
+    """The hidden tab runs claims and prewarms the current zone's places without building the search-names catalogue."""
     lua = startup_page()
     return lua.execute("""
         local c = HarvestChecklist
@@ -3492,8 +3492,8 @@ def hidden_loading():
         local solves = c.BookStore.solves
         for i = 1, 6000 do
             startupFrame(1/60)
-            if c.BookStore.known() and c.BookIndex.built then
-                return c.BookStore.solves == solves and not c.BookIndex.namesJob
+            if c.BookStore.known() and c.BookIndex.built and c.BookStore.during and c.BookStore.during.warmed then
+                return c.BookStore.solves > solves and not c.BookIndex.namesJob
             end
         end
         return false
@@ -3600,7 +3600,7 @@ def main():
     rnd = random.Random(seed)
     problems, kinds, texts = secret_first(), set(), 0
     if not hidden_loading():
-        problems.append("hidden tab: membership never published or speculative work ran")
+        problems.append("hidden tab: claims or current zone prewarm did not finish, or search names ran early")
     if not cold_search():
         problems.append("cold search: typing before the index loaded did not return the recorded item")
     # the AddOns list shows the .toc's title and notes

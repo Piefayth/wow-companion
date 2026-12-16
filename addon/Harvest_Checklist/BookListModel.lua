@@ -443,12 +443,12 @@ local function samePicks(a,b)
 	return true
 end
 local function candidates(map, picks)
-	if services and samePicks(services.picks,picks) and current(services, map) then return services end
+	if services and (services.all or samePicks(services.picks,picks)) and current(services, map) then return services end
 	local mine, shipped = C.Fused.Packs()
 	local s = {map=map, gen=B.Gen(), pack=C.Claims.Generation(), mine=mine, shipped=shipped, facts=C.Facts(),
 		names=C.NpcChangeRevision(), members=FX.mapRevision(map), faction=R.PlayerFaction(),
 		geometry=C.Map(map), art=R.MapArtID(map), entries=FX.forMap(map) or {},
-		entities={}, hints={}, picks=picks, givers={}}
+		entities={}, hints={}, picks=picks, all=picks==FX.PICKS, givers={}}
 	local ref = s.pack.reference
 	local mask = FX.serviceMask(picks)
 	C.Claims.Postings(ref and ref.byMap[map], function(kind, id)
@@ -528,10 +528,14 @@ function List.nearestAll(entries, picks)
 	end
 	for _, hint in ipairs(s and s.hints or {}) do
 		local e = hint.e
-		local placed = e.maps[pmap] and Store.placeOf(e, pmap) or nil
+		local placed, solved
 		for key in pairs(hint.keys) do
 			local r = by[key]
 			if r then
+				if not solved then
+					solved = true
+					placed = e.maps[pmap] and Store.placeOf(e, pmap) or nil
+				end
 				local available = Store.forService(e, pmap, placed, key)
 				local d = distance(available)
 				if not d then available, d = hint.place, distance(hint.place) end
@@ -542,6 +546,18 @@ function List.nearestAll(entries, picks)
 	end
 	return by, s
 end
+Store.registerZoneWarm("services", function(map, warm)
+	local s = candidates(map, FX.PICKS)
+	for _, e in ipairs(s.entries) do
+		C.Checkpoint.Pace()
+		local membership = answers(s, e)
+		if next(membership) and not Fmt.otherSide(Fmt.npcSide(e)) then warm(e) end
+	end
+	for _, hint in ipairs(s.hints) do
+		C.Checkpoint.Pace()
+		if hint.e.maps[map] then warm(hint.e) end
+	end
+end)
 -- need p here: its nearest answer { e, dist, placed, map } or nil, how many answer it here and in
 -- all, its nearest unchecked thing here (the same shape) or nil, how many are unchecked in all, and
 -- whether a place of one here is still being found (the nearest then not known)
@@ -779,7 +795,7 @@ local function homeCurrent(model)
 	if not map then return samePicks(model.picks, picks) end
 	local source = model.services
 	if not source then return false end
-	return current(source, map) and samePicks(source.picks, picks)
+	return current(source, map) and samePicks(model.picks, picks)
 end
 function List.homeItems(ent, loading, prevItems)
 	local reader = Store.reader()

@@ -902,7 +902,7 @@ function FX.answersOf(e, wanted)
 			if answer~="no" then a[p.key]=answer end
 		end
 	end
-	if not wanted then FX.ans[e] = a end
+	if not wanted or wanted == FX.PICKS then FX.ans[e] = a end
 	return a
 end
 -- What verifies need p on an unverified NPC ("Open its shop", "Talk to it").

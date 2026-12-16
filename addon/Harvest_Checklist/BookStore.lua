@@ -300,7 +300,7 @@ end
 
 -- The current owners determine priority, including after a replacement.
 local fill,pin
-Store.RANK = {spells=0,item=0,extent=0,occupancy=0,view=0,tiers=0,open=0,keep=3}
+Store.RANK = {spells=0,item=0,extent=0,occupancy=0,view=0,tiers=0,open=0,keep=3,zone=3}
 local function owner(name)
 	local o = owners[name]
 	if not o then
@@ -369,6 +369,11 @@ local function advance(stop,j)
 		elseif j.wants then
 			Fmt.setWants(wants)
 		end
+		if publish == "park" then
+			j.parked = true
+			WC.Schedule(j, nil)
+			return false
+		end
 		if publish == "frame" then j.frame = WC.WorkStats.frames end
 		if ok and coroutine.status(j.co) ~= "dead" then return false end
 	end
@@ -403,6 +408,13 @@ local function advance(stop,j)
 	if j.place then
 		local subject = j.key:sub(7)
 		for name in pairs(j.askers) do Store.retainProduct(name,subject,places[subject] or j.entry) end
+		if j.askers.zone then
+			local w = jobs.warm
+			if w and w.parked and w.waitingSlot == j.key then
+				w.parked, w.waitingSlot = nil, nil
+				attach("zone", w, Store.RANK.zone)
+			end
+		end
 	end
 	if j.askers.saved then resumeSpot() end
 	return true
@@ -563,7 +575,7 @@ end
 local function enqueue(e,map,key,asker,kind)
 	local slot = "place:" .. key
 	local facts = C.Facts()
-	local tier = 0
+	local tier = asker == "zone" and Store.RANK.zone or 0
 	local j = Store.want(asker,slot,tier,function()
 		local m = C.Map(map)
 		if not m then return end
@@ -596,6 +608,7 @@ local function enqueue(e,map,key,asker,kind)
 	end,e,facts,function() return facts == C.Facts() and not C.JournalRejected() end)
 	j.place,j.entry = true,e
 	j.live = j.live or C.Ready() and tier==0 and stale[key] or nil
+	owner(asker).lastPlace = slot
 	return j
 end
 local function heatOf(hk)
@@ -1294,7 +1307,7 @@ L.reader("claims", { words = "Checking map coverage",
 	pending = function(ent) return needsClaims(ent) and C.Ready() and not Store.mapsReady() and not Store.claimsFailed() end,
 	progress = function()
 		local c = Store.claims
-		if not c then return 0, 0 end
+		if not c then return 0, 1 end
 		local pending = C.LoadLog.pendingClaimZones or 0
 		if Store.claimsDone then
 			if pending > 0 then return c.done or 0, (c.done or 0) + pending end
@@ -1389,7 +1402,7 @@ function Store.mount(notify,stage,foreground)
 		for _, r in ipairs(L.R) do
 			if (not r.forPlace or r.forPlace(ent, W)) and r.pending(ent, W) then
 				pending[#pending + 1] = r
-				pendingByKey[r.key] = r
+				pendingByKey[r.key or r] = r
 			end
 		end
 		if #pending == 0 then
@@ -1404,10 +1417,10 @@ function Store.mount(notify,stage,foreground)
 		if pendingByKey.places then w.hasPlaces = true end
 		-- Never move backwards in STAGE_ORDER during one wait: once places has
 		-- started, interleaving model rebuilds stay inside the places wait.
-		local minOrder = w.lead and w.lead.order or 0
+		local minOrder = w.lead and (w.lead.order or 99) or 0
 		local lead
 		for _, r in ipairs(pending) do
-			if r.order >= minOrder then lead = r; break end
+			if (r.order or 99) >= minOrder then lead = r; break end
 		end
 		lead = lead or w.lead or pending[1]
 		if w.lead and lead ~= w.lead then w.base = w.high end
@@ -1417,10 +1430,11 @@ function Store.mount(notify,stage,foreground)
 		local measured = t ~= nil and t > 0
 		local share = measured and math.max(0, math.min(1, (d or 0) / t)) or 0
 		local rem = 1
+		local leadOrder = lead.order or 99
 		local claimsNeed = needsClaims(ent) and not Store.mapsReady() and not Store.claimsFailed()
 		for _, r in ipairs(L.R) do
-			if r.order > lead.order and (not r.forPlace or r.forPlace(ent, W)) then
-				if pendingByKey[r.key]
+			if (r.order or 99) > leadOrder and (not r.forPlace or r.forPlace(ent, W)) then
+				if pendingByKey[r.key or r]
 					or (r.key == "claims" and claimsNeed)
 					or (r.key == "zones" and not FX.isZonesCaught())
 					or (r.key == "places" and (not C.Ready() or claimsNeed))
@@ -1679,20 +1693,20 @@ local function claimState()
 		Store.during = nil
 	end
 	FX.resetForClaims(old ~= nil, Store.search)
-	local c = {generation=C.Claims.Generation(), done=0, total=0}
+	local c = {generation=C.Claims.Generation(), done=0, total=1}
 	c.mine,c.shipped = C.Fused.Packs()
 	c.run = coroutine.create(function()
 		local packed = C.Fused.Index(c.mine,c.shipped,pace)
 		if not currentPacks(c) then return end
 		FX.setPackedMaps(packed)
 		Store.during = nil
-		local total = 0
+		local total = 1
 		for _ in pairs(packed) do total = total + 1 end
 		local indexes = C.Claims.Indexes()
 		for _,pack in ipairs(indexes) do
 			for _ in pairs(pack.byMap) do total = total + 1 end
 		end
-		c.total = total
+		c.done, c.total = 1, total
 		for id,maps in pairs(packed) do
 			FX.projectMaps({npc=id,maps=maps})
 			c.done = c.done + 1
@@ -2155,6 +2169,23 @@ do
 		end
 		return true
 	end)
+	Store.zoneWarmers = Store.zoneWarmers or {}
+	function Store.registerZoneWarm(name, fn)
+		for _, entry in ipairs(Store.zoneWarmers) do
+			if entry.name == name then entry.fn = fn; return end
+		end
+		Store.zoneWarmers[#Store.zoneWarmers + 1] = { name = name, fn = fn }
+	end
+	local function cacheRow(d, e, map, p)
+		local key = keyOf(e)
+		local row = { key = key, e = e, map = map, claim = e.claims, rev = e.positionRev, name = nameOf(e), placed = p }
+		d.rows[key] = row
+		if e.object then
+			d.objects = d.objects or {}
+			d.objects[key] = true
+		end
+		return row
+	end
 	function Store.localRow(e,map,x,y)
 		local d = map==Store.warmedMap and Store.during
 		local key = keyOf(e)
@@ -2162,19 +2193,69 @@ do
 		if not row or row.e~=e or row.claim~=e.claims or row.rev~=e.positionRev then
 			local p,pending = resolvePlace(e,map,current or "provider")
 			if pending and d then resolvePlace(e,map,"zone") end
-			row = {key=key,e=e,map=map,claim=e.claims,rev=e.positionRev,name=nameOf(e),placed=p,pending=pending}
 			if d and not pending then
-				d.rows[key] = row
-				if e.object then
-					d.objects = d.objects or {}
-					d.objects[key] = true
-				end
+				row = cacheRow(d, e, map, p)
+			else
+				row = {key=key,e=e,map=map,claim=e.claims,rev=e.positionRev,name=nameOf(e),placed=p,pending=pending}
 			end
 		end
 		if row.x~=x or row.y~=y then
 			row.x,row.y,row.dist = x,y,B.Distance(row.placed,x,y)
 		end
 		return row
+	end
+	local function warmPlace(e, map, d)
+		local key = keyOf(e)
+		local row = d.rows[key]
+		if row and row.e == e and row.claim == e.claims and row.rev == e.positionRev then return end
+		local o, waited = owner("zone"), {}
+		while Store.during == d and Store.warmedMap == map and C.Ready() and Store.mapsReady() do
+			o.lastPlace = nil
+			local p, pending = resolvePlace(e, map, "zone")
+			if not pending then
+				cacheRow(d, e, map, p)
+				return
+			end
+			local slot = o.lastPlace
+			if not slot or not jobs[slot] or waited[slot] then return end
+			waited[slot] = true
+			local w = jobs.warm
+			if not w then return end
+			w.waitingSlot = slot
+			coroutine.yield("park")
+		end
+	end
+	local function prewarmZone()
+		local map, d = Store.warmedMap, Store.during
+		if not (map and d and not d.warmed and C.Ready() and Store.mapsReady() and C.Map(map)) then return end
+		local existing = jobs.warm
+		if existing and existing.id == d and existing.id2 == map and existing.parked and jobs[existing.waitingSlot] then return end
+		if Store.reuse("zone", "warm", Store.RANK.zone, d, map) then return end
+		local j = Store.want("zone", "warm", Store.RANK.zone, function()
+			C.Checkpoint.Slice(pace)
+			local entries = FX.posting("byMap", map, pace)
+			if entries then Store.retainProduct("zone", "byMap:" .. map, entries) end
+			-- Prewarm order from facts: Home/Services for the current zone first, then remaining zone entities.
+			for _, warmer in ipairs(Store.zoneWarmers) do
+				warmer.fn(map, function(e) warmPlace(e, map, d) end)
+				pace()
+			end
+			for _, e in ipairs(entries or {}) do
+				pace()
+				if e.maps[map] then warmPlace(e, map, d) end
+			end
+			C.Checkpoint.Slice(nil)
+			return function()
+				if Store.during == d and Store.warmedMap == map then
+					d.warmed = true
+					if WC.StartupMark then WC.StartupMark("Zone places found", map) end
+				end
+			end
+		end, d, map, function()
+			return Store.during == d and Store.warmedMap == map and C.Ready() and Store.mapsReady()
+		end)
+		j.label = "warm:" .. tostring(map)
+		if C.ReadPublished() == WC.WorkStats.frames then j.frame = WC.WorkStats.frames end
 	end
 	local function currentMap()
 		local map = R.PlayerMap()
@@ -2212,6 +2293,7 @@ do
 		if Store.known() then
 			C.LoadLog.warm.ended = GetTime()
 			markWarm()
+			prewarmZone()
 		end
 		return Store.claimsDone or (Store.claims and Store.claims.failed)
 	end,visible)
@@ -2224,6 +2306,7 @@ do
 		if FX.searching() and not FX.isNamesDone() then index() end
 		if C.Ready() then
 			if not Store.known() and not (Store.claims and Store.claims.failed) then claims() end
+			if Store.mapsReady() then prewarmZone() end
 			if FX.needsWork() then index() end
 			if visible(needsCounts) and Store.mapsReady() and (not FX.isZonesCaught() or not FX.counted()) then counts() end
 		end
