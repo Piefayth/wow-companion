@@ -13,7 +13,7 @@ _limits = {}
 
 def _say_limit(kind, value, tb):
     if kind is MemoryError or kind.__name__.endswith("MemoryError"):
-        sys.stderr.write("allocation failed (process limit %s GB, system commit may also be exhausted): %s\n"
+        sys.stderr.write("allocation failed (process memory limit %s GB, system commit may also be exhausted): %s\n"
                          % (_limits.get("process_gb", PROCESS_GB), value))
     _excepthook(kind, value, tb)
 
