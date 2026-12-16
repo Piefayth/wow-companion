@@ -395,7 +395,7 @@ function UI.wordsMoved(map, x, y)
 end
 
 function UI.retext(map, x, y)
-	Rows.retext()
+	Rows.retext(map, x, y)
 	UI.drawShown()
 	UI.drawnX, UI.drawnY = x, y
 end

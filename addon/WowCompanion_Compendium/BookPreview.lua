@@ -45,7 +45,8 @@ local function factLines(it, subject)
 			out[#out + 1] = ("Nearest unchecked: %s%s"):format(nameOf(e), d and (", " .. yards(d)) or "")
 			out[#out + 1] = ("? %s"):format(C.BookIndex.check(it.pick))
 		elseif e then
-			out[#out + 1] = ("Nearest: %s, %s"):format(nameOf(e), it.right)
+			local d = pmap == it.map and B.Distance(it.placed, px, py)
+			out[#out + 1] = ("Nearest: %s, %s"):format(nameOf(e), d and yards(d) or it.right)
 		elseif it.right == "unchecked" then
 			out[#out + 1] = "None checked here yet"
 			out[#out + 1] = ("? %s"):format(C.BookIndex.check(it.pick))

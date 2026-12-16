@@ -206,11 +206,12 @@ local function paintRow(b, it, s, lit)
 	local fightOff = Row.Cant(it)
 	local at = st.wordsAt
 	b.words = at and Rows.words(it, at.map, at.x, at.y)
+	local wordsRight
 	if b.words and it.where then
 		if s.group.mode > 1 and s.group.under == it.where then b.under = b.words
 		else b.colFs[it.where]:SetText(b.words) end
-	elseif b.words then it.right = b.words end
-	local name, right = it.name or "", fightOff or b.under or it.right or ""
+	elseif b.words then wordsRight = b.words end
+	local name, right = it.name or "", fightOff or b.under or wordsRight or it.right or ""
 	local factKV = isFact and right ~= ""
 	local dim = (it.quiet or Row.IsDim(it)) and "dim" or factKV and "factLabel" or unseen and "unseen" or "plain"
 	if b.shownName ~= name then b.shownName = name b.name:SetText(name) end
@@ -1246,7 +1247,6 @@ function Rows.scrollFrame() return st.scroll end
 function Rows.contentFrame() return st.content end
 function Rows.tipRow() return st.tipRow end
 function Rows.wordsMoved(map, x, y)
-	st.wordsAt = { map = map, x = x, y = y }
 	for _, b in ipairs(st.rowPool) do
 		local it = b:IsVisible() and b.entry
 		if it then
@@ -1307,7 +1307,8 @@ function Rows.move(dx, dy)
 		if s.col == cur.col + dx then Rows.choose(s.stop); return true end
 	end
 end
-function Rows.retext()
+function Rows.retext(map, x, y)
+	if map and x then st.wordsAt = { map = map, x = x, y = y } end
 	for _, b in ipairs(st.rowPool) do
 		if b:IsVisible() and b.entry then paintRow(b, b.entry, st.slots[b.entry.index], b.isLit) end
 	end

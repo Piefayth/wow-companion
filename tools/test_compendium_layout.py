@@ -223,5 +223,61 @@ u.wait:Cancel()
 MOUSE=false
 WowCompanionCompendium.BookRedraw()
 assert(not u.dock.frame:IsShown() and pv.frame().pts.BOTTOMRIGHT[2]==S.PANEL_PAD)
+
+-- Finding 1: Retexting on player movement must never mutate Rows.kept[specs].items in place.
+-- Walking away, switching away, walking back, and switching back must show the cached distance.
+while #WowCompanionCompendium.BookNav.stack > 1 do u.pop() end
+local origPlace = c.Game.PlayerPlace
+local px1, py1 = 0.25, 0.25
+local px2, py2 = 0.75, 0.75
+c.Game.PlayerPlace = function(m) if m == MAP then return px1, py1 end end
+p:Hide(); p:Show()
+for i = 1, 150 do TICK(.05, true) end
+local tile, tileStop
+for stop, idx in ipairs(rows.stops()) do
+    local it = rows.items()[idx]
+    if it and it.tile and it.placed and it.map == MAP then
+        tile, tileStop = it, stop
+        break
+    end
+end
+assert(tile, "expected a measured Home tile on MAP")
+local d1 = tile.right
+rows.choose(tileStop)
+local m = c.Map(MAP)
+c.Game.PlayerPlace = function(m2) if m2 == MAP then return px2, py2 end end
+assert(u.wordsMoved(MAP, px2 * m.w, py2 * m.h), "expected tile distance to change on move")
+u.retext(MAP, px2 * m.w, py2 * m.h)
+local d2 = rows.painted()[tileStop].right:GetText()
+assert(d2 ~= d1, "expected painted tile distance to update on move")
+assert(tile.right == d1, "retext mutated cached Home tile right in place: " .. tostring(tile.right))
+assert(pv.facts()[1]:GetText():find(d2, 1, true), "preview did not show moved distance: " .. tostring(pv.facts()[1]:GetText()))
+p:Hide()
+c.Game.PlayerPlace = function(m2) if m2 == MAP then return px1, py1 end end
+p:Show()
+local dBack = rows.painted()[tileStop].right:GetText()
+assert(dBack == d1, "move-and-return painted stale distance " .. tostring(dBack) .. " instead of " .. tostring(d1))
+c.Game.PlayerPlace = origPlace
+
+-- Finding 8: A freshly created unlit fallback bronze pin (all look fields nil) must be sized and colored.
+M.drawMap({ map = MAP, whole = true })
+local freshIdx = #M.pins + 1
+local origCreate = M.marks.CreateTexture
+local colored, sized = 0, 0
+M.marks.CreateTexture = function(self, ...)
+    local tex = origCreate(self, ...)
+    local origColor, origSize = tex.SetColorTexture, tex.SetSize
+    tex.SetColorTexture = function(t, ...) colored = colored + 1; return origColor(t, ...) end
+    tex.SetSize = function(t, ...) sized = sized + 1; return origSize(t, ...) end
+    return tex
+end
+M.E.marks = {}
+for i = 1, freshIdx do M.E.marks[i] = { x = 100 + i, y = 100 + i } end
+M.E.laid = nil
+M.E.paint(M.E.motion)
+M.marks.CreateTexture = origCreate
+local pin = assert(M.pins[freshIdx], "expected fresh pin texture")
+assert(pin:GetWidth() == c.BookLayers.LOOK.dimSize and pin:GetHeight() == c.BookLayers.LOOK.dimSize, "fresh fallback bronze pin rendered wrong size")
+assert(colored == 2 and sized == 2, "fresh fallback bronze pin and shadow were not colored/sized: " .. colored .. "," .. sized)
 """)
     print("Stable map, chart, dock and trail through detail and input changes. Shared specs unchanged.")

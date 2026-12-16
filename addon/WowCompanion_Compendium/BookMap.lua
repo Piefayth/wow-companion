@@ -210,7 +210,8 @@ placeMarks = function()
 			local size = k.lit and PIN * 1.3 or DIM_PIN
 			k.size = size
 			local sh, t = shadows[i], pins[i]
-			if not t then
+			local fresh = not t
+			if fresh then
 				sh = Map.marks:CreateTexture(nil, "ARTWORK", nil, 1)
 				t = Map.marks:CreateTexture(nil, "ARTWORK", nil, 2)
 				shadows[i], pins[i] = sh, t
@@ -218,7 +219,7 @@ placeMarks = function()
 				sh:SetVertexColor(0, 0, 0)
 				sh:SetAlpha(0.6)
 			end
-			if t.pinAtlas ~= k.atlas or t.pinFile ~= k.file or t.lit ~= k.lit
+			if fresh or t.pinAtlas ~= k.atlas or t.pinFile ~= k.file or t.lit ~= k.lit
 				or t.other ~= k.other or t.locationKind ~= k.locationKind then
 				t.pinAtlas, t.pinFile, t.lit, t.other, t.locationKind = k.atlas, k.file, k.lit, k.other, k.locationKind
 				t:SetDrawLayer(k.lit and "OVERLAY" or "ARTWORK", 2)
