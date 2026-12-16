@@ -22,7 +22,7 @@ Only individual IDs with a unique class or skill line get a singular convenience
 """
 import argparse
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 from hashlib import sha256
 from pathlib import Path
@@ -186,7 +186,8 @@ def observations(state):
                 casters[sid].append([npc, total])
     for rows in casters.values():
         rows.sort(key=lambda pair: (-pair[1], pair[0]))
-    return dict(byNpc=by_npc, bySpell=casters)
+    casts = {positive_id(s): date.fromisoformat(day).isoformat() for s, day in state["playerCasts"].items()}
+    return dict(byNpc=by_npc, bySpell=casters, playerCasts=casts)
 
 
 def spell_rows(records, keys):
@@ -204,7 +205,7 @@ def write_pack(out, indexes, built, build=None, source_hash=None):
     own = build is None
     addon = "Compendium_SpellsLocal" if own else "Compendium_Spells"
     namespace = "mine" if own else "shipped"
-    title = "Observed creature spells" if own else "Forever spells, auras and talents"
+    title = "Observed spells" if own else "Forever spells, auras and talents"
     fields = dict(schema=1, formatVersion=1, built=built,
                   provenance="combat log" if own else "Forever client tables and item effects")
     if source_hash:
@@ -246,8 +247,8 @@ def main():
     else:
         raw = args.combatlog.read_bytes()
         state = json.loads(raw)
-        if state.get("ownership") != "npc":
-            raise ValueError("reindex combat logs with NPC ownership checks before publishing")
+        if state.get("ownership") != "npc" or "playerCasts" not in state:
+            raise ValueError("reindex combat logs with player casts and NPC ownership checks before publishing")
         source_hash = sha256(raw).hexdigest()
         indexes = observations(state)
     write_pack(args.out, indexes, datetime.now(timezone.utc).date().isoformat(), build, source_hash)

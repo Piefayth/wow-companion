@@ -3,14 +3,15 @@ local L = WC.Loot
 local D = {}
 WC.LootData = D
 local SOURCES = { { "skin", "Skinning", 393 }, { "herb", "Herbalism", 182 }, { "mine", "Mining", 186 } }
-local cache, givers = {}, {}
+local cache, samples, indexed = {}, {}
 local function revalue() wipe(cache) end
 
 -- The same tally backs the cached loot pages and the Compendium's source rows.
 D.revision = 0
 function D.Changed()
 	revalue()
-	wipe(givers)
+	wipe(samples)
+	indexed = nil
 	D.revision = D.revision + 1
 end
 L.OnChanged(D.Changed)
@@ -150,19 +151,25 @@ D.FishAreas = L.FishAreas
 D.Node = L.Node
 D.RUNS = L.RUNS
 
--- Project the same unpriced observations, including group and quest windows.
-function D.Givers(item)
-	if givers[item] then return givers[item] end
-	local out, seen = {}, {}
-	for _, sample in ipairs(D.LootSamples(item)) do
-		local id = sample.npc
-		if id and not seen[id] then
-			out[#out + 1], seen[id] = id, true
-		end
-	end
-	table.sort(out)
-	givers[item] = out
-	return out
+-- Rank and map breakdowns describe the same trials. Fishing has only map totals.
+local function collect(item, pace)
+	local byItem = {}
+	L.EachSample(item, nil, function(row)
+		if row.harvest or row.map and row.type ~= "fish" or not row.of or row.of <= 0 or row.drops <= 0 then return end
+		local list = byItem[row.item] or {}
+		byItem[row.item], list[#list + 1] = list, row
+	end, pace)
+	return byItem
+end
+function D.EachItem(visit, pace)
+	local revision = D.revision
+	local items = collect(nil, pace)
+	for id in pairs(items) do visit(id); pace() end
+	if revision == D.revision then samples, indexed = items, true end
+end
+function D.ItemSamples(item)
+	if not samples[item] then samples[item] = not indexed and collect(item)[item] or {} end
+	return samples[item]
 end
 
 function D.Haul(scope)

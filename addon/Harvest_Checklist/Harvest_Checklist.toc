@@ -2,7 +2,7 @@
 ## Title: Harvest: Checklist & Compendium Engine
 ## Notes: Headless Compendium data engine, spatial solver, journal store, indexes, models, and providers for Harvest and WowCompanion.
 ## Dependencies: Harvest, WowCompanion
-## OptionalDeps: WowCompanion_Loot, WowCompanion_Market, Compendium_EGLink, Compendium_DropTables, Compendium_Baseline, Compendium_Places, Compendium_PlacesLocal, Compendium_Spells, Compendium_SpellsLocal, Compendium_Professions, WowCompanion_Items, WowCompanion_Travel
+## OptionalDeps: Harvest_Archive, WowCompanion_Loot, WowCompanion_Market, Compendium_EGLink, Compendium_DropTables, Compendium_Baseline, Compendium_Places, Compendium_PlacesLocal, Compendium_Spells, Compendium_SpellsLocal, Compendium_Professions, WowCompanion_Items, WowCompanion_Travel
 ## Group: WowCompanion
 ## SavedVariables: HarvestChecklistDB
 
@@ -18,11 +18,11 @@ Checkpoint.lua
 Checklist.lua
 Places.lua
 Creatures.lua
+Fused.lua
 Book.lua
 Find.lua
 BookFormat.lua
 BookIndex.lua
-Fused.lua
 BookStore.lua
 BookMarket.lua
 BookPlaces.lua

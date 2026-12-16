@@ -551,9 +551,9 @@ function Entity.claimCreatureRows(e)
 end
 
 -- The same samples answer both directions: what gave an item and what came from a creature.
-function Entity.lootSamples(item, npc, ci, object)
+function Entity.lootSamples(item, npc, ci, object, out)
 	local D = C.Sources.Loot()
-	local out = not object and D and D.LootSamples and D.LootSamples(item, npc) or {}
+	out = out or not object and D and D.LootSamples and D.LootSamples(item, npc) or {}
 	local keys = npc and C.Claims.LootOf("npc", npc) or object and C.Claims.LootOf("object", object) or ci.loot
 	for _, key in ipairs(keys or {}) do
 		local l = C.Claims.Loot(key)

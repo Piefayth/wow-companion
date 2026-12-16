@@ -65,6 +65,12 @@ function S.Observed(id)
 		or mine and mine.bySpell[id] and observedKinds(mine, id, mine.bySpell[id]) > 0
 end
 
+-- A player's successful cast witnesses the spell, never the viewer's spellbook.
+function S.PlayerCast(id)
+	local _, mine = packs()
+	return mine and mine.playerCasts and mine.playerCasts[id]
+end
+
 function S.Name(id)
 	local db = packs()
 	local raw = db and db.spells[id]

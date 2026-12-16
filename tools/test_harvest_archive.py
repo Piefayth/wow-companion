@@ -1,147 +1,199 @@
-"""End-to-end offline tests for Harvest_Archive compilation, Harvest.lua pruning, and delta restore:
-the archive and the prune stop at the last chunk the companion has copied every chunk through, and
-the pruned save reads back, with the companion's copies, as the same journal (tools/harvest.py)."""
-import io
+"""A pruned journal rebuilt offline must match an independent, complete cold fold.
+
+Pass the characterization suite's private saves-cp file and generated Archive.lua
+to also compare a real journal snapshot. Report only aggregate counts.
+"""
+import subprocess
 import sys
 import tempfile
-from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import TestCase
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import harvest  # noqa: E402
-import harvest_archive as ha  # noqa: E402
+from wowsim import native  # noqa: E402
 from lupa import lua51  # noqa: E402
-from wowsim.compendium import inputs, world  # noqa: E402
+from wowsim.compendium import H, MAP, W, inputs, literal, to_lua, world  # noqa: E402
 from wowsim.compendium import snapshot as plain  # noqa: E402
 
 INSTALL = "A"  # the install the simulated journal's session headers name
 
 
-def manifest(chunks):
+def manifest(lua, model, chunks):
     """The manifest the game's Journal.lua keeps for these closed chunks (Model.lua's Commit)."""
-    lua = lua51.LuaRuntime()
-    lua.execute("Harvest = {}")
-    M = lua.execute((HERE.parent / "addon/Harvest/Model.lua").read_bytes())
     m = lua.table_from({"install": INSTALL, "generation": "g1", "cut": 0, "bytes": 0})
     m.roots = lua.table()
     for n, text in enumerate(chunks, 1):
-        M.Commit(m, n, len(text.encode()), M.Digest(text))
-    return {"install": m.install, "generation": m.generation, "cut": int(m.cut), "bytes": int(m.bytes),
-            "root": int(m.root), "roots": {n: int(m.roots[n]) for n in range(1, len(chunks) + 1)}}
+        model.Commit(m, n, len(text.encode()), model.Digest(text))
+    return plain(m)
+
+
+def compare_items(cold, archive):
+    lua = world(0, [], start=False)
+    lua.execute(cold.read_bytes(), name="@cold.lua")
+    lua.execute(archive.read_bytes(), name="@Archive.lua")
+    before, after = lua.execute("""
+        local function decode(cp)
+            assert(cp.format == K.FORMAT)
+            return K.UnpackDir("book.items", cp.blocks["book.items"], cp.cut)
+        end
+        local a,b = HarvestChecklistDB.checkpoint, HarvestArchiveDB
+        assert(a.cut == b.cut and a.root == b.root and a.install == b.install and a.generation == b.generation)
+        return decode(a), decode(b)
+    """)
+    before, after = plain(before), plain(after)
+    for label, items in (("Cold fold", before), ("Rebuilt", after)):
+        loot = sum(len(row.get("loot", {})) for row in items.values())
+        opened = sum("opened" in row for row in items.values())
+        print(f"{label} items={len(items)} loot={loot} opened={opened}")
+    assert before and before == after, "archive differs from the complete item directory"
 
 
 def main():
     seed = 20261214
-    # each chunk closed as Journal.lua closes one: its counts its last line
-    chunks = [text + "\n" + text.rpartition("\n")[2].split(" ", 1)[0] + " count" for text in inputs(seed, plant=True)]
-    # one more chunk past the archive's cut: archive + live delta == the full unpruned fold
-    cut = len(chunks)
-    all_chunks = chunks + [chunks[0].partition("\n")[0] + "\n0 count"]
+    lua = lua51.LuaRuntime()
+    model = lua.execute((HERE.parent / "addon/Harvest/Model.lua").read_bytes())
+    planted, = inputs(seed, plant=True)
+    head = planted.partition("\n")[0]
 
-    full = world(seed, all_chunks)
+    def chunk(*rows):
+        lines = [model.Line(to_lua(lua, row), i) for i, row in enumerate(rows, 1)]
+        return "\n".join([head, *lines, f"{len(rows)} count"])
+
+    chunks = [
+        planted + "\n" + planted.rpartition("\n")[2].partition(" ")[0] + " count",
+        chunk(dict(kind="loot", window="kill", src="npc", id=7, items={5001: 1}),
+              dict(kind="loot", window="fish", map=MAP, items={5002: 2}),
+              dict(kind="container", id=5003, items={5004: 1}),
+              dict(kind="vendor", npc=10, rows=[dict(item=5005)]),
+              dict(kind="vendor", npc=10, rows=[dict(item=5006)]),
+              dict(kind="loot", window="herb", src="object", id=31, items={5007: 1}),
+              dict(kind="loot", window="object", src="object", id=32, items={5001: 1})),
+    ]
+    cut = len(chunks)
+    all_chunks = chunks + [chunk(dict(kind="container", id=5008, items={5001: 1}))]
+    m = manifest(lua, model, all_chunks)
+    full = world(seed, all_chunks, manifest=m)
     expected = plain(full.globals().HarvestChecklistDB.checkpoint)
+    full.execute("""
+        local items = unpackFold(HarvestChecklistDB.checkpoint).book.items
+        for id=5001,5008 do assert(items[id],id) end
+        assert(items[5003].opened and items[5004].loot and items[5005].vendors)
+        local n = 0
+        for _ in pairs(items[5001].loot) do n = n+1 end
+        assert(n == 3)
+    """)
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        sv_path = root / "Harvest.lua"
-        archive = root / "harvest"
-        addons_dir = root / "AddOns"
-        backup_dir = root / "refused"
-        build_str = "1.60.1.71346"
-        sv_path.write_text("HarvestDB = " + ha.lua_serialize({
-            "install": INSTALL, "seq": len(all_chunks), "on": True,
-            "chunks": {n: text for n, text in enumerate(all_chunks, 1)},
-            "manifest": manifest(all_chunks),
-        }) + "\n", encoding="utf-8", newline="\n")
-        # the companion's copies (src/harvest.rs, their one writer): every chunk but the last, not landed yet
-        archive.mkdir()
+        accounts = root / "WTF" / "Account"
+        sv_path = accounts / "First" / "SavedVariables" / "Harvest.lua"
+        sv_path.parent.mkdir(parents=True)
+        link = sv_path.with_name("WowCompanion_Link.lua")
+        other = accounts / "Second" / "SavedVariables" / link.name
+        other.parent.mkdir(parents=True)
+        link.touch()
+        other.hardlink_to(link)
+        with patch.object(harvest.saves.game, "client", return_value=tmp):
+            with TestCase().assertRaisesRegex(ValueError, "ambiguous account"):
+                harvest.saves.newest("WowCompanion_Link")
+        archive = root / "harvest" / INSTALL
+        addons = root / "AddOns"
+        target = addons / "Harvest_Archive"
+        target.mkdir(parents=True)
+        old = target / "Init.lua"
+        old.write_text("HarvestArchiveDB = {format=18}")
+        save = "HarvestDB = " + literal(dict(install=INSTALL, seq=len(all_chunks), on=True,
+                                              chunks={cut+1: all_chunks[-1]}, manifest=m))
+        sv_path.write_text(save)
+        archive.mkdir(parents=True)
         for n, text in enumerate(chunks, 1):
             (archive / f"{n}.txt").write_bytes(text.encode())
 
-        with patch.object(harvest.saves, "newest", return_value=str(sv_path)), \
+        # Give both hosts the same synthetic map dimensions.
+        binary = native.executable()
+        version, build = full.eval("GetBuildInfo()")[:2]
+        gd = root / "gamedata" / f"{version}.{build}"
+        gd.mkdir(parents=True)
+        (gd / "UiMap.csv").write_text(f"Name_lang,ID,ParentUiMapID,Type\nTest Zone,{MAP},1,3\n")
+        (gd / "UiMapAssignment.csv").write_text(
+            "UiMin_0,UiMin_1,UiMax_0,UiMax_1,Region_0,Region_1,Region_3,Region_4,UiMapID,OrderIndex,MapID\n"
+            f"0,0,1,1,0,0,{H},{W},{MAP},0,0\n"
+        )
+
+        def run(mode, ok=True):
+            p = subprocess.run([binary, "harvest-archive", mode, root, addons, sv_path, f"{version}.{build}"],
+                               capture_output=True, text=True)
+            assert (p.returncode == 0) == ok, p.stderr
+            return p.stdout if ok else p.stderr
+
+        listed = sorted(root.rglob("*"))
+        assert f"copied_through={cut}" in run("status")
+        assert sorted(root.rglob("*")) == listed
+        first = archive / "1.txt"
+        first.write_bytes(chunks[0].replace("character=c1", "character=c2").encode())
+        assert "digest mismatch" in run("build", False) and old.is_file()
+        first.write_bytes(chunks[0].encode())
+        assert f"cut={cut}," in run("build")
+        assert not old.exists() and sv_path.read_text() == save
+        assert "LoadOnDemand" not in (target / "Harvest_Archive.toc").read_text()
+        prefix = plain(world(seed, chunks, manifest=m).globals().HarvestChecklistDB.checkpoint)
+        cold = root / "cold.lua"
+        cold.write_text("HarvestChecklistDB = " + literal({"checkpoint": prefix}), encoding="utf-8")
+        compare_items(cold, target / "Archive.lua")
+        with patch.object(harvest.saves.game, "client", return_value=tmp), \
                 patch.object(harvest, "store", return_value=str(archive)):
-            journal = harvest.Journal()
-            journal.refresh()
-            before = journal.prefix, journal.chunks
-            assert journal.prefix["seq"] == len(all_chunks) and journal.copied_through == cut
-
-            def run(*flags):
-                out = io.StringIO()
-                with patch.object(ha.game, "addons", return_value=str(addons_dir)), \
-                        patch.object(ha.game, "HOME", str(root)), \
-                        patch.object(ha, "wow_is_running", return_value=False), \
-                        patch.object(sys, "argv", ["harvest_archive.py", *flags]), redirect_stdout(out):
-                    ha.main()
-                return out.getvalue()
-
-            # --dry-run (the dev MCP tool's status) says how far the copies reach and writes nothing anywhere
-            listed = sorted(p.relative_to(root) for p in root.rglob("*"))
-            said = run("--dry-run")
-            assert f"journal_chunks={len(all_chunks)} " in said and f"copied_through={cut} " in said, said
-            assert sorted(p.relative_to(root) for p in root.rglob("*")) == listed
-
-            # a prune past what the companion has copied is refused, the save untouched
-            saved = sv_path.read_bytes()
-            data = {n: text for n, text in journal.chunks.items() if n}
-            whole = ha.fold_archive(data, INSTALL, build_str, journal.db["manifest"], cut + 1)
-            past = ha.write_archive_addon(whole, root / "AddOns2")
-            try:
-                ha.prune_harvest_sv(journal, past, backup_dir, cut + 1, allow_running=True)
-            except RuntimeError:
-                pass
-            else:
-                raise AssertionError("pruned a chunk the archive has no copy of")
-            assert sv_path.read_bytes() == saved
-
-            # a prune with the newest chunk not copied yet (its save landed with no companion running)
-            # builds the archive and prunes through the last copied one; the copies are read, never written
-            listed = sorted(p.name for p in archive.iterdir())
-            said = run("--prune")
-            assert f"cut={cut}," in said and f"Pruned {cut} chunks" in said and "1 kept" in said, said
-            assert sorted(p.name for p in archive.iterdir()) == listed
-            addon_path = addons_dir / "Harvest_Archive"
-            backups = list((root / "backups" / "harvest-prune").iterdir())
-            assert len(backups) == 1 and backups[0].read_bytes() == saved, backups
-
-            # the pruned save is still the whole journal to every PC reader
             pruned = harvest.Journal()
             pruned.refresh()
-            assert sorted(harvest.numbered(pruned.db["chunks"])) == [cut + 1]
-            assert (pruned.prefix, pruned.chunks) == before
-            assert pruned.db["manifest"] == journal.db["manifest"]
-            # and the rest of the save is as it was
-            assert {**pruned.db, "chunks": None} == {**journal.db, "chunks": None}
+            assert list(pruned.chunks.values()) == all_chunks and pruned.copied_through == cut
 
-        # a cold Harvest_Checklist (no saved checkpoint) restores 1..cut from Harvest_Archive, folds
-        # chunk cut+1 from the save, and matches the unpruned fold bit for bit
-        lua = world(seed, [], start=False)
-        lua.execute((addon_path / "Init.lua").read_text(encoding="utf-8"))
-        for ln in (addon_path / "Harvest_Archive.toc").read_text(encoding="utf-8").splitlines():
-            ln = ln.strip()
-            if ln.endswith(".lua") and ln != "Init.lua":
-                lua.execute((addon_path / ln).read_text(encoding="utf-8"))
-        g = lua.globals()
-        g.HarvestArchiveDB.build = lua.eval("HarvestChecklist.Game.Build()")
-        g.HarvestDB.install = INSTALL
-        g.HarvestDB.seq = len(all_chunks)
-        g.HarvestDB.manifest = lua.table_from(pruned.db["manifest"], recursive=True)
-        g.HarvestDB.chunks = lua.table_from(harvest.numbered(pruned.db["chunks"]))
-        g.EXPECTED = lua.table_from(expected, recursive=True)
-        lua.execute(
-            f"""
+        # The archive alone and the checkpoint after replaying a live suffix
+        # must each preserve the entire fold, including every item field.
+        for end in (cut, len(all_chunks)):
+            lua = world(seed, [], manifest=m, start=False)
+            lua.execute((target / "Archive.lua").read_bytes())
+            g = lua.globals()
+            g.HarvestDB.seq = end
+            if end > cut:
+                g.HarvestDB.chunks = lua.table_from(pruned.db["chunks"])
+                reference = expected
+            else:
+                reference = prefix
+            g.EXPECTED = lua.table_from(reference, recursive=True)
+            lua.execute(f"""
+                HarvestChecklistDB.checkpoint = {{format=19}}
+                C.journal.before = HarvestDB.seq
+                C.Read()
+                finish()
+                assert(C.LoadLog.read.restored == {cut} and C.LoadLog.read.restoredFrom == "archive")
+                assert(HarvestChecklistDB.checkpoint.format == 20)
+                compare(EXPECTED)
+            """)
+
+        # Reloading before the offline rebuild cannot replace a pruned checkpoint
+        # with the suffix, or mistake either obsolete cache for the journal.
+        lua = world(seed, [], manifest=pruned.db["manifest"], start=False)
+        lua.globals().HarvestDB.seq = len(all_chunks)
+        lua.globals().HarvestDB.chunks = lua.table_from(harvest.numbered(pruned.db["chunks"]))
+        lua.execute("""
+            local original = {format=19}
+            HarvestChecklistDB.checkpoint = original
+            HarvestArchiveDB = {format=18, blocks={}}
+            local problems = 0
+            WC.Problem = function() problems = problems + 1 end
             C.journal.before = HarvestDB.seq
             C.Read()
             finish()
-            assert(C.LoadLog.read.restored == {cut}, "expected restore at cut: " .. tostring(C.LoadLog.read.restored))
-            assert(C.LoadLog.read.restoredFrom == "archive", "expected archive restore")
-            compare(EXPECTED)
-            """
-        )
+            assert(problems == 1 and C.LoadLog.read.missing == HarvestDB.seq - 1)
+            assert(not C.LoadLog.read.restored and HarvestChecklistDB.checkpoint == original)
+        """)
 
-    print(f"test_harvest_archive: ok (cut={cut}, pruned={cut}, delta=1, read back as the same journal)")
+    print(f"test_harvest_archive: ok (cut={cut}, pruned={cut}, delta=1, all directories equal)")
 
 
 if __name__ == "__main__":
     main()
+    if sys.argv[1:]:
+        compare_items(*map(Path, sys.argv[1:]))

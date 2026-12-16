@@ -6,26 +6,29 @@ def publications():
     lua, _ = setup(17, chunks=[], headless=True)
     lua.execute("""
         local C=HarvestChecklist
-        local S,X,I,L=C.BookStore,C.BookIndex,C.BookItemModel,C.BookListModel
+        local B,S,X,I,L=C.Book,C.BookStore,C.BookIndex,C.BookItemModel,C.BookListModel
         C.Read()
         for i=1,100 do TICK(.05,true) if S.known() then break end end
         assert(S.known())
-        local function sell(npc,item,time)
-            S.onRecord({kind="vendor",npc=npc,rows={{item=item,price=500}}},time or 1,"me")
+        local function meet(npc,map)
+            S.onRecord({kind="unit",npc=npc,map=map},1,"me")
         end
-        for i=1,64 do sell(i,88) end
+        for i=1,64 do meet(i,88) end
         local read=coroutine.wrap(function()
-            return X.posting("byItem",88,coroutine.yield)
+            return X.posting("byMap",88,coroutine.yield)
         end)
         assert(not read())
-        sell(65,88)
+        meet(65,88)
         local held
         repeat held=read() until held
         local seen={}
         for _,e in ipairs(held) do assert(not seen[e.npc]); seen[e.npc]=true end
-        assert(#held==65 and seen[65] and X.forItem(88)==held)
-        sell(66,88)
-        assert(#held==65 and #X.forItem(88)==66)
+        assert(#held==65 and seen[65] and X.forMap(88)==held)
+        meet(66,88)
+        assert(#held==65 and #X.forMap(88)==66)
+        local function sell(npc,item,time)
+            S.onRecord({kind="vendor",npc=npc,rows={{item=item,price=500}}},time or 1,"me")
+        end
         local function ways(id)
             S.sliceEnd=math.huge
             I.itemWays(id)
@@ -34,10 +37,69 @@ def publications():
         end
         sell(70,99)
         assert(ways(99)[1].rows[1].src=="npc:70")
-        local rev=X.itemRevision[99]
+        local rev=B.ItemRev(99)
         sell(70,100,2)
-        assert(X.itemRevision[99]>rev and not I.itemWays(99))
+        assert(B.ItemRev(99)>rev and not I.itemWays(99))
         assert(#ways(99)==0 and ways(100)[1].rows[1].src=="npc:70")
+
+        -- Re-entering Item.itemWays while ways:<id> is in flight must not clobber job.wants
+        -- or lose awaited item/quest arrivals recorded on later slices.
+        local origSections = I.itemWaySections
+        local awaitedItem, awaitedQuest = 888001, 888002
+        I.itemWaySections = function(id, pace)
+            coroutine.yield()
+            C.BookFormat.want("items", awaitedItem)
+            C.BookFormat.want("quests", awaitedQuest)
+            return { { label = "Placeholder", rows = {} } }
+        end
+        assert(not I.itemWays(888000))
+        local job1 = assert(S.jobs["ways:888000"])
+        local wants1 = assert(job1.wants)
+        -- First slice yields mid-way; a repaint calls itemWays again before completion.
+        WC.Step(job1, math.huge)
+        assert(S.jobs["ways:888000"] == job1)
+        assert(not I.itemWays(888000))
+        assert(job1.wants == wants1, "reused ways job must keep its original wants table")
+        -- Finish remaining slice so awaitedItem/awaitedQuest are recorded on the job's wants.
+        while S.jobs["ways:888000"] do WC.Step(S.jobs["ways:888000"], math.huge) end
+        I.itemWaySections = origSections
+        assert(I.itemWays(888000) ~= nil)
+        C.BookFormat.arrived("items", awaitedItem)
+        assert(not I.itemWays(888000), "item arrival must invalidate cached itemWays after reused in-flight job")
+        -- Also check quest arrival invalidation when itemWays is called twice before slice 1 runs.
+        I.itemWaySections = function(id, pace)
+            C.BookFormat.want("quests", awaitedQuest)
+            return { { label = "Placeholder", rows = {} } }
+        end
+        local job2 = assert(S.jobs["ways:888000"])
+        local wants2 = assert(job2.wants)
+        assert(not I.itemWays(888000))
+        assert(S.jobs["ways:888000"] == job2 and job2.wants == wants2)
+        while S.jobs["ways:888000"] do WC.Step(S.jobs["ways:888000"], math.huge) end
+        assert(I.itemWays(888000) ~= nil)
+        C.BookFormat.arrived("quests", awaitedQuest)
+        assert(not I.itemWays(888000), "quest arrival must invalidate cached itemWays")
+        I.itemWaySections = origSections
+
+        -- A queued tooltip invalidates the old result once. Reading it publishes the new one.
+        local origId = C.Game.CreatureIdentity
+        local npcName = "Initial Vendor"
+        C.Game.CreatureIdentity = function(id)
+            if id == 72 then return npcName, nil, 727272, true end
+            return origId(id)
+        end
+        sell(72, 101, 4)
+        assert(C.NpcName(72) == "Initial Vendor")
+        assert(ways(101)[1].rows[1].src == "npc:72")
+        assert(I.itemWays(101) ~= nil)
+        npcName = "Renamed Vendor"
+        C.NpcUpdate("TOOLTIP_DATA_UPDATE", 727272, false)
+        assert(not I.itemWays(101), "handle-specific NPC tooltip update must invalidate cached itemWays")
+        local refresh = assert(S.jobs["ways:101"])
+        while S.jobs["ways:101"] do WC.Step(refresh,math.huge) end
+        assert(I.itemWays(101), "the job reading the new name cancelled itself")
+        assert(C.NpcName(72) == npcName)
+        C.Game.CreatureIdentity = origId
 
         local tx=assert(C.journal.tx)
         local calls={}

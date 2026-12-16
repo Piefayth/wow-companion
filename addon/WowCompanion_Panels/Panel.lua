@@ -641,6 +641,11 @@ local function setView(key)
 	draw()
 end
 
+local function visiblePrice(id, house)
+	local prices = K.built and K.built.livePrices
+	return prices and prices[id .. ":" .. house] and P.IsOpen() and K.ui.panel:IsVisible()
+end
+local buildOpts = { openInTab = openInTab, visible = visiblePrice }
 local function buildCurrent()
 	local nav = ensureNav()
 	local top = nav and nav:Top()
@@ -664,10 +669,8 @@ local function buildCurrent()
 			}
 		end
 	else
-		built = PB.Build(place.spec, top.filter, {
-			reload = isRoot and K.reload[currentSlot()],
-			openInTab = openInTab,
-		})
+		buildOpts.reload = isRoot and K.reload[currentSlot()]
+		built = PB.Build(place.spec, top.filter, buildOpts)
 	end
 	place.title = built.title or place.title
 	if isRoot and built.title then
@@ -2168,6 +2171,8 @@ end
 K.events:RegisterEvent("BAG_UPDATE_DELAYED")
 K.events:RegisterEvent("QUEST_LOG_UPDATE")
 K.events:RegisterEvent("PLAYER_MONEY")
+K.events:RegisterEvent("AUCTION_HOUSE_SHOW")
+K.events:RegisterEvent("AUCTION_HOUSE_CLOSED")
 K.events:SetScript("OnEvent", function()
 	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then
 		draw()

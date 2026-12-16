@@ -398,7 +398,7 @@ local function unavailable(label)
 	return { label = label, value = "Unavailable", status = "unavailable", tone = "dim" }
 end
 
-function LV.Read(spec)
+function LV.Read(spec, visible)
 	if type(spec) ~= "table" then return { label = "", value = "" } end
 	local kind = spec.kind
 	local id = spec.id
@@ -503,21 +503,33 @@ function LV.Read(spec)
 	if kind == "price" then
 		local iid = tonumber(id)
 		local mk = iid and WC.Has("market", "item") and WC.Use("market")
-		local item = mk and mk.item(iid, spec.house)
 		local icon = WC.ItemIcon(iid)
 		local firstLabel = label or "Lowest"
-		local value = "No scan"
-		local rows
-		if item and item.taken then
-			value = item.floor and S.Money(item.floor) or (item.bidOnly or 0) > 0 and "Bid only" or "No listings"
-			rows = { { kind = "price", label = firstLabel, value = value, icon = icon } }
-			if item.floor and item.listed ~= nil then
-				rows[#rows + 1] = { kind = "listed", label = "Listed", value = S.Count(item.listed) }
-			end
-			local age = S.Ago(item.taken)
-			rows[#rows + 1] = { kind = "scan_age", label = "Read", value = item.house and (item.house .. ", " .. age) or age }
+		local live, liveState
+		if mk and mk.livePrice then
+			live, liveState = mk.livePrice(iid, spec.house)
 		end
-		return { label = firstLabel, value = value, icon = icon, rows = rows }
+		local pending = liveState == "searching"
+		if visible and liveState == "needed" then
+			pending = mk.search({ iid }, nil, visible)
+		end
+		local item = live or mk and mk.item(iid, spec.house)
+		local at = item and (item.at or item.taken)
+		local value = pending and "Searching" or liveState == "failed" and "Failed" or "No scan"
+		local listed, read = "—", "—"
+		if at then
+			if item.floor then value = S.Money(item.floor)
+			elseif (item.bidOnly or 0) > 0 then value = "Bid only"
+			else value = "No listings" end
+			if live and not live.full then value = item.floor and "Partial " .. value or "Partial" end
+			if item.listed then listed = S.Count(item.listed) end
+			read = (item.house and item.house .. ", " or "") .. S.Ago(at)
+		end
+		return { label = firstLabel, value = value, icon = icon, pending = pending or nil, rows = {
+			{ kind = "price", label = firstLabel, value = value, icon = icon },
+			{ kind = "listed", label = "Listed", value = listed },
+			{ kind = "scan_age", label = "Read", value = read },
+		} }
 	end
 
 	if kind == "scan_age" then

@@ -259,7 +259,7 @@
             "way": "sell"
           }
         ],
-        "recipe_itemWayShort": "",
+        "recipe_itemWayShort": "sold by a vendor",
         "target_step": "Step 5"
       },
       "K8_map_selection_and_guide_service": {
@@ -6579,8 +6579,10 @@
     "entity_pages": {
       "item": {
         "101": {
-          "itemSource_count": 0,
-          "itemSource_types": [],
+          "itemSource_count": 3,
+          "itemSource_types": {
+            "auction": 3
+          },
           "name": "Deprecated Dwarven Squire's Shirt",
           "short_way": "Last scan 18333c",
           "way_sections": []

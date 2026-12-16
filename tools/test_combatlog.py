@@ -66,6 +66,16 @@ def run(lines, header=HEADER):
 
 
 def check():
+    state = {"files": {"f": {"units": {}}}, "creatures": {}, "playerCasts": {}}
+    reader = combatlog.Reader(state, "f")
+    for header, sid in ((HEADER, "10"), (HEADER.replace("PROJECT_ID,1", "PROJECT_ID,18"), "11")):
+        assert reader.line(header)
+        assert reader.line(spell("SPELL_CAST_SUCCESS", OTHER, NOBODY, sid, "Craft"))
+        assert reader.line(spell("SPELL_CAST_START", ME, NOBODY, "12", "Craft"))
+        assert reader.line(spell("SPELL_CAST_SUCCESS", mob(100, 1), ME, "13", "Craft"))
+    assert state["playerCasts"] == {"11": "2026-12-03"}
+    assert combatlog.utc_day("1/1/2026", "00", "+2") == "2025-12-31"
+
     # plain: damage less overkill, less healing; others' damage counts the same
     a = mob(100, 1, "Kobold, the Vermin")
     c = run([
@@ -226,7 +236,7 @@ def check_shape():
         state = Path(tmp, "read.json")
         state.write_text('{"ownership": "npc", "files": {"f": {"offset": 9, "sha256": ""}}, "creatures": {"1": {}}}')
         with patch.object(combatlog, "STATE", str(state)):
-            assert combatlog.load() == {"ownership": "npc", "block": combatlog.BLOCK, "files": {}, "creatures": {}}
+            assert combatlog.load() == {"ownership": "npc", "block": combatlog.BLOCK, "files": {}, "creatures": {}, "playerCasts": {}}
 
 
 def check_snapshot():
