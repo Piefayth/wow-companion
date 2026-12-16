@@ -442,6 +442,30 @@ fn shrink(mut events: Vec<Ev>, prop: &str) -> Vec<Ev> {
 /// interface's steps turn them green, one by one, and remove them from here.
 const KNOWN: &[(&str, &str)] = &[];
 
+/// The seeds whose traces the gate replays through the real Link.lua
+/// (tools/channel_traces/, tools/test_channel_replay.py): a crash with an
+/// answer in flight, a crash with lines, a burst past the bells. Derived from
+/// the harness and checked current here, never edited by hand.
+const REPLAYED: &[u64] = &[6, 9, 100];
+
+#[test]
+fn the_replayed_traces_are_the_harness_s_own() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/channel_traces");
+    let write = std::env::var_os("WC_HARNESS_WRITE_TRACES").is_some();
+    for seed in REPLAYED {
+        let (_, trace) = run(&history(*seed, EVENTS, false));
+        let text = trace_json(&trace).to_string() + "\n";
+        let path = dir.join(format!("seed-{seed}.json"));
+        if write {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, &text).unwrap();
+        } else {
+            assert_eq!(std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n"), text,
+                "{} is stale: WC_HARNESS_WRITE_TRACES=1 rewrites it from the harness", path.display());
+        }
+    }
+}
+
 /// The gate's fixed histories.
 const SEEDS: u64 = 200;
 const EVENTS: usize = 60;

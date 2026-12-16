@@ -21,9 +21,10 @@ the game saves it and in its write too, so Link dispatches it more than once
 by design and the Agent keeps it once by its number: that is the ledger's and
 the Agent's to test, not this.
 
-Run the Rust harness with WC_HARNESS_TRACE=<dir> first; this reads that
-folder (default target/channel-traces). WC_REPLAY_SEEDS=N replays N traces
-(default 20).
+By default it replays tools/channel_traces/, the gate's few traces, which the
+Rust harness writes and checks current (`the_replayed_traces_are_the_harness_s_own`).
+WC_REPLAY_TRACES=<dir> replays a folder the harness wrote with
+WC_HARNESS_TRACE=<dir>; WC_REPLAY_SEEDS=N caps how many.
 """
 from __future__ import annotations
 
@@ -40,7 +41,7 @@ from wowsim.client import WoWSim  # noqa: E402
 from wowsim.link import LinkBridge  # noqa: E402
 
 ROOT = TOOLS.parent
-TRACES = Path(os.environ.get("WC_REPLAY_TRACES", ROOT / "target" / "channel-traces"))
+TRACES = Path(os.environ.get("WC_REPLAY_TRACES", TOOLS / "channel_traces"))
 BELL = re.compile(r"\\g(\d+)-(\d{3})\.wav$")
 RECORD = """
 REPLAY_APPLIED = REPLAY_APPLIED or {}
@@ -150,7 +151,7 @@ def replay(trace: list) -> list[str]:
             sim.boot(is_reload=sim.reload_count > 0)
         sim.lua.execute(RECORD)
         if token:
-            bridge.tokens[token] = str(sim.lua.eval("WC.Link.Token()"))
+            bridge.tokens[token] = str(sim.lua.eval("WC.Link.Token and WC.Link.Token()"))
         running = True
         sim.tick(0.05, frames=6)
 
@@ -194,7 +195,7 @@ def main() -> int:
     if not files:
         print(f"no traces in {TRACES}: run the Rust harness with WC_HARNESS_TRACE first")
         return 1
-    count = int(os.environ.get("WC_REPLAY_SEEDS", "20"))
+    count = int(os.environ.get("WC_REPLAY_SEEDS", str(len(files))))
     failed, delivered = 0, 0
     for path in files[:count]:
         problems, count_applied = replay(json.loads(path.read_text(encoding="utf-8")))
