@@ -227,6 +227,10 @@ impl World {
         self.revision
     }
 
+    fn status(&mut self, id: u32, rev: u64) {
+        self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev)]);
+    }
+
     fn apply(&mut self, ev: &Ev, ids: &mut u32) {
         // a status made at the last step arrives after this step's own events
         let late = self.late.take();
@@ -247,7 +251,7 @@ impl World {
             Ev::Settle => self.send(vec![Pending::Refresh]),
             Ev::Status(id) => {
                 let rev = self.next_revision();
-                self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev)]);
+                self.status(*id, rev);
             }
             Ev::StatusLate(id) => {
                 let rev = self.next_revision();
@@ -312,9 +316,7 @@ impl World {
                 }
             }
         }
-        if let Some((id, rev)) = late {
-            self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev)]);
-        }
+        if let Some((id, rev)) = late { self.status(id, rev); }
         if !matches!(ev, Ev::FalseRing | Ev::Fail(_)) { self.poll(false); }
         self.clock += 1;
     }
@@ -722,6 +724,44 @@ fn early_poll_on_reuse() {
         .flat_map(|(seed, events)| run(&events).0.into_iter().map(move |error| (seed, error)))
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn a_captured_position_can_leave_two_different_bells_due() {
+    use Ev::*;
+    for extent in [1, SLOTS] {
+        let mut w = World::default();
+        for event in [Open, Reload, Settle] { w.apply(&event, &mut 0); }
+        // A single replacement can publish several committed writes together.
+        for id in 1..extent {
+            w.apply(&Fail(Fault::WriteMail), &mut 0);
+            w.apply(&Status(id), &mut 0);
+        }
+        let publication = |w: &World| {
+            let mail = w.mail_text();
+            (field(&mail, "session").unwrap(), field(&mail, "bell").unwrap())
+        };
+        let boot = publication(&w);
+        w.apply(&ReloadDuringMail(SETS), &mut 0);
+        // Split the send from its poll so the strip can be sampled in between.
+        let rev = w.next_revision();
+        w.status(extent, rev);
+        let load = w.session_now();
+        assert_eq!(load.number(), boot.0 + SETS);
+        assert_eq!(w.slots, 0);
+        assert!(w.rung.contains(&(load.set(), 1)));
+        let visible = |w: &World| (w.session_now(), w.inbox.clone(), w.mail.clone(), w.rung.clone());
+        let before = visible(&w);
+
+        // The same captured frame can reach the sender on either side of this
+        // slot. Only Link knows which publication it has now loaded.
+        w.poll(false);
+        assert!(matches!(w.trace.last(), Some(Step::Slot { slot: 1, due: 1, false_ring: false, read: None, .. })));
+        assert_eq!(before, visible(&w));
+        let loaded = publication(&w);
+        assert_eq!(loaded.0, boot.0);
+        assert_eq!((boot.1 + 1, loaded.1 + 1), (1, u64::from(extent) + 1));
+    }
 }
 
 #[test]
