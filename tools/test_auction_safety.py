@@ -79,6 +79,20 @@ def trade():
         event(nil,"AUCTION_HOUSE_SHOW")
         SECRET,HIDDEN=true,true
         event(nil,"OWNED_AUCTIONS_UPDATED")
+        for _,fn in ipairs(timers) do fn() end
+        SECRET,HIDDEN=false,false
+        resume()
+        assert(queries==2 and bids==0)
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(bids==1 and T.CanCancel(20))
+        event(nil,"BIDS_UPDATED")
+        assert(T.Ready())
+    """)
+    trade_world().execute("""
+        local T=WC.Trade
+        event(nil,"AUCTION_HOUSE_SHOW")
+        SECRET,HIDDEN=true,true
+        event(nil,"OWNED_AUCTIONS_UPDATED")
         assert(not T.Ready() and select(2,T.Listings()).status=="unavailable" and bids==0)
         SECRET,HIDDEN=false,false
         resume()

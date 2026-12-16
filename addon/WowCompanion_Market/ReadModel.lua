@@ -92,6 +92,15 @@ function R.New(g)
 	local listed = {}  -- auctionID -> listing terms seen in an item search this visit
 	local browsingItem = {} -- itemID -> { fn ... } while LookItem is browsing equipment versions
 
+	local function notify(callbacks, ...)
+		local first
+		for _, fn in ipairs(callbacks) do
+			local ok, err = pcall(fn, ...)
+			if not ok then first = first or err end
+		end
+		if first then g.fail(first) end
+	end
+
 	-- itemID -> { why, at }: its last look ended with nothing read (unanswered, never sent), until one
 	-- reads; a page shows why, and asks again only when the player does (a Sell row re-asked at every
 	-- draw stood on "Reading" for good, 2026-12-06)
@@ -104,10 +113,7 @@ function R.New(g)
 			failed[id] = { why = text, at = g.now() }
 			g.send("AH_LOOK", id)
 		end
-		for _, fn in ipairs(w.onDone) do
-			local ok, err = pcall(fn, text, l)
-			if not ok then g.fail(err) end
-		end
+		notify(w.onDone, text, l)
 	end
 
 	function m.LookText(l)
@@ -132,12 +138,9 @@ function R.New(g)
 		current[id], g.looks(h)[id] = l, l
 		g.send("AH_LOOK", id)
 	end
-	-- a browse ended (whole, unanswered, or refused): what it read joins Browsed() at once, and the bus
-	-- says AH_BROWSED once (a batch at a time, every page listing the catalogue was made again at each:
-	-- ten loading bars on one shelf, 2026-12-06)
-	local function endBrowse(o)
-		o.ended = true
-		if o.read then
+	-- Publish a browse once. A failed batch cannot publish the earlier batches.
+	local function endBrowse(o, why)
+		if not why then
 			-- A complete name search can also lose every version of the requested item.
 			local item = o.browse.item
 			if item and o.full and not o.read[item] then
@@ -149,17 +152,9 @@ function R.New(g)
 			end
 			g.send("AH_BROWSED")
 		end
-		local fn = o.browse and o.browse.onDone
-		if fn then
-			local ok, err = pcall(fn, not o.full and "incomplete browse" or nil)
-			if not ok then g.fail(err) end
-		end
-	end
-	-- a browse asked and never sent (a newer one asked in its place, the house closed): its asker told
-	-- why (onDone's first value)
-	local function dropBrowse(q, why)
-		if q and q.onDone then
-			local ok, err = pcall(q.onDone, why)
+		o.ended = true
+		if o.browse.onDone then
+			local ok, err = pcall(o.browse.onDone, why or not o.full and "incomplete browse" or nil)
 			if not ok then g.fail(err) end
 		end
 	end
@@ -174,10 +169,7 @@ function R.New(g)
 			local read = g.bids(q.house).read
 			if read and read.full then g.send("AH_BIDS") end
 		end
-		for _, fn in ipairs(q.onDone) do
-			local ok, err = pcall(fn, why)
-			if not ok then g.fail(err) end
-		end
+		notify(q.onDone, why)
 	end
 	local function fail(o, why)
 		if o.ended then return end
@@ -191,8 +183,8 @@ function R.New(g)
 		elseif o == owned then
 			owned = nil
 			if g.ownedFailed then g.ownedFailed() end
-		else
-			dropBrowse(o.browse, why)
+		elseif o.browse then
+			endBrowse(o, why)
 		end
 	end
 
@@ -339,7 +331,17 @@ function R.New(g)
 	function m.CheckOwned()
 		local o = queue.Out("owned")
 		local ok, full = pcall(g.ah.HasFullOwnedAuctionResults)
-		if not ok then full = nil end
+		if not ok then
+			full = nil
+			-- Even if the caller times out, drain this exact send on wake.
+			if o and g.deferred then
+				g.deferred(function()
+					if queue.Out("owned") ~= o then return end
+					m.CheckOwned()
+					queue.Pump()
+				end)
+			end
+		end
 		if o and full then
 			queue.Done(o, "OWNED_AUCTIONS_UPDATED")
 			if o == owned then owned = nil end
@@ -432,21 +434,13 @@ function R.New(g)
 			browsingItem[id] = waiters
 			local function failAll(why)
 				itemFailed[id] = { why = why, at = g.now() }
-				for _, fn in ipairs(waiters) do
-					local ok, err = pcall(fn, nil, why)
-					if not ok then g.fail(err) end
-				end
+				notify(waiters, nil, why)
 			end
 			return m.Browse({ words = named, item = id }, function(dropped)
 				if browsingItem[id] == waiters then browsingItem[id] = nil end
 				if dropped then return failAll(("LOOK %d: its versions not asked: %s."):format(id, dropped)) end
 				if not g.house() then return failAll(("LOOK %d: the auction house closed first."):format(id)) end
-				looks(function(merged, why)
-					for _, fn in ipairs(waiters) do
-						local ok, err = pcall(fn, merged, why)
-						if not ok then g.fail(err) end
-					end
-				end)
+				looks(function(merged, why) notify(waiters, merged, why) end)
 			end)
 		end
 		looks(onDone)

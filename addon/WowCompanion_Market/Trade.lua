@@ -101,13 +101,15 @@ local reads, onOwned, refreshBids
 local queue = market.queue
 
 -- Only Market's own work can wait for permission. A later visit owns new reads.
+local waiting = {}
 local function deferred(fn)
 	local here = visit
 	if not here or not WC.Held() then return false end
-	if not here[fn] then
-		here[fn] = true
+	if waiting[fn] ~= here then
+		waiting[fn] = here
 		WC.AfterCombat(function()
-			here[fn] = nil
+			if waiting[fn] ~= here then return end
+			waiting[fn] = nil
 			if currentVisit() == here then fn() end
 		end, WC.Held)
 	end
@@ -270,12 +272,14 @@ local function updateOwned(requested, full)
 	if full ~= false and not ownedRead.complete and WC.Held() then
 		invalidate("unavailable")
 		local blocked = ownedRead
-		WC.AfterCombat(function()
-			if currentVisit() ~= here or ownedRead ~= blocked then return end
-			if not (cancel or queue.Out("owned")) then return refreshOwned() end
-			reads.CheckOwned()
-			queue.Pump()
-		end, WC.Held)
+		if not queue.Out("owned") then
+			deferred(function()
+				if ownedRead ~= blocked then return end
+				if not cancel then return refreshOwned() end
+				reads.CheckOwned()
+				queue.Pump()
+			end)
+		end
 	elseif not ok then WC.Say(tostring(why)) end
 	WC.Send("AH_OWNED")
 end
@@ -299,7 +303,7 @@ end
 reads = WC.ReadModel.New({
 	ah = C_AuctionHouse, queue = queue, order = Enum.AuctionHouseSortOrder, agent = agentCode,
 	bidsUpdate = updateBids,
-	ownedUpdate = updateOwned,
+	ownedUpdate = updateOwned, deferred = deferred,
 	ownedFailed = function()
 		invalidate("unavailable")
 		deferred(refreshOwned)
