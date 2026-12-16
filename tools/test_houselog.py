@@ -3,10 +3,12 @@ tools/test_houselog.py, needs lupa), on the shared scan stand-in of the game wit
 scan. Raw events are logged as heard. Only the queue settles a send.
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wowsim.market import load_scan, scan_world
+from wowsim.link import LINK_LUA
+from wowsim.market import MARKET, load_scan, scan_world
 
 THROTTLE = r"""
 CLOCKT, READY = 100, true
@@ -94,7 +96,38 @@ return out
 """
 
 
+def reload_scan():
+    lua = scan_world(unpack_returned_tuples=False)
+    lua.execute(THROTTLE)
+    queue = load_scan(lua)
+    block = re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", LINK_LUA.read_text(encoding="utf-8"))
+    rerun = lua.execute(block.group(1) + "\nreturn runFile")
+
+    def reload(name):
+        rerun(lua.compile((MARKET / name).read_text(encoding="utf-8")), MARKET.name)
+
+    reload("Market.lua")
+    lua.execute("""
+        local queue = ...
+        FIRE("AUCTION_HOUSE_SHOW")
+        LIST = {{7, 1, 100}}
+        assert(WC.Market.Scan() and queue.Out("scan"))
+    """, queue)
+    reload("HouseLog.lua")
+    reload("Market.lua")
+    lua.execute("""
+        local queue = ...
+        assert(WC.Market.ScanState().state == "requested")
+        FIRE("REPLICATE_ITEM_LIST_UPDATE")
+        while #TIMERS > 0 do table.remove(TIMERS, 1)() end
+        assert(not queue.Out("scan") and WC.Market.Latest("Horde").n == 1)
+        FIRE("AUCTION_HOUSE_CLOSED")
+        assert(WowCompanionMarketDB.houseLog[1].sends:find("answer: REPLICATE_ITEM_LIST_UPDATE", 1, true))
+    """, queue)
+
+
 def main():
+    reload_scan()
     lua = scan_world(unpack_returned_tuples=False)
     lua.execute(THROTTLE)
     queue = load_scan(lua)

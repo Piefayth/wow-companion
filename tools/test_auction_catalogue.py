@@ -45,7 +45,7 @@ def main():
     # An edit with the same timestamps must be reflected in warmed evidence.
     L.globals().DECODE = auction_catalogue.decode
     L.execute("""local function noop() end
-        WC={House={},Saved=noop,KeptEvents=noop}
+        WC={House={},Saved=noop,KeptEvents=noop,Kept=function() return {} end}
         Enum={CompressionMethod={Zlib=1}}
         C_EncodingUtil={DecodeBase64=function(v) return v end,DecompressString=DECODE}
         WowCompanionMarketDB={history={Horde={times={100,200},items={
