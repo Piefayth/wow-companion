@@ -2162,9 +2162,33 @@ local last = tool.items[#tool.items].key
 tool:Move(#tool.items)
 out.whole_end = tool.chosen == last and tool.list:RowOf(last) ~= nil
 do
+	-- StyleList:Paint() paints entries inside [at - h, at + 2*h] (a 3*h band), so row frames
+	-- stay bounded by that band divided by the smallest row height rather than growing O(N).
+	local minRowH = math.huge
+	for i = 1, tool.list.laid or 0 do
+		local rh = tool.list.tops[i] and tool.list.tops[i].h
+		if rh and rh > 0 and rh < minRowH then minRowH = rh end
+	end
+	out.whole_frames_cap = math.ceil(3 * math.max(1, tool.list.h or 0) / minRowH) + 2
+end
+-- A draw at the shelf's end with controller vs mouse, counted in Lua VM instructions
+-- (100 at a time, machine-independent): chevron presence is derived on items/mode change,
+-- never by walking all 7,001 rows on every draw (2026-12-09).
+do
 	local chosen = tool.chosen
-	WC.Mouse = function() return true end
-	tool:Draw()
+	for _, mouse in ipairs({ false, true }) do
+		WC.Mouse = function() return mouse end
+		tool:Draw()
+		local counted, most = 0, 0
+		for _ = 1, 10 do
+			local from = counted
+			debug.sethook(function() counted = counted + 100 end, "", 100)
+			tool:Draw()
+			debug.sethook()
+			most = math.max(most, counted - from)
+		end
+		out["shelf_work_" .. (mouse and "mouse" or "pad")] = most
+	end
 	WC.Mouse, tool.chosen = wasMouse, chosen
 	tool:Draw()
 end
@@ -2385,6 +2409,7 @@ do
 	end
 end
 BROWSED = {}
+out.whole_frames_end = #tool.list.rows
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
 into("sold")
@@ -3808,6 +3833,9 @@ def main():
     want("another language: the packed name at once, drawn again with the game's as it arrives", o["packed_locale"],
          "Packed Pelt > Gepacktes Fell")
     want("the one the pack lacks and the one in another language asked the game, once each", o["packed_asks_after"], 2)
+    if (o["whole_frames_end"] or (o["whole_frames_cap"] or 0) + 1) > (o["whole_frames_cap"] or 0):
+        problems.append("a shelf of %s rows made %s row frames (cap %s)" % (
+            o["whole_rows"], o["whole_frames_end"], o["whole_frames_cap"]))
     want("the cursor walks to the shelf's last row, painted", o["whole_end"], True)
     want("the lit row at the shelf's end: an item the game has not sent, none yet", o["whole_tip"], "hidden")
     want("an item arriving: shown as it comes, another's arrival draws nothing", str(o["arrived_tip"]).split(" ")[:2], ["hidden", "hidden"])
@@ -3827,6 +3855,8 @@ def main():
     want("a scan kept under a list: built behind its rows, no bar, never empty, then the new read's", o["kept_behind"], "0 bars, 0 empty, the new read's rows")
     want("a list waiting on a catalogue: one bar, forward only, through the rows made, never a blank page", o["first_wait"], "0 back, 0 again, 0 blank, stages in order, rows true")
     want("a newer scan during a house's first catalogue: the bar goes on forward, then the newer read is built behind", o["newer_first"], "0 back, 0 again, the newer read shown")
+    want("a draw at the shelf's end does no work a row with the mouse (instructions past the controller's fewer than the rows)",
+         o["shelf_work_mouse"] - o["shelf_work_pad"] < o["whole_rows"], True)
     if (o["sold_rows"] or 0) < 7000:
         problems.append("most sold is cut: %s rows" % o["sold_rows"])
     raw = re.findall(r"\b(?:item|quest|npc) \d+", str(o["texts"]))
