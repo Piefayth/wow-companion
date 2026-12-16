@@ -35,15 +35,19 @@ the same shape, from top to bottom:
 - **Foot and legend.** Under the well is the one legend, which every tab's keys go to
   (`Style.Legend`, laid by WindowKeys.lua). With the mouse there is no legend.
 
-Every tool tab (Counter, Errands) is a `WC.ToolPage` (`addon/WowCompanion/ToolPage.lua`). Its
-mouse half is `ToolMouse.lua`. Look at an existing tab before you add anything:
+Counter and Errands use `WC.ToolPage` in `addon/WowCompanion_ToolPage/ToolPage.lua`.
+`ToolMouse.lua` handles mouse actions.
 
 - A **place** gives `id`, `title`, `items(tool)` (the rows), and optionally `panel` (the details
   beside the rows), `views` (chips), `verbs` (the page's own), `head` (the state words), `clear`,
   `closed`, `cursor` and `leave`.
-- A **row** (an item) gives `kind`, `key`, `name`, `detail`, `icon`, `right`, `press` (`words`, and
-  `fn`, or `secure`/`macro`, or `hold`), `go` (the place it goes into), `cant` (one word for why not
-  now), `menu`, `square`, `edit`, `step` and `tip`.
+- A **row** gives `kind`, `key`, `name` and its display fields. Use `action` for a press,
+  `action.cant` for a refusal, `dest` for a destination and `secondary` for Square.
+- Moving the cursor reuses the list. Only the old and new rows and the details pane change.
+  Put selection-dependent values in `resolve(row, chosen)` and restore the ordinary values
+  on deselection. Reserve space with `rightSample` for a value that arrives later.
+  Sell keeps stock in bag order as prices arrive. When an item leaves, the controller takes
+  the next row in its place. The mouse clears the selection and its action buttons.
 - A row's `key` says what it shows. Its identity in the list (`ident`, given by `Style.Ident`) is
   the key, then `key#2`, `key#3`... for the same key further down: one thing in two places of a
   list (an item under Drops and again under Skinned) is two rows. The cursor, the lamp, a hold, a

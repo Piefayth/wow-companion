@@ -323,64 +323,42 @@ function selling.head()
 	end
 	return gold(), "None to post"
 end
+-- Reserve the full range accepted by the price field, even before the first quote.
+local PRICE_SAMPLE = money(2 ^ 53 - 1)
 function selling.items()
 	sellPlan = WC.AuctionPlan()
 	local posting = T().Posting()
-	-- each row under its own heading: grouped by what the heading says (unchecked stock stays under
-	-- CHECKING and unanswered queries under NO ANSWER, never under NO PRICE or HELD BACK)
-	local runs = { post = {}, checking = {}, failed = {}, unpriced = {}, held = {} }
-	for _, e in ipairs(sellPlan) do
+	local out = {}
+	for i, e in ipairs(sellPlan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
-		-- The stock row and its form share the same post terms.
 		local row = WC.Row.Thing { verbRows = 2, key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id), e.q),
+			label = i == 1 and "IN BAGS" or nil, rightSample = PRICE_SAMPLE,
 			icon = { file = C_Item.GetItemIconByID(e.id) }, tip = e.link or "item:" .. e.id, e = e }
 		if e.post then
-			runs.post[#runs.post + 1] = row
 			row.asking, row.right = asking, money(asking)
 			row.posting = posting and posting.link == e.link and posting or nil
 			if row.posting and posting.state ~= "warned" then
 				local total = posting.total
-				row.right = "Posting"
-				if total then
-					-- A 1 is narrower than the other digits. Reserve the full digit count.
-					local suffix = " of " .. total
-					row.right = "Posting " .. (posting.made or 0) .. suffix
-					row.rightSample = "Posting " .. ("9"):rep(#tostring(total)) .. suffix
-				end
+				row.right = total and ("Posting %d of %d"):format(posting.made or 0, total) or "Posting"
 			end
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
 			row.stepWords, row.menu = "Price", SELL_MENU
 		elseif e.checking then
-			runs.checking[#runs.checking + 1] = row
 			local _, as = lookOf(e)
 			row.right = (e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
 			row.action = { words = "Post", wait = true }
 		elseif e.failed then
-			runs.failed[#runs.failed + 1] = row
 			row.right = "No answer"
 			row.action = RETRY_LOOK
 		elseif e.unpriced then
-			-- Start on the price field when the house has no price.
-			runs.unpriced[#runs.unpriced + 1] = row
-			-- a version: none of it in the read, whatever its other versions are
-			if otherVersions(e) then row.right = "none up" end
+			row.right = otherVersions(e) and "none up" or "No price"
 			row.action = SET_UP
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking or 0, dir)) end
 		else
-			-- held back: one compact line, the reason beside the name; cross puts it back (a row
-			-- that acts is never dim), one the house does not take cannot be
-			row.detail = e.why
-			row.inline = true
-			runs.held[#runs.held + 1] = row
-			if e.blocked then row.action = { cant = select(2, WC.AuctionCanPost(e)) } else row.right, row.action = "held", PUT_BACK end
+			row.right = e.held and "held" or e.why
+			row.action = e.blocked and { cant = select(2, WC.AuctionCanPost(e)) } or PUT_BACK
 		end
-	end
-	local out = {}
-	for _, r in ipairs({ { runs.post, "TO POST" }, { runs.checking, "CHECKING" }, { runs.failed, "NO ANSWER" }, { runs.unpriced, "NO PRICE" }, { runs.held, "HELD BACK" } }) do
-		for i, row in ipairs(r[1]) do
-			if i == 1 then row.label = r[2] end
-			out[#out + 1] = row
-		end
+		out[i] = row
 	end
 	-- each named as a row to post is, its price, or that the house refused it
 	for i, v in ipairs(WC.AuctionVisit()) do
@@ -393,7 +371,10 @@ function selling.items()
 	return out
 end
 function selling.resolve(row, chosen)
-	if chosen and row.e then
+	if not row.e then return end
+	-- Drop the previous selection's overrides to expose the stock terms again.
+	row.look, row.check, row.step, row.right, row.action = nil, nil, nil, nil, nil
+	if chosen then
 		local _, as = lookOf(row.e)
 		if row.e.failed and not T().Looking(as) then
 			row.look, row.check = nil, "no answer"
@@ -412,7 +393,7 @@ function selling.resolve(row, chosen)
 				if row.e.unpriced then row.right = row.check == "reading" and "Reading" or "No answer" end
 			end
 		end
-	elseif row.e and row.e.checking then
+	elseif row.e.checking then
 		local key, as = lookOf(row.e)
 		if open() and not T().Looking() and as and not T().Fresh(as) and not T().LookFailed(as) then
 			local tool = X.Tool()
@@ -642,8 +623,7 @@ function counter.progress()
 	if done then return done, total, nil, stage, stages end
 end
 function counter.items()
-	-- Sell's rows by where they stand there: to post, with no price, held back (a door that said
-	-- "none" over two rows held back read as the bags' items missing from Sell, the player, 2026-12-06)
+	-- Count all stock, including items still waiting for a price.
 	frontPlan = WC.AuctionPlan()
 	local post, about, checking, failed, unpriced, held = 0, 0, 0, 0, 0, 0
 	for _, e in ipairs(frontPlan) do
