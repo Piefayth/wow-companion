@@ -22,10 +22,12 @@ presses, then walks the jobs with the pad as the window would press it:
     stop short of its value.
 """
 import os
+from pathlib import Path
 import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import work_budget  # noqa: E402
 
 from wowsim.market import CORE, ROOT, load_counter as load  # noqa: E402
 
@@ -66,32 +68,39 @@ local out = {}
 -- row has no press, is never under the cursor or lit by the lamp, is inert to the mouse, and any
 -- action row with cant and no `go` is dim; `scroll` stays shown as Blizzard's valid controller stop
 out.rule = ""
-do
-	local draw = tool.Draw
-	tool.Draw = function(self, ...)
-		draw(self, ...)
-		if not self.page.scroll:IsShown() then out.rule = out.rule .. self:Top().id .. ":scroll-hidden " end
-		-- Two rows with the same key trap the cursor on the first.
+local prodDraw = tool.Draw
+local uniqueChecked = setmetatable({}, { __mode = "k" })
+local function checkDrawRules(self)
+	if not self.page.scroll:IsShown() then out.rule = out.rule .. self:Top().id .. ":scroll-hidden " end
+	-- Two rows with the same key trap the cursor on the first. Check each list table once.
+	if not uniqueChecked[self.items] then
+		uniqueChecked[self.items] = true
 		local keys = {}
 		for _, it in ipairs(self.items) do
 			if it.key ~= nil and keys[it.key] then out.rule = out.rule .. self:Top().id .. ":twice:" .. tostring(it.key) .. " " end
 			if it.key ~= nil then keys[it.key] = true end
 		end
-		for _, row in pairs(self.list.painted) do
-			local it = row.entry
-			if it and row.shown ~= false then
-				local press, cant = WC.Row.Action(it), WC.Row.Cant(it)
-				-- (with the mouse a thing is read whether or not it can act now: it is never dim for that)
-				if it.dest and it.action and it.action.hold then
-					out.rule = out.rule .. self:Top().id .. ":tap+hold:" .. tostring(it.key) .. " "
-				end
-				if (row.dim and press) or (cant and not it.dest and it.kind ~= "thing" and not row.dim)
-					or (it.kind == "thing" and (row.dim or row.inert))
-					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
-					out.rule = out.rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
-				end
+	end
+	for _, row in pairs(self.list.painted) do
+		local it = row.entry
+		if it and row.shown ~= false then
+			local press, cant = WC.Row.Action(it), WC.Row.Cant(it)
+			-- (with the mouse a thing is read whether or not it can act now: it is never dim for that)
+			if it.dest and it.action and it.action.hold then
+				out.rule = out.rule .. self:Top().id .. ":tap+hold:" .. tostring(it.key) .. " "
+			end
+			if (row.dim and press) or (cant and not it.dest and it.kind ~= "thing" and not row.dim)
+				or (it.kind == "thing" and (row.dim or row.inert))
+				or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then
+				out.rule = out.rule .. self:Top().id .. ":" .. tostring(it.key) .. " "
 			end
 		end
+	end
+end
+do
+	tool.Draw = function(self, ...)
+		prodDraw(self, ...)
+		checkDrawRules(self)
 	end
 end
 local function rows()
@@ -2048,57 +2057,105 @@ FIGHT = false
 frames(5)
 out.warm_done = building() == nil and cat.at == SCAN.taken and cat.done
 -- A whole house read and a full posting plan.
+local function workOf(fn)
+	local t0 = WORK_INSTRUCTIONS()
+	fn()
+	return WORK_INSTRUCTIONS() - t0
+end
+local function frameWork()
+	return workOf(frame)
+end
 local big = { taken = NOW - 60, items = {} }
 for id = 100000, 107000 do big.items[id] = "5,500,2;10,1100,2;20,2400,1" end
 for id, v in pairs(SCAN.items) do big.items[id] = v end
 SCAN = big
 for i = 1, 120 do PLAN[#PLAN + 1] = { key = tostring(100000 + i), id = 100000 + i, name = "Thing " .. i, q = 5, p = 100, post = i % 3 > 0, deposit = 2 } end
-tool:Home()
-tool:Push(tool.items[2].dest.place)
-tool:Home()
-tool:Push(WC.AuctionBuying.front)
-tool:Push(WC.AuctionBuying.BuyPlace(4234))
+local function measureDraw(push)
+	tool:Home()
+	if push then push() end
+	prodDraw(tool)
+	local w = workOf(function() prodDraw(tool) end)
+	checkDrawRules(tool)
+	return w
+end
+out.work_draw_counter = measureDraw(nil)
+out.work_draw_sell = measureDraw(function() tool:Push(tool.items[2].dest.place) end)
+out.work_draw_buy = measureDraw(function() tool:Push(WC.AuctionBuying.front) end)
+out.work_draw_buy_page = measureDraw(function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
 BIG = true
 for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
+local catPeak = 0
 for _ = 1, 5000 do
 	if not building() then break end
-	frame()
+	catPeak = math.max(catPeak, frameWork())
 end
+out.work_cat_peak = catPeak
 out.cat_done = cat.at == big.taken and cat.done
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
 -- A FOUND count must describe the current query, even while the next results are being built.
-local claims = {}
+local claims, claimSeen = {}, {}
 local function claimed(q)
+	local l = tool.items[2] and tool.items[2].label
+	local sig = q .. "\0" .. tostring(tool.items) .. "\0" .. tostring(l)
+	if claimSeen[sig] then return end
+	claimSeen[sig] = true
 	local B = WC.AuctionBuy
-	for _, it in ipairs(tool.items) do
-		local l = it.label
-		if type(l) == "string" and l:match("^[%d,]+ FOUND$") then
-			for _, row in ipairs(tool.items) do
-				if row.key ~= "find" and not (row.name and B.Match(B.Words(row.name), B.Words(q))) then
-					claims[#claims + 1] = ("%q under %q"):format(tostring(row.name), q)
-					return
-				end
+	if type(l) == "string" and l:match("^[%d,]+ FOUND$") then
+		local qwords = B.Words(q)
+		for _, row in ipairs(tool.items) do
+			if row.key ~= "find" and not (row.name and B.Match(B.Words(row.name), qwords)) then
+				claims[#claims + 1] = ("%q under %q"):format(tostring(row.name), q)
+				return
 			end
 		end
 	end
 end
-local wasMouse = WC.Mouse
+-- Measure production Draw separately from rule/uniqueness checks across all typed letters,
+-- verifying O(visible) scaling for 7,001 vs 100 matches in both pad and mouse modes.
+local wasMouse, wrappedDraw = WC.Mouse, tool.Draw
+local typingPeakDraw, typingPeakFrame = 0, 0
+local LETTERS = { "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c", "bolt of cloth 1000", "bolt of cloth 10000" }
 for _, mouse in ipairs({ false, true }) do
+	local most = {}
 	WC.Mouse = function() return mouse end
-	for _, q in ipairs({ "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c", "bolt of cloth 1000", "bolt of cloth 10000" }) do
+	for _, q in ipairs(LETTERS) do
 		WC.AuctionBuying.query = q
+		local drew = false
+		tool.Draw = function(self, ...)
+			drew = true
+			local t0 = WORK_INSTRUCTIONS()
+			prodDraw(self, ...)
+			local w = WORK_INSTRUCTIONS() - t0
+			typingPeakDraw = math.max(typingPeakDraw, w)
+			-- Compare settled-pool draws (after first letter populates visible row frames)
+			-- for 7,001 ("bolt of c") vs 100 ("bolt of cloth 1000") matches.
+			if q == "bolt of c" or q == "bolt of cloth 1000" then
+				local n = #self.items
+				most[n] = math.max(most[n] or 0, w)
+			end
+		end
 		tool:Draw()
+		checkDrawRules(tool)
 		claimed(q)
 		for _ = 1, 50 do
+			drew = false
+			local f0 = WORK_INSTRUCTIONS()
 			frame()
+			typingPeakFrame = math.max(typingPeakFrame, WORK_INSTRUCTIONS() - f0)
+			if drew then checkDrawRules(tool) end
 			claimed(q)
 		end
 		if q == "bolt of c" then assert(#tool.items == 1 + 7001, "missing cloth results") end
 		if q == "bolt of cloth 1000" then assert(#tool.items == 1 + 100, "missing matching bolts") end
 	end
+	local with = mouse and "mouse" or "pad"
+	out["typing_work_whole_" .. with] = most[7002] or -1
+	out["typing_work_hundred_" .. with] = most[101] or -1
 end
-WC.Mouse = wasMouse
+tool.Draw, WC.Mouse = wrappedDraw, wasMouse
+out.work_typing_peak_draw = typingPeakDraw
+out.work_typing_peak_frame = typingPeakFrame
 out.typing_claims = claims[1] or ""
 local label
 for _, it in ipairs(tool.items) do if it.label then label = it.label end end
@@ -2159,7 +2216,13 @@ for _ = 1, 600 do
 end
 out.whole_laid = tool.list.laid
 local last = tool.items[#tool.items].key
-tool:Move(#tool.items)
+do
+	local saved = tool.Draw
+	tool.Draw = prodDraw
+	out.work_shelf_end_move = workOf(function() tool:Move(#tool.items) end)
+	tool.Draw = saved
+	checkDrawRules(tool)
+end
 out.whole_end = tool.chosen == last and tool.list:RowOf(last) ~= nil
 do
 	-- StyleList:Paint() paints entries inside [at - h, at + 2*h] (a 3*h band), so row frames
@@ -2171,24 +2234,24 @@ do
 	end
 	out.whole_frames_cap = math.ceil(3 * math.max(1, tool.list.h or 0) / minRowH) + 2
 end
--- A draw at the shelf's end with controller vs mouse, counted in Lua VM instructions
--- (100 at a time, machine-independent): chevron presence is derived on items/mode change,
--- never by walking all 7,001 rows on every draw (2026-12-09).
+-- Production Draw at the shelf's end with controller vs mouse, measured separately from
+-- test-wrapper scans: chevron presence is derived on items/mode change, never by walking
+-- all 7,001 rows on every draw (2026-12-09).
 do
-	local chosen = tool.chosen
+	local chosen, endPeak = tool.chosen, 0
 	for _, mouse in ipairs({ false, true }) do
 		WC.Mouse = function() return mouse end
-		tool:Draw()
-		local counted, most = 0, 0
+		prodDraw(tool)
+		local most = 0
 		for _ = 1, 10 do
-			local from = counted
-			debug.sethook(function() counted = counted + 100 end, "", 100)
-			tool:Draw()
-			debug.sethook()
-			most = math.max(most, counted - from)
+			local w = workOf(function() prodDraw(tool) end)
+			most = math.max(most, w)
+			endPeak = math.max(endPeak, w)
 		end
+		checkDrawRules(tool)
 		out["shelf_work_" .. (mouse and "mouse" or "pad")] = most
 	end
+	out.work_shelf_end_peak_draw = endPeak
 	WC.Mouse, tool.chosen = wasMouse, chosen
 	tool:Draw()
 end
@@ -2196,6 +2259,18 @@ end
 -- not sent: none yet), shown as it arrives
 -- (another's arrival draws nothing); a place with no items left
 out.whole_tip = ITEM()
+local arrivalsPeak = 0
+local function measuredFrames(n)
+	local peak = 0
+	local saved = tool.Draw
+	tool.Draw = prodDraw
+	for _ = 1, n do
+		peak = math.max(peak, frameWork())
+	end
+	tool.Draw = saved
+	checkDrawRules(tool)
+	return peak
+end
 local arrivals
 for _, r in ipairs(REGIONS) do if r.events and r.events.GET_ITEM_INFO_RECEIVED and r.scripts.OnEvent then arrivals = r end end
 local lastID = tonumber(last:match("%d+"))
@@ -2203,10 +2278,10 @@ if arrivals then
 	local before = ITEM()
 	NAMES[lastID] = "Late Ware"
 	arrivals.scripts.OnEvent(arrivals, "GET_ITEM_INFO_RECEIVED", lastID + 1, true)
-	frames(2)
+	arrivalsPeak = math.max(arrivalsPeak, measuredFrames(2))
 	local other = ITEM()
 	arrivals.scripts.OnEvent(arrivals, "GET_ITEM_INFO_RECEIVED", lastID, true)
-	frames(2)
+	arrivalsPeak = math.max(arrivalsPeak, measuredFrames(2))
 	out.arrived_tip = ("%s %s %s"):format(before, other, ITEM())
 else
 	out.arrived_tip = "nothing hears an item arrive"
@@ -2277,14 +2352,15 @@ for _ = 1, 600 do
 	frame()
 end
 local ordered0 = cat.ordered
+local refreshPeak = 0
 for i = 1, 3 do
 	BROWSED[tool.items[i].id] = { up = 5, low = 10, at = NOW + i }
 	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
-	frames(2)
+	refreshPeak = math.max(refreshPeak, measuredFrames(2))
 end
 local bars, emptied = 0, 0
 for _ = 1, 600 do
-	frame()
+	refreshPeak = math.max(refreshPeak, measuredFrames(1))
 	if tool:Top().progress(tool) then bars = bars + 1 end
 	if #tool.items == 0 then emptied = emptied + 1 end
 end
@@ -2295,13 +2371,13 @@ do
 	local o0 = cat.ordered
 	BROWSED[tool.items[1].id] = { up = 4, low = 11, at = NOW + 10 }
 	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
-	frame()
+	refreshPeak = math.max(refreshPeak, measuredFrames(1))
 	local under = cat.orders and cat.orders.live == cat.live and "finished in a frame" or "under way"
 	BROWSED[tool.items[2].id] = { up = 4, at = NOW + 11 }
 	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
 	for _ = 1, 600 do
 		if cat.orders and cat.orders.live == cat.live then break end
-		frame()
+		refreshPeak = math.max(refreshPeak, measuredFrames(1))
 	end
 	out.join_mid_sort = ("%s, sorted %d times"):format(under, cat.ordered - o0)
 end
@@ -2314,7 +2390,7 @@ for _ = 1, 300 do
 	if tool:Top().progress(tool) then viewBars = viewBars + 1 end
 	if #tool.items == 0 then viewEmpty = viewEmpty + 1 end
 	if tool.items ~= firstRows and #tool.items > 0 then changed = true end
-	frame()
+	refreshPeak = math.max(refreshPeak, measuredFrames(1))
 end
 out.view_switch = ("%d bars, %d empty, %s"):format(viewBars, viewEmpty, changed and "the new view's rows came" or "the rows never changed")
 -- a scan kept while a list shows its rows: the new read is built and sorted behind them (no bar, never
@@ -2327,7 +2403,7 @@ do
 	for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
 	local bars, emptied = 0, 0
 	for _ = 1, 3000 do
-		frame()
+		refreshPeak = math.max(refreshPeak, measuredFrames(1))
 		if tool.header.progress.shown then bars = bars + 1 end
 		if #tool.items == 0 then emptied = emptied + 1 end
 		if not WC.AuctionBuying.Building() and tool:Top().progress(tool) == nil and tool.items[1].it == cat.items[tool.items[1].id] then break end
@@ -2336,6 +2412,7 @@ do
 	out.kept_behind = ("%d bars, %d empty, %s"):format(bars, emptied,
 		cat.at == newer.taken and row and row.it == cat.items[row.id] and "the new read's rows" or "the old read's rows")
 end
+out.work_refresh_peak = refreshPeak
 -- a house with no catalogue shown (another house's stands for none of it): the list waits on one bar,
 -- from the catalogue's stages through its own rows made, only forward, never gone and back, never a
 -- blank page meanwhile (a bar for the catalogue, then one from nothing for the rows: "double loading
@@ -2441,7 +2518,8 @@ do
 	for _, r in ipairs(REGIONS) do
 		if r.scripts.OnEvent and r.events and r.events.ITEM_DATA_LOAD_RESULT then r.scripts.OnEvent(r, "ITEM_DATA_LOAD_RESULT", 6666, true) end
 	end
-	frames(2)
+	arrivalsPeak = math.max(arrivalsPeak, measuredFrames(2))
+	out.work_arrivals_peak = arrivalsPeak
 	out.packed_locale = before .. " > " .. tool:Top().title
 	NAMES[6666] = nil
 	tool:Home()
@@ -3356,9 +3434,31 @@ return out
 """
 
 
+WORK_KEYS = (
+    "work_draw_counter",
+    "work_draw_sell",
+    "work_draw_buy",
+    "work_draw_buy_page",
+    "work_cat_peak",
+    "work_typing_peak_draw",
+    "work_typing_peak_frame",
+    "work_shelf_end_move",
+    "work_shelf_end_peak_draw",
+    "work_arrivals_peak",
+    "work_refresh_peak",
+)
+
+
+def _measure_counter_work(root: Path):
+    lua = load(addon_root=root / "addon")
+    o = lua.execute(WALK.replace("\nreturn out", RULE + "\nreturn out"))
+    return {k: int(o[k]) for k in WORK_KEYS}
+
+
 def main():
     lua = load()
     o = lua.execute(WALK.replace("\nreturn out", RULE + "\nreturn out"))
+    work_metrics = {k: int(o[k]) for k in WORK_KEYS}
     # the window's keys and foot (WindowKeys.lua), the page the window shows
     lua.execute("WC.Window = {} "
                 "WC.FocusArt = { Sync = function() end } "
@@ -3817,6 +3917,10 @@ def main():
     want("the catalogue waits out a fight", o["warm_fight"], 0)
     want("the catalogue is built a few frames on", o["warm_done"], True)
     want("the whole read's catalogue is built", o["cat_done"], True)
+    for by in ("pad", "mouse"):
+        whole, hundred = o["typing_work_whole_" + by], o["typing_work_hundred_" + by]
+        want("a letter's draw over 7,001 matches does no work a row, with the %s (instructions past the draw over 100 fewer than the rows past)" % by,
+             (whole, hundred, whole >= 0 and hundred >= 0 and whole - hundred < 7001 - 100), (whole, hundred, True))
     want("the found count is the whole count", o["typing_found"], "10 FOUND")
     want("a count said plainly is over rows the field's words match", o["typing_claims"], "")
     want("the sliced sort sorts, stable, at any size", o["sort_bad"], "")
@@ -3862,6 +3966,13 @@ def main():
     raw = re.findall(r"\b(?:item|quest|npc) \d+", str(o["texts"]))
     if raw:
         problems.append("raw IDs shown: %s" % raw[:3])
+    work_budget.compare_to_base(
+        "auction_counter",
+        ["addon"],
+        _measure_counter_work,
+        head=work_metrics,
+        key_files=[Path(__file__), Path(work_budget.TOOLS) / "wowsim" / "market.py"],
+    )
     for p in problems:
         print("FAIL", p)
     if problems:

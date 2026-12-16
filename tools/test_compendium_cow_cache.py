@@ -1,5 +1,6 @@
 """Guarded reload, pressure, cut isolation and spatial equivalence gates."""
 from pathlib import Path
+import work_budget
 from wowsim.compendium import snapshot as plain
 from wowsim.compendium import OPEN, inputs, literal, spatial_fixture, world
 
@@ -37,7 +38,7 @@ function detail(id,map)
         TICK(1/60,true)
         p,busy=S.placeOf(e,map)
     end
-    return p
+    return p, frames
 end
 function settle()
     untilDone(function() return S.claimsReady() and X.built and not next(S.jobs) end)
@@ -222,6 +223,54 @@ def traversal():
     """)
 
 
+def _warm_restore(chunks, sv, addon_root):
+    lua = world(SEED, chunks, start=False, addon_root=addon_root)
+    lua.execute(sv)
+    work_budget.install_clock(lua)
+    lua.execute(DETAIL+"OLD=HarvestDB.seq\n"+TRAP)
+    metrics = lua.execute("""
+        local reads, writes = 0, 0
+        local unpack, pack = C.Game.Unpack, C.Game.Pack
+        C.Game.Unpack = function(...) reads = reads + 1 return unpack(...) end
+        C.Game.Pack = function() writes = writes + 1 error("warm write") end
+        local step, peak, emptyYields = TICK, 0, 0
+        TICK = function(...)
+            local r0, s0, w0 = reads, WC.WorkStats.steps, WORK_INSTRUCTIONS()
+            step(...)
+            peak = math.max(peak, WORK_INSTRUCTIONS() - w0)
+            if not C.Ready() and reads == r0 and WC.WorkStats.steps == s0 then
+                emptyYields = emptyYields + 1
+            end
+        end
+        local w0 = WORK_INSTRUCTIONS()
+        C.journal.login.scripts.OnEvent(C.journal.login, "PLAYER_ENTERING_WORLD")
+        local frames = untilDone(C.Ready)
+        local readyWork = WORK_INSTRUCTIONS() - w0
+        local e = S.entry("npc", 7)
+        assert(e and e.personal and e.maps[7])
+        assert(reads < 10, reads)
+        for _, j in pairs(S.jobs) do assert(not j.place) end
+        local p, n = detail(7, 7)
+        local totalWork = WORK_INSTRUCTIONS() - w0
+        assert(p and p.moved and not p.tiers and not S.stale["7:7"])
+        assert(not C.LoadLog.read.kept and C.LoadLog.read.restored == OLD)
+        assert(S.solves == 0 and RAW == 0 and writes == 0)
+        assert(frames + n <= 6, table.concat({frames, n, reads}, ","))
+        assert(emptyYields == 0, "empty yields before warm ready: " .. tostring(emptyYields))
+        TICK = step
+        C.Game.Unpack, C.Game.Pack = unpack, pack
+        return {
+            warm_frames = frames,
+            warm_detail_frames = n,
+            warm_reads = reads,
+            warm_peak_frame = peak,
+            warm_ready_work = readyWork,
+            warm_total_work = totalWork,
+        }
+    """)
+    return lua, {k: int(v) for k, v in metrics.items()}
+
+
 def warm(chunks):
     cold = world(SEED, chunks, start=False)
     cold.execute(TRUST + DETAIL + """
@@ -241,28 +290,15 @@ def warm(chunks):
     manifest = plain(cold.globals().HarvestDB.manifest)
     print("Cold blocks", cold.eval("C.LoadLog.read.kept.blocks"), "SV constants and byte bound", budget(cold))
     sv = "HarvestChecklistDB="+literal(saved)+"\nHarvestDB.manifest="+literal(manifest)
-    lua = world(SEED, chunks, start=False)
-    lua.execute(sv)
-    print("Checklist serialized bytes",len(literal(saved).encode()))
-    lua.execute(DETAIL+"OLD=HarvestDB.seq\n"+TRAP)
-    lua.execute("""
-        local reads,writes=0,0
-        local unpack,pack=C.Game.Unpack,C.Game.Pack
-        C.Game.Unpack=function(...) reads=reads+1 return unpack(...) end
-        C.Game.Pack=function() writes=writes+1 error("warm write") end
-        debugprofilestop=CPU_MS
-        C.journal.login.scripts.OnEvent(C.journal.login,"PLAYER_ENTERING_WORLD")
-        untilDone(C.Ready)
-        local e=S.entry("npc",7)
-        assert(e and e.personal and e.maps[7])
-        assert(reads<10,reads)
-        for _,j in pairs(S.jobs) do assert(not j.place) end
-        local p=detail(7,7)
-        assert(p and p.moved and not p.tiers and not S.stale["7:7"])
-        assert(not C.LoadLog.read.kept and C.LoadLog.read.restored==OLD)
-        assert(S.solves==0 and RAW==0 and writes==0)
-        C.Game.Unpack,C.Game.Pack=unpack,pack
-    """)
+    print("Checklist serialized bytes", len(literal(saved).encode()))
+    lua, warm_metrics = _warm_restore(chunks, sv, work_budget.ROOT / "addon")
+    work_budget.compare_to_base(
+        "compendium_cow_warm",
+        ["addon"],
+        lambda root: _warm_restore(chunks, sv, root / "addon")[1],
+        head=warm_metrics,
+        key_files=[Path(__file__), Path(work_budget.TOOLS) / "wowsim" / "compendium.py"],
+    )
     lua.execute("""
         local p=S.places["7:7"]
         local base=HarvestChecklistDB.later.places["7:7"].base
@@ -504,37 +540,73 @@ def scale(chunks):
     print("Scale blocks, lives, live_shards, SV constants and byte bound, literal bytes",
           cold.eval("C.LoadLog.read.kept.blocks"),lives,live_shards,budget(cold),len(projection.encode()))
     sv="HarvestChecklistDB="+projection+"\nHarvestDB="+literal(plain(g.HarvestDB))
-    lua=world(SEED,[],start=False)
-    lua.execute(sv+"\nC.journal.before=HarvestDB.seq")
-    lua.execute(DETAIL+"OLD=HarvestDB.seq\n"+TRAP)
-    lua.execute("""
-        local count,unpack=0,C.Game.Unpack
-        C.Game.Unpack=function(...) count=count+1 return unpack(...) end
-        C.Game.Pack=function() error("unexpected warm write") end
-        debugprofilestop=CPU_MS
-        C.journal.login.scripts.OnEvent(C.journal.login,"PLAYER_ENTERING_WORLD")
-        untilDone(C.Ready)
-        local beforeReads=count
-        WowCompanionCompendium.BookNav:Push(C.BookPlaces.thing("npc:7"))
-    """+OPEN+"""
-        assert(count==beforeReads,"click decoded "..(count-beforeReads).." blocks")
-        assert(#WowCompanionCompendium.BookList.items()>0 and WowCompanionCompendium.BookNav:Top().place.key=="npc:7")
-        untilDone(function() return not U.model.pendingModel end)
-        assert(S.entry("npc",7).personal)
-        local reads=count
-        for _,j in pairs(S.jobs) do assert(not j.place or j.entry.npc==7) end
-        local p=detail(7,7)
-        assert(p.moved and RAW==0 and S.solves==0 and not C.LoadLog.read.kept)
-        assert(not X.cachedPosting("byMap",77),"opened an unrelated map list")
-        assert(reads<30,reads)
-        for _,place in ipairs({P.thing("item:159"),P.list("zone",77,"Remote")}) do
-            local before=count
-            U.push(place)
-            assert(count==before,place.id.." decoded "..(count-before).." blocks during push")
+    def _scale_restore(addon_root):
+        lua = world(SEED, [], start=False, addon_root=addon_root)
+        lua.execute(sv+"\nC.journal.before=HarvestDB.seq")
+        work_budget.install_clock(lua)
+        lua.execute(DETAIL+"OLD=HarvestDB.seq\n"+TRAP)
+        metrics = lua.execute("""
+            local count, unpack, pack = 0, C.Game.Unpack, C.Game.Pack
+            local step, peak, emptyYields = TICK, 0, 0
+            TICK = function(...)
+                local c0, s0, w0 = count, WC.WorkStats.steps, WORK_INSTRUCTIONS()
+                step(...)
+                peak = math.max(peak, WORK_INSTRUCTIONS() - w0)
+                if not C.Ready() and count == c0 and WC.WorkStats.steps == s0 then
+                    emptyYields = emptyYields + 1
+                end
+            end
+            C.Game.Unpack = function(...) count = count + 1 return unpack(...) end
+            C.Game.Pack = function() error("unexpected warm write") end
+            local w0 = WORK_INSTRUCTIONS()
+            C.journal.login.scripts.OnEvent(C.journal.login, "PLAYER_ENTERING_WORLD")
+            local elapsed = untilDone(C.Ready)
+            local readyWork = WORK_INSTRUCTIONS() - w0
+            local beforeReads = count
+            local pageStart = WORK_INSTRUCTIONS()
+            WowCompanionCompendium.BookNav:Push(C.BookPlaces.thing("npc:7"))
+        """+OPEN+"""
+            assert(count == beforeReads, "click decoded " .. (count - beforeReads) .. " blocks")
+            assert(#WowCompanionCompendium.BookList.items() > 0 and WowCompanionCompendium.BookNav:Top().place.key == "npc:7")
+            local interactiveWork = WORK_INSTRUCTIONS() - pageStart
+            -- Restore Pack after warm ready/open so the opened page's own lazy extent cache can persist.
+            C.Game.Pack = pack
             untilDone(function() return not U.model.pendingModel end)
-            assert(#WowCompanionCompendium.BookList.items()>0 and WowCompanionCompendium.BookNav:Top().place.id==place.id and not C.LoadLog.jobError)
-        end
-    """)
+            assert(S.entry("npc", 7).personal)
+            local reads = count
+            for _, j in pairs(S.jobs) do assert(not j.place or j.entry.npc == 7) end
+            local p, n = detail(7, 7)
+            assert(p.moved and RAW == 0 and S.solves == 0 and not C.LoadLog.read.kept)
+            assert(not X.cachedPosting("byMap", 77), "opened an unrelated map list")
+            assert(elapsed + n <= 6 and reads < 30, table.concat({elapsed, n, reads}, ","))
+            assert(emptyYields == 0, "empty yields before scale ready: " .. tostring(emptyYields))
+            for _, place in ipairs({P.thing("item:159"), P.list("zone", 77, "Remote")}) do
+                local before = count
+                U.push(place)
+                assert(count == before, place.id .. " decoded " .. (count - before) .. " blocks during push")
+                untilDone(function() return not U.model.pendingModel end)
+                assert(#WowCompanionCompendium.BookList.items() > 0 and WowCompanionCompendium.BookNav:Top().place.id == place.id and not C.LoadLog.jobError)
+            end
+            TICK = step
+            return {
+                scale_frames = elapsed,
+                scale_detail_frames = n,
+                scale_reads = reads,
+                scale_peak_frame = peak,
+                scale_ready_work = readyWork,
+                scale_interactive_work = interactiveWork,
+            }
+        """)
+        return {k: int(v) for k, v in metrics.items()}
+
+    scale_metrics = _scale_restore(work_budget.ROOT / "addon")
+    work_budget.compare_to_base(
+        "compendium_cow_scale",
+        ["addon"],
+        lambda root: _scale_restore(root / "addon"),
+        head=scale_metrics,
+        key_files=[Path(__file__), Path(work_budget.TOOLS) / "wowsim" / "compendium.py"],
+    )
     plus=world(SEED,[],start=False)
     plus.execute(sv+"""
         local d,M=HarvestDB,Harvest.Model
@@ -550,8 +622,8 @@ def scale(chunks):
         d.chunks[d.seq]=table.concat(lines,"\\n")
         C.journal.before=d.seq
     """+TRUST+TRAP)
-    print("Scale suffix bytes, fold and write CPU ms, changed blocks",plus.execute("""
-        debugprofilestop=CPU_MS
+    work_budget.install_clock(plus)
+    print("Scale suffix bytes, fold and write work, changed blocks", plus.execute("""
         C.Read() finish()
         local r,d=C.LoadLog.read,HarvestChecklistDB
         assert(not C.Facts().seenAt and not d.checkpoint.blocks["places.seenAt"])

@@ -8,6 +8,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import game
 import luagame
+import work_budget
 from wowsim import compendium as sim_compendium
 import spells_pack as pack
 
@@ -23,19 +24,23 @@ SHIPPED = ADDON / "Compendium_Spells"
 
 
 def load_pack(lua, folder):
-    """Execute exactly the TOC. Inspect Lua 5.1's compiled top-level prototype's constant count."""
+    """Execute exactly the TOC. Inspect constant count, bytecode size and deterministic init work."""
     toc, = folder.glob("*.toc")
     sources = [(name, (folder / name).read_bytes()) for name in toc.read_text().splitlines()
                if name and not name.startswith("#")]
-    constants = []
+    work_budget.install_clock(lua)
+    constants, bytecodes, chunk_work = [], [], []
     for name, source in sources:
+        w0 = int(lua.eval("WORK_INSTRUCTIONS()"))
         lua.execute(source, name="@" + name)
+        chunk_work.append(int(lua.eval("WORK_INSTRUCTIONS()")) - w0)
     dump = lua.eval("function(source, name) return string.dump(assert(loadstring(source, name))) end")
     for name, source in sources:
         # lundump.c: header, source string, two line numbers, four function flags,
         # instruction vector, then sizek. The generated chunks have no nested functions.
         code = dump(source, "@" + name).encode("utf-8", "surrogateescape")
         assert code[:5] == b"\x1bLua\x51"
+        bytecodes.append(len(code))
         endian = "little" if code[6] else "big"
         integer, size_t, instruction = code[7:10]
         def number(pos, size):
@@ -43,13 +48,18 @@ def load_pack(lua, folder):
         pos = 12 + size_t + number(12, size_t) + 2 * integer + 4
         pos += integer + number(pos, integer) * instruction
         constants.append(number(pos, integer))
-    return max(constants)
+    return {
+        "max_constants": max(constants),
+        "peak_chunk_bytecode": max(bytecodes),
+        "peak_chunk_work": max(chunk_work),
+        "total_work": sum(chunk_work),
+    }
 
 
-def reader():
+def reader(addon_root: Path = ADDON):
     lua = luagame.runtime()
     for file in ("Sources.lua", "Spells.lua"):
-        lua.execute((ADDON / "Harvest_Checklist" / file).read_bytes())
+        lua.execute((addon_root / "Harvest_Checklist" / file).read_bytes())
     return lua
 
 
@@ -258,7 +268,15 @@ class SpellPacks(unittest.TestCase):
 
     def test_real_packs(self):
         lua = reader()
-        self.assertLess(load_pack(lua, SHIPPED), 262143)
+        shipped_metrics = load_pack(lua, SHIPPED)
+        self.assertLess(shipped_metrics["max_constants"], 262143)
+        work_budget.compare_to_base(
+            "spells_pack_shipped",
+            ["addon"],
+            lambda root: load_pack(reader(root / "addon"), root / "addon" / "Compendium_Spells"),
+            head=shipped_metrics,
+            key_files=[Path(__file__)],
+        )
         lua.execute("""
             local S = HarvestChecklist.Spells
             assert(S.Get(133).name == "Fireball" and S.Get(133).classId == 8)
@@ -276,7 +294,15 @@ class SpellPacks(unittest.TestCase):
             local = Path(tmp) / "Compendium_SpellsLocal"
             data = observed()
             pack.write_pack(local, data, "test")
-            self.assertLess(load_pack(lua, local), 262143)
+            local_metrics = load_pack(lua, local)
+            self.assertLess(local_metrics["max_constants"], 262143)
+            work_budget.compare_to_base(
+                "spells_pack_local",
+                ["addon"],
+                lambda root: load_pack(reader(root / "addon"), local),
+                head=local_metrics,
+                key_files=[Path(__file__)],
+            )
             self.assertEqual(lua.eval("(function() local n=0 HarvestChecklist.Spells.Each(function(_,_,_,obs) if obs then n=n+1 end end) return n end)()"), len(data["bySpell"]))
             lua.execute("""
                 local S = HarvestChecklist.Spells

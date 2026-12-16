@@ -37,6 +37,7 @@ if str(TOOLS) not in sys.path:
 
 import guard  # noqa: E402
 import saves  # noqa: E402
+import work_budget  # noqa: E402
 from wowsim.compendium import (  # noqa: E402
     MODEL,
     OPEN,
@@ -116,14 +117,14 @@ def _round_floats(v: Any) -> Any:
     return v
 
 
-def _load_pack_toc(lua: Any, pack_name: str) -> None:
-    toc = ROOT / "addon" / pack_name / f"{pack_name}.toc"
+def _load_pack_toc(lua: Any, pack_name: str, addon_root: Path = ROOT / "addon") -> None:
+    toc = addon_root / pack_name / f"{pack_name}.toc"
     files = [
         f"{pack_name}/{line.strip()}"
         for line in toc.read_text(encoding="utf-8").splitlines()
         if line.strip().endswith(".lua")
     ]
-    load_addon_files(lua, files)
+    load_addon_files(lua, files, addon_root=addon_root)
 
 
 def _sha256_files(paths: list[Path]) -> str:
@@ -997,12 +998,74 @@ def run_fixture_suite() -> dict[str, Any]:
 # 2. Full Shipped Packs Suite (every sampled entity in §3.2 across all surfaces)
 # ---------------------------------------------------------------------------
 
-def run_real_packs_suite() -> dict[str, Any]:
+def _boot_real_packs(addon_root: Path) -> Any:
+    lua, _ = setup(17, chunks=[], packs=True, headless=True, addon_root=addon_root)
+    for pack in ("Compendium_Baseline", "WowCompanion_Items", "Compendium_Spells"):
+        _load_pack_toc(lua, pack, addon_root=addon_root)
+    work_budget.install_clock(lua)
+    return lua
+
+
+def _measure_nearest_work(root: Path) -> dict[str, int]:
+    lua = _boot_real_packs(root / "addon")
+    metrics = lua.execute(r"""
+        local C = HarvestChecklist
+        local S = C.BookStore
+        local nav = PROVIDED.nav
+        C_TooltipInfo.GetHyperlink = function() return nil end
+        HIDE = {}
+        local PLAYER_MAP, PLAYER_X, PLAYER_Y, PLAYER_FACTION = 1429, 0.415, 0.658, "Alliance"
+        C_Map.GetBestMapForUnit = function() return PLAYER_MAP end
+        C_Map.GetPlayerMapPosition = function(m)
+            if m == PLAYER_MAP then return { x = PLAYER_X, y = PLAYER_Y } end
+        end
+        C_Map.GetMapWorldSize = function() return 1000, 1000 end
+        C_Map.GetMapInfo = function(m) return { mapID = m, name = "Zone " .. tostring(m), mapType = 3, parentMapID = 1 } end
+        C.Map = function() return { w = 1000, h = 1000, cols = 250, rows = 250 } end
+        UnitFactionGroup = function() return PLAYER_FACTION, PLAYER_FACTION end
+        C.Game.PlayerFaction = function() return PLAYER_FACTION end
+        WC.Use = function(name) return PROVIDED[name] end
+        WC.Has = function(name, method) return PROVIDED[name] and (not method or PROVIDED[name][method] ~= nil) end
+        C.Read()
+        for i = 1, 200 do TICK(0.05, true); if C.Ready() and S.known() then break end end
+        S.sliceEnd = math.huge
+        for i = 1, 200 do
+            S.solve()
+            S.resolve()
+            TICK(0.05, true)
+            if S.claimsPlaced() then break end
+        end
+        local work, peak, total = {}, 0, 0
+        for _, k in ipairs({
+            "vendor", "repair", "mailbox", "bank", "flight", "innkeeper",
+            "auction", "stable", "class", "trainer",
+        }) do
+            local w0 = WORK_INSTRUCTIONS()
+            nav.nearest(k)
+            local w = WORK_INSTRUCTIONS() - w0
+            work[k] = w
+            peak = math.max(peak, w)
+            total = total + w
+        end
+        for _, line in ipairs({ 165, 356, 185 }) do
+            local w0 = WORK_INSTRUCTIONS()
+            nav.nearest("trainer", line)
+            local w = WORK_INSTRUCTIONS() - w0
+            work["trainer_" .. line] = w
+            peak = math.max(peak, w)
+            total = total + w
+        end
+        work.peak = peak
+        work.total = total
+        return work
+    """)
+    return {k: int(v) for k, v in metrics.items()}
+
+
+def run_real_packs_suite() -> tuple[dict[str, Any], dict[str, int]]:
     """Run real-pack characterization against shipped EGLink, DropTables,
     Baseline, Items, Professions, and Spells packs."""
-    lua, _ = setup(17, chunks=[], packs=True, headless=True)
-    for pack in ("Compendium_Baseline", "WowCompanion_Items", "Compendium_Spells"):
-        _load_pack_toc(lua, pack)
+    lua = _boot_real_packs(ROOT / "addon")
 
     # Load src/mcp/live/place.lua helper to test MCP live place resolution
     place_helper = (ROOT / "src" / "mcp" / "live" / "place.lua").read_text(encoding="utf-8")
@@ -1294,13 +1357,20 @@ def run_real_packs_suite() -> dict[str, Any]:
             known = zone1429.known, seen = zone1429.seen, pending = zone1429.pending,
         }
 
-        -- B3: Full-pack service and trainer destinations
+        -- B3: Full-pack service and trainer destinations (deterministic instruction work)
+        NEAREST_WORK = {}
         local nearestFull = {
             "vendor", "repair", "mailbox", "bank", "flight", "innkeeper",
             "auction", "stable", "class", "trainer",
         }
+        local nearestPeak, nearestTotal = 0, 0
         for _, k in ipairs(nearestFull) do
+            local w0 = WORK_INSTRUCTIONS()
             local pt, allPts, pend = nav.nearest(k)
+            local w = WORK_INSTRUCTIONS() - w0
+            NEAREST_WORK[k] = w
+            nearestPeak = math.max(nearestPeak, w)
+            nearestTotal = nearestTotal + w
             -- Ensure no baseline_unverified spot leaked into nav.nearest
             for _, sp in ipairs(allPts or {}) do
                 assert(sp.source ~= "baseline_unverified", "nav.nearest(" .. k .. ") returned baseline_unverified")
@@ -1312,12 +1382,19 @@ def run_real_packs_suite() -> dict[str, Any]:
             }
         end
         for _, line in ipairs({ 165, 356, 185 }) do
+            local w0 = WORK_INSTRUCTIONS()
             local pt, allPts, pend = nav.nearest("trainer", line)
+            local w = WORK_INSTRUCTIONS() - w0
+            NEAREST_WORK["trainer_" .. line] = w
+            nearestPeak = math.max(nearestPeak, w)
+            nearestTotal = nearestTotal + w
             PACKS_RESULT.nav_nearest["trainer:" .. line] = {
                 count = #(allPts or {}), pending = pend,
                 first = pt and { npc = pt.npc, map = pt.map, source = pt.source } or nil,
             }
         end
+        NEAREST_WORK.peak = nearestPeak
+        NEAREST_WORK.total = nearestTotal
 
         -- ===== B4: Targeted full-pack nav.find queries (fast because name-filtered or object) =====
         local function findIds(q)
@@ -1380,7 +1457,7 @@ def run_real_packs_suite() -> dict[str, Any]:
         end
     """)
 
-    return _round_floats(plain(lua.globals().PACKS_RESULT))
+    return _round_floats(plain(lua.globals().PACKS_RESULT)), {k: int(v) for k, v in lua.globals().NEAREST_WORK.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -1708,7 +1785,14 @@ def main() -> None:
     t0 = time.perf_counter()
     fixture = run_fixture_suite()
     t1 = time.perf_counter()
-    packs = run_real_packs_suite()
+    packs, nearest_work = run_real_packs_suite()
+    work_budget.compare_to_base(
+        "compendium_nearest",
+        ["addon"],
+        _measure_nearest_work,
+        head=nearest_work,
+        key_files=[Path(__file__), Path(work_budget.TOOLS) / "wowsim" / "compendium.py"],
+    )
     t2 = time.perf_counter()
 
     actual = {

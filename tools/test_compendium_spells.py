@@ -1,12 +1,13 @@
 """Exercise Compendium spell pages, the session observer and the native item action offline."""
 from pathlib import Path
 
-from wowsim.compendium import ADDON, setup
+import work_budget
+from wowsim.compendium import setup
 
 
-def main():
-    lua, _ = setup(17, plant=True, claims=True)
-    addon = Path(ADDON)
+def _run_spells_phase(addon_root: Path):
+    lua, _ = setup(17, plant=True, claims=True, addon_root=addon_root)
+    addon = addon_root / "Harvest_Checklist"
     lua.execute("""
         C = HarvestChecklist
         UI, P, FX, H = WowCompanionCompendium.BookUI, C.BookPlaces, C.BookIndex, C.SpellRecent
@@ -77,28 +78,38 @@ def main():
         oldListener=listener:GetScript("OnEvent")
     """)
     lua.execute((addon / "SpellRecent.lua").read_bytes())
-    pack = addon.parent / "Compendium_Spells"
+    pack = addon_root / "Compendium_Spells"
     for name in (pack / "Compendium_Spells.toc").read_text().splitlines():
         if name.endswith(".lua"):
             lua.execute((pack / name).read_bytes(), name=name)
+    work_budget.install_clock(lua)
     lua.execute("""
         assert(listener == WC.KeptFrame("HarvestChecklist/SpellRecent"))
         assert(oldListener ~= listener:GetScript("OnEvent") and H.size==4)
         CompendiumSpells.mine = {schema=1,byNpc={[4]={[133]={1,2,3}}},bySpell={[133]={{4,6}}}}
         local tile=recentEffects()
         assert(tile.right=="4" and #C.BookSpellModel.catalogue().rows==0)
-        debugprofilestop=CPU_MS
+        WC.SLICE=3
+        local peak, total, frames = 0, 0, 0
+        function measured(label,fn)
+            local w0 = WORK_INSTRUCTIONS()
+            fn()
+            local w = WORK_INSTRUCTIONS() - w0
+            peak = math.max(peak, w)
+            total = total + w
+            frames = frames + 1
+        end
         function frame() TICK(1/60,true) end
         function settle(what)
             for i=1,2000 do
-                frame()
+                measured(what,frame)
                 if not UI.model.waiting and not FX.job then return end
             end
             error("never settled " .. what)
         end
-        UI.push(tile.dest.place)
+        measured("recent",function() UI.push(tile.dest.place) end)
         assert(UI.model.chip=="recent" and UI.model.count==4)
-        UI.setFilter("all")
+        measured("open",function() UI.setFilter("all") end)
         settle("All")
         local total = 31176
         local extras = {}
@@ -126,7 +137,7 @@ def main():
         assert(#chips==5 and chips[1].name=="Recent 4")
         for _,chip in ipairs(chips) do
             local k=chip.key
-            UI.setFilter(k)
+            measured(k,function() UI.setFilter(k) end)
             settle(k)
             local n=0
             if k=="recent" then n=4
@@ -147,15 +158,13 @@ def main():
         search:GetScript("OnClick")(search,"LeftButton")
         local box=UI.editor.box
         for _,q in ipairs({"DNT","Test"}) do
-            box:SetText(q)
-            box:GetScript("OnTextChanged")(box)
+            measured(q,function() box:SetText(q) box:GetScript("OnTextChanged")(box) end)
             settle(q)
             assert(UI.model.count==0 and WowCompanionCompendium.BookList.items()[2].note=="No matching spells. Change the filter or search.")
             assert(not WowCompanionCompendium.BookMap.isShown())
         end
         for _,q in ipairs({"f","fire","Fireball"}) do
-            box:SetText(q)
-            box:GetScript("OnTextChanged")(box)
+            measured(q,function() box:SetText(q) box:GetScript("OnTextChanged")(box) end)
         end
         settle("Fireball")
         assert(UI.model.count>0 and UI.model.count<31176 and find(UI.model.items,"spell:133") and not FX.asked())
@@ -168,14 +177,27 @@ def main():
         assert(UI.model.items[2].dest.place.key=="spell:120" and UI.model.items[2].right:find("cast"))
         UI.pop()
         for _,query in ipairs({"Fireball","f"}) do
-            FX.search(query)
-            WowCompanionCompendium.BookRedraw()
+            measured("Home "..query,function() FX.search(query) WowCompanionCompendium.BookRedraw() end)
             settle("Home "..query)
             assert(FX.query==query and FX.n>0)
             if query=="Fireball" then assert(find(UI.model.items,"spell:133")) end
         end
         FX.search("")
+        SPELL_WORK = { peak_frame = peak, total_work = total, frames = frames }
     """)
+    metrics = {k: int(v) for k, v in lua.globals().SPELL_WORK.items()}
+    return lua, metrics
+
+
+def main():
+    lua, metrics = _run_spells_phase(work_budget.ROOT / "addon")
+    work_budget.compare_to_base(
+        "compendium_spells",
+        ["addon"],
+        lambda root: _run_spells_phase(root / "addon")[1],
+        head=metrics,
+        key_files=[Path(__file__), Path(work_budget.TOOLS) / "wowsim" / "compendium.py"],
+    )
     # HIDDEN enables a leak tracer on every frame method for the remainder of the world.
     lua.execute("""
         local n=H.size
