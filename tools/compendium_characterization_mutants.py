@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import shutil
@@ -400,8 +401,16 @@ def _prepare_rust_workspace(troot: Path) -> None:
     for opt in ("crates", "addon", "agent", "docs", "tools"):
         src = ROOT / opt
         dst = troot / opt
-        if src.is_dir() and not dst.exists():
-            links.append((dst, src))
+        if not src.is_dir():
+            continue
+        if dst.exists() or dst.is_symlink():
+            if dst.resolve() == src.resolve():
+                continue
+            if os.name == "nt":
+                dst.rmdir()
+            else:
+                dst.unlink()
+        links.append((dst, src))
     cmd_lines = _link_dir_lines(links)
     if cmd_lines:
         bat = troot / "_mklinks.cmd"
@@ -532,7 +541,8 @@ def _run_rust_mutants(mutants: list[Mutant], verify_revert: bool) -> list[dict[s
     if not mutants:
         return []
     results: list[dict[str, Any]] = []
-    troot = Path(tempfile.gettempdir()) / "wc_compendium_mutant_rust_ws"
+    key = hashlib.sha1(str(ROOT.resolve()).lower().encode()).hexdigest()[:12]
+    troot = Path(tempfile.gettempdir()) / f"wc_compendium_mutant_rust_ws_{key}"
     _prepare_rust_workspace(troot)
     # Baseline pass on clean temp workspace first (also warms cargo deps once)
     base_proc = _run_rust_suite(troot)
