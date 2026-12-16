@@ -134,7 +134,12 @@ impl Settings {
     }
 
     fn read_file(name: &str) -> io::Result<Self> {
-        let path = dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?.join(name);
+        Self::read_in(&dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?, name)
+    }
+
+    /// `name` in the companion's folder `local` (`dir`, a test's own).
+    pub fn read_in(local: &Path, name: &str) -> io::Result<Self> {
+        let path = local.join(name);
         Self::read_at(&path).map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))
     }
 

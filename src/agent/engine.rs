@@ -235,6 +235,9 @@ fn read_stream(
             thread, context,
         ),
     };
+    // the turn's last panel into the sender queue ahead of its reply, so the
+    // reply's write carries it (draft::carry)
+    draft::carry();
     Ok(Some(Answer { spoken, thread, context }))
 }
 

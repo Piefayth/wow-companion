@@ -333,18 +333,19 @@ fn keep(writes: &Writes) -> io::Result<()> {
 }
 
 /// The revision the inbox.json in `local` (the companion's folder) holds for
-/// `key`, 0 for none: an owner that lost its own record numbers past it
-/// (src/turn/draft.rs).
-pub(crate) fn held_of(local: &Path, key: &str) -> io::Result<u64> {
-    Ok(kept(&local.join("inbox.json"))?.and_then(|writes| writes.held.get(key).map(|held| held.v)).unwrap_or(0))
+/// `key` (0 for none) and its value as the game reads it (`Msg::lua`): an
+/// owner that lost its own record numbers past it, and a carrier carries only
+/// what is newer (src/turn/draft.rs).
+pub(crate) fn held_of(local: &Path, key: &str) -> io::Result<(u64, Option<String>)> {
+    Ok(kept(&local.join("inbox.json"))?.and_then(|mut writes| writes.held.remove(key).map(|held| (held.v, held.lua))).unwrap_or((0, None)))
 }
 
-/// A test's inbox.json in `local`, holding `key` at revision `v`.
+/// A test's inbox.json in `local`, holding `value` as `key` at revision `v`.
 #[cfg(test)]
-pub(crate) fn hold_in(local: &Path, key: &str, v: u64) {
+pub(crate) fn hold_in(local: &Path, key: &str, value: Msg, v: u64) {
     let session = Session { account: None, loads: 1, began: 0, game: None, actions: Default::default() };
     let mut writes = Writes::for_session(None, &session);
-    writes.reduce(&[Pending::Hold(key.into(), Some(Msg::new("panel")), v, Delivery::Ride)]).unwrap();
+    writes.reduce(&[Pending::Hold(key.into(), Some(value), v, Delivery::Ride)]).unwrap();
     ledger::disk::write(&local.join("inbox.json"), &writes).unwrap();
 }
 

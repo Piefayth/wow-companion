@@ -146,7 +146,7 @@ struct World {
     panel_file: u64,
     panel_page: u64,
     panel_closed: bool,
-    /// The panels reader's last carried revision (`draft::Seen`).
+    /// The panels carrier's last carried revision (`draft::Seen`).
     panel_seen: Option<u64>,
 }
 
@@ -267,11 +267,12 @@ impl World {
         self.revision
     }
 
-    /// The panel file written, then the panels reader's pass: the file numbers
-    /// it (`draft::next_revision`, past the inbox's value when lost); the
-    /// reader holds it when newer than what it carried, starting from the
-    /// inbox's value (`draft::carry_new`).
-    fn panel(&mut self, id: u32, write: Write) {
+    /// The panel file written, then the panels carrier's pass: the file
+    /// numbers it (`draft::next_revision`, past the inbox's value when lost);
+    /// the carrier holds it at the panels' word (`draft::DELIVERY`) when newer
+    /// than what it carried, starting from the inbox's value
+    /// (`draft::carry_new`). None when it carries nothing.
+    fn carried(&mut self, id: u32, write: Write) -> Option<Pending> {
         let key = crate::turn::draft::held_key(PANEL_SLOT);
         let inbox = self.inbox.as_ref().and_then(|w| serde_json::to_value(w).ok())
             .and_then(|w| w["held"][&key]["v"].as_u64()).unwrap_or(0);
@@ -280,15 +281,23 @@ impl World {
         self.panel_file = rev;
         self.panel_closed = write == Write::Closed;
         let seen = *self.panel_seen.get_or_insert(inbox);
-        if rev <= seen { return }
+        if rev <= seen { return None }
         self.panel_seen = Some(rev);
         let body = if self.panel_closed { serde_json::Value::Null }
             else { serde_json::json!({ "title": format!("p{id}"), "to": format!("item:{id}") }) };
         let msg = crate::turn::draft::held(PANEL_SLOT, rev, self.panel_page, 0, &body);
+        Some(Pending::Hold(key, Some(msg), rev, crate::turn::draft::DELIVERY))
+    }
+
+    /// The carrier's pass sent on its own (the watcher's).
+    fn panel(&mut self, id: u32, write: Write) {
+        let Some(hold) = self.carried(id, write) else { return };
+        let Pending::Hold(_, _, rev, _) = &hold else { unreachable!() };
+        let rev = *rev;
         // K13: a panel revision rides: alone in its batch, it appends no write
         let alone = self.retry.is_empty();
         let before = self.journal_position();
-        self.send(vec![Pending::Hold(key, Some(msg), rev, Delivery::Ride)]);
+        self.send(vec![hold]);
         let after = self.journal_position();
         if alone && before.0 == after.0 && after.1 > before.1 {
             self.violations.push(format!("K13 panel v{rev} rang: write {} became {}", before.1, after.1));
@@ -382,7 +391,7 @@ impl World {
                 self.send(vec![Pending::Refresh]);
                 if self.retry.is_empty() {
                     self.revision = self.inbox.as_ref().map_or(0, Writes::revision);
-                    // a new panels reader, from what the inbox holds
+                    // a new panels carrier, from what the inbox holds
                     self.panel_seen = None;
                 }
             }
@@ -897,6 +906,33 @@ fn panel_revisions_ride_the_reply_write_and_a_reload_while_status_wakes_at_once(
     assert_eq!(*status, Some(200));
     w.drain();
     assert!(w.violations.is_empty(), "{:?}", w.violations);
+}
+
+#[test]
+fn a_turn_s_last_panel_reaches_its_reply_s_write_only_when_queued_ahead_of_it() {
+    // review F1: the reply's write carries the turn's last panel only when its hold is
+    // in the sender queue first, which a turn's end makes so (`draft::carry` on the
+    // request thread, before the reply is queued); queued after, it rides the next write
+    use Ev::*;
+    let reply_reads = |ahead: bool| {
+        let mut w = World::default();
+        for e in [Open, Reload, Seen, Settle] { w.apply(&e, &mut 0); }
+        let mut id = 0;
+        w.apply(&Panel(1, Write::Page), &mut id);
+        let mut last = Some(w.carried(2, Write::Grow).expect("a newer revision is carried"));
+        let at = field(&w.mail_text(), "bell").unwrap();
+        if ahead { w.send(last.take().into_iter().collect()); }
+        w.apply(&Line(100, false), &mut id);
+        let Some(Step::Slot { panel, .. }) = w.trace.iter().rev().find(|s| matches!(s, Step::Slot { .. })) else { panic!("no slot read the reply") };
+        let read = panel.map(|(_, page)| page);
+        w.send(last.into_iter().collect());
+        assert_eq!(field(&w.mail_text(), "bell"), Some(at + 1), "only the reply rang");
+        w.drain();
+        assert!(w.violations.is_empty(), "{:?}", w.violations);
+        read
+    };
+    assert_eq!(reply_reads(true), Some(Some(2)), "queued first, the reply's write carries the turn's last panel");
+    assert_eq!(reply_reads(false), Some(Some(1)), "queued after, the reply's slot reads the panel before it");
 }
 
 #[test]
