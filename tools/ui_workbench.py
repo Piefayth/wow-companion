@@ -168,8 +168,10 @@ class WorkbenchApp:
         self.sessions = []
         self._start()
         self.frame_seq = 1
+        self.render_calls = 0
         self.last_render_ms = 0.0
         self.last_hot_reload_ms = 0.0
+        self.last_hot_reload_instructions = 0
         self.last_reload_files: List[str] = []
         self.last_diff_pct = 0.0
         self._cached_seq = -1
@@ -235,21 +237,26 @@ class WorkbenchApp:
                 self._mtimes = cur
             errs = []
             addon = (Path(self.worktree) / "addon").resolve()
+            sim = self.sessions[0]
+            sim.script("debug.counter()")
+            before_instr = int(sim.script("return debug.instructions()"))
             for target in targets:
                 path = Path(target).resolve()
                 if not path.is_relative_to(addon) or path.suffix != ".lua":
                     raise ValueError("Expected an addon Lua file")
                 try:
-                    self.sessions[0].script(path.read_text(encoding="utf-8-sig"), name="@"+str(path))
+                    sim.script(path.read_text(encoding="utf-8-sig"), name="@"+str(path))
                 except (OSError, RuntimeError) as error:
                     errs.append(str(error))
-            self.sessions[0].tick(0.05, 2)
+            sim.tick(0.05, 2)
+            self.last_hot_reload_instructions = int(sim.script("return debug.instructions()")) - before_instr
             self.last_hot_reload_ms = round((time.perf_counter() - t0) * 1000.0, 1)
             self.last_reload_files = [os.path.relpath(p, self.worktree).replace("\\", "/") for p in targets]
             self._bump()
             return {
                 "reloaded": self.last_reload_files,
                 "hot_reload_ms": self.last_hot_reload_ms,
+                "hot_reload_instructions": self.last_hot_reload_instructions,
                 "errors": errs,
             }
 
@@ -271,6 +278,7 @@ class WorkbenchApp:
             sim = self.sessions[0]
             if self._cached_seq != self.frame_seq:
                 result = sim.call("render")
+                self.render_calls += 1
                 self.last_render_ms = round(result["render_ms"], 3)
                 self.missing = result["missing"]
                 self._cached_seq = self.frame_seq
@@ -279,8 +287,11 @@ class WorkbenchApp:
             errors = sim.lua_errors + sim.wc_problems
             return dict(self.options, canvas_size=[w,h], ui_scale=scale, hidpi=hd,
                         pixel_ratio=round(h/768,4) if hd else 1, frame_seq=self.frame_seq,
+                        render_calls=self.render_calls,
                         boot_ms=self.boot_ms, render_ms=self.last_render_ms,
-                        hot_reload_ms=self.last_hot_reload_ms, last_reload_files=self.last_reload_files,
+                        hot_reload_ms=self.last_hot_reload_ms,
+                        hot_reload_instructions=self.last_hot_reload_instructions,
+                        last_reload_files=self.last_reload_files,
                         compare_enabled=bool(self.compare_worktree), compare_worktree=self.compare_worktree or "",
                         diff_pct=self.last_diff_pct, missing_assets=len(self.missing),
                         overlaps=audit["overlap_count"], overflows=audit["overflow_count"],

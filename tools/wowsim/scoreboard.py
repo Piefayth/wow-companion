@@ -53,10 +53,16 @@ def collect_metrics(milestone: str, include_scenarios: bool = False) -> Dict[str
         "production_addons_loaded": len(loaded_eager),
         "production_addons_pct": boot_pct,
         "cold_boot_ms": cold.wall_ms,
+        "cold_boot_instructions": cold.boot_instructions,
+        "cold_files_loaded": cold.files_loaded,
+        "cold_duplicate_files": len(cold.duplicate_files),
         "cold_lua_errors": len(cold.lua_errors),
         "cold_wc_problems": len(cold.wc_problems),
         "cold_provider_problems": len(cold.provider_problems),
         "reload_ms": warm.wall_ms,
+        "reload_instructions": warm.boot_instructions,
+        "reload_files_loaded": warm.files_loaded,
+        "reload_duplicate_files": len(warm.duplicate_files),
         "reload_lua_errors": len(warm.lua_errors),
         "reload_wc_problems": len(warm.wc_problems),
         "reload_provider_problems": len(warm.provider_problems),
@@ -129,6 +135,12 @@ def write_markdown(out_dir: Path, snap: Dict[str, Any]) -> Path:
         f"0 errors, < {LUA51_CONST_LIMIT:,}",
         f"{snap['reload_lua_errors']} errors, max {snap['reload_max_sv_consts']:,} consts ({snap['reload_sv_file_count']} SVs, roundtrip={snap['reload_sv_roundtrip_ok']})",
         (snap["reload_lua_errors"] == 0 and snap["reload_sv_roundtrip_ok"] and snap["reload_max_sv_consts"] < LUA51_CONST_LIMIT),
+    )
+    row(
+        "Cold boot / `sim.reload()` deterministic work & duplicate loads",
+        "0 duplicate file loads",
+        f"{snap.get('cold_boot_instructions', 0):,} / {snap.get('reload_instructions', 0):,} instr ({snap['cold_boot_ms']:.1f} / {snap['reload_ms']:.1f} ms diag), dups={snap.get('cold_duplicate_files', 0)}/{snap.get('reload_duplicate_files', 0)}",
+        snap.get("cold_duplicate_files", 0) == 0 and snap.get("reload_duplicate_files", 0) == 0,
     )
     if "combat_trap_enforced" in snap:
         row(

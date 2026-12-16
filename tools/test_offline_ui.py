@@ -695,6 +695,42 @@ def test_live_workbench_e2e_journeys() -> None:
 
         rl = post("/api/reload", {"files": [os.path.join(app.worktree, "addon", "WowCompanion", "Chart.lua")]})
         assert not rl["errors"], f"hot-reload errors: {rl['errors']}"
+        assert rl["reloaded"] == ["addon/WowCompanion/Chart.lua"], f"unexpected reload files: {rl['reloaded']}"
+        assert rl["hot_reload_instructions"] > 0, "hot-reload instruction counter did not advance"
+        report["hot_reload_instructions"] = int(rl["hot_reload_instructions"])
+
+        st_once = json.loads(get("/api/state")[0].decode("utf-8"))
+        st_twice = json.loads(get("/api/state")[0].decode("utf-8"))
+        assert st_once["render_calls"] <= st_once["frame_seq"], (
+            f"redundant renders: {st_once['render_calls']} > frame_seq {st_once['frame_seq']}"
+        )
+        assert st_twice["render_calls"] == st_once["render_calls"], (
+            f"cached /api/state triggered a redundant render: {st_once['render_calls']} -> {st_twice['render_calls']}"
+        )
+
+        from pathlib import Path
+        import work_budget
+
+        def _measure_reload(root: Path):
+            s = Session(root / "addon")
+            try:
+                s.call("boot", rich=True)
+                s.call("goto", screen="compendium:home")
+                s.script("debug.counter()")
+                b0 = int(s.script("return debug.instructions()"))
+                chart = (root / "addon" / "WowCompanion" / "Chart.lua").resolve()
+                s.script(chart.read_text(encoding="utf-8-sig"), name="@" + str(chart))
+                s.tick(0.05, 2)
+                return {"chart_reload_instructions": int(s.script("return debug.instructions()")) - b0}
+            finally:
+                s.close()
+
+        work_budget.compare_to_base(
+            "offline_ui_reload",
+            ["addon"],
+            _measure_reload,
+            key_files=[Path(__file__), Path(work_budget.TOOLS) / "ui_workbench.py"],
+        )
 
         snap = post("/api/snapshot", {"name": "e2e_verify"})
         assert os.path.isfile(snap["saved"]) and snap["saved"].lower().startswith(r"s:\wc-think\offline-ui-goal")

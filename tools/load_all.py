@@ -512,14 +512,16 @@ local function errfn(e)
 end
 ERRORS = errfn
 -- a call stopped once it ran past the watchdog: its stack said
--- Track the stack samples from the longest call to each handler.
+-- Track instruction ticks and stack samples from the longest call to each handler.
 PROFILE, LONGEST = {}, {}
+HOOK_STEP, TICKS, PEAK_HANDLER = 20000, 0, 0
 local CALL = {}
 local function place(level)
 	local at = debug.getinfo(level, "Sl")
 	return at and ((at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline))
 end
 debug.sethook(function()
+	TICKS = TICKS + HOOK_STEP
 	if COUNTING then
 		local key = place(3)
 		if key then
@@ -545,26 +547,29 @@ debug.sethook(function()
 		end
 		error("WATCHDOG: " .. WATCH.what, 2)
 	end
-end, "", 20000)
+end, "", HOOK_STEP)
 function RUN(what, who, fn, ...)
 	CURRENT = who
-	if type(fn) ~= "function" then errfn(what .. ": " .. tostring(fn)) return 0, false end
+	if type(fn) ~= "function" then errfn(what .. ": " .. tostring(fn)) return 0, false, 0 end
 	WATCH.at, WATCH.what, WATCH.said = CPU_MS(), what, false
 	CALL = {}
-	local t, faults = CPU_MS(), FAULTS()
+	local t, w0, faults = CPU_MS(), TICKS, FAULTS()
 	local args, n = { ... }, select("#", ...)
 	local ok, e = xpcall(function() return fn(unpack(args, 1, n)) end,
 		function(e) return tostring(e) .. "\n" .. debug.traceback("", 2) end)
-	local ms = CPU_MS() - t
+	local ms, ticks = CPU_MS() - t, TICKS - w0
 	WATCH.what = nil
-	if COUNTING and (not LONGEST[what] or ms > LONGEST[what].ms) then
-		local top = {}
-		for stack, n in pairs(CALL) do top[#top + 1] = { stack, n } end
-		table.sort(top, function(a, b) return a[2] > b[2] end)
-		LONGEST[what] = { what = what, ms = ms, top = top, frame = FRAMENO, faults = FAULTS() - faults }
+	if COUNTING then
+		if ticks > PEAK_HANDLER then PEAK_HANDLER = ticks end
+		if not LONGEST[what] or ticks > LONGEST[what].ticks or (ticks == LONGEST[what].ticks and ms > LONGEST[what].ms) then
+			local top = {}
+			for stack, n in pairs(CALL) do top[#top + 1] = { stack, n } end
+			table.sort(top, function(a, b) return a[2] > b[2] end)
+			LONGEST[what] = { what = what, ms = ms, ticks = ticks, top = top, frame = FRAMENO, faults = FAULTS() - faults }
+		end
 	end
 	if not ok then errfn(e) end
-	return ms, ok
+	return ms, ok, ticks
 end
 """
 
@@ -1079,10 +1084,12 @@ def main():
                         local at = debug.getinfo(job, "S")
                         local where = (at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.linedefined)
                         w = function(stop)
-                            local t = CPU_MS()
+                            local t, w0 = CPU_MS(), TICKS
                             local done = job(stop)
-                            local ms = CPU_MS() - t
+                            local ms, dw = CPU_MS() - t, TICKS - w0
                             BGMS[where] = (BGMS[where] or 0) + ms
+                            BGPEAK = BGPEAK or {}
+                            if dw > (BGPEAK[where] or 0) then BGPEAK[where] = dw end
                             if done then wrapped[job] = nil end
                             return done
                         end
@@ -1161,7 +1168,7 @@ def main():
         return total, worst, who
     end
 """)
-    longest, work, mark = (0, None, 0), 0.0, heap()
+    longest, work, mark, peak_frame_ticks = (0, None, 0), 0.0, heap(), 0
     lua.execute("COUNTING = true")
     # the collector between frames, timed apart: a collection runs inside whatever call allocates when
     # it is due, which charged one frame of the journal's reading with 15 ms of it; here it runs after
@@ -1225,7 +1232,9 @@ def main():
             print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}"
                   f"{'' if shown else ', its page not shown'}")
         g.FRAMENO = i
+        f0 = int(g.TICKS)
         total, worst, who = tick(1 / 60)
+        peak_frame_ticks = max(peak_frame_ticks, int(g.TICKS) - f0)
         if i == 1:
             print(f"frame 1: {total:.1f} ms, longest call {worst:.1f} ms ({who})")
         if thing and i >= 2:
@@ -1270,7 +1279,7 @@ def main():
         del snapshot
     print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")
     print(f"{nframes} frames: {work:.0f} ms of work, the longest {longest[0]:.1f} ms (frame {longest[1]}, "
-          f"its worst {longest[2]}); heap {heap():.0f} MB; {time.perf_counter() - began:.0f} s here")
+          f"its worst {longest[2]}), peak {peak_frame_ticks:,} instr/frame, {int(g.PEAK_HANDLER):,} instr/handler; heap {heap():.0f} MB; {time.perf_counter() - began:.0f} s here")
     for who, ms in sorted(by.items(), key=lambda kv: -kv[1])[:6]:
         if who:
             print(f"  {ms:8.1f} ms  the longest of {who}")

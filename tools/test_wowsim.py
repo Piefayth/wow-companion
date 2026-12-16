@@ -89,29 +89,38 @@ class TestM1BootAndReload(unittest.TestCase):
         self.assertEqual(count_lua51_constants(chunk), 6)
 
     def test_production_cold_boot_and_warm_reload(self) -> None:
+        import work_budget
+
         expected = discover_companion_addons(TOOLS.parent / "addon")
         self.assertGreaterEqual(len(expected), 15)
 
-        sim = WoWSim()
-        cold = sim.boot()
+        def run_boot_and_reload(addon_root: Path):
+            sim = WoWSim(addon_root=addon_root)
+            cold = sim.boot()
+            sim.lua.execute(r"""
+                WowCompanionDB = WowCompanionDB or {}
+                WowCompanionDB.simSentinel = { msg = "persisted", count = 7 }
+                WowCompanionAgentDB = WowCompanionAgentDB or {}
+                WowCompanionAgentDB.windowSize = 3
+                WowCompanionNavBind = { zone = "Orgrimmar", x = 50.5 }
+            """)
+            warm = sim.reload()
+            return sim, cold, warm
+
+        sim, cold, warm = run_boot_and_reload(TOOLS.parent / "addon")
         self.assertEqual(cold.lua_errors, [], f"Cold boot Lua errors: {cold.lua_errors}")
         self.assertEqual(cold.wc_problems, [], f"Cold boot WC.Problems: {cold.wc_problems}")
         self.assertEqual(cold.provider_problems, [], f"Cold boot provider problems: {cold.provider_problems}")
+        self.assertEqual(cold.duplicate_files, [], f"Cold boot duplicate files: {cold.duplicate_files}")
+        self.assertEqual(len(cold.addons_loaded), len(set(cold.addons_loaded)), "Duplicate cold addons loaded")
         for name in expected:
             self.assertIn(name, cold.addons_loaded)
 
-        # Mutate SavedVariables & SavedVariablesPerCharacter, then full VM teardown sim.reload()
-        sim.lua.execute(r"""
-            WowCompanionDB = WowCompanionDB or {}
-            WowCompanionDB.simSentinel = { msg = "persisted", count = 7 }
-            WowCompanionAgentDB = WowCompanionAgentDB or {}
-            WowCompanionAgentDB.windowSize = 3
-            WowCompanionNavBind = { zone = "Orgrimmar", x = 50.5 }
-        """)
-        warm = sim.reload()
         self.assertEqual(warm.lua_errors, [], f"Warm reload Lua errors: {warm.lua_errors}")
         self.assertEqual(warm.wc_problems, [], f"Warm reload WC.Problems: {warm.wc_problems}")
         self.assertEqual(warm.provider_problems, [], f"Warm reload provider problems: {warm.provider_problems}")
+        self.assertEqual(warm.duplicate_files, [], f"Warm reload duplicate files: {warm.duplicate_files}")
+        self.assertEqual(len(warm.addons_loaded), len(set(warm.addons_loaded)), "Duplicate warm addons loaded")
         self.assertGreater(len(warm.sv_files), 0)
         self.assertLess(warm.max_sv_consts, LUA51_CONST_LIMIT)
 
@@ -120,6 +129,30 @@ class TestM1BootAndReload(unittest.TestCase):
         self.assertEqual(sim.lua.eval("WowCompanionDB.simSentinel.count"), 7)
         self.assertEqual(sim.lua.eval("WowCompanionAgentDB.windowSize"), 3)
         self.assertEqual(sim.lua.eval("WowCompanionNavBind.zone"), "Orgrimmar")
+
+        head_work = {
+            "cold_boot_instructions": cold.boot_instructions,
+            "warm_reload_instructions": warm.boot_instructions,
+            "cold_files_loaded": cold.files_loaded,
+            "warm_files_loaded": warm.files_loaded,
+        }
+
+        def measure_base(root: Path):
+            _, c, w = run_boot_and_reload(root / "addon")
+            return {
+                "cold_boot_instructions": c.boot_instructions,
+                "warm_reload_instructions": w.boot_instructions,
+                "cold_files_loaded": c.files_loaded,
+                "warm_files_loaded": w.files_loaded,
+            }
+
+        work_budget.compare_to_base(
+            "wowsim_boot",
+            ["addon"],
+            measure_base,
+            head=head_work,
+            key_files=[Path(__file__), TOOLS / "wowsim" / "client.py"],
+        )
 
 
 class TestM2WorldEventsAndUI(unittest.TestCase):
