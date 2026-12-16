@@ -178,23 +178,37 @@ function B.OnZone(rec, z)
 	return out
 end
 
--- Monotonic revision counters for derived caches (zero allocations on cold fold).
-local revGen, npcRev, objRev, itemRev, questRev, recipeRev = 0, {}, {}, {}, {}, 0
-function B.Gen() return revGen end
+-- Monotonic revision counters for derived caches (persisted across dev-load reloads).
+local rev = WC and WC.Kept and WC.Kept("HarvestChecklist/BookRev") or {}
+rev.gen = rev.gen or 0
+rev.npc = rev.npc or {}
+rev.obj = rev.obj or {}
+rev.item = rev.item or {}
+rev.quest = rev.quest or {}
+rev.recipe = rev.recipe or 0
+local npcRev, objRev, itemRev, questRev = rev.npc, rev.obj, rev.item, rev.quest
+function B.Gen() return rev.gen end
 function B.TouchGen()
-	revGen = revGen + 1
-	return revGen
+	rev.gen = rev.gen + 1
+	return rev.gen
 end
 function B.EntityRev(key, id)
-	if id ~= nil then return (key == "npc" and npcRev or objRev)[id] or 0 end
+	if id ~= nil then
+		if key == "npc" then return npcRev[id] or 0 end
+		if key == "object" then return objRev[id] or 0 end
+		return 0
+	end
 	if type(key) ~= "string" then return 0 end
 	local side, num = key:match("^(%a+):(%d+)$")
 	num = tonumber(num)
-	return num and (side == "npc" and npcRev or objRev)[num] or 0
+	if not num then return 0 end
+	if side == "npc" then return npcRev[num] or 0 end
+	if side == "object" then return objRev[num] or 0 end
+	return 0
 end
 function B.ItemRev(id) return itemRev[id] or 0 end
 function B.QuestRev(id) return questRev[id] or 0 end
-function B.RecipeRev() return recipeRev end
+function B.RecipeRev() return rev.recipe end
 local function bumpItem(id)
 	if id then itemRev[id] = (itemRev[id] or 0) + 1 end
 end
@@ -203,7 +217,7 @@ local function bumpQuest(id)
 end
 
 function B.Facts()
-	revGen = revGen + 1
+	rev.gen = rev.gen + 1
 	return { npcs = {}, objects = {}, quests = {}, flights = {}, items = {} }
 end
 
@@ -628,20 +642,19 @@ byKind.recipes = function(b, rec, time, character, kind)
 	for _, r in ipairs(type(rec.rows) == "table" and rec.rows or {}) do
 		if type(r) == "table" and r.spell then known[r.spell] = true end
 	end
-	recipeRev = recipeRev + 1
+	rev.recipe = rev.recipe + 1
 	return nil
 end
 byKind.vendor = function(b, rec, time, character, kind, changed)
 	if not rec.npc then return nil end
-	for _, row in ipairs(rec.rows or {}) do
-		if kind == "vendor" and row.item then
-			local sellers = observed(b, row.item, "vendors", changed)
-			if newer(sellers[rec.npc], time) then
-				sellers[rec.npc] = { t = time, by = character, reaction = rec.reaction }
+	if kind == "vendor" then
+		for _, row in ipairs(rec.rows or {}) do
+			if row.item then
+				local sellers = observed(b, row.item, "vendors", changed)
+				if newer(sellers[rec.npc], time) then
+					sellers[rec.npc] = { t = time, by = character, reaction = rec.reaction }
+				end
 			end
-		elseif row.item then
-			bumpItem(row.item)
-			if changed then changed[row.item] = true end
 		end
 	end
 	local e = entry(b, rec.npc)
@@ -676,7 +689,7 @@ byKind.trainer = function(b, rec, time, character, kind, changed)
 				if newer(tutors[rec.npc], time) then tutors[rec.npc] = { t = time, by = character } end
 			end
 		end
-		if anySpell then recipeRev = recipeRev + 1 end
+		if anySpell then rev.recipe = rev.recipe + 1 end
 	end
 	return byKind.vendor(b, rec, time, character, kind, changed)
 end
@@ -829,7 +842,7 @@ byKind.craft = function(b, rec, time, character)
 	if rec.line then c.line = rec.line end
 	if rec.rank then c.lo, c.hi = math.min(c.lo or rec.rank, rec.rank), math.max(c.hi or rec.rank, rec.rank) end
 	pointInto(c.places, rec.map, rec.x, rec.y)
-	recipeRev = recipeRev + 1
+	rev.recipe = rev.recipe + 1
 	return nil
 end
 byKind.made = function(b, rec, time, character, kind, changed)

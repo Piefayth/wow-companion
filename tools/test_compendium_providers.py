@@ -347,13 +347,14 @@ def fishing_evidence_and_version_tokens():
         assert(R.itemWayShort(6645) == "fished")
         assert(B.ItemRev(6645) > itemRev0 and B.EntityRev("object:35591") > objRev0)
         assert(B.EntityRev("object", 35591) == B.EntityRev("object:35591"))
+        assert(B.EntityRev("quest:35591") == 0 and B.EntityRev("quest", 35591) == 0 and B.EntityRev("item:35591") == 0)
 
         -- Book.items[id].trainers replaces FX.personal.byItem for trainer-taught item refs.
         assert(X.personal.byItem == nil and X.personal.rewards == nil)
         local trItemRev0, recRev0 = B.ItemRev(77777), B.RecipeRev()
         C.journal.fold({kind="trainer", npc=901, map=1431, rows={{item=77777, spell=2660}}}, 200003)
         assert(X.hasPersonalItem(77777) and S.observations(77777).trainers[901] ~= nil)
-        assert(B.ItemRev(77777) > trItemRev0 and B.RecipeRev() > recRev0)
+        assert(B.ItemRev(77777) == trItemRev0 + 1 and B.RecipeRev() > recRev0)
         local ways = I.itemWaySections(77777)
         local foundTaught = false
         for _, sec in ipairs(ways) do
