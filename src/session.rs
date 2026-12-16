@@ -213,10 +213,6 @@ pub(crate) const RETRY: std::time::Duration = std::time::Duration::from_millis(2
 fn poll(last: &mut Option<Stamp>, addons: &Path, latest: Option<game::Identity>,
         identity: impl FnMut(&Path) -> game::Identity, read: impl FnMut(&Path) -> io::Result<String>) -> Option<io::Result<Session>> {
     if last.as_ref().is_some_and(|s| !s.changed(addons, latest)) { return None }
-    if let Some(game) = latest && let Err(err) = verified(game) {
-        *last = Some(Stamp { game, save: Account::link(addons).map_err(|e| e.kind()) });
-        return Some(Err(err))
-    }
     let (stamp, result) = Stamp::read(addons, identity, read);
     if result.as_ref().is_err_and(transient) { return None }
     *last = Some(stamp);
@@ -260,6 +256,38 @@ mod tests {
     }
 
     #[test]
+    fn changed_save_reads_with_live_identity_despite_stale_cached_client() {
+        let root = env::temp_dir().join(format!("wc-stale-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let addons = root.join("Interface/AddOns");
+        let saves = root.join("WTF/Account/Test/SavedVariables");
+        fs::create_dir_all(&saves).unwrap();
+        let path = saves.join(format!("{LINK}.lua"));
+        let single = game::Identity::Single { pid: 1, created: 42 };
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        for (i, stale) in [game::Identity::Multiple, game::Identity::Unknown].into_iter().enumerate() {
+            let mut last = None;
+            let mut walks = 0;
+            save(&path, 7);
+            fs::File::options().write(true).open(&path).unwrap()
+                .set_modified(t0 + Duration::from_secs(i as u64 * 10)).unwrap();
+            assert!(poll(&mut last, &addons, None, |_| { walks += 1; stale }, savedvars::read).unwrap().is_err());
+            assert!(poll(&mut last, &addons, Some(stale), |_| { walks += 1; single }, savedvars::read).is_none());
+            assert_eq!(walks, 1);
+
+            // Second client closed and player reloaded, while cached `latest` is still stale.
+            save(&path, 8);
+            fs::File::options().write(true).open(&path).unwrap()
+                .set_modified(t0 + Duration::from_secs(i as u64 * 10 + 1)).unwrap();
+            let observed = poll(&mut last, &addons, Some(stale), |_| { walks += 1; single }, savedvars::read)
+                .expect("changed save must wake reader")
+                .expect("changed save must verify live identity instead of refusing from stale cache");
+            assert_eq!((observed.number(), observed.game, walks), (9, Some(42), 2));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn stable_unknown_clients_do_not_trigger_discovery() {
         let addons = env::temp_dir().join(format!("wc-stable-{}/Interface/AddOns", std::process::id()));
         for identity in [game::Identity::None, game::Identity::Multiple, game::Identity::Unknown] {
@@ -296,8 +324,9 @@ mod tests {
         save(&path, 8);
         assert_eq!(tick(closed).unwrap().unwrap().number(), 9);
         assert!(tick(game::Identity::Multiple).unwrap().is_err());
+        assert!(tick(game::Identity::Multiple).is_none());
         assert_eq!(tick(closed).unwrap().unwrap().number(), 9);
-        assert_eq!(reads, 4);
+        assert_eq!(reads, 5);
         fs::remove_dir_all(root).unwrap();
     }
 
