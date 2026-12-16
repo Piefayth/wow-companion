@@ -862,6 +862,7 @@ class WorldState:
             return self._lua_table({
                 "auctionID": a.auction_id,
                 "itemKey": {"itemID": a.item_id, "itemLevel": 0, "itemSuffix": 0},
+                "itemLink": self.items[a.item_id].link() if a.item_id in self.items else None,
                 "quantity": a.count,
                 "buyoutAmount": each_buy,
                 "minBid": each_bid,
