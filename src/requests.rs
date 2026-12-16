@@ -85,13 +85,12 @@ pub(crate) fn command(
 }
 
 /// Serve the game's existing command uplink via `strip::serve`, and stamp the
-/// inbox for each load the corner names (`named`, inbox::stamp).
+/// inbox for each load the corner names (channel::stamp).
 pub(crate) fn watch_commands(
     begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
-    named: impl Fn(&str) -> io::Result<()>,
 ) {
-    crate::strip::serve(|line| command(&line, &begin, &submit), named)
+    crate::strip::serve(|line| command(&line, &begin, &submit), crate::channel::stamp)
 }
 
 #[test]

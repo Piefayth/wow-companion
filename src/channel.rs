@@ -6,6 +6,7 @@ use std::{io, path::Path, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Mutex}, 
 use crate::{bells::{bell_name, empty_rung, SETS, SLOTS}, context::{ADDON, LINK}};
 use wow_companion_voice as voice;
 use crate::message::{Line, Msg, Out};
+use crate::cells::Named;
 
 /// Progress lines stop this many bells before the session's last: those are
 /// for replies.
@@ -36,6 +37,9 @@ enum Pending {
     Hold(String, Msg, u64),
     /// A held key gone (`release`).
     Retire(String),
+    /// A load of the game named in the corner (`stamp`): its writes are stamped
+    /// for it, answered with a write.
+    Stamp(Named),
 }
 
 impl Pending {
@@ -45,12 +49,13 @@ impl Pending {
             Pending::Now(msg) | Pending::Hold(_, msg, _) => msg.clone(),
             Pending::Progress(s) => s.message(),
             Pending::Retire(key) => Msg::new("retire").text("key", key),
+            Pending::Stamp(load) => Msg::new("stamp").int("session", load.session).int("name", load.name),
         }
     }
 
     /// A message the game applies as it arrives: not a held value, not the opening.
     fn event(&self) -> bool {
-        !matches!(self, Pending::Hold(..) | Pending::Retire(_))
+        !matches!(self, Pending::Hold(..) | Pending::Retire(_) | Pending::Stamp(_))
     }
 
     fn progress_of(&self) -> Option<u64> {
@@ -194,6 +199,13 @@ pub(crate) fn hold(key: &str, msg: Msg, rev: u64) {
 /// `key` is no longer held: the game's next load has no value for it.
 pub(crate) fn release(key: &str) {
     enqueue(Pending::Retire(key.to_string()));
+}
+
+/// The corner names a load (strip::serve): the inbox is stamped for it, by
+/// the sender like every write, so the inbox has one writer and one way of
+/// trying again (src/inbox.rs `send_with`).
+pub(crate) fn stamp(load: Named) {
+    enqueue(Pending::Stamp(load));
 }
 
 /// The answer to one of the game's commands, after the state it depends on:
@@ -372,6 +384,7 @@ fn inbox_batch(batch: &[Pending]) -> crate::inbox::Batch {
         messages: batch.iter().filter(|item| item.event()).map(Pending::msg).collect(),
         holds: batch.iter().filter_map(|item| match item { Pending::Hold(key, msg, rev) => Some((key.clone(), msg.clone(), *rev)), _ => None }).collect(),
         retire: batch.iter().filter_map(|item| match item { Pending::Retire(key) => Some(key.clone()), _ => None }).collect(),
+        stamp: batch.iter().rev().find_map(|item| match item { Pending::Stamp(load) => Some(*load), _ => None }),
     }
 }
 
@@ -389,6 +402,7 @@ fn set_aside(io: &mut impl Io, items: Vec<Pending>, why: &str) {
                 }
             }
             Pending::Hold(..) | Pending::Retire(_) => {}
+            Pending::Stamp(load) => println!("  load {} of session {} not stamped ({why})", load.name, load.session),
             item => println!("  not sent ({why}): {}", item.msg().lua().chars().take(120).collect::<String>()),
         }
     }

@@ -9,6 +9,7 @@
 //! through the real Link.lua (stage B).
 
 use super::{deliver_batch, Io as ChannelIo, Pending};
+use crate::cells::Named;
 use crate::inbox::{self, Io as InboxIo, Refused, Writes};
 use crate::message::{Line, Msg};
 use crate::session::{Key, Mailbox, Session};
@@ -66,6 +67,9 @@ enum Ev {
     /// The PC sees the game's current load named in the screen's corner
     /// (Strip.lua `Name`), at whatever moment.
     Seen,
+    /// The PC sees the load before the current one named: a reload's last
+    /// frame, read after the next session began.
+    SeenStale,
     /// A held key is no longer held (`channel::release`: the usage footer when
     /// agents go off).
     Retire,
@@ -114,6 +118,9 @@ struct World {
     mail_v: u64,
     /// The current load's token, and how many loads there have been.
     token: Option<String>,
+    /// The current load and the one before it, as the corner names them.
+    named: Option<Named>,
+    named_before: Option<Named>,
     loads_seen: u32,
     /// A status made but not yet delivered (`StatusLate`).
     late: Option<(u32, u64)>,
@@ -266,6 +273,7 @@ impl World {
                 self.save();
                 self.game = None;
                 self.token = None;
+                self.named_before = self.named.take();
                 self.trace.push(Step::Game("close", None));
             }
             Ev::Open => {
@@ -276,8 +284,13 @@ impl World {
                 self.trace.push(Step::Game("open", token));
             }
             Ev::Seen => {
-                if let Some(token) = self.token.clone() {
-                    let _ = inbox::stamp_with(self, &token);
+                if let Some(load) = self.named {
+                    self.send(vec![Pending::Stamp(load)]);
+                }
+            }
+            Ev::SeenStale => {
+                if let Some(load) = self.named_before {
+                    self.send(vec![Pending::Stamp(load)]);
                 }
             }
             Ev::Retire => self.send(vec![Pending::Retire("status".into())]),
@@ -304,7 +317,9 @@ impl World {
     /// A new UI load: its token, as Link names it.
     fn new_load(&mut self) -> Option<String> {
         self.loads_seen += 1;
-        self.token = Some(format!("t{}", self.loads_seen));
+        let load = Named { session: self.session_now().number(), name: self.loads_seen.into() };
+        self.named_before = self.named.replace(load);
+        self.token = Some(load.name.to_string());
         self.token.clone()
     }
 
@@ -425,7 +440,7 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
             40..=59 => Ev::Line(id, r.below(2) == 0),
             60..=62 => Ev::Settle,
             63 => Ev::Retire,
-            64 => Ev::Restart,
+            64 => if r.below(2) == 0 { Ev::Restart } else { Ev::SeenStale },
             65..=69 => Ev::Seen,
             70..=77 => Ev::Reload,
             78..=81 => Ev::Crash,
@@ -537,6 +552,17 @@ fn a_status_made_earlier_never_replaces_one_made_later() {
 
 fn last_mail(trace: &[Step]) -> String {
     trace.iter().rev().find_map(|s| match s { Step::Mail(m) => Some(String::from_utf8_lossy(m).into_owned()), _ => None }).unwrap_or_default()
+}
+
+#[test]
+fn a_reload_s_last_frame_never_stamps_the_next_session() {
+    // the old load's name read after the reload's save: the next session's
+    // writes before its own name is seen are kept, and reach its load
+    let history = [Ev::Open, Ev::Reload, Ev::Seen, Ev::Reload, Ev::SeenStale, Ev::Now(1), Ev::Seen, Ev::Now(2)];
+    let (violations, trace) = run(&history);
+    assert!(violations.is_empty(), "{violations:?}");
+    let mail = last_mail(&trace);
+    assert!(mail.contains("\"m1\"") && mail.contains("\"m2\""), "{mail}");
 }
 
 #[test]

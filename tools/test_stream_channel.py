@@ -801,7 +801,7 @@ class Channel(unittest.TestCase):
                 heard, notices, names, shown = false, {}, 0, nil
                 WC.Say=function(text) notices[#notices+1]=text end
                 function UnitGUID() return "Player-1" end
-                WC.Link.SetStrip({Name=function(n) names=names+1 shown=n end})
+                WC.Link.SetStrip({Name=function(s, n) names=names+1 shown, session=n, s end})
                 poll, link=frames[2],frames[3]
                 link:OnEvent("ADDON_LOADED","WowCompanion_Link")
                 WowCompanionLinkDB.mailOwner="Player-1"
@@ -819,6 +819,7 @@ class Channel(unittest.TestCase):
             assert(shown==nil, "not shown while the companion is unheard")
             hear(true)
             assert(("%.0f"):format(shown)==token and shown < 2^36)
+            assert(session==WowCompanionLinkDB.loads, "named with this UI session's number")
             local n=names
             mail={owner="Player-1",session=1,bell=0}
             frames6()
@@ -835,6 +836,10 @@ class Channel(unittest.TestCase):
             assert(("%.0f"):format(shown)==token, "shown again once unstamped")
             hear(false)
             assert(shown==nil, "gone while the companion is unheard")
+            hear(true)
+            assert(shown)
+            link:OnEvent("PLAYER_LOGOUT")
+            assert(shown==nil, "gone at logout: a reload's last frame never names it")
         """)
         lua = load(512)
         lua.execute(b"""

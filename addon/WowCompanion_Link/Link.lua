@@ -693,15 +693,21 @@ end
 
 -- This load's name (its GetTime at the load, in ms: no two loads share one) and
 -- the PC's knowledge of it. Writes run only from an inbox the PC stamped with
--- this load (src/inbox.rs `stamp`), so a dead process's writes never run in a
--- relaunched game, whoever wins the race to the inbox. The PC learns the name
--- from the screen's corner (Strip.lua `Name`), shown while the companion is
--- heard and the load unstamped: nothing asks, waits for an answer or says it
--- again; the PC stamps when it sees it, and answers with a write of its own.
+-- this load (src/inbox.rs `send_with`), so a dead process's writes never run in
+-- a relaunched game, whoever wins the race to the inbox. The PC learns the name,
+-- with this UI session's number, from the screen's corner (Strip.lua `Name`),
+-- shown while the companion is heard and the load unstamped, and hidden at
+-- logout: nothing asks, waits for an answer or says it again; the PC stamps
+-- when it sees it, and answers with a write of its own.
 -- Until stamped, the bells already rung in what was read are passed over (`quiet`).
 local name, token, stamped, quiet, heard = nil, nil, false, 0, false
 local function show()
-	if strip then strip.Name(heard and not stamped and name or nil) end
+	if not strip then return end
+	if heard and not stamped and name then
+		strip.Name(WowCompanionLinkDB.loads, name)
+	else
+		strip.Name(nil)
+	end
 end
 -- the next bell to wait for: past the writes applied, or, unstamped, past the
 -- bells passed over too. Kept as they change, so the poll reckons nothing.
@@ -925,6 +931,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end)
 		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
 	elseif event == "PLAYER_LOGOUT" then
+		-- this load's name never outlives it on screen: a reload's last frame
+		-- would name it to the PC after the next session began
+		if strip then strip.Name(nil) end
 		WowCompanionLinkDB.channel = channel
 		WowCompanionLinkDB.actionReceipts = actions
 	end
@@ -943,7 +952,7 @@ WC.Link = {
 	StripReceipt = function(inbox) if strip then return strip.Receipt(inbox) end end,
 	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
-	-- this load's name, as the PC reads it off the corner (src/inbox.rs `stamp`)
+	-- this load's name, as the PC reads it off the corner (src/inbox.rs `send_with`)
 	Token = function() return token end,
 	HELD = HELD,
 	Handle = function(kind, fn) handlers[kind] = fn end,

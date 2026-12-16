@@ -9,7 +9,7 @@
 //! each key (the settings page's status, the usage footer), numbered, kept
 //! across sessions and applied by the game at every load and slot, newest only,
 //! so nothing that holds one tracks whether the game has it. And it is stamped
-//! with the game's load (`stamp`): each load names itself in the screen's corner, the PC stamps the
+//! with the game's load (`send_with`): each load names itself in the screen's corner, the PC stamps the
 //! writes for it, and the game runs writes only from an inbox stamped for its
 //! own load, so a dead process's writes never run in a relaunched game. A write
 //! keeps its number for the session but not what the game will never read
@@ -128,7 +128,7 @@ pub(crate) struct Writes {
     /// replaces it, so no sender tracks whether the game has it.
     #[serde(default)]
     state: std::collections::BTreeMap<String, Held>,
-    /// The game's load these writes are for, as its corner named it (`stamp`):
+    /// The game's load these writes are for, as its corner named it (`send_with`):
     /// the game applies only writes stamped with its own load, so a dead
     /// process's writes never run in a relaunched game, however the race with
     /// the PC's settle goes (F11). None until the PC has seen this session's load.
@@ -472,6 +472,8 @@ pub(crate) struct Batch {
     pub(crate) holds: Vec<(String, Msg, u64)>,
     /// Held keys gone.
     pub(crate) retire: Vec<String>,
+    /// A load the corner named (channel::stamp).
+    pub(crate) stamp: Option<crate::cells::Named>,
 }
 
 /// `send`'s decisions, against any `Io`: the batch's values held, then a write
@@ -492,7 +494,23 @@ pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool
     let now = io.now();
     let retired = batch.retire.iter().fold(false, |any, key| writes.state.remove(key).is_some() | any);
     let held = batch.holds.iter().fold(retired, |any, (key, msg, rev)| writes.hold(key, msg.lua(), *rev) | any);
-    let events = batch.messages.iter().any(|msg| allow(msg));
+    // a load the corner named: this session's (a reload's last frame, or another
+    // client, names another), not yet stamped, its writes stamped for it, and
+    // what another load of the same number left dropped (a dead process's: a
+    // relaunch keeps the number); answered with a write, which the game,
+    // polling past the bells it saw unstamped, takes
+    let stamp = batch.stamp.filter(|load| load.session == session.number()).map(|load| load.name.to_string())
+        .filter(|name| writes.load.as_ref() != Some(name));
+    let stamped = stamp.is_some();
+    if let Some(name) = stamp {
+        if writes.load.is_some() {
+            writes.writes.iter_mut().for_each(Vec::clear);
+            writes.asks.clear();
+        }
+        writes.load = Some(name);
+    }
+    let held = held || stamped;
+    let events = batch.messages.iter().any(|msg| allow(msg)) || stamped;
     let full = writes.writes.len() as u32 >= SLOTS;
     let closed = session.game.is_none();
     if session.account.is_none() || full || closed || !(events || held) {
@@ -547,51 +565,6 @@ pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool
     }
     io.note("bell", &format!("ring {} (write {n})", bells::bell_name(set, n)));
     Ok(Some(n))
-}
-
-/// The game's load `token`, seen named in the screen's corner (Strip.lua
-/// `Name`: shown while the companion is heard and the load is unstamped).
-pub(crate) fn stamp(addons: &Path, token: &str) -> io::Result<()> {
-    let cursor = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    stamp_with(&mut Disk { addons, cursor: cursor.as_ref() }, token)
-}
-
-/// `stamp`'s decisions, against any `Io`: the session's writes stamped with the
-/// load, after dropping what another load of the same session number left (a
-/// dead process's: a relaunch keeps the number), then answered with a write of
-/// its own, which the game, polling past the bells it saw unstamped, takes.
-pub(crate) fn stamp_with(io: &mut impl Io, token: &str) -> io::Result<()> {
-    let session = io.session()?;
-    let old = io.load()?;
-    let mut writes = settled(io, &session, old)?;
-    if writes.load.as_deref() == Some(token) {
-        return Ok(());
-    }
-    let before = writes.clone();
-    if writes.load.is_some() {
-        writes.writes.iter_mut().for_each(Vec::clear);
-        writes.asks.clear();
-    }
-    writes.load = Some(token.to_string());
-    // the answer is this load's first write: the game, polling past the bells it
-    // saw unstamped, takes it (none for an unbound, full or closed session)
-    let n = (session.account.is_some() && session.game.is_some() && (writes.writes.len() as u32) < SLOTS)
-        .then(|| writes.add_with(&[], io.now().0, |_| true));
-    let (lines, jobs) = io.mail();
-    io.keep(&writes)?;
-    if let Err(err) = publish(io, &writes, &lines, &jobs) {
-        io.keep(&before)?;
-        return Err(err);
-    }
-    if let Some(n) = n {
-        let set = session.set();
-        for bell in 1..=n {
-            if (bell == n || !io.rung(set, bell)) && let Err(err) = io.ring(set, bell) {
-                io.note("bell", &format!("could not ring {}: {err}", bells::bell_name(set, bell)));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// The inbox made `session`'s (`Writes::for_session`), written at once when that

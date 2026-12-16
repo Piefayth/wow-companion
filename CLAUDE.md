@@ -408,11 +408,13 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   past the highest inbox.json has ever held (`channel::revision`), never from the clock. Whether the game
   runs is decided once, by the inbox under its lock: a closed game's held values are kept and its
   events refused, set aside like every refusal. Each UI load **names itself in the screen's
-  corner** (four dark cells, Strip.lua `Name`) while the companion is heard and the inbox is not
-  stamped for it; nothing asks or retries. The PC, which watches the corner, stamps the inbox for
-  that load whenever it sees the name (`inbox::stamp`) and the game runs writes only from an inbox
-  stamped for it, so a crashed process's writes never run again. A load that starts with every
-  bell or slot spent asks for a reload at once. `src/channel_harness.rs`
+  corner** (seven dark cells: its UI session's number, its name and a check; Strip.lua `Name`)
+  while the companion is heard and the inbox is not stamped for it, and never past its logout;
+  nothing asks or retries. The PC, which watches the corner, hands each name it reads to the sender
+  once per session it knows (`channel::stamp`), and the inbox stamps that load if it is this
+  session's (`inbox::send_with`); the game runs writes only from an inbox stamped for it, so a
+  crashed process's writes never run again. A load that starts with every bell spent asks for a
+  reload at once. `src/channel_harness.rs`
   and `tools/test_channel_replay.py` hold these promises over random histories. **A change to
   this protocol installs in one order**: the new companion first (`restart`), then the addons and
   an immediate `/reload`; new addons never run against an older companion. A write keeps its number but not what the game

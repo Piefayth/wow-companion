@@ -13,7 +13,7 @@
 //! streaming downlink (`src/stream/`) never uses this protocol.
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{cells::{CELL, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel, message::Msg};
+use crate::{cells::{CELL, FULL_HEIGHT, MAGIC_A, MAGIC_B, Named, Shot}, channel, message::Msg};
 use wow_companion_settings::platform;
 
 fn number(cell: [u8; 3]) -> usize {
@@ -499,10 +499,13 @@ fn command_receipt(text: &str, command: &mut impl FnMut(String) -> io::Result<Op
 /// The bottom row is sampled ten times a second. Only a changed row needs
 /// a full capture. A rejected command may be drawn again with the same key.
 /// With no strip up, the corner may name the game's load, unstamped
-/// (Strip.lua `Name`): `named` is given it each time it appears.
-pub(crate) fn serve(mut command: impl FnMut(String) -> io::Result<Option<u64>>, named: impl Fn(&str) -> io::Result<()>) -> ! {
+/// (Strip.lua `Name`): `named` is given it once for each session the PC knows
+/// (session::current), so a refusal is tried again only when the PC's own
+/// facts change, never because a pixel did; and again once it has been gone.
+pub(crate) fn serve(mut command: impl FnMut(String) -> io::Result<Option<u64>>, named: impl Fn(Named)) -> ! {
     let mut seen: Option<Vec<u8>> = None;
     let mut last_row: Option<Vec<u8>> = None;
+    let mut acted: Option<(Named, Option<crate::session::Key>)> = None;
     loop {
         if let Ok(look) = capture(CELL) {
             if look.magic_shows() {
@@ -528,16 +531,16 @@ pub(crate) fn serve(mut command: impl FnMut(String) -> io::Result<Option<u64>>, 
                         }
                     }
                 }
-            } else if let Some(name) = look.name() {
-                let row = look.bottom_row().to_vec();
-                if last_row.as_ref() != Some(&row) {
-                    last_row = Some(row);
-                    if let Err(err) = named(&name.to_string()) {
-                        eprintln!("  load {name}: {err}");
-                    }
+            } else if let Some(load) = look.named() {
+                let known = (load, crate::session::current().map(|session| session.key()));
+                if acted.as_ref() != Some(&known) {
+                    named(load);
+                    acted = Some(known);
                 }
+                last_row = None;
             } else {
                 last_row = None;
+                acted = None;
             }
         }
         thread::sleep(Duration::from_millis(100));

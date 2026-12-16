@@ -11,7 +11,7 @@
 --   WowCompanion_Strip.Send(text, seconds)   a payload (a data read), queued
 --   WowCompanion_Strip.Command(words, done) returns the nonce. For ask and compact,
 --   success means the ledger accepted the request. Other commands report transport.
---   WowCompanion_Strip.Name(name)           this load's name in the corner, or nil (Link.lua)
+--   WowCompanion_Strip.Name(session, name)  this load named in the corner, or nil (Link.lua)
 WowCompanion_Strip = WowCompanion_Strip or {}
 WC.Strip = WowCompanion_Strip
 do
@@ -76,13 +76,19 @@ do
 		frame:Show()
 	end
 
-	-- This load's name, shown to the PC while it is unanswered (Link.lua): four
-	-- cells in the screen's very corner, under any strip (the last four of the
-	-- bottom row, src/cells.rs `Shot::token`): two marks, then the name, 36 bits
-	-- in 6-bit channels so the cells stay dark. Drawn once; nothing per frame.
+	-- This load named for the PC while it is unanswered (Link.lua): seven cells
+	-- in the screen's very corner, under any strip (the last seven of the bottom
+	-- row, src/cells.rs `Shot::named`): two marks, the UI session's number and the
+	-- load's name (36 bits each, two cells of 18), then a check over the four
+	-- (1, 3, 5, 7 times each, mod 2^18), every channel 6 bits so the cells stay
+	-- dark. Drawn once; nothing per frame.
 	local named, nameCells = nil, {}
-	function WowCompanion_Strip.Name(name)
-		if not name then
+	local SIX, CELL18 = 64, 262144
+	local function six(v)
+		return { math.floor(v / 4096), math.floor(v / SIX) % SIX, v % SIX }
+	end
+	function WowCompanion_Strip.Name(session, name)
+		if not session then
 			if named then named:Hide() end
 			return
 		end
@@ -91,18 +97,15 @@ do
 			named:SetIgnoreParentScale(true)
 			named:SetFrameStrata("TOOLTIP")
 			named:SetFrameLevel(9998)
-			named:SetSize(4 * CELL, CELL)
+			named:SetSize(7 * CELL, CELL)
 		end
 		local _, h = GetPhysicalScreenSize()
 		named:SetScale(768 / h)
 		named:ClearAllPoints()
 		named:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0, 0)
-		local hi, lo = math.floor(name / 262144), name % 262144
-		local cells = {
-			{ 0x21, 0x0A, 0x33 }, { 0x0D, 0x2E, 0x17 },
-			{ math.floor(hi / 4096), math.floor(hi / 64) % 64, hi % 64 },
-			{ math.floor(lo / 4096), math.floor(lo / 64) % 64, lo % 64 },
-		}
+		local parts = { math.floor(session / CELL18), session % CELL18, math.floor(name / CELL18), name % CELL18 }
+		local check = (parts[1] + 3 * parts[2] + 5 * parts[3] + 7 * parts[4]) % CELL18
+		local cells = { { 0x21, 0x0A, 0x33 }, { 0x0D, 0x2E, 0x17 }, six(parts[1]), six(parts[2]), six(parts[3]), six(parts[4]), six(check) }
 		for i, c in ipairs(cells) do
 			local t = nameCells[i]
 			if not t then

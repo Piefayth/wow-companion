@@ -73,7 +73,7 @@ class ReplayBridge(LinkBridge):
         g.WowCompanion_Mail = None
         if self.mail_text:
             # the trace's load tokens are the real Link's (`tokens`, filled at each load)
-            text = re.sub(r'load = "(t\d+)"', lambda m: f'load = "{self.tokens.get(m.group(1), m.group(1))}"', self.mail_text)
+            text = re.sub(r'load = "(\d+)"', lambda m: f'load = "{self.tokens.get(m.group(1), m.group(1))}"', self.mail_text)
             self.sim.lua.execute(text)
 
     def load_slot(self) -> None:
