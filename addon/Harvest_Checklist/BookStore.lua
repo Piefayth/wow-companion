@@ -1280,8 +1280,7 @@ end
 L.reader("claims", { words = "Reading records",
 	forPlace = needsClaims,
 	pending = function(ent) return needsClaims(ent) and C.Ready() and not Store.mapsReady() and not (Store.claims and Store.claims.failed) end,
-	progress = function() return 0, 0 end,
-	work = function() if not Store.claimsDone then return Store.claimWork() end end })
+	progress = function() return 0, 0 end })
 -- our own navigation's client tables (WowCompanion_Travel, load on demand): a zone's dungeon entrances
 -- and flight nodes' names wait on them; loaded as background work, out of a fight, never in a draw
 L.reader("travel", { words = "Reading the travel tables",
@@ -2124,7 +2123,7 @@ do
 			markWarm()
 		end
 		return Store.claimsDone or (Store.claims and Store.claims.failed)
-	end)
+	end,visible)
 	FX.subscribe(Store.search)
 	function Store.wake()
 		if not C.Ready() then C.Read(); claimState() end

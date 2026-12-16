@@ -428,7 +428,7 @@ end
 local function current(s, map)
 	if not s or s.map ~= map or s.gen ~= B.Gen() or s.pack ~= C.Claims.Generation()
 		or s.facts ~= C.Facts() or s.names ~= C.NpcChangeRevision() or s.members ~= FX.mapRevision(map)
-		or s.geometry ~= C.Map(map) or s.faction ~= R.PlayerFaction() or not Store.mapsReady() then return false end
+		or s.geometry ~= C.Map(map) or s.faction ~= R.PlayerFaction() then return false end
 	for e, dep in pairs(s.entities) do
 		if dep.rev ~= entityRev(e) or dep.claims ~= e.claims then return false end
 		if dep.evidence and dep.evidence ~= C.Places.EvidenceRev(s.facts, e.npc, map) then return false end
@@ -675,9 +675,10 @@ local function homeFacts(ready, todo)
 		{ "To do", ready and S.Count(todo) or Fmt.PENDING, role = "secondary", dim = not ready or nil },
 	}
 end
--- A pending competitor doesn't invalidate a measured or reference distance.
+-- A distance is usable as soon as it is measured. Only absence needs
+-- the complete map, including projections from continent records.
 local function serviceRow(p, r, known, slot)
-	local sub = known and (r.best or r.near)
+	local sub = r.best or r.near
 	local settled = known and not r.finding
 	local row = {key="pick:" .. p.key, service=p.key, pick=p, name=slot and p.short or p.name, icon=p.icon,
 		dest=WC.Row.Place(P.list("pick", p.key, p.name)), slot=slot, tile=slot and true,
@@ -751,9 +752,10 @@ function List.homeItems(ent, loading, prevItems)
 	if FX.asked(search) then return searchModel(ent, search, search, prevItems) end
 	local pmap, px, py = player()
 	local out = {homeField(search)}
-	local known = not loading and pmap and Store.mapsReady()
+	local available = not loading and pmap and C.Ready()
 	local picks = FX.HomePicks()
-	local by, source = List.nearestAll(not known and {} or nil, picks)
+	local by, source = List.nearestAll(not available and {} or nil, picks)
+	local known = available and Store.mapsReady()
 	local todo, log = 0, quests
 	if known then
 		for _, e in ipairs(source.givers) do
@@ -1196,7 +1198,7 @@ function List.prepare(ent,links,reader)
 		if q.last.input then ent.prepared = q.last end
 		if home then ent.homeFacts = q.last.homeFacts end
 		reader.awaited = q.last.awaited or {}
-		if not home or not next(reader.awaited) or Store.finding(reader) then return q.last end
+		if not home or not (q.last.waiting or next(reader.awaited)) or Store.finding(reader) then return q.last end
 	end
 	if not home and (not (q.tx and q.tx.restored) or place.kind=="chart" or place.kind=="map" or place.kind=="home") then
 		local prevItems = q.held and q.held.items or q.last and q.last.items or nil
@@ -1206,7 +1208,7 @@ function List.prepare(ent,links,reader)
 	end
 	local kept = ent.prepared
 	if kept and not matches(kept.input,ent,links) then kept = nil end
-	if home and kept and not kept.waiting and not next(kept.awaited) and homeCurrent(kept) then
+	if home and kept and not kept.waiting and not next(kept.awaited) and Store.mapsReady() and homeCurrent(kept) then
 		q.last, ent.homeFacts = kept, kept.homeFacts
 		return kept
 	end
@@ -1218,7 +1220,7 @@ function List.prepare(ent,links,reader)
 	end
 	local slot = "model:"..tostring(reader)
 	reader.model = slot
-	if (not home or q.map and Store.mapsReady()) and not Store.pending(slot) then
+	if (not home or q.map and C.Ready()) and not Store.pending(slot) then
 		local input = snapshot(ent,links)
 		local job = Store.want(reader,slot,0,function()
 			local map = place.set=="zone" and place.arg or place.set=="nearby" and input.map
