@@ -19,6 +19,7 @@ mod memo;
 mod python;
 mod rules;
 mod rust;
+mod scan;
 mod seams;
 mod source;
 mod ui;
@@ -154,6 +155,8 @@ enum Command {
     },
     /// Check the whole tree. Paths also request an impact report.
     Lint { paths: Vec<String> },
+    /// Time the file side of the game's startup over an AddOns folder: its folders listed, .toc files read and parsed.
+    AddonScan(scan::Scan),
 }
 
 impl Command {
@@ -279,6 +282,7 @@ fn run() -> Result<bool> {
         }
         Command::Cargo { args } => contain::run(&mut contain::cargo(&args)?, None)?,
         Command::Verify(options) => return verify::run(options),
+        Command::AddonScan(s) => return scan::run(s),
         other => return check(other),
     };
     std::process::exit(stats.exit_code.unwrap_or(124))
