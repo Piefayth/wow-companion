@@ -1,10 +1,9 @@
 # Parked: header facts for files other agents were editing
 
 CLAUDE.md was cut to rules and an index on 2026-12-05 (player/research/code-review-structure-2026-12-05.md,
-item 1): each part's facts moved into its entry file's header. These files were being edited by other
-agents that day, so their facts could not be moved: below is CLAUDE.md's text about them, verbatim. The
-next change to each file moves what its header lacks into it and deletes that part here; this file is
-deleted when it is empty. Where the code says otherwise, the code is right.
+item 1). These notes are for files other agents were editing that day. On the next change to each
+file, check the notes against the code, move any missing facts into the header and delete the
+corresponding notes. Delete this file when it is empty.
 
 - `addon/WowCompanion/Style.lua`
 - `addon/WowCompanion_Market/*`, `addon/WowCompanion_Bags/*`, `addon/WowCompanion_Counter/*` (the Counter tab)
@@ -14,15 +13,17 @@ deleted when it is empty. Where the code says otherwise, the code is right.
 
     `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; the tool pages' three sizes of words, `Style.FONT` (title, row, caption: nothing smaller); `List`, each run of rows in its container (`Container`: the lighter stone in a one-pixel bronze frame), the chosen one lit (`Lamp`: Blizzard's selection light in our bronze, never paint; its name gold), a field to type in sunk in a pixel line (`Field`), every icon through `Icon` (a picture cropped of its baked bevel, in a pixel line at a row's size and the bark rim from 32 up; a glyph whole; one set never both, `IconKind`), an entry's `label` over a run of them (small gold capitals on a thin vine, the rows under it set in); **a list of any length is whole**: `list:Lay` lays its entries as numbers (each height from its words on a probe, kept on the entry), what the view reaches at once and the rest a slice a frame after, and frames are made only for the rows within a view of the view (`list:View`, a pool; `list.painted`, `list:RowOf`), as the Compendium's `UI.slots` does; `list:Pick(keys, key)`, **one cursor**: a chosen row that leaves gives the choice to the row now at its position, which is lit, the only row lit; the page is one stop for Blizzard's pointer, so the lit row is the only cursor and cross only ever presses it (the Auction critique, 2026-12-04: a cancel then a cross cancelled another auction; `tools/test_auction_counter.py`); every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `Chips`, `Button`. **Every stop in a list is one of the list's things, and a press never changes the list in place** (the player, 2026-12-04: "forcing it into the existing list box because it's a list"; player/research/grouped-lists-review-2026-12-04.md): a group is never a row, no heading the cursor lands on, nothing that opens or closes. Ask what the group is to the player: a set they pick one of is a level (cross in, circle back: the Compendium's stack of places, Nav.lua) or, few and fixed, a view (`Style.Chips`, a list's filter strip, left and right); a property of rows they read through is their order and a label between runs (an entry's `label`, never a stop); a part of one thing is a section of its page (a Compendium thing's sections). A tree only where the game's own screen for that data is one, built as Blizzard's is. A new shape is a new part in Style.lua first, agreed, never an improvisation inside a tab (the Loot tab's folds spread to the Compendium by citation); `tools/test_checklist_window.py` presses every row of the Compendium's lists and fails a press that changes the rows under the same head),
 
-## Market and Bags (the Extras bullet)
+## Market, Bags and Counter
 
-  - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Market:
-    `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
-    `BagSwap.lua`, `MakeRoom.lua`),
-    `WowCompanion_Counter` (needs Window and Market: `AuctionPost.lua` which of the bags to post (posted through
-    `WC.Trade`), `AuctionLength.lua`; the Counter tab, rebuilt from its design without adapting the old page (player/research/window-information-design-2026-12-04.md section 3, ah-browse-buy-design-2026-12-04.md; the player, 2026-12-04: designers and builders who start from the old code polish its shapes; the old tab deleted): the Counter is `AuctionCounter.lua`'s header; Buy is `AuctionBuying.lua`'s header; its rules `AuctionBuy.lua` (pure); every place on Core's tool page (`ToolPage.lua`, below) (`python -I tools/test_auction_counter.py` walks the design's jobs)),
-    `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
-    `WowCompanion_Market` (`Market.lua` every replicate scan and the price
+  - In `WowCompanion_Bags`, `BagsEvaluate.lua` gives a verdict per item. Simple Controller
+    Bags uses these verdicts as sections. See also `BagSwap.lua` and `MakeRoom.lua`.
+  - In `WowCompanion_Counter`, `AuctionPost.lua` selects eligible stacks and calls
+    `WC.Trade.Post`. `AuctionLength.lua` sets the duration. See the headers of `AuctionCounter.lua`
+    and `AuctionBuying.lua` and the buying rules in `AuctionBuy.lua`. The Counter tab uses
+    `addon/WowCompanion_ToolPage/ToolPage.lua`. `python -I tools/test_auction_counter.py`
+    exercises the December 4 design (player/research/window-information-design-2026-12-04.md
+    section 3, ah-browse-buy-design-2026-12-04.md).
+  - `WowCompanion_Market` (`Market.lua` every replicate scan and the price
     history, `WC.Market`; a scan is the player's press, Scan on the Counter tab's Counter
     (`WCMarketScan`, `WC.Market.Scan`: one in 15 minutes across the account, the server's; Market
     reads only the scans it asks for, never a hook on the game's API); `Price.lua` the one price
