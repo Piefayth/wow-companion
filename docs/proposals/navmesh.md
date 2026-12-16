@@ -228,7 +228,7 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
   defined beyond the voxels (polygons too thin to hold a cell's middle, and polygon points over two of a region's
   surfaces 2 yd apart, 2026-12-16). A water polygon's height is its swim surface's (SWIM under the water's).
 - A floor the bake never voxelised (Cenarion Hold's middle deck) is not on the maps.
-- The detail mesh takes 30 to 50 s an ADT to bake (about 40 minutes a continent at 4 jobs, then pack).
+- The detail mesh takes 30 to 50 s an ADT to bake (Kalimdor about 64 minutes at 4 jobs), and at one cell it does not fit the pack: Kalimdor 401 MB, 1,166 parts against 255 (2026-12-16, unresolved).
 - Walks 15 and 18 of the 41: a surface crossing the body's band within a sample's width, which the old maps stepped
   past and Recast's columns block; walk 9 is slower for the same reason. Only play says which is right: try
   (-5032.6, -2596.2) and (-7477, 1778).
