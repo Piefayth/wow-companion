@@ -413,7 +413,7 @@ function List.professionTrainers(ent, line)
 end
 
 function List.nearestAll(entries)
-	local pmap, x, y = player()
+	local pmap = player()
 	local by = {}
 	for _,p in ipairs(FX.PICKS) do
 		by[p.key] = {here=0,all=0,unchecked=0}
@@ -423,6 +423,10 @@ function List.nearestAll(entries)
 		if d and (not was or d < was.dist or d == was.dist and Fmt.keyOf(e) < Fmt.keyOf(was.e)) then
 			r[slot] = { e = e, dist = d, placed = available, map = pmap }
 		end
+	end
+	local function anchorDist(available, allowRef)
+		local a = Store.anchor(available, pmap)
+		if a and (a.kind == "spot" or allowRef and a.kind == "reference") then return a.yards end
 	end
 	local function tally(e, membership)
 		local here = pmap and e.maps[pmap]
@@ -438,7 +442,7 @@ function List.nearestAll(entries)
 					placed, finding = Store.placeOf(e,pmap)
 				end
 				local available = Store.forService(e,pmap,placed,key)
-				local d = available and not available.reference and available.spots[1] and B.Distance(available,x,y)
+				local d = anchorDist(available, false)
 				if finding and not placed then r.finding = true end
 				note(r, a == "yes" and "best" or "near", e, d, available)
 			end
@@ -467,10 +471,10 @@ function List.nearestAll(entries)
 					local r = by[key]
 					if r then
 						local available = placed and Store.forService(e, pmap, placed, key) or nil
-						local d = available and available.spots[1] and B.Distance(available,x,y)
+						local d = anchorDist(available, true)
 						if not d and refPlaced then
 							available = refPlaced
-							d = B.Distance(available,x,y)
+							d = anchorDist(available, true)
 						end
 						note(r, "near", e, d, available)
 					end
