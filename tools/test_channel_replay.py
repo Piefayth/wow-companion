@@ -140,11 +140,9 @@ def replay(trace: list, collision=False):
         nonlocal through
         bridge.false_ring = step["falseRing"]
         before = len(bridge.reads)
-        # One slow poll period and one sound check, stopping at the first slot.
-        for _ in range(12):
-            sim.tick(0.05, frames=1)
-            if len(bridge.reads) > before:
-                break
+        # Link.lua SLOW starts the sound. ASK checks it on a separate frame.
+        sim.tick(0.5, frames=1)
+        sim.tick(0.02, frames=1)
         want = (step["slot"], step["due"], step["read"])
         if bridge.reads[before:] != [want]:
             problems.append(f"slot at {destination()}: expected {want}, saw {bridge.reads[before:]}")
