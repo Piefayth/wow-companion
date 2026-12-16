@@ -19,6 +19,19 @@ function K.ShardOf(name, key)
 	if not n then return key end
 	return (Src.Digest(tostring(key)) % n) + 1
 end
+local intact, archived = {}, nil
+local function settled(name,key,blob)
+	local seen,arch = intact[name],archived and archived[name]
+	return seen~=nil and seen[key]==blob or arch~=nil and arch[key]==blob
+end
+local function settle(name,key,blob)
+	local seen = intact[name]
+	if not seen then
+		seen = {}
+		intact[name] = seen
+	end
+	seen[key] = blob
+end
 function K.UnpackDir(name, rows, cut)
 	local out = {}
 	local sharded = K.SHARDS[name] ~= nil
@@ -85,10 +98,12 @@ function K.Source(before, chunks, install, manifest, saved, pause, progress, all
 	end
 	local base, head = validCheckpoint(saved, before, install, m, verified, pause)
 	local fromArchive = false
-	if allowArchive ~= false and (not base or base.cut < before) and Src.Archive then
+	intact, archived = {}, nil
+	if allowArchive ~= false and Src.Archive then
 		local arch, archHead = validCheckpoint(Src.Archive(), before, install, m, verified, pause)
-		if arch and (not base or arch.cut > base.cut) then
-			base, head, fromArchive = arch, archHead, true
+		if arch then
+			archived = arch.blocks
+			if not base or arch.cut > base.cut then base, head, fromArchive = arch, archHead, true end
 		end
 	end
 	if base then return m, base, head, fromArchive end
@@ -96,15 +111,24 @@ function K.Source(before, chunks, install, manifest, saved, pause, progress, all
 end
 
 -- Bind payloads to their address as well as the sequence and line number.
+-- Whether a block is intact is settled once, for its exact bytes at its address
+-- (Lua 5.1 interns strings, so the comparison is a pointer's): blocks encoded or
+-- hashed since the last Source, and the blocks of the archive Source accepted,
+-- which the offline compiler verified by loading the file it wrote.
 function K.Encode(name,key,value,seq,line,pause)
 	local data,bytes = R.Pack(value)
 	assert(data,"a block would not pack")
 	local body = seq..":"..line..":"..data
-	return Src.Digest(body,Src.Digest(name..":"..key..":"),pause)..":"..body,bytes
+	local blob = Src.Digest(body,Src.Digest(name..":"..key..":"),pause)..":"..body
+	settle(name,key,blob)
+	return blob,bytes
 end
 function K.Decode(name,key,blob,pause)
 	local digest,body = blob:match("^(%d+):(.+)$")
-	assert(tonumber(digest)==Src.Digest(body,Src.Digest(name..":"..key..":"),pause),"damaged "..name.." block")
+	if not settled(name,key,blob) then
+		assert(tonumber(digest)==Src.Digest(body,Src.Digest(name..":"..key..":"),pause),"damaged "..name.." block")
+		settle(name,key,blob)
+	end
 	local seq,line,data = body:match("^(%d+):(%d+):(.+)$")
 	local value,bytes = R.Unpack(data)
 	assert(value~=nil,"missing "..name.." block")

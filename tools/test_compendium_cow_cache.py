@@ -221,7 +221,11 @@ def traversal():
         local data=table.concat(parts,",")
         local blob=K.Encode("v",1,data,1,1,pause)
         local encoded=ticks
-        assert(encoded>1 and K.Decode("v",1,blob,pause)==data and ticks==2*encoded)
+        assert(encoded>1 and K.Decode("v",1,blob,pause)==data and ticks==encoded)
+        assert(not pcall(K.Decode,"v",1,blob:sub(1,-2).."!"))
+        K.Source(0,{},"A",nil,nil,function() end,{})
+        assert(K.Decode("v",1,blob,pause)==data and ticks==2*encoded)
+        assert(K.Decode("v",1,blob,pause)==data and ticks==2*encoded)
     """)
 
 
