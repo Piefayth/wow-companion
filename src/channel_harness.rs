@@ -68,7 +68,7 @@ enum Ev {
     /// agents go off).
     Retire,
     /// The companion restarts while the game runs: its owners number past what
-    /// inbox.json has held (`channel::start`).
+    /// inbox.json has held (`Courier::start`).
     Restart,
 }
 

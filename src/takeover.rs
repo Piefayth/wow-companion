@@ -42,7 +42,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     if agents {
         if let Err(err) = crate::stream::start(&addons, crate::turn::draft::poll_panels) { eprintln!("stream unavailable: {err}"); }
     }
-    crate::channel::start(&addons, writer, authorized, |name, work| {
+    crate::channel::COURIER.start(&addons, writer, authorized, |name, work| {
         thread::Builder::new().name(name.into()).spawn(work)
             .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
     })?;

@@ -1,14 +1,12 @@
-//! What the voice loop tells the companion (`voice::Event`), turned into jobs and
-//! messages. Called on the voice loop's own thread, so nothing here waits on anything a
-//! request can hold: messages go to the courier (`channel::deliver`), requests to threads
-//! of their own (`Companion`).
+//! The voice loop reads the pad. Hand messages to the courier and gather
+//! requests on their own threads so a request cannot block pad input.
 
 use std::{io, thread, time::Duration};
 
 use wow_companion_voice::{self as voice, Event, Slot};
 
 use crate::{
-    channel::deliver,
+    channel::COURIER,
     companion::Companion,
     jobs::{self, Sender},
     lifecycle::Gathering,
@@ -20,7 +18,7 @@ pub(crate) fn edge(edge: voice::Edge, agents: bool) -> u64 {
     let slot = if agents { slot } else { Slot::DICTATION };
     let (job, new) = jobs::released(slot, at);
     if new {
-        let _ = deliver(Out::Now(Msg::new("heard").int("job", job)
+        let _ = COURIER.deliver(Out::Now(Msg::new("heard").int("job", job)
             .text("slot", slot.key()).text("state", State::Hearing.name())));
     }
     job
@@ -33,7 +31,7 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
     let event = if agents { event } else { event.for_slot(Slot::DICTATION) };
     match event {
         // the voice loop's own news (a reconnected headset), for the window
-        Event::Notice(text) => deliver(Out::Line(Line::new("", "error", text))),
+        Event::Notice(text) => COURIER.deliver(Out::Line(Line::new("", "error", text))),
         // dictation's clip came back empty: its job ends, said as dictation's
         // own notice (it is no conversation's), named so its wait ends
         Event::Empty(job, Slot::DICTATION, why) => {
@@ -41,7 +39,7 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
             if let Some(job) = jobs::empty(job, dictation) {
                 notice = notice.int("job", job).text("slot", dictation).text("state", State::Failed.name());
             }
-            deliver(Out::Now(notice))
+            COURIER.deliver(Out::Now(notice))
         }
         // a clip that came back empty: its notice goes to the conversation it
         // was for, and ends the job its release made, so "hearing you" ends too
@@ -50,12 +48,12 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
             if let Some(job) = jobs::empty(job, slot.key()) {
                 line = line.job(job, State::Failed);
             }
-            deliver(Out::Line(line))
+            COURIER.deliver(Out::Line(line))
         }
         // never released, so no job; dictation's is said in the main conversation
         Event::Unheard(slot, why) => {
             let conversation = if slot == Slot::DICTATION { "" } else { slot.key() };
-            deliver(Out::Line(Line::new(conversation, "error", why)))
+            COURIER.deliver(Out::Line(Line::new(conversation, "error", why)))
         }
         // L1+R1: dictation, no agent. Sent at once (no gathering): the words
         // go into the chat box (or wait for it) as said, on the channel picked
@@ -66,7 +64,7 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
                 println!("  dropped: dictation cancelled while being heard");
                 return Ok(());
             };
-            deliver(Out::Dictation { job, words: text.to_owned() })
+            COURIER.deliver(Out::Dictation { job, words: text.to_owned() })
         }
         Event::Words(job, slot, text) => {
             let slot = slot.key();
@@ -98,7 +96,7 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
                 };
                 voice::mark("gathered");
                 if let Err(err) = companion.submit(crate::ledger::Submission::Voice(job), slot, Sender::Player, &text) {
-                    let _ = deliver(Out::Line(Line::new(slot, "error", &format!("Request not accepted: {err}")).job(job, State::Failed)));
+                    let _ = COURIER.deliver(Out::Line(Line::new(slot, "error", &format!("Request not accepted: {err}")).job(job, State::Failed)));
                 }
             });
             Ok(())
