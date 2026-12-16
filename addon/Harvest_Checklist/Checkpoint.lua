@@ -103,10 +103,11 @@ function K.Encode(name,key,value,seq,line,pause)
 	return Src.Digest(body,Src.Digest(name..":"..key..":"),pause)..":"..body,bytes
 end
 -- A caller that knows these exact bytes are intact at this address skips the hash.
+-- The body is hashed in its parts, the same sum as Encode's, without copying it whole.
 function K.Decode(name,key,blob,pause,intact)
-	local digest,body = blob:match("^(%d+):(.+)$")
-	assert(intact or tonumber(digest)==Src.Digest(body,Src.Digest(name..":"..key..":"),pause),"damaged "..name.." block")
-	local seq,line,data = body:match("^(%d+):(%d+):(.+)$")
+	local digest,seq,line,data = blob:match("^(%d+):(%d+):(%d+):(.+)$")
+	assert(intact or tonumber(digest)==Src.Digest(data,Src.Digest(seq..":"..line..":",Src.Digest(name..":"..key..":")),pause),
+		"damaged "..name.." block")
 	local value,bytes = R.Unpack(data)
 	assert(value~=nil,"missing "..name.." block")
 	return value,bytes,tonumber(seq),tonumber(line)
