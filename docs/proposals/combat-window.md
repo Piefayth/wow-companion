@@ -67,12 +67,13 @@ Whenever the window holds controller focus, `w` binds the exact same 11 fixed ke
 | `PAD3` | `WCWinSquare` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
 | `PAD4` | `WCWinTriangle` | `SecureHandlerClickTemplate`, `AnyDown` |
 
-The window's protected `tab` attribute holds the full strip index at all times.
-The page, header, input and Chat panel read that index. In combat the secure
-state driver moves off an unavailable page. The driver, mouse and shoulders
-share the same panel and tab change. Only a move dismisses the menu.
-Code-driven switches wait until combat ends, when the last requested name
-opens. Unavailable tabs remain dim and inert.
+The window's protected `tab` attribute holds the current tab's name at all times.
+The page, header, input and Chat panel read that name. At `Activating` (before
+lockdown) Lua switches off an unavailable tab and keeps clicks and shoulders
+working across combat tabs; in lockdown the secure state driver, mouse and
+shoulders share the same panel and tab change. Only a real tab move dismisses
+the menu. Code-driven switches wait during lockdown until combat ends, when the
+last requested name opens. Unavailable tabs remain dim and inert.
 
 **Why this collapses the problem:**
 - **Zero binding transitions at combat boundaries.** Entering combat (early `Activating` or late locked `PLAYER_REGEN_DISABLED`) requires **zero** binding changes on `w`. Leaving combat (`PLAYER_REGEN_ENABLED` before or after `SecureStateDriver`'s update) requires **zero** binding changes on `w`.

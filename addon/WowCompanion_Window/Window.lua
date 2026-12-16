@@ -98,8 +98,8 @@ local FOOT_TOP = RIM + FOOT + RULE_H
 
 function WC.Window.LayoutRoom(frame, publication, tab)
 	tab = tab or frame:GetAttribute("tab")
-	for i, opts in pairs(frame.tabOpts or {}) do
-		if opts.onLayout then opts.onLayout(frame, publication, i == tab) end
+	for name, opts in pairs(frame.tabOpts or {}) do
+		if opts.onLayout then opts.onLayout(frame, publication, name == tab) end
 	end
 end
 
@@ -274,8 +274,8 @@ local function buildTabs(frame)
 
 	-- Settings page (always last tab).
 	local settingsPage = page()
-	pages[1] = settingsPage
-	tabOpts[1] = {}
+	pages["Settings"] = settingsPage
+	tabOpts["Settings"] = {}
 	place(settingsPage)
 	local settingsHead = settingsPage.host.head
 	local settingsTitle = WC.Style.Font(settingsHead, WC.Style.FONT.title)
@@ -377,17 +377,18 @@ local function buildTabs(frame)
 	-- Tabs: idle slate plaques behind the window's top rim, chosen tab rising over the rim.
 	local names = { "Settings" }
 	local DIM_TAB = WC.Style.DIM_ALPHA or 0.45
-	local function available(id, combat) return not combat or frame:GetAttribute("combat" .. id) end
-	local function tabId(name)
+	local function available(name, combat) return not combat or frame:GetAttribute("combat_" .. name) end
+	local function tabPos(name)
 		for i, n in ipairs(names) do if n == name then return i end end
 	end
 	function frame.UpdateTabCombat()
-		local id, combat = frame:GetAttribute("tab"), WC.InCombat()
+		local cur, combat = frame:GetAttribute("tab"), WC.InCombat()
 		for i, tab in ipairs(frame.Tabs) do
-			local avail = available(i, combat)
+			local name = names[i]
+			local avail = available(name, combat)
 			tab:SetAlpha(avail and 1 or DIM_TAB)
 			tab.Text:SetAlpha(avail and 1 or DIM_TAB)
-			WC.Style.Inert(tab, i == id or not avail)
+			WC.Style.Inert(tab, name == cur or not avail)
 		end
 	end
 	local words = CreateFrame("Frame", nil, frame)
@@ -413,29 +414,30 @@ local function buildTabs(frame)
 		tab.Text:SetFontObject(TAB_FONT)
 		tab.Text:SetPoint("CENTER", tab, "CENTER", 0, WC.Style.Line(WC.Style.SIZE.row))
 		tab:HookScript("OnEnter", function(self)
-			if i ~= frame:GetAttribute("tab") and available(i, WC.InCombat()) then
+			local name = self:GetAttribute("tab")
+			if name ~= frame:GetAttribute("tab") and available(name, WC.InCombat()) then
 				self.Text:SetFontObject(TAB_FONT_HL)
 			end
 		end)
 		tab:HookScript("OnLeave", function(self)
-			if i ~= frame:GetAttribute("tab") then
+			if self:GetAttribute("tab") ~= frame:GetAttribute("tab") then
 				self.Text:SetFontObject(TAB_FONT)
 			end
 		end)
 		tab:SetSize(PLAQUE_W - TAB_GAP, TAB_H)
-		tab:SetAttribute("index", i)
 		-- L1 outside the first tab, R1 outside whichever is last.
 		if i == 1 then WC.WindowKeys.KeyGlyph(tab, "PADLSHOULDER"):SetPoint("RIGHT", tab, "LEFT", -KEY_GAP, 0) end
 		tab.keyNext = WC.WindowKeys.KeyGlyph(tab, "PADRSHOULDER")
 		tab.keyNext:SetPoint("LEFT", tab, "RIGHT", KEY_GAP, 0)
 		tab:HookScript("OnMouseDown", function(self, button)
-			local opts = tabOpts[i]
+			local opts = tabOpts[self:GetAttribute("tab")]
 			if opts and opts.onTabMouseDown then opts.onTabMouseDown(self, button) end
 		end)
 		tab:HookScript("OnClick", function(self)
-			local opts = tabOpts[i]
-			if not InCombatLockdown() and available(i, WC.InCombat()) then frame.SelectTab(i) end
-			if opts.onTabClick then opts.onTabClick(self, frame:GetAttribute("tab") ~= i) end
+			local name = self:GetAttribute("tab")
+			local opts = tabOpts[name]
+			if not InCombatLockdown() and available(name, WC.InCombat()) then frame.SelectTab(name) end
+			if opts and opts.onTabClick then opts.onTabClick(self, frame:GetAttribute("tab") ~= name) end
 		end)
 		tab:SetFrameLevel(frame:GetFrameLevel())
 		WC.MarkIgnored(tab)
@@ -476,12 +478,23 @@ local function buildTabs(frame)
 	local function indexTabs()
 		local chat
 		for i, tab in ipairs(frame.Tabs) do
-			tab.Text:SetText(names[i])
+			local name = names[i]
+			tab.Text:SetText(name)
 			tab.keyNext:SetShown(i == #names)
-			frame:SetAttribute("combat" .. i, tabOpts[i].combat == true)
-			if tabOpts[i].isChat then chat = i end
+			tab:SetAttribute("tab", name)
+			frame:SetAttribute("combat_" .. name, tabOpts[name].combat == true)
+			if tabOpts[name].isChat then chat = name end
+			local prev, next
+			for step = 1, #names do
+				local p = names[((i - 1 - step) % #names) + 1]
+				if not prev and tabOpts[p].combat then prev = p end
+				local n = names[((i - 1 + step) % #names) + 1]
+				if not next and tabOpts[n].combat then next = n end
+				if prev and next then break end
+			end
+			frame:SetAttribute("prev_" .. name, prev)
+			frame:SetAttribute("next_" .. name, next)
 		end
-		frame:SetAttribute("tabCount", #names)
 		frame:SetAttribute("panelTab", chat)
 	end
 	frame:HookScript("OnSizeChanged", function()
@@ -492,17 +505,19 @@ local function buildTabs(frame)
 	indexTabs()
 	local function render()
 		local id = frame:GetAttribute("tab")
+		local chosenTab
 		for i, tab in ipairs(frame.Tabs) do
-			local chosen = i == id
+			local chosen = names[i] == id
+			if chosen then chosenTab = tab end
 			tab:SetButtonState("NORMAL")
 			tab.plaque:SetShown(not chosen)
 			for _, t in ipairs(tab.joined) do t:SetShown(chosen) end
 			tab.Text:SetFontObject(chosen and TAB_FONT_LIT or TAB_FONT)
 		end
 		frame.UpdateTabCombat()
-		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)
-		for i, p in ipairs(pages) do
-			local chosen = i == id
+		if chosenTab then WC.FocusArt.Dress(frame, chosenTab.plaque) end
+		for _, name in ipairs(names) do
+			local p, chosen = pages[name], name == id
 			p:SetShown(chosen)
 			p.host.head:SetShown(chosen)
 		end
@@ -533,26 +548,19 @@ local function buildTabs(frame)
 			return
 		end
 		opts = opts or {}
-		local i = tabId(name)
-		local inserted = not i
-		if i then
-			pages[i]:Hide()
-			pages[i], tabOpts[i] = page(), opts
+		if pages[name] then
+			pages[name]:Hide()
 		else
-			i = opts.first and 1 or #names -- before Settings
-			table.insert(names, i, name)
-			table.insert(pages, i, page())
-			table.insert(tabOpts, i, opts)
+			table.insert(names, opts.first and 1 or #names, name)
 			makeTab()
 		end
+		pages[name], tabOpts[name] = page(), opts
 		indexTabs()
-		local current = frame:GetAttribute("tab")
-		if inserted and current and current >= i then frame:SetAttribute("tab", current + 1) end
-		place(pages[i])
-		local ok, err = pcall(fill, pages[i], frame)
-		if not ok then pages[i].failed = tostring(err) end
+		place(pages[name])
+		local ok, err = pcall(fill, pages[name], frame)
+		if not ok then pages[name].failed = tostring(err) end
 		layTabs()
-		if current then render() end
+		if frame:GetAttribute("tab") then render() end
 		WC.RereadCursor(frame)
 	end
 	for _, t in ipairs(K.added) do K.addTab(t.name, t.fill, t.opts) end
@@ -561,33 +569,35 @@ local function buildTabs(frame)
 	-- A request can wait through registration of another tab. Keep its name until regen.
 	local pending
 	local function selectPending()
-		local id = tabId(pending)
+		local name = pending
 		pending = nil
-		frame.SelectTab(id)
+		if pages[name] then frame.SelectTab(name) end
 	end
 	function frame.StepTab(dir)
-		local n, id, combat = #names, frame:GetAttribute("tab") or 1, WC.InCombat()
-		for _ = 1, n do
-			id = ((id - 1 + dir) % n) + 1
-			if available(id, combat) then return frame.SelectTab(id) end
+		local pos = tabPos(frame:GetAttribute("tab")) or 1
+		local n, combat = #names, WC.InCombat()
+		for step = 1, n do
+			local name = names[((pos - 1 + step * dir) % n) + 1]
+			if available(name, combat) then return frame.SelectTab(name) end
 		end
 	end
-	function frame.SelectTab(id)
-		id = ((id - 1) % #names) + 1
+	function frame.SelectTab(name)
+		if not pages[name] then return end
 		if InCombatLockdown() then
 			local queued = pending
-			pending = names[id]
+			pending = name
 			if not queued then WC.AfterCombat(selectPending) end
 			return
 		end
-		if not available(id, WC.InCombat()) then
+		if not available(name, WC.InCombat()) then
+			local pos = tabPos(name) or 1
 			for step = 1, #names do
-				local idx = ((id - 1 + step) % #names) + 1
-				if available(idx, WC.InCombat()) then id = idx break end
+				local cand = names[((pos - 1 + step) % #names) + 1]
+				if available(cand, WC.InCombat()) then name = cand break end
 			end
 		end
-		if frame:GetAttribute("tab") == id then return render() end
-		frame:SetAttribute("tab", id)
+		if frame:GetAttribute("tab") == name then return render() end
+		frame:SetAttribute("tab", name)
 	end
 	frame.pages = pages
 	-- Container-level invariant: every direct non-stop child of frame is MarkIgnored so
@@ -601,14 +611,13 @@ local function buildTabs(frame)
 	end
 	layTabs()
 	WC.Pages.SetCanShowTab(function(name)
-		local id = tabId(name)
-		return id ~= nil and available(id, WC.InCombat())
+		return pages[name] ~= nil and available(name, WC.InCombat())
 	end)
 	WC.Pages.SetShowTab(function(name)
-		frame.SelectTab(tabId(name))
+		frame.SelectTab(name)
 		return true
 	end)
-	frame.SelectTab(1)
+	frame.SelectTab(names[1])
 end
 
 -- Deliberately not registered in UISpecialFrames: Escape handling is where the

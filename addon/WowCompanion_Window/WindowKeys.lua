@@ -213,9 +213,9 @@ local RELEASE_SHOULDERS = [[
 	if n then n:SetAttribute("down", false) end
 ]]
 
--- Commit the full strip index after the protected panel is ready for layout.
+-- Commit the tab name after the protected panel is ready for layout.
 local CHANGE_TAB = [[
-	if not win:GetAttribute("combat" .. id) then return end
+	if not win:GetAttribute("combat_" .. id) then return end
 	local moved = id ~= win:GetAttribute("tab")
 	if moved then
 		win:SetAttribute("menuOpen", false)
@@ -227,18 +227,16 @@ local CHANGE_TAB = [[
 ]]
 
 local STEP_TAB = [[
-	local n = win:GetAttribute("tabCount")
-	local id = win:GetAttribute("tab")
-	for i = 1, n do
-		id = (id - 1 + dir) % n + 1
-		if win:GetAttribute("combat" .. id) then break end
-	end
+	local cur = win:GetAttribute("tab")
+	local id = cur and win:GetAttribute((dir < 0 and "prev_" or "next_") .. cur)
+	if not id then return end
 ]] .. CHANGE_TAB
 
 local TAB_CLICK = [[
 	if not PlayerInCombat() then return end
 	local win = self:GetParent()
-	local id = self:GetAttribute("index")
+	local id = self:GetAttribute("tab")
+	if not id then return end
 ]] .. CHANGE_TAB
 
 function WK.TabButton(window)
@@ -277,7 +275,8 @@ local FIGHT_STATE = [[
 ]] .. RELEASE_SHOULDERS .. [[
 		return
 	end
-	if win:GetAttribute("combat" .. win:GetAttribute("tab")) then return end
+	local cur = win:GetAttribute("tab")
+	if not cur or win:GetAttribute("combat_" .. cur) then return end
 	local dir = 1
 ]] .. STEP_TAB
 
@@ -802,7 +801,8 @@ winKeysMod:On("COMBAT_CHANGED", function(inCombat)
 	local w = built()
 	if not w then return end
 	if not inCombat then validateBindings(focusedRoot(w)) end
-	if inCombat and not InCombatLockdown() and not w:GetAttribute("combat" .. w:GetAttribute("tab")) then
+	local cur = w:GetAttribute("tab")
+	if inCombat and not InCombatLockdown() and cur and not w:GetAttribute("combat_" .. cur) then
 		w.StepTab(1)
 	else
 		w.UpdateTabCombat()

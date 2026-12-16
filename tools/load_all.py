@@ -647,7 +647,7 @@ function DEVCHECK_SIG()
 		for i, name in ipairs(names) do
 			-- (a tab's draw the stand-in cannot answer fails the same way every time: said, not stopped)
 			local ok, shown = pcall(WC.Companion.ShowTab, name)
-			chosen[#chosen + 1] = not ok and "E" or (shown and w:GetAttribute("tab") == i) and "y" or "N"
+			chosen[#chosen + 1] = not ok and "E" or (shown and w:GetAttribute("tab") == name) and "y" or "N"
 			local drawn = {}
 			local function walk(f)
 				if not rawget(f, "shown") then return end

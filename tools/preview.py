@@ -61,10 +61,7 @@ local opening
 function P.owns() return win and opening == win.opening and win:IsShown() end
 P.Undo(function() if P.owns() then WC.HidePanel(win) end end)
 P.Undo(function()
-	if P.owns() then
-		local previous = tab and win.Tabs and win.Tabs[tab]
-		if previous and previous.Text then WC.Companion.ShowTab(previous.Text:GetText()) end
-	end
+	if P.owns() and tab then WC.Companion.ShowTab(tab) end
 end)
 function P.Root()
 	local parent = P.overlayParent()
@@ -78,8 +75,7 @@ P.window = win
 C_Timer.After(%(open_s)s, function()
 	if not P.active() or not P.owns() then return WowCompanion_Strip.Send("BUSY preview window closed") end
 	WC.Companion.ShowTab(%(tab)s)
-	local selected = win.Tabs and win.Tabs[win:GetAttribute("tab")]
-	if not selected or selected.Text:GetText() ~= %(tab)s then
+	if win:GetAttribute("tab") ~= %(tab)s then
 		return WowCompanion_Strip.Send("window did not open on " .. %(tab)s)
 	end
 	P.page = win.pages and win.pages[win:GetAttribute("tab")]
