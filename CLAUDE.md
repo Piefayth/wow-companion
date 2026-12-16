@@ -325,9 +325,12 @@ Use `--jobs N` to schedule checks or pass a suite ID such as `nav/test_terrain.p
 installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
 save, handler and frame timed, a call past 3 s stopped with its stack, the run stopped at 2.5 GB
 of Lua heap. Each Python check gets one worker.
-**Protect the player's game.** `wc-dev run [--timeout S] -- program args` runs a command below normal
-priority with a 4 GiB process limit and prints job statistics as JSON on stderr. `wc-dev cargo <args>` enforces two build jobs. Builds and verification
-share an 8 GiB limit per invocation. Standalone Python tools still use `python -I tools/guard.py <script> [args]`
+**Protect the player's game.** `wc-dev run [--cwd DIR] [--timeout S] -- program args` runs a command below normal
+priority with a 4 GiB process limit and prints job statistics as JSON on stderr. `wc-dev queue [--light] [--cwd DIR] [--timeout S] -- program args`
+applies the same guard across processes (one heavy job at a time machine-wide, 900 s default timeout; `--light` allows up to five quick checks concurrently,
+120 s default timeout; defaults to the caller's working directory) and replaces the external serial.py wrapper. `wc-dev cargo <args>` enforces two build jobs
+and, when `sccache` is on `PATH`, sets it as `RUSTC_WRAPPER` with its cache on the checkout's non-system drive (never the system drive) while keeping each worktree's own `target/`.
+Builds and verification share an 8 GiB limit per invocation. Standalone Python tools still use `python -I tools/guard.py <script> [args]`
 for isolation and package setup. Verification launches test interpreters directly in native jobs.
 **No data we hold goes unread** (`python -I tools/guard.py tools/test_data_coverage.py`, `--table` for each shape,
 its count and its readers): every field of Harvest's records, every field, part and form of the data
