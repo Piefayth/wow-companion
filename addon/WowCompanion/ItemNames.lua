@@ -20,6 +20,8 @@ local secret = issecretvalue or function() return false end
 -- page waits, not a measured drop (the player, 2026-12-09: "10 is fine, more a UX thing than an exact
 -- second thing"; HouseLog may yet show whether the game drops these)
 local ANSWER = 10
+local ITEM_PREFIX_BYTE = string.byte("i")
+local ITEM_PREFIX_AFTER = #"item:" + 1
 -- item ID -> { at, items = { [item] = true } }: what of it was asked (its ID, a version's link) and is
 -- not readable yet, and when; item ID -> time of failure or timeout
 -- (every ask and answer below kept across this file's second run: WC.Kept)
@@ -76,6 +78,8 @@ function WC.ItemAsk(item)
 		wake()
 		C_Item.RequestLoadItemDataByID(id)
 	end
+	-- A bare item string and its ID request the same data. Keep variant links distinct.
+	if type(item) == "string" and item:byte(1) == ITEM_PREFIX_BYTE and not item:find(":", ITEM_PREFIX_AFTER, true) and item == "item:" .. id then item = id end
 	of.items[item] = true
 	return true, "pending"
 end

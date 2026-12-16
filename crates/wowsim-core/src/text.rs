@@ -83,6 +83,7 @@ pub struct Lines {
     pub truncated: bool,
 }
 
+#[derive(Default)]
 pub struct Fonts {
     faces: Vec<FontArc>,
     names: HashMap<String, usize>,
@@ -153,7 +154,7 @@ impl Fonts {
         let id = *self.names.get(&t.face.to_ascii_lowercase()).unwrap_or(&0);
         let mono = t.flags.contains("MONOCHROME");
         let px = t.size * t.scale * scale;
-        if !(px > 0. && px.is_finite()) {
+        if !(px > 0. && px.is_finite()) || self.faces.is_empty() {
             return Lines {
                 scale,
                 limit,

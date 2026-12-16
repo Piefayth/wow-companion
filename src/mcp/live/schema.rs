@@ -47,7 +47,7 @@ fn spec(tool: Tool) -> Spec {
         Tool::Game => {
             key = "mode";
             (
-                "Read live character, bags (item ID or name), loot (npc or item), travel (optional map and target), market_evidence (house and item) or look (item links, tips and auction listings). For several quests and items use one lua array of {WC.QuestState(id)} and WC.LiveValue.Holdings(id) calls. Only listed getters are accepted.",
+                "Read live character, bags (item ID or name), loot (NPC or item, including the item’s recorded sources and recipe witnesses), travel (optional map and target), market_evidence (house and item) or look (item links, tips and auction listings). For several quests and items use one lua array of {WC.QuestState(id)} and WC.LiveValue.Holdings(id) calls. Only listed getters are accepted.",
                 vec![
                     ("look", fields(json!({"items":{"type":"array","minItems":1,"maxItems":12,"items":id}}))),
                     ("travel", object(&[], json!({"map":id,"target":address,"role":choices(&["starts","ends"])}))),

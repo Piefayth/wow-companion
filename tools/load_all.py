@@ -1226,6 +1226,8 @@ def main():
                   f"{'' if shown else ', its page not shown'}")
         g.FRAMENO = i
         total, worst, who = tick(1 / 60)
+        if i == 1:
+            print(f"frame 1: {total:.1f} ms, longest call {worst:.1f} ms ({who})")
         if thing and i >= 2:
             seen = watch()
             said = f"{seen}; jobs: {jobs() or 'none'}"

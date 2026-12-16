@@ -26,7 +26,6 @@ import itemdb  # noqa: E402
 import market  # noqa: E402
 import journal  # noqa: E402
 import scans  # noqa: E402
-import item_availability  # noqa: E402
 import crafts  # noqa: E402
 
 itemdb.every = lambda: {}  # the made-up market's items are named by none: names are not under test here
@@ -46,8 +45,7 @@ def made_up_client(ruleset=2):
 
 
 def fresh():
-    scans.scans.cache_clear()
-    scans.archive.cache_clear()
+    market.scans.cache_clear()
     return market.scans()
 
 
@@ -129,12 +127,17 @@ def check_once():
     near, far = T0 + 10 * H + 30, T0 + 12 * H + 120
     for t in (near, far):
         with open(os.path.join(BASE, "market", f"{t + 5}.lua"), "w", encoding="utf-8") as f:
-            f.write(GAME_SCAN % (t, 13, 1300, t))
+            f.write((GAME_SCAN % (t, 13, 1300, t)).replace('[100] =', '[300] = "1,0,3", [100] ='))
     got = fresh()
     assert f"Horde@{near}" in got and f"api:{HORDE}@{T0 + 10 * H}" not in got, sorted(got)
     assert f"Horde@{far}" in got and f"api:{HORDE}@{T0 + 12 * H}" in got
     # a game scan and a snapshot read as one series: rows and bands of the same shape
     g = got[f"Horde@{near}"]
+    cache = Path(BASE) / "reads.json"
+    _, seen = auctions.market_reads(auctions.settings(), cache)
+    assert seen["Horde"]["100"] == T0 + 19 * H and seen["Horde"]["300"] == far
+    with patch.object(scans, "archive", side_effect=AssertionError("read a previous batch")):
+        assert auctions.market_reads(auctions.settings(), cache)[1] == seen
     assert g["items"][100] == [(10, 1000.0, 4), (13, 1300.0, 3)] and g["bands"][2] == 7200
 
 
@@ -236,9 +239,9 @@ def check_reads():
     assert "history = { times = {  }" in later, later[later.find("history = {"):][:80]
     kept = later[later.find("reads = {"):later.find("history = {")]
     assert kept.count("] = 2") == 19, kept
-    # the counts are kept beside the records, one a record, none for a record no longer kept
-    counts = auctions.hist_counts(HORDE)
-    assert len(counts) == 19 and set(counts.values()) == {2}, counts
+    lua.execute(later)
+    assert lua.eval("WC.Market.Archived('Horde')[200]") == T0 + 19 * H
+    assert lua.eval("WC.Market.Archived('Alliance')[200]") is None
 
 
 def check_packed():
@@ -257,15 +260,8 @@ def check_packed():
         assert not decode.called and not auctions.scans()
         assert row.get("items")[100] == [(10, 1000, 4), (13, 1300, 3)]
         assert row["versions"] == {(200, ""): [(1, 800, 3)], (200, "1:2"): [(1, 900, 4)]}
-        evidence = []
-        item_availability.auction_witnesses(lambda i, _, why, t: evidence.append((int(i), t, why)))
-        assert {(i, t) for i, t, why in evidence if why == "Auction listing" and t == T0} == {(100, T0), (200, T0)}
         assert decode.call_count == 2
         assert sorted(reads) == sorted(Path(scans.MARKET).glob("*.lua"))
-    auctions.hist_record(HORDE, T0 + H, [(1, 7, "", 5, 100, "LONG")], [], H, [])
-    evidence = []
-    item_availability.auction_witnesses(lambda i, _, why, t: evidence.append((int(i), t)))
-    assert (7, T0) in evidence and (7, T0 + H) not in evidence
 
 
 def check_rates():

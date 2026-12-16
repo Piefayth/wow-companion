@@ -1,9 +1,7 @@
 """Guarded reload, pressure, cut isolation and spatial equivalence gates."""
 from pathlib import Path
-import json
-
 from wowsim.compendium import snapshot as plain
-from wowsim.compendium import OPEN, inputs, spatial_fixture, world
+from wowsim.compendium import OPEN, inputs, literal, spatial_fixture, world
 
 SEED = 71346
 TRUST = """
@@ -157,12 +155,6 @@ def budget(lua):
     """)
 
 
-def literal(v):
-    if isinstance(v, dict):
-        return "{" + ",".join(f"[{literal(k)}]={literal(x)}" for k,x in v.items()) + "}"
-    return json.dumps(v, ensure_ascii=False)
-
-
 def traversal():
     lua = world(SEED, ["x" * 16384], start=False)
     lua.execute("""
@@ -282,7 +274,7 @@ def warm(chunks):
         S.extentFor({e=S.entry("npc",7),map=7},p,"map")
         untilDone(function() return row.extent end)
         assert(row.base==base)
-        assert(X.forItem(200)[1].npc==8 and X.forQuest(5)[1].npc==2)
+        assert(S.observations(200).vendors[8] and X.forQuest(5)[1].npc==2)
         assert(X.forService("bank")[1].npc==2 and X.forMap(77)[1].npc==9)
         assert(S.checkpoint.read({npc=123},7,"123:7")==false)
         settle()

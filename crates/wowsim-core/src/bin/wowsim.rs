@@ -1,4 +1,5 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
+mod archive;
 use mlua::{Function, LuaSerdeExt};
 use serde_json::{Value as V, json};
 use std::{
@@ -249,6 +250,9 @@ fn main() -> Result<()> {
     let root = env::var_os("WOWSIM_ADDONS")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"));
+    if command == "harvest-archive" {
+        return archive::run(&root, args.collect());
+    }
     let sim = pack::load(&root)?;
     sim.lua
         .load(include_str!("../session.lua"))

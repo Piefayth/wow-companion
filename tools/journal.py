@@ -54,6 +54,7 @@ import game  # noqa: E402
 import itemdb  # noqa: E402
 import saves  # noqa: E402
 import scan_math  # noqa: E402
+import market  # noqa: E402
 import scans  # noqa: E402
 
 OPS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b,
@@ -156,7 +157,7 @@ def hours_or_time(h):
 # Scoring ---------------------------------------------------------------------
 
 def home_scans():
-    return sorted((s for s in scans.scans().values() if s["house"] == game.house()), key=lambda s: s["taken"])
+    return sorted((s for s in market.scans().values() if s["house"] == game.house()), key=lambda s: s["taken"])
 
 
 def settle(claim, made, by, scan_list, record):

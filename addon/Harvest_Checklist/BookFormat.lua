@@ -40,28 +40,61 @@ end
 -- Canonical inline loading dingo for Context B (single pending value inside a known layout).
 Fmt.PENDING = "…"
 
--- Page-scoped interest sets control arrival redraws. Game owns request lifetimes.
+-- Pages and cached sections record wanted IDs; per-ID arrival sequence numbers invalidate only awaited caches.
+local arrivedSeq = 0
+local arrivedAt = {}
 Fmt.wants = Fmt.wants or { items = {}, spells = {}, quests = {}, npcs = {} }
-Fmt.askedItems = Fmt.wants.items
-Fmt.askedQuests = Fmt.wants.quests
+local curWants = Fmt.wants
+Fmt.askedItems = curWants.items
+Fmt.askedQuests = curWants.quests
 function Fmt.want(kind, id)
 	if not id then return end
-	local set = Fmt.wants and Fmt.wants[kind]
+	local set = curWants[kind]
 	if set then set[id] = true end
 end
-function Fmt.getWants() return Fmt.wants end
+function Fmt.arrivalSeq() return arrivedSeq end
+function Fmt.arrived(kind, id)
+	arrivedSeq = arrivedSeq + 1
+	local a = arrivedAt[kind]
+	if not a then a = {}; arrivedAt[kind] = a end
+	a[id] = arrivedSeq
+end
+function Fmt.current(wants, since)
+	if arrivedSeq == since then return true end
+	for kind, a in pairs(arrivedAt) do
+		local set = wants[kind]
+		if set then
+			for id in pairs(set) do
+				if (a[id] or 0) > since then return false end
+			end
+		end
+	end
+	return true
+end
+function Fmt.include(wants)
+	for kind, set in pairs(wants) do
+		for id in pairs(set) do Fmt.want(kind, id) end
+	end
+end
+function Fmt.getWants() return curWants end
 function Fmt.clearAsked(kind, id)
 	if not id then return nil end
-	local set = Fmt.wants and Fmt.wants[kind]
+	local set = curWants[kind]
 	local had = set and set[id]
 	if had then set[id] = nil end
 	return had
 end
 function Fmt.setWants(w)
-	Fmt.wants = w or { items = {}, spells = {}, quests = {}, npcs = {} }
-	Fmt.askedItems = Fmt.wants.items
-	Fmt.askedQuests = Fmt.wants.quests
-	return Fmt.wants
+	curWants = w or { items = {}, spells = {}, quests = {}, npcs = {} }
+	Fmt.wants = curWants
+	Fmt.askedItems = curWants.items
+	Fmt.askedQuests = curWants.quests
+	return curWants
+end
+function Fmt.swapWants(w)
+	local prev = curWants
+	Fmt.setWants(w)
+	return prev
 end
 -- A cost, recipe or chat link can have a name without an icon.
 function Fmt.itemIcon(id)

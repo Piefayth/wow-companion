@@ -36,6 +36,7 @@ import os
 import sys
 import time
 from contextlib import nullcontext
+from functools import cache
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -56,7 +57,29 @@ from scan_math import (  # noqa: E402,F401
     levels,
     rows_of,
 )
-from scans import MARKET, now, scans  # noqa: E402
+from scans import AS_OF, MARKET, Scan, game_scans, now  # noqa: E402
+
+
+@cache
+def scans(since=0, until=AS_OF):
+    """Combine observations for research, keeping the latest per house within a minute."""
+    found = game_scans(since, until)
+    for sid, house, taken, bands, read in auctions.scans(since, until):
+        found[sid] = Scan(read, house, taken, bands)
+    return research_series(found)
+
+
+def research_series(found):
+    """Thin close observations only after the source observations have been identified."""
+    keep, latest = {}, {}
+    for sid, scan in sorted(found.items(), key=lambda kv: kv[1]["taken"]):
+        house = scan["house"]
+        previous = latest.get(house)
+        if previous and scan["taken"] - keep[previous]["taken"] <= 60:
+            del keep[previous]
+        keep[sid] = scan
+        latest[house] = sid
+    return keep
 
 
 def demand(house):

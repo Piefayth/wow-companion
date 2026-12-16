@@ -89,7 +89,7 @@ def fixture():
 
 
 def observed():
-    return pack.observations({"files": {"player file name": {}}, "creatures": {
+    return pack.observations({"playerCasts": {"19049": "2026-12-03"}, "files": {"player file name": {}}, "creatures": {
         "20": {"name": "private creature name", "spells": {"1": ["private spell name", 1, 2, 3],
               "4": ["private spell name", 2, 4, 0], "55": ["aura", 0, 0, 6], "8": ["zero", 0, 0, 0]}},
         "10": {"spells": {"1": ["name", 2, 3, 1], "55": ["aura", 0, 0, 8]}},
@@ -137,6 +137,7 @@ class SpellPacks(unittest.TestCase):
         self.assertEqual(mine["byNpc"][20], {1: [1, 2, 3], 4: [2, 4, 0], 55: [0, 0, 6]})
         self.assertEqual(mine["bySpell"], {1: [[10, 6], [20, 6]], 4: [[20, 6]], 55: [[10, 8], [20, 6]]})
         self.assertNotIn(30, mine["byNpc"])
+        self.assertEqual(mine["playerCasts"], {19049: "2026-12-03"})
         with self.assertRaises(ValueError):
             pack.observations({"creatures": {"1": {"spells": {"2": ["x", "3", 0, 0]}}}})
         with self.assertRaisesRegex(ValueError, "outside the checkout"):
@@ -187,7 +188,9 @@ class SpellPacks(unittest.TestCase):
                     assert(S.ItemsOf(1)[2] == 101 and S.OfItem(100)[2] == 2)
                     assert(S.TalentsOf(6)[1].rank == 2 and S.TalentsOf(3)[1].tree == 40)
                     local c = HarvestChecklist
-                    CompendiumProfessions.Recipes[6] = {"Hidden",nil,nil,"Trainer offered"}
+                    CompendiumProfessions.Recipes[6] = {"Hidden"}
+                    CompendiumProfessions.RecipeTrainers = CompendiumProfessions.RecipeTrainers or {}
+                    CompendiumProfessions.RecipeTrainers[6] = {1}
                     local function expect(result,ids)
                         assert(result.count==#ids,result.count)
                         local wanted={}
@@ -221,9 +224,9 @@ class SpellPacks(unittest.TestCase):
                 """)
                 lua.execute((ADDON / "Harvest_Checklist/Spells.lua").read_bytes())
                 lua.execute((ADDON / "Harvest_Checklist/Sources.lua").read_bytes())
-                lua.execute("assert(S == HarvestChecklist.Spells and S.Get(1).seen)")
+                lua.execute("assert(S == HarvestChecklist.Spells and S.Get(1).seen and S.PlayerCast(19049))")
                 lua.execute("CompendiumSpells.mine = nil; local seen = 0; S.Each(function(_,_,_,obs) if obs then seen = seen + 1 end end); assert(not S.Get(4) and seen == 0)")
-            pack.write_pack(local, pack.observations({"creatures": {}}), "new")
+            pack.write_pack(local, pack.observations({"creatures": {}, "playerCasts": {}}), "new")
             self.assertEqual(len(list(local.glob("*.lua"))), 1)
             load_pack(lua, local)
             lua.execute("CompendiumSpells.shipped = nil; local total = 0; S.Each(function() total = total + 1 end); assert(total == 0)")

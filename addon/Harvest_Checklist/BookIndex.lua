@@ -9,39 +9,39 @@ C.BookIndex = FX
 
 FX.SHOWN = 100 -- a search's rows made, in its order (findRows)
 
-local function newPersonal() return {byItem={},byMap={},byQuest={},services={},search={},rewards={}} end
+local function newPersonal() return {byMap={},byQuest={},services={},search={}} end
 FX.personal = FX.personal or newPersonal()
 if C.Kept then C.Kept("index", FX, "personal", newPersonal) end
 function FX.root() return FX.personal end
-function FX.hasPersonalItem(id) return FX.personal.byItem[id] ~= nil end
-function FX.pinItem(id, delta) C.Checkpoint.Pin(FX.personal.byItem, id, delta) end
+function FX.hasPersonalItem(id) return C.Checkpoint.Has(C.Journal("book").items, id) end
+function FX.pinItem(id, delta) C.Checkpoint.Pin(C.Journal("book").items, id, delta) end
 function FX.personalQuests() return FX.personal.byQuest end
-function FX.fileRewards(id, q)
-	local rewards = FX.personal.rewards
-	for _, h in pairs(q.handin) do
-		for _, list in ipairs({h.rewards or {}, h.choices or {}}) do
-			for item in pairs(list) do
-				local set = rewards[item] or {}
-				rewards[item], set[id] = set, true
-			end
+-- The spellbook can answer before the next journal record.
+function FX.knownBy(spell)
+	if R.SpellKnown(spell) then return "you" end
+	local other
+	for who, known in C.Checkpoint.Each(C.Journal("book").recipes or {}) do
+		C.Checkpoint.Pace()
+		if known[spell] then
+			if who == Fmt.me() then return "you" end
+			other = "another"
 		end
 	end
+	return other
 end
-function FX.hasReward(item) return next(FX.personal.rewards[item] or {}) ~= nil end
-function FX.rewardQuests(item) return FX.personal.rewards[item] end
-
+function FX.trainers(spell)
+	local shared = Src.Professions().RecipeTrainers
+	local personal = C.Journal("book").trainerSpells
+	return shared and shared[spell], personal and personal[spell]
+end
 function FX.recipeWitness(spell)
 	local book = C.Journal("book")
-	local recipes = C.Sources.Professions().Recipes
-	local baked = recipes and recipes[spell] and recipes[spell][4]
-	if baked then return baked end
-	if R.SpellKnown(spell) then return "Known by a player" end
-	if book.crafts and book.crafts[spell] then return "Cast by a player" end
-	for _, known in C.Checkpoint.Each(book.recipes or {}) do
-		C.Checkpoint.Pace()
-		if known[spell] then return "Known by a player" end
-	end
-	if book.trainerSpells and book.trainerSpells[spell] then return "Trainer offered" end
+	local shared, personal = FX.trainers(spell)
+	local known = FX.knownBy(spell)
+	local made = book.crafts and book.crafts[spell]
+	local cast = C.Spells.PlayerCast(spell)
+	local witness = known and "Known by a player" or (cast or made) and "Cast by a player" or (shared or personal) and "Trainer offered"
+	return witness, known, made ~= nil, cast
 end
 function FX.spellSeen(id)
 	return C.Spells.Observed(id) or FX.recipeWitness(id) ~= nil
@@ -61,14 +61,12 @@ end
 -- Resolve only the requested posting. Personal pages retain observation
 -- order. Wide-map projections and live edits join the same address set.
 local POSTINGS = 64
-local relations = {"byItem","byMap","byQuest","services"}
+local relations = {"byMap","byQuest","services"}
 local postings = {
-	byItem = setmetatable({},{__mode="v"}),
 	byMap = setmetatable({},{__mode="v"}),
 	byQuest = setmetatable({},{__mode="v"}),
 	services = setmetatable({},{__mode="v"}),
 }
-function FX.forItem(id) return postings.byItem[id] or FX.posting("byItem",id,C.Checkpoint.Pace) end
 function FX.forMap(id) return postings.byMap[id] or FX.posting("byMap",id,C.Checkpoint.Pace) end
 function FX.forQuest(id) return postings.byQuest[id] or FX.posting("byQuest",id,C.Checkpoint.Pace) end
 function FX.forService(kind) return postings.services[kind] or FX.posting("services",kind,C.Checkpoint.Pace) end
@@ -85,9 +83,7 @@ function FX.resetPostings()
 		FX.revisions[name] = {}
 		wipe(postings[name])
 	end
-	FX.itemRevision = FX.revisions.byItem
 end
-function FX.itemRev(id) return FX.itemRevision[id] end
 function FX.spellRev() return FX.spellRevision end
 local function invalidate(name,id)
 	local rev = FX.revisions[name]
@@ -164,11 +160,6 @@ end
 function FX.install(entry)
 	lookup = entry
 	FX.resetPostings()
-end
-local function eachItem(e,visit)
-	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then visit(w.item,e) end end
-	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then visit(w.item,e) end end
-	for id in pairs(e.gave or {}) do visit(id,e) end
 end
 function FX.projectMaps(e)
 	for map in pairs(e.maps) do
@@ -304,13 +295,7 @@ function FX.zoneCounts(entryOf)
 	return zc
 end
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
-function FX.mark(e, fromRecord, previous)
-	if fromRecord then
-		local affected = {}
-		for _,row in ipairs(previous or {}) do if row.item then affected[row.item]=true end end
-		eachItem(e,function(id) affected[id]=true end)
-		for id in pairs(affected) do invalidate("byItem",id) end
-	end
+function FX.mark(e)
 	FX.recount(e)
 	FX.ans[e] = nil
 	local key = keyOf(e)
@@ -368,11 +353,10 @@ function FX.project(e)
 		end
 		tail[#tail+1] = key
 		pages[id] = tail
-		if C.Ready() and name~="byItem" then invalidate(name,id) end
+		if C.Ready() then invalidate(name,id) end
 	end
 	for m in pairs(e.maps) do post("byMap",m) end
 	if B.Holds(e,"trainer") then post("services","trainer") end
-	eachItem(e,function(id) post("byItem",id) end)
 	for _,t in ipairs({e.offers,e.handins}) do
 		for id in pairs(t) do post("byQuest",id) end
 	end
@@ -449,123 +433,95 @@ function FX.markNpcChanged(e)
 		return true
 	end
 end
-local function isPlaceholderItem(ent, id)
-	if not ent or not ent.texts or #ent.texts ~= 1 then return false end
-	return ent.texts[1].text == ("Item " .. id)
+FX.waitIndexItems = FX.waitIndexItems or {}
+FX.marketOnly = FX.marketOnly or {}
+local function liveName(id)
+	local name = R.ItemName(id)
+	FX.waitIndexItems[id] = not name or nil
+	if not name then R.LoadItem(id) end
+	return name
 end
 local function indexItemInto(ix, id)
 	if type(id) ~= "number" or id <= 0 then return false end
 	local key = "item:" .. id
-	local existing = ix.entries[key]
-	if existing and not isPlaceholderItem(existing, id) then return false end
-	local name = R.ItemName(id)
-	if not name then
-		FX.waitIndexItems = FX.waitIndexItems or {}
-		FX.waitIndexItems[id] = true
-		return false
-	end
-	if FX.waitIndexItems then FX.waitIndexItems[id] = nil end
-	C.Find.Set(ix, key, { name = { name } })
-	return true
+	if ix.entries[key] and not FX.waitIndexItems[id] then return false end
+	local name = Src.ItemName(id) or liveName(id)
+	C.Find.Set(ix, key, { name = { name or "Item " .. id } })
+	return name ~= nil
 end
-local function indexRecipeInto(ix, spell)
-	if type(spell) ~= "number" or spell <= 0 then return false end
-	local key = "recipe:" .. spell
-	if ix.entries[key] then return false end
-	local recipes = C.Sources.Professions().Recipes
-	local r = recipes and recipes[spell]
-	if not (r and r[1]) then return false end
-	C.Find.Set(ix, key, { name = { r[1] } })
-	return true
-end
-function FX.indexRecord(rec)
-	local ix = FX.namesDone and FX.ix
-	local function addItem(id)
-		if type(id) ~= "number" or id <= 0 then return end
-		if ix then
-			indexItemInto(ix, id)
-		else
+function FX.indexItems(items)
+	for id in pairs(items) do
+		FX.marketOnly[id] = nil
+		if FX.namesDone then
+			indexItemInto(FX.ix, id)
+		elseif FX.namesJob then
 			FX.pendingItems = FX.pendingItems or {}
 			FX.pendingItems[id] = true
+			FX.syncPending = true
 		end
-	end
-	local function addRecipe(spell)
-		if type(spell) ~= "number" or spell <= 0 then return end
-		if ix then
-			indexRecipeInto(ix, spell)
-		else
-			FX.pendingRecipes = FX.pendingRecipes or {}
-			FX.pendingRecipes[spell] = true
-		end
-	end
-	local function addItemList(list)
-		if type(list) == "table" then
-			if #list > 0 then
-				for _, it in ipairs(list) do addItem(type(it) == "table" and (it.id or it.item) or it) end
-			else
-				for k, v in pairs(list) do
-					if type(k) == "number" then addItem(k)
-					elseif type(v) == "table" then addItem(v.id or v.item)
-					elseif type(v) == "number" then addItem(v) end
-				end
-			end
-		elseif type(list) == "string" then
-			for part in list:gmatch("[^,]+") do
-				addItem(tonumber(part:match("^(%d+)")))
-			end
-		end
-	end
-	addItemList(rec.items)
-	addItemList(rec.rewards)
-	addItemList(rec.choices)
-	if type(rec.rows) == "table" then
-		for _, r in ipairs(rec.rows) do
-			if type(r) == "table" then
-				addItem(r.id or r.item)
-				addRecipe(r.spell)
-			end
-		end
-	end
-	if rec.spell then addRecipe(rec.spell) end
-	if rec.item then addItem(rec.item) end
-	if type(rec.list) == "table" then
-		for _, spell in ipairs(rec.list) do addRecipe(spell) end
 	end
 end
 function FX.indexItemArrived(id)
-	if not (FX.waitIndexItems and FX.waitIndexItems[id]) then return false end
-	FX.waitIndexItems[id] = nil
+	if not FX.waitIndexItems[id] then return false end
 	if FX.namesDone and FX.ix then
 		return indexItemInto(FX.ix, id)
 	else
 		FX.pendingItems = FX.pendingItems or {}
 		FX.pendingItems[id] = true
+		FX.syncPending = true
 	end
 	return false
 end
 function FX.syncSpells()
 	FX.spellRevision = (FX.spellRevision or 0)+1
-	if FX.namesJob or FX.namesDone then FX.pendingSpells = true end
+	if FX.namesJob or FX.namesDone then
+		FX.pendingSpells = true
+		FX.syncPending = true
+	end
+end
+function FX.syncMarket()
+	if FX.namesJob or FX.namesDone then
+		FX.pendingMarket = true
+		if FX.namesDone then FX.syncPending = true end
+	end
+end
+-- A scan may retire a listing. Only remove names supplied exclusively by the market.
+local function marketItems(ix, pace, ids)
+	local listed = Src.ListedItems(pace)
+	for id in pairs(FX.marketOnly) do
+		if not listed[id] then
+			FX.marketOnly[id], FX.waitIndexItems[id] = nil, nil
+			C.Find.Remove(ix, "item:" .. id)
+		end
+		pace()
+	end
+	for id in pairs(listed) do
+		if not (ids and ids[id] or ix.entries["item:" .. id] or FX.pendingItems and FX.pendingItems[id]) then
+			FX.marketOnly[id] = true
+		end
+		if ids then
+			ids[id] = "witnessed"
+		else
+			indexItemInto(ix, id)
+		end
+		pace()
+	end
 end
 local function hasPendingSync()
-	return FX.pendingItems or FX.pendingRecipes or FX.pendingSpells
+	return FX.pendingItems or FX.pendingSpells or FX.namesDone and FX.pendingMarket
 end
 local function runPendingSync(pace)
 	local ix = FX.ix
 	if not ix then return true end
+	if FX.namesDone and FX.pendingMarket then
+		FX.pendingMarket = nil
+		marketItems(ix, pace)
+	end
 	if FX.pendingItems then
 		local items = FX.pendingItems
 		FX.pendingItems = nil
 		for id in pairs(items) do
 			indexItemInto(ix, id)
-			pace()
-		end
-	end
-	if FX.pendingRecipes then
-		local recipes = FX.pendingRecipes
-		FX.pendingRecipes = nil
-		for spell in pairs(recipes) do
-			indexRecipeInto(ix, spell)
 			pace()
 		end
 	end
@@ -598,10 +554,15 @@ function FX.work(spent, pace, claimsDone)
 			FX.namesJob = coroutine.create(function()
 				local ix = FX.ix
 				local ids = C.Claims.ItemIds(pace)
-				for id in C.Checkpoint.Keys(FX.personal.byItem) do
-					if type(id)=="number" then ids[id] = true end
+				local loot = Src.Loot()
+				if loot and loot.EachItem then
+					loot.EachItem(function(id) ids[id] = "witnessed" end, pace)
+				end
+				for id in C.Checkpoint.Keys(C.Journal("book").items) do
+					if type(id)=="number" then ids[id] = "witnessed" end
 					pace()
 				end
+				marketItems(ix, pace, ids)
 				local total = 0
 				local recipes = C.Sources.Professions().Recipes or {}
 				for _ in pairs(ids) do total = total + 1 end
@@ -611,7 +572,7 @@ function FX.work(spent, pace, claimsDone)
 				end
 				FX.namesTotal = total
 				local function step() FX.namesAt = (FX.namesAt or 0) + 1 end
-				C.Find.Catalogue(ids, recipes, C.Sources.ItemNames(), pace, FX.recipeWitness, ix, step)
+				C.Find.Catalogue(ids, recipes, Src.ItemNames(), pace, FX.recipeWitness, ix, step, liveName)
 				for _,kind in ipairs({"npc","object"}) do
 					for id in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do
 						local e = lookup(kind,id)
@@ -634,19 +595,22 @@ function FX.work(spent, pace, claimsDone)
 		end
 		if not ix then return end
 		FX.namesDone, FX.namesJob = true, nil
+		if FX.pendingMarket then FX.syncPending = true end
 		if WC.StartupMark then WC.StartupMark("Item and recipe index ready") end
 		-- Publish the complete index and repaint in a fresh frame.
 		return "frame"
 	end
-	if not spent() and (FX.syncJob or hasPendingSync()) then
+	if not spent() and (FX.syncJob or FX.syncPending) then
 		FX.syncJob = FX.syncJob or coroutine.create(function() return runPendingSync(pace) end)
 		local ok, done = coroutine.resume(FX.syncJob)
 		if not ok then
 			FX.syncJob = nil
+			FX.syncPending = hasPendingSync() and true or nil
 			C.NoteJobError("sync: " .. tostring(done))
 			WC.Problem("Compendium calculation failed (sync): " .. tostring(done))
 		elseif done then
 			FX.syncJob = nil
+			FX.syncPending = hasPendingSync() and true or nil
 		end
 	end
 	local start = not FX.built and debugprofilestop()
@@ -685,14 +649,15 @@ function FX.indexProgress()
 end
 function FX.indexIdle()
 	return (not FX.searching() or FX.namesDone) and FX.qh > FX.qt
-		and not (FX.syncJob or FX.pendingItems or FX.pendingRecipes or FX.pendingSpells)
+		and not (FX.syncJob or hasPendingSync())
 end
 function FX.needsWork()
-	return not FX.built or FX.qh <= FX.qt or FX.pendingItems ~= nil or FX.pendingRecipes ~= nil or FX.pendingSpells ~= nil
+	return not FX.built or FX.qh <= FX.qt or FX.syncPending
 end
 function FX.resetForClaims(rebuild, schedule)
 	if rebuild then
 		FX.ix = C.Find.New()
+		FX.waitIndexItems, FX.marketOnly, FX.pendingMarket, FX.syncJob, FX.syncPending = {}, {}, nil, nil, nil
 		FX.subscribe(schedule)
 		for s in pairs(FX.searches) do
 			local text = s.want
