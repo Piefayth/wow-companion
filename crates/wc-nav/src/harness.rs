@@ -257,6 +257,14 @@ function debugprofilestop() Clock = Clock + 1 return Clock end
 -- RunJobs' own, each job's turn a slice; nothing outside it
 SliceStart, SliceMs = nil, nil
 function WC.Slice() if SliceStart then return SliceStart, SliceMs, SliceStart end end
+-- one job's turn as the runner gives it, a slice of its own until stop -> whether the job is done
+function Serve(j, stop)
+    SliceStart, SliceMs = Clock, stop - Clock
+    local ok, done = pcall(j, stop)
+    SliceStart = nil
+    if not ok then error(done, 0) end
+    return done
+end
 Jobs, CombatJobs = {}, {}
 function WC.Background(job, _, _, combat)
     CombatJobs[job] = combat and true or nil
@@ -269,11 +277,7 @@ function RunJobs(slice)
         local j = table.remove(Jobs, 1)
         if Fight and not CombatJobs[j] then paused[#paused + 1] = j
         else
-            SliceStart, SliceMs = debugprofilestop(), slice or 1e9
-            local ok, done = pcall(j, SliceStart + SliceMs)
-            SliceStart = nil
-            if not ok then error(done, 0) end
-            if not done then Jobs[#Jobs + 1] = j end
+            if not Serve(j, Clock + (slice or 1e9)) then Jobs[#Jobs + 1] = j end
         end
     end
     for _, j in ipairs(paused) do Jobs[#Jobs + 1] = j end

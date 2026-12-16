@@ -312,7 +312,7 @@ def challenges(lua):
         end
         PROVIDED.aim(3000,0,0,"better endpoint")
         ARROW_FRAME:OnUpdate()
-        local firstJob=table.remove(Jobs,1); assert(firstJob(1e10))
+        local firstJob=table.remove(Jobs,1); assert(Serve(firstJob,1e10))
         ARROW_FRAME:OnUpdate()
         assert(words("0 yd, to mapped edge"),"provisional edge finalized before the plan ended")
         frames()
@@ -878,7 +878,8 @@ def walking_cost():
             if a.way and a.way.hx and not (a.search or a.continue or a.replan or a.footing or a.paint) then break end
             frame()
         end
-        assert(a.way and a.way.hx and not a.replan, "never followed from leg 11")
+        assert(a.way and a.way.hx and not a.replan, ("never followed from leg 11: %s, %s, at p%s off %s"):format(
+            tostring(a.none), tostring(a.why), tostring(a.at and a.at.p), tostring(a.at and a.at.off)))
         collectgarbage()
         local mem0 = collectgarbage("count")
         local blank = 0
@@ -1355,7 +1356,7 @@ def main():
     step()
     step()  # not carried now: a way wanted from here
     G.RunJobs()
-    old(1e9)
+    G.Serve(old, 1e9)
     step()
     if flight() or not straight():
         problems.append("9 an older plan's way taken over the newer: %s" % words.text)
@@ -1793,7 +1794,7 @@ def challenge_costs():
                 ARROW_FRAME:OnUpdate(1/60)
                 local j = table.remove(Jobs, 1)
                 assert(j, "candidate never prepared its flight track")
-                if not j(Clock + 1) then Jobs[#Jobs + 1] = j end
+                if not Serve(j, Clock + 1) then Jobs[#Jobs + 1] = j end
             until preparing
             Player.north = 700
             tick() tick()
@@ -1860,7 +1861,7 @@ def pending_pairs():
                 ARROW_FRAME:OnUpdate(1/60)
                 local j = table.remove(Jobs, 1)
                 assert(j, "challenger never prepared its flight track")
-                if not j(Clock + 1) then Jobs[#Jobs + 1] = j end
+                if not Serve(j, Clock + 1) then Jobs[#Jobs + 1] = j end
             until preparing
             assert(a.search and not a.pending, "challenger prepared in one slice")
             Player.north = 11
