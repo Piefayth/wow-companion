@@ -388,8 +388,7 @@ pub fn listen(
     let mut holding = false;
     // the buttons held at the last read, to see one going down
     let mut was_down: Vec<pad::Button> = Vec::new();
-    // the conversation the press is for (`Keys::pick`); None is the main one
-    let mut picker = Roster::read(&wow_companion_settings::Settings::default()).pick(None);
+    let mut picker = Picker::start(None);
     let mut blocked = false;
     let mut pad_used = false;
     let mut failed = false;
@@ -402,7 +401,10 @@ pub fn listen(
     let mut retry_mic = Instant::now();
     let mut healed_at: Option<Instant> = None;
     let mut worker_restarts = std::collections::VecDeque::<Instant>::new();
+    // Drain queued HID reports immediately. Every other path waits before polling again.
+    let mut changed = true;
     loop {
+        if !changed { thread::sleep(POLL); }
         // One admitted generation at a time. A timeout retires every queued
         // clip on that process, so later requests cannot pile up behind it.
         while !failed {
@@ -593,7 +595,7 @@ pub fn listen(
                 controller = Some(opened);
             }
         }
-        let changed = match controller.as_mut().map(Pad::refresh) {
+        changed = match controller.as_mut().map(Pad::refresh) {
             Some(Err(err)) => {
                 let _ = heard(Event::Log(format!("controller lost ({err})")));
                 controller = None;
@@ -643,7 +645,6 @@ pub fn listen(
             }
             end_press(&mut heard);
             blocked = true;
-            thread::sleep(POLL);
             continue;
         }
         if ALERT.swap(false, Ordering::SeqCst) && rumbles {
@@ -660,20 +661,14 @@ pub fn listen(
             let _ = heard(Event::Notice("Speech queue full. Wait for a result and press again.".into()));
         }
         let held = talking && !blocked;
-        let (Some(engine), Some(mic)) = (&engine, &microphone) else {
-            if !changed { thread::sleep(POLL); }
-            continue;
-        };
+        let (Some(engine), Some(mic)) = (&engine, &microphone) else { continue };
 
         match (held, holding) {
             (true, false) => {
                 pressed_at = Instant::now();
-                let Some(selected) = Picker::start(pick) else {
-                    blocked = true;
-                    heard(Event::Notice("Conversations are being saved. Release and try again.".into()))?;
-                    continue;
-                };
-                picker = selected;
+                HOLDING.store(true, Ordering::SeqCst);
+                picker = Picker::start(pick);
+                heard(Event::Press(Some((picker.slot, pressed_at))))?;
                 pad_used = keys.talk.as_ref().is_some_and(|t| t.presses.iter().any(|b| matches!(b, pad::Button::Pad(_))));
                 mic.start();
                 failed = !engine.start(mic.rate);
@@ -741,8 +736,9 @@ pub fn listen(
             }
             (true, true) => {
                 if let Some(key) = pick {
-                    if picker.press(key) && rumbles {
-                        rumble(&[(0, PULSE_SOFT, PULSE_SOFT), (32, 0, 0)]);
+                    if picker.press(key) {
+                        heard(Event::Press(Some((picker.slot, pressed_at))))?;
+                        if rumbles { rumble(&[(0, PULSE_SOFT, PULSE_SOFT), (32, 0, 0)]); }
                     }
                 }
                 failed = !engine.feed(mic);
@@ -754,14 +750,10 @@ pub fn listen(
             }
             _ => {}
         }
-        if held && (!holding || pick.is_some()) {
-            heard(Event::Press(Some((picker.slot, pressed_at))))?;
-        }
         holding = held;
         if held {
             if pick.is_some() && down.iter().any(|b| matches!(b, pad::Button::Pad(_))) { pad_used = true; }
         } else { end_press(&mut heard); }
-        if !changed { thread::sleep(POLL); }
     }
 }
 

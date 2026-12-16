@@ -610,8 +610,10 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
 /// Save conversation settings immediately. Voice changes are acknowledged by the voice loop.
 pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
     let value = value.trim();
-    if key.starts_with("tab_") || key.starts_with("name_") || key.starts_with("dev_load_") || key.starts_with("agent_") {
-        let saved = Roster::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
+    let tab = key.starts_with("tab_");
+    if tab || key.starts_with("name_") || key.starts_with("dev_load_") || key.starts_with("agent_") {
+        let save = || Settings::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
+        let saved = if tab { crate::ledger::edit_roster(save) } else { save().map(drop) };
         return Some(match saved {
             Ok(_) => {
                 println!("  settings page: {key} = {value:?}");

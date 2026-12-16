@@ -934,8 +934,18 @@ pub(crate) fn fail(lead: u64, quota: bool) -> io::Result<Option<Line>> {
     }))
 }
 
+// An archive's busy check and commit must be indivisible to admission.
+// Neither the ledger nor the pad snapshot is locked during the settings write.
+static ADMISSION: Mutex<()> = Mutex::new(());
+
+pub(crate) fn edit_roster(save: impl FnOnce() -> io::Result<wow_companion_settings::Settings>) -> io::Result<()> {
+    let _admission = ADMISSION.lock().unwrap_or_else(|p| p.into_inner());
+    wow_companion_voice::Roster::update(save)
+}
+
 pub(crate) fn submit(submission: Submission, slot: &str, from: jobs::Sender, words: &str) -> io::Result<u64> {
     let destination = session::destination();
+    let _admission = ADMISSION.lock().unwrap_or_else(|p| p.into_inner());
     with_store(|store| {
         let request = if store.book.account.is_none() || destination.as_ref().is_some_and(|key| key.account != store.book.account) {
             Err(io::Error::other("save Link with /reload before submitting requests"))
@@ -1093,6 +1103,48 @@ mod tests {
 
     fn held(lines: &[(&str, u64)], ended: &[u64]) -> Held {
         Held { lines: Some(lines.iter().map(|(slot, n)| (slot.to_string(), *n)).collect()), ended: ended.to_vec() }
+    }
+
+    #[test]
+    fn speech_during_an_archive_is_checked_against_the_committed_roster() {
+        use wow_companion_settings::Settings;
+        use std::time::Instant;
+
+        let root = env::temp_dir().join(format!("wc-admission-{}", std::process::id()));
+        if env::var_os("WC_ARCHIVE_PROFILE").is_none() {
+            let output = std::process::Command::new(env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env("LOCALAPPDATA", &root).env("WC_ARCHIVE_PROFILE", &root).output().unwrap();
+            fs::remove_dir_all(root).unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            return
+        }
+        assert_eq!(env::var_os("LOCALAPPDATA"), env::var_os("WC_ARCHIVE_PROFILE"));
+        let outlet = Outlet { retire: |_,_,_| {}, changed: || {}, post: |_,_| {}, numbered: |_, _| {} };
+        open(&session::Session::default(), true, &[], &Default::default(), outlet).unwrap();
+        let slot = Slot::conversation("l2").unwrap();
+        let record = || {
+            let at = Instant::now();
+            let (job, ..) = jobs::released(slot, at, at);
+            assert_eq!(jobs::words(job, slot.key(), "hello"), Some((job, true)));
+            job
+        };
+        let mut speech = None;
+        edit_roster(|| Settings::update(|file| {
+            assert!(!busy(slot.key()));
+            assert!(LEDGER.try_lock().is_ok());
+            assert!(ADMISSION.try_lock().is_err(), "admission raced the archive");
+            file.set("conversations", "main -l2");
+            let id = record();
+            speech = Some(std::thread::spawn(move || submit(Submission::Voice(id), "l2", jobs::Sender::Player, "hello")));
+            Ok(())
+        })).unwrap();
+        assert!(speech.unwrap().join().unwrap().is_err());
+        assert!(!busy("l2"));
+        edit_roster(|| Settings::update(|file| { file.set("conversations", "main l2"); Ok(()) })).unwrap();
+        let id = record();
+        assert_eq!(submit(Submission::Voice(id), "l2", jobs::Sender::Player, "hello").unwrap(), id);
+        assert!(busy("l2"));
     }
 
     #[test]

@@ -66,14 +66,12 @@ impl Roster {
 
     pub fn publish(self) { *CURRENT.lock().unwrap() = self; }
 
-    /// Exclude a new selection while an archive checks for speech and commits.
-    pub fn update(edit: impl FnOnce(&mut Settings) -> std::io::Result<()>) -> std::io::Result<()> {
-        let mut current = CURRENT.lock().unwrap();
-        *current = Self::read(&Settings::update(edit)?);
+    pub fn update(save: impl FnOnce() -> std::io::Result<Settings>) -> std::io::Result<()> {
+        Self::read(&save()?).publish();
         Ok(())
     }
 
-    pub(super) fn pick(self, chord: Option<&str>) -> Picker {
+    fn pick(self, chord: Option<&str>) -> Picker {
         let mut pick = Picker { roster: self, slot: Slot::MAIN, browsing: false };
         if let Some(key) = chord { pick.press(key); }
         pick
@@ -89,10 +87,9 @@ pub(super) struct Picker {
 }
 
 impl Picker {
-    pub fn start(chord: Option<&str>) -> Option<Self> {
-        let roster = CURRENT.try_lock().ok()?;
-        super::HOLDING.store(true, std::sync::atomic::Ordering::SeqCst);
-        Some(roster.clone().pick(chord))
+    pub fn start(chord: Option<&str>) -> Self {
+        let roster = CURRENT.lock().unwrap().clone();
+        roster.pick(chord)
     }
 
     // First shoulder jumps to its pin. Repeat to browse, then either shoulder
@@ -119,9 +116,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selecting_during_an_archive_never_waits_or_uses_a_stale_destination() {
-        let _editing = CURRENT.lock().unwrap();
-        assert!(Picker::start(None).is_none());
+    fn presses_use_the_last_commit_during_a_save() {
+        let mut file = Settings::default();
+        file.set("conversations", "main -l2");
+        let mut before = Vec::new();
+        Roster::update(|| {
+            for chord in [None, Some("say"), Some("l2")] {
+                before.push(Picker::start(chord).slot);
+            }
+            Ok(file)
+        }).unwrap();
+        let after = Picker::start(Some("l2")).slot;
+        assert!(Roster::update(|| Err(std::io::Error::other("save failed"))).is_err());
+        assert_eq!(Picker::start(Some("l2")).slot, after);
+        Roster::read(&Settings::default()).publish();
+        assert_eq!(before, [Slot::MAIN, Slot::DICTATION, Slot::conversation("l2").unwrap()]);
+        assert_eq!(after, Slot::MAIN);
     }
 
     #[test]
