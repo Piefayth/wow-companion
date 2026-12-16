@@ -12,8 +12,7 @@ every sample set in §3.2:
      Compendium_Spells): every sampled entity of every kind, faction census,
      nav.nearest work budget, Search, Pages, and src/mcp/live/place.lua.
   3. Read-only copy of the player's saves (via tools/saves.py, never writing
-     to player/ or WTF/), with a content-hash-cached WoWSim checkpoint in
-     target/compendium-characterization/ so warm runs restore in ~1 ms.
+     to player/ or WTF/). Keep its checkpoint and golden outside the checkout.
 
 Run normally to assert against tools/compendium_characterization_golden.json.
 Pass --record only when deliberately updating golden expectations for a
@@ -50,7 +49,7 @@ from wowsim.compendium import (  # noqa: E402
 )
 
 GOLDEN_PATH = TOOLS / "compendium_characterization_golden.json"
-CACHE_DIR = ROOT / "target" / "compendium-characterization"
+CACHE_DIR = Path(tempfile.gettempdir()) / "compendium-characterization"
 
 # All 15 FX.PICKS + 8 extra services from design.md §3.1
 ALL_PICKS = [
@@ -1664,7 +1663,7 @@ def run_player_saves_suite(record: bool = False) -> dict[str, Any] | None:
         assert actual["census"]["npcs"] > 0, "expected personal NPCs in player saves"
         assert len(actual["search"]) == 25, "expected 25-query search corpus"
 
-        # Content-hashed local golden for player saves (private, kept under target/, never committed)
+        # The private golden follows the exact save snapshot.
         saves_golden_path = CACHE_DIR / f"saves-golden-v1-{save_hash}.json"
         if record:
             saves_golden_path.unlink(missing_ok=True)
