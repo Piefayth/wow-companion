@@ -85,9 +85,9 @@ function FX.resetPostings()
 	end
 end
 function FX.spellRev() return FX.spellRevision end
+function FX.mapRevision(id) return FX.revisions.byMap[id] or FX.revisions.byMap end
 local function invalidate(name,id)
-	local rev = FX.revisions[name]
-	rev[id] = (rev[id] or 0)+1
+	FX.revisions[name][id] = {}
 	postings[name][id] = nil
 end
 local lookup
@@ -785,6 +785,9 @@ FX.PICKS = {
 	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food" },
 }
 FX.DEFAULT_PICKS = { "vendor", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
+local picks = {}
+for _, p in ipairs(FX.PICKS) do picks[p.key] = p end
+function FX.pick(k) return picks[k] end
 function FX.HomePicks()
 	local saved = HarvestChecklistDB and HarvestChecklistDB.homePicks
 	local keys = (type(saved) == "table" and #saved == #FX.DEFAULT_PICKS) and saved or FX.DEFAULT_PICKS
@@ -859,6 +862,13 @@ function FX.answers(e, p)
 end
 -- QuestieDB Forever npcFlags. Missing bits give no evidence against a service.
 local FLAGS = {vendor=4, flight=8, trainer=16, inn=128, bank=256, auction=4096, stable=8192, repair=16384}
+function FX.serviceMask(wanted)
+	local mask = 0
+	for _, p in ipairs(wanted) do
+		mask = bit.bor(mask, p.riding and FLAGS.trainer or FLAGS[p.key] or 0)
+	end
+	return mask
+end
 function FX.serviceHints(e,b)
 	local out = {}
 	if not (b and b.npcFlags) then return out end
@@ -876,17 +886,22 @@ function FX.serviceHints(e,b)
 	end
 	return out
 end
--- Keep an inverted index for nearest-service lookups. Recheck candidates on read.
+-- Only riding can be identified from a title alone. All other answers
+-- require a vendor, a trainer, or evidence of an offered window.
 FX.ans = FX.ans or setmetatable({},{__mode="k"})
-function FX.answersOf(e)
+function FX.answersOf(e, wanted)
 	local a = FX.ans[e]
 	if a then return a end
 	a = {}
-	for _,p in ipairs(FX.PICKS) do
-		local answer = FX.answers(e,p)
-		if answer~="no" then a[p.key]=answer end
+	local evidence = e.vendor or e.trainer ~= nil or next(e.windows) or e.gossip and next(e.gossip)
+		or e.claims and next(e.claims.windows)
+	for _,p in ipairs(wanted or FX.PICKS) do
+		if evidence or p.riding then
+			local answer = FX.answers(e,p)
+			if answer~="no" then a[p.key]=answer end
+		end
 	end
-	FX.ans[e] = a
+	if not wanted then FX.ans[e] = a end
 	return a
 end
 -- What verifies need p on an unverified NPC ("Open its shop", "Talk to it").
@@ -912,12 +927,6 @@ function FX.why(e, hit)
 	return words
 end
 
--- the quick pick of key k (FX.PICKS')
-function FX.pick(k)
-	for _, p in ipairs(FX.PICKS) do
-		if p.key == k then return p end
-	end
-end
 -- A trainer's kind (C_Trainer.GetTrainerType: 2 a profession trainer's): ours as a record said it,
 -- else others'; nil when neither says
 function FX.trainerKind(e)

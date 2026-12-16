@@ -411,11 +411,68 @@ function List.professionTrainers(ent, line)
 	return grouped(items, o, PICK_GROUPS), not Store.known()
 end
 
+-- Keep one map's candidates, including the entries that own their solved
+-- claims. Position changes only affect the ranking of those candidates.
+local services
+local function include(s, e)
+	local id = e.npc
+	s.entities[e] = B.EntityRev(id and "npc" or "object", id or e.object)
+	s.claims[e] = e.claims
+	if id then s.evidence[id] = C.Places.EvidenceRev(s.facts, id, s.map) end
+end
+local function current(s, map)
+	if not s or s.map ~= map or s.gen ~= B.Gen() or s.pack ~= C.Claims.Generation()
+		or s.facts ~= C.Facts() or s.names ~= C.NpcChangeRevision() or s.members ~= FX.mapRevision(map)
+		or s.geometry ~= C.Map(map) or s.faction ~= R.PlayerFaction() or not Store.mapsReady() then return false end
+	for e, rev in pairs(s.entities) do
+		if rev ~= B.EntityRev(e.npc and "npc" or "object", e.npc or e.object) or s.claims[e] ~= e.claims then return false end
+	end
+	for id, rev in pairs(s.evidence) do
+		if rev ~= C.Places.EvidenceRev(s.facts, id, map) then return false end
+	end
+	return true
+end
+local function samePicks(a,b)
+	if #a ~= #b then return false end
+	for i,p in ipairs(a) do if b[i] ~= p then return false end end
+	return true
+end
+local function candidates(map, picks)
+	if services and samePicks(services.picks,picks) and current(services, map) then return services end
+	local s = {map=map, gen=B.Gen(), pack=C.Claims.Generation(), facts=C.Facts(), names=C.NpcChangeRevision(),
+		members=FX.mapRevision(map), faction=R.PlayerFaction(), geometry=C.Map(map), entries=FX.forMap(map) or {},
+		entities={}, evidence={}, claims={}, hints={}, picks=picks, givers={}}
+	for _, e in ipairs(s.entries) do
+		include(s, e)
+		if B.QuestsAt(e) and B.Holds(e, "all") then s.givers[#s.givers+1] = e end
+		C.Checkpoint.Pace()
+	end
+	local ref = s.pack.reference
+	local mask = FX.serviceMask(picks)
+	C.Claims.Postings(ref and ref.byMap[map], function(kind, id)
+		if kind ~= "npc" then return end
+		local b = C.Claims.BaselineService(id, mask)
+		if not (b and b.points[map]) then return end
+		local e = Store.entry("npc", id)
+		if not e then return end
+		include(s, e)
+		if Fmt.otherSide(Fmt.npcSide(e)) then return end
+		local hints = FX.serviceHints(e, b)
+		if next(hints) then
+			s.hints[#s.hints+1] = {e=e, keys=hints, place=Store.reference(map, b.points[map])}
+		end
+	end, C.Checkpoint.Pace)
+	services = s
+	return s
+end
+
 -- Home and Services recommend usable stops. Both factions remain browsable.
-function List.nearestAll(entries)
+function List.nearestAll(entries, picks)
 	local pmap, x, y = player()
+	picks = picks or FX.PICKS
+	local s = not entries and pmap and candidates(pmap, picks)
 	local by = {}
-	for _,p in ipairs(FX.PICKS) do
+	for _,p in ipairs(picks) do
 		by[p.key] = {here=0,all=0,unchecked=0}
 	end
 	local function note(r, slot, e, d, available)
@@ -434,59 +491,43 @@ function List.nearestAll(entries)
 		local placed, solved, finding
 		for key, a in pairs(membership) do
 			local r = by[key]
-			local k = a=="yes" and "all" or "unchecked"
-			r[k] = r[k]+1
-			if here then
-				if a == "yes" then r.here = r.here + 1 end
-				if not solved then
-					solved = true
-					placed, finding = Store.placeOf(e,pmap)
+			if r then
+				local k = a=="yes" and "all" or "unchecked"
+				r[k] = r[k]+1
+				if here then
+					if a == "yes" then r.here = r.here + 1 end
+					if not solved then
+						solved = true
+						placed, finding = Store.placeOf(e,pmap)
+					end
+					local available = Store.forService(e,pmap,placed,key)
+					local d = available and not available.reference and distance(available)
+					if finding and not placed then r.finding = true end
+					note(r, a == "yes" and "best" or "near", e, d, available)
 				end
-				local available = Store.forService(e,pmap,placed,key)
-				local d = available and not available.reference and distance(available)
-				-- Only truly unsolved places count as finding; stale refreshes keep their solved distance.
-				if finding and not placed then r.finding = true end
-				note(r, a == "yes" and "best" or "near", e, d, available)
 			end
 		end
 	end
-	for _, e in ipairs(entries or FX.forMap(pmap) or {}) do
-		local membership = FX.answersOf(e)
+	for _, e in ipairs(entries or s and s.entries or {}) do
+		local membership = FX.answersOf(e, picks)
 		if next(membership) and not Fmt.otherSide(Fmt.npcSide(e)) then tally(e,membership) end
+		C.Checkpoint.Pace()
 	end
-	-- Baseline reference services fill any unverified nearest slot on the current map
-	-- so NPCs like unvisited innkeepers show honestly as "? <yd>" instead of "--".
-	if entries == nil and pmap then
-		local ref = C.Claims.Generation().reference
-		local onMap = ref and ref.byMap and ref.byMap[pmap]
-		if onMap then
-			C.Claims.Postings(onMap, function(kind, id)
-				if kind ~= "npc" then return end
-				local b = C.Claims.BaselineService(id)
-				if not (b and b.points[pmap]) then return end
-				local e = Store.entry("npc", id)
-				if not e or Fmt.otherSide(Fmt.npcSide(e)) then return end
-				local hints = FX.serviceHints(e, b)
-				if not next(hints) then return end
-				local placed = e.maps[pmap] and Store.placeOf(e, pmap) or nil
-				local refPlaced = Store.reference(pmap, b.points[pmap])
-				if not (placed or refPlaced) then return end
-				for key in pairs(hints) do
-					local r = by[key]
-					if r then
-						local available = placed and Store.forService(e, pmap, placed, key) or nil
-						local d = distance(available)
-						if not d and refPlaced then
-							available = refPlaced
-							d = distance(available)
-						end
-						note(r, "near", e, d, available)
-					end
-				end
-			end)
+	for _, hint in ipairs(s and s.hints or {}) do
+		local e = hint.e
+		local placed = e.maps[pmap] and Store.placeOf(e, pmap) or nil
+		for key in pairs(hint.keys) do
+			local r = by[key]
+			if r then
+				local available = Store.forService(e, pmap, placed, key)
+				local d = distance(available)
+				if not d then available, d = hint.place, distance(hint.place) end
+				note(r, "near", e, d, available)
+			end
 		end
+		C.Checkpoint.Pace()
 	end
-	return by
+	return by, s
 end
 -- need p here: its nearest answer { e, dist, placed, map } or nil, how many answer it here and in
 -- all, its nearest unchecked thing here (the same shape) or nil, how many are unchecked in all, and
@@ -673,48 +714,62 @@ Store.registerLoader("matches", { words = "Finding matches", stage = stageSearch
 		if not j or not j.m then return 0, 0 end
 		return j.i - 1, #j.m.keys
 	end })
+local function session()
+	local D = Src.Loot()
+	local haul = D and D.Haul and C.Ready() and D.Haul("session")
+	return haul, haul and haul.at and math.floor(math.max(0, time() - haul.at) / 60)
+end
+local function age(m)
+	if not m then return "" end
+	if m == 0 then return "<1m" end
+	if m < 60 then return ("%dm"):format(m) end
+	return ("%dh %02dm"):format(math.floor(m / 60), m % 60)
+end
+local quests = 0
+WC.KeptEvents("HarvestChecklist/Home", "QUEST_LOG_UPDATE", function() quests = quests + 1 end)
+local function homeCurrent(model)
+	local source = model.services
+	if not source then return false end
+	local map, x, y = player()
+	local haul, minutes = session()
+	if model.x ~= x or model.y ~= y or model.haul ~= haul or model.minutes ~= minutes
+		or model.quests ~= quests or not current(source, map) then return false end
+	return samePicks(source.picks, FX.HomePicks())
+end
 function List.homeItems(ent, loading, prevItems)
 	local reader = Store.reader()
 	local search = reader and reader.search or FX
 	if FX.asked(search) then return searchModel(ent, search, search, prevItems) end
-	local pmap, px = player()
+	local pmap, px, py = player()
 	local out = {homeField(search)}
 	local known = not loading and pmap and Store.mapsReady()
-	local by = known and List.nearestAll() or List.nearestAll({})
-	local todo = 0
+	local picks = FX.HomePicks()
+	local by, source = List.nearestAll(not known and {} or nil, picks)
+	local todo, log = 0, quests
 	if known then
-		for _, e in ipairs(pmap and FX.forMap(pmap) or {}) do
-			if e.maps[pmap] and B.QuestsAt(e) and B.Holds(e, "all") then
-				todo = todo + #todosOf(e)
-			end
+		for _, e in ipairs(source.givers) do
+			todo = todo + #todosOf(e)
+			C.Checkpoint.Pace()
 		end
 	end
-	local D = Src.Loot()
-	local sessionWorth, sessionStart
-	if D and D.Haul and C.Ready() then
+	local haul, minutes
+	if not loading then haul, minutes = session() end
+	local sessionWorth
+	if haul then
 		local _, _, worth = haulList({ filter = "all" })
 		sessionWorth = worth
-		sessionStart = D.Haul("session").at
-	end
-	local function sessionAge()
-		if not sessionStart then return "" end
-		local s = math.max(0, time() - sessionStart)
-		if s < 60 then return "<1m" end
-		local m = math.floor(s / 60)
-		if m < 60 then return ("%dm"):format(m) end
-		return ("%dh %02dm"):format(math.floor(m / 60), m % 60)
 	end
 	local hereName = pmap and zoneName(pmap) or "Here"
 	local herePlace = pmap and P.list("zone", pmap, hereName) or P.list("nearby", nil, "Here")
 	out[#out + 1] = { key = "home:here", name = hereName, dest = WC.Row.Place(herePlace), icon = [[Interface\Icons\INV_Misc_Map_01]], right = "" }
 	out[#out + 1] = { key = "home:session", name = "Session", dest = WC.Row.Place(P.list("session", nil, "Session")), icon = [[Interface\Icons\INV_Misc_PocketWatch_01]],
-		right = join("   ", sessionAge(), sessionWorth) }
+		right = join("   ", age(minutes), sessionWorth) }
 	out[#out + 1] = { key = "home:browse", name = "Browse", dest = WC.Row.Place(P.list("browse", nil, "Browse")), icon = [[Interface\Icons\INV_Misc_Book_09]], right = "" }
 	out[#out + 1] = WC.Row.Door { key = "home:recent", name = "Recent", dest = WC.Row.Place(P.list("recent", nil, "Recent")), icon = [[Interface\Icons\INV_Misc_Note_01]] }
 	local nearestHead = { heading = "Nearest", key = "head:nearest" }
 	out[#out + 1] = nearestHead
 	local here, tileFinding = 0, false
-	for slot, p in ipairs(FX.HomePicks()) do
+	for slot, p in ipairs(picks) do
 		local r = by[p.key]
 		local tile = serviceRow(p, r, known and px, slot)
 		if r.finding then tileFinding = true end
@@ -724,7 +779,8 @@ function List.homeItems(ent, loading, prevItems)
 	if known and px and here==0 and not tileFinding then nearestHead.right = "none on this map" end
 	local facts = homeFacts(known, todo)
 	if ent then ent.homeFacts = facts end
-	return { items = out, homeFacts = facts, waiting = (not known or tileFinding) and true or nil }
+	return { items = out, homeFacts = facts, waiting = (not known or tileFinding) and true or nil,
+		services=source, x=px, y=py, haul=haul, minutes=minutes, quests=log }
 end
 
 -- A zone can show quests and landmarks before the journal or other players' records arrive.
@@ -1044,7 +1100,7 @@ local function snapshot(ent,links)
 	local place = {}
 	for k,v in pairs(ent.place) do place[k]=v end
 	return {place=place,address=ent.address,part=ent.part,filter=ent.filter,find=ent.find,source=ent.source,
-		map=player(),order=ent.order,reorder=ent.reorder,shownRows=ent.shownRows,query=ent.query,after=ent.after,
+		map=R.PlayerMap(),order=ent.order,reorder=ent.reorder,shownRows=ent.shownRows,query=ent.query,after=ent.after,
 		links=links and {quote=links.quote,buy=links.buy,sell=links.sell},
 		tx=C.JournalTx(),root=FX.root(),pack=C.Claims.Generation(),home=place.kind=="home" and (ent.find or FX.want)}
 end
@@ -1052,7 +1108,7 @@ local function matches(q,ent,links)
 	local p,a = ent.place,q.place
 	return q.tx==C.JournalTx() and q.root==FX.root() and q.pack==C.Claims.Generation()
 		and q.address==ent.address and q.filter==ent.filter and q.source==ent.source and q.find==ent.find
-		and q.part==ent.part and q.map==player() and q.home==(p.kind=="home" and (ent.find or FX.want))
+		and q.part==ent.part and q.map==R.PlayerMap() and q.home==(p.kind=="home" and (ent.find or FX.want))
 		and a.id==p.id and a.key==p.key and a.kind==p.kind and a.set==p.set and a.arg==p.arg
 		and a.map==p.map and a.to==p.to and a.variant==p.variant and a.part==p.part
 		and (q.links==links or q.links and links and q.links.quote==links.quote
@@ -1110,7 +1166,7 @@ function List.prepare(ent,links,reader)
 	if not q or not sameEnt or not matches(q,ent,links) then
 		local held = sameEnt and q and (q.last or q.held) or nil
 		q = snapshot(ent,links)
-		q.held = held and keepField(held, ent) or nil
+		if q.place.kind ~= "home" then q.held = held and keepField(held, ent) end
 		Store.asking(reader,q.place)
 		reader.reset()
 		if reader.search then FX.unregisterSearch(reader.search); reader.search = nil end
@@ -1124,25 +1180,26 @@ function List.prepare(ent,links,reader)
 		q.current = function() return reader.request==q and matches(q,ent,links) end
 	end
 	local place = q.place
-	-- A dependency can finish between staging and the paint that consumes it.
-	if q.result and q.revision == reader.revision then
+	local home = place.kind=="home" and not FX.asked(reader.search)
+	-- A dependency can change between staging and the paint that consumes it.
+	if q.result and (home and homeCurrent(q.result) or not home and q.revision == reader.revision) then
 		q.last,q.result,q.held = q.result,nil,nil
-		ent.prepared = { q = q, result = q.last }
+		if q.last.input then ent.prepared = q.last end
+		if home then ent.homeFacts = q.last.homeFacts end
 		reader.awaited = q.last.awaited or {}
-		return q.last
+		if not home or not next(reader.awaited) or Store.finding(reader) then return q.last end
 	end
-	if not (q.tx and q.tx.restored) or place.kind=="chart" or place.kind=="map"
-		or place.kind=="home" and FX.asked(reader.search) then
+	if not home and (not (q.tx and q.tx.restored) or place.kind=="chart" or place.kind=="map" or place.kind=="home") then
 		local prevItems = q.held and q.held.items or q.last and q.last.items or nil
 		local res = Store.read(reader, buildModel, ent, links, prevItems)
 		q.last = res
 		return res
 	end
-	local kept = ent.prepared and ent.prepared.q and matches(ent.prepared.q,ent,links) and ent.prepared.result or nil
-	if kept and not q.last then
-		q.last = kept
-		reader.awaited = kept.awaited or {}
-		if not ent.reorder then return kept end
+	local kept = ent.prepared
+	if kept and not matches(kept.input,ent,links) then kept = nil end
+	if home and kept and not kept.waiting and not next(kept.awaited) and homeCurrent(kept) then
+		q.last, ent.homeFacts = kept, kept.homeFacts
+		return kept
 	end
 	if q.failed then
 		reader.awaited = {}
@@ -1151,7 +1208,8 @@ function List.prepare(ent,links,reader)
 			awaited = {}, wants = { items = {}, spells = {}, quests = {}, npcs = {} } }
 	end
 	local slot = "model:"..tostring(reader)
-	if not Store.pending(slot) then
+	reader.model = slot
+	if (not home or Store.mapsReady()) and not Store.pending(slot) then
 		local input = snapshot(ent,links)
 		local job = Store.want(reader,slot,0,function()
 			local map = place.set=="zone" and place.arg or (place.set=="nearby" or place.kind=="home") and input.map
@@ -1162,6 +1220,7 @@ function List.prepare(ent,links,reader)
 			elseif side=="item" then Store.observations(tonumber(id)) end
 			local revision = reader.revision
 			local result = buildModel(input, input.links)
+			result.input = input
 			C.Checkpoint.Slice(nil)
 			if reader.stage then reader.stage(result.items,Store.pace,reader) end
 			return function()

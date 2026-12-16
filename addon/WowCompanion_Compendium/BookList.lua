@@ -857,6 +857,7 @@ function Rows.paint()
 		end
 	end
 	viewport(first,last)
+	st.first, st.last, st.paintedTop, st.paintedHeight, st.mouse = first, last, lo, h, WC.Mouse()
 	for i = nr + 1, st.rowPool.used or 0 do
 		st.rowPool[i]:Hide()
 		st.rowPool[i].stop, st.rowPool[i].entry = nil, nil
@@ -1060,16 +1061,24 @@ function Rows.layRows(specs)
 end
 
 function Rows.show(specs, ent)
+	local moved = st.wordsAt
 	st.wordsAt = nil
 	st.lastSpecs = specs
 	local k = Rows.kept[specs]
 	if k and k.W == st.content:GetWidth() and k.fonts == fonts() and k.combat == WC.InCombat() and k.here == ent.place.id then
 		k.reader = nil
-		st.items = k.items
-		useLay(k)
-		Rows.layTo(st.vscroll + Rows.viewH() + 1)
-		st.vscroll = math.min(st.vscroll, Rows.most())
-		Rows.paint()
+		if k == st.rowsLaid and st.items == k.items and not moved and st.mouse == WC.Mouse()
+			and st.paintedTop == st.vscroll and st.paintedHeight == Rows.viewH() then
+			viewport(st.first,st.last)
+			host.onAttachSearch()
+			Rows.rowTip(Rows.pointerRow())
+		else
+			st.items = k.items
+			useLay(k)
+			Rows.layTo(st.vscroll + Rows.viewH() + 1)
+			st.vscroll = math.min(st.vscroll, Rows.most())
+			Rows.paint()
+		end
 	else
 		Rows.layRows(specs)
 	end

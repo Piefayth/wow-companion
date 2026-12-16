@@ -206,10 +206,11 @@ function Cl.BaselineNpc(id)
 end
 -- The last column is npcFlags. Leave the locations and quest links of
 -- non-service NPCs packed when scanning a zone for service candidates.
-function Cl.BaselineService(id)
-	local row = baseline().npc[id]
+function Cl.BaselineService(id, mask)
+	local b = baseline()
+	local row = b and b.npc and b.npc[id]
 	local flags = row and tonumber(row:match("\t(%d+)$"))
-	if flags and flags ~= 0 then return Cl.BaselineNpc(id) end
+	if flags and bit.band(flags, mask) ~= 0 then return Cl.BaselineNpc(id) end
 end
 function Cl.BaselineObject(id)
 	return cached("object", id, function(f) return entity({}, f, 2) end, baseline, "refObject")
