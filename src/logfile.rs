@@ -102,6 +102,7 @@ pub(crate) fn tee() {
 /// print lost the print's end (a start's error logged as a bare "error: ",
 /// 2026-12-06).
 pub(crate) fn exit(code: i32) -> ! {
+    crate::audit::close();
     imp::drain();
     std::process::exit(code);
 }

@@ -31,6 +31,7 @@ fn authorized(msg: &crate::message::Msg) -> bool {
 }
 
 pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
+    crate::audit::open()?;
     let addons = companion.addons.clone();
     let left = runs::inventory(&wow_companion_settings::made_dir()?)?;
     let (recovered, queued, writer) = inbox::recover(

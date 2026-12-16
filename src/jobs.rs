@@ -51,7 +51,7 @@ pub(crate) fn released(slot: wow_companion_voice::Slot, start: Instant) -> (u64,
 }
 
 fn record(slot: &str, join: bool, start: Instant) -> (u64, bool) {
-    clips(|jobs| {
+    let (id, new, count) = clips(|jobs| {
         let joinable = jobs
             .iter()
             .find(|(_, job)| join && job.slot == slot && !job.sealed && start.saturating_duration_since(job.last_release) <= JOIN)
@@ -69,9 +69,10 @@ fn record(slot: &str, join: bool, start: Instant) -> (u64, bool) {
         let job = jobs.get_mut(&id).unwrap();
         job.clips += 1;
         job.last_release = Instant::now();
-        crate::audit::note("hear", slot, &format!("{id} clip {}", job.clips));
-        (id, new)
-    })
+        (id, new, job.clips)
+    });
+    crate::audit::note("hear", slot, &format!("{id} clip {count}"));
+    (id, new)
 }
 
 /// A clip's words came back (empty when it held none). Returns the job they

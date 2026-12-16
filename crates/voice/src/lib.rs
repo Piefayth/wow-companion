@@ -54,22 +54,6 @@ const PULSE: u8 = 160;
 // the closing pulse: softer than the opening one, so the two are told apart
 const PULSE_SOFT: u8 = 90;
 
-/// One line in `%LOCALAPPDATA%\wow-companion\timing.log`: milliseconds since the
-/// epoch and what happened, so the gap from release to words on screen can be
-/// split into its parts. Past 8 MB it becomes timing.old.log, as audit.log does.
-pub fn mark(what: &str) {
-    use std::io::Write;
-    let Some(base) = wow_companion_settings::dir() else { return };
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    let path = base.join("timing.log");
-    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 8 << 20) {
-        let _ = std::fs::rename(&path, path.with_extension("old.log"));
-    }
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{ms} {what}");
-    }
-}
-
 /// True while the talk button is held: a restart waits for the release, so no
 /// clip is cut off halfway.
 pub static HOLDING: AtomicBool = AtomicBool::new(false);
@@ -272,6 +256,7 @@ pub enum Edge {
 /// What the voice loop tells the companion, in the order it happens to a clip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event<'a> {
+    Timing(&'a str),
     /// What was said in a released clip.
     Words(u64, Slot, &'a str),
     /// A released clip came back with no words: why, for the player.
@@ -290,7 +275,7 @@ impl Event<'_> {
             Event::Words(job, _, text) => Event::Words(job, slot, text),
             Event::Empty(job, _, why) => Event::Empty(job, slot, why),
             Event::Unheard(_, why) => Event::Unheard(slot, why),
-            Event::Notice(text) => Event::Notice(text),
+            Event::Timing(_) | Event::Notice(_) => self,
         }
     }
 }
@@ -437,7 +422,7 @@ pub fn listen(
                     let _ = heard(Event::Empty(job, slot, "I heard nothing in that clip, so nothing was sent."));
                 }
                 Ok(text) => {
-                    mark("transcript reached the voice loop");
+                    let _ = heard(Event::Timing("transcript reached the voice loop"));
                     println!("heard ({seconds:.1}s, {slot:?}, level {level:.4})");
                     // a failed delivery must not kill the loop: the game may
                     // be closed, or every slot spent until the next reload
@@ -710,7 +695,7 @@ pub fn listen(
             }
             (false, true) => {
                 let slot = picker.slot;
-                mark(&format!("released {slot:?}"));
+                let _ = heard(Event::Timing(&format!("released {slot:?}")));
                 // the recording ends first, so the streaming engine's last piece
                 // is the last of the audio
                 mic.end();

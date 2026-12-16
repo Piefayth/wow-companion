@@ -30,6 +30,7 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
     // its notices as dictation's)
     let event = if agents { event } else { event.for_slot(Slot::DICTATION) };
     match event {
+        Event::Timing(what) => { crate::audit::mark(what); Ok(()) }
         // the voice loop's own news (a reconnected headset), for the window
         Event::Notice(text) => COURIER.deliver(Out::Line(Line::new("", "error", text))),
         // dictation's clip came back empty: its job ends, said as dictation's
@@ -85,7 +86,7 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
             let (companion, in_flight) = (companion.clone(), Gathering::start());
             thread::spawn(move || {
                 let _in_flight = in_flight;
-                voice::mark("request thread up");
+                crate::audit::mark("request thread up");
                 let text = loop {
                     thread::sleep(Duration::from_millis(100));
                     match jobs::gathered(job, jobs::JOIN, voice::press().filter(|(s, _)| s.key() == slot).map(|(_, at)| at)) {
@@ -94,7 +95,7 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
                         Some(Err(_)) => return,
                     }
                 };
-                voice::mark("gathered");
+                crate::audit::mark("gathered");
                 if let Err(err) = companion.submit(crate::ledger::Submission::Voice(job), slot, Sender::Player, &text) {
                     let _ = COURIER.deliver(Out::Line(Line::new(slot, "error", &format!("Request not accepted: {err}")).job(job, State::Failed)));
                 }

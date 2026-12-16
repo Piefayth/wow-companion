@@ -1,38 +1,107 @@
-//! The audit trail: one line per thing that happened to a request, in order,
-//! so a confusing moment in the game can be read back exactly instead of
-//! guessed at. Every job state change (from the ledger itself, src/ledger.rs),
-//! every clip's words, every message sent to the game and every command the
-//! game drew are written to
-//! `%LOCALAPPDATA%\wow-companion\audit.log`. `tools/audit.py` prints it merged
-//! with the game's own record (WowCompanionLinkDB.audit, after a reload).
+//! One writer owns audit.log and timing.log. Timestamp at the source so a slow
+//! write cannot stall the pad or move an event in the player's timeline.
 
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{fs::OpenOptions, io::{self, Write}, path::Path, sync::{OnceLock, mpsc}, thread};
 
-static FILE: Mutex<()> = Mutex::new(());
-
-fn path() -> Option<PathBuf> {
-    Some(wow_companion_settings::dir()?.join("audit.log"))
+enum Record {
+    Line(&'static str, String),
+    Stop(mpsc::Sender<()>),
 }
 
-/// `what` is a short word (job, words, send, cmd, hear); `detail` one line.
+static WRITER: OnceLock<mpsc::Sender<Record>> = OnceLock::new();
+
+pub(crate) fn open() -> io::Result<()> {
+    let dir = wow_companion_settings::made_dir()?;
+    start(move |name, line| append(&dir.join(name), line))
+}
+
+fn start(mut write: impl FnMut(&str, &str) + Send + 'static) -> io::Result<()> {
+    let (send, records) = mpsc::channel();
+    thread::Builder::new().name("audit".into()).spawn(move || {
+        for record in records {
+            match record {
+                Record::Line(name, line) => write(name, &line),
+                Record::Stop(done) => { let _ = done.send(()); break }
+            }
+        }
+    })?;
+    WRITER.set(send).map_err(|_| io::Error::other("audit started twice"))
+}
+
+pub(crate) fn close() {
+    if let Some(writer) = WRITER.get() {
+        let (done, stopped) = mpsc::channel();
+        if writer.send(Record::Stop(done)).is_ok() { let _ = stopped.recv(); }
+    }
+}
+
+fn now_ms() -> u128 {
+    std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis()
+}
+
+pub(crate) fn mark(what: &str) {
+    if let Some(writer) = WRITER.get() {
+        let _ = writer.send(Record::Line("timing.log", format!("{} {what}", now_ms())));
+    }
+}
+
 pub(crate) fn note(what: &str, slot: &str, detail: &str) {
-    if cfg!(test) {
-        return;
+    let Some(writer) = WRITER.get() else { return };
+    let ms = now_ms();
+    let slot = wow_companion_voice::Slot::named(slot);
+    let detail: String = detail.chars().take(240).collect::<String>().replace(['\n', '\r'], " ");
+    let _ = writer.send(Record::Line("audit.log", format!("{ms} pc {slot} {what} {detail}")));
+}
+
+fn append(path: &Path, line: &str) {
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+        // A busy week of evenings fits in 8 MiB.
+        if file.metadata().is_ok_and(|m| m.len() > 8 << 20) {
+            drop(file);
+            let _ = std::fs::rename(path, path.with_extension("old.log"));
+        }
     }
-    let Some(path) = path() else { return };
-    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
-    let slot = wow_companion_voice::Slot::named(&slot);
-    let detail: String = detail.replace(['\n', '\r'], " ").chars().take(240).collect();
-    let _held = FILE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(file, "{ms} pc {slot} {what} {detail}");
-    }
-    // a week of a busy evening is a few MB; start over past 8 MB
-    if std::fs::metadata(&path).map(|m| m.len() > 8 << 20).unwrap_or(false) {
-        let _ = std::fs::rename(&path, path.with_extension("old.log"));
-    }
+}
+
+#[test]
+fn a_voice_release_never_waits_for_the_audit_writer() {
+    use std::{fs, sync::mpsc, thread, time::{Duration, Instant}};
+    use wow_companion_voice::{Edge, Slot};
+    let path = std::env::temp_dir().join(format!("wc-audit-{}.log", std::process::id()));
+    let file = path.clone();
+    let (entered, writing) = mpsc::channel();
+    let (resume, blocked) = mpsc::channel();
+    let (wrote, written) = mpsc::channel();
+    start(move |_, line| {
+        if line.contains(" pc c238 job stalled") {
+            entered.send(thread::current().id()).unwrap();
+            blocked.recv().unwrap();
+        }
+        if line.contains(" pc c238 ") {
+            append(&file, line);
+            wrote.send(thread::current().id()).unwrap();
+        }
+    }).unwrap();
+    let limit = Duration::from_secs(2);
+    let request = thread::spawn(|| note("job", "c238", "stalled"));
+    let writer = writing.recv_timeout(limit).unwrap();
+    let (send, received) = mpsc::channel();
+    let pad = thread::spawn(move || {
+        let slot = Slot::conversation("c238").unwrap();
+        let job = crate::voice_events::edge(Edge::Release(slot, Instant::now()), true);
+        send.send(job).unwrap();
+        crate::jobs::empty(job, slot.key());
+    });
+    let release = received.recv_timeout(limit);
+    resume.send(()).unwrap();
+    pad.join().unwrap();
+    request.join().unwrap();
+    close();
+    let owners = [written.recv_timeout(limit).unwrap(), written.recv_timeout(limit).unwrap()];
+    let lines = fs::read_to_string(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    let job = release.expect("the voice loop waited for the audit writer");
+    assert_eq!(owners, [writer, writer]);
+    assert!(lines.ends_with(&format!(" pc c238 hear {job} clip 1\n")));
 }
