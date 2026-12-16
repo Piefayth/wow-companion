@@ -102,10 +102,7 @@ end
 
 local repeatHeld
 local function repeats()
-	local want = (K.scrolling or K.moving) and true or nil
-	if want == K.repeating then return end
-	K.repeating = want
-	WC.RepeatInput(repeatHeld, want)
+	WC.RepeatInput(repeatHeld, K.scrolling or K.moving)
 end
 
 local function clearHeld(keepShoulder, w)
@@ -646,7 +643,15 @@ end
 
 -- Secure glow scripts own combat transitions. Outside combat a binding
 -- change can displace an override without a change of focus.
+if K.keys then
+	if K.keys.UnregisterAllEvents then K.keys:UnregisterAllEvents() end
+	K.keys:SetScript("OnEvent", nil)
+	K.keys:SetScript("OnUpdate", nil)
+	K.keys:Hide()
+	K.keys = nil
+end
 WC.KeptEvents("Window/Keys", "UPDATE_BINDINGS", function() validateBindings(focusedRoot(WC.WindowStore.Built())) end)
+WC.KeptEvents("Window/Mouse")
 repeatHeld = function(elapsed)
 	local w = WC.WindowStore.Built()
 	if not w then return clearHeld() end
@@ -671,7 +676,7 @@ repeatHeld = function(elapsed)
 		repeats()
 	end
 end
-if K.repeating then WC.RepeatInput(repeatHeld, true) end
+repeats()
 
 local function installGlowState(owner, stateName)
 	local glow = owner.FrameGlow or owner

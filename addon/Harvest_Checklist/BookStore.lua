@@ -112,7 +112,13 @@ end
 Store.loading = Store.loading or { R = {}, work = {} }
 local L = Store.loading
 L.work = L.work or {}
-local readers = setmetatable({}, {__mode="k"})
+local readers, tasks
+do
+	local kept = WC.Kept("HarvestChecklist/BookStore")
+	kept.readers = kept.readers or setmetatable({}, {__mode="k"})
+	kept.tasks = kept.tasks or {}
+	readers, tasks = kept.readers, kept.tasks
+end
 local current
 -- Synchronous model reads nest. Scheduled reads restore their owner on
 -- each resume, so a suspended model cannot charge the next panel.
@@ -1949,18 +1955,20 @@ Store.prepare, Store.spent, Store.pace = prepare, spent, pace
 Store.heatOf = heatOf
 do
 	local function task(key,tier,work,interactive)
-		local n = {key=key}
+		local n = tasks[key] or {key=key}
+		tasks[key] = n
 		function n.step(stop)
 			Store.sliceEnd = stop
 			return work(n)
 		end
-		return function()
+		return function(needed)
+			if needed and (WC.Scheduled(n, tier) or not needed()) then return end
 			n.combat = tier==0 or interactive and interactive()
 			if tier>1 and C.ReadPublished()==WC.WorkStats.frames then
 				n.frame=WC.WorkStats.frames
 			end
 			WC.Schedule(n,tier)
-		end, n
+		end
 	end
 	local recent
 	recent = task("recent",2,function()
@@ -2000,8 +2008,7 @@ do
 		end
 		return false
 	end
-	local viewportNode
-	Store.viewport, viewportNode = task("viewport",0,function()
+	Store.viewport = task("viewport",0,function()
 		if not visible() then return true end
 		Store.frameNo = WC.WorkStats.frames
 		local work = L.work
@@ -2074,7 +2081,7 @@ do
 	end)
 	FX.subscribe(Store.search)
 	function Store.wakeViewport()
-		if not viewportNode.queue and hasViewportWork() then Store.viewport() end
+		Store.viewport(hasViewportWork)
 	end
 	function Store.wake()
 		if not C.Ready() then C.Read(); claimState() end
