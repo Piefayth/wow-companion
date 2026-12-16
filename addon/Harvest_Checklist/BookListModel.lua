@@ -86,17 +86,18 @@ end
 local function onMap(ent, map, filter, isZone)
 	local pmap, px, py = player()
 	local here = map ~= nil and map == pmap
-	local items = {}
+	local items, pending = {}
 	for _, e in ipairs(FX.forMap(map) or {}) do
 		C.Checkpoint.Pace()
-		if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = member(e,map,Store.localRow(e,map,px,py)) end
+		if e.maps[map] and B.Holds(e, filter) then
+			local row = Store.localRow(e,map,px,py)
+			items[#items + 1] = member(e,map,row)
+			pending = pending or row.pending
+		end
 	end
 	local claimsPending = not map or not Store.mapsReady()
-	local pending = claimsPending
-	-- The zone holds its complete list, including the sections following these map rows.
+	pending = claimsPending or pending
 	if isZone then ent = nil end
-	for _, it in ipairs(items) do pending = pending or it.pending end
-	-- none: said, never a blank well (Nearby in a battleground was an empty page)
 	if #items == 0 and not pending then
 		return { { note = "None seen", key = "note" } }, false, false
 	end
@@ -411,9 +412,8 @@ function List.professionTrainers(ent, line)
 	return grouped(items, o, PICK_GROUPS), not Store.known()
 end
 
--- Home and Services recommend usable stops. Both factions remain browsable.
 function List.nearestAll(entries)
-	local pmap = player()
+	local pmap, x, y = player()
 	local by = {}
 	for _,p in ipairs(FX.PICKS) do
 		by[p.key] = {here=0,all=0,unchecked=0}
@@ -423,10 +423,6 @@ function List.nearestAll(entries)
 		if d and (not was or d < was.dist or d == was.dist and Fmt.keyOf(e) < Fmt.keyOf(was.e)) then
 			r[slot] = { e = e, dist = d, placed = available, map = pmap }
 		end
-	end
-	local function anchorDist(available, allowRef)
-		local a = Store.anchor(available, pmap)
-		if a and (a.kind == "spot" or allowRef and a.kind == "reference") then return a.yards end
 	end
 	local function tally(e, membership)
 		local here = pmap and e.maps[pmap]
@@ -442,7 +438,7 @@ function List.nearestAll(entries)
 					placed, finding = Store.placeOf(e,pmap)
 				end
 				local available = Store.forService(e,pmap,placed,key)
-				local d = anchorDist(available, false)
+				local d = available and not available.reference and available.spots[1] and B.Distance(available,x,y)
 				if finding and not placed then r.finding = true end
 				note(r, a == "yes" and "best" or "near", e, d, available)
 			end
@@ -471,10 +467,10 @@ function List.nearestAll(entries)
 					local r = by[key]
 					if r then
 						local available = placed and Store.forService(e, pmap, placed, key) or nil
-						local d = anchorDist(available, true)
+						local d = available and available.spots[1] and B.Distance(available,x,y)
 						if not d and refPlaced then
 							available = refPlaced
-							d = anchorDist(available, true)
+							d = B.Distance(available,x,y)
 						end
 						note(r, "near", e, d, available)
 					end
