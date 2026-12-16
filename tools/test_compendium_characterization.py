@@ -1325,39 +1325,82 @@ def run_real_packs_suite() -> dict[str, Any]:
             }
         end
 
-        -- ===== B4: Targeted full-pack nav.find queries (fast because name-filtered or object) =====
-        -- Drop weak-table catalogue entries settled in B1 deterministically rather than
-        -- depending on incremental GC phase between B1 and B4.
-        collectgarbage("collect")
+        -- ===== B4 & B5: Targeted full-pack nav.find and live_place queries (settled, GC-invariant) =====
+        local function settleJobs()
+            S.sliceEnd = math.huge
+            for _ = 1, 200 do
+                if not next(S.jobs) then break end
+                S.solve()
+            end
+        end
         local function findIds(q)
+            local hits
+            for _ = 1, 20 do
+                hits = nav.find(q) or {}
+                local pending = false
+                for _, h in ipairs(hits) do
+                    if h.locationKind == "pending" then pending = true; break end
+                end
+                if not pending then break end
+                settleJobs()
+            end
             local out = {}
-            for _, h in ipairs(nav.find(q) or {}) do
+            for _, h in ipairs(hits) do
                 out[#out + 1] = { kind = h.kind, id = h.id, name = h.name, locationKind = h.locationKind, source = h.source }
             end
             return out
         end
-        PACKS_RESULT.agent_tools.nav_find.corina_repair = findIds({ kind = "npc", name = "Corina Steele", role = "repair", any = true })
-        PACKS_RESULT.agent_tools.nav_find.guild_vault_bank = findIds({ kind = "object", name = "Guild Vault", role = "bank" })
-        PACKS_RESULT.agent_tools.nav_find.guild_vault_guildBanker = findIds({ kind = "object", name = "Guild Vault", role = "guildBanker" })
-        PACKS_RESULT.agent_tools.nav_find.avette_by_name = findIds({ kind = "npc", name = "Avette Fellwood", any = true })
-        PACKS_RESULT.agent_tools.nav_find.quest109_starts = findIds({ kind = "quest", name = "Report to Gryan Stoutmantle", role = "starts" })
-        PACKS_RESULT.agent_tools.nav_find.quest109_ends = findIds({ kind = "quest", name = "Report to Gryan Stoutmantle", role = "ends" })
-
-        -- ===== B5: src/mcp/live/place.lua live resolution =====
         local function livePlace(target, role)
-            LIVE_PLACE_ARGS.role = role
-            local p, v = LIVE_PLACE_RESOLVE(target)
-            LIVE_PLACE_ARGS.role = nil
+            local p, v
+            for _ = 1, 20 do
+                LIVE_PLACE_ARGS.role = role
+                p, v = LIVE_PLACE_RESOLVE(target)
+                LIVE_PLACE_ARGS.role = nil
+                if not (v and v.locationKind == "pending") then break end
+                settleJobs()
+            end
             return {
                 spot = spotSnap(p),
                 locationKind = v and v.locationKind or nil,
                 role = v and v.role or nil,
             }
         end
-        PACKS_RESULT.agent_tools.live_place["npc:54"] = livePlace("npc:54")
-        PACKS_RESULT.agent_tools.live_place["object:656399"] = livePlace("object:656399")
-        PACKS_RESULT.agent_tools.live_place["quest:109:starts"] = livePlace("quest:109", "starts")
-        PACKS_RESULT.agent_tools.live_place["quest:109:ends"] = livePlace("quest:109", "ends")
+        local function runAgentQueries()
+            return {
+                nav_find = {
+                    corina_repair = findIds({ kind = "npc", name = "Corina Steele", role = "repair", any = true }),
+                    guild_vault_bank = findIds({ kind = "object", name = "Guild Vault", role = "bank" }),
+                    guild_vault_guildBanker = findIds({ kind = "object", name = "Guild Vault", role = "guildBanker" }),
+                    avette_by_name = findIds({ kind = "npc", name = "Avette Fellwood", any = true }),
+                    quest109_starts = findIds({ kind = "quest", name = "Report to Gryan Stoutmantle", role = "starts" }),
+                    quest109_ends = findIds({ kind = "quest", name = "Report to Gryan Stoutmantle", role = "ends" }),
+                },
+                live_place = {
+                    ["npc:54"] = livePlace("npc:54"),
+                    ["object:656399"] = livePlace("object:656399"),
+                    ["quest:109:starts"] = livePlace("quest:109", "starts"),
+                    ["quest:109:ends"] = livePlace("quest:109", "ends"),
+                },
+            }
+        end
+        local function sameValue(a, b, path)
+            assert(type(a) == type(b), (path or "$") .. ": type " .. type(a) .. " ~= " .. type(b))
+            if type(a) ~= "table" then
+                assert(a == b, (path or "$") .. ": " .. tostring(a) .. " ~= " .. tostring(b))
+                return
+            end
+            for k, v in pairs(a) do sameValue(v, b[k], (path or "$") .. "." .. tostring(k)) end
+            for k, v in pairs(b) do
+                if a[k] == nil then error((path or "$") .. "." .. tostring(k) .. ": extra key after GC") end
+            end
+        end
+        local withoutGC = runAgentQueries()
+        collectgarbage("collect")
+        collectgarbage("collect")
+        local withGC = runAgentQueries()
+        sameValue(withoutGC, withGC, "agent_queries_gc")
+        PACKS_RESULT.agent_tools.nav_find = withoutGC.nav_find
+        PACKS_RESULT.agent_tools.live_place = withoutGC.live_place
 
         -- ===== B6: Full-pack Search (bounded warm index) =====
         local packQueries = {

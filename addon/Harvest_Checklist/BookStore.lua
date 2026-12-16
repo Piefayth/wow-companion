@@ -6,7 +6,7 @@ local keyOf, me, nameOf, zoneName = Fmt.keyOf, Fmt.me, Fmt.nameOf, Fmt.zoneName
 local player = Fmt.player
 local Store = C.BookStore or {
 	solves = 0, frameNo = 0, sliceEnd = 0,
-	places = {}, stale = {}, owners = {}, jobs = {},
+	places = {}, projections = {}, stale = {}, owners = {}, jobs = {},
 	zoneAt = {}, subjectOf = {},
 }
 C.BookStore = Store
@@ -221,7 +221,8 @@ local function visible(test)
 end
 
 -- New and stale requests both wait for a result at the current evidence revision.
-local places, stale = setmetatable(Store.places,weak), Store.stale -- npc:map -> prepared answer (false: none); dirty answers
+Store.projections = Store.projections or {}
+local places, projections, stale = setmetatable(Store.places,weak), setmetatable(Store.projections,weak), Store.stale -- npc:map / kind:entity:map -> prepared answer (false: none); dirty answers
 
 local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1}
 Store.checkpoint = KEPT
@@ -407,7 +408,8 @@ local function advance(stop,j)
 	end
 	if j.place then
 		local subject = j.key:sub(7)
-		for name in pairs(j.askers) do Store.retainProduct(name,subject,places[subject] or j.entry) end
+		local product = places[subject] or projections[subject]
+		for name in pairs(j.askers) do Store.retainProduct(name,subject,product) end
 		if j.askers.zone then
 			local w = jobs.warm
 			if w and w.parked and w.waitingSlot == j.key then
@@ -572,6 +574,9 @@ function Store.retainProduct(asker,key,value)
 	o.products = o.products or {}
 	o.products[key] = value
 end
+local function claimToken(e)
+	return e.rawClaim or e.claims
+end
 local function enqueue(e,map,key,asker,kind)
 	local slot = "place:" .. key
 	local facts = C.Facts()
@@ -579,11 +584,11 @@ local function enqueue(e,map,key,asker,kind)
 	local j = Store.want(asker,slot,tier,function()
 		local m = C.Map(map)
 		if not m then return end
-		local claimed,n = e.claims,e.positionRev
+		local claimed,n,retryRev = claimToken(e),e.positionRev,Store.claimRetryRev or 0
 		if kind == "claim" or kind == "habitat" then
 			local publish = atOnce[kind].make(e,map,m,pace)
 			return function()
-				if claimed == e.claims and n == e.positionRev then publish() end
+				if claimed == claimToken(e) and n == e.positionRev and retryRev == (Store.claimRetryRev or 0) then publish() end
 				Store.dirty("place",keyOf(e))
 			end
 		end
@@ -606,7 +611,7 @@ local function enqueue(e,map,key,asker,kind)
 			store({key=key,e=e,map=map},p)
 		end
 	end,e,facts,function() return facts == C.Facts() and not C.JournalRejected() end)
-	j.place,j.entry = true,e
+	j.place = true
 	j.live = j.live or C.Ready() and tier==0 and stale[key] or nil
 	owner(asker).lastPlace = slot
 	return j
@@ -768,8 +773,9 @@ do
 		elseif sub and not old then C.LoadLog.pendingClaimZones = C.LoadLog.pendingClaimZones + 1; Store.claimsMarked=false end
 		subscriptions[e] = sub
 		if previous or deps or view~=raw then FX.projectMaps(e) end
+		if previous then Store.claimRetryRev = (Store.claimRetryRev or 0) + 1 end
 		if existing then
-			Store.others[e],e.located,e.habitat = nil,nil,nil
+			Store.others[e] = nil
 			Store.dirty("list",keyOf(e))
 			FX.mark(e)
 		end
@@ -902,23 +908,32 @@ local function makeHabitat(e, map, m, pace)
 			observations=true, apart=shape, drawn=shape, failed=e.failed and e.failed[map]}
 	end
 end
-local function projection(field, build)
+local function projection(kind, build)
+	local function keyFor(e,map) return kind .. ":" .. keyOf(e) .. ":" .. map end
 	local function make(e,map,m,pace)
 		local place = build(e,map,m,pace)
+		local facts,claim,rev,retryRev = C.Facts(),claimToken(e),e.positionRev,Store.claimRetryRev or 0
+		local key = keyFor(e,map)
 		return function()
-			e[field] = e[field] or {}
-			e[field][map] = {rev=e.positionRev, claim=e.claims, place=place or false}
+			local rec = {facts=facts, claim=claim, rev=rev, retryRev=retryRev, place=place or false}
+			projections[key] = rec
+			if map == Store.warmedMap then Store.retainProduct("zone",key,rec) end
+			return rec
 		end
 	end
 	local function have(e,map)
-		local kept = e[field] and e[field][map]
-		if kept then return kept.place, kept.rev ~= e.positionRev or e.claims ~= kept.claim end
+		local kept = projections[keyFor(e,map)]
+		if kept then
+			local fresh = kept.facts == C.Facts() and kept.claim == claimToken(e)
+				and kept.rev == e.positionRev and kept.retryRev == (Store.claimRetryRev or 0)
+			return kept.place, not fresh, kept
+		end
 		local pts = build == makeWindows and windows(e,map)
 		-- Only an isolated point is an immediate answer. Mixed evidence
 		-- publishes through the same job as a multi-window claim.
 		if pts and #pts==1 and not observations(e,map) then
-			make(e,map,C.Map(map))()
-			return e[field][map].place, false
+			local rec = make(e,map,C.Map(map))()
+			return rec.place, false, rec
 		end
 	end
 	return {make=make, have=have}
@@ -926,22 +941,26 @@ end
 atOnce = {
 	packed = {
 		have = function(e,map)
-			local a = e.ground and e.ground[map]
+			local a = projections["packed:" .. keyOf(e) .. ":" .. map]
 			if not a then return nil end
 			local fresh = a.facts == C.Facts() and a.pack == C.Fused.Lookup(e.npc,map) and a.rev == T.EvidenceRev(C.Facts(),e.npc,map)
-			return a.place, not fresh
+			return a.place, not fresh, a
 		end,
 		make = function(e,map,m,paced)
 			local pack = C.Fused.Lookup(e.npc,map)
-			local shape = C.Fused.Ground(e.npc,map,C.Facts(),m,paced)
+			local facts = C.Facts()
+			local shape = C.Fused.Ground(e.npc,map,facts,m,paced)
 			local p = shape and {spots={}, areas={{shape=shape}}, rank=4, source="fused", packed=true} or false
+			local key = "packed:" .. keyOf(e) .. ":" .. map
 			return function(rev)
-				e.ground = e.ground or {}
-				e.ground[map] = {pack=pack, facts=C.Facts(), rev=rev, place=p}
+				local rec = {pack=pack, facts=facts, rev=rev, place=p}
+				projections[key] = rec
+				if map == Store.warmedMap then Store.retainProduct("zone",key,rec) end
+				return rec
 			end
 		end,
 	},
-	claim = projection("located", makeWindows),
+	claim = projection("claim", makeWindows),
 	habitat = projection("habitat", makeHabitat),
 }
 local function request(e,map,key,asker,kind)
@@ -951,8 +970,12 @@ local function request(e,map,key,asker,kind)
 end
 local function made(kind, e, map, asker)
 	local key = kind .. ":" .. keyOf(e) .. ":" .. map
-	local got, isStale = atOnce[kind].have(e, map)
+	local got, isStale, rec = atOnce[kind].have(e, map)
 	if got ~= nil then
+		if rec then
+			Store.retainProduct(asker, key, rec)
+			if map == Store.warmedMap then Store.retainProduct("zone", key, rec) end
+		end
 		if isStale then request(e,map,key,asker,kind) end
 		return got or nil, nil, isStale or nil
 	end
@@ -988,7 +1011,6 @@ local function resolvePlace(e,map,asker)
 		return
 	end
 	local live, staleResult
-	Store.retainProduct(asker,e,e)
 	if e.npc and T.EvidenceRev(C.Facts(),e.npc,map) > 0 then
 		local key = e.npc .. ":" .. map
 		live = places[key]
@@ -1340,11 +1362,13 @@ L.reader("index", { words = "Building the search",
 -- whether the place of a key asked (placeOf's) is found: a creature's solved, or one made at once
 local function found(k)
 	if places[k] ~= nil then return not stale[k] end
-	local kind = k:match("^(%a+):")
-	if not atOnce[kind] then return false end
-	local side, id, map = k:match("^%a+:(%a+):(%d+):(%d+)$")
-	local e = side == "npc" and catalogue.npcs[tonumber(id)] or catalogue.objects[tonumber(id)]
-	return e ~= nil and atOnce[kind].have(e, tonumber(map)) ~= nil
+	if projections[k] == nil then return false end
+	local kind, side, id, map = k:match("^(%a+):(%a+):(%d+):(%d+)$")
+	if not (kind and atOnce[kind]) then return false end
+	local e = Store.entry(side, tonumber(id))
+	if not e then return false end
+	local got, isStale = atOnce[kind].have(e, tonumber(map))
+	return got ~= nil and not isStale
 end
 L.reader("places", { words = "Finding where things stand",
 	forPlace = function(ent) return ofBook(ent) and ent.place.set ~= "zones" end,
@@ -1529,6 +1553,7 @@ local function resetBook()
 		end
 	end
 	wipe(places)
+	wipe(projections)
 	wipe(stale)
 	Store.during = nil
 	FX.resetPostings()
@@ -1704,6 +1729,7 @@ local function claimState()
 		wipe(retry.subscriptions)
 		C.LoadLog.pendingClaimZones = 0
 		for _,side in pairs(catalogue) do wipe(side) end
+		wipe(projections)
 		Store.during = nil
 	end
 	FX.resetForClaims(old ~= nil, Store.search)

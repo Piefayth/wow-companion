@@ -5966,15 +5966,40 @@
           }
         },
         "object:656399": {
-          "locationKind": "pending"
+          "locationKind": "spot",
+          "spot": {
+            "locationKind": "spot",
+            "map": 1456,
+            "source": "eg_window",
+            "x": 43,
+            "y": 58.9
+          }
         },
         "quest:109:ends": {
-          "locationKind": "pending",
-          "role": "ends"
+          "locationKind": "spot",
+          "role": "ends",
+          "spot": {
+            "id": 234,
+            "locationKind": "spot",
+            "map": 1436,
+            "role": "ends",
+            "source": "eg_window",
+            "x": 56.2,
+            "y": 47.6
+          }
         },
         "quest:109:starts": {
-          "locationKind": "pending",
-          "role": "starts"
+          "locationKind": "spot",
+          "role": "starts",
+          "spot": {
+            "id": 240,
+            "locationKind": "spot",
+            "map": 1429,
+            "role": "starts",
+            "source": "eg_window",
+            "x": 42.1,
+            "y": 65.9
+          }
         }
       },
       "map": {
@@ -6020,44 +6045,51 @@
           {
             "id": 630860,
             "kind": "object",
-            "locationKind": "pending",
-            "name": "Guild Vault"
+            "locationKind": "spot",
+            "name": "Guild Vault",
+            "source": "eg_window"
           },
           {
             "id": 630861,
             "kind": "object",
-            "locationKind": "pending",
-            "name": "Guild Vault"
+            "locationKind": "spot",
+            "name": "Guild Vault",
+            "source": "eg_window"
           },
           {
             "id": 630863,
             "kind": "object",
-            "locationKind": "pending",
-            "name": "Guild Vault"
+            "locationKind": "spot",
+            "name": "Guild Vault",
+            "source": "eg_window"
           },
           {
             "id": 630865,
             "kind": "object",
-            "locationKind": "pending",
-            "name": "Guild Vault"
+            "locationKind": "spot",
+            "name": "Guild Vault",
+            "source": "eg_window"
           },
           {
             "id": 630866,
             "kind": "object",
-            "locationKind": "pending",
-            "name": "Guild Vault"
+            "locationKind": "spot",
+            "name": "Guild Vault",
+            "source": "eg_window"
           },
           {
             "id": 630868,
             "kind": "object",
-            "locationKind": "pending",
-            "name": "Guild Vault"
+            "locationKind": "spot",
+            "name": "Guild Vault",
+            "source": "eg_window"
           },
           {
             "id": 656399,
             "kind": "object",
-            "locationKind": "pending",
-            "name": "Guild Vault"
+            "locationKind": "spot",
+            "name": "Guild Vault",
+            "source": "eg_window"
           }
         ],
         "guild_vault_guildBanker": [],
@@ -6065,28 +6097,32 @@
           {
             "id": 234,
             "kind": "npc",
-            "locationKind": "pending",
-            "name": "Gryan Stoutmantle"
+            "locationKind": "spot",
+            "name": "Gryan Stoutmantle",
+            "source": "eg_window"
           }
         ],
         "quest109_starts": [
           {
             "id": 240,
             "kind": "npc",
-            "locationKind": "pending",
-            "name": "Marshal Dughan"
-          },
-          {
-            "id": 261,
-            "kind": "npc",
-            "locationKind": "pending",
-            "name": "Guard Thomas"
+            "locationKind": "spot",
+            "name": "Marshal Dughan",
+            "source": "eg_window"
           },
           {
             "id": 963,
             "kind": "npc",
-            "locationKind": "pending",
-            "name": "Deputy Rainer"
+            "locationKind": "spot",
+            "name": "Deputy Rainer",
+            "source": "eg_window"
+          },
+          {
+            "id": 261,
+            "kind": "npc",
+            "locationKind": "spot",
+            "name": "Guard Thomas",
+            "source": "eg_window"
           },
           {
             "id": 294,
