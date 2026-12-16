@@ -395,7 +395,7 @@ impl Io for Disk<'_> {
         bells::ring(&self.addons.join(LINK).join("Signals").join(bells::bell_name(set, n)))
     }
     fn empty(&mut self, set: u64, count: u32) -> io::Result<()> {
-        bells::empty_rung(&self.addons.join(LINK).join("Signals"), (count + 1..=SLOTS).map(|n| bells::bell_name(set, n)), "left rung at the session's start")
+        bells::clear_suffix(&self.addons.join(LINK).join("Signals"), set, count)
     }
     fn alert(&mut self) { voice::ALERT.store(true, Ordering::SeqCst) }
     fn bind(&mut self, session: &Session) -> io::Result<()> { crate::ledger::bind(session) }
@@ -552,9 +552,9 @@ impl Writer {
 /// The final 14 bells are reserved for replies.
 const PROGRESS_STOP: u32 = 14;
 
-pub(crate) fn sent(addons: &Path) -> Option<u32> {
-    let session = Session::read(addons)?;
-    Some(kept(&state().ok()?).ok()?.filter(|w| w.session == session.key()).map_or(0, |w| w.writes.len() as u32))
+pub(crate) fn sent(session: &Session) -> Option<u32> {
+    let journal = kept(&state().ok()?).ok()??;
+    (journal.session == session.key()).then_some(journal.writes.len() as u32)
 }
 
 /// A retry returns to the writer for a fresh destination check.

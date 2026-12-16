@@ -153,11 +153,8 @@ pub(crate) fn patiently(path: &Path, what: &str, mut attempt: impl FnMut() -> io
 /// full game restart to be seen.
 pub(crate) const SLOTS: u32 = 512;
 
-// The bells (docs/proposals/reliable-channel.md): bell n of a set rings when
-// write n of its session is in the inbox, and is never emptied while that
-// session runs, so nothing has to change while the game holds it; a set per
-// session, so a ring never outlives its session. The game asks the bell after
-// the last write it read every 0.1 s.
+// A session polls one set. Leave it alone after use until another
+// session takes ownership and clears the unused suffix.
 pub(crate) const SETS: u64 = 3;
 
 pub(crate) const STREAM_BELLS: u16 = 16;
@@ -171,18 +168,30 @@ pub(crate) fn bell_name(set: u64, n: u32) -> String {
     format!("g{set}-{n:03}.wav")
 }
 
-/// Empty each of the bells `names` in `signals` that is rung, saying `why`.
-pub(crate) fn empty_rung(signals: &Path, names: impl IntoIterator<Item = String>, why: &str) -> io::Result<()> {
-    for name in names {
+pub(crate) fn clear_suffix(signals: &Path, set: u64, count: u32) -> io::Result<()> {
+    for n in count + 1..=SLOTS {
+        let name = bell_name(set, n);
         let path = signals.join(&name);
         if fs::metadata(&path)?.len() > 0 {
-            crate::audit::note("bell", "", &format!("empty {name} ({why})"));
             empty(&path)?;
+            crate::audit::note("bell", "", &format!("emptied {name}"));
         }
     }
     Ok(())
 }
 
+pub(crate) fn check_set(signals: &Path, set: u64, count: u32) -> io::Result<()> {
+    for n in 1..=SLOTS {
+        let path = signals.join(bell_name(set, n));
+        let valid = if n <= count { rung(&path) } else { fs::metadata(&path).map(|m| m.len() == 0) };
+        match valid {
+            Ok(true) => {}
+            Ok(false) => return Err(io::Error::other(format!("{} disagrees with write count {count}", path.display()))),
+            Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+        }
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -199,6 +208,23 @@ mod tests {
         assert!(super::rung(&path).unwrap());
         std::fs::remove_file(&path).unwrap();
         assert!(super::rung(&path).is_err());
+    }
+
+    #[test]
+    fn a_reused_set_preserves_its_prefix_and_ignores_other_sets() {
+        let dir = std::env::temp_dir().join(format!("wc-bell-set-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in 1..=SLOTS { super::empty(&dir.join(bell_name(0, n))).unwrap(); }
+        let first = dir.join(bell_name(0, 1));
+        let idle = dir.join(bell_name(1, 1));
+        for path in [&first, &idle, &dir.join(bell_name(0, SLOTS))] { super::ring(path).unwrap(); }
+        assert!(super::check_set(&dir, 0, 1).is_err());
+        super::clear_suffix(&dir, 0, 1).unwrap();
+        super::check_set(&dir, 0, 1).unwrap();
+        assert!(super::rung(&idle).unwrap());
+        super::empty(&first).unwrap();
+        assert!(super::check_set(&dir, 0, 1).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
