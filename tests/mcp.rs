@@ -530,7 +530,7 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
     save(1,"queued");
     let command = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-        cmd.env("LOCALAPPDATA",&root).env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_ROUND","turn test").env("WOW_COMPANION_ROUND_NUMBER","0")
+        cmd.env("LOCALAPPDATA",&root).env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_ROUND","turn test")
             .env("WOW_COMPANION_LAUNCH",":42:1");
         cmd
     };
@@ -584,8 +584,8 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
     assert_eq!(result["isError"],false,"{result}");
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("add \"this\"\nline") && !text.contains("later") && text.ends_with("RECEIVED\n"));
-    assert!(text.contains("42:1:0:43"));
-    assert_eq!(fs::read_to_string(run.join("offer-1-0-43")).unwrap(),"[43]");
+    assert!(text.contains("\"42:1:43\""));
+    assert_eq!(fs::read_to_string(run.join("offer-1-43")).unwrap(),"[43]");
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(&ledger).unwrap()).unwrap()["jobs"][1][2], "queued");
     assert_eq!(call("pickup_followups",pickup)["isError"],true);
     save(2,"running");
