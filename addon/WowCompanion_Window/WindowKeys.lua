@@ -856,6 +856,7 @@ local function inOrder(parts)
 	end)
 	return parts
 end
+local EMPTY = {}
 local legendTimed = WC.Perf.Wrap("Window legend", function(window, focused, menuOpen)
 	if menuOpen and not focused then WC.Drawer.Close() end
 	if not window.jobsLegend then
@@ -867,7 +868,8 @@ local legendTimed = WC.Perf.Wrap("Window legend", function(window, focused, menu
 	end
 	local legend = window.jobsLegend
 	if not focused or focused == "mouse" or menuOpen then
-		if legend.foot:IsShown() then legend.foot:Hide() end
+		legend.foot:SetWidth(math.max(1, legend.legend:Set(EMPTY, 0)))
+		legend.foot:SetShown(false)
 		return
 	end
 	local cur = window.pages and window.pages[window:GetAttribute("tab")]
