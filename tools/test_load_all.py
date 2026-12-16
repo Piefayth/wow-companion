@@ -7,6 +7,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import load_all
 import luagame
+import work_budget
 
 
 def dependencies(installed):
@@ -128,28 +129,9 @@ def main():
             assert lua.eval('C_AddOns.IsAddOnLoaded("WowCompanion_Walk0")') == (True, True)
     print("Walk.lua preserves the populated map. Its scratch regression was detected.")
 
-    # Verify load_all.DRIVE attributes deterministic handler instruction work below the watchdog.
-    import work_budget
-
-    drive = luagame.runtime()
-    drive.execute("""
-        FIRSTERR, HUNG = {}, {}
-        HEAPLIMIT, WATCHDOG, COUNTING, FRAMENO = 1e9, 1e9, true, 1
-        FAULTS = function() return 0 end
-    """)
-    drive.execute(load_all.DRIVE)
-    run = drive.globals().RUN
-    _, ok_base, base_ticks = run("handler", "test", drive.eval("function() local s=0 for i=1,20000 do s=s+i end return s end"))
-    _, ok_slow, slow_ticks = run("handler", "test", drive.eval("function() local s=0 for i=1,60000 do s=s+i end return s end"))
-    assert ok_base and ok_slow and slow_ticks > base_ticks, (base_ticks, slow_ticks)
-    assert int(drive.globals().PEAK_HANDLER) == int(slow_ticks)
-    try:
-        work_budget.assert_no_regression("load_all_handler", {"peak_handler": int(slow_ticks)}, {"peak_handler": int(base_ticks)})
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("excess handler work below watchdog was not rejected")
-    print("load_all.DRIVE deterministic handler instruction attribution passed.")
+    peaks = work_budget.compare_to_base("load_all", load_all.repo_work)
+    assert all(peaks.values()), peaks
+    print("Repo reload", peaks)
 
 
 if __name__ == "__main__":

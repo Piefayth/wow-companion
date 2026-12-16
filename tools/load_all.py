@@ -21,9 +21,8 @@ twice in a row is two reloads. After the frames, --again requests our on-demand 
 same loader and runs each loaded file of ours (or those named) a second time as
 `wow-companion dev-load` does, through Link.lua's own dev_load, and says what each one's
 second run raised, then a second of frames, and what the window is after: what a builder's preview of that
-file meets). Every file, handler and frame is timed on this thread's CPU (luagame.CPU_MS); one
-call running past WATCHDOG_MS is stopped where it stands and its stack said (a hang shows as that,
-never as a harness that never returns), and the Lua heap is said as it grows. Errors are counted per
+file meets). CPU timings are diagnostic. An instruction watchdog reports hangs.
+The work gate compares exact peaks on fixed saves. Errors are counted per
 addon and the first few said: the stand-in answers nothing, so a nil the game would have answered
 is expected; what this looks for is time and memory.
 
@@ -33,6 +32,7 @@ other authors' addons. Required dependencies of either selection may load too.
 import gc
 import glob
 import os
+from pathlib import Path
 import re
 import sys
 import time
@@ -41,7 +41,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import luagame  # noqa: E402
 
-WATCHDOG_MS = 3000
+import work_budget  # noqa: E402
+
+# Preserve the original 3 s per-call hang guard at the gate's frozen Lua 5.1 rate.
+WATCHDOG = 3 * 1000 * work_budget.INSTR_PER_MS
 # the Lua heap it may hold, MB: past it the run stops (a runaway once took the PC's memory, and the game's with it)
 HEAP_LIMIT_MB = 2500
 # where --keep keeps an addon's saves between runs (this checkout's, never the game's)
@@ -99,6 +102,13 @@ function own(s, k)
 	if not t then t = frame("Texture", nil, s) rawset(s, "_" .. k, t) end
 	return t
 end
+local function setScript(s, k, fn)
+    s.scripts[k] = fn
+    if k == "OnUpdate" and fn and not UPDATERS[s] then
+        UPDATERS[s] = true
+        UPDATERS[#UPDATERS + 1] = s
+    end
+end
 local M = {
 	GetName = function(s) return s.name end, GetObjectType = function(s) return s.kind end,
 	IsObjectType = function(s, t) return s.kind == t end,
@@ -127,14 +137,13 @@ local M = {
 	SetShown = function(s, v) if v then s:Show() else s:Hide() end end,
 	IsShown = function(s) return s.shown end,
 	IsVisible = function(s) local f = s while f do if not f.shown then return false end f = rawget(f, "parent") end return true end,
-	SetScript = function(s, k, fn) s.scripts[k] = fn if k == "OnUpdate" and fn then UPDATERS[s] = true end end, GetScript = function(s, k) return s.scripts[k] end,
+	SetScript = setScript, GetScript = function(s, k) return s.scripts[k] end,
 	HasScript = function() return true end,
 	HookScript = function(s, k, fn)
 		-- a hook on a frame made before the file now run (--again's mark): one more on what was there
 		if (rawget(s, "born") or 0) < BORN then HOOKED = HOOKED + 1 end
 		local was = s.scripts[k]
-		s.scripts[k] = was and function(...) was(...) return fn(...) end or fn
-		if k == "OnUpdate" then UPDATERS[s] = true end
+		setScript(s, k, was and function(...) was(...) return fn(...) end or fn)
 	end,
 	RegisterEvent = register,
 	RegisterUnitEvent = register,
@@ -262,7 +271,6 @@ function secureexecuterange(t, f, ...) for k, v in pairs(t) do f(k, v, ...) end 
 function issecretvalue() return false end
 function geterrorhandler() return function(e) ERRORS(e) end end
 function seterrorhandler() end
-debugprofilestop = CPU_MS
 function GetTime() return GAMETIME end
 function GetServerTime() return math.floor(1796500000 + GAMETIME) end
 function GetTimePreciseSec() return GAMETIME end
@@ -502,7 +510,7 @@ def addon_loader(lua, addons, files, event):
 
 DRIVE = r"""
 local errs = {}
-WATCH = { at = 0, what = nil }
+local WATCH = {}
 local function errfn(e)
 	local who = CURRENT or "?"
 	errs[who] = (errs[who] or 0) + 1
@@ -513,14 +521,13 @@ ERRORS = errfn
 -- a call stopped once it ran past the watchdog: its stack said
 -- Track instruction ticks and stack samples from the longest call to each handler.
 PROFILE, LONGEST = {}, {}
-HOOK_STEP, TICKS, PEAK_HANDLER = 20000, 0, 0
+PEAK_HANDLER, PEAK_EVENT = 0, 0
 local CALL = {}
 local function place(level)
 	local at = debug.getinfo(level, "Sl")
 	return at and ((at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline))
 end
 debug.sethook(function()
-	TICKS = TICKS + HOOK_STEP
 	if COUNTING then
 		local key = place(3)
 		if key then
@@ -539,28 +546,28 @@ debug.sethook(function()
 		error("HEAP LIMIT", 2)
 	end
 	-- raised again at every count past it, so a loop that catches errors itself is still left
-	if WATCH.what and CPU_MS() - WATCH.at > WATCHDOG then
+	if WATCH.what and WORK_INSTRUCTIONS() - WATCH.at > WATCHDOG then
 		if not WATCH.said then
 			WATCH.said = true
 			HUNG[#HUNG + 1] = WATCH.what .. "\n" .. debug.traceback("", 2)
 		end
 		error("WATCHDOG: " .. WATCH.what, 2)
 	end
-end, "", HOOK_STEP)
+end, "", 20000)  -- stack sampling interval, independent of measured spans
 function RUN(what, who, fn, ...)
-	CURRENT = who
+	local outer, caller, samples = WATCH, CURRENT, CALL
 	if type(fn) ~= "function" then errfn(what .. ": " .. tostring(fn)) return 0, false, 0 end
-	WATCH.at, WATCH.what, WATCH.said = CPU_MS(), what, false
+	CURRENT = who
+	WATCH = { at = WORK_INSTRUCTIONS(), what = what }
 	CALL = {}
-	local t, w0, faults = CPU_MS(), TICKS, FAULTS()
+	local t, w0, faults = CPU_MS(), WORK_INSTRUCTIONS(), FAULTS()
 	local args, n = { ... }, select("#", ...)
 	local ok, e = xpcall(function() return fn(unpack(args, 1, n)) end,
 		function(e) return tostring(e) .. "\n" .. debug.traceback("", 2) end)
-	local ms, ticks = CPU_MS() - t, TICKS - w0
-	WATCH.what = nil
+	local ms, ticks = CPU_MS() - t, WORK_INSTRUCTIONS() - w0
 	if COUNTING then
 		if ticks > PEAK_HANDLER then PEAK_HANDLER = ticks end
-		if not LONGEST[what] or ticks > LONGEST[what].ticks or (ticks == LONGEST[what].ticks and ms > LONGEST[what].ms) then
+		if not LONGEST[what] or ticks > LONGEST[what].ticks then
 			local top = {}
 			for stack, n in pairs(CALL) do top[#top + 1] = { stack, n } end
 			table.sort(top, function(a, b) return a[2] > b[2] end)
@@ -568,6 +575,7 @@ function RUN(what, who, fn, ...)
 		end
 	end
 	if not ok then errfn(e) end
+	WATCH, CURRENT, CALL = outer, caller, samples
 	return ms, ok, ticks
 end
 """
@@ -686,7 +694,7 @@ function DEVCHECK_SIG()
 	for _, set in pairs(EVENTS) do for f in pairs(set) do if f.scripts.OnEvent then n = n + 1 end end end
 	s[#s + 1] = "events " .. n
 	n = 0
-	for f in pairs(UPDATERS) do if f.scripts.OnUpdate and SHOWN(f) then n = n + 1 end end
+	for _, f in ipairs(UPDATERS) do if f.scripts.OnUpdate and SHOWN(f) then n = n + 1 end end
 	s[#s + 1] = "updates " .. n
 	s[#s + 1] = "hooks " .. #HOOKS .. " " .. HOOKED
 	return s
@@ -931,23 +939,7 @@ def again(lua, addons, load, tick, only, snapshot):
     return len(broken) + len(missing)
 
 
-def main():
-    args = sys.argv[1:]
-    # --keep ADDON (again for more): that addon's saves as a logout at the end leaves them, kept in
-    # KEPT and read from there at the next run with it (a fold kept at logout read back, measured)
-    keep = [args[i + 1] for i, a in enumerate(args) if a == "--keep"]
-    want_open = "--open" in args
-    # --open nearby: on the Compendium's Nearby (the player's map's things), not Home
-    nearby = want_open and args[args.index("--open") + 1:args.index("--open") + 2] == ["nearby"]
-    # --search WORDS: those words asked in Home's search as the window opens
-    words = args[args.index("--search") + 1] if "--search" in args else None
-    # --thing KEY: on that thing's page ("npc:11737"), its map watched each frame (the map's watch, below);
-    # --heat with the heat map on, as the player turns it on
-    thing = args[args.index("--thing") + 1] if "--thing" in args else None
-    heat_on = "--heat" in args
-    want_open = want_open or words is not None or thing is not None
-    everything = "--all" in args
-    nframes = int(args[args.index("--frames") + 1]) if "--frames" in args else 3600
+def installed_session(args):
     folder = game.addons()
     client = game.need()
     # the account's folder: the one holding characters (WTF/Account/<account>/<realm>/<character>)
@@ -960,7 +952,6 @@ def main():
         dirs = glob.glob(os.path.join(account, "*", "*", "SavedVariables", "*.lua"))
         who = os.path.basename(os.path.dirname(os.path.dirname(max(dirs, key=os.path.getmtime))))
     chardir = glob.glob(os.path.join(account, "*", who))[0]
-    player, realm = who.split("-", 1)
     addons = tocs(folder)
     if "--repo" in args or "--again" in args:
         # this checkout's addons in place of the installed copies of them (a change measured before
@@ -976,6 +967,26 @@ def main():
             elif a["meta"].get("Group") == "WowCompanion":
                 addons[name] = a
     enabled(addons, chardir)
+    return reload(args, addons, who, account, chardir)
+
+
+def reload(args, addons, who, account=None, chardir=None):
+    # --keep ADDON (again for more): that addon's saves as a logout at the end leaves them, kept in
+    # KEPT and read from there at the next run with it (a fold kept at logout read back, measured)
+    keep = [args[i + 1] for i, a in enumerate(args) if a == "--keep"]
+    want_open = "--open" in args
+    # --open nearby: on the Compendium's Nearby (the player's map's things), not Home
+    nearby = want_open and args[args.index("--open") + 1:args.index("--open") + 2] == ["nearby"]
+    # --search WORDS: those words asked in Home's search as the window opens
+    words = args[args.index("--search") + 1] if "--search" in args else None
+    # --thing KEY: on that thing's page ("npc:11737"), its map watched each frame (the map's watch, below);
+    # --heat with the heat map on, as the player turns it on
+    thing = args[args.index("--thing") + 1] if "--thing" in args else None
+    heat_on = "--heat" in args
+    want_open = want_open or words is not None or thing is not None
+    everything = "--all" in args
+    nframes = int(args[args.index("--frames") + 1]) if "--frames" in args else 3600
+    player, realm = who.split("-", 1)
     roots = [name for name in addons if everything or OURS.match(name)]
     print(f"Reload for {who} (Harvest's calendar known)")
 
@@ -996,21 +1007,20 @@ def main():
     lapi = lua.table_from({k: (True if v is True else lua.table_from({f: True for f in v})) for k, v in api.items()})
     g.PLAYER, g.REALM = player, realm
     g.MAP, g.PX, g.PY = 1454, 0.793, 0.310
-    g.UIMAPS = client_maps(lua)
+    g.UIMAPS = client_maps(lua) if account else lua.table()
     g.SEARCH = words
     g.THING, g.HEAT = thing, heat_on
-    # the installed client's version and build (what a save's answers of the game held for: a checkpoint's)
-    g.CLIENT_VERSION, _, g.CLIENT_BUILD = game.db2_build().rpartition(".")
-    g.WATCHDOG, g.HEAPLIMIT = WATCHDOG_MS, HEAP_LIMIT_MB * 1024
+    build = game.db2_build() if account else "1.60.1.0"
+    g.CLIENT_VERSION, _, g.CLIENT_BUILD = build.rpartition(".")
+    g.WATCHDOG, g.HEAPLIMIT = WATCHDOG, HEAP_LIMIT_MB * 1024
     g.FAULTS = page_faults()
     g.HUNG, g.FIRSTERR, g.GREW, g.WORK, g.BGMS = (lua.table() for _ in range(5))
     lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in known}),
                                                             lua.table_from(blizzard_globals()))
     lua.execute(DRIVE)
-    # the client's encoding stands in as Lua (luagame.ENCODING); the client does it in C, so every clock
-    # here (each call's, each frame's, the slices' deadline) leaves its time out, said apart instead
+    work_budget.install_clock(lua)
     lua.execute(luagame.ENCODING)
-    lua.execute("local raw = CPU_MS CPU_MS = function() return raw() - ENCODING_MS end debugprofilestop = CPU_MS")
+    lua.execute("local raw = CPU_MS CPU_MS = function() return raw() - ENCODING_MS end")
     run = g.RUN
     # a chunk and its error: (fn, None) or (None, error)
     compile_ = lua.eval("function(text, name) local f, e = loadstring(text, name) return { f or false, e or false } end")
@@ -1029,6 +1039,10 @@ def main():
         return lua.eval("collectgarbage('count')") / 1024
 
     def saved(name, a):
+        if account is None:
+            if name == "Harvest":
+                luagame.execute_file(lua, Path(luagame.ROOT, "crates/wowsim-core/src/fixtures.lua"), "fixtures.lua")
+            return
         for base, vars_ in ((os.path.join(account, "SavedVariables"), a["saved"]),
                             (os.path.join(chardir, "SavedVariables"), a["perChar"])):
             path = os.path.join(base, name + ".lua")
@@ -1037,7 +1051,7 @@ def main():
             if vars_ and os.path.exists(path):
                 text = open(path, encoding="utf-8", errors="replace").read()
                 fn, err, parse = compile_text(text, "@" + path)
-                ms, _ = run("saved " + name, name, fn or err)
+                ms, _, _ = run("saved " + name, name, fn or err)
                 times.append((parse + ms, "saved variables of " + name + (" (%.1f MB)" % (len(text) / 1e6))))
 
     def fire(event, *a):
@@ -1047,7 +1061,8 @@ def main():
             onevent = f.scripts.OnEvent
             if onevent:
                 who = f.addon or "?"
-                ms, _ = run(f"{event} on {f.name or 'a frame'} ({who})", who, onevent, f, event, *a)
+                ms, _, instructions = run(f"{event} on {f.name or 'a frame'} ({who})", who, onevent, f, event, *a)
+                g.PEAK_EVENT = max(g.PEAK_EVENT, instructions)
                 times.append((ms, f"{event} on {f.name or 'a frame'} ({who})"))
                 total += ms
         return total
@@ -1066,7 +1081,7 @@ def main():
                 continue
             text = open(path, encoding="utf-8", errors="replace").read()
             fn, err, parse = compile_text(text, "@Interface\\AddOns\\" + name + "\\" + rel.replace("/", "\\"))
-            ms, ok = run("load " + rel, name, fn or err, name, ns)
+            ms, ok, _ = run("load " + rel, name, fn or err, name, ns)
             times.append((parse + ms, f"file {name}/{rel}"))
             t += parse + ms
         saved(name, a)
@@ -1082,9 +1097,9 @@ def main():
                         local at = debug.getinfo(job, "S")
                         local where = (at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.linedefined)
                         w = function(stop)
-                            local t, w0 = CPU_MS(), TICKS
+                            local t, w0 = CPU_MS(), WORK_INSTRUCTIONS()
                             local done = job(stop)
-                            local ms, dw = CPU_MS() - t, TICKS - w0
+                            local ms, dw = CPU_MS() - t, WORK_INSTRUCTIONS() - w0
                             BGMS[where] = (BGMS[where] or 0) + ms
                             BGPEAK = BGPEAK or {}
                             if dw > (BGPEAK[where] or 0) then BGPEAK[where] = dw end
@@ -1120,7 +1135,7 @@ def main():
     for name in load(roots):
         if g.OVER:
             print(f"STOPPED loading {name}: the Lua heap passed {HEAP_LIMIT_MB} MB in {g.OVER}")
-            return 1
+            raise RuntimeError(g.OVER)
     print(f"{len(per)} addons, files, saves and ADDON_LOADED: {sum(per.values()):.0f} ms; heap {heap():.0f} MB")
     for name, ms in sorted(per.items(), key=lambda kv: -kv[1])[:8]:
         print(f"  {ms:8.1f} ms  {name}")
@@ -1133,18 +1148,18 @@ def main():
 
     tick = lua.eval(r"""function(dt)
         GAMETIME = GAMETIME + dt
-        local worst, who, total = 0, nil, 0
+        local worst, who, total, work = 0, nil, 0, 0
         local list = {}
-        for f in pairs(UPDATERS) do if f.scripts.OnUpdate and f:IsVisible() then list[#list + 1] = f end end
+        for _, f in ipairs(UPDATERS) do if f.scripts.OnUpdate and f:IsVisible() then list[#list + 1] = f end end
         for _, f in ipairs(list) do
             local u = f.scripts.OnUpdate
             if u and f:IsVisible() then
                 local label = tostring(f.name or f.label or "a frame") .. " (" .. tostring(f.addon) .. ")"
                 local kb = collectgarbage("count")
-                local ms = RUN("OnUpdate of " .. label, f.addon, u, f, dt)
+                local ms, _, ticks = RUN("OnUpdate of " .. label, f.addon, u, f, dt)
                 GREW[label] = (GREW[label] or 0) + collectgarbage("count") - kb
                 WORK[label] = (WORK[label] or 0) + ms
-                total = total + ms
+                total, work = total + ms, work + ticks
                 if ms > worst then worst, who = ms, label end
             end
         end
@@ -1155,15 +1170,15 @@ def main():
         end
         TIMERS = keep
         for _, t in ipairs(due) do
-            local ms = RUN("a timer", "timer", t.fn, t)
-            total = total + ms
+            local ms, _, ticks = RUN("a timer", "timer", t.fn, t)
+            total, work = total + ms, work + ticks
             if ms > worst then worst, who = ms, "a timer" end
             if t.every and (not t.left or t.left > 1) then
                 t.at, t.left = GAMETIME + t.every, t.left and t.left - 1
                 TIMERS[#TIMERS + 1] = t
             end
         end
-        return total, worst, who
+        return total, worst, who, work
     end
 """)
     longest, work, mark, peak_frame_ticks = (0, None, 0), 0.0, heap(), 0
@@ -1179,12 +1194,6 @@ def main():
     end
 """)
     lua.execute("collectgarbage('stop')")
-    # Grow Lua's string table before profiling so rehashing isn't charged to a handler.
-    t0 = luagame.cpu_ms()
-    lua.execute("local t = {} for i = 1, 3000000 do t[i] = 'grown ahead ' .. i end t = nil collectgarbage('collect') collectgarbage('stop')")
-    print(f"Lua's table of strings grown ahead (3,000,000 strings made and dropped): {luagame.cpu_ms() - t0:.0f} ms")
-    # nor Python's own collector inside a frame: the clock the frames are timed by is Python's, and a
-    # pause of its collector there was charged to whatever frame asked the time (frame 16's 15 ms)
     gc.disable()
     live = lua.eval("collectgarbage('count')")
     gc_ms, gc_most, gc_runs = 0.0, 0.0, 0
@@ -1218,7 +1227,7 @@ def main():
     for i in range(1, nframes + 1):
         if want_open and i == 2:
             # the game shows the window by its state driver (secure code), which the stand-in does not run
-            ms, ok = run("the Companion window opened on the Compendium", "open", lua.eval(
+            ms, ok, _ = run("the Companion window opened on the Compendium", "open", lua.eval(
                 "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') if WowCompanionLog then WowCompanionLog:Show() end "
                 + ("local C, W = HarvestChecklist, WowCompanionCompendium W.BookNav:Push(C.BookPlaces.list('nearby', nil, 'Nearby')) " if nearby else "")
                 + ("HarvestChecklist.BookIndex.search(SEARCH) " if words else "")
@@ -1230,9 +1239,8 @@ def main():
             print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}"
                   f"{'' if shown else ', its page not shown'}")
         g.FRAMENO = i
-        f0 = int(g.TICKS)
-        total, worst, who = tick(1 / 60)
-        peak_frame_ticks = max(peak_frame_ticks, int(g.TICKS) - f0)
+        total, worst, who, ticks = tick(1 / 60)
+        peak_frame_ticks = max(peak_frame_ticks, int(ticks))
         if i == 1:
             print(f"frame 1: {total:.1f} ms, longest call {worst:.1f} ms ({who})")
         if thing and i >= 2:
@@ -1352,7 +1360,7 @@ def main():
         print(f"kept {name}'s saves: {os.path.getsize(os.path.join(KEPT, name + '.lua')) / 1e6:.1f} MB")
     hung = list(g.HUNG.values())
     for h in hung:
-        print("STOPPED past %d ms: %s" % (WATCHDOG_MS, h))
+        print("STOPPED past %d instructions: %s" % (WATCHDOG, h))
     errs = {k: list(v.values()) for k, v in g.FIRSTERR.items()}
     if errs:
         print("errors (the stand-in answers nothing; these are expected where the game would have answered):")
@@ -1360,8 +1368,14 @@ def main():
             print(f"  {who}: {es[0].splitlines()[0][:200]}")
     if broken:
         print(f"FAIL {broken} files whose second run left the session broken")
-    return 1 if hung or g.OVER or broken else 0
+    if hung or g.OVER or broken:
+        raise RuntimeError("reload failed")
+    return {"peak_frame": peak_frame_ticks, "peak_handler": int(g.PEAK_HANDLER), "peak_event": int(g.PEAK_EVENT)}
+
+
+def repo_work(addon):
+    return reload(["--open"], tocs(addon), "Kaelor-Nightslayer")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    installed_session(sys.argv[1:])
