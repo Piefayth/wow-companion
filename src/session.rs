@@ -90,10 +90,10 @@ impl Stamp {
         Self::read(addons, identity, savedvars::read)
     }
 
-    pub(crate) fn changed(&self, addons: &Path) -> bool {
+    pub(crate) fn changed(&self, addons: &Path, identity: fn(&Path) -> game::Identity) -> bool {
         let same = match self.game {
             game::Identity::Single { created, .. } => game::started() == Some(created),
-            _ => game::identity(addons) == self.game,
+            _ => identity(addons) == self.game,
         };
         !same || self.save.as_ref().map_err(io::Error::kind) != Account::link(addons).as_ref().map_err(io::Error::kind)
     }
@@ -216,28 +216,33 @@ pub(crate) fn subscribe() -> std::sync::mpsc::Receiver<Session> {
 
 pub(crate) const RETRY: std::time::Duration = std::time::Duration::from_millis(250);
 
+fn poll(last: &mut Option<Stamp>, addons: &Path, identity: fn(&Path) -> game::Identity,
+        read: impl FnMut(&Path) -> io::Result<String>) -> Option<io::Result<Session>> {
+    if last.as_ref().is_some_and(|s| !s.changed(addons, identity)) { return None }
+    let (stamp, result) = Stamp::read(addons, identity, read);
+    if result.as_ref().is_err_and(transient) { return None }
+    *last = Some(stamp);
+    Some(result)
+}
+
 pub(crate) fn watch(addons: &Path, changed: fn()) -> io::Result<()> {
     let live = addons.to_path_buf();
     feed().read = Some(Arc::new(move || Session::now(&live).ok()));
     let addons = addons.to_path_buf();
     thread::Builder::new().name("session".into()).spawn(move || {
-        let mut last: Option<Stamp> = None;
+        let mut last = None;
         loop {
-            if last.as_ref().is_none_or(|s| s.changed(&addons)) {
-                let (stamp, result) = Stamp::observe(&addons, game::identity);
-                if !result.as_ref().is_err_and(transient) {
-                    last = Some(stamp);
-                    let mut feed = feed();
-                    let observed = result.ok();
-                    if observed != feed.last {
-                        if let Some(session) = &observed {
-                            feed.subscribers.retain(|tell| tell.send(session.clone()).is_ok());
-                        }
-                        feed.last = observed;
+            if let Some(result) = poll(&mut last, &addons, game::identity, savedvars::read) {
+                let mut feed = feed();
+                let observed = result.ok();
+                if observed != feed.last {
+                    if let Some(session) = &observed {
+                        feed.subscribers.retain(|tell| tell.send(session.clone()).is_ok());
                     }
-                    drop(feed);
-                    changed();
+                    feed.last = observed;
                 }
+                drop(feed);
+                changed();
             }
             thread::sleep(RETRY);
         }
@@ -254,6 +259,35 @@ mod tests {
 
     fn save(link: &Path, loads: u64) {
         fs::write(link, format!("WowCompanionLinkDB = {{ [\"mailOwner\"] = \"Player-test\", [\"loads\"] = {loads}, }}")).unwrap();
+    }
+
+    #[test]
+    fn watcher_reads_once_per_change_including_a_stable_refusal() {
+        let root = env::temp_dir().join(format!("wc-watch-{}", std::process::id()));
+        let addons = root.join("Interface/AddOns");
+        let saves = root.join("WTF/Account/Test/SavedVariables");
+        fs::create_dir_all(&saves).unwrap();
+        let path = saves.join(format!("{LINK}.lua"));
+        let mut last = None;
+        let mut reads = 0;
+        let mut tick = |identity| poll(&mut last, &addons, identity, |p| {
+            reads += 1;
+            savedvars::read(p)
+        });
+        fn closed(_: &Path) -> game::Identity { game::Identity::None }
+        save(&path, 7);
+        assert_eq!(tick(closed).unwrap().unwrap().number(), 8);
+        assert!(tick(closed).is_none());
+        fs::write(&path, "WowCompanionLinkDB = {").unwrap();
+        fs::File::options().write(true).open(&path).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        assert_eq!(tick(closed).unwrap().unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert!(tick(closed).is_none());
+        save(&path, 8);
+        assert_eq!(tick(closed).unwrap().unwrap().number(), 9);
+        assert!(tick(|_| game::Identity::Multiple).unwrap().is_err());
+        assert_eq!(tick(closed).unwrap().unwrap().number(), 9);
+        assert_eq!(reads, 4);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

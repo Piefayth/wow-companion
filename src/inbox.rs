@@ -99,11 +99,8 @@ impl Writes {
         self.held.values().map(|h| h.v).max().unwrap_or(0)
     }
 
-    /// The writes for `key`, numbered `number`, from those kept: the same
-    /// session's as they are; another's with its number (the game relaunched
-    /// after a crash, or closed: the next process loads with that number) its
-    /// count with every message dropped, so the game runs none again and goes on
-    /// from there; else none.
+    /// Only the same session keeps live messages. A new process at the
+    /// same load inherits the write count so it cannot replay them.
     fn for_session(kept: Option<Writes>, session: &Session) -> Writes {
         let key = session.key();
         match kept {
@@ -371,7 +368,7 @@ impl<'a> Disk<'a> {
     }
 
     pub(crate) fn changed(&self) -> bool {
-        self.journal != modified() || self.stamp.as_ref().is_some_and(|s| s.changed(self.addons))
+        self.journal != modified() || self.stamp.as_ref().is_some_and(|s| s.changed(self.addons, self.identity))
     }
 }
 

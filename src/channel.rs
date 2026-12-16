@@ -290,25 +290,38 @@ fn sender(addons: &Path, mut writer: inbox::Writer, allow: fn(&Msg) -> bool) {
         let mut disk = inbox::Disk::new(addons);
         let (pending, error) = deliver_batch(&mut writer, &mut disk, batch, allow);
         crate::ledger::mailbox_problem(error.as_ref().map(ToString::to_string));
-        let mut q = queue();
-        if let Some(error) = error {
-            // A refusal parks the batch. Check only its inputs until one
-            // changes. New traffic cannot override the refused destination.
-            while !q.closed {
-                drop(q);
-                let changed = disk.changed();
-                q = queue();
-                if changed || q.closed { break }
-                q = MOVED.wait_timeout_while(q, session::RETRY, |q| !q.closed)
-                    .unwrap_or_else(|p| p.into_inner()).0;
-                if transient(&error) { break }
-            }
-            if q.closed { q.failure = Some(error); }
-            else { q.waiting.splice(..0, pending); }
-        }
-        q.delivering = false;
-        MOVED.notify_all();
+        finish(pending, error, || disk.changed());
     }
+}
+
+fn finish(mut pending: Vec<Pending>, error: Option<io::Error>, mut changed: impl FnMut() -> bool) {
+    let mut q = queue();
+    if let Some(error) = error {
+        let retry = transient(&error).then(|| Instant::now() + session::RETRY);
+        while !q.closed {
+            // Fold earlier refreshes into the retry. Any refresh arriving
+            // during the unlocked check must wake us for another check.
+            let refresh = |p: &Pending| matches!(p, Pending::Refresh);
+            if q.waiting.iter().any(refresh) {
+                q.waiting.retain(|p| !refresh(p));
+                if !pending.iter().any(refresh) { pending.push(Pending::Refresh); }
+            }
+            drop(q);
+            let moved = changed();
+            q = queue();
+            if moved || q.closed { break }
+            let wait = retry.map_or(session::RETRY, |at| at.saturating_duration_since(Instant::now()));
+            if wait.is_zero() { break }
+            let (guard, timeout) = MOVED.wait_timeout_while(q, wait, |q|
+                !q.closed && !q.waiting.iter().any(refresh)).unwrap_or_else(|p| p.into_inner());
+            q = guard;
+            if timeout.timed_out() && retry.is_some() { break }
+        }
+        if q.closed { q.failure = Some(error); }
+        else { q.waiting.splice(..0, pending); }
+    }
+    q.delivering = false;
+    MOVED.notify_all();
 }
 
 /// The batch without what it supersedes, exactly: of the progress lines about
@@ -347,6 +360,27 @@ pub(crate) fn slot_name(slot: u32) -> String {
 mod tests {
     use super::*;
     use crate::message::State;
+
+    #[test]
+    fn sender_rechecks_a_refresh_even_if_it_arrives_during_the_disk_check() {
+        for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::WouldBlock] {
+            let (checks, waiting) = session::before_watch(None, || None, || {
+                let mut checks = 0;
+                queue().delivering = true;
+                finish(vec![progress(1, "pending")], Some(kind.into()), || {
+                    checks += 1;
+                    if checks == 1 { changed(); }
+                    checks == 2
+                });
+                let mut q = queue();
+                assert!(!q.delivering);
+                (checks, std::mem::take(&mut q.waiting))
+            });
+            assert_eq!(waiting[0].progress_of(), Some(1));
+            assert!(matches!(waiting[1], Pending::Refresh));
+            assert_eq!(checks, 2, "{kind:?}");
+        }
+    }
 
     #[test]
     fn a_refusal_cannot_select_a_timed_retry() {
