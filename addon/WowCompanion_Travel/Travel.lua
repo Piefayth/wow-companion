@@ -63,10 +63,11 @@ tr[301].vessel, tr[301].side, tr[301].docks = "zeppelin", "Horde", {
 	dock(0,-12405.9,208.2,31.68,"Grom'gol"),
 	dock(0,2062.0,237.0,99.76,"Undercity"),
 }
+local feathermoon = dock(1,-4228.31,3286.63,11.00,"Feathermoon Stronghold")
 tr[303].vessel, tr[303].side, tr[303].docks = "boat", "Alliance", {
-	dock(1,-4228.31,3286.63,11.00,"Feathermoon Stronghold"),
+	feathermoon,
 	dock(1,-4347.81,2429.37,7.75,"Feralas"),
-	dock(1,-4228.31,3286.63,11.00,"Feathermoon Stronghold"),
+	feathermoon,
 }
 tr[11167].vessel, tr[11167].side, tr[11167].docks = "boat", "Alliance", {
 	dock(0,-3721.47,-582.10,5.25,"Menethil Harbor"),

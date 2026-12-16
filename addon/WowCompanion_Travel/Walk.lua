@@ -3360,12 +3360,11 @@ function T.Approach(places, flights, memo, policy)
 			end
 			return found
 		end
-		local function witness(points,got,closest)
+		local function witness(points,got)
 			local best
 			for c,p in pairs(points or {}) do
 				if got[c] and (not best or p.a<best.a or p.a==best.a and p.p<best.p) then best=p end
 			end
-			if best then best.closest=closest end
 			return best
 		end
 		local comps
@@ -3373,7 +3372,7 @@ function T.Approach(places, flights, memo, policy)
 			local why
 			comps,why = nearest()
 			if not comps then return nil,why end
-			if start.c == pin.c and touches(src,comps) then return finish(witness(comps,src,true)) end
+			if start.c == pin.c and touches(src,comps) then return finish(witness(comps,src)) end
 		end
 
 		-- Walks leave the start or an actual transit arrival. Reaching a stop on foot enables its service, not every
@@ -3450,7 +3449,7 @@ function T.Approach(places, flights, memo, policy)
 			local r = reaches[pin.c]
 			local reached=r and arrival(r.got)
 			if reached then return finish(reached) end
-			if r and comps and touches(r.got, comps) then return finish(witness(comps,r.got,true)) end
+			if r and comps and touches(r.got, comps) then return finish(witness(comps,r.got)) end
 			J.pace()
 		until not step()
 		local r = reaches[pin.c]

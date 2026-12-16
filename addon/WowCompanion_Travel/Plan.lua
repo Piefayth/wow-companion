@@ -56,6 +56,13 @@ local function spend(trace, clock, stage, t0)
 	s[stage] = (s[stage] or 0) + clock() - t0
 end
 
+local function ride(a, b)
+	local id = a.transport
+	if not id or id ~= b.transport then return end
+	local docks = D.transports[id].docks
+	if docks[a.stop] ~= docks[b.stop] then return T.TransportEstimate(id, a.stop, b.stop) end
+end
+
 local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, policy, tracing)
 	local inn = from.c ~= to.c and D.entrances[to.c]
 	local speed = ("%.17g/%.17g"):format(speeds.run,speeds.swim)
@@ -195,10 +202,8 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 					local fl = b.node and flightsOf(i)
 					local f = fl and fl[b.node]
 					local walkEst = a.c == b.c and straight(a, b) or math.huge
-					local rideEst = a.transport and a.transport == b.transport and a.stop ~= b.stop
-						and T.TransportEstimate(a.transport, a.stop, b.stop) or math.huge
 					local t = math.min(walkEst,
-						f and f.seconds or math.huge, rideEst,
+						f and f.seconds or math.huge, ride(a, b) or math.huge,
 						a.transfer and a.transfer == b.transfer and D.transfers[a.transfer].seconds or math.huge,
 						i == 1 and b.jump and ((b.jump.ready or 0) + (b.jump.cast or 10)) or math.huge)
 					if best + t < (h[i] or math.huge) then h[i] = best + t end
@@ -247,13 +252,11 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 	end
 	local function rides(s, i, t)
 		local a = places[i]
-		local id = a.transport
-		if not id then return end
+		if not a.transport then return end
 		for j, p in ipairs(places) do
-			-- (no ride between a loop's stops at one dock: Feathermoon's t303 stops 1 and 3)
-			if p.transport == id and j ~= i and not (a.c == p.c and (a.x - p.x) ^ 2 + (a.y - p.y) ^ 2 < 1) then
-				local seconds = T.TransportEstimate(id, a.stop, p.stop)
-				reach(j, t + seconds, { kind = "ride", from = s, transport = id, seconds = seconds })
+			local seconds = ride(a, p)
+			if seconds then
+				reach(j, t + seconds, { kind = "ride", from = s, transport = a.transport, seconds = seconds })
 			end
 		end
 	end
