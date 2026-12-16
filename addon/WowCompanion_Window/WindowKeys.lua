@@ -813,11 +813,13 @@ end)
 winKeysMod:On("PANEL_READY", WK.PanelFightReady)
 
 -- The legend's prompts ({ key, words, hold }, Style.Legend) for whichever root is focused; empty in mouse mode.
-function WK.KeyPrompts(w)
+function WK.KeyPrompts(w, pad)
 	local out = {}
-	if WC.Mouse() or not w then return out end
-	local _, pad = page(w)
-	if not pad then return out end
+	if not pad then
+		if WC.Mouse() or not w then return out end
+		_, pad = page(w)
+		if not pad then return out end
+	end
 	if pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll" } end
 	local label = pad.squareLabel and pad.squareLabel()
 	if label then out[#out + 1] = { "PAD3", label } end
@@ -863,9 +865,20 @@ local legendTimed = WC.Perf.Wrap("Window legend", function(window, focused, menu
 		WC.MarkIgnored(foot)
 		window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
 	end
-	local parts = focused and not WC.Mouse() and not menuOpen and inOrder(WK.KeyPrompts(window)) or {}
 	local legend = window.jobsLegend
-	local cur = tabPage(window)
+	if not focused or focused == "mouse" or menuOpen then
+		if legend.foot:IsShown() then legend.foot:Hide() end
+		return
+	end
+	local cur = window.pages and window.pages[window:GetAttribute("tab")]
+	local pad
+	if focused == "panel" then
+		local pp = WC.WindowStore.PanelProvider()
+		if pp and pp.isOpen and pp.isOpen() and pp.page then _, pad = pp.page() end
+	else
+		pad = cur and cur.pad
+	end
+	local parts = inOrder(WK.KeyPrompts(window, pad))
 	local footLeft = (cur and cur.footLeft) or window.footLeft
 	local taken = footLeft and footLeft:IsShown() and ((K.footPad or 12) + footLeft:GetWidth() + 4) or WC.Style.HEAD_PAD + 6
 	local room = window:GetWidth() - 37 - taken

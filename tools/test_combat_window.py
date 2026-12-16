@@ -951,7 +951,7 @@ local function agree(tag)
 		local name = tab.Text:GetText()
 		local page = win.pages[name]
 		assert(page:IsShown() == (name == id), tag .. ": page " .. name)
-		assert(page.host.head:IsShown() == (name == id), tag .. ": header " .. name)
+		assert(page.host.head:IsVisible() == (name == id), tag .. ": header " .. name)
 		assert(tab.plaque:IsShown() == (name ~= id), tag .. ": tab " .. name)
 	end
 end
