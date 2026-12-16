@@ -55,6 +55,26 @@ def test_every_input_holds_its_baseline():
     assert not failed, "\n".join(failed)
 
 
+def test_input_owns_the_first_update():
+    sim = il.Sim(counting=False)
+    try:
+        for sid in ("menu.chat", "list.down.compendium-home", "open.errands-front", "panel.r2",
+                    "tab.mouse.chat-compendium", "scroll.wheel.compendium-zone"):
+            mode, screen, setup, ops = il.SCENARIOS[sid]
+            sim.open(mode, screen, setup)
+            sim.s.script("""
+                local turns, firstTurn = {}
+                WC.Background(function() return true end, turns, true)
+                C_Timer.After(0, function() firstTurn = turns.input == 1 and not turns.ran end)
+                function InputYielded() return firstTurn and turns.ran == 1 end
+            """)
+            for op in ops:
+                sim.run(op)
+            assert sim.s.script("return InputYielded()"), sid
+    finally:
+        sim.close()
+
+
 def test_the_noise_is_the_widest_recorded_spread():
     runs = {"a": {"cold": {m: [10, 10] for m in il.METRICS}, "warm": {m: [10, 14] for m in il.METRICS}},
             "b": {"cold": {m: [50, 51] for m in il.METRICS}, "warm": {m: [7, 7] for m in il.METRICS}}}
