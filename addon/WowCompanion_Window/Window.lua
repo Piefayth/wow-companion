@@ -19,7 +19,7 @@ WC.Window = WC.Window or {}
 --   isChat = true        marks the tab that owns combat panel/conversation attributes
 --   footHeight(mouse)    returns custom foot height (defaults to mouse and MOUSE_FOOT or FOOT)
 --   onLayout(frame, pub, active)  called from WC.Window.LayoutRoom
---   onTabMouseDown(tab, button), onTabClick(tab)
+--   onTabMouseDown(tab, button), onTabClick(tab, blocked)
 -- Adding a name again (dev-load) replaces that tab's page and hides the old one.
 function WC.Window.AddTab(name, fill, opts)
 	if K.addTab then return K.addTab(name, fill, opts) end
@@ -379,17 +379,17 @@ local function buildTabs(frame)
 	-- Tabs: idle slate plaques behind the window's top rim, chosen tab rising over the rim.
 	local names = { "Settings" }
 	local DIM_TAB = WC.Style.DIM_ALPHA or 0.45
-	local function available(id) return not WC.InCombat() or frame:GetAttribute("combat" .. id) end
+	local function available(id, combat) return not combat or frame:GetAttribute("combat" .. id) end
 	local function tabId(name)
 		for i, n in ipairs(names) do if n == name then return i end end
 	end
 	function frame.UpdateTabCombat()
-		for i, tab in ipairs(frame.Tabs or {}) do
-			local avail = available(i)
-			local chosen = i == frame:GetAttribute("tab")
+		local id, combat = frame:GetAttribute("tab"), WC.InCombat()
+		for i, tab in ipairs(frame.Tabs) do
+			local avail = available(i, combat)
 			tab:SetAlpha(avail and 1 or DIM_TAB)
-			if tab.Text then tab.Text:SetAlpha(avail and 1 or DIM_TAB) end
-			WC.Style.Inert(tab, chosen or not avail)
+			tab.Text:SetAlpha(avail and 1 or DIM_TAB)
+			WC.Style.Inert(tab, i == id or not avail)
 		end
 	end
 	local words = CreateFrame("Frame", nil, frame)
@@ -415,7 +415,7 @@ local function buildTabs(frame)
 		tab.Text:SetFontObject(TAB_FONT)
 		tab.Text:SetPoint("CENTER", tab, "CENTER", 0, WC.Style.Line(WC.Style.SIZE.row))
 		tab:HookScript("OnEnter", function(self)
-			if i ~= frame:GetAttribute("tab") and available(i) then
+			if i ~= frame:GetAttribute("tab") and available(i, WC.InCombat()) then
 				self.Text:SetFontObject(TAB_FONT_HL)
 			end
 		end)
@@ -479,6 +479,7 @@ local function buildTabs(frame)
 		local chat
 		for i, tab in ipairs(frame.Tabs) do
 			tab.Text:SetText(names[i])
+			tab.keyNext:SetShown(i == #names)
 			frame:SetAttribute("combat" .. i, tabOpts[i].combat == true)
 			if tabOpts[i].isChat then chat = i end
 		end
@@ -499,8 +500,6 @@ local function buildTabs(frame)
 			tab.plaque:SetShown(not chosen)
 			for _, t in ipairs(tab.joined) do t:SetShown(chosen) end
 			tab.Text:SetFontObject(chosen and TAB_FONT_LIT or TAB_FONT)
-			tab.Text:SetPoint("CENTER", tab, "CENTER", 0, WC.Style.Line(WC.Style.SIZE.row))
-			tab.keyNext:SetShown(i == #frame.Tabs)
 		end
 		frame.UpdateTabCombat()
 		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)
@@ -512,8 +511,9 @@ local function buildTabs(frame)
 	frame:HookScript("OnAttributeChanged", function(_, key)
 		if key ~= "tab" then return end
 		if WC.Drawer.Open() then WC.Drawer.Close() end
-		WC.WindowKeys.TabChanged()
+		-- A page can install its prompts on first show. Read them after it renders.
 		render()
+		WC.WindowKeys.TabChanged()
 	end)
 
 	K.addTab = function(name, fill, opts)
@@ -586,7 +586,7 @@ local function buildTabs(frame)
 	layTabs()
 	WC.Pages.SetCanShowTab(function(name)
 		local id = tabId(name)
-		return id ~= nil and available(id)
+		return id ~= nil and available(id, WC.InCombat())
 	end)
 	WC.Pages.SetShowTab(function(name)
 		frame.SelectTab(tabId(name))
