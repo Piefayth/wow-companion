@@ -36,7 +36,7 @@ fn coverage_is_never_scheduled() -> Result<()> {
     for name in all.prepare.into_iter().chain(all.cargo).chain(all.checks.iter().map(String::as_str)) {
         assert!(!name.contains("wc-dev coverage") && !name.contains("cover_lua") && !name.contains("line_hook"));
     }
-    let cmd = command("test_luagame.py", Path::new("python"), true)?;
+    let cmd = command("test_luagame.py", Path::new("python"), true, &Environment::new())?;
     assert!(!format!("{cmd:?}").contains("cover_lua"));
     Ok(())
 }
