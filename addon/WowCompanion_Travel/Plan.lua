@@ -6,7 +6,8 @@
 -- unknown walk. Settle again after each change.
 -- A plan answers legs, each with its seconds (a bearing's and an entrance's none), their score (legs.seconds) and the
 -- place they end at (legs.goal, its key); legs that begin with a jump are given, once known, legs.rival: the score of
--- the fastest way to the same place that does not (nil: none).
+-- the fastest way to the same place that does not (nil: none). A destination over stacked decks with nothing to tell
+-- them apart (decked, below) answers the legs its decks' ways share and a "split" leg naming the decks, never an arrival.
 -- A trace, when the caller gives one (a table, and the clock it is timed by: ms), is filled as the plan goes: stages (ms of each:
 -- "bound" the places' lower bounds, "approach" T.Approach, "walks" the walks' searches, "settle" the rest),
 -- doing (the stage now), passes (the searches: a second over the graph with drops when the level one has no way,
@@ -307,11 +308,11 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 		if resolve then
 			local t0 = clock and clock()
 			if trace then trace.doing = "approach" end
-			local done, goal, why = resolve(more, tracing)
+			local done, goal, why, decks = resolve(more, tracing)
 			if clock then spend(trace, clock, "approach", t0) end
 			if not done then return false end
 			if not goal then
-				if why=="requires descent" then job.blocked=true else job.reason=why end
+				if why=="requires descent" then job.blocked=true else job.reason, job.decks = why, decks end
 				return true
 			end
 			places[GOAL], resolve = goal, nil
@@ -514,7 +515,7 @@ local function itinerary(from,to,knows,speeds,kept,side,jumps,trace,clock)
 			end
 			return true
 		end
-		job.legs = current.legs
+		job.legs, job.decks = current.legs, current.decks
 		if not job.legs then
 			job.reason = from.castOnly and T.NO_FOOTING or current.reason or (from.c ~= (D.entrances[to.c] or to).c and "no verified crossing route" or nil)
 			return true
@@ -530,12 +531,101 @@ local function itinerary(from,to,knows,speeds,kept,side,jumps,trace,clock)
 	return job
 end
 
+-- A destination whose floor is unknown (T.Approach's decks, lowest first) is planned to every deck, and no deck is
+-- chosen: the legs answered are the stretch all those ways share, then a "split" leg at the place they part, named
+-- with the decks that remain (those with a way). Where they part at once there are no legs, only those words.
+local function remaining(decks, routes)
+	local n, names = #decks, {}
+	for i in ipairs(decks) do
+		if routes[i] then
+			names[#names+1] = n == 2 and (i == 1 and "lower" or "upper") or i == 1 and "lowest" or i == n and "highest"
+				or n == 3 and "middle" or ("level %d"):format(i)
+		end
+	end
+	return T.UNKNOWN_FLOOR .. ": " .. table.concat(names, " or ")
+end
+local function shared(from,to,speeds,decks,routes)
+	local list = {}
+	for i in ipairs(decks) do if routes[i] then list[#list+1] = routes[i] end end
+	local first, m = list[1], 1
+	while first[m] do
+		local l = first[m]
+		for _, r in ipairs(list) do
+			if not (r[m] and r[m].kind == l.kind and r[m].to.key == l.to.key) then return list, m end
+		end
+		m = m + 1
+	end
+	return list, m
+end
+local function decked(from,to,knows,speeds,kept,side,jumps,trace,clock)
+	local function plan(p) return itinerary(from,p,knows,speeds,kept,side,jumps,trace,clock) end
+	local current, job = plan(to), {}
+	local decks, routes, i, list, m, split, reason
+	local function assemble()
+		local words = remaining(decks, routes)
+		local legs, endAt = {}, m > 1 and list[1][m-1].to
+		for j = 1, m - 1 do legs[j] = list[1][j] end
+		local w = split and split.path and split
+		if w then
+			local e = w.endpoint
+			endAt = {c=e.c,x=e.x,y=e.y,a=e.a,p=e.p,dataset=e.dataset,key=("split/%d/%d/%d/%.17g/%.17g"):format(e.c,e.a,e.p,e.x,e.y)}
+			legs[m] = {kind="walk",to=endAt,walk=w,path=w.path,seconds=w.seconds}
+		end
+		if not endAt then job.reason = words return end
+		legs[#legs+1] = {kind="split",to=endAt,name=words}
+		legs.drops, legs.seconds = 0, 0
+		for _, l in ipairs(legs) do
+			legs.drops, legs.seconds = legs.drops + (l.walk and l.walk.drops or 0), legs.seconds + (l.seconds or 0)
+		end
+		legs.goal, legs.destination = endAt.key, to
+		if legs[1].kind == "jump" then
+			local slack
+			for _, r in ipairs(list) do
+				if not r.rival then slack = nil break end
+				slack = math.min(slack or math.huge, r.rival - r.seconds)
+			end
+			legs.rival = slack and legs.seconds + slack
+		end
+		job.legs, job.reason = legs, nil
+	end
+	function job.Step(more)
+		if not decks then
+			if not current.Step(more) then return false end
+			if not current.decks then job.legs, job.reason = current.legs, current.reason return true end
+			decks, routes, i = current.decks, {}, 1
+			current = plan(decks[1])
+		end
+		while i <= #decks do
+			if not current.Step(more) then return false end
+			routes[i], reason = current.legs, reason or current.reason
+			i = i + 1
+			current = decks[i] and plan(decks[i])
+			if not more() then return false end
+		end
+		if not list then
+			if not next(routes) then job.reason = reason or T.UNKNOWN_FLOOR return true end
+			list, m = shared(from,to,speeds,decks,routes)
+			-- ways that part during a walk from one place share that walk up to where they part
+			local tos, drops = {}, false
+			for k, r in ipairs(list) do
+				if not (r[m] and r[m].kind == "walk") then tos = nil break end
+				tos[k], drops = r[m].to, drops or (r.drops or 0) > 0
+			end
+			if tos and #list > 1 then split = T.Split(m > 1 and list[1][m-1].to or from, tos, speeds, drops, {}) end
+		end
+		if split and not split.Step(more) then return false end
+		assemble()
+		return true
+	end
+	return job
+end
+
 -- Each surface is an independent observation in world yards. Never mix a
 -- height from one observation with the coordinates of another.
 function T.Plan(from,to,knows,speeds,kept,side,jumps,trace,clock)
 	local surfaces = to.surfaces
 	local function plan(p)
-		return itinerary(from,p,knows,speeds,kept,side,jumps,trace,clock)
+		return decked(from,p,knows,speeds,kept,side,jumps,trace,clock)
 	end
 	if not surfaces then return plan(to) end
 	kept = kept or {}

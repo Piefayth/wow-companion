@@ -51,6 +51,9 @@
 --                          S.To(to, true, price) refines a lower bound up to the quoted price.
 --                          Sequential targets reuse the source's labels and open frontier.
 --                          S.Close() releases the search state.
+--   T.Split(from, tos, speeds, drops, hold) -> a walk job like T.Walk's along the stretch every way from to each of
+--                          tos shares, ending where they part (one search's labels are a tree); reason "parted" when
+--                          they part at the start
 --   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then job.seconds
 --                          (nil: no way) and job.path ({ { x, y, z, swim, drop }, ... }: from, each corner, to; swim
 --                          the yards swum from the point before, omitted on dry stretches; drop: reached by a drop
@@ -1317,10 +1320,10 @@ local function job(body)
 		task.worked = false
 		local was = running
 		running = task
-		local ok, a, b = coroutine.resume(co)
+		local ok, a, b, c = coroutine.resume(co)
 		running = was
 		if not ok then error(a, 0) end
-		if coroutine.status(co) == "dead" then return true, a, b end
+		if coroutine.status(co) == "dead" then return true, a, b, c end
 		return false
 	end
 	return task
@@ -2287,7 +2290,7 @@ local function field(W)
 	return result
 end
 
-local function stepWalk(W, to, walk, J, boundOnly, limit)
+local function seek(W, to, walk, J, boundOnly, limit)
 	if to.c ~= W.inst then walk.reason = "different maps" return end
 	local d = W.d
 	if not d then
@@ -2442,6 +2445,12 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 		chain[#chain+1],via[#chain+1] = v,v[8]
 	end
 	chain[#chain+1],via[#chain+1] = {},W.last
+	return chain, via
+end
+
+-- The chain of crossings ending at W.to, straightened into the walk (T.Walk's header)
+local function finish(W, walk, chain, via, J)
+	local d, inst, to = W.d, W.inst, W.to
 	local pts, items = straighten(W, chain, via, J.pace)
 	local seconds, path = 0, {}
 	for i, p in ipairs(pts) do
@@ -2501,6 +2510,11 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 	walk.endpoint = { c=inst, dataset=T.Dataset(inst), a=floor(last / 65536), p=last % 65536, x=to.x, y=to.y }
 	walk.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, inst = inst,
 		run = W.run, swim = W.swim, adts = adts }
+end
+
+local function stepWalk(W, to, walk, J, boundOnly, limit)
+	local chain, via = seek(W, to, walk, J, boundOnly, limit)
+	if chain then finish(W, walk, chain, via, J) end
 end
 
 local function frontier(from, speeds, closures, drops)
@@ -2570,6 +2584,52 @@ end
 
 function T.Walk(from, to, speeds)
 	return T.WalkFrom(from, speeds, nil, nil, {}).To(to)
+end
+
+-- The stretch every walk from one place to each of tos follows: one search's
+-- labels form a tree, so their ways share crossings up to the last one common
+-- to all, where they part. -> a job like T.Walk's, its walk ending at that
+-- crossing (nil path and reason "parted" when they part at the start).
+function T.Split(from, tos, speeds, drops, hold)
+	local walk = { expanded = 0, drops = 0 }
+	local W = frontier(from, speeds, nil, drops)
+	local J = job(function(J)
+		W.pace = J.pace
+		local first, k
+		for i, to in ipairs(tos) do
+			local chain = seek(W, to, walk, J)
+			if not chain then return end
+			if not first then first, k = chain, #chain - 1
+			else
+				local j = 0
+				while j < k and chain[j + 1] == first[j + 1] do j = j + 1 end
+				k = j
+			end
+		end
+		if k < 2 then walk.reason = "parted" return end
+		local e = first[k]
+		local via = {}
+		for j = 1, k do via[j] = first[j][8] end
+		local chain = { unpack(first, 1, k) }
+		-- (past a crossing the way goes on in the polygon on its far side)
+		chain[k + 1], via[k + 1] = {}, e[4] and (e[3] == e[8] and e[4] or e[3]) or e[3]
+		W.to, W.goals = { c = W.inst, x = e[1], y = e[2] }, {}
+		finish(W, walk, chain, via, J)
+		if hold then
+			while not T.Hold(walk, hold) do J.pace() end
+		end
+	end)
+	function walk.Step(more, tracing)
+		if walk.done then return true end
+		local done = J.resume(more, tracing)
+		if done then
+			walk.done, J = true, nil
+			release(W.points)
+			release(W.polygons)
+		end
+		return done
+	end
+	return walk
 end
 
 -- The arrow on a walk's corridor ---------------------------------------------------------------------------------
@@ -3280,8 +3340,16 @@ function T.Approach(places, flights, memo, policy)
 			end
 		end
 		-- An anonymous XY pin has no required deck. Service reports do:
-		-- travel time cannot distinguish the shop from its roof.
+		-- travel time cannot distinguish the shop from its roof, so each
+		-- deck the report stands over is a candidate (T.Plan's decks).
 		local mapPin = (pin.visits or pin.locationKind) and not (pin.z or pin.a or pin.interaction or pin.window)
+		local decks
+		-- a deck: the point on polygon p of A, its height there (yards)
+		local function deck(point, A, p)
+			local _, h = holds(A, p, (point.y - A.y0) / CS, (point.x - A.x0) / CS)
+			return {c=point.c,x=point.x,y=point.y,a=A.key,p=p,dataset=T.Dataset(point.c),radius=point.radius,
+				visit=point.visit,h=h*CH,key=point.key .. "/deck/" .. A.key .. "/" .. p}
+		end
 		local function resolve(point)
 			if issue ~= "floors" or point.z or point.interaction or point.a then return point end
 			local floors,stacked = pinContact(places, src, surface, d, tile, candidates, point)
@@ -3289,7 +3357,19 @@ function T.Approach(places, flights, memo, policy)
 				if mapPin then issue="nowhere" end
 				return point
 			end
-			if stacked and (point.locationKind ~= "pin" or point.visits) then return point end
+			if stacked and (point.locationKind ~= "pin" or point.visits) then
+				-- (one deck per component and height: polygons meeting under the point are one floor)
+				if point == pin then
+					local seen = {}
+					decks = {}
+					for _,p in ipairs(floors) do
+						local q = deck(point, tile, p)
+						local id = tile.pc[p] .. "/" .. q.h
+						if not seen[id] then seen[id], decks[#decks+1] = true, q end
+					end
+				end
+				return point
+			end
 			for _,p in ipairs(floors) do target[tile.pc[p]]=true end
 			issue=nil
 			return {c=point.c,x=point.x,y=point.y,visit=point.visit,visits=point.visits,radius=point.radius,
@@ -3297,10 +3377,11 @@ function T.Approach(places, flights, memo, policy)
 				key=point.key .. "/" .. tile.key .. "/" .. table.concat(floors,",")}
 		end
 		pin = resolve(pin)
-		-- A recorded visit can resolve an ambiguous centre.
+		-- A recorded visit on a single floor settles an ambiguous centre. Visits
+		-- in different components are each a candidate deck, never priced apart.
 		local visits
 		if mapPin and (issue == "nowhere" or issue == "floors") and pin.visits then
-			local found,prior,original={},target,issue
+			local found,count,prior,original={},0,target,issue
 			for _, v in ipairs(pin.visits) do
 				if v.c == pin.c and (v.x-pin.x)^2+(v.y-pin.y)^2 <= v.span^2 then
 					local q = {c=v.c,x=v.x,y=v.y,visit=true,
@@ -3310,13 +3391,25 @@ function T.Approach(places, flights, memo, policy)
 					if issue=="unreadable" then return nil,"destination walking map unreadable" end
 					if not issue then
 						for comp in pairs(target) do
+							if not found[comp] then count = count + 1 end
 							if not found[comp] or q.key<found[comp].key then found[comp]=q end
 						end
 					end
 				end
 			end
-			if next(found) then target,visits,issue=found,found,nil
+			if count > 1 then
+				decks = {}
+				for _,q in pairs(found) do
+					local out = {}
+					standing(contacts(J, q.c, d, hold, true), q, out, false)
+					decks[#decks+1] = deck(q, hold[q.c * 4096 + out[2]], out[1])
+				end
+			elseif count == 1 then target,visits,issue=found,found,nil
 			else issue,target=original,prior end
+		end
+		if decks and issue then
+			table.sort(decks, function(a, b) return a.h < b.h or a.h == b.h and a.key < b.key end)
+			return nil, T.UNKNOWN_FLOOR, decks
 		end
 		if issue == "floors" then return nil, T.UNKNOWN_FLOOR end
 		if issue == "unreadable" then return nil, "destination walking map unreadable" end

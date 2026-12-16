@@ -457,7 +457,7 @@ local function sayYards(yards, doing)
 	yardsShown, doingShown = whole, doing
 end
 
-local DOING = { flight = "fly to %s", ride = "board", lift = "take lift to %s", portal = "take portal to %s", passage = "through passage", leap = "jump across the gap", enter = "enter", bearing = "to mapped edge", jump = "Cast %s" }
+local DOING = { flight = "fly to %s", ride = "board", lift = "take lift to %s", portal = "take portal to %s", passage = "through passage", leap = "jump across the gap", enter = "enter", bearing = "to mapped edge", jump = "Cast %s", split = "%s" }
 
 -- Landings are observed after a successful cast and a world transition.
 -- An inn or spell name cannot establish either coordinates or floor.

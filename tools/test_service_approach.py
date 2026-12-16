@@ -64,8 +64,10 @@ assert(not T.Arrived(repairLegs,repairLegs[#repairLegs].walk.endpoint))
 local e=legs[#legs].walk.endpoint
 assert(e.a==1832 and e.p==5364 and not T.Arrived(legs,e))
 assert(legs.seconds*7>300 and legs.seconds*7<320)
+-- The window's XY alone gives no floor: every deck is planned, none chosen.
+-- Directly above the shop the ways to its decks part at once: words, no way.
 local raw,why=route(start,nil)
-assert(not raw and why==T.UNKNOWN_FLOOR)
+assert(not raw and why==T.UNKNOWN_FLOOR..": lower or upper",tostring(why))
 local wide={x=s.x,y=s.y,z=s.z,ze=42,window=s.window}
 assert(not route(start,{wide}))
 local P=HarvestChecklist.Places

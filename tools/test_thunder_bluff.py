@@ -52,15 +52,26 @@ if __name__ == "__main__":
         local j=T.Plan(s,g,nil,{run=14,swim=4.72},{},"Horde")
         while not j.Step(function() return true end) do end
         if b[1]==2996 then
-            -- Both bank decks are reachable. Neither the centre nor a visit identifies one.
-            assert(not j.legs and j.reason==T.UNKNOWN_FLOOR)
+            -- Both bank decks are reachable. Neither the centre nor a visit
+            -- identifies one: the walk to both decks is shared up to where
+            -- they part, which names the decks and is never an arrival.
+            local split=assert(j.legs,j.reason)[#j.legs]
+            local words=T.UNKNOWN_FLOOR..": lower or upper"
+            assert(#j.legs==2 and j.legs[1].kind=="walk" and split.kind=="split" and split.name==words,split.name)
+            local e=j.legs[1].walk.endpoint
+            assert(split.to.x==e.x and split.to.y==e.y and not T.Arrived(j.legs,e))
+            -- From the place they part, they part at once: words, no way.
+            local there={c=e.c,x=e.x,y=e.y,a=e.a,p=e.p,dataset=e.dataset}
+            local k=T.Plan(there,g,nil,{run=14,swim=4.72},{},"Horde")
+            while not k.Step(function() return true end) do end
+            assert(not k.legs and k.reason==words,k.reason)
         else
             local l=j.legs[#j.legs]
             assert(l.kind=="walk" and j.legs.drops==0 and not T.Arrived(j.legs,l.walk.endpoint))
             assert(l.to.visit)
         end
         g.visits=nil
-        assert(run(s,g)==T.UNKNOWN_FLOOR)
+        assert(run(s,g)=="walk/split")
     end
     local link=T.Data.passages[2]
     local a,b=unpack(link.stops)
@@ -68,4 +79,4 @@ if __name__ == "__main__":
     assert(not T.InPassage(nil,b.x+2,b.y,link,b.z,.1,true))
     assert(not T.InPassage(nil,(a.x+b.x)/2,(a.y+b.y)/2,link))
     """)
-    print("Tal and both upper landings passed. Bank had two recorded approaches and one unresolved floor.")
+    print("Tal and both upper landings passed. Bank had two recorded approaches and one floor unknown, steered to where its decks part.")

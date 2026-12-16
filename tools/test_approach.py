@@ -289,13 +289,23 @@ def shipped():
             local result,err = plan(...)
             assert(not result and err==T.UNKNOWN_FLOOR,tostring(err))
         end
-        ambiguous(roof,pin)
-        ambiguous(start,pin,{roof})
+        -- With the roof in contention, both decks are planned and neither
+        -- chosen: the way ends where they part, naming both.
+        local function decks(...)
+            local result,err = plan(...)
+            local words = T.UNKNOWN_FLOOR..": lower or upper"
+            if result then
+                local last = result[#result]
+                assert(last.kind=="split" and last.name==words and not T.Arrived(result,last.to),last.name)
+            else assert(err==words,tostring(err)) end
+        end
+        decks(roof,pin)
+        decks(start,pin,{roof})
         ambiguous(start,{c=1,x=x,y=y,z=12,ze=8})
         ambiguous(start,{c=1,x=x,y=y,surfaces={}})
         assert(plan(start,pin))
     end""")(known.__contains__, finish)
-    check("3 Wizzik: isolated roof excluded only for an unqualified pin; start, jump and evidence respected", True)
+    check("3 Wizzik: isolated roof excluded only for an unqualified pin; with it reachable, both decks planned, neither chosen", True)
     cases = [(-200.91667846682867, -4648.549691894563, False), (-415.9416710205405, -4928.787172485385, False),
              (1656.9699707031, -4425.3837890625, True)]
     for x, y, org in cases:

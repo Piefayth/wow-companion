@@ -457,8 +457,13 @@ def floors():
                         {1670.7000732422,-4436.8999023438,1891}}
         for _,s in ipairs(starts) do
             local start = {c=1,x=s[1],y=s[2],a=1832,p=s[3],dataset=dataset}
+            -- The XY alone gives no floor: all three decks planned, none chosen.
+            -- The way ends where their ways part, or there are only the words.
+            local words = T.UNKNOWN_FLOOR..": lowest or middle or highest"
             local legs,reason = route(start,{})
-            assert(not legs and reason == T.UNKNOWN_FLOOR,tostring(reason))
+            local split = legs and legs[#legs]
+            assert(split and split.kind=="split" and split.name==words and not T.Arrived(legs,split.to)
+                or not legs and reason==words,tostring(reason))
             local a = check(start,{z=6},5223)
             local b = check(start,{z=16.35},5350)
             check(start,{surfaces={explicit}},5223)
@@ -492,7 +497,8 @@ def floors():
         assert(WC.Aim.Holds("test",3331))
         frame()
         local aim,mode = WC.Arrow.Display()
-        assert(mode == T.UNKNOWN_FLOOR and not WC.Arrow.At() and not WC.Aim.Arrived("test",3331),mode)
+        -- On the roof over the shop the ways to its decks part at once.
+        assert(mode == T.UNKNOWN_FLOOR..": lowest or middle or highest" and not WC.Arrow.At() and not WC.Aim.Arrived("test",3331),mode)
         -- Dec 11, the last measured footstep before this merchant window.
         point.surfaces={{c=1,x=1755.224224,y=-4315.185632,z=5.9,ze=.145,
                          window={x=1751.737926,y=-4318.515415,span=23.2}}}
