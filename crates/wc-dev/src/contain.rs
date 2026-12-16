@@ -142,6 +142,19 @@ fn default_cache_candidates() -> Vec<PathBuf> {
     candidates
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static CACHE_RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn count_cache_resolutions<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    CACHE_RESOLUTIONS.with(|c| c.set(0));
+    let out = f();
+    let count = CACHE_RESOLUTIONS.with(std::cell::Cell::get);
+    (out, count)
+}
+
 fn apply_compile_cache(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>) {
     apply_compile_cache_with_candidates(cmd, env, &default_cache_candidates());
 }
@@ -151,6 +164,8 @@ fn apply_compile_cache_with_candidates(
     env: impl Fn(&str) -> Option<OsString>,
     candidates: &[PathBuf],
 ) {
+    #[cfg(test)]
+    CACHE_RESOLUTIONS.with(|c| c.set(c.get() + 1));
     if env("RUSTC_WRAPPER").is_some() {
         return;
     }

@@ -324,8 +324,9 @@ fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
     fs::write(tmp.0.join("sccache.cmd"), "@echo off\r\n")?;
     let py = Path::new("python");
     let envs_of = |env: &Environment| -> Result<std::collections::HashMap<String, String>> {
-        let cmd = command(DEV, py, false, env)?;
-        Ok(cmd
+        let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, py, false, env));
+        assert_eq!(resolutions, 1, "verify cargo must resolve compile cache exactly once");
+        Ok(cmd?
             .get_envs()
             .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
             .collect())
