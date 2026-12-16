@@ -31,7 +31,7 @@ class Browse(BookInputs):
         self.step("Up", "home:find")
         self.step("Down", "home:here")
         self.visit("list:zone:1451")
-        self.lua('choose("pick:vendor")')
+        self.choose("pick:vendor")
         self.step("Right", "pick:repair")
         self.step("Left", "pick:vendor")
         self.menu_and_tabs()

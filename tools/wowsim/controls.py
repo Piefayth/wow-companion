@@ -24,7 +24,7 @@ class WindowInputs(unittest.TestCase):
         self.lua("""
             function pad()
                 local w = WC.WindowStore.Built()
-                return w.pages[w.currentTab].pad
+                return w.pages[w:GetAttribute("tab")].pad
             end
             function click(b)
                 assert(b and b:IsVisible())
@@ -78,17 +78,47 @@ class BookInputs(WindowInputs):
                 assert(b:IsVisible())
                 return W.BookNav:Top().place.id, b.entry.key, rowTop(b), R.scroll()
             end
-            function choose(key)
+            function stopCoords(key)
                 for i, index in ipairs(R.stops()) do
                     if R.items()[index].key == key then
-                        if WC.Mouse() then click(R.paintedForItem(index)) else R.choose(i) end
-                        return
+                        local s = R.slots()[index]
+                        return index, s.line, s.col
                     end
                 end
                 error("No row " .. key)
             end
+            function selectedCoords()
+                local index = R.stops()[R.selected()]
+                local s = index and R.slots()[index]
+                return index and R.items()[index].key or nil, s and s.line or 0, s and s.col or 0
+            end
         """)
         self.lua('WC.Companion.Open("compendium", ' + place + ')')
+
+    def choose(self, key):
+        if self.lua("return WC.Mouse()"):
+            self.sim.hardware_event(self.lua, """
+                local index = stopCoords(...)
+                click(R.paintedForItem(index))
+            """, key)
+            return
+        _, target_line, target_col = self.lua("return stopCoords(...)", key)
+        limit = self.lua("return #R.stops()") + 10
+        for _ in range(limit):
+            cur_key, cur_line, cur_col = self.lua("return selectedCoords()")
+            if cur_key == key:
+                return
+            if cur_line < target_line:
+                self.tap("Down")
+            elif cur_line > target_line:
+                self.tap("Up")
+            elif cur_col < target_col:
+                self.tap("Right")
+            elif cur_col > target_col:
+                self.tap("Left")
+            else:
+                break
+        self.assertEqual(self.lua("return R.selectedItem().key"), key)
 
     def wait_for(self, condition):
         for _ in range(120):

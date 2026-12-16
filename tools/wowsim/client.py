@@ -3202,6 +3202,7 @@ class WoWSim:
         m = mode.strip().lower()
         self.mouse_mode = (m == "mouse")
         self.lua.globals().SIM_MOUSE_MODE = self.mouse_mode
+        self.fire_event("INPUT_DEVICE_INTERFACE_TRANSITION")
         self.fire_event("INPUT_INTERFACE_STYLE_CHANGED")
         self.fire_event("INPUT_METHOD_CHANGED")
         self.lua.execute(r"""

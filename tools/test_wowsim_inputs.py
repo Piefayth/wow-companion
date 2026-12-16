@@ -40,11 +40,6 @@ class Transactions(WindowInputs):
                     if q[1] == key then return q[2], q.dim or false end
                 end
             end
-            -- WoWSim dispatches button scripts but leaves the secure macro to the game.
-            WCWinCross:HookScript("OnClick", function(b, _, down)
-                if b:GetAttribute("type") == "macro" and down == b:GetAttribute("useOnKeyDown")
-                    and b:GetAttribute("macrotext") == "/run WCWinPress()" then WCWinPress() end
-            end)
         """)
         self.sim.set_money(500000)
         self.sim.register_item(8170, "Rugged Leather")
@@ -190,8 +185,7 @@ class Transactions(WindowInputs):
         self.assert_calls()
         return slot, position
 
-    @unittest.expectedFailure
-    def test_sell_row_grows_when_reading_becomes_a_price(self):
+    def test_sell_row_keeps_height_when_reading_becomes_a_price(self):
         _, position = self.quote()
         self.assertEqual(self.lua("return cursor()"), position)
 
@@ -199,7 +193,7 @@ class Transactions(WindowInputs):
         s = self.sim
         slot, before = self.quote()
         position = self.lua("return cursor()")
-        self.assertEqual(position[:2], before[:2])
+        self.assertEqual(position, before)
         self.tap("Triangle")
         self.tap("Down")
         self.tap("Down")
@@ -241,7 +235,8 @@ class Transactions(WindowInputs):
         s.set_input_mode("mouse")
         s.hardware_event(self.lua, """
             click(t:FieldRow("mail:1:Trader:Order"))
-            click(verb("Delete"))
+            assert(verb("Delete") == nil)
+            click(verb("Return"))
             assert(t.confirming and t.dock.buttons[2]:GetText()=="Cancel")
             click(t.dock.buttons[2])
             assert(not t.confirming)
@@ -264,6 +259,7 @@ class Transactions(WindowInputs):
         self.repeat_cross()
         self.assertEqual(self.lua('return table.concat(takes, ",")'), "1:1")
         self.assertEqual(letter.items, [])
+        self.assertEqual(s.world.money, 498000)
         self.assertEqual(self.lua("return GetItemCount(8170)"), 1)
 
     def test_delete_requires_the_letter_reviewed(self):
@@ -293,30 +289,56 @@ class Transactions(WindowInputs):
             assert(t.confirming)
             click(verb("Delete"))
         """)
+        self.assertTrue(self.lua("return C_Mail.IsCommandPending()"))
+        self.assertEqual(s.world.inbox, [new, original])
         s.tick(.05, frames=6)
+        self.assertFalse(self.lua("return C_Mail.IsCommandPending()"))
         self.assertEqual(s.world.inbox, [new])
         self.assertFalse(self.lua("return t.confirming"))
+
+    def type_field(self, key, text):
+        self.sim.set_input_mode("mouse")
+        self.sim.hardware_event(self.lua, """
+            local key, text = ...
+            click(t:FieldRow(key))
+            local box = assert(GetCurrentKeyBoardFocus())
+            box:SetText(text)
+            TRIGGER(box, "OnTextChanged", true)
+            TRIGGER(box, "OnEnterPressed")
+        """, key, text)
+        self.sim.tick(.05, frames=4)
+
+    def step_to_row(self, key):
+        for _ in range(self.lua("return #t.items") + 4):
+            if self.lua("return row().key") == key:
+                return
+            self.tap("Down")
+        self.assertEqual(self.lua("return row().key"), key)
 
     def test_send(self):
         s = self.sim
         s.open_mailbox()
         s.open_companion("Counter")
-        s.set_input_mode("controller")
-        self.lua('WC.Mail.draft.to="Bank" WC.Mail.draft.subject="Thanks"')
         self.counter("send")
         self.assertTrue(self.lua("return SIM_SEND_MAIL_SHOWING"))
-        self.lua('t:Move(#t.items) assert(row().key=="send")')
+        self.type_field("to", "Bank")
+        self.type_field("subject", "Thanks")
+        s.set_input_mode("controller")
+        self.step_to_row("send")
         self.edge("Cross", True)
         self.finish_hold()
+        # Simulate the draft changing between hold and release before the up edge arrives.
         self.lua('WC.Mail.draft.to="Other"')
         self.edge("Cross", False)
         self.assertEqual(self.sim.world.sent_mail, [])
 
-        self.lua('WC.Mail.draft.to="Bank" t:Draw()')
+        self.type_field("to", "Bank")
+        s.set_input_mode("controller")
+        self.step_to_row("send")
         self.repeat_cross()
-        self.assertEqual(self.lua('return SIM_SEND_MAIL_COD'), 0)
+        self.assertEqual(self.lua("return GetSendMailCOD()"), 0)
         self.assertEqual(self.sim.world.sent_mail, [
-            dict(target="Bank", subject="Thanks", body="", money=0)
+            dict(target="Bank", subject="Thanks", body="", money=0, cod=0)
         ])
 
     def errand(self, done, plan="Trip"):

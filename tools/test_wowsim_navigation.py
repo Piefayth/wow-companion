@@ -31,9 +31,10 @@ class Navigation(BookInputs):
             HarvestChecklist.journal.fold({kind="vendor",npc=15174,rows={{item=8170}}},time())
             HarvestChecklist.journal.fold({kind="offer",src="npc",id=15176,rows={{quest=8318}}},time())
         """)
-        self.lua('choose("pick:inn")')
+        self.choose("pick:inn")
         self.guide()
-        self.lua('WC.Companion.Open("compendium", P.list("services",nil,"Services")) choose("pick:vendor")')
+        self.lua('WC.Companion.Open("compendium", P.list("services",nil,"Services"))')
+        self.choose("pick:vendor")
         self.guide()
         pages = (
             ('P.thing("npc:15174")', None),
@@ -54,7 +55,7 @@ class Navigation(BookInputs):
                     self.sim.tick(.05, frames=3)
                     self.settled()
                     if row:
-                        self.sim.hardware_event(self.lua, "choose(...)", row)
+                        self.choose(row)
                     self.guide(mouse=mode == "mouse")
 
     def test_guide_while_loading(self):
@@ -75,7 +76,7 @@ class Navigation(BookInputs):
         self.settled()
         self.sim.set_input_mode("mouse")
         self.lua('WC.Companion.Open("compendium", P.list("zone",1451,"Silithus"))')
-        self.sim.hardware_event(self.lua, 'choose("npc:15176")')
+        self.choose("npc:15176")
         self.assertTrue(self.lua("return loading()"))
         self.guide(mouse=True)
         self.lua('WC.Companion.Open("compendium", P.thing("object:180448"))')
@@ -152,7 +153,7 @@ class Navigation(BookInputs):
         self.lua("""
             local chat = WC.Transcript.Current() chat:Batch(true) chat:AppendHistory("") chat:Batch(false)
             function offset() return WC.Transcript.Current().scroll:GetVerticalScroll() end
-            function tab() return WC.WindowStore.Built().currentTab end
+            function tab() return WC.WindowStore.Built():GetAttribute("tab") end
         """)
         for armed in (False, True):
             if armed:
@@ -160,12 +161,8 @@ class Navigation(BookInputs):
                 s.link.ensure_stream_armed()
             s.tick(.05, frames=12)
             self.assertEqual(bool(s.link.stream_state().get("armed")), armed, s.link.stream_state())
-            bottom = self.lua("""
-                local c = WC.Transcript.Current()
-                c.scroll.range = c.content:GetHeight() - c.scroll:GetHeight()
-                c.scroll:SetVerticalScroll(c.scroll.range)
-                return offset()
-            """)
+            bottom = self.lua("return offset()")
+            self.assertGreater(bottom, 0)
             self.tap("Up")
             self.assertLess(self.lua("return offset()"), bottom)
             self.tap("Down")
@@ -180,9 +177,9 @@ class Navigation(BookInputs):
             self.assertFalse(self.lua("return WC.Drawer.Open()"))
             for across, back in (("TabPrev", "TabNext"), ("TabNext", "TabPrev")):
                 self.tap(across)
-                self.assertNotEqual(self.lua("return tab()"), 1)
+                self.assertNotEqual(self.lua("return tab()"), "Chat")
                 self.tap(back)
-                self.assertEqual(self.lua("return tab()"), 1)
+                self.assertEqual(self.lua("return tab()"), "Chat")
             self.tap("Back")
             self.assertFalse(self.lua("return WC.WindowStore.Built():IsShown()"))
             s.open_companion("Chat")
@@ -191,6 +188,7 @@ class Navigation(BookInputs):
         s = self.sim
         s.open_companion("Chat")
         s.set_input_mode("controller")
+        s.link.stream_ad = False
         s.link.connect()
         self.lua("""
             function job(id, state)
