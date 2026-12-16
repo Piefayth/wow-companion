@@ -414,21 +414,24 @@ end
 -- Keep one map's candidates, including the entries that own their solved
 -- claims. Position changes only affect the ranking of those candidates.
 local services
+local function entityRev(e)
+	return B.EntityRev(e.npc and "npc" or "object", e.npc or e.object)
+end
 local function include(s, e)
-	local id = e.npc
-	s.entities[e] = B.EntityRev(id and "npc" or "object", id or e.object)
-	s.claims[e] = e.claims
-	if id then s.evidence[id] = C.Places.EvidenceRev(s.facts, id, s.map) end
+	local dep = s.entities[e]
+	if not dep then
+		dep = {rev=entityRev(e), claims=e.claims}
+		s.entities[e] = dep
+	end
+	return dep
 end
 local function current(s, map)
 	if not s or s.map ~= map or s.gen ~= B.Gen() or s.pack ~= C.Claims.Generation()
 		or s.facts ~= C.Facts() or s.names ~= C.NpcChangeRevision() or s.members ~= FX.mapRevision(map)
 		or s.geometry ~= C.Map(map) or s.faction ~= R.PlayerFaction() or not Store.mapsReady() then return false end
-	for e, rev in pairs(s.entities) do
-		if rev ~= B.EntityRev(e.npc and "npc" or "object", e.npc or e.object) or s.claims[e] ~= e.claims then return false end
-	end
-	for id, rev in pairs(s.evidence) do
-		if rev ~= C.Places.EvidenceRev(s.facts, id, map) then return false end
+	for e, dep in pairs(s.entities) do
+		if dep.rev ~= entityRev(e) or dep.claims ~= e.claims then return false end
+		if dep.evidence and dep.evidence ~= C.Places.EvidenceRev(s.facts, e.npc, map) then return false end
 	end
 	return true
 end
@@ -441,12 +444,7 @@ local function candidates(map, picks)
 	if services and samePicks(services.picks,picks) and current(services, map) then return services end
 	local s = {map=map, gen=B.Gen(), pack=C.Claims.Generation(), facts=C.Facts(), names=C.NpcChangeRevision(),
 		members=FX.mapRevision(map), faction=R.PlayerFaction(), geometry=C.Map(map), entries=FX.forMap(map) or {},
-		entities={}, evidence={}, claims={}, hints={}, picks=picks, givers={}}
-	for _, e in ipairs(s.entries) do
-		include(s, e)
-		if B.QuestsAt(e) and B.Holds(e, "all") then s.givers[#s.givers+1] = e end
-		C.Checkpoint.Pace()
-	end
+		entities={}, hints={}, picks=picks, givers={}}
 	local ref = s.pack.reference
 	local mask = FX.serviceMask(picks)
 	C.Claims.Postings(ref and ref.byMap[map], function(kind, id)
@@ -455,15 +453,26 @@ local function candidates(map, picks)
 		if not (b and b.points[map]) then return end
 		local e = Store.entry("npc", id)
 		if not e then return end
-		include(s, e)
+		local dep = include(s, e)
 		if Fmt.otherSide(Fmt.npcSide(e)) then return end
 		local hints = FX.serviceHints(e, b)
 		if next(hints) then
+			if e.maps[map] then dep.evidence = C.Places.EvidenceRev(s.facts, id, map) end
 			s.hints[#s.hints+1] = {e=e, keys=hints, place=Store.reference(map, b.points[map])}
 		end
 	end, C.Checkpoint.Pace)
 	services = s
 	return s
+end
+local function answers(s, e)
+	if not s then return FX.answersOf(e) end
+	local dep = include(s, e)
+	if not dep.answers then
+		if B.QuestsAt(e) and B.Holds(e, "all") then s.givers[#s.givers+1] = e end
+		dep.answers = FX.answersOf(e, s.picks)
+		if e.npc and next(dep.answers) then dep.evidence = C.Places.EvidenceRev(s.facts, e.npc, s.map) end
+	end
+	return dep.answers
 end
 
 -- Home and Services recommend usable stops. Both factions remain browsable.
@@ -509,7 +518,7 @@ function List.nearestAll(entries, picks)
 		end
 	end
 	for _, e in ipairs(entries or s and s.entries or {}) do
-		local membership = FX.answersOf(e, picks)
+		local membership = answers(s, e)
 		if next(membership) and not Fmt.otherSide(Fmt.npcSide(e)) then tally(e,membership) end
 		C.Checkpoint.Pace()
 	end
@@ -1209,10 +1218,10 @@ function List.prepare(ent,links,reader)
 	end
 	local slot = "model:"..tostring(reader)
 	reader.model = slot
-	if (not home or Store.mapsReady()) and not Store.pending(slot) then
+	if (not home or q.map and Store.mapsReady()) and not Store.pending(slot) then
 		local input = snapshot(ent,links)
 		local job = Store.want(reader,slot,0,function()
-			local map = place.set=="zone" and place.arg or (place.set=="nearby" or place.kind=="home") and input.map
+			local map = place.set=="zone" and place.arg or place.set=="nearby" and input.map
 			C.Checkpoint.Slice(Store.pace)
 			local side,id = (place.key or ""):match("^(%a+):(%d+)$")
 			if map then FX.posting("byMap",map,Store.pace)
