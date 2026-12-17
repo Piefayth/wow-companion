@@ -39,7 +39,7 @@ def _clock_module():
 
 # WC_WORK_TRACE=<suite>: every instruction each runtime of that suite's measurement runs, by addon file
 # and line, for compare_to_base to set head's beside base's (an increase's cause, traced). The traced
-# suite bypasses the base cache and is not judged; the others run as ever.
+# suite bypasses the base cache and is not judged; the others are measured and shown, not judged.
 TRACE = os.environ.get("WC_WORK_TRACE")
 _traced: list[Any] | None = None
 LINE_COUNTER = r"""
@@ -350,5 +350,10 @@ def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_in
     harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
     base_tree, before = reference(name, base,lambda addon: metrics(measure(addon)),
                                   [*harness, *inputs()], fixture)
-    assert_no_regression(name, current, before, base_tree, head_tree, trailers)
+    try:
+        assert_no_regression(name, current, before, base_tree, head_tree, trailers)
+    except AssertionError as e:
+        if not TRACE:
+            raise
+        print(e)  # tracing another suite: this one's verdict is shown, the run goes on to it
     return head
