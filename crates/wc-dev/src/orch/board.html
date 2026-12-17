@@ -37,24 +37,18 @@
   body.paused .run-state { color: var(--amber); }
   body.offline .run-state { color: var(--red); }
   .controls { display: flex; gap: 6px; flex: none; }
-  .meta { display: flex; gap: 10px; align-items: center; margin-top: 6px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-  .meta span { flex: none; }
-  .meta-link {
-    flex: none; min-height: 0; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
-    color: #9accff; background: #142030; border-color: #2f4c73;
-  }
-  @media (pointer: coarse) { .meta-link { padding: 6px 10px; margin: -4px 0; } }
-  .meta #headBadge { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .banner {
-    margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 13px;
+    margin-top: 8px; padding: 6px 6px 6px 10px; border-radius: 8px; font-size: 13px;
     background: #2f2410; border: 1px solid #6b5220; color: #ffe0a3;
+    display: flex; align-items: center; gap: 10px;
   }
+  .banner[hidden] { display: none; }
+  .banner span { flex: 1; }
 
   .pill { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 11px; font-weight: 700; white-space: nowrap; }
   .pill.p0 { border-color: var(--red); color: #ff9a9a; }
   .pill.p1 { border-color: var(--amber); color: #ffd782; }
   .pill.p2 { border-color: var(--blue); color: #9accff; }
-  .pill.lock { border-color: var(--purple); color: var(--purple); font-weight: 600; }
 
   button {
     cursor: pointer; border: 1px solid var(--border); background: var(--card); color: var(--text);
@@ -143,8 +137,8 @@
   .waiting { color: var(--muted); font-size: 12px; margin-top: 3px; }
   .waiting code { font-family: var(--mono); font-size: 11px; color: #ffb3b3; }
 
-  /* IMPLEMENT -> VERIFY -> FIX -> REVIEW, the worker's fixed pipeline. */
-  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin: 8px 0 2px; }
+  /* IMPLEMENT -> VERIFY -> FIX -> REVIEW in a worker slot, then MERGE in the merge-queue. */
+  .steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; margin: 8px 0 2px; }
   .step { font-size: 11px; font-weight: 600; color: var(--faint); min-width: 0; overflow: hidden; white-space: nowrap; }
   .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: #2a3342; margin-bottom: 3px; }
   .step.done { color: var(--muted); }
@@ -152,6 +146,22 @@
   .step.now { color: var(--blue); }
   .step.now::before { background: var(--blue); }
   .step.skip::before { background: none; border: 1px dashed #2a3342; height: 2px; }
+  /* Queued for a shared resource (a verify permit, the merge-queue): not working, not stuck. */
+  .step.wait { color: var(--amber); }
+  .step.wait::before { background: repeating-linear-gradient(90deg, var(--amber) 0 6px, transparent 6px 10px); }
+  .tag.wait { color: var(--amber); }
+
+  /* What is happening this moment: the newest command, check line or wait. */
+  .live {
+    display: flex; gap: 6px; align-items: baseline; margin-top: 6px; min-width: 0;
+    font-family: var(--mono); font-size: 11.5px; color: #c8d3e4;
+  }
+  .live::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); transform: translateY(-1px); }
+  .live.wait { color: #ffe0a3; }
+  .live.wait::before { background: var(--amber); }
+  .live.error { color: #ffb3b3; }
+  .live.error::before { background: var(--red); }
+  .live span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .latest {
     margin-top: 6px; font-size: 12.5px; color: #c8d3e4; overflow-wrap: anywhere;
@@ -274,8 +284,13 @@
   .cmd-bar { height: 6px; border-radius: 3px; background: #10141b; margin: 4px 0; overflow: hidden; }
   .cmd-bar span { display: block; height: 100%; border-radius: 3px; background: var(--amber); }
   .cmd.bad .cmd-bar span { background: var(--red); }
-  .cmd code { display: block; font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cmd.open code { white-space: pre-wrap; overflow-wrap: anywhere; color: #c8d3e4; }
+  /* Three wrapped lines show enough of a long command to recognise it; a tap shows all of it. */
+  .cmd code {
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.45; color: #c8d3e4;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .cmd.open code { display: block; }
   .cmd-task {
     min-height: 0; padding: 0; border: 0; background: none; font-family: var(--mono); font-size: 11px;
     font-weight: 400; color: #9accff;
@@ -290,6 +305,14 @@
   /* Destructive actions live only here, fenced off from scrolling and card taps. */
   .stop-zone { margin-top: 20px; padding-top: 12px; border-top: 1px solid #3a2228; display: flex; gap: 10px; align-items: center; }
   .stop-zone p { margin: 0; font-size: 12px; color: var(--muted); flex: 1; }
+  .run-row {
+    display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px;
+    background: #13261f; border: 1px solid #265442;
+  }
+  .run-row.paused { background: #2f2410; border-color: #6b5220; }
+  .run-row div { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--muted); }
+  .run-row b { font-size: 15px; color: var(--green); }
+  .run-row.paused b { color: var(--amber); }
 
   #toast {
     position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
@@ -308,16 +331,13 @@
       <span id="runState" class="run-state">Running</span>
     </div>
     <div class="controls">
-      <button id="pauseBtn" onclick="togglePause(this)">Pause</button>
+      <button onclick="openSummary()">Summary</button>
       <button class="primary add" aria-label="Add card or decision" onclick="toggleAdd()">+</button>
     </div>
   </div>
-  <div id="pausedBanner" class="banner" hidden></div>
-  <div class="meta">
-    <span id="lockBadge" class="pill lock" hidden title="P0 cards claim slots first; only disjoint P1 cards may backfill, P2 waits">P0 lock</span>
-    <span id="diskBadge"></span>
-    <button id="totalsText" class="meta-link" onclick="openRuns()"></button>
-    <span id="headBadge">…</span>
+  <div id="pausedBanner" class="banner" hidden>
+    <span id="pausedText"></span>
+    <button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>
   </div>
   <nav class="tabs" role="tablist">
     <button class="tab blocked" role="tab" data-col="blocked" onclick="selectTab('blocked')"><b id="tab-blocked">0</b>Decide</button>
@@ -373,12 +393,12 @@
 
 <script>
 const COLUMNS = ['blocked', 'in_flight', 'queued', 'merged'];
-// The worker's pipeline (worker.rs): PREPARE and IMPLEMENT, VERIFY, FIX-<n>, REVIEW.
-const STEPS = ['Implement', 'Verify', 'Fix', 'Review'];
+// The worker's pipeline (worker.rs: PREPARE and IMPLEMENT, VERIFY, FIX-<n>, REVIEW), then merge_queue.rs.
+const STEPS = ['Implement', 'Verify', 'Fix', 'Review', 'Merge'];
 const BLOCKED_TAG = { blocked_on_decision: 'Decide', spec_needed: 'Needs spec', failed: 'Failed' };
 const STATUS_LABEL = {
   queued: 'Queued', parked: 'Parked', in_progress: 'In progress', verifying: 'Verifying', reviewing: 'In review',
-  ready: 'Waiting for merge-queue', blocked_on_decision: 'Needs your decision', spec_needed: 'Needs a spec',
+  ready: 'Waiting to merge', merging: 'Merging', blocked_on_decision: 'Needs your decision', spec_needed: 'Needs a spec',
   failed: 'Failed', done: 'Merged', merged: 'Merged',
 };
 let STATE = null;
@@ -440,7 +460,7 @@ function heldHtml(held) {
   const key = held.slice(0, at);
   return `${esc(HELD_LABEL[key] || key)} <code>${esc(held.slice(at + 2))}</code>`;
 }
-// A slot's live numbers as [value, label] pairs: typeset inline on a card, as tiles in its sheet.
+// A slot's live numbers as [value, label] tiles for its card's sheet.
 function slotStats(slot) {
   const stats = [[fmtDur(slot.elapsed_secs), 'elapsed'], [slot.turns, 'turns']];
   if (slot.tokens) stats.push([fmtTokens(slot.tokens), 'tokens']);
@@ -503,6 +523,7 @@ function timelineHtml(events) {
       continue;
     }
     if (ev.kind === 'phase') rows.push(`<div class="tl-phase">${esc(ev.msg)} · ${fmtTs(ev.ts)}</div>`);
+    else if (ev.kind === 'wait') rows.push(`<div class="live wait"><span class="when">${fmtTs(ev.ts)}</span><span>${esc(ev.msg)}</span></div>`);
     else if (ev.kind === 'warn' || ev.kind === 'error' || ev.kind === 'done') {
       rows.push(`<div class="callout ${ev.kind}"><span class="callout-k">${fmtTs(ev.ts)}</span>${md(ev.msg)}</div>`);
     } else rows.push(`<div class="tl-say" onclick="this.classList.toggle('open')"><span class="when">${fmtTs(ev.ts)}</span>${md(ev.msg)}</div>`);
@@ -510,13 +531,11 @@ function timelineHtml(events) {
   }
   return rows.length ? `<div class="tl">${rows.join('')}</div>` : '<div class="empty">Nothing yet</div>';
 }
+function liveHtml(ev) {
+  return ev ? `<div class="live ${esc(ev.kind)}"><span>${esc(ev.msg)}</span></div>` : '';
+}
 function openUnblocks(t, graph) {
   return (graph.dependents[t.id] || []).filter(u => !isDoneStatus(graph.byId[u]?.task.status));
-}
-// The newest thing the worker said in its own words (an `info` event).
-function latestWord(feed) {
-  for (let i = feed.length - 1; i >= 0; i--) if (feed[i].kind === 'info') return feed[i];
-  return null;
 }
 
 function renderRelsHtml(t, graph) {
@@ -537,13 +556,30 @@ function renderRelsHtml(t, graph) {
   return html;
 }
 
-function stepsHtml(phase, ciRound, maxRounds) {
-  const p = String(phase || '').toUpperCase();
-  const now = p.startsWith('FIX') ? 2 : p === 'VERIFY' ? 1 : p === 'REVIEW' ? 3 : 0;
+// An in-flight card is in a worker slot (its phase says the step) or, without one, in the merge stage.
+// It waits, rather than works, while it is ready for the merge-queue or its newest event is a `wait`.
+function flightState(item, slot) {
+  const t = item.task;
+  const feed = item.feed || [];
+  const last = feed.length ? feed[feed.length - 1] : null;
+  const p = slot ? String(slot.phase || '').toUpperCase() : '';
+  const step = !slot ? 4 : p.startsWith('FIX') ? 2 : p === 'VERIFY' ? 1 : p === 'REVIEW' ? 3 : 0;
+  const waiting = t.status === 'ready' || (last && last.kind === 'wait');
+  // The worker's own words (`info`), and separately the newest thing anyone ran, checked or waited on.
+  let word = null, live = null;
+  for (let i = feed.length - 1; i >= 0 && !(word && live); i--) {
+    if (feed[i].kind === 'info') word = word || feed[i];
+    else live = live || feed[i];
+  }
+  return { step, waiting, word, live };
+}
+
+function stepsHtml(fs, slot, maxRounds) {
+  const ciRound = slot ? slot.ci_round : 0;
   return `<div class="steps">${STEPS.map((name, i) => {
-    let cls = i < now ? 'done' : i === now ? 'now' : '';
+    let cls = i < fs.step ? 'done' : i === fs.step ? (fs.waiting ? 'wait' : 'now') : '';
     // Review after a clean verify never visited Fix.
-    if (i === 2 && now === 3 && !ciRound) cls = 'skip';
+    if (i === 2 && slot && fs.step === 3 && !ciRound) cls = 'skip';
     const label = i === 2 && ciRound ? `Fix ${ciRound}/${maxRounds}` : name;
     return `<span class="step ${cls}">${label}</span>`;
   }).join('')}</div>`;
@@ -617,17 +653,9 @@ function render(st) {
   document.body.classList.remove('offline');
   document.getElementById('connDot').className = 'dot' + (st.paused ? ' paused' : '');
   document.getElementById('runState').textContent = st.paused ? 'Paused' : 'Running';
-  const pauseBtn = document.getElementById('pauseBtn');
-  pauseBtn.textContent = st.paused ? 'Resume' : 'Pause';
-  pauseBtn.className = st.paused ? 'ok' : '';
-  const banner = document.getElementById('pausedBanner');
-  banner.hidden = !st.paused;
+  document.getElementById('pausedBanner').hidden = !st.paused;
   const flying = cols.in_flight.length;
-  banner.textContent = `Paused: nothing new launches.${flying ? ` ${flying} in flight keep running.` : ''}`;
-  document.getElementById('lockBadge').hidden = !st.p0_lock_active;
-  document.getElementById('headBadge').textContent = `${st.base_branch} @ ${st.head_commit || '?'}`;
-  document.getElementById('diskBadge').textContent = st.free_gb != null ? `${st.free_gb.toFixed(0)} GB free` : '';
-  document.getElementById('totalsText').textContent = `${fmtTokens(st.totals.total_tokens || 0)} tok · Runs ›`;
+  document.getElementById('pausedText').textContent = `Nothing new launches.${flying ? ` ${flying} in flight keep running.` : ''}`;
 
   for (const key of COLUMNS) {
     document.getElementById('cnt-' + key).textContent = cols[key].length;
@@ -688,22 +716,23 @@ function renderCard(item, slot, graph, st) {
   }
 
   if (item.column === 'in_flight') {
-    const word = latestWord(item.feed || []);
-    const said = word ? `<span class="when">${fmtTs(word.ts)}</span>${mdInline(word.msg)}` : slot ? mdInline(slot.last_line) : '';
+    const fs = flightState(item, slot);
+    let tag = '';
+    if (slot && !slot.alive) tag = '<span class="tag alert">Not running</span>';
+    else if (t.status === 'ready') tag = '<span class="tag wait">Waiting to merge</span>';
+    else if (fs.waiting) tag = '<span class="tag wait">Waiting for verify</span>';
+    else if (!slot) tag = `<span class="tag ready">${esc(STATUS_LABEL[t.status] || t.status)}</span>`;
+    const facts = [];
+    if (slot) facts.push(`<b>${fmtDur(slot.elapsed_secs)}</b> running`, `output <b>${fmtDur(slot.idle_secs)}</b> ago`);
     const unblocks = openUnblocks(t, graph).length;
-    const stats = slot ? slotStats(slot) : [];
-    if (unblocks) stats.push([unblocks, unblocks > 1 ? 'cards wait on it' : 'card waits on it']);
-    const facts = slot || unblocks
-      ? stats.map(([v, k]) => `<b>${esc(v)}</b> ${esc(k)}`)
-      : [esc(STATUS_LABEL[t.status] || t.status)];
-    const tag = !slot ? `<span class="tag ready">${esc(STATUS_LABEL[t.status] || t.status)}</span>`
-      : slot.alive ? '' : '<span class="tag alert">Not running</span>';
+    if (unblocks) facts.push(`<b>${unblocks}</b> ${unblocks > 1 ? 'cards wait' : 'card waits'} on it`);
     return `<article class="card" ${open}>
       ${top(tag)}
       <div class="card-title">${esc(t.title)}</div>
-      ${slot ? stepsHtml(slot.phase, slot.ci_round, st.policy.max_ci_rounds) : ''}
-      <div class="card-sub">${facts.map(f => `<span class="fact">${f}</span>`).join('&ensp;')}</div>
-      ${said ? `<div class="latest">${said}</div>` : ''}
+      ${stepsHtml(fs, slot, st.policy.max_ci_rounds)}
+      ${liveHtml(fs.live)}
+      ${fs.word ? `<div class="latest"><span class="when">${fmtTs(fs.word.ts)}</span>${mdInline(fs.word.msg)}</div>` : ''}
+      ${facts.length ? `<div class="card-sub">${facts.map(f => `<span class="fact">${f}</span>`).join(' · ')}</div>` : ''}
     </article>`;
   }
 
@@ -735,14 +764,48 @@ function showSheet(title, html) {
   modal.scrollTop = 0;
 }
 
-async function openRuns() {
+// The whole orchestrator on one sheet: whether it launches work, where work is waiting,
+// the machine it runs on, and where the time of every finished run went.
+async function openSummary() {
   const res = await fetch('/api/metrics');
   if (res.status === 401) { location.reload(); return; }
   if (!res.ok) { toast(`Could not load run metrics (${res.status})`); return; }
   const m = await res.json();
+  const st = STATE;
+  const slotByTask = {};
+  for (const s of (st.slots || [])) if (s.task_id) slotByTask[s.task_id] = s;
+  const flying = st.tasks.filter(i => i.column === 'in_flight');
+  const states = flying.map(i => ({ item: i, fs: flightState(i, slotByTask[i.task.id]) }));
+  const verifyWait = states.filter(s => s.fs.waiting && s.item.task.status !== 'ready').length;
+  const mergeWait = flying.filter(i => i.task.status === 'ready').length;
+  const merging = flying.filter(i => i.task.status === 'merging').length;
+  const busy = (st.slots || []).filter(s => s.task_id).length;
+
+  let html = `<div class="run-row${st.paused ? ' paused' : ''}"><div><b>${st.paused ? 'Paused' : 'Running'}</b>
+    <span>${st.paused ? 'Nothing new launches; cards in flight keep running.' : 'New cards launch as worker slots free up.'}</span></div>
+    ${st.paused
+      ? `<button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>`
+      : `<button onclick="postAction('/api/pause', null, this)">Pause launching</button>`}</div>`;
+  html += tilesHtml([
+    [`${busy}/${st.policy.max_wip}`, 'slots busy'],
+    [verifyWait, 'wait for verify'],
+    [mergeWait, 'wait to merge'],
+    [merging, 'merging'],
+  ]);
+  const facts = [
+    ['base', `${esc(st.base_branch)} @ ${esc(st.head_commit || '?')}`, true],
+    ['verify', `${st.policy.max_verify} at a time, shared by workers and the merge-queue`],
+  ];
+  if (st.p0_lock_active) facts.push(['P0 lock', 'on: P0 cards claim slots first, only disjoint P1 cards backfill, P2 waits']);
+  if (st.free_gb != null) facts.push(['disk', `${st.free_gb.toFixed(0)} GB free`]);
+  if (st.free_ram_gb != null) facts.push(['memory', `${st.free_ram_gb.toFixed(1)} GB free`]);
+  facts.push(['tokens', `${fmtTokens(st.totals.total_tokens || 0)} across ${st.totals.total_turns || 0} turns, all sessions`]);
+  html += `<dl class="facts">${facts.map(([k, v, mono]) => `<dt>${k}</dt><dd${mono ? ' class="mono"' : ''}>${v}</dd>`).join('')}</dl>`;
+
   const outcomes = Object.entries(m.outcomes || {}).map(([k, n]) => `${n} ${k}`).join(', ');
-  const meta = `${m.runs} runs${outcomes ? ` · ${outcomes}` : ''} · ${fmtDur(m.total_s)}`;
-  showSheet('All runs', m.runs ? metricsHtml(m, 'Totals', meta) : '<div class="empty">No finished runs yet</div>');
+  const meta = `${m.runs} runs · ${outcomes ? `${outcomes} · ` : ''}${fmtDur(m.total_s)}`;
+  html += m.runs ? metricsHtml(m, 'Finished worker runs', meta) : '<div class="detail-sec"><h4>Finished worker runs</h4><div class="empty">None yet</div></div>';
+  showSheet('Summary', html);
 }
 
 async function openCard(id) {
@@ -756,7 +819,8 @@ async function openCard(id) {
   const eid = esc(t.id);
 
   let html = `<div class="card-top"><span class="pill ${priClass(t.priority)}">${esc(t.priority)}</span><span class="pill">${esc(STATUS_LABEL[t.status] || t.status)}</span><span class="card-id">${eid}</span></div>`;
-  if (slot) html += stepsHtml(slot.phase, slot.ci_round, STATE.policy.max_ci_rounds) + tilesHtml(slotStats(slot));
+  if (item && item.column === 'in_flight') html += stepsHtml(flightState(item, slot), slot, STATE.policy.max_ci_rounds);
+  if (slot) html += tilesHtml(slotStats(slot));
 
   // [label, value html, monospace?]
   const facts = [];
@@ -803,7 +867,8 @@ async function openCard(id) {
   }
   const events = data.feed || [];
   html += `<div class="detail-sec"><h4>Activity</h4>${timelineHtml(events)}</div>`;
-  if (item && item.column === 'in_flight') {
+  // Only a worker slot can be stopped; a card in the merge stage belongs to the merge-queue.
+  if (slot) {
     html += `<div class="stop-zone"><p>Kills the worker and everything it started, saves its uncommitted work to the branch, and parks the card.</p><button class="danger" onclick="stopTask('${eid}', this)">Stop…</button></div>`;
   }
   showSheet(t.title, html);
@@ -831,10 +896,6 @@ async function postAction(url, body, btn) {
   } finally {
     if (btn) btn.disabled = false;
   }
-}
-async function togglePause(btn) {
-  if (!STATE) return;
-  await postAction(STATE.paused ? '/api/resume' : '/api/pause', null, btn);
 }
 async function stopTask(id, btn) {
   if (!confirm(`Stop ${id}?\n\nThe worker and everything it started are killed; its uncommitted work is saved to the branch and the card is parked.`)) return;
@@ -894,7 +955,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 const LINK = new URLSearchParams(location.hash.slice(1));
 if (LINK.get('tab')) pickedTab = LINK.get('tab');
 refresh().then(() => {
-  if (LINK.has('runs')) openRuns();
+  if (LINK.has('summary')) openSummary();
   else if (LINK.get('open')) openCard(LINK.get('open'));
 });
 connectSSE();

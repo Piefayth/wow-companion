@@ -1189,7 +1189,7 @@ fn acquire_verify_permit(
         let msg = format!("Waiting for verify slot ({limit}/{limit} busy)");
         if msg != last_msg {
             last_msg = msg.clone();
-            let _ = store.append_feed(task_id, "check", &msg);
+            let _ = store.append_feed(task_id, "wait", &msg);
         }
         let _ = slot_activity(store, slot_name, &msg);
         std::thread::sleep(Duration::from_secs(1));

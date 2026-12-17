@@ -190,9 +190,8 @@ fn land_batch(
         );
         Ok(())
     } else {
-        for t in batch {
-            let _ = store.append_feed(&t.id, "check", format!("Merge-queue running `wc-dev {verify_label}`..."));
-        }
+        // Shares worker.rs's verify permits; a `wait` event tells the board the batch is queued, not stuck.
+        let mut last_wait = String::new();
         let _verify_permit = loop {
             let max_verify = store
                 .load_queue()
@@ -201,8 +200,18 @@ fn land_batch(
             if let Some(p) = store.try_acquire_verify_permit(max_verify) {
                 break p;
             }
+            let msg = format!("Waiting for verify slot ({max_verify}/{max_verify} busy)");
+            if msg != last_wait {
+                for t in batch {
+                    let _ = store.append_feed(&t.id, "wait", &msg);
+                }
+                last_wait = msg;
+            }
             std::thread::sleep(std::time::Duration::from_secs(1));
         };
+        for t in batch {
+            let _ = store.append_feed(&t.id, "check", format!("Merge-queue running `wc-dev {verify_label}`..."));
+        }
         run_merge_verify(store, batch, &verify_exe, &verify_args, &merge_dir)?
     };
 
