@@ -611,7 +611,11 @@ for _, name in ipairs(names) do
 end
 return table.concat(out)
 """
-KEEPING = "for slot in pairs(HarvestChecklist.BookStore.jobs) do if slot:find('^keep') then return false end end return true"
+# done keeping: the checkpoint's write ended and no place layer waits to be kept
+KEEPING = """local kept = HarvestChecklist.LoadLog.read and HarvestChecklist.LoadLog.read.kept
+if kept and not (kept.ended or kept.error) then return false end
+for slot in pairs(HarvestChecklist.BookStore.jobs) do if slot:find('^keep') then return false end end
+return true"""
 
 
 # The journal as it stood when chunk `through` closed: later chunks and their manifest roots gone.
@@ -671,11 +675,9 @@ def show_startup(out, top=40):
         for m in (r.get("watch") or {}).get("marks") or []:
             marks[m] = (i, work)
     counts = [(r.get("watch") or {}).get("rows", 0) for r in rows]
-    first = next((i for i, n in enumerate(counts, 1) if n > 0), None)
-    if first:
-        marks["(the open list's first rows)"] = (first, sum(r["ours"] for r in rows[:first]))
+    if counts:
         last = max(i for i in range(1, len(counts) + 1) if i == 1 or counts[i - 1] != counts[i - 2])
-        marks["(its row count's last change: %d rows)" % counts[last - 1]] = (last, sum(r["ours"] for r in rows[:last]))
+        marks["(the open list's last change: %d rows)" % counts[last - 1]] = (last, sum(r["ours"] for r in rows[:last]))
     for m, (i, w) in sorted(marks.items(), key=lambda kv: kv[1][0]):
         print("  %-36s frame %6d  %7.1f s  addon work %13d instr (%7.1f s of clock)" % (m, i, i / 60, w, w / INSTR_PER_MS / 1000))
     ready = marks.get("Journal folded", (len(rows), 0))[0]
