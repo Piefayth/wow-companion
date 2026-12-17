@@ -212,9 +212,10 @@ end
 -- The rows of the things in keys made again in place (a record or a place of each since the page
 -- was drawn): each row its words, icon and mark anew, the held order kept; the preview again when
 -- the cursor's thing is among them; on the Map its pins. false when the place shown cannot be made
--- so (a thing's rows came or went, or the place is drawn only whole): the caller draws the page.
+-- so (a thing's rows came or went, or the place is drawn only whole): the caller draws the page. A
+-- placeholder still waiting on its model has no rows to patch: the model's arrival draws the page.
 function UI.patch(keys)
-	if not next(keys) then return true end
+	if not next(keys) or UI.model and UI.model.pendingModel then return true end
 	local ent = nav:Top()
 	local place = ent.place
 	if place.kind == "chart" or place.set == "spells" then return true end
