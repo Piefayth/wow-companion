@@ -380,7 +380,7 @@ local function previewContents()
 	if st.previewRule then st.previewRule:Hide() end
 	hidePeek()
 	local model = getModel()
-	if model and model.pendingModel then
+	if model and (model.pendingModel or (model.waiting and #Rows.stops() == 0)) then
 		Map.noMap()
 		Preview.clear()
 		return

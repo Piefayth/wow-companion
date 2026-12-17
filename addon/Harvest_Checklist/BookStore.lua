@@ -1533,7 +1533,7 @@ local function needsClaims(ent)
 	if p.kind == "home" then return true end
 	if p.kind == "list" then
 		local s = p.set
-		return s == "nearby" or s == "zone" or s == "zones" or s == "pick" or s == "services" or B.TASKS[s] ~= nil
+		return s == "nearby" or s == "zone" or s == "zones" or s == "pick" or s == "profession" or s == "services" or B.TASKS[s] ~= nil
 	end
 	return false
 end
