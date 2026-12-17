@@ -641,7 +641,166 @@ def main():
     assert all(s in evidence for s in ("[4903]", "successor 4974", "fixture log", "held", "detail npc 9077 offer"))
     import recipes
     assert len(list(recipes.seller_terms(252850))) == 2
+    gc_invariance()
     print("Compendium provider evidence passed")
+
+
+def gc_invariance():
+    """Settled single-shot answers across nav.find, live_place, spotApproach, pages,
+    and off-zone creature places must not regress to pending after a full GC."""
+    lua, _ = setup(17, chunks=[])
+    helper = Path(__file__).resolve().parents[1] / "src/mcp/live/place.lua"
+    lua.execute("local a = {}\n" + helper.read_text(encoding="utf-8") + r"""
+        local C = HarvestChecklist
+        local S, FX, B, List, P = C.BookStore, C.BookIndex, C.Book, C.BookListModel, C.BookPlaces
+        local nav, api = PROVIDED.nav, PROVIDED.compendium
+        local use = WC.Use
+        WC.Use = function(k) if k == "compendium" then return api end return use(k) end
+        local AWAY = 1453
+        local AWAY2 = 1454
+        C_Map.GetMapInfo = function(m) return { mapID = m, mapType = 3, name = "Zone " .. m } end
+        C.Game.MapInfo = C_Map.GetMapInfo
+        C.Map = function() return { w = 1000, h = 1000, cols = 250, rows = 250 } end
+        C.Game.PlayerFaction = function() return "Alliance" end
+        C.Read()
+        for i = 1, 200 do TICK(.05, true); if S.known() then break end end
+        assert(S.known() and S.warmedMap ~= AWAY and S.warmedMap ~= AWAY2)
+
+        -- 1) Off-zone creature with personal live evidence ONLY asked by providers (Store.places)
+        local origLabel = C.NpcLabel
+        C.NpcLabel = function(id, cl, raw)
+            if id == 99101 then return "Offzone Guard" end
+            if id == 99104 then return "Saved Guard" end
+            return origLabel(id, cl, raw)
+        end
+        for _, id in ipairs({ 99101, 99104 }) do
+            local npc = B.blank(id)
+            npc.maps[AWAY] = 100
+            S.book.npcs[id] = npc
+            FX.project(npc)
+            C.Places.Add(C.Facts(), {
+                kind = "interaction", src = "npc", id = id, what = "merchant", map = AWAY, art = 2169,
+                x = 300, y = 600, inst = C.Game.MapOrigin(AWAY), north = 60, west = 30, z = 10, ze = .1,
+            }, 100, 1)
+        end
+
+        -- 2) Off-zone multi-window claimed object (Store.projections claim) on two maps, ONLY asked by providers/unowned pages
+        local vaultClaim = {
+            name = "Vault Box",
+            windows = { guildBanker = true },
+            offers = {}, takes = {},
+            points = {
+                [AWAY] = { { x = 200, y = 300 }, { x = 210, y = 305 } },
+                [AWAY2] = { { x = 500, y = 500 }, { x = 520, y = 510 } },
+            },
+        }
+        S.book.objects[99102] = B.blank(nil, 99102)
+        C.Claims.cache.object[99102] = vaultClaim
+        S.applyClaim("object", 99102, vaultClaim)
+
+        -- 3) Off-zone multi-window claimed object ONLY asked via owned page / UI reader (separate entity!)
+        local uiOnlyClaim = {
+            name = "UI Only Chest",
+            windows = {}, offers = {}, takes = {},
+            points = { [AWAY] = { { x = 400, y = 400 }, { x = 410, y = 410 } } },
+        }
+        C.Claims.cache.object[99103] = uiOnlyClaim
+        S.applyClaim("object", 99103, uiOnlyClaim)
+
+        -- 4) Multi-map object for selectMaps/lastMap/bestLocation GC invariance:
+        --    AWAY has multi-window claim (t=0, rank=2 once settled, rank=0 if GC'd);
+        --    AWAY2 has single-point claim + personal sighting (t=100, rank=2 immediate).
+        --    Once settled, AWAY2 wins (t=100 > t=0); if GC sweeps AWAY, AWAY flips to rank=0 and wrongly wins!
+        local flipClaim = {
+            name = "Flip Chest",
+            windows = {}, offers = {}, takes = {},
+            points = {
+                [AWAY] = { { x = 100, y = 100 }, { x = 110, y = 110 } },
+                [AWAY2] = { { x = 200, y = 200 } },
+            },
+        }
+        local flipObj = B.blank(nil, 99105)
+        flipObj.maps[AWAY2] = 100
+        S.book.objects[99105] = flipObj
+        C.Claims.cache.object[99105] = flipClaim
+        S.applyClaim("object", 99105, flipClaim)
+
+        local function settle()
+            S.sliceEnd = math.huge
+            for _ = 1, 100 do
+                if not next(S.jobs) then break end
+                S.solve()
+            end
+        end
+
+        local pageOwner = {}
+        local uiReader = S.mount()
+
+        local function askOnce()
+            local fNpc = nav.find({ kind = "npc", name = "Offzone Guard", any = true })
+            local fObj = nav.find({ kind = "object", name = "Vault Box", any = true })
+            local _, lpNpc = resolve("npc:99101")
+            local _, lpObj = resolve("object:99102")
+            local pUnowned = WC.Pages.Resolve("object:99102")
+            local pOwned = WC.Pages.Resolve("object:99103", { owner = pageOwner })
+            local e103 = S.entry("object", 99103)
+            local e105 = S.entry("object", 99105)
+            local uiSub = S.read(uiReader, P.subject, e103)
+            local lastMap = S.lastMap(e105)
+            local bestLoc = S.read(uiReader, S.bestLocation, e105)
+            local pin = { npc = 99104, map = AWAY, x = 30, y = 60 }
+            local surf, _, pt = nav.spotApproach(pin, true)
+            return {
+                findNpc = fNpc[1] and fNpc[1].locationKind or "none",
+                findObj = fObj[1] and fObj[1].locationKind or "none",
+                lpNpc = lpNpc and lpNpc.locationKind or "none",
+                lpObj = lpObj and lpObj.locationKind or "none",
+                pUnowned = pUnowned and pUnowned.placeSpot and pUnowned.placeSpot.locationKind or "pending",
+                pOwned = pOwned and pOwned.placeSpot and pOwned.placeSpot.locationKind or "pending",
+                uiSub = uiSub and (uiSub.pending and "pending" or uiSub.placed and "spot") or "none",
+                lastMap = lastMap,
+                bestMap = bestLoc and bestLoc.map or nil,
+                spotApproach = (surf ~= false and pt ~= nil) and "ready" or "pending",
+            }
+        end
+
+        -- Settle everything once
+        for _ = 1, 10 do
+            local r = askOnce()
+            if r.findNpc == "spot" and r.findObj == "spot" and r.lpNpc == "spot" and r.lpObj == "spot"
+                and r.pUnowned == "spot" and r.pOwned == "spot" and r.uiSub == "spot"
+                and r.lastMap == AWAY2 and r.bestMap == AWAY2 and r.spotApproach == "ready" then break end
+            settle()
+        end
+        local before = askOnce()
+        assert(before.findNpc == "spot", "setup findNpc: " .. tostring(before.findNpc))
+        assert(before.findObj == "spot", "setup findObj: " .. tostring(before.findObj))
+        assert(before.lpNpc == "spot", "setup lpNpc: " .. tostring(before.lpNpc))
+        assert(before.lpObj == "spot", "setup lpObj: " .. tostring(before.lpObj))
+        assert(before.pUnowned == "spot", "setup pUnowned: " .. tostring(before.pUnowned))
+        assert(before.pOwned == "spot", "setup pOwned: " .. tostring(before.pOwned))
+        assert(before.uiSub == "spot", "setup uiSub: " .. tostring(before.uiSub))
+        assert(before.lastMap == AWAY2, "setup lastMap: " .. tostring(before.lastMap))
+        assert(before.bestMap == AWAY2, "setup bestMap: " .. tostring(before.bestMap))
+        assert(before.spotApproach == "ready", "setup spotApproach: " .. tostring(before.spotApproach))
+
+        -- Force full GC, then ask ONCE with zero settling
+        collectgarbage("collect")
+        collectgarbage("collect")
+        local after = askOnce()
+        for k, v in pairs(before) do
+            assert(after[k] == v, "GC changed " .. k .. ": " .. tostring(v) .. " -> " .. tostring(after[k]))
+        end
+
+        -- Closing both UI/page owners of 99103 releases its exclusive weak projection (memory stays bounded)
+        uiReader.close()
+        WC.Kept("Core/Pages").providers.compendium.close(pageOwner)
+        collectgarbage("collect")
+        collectgarbage("collect")
+        assert(S.projections["claim:object:99103:" .. AWAY] == nil,
+            "closing UI/page readers must release their exclusive projection")
+        WC.Use = use
+    """)
 
 
 if __name__ == "__main__":

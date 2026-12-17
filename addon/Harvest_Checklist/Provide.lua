@@ -544,11 +544,11 @@ local function thingMap(kind, id, requested, service)
 		C.Read()
 	end
 	if not e then return result end
-	local map = requested or Store.lastMap(e)
+	local owner = Store.reader() or "provider"
+	local map = requested or Store.lastMap(e, owner)
 	local m = map and C.Map(map)
 	if not m then return result end
 	result.map = map
-	local owner = Store.reader() or "provider"
 	local placed,pending = Store.placeOf(e,map,owner)
 	placed = Store.forService(e,map,placed,service)
 	if pending then loading("Finding where it stands")
@@ -1039,10 +1039,12 @@ if WC.Pages and WC.Pages.Register then
 			local ent = owner and entries[owner]
 			if not ent or ent.address ~= parsed.raw then
 				if ent then ent.reader.close() end
-				ent = { address = parsed.raw,reader = owner and Store.mount() }
+				ent = { address = parsed.raw, place = place, reader = owner and Store.mount() }
 				if owner then entries[owner] = ent end
+			else
+				ent.place.name = place.name
 			end
-			ent.place, ent.filter = place, ctx and ctx.viewKey
+			ent.filter = ctx and ctx.viewKey
 			ent.find = ctx and ctx.find or place.kind=="home" and "" or nil
 			ent.source,ent.part = ctx and ctx.source,ctx and ctx.part
 			local model = owner and List.prepare(ent,nil,ent.reader) or List.of(ent)

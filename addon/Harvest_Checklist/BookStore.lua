@@ -409,7 +409,9 @@ local function advance(stop,j)
 	if j.place then
 		local subject = j.key:sub(7)
 		local product = places[subject] or projections[subject]
-		for name in pairs(j.askers) do Store.retainProduct(name,subject,product) end
+		for name, epoch in pairs(j.askers) do
+			if owners[name] and owners[name].epoch == epoch then Store.retainProduct(name,subject,product) end
+		end
 		if j.askers.zone then
 			local w = jobs.warm
 			if w and w.parked and w.waitingSlot == j.key then
@@ -569,7 +571,7 @@ function Store.focus(p)
 	Store.follow("focus",0,p and {p} or {})
 end
 function Store.retainProduct(asker,key,value)
-	if not asker or not value or asker=="provider" or asker=="saved" then return end
+	if not asker or not value then return end
 	local o = owner(asker)
 	o.products = o.products or {}
 	o.products[key] = value
@@ -1100,15 +1102,30 @@ local function earlier(a,b)
 	return a.map < b.map
 end
 -- Filter before resolution. A pending map ranks first within its priority
--- class until its evidence settles. Only the chosen dependencies get owners.
+-- class until its evidence settles. Whoever asks retains every map compared.
 local function selectMaps(e,requested,zone,asker,rows)
 	local here = player()
 	local best
 	local ref = C.Claims.Baseline(e)
 	local points = ref and ref.points or {}
+	if not rows then
+		local only, more
+		local function note(map)
+			if zone and not zoneName(map):lower():find(zone:lower(),1,true) then return end
+			if only then more = true else only = map end
+		end
+		if requested then
+			if e.maps[requested] or points[requested] then note(requested) end
+		else
+			for map in pairs(e.maps) do note(map) end
+			for map in pairs(points) do if not e.maps[map] then note(map) end end
+		end
+		if not only then return nil end
+		if not more then return {map=only,t=e.maps[only] or 0,wide=Fmt.isWide(only),here=only==here} end
+	end
 	local function consider(map)
 		if zone and not zoneName(map):lower():find(zone:lower(),1,true) then return end
-		local p,pending = resolvePlace(e,map,rows and asker)
+		local p,pending = resolvePlace(e,map,asker)
 		local row = {map=map,placed=p,pending=pending,rank=p and p.rank or pending and 0 or 6,
 			t=e.maps[map] or 0,wide=Fmt.isWide(map),here=map==here}
 		if rows then rows[#rows+1] = row
@@ -1126,12 +1143,12 @@ end
 function Store.locations(e,requested,asker,zone)
 	return selectMaps(e,requested,zone,asker or current or "provider",{})
 end
-function Store.lastMap(e)
-	local row = selectMaps(e)
+function Store.lastMap(e,asker)
+	local row = selectMaps(e,nil,nil,asker or current or "provider")
 	return row and row.map
 end
-function Store.bestLocation(e)
-	return selectMaps(e)
+function Store.bestLocation(e,asker)
+	return selectMaps(e,nil,nil,asker or current)
 end
 -- Filter by service before assigning a contact. A window must support
 -- exactly one of the selected spots. Ambiguous contacts confer no floor.
@@ -1542,6 +1559,7 @@ local function resetBook()
 	wipe(places)
 	wipe(projections)
 	wipe(stale)
+	for _, o in pairs(owners) do o.products = nil end
 	Store.during = nil
 	FX.resetPostings()
 	return B.Facts()
@@ -1717,6 +1735,13 @@ local function claimState()
 		C.LoadLog.pendingClaimZones = 0
 		for _,side in pairs(catalogue) do wipe(side) end
 		wipe(projections)
+		for _, o in pairs(owners) do
+			if o.products then
+				for k in pairs(o.products) do
+					if places[k] == nil then o.products[k] = nil end
+				end
+			end
+		end
 		Store.during = nil
 	end
 	FX.resetForClaims(old ~= nil, Store.search)

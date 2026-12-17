@@ -1325,7 +1325,7 @@ def run_real_packs_suite() -> dict[str, Any]:
             }
         end
 
-        -- ===== B4 & B5: Targeted full-pack nav.find and live_place queries (settled, GC-invariant) =====
+        -- ===== B4 & B5: Targeted full-pack nav.find, live_place, and pages (settled, single-shot GC-invariant) =====
         local function settleJobs()
             S.sliceEnd = math.huge
             for _ = 1, 200 do
@@ -1333,54 +1333,100 @@ def run_real_packs_suite() -> dict[str, Any]:
                 S.solve()
             end
         end
-        local function findIds(q)
-            local hits
-            for _ = 1, 20 do
-                hits = nav.find(q) or {}
-                local pending = false
-                for _, h in ipairs(hits) do
-                    if h.locationKind == "pending" then pending = true; break end
-                end
-                if not pending then break end
-                settleJobs()
-            end
+        local function findIdsOnce(q)
+            local hits = nav.find(q) or {}
             local out = {}
             for _, h in ipairs(hits) do
                 out[#out + 1] = { kind = h.kind, id = h.id, name = h.name, locationKind = h.locationKind, source = h.source }
             end
             return out
         end
-        local function livePlace(target, role)
-            local p, v
+        local function findIds(q)
+            local out
             for _ = 1, 20 do
-                LIVE_PLACE_ARGS.role = role
-                p, v = LIVE_PLACE_RESOLVE(target)
-                LIVE_PLACE_ARGS.role = nil
-                if not (v and v.locationKind == "pending") then break end
+                out = findIdsOnce(q)
+                local pending = false
+                for _, h in ipairs(out) do
+                    if h.locationKind == "pending" then pending = true; break end
+                end
+                if not pending then break end
                 settleJobs()
             end
+            return out
+        end
+        local function livePlaceOnce(target, role)
+            LIVE_PLACE_ARGS.role = role
+            local p, v = LIVE_PLACE_RESOLVE(target)
+            LIVE_PLACE_ARGS.role = nil
             return {
                 spot = spotSnap(p),
                 locationKind = v and v.locationKind or nil,
                 role = v and v.role or nil,
             }
         end
-        local function runAgentQueries()
+        local function livePlace(target, role)
+            local out
+            for _ = 1, 20 do
+                out = livePlaceOnce(target, role)
+                if out.locationKind ~= "pending" then break end
+                settleJobs()
+            end
+            return out
+        end
+        local function pageSnap(pg)
+            return {
+                waiting = pg and pg.waiting == true or false,
+                placeSpot = spotSnap(pg and pg.placeSpot),
+                mapPlace = spotSnap(pg and pg.map and pg.map.place),
+            }
+        end
+        local pageOwner = {}
+        local uiReader = S.mount()
+        local uiEnt = { place = P.thing("object:656399") }
+        local function pagesOnce()
+            local unowned = WC.Pages.Resolve("object:656399")
+            local owned = WC.Pages.Resolve("object:656399", { owner = pageOwner })
+            local uiModel = S.read(uiReader, List.of, uiEnt)
+            local eVault = S.entry("object", 656399)
+            local uiSub = S.read(uiReader, P.subject, eVault)
+            return {
+                unowned = pageSnap(unowned),
+                owned = pageSnap(owned),
+                ui_waiting = uiModel and uiModel.waiting == true or false,
+                ui_pending = uiSub and uiSub.pending == true or false,
+                ui_map = uiSub and uiSub.map or nil,
+                ui_spots = uiSub and uiSub.placed and #(uiSub.placed.spots or {}) or 0,
+            }
+        end
+        local function settlePages()
+            local out
+            for _ = 1, 20 do
+                out = pagesOnce()
+                if not out.unowned.waiting and not out.owned.waiting and not out.ui_waiting and not out.ui_pending then break end
+                settleJobs()
+            end
+            return out
+        end
+        local function runAgentQueries(settle)
+            local f = settle and findIds or findIdsOnce
+            local lp = settle and livePlace or livePlaceOnce
+            local pg = settle and settlePages or pagesOnce
             return {
                 nav_find = {
-                    corina_repair = findIds({ kind = "npc", name = "Corina Steele", role = "repair", any = true }),
-                    guild_vault_bank = findIds({ kind = "object", name = "Guild Vault", role = "bank" }),
-                    guild_vault_guildBanker = findIds({ kind = "object", name = "Guild Vault", role = "guildBanker" }),
-                    avette_by_name = findIds({ kind = "npc", name = "Avette Fellwood", any = true }),
-                    quest109_starts = findIds({ kind = "quest", name = "Report to Gryan Stoutmantle", role = "starts" }),
-                    quest109_ends = findIds({ kind = "quest", name = "Report to Gryan Stoutmantle", role = "ends" }),
+                    corina_repair = f({ kind = "npc", name = "Corina Steele", role = "repair", any = true }),
+                    guild_vault_bank = f({ kind = "object", name = "Guild Vault", role = "bank" }),
+                    guild_vault_guildBanker = f({ kind = "object", name = "Guild Vault", role = "guildBanker" }),
+                    avette_by_name = f({ kind = "npc", name = "Avette Fellwood", any = true }),
+                    quest109_starts = f({ kind = "quest", name = "Report to Gryan Stoutmantle", role = "starts" }),
+                    quest109_ends = f({ kind = "quest", name = "Report to Gryan Stoutmantle", role = "ends" }),
                 },
                 live_place = {
-                    ["npc:54"] = livePlace("npc:54"),
-                    ["object:656399"] = livePlace("object:656399"),
-                    ["quest:109:starts"] = livePlace("quest:109", "starts"),
-                    ["quest:109:ends"] = livePlace("quest:109", "ends"),
+                    ["npc:54"] = lp("npc:54"),
+                    ["object:656399"] = lp("object:656399"),
+                    ["quest:109:starts"] = lp("quest:109", "starts"),
+                    ["quest:109:ends"] = lp("quest:109", "ends"),
                 },
+                pages = pg(),
             }
         end
         local function sameValue(a, b, path)
@@ -1394,11 +1440,14 @@ def run_real_packs_suite() -> dict[str, Any]:
                 if a[k] == nil then error((path or "$") .. "." .. tostring(k) .. ": extra key after GC") end
             end
         end
-        local withoutGC = runAgentQueries()
+        runAgentQueries(true)
+        local withoutGC = runAgentQueries(false)
         collectgarbage("collect")
         collectgarbage("collect")
-        local withGC = runAgentQueries()
+        local withGC = runAgentQueries(false)
         sameValue(withoutGC, withGC, "agent_queries_gc")
+        WC.Kept("Core/Pages").providers.compendium.close(pageOwner)
+        uiReader.close()
         PACKS_RESULT.agent_tools.nav_find = withoutGC.nav_find
         PACKS_RESULT.agent_tools.live_place = withoutGC.live_place
 
