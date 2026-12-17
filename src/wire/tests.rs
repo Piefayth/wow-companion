@@ -4,7 +4,7 @@ use mlua::{Lua, LuaSerdeExt};
 use serde_json::{Value as Json, json};
 use std::{fmt::Write, io, path::Path};
 
-fn record(fields: Fields, tag: Option<&str>) -> String {
+fn record(fields: Fields, tag: Option<&str>, order: Option<(&str, &str)>) -> String {
     let mut out = "record({".to_string();
     let mut exclusive = Vec::new();
     if let Some(name) = tag { write!(out, "kind=one({name:?}),").unwrap() }
@@ -18,9 +18,13 @@ fn record(fields: Fields, tag: Option<&str>) -> String {
             write!(out, "[{key:?}]={},", validator(ty)).unwrap();
         }
     }
-    if tag == Some("panel") { out + "},nil,function(t) return t.page <= t.rev end)" }
-    else if exclusive.is_empty() { out + "})" }
-    else { format!("{out}}},{{{}}})", exclusive.join(",")) }
+    out.push('}');
+    if !exclusive.is_empty() { write!(out, ",{{{}}}", exclusive.join(",")).unwrap() }
+    if let Some((low, high)) = order {
+        if exclusive.is_empty() { out.push_str(",nil") }
+        write!(out, ",function(t) return t.{low} <= t.{high} end").unwrap()
+    }
+    out + ")"
 }
 
 fn validator(shape: Shape) -> String {
@@ -32,9 +36,9 @@ fn validator(shape: Shape) -> String {
         Shape::Bool => "boolean".into(),
         Shape::Optional(inner) => format!("optional({})", validator(*inner)),
         Shape::List(n, item) => format!("list({},0,{n})", validator(*item)),
-        Shape::Record(fields) | Shape::Exclusive(fields) => record(fields, None),
+        Shape::Record(fields) | Shape::Exclusive(fields) => record(fields, None, None),
         Shape::Choice(options) => format!("either({})", options.iter()
-            .map(|(name, fields)| record(fields, Some(name))).collect::<Vec<_>>().join(",")),
+            .map(|(name, fields)| record(fields, Some(name), None)).collect::<Vec<_>>().join(",")),
         Shape::Page => "ref(\"page\")".into(),
     }
 }
@@ -60,14 +64,17 @@ fn page_type(s: &Json) -> String {
         "object" => {
             let required = s["required"].as_array().unwrap();
             let mut out = "record({".to_string();
+            let mut relations = Vec::new();
             for (name, ty) in s["properties"].as_object().unwrap() {
+                if let Some(other) = ty["sameLengthAs"].as_str() {
+                    relations.push(format!("not t.{name} or #t.{name} == #t.{other}"));
+                }
                 let mut t = page_type(ty);
                 if !required.iter().any(|k| k == name) { t = format!("optional({t})") }
                 write!(out, "[{name:?}]={t},").unwrap();
             }
-            if s["properties"]["kind"]["enum"] == json!(["compare"]) {
-                out + "},nil,function(t) return not t.current or #t.current == #t.items end)"
-            } else { out + "})" }
+            if relations.is_empty() { out + "})" }
+            else { format!("{out}}},nil,function(t) return ({}) end)", relations.join(") and (")) }
         }
         _ => panic!("unhandled page schema {s}"),
     }
@@ -80,7 +87,7 @@ fn catalog() -> String {
     let slots = Slot::conversations().map(|s| format!("{:?}", s.key())).collect::<Vec<_>>().join(",");
     writeln!(out, "\tlocal slots = {{{slots}}}\n\tlocal conversation = one(unpack(slots))").unwrap();
     writeln!(out, "\tlocal keys = {{{}}}", KEYS.iter().map(|k| format!("{k:?}")).collect::<Vec<_>>().join(",")).unwrap();
-    for (name, schema) in panel::DEFINITIONS.as_object().unwrap() {
+    for (name, schema) in panel::SHAPES.as_object().unwrap() {
         let check = if name == "data" { "data".into() } else { page_type(schema) };
         writeln!(out, "\tdefs[{name:?}] = {check}").unwrap();
     }
@@ -88,7 +95,7 @@ fn catalog() -> String {
     for k in CATALOG {
         let carriers = k.carriers.iter().map(|s| format!("[{s:?}]=true")).collect::<Vec<_>>().join(",");
         writeln!(out, "\t-- {} ({})\n\tkinds.{} = {{cap={}, carriers={{{}}}, check={}}}",
-            k.owner, k.delivery, k.name, k.cap, carriers, record(k.fields, Some(k.name))).unwrap();
+            k.owner, k.delivery, k.name, k.cap, carriers, record(k.fields, Some(k.name), k.order)).unwrap();
     }
     writeln!(out, "\treturn keys, kinds, slots, {DEPTH}, {}, {PANEL_CHUNK}, {}\nend", panel::DATA_DEPTH, super::STREAM_VERSION).unwrap();
     out
@@ -184,6 +191,21 @@ fn every_kind_round_trips_in_lua51() {
             round_trip(&lua, msg.encode().unwrap());
         }
     }
+}
+
+#[test]
+fn catalog_relations_apply_to_typed_messages_and_nested_pages() {
+    let mut rng = Fuzz(1);
+    let mut p = <super::Panel as super::Field>::sample(&mut rng);
+    p.rev.0 = 1;
+    p.page.0 = 2;
+    assert!(Message::Panel(p).encode().is_err());
+    let mut body = json!({"views":[{"label":"Gear","sections":[
+        {"kind":"compare","items":["a","b"],"current":["a"]}
+    ]}]});
+    assert!(panel("", 1, 1, 0, 0, &body).is_err());
+    body["views"][0]["sections"][0]["current"] = json!(["a","b"]);
+    round_trip(&lua(), panel("", 1, 1, 0, 0, &body).unwrap());
 }
 
 #[test]

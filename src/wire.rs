@@ -288,6 +288,7 @@ tagged!(Action {
 struct Kind {
     name: &'static str,
     fields: Fields,
+    order: Option<(&'static str, &'static str)>,
     cap: usize,
     owner: &'static str,
     delivery: &'static str,
@@ -295,9 +296,10 @@ struct Kind {
 }
 
 macro_rules! catalog {
-    ($($name:ident $kind:ident ($($cap:ident,)? $owner:literal, $delivery:literal, $($carrier:literal),+) { $($k:ident : $ty:ty),* })*) => {
+    ($($name:ident $kind:ident ($($cap:ident,)? $owner:literal, $delivery:literal, $($carrier:literal),+) { $($k:ident : $ty:ty),* $(; $low:ident <= $high:ident)? })*) => {
         tagged!(Message { $($name $kind { $($k: $ty),* })* });
         const CATALOG: &[Kind] = &[$(Kind { name: stringify!($kind), fields: $name::FIELDS,
+            order: catalog!(@order $($low $high)?),
             cap: catalog!(@cap $kind $name $($cap)?),
             owner: $owner, delivery: $delivery, carriers: &[$($carrier),+] }),*];
         const _: () = {
@@ -313,6 +315,8 @@ macro_rules! catalog {
             vec![$(Message::$name($name::sample(r))),*]
         }
     };
+    (@order) => { None };
+    (@order $low:ident $high:ident) => { Some((key!($low), key!($high))) };
     (@cap $kind:ident $name:ident $limit:ident) => { $limit };
     (@cap $kind:ident $name:ident) => { maximum(Shape::Choice(&[(stringify!($kind), $name::FIELDS)])) };
 }
@@ -327,7 +331,7 @@ catalog! {
         mic: bool, config: Config }
     Usage usage ("usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
     Panel panel (PANEL, "turn/draft", "Held Ride", "Mail.state", "Stream") {
-        slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page> }
+        slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page>; page <= rev }
     Activity activity ("agent/progress", "Preview", "Stream") {
         slot: Slot, lead: Id, attempt: Word, round: Word, revision: Word, phase: UInt<8>, tool: UInt<7>,
         event: UInt<3>, active: UInt<{ACTIVE as u64}>, helpers: UInt<{ACTIVE as u64}>, total: UInt<{u16::MAX as u64}>,
@@ -381,7 +385,7 @@ static KEYS: LazyLock<Vec<&str>> = LazyLock::new(|| {
     for kind in CATALOG {
         collect(&mut keys, Shape::Record(kind.fields));
     }
-    page(&mut keys, &panel::DEFINITIONS);
+    page(&mut keys, &panel::SHAPES);
     assert!(keys.len() <= u8::MAX as usize);
     keys.into_iter().collect()
 });
@@ -446,6 +450,10 @@ impl Message {
         let Value::Map(fields) = value else { unreachable!() };
         let msg = Msg::from_fields(fields);
         let kind = CATALOG.iter().find(|k| Some(k.name) == msg.kind()).unwrap();
+        if let Some((low, high)) = kind.order
+            && !matches!((msg.int_of(low), msg.int_of(high)), (Some(a), Some(b)) if a <= b) {
+            return Err(invalid(&format!("{} requires {low} <= {high}", kind.name)));
+        }
         if bytes.len() > kind.cap {
             return Err(io::Error::new(io::ErrorKind::FileTooLarge,
                 format!("{} exceeds {} wire bytes", kind.name, kind.cap)));
@@ -457,7 +465,6 @@ impl Message {
 pub(crate) fn panel(slot: &str, rev: u64, page: u64, job: u64, writer: u64, body: &serde_json::Value)
     -> io::Result<(Msg, Vec<u8>)>
 {
-    if page > rev { return Err(invalid("panel page after revision")) }
     let body = if body.is_null() { None } else {
         Some(Page(panel::body(body, "panel").map_err(|errors| invalid(&errors.join(", ")))?))
     };

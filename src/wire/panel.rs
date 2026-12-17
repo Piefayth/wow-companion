@@ -28,7 +28,25 @@ fn tagged(kinds: &[&str], mut props: Value, required: &[&str]) -> Value {
     object(props, &keys)
 }
 
+// JSON Schema has no cross-field length constraint. Keep it in the wire
+// grammar and omit it from the schemas sent to engines and tools.
 pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
+    fn project(v: &mut Value) {
+        match v {
+            Value::Object(map) => {
+                map.remove("sameLengthAs");
+                map.values_mut().for_each(project);
+            }
+            Value::Array(items) => items.iter_mut().for_each(project),
+            _ => {}
+        }
+    }
+    let mut defs = SHAPES.clone();
+    project(&mut defs);
+    defs
+});
+
+pub(super) static SHAPES: LazyLock<Value> = LazyLock::new(|| {
     let s = json!({"type":"string"});
     let i = json!({"type":"integer"});
     let n = json!({"type":"number"});
@@ -67,7 +85,9 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     section("inventory", json!({"item":positive}), &["item"]);
     section("chart", json!({"item":positive,"span":s,"line":i,"house":s}), &["item"]);
     section("list", json!({"entries":list(reference("entry"))}), &["entries"]);
-    section("compare", json!({"items":strings,"current":strings,"metrics":list(metric.clone()),"weights":reference("weights")}), &["items"]);
+    let mut current = strings.clone();
+    current["sameLengthAs"] = json!("items");
+    section("compare", json!({"items":strings,"current":current,"metrics":list(metric.clone()),"weights":reference("weights")}), &["items"]);
     section("plan", json!({"style":{"type":"string","enum":["ledger","spine"]},"meta":s,"steps":list(reference("stop"))}), &["steps"]);
     section(
         "timeline",
@@ -314,7 +334,7 @@ fn read_data(v: &Value, path: &str, depth: usize) -> Result<Lua> {
 // Tags select a family. Where it has multiple shapes, their required fields
 // must select exactly one. Never let declaration order break a tie.
 fn shape_for(v: &Value, name: &str, path: &str) -> Result<&'static Value> {
-    let def = &DEFINITIONS[name];
+    let def = &SHAPES[name];
     let Some(branches) = def["anyOf"].as_array() else { return Ok(def) };
     if branches.iter().all(|b| b["type"] != "object") {
         return Ok(def);
@@ -344,6 +364,10 @@ fn fields(value: &Value, shape: &'static Value, path: &str, issues: &mut Vec<Str
     }
     for (key, spec) in shape["properties"].as_object().unwrap() {
         if let Some(v) = obj.get(key).filter(|v| !v.is_null()) {
+            if let Some(other) = spec["sameLengthAs"].as_str()
+                && v.as_array().map(Vec::len) != value[other].as_array().map(Vec::len) {
+                return Err(format!("{path}.{key}: expected one entry per element of {other}"));
+            }
             entries.push((key.clone(), read(v, spec, &format!("{path}.{key}"), issues)?));
         }
     }
@@ -356,12 +380,7 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
             let map = parse_widget_data(v, path)?;
             return read_data(&Value::Object(map), path, 0);
         }
-        let def = shape_for(v, name, path)?;
-        if name == "section" && v["kind"] == "compare" && !v["current"].is_null()
-            && v["current"].as_array().map(Vec::len) != v["items"].as_array().map(Vec::len) {
-            return Err(format!("{path}.current: expected one entry per item"));
-        }
-        return read(v, def, path, issues);
+        return read(v, shape_for(v, name, path)?, path, issues);
     }
     if let Some(options) = shape["anyOf"].as_array() {
         for opt in options {
