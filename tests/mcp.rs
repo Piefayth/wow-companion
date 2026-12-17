@@ -204,15 +204,26 @@ fn screenshot_propagates_capture_failures_without_reading_a_players_screen() {
         New-Item -ItemType Directory -Force (Split-Path -Parent $OutFile) | Out-Null
         $image = New-Object System.Drawing.Bitmap 4,3
         $image.Save($OutFile, [System.Drawing.Imaging.ImageFormat]::Png)"#).unwrap();
+    // a server that was killed left its folder: the next capture removes it
+    let servers = root.join("wow-companion/shots/mcp");
+    fs::create_dir_all(servers.join("0-0")).unwrap();
+    fs::write(servers.join("0-0/left.png"), "").unwrap();
+    // what captures left loose before servers had folders goes too; a developer's own file stays
+    let shots = root.join("wow-companion/shots");
+    fs::write(shots.join("UI_test-1-1797490333000000000.png"), "").unwrap();
+    fs::write(shots.join("now.png"), "").unwrap();
     let r = call("take_screenshot",json!({"name":"UI_test-1"}));
     assert_eq!(r["isError"],false,"{r}");
     let path = std::path::Path::new(r["content"][0]["text"].as_str().unwrap());
-    assert_eq!(path.parent().unwrap(),root.join("wow-companion/shots"));
+    assert_eq!(path.parent().unwrap().parent().unwrap(),servers);
+    assert!(!servers.join("0-0").exists(), "a dead server's shots are removed");
+    assert!(!shots.join("UI_test-1-1797490333000000000.png").exists() && shots.join("now.png").exists());
     assert!(path.file_name().unwrap().to_str().unwrap().starts_with("UI_test-1-"));
     assert_eq!(path.extension().unwrap(),"png");
     assert!(fs::read(path).unwrap().starts_with(b"\x89PNG"));
     drop(call);
     assert!(child.wait().unwrap().success());
+    assert!(!path.exists() && !path.parent().unwrap().exists(), "a server's shots end with it");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -924,7 +935,7 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
     let local = root.join("wow-companion");
     let run = local.join("runs/42");
     fs::create_dir_all(&run).unwrap();
-    let leader = |attempt| fs::write(local.join("ledger.json"), json!({
+    let leader = |attempt| fs::write(local.join("ledger.json"), json!({ "v": 1,
         "claims":{}, "words":{"42":["player","test"]}, "withdrawn":{}, "modules":{}, "resets":{},
         "actions":[], "next":{}, "lines":[], "jobs":[[42,"","running"]],
         "leaders":{"":{"lead":42,"attempt":attempt,"interrupted":false,"sent":0,"last":[0,0]}}
@@ -1025,7 +1036,7 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
     let run = local.join("runs/42");
     fs::create_dir_all(&run).unwrap();
     let ledger = local.join("ledger.json");
-    let save = |attempt, state| fs::write(&ledger,json!({
+    let save = |attempt, state| fs::write(&ledger,json!({ "v": 1,
         "claims":{}, "words":{"42":["player","start"],"43":["player","add \"this\"\nline"],"44":["player","later"]},
         "withdrawn":{}, "modules":{}, "resets":{}, "actions":[], "next":{}, "lines":[],
         "jobs":[[42,"","running"],[43,"",state],[44,"","queued"]],

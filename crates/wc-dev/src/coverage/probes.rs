@@ -84,8 +84,8 @@ pub(super) fn instrument(file: &str, code: &str) -> Result<String> {
                 "marker.page, marker.owner, marker.action = page, owner, action __wc.verb(tool, action)",
             ),
             (
-                "self.down = valid() and marker.action",
-                "__wc.press(tool, marker, button) self.down = valid() and marker.action",
+                "armed, downButton = valid() and marker.action, button",
+                "__wc.press(tool, marker, button) armed, downButton = valid() and marker.action, button",
             ),
             ("self.pressed = true", "__wc.press(owner, self, button) self.pressed = true"),
             (

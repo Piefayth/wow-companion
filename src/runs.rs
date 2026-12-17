@@ -55,8 +55,6 @@ pub(crate) struct Run {
     pub(crate) dir: PathBuf,
     #[serde(skip)]
     recovered: bool,
-    #[serde(skip)]
-    backup: Option<disk::Snapshot>,
     pub(crate) slot: String,
     pub(crate) round: u32,
     pid: u32,
@@ -152,10 +150,12 @@ impl Run {
 
     fn read(dir: &std::path::Path) -> io::Result<Self> {
         let path = dir.join("run.json");
-        let record = disk::read::<Self>(&path, None)?
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path.display().to_string()))?;
-        let mut run = record.body;
-        run.backup = record.backup;
+        let v064 = |json: serde_json::Value| -> Result<Option<Self>, String> { if disk::has_all(&json, &["slot", "round", "pid", "thinking", "started", "lent"]) { Ok(None) } else { Err("an unversioned run that is not v0.6.4's".into()) } };
+        let mut run = match disk::read::<Self>(&path, v064)? {
+            disk::Record { body: Some(run), .. } => run,
+            disk::Record { backup: Some(_), .. } => return Err(io::Error::new(io::ErrorKind::Unsupported, format!("{}: v0.6.4's run", path.display()))),
+            _ => return Err(io::Error::new(io::ErrorKind::NotFound, path.display().to_string())),
+        };
         if run.pid == 0 || run.started == 0 || run.attempt() == Some(0)
             || !crate::conversation::catalogs().any(|engine| engine.cli == run.engine)
             || (run.attempt().is_some() && wow_companion_voice::Slot::conversation(&run.slot).map(|s| s.key()) != Some(&run.slot))
@@ -221,7 +221,7 @@ pub(crate) fn start(dir: PathBuf, owner: RunOwner, job: u64, slot: &str, round: 
     let stdin = File::open(&asked)?;
     let stdout = File::create(dir.join(format!("round-{round}.jsonl")))?;
     let stderr = File::create(dir.join(format!("round-{round}.err")))?;
-    let mut run = Run { dir: dir.clone(), recovered: false, backup: None, job, slot: slot.into(), round, engine: engine.into(), model, effort, phase,
+    let mut run = Run { dir: dir.clone(), recovered: false, job, slot: slot.into(), round, engine: engine.into(), model, effort, phase,
         owner, pid: 0, started: 0, lent: Default::default(), process: None, tree: Default::default() };
     let (process, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr,
         EACH_GB << 30, TOTAL_GB << 30, |process, tree| {
@@ -240,6 +240,8 @@ pub(crate) fn start(dir: PathBuf, owner: RunOwner, job: u64, slot: &str, round: 
 
 /// A directory without run.json is an unpublished launch. A failed read
 /// cannot prove absence and must abort recovery before any job is retired.
+/// v0.6.4's runs are none this version follows (its ledger's jobs are dropped
+/// with it): each leaves whole for `runs\failed\`, said in failures.log.
 pub(crate) fn inventory(local: &std::path::Path) -> io::Result<Vec<Run>> {
     let entries = match fs::read_dir(local.join("runs")) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -254,11 +256,18 @@ pub(crate) fn inventory(local: &std::path::Path) -> io::Result<Vec<Run>> {
         }
         match Run::read(&entry.path()) {
             Ok(mut run) => {
-                if let Some(backup) = &run.backup { backup.verify()?; }
                 run.job = job;
                 runs.push(run);
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) if err.kind() == io::ErrorKind::Unsupported => {
+                let failed = local.join("runs").join("failed");
+                fs::create_dir_all(&failed)?;
+                let into = failed.join(job.to_string());
+                fs::rename(entry.path(), &into)?;
+                prune(&failed, KEPT_FAILED);
+                crate::logfile::failed(&format!("agent run {job} was v0.6.4's, which this version does not follow; its files are in {}", into.display()));
+            }
             Err(err) => return Err(err),
         }
     }
@@ -340,12 +349,7 @@ pub(crate) fn reconcile(runs: Vec<Run>) -> io::Result<()> {
     for run in runs {
         match run.owner {
             RunOwner::Command if run.verified().is_some_and(|p| p.running()) => continue,
-            RunOwner::Request(_) if run.active() => {
-                if let Some(backup) = &run.backup {
-                    backup.save()?;
-                    run.save(&run.dir)?;
-                }
-            }
+            RunOwner::Request(_) if run.active() => {}
             _ => {
                 run.cancel()?;
                 finished(run.job);
@@ -480,12 +484,13 @@ mod tests {
             assert!(inventory(&root).is_err());
         }
         let path = dir.join("run.json");
-        fs::write(&path, r#"{"slot":"","round":0,"pid":1,"owner":{"Request":1},"engine":"claude",
+        // v0.6.4's run (runs::start there) is told apart; inventory retires it
+        // (inbox::tests::upgrade_and_first_binding, in its own profile)
+        fs::write(&path, r#"{"slot":"","round":1,"pid":1,"thinking":false,"started":"1","lent":["wc-run-41",1]}"#).unwrap();
+        assert_eq!(Run::read(&dir).err().map(|e| e.kind()), Some(io::ErrorKind::Unsupported));
+        fs::write(&path, r#"{"v":1,"slot":"","round":0,"pid":1,"owner":{"Request":1},"engine":"claude",
             "phase":{"Turn":{}},"started":1,"lent":["test",1]}"#).unwrap();
         let run = inventory(&root).unwrap().pop().unwrap();
-        assert!(run.backup.is_some());
-        run.save(&dir).unwrap();
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap()["v"], 1);
         assert!(run.published().unwrap());
         let mut next = Run::read(&dir).unwrap();
         next.owner = RunOwner::Request(2);
@@ -656,7 +661,7 @@ sys.stdin.read()
 
         let (process, tree, mut input, mut output) = blocked_run(
             "import sys; print(input(), flush=True); sys.stdin.read()");
-        let mut run = Run { dir: Default::default(), recovered: false, backup: None, job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None, effort: None,
+        let mut run = Run { dir: Default::default(), recovered: false, job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None, effort: None,
             owner: RunOwner::Request(1), phase: Phase::Turn(Conversation::default()), pid: process.pid, started: process.started() + 1,
             process: None, lent: tree.lent().clone(), tree: Default::default() };
         drop(tree);

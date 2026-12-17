@@ -218,8 +218,9 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   What install wrote is its ledger, which is what uninstall removes. The Simple Controller
   suite, Buffs and Fonts are installed by hand and never ship with the companion: what of ours
   uses them takes them as optional integrations (OptionalDeps). With the agents off (the setup
-  window's agent "Off", `agent = "off"`) install leaves out every addon that requires the
-  Agent: a dictation install is Core, Link and every addon of the group that does not require it.
+  window's agent "Off", `agent = "off"`) install leaves out the Agent and every addon that
+  requires it; in the game, no Agent (it calls Link's `WC.Conversations.Serve` at load) means
+  every talk press is dictation.
 - **Nothing class- or player-specific ships** (no default wheels, buffs or layouts): it is made
   per character on request or read from the game.
 - **Module separation** (the player's rule: "keep module separation clean, no cyclic
@@ -554,10 +555,9 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
 - **Verification** uses `src/channel_harness.rs` and `tools/test_channel_replay.py`
   to replay publications, clears, rings, reads and decisions through Link.
   Keep the companion and addons on the same protocol. Takeover rejects nonempty
-  Mail without the publication header or ahead of the journal. For the first
-  upgrade follow **Update** in README.md. Stop after a clean game exit, remove
-  the old Mail.lua and set 0 bells, then install. Refresh Start with Windows
-  if the folder changed. Start the watcher and then launch WoW.
+  Mail without the publication header or ahead of the journal; v0.6.4's records
+  (unversioned) are migrated at takeover, its Mail, bells and restart request
+  cleared (`inbox::open`). To upgrade follow **Update** in README.md.
 - **SavedVariables** supply character, bars, chords, macros, spellbook, reach, steps
   run, addon errors and channel counts. A pending `look` resumes after the requested reload.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
