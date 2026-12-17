@@ -52,12 +52,12 @@ local function phased(name, fn)
 	return function(...)
 		if not run or phase then return fn(...) end
 		phase, profileKB = true, 0
-		if run.alloc then debug.alloctrace(name ~= "frame" and "press" or frames < run.observe and "observe" or "reference") end
 		if per_ms then debug.counter(true, run.profile and frames < run.observe and sample) end
 		local before, start = gc("count"), not per_ms and wall()
+		if run.alloc then debug.alloctrace(name ~= "frame" and "press" or frames < run.observe and "observe" or "reference") end
 		local ok, err = pcall(fn, ...)
-		local bytes = (gc("count") - before - profileKB) * 1024
 		if run.alloc then debug.alloctrace() end
+		local bytes = (gc("count") - before - profileKB) * 1024
 		local ms = start and wall() - start or 0
 		local ours, api, blocks
 		if per_ms then ours, api, blocks = debug.counter() end
