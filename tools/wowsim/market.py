@@ -1074,8 +1074,8 @@ LISTINGS = { { auction = 900, id = 26, status = "active" } }
 GONE = { [800] = "cancelled", [803] = "expired", [804] = "unlisted" }
 WC = {
 	Saved = function(_, name) _G[name] = _G[name] or {} end,
-	Module = function()
-		local m = { Event = function(_, ev, fn) HEARS[ev] = fn end, On = function(_, msg, fn) HEARS[msg] = fn end }
+	Module = function(name)
+		local m = { name = name, Event = function(_, ev, fn) HEARS[ev] = fn end, On = function(_, msg, fn) HEARS[msg] = fn end }
 		MODULES[#MODULES + 1] = m
 		return m
 	end,
