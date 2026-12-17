@@ -146,9 +146,13 @@ fn wind_down() {
         thread::sleep(Duration::from_millis(100));
     }
     agent::execution::hand_over();
+    // The stream first: its worker withdraws its advertisement, so the
+    // channel's last writes name no stream, and a kept hold's step drained
+    // below streams nothing. Its hold is in inbox.json, which the next
+    // companion's first write carries (its carrier numbers past it). Then what
+    // is queued for the game goes out; from here this copy sends nothing,
+    // since the next one may.
     stream::close();
-    // what is queued for the game goes out first (lines are in the mailbox
-    // anyway); from here this copy sends nothing, since the next one may
     if let Err(err) = channel::close() { eprintln!("{err}"); }
     voice::SHUTDOWN.store(true, Ordering::SeqCst);
     let asked = Instant::now();

@@ -45,18 +45,18 @@ pub struct Options {
     jobs: Option<NonZeroUsize>,
 }
 
-const TIMEOUT: u32 = 900;
+const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink_pack.py combined";
-const BINARY: &str = "cargo build -j 2 --locked --bin wow-companion --no-default-features";
+const BINARY: &str = "cargo build --locked --bin wow-companion --no-default-features";
 const LINT: &str = "wc-dev lint";
-const WORKSPACE: &str = "cargo test -j 2 --no-default-features --workspace --locked --quiet";
+const WORKSPACE: &str = "cargo test --no-default-features --workspace --locked --quiet";
 // Building the integration tests also builds the release CLI. Charge each ported
 // suite for its own CPU time, excluding compilation.
 macro_rules! dev_test {
     ($args:literal) => {
         concat!(
-            "cargo test --manifest-path crates/wc-dev/Cargo.toml -j 2 --release --locked --quiet ",
+            "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet ",
             $args
         )
     };
@@ -65,7 +65,7 @@ const DEV: &str = dev_test!("--no-run");
 const TESTS: &str = dev_test!("--bin wc-dev");
 const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
-const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml -j 2 --locked --quiet";
+const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 const PREPARE: &[(&str, &str)] = &[
     (LINT, DEV),
     (TRAVEL, BINARY),
@@ -304,31 +304,34 @@ fn cached(path: &Path) -> Option<Pass> {
         .filter(|pass| pass.stats.exit_code == Some(0))
 }
 
-fn command(name: &str, python: &Path, record: bool) -> Result<Command> {
+fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result<Command> {
     if let Some(args) = name.strip_prefix("cargo ") {
-        return contain::cargo(&args.split_whitespace().map(String::from).collect::<Vec<_>>());
+        return contain::cargo_with_env(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), env);
     }
-    if name == LINT {
+    let mut cmd = if name == LINT {
         let mut cmd = Command::new("crates/wc-dev/target/release/wc-dev.exe");
         cmd.arg("lint");
-        return Ok(cmd);
-    }
-    let mut cmd = Command::new(python);
-    cmd.args(["-I", "-c"]);
-    let start = if record {
-        "import inputs; inputs.record(os.environ['WC_INPUTS'], start=True); "
+        cmd
     } else {
-        ""
+        let mut cmd = Command::new(python);
+        cmd.args(["-I", "-c"]);
+        let start = if record {
+            "import inputs; inputs.record(os.environ['WC_INPUTS'], start=True); "
+        } else {
+            ""
+        };
+        cmd.arg(format!(
+            "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
+        ));
+        if name == TRAVEL {
+            let (script, mode) = TRAVEL.split_once(' ').unwrap();
+            cmd.arg(Path::new("tools").join(script)).arg(mode);
+        } else {
+            cmd.arg(Path::new("tools").join(name)).args(suites::seeds(name));
+        }
+        cmd
     };
-    cmd.arg(format!(
-        "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
-    ));
-    if name == TRAVEL {
-        let (script, mode) = TRAVEL.split_once(' ').unwrap();
-        cmd.arg(Path::new("tools").join(script)).arg(mode);
-    } else {
-        cmd.arg(Path::new("tools").join(name)).args(suites::seeds(name));
-    }
+    cmd.env_clear().envs(env);
     Ok(cmd)
 }
 
@@ -359,8 +362,7 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     if cache {
         fs::create_dir(&records)?
     }
-    let mut cmd = command(name, python, cache)?;
-    cmd.env_clear().envs(env);
+    let mut cmd = command(name, python, cache, env)?;
     if cache {
         cmd.env("WC_INPUTS", std::path::absolute(&records)?);
     }

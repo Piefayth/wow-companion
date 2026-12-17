@@ -44,7 +44,7 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
    and Vulkan SDK `1.3.296.0` only for `--features vulkan`; the first build also fetches
    prebuilt `sherpa-onnx` DLLs):
    - Build with `./crates/wc-dev/bootstrap.ps1`. Here `wc-dev` means
-     `./crates/wc-dev/target/release/wc-dev.exe`. Use `wc-dev cargo test -j 2` for Rust and
+     `./crates/wc-dev/target/release/wc-dev.exe`. Use `wc-dev cargo test` for Rust and
      `wc-dev run -- program args` for other commands.
    - Run `wc-dev verify common --strict` for the common gate including
      all Lua and dependency checks. To check a single file,

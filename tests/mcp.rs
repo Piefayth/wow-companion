@@ -938,10 +938,16 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
     let panel_snap = |slot: &str| serde_json::from_slice::<Value>(&fs::read(panels.join(format!("{slot}.json"))).unwrap()).unwrap();
     let run_snap = |file: &str| serde_json::from_slice::<Value>(&fs::read(run.join(file)).unwrap()).unwrap();
     let section = json!({"kind":"map","map":1});
+    // a slot the carrier has numbered (a new file is unnumbered until it does: src/turn/draft.rs)
+    fs::create_dir_all(&panels).unwrap();
+    fs::write(panels.join("main.json"), r#"{"rev":5,"page":5,"owner":null,"writer":null,"last":null,"body":null}"#).unwrap();
     assert_eq!(call("panel_draft",json!({"sections":[section]}))["isError"], false);
     assert_eq!(call("panel_draft",json!({"title":"Route"}))["isError"], false);
+    // the panel file's snapshot (src/turn/draft.rs): the leading launch's edits are one
+    // page, its job's, whatever its round (this one names none: review N7)
     let saved = panel_snap("main");
-    assert_eq!(saved, json!([2,{"sections":[section],"title":"Route"}]));
+    assert_eq!(saved["body"], json!({"sections":[section],"title":"Route"}));
+    assert!(saved["rev"].as_u64() > saved["page"].as_u64() && saved["owner"] == json!([42, 1]), "{saved}");
     let error = call("panel_draft",json!({"sections":[{"kind":"map"}]}));
     assert_eq!(error["content"][0]["text"], "panel.sections[2].map: required");
     for invalid in [
@@ -957,15 +963,15 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
         {"kind":"summary","id":"s1","weight":"lead","items":[{"label":"Tests","value":"48 / 48"}]},
         {"kind":"facts","id":"f1","weight":"aside","rows":[{"kind":"text","label":"Note","value":"Quiet"}]}
     ]}))["isError"], false);
-    assert_eq!(panel_snap("main")[1]["sections"][0]["weight"], "lead");
-    assert_eq!(panel_snap("main")[1]["sections"][2]["weight"], "aside");
+    assert_eq!(panel_snap("main")["body"]["sections"][0]["weight"], "lead");
+    assert_eq!(panel_snap("main")["body"]["sections"][2]["weight"], "aside");
     assert_eq!(call("panel_draft",json!({"replace":true,"views":[{"label":"Gear","to":"item:1"}]}))["isError"], false);
-    assert!(panel_snap("main")[1].get("sections").is_none());
+    assert!(panel_snap("main")["body"].get("sections").is_none());
     // Cross-conversation and idle panel updates work without any running leader on the target slot.
     assert_eq!(call("panel_draft",json!({"conversation":"l1","title":"Board","sections":[section]}))["isError"], false);
-    assert_eq!(panel_snap("l1"), json!([1,{"title":"Board","sections":[section]}]));
+    assert_eq!(panel_snap("l1")["body"], json!({"title":"Board","sections":[section]}));
     assert!(command().args(["panel-draft","main","--clear"]).status().unwrap().success());
-    assert!(panel_snap("main")[1].is_null());
+    assert!(panel_snap("main")["body"].is_null());
 
     assert_eq!(call("chat_draft",json!({"text":"**Hi**"}))["isError"], false);
     std::thread::scope(|s| {
@@ -979,7 +985,7 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
             });
         }
     });
-    assert_eq!(panel_snap("main")[1]["sections"], json!(vec![section; 4]));
+    assert_eq!(panel_snap("main")["body"]["sections"], json!(vec![section; 4]));
     let error = call("chat_draft",json!({"append":true,"text":"x".repeat(16384)}));
     assert_eq!(error["content"][0]["text"], "Chat draft exceeds 16 KiB");
     assert_eq!(run_snap("chat-1.json"), json!([":42:1",5,"**Hi**!!!!"]));
@@ -992,7 +998,7 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
     assert_eq!(error["content"][0]["text"], "draft must belong to this running launch");
     assert!(!run.join("chat-2.json").exists());
     assert_eq!(call("panel_draft",json!({"clear":true}))["isError"], false);
-    assert!(panel_snap("main")[1].is_null());
+    assert!(panel_snap("main")["body"].is_null());
     drop(call);
     assert!(child.wait().unwrap().success());
     fs::remove_dir_all(root).unwrap();

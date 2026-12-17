@@ -7,7 +7,7 @@ One-page ownership index for engineers and agents. Read this first to jump direc
 ```text
 wc-dev verify <common|compendium|agent|nav|market|bags|errands|motion|mcp|all|test_ID.py> [--strict] [--plan]
 wc-dev verify --changed [--base REF] [--plan]
-wc-dev cargo test -j 2 --no-default-features --workspace
+wc-dev cargo test --no-default-features --workspace
 ```
 
 Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/release/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Never run Cargo invocations in parallel.

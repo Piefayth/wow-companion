@@ -90,15 +90,15 @@ jobs:
       - name: Build the contained Cargo runner
         run: ./crates/wc-dev/bootstrap.ps1
       - name: Build (Vulkan)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked -j 2 --no-default-features --features vulkan
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked --no-default-features --features vulkan
         env:
           CARGO_TARGET_DIR: C:/tv
       - name: Build (CPU fallback)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked -j 2 --no-default-features
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked --no-default-features
         env:
           CARGO_TARGET_DIR: C:/tc
       - name: Build (setup window)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --manifest-path crates/setup/Cargo.toml --release --locked -j 2
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --manifest-path crates/setup/Cargo.toml --release --locked
         env:
           CARGO_TARGET_DIR: C:/ts
       - name: Package
@@ -164,16 +164,16 @@ jobs:
       - name: Build the contained Cargo runner
         run: ./crates/wc-dev/bootstrap.ps1
       - name: Build (CUDA, GTX 10 to RTX 50)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked -j 2
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked
         env:
           CMAKE_CUDA_ARCHITECTURES: "61-real;75-real;86-real;89-real;120"
           CARGO_TARGET_DIR: C:/tg
       - name: Build (CPU fallback)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked -j 2 --no-default-features
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked --no-default-features
         env:
           CARGO_TARGET_DIR: C:/tc
       - name: Build (setup window)
-        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --manifest-path crates/setup/Cargo.toml --release --locked -j 2
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --manifest-path crates/setup/Cargo.toml --release --locked
         env:
           CARGO_TARGET_DIR: C:/ts
       - name: Package

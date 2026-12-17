@@ -19,7 +19,6 @@ pub fn environment() -> Environment {
     for key in ["WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE", "WC_INPUTS"] {
         vars.remove(key);
     }
-    vars.insert("CARGO_BUILD_JOBS".into(), "2".into());
     vars.insert("WC_TEST_WORKERS".into(), "1".into());
     vars
 }
