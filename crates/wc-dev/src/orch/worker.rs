@@ -1166,26 +1166,29 @@ fn civil_from_days(days: u64) -> (i64, u64, u64) {
 }
 
 /// Acquire a file-locked verify permit shared with `merge-queue` so heavy `rustc`/`verify` runs
-/// stay strictly bounded to `max_verify` (default 1, since a single `verify --changed` already
-/// runs 5-6 parallel suites). Returns `Ok(None)` if the task was cancelled while waiting.
+/// stay strictly bounded to `policy.max_verify` (hot-read inside the loop so tuning `queue.toml`
+/// wakes waiting slots immediately). Returns `Ok(None)` if the task was cancelled while waiting.
 fn acquire_verify_permit(
     store: &Store,
     slot_name: &str,
     task_id: &str,
-    max_verify: usize,
+    fallback_max_verify: usize,
 ) -> Result<Option<VerifyPermit>> {
-    let limit = max_verify.max(1);
-    let mut announced = false;
+    let mut last_msg = String::new();
     loop {
         if store.is_cancelled(task_id) {
             return Ok(None);
         }
+        let limit = store
+            .load_queue()
+            .map(|q| q.policy.max_verify.max(1))
+            .unwrap_or_else(|_| fallback_max_verify.max(1));
         if let Some(permit) = store.try_acquire_verify_permit(limit) {
             return Ok(Some(permit));
         }
         let msg = format!("Waiting for verify slot ({limit}/{limit} busy)");
-        if !announced {
-            announced = true;
+        if msg != last_msg {
+            last_msg = msg.clone();
             let _ = store.append_feed(task_id, "check", &msg);
         }
         let _ = slot_activity(store, slot_name, &msg);
@@ -1490,7 +1493,7 @@ fn slot_activity(store: &Store, slot_name: &str, last_line: &str) -> Result<()> 
     })
 }
 
-fn clear_slot(store: &Store, slot_name: &str) -> Result<()> {
+pub(crate) fn clear_slot(store: &Store, slot_name: &str) -> Result<()> {
     store.mutate_runtime(|rt| {
         rt.slots.insert(
             slot_name.to_string(),

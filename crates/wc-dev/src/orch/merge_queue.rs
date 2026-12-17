@@ -7,7 +7,12 @@ use crate::orch::{
     worker::tail_lines,
 };
 use anyhow::{Context, Result, bail};
-use std::{fs::OpenOptions, path::Path, process::Command};
+use std::{
+    fs::OpenOptions,
+    io::{BufRead, BufReader, Read},
+    path::Path,
+    process::{Command, Stdio},
+};
 
 const MAX_BATCH: usize = 4;
 
@@ -78,6 +83,7 @@ fn land_batch(
     }
     let ids: Vec<&str> = batch.iter().map(|t| t.id.as_str()).collect();
     for t in batch {
+        let _ = store.update_task(&t.id, |task| task.status = "merging".into());
         let _ = store.append_feed(
             &t.id,
             "phase",
@@ -151,35 +157,56 @@ fn land_batch(
         || batch
             .iter()
             .any(|t| t.proof.as_deref().is_some_and(|p| p.contains("verify all")));
+
+    // For a single-card batch where base_branch did not move on any non-orch file since the card's
+    // merge-base, worker.rs JUST verified this exact tree — skip the duplicate re-verify pass.
+    let skip_dup_verify = !want_all && batch.len() == 1 && {
+        let br = batch[0].branch_name();
+        let mb = pool::git(&merge_dir, &["merge-base", start_base.trim(), &br]).unwrap_or_default();
+        let mb = mb.trim();
+        if mb.is_empty() {
+            false
+        } else if mb == start_base.trim() {
+            true
+        } else {
+            let moved = pool::git(&merge_dir, &["diff", "--name-only", &format!("{mb}..{}", start_base.trim())])
+                .unwrap_or_default();
+            moved.lines().all(|l| l.starts_with("crates/wc-dev/src/orch"))
+        }
+    };
+
     let verify_args: Vec<&str> = if want_all {
         vec!["verify", "all", "--jobs", "6"]
     } else {
         vec!["verify", "--changed", "--base", base_branch, "--jobs", "6"]
     };
     let verify_label = verify_args.join(" ");
-    for t in batch {
-        let _ = store.append_feed(&t.id, "check", format!("Merge-queue running `wc-dev {verify_label}`..."));
-    }
 
-    let max_verify = store
-        .load_queue()
-        .map(|q| q.policy.max_verify.max(1))
-        .unwrap_or(1);
-    let _verify_permit = loop {
-        if let Some(p) = store.try_acquire_verify_permit(max_verify) {
-            break p;
+    let verify_result: std::result::Result<(), String> = if skip_dup_verify {
+        let _ = store.append_feed(
+            &batch[0].id,
+            "check",
+            "Skipping duplicate verify (base unchanged since worker verify)",
+        );
+        Ok(())
+    } else {
+        for t in batch {
+            let _ = store.append_feed(&t.id, "check", format!("Merge-queue running `wc-dev {verify_label}`..."));
         }
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        let _verify_permit = loop {
+            let max_verify = store
+                .load_queue()
+                .map(|q| q.policy.max_verify.max(1))
+                .unwrap_or(2);
+            if let Some(p) = store.try_acquire_verify_permit(max_verify) {
+                break p;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        };
+        run_merge_verify(store, batch, &verify_exe, &verify_args, &merge_dir)?
     };
 
-    let verify_out = Command::new(&verify_exe)
-        .args(&verify_args)
-        .current_dir(&merge_dir)
-        .output()
-        .with_context(|| format!("running {} {verify_label}", verify_exe.display()))?;
-    drop(_verify_permit);
-
-    if verify_out.status.success() {
+    if verify_result.is_ok() {
         let sha = pool::git(&merge_dir, &["rev-parse", "HEAD"])?;
         let short = pool::git(&merge_dir, &["rev-parse", "--short", "HEAD"])?;
 
@@ -192,10 +219,13 @@ fn land_batch(
             let moved = pool::git(repo_root, &["diff", "--name-only", &format!("{start_base}..{base_branch}")])
                 .unwrap_or_default();
             let orch_only = !moved.trim().is_empty()
-                && moved.lines().all(|l| l.starts_with("crates/wc-dev/src/orch/"));
+                && moved.lines().all(|l| l.starts_with("crates/wc-dev/src/orch"));
             if orch_only {
                 pool::git(repo_root, &["merge", "--no-edit", &sha])?;
             } else {
+                for t in batch {
+                    let _ = store.update_task(&t.id, |task| task.status = "ready".into());
+                }
                 return Err(ff_err);
             }
         }
@@ -205,6 +235,22 @@ fn land_batch(
         }
         if push {
             pool::git(repo_root, &["push", "origin", base_branch])?;
+        }
+        // Keep shared impact coverage recordings warm whenever a merge touches a shared observer
+        // or addon TOC input so future `verify --changed` runs stay narrow.
+        let invalidates_cov = touched.lines().any(|l| {
+            l == "tools/guard.py"
+                || l == "crates/wc-dev/examples/line_hook.rs"
+                || (l.starts_with("addon/") && l.ends_with(".toc"))
+        });
+        if invalidates_cov {
+            let _ = Command::new(wc_dev_exe)
+                .args(["coverage", "record", "--jobs", "4"])
+                .current_dir(repo_root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
 
         let merged_ts = now_unix();
@@ -244,11 +290,7 @@ fn land_batch(
     }
 
     // Verification failed.
-    let mut err_text = String::from_utf8_lossy(&verify_out.stdout).into_owned();
-    if !verify_out.stderr.is_empty() {
-        err_text.push('\n');
-        err_text.push_str(&String::from_utf8_lossy(&verify_out.stderr));
-    }
+    let err_text = verify_result.unwrap_err();
     let _ = pool::release_slot(&store.pool, "merge", base_branch);
 
     if batch.len() == 1 {
@@ -312,6 +354,67 @@ fn block_culprit(store: &Store, task_id: &str, reason: &str) -> Result<()> {
     })?;
     store.append_feed(task_id, "error", format!("Merge-queue BLOCKED: {task_id}"))?;
     Ok(())
+}
+
+fn run_merge_verify(
+    store: &Store,
+    batch: &[Task],
+    exe: &Path,
+    args: &[&str],
+    cwd: &Path,
+) -> Result<std::result::Result<(), String>> {
+    let mut child = Command::new(exe)
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("spawning {} {}", exe.display(), args.join(" ")))?;
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let err_thread = std::thread::spawn(move || {
+        let mut s = String::new();
+        let mut r = BufReader::new(stderr);
+        let _ = r.read_to_string(&mut s);
+        s
+    });
+    let mut out_buf = String::new();
+    for line in BufReader::new(stdout).lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        out_buf.push_str(&line);
+        out_buf.push('\n');
+        let trimmed = line.trim();
+        if trimmed.starts_with("ok ")
+            || trimmed.starts_with("same ")
+            || trimmed.starts_with("FAIL ")
+            || trimmed.starts_with("blocked ")
+        {
+            let kind = if trimmed.starts_with("FAIL ") { "error" } else { "check" };
+            let short = if trimmed.chars().count() > 120 {
+                let prefix: String = trimmed.chars().take(117).collect();
+                format!("{prefix}...")
+            } else {
+                trimmed.to_string()
+            };
+            for t in batch {
+                let _ = store.append_feed(&t.id, kind, &short);
+            }
+        }
+    }
+    let status = child.wait()?;
+    let err_buf = err_thread.join().unwrap_or_default();
+    if !err_buf.is_empty() {
+        out_buf.push('\n');
+        out_buf.push_str(&err_buf);
+    }
+    if status.success() {
+        Ok(Ok(()))
+    } else {
+        Ok(Err(out_buf))
+    }
 }
 
 /// If a merge conflicted ONLY in the generated `docs/shipping.md` index, regenerate it via

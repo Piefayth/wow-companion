@@ -447,6 +447,7 @@ fn run_loop(
                             Ok(res) => println!("[orch] {id_for_thread} -> {res}"),
                             Err(e) => {
                                 eprintln!("[orch] {id_for_thread} error: {e:#}");
+                                let _ = worker::clear_slot(&s, &slot_for_thread);
                                 let _ = s.append_feed(&id_for_thread, "error", format!("Runner error: {e:#}"));
                                 let _ = s.update_task(&id_for_thread, |t| {
                                     t.status = "blocked_on_decision".into();

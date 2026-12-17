@@ -60,7 +60,7 @@ fn default_max_wip() -> usize {
     5
 }
 fn default_max_verify() -> usize {
-    1
+    2
 }
 fn default_base_branch() -> String {
     "probe-windows-findings".to_string()
@@ -509,6 +509,7 @@ impl Store {
             return Ok(());
         }
         let mut requeued: Vec<String> = Vec::new();
+        let mut restored_ready: Vec<String> = Vec::new();
         self.with_lock(|| {
             let mut q = self.load_queue()?;
             let mut changed = false;
@@ -519,6 +520,10 @@ impl Store {
                     t.status = "queued".into();
                     requeued.push(t.id.clone());
                     changed = true;
+                } else if t.status == "merging" {
+                    t.status = "ready".into();
+                    restored_ready.push(t.id.clone());
+                    changed = true;
                 }
             }
             if changed {
@@ -528,6 +533,9 @@ impl Store {
         })?;
         for id in requeued {
             let _ = self.append_feed(&id, "info", "Re-queued after runner restart (branch commits preserved)");
+        }
+        for id in restored_ready {
+            let _ = self.append_feed(&id, "info", "Restored to ready for merge-queue after runner restart");
         }
         Ok(())
     }
@@ -666,7 +674,7 @@ impl Store {
 pub fn kanban_column(status: &str) -> &'static str {
     match status {
         "blocked_on_decision" | "spec_needed" | "failed" => "blocked",
-        "in_progress" | "verifying" | "reviewing" | "ready" => "in_flight",
+        "in_progress" | "verifying" | "reviewing" | "ready" | "merging" => "in_flight",
         "done" | "merged" => "merged",
         _ => "queued",
     }
@@ -693,7 +701,7 @@ pub fn runnable_tasks<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Vec<&
     let active_ids: BTreeSet<&str> = runtime
         .slots
         .values()
-        .filter(|s| s.pid.is_some_and(pid_alive))
+        .filter(|s| s.is_alive())
         .filter_map(|s| s.task_id.as_deref())
         .chain(
             queue
@@ -854,7 +862,7 @@ pub fn next_runnable<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Option
     let active_count = runtime
         .slots
         .values()
-        .filter(|s| s.task_id.is_some() && s.pid.is_some_and(pid_alive))
+        .filter(|s| s.task_id.is_some() && s.is_alive())
         .count();
     if active_count >= queue.policy.max_wip {
         return None;
