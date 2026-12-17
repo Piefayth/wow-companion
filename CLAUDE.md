@@ -517,8 +517,9 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   PC has read.
 - **Reception** starts before drawing. Link takes durable lines and jobs at startup
   and newer held values at every load and slot, before dependent answers.
-  Mail exposes its payload only to a loaded Link matching the catalog version.
-  Link checks the header before dispatch and tracks bell position even on a mismatch. At first
+  Install the companion and addons together with the game closed (README.md, **Update**).
+  Link checks the Mail version before dispatch. On a mismatch it tracks the bell
+  position, dispatches nothing and gives the update instruction once in chat. At first
   login, Link displays the matching owner, session and count it has read. An unknown
   count needs a valid baseline first. Two strictly increasing counts in separate
   subsequent reads admit the full live backlog once. A jump counts once. One old

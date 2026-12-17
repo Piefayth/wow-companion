@@ -718,7 +718,7 @@ local function accepts(mail)
 	end
 	if not mismatch then
 		mismatch = true
-		say("Messages paused. Update the companion and addons together, then /reload.")
+		WC.Say("Messages are in a newer format. Update the companion and addons together, then /reload.")
 	end
 	return false
 end
