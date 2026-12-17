@@ -86,14 +86,15 @@
 --   T.Locate(c, x, y, z, was)  where the player stands. With a height z (yards, measured), afresh, by one rule, Detour's
 --                          dtNavMeshQuery::findNearestPoly: of the polygons within REACH, the nearest: a polygon the
 --                          point is over at the height between (heightAt's there) less a climb, at least 0; any
---                          other at the distance to its nearest point. Polygons meeting at the point are one floor
+--                          other at the distance to its nearest point; none within REACH, the map's walkable
+--                          point nearest at any distance (nearestAny). Polygons meeting at the point are one floor
 --                          (holdingAt: the one owner of that); two floors as near are "floors". Without z,
 --                          continuity: the polygon kept while it holds the point, else portals followed from was
 --                          (moveAlongSurface), else the rule at was's height where it left (a body changes floors
 --                          only by a portal or a fall); with nothing kept, the floor holding the point when there is
 --                          one, "floors" when there are more.
 --                          -> a place { c, a (ADT key), p (polygon), dataset, x, y, gap } or nil, and why: "floors"
---                          (more than one, no height to choose by), "nowhere" (none within REACH), "unread" (not read
+--                          (more than one, no height to choose by), "nowhere" (no polygon on the map), "unread" (not read
 --                          yet, or read and let go: T.Load reads it), "unreadable" (its bytes would not read), "no map"
 --                          (no walking map of c is installed, or it would not load)
 --   T.Load(c, x, y, hold)  one unit toward reading what T.Locate reads at world point x, y (a background job's: T.Locate
@@ -298,8 +299,9 @@ local SLOPE = 50 -- degrees: the steepest ground walked (bake.rs's SLOPE)
 -- centre stands its radius from the face; and the simplified contour lies within MAX_ERR cells of the cells' outline
 -- (a ledge, with no face, is within MAX_ERR alone). Up and down: the walkable ground between rises at most at SLOPE
 -- over that, and a polygon's height is its spans' tops (rounded up to a voxel) within its detail mesh's error (a
--- voxel). A body within it stands on the mesh at its point nearest, the yards between (a place's gap) priced as a
--- run; further out it is off the mesh, nowhere.
+-- voxel). A body within it stands on the mesh, at its point nearest (and within RISE of its height, given one);
+-- further out it is off the mesh, at the map's walkable point nearest it (nearestAny). Either way the place's gap is
+-- the yards between, and a walk from the body runs them first.
 local REACH = CS - RADIUS + MAX_ERR * CS
 local RISE = REACH * math.tan(math.rad(SLOPE)) + 2 * CH
 local MOVED, ROUNDS = 1e-4, 4
@@ -976,6 +978,48 @@ local function transit(p) return p.node or p.transport or p.transfer or p.passag
 
 local function failedTile(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
 
+-- The map's walkable point nearest world x, y at any distance (the player's rule, 2026-12-16: a player off the mesh is
+-- routed from the nearest walkable spot): the locate buckets (LSTEP cells a side, every ADT's) in rings out from the
+-- one holding the point, until a ring lies further than the nearest found -> its polygon, ADT key, x, y; or nil and
+-- why ("nowhere": no polygon on the map; "unread"/"unreadable": an ADT it must read)
+local BUCKET = LSTEP * CS -- yards a locate bucket
+local function nearestAny(get, x, y)
+	local gi, gj = floor(x / BUCKET), floor(y / BUCKET)
+	local edge = 32 * LSUB -- buckets from the map's middle to its edge
+	local tiles, best, bq, bk, bx, by = {}, nil, nil, nil, nil, nil
+	local function bucket(i, j)
+		if i < -edge or i >= edge or j < -edge or j >= edge then return true end
+		local k = keyAt(31 - floor(j / LSUB), 31 - floor(i / LSUB))
+		if not k then return true end
+		local B = tiles[k]
+		if B == nil then B = get(k) tiles[k] = B end
+		if B == nil or B == "fail" then return nil, failedTile(B) end
+		if not B then return true end
+		local list = B.loc[(j % LSUB) * LSUB + i % LSUB + 1]
+		local px, pz = (y - B.y0) / CS, (x - B.x0) / CS
+		for n = 1, list and #list or 0 do
+			local q = list[n]
+			local sx, sz, dd = nearestOn(B, q, px, pz)
+			if not best or dd * CS < best then best, bq, bk, bx, by = dd * CS, q, B.key, B.x0 + sz * CS, B.y0 + sx * CS end
+		end
+		return true
+	end
+	for ring = 0, 2 * edge do
+		if best and best <= (ring - 1) * BUCKET then break end
+		for d = -ring, ring do
+			local ok, why = bucket(gi + d, gj - ring)
+			if ok and ring > 0 then ok, why = bucket(gi + d, gj + ring) end
+			if ok and ring > 0 and d > -ring and d < ring then
+				ok, why = bucket(gi - ring, gj + d)
+				if ok then ok, why = bucket(gi + ring, gj + d) end
+			end
+			if not ok then return nil, why end
+		end
+	end
+	if not bq then return nil, "nowhere" end
+	return bq, bk, bx, by
+end
+
 -- Where a point stands: its polygons into out (four a polygon: polygon, ADT key, x, y) -> how many, or nil and why.
 -- A place already located (a, p of this dataset) is checked: its polygon still holds it, and with a height is still on
 -- the floor nearest it. Else T.Locate's one rule, Detour's dtNavMeshQuery::findNearestPoly: of the polygons within
@@ -1011,9 +1055,15 @@ local function standing(get, point, out, allowEdge, candBuf)
 			end
 			return n
 		end
-		-- (its polygon is its maker's, T.Locate's or a record's of this dataset: a point on its edge, read back from
-		-- yards, need not be held by it exactly)
-		out[1], out[2], out[3], out[4] = p, a, x, y
+		-- (its polygon is its maker's, T.Locate's or a record's of this dataset; a point it does not hold, beside the
+		-- mesh or read back from yards just outside an edge, stands at its point nearest on it: a walk's first leg, or
+		-- its last, is the straight line between them)
+		if holds(A, p, px, pz) then
+			out[1], out[2], out[3], out[4] = p, a, x, y
+		else
+			local sx, sz = nearestOn(A, p, px, pz)
+			out[1], out[2], out[3], out[4] = p, a, A.x0 + sz * CS, A.y0 + sx * CS
+		end
 		return 1
 	end
 	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
@@ -1021,11 +1071,14 @@ local function standing(get, point, out, allowEdge, candBuf)
 	local key = ty * 64 + tx
 	local A = get(key)
 	if A == false and not allowEdge then return nil, "no destination walking tile" end
-	if not A or A == "fail" then return nil, failedTile(A) end
-	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-	local n, d = floorOf(A, px, pz, z, cand)
-	if not n and d == "floors" then return nil, "floors", A, cand end
-	if allowEdge and (z or not n) then
+	if A == nil or A == "fail" then return nil, failedTile(A) end
+	local n, d
+	local px, pz = A and (y - A.y0) / CS, A and (x - A.x0) / CS
+	if A then
+		n, d = floorOf(A, px, pz, z, cand)
+		if not n and d == "floors" then return nil, "floors", A, cand end
+	end
+	if A and allowEdge and (z or not n) then
 		local r = REACH / CS
 		local best = n and d
 		local bq, bk, bx, by
@@ -1067,6 +1120,13 @@ local function standing(get, point, out, allowEdge, candBuf)
 			out[1], out[2], out[3], out[4] = bq, bk, bx, by
 			return 1
 		end
+	end
+	-- (further than REACH from every polygon: off the mesh, at the map's walkable point nearest, any distance away)
+	if not n and allowEdge then
+		local q, k, qx, qy = nearestAny(get, x, y)
+		if not q then return nil, k end
+		out[1], out[2], out[3], out[4] = q, k, qx, qy
+		return 1
 	end
 	if not n then return nil, "nowhere" end
 	for i = 0, n - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
@@ -1233,9 +1293,10 @@ function T.Locate(c, x, y, z, was)
 	return at
 end
 
--- one unit toward reading what T.Locate reads at world point x, y of map c (the ADT under it and those within REACH of
--- it), each kept in hold while the caller keeps hold (other readers' reads never push it out): true once T.Locate
--- there says something other than "unread"; false to ask again
+-- one unit toward reading what T.Locate reads at world point x, y of map c (the ADT under it, those within REACH of
+-- it, and off the mesh those nearestAny's rings reach), each kept in hold while the caller keeps hold (other readers'
+-- reads never push it out): true once T.Locate there says something other than "unread"; false to ask again
+local loadOut, loadPt, loadCand = {}, {}, {}
 function T.Load(c, x, y, hold)
 	local d = T.WalkMaps(c)
 	if d == true then return false end
@@ -1245,15 +1306,19 @@ function T.Load(c, x, y, hold)
 	if not key then return true end
 	local A = adt(c, d, key, hold)
 	if A == nil then return false end
-	if not A or A == "fail" then return true end
-	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-	for dx = -1, 1 do
-		for dz = -1, 1 do
-			local k = (dx ~= 0 or dz ~= 0) and within(px, pz, dx, dz) and keyAt(tx - dx, ty - dz)
-			if k and adt(c, d, k, hold) == nil then return false end
+	if A == "fail" then return true end
+	if A then
+		local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+		for dx = -1, 1 do
+			for dz = -1, 1 do
+				local k = (dx ~= 0 or dz ~= 0) and within(px, pz, dx, dz) and keyAt(tx - dx, ty - dz)
+				if k and adt(c, d, k, hold) == nil then return false end
+			end
 		end
 	end
-	return true
+	loadPt.x, loadPt.y = x, y
+	local _, why = standing(function(k) return adt(c, d, k, hold) end, loadPt, loadOut, true, loadCand)
+	return why ~= "unread"
 end
 
 function T.Hold(walk, hold)
@@ -2393,9 +2458,9 @@ local function stepWalk(W, to, walk, J, boundOnly, limit, chain, via)
 			local via = key*65536+p
 			local start = W.starts[i]
 			if not start then
-				-- (from a place beside the mesh, its gap run too, as the goal's yards off it are)
+				-- (from a body beside the mesh, the yards to its point on it run, as the goal's yards off it are)
 				local dx,dy = x-W.from.x,y-W.from.y
-				start = {x,y,via,nil,nil,(sqrt(dx*dx+dy*dy) + (W.from.gap or 0))*W.sr}
+				start = {x,y,via,nil,nil,sqrt(dx*dx+dy*dy)*W.sr}
 				W.starts[i] = start
 				if not expand(W,start,via,open) then walk.reason = "unreadable" return end
 			else finishAt(W,start,via,start[6]) end
@@ -2455,8 +2520,7 @@ local function stepWalk(W, to, walk, J, boundOnly, limit, chain, via)
 	end
 	local d, inst = W.d, W.inst
 	local pts, items = straighten(W, chain, via, J.pace)
-	-- (from a place beside the mesh, its gap run first)
-	local seconds, path = (W.from.gap or 0) * W.sr, {}
+	local seconds, path = 0, {}
 	for i, p in ipairs(pts) do
 		local q = { x = p.x, y = p.y, z = p.z }
 		if i > 1 then

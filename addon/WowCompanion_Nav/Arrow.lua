@@ -994,9 +994,10 @@ local function restoreCharts(nodes)
 end
 local function observation(a,c,x,y)
 	local at = a.at
-	-- (on the mesh, the place's own point: the player's, or the mesh's nearest within Travel's reach of it, its gap run)
-	return {c=c,x=at and at.x or x,y=at and at.y or y,z=a.z,ze=a.ze,height=a.height or "continuous",
-		a=at and at.a or nil,p=at and at.p or nil,contacts=at and at.contacts or nil,gap=at and at.gap or nil,
+	-- (the body itself on its place's polygon: beside or off the mesh, the walk's first leg is the straight line to the
+	-- polygon's point nearest, its yards run)
+	return {c=c,x=x,y=y,z=a.z,ze=a.ze,height=a.height or "continuous",
+		a=at and at.a or nil,p=at and at.p or nil,contacts=at and at.contacts or nil,
 		dataset=WC.Travel.Dataset and WC.Travel.Dataset(c),castOnly=not at}
 end
 local function services(ghost)

@@ -149,20 +149,15 @@ fn approach_footing() {
             Maps[3000] = { name = "here", cont = 1, north0 = x, west0 = 120 }
             PROVIDED.aim(3000, 0, 0, "here")
         end
+        -- 12 yd off the map's mesh, over a tile with none: routed from the nearest walkable spot (the player's rule,
+        -- 2026-12-16), its ADT read in a fight
         p.north, p.west, p.speed = -12, 120, 7
-        aim(40)
-        for i = 1, 40 do tick(.01) end
-        assert(words:GetText():find("Planning route", 1, true), words:GetText())
-        p.speed = 0
-        frame() RunJobs(100)
-        assert(words:GetText():find("no mapped footing here", 1, true), words:GetText())
-        p.speed = 7
         Fight = true
-        p.north = 2
         local n = loads
+        aim(40)
         for i = 1, 200 do tick(.01) if ROUTES[#ROUTES].lines then break end end
         assert(loads > n, "not read in a fight")
-        assert(ROUTES[#ROUTES].lines, "no way in a fight once the ADT was read")
+        assert(ROUTES[#ROUTES].lines, "no way from off the mesh in a fight: " .. words:GetText())
         Fight = false
         PROVIDED.release()
         local replies = {}
@@ -517,8 +512,10 @@ fn approach_shipped() {
 }
 
 /// A body beside the mesh within its reach (mesh::REACH, the furthest the bake leaves a body standing on walkable
-/// ground from it) stands on it at its point nearest, the yards between its gap, and is planned from there with the gap
-/// run; further out it is nowhere.
+/// ground from it) stands on it at its point nearest, the yards between its gap; further out it is off the mesh, at
+/// the map's walkable point nearest it, and still planned from (the player's rule, 2026-12-16: from the nearest
+/// walkable spot): 2 yd into a hole past the mapped edge, the way's first leg is the straight line from the body to
+/// that point, its yards run.
 #[test]
 fn approach_within_reach() {
     let root = checkout();
@@ -530,32 +527,35 @@ fn approach_within_reach() {
         r#"
         local T, REACH = WC.Travel, {reach:?}
         local hold = {{}}
-        while not T.Load(1, 93, 110, hold) do end
-        -- along y = 110 from the ground (80) into the hole (its quads 92 to 124): the last point T.Locate places
+        local function at(x, y) while not T.Load(1, x, y, hold) do end return T.Locate(1, x, y, 0) end
+        -- along y = 110 from the ground (80) into the hole (its quads 92 to 124): the last point within the reach
         local lo, hi = 80, 100
-        assert(T.Locate(1, lo, 110, 0) and not T.Locate(1, lo, 110, 0).gap and not T.Locate(1, hi, 110, 0))
+        assert(at(lo, 110) and not at(lo, 110).gap and at(hi, 110).gap > REACH)
         for _ = 1, 60 do
             local mid = (lo + hi) / 2
-            if T.Locate(1, mid, 110, 0) then lo = mid else hi = mid end
+            if (at(mid, 110).gap or 0) <= REACH then lo = mid else hi = mid end
         end
-        local far = assert(T.Locate(1, lo, 110, 0))
-        assert(far.gap and math.abs(REACH - far.gap) < 1e-9, "the reach is REACH: " .. tostring(far.gap))
-        local none, why = T.Locate(1, hi, 110, 0)
-        assert(not none and why == "nowhere", tostring(why))
-        local d = math.sqrt((lo - far.x) ^ 2 + (110 - far.y) ^ 2)
-        local x, y = far.x + (lo - far.x) * .01 / d, far.y + (110 - far.y) * .01 / d
-        local near = assert(T.Locate(1, x, y, 0))
-        assert(near.a == far.a and near.p == far.p and math.abs(near.gap - .01) < 1e-9, "0.01 yd beside the mesh")
-        local function seconds(at)
-            local j = T.Plan({{c=1,x=at.x,y=at.y,z=0,a=at.a,p=at.p,dataset=at.dataset,gap=at.gap}},
+        local edge = at(lo, 110)
+        assert(edge.gap and math.abs(REACH - edge.gap) < 1e-9, "the reach is REACH: " .. tostring(edge.gap))
+        local d = math.sqrt((lo - edge.x) ^ 2 + (110 - edge.y) ^ 2)
+        local near = at(edge.x + (lo - edge.x) * .01 / d, edge.y + (110 - edge.y) * .01 / d)
+        assert(near.a == edge.a and near.p == edge.p and math.abs(near.gap - .01) < 1e-9, "0.01 yd beside the mesh")
+        -- 2 yd off the mesh: its nearest walkable point, the way from the body through it
+        local bx, by = edge.x + (lo - edge.x) * 2 / d, edge.y + (110 - edge.y) * 2 / d
+        local off = assert(at(bx, by), "2 yd off the mesh is nowhere")
+        assert(math.abs(off.gap - 2) < 1e-9 and off.a == edge.a and off.p == edge.p, "2 yd off: " .. tostring(off.gap))
+        local function plan(x, y)
+            local j = T.Plan({{c=1,x=x,y=y,z=0,a=off.a,p=off.p,dataset=off.dataset}},
                 {{c=1,x=150,y=150,z=0}}, nil, {{run=7,swim=4.72}}, {{}}, "Horde")
             while not j.Step(function() return true end) do end
-            assert(j.legs and j.legs[#j.legs].kind == "walk", tostring(j.reason))
-            return j.legs.seconds
+            assert(j.legs and j.legs[1].kind == "walk", tostring(j.reason))
+            return j.legs
         end
-        -- (the gap run: the same way from the same point, the gap's seconds more)
-        local on = {{c=far.c,x=far.x,y=far.y,a=far.a,p=far.p,dataset=far.dataset}}
-        assert(math.abs(seconds(far) - seconds(on) - far.gap / 7) < 1e-9, "the gap is run")
+        local legs = plan(bx, by)
+        local path = legs[1].path
+        assert(path[1].x == bx and path[1].y == by and path[2].x == off.x and path[2].y == off.y,
+            "the first leg is not the body's straight line to the mesh's point nearest")
+        assert(math.abs(legs.seconds - plan(off.x, off.y).seconds - 2 / 7) < 1e-9, "the 2 yd are run")
         "#,
         reach = mesh::REACH
     ))
