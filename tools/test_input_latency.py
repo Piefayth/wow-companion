@@ -335,6 +335,10 @@ def test_extra_archive_build_check(addon):
             except SystemExit as e:
                 assert "Harvest_Archive" in str(e), e
 
+        with patch.object(game, "addons", return_value=str(root)), \
+             patch.object(game, "db2_build", return_value="1.60.1.71427"):
+            assert il.installed_archive() == (archive, "1.60.1.71427")
+
 
 # Matched hooks from the gate review. Install after setup so OnUpdate 1 belongs
 # to the input. The coroutine has already yielded once before counting starts.
