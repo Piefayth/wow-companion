@@ -768,6 +768,7 @@ fn run_suite(
         ])
         .env("WC_COVERAGE", &dir)
         .env("WC_COVERAGE_ROOT", root)
+        .env("WC_COVERAGE_SOURCE", repo_root)
         .env("WC_COVERAGE_HOOK", &env.hook)
         .env("WC_COVERAGE_SIZE", env.prepared.size.to_string())
         .env("WC_COVERAGE_PROBES", if with_probes { "1" } else { "0" })

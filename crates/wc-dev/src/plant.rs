@@ -6,11 +6,13 @@
 //! apply` skips; each note line `Expect: <text>` is text the failing test must print, so a
 //! patch counts as caught only when the test fails for the reason it names.
 //!
-//! The source is a Git snapshot taken at the start: the checkout's index with its working files
-//! added (a temporary index; tracked and untracked files Git does not ignore), so another
-//! process editing the checkout meanwhile changes nothing the plant runs on.
-//! `target/plant/source` holds that snapshot's files (written by `git checkout-index`) and copies
-//! of the checkout's current Cargo artifacts no patch touches. The overlay for a set of patches,
+//! The source is a Git snapshot taken at the start: every working file Git does not ignore,
+//! tracked or not, added byte for byte (no line-ending conversion, no attributes) into a
+//! temporary index begun from the last plant's (`source.index`), so another process editing the
+//! checkout meanwhile changes nothing the plant runs on. `target/plant/source` holds that
+//! snapshot's files (written by `git checkout-index` the same way, each checked against its
+//! blob) and copies of the checkout's Cargo artifacts no patch touches, as they were when the
+//! plant began: one built again meanwhile stops the plant. The overlay for a set of patches,
 //! `target/plant/<hash of the patches>`, hard-links those files and holds every patched path as
 //! its own copy. Nothing under `target/plant` links into the checkout, and no folder link exists
 //! there for a recursive delete to follow. Before every run the source is made clean again: a
@@ -98,12 +100,13 @@ struct Fault {
     paths: BTreeSet<String>,
 }
 
-/// The checkout's source as Git sees it at one moment: a tree, the temporary index that
-/// holds it, and each path's blob.
+/// The checkout's source at one moment, byte for byte: a tree, the temporary index that holds
+/// it, each path's blob, and the empty tree whose attributes (none) it is read and written by.
 struct Snapshot {
     tree: String,
     index: PathBuf,
     blobs: BTreeMap<String, String>,
+    bare: String,
 }
 
 /// Times for successive writes of patched paths, each a second or more past the last.
@@ -130,6 +133,8 @@ struct Overlay {
     placed: PathBuf,
     snapshot: Snapshot,
     artifacts: BTreeSet<String>,
+    /// Each reused artifact's length and time when the plant began: taken once, never again.
+    stamps: BTreeMap<String, String>,
     patched: BTreeSet<String>,
 }
 
@@ -173,8 +178,9 @@ pub fn run(plant: Plant) -> Result<bool> {
     fs::write(base.join(format!("{key}.patches")), set)?;
 
     let start = Instant::now();
-    let own = PathBuf::from(source::git_at(&root, &["rev-parse", "--absolute-git-dir"])?.trim());
-    let before = snapshot(&root, &base.join("before.index"), &own.join("index"))?;
+    let kept = base.join("source.index");
+    let before = snapshot(&root, &base.join("before.index"), &kept)?;
+    fs::copy(&before.index, &kept)?;
     let refs = repository(&root)?;
     let outcome = planted(&plant, &faults, &root, &base, key, before);
     // The checkout and the repository are compared whatever happened in between.
@@ -248,7 +254,9 @@ fn planted(
         for line in &refused {
             println!("plant: built in the overlay, not reused: {line}");
         }
+        let stamps = artifacts.iter().map(|p| Ok((p.clone(), stamp(&root.join(p))?))).collect::<Result<_>>()?;
         let overlay = Overlay {
+            stamps,
             root: root.to_owned(),
             tree: base.join(key),
             mirror: base.join("source"),
@@ -306,14 +314,13 @@ impl Overlay {
             remove(&self.mirror, &gone)?;
             copies.remove(&gone);
         }
-        let artifact = |path: &str| -> Result<String> {
-            let meta = fs::metadata(self.root.join(path))?;
-            Ok(format!("artifact {} {:?}", meta.len(), meta.modified()?))
-        };
         let current = |path: &String, from: &str| {
             copies.get(path).is_some_and(|c| c.from == from && state(&self.mirror.join(path), from).ok().as_ref() == Some(c))
         };
-        let blobs: Vec<&String> = self.snapshot.blobs.iter().filter(|(p, b)| !current(p, b)).map(|(p, _)| p).collect();
+        // A blob's file is named by how it was written too: an earlier source folder wrote some
+        // converted (line endings), and the bytes are what the overlay must match.
+        let raw_blob = |p: &String| format!("raw {}", self.snapshot.blobs[p]);
+        let blobs: Vec<&String> = self.snapshot.blobs.keys().filter(|p| !current(p, &raw_blob(p))).collect();
         if !blobs.is_empty() {
             let mut prefix = source::slash(&self.mirror);
             prefix.push('/');
@@ -322,21 +329,31 @@ impl Overlay {
                 names.extend_from_slice(path.as_bytes());
                 names.push(0);
             }
-            git_with_index(&self.root, &self.snapshot.index, &["checkout-index", "-f", "-z", "--stdin", &format!("--prefix={prefix}")], Some(&names))?;
+            raw(&self.root, &self.snapshot, &["checkout-index", "-f", "-z", "--stdin", &format!("--prefix={prefix}")], Some(&names))?;
+            // Every file written is the checkout's bytes: no conversion came between.
+            let paths: String = blobs.iter().map(|p| format!("{}\n", self.mirror.join(p).display())).collect();
+            let hashed = raw(&self.root, &self.snapshot, &["hash-object", "--no-filters", "--stdin-paths"], Some(paths.as_bytes()))?;
+            for (path, id) in blobs.iter().zip(String::from_utf8(hashed)?.lines()) {
+                ensure!(self.snapshot.blobs[*path] == id, "{path} in the source folder is not the checkout's bytes");
+            }
         }
         let mut fresh = blobs
             .into_par_iter()
-            .map(|p| Ok((p.clone(), state(&self.mirror.join(p), &self.snapshot.blobs[p])?)))
+            .map(|p| Ok((p.clone(), state(&self.mirror.join(p), &raw_blob(p))?)))
             .collect::<Result<Vec<_>>>()?;
         for path in &self.artifacts {
-            let from = artifact(path)?;
-            if !current(path, &from) {
+            let from = &self.stamps[path];
+            ensure!(
+                stamp(&self.root.join(path))? == *from,
+                "{path} was built again during the plant: a plant runs on the artifacts it began with"
+            );
+            if !current(path, from) {
                 let to = self.mirror.join(path);
                 fs::create_dir_all(to.parent().unwrap())?;
                 let stage = to.with_file_name(format!("{}.plant-copy", to.file_name().unwrap().to_string_lossy()));
                 fs::copy(self.root.join(path), &stage).with_context(|| path.to_owned())?;
                 fs::rename(&stage, &to)?;
-                fresh.push((path.clone(), state(&to, &from)?));
+                fresh.push((path.clone(), state(&to, from)?));
             }
         }
         copies.extend(fresh);
@@ -499,34 +516,61 @@ fn git_with_index(root: &Path, index: &Path, args: &[&str], input: Option<&[u8]>
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    if let Some(input) = input {
-        child.stdin.take().unwrap().write_all(input)?;
-    }
-    let out = child.wait_with_output()?;
+    // Fed from its own thread: git answers line by line, and a full output pipe would stop it
+    // reading the rest.
+    let out = std::thread::scope(|scope| {
+        if let Some(input) = input {
+            let mut stdin = child.stdin.take().unwrap();
+            scope.spawn(move || stdin.write_all(input));
+        }
+        child.wait_with_output()
+    })?;
     ensure!(out.status.success(), "git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr));
     Ok(out.stdout)
 }
 
-/// The checkout's source as Git sees it now: `seed` (an index) with every working file added
-/// into a temporary index, which `git add` refreshes by the files' stat data and hashes anew
-/// where that changed.
+/// An artifact's length and time, which Cargo changes whenever it writes it.
+fn stamp(path: &Path) -> Result<String> {
+    let meta = fs::metadata(path)?;
+    Ok(format!("artifact {} {:?}", meta.len(), meta.modified()?))
+}
+
+/// Git on a snapshot's index with no conversion: no line-ending change (core.autocrlf off) and
+/// no attributes (read from the empty tree), so blobs and files are the checkout's bytes.
+fn raw(root: &Path, snapshot: &Snapshot, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
+    let attr = format!("--attr-source={}", snapshot.bare);
+    let all: Vec<&str> = [attr.as_str(), "-c", "core.autocrlf=false"].into_iter().chain(args.iter().copied()).collect();
+    git_with_index(root, &snapshot.index, &all, input)
+}
+
+/// The checkout's source now, byte for byte: every working file Git does not ignore, added
+/// without conversion into a temporary index begun from `seed` (an index of the same kind, so
+/// `git add` hashes again only files whose stat data changed; none, a fresh one).
 fn snapshot(root: &Path, index: &Path, seed: &Path) -> Result<Snapshot> {
-    if seed != index {
-        fs::copy(seed, index)?;
+    match fs::copy(seed, index) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            if let Err(e) = fs::remove_file(index) {
+                ensure!(e.kind() == ErrorKind::NotFound, "{}: {e}", index.display());
+            }
+        }
+        other => {
+            other?;
+        }
     }
-    git_with_index(root, index, &["add", "-A"], None)?;
-    let tree = String::from_utf8(git_with_index(root, index, &["write-tree"], None)?)?.trim().to_owned();
-    let listing = git_with_index(root, index, &["ls-files", "-s", "-z"], None)?;
-    let mut blobs = BTreeMap::new();
+    let bare = String::from_utf8(git_with_index(root, index, &["mktree"], Some(b""))?)?.trim().to_owned();
+    let mut snapshot = Snapshot { tree: String::new(), index: index.to_owned(), blobs: BTreeMap::new(), bare };
+    raw(root, &snapshot, &["add", "-A"], None)?;
+    snapshot.tree = String::from_utf8(raw(root, &snapshot, &["write-tree"], None)?)?.trim().to_owned();
+    let listing = raw(root, &snapshot, &["ls-files", "-s", "-z"], None)?;
     for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
         let entry = String::from_utf8_lossy(entry);
         let (meta, path) = entry.split_once('\t').context("malformed git ls-files -s")?;
         let mut fields = meta.split(' ');
         let (mode, blob) = (fields.next().unwrap_or_default(), fields.next().unwrap_or_default());
         ensure!(mode == "100644" || mode == "100755", "plant overlays regular files only: {path} is mode {mode}");
-        blobs.insert(path.to_owned(), blob.to_owned());
+        snapshot.blobs.insert(path.to_owned(), blob.to_owned());
     }
-    Ok(Snapshot { tree, index: index.to_owned(), blobs })
+    Ok(snapshot)
 }
 
 /// The repository's refs, config and worktree list: what an overlay's Git could have written.

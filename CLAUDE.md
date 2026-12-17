@@ -301,8 +301,9 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 
 WoWSim requires LLVM's `clang-cl` and `llvm-lib` on `PATH` to instrument the Lua libraries.
 The player's speech backend is settings.toml's `engine` (`cpu`, `vulkan` or `cuda:<compute
-capability>`, recorded by the setup window): `wc-dev cargo build` or `run` in the main checkout
-builds the companion for it, and every test build goes to the `tests` profile (`target/tests`,
+capability>`, recorded by the setup window from the adapter the OS lists): `wc-dev cargo build` or
+`run` of the main checkout's workspace builds the companion for it and refuses features chosen per
+build, and every test build goes to the `tests` profile (`target/tests`,
 plain CPU), so a test never writes or flips the player's companion. Libclang is in
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
 worktree's): the companion's files are the nearest folder holding its exe (`wow_companion_settings::home`).

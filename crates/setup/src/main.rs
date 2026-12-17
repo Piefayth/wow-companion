@@ -248,7 +248,7 @@ impl Setup {
         }
         // the speech backend is recorded once, from the card found (settings::Engine)
         if setup.engine.is_empty() {
-            setup.engine = models::gpu_engine().value();
+            setup.engine = models::gpu_engine().map(|e| e.value()).unwrap_or_default();
         }
         setup.other_model = !setup.model.is_empty() && !setup.models.contains(&setup.model);
         // a first run takes the controller there is; after that the file says,
@@ -722,7 +722,7 @@ impl Setup {
             if self.engine == "cpu" {
                 ui.label(RichText::new("CPU").small().strong());
                 if ui.small_button("Use the graphics card").clicked() {
-                    self.engine = models::gpu_engine().value();
+                    self.engine = models::gpu_engine().map(|e| e.value()).unwrap_or_default();
                 }
             } else {
                 ui.label(RichText::new("graphics card").small().strong());
