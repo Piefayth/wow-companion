@@ -892,7 +892,8 @@ def scale(chunks):
                 assert(#WowCompanionCompendium.BookList.items() > 0 and WowCompanionCompendium.BookNav:Top().place.id == place.id and not C.LoadLog.jobError)
             end
             TICK = step
-            print("Peak Compendium frame", peak)
+            local ms = peak / (...)
+            assert(ms <= WC.SLICE, "Compendium frame exceeded slice: "..ms.." ms")
             return {
                 scale_frames = elapsed,
                 scale_detail_frames = n,
@@ -901,7 +902,7 @@ def scale(chunks):
                 scale_ready_work = readyWork,
                 scale_interactive_work = interactiveWork,
             }
-        """)
+        """, work_budget.INSTR_PER_MS)
         return {k: int(v) for k, v in metrics.items()}
 
     work_budget.compare_to_base("compendium_cow_scale", _scale_restore, fixture=(work_fixture(), chunks))
@@ -1019,6 +1020,17 @@ def yielding_each():
         CompendiumProfessions.LineRecipes[171] = { 999 }
         C.journal.tx = C.journal.tx or {}
         C.journal.tx.restored = true
+        -- An exhausted paint turn leaves the visible rows intact. Navigation cancels
+        -- its continuation before publishing the next page synchronously.
+        local rows, model = WowCompanionCompendium.BookList.items(), U.model
+        S.dirty("list")
+        local paint = assert(S.jobs["Compendium paint"])
+        assert(not WC.Step(paint, 0))
+        assert(U.model == model and WowCompanionCompendium.BookList.items() == rows)
+        U.push(P.thing("npc:7"))
+        assert(not WC.Scheduled(paint) and U:Top().place.key == "npc:7")
+        untilDone(function() return not U.listDirty and not U.model.pendingModel end)
+        assert(U:Top().place.key == "npc:7" and not C.LoadLog.jobError)
         local totalYields = 0
         local origPace = S.pace
         S.pace = function()
