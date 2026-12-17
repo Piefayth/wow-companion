@@ -40,7 +40,6 @@ fn tests(requested: Vec<String>, player: &Path) -> Result<Vec<String>> {
             .any(|&(test, file)| id == test && !player.join("WowCompanion_Preferences").join(file).is_file())
             && !graph::closure(&tools.graph, id.trim_end_matches(".py")).is_disjoint(&tools.lua)
     });
-    files.sort_by_key(|id| std::cmp::Reverse(suites::budget(id)));
     Ok(files)
 }
 

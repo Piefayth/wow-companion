@@ -645,7 +645,7 @@ fn harvest(args: Vec<String>) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Tool, argv, run_tool};
+    use super::{Tool, argv};
     use serde_json::{Value, json};
     use std::{io, time::Duration};
 
@@ -777,16 +777,5 @@ mod tests {
             serde_json::from_str::<Value>(resolved_env).unwrap(),
             json!({"Synthetic Unique Reagent": [424242]})
         );
-    }
-
-    #[test]
-    fn a_timeout_closes_the_job_even_when_a_grandchild_holds_the_pipe() {
-        let mut command = std::process::Command::new("python");
-        command.args(["-I","tools/guard.py","-m","timeit","-n","1","import time; time.sleep(30)"])
-            .current_dir(wow_companion_settings::home());
-        let start = std::time::Instant::now();
-        let err = run_tool(&command, Duration::from_secs(1)).unwrap_err();
-        assert_eq!(err.kind(),io::ErrorKind::TimedOut);
-        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }

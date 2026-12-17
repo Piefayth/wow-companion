@@ -1,6 +1,6 @@
 use super::{
-    BINARY, CLI, DEV, LINT, Plan, SETUP, SHIPPING, Scratch, State, TESTS, TIMEOUT, TRAVEL, WORKSPACE, command, inputs,
-    plan, suites,
+    BINARY, CLI, DEV, LINT, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL, WORKSPACE, command,
+    inputs, passed, plan, suites,
 };
 use crate::{contain, graph::Set, queue, source};
 use anyhow::{Result, ensure};
@@ -112,9 +112,10 @@ fn inventory_and_ownership() -> Result<()> {
     let p = plan(&ids("test_nav.py"), &files, &private, &[])?;
     assert_eq!(p.checks, ["test_nav.py"]);
     assert_eq!(suites::seeds(&p.checks[0]), ["300", "71346"]);
-    assert_eq!(suites::budget("test_checklist_window.py"), 325);
-    assert_eq!(suites::budget("test_nav.py"), 10);
     assert_eq!(TIMEOUT, 900);
+    assert!(passed(&Stats { exit_code: Some(0), processes: 1, peak_mb: 10.0, cpu_ms: 999_999.0, wall_ms: 999_999.0 }));
+    assert!(!passed(&Stats { exit_code: Some(1), processes: 1, peak_mb: 10.0, cpu_ms: 1.0, wall_ms: 1.0 }));
+    assert!(!passed(&Stats { exit_code: None, processes: 1, peak_mb: 10.0, cpu_ms: 1.0, wall_ms: 1.0 }));
     Ok(())
 }
 

@@ -92,7 +92,8 @@ impl Session<'_> {
                 if let Some(files) = q["saves"].as_array() {
                     for file in files {
                         let path = Path::new(file.as_str().ok_or("save path")?);
-                        l.load(path).exec()?;
+                        let name = path.file_name().ok_or("save filename")?.to_string_lossy();
+                        l.load(path).set_name(format!("@SavedVariables/{name}")).exec()?;
                     }
                 }
                 let start = Instant::now();
@@ -106,6 +107,12 @@ impl Session<'_> {
                 }
                 return Ok(json!({"addons":names,"boot_ms":start.elapsed().as_secs_f64()*1000.}));
             }
+            "probe" => wowsim_core::vm::host(
+                l,
+                "@input_latency.lua",
+                include_str!("../input_latency.lua"),
+            )?
+            .call::<()>(l.to_value(&q["per_ms"])?)?,
             "script" => {
                 let v = l
                     .load(s("code"))
@@ -243,7 +250,11 @@ impl Session<'_> {
 fn main() -> Result<()> {
     // wow_companion_settings::TOOL: a Python tool the companion's Rust runs never runs our Rust in turn
     if let Some(script) = env::var_os("WOW_COMPANION_TOOL") {
-        return Err(format!("tools/{} was run by our Rust and cannot run wowsim in turn (Rust -> Python -> Rust)", script.to_string_lossy()).into());
+        return Err(format!(
+            "tools/{} was run by our Rust and cannot run wowsim in turn (Rust -> Python -> Rust)",
+            script.to_string_lossy()
+        )
+        .into());
     }
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
@@ -254,10 +265,8 @@ fn main() -> Result<()> {
         return archive::run(&root, args.collect());
     }
     let sim = pack::load(&root)?;
-    sim.lua
-        .load(include_str!("../session.lua"))
-        .set_name("@session.lua")
-        .exec()?;
+    wowsim_core::vm::host(&sim.lua, "@session.lua", include_str!("../session.lua"))?
+        .call::<()>(())?;
     let art = sim.lua.app_data_ref::<Assets>().unwrap();
     let mut session = Session {
         sim: &sim,

@@ -80,9 +80,7 @@ fn prepare(
     files: Function,
     event: Function,
 ) -> Result<Function> {
-    let plan: Function = lua
-        .load(include_str!("addons.lua"))
-        .set_name("@addons.lua")
+    let plan: Function = crate::vm::host(lua, "@addons.lua", include_str!("addons.lua"))?
         .call((specs, files, event))?;
     let (next, problem): (Function, Option<String>) = plan.call(roots)?;
     if let Some(problem) = problem {
@@ -91,7 +89,13 @@ fn prepare(
     Ok(next)
 }
 
-fn load_files(lua: &Lua, root: &Path, name: &str, toc: &Toc, coverage: Option<&Path>) -> Result<()> {
+fn load_files(
+    lua: &Lua,
+    root: &Path,
+    name: &str,
+    toc: &Toc,
+    coverage: Option<&Path>,
+) -> Result<()> {
     let namespace = lua.create_table()?;
     for file in &toc.files {
         let rel = format!("{name}/{file}");
@@ -169,7 +173,7 @@ impl Simulator {
             if name == "Harvest"
                 && let Some(script) = fixture
             {
-                lua.load(script).set_name("@fixtures.lua").exec()?;
+                crate::vm::host(lua, "@fixtures.lua", script)?.call::<()>(())?;
             }
             names.push(name);
         }
