@@ -10,7 +10,6 @@ use std::{
     process,
 };
 use wowsim_core::{
-    boot::load_addon,
     lua_ffi::{self as ffi, LUA_GLOBALSINDEX, LUA_TBOOLEAN, LUA_TNIL, LUA_TNUMBER, LUA_TSTRING, LUA_TTABLE, lua_State},
     pack,
     tree::Map,
@@ -506,64 +505,74 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
         ffi::push_str(l, build);
         ffi::pcall(l, 2, 0)?;
     }
-    load_addon(&mut sim, root, "Harvest")?;
-    let (db, prefix, cut) = unsafe {
-        let db = read_save(l, &original)?;
-        let store = home.join("harvest");
-        let (prefix, cut) = journal(l, db, &store)?;
-        let seq = get_field_u32(l, db, c"seq")?;
-        let chunks = push_field_table(l, db, c"chunks")?;
-        let count = table_pair_count(l, chunks);
-        ffi::lua_pop(l, 1);
-        println!("build={build} journal_chunks={seq} sv_chunks={count} copied_through={cut}");
-        (db, prefix, cut)
+    // A build stages the archive's folder before the client starts, since the addon list is
+    // fixed at startup; its data is written once the fold has made it.
+    let stage = if mode == "status" {
+        None
+    } else {
+        fs::create_dir_all(addons)?;
+        let stage = addons.join(format!(".Harvest-stage-{}", process::id()));
+        fs::create_dir(&stage)?;
+        Some(stage)
     };
-    if mode == "status" {
-        return Ok(());
-    }
-    if cut == 0 {
-        return Err("no complete copied prefix".into());
-    }
-    unsafe {
-        ffi::lua_pushvalue(l, prefix);
-        ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"HarvestDB".as_ptr());
-        ffi::lua_newtable(l);
-        ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"HarvestChecklistDB".as_ptr());
-    }
-    load_addon(&mut sim, root, "WowCompanion")?;
-    load_addon(&mut sim, root, "Harvest_Checklist")?;
-    let (data, check_idx) = unsafe {
-        ffi::load_chunk(l, include_bytes!("same.lua"), "@same.lua")?;
-        ffi::pcall(l, 0, 1)?;
-        ffi::load_chunk(l, include_bytes!("fold.lua"), "@fold.lua")?;
-        ffi::lua_insert(l, -2); // put fold chunk below `same` arg
-        ffi::pcall(l, 1, 2)?; // returns (checkpoint, check)
-        let check_idx = ffi::lua_gettop(l);
-        let checkpoint_idx = check_idx - 1;
-        let data = save_bytes("HarvestArchiveDB", l, checkpoint_idx)?;
-        (data, check_idx)
-    };
-    let checklist_toc = root.join("Harvest_Checklist/Harvest_Checklist.toc");
-    wowsim_core::record::file(&checklist_toc);
-    let interface = fs::read_to_string(checklist_toc)?;
-    let interface = interface
-        .lines()
-        .find(|s| s.starts_with("## Interface:"))
-        .ok_or("missing TOC interface")?;
-    fs::create_dir_all(addons)?;
-    let stage = addons.join(format!(".Harvest-stage-{}", process::id()));
-    fs::create_dir(&stage)?;
-    let result = (|| -> Result<()> {
-        let archive = stage.join(NAME);
-        fs::create_dir(&archive)?;
-        fs::write(
-            archive.join("Harvest_Archive.toc"),
-            format!(
-                "{interface}\n## Title: Harvest: Personal Archive\n## Group: WowCompanion\n\nArchive.lua\n"
-            ),
-        )?;
+    let result = (|| -> Result<Option<(c_int, c_int)>> {
+        let archive = stage.as_ref().map(|s| s.join(NAME));
+        if let Some(archive) = &archive {
+            let checklist_toc = root.join("Harvest_Checklist/Harvest_Checklist.toc");
+            wowsim_core::record::file(&checklist_toc);
+            let interface = fs::read_to_string(checklist_toc)?;
+            let interface = interface
+                .lines()
+                .find(|s| s.starts_with("## Interface:"))
+                .ok_or("missing TOC interface")?;
+            fs::create_dir(archive)?;
+            fs::write(
+                archive.join("Harvest_Archive.toc"),
+                format!(
+                    "{interface}\n## Title: Harvest: Personal Archive\n## Group: WowCompanion\n\nArchive.lua\n"
+                ),
+            )?;
+        }
+        sim.manage_addons(root, archive.as_slice())?;
+        sim.load_addon("Harvest")?;
+        let (db, prefix, cut) = unsafe {
+            let db = read_save(l, &original)?;
+            let store = home.join("harvest");
+            let (prefix, cut) = journal(l, db, &store)?;
+            let seq = get_field_u32(l, db, c"seq")?;
+            let chunks = push_field_table(l, db, c"chunks")?;
+            let count = table_pair_count(l, chunks);
+            ffi::lua_pop(l, 1);
+            println!("build={build} journal_chunks={seq} sv_chunks={count} copied_through={cut}");
+            (db, prefix, cut)
+        };
+        let (Some(stage), Some(archive)) = (&stage, &archive) else {
+            return Ok(None);
+        };
+        if cut == 0 {
+            return Err("no complete copied prefix".into());
+        }
+        unsafe {
+            ffi::lua_pushvalue(l, prefix);
+            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"HarvestDB".as_ptr());
+            ffi::lua_newtable(l);
+            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"HarvestChecklistDB".as_ptr());
+        }
+        sim.load_addon("WowCompanion")?;
+        sim.load_addon("Harvest_Checklist")?;
+        let (data, check_idx) = unsafe {
+            ffi::load_chunk(l, include_bytes!("same.lua"), "@same.lua")?;
+            ffi::pcall(l, 0, 1)?;
+            ffi::load_chunk(l, include_bytes!("fold.lua"), "@fold.lua")?;
+            ffi::lua_insert(l, -2); // put fold chunk below `same` arg
+            ffi::pcall(l, 1, 2)?; // returns (checkpoint, check)
+            let check_idx = ffi::lua_gettop(l);
+            let checkpoint_idx = check_idx - 1;
+            let data = save_bytes("HarvestArchiveDB", l, checkpoint_idx)?;
+            (data, check_idx)
+        };
         fs::write(archive.join("Archive.lua"), data)?;
-        load_addon(&mut sim, &stage, NAME)?;
+        sim.load_addon(NAME)?;
         let (before, after) = unsafe {
             ffi::lua_pushvalue(l, check_idx);
             ffi::pcall(l, 0, 2)?;
@@ -581,20 +590,21 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
         if target.try_exists()? {
             fs::rename(&target, &old)?
         }
-        if let Err(e) = fs::rename(&archive, &target) {
+        if let Err(e) = fs::rename(archive, &target) {
             if old.exists() {
                 fs::rename(&old, &target)?
             }
             return Err(e.into());
         }
         println!("Built and verified Harvest_Archive (cut={cut}, build={build})");
-        Ok(())
+        Ok(Some((db, prefix)))
     })();
-    if result.is_ok() || !stage.join("previous").exists() {
+    if let Some(stage) = &stage
+        && (result.is_ok() || !stage.join("previous").exists())
+    {
         fs::remove_dir_all(stage)?
     }
-    result?;
-    if mode == "prune" {
+    if let (Some((db, prefix)), "prune") = (result?, mode.as_str()) {
         require_closed()?;
         unsafe { prune(l, home, save, &original, db, prefix)? };
     }
