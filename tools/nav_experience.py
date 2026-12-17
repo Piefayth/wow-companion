@@ -11,11 +11,18 @@ sys.path.insert(0, str(ROOT / "tools"))
 import plan_replay
 
 
+def _built(crate, *target):
+    """crate's release build (through wc-dev cargo: its job limits and two jobs) -> its target folder"""
+    subprocess.run([str(ROOT / "crates" / "wc-dev" / "target" / "release" / "wc-dev.exe"), "cargo", "build", "--release",
+                    "--locked", "--offline", "--quiet", "--manifest-path", str(ROOT / "crates" / crate / "Cargo.toml"),
+                    *target], check=True)
+    return ROOT / "crates" / crate / "target" / "release"
+
+
 def _walkedpath_regions():
     exe = ROOT / "crates" / "wc-nav" / "target" / "release" / "wc-nav.exe"
     if not exe.is_file():
-        subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "--quiet",
-                        "--manifest-path", str(ROOT / "crates" / "wc-nav" / "Cargo.toml")], check=True)
+        _built("wc-nav")
     raw = subprocess.check_output([str(exe), "walkedpath-regions"])
     return {int(k): tuple(v) for k, v in json.loads(raw).items()}
 
@@ -99,9 +106,8 @@ def main():
         return
     rows = json.loads(args.walks.read_text()) if args.walks else []
     payload = plan_replay.native(rows=rows, names=args.trips, listing=args.list, out=str(args.json) if args.json else "")
-    cmd = ["cargo", "run", "--locked", "--offline", "--quiet", "--release", "--manifest-path",
-           "crates/wowsim-core/Cargo.toml", "--example", "nav_experience"]
-    return subprocess.run(cmd, input=json.dumps(payload).encode()).returncode
+    exe = _built("wowsim-core", "--example", "nav_experience") / "examples" / "nav_experience.exe"
+    return subprocess.run([str(exe)], input=json.dumps(payload).encode()).returncode
 
 
 if __name__ == "__main__":
