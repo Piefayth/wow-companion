@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import statistics
 import sys
@@ -508,6 +509,120 @@ def copy_saves(addons):
     sys.exit("no saves of our addons found under the game's WTF folder")
 
 
+# --slice: each frame's addon work counted; a frame wanted is also sampled every 100 addon
+# instructions by the stack of Lua functions it ran under, each named by its file and first line.
+SLICE_PROBE = r"""
+local getinfo = debug.getinfo
+local prof
+local function sample(value)
+    if type(value) ~= "number" then return end
+    local chain, level = {}, 2
+    while true do
+        local info = getinfo(level, "S")
+        if not info then break end
+        if info.what == "Lua" then chain[#chain + 1] = info.short_src .. ":" .. info.linedefined end
+        level = level + 1
+    end
+    local key = table.concat(chain, "<")
+    prof[key] = (prof[key] or 0) + value
+end
+_SLICE = {}
+function _SLICE.Begin(wanted)
+    prof = wanted and {} or nil
+    debug.counter(true, wanted and sample or nil)
+end
+function _SLICE.End()
+    local ours = debug.counter()
+    local out = { ours = ours, stacks = prof }
+    prof = nil
+    return out
+end
+"""
+SLICE_KNOWN = Path(__file__).resolve().parent / "slice_known.txt"
+
+
+def function_name(addons, site):
+    """'Addon/File.lua:LINE' as 'Addon/File.lua name', the function defined on that line named as
+    its source names it (or the site itself when the line names none)."""
+    path, line = site.rsplit(":", 1)
+    try:
+        text = (addons / path).read_text(encoding="utf-8", errors="replace").splitlines()[int(line) - 1]
+    except (OSError, IndexError, ValueError):
+        return site
+    m = re.search(r"function\s+([\w.:]+)\s*\(", text) or re.search(r"([\w.\[\]\"']+)\s*=\s*function\s*\(", text)
+    return "%s %s" % (path, m.group(1)) if m else site
+
+
+def slice_frames(addons, saves, extra, build, frames, wanted):
+    """Every frame's addon work from boot on the saves; each frame wanted is also run sampled from
+    a snapshot taken just before it, and then again unsampled from that snapshot, so the sampling
+    (its own instructions are on the clock that ends a slice) never changes the frames after it.
+    The sampled runs: frame -> (its addon work, its stacks)."""
+    sim = Sim(addons, saves, extra=extra, build=build)
+    try:
+        sim.s.script(SLICE_PROBE, name="@slice_probe")
+        budget = sim.s.script("return WC.SLICE + WC.STEP + WC.RESERVE")
+        work, sampled = [], {}
+        for frame in range(1, frames + 1):
+            if frame in wanted:
+                sim.s.snapshot("slice")
+                sim.s.script("_SLICE.Begin(true)")
+                sim.s.tick()
+                r = sim.s.script("return _SLICE.End()")
+                sampled[frame] = (r["ours"], r["stacks"] or {})
+                sim.s.restore("slice")
+            sim.s.script("_SLICE.Begin(false)")
+            sim.s.tick()
+            work.append(sim.s.script("return _SLICE.End()")["ours"])
+        return budget, work, sampled
+    finally:
+        sim.close()
+
+
+def check_slice(addons, saves, extra, build, frames):
+    """No frame from boot does more addon work than the scheduler's slice and one step's unit
+    (WC.SLICE + WC.STEP + WC.RESERVE: a step checks its deadline at least every unit), but for the work of the functions tools/slice_known.txt names, each
+    with what removes it: a frame passes when what it did outside them fits."""
+    known = {}
+    for line in SLICE_KNOWN.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, _, why = line.partition("  ")
+            known[name.strip()] = why.strip()
+    budget, work, _ = slice_frames(addons, saves, extra, build, frames, set())
+    limit = budget * INSTR_PER_MS
+    over = {i + 1 for i, w in enumerate(work) if w > limit}
+    _, again, sampled = slice_frames(addons, saves, extra, build, frames, over)
+    if again != work:
+        frame = next(i + 1 for i, (a, b) in enumerate(zip(work, again)) if a != b)
+        sys.exit("frame %d did %d instructions, then %d: the run is not deterministic" % (frame, work[frame - 1], again[frame - 1]))
+    names, seen, failed = {}, {}, []
+    for frame in sorted(over):
+        ours, stacks = sampled[frame]
+        listed, rest = 0, {}
+        for key, n in stacks.items():
+            chain = [names.setdefault(s, function_name(addons, s)) for s in key.split("<") if s]
+            hit = next((c for c in chain if c in known), None)
+            if hit:
+                listed += n
+                seen[hit] = True
+            else:
+                for f in set(chain):
+                    rest[f] = rest.get(f, 0) + n
+        if ours - listed > limit:
+            failed.append(frame)
+            top = sorted(rest.items(), key=lambda kv: -kv[1])[:6]
+            print("frame %5d: %.2f ms of addon work, %.2f ms outside the known, by function: %s" % (
+                frame, work[frame - 1] / INSTR_PER_MS, (ours - listed) / INSTR_PER_MS,
+                ", ".join("%s %.2f ms" % (k, v / INSTR_PER_MS) for k, v in top)))
+    print("%d frames; slice and a unit %.2f ms; %d over it, %d with the known work taken out; worst %.2f ms (frame %d)" % (
+        frames, budget, len(over), len(failed), max(work) / INSTR_PER_MS, work.index(max(work)) + 1))
+    for name in known:
+        if name not in seen:
+            print("  known, not met in these frames: %s" % name)
+    if failed:
+        sys.exit("%d frames over the slice outside tools/slice_known.txt" % len(failed))
+
+
 HEAD = "%-32s %5s " % ("input", "") + " ".join(m.rjust(9) for m in METRICS)
 
 
@@ -760,6 +875,8 @@ def main(argv, addons):
     group.add_argument("--time", action="store_true")
     group.add_argument("--profile", action="store_true")
     group.add_argument("--alloc", action="store_true")
+    parser.add_argument("--slice", type=int, metavar="FRAMES",
+                        help="with --saves: FRAMES frames from boot, none over the scheduler's slice outside tools/slice_known.txt")
     parser.add_argument("--startup", nargs="?", const="compendium:home", metavar="SCREEN")
     parser.add_argument("--setup", metavar="LUA", help="with --startup: a chunk run right after boot, before the first frame")
     parser.add_argument("--frames", type=int, default=STARTUP_LIMIT, help="with --startup: at most this many frames")
@@ -773,6 +890,15 @@ def main(argv, addons):
     work_budget.base_option(parser)
     parser.add_argument("ids", nargs="*")
     args = parser.parse_args(argv)
+    if args.slice is not None:
+        if not args.saves:
+            parser.error("--slice measures the saves' startup: give --saves")
+        archive, build = installed_archive()
+        folder, saves = copy_saves(addons)
+        try:
+            return check_slice(addons, saves, (archive,), build, args.slice)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
     ids = tuple(args.ids or SCENARIOS)
     unknown = set(ids) - SCENARIOS.keys()
     if unknown:

@@ -2,7 +2,11 @@
 -- Background (urgent, ready[1..3], jobs) takes the rest: urgent keeps a floor while foreground waits,
 -- the ordinary jobs the slice's last part, and the whole of the update after draws overran one.
 -- Input yields background for at most one update at a time (alternating during continuous input).
-WC.SLICE = 3
+-- A product's step gets WC.STEP ms and WC.RESERVE more for publication and queue rotation: a step
+-- longer than that unit is an overrun. Every step checks its deadline at least once a unit, so a
+-- frame's work ends by its slice plus one unit (input_latency.py --saves --slice holds it).
+WC.SLICE, WC.STEP, WC.RESERVE = 3, 0.2, 0.05
+local STEP, RESERVE = WC.STEP, WC.RESERVE
 local FRAME_MS, MIN_SLICE = 1000 / 60, 0.5 -- 60 Hz target and minimum job turn
 -- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
 -- goes on. WC.Slice reports the slice running: its start, budget and current turn.
@@ -173,15 +177,14 @@ local function dispatch(stop,limit,fight)
 			unlink(n)
 			append(n,deferred)
 		else
-			-- Reserve the last 0.05 ms of a unit for publication and queue rotation.
-			local quantum = math.min(stop,start+0.2)
+			local quantum = math.min(stop,start+STEP)
 			stats.maxAge = math.max(stats.maxAge,stats.frames-n.since)
 			K.turnAt = start
 			run(n,quantum)
 			local ms = debugprofilestop()-start
 			stats.steps = stats.steps+1
 			if ms>stats.maxMS then stats.maxMS,stats.maxJob = ms,n.key end
-			if ms > 0.25 then stats.overruns = stats.overruns+1 end
+			if ms > STEP+RESERVE then stats.overruns = stats.overruns+1 end
 			if n.live then
 				stats.live = stats.live+ms
 				stats.maxLive = math.max(stats.maxLive or 0,stats.live)

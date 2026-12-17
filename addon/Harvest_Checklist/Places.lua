@@ -888,6 +888,20 @@ local function conOrder(a, b)
 	if a.y ~= b.y then return a.y < b.y end
 	return (a.e or 0) < (b.e or 0)
 end
+-- The tightest bound (conOrder's least) moved to the front, paced: the one the spot test's rounding,
+-- the places' order and G.Region's starting square read, so the same bounds give the same place
+-- whatever order their records came in (live ones fold before the journal's older ones). Nothing
+-- reads the rest's order: a bound rules a square out or not whatever comes before it. A sort of a
+-- guard's thousands of bounds was one unpausable call, 13.6 ms in one step on this PC's saves
+-- (2026-12-17)
+local function tightestFirst(cons, pace)
+	local best = 1
+	for i = 2, #cons do
+		if conOrder(cons[i], cons[best]) then best = i end
+		if pace and i % 256 == 0 then pace() end
+	end
+	cons[1], cons[best] = cons[best], cons[1]
+end
 local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
 -- known: the region an earlier solve found for these bounds' first known.n, kept by the caller
 -- ({ n, x, y, r, shape, uncertain } or { n, none = true, uncertain }): bounds only grow, so the same
@@ -901,20 +915,7 @@ local function solved(bounds, m, yards, pace, moving, known)
 		if pace and i % 256 == 0 then pace() end -- a life of thousands of bounds (a guard's)
 		cons[i] = yards(b)
 	end
-	-- in one order whatever order the records came in (live ones fold before the journal's older
-	-- ones: the same bounds, the same place): the tightest first. A region already known needs only
-	-- its tightest bound first (the spot test's rounding, the places' order); a sort of a guard's
-	-- thousands of bounds was one unpausable call
-	if known and known.n == #bounds then
-		local best = 1
-		for i = 2, #cons do
-			if conOrder(cons[i], cons[best]) then best = i end
-			if pace and i % 256 == 0 then pace() end
-		end
-		cons[1], cons[best] = cons[best], cons[1]
-	else
-		table.sort(cons, conOrder)
-	end
+	tightestFirst(cons, pace)
 	tight = cons[1]
 	if tight and tight.hi < math.huge and not moving then
 		if #cons == 1 then
@@ -986,23 +987,28 @@ local function before(a, b)
 end
 local function apart(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
 local BUCKET = 20 -- yards: the side of the squares T.Places finds a place's neighbours in
--- the most lives of a list seen over times that overlap: a sweep of their first and last
+-- the most lives of a list seen over times that overlap: a sweep of their firsts and lasts, each list
+-- of plain numbers sorted by the game's own order, never a Lua comparison (a sort of a roaming guard's
+-- lives by one ran 1.8 ms unpaused, this PC's saves, 2026-12-17). The k-th last is never before the
+-- k-th first, so the sweep never runs out of lasts; a first at a last's very second counts first,
+-- both seen then
 local function atOnce(lives)
-	local ends = {}
+	local firsts, lasts = {}, {}
 	for _, l in ipairs(lives) do
 		if l.first then
-			ends[#ends + 1] = { t = l.first, d = 1 }
-			ends[#ends + 1] = { t = l.last, d = -1 }
+			firsts[#firsts + 1], lasts[#lasts + 1] = l.first, l.last
 		end
 	end
-	table.sort(ends, function(a, b)
-		if a.t ~= b.t then return a.t < b.t end
-		return a.d > b.d -- one life's start before another's end at the same second: both seen then
-	end)
-	local n, most = 0, 1
-	for _, e in ipairs(ends) do
-		n = n + e.d
-		if n > most then most = n end
+	table.sort(firsts)
+	table.sort(lasts)
+	local i, j, n, most = 1, 1, 0, 1
+	while i <= #firsts do
+		if firsts[i] <= lasts[j] then
+			n, i = n + 1, i + 1
+			if n > most then most = n end
+		else
+			n, j = n - 1, j + 1
+		end
 	end
 	return most
 end
@@ -1246,7 +1252,7 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 			for i,visit in ipairs(visits) do
 				if visit.finite then
 					if i>=first and not state.moving then
-						table.sort(visit.cons,conOrder)
+						tightestFirst(visit.cons,pace)
 						visit.p = Grid.Region(visit.cons,pace)
 						if visit.p then visit.spot = visit.p.r <= T.SPOT+visit.cons[1].e end
 					end

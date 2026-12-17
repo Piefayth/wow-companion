@@ -1,0 +1,4 @@
+# Work that runs past the scheduler's slice and reserve in one frame (input_latency.py --saves --slice),
+# by the function it runs under, two spaces, and what removes it. The list only shrinks.
+Harvest_Checklist/Checkpoint.lua decodeBlock  a block's first read hashes it whole inside a directory's __index, which cannot yield (up to 6.2 ms on this PC's saves, 2026-12-17); removed by verifying every block in the paced read before publication (S:\wc-think\compendium-facts\withdrawn-decision.md, design A), or by letting C verify it (a Zlib block's Adler-32, its address inside the payload)
+WowCompanion_Errands/Errands.lua measure  the Errands watch's OnUpdate resolves every errand through synchronous capability calls (nav.nearest over every service, 3.4 ms every 10 s on this PC's saves, 2026-12-17); removed when a provider's answer is its own scheduled product, pending until made

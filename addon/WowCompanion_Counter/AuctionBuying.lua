@@ -80,10 +80,16 @@ local function catalogueMark()
 	end
 end
 -- an item of a catalogue's that arrived: named (again, in another language: the game's own in place of
--- the packed one), or counted unloadable
-local function arrived(ids)
-	local changed
-	for id, ok in pairs(ids) do
+-- the packed one), or counted unloadable. The arrivals are kept (K.arrived: id -> ok) and taken by the
+-- catalogue's background job, never in the bus's dispatch: a batch of hundreds named at once ran
+-- 0.4 ms in the item clock's OnUpdate, outside every slice (this PC's saves, 2026-12-17)
+K.arrived = K.arrived or {}
+local function takeArrived(stop)
+	local changed, n = false, 0
+	for id, ok in pairs(K.arrived) do
+		n = n + 1
+		if n % 64 == 0 and debugprofilestop() >= stop then break end
+		K.arrived[id] = nil
 		for _, c in ipairs({ cat, K.nxt }) do
 			local it = c.items[id]
 			local name, quality, level = item(id)
@@ -98,10 +104,16 @@ local function arrived(ids)
 			end
 		end
 	end
-	if not changed then return end -- another's item: nothing here changed
-	catalogueMark()
-	sortOrders()
-	X.Lists()
+	if changed then -- else another's items: nothing here changed
+		catalogueMark()
+		sortOrders()
+		X.Lists()
+	end
+	return next(K.arrived) == nil
+end
+local function arrived(ids)
+	for id, ok in pairs(ids) do K.arrived[id] = K.arrived[id] or ok end
+	WC.Background(K.run)
 end
 local function shelfKey(it)
 	return ("%s:%s:%s"):format(tostring(it.class), tostring(it.sub), tostring(it.slot))
@@ -336,10 +348,11 @@ local function sortSome(stop)
 end
 -- the catalogue built behind, then the orders sorted: done when neither is left
 function K.build(stop)
+	if next(K.arrived) and not takeArrived(stop) then return false end
 	local p = K.pending
 	if not p then
 		if K.sorting then sortSome(stop) end
-		return K.sorting == nil and K.pending == nil
+		return K.sorting == nil and K.pending == nil and next(K.arrived) == nil
 	end
 	local c = K.nxt
 	while p.blocks and p.block <= #p.blocks do
