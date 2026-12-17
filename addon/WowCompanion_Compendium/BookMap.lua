@@ -11,6 +11,7 @@ local Map = WC.Kept("WowCompanionCompendium/BookMap")
 Compendium.BookMap = Map
 local host = Map.host
 Map.pinShown = Map.pinShown or {}
+Map.pinHigh = Map.pinHigh or #Map.pinShown
 Map.fogShown = Map.fogShown or 0
 Map.fogLaid = Map.fogLaid or {}
 local function top() return host and host.top() end
@@ -32,21 +33,22 @@ local function pinLookKey(atlas, file, lit, other, locationKind)
 	return (locationKind or "") .. "\1" .. (atlas or "") .. "\1" .. (file or "") .. "\1"
 		.. (lit and "1" or "0") .. (other and "1" or "0")
 end
-local function samePinLook(m, k)
-	return m and m.laid and m.atlas == k.atlas and m.file == k.file
-		and (m.lit and true or false) == (k.lit and true or false)
-		and (m.other and true or false) == (k.other and true or false)
-		and m.locationKind == k.locationKind
-end
 local function makePin(i, hide)
 	local sh = Map.marks:CreateTexture(nil, "ARTWORK", nil, 1)
 	local t = Map.marks:CreateTexture(nil, "ARTWORK", nil, 2)
-	local m = { shown = not hide }
+	local m = {}
 	shadows[i], pins[i], pinMeta[i] = sh, t, m
 	sh:SetPoint("CENTER", t, "CENTER", 1, -1)
 	sh:SetVertexColor(0, 0, 0)
 	sh:SetAlpha(0.6)
-	if hide then sh:Hide(); t:Hide() end
+	if hide then
+		sh:Hide(); t:Hide()
+		if Map.pinPool then
+			sh:SetParent(Map.pinPool); t:SetParent(Map.pinPool)
+			m.pooled = true
+		end
+		Map.pinShown[i] = false
+	end
 	return sh, t, m
 end
 local function applyPinLook(sh, t, m, atlas, file, lit, other, locationKind, size)
@@ -83,11 +85,38 @@ local function applyPinLook(sh, t, m, atlas, file, lit, other, locationKind, siz
 		t:SetAlpha(other and 0.5 or 1)
 	end
 end
-local pinWarm = Map.pinWarm or { key = "map pins", specs = {}, idx = 1 }
+local pinWarm = Map.pinWarm or { key = "map pins", idx = 1 }
 Map.pinWarm = pinWarm
 pinWarm.combat = false
 pinWarm.step = function(stop)
-	if not Map.marks then return true end
+	if not (Map.marks and host and host.isPageVisible()) then return true end
+	if not pinWarm.specs then
+		local have = {}
+		for i = 1, #pins do
+			local m = pinMeta[i]
+			local lk = m and m.key
+			if lk then have[lk] = (have[lk] or 0) + 1 end
+		end
+		local q = {}
+		Store.eachWarmedPlace(function(e, p)
+			if not p.reference and p.spots and #p.spots > 0 then
+				local atlas = entryAtlas(e)
+				local other = p.claimed
+				local lk = pinLookKey(atlas, nil, nil, other, "spot")
+				local n = #p.spots
+				local reuse = have[lk] or 0
+				if reuse >= n then
+					have[lk] = reuse - n
+				else
+					have[lk] = 0
+					for _ = 1, n - reuse do
+						q[#q + 1] = { atlas = atlas, other = other }
+					end
+				end
+			end
+		end)
+		pinWarm.specs, pinWarm.idx = q, 1
+	end
 	local q = pinWarm.specs
 	while pinWarm.idx <= #q do
 		if debugprofilestop() >= stop then return false end
@@ -99,45 +128,19 @@ pinWarm.step = function(stop)
 	return true
 end
 local function schedulePinWarm()
-	if not Map.marks then return end
-	local have = {}
-	for i = 1, #pins do
-		local m = pinMeta[i]
-		local lk = m and m.key
-		if lk then have[lk] = (have[lk] or 0) + 1 end
-	end
-	local q = {}
-	Store.eachWarmedRow(function(row)
-		local p = row.placed
-		if p and not p.reference and p.spots and #p.spots > 0 then
-			local atlas = entryAtlas(row.e)
-			local other = p.claimed
-			local lk = pinLookKey(atlas, nil, nil, other, "spot")
-			local n = #p.spots
-			local reuse = have[lk] or 0
-			if reuse >= n then
-				have[lk] = reuse - n
-			else
-				have[lk] = 0
-				for _ = 1, n - reuse do
-					q[#q + 1] = { atlas = atlas, other = other }
-				end
-			end
-		end
-	end)
-	if #q == 0 then return end
-	pinWarm.specs, pinWarm.idx = q, 1
+	if not (Map.marks and host and host.isPageVisible() and Store.zoneWarmed()) then return end
+	if pinWarm.warmedFor == Store.warmedMap then return end
+	pinWarm.warmedFor, pinWarm.specs, pinWarm.idx = Store.warmedMap, nil, 1
 	WC.Schedule(pinWarm, 3)
 end
+Map.warmPins = schedulePinWarm
 Store.onZoneWarmed("BookMap:pins", schedulePinWarm)
 local function trimPins(n)
-	for i = #Map.pinShown, n + 1, -1 do
-		if Map.pinShown[i] then
-			pins[i]:Hide(); shadows[i]:Hide()
-			if pinMeta[i] then pinMeta[i].shown = false end
-		end
-		Map.pinShown[i] = nil
+	local shown = Map.pinShown
+	for i = Map.pinHigh, n + 1, -1 do
+		if shown[i] then pins[i]:Hide(); shadows[i]:Hide(); shown[i] = false end
 	end
+	if Map.pinHigh > n then Map.pinHigh = n end
 end
 
 local function drawArrow()
@@ -319,53 +322,59 @@ placeMarks = function()
 			local sh, t, pm = shadows[i], pins[i], pinMeta[i]
 			if not t then
 				sh, t, pm = makePin(i)
-			elseif not pm then
-				pm = {}; pinMeta[i] = pm
-			elseif not samePinLook(pm, k) then
-				if not avail then
-					avail = {}
-					for j = i + 1, #pins do
-						local mj = pinMeta[j]
-						local lk = mj and mj.key
-						if lk then
-							local b = avail[lk]
-							if not b then b = {}; avail[lk] = b end
-							b[#b + 1] = j
+				applyPinLook(sh, t, pm, k.atlas, k.file, k.lit, k.other, k.locationKind, size)
+			else
+				if not pm then pm = {}; pinMeta[i] = pm end
+				if not (pm.laid and pm.atlas == k.atlas and pm.file == k.file
+					and pm.lit == k.lit and pm.other == k.other and pm.locationKind == k.locationKind) then
+					if not avail then
+						avail = {}
+						for j = i + 1, #pins do
+							local mj = pinMeta[j]
+							local lk = mj and mj.key
+							if lk then
+								local b = avail[lk]
+								if not b then b = {}; avail[lk] = b end
+								b[#b + 1] = j
+							end
 						end
 					end
-				end
-				local wantKey = pinLookKey(k.atlas, k.file, k.lit, k.other, k.locationKind)
-				local bucket = avail[wantKey]
-				local swapIdx
-				while bucket and #bucket > 0 do
-					local j = bucket[#bucket]
-					bucket[#bucket] = nil
-					if j > i and pinMeta[j] and pinMeta[j].key == wantKey then swapIdx = j; break end
-				end
-				if swapIdx then
-					if swapIdx > #marks and shown[i] then
-						t:Hide(); sh:Hide()
-						pm.shown = false
-						shown[i] = nil
+					local wantKey = pinLookKey(k.atlas, k.file, k.lit, k.other, k.locationKind)
+					local bucket = avail[wantKey]
+					local swapIdx
+					while bucket and #bucket > 0 do
+						local j = bucket[#bucket]
+						bucket[#bucket] = nil
+						if j > i and pinMeta[j] and pinMeta[j].key == wantKey then swapIdx = j; break end
 					end
-					pins[i], pins[swapIdx] = pins[swapIdx], t
-					shadows[i], shadows[swapIdx] = shadows[swapIdx], sh
-					pinMeta[i], pinMeta[swapIdx] = pinMeta[swapIdx], pm
-					shown[i], shown[swapIdx] = shown[swapIdx], shown[i]
-					local oldKey = pm.key
-					if oldKey then
-						local b = avail[oldKey]
-						if not b then b = {}; avail[oldKey] = b end
-						b[#b + 1] = swapIdx
+					if swapIdx then
+						if swapIdx > #marks and shown[i] then
+							t:Hide(); sh:Hide()
+							shown[i] = false
+						end
+						pins[i], pins[swapIdx] = pins[swapIdx], t
+						shadows[i], shadows[swapIdx] = shadows[swapIdx], sh
+						pinMeta[i], pinMeta[swapIdx] = pinMeta[swapIdx], pm
+						shown[i], shown[swapIdx] = shown[swapIdx], shown[i]
+						local oldKey = pm.key
+						if oldKey then
+							local b = avail[oldKey]
+							if not b then b = {}; avail[oldKey] = b end
+							b[#b + 1] = swapIdx
+						end
+					else
+						applyPinLook(sh, t, pm, k.atlas, k.file, k.lit, k.other, k.locationKind, size)
 					end
 					sh, t, pm = shadows[i], pins[i], pinMeta[i]
 				end
-			end
-			if not samePinLook(pm, k) then
-				applyPinLook(sh, t, pm, k.atlas, k.file, k.lit, k.other, k.locationKind, size)
+				if pm.pooled then
+					pm.pooled = nil
+					sh:SetParent(Map.marks); t:SetParent(Map.marks)
+				end
 			end
 		end
 		trimPins(#marks)
+		if #marks > Map.pinHigh then Map.pinHigh = #marks end
 	end
 	local ringX, ringY, ringSize
 	-- only what lies in view (a pin's width round it) is shown: the Map holds every thing of its set
@@ -382,12 +391,8 @@ placeMarks = function()
 		end
 		if shown[i] ~= inView then
 			shown[i] = inView
-			local pm = pinMeta[i]
-			if not pm or pm.shown ~= inView then
-				if pm then pm.shown = inView end
-				pins[i]:SetShown(inView)
-				shadows[i]:SetShown(inView)
-			end
+			pins[i]:SetShown(inView)
+			shadows[i]:SetShown(inView)
 		end
 	end
 	if ringX then
@@ -1310,6 +1315,8 @@ function Map.build(parent, inset)
 	Map.marks:SetAllPoints()
 	-- Strictly above Map.shapes + max shape rank (open = 4) so outlines never paint over stationary pins
 	Map.marks:SetFrameLevel(Map.shapes:GetFrameLevel() + 5)
+	Map.pinPool = CreateFrame("Frame", nil, Map.marks)
+	Map.pinPool:Hide()
 	Map.arrow = Map.marks:CreateTexture(nil, "OVERLAY", nil, 7)
 	if R.Atlas("UI-WorldMapArrow") then Map.arrow:SetAtlas("UI-WorldMapArrow") else Map.arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	Map.arrow:SetSize(ARROW, ARROW)

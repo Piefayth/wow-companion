@@ -1113,6 +1113,7 @@ function UI.bindPage(p)
 		C.Read()
 		nav:Top().reorder = true
 		draw()
+		Map.warmPins()
 		setCircle()
 	end)
 	-- what the Market's reads, the trades and the bags say changes while the page is open (a scan, a

@@ -1427,15 +1427,15 @@ function Store.mount(notify,stage,foreground)
 		local w = W.wait
 		if w and w.place ~= ent then w, W.wait = nil, nil end
 		local minOrder = w and w.lead and (w.lead.order or 99) or 0
-		local firstPending, lead
+		local firstIdx, lead, leadIdx
 		for i = 1, #L.R do
 			local r = L.R[i]
 			if (not r.forPlace or r.forPlace(ent, W)) and r.pending(ent, W) then
-				if not firstPending then firstPending = r end
-				if not lead and (r.order or 99) >= minOrder then lead = r end
+				if not firstIdx then firstIdx = i end
+				if (r.order or 99) >= minOrder then lead, leadIdx = r, i; break end
 			end
 		end
-		if not firstPending then
+		if not firstIdx then
 			W.wait = nil
 			return nil
 		end
@@ -1446,7 +1446,7 @@ function Store.mount(notify,stage,foreground)
 		for k in pairs(W.awaited) do w.places[k] = true end
 		-- Never move backwards in STAGE_ORDER during one wait: once places has
 		-- started, interleaving model rebuilds stay inside the places wait.
-		lead = lead or w.lead or firstPending
+		lead = lead or w.lead or L.R[firstIdx]
 		if w.lead and lead ~= w.lead then w.base = w.high end
 		w.lead = lead
 		local d, t = lead.progress(lead, ent, W)
@@ -1456,7 +1456,7 @@ function Store.mount(notify,stage,foreground)
 		local rem = 1
 		local leadOrder = lead.order or 99
 		local claimsNeed = needsClaims(ent) and not Store.mapsReady() and not Store.claimsFailed()
-		for i = 1, #L.R do
+		for i = (leadIdx or firstIdx) + 1, #L.R do
 			local r = L.R[i]
 			if (r.order or 99) > leadOrder and (not r.forPlace or r.forPlace(ent, W)) then
 				if r.pending(ent, W)
@@ -2213,10 +2213,19 @@ do
 		end
 		Store.zoneWarmListeners[#Store.zoneWarmListeners + 1] = { name = name, fn = fn }
 	end
-	function Store.eachWarmedRow(fn)
+	function Store.zoneWarmed()
 		local d = Store.during
-		if not (d and d.warmed) then return end
-		for _, row in pairs(d.rows) do fn(row) end
+		return d and d.warmed == true or false
+	end
+	function Store.eachWarmedPlace(fn)
+		local map, d = Store.warmedMap, Store.during
+		if not (map and d and d.warmed) then return end
+		for _, e in ipairs(FX.forMap(map) or {}) do
+			if e.maps[map] then
+				local p, pending = resolvePlace(e, map)
+				if p and not pending then fn(e, p) end
+			end
+		end
 	end
 	local function cacheRow(d, e, map, p, x, y)
 		if not x then

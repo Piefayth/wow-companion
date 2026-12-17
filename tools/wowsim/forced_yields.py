@@ -191,7 +191,7 @@ class ForcedYields(unittest.TestCase):
             S.wake()
             untilDone(function() return S.warmedMap == 1451 and S.during and S.during.warmed end)
             local M = WowCompanionCompendium.BookMap
-            if M and M.pinWarm then
+            if M and M.pinWarm and M.pinWarm.specs then
                 untilDone(function() return M.pinWarm.idx > #M.pinWarm.specs end)
             end
         """)
