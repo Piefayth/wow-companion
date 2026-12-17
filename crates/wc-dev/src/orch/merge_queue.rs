@@ -101,10 +101,21 @@ fn run_locked(store: &Store, repo_root: &Path, wc_dev_exe: &Path, push: bool) ->
         return Ok(report);
     }
 
-    // Refuse to fast-forward a dirty main checkout.
+    // Refuse to fast-forward a dirty main checkout, except live uncommitted `board.html` edits
+    // (which `serve.rs` reads directly from disk and which never overlap non-board merges).
     let main_dirty = pool::git(repo_root, &["status", "--porcelain"])?;
-    if !main_dirty.is_empty() {
-        bail!("main checkout has uncommitted changes; commit or stash before running merge-queue");
+    let blocking_dirty: Vec<&str> = main_dirty
+        .lines()
+        .filter(|l| {
+            let path = l.get(3..).unwrap_or(l).trim();
+            !path.is_empty() && path != "crates/wc-dev/src/orch/board.html"
+        })
+        .collect();
+    if !blocking_dirty.is_empty() {
+        bail!(
+            "main checkout has uncommitted changes ({}); commit or stash before running merge-queue",
+            blocking_dirty.join(", ")
+        );
     }
 
     land_batch(store, repo_root, wc_dev_exe, &base_branch, &ready, push, &mut report)?;
