@@ -2,7 +2,7 @@ use super::{
     BINARY, CLI, DEV, LINT, Plan, SETUP, SHIPPING, Scratch, State, TESTS, TIMEOUT, TRAVEL, WORKSPACE, command, inputs,
     plan, suites,
 };
-use crate::{contain, graph::Set, source};
+use crate::{contain, graph::Set, queue, source};
 use anyhow::{Result, ensure};
 use inputs::{Environment, Inputs};
 use rayon::prelude::*;
@@ -375,6 +375,47 @@ fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
     assert_eq!(off["RUSTC_WRAPPER"], "");
     assert!(!off.contains_key("SCCACHE_DIR"));
     assert!(!off.contains_key("CARGO_INCREMENTAL"));
+    Ok(())
+}
+
+#[test]
+fn verify_cargo_commands_take_the_machine_wide_cargo_slot() -> Result<()> {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let ns = format!("wc-dev-verify-cargo-{}", std::process::id());
+    let (held_tx, held_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let ns_holder = ns.clone();
+    let holder = std::thread::spawn(move || {
+        let _slot = queue::enter_cargo_with_env(|k| (k == "WC_DEV_QUEUE").then(|| ns_holder.clone().into())).unwrap();
+        held_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    });
+    held_rx.recv().unwrap();
+
+    let mut env = inputs::environment();
+    env.insert("WC_DEV_QUEUE".into(), ns.clone());
+    env.remove(queue::CARGO_HELD_ENV);
+
+    let (done_tx, done_rx) = mpsc::channel();
+    let waiter = std::thread::spawn(move || -> Result<contain::Stats> {
+        let mut cmd = command("cargo --version", Path::new("python"), false, &env)?;
+        cmd.env_remove(queue::CARGO_HELD_ENV);
+        let stats = contain::run(&mut cmd, Some(10))?;
+        done_tx.send(()).unwrap();
+        Ok(stats)
+    });
+
+    assert!(
+        done_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+        "verify's Cargo call ran while the machine-wide Cargo slot was held"
+    );
+
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+    let stats = waiter.join().unwrap()?;
+    assert_eq!(stats.exit_code, Some(0), "{stats:?}");
     Ok(())
 }
 

@@ -1,9 +1,13 @@
 //! Start suspended, assign the whole tree before user code runs, then measure that job alone.
-use crate::job::{self, check};
+//! Every Cargo execution through wc-dev acquires the machine-wide Cargo slot before spawning.
+use crate::{
+    job::{self, check},
+    queue,
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::BTreeMap,
-    ffi::{OsString, c_void},
+    ffi::{OsStr, OsString, c_void},
     fs,
     mem::size_of,
     os::windows::{
@@ -61,7 +65,7 @@ pub struct Run {
     timeout: Option<u32>,
     #[arg(long, value_name = "DIR")]
     cwd: Option<PathBuf>,
-    #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    #[arg(required = true, trailing_var_arg = true)]
     program: Vec<String>,
 }
 
@@ -85,20 +89,19 @@ impl Run {
         Ok(())
     }
 
-    pub fn set_default_timeout(&mut self, seconds: u32) {
-        self.timeout.get_or_insert(seconds);
-    }
-
-    pub fn execute(self) -> Result<Stats> {
-        self.execute_with_env(&[])
-    }
-
-    pub fn execute_with_env(self, extra_env: &[(&str, &str)]) -> Result<Stats> {
+    pub(crate) fn prepare_queued(&mut self) -> Result<Command> {
         self.validate()?;
-        let mut command = if std::path::Path::new(&self.program[0])
-            .file_stem()
-            .is_some_and(|s| s.eq_ignore_ascii_case("cargo"))
-        {
+        self.timeout.get_or_insert(DEFAULT_TIMEOUT);
+        self.build_command()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn timeout(&self) -> Option<u32> {
+        self.timeout
+    }
+
+    fn build_command(&self) -> Result<Command> {
+        let mut command = if is_cargo_program(OsStr::new(&self.program[0])) {
             cargo_program(&self.program[0], &self.program[1..])?
         } else {
             let mut cmd = Command::new(&self.program[0]);
@@ -108,11 +111,38 @@ impl Run {
         if let Some(dir) = &self.cwd {
             command.current_dir(dir);
         }
-        for &(k, v) in extra_env {
-            command.env(k, v);
-        }
+        Ok(command)
+    }
+
+    pub fn execute(self) -> Result<Stats> {
+        self.validate()?;
+        let mut command = self.build_command()?;
         measure(&mut command, self.mem_gb, self.total_gb, self.timeout)
     }
+
+    pub fn execute_queued(mut self) -> Result<Stats> {
+        let mut command = self.prepare_queued()?;
+        let slot = queue::enter_queue()?;
+        command.env(queue::QUEUE_HELD_ENV, slot.namespace());
+        measure(&mut command, self.mem_gb, self.total_gb, self.timeout)
+    }
+}
+
+fn is_cargo_program(program: &OsStr) -> bool {
+    Path::new(program)
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("cargo"))
+}
+
+fn cmd_env(cmd: &Command, key: &str) -> Option<OsString> {
+    if let Some((_, value)) = cmd.get_envs().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
+        return value.map(OsString::from);
+    }
+    std::env::var_os(key)
+}
+
+pub(crate) fn timeout_millis(timeout: Option<u32>) -> u32 {
+    timeout.map_or(u32::MAX, |s| s.saturating_mul(1000).min(u32::MAX - 1))
 }
 
 pub fn cargo(args: &[String]) -> Result<Command> {
@@ -326,6 +356,13 @@ pub fn run(cmd: &mut Command, timeout: Option<u32>) -> Result<Stats> {
 
 fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: Option<u32>) -> Result<Stats> {
     const SUSPENDED: u32 = 4;
+    let _cargo = if is_cargo_program(cmd.get_program()) {
+        let slot = queue::enter_cargo_with_env(|k| cmd_env(cmd, k))?;
+        cmd.env(queue::CARGO_HELD_ENV, slot.namespace());
+        Some(slot)
+    } else {
+        None
+    };
     let start = Instant::now();
     let owned = job::create(each, total)?;
     let job = owned.as_raw_handle();
@@ -344,7 +381,7 @@ fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: Option
         }
         let status = NtResumeProcess(process);
         ensure!(status >= 0, "resume process: NTSTATUS {status:#x}");
-        let millis = timeout.map_or(u32::MAX, |s| s.saturating_mul(1000).min(u32::MAX - 1));
+        let millis = timeout_millis(timeout);
         let timed_out = match WaitForSingleObject(process, millis) {
             0 => false,
             258 => true,

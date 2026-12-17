@@ -110,9 +110,9 @@ fn ratchet(label: &str, found: &Set, detail: &str) -> Result<bool> {
 enum Command {
     /// Run a program with memory limits and optional timeout. Print job accounting to stderr.
     Run(contain::Run),
-    /// Queue a contained command machine-wide via Global\ mutexes (1 heavy job, or 5 with --light; outermost only).
-    Queue(queue::Queue),
-    /// Run Cargo with two build jobs.
+    /// Queue a contained command machine-wide via Global\ mutexes (up to 5 parallel jobs, 900 s default timeout; outermost only).
+    Queue(contain::Run),
+    /// Run Cargo with two build jobs under the machine-wide Cargo slot.
     Cargo {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -286,8 +286,8 @@ fn run() -> Result<bool> {
             eprintln!("{}", serde_json::to_string(&stats)?);
             stats
         }
-        Command::Queue(queue) => {
-            let stats = queue.execute()?;
+        Command::Queue(run) => {
+            let stats = run.execute_queued()?;
             eprintln!("{}", serde_json::to_string(&stats)?);
             stats
         }
@@ -353,5 +353,42 @@ fn main() -> ExitCode {
             eprintln!("{e:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn queue_cli_drops_light_flag_and_defaults_to_crash_timeout_above_three_minutes() {
+        assert!(
+            Command::try_parse_from(["wc-dev", "queue", "--light", "--", "python", "-I", "-c", "pass"]).is_err(),
+            "--light must be rejected"
+        );
+
+        let Command::Queue(mut run) =
+            Command::try_parse_from(["wc-dev", "queue", "--", "python", "-I", "-c", "pass"]).unwrap()
+        else {
+            panic!("expected Queue command");
+        };
+        let _ = run.prepare_queued().unwrap();
+        assert_eq!(run.timeout(), Some(contain::DEFAULT_TIMEOUT));
+        assert!(
+            run.timeout().unwrap() > 180,
+            "default queue crash timeout must not kill a 3-minute job"
+        );
+        assert_eq!(contain::timeout_millis(run.timeout()), contain::DEFAULT_TIMEOUT * 1000);
+
+        let Command::Queue(mut explicit) =
+            Command::try_parse_from(["wc-dev", "queue", "--timeout", "180", "--", "python", "-I", "-c", "pass"])
+                .unwrap()
+        else {
+            panic!("expected Queue command");
+        };
+        let _ = explicit.prepare_queued().unwrap();
+        assert_eq!(explicit.timeout(), Some(180));
+        assert_eq!(contain::timeout_millis(explicit.timeout()), 180_000);
     }
 }

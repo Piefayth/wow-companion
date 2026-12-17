@@ -1,11 +1,13 @@
-//! Cross-process command queue using Windows `Global\` named mutexes: zero polling, OS-enforced release on crash.
-//! Heavy lane allows 1 job at a time machine-wide (builds, full suites; CLAUDE.md forbids parallel Cargo).
-//! Light lane (`--light`) bounds concurrent quick checks to 5 (policy choice) without waiting behind heavy jobs.
-//! Queue admission is outermost: both lanes export `WC_DEV_QUEUE_HELD` and refuse any nested queue before waiting.
-use crate::contain::{self, Run, Stats};
+//! Cross-process slot locks using Windows `Global\` named mutexes: zero polling, OS-enforced release on crash.
+//! Two disjoint lock classes with strict acyclic order `queue -> cargo`:
+//! - Queue slots (`QUEUE_SLOTS` concurrent jobs machine-wide, `Global\<ns>-slot-<0..N-1>`).
+//! - Cargo slot (1 Cargo invocation at a time machine-wide, `Global\<ns>-cargo-0`).
+//! Queue admission exports `WC_DEV_QUEUE_HELD` and refuses nested `wc-dev queue` or entering while
+//! `WC_DEV_CARGO_HELD` is set. Cargo admission exports `WC_DEV_CARGO_HELD` and refuses nested Cargo.
+//! Thus the Cargo slot is never held while waiting for a queue slot (no deadlock).
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    ffi::c_void,
+    ffi::{OsString, c_void},
     io,
     marker::PhantomData,
     mem::size_of,
@@ -13,10 +15,14 @@ use std::{
     ptr::null_mut,
 };
 
-const HEAVY_SLOTS: usize = 1;
-// Policy bound for concurrent quick checks alongside the single heavy slot.
-const LIGHT_SLOTS: usize = 5;
-const LIGHT_TIMEOUT: u32 = 120;
+// 5 concurrent queued jobs: measured 2026-12-15 with 3 slots busy, the swarm running, and the game open
+// (24 logical CPUs at 35% busy, 10.3 of 32 GiB free, 13 jobs waiting 1-4 minutes; tests are mostly
+// single-threaded, and each job runs below normal priority under wc-dev's memory caps).
+pub const QUEUE_SLOTS: usize = 5;
+// CLAUDE.md forbids parallel Cargo invocations machine-wide.
+const CARGO_SLOTS: usize = 1;
+pub const QUEUE_HELD_ENV: &str = "WC_DEV_QUEUE_HELD";
+pub const CARGO_HELD_ENV: &str = "WC_DEV_CARGO_HELD";
 const WAIT_ABANDONED_0: u32 = 0x80;
 const INFINITE: u32 = u32::MAX;
 const SDDL_REVISION_1: u32 = 1;
@@ -53,15 +59,6 @@ unsafe extern "system" {
     fn WaitForMultipleObjects(count: u32, handles: *const RawHandle, wait_all: i32, milliseconds: u32) -> u32;
     fn ReleaseMutex(mutex: RawHandle) -> i32;
     fn LocalFree(mem: *mut c_void) -> *mut c_void;
-}
-
-#[derive(clap::Args)]
-pub struct Queue {
-    /// Run in the light lane (quick checks, up to 5 concurrent, 120 s default timeout).
-    #[arg(long)]
-    light: bool,
-    #[command(flatten)]
-    run: Run,
 }
 
 struct SecurityDescriptor(*mut c_void);
@@ -103,10 +100,17 @@ impl Drop for SecurityDescriptor {
     }
 }
 
-struct Slot {
+pub struct Slot {
     handle: OwnedHandle,
+    namespace: String,
     // Win32 mutexes have thread affinity: ReleaseMutex must run on the acquiring thread.
     _unsend: PhantomData<*mut ()>,
+}
+
+impl Slot {
+    pub fn namespace(&self) -> &str {
+        &self.namespace
+    }
 }
 
 impl Drop for Slot {
@@ -118,11 +122,12 @@ impl Drop for Slot {
     }
 }
 
-fn namespace() -> Result<String> {
-    let ns = match std::env::var("WC_DEV_QUEUE") {
-        Ok(v) => v,
-        Err(std::env::VarError::NotPresent) => "wc-dev-queue".into(),
-        Err(std::env::VarError::NotUnicode(_)) => bail!("WC_DEV_QUEUE is not valid Unicode"),
+fn namespace_from(env: &impl Fn(&str) -> Option<OsString>) -> Result<String> {
+    let ns = match env("WC_DEV_QUEUE") {
+        Some(v) => v
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("WC_DEV_QUEUE is not valid Unicode"))?,
+        None => "wc-dev-queue".into(),
     };
     ensure!(
         !ns.is_empty() && !ns.contains(['\\', '\0']),
@@ -131,24 +136,24 @@ fn namespace() -> Result<String> {
     Ok(ns)
 }
 
-fn mutex_name(namespace: &str, lane: &str, index: usize) -> Vec<u16> {
-    format!("Global\\{namespace}-{lane}-{index}")
+fn mutex_name(namespace: &str, kind: &str, index: usize) -> Vec<u16> {
+    format!("Global\\{namespace}-{kind}-{index}")
         .encode_utf16()
         .chain([0])
         .collect()
 }
 
-fn acquire(namespace: &str, lane: &str, slots: usize) -> Result<Slot> {
+fn acquire(namespace: &str, kind: &str, slots: usize) -> Result<Slot> {
     let sd = SecurityDescriptor::new(MUTEX_SDDL)?;
     let sa = sd.attributes();
     let mut handles = Vec::with_capacity(slots);
     for i in 0..slots {
-        let name = mutex_name(namespace, lane, i);
+        let name = mutex_name(namespace, kind, i);
         // SAFETY: sa points to a valid security descriptor and name is NUL-terminated;
         // non-null return is a newly owned kernel handle.
         let raw = unsafe { CreateMutexExW(&sa, name.as_ptr(), 0, SYNCHRONIZE) };
         if raw.is_null() {
-            return Err(io::Error::last_os_error()).with_context(|| format!("create queue mutex {lane}-{i}"));
+            return Err(io::Error::last_os_error()).with_context(|| format!("create queue mutex {kind}-{i}"));
         }
         handles.push(unsafe { OwnedHandle::from_raw_handle(raw) });
     }
@@ -167,30 +172,41 @@ fn acquire(namespace: &str, lane: &str, slots: usize) -> Result<Slot> {
     drop(handles);
     Ok(Slot {
         handle,
+        namespace: namespace.to_owned(),
         _unsend: PhantomData,
     })
 }
 
-impl Queue {
-    pub fn execute(mut self) -> Result<Stats> {
-        self.run.validate()?;
-        if let Some(held) = std::env::var_os("WC_DEV_QUEUE_HELD").filter(|v| !v.is_empty()) {
-            bail!(
-                "already inside wc-dev queue ({}); nesting is refused — run the inner command directly (or via wc-dev run, cargo, or verify)",
-                held.to_string_lossy()
-            );
-        }
-        let ns = namespace()?;
-        let (lane, slots, default_timeout) = if self.light {
-            ("light", LIGHT_SLOTS, LIGHT_TIMEOUT)
-        } else {
-            ("heavy", HEAVY_SLOTS, contain::DEFAULT_TIMEOUT)
-        };
-        let tag = format!("{ns}:{lane}");
-        self.run.set_default_timeout(default_timeout);
-        let _slot = acquire(&ns, lane, slots)?;
-        self.run.execute_with_env(&[("WC_DEV_QUEUE_HELD", &tag)])
+pub fn enter_queue() -> Result<Slot> {
+    enter_queue_with_env(|k| std::env::var_os(k))
+}
+
+fn enter_queue_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Slot> {
+    if let Some(held) = env(QUEUE_HELD_ENV).filter(|v| !v.is_empty()) {
+        bail!(
+            "already inside wc-dev queue ({}); nesting is refused — run the inner command directly (or via wc-dev run, cargo, or verify)",
+            held.to_string_lossy()
+        );
     }
+    if let Some(held) = env(CARGO_HELD_ENV).filter(|v| !v.is_empty()) {
+        bail!(
+            "already inside a Cargo invocation ({}); waiting for wc-dev queue while holding the Cargo slot would deadlock",
+            held.to_string_lossy()
+        );
+    }
+    let ns = namespace_from(&env)?;
+    acquire(&ns, "slot", QUEUE_SLOTS)
+}
+
+pub fn enter_cargo_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Slot> {
+    if let Some(held) = env(CARGO_HELD_ENV).filter(|v| !v.is_empty()) {
+        bail!(
+            "already inside a Cargo invocation ({}); nesting Cargo is refused because the machine-wide Cargo slot is non-reentrant",
+            held.to_string_lossy()
+        );
+    }
+    let ns = namespace_from(&env)?;
+    acquire(&ns, "cargo", CARGO_SLOTS)
 }
 
 #[cfg(test)]
@@ -395,15 +411,15 @@ mod tests {
     #[test]
     fn acquire_uses_global_namespace_with_medium_synchronize_only_effective_access() {
         let ns = format!("wc-dev-unit-{}-global", std::process::id());
-        let slot = acquire(&ns, "heavy", 1).unwrap();
+        let slot = acquire(&ns, "cargo", CARGO_SLOTS).unwrap();
         assert_eq!(
             granted_access_of(slot.handle.as_raw_handle()),
             SYNCHRONIZE,
             "acquire must request only SYNCHRONIZE"
         );
 
-        let global_name = win::wide(&format!("Global\\{ns}-heavy-0"));
-        let local_name = win::wide(&format!("Local\\{ns}-heavy-0"));
+        let global_name = win::wide(&format!("Global\\{ns}-cargo-0"));
+        let local_name = win::wide(&format!("Local\\{ns}-cargo-0"));
         assert!(win::open_mutex(SYNCHRONIZE, &local_name).is_none(), "Local mutex should not exist");
 
         // Owner at Low integrity must be denied WRITE_DAC by the Medium mandatory label.
@@ -510,5 +526,71 @@ mod tests {
         waiter.join().unwrap();
         assert_eq!(win::wait_single(kept.as_raw_handle(), 0), win::WAIT_OBJECT_0);
         assert_ne!(unsafe { ReleaseMutex(kept.as_raw_handle()) }, 0);
+    }
+
+    #[test]
+    fn lock_order_enforces_queue_to_cargo_and_refuses_cycles_before_waiting() {
+        let ns = format!("wc-dev-unit-{}-order", std::process::id());
+        let env_map = |pairs: &[(&str, &str)]| {
+            let map: std::collections::HashMap<String, OsString> = pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), OsString::from(v)))
+                .collect();
+            move |k: &str| map.get(k).cloned()
+        };
+
+        // Hold all QUEUE_SLOTS and the single Cargo slot on background threads so any attempt
+        // that waited instead of refusing up-front would block.
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let mut holders = Vec::new();
+        for kind in (0..QUEUE_SLOTS).map(|_| ("slot", QUEUE_SLOTS)).chain([("cargo", CARGO_SLOTS)]) {
+            let ns_clone = ns.clone();
+            let ready = ready_tx.clone();
+            let (stop_tx, stop_rx) = mpsc::channel();
+            done_tx.send(stop_tx).unwrap();
+            holders.push(std::thread::spawn(move || {
+                let _slot = acquire(&ns_clone, kind.0, kind.1).unwrap();
+                ready.send(()).unwrap();
+                stop_rx.recv().unwrap();
+            }));
+        }
+        for _ in 0..=QUEUE_SLOTS {
+            ready_rx.recv().unwrap();
+        }
+
+        // queue -> queue is refused before waiting.
+        let err = enter_queue_with_env(env_map(&[("WC_DEV_QUEUE", &ns), (QUEUE_HELD_ENV, &ns)]))
+            .err()
+            .expect("nested queue must fail")
+            .to_string();
+        assert!(err.contains("already inside wc-dev queue"), "{err}");
+
+        // cargo -> queue is refused before waiting (proves Cargo slot is never held while waiting for queue).
+        let err = enter_queue_with_env(env_map(&[("WC_DEV_QUEUE", &ns), (CARGO_HELD_ENV, &ns)]))
+            .err()
+            .expect("cargo -> queue must fail")
+            .to_string();
+        assert!(err.contains("holding the Cargo slot would deadlock"), "{err}");
+
+        // cargo -> cargo is refused before waiting.
+        let err = enter_cargo_with_env(env_map(&[("WC_DEV_QUEUE", &ns), (CARGO_HELD_ENV, &ns)]))
+            .err()
+            .expect("nested cargo must fail")
+            .to_string();
+        assert!(err.contains("already inside a Cargo invocation"), "{err}");
+
+        while let Ok(stop) = done_rx.try_recv() {
+            stop.send(()).unwrap();
+        }
+        for h in holders {
+            h.join().unwrap();
+        }
+
+        // queue -> cargo is the allowed lock order.
+        let q = enter_queue_with_env(env_map(&[("WC_DEV_QUEUE", &ns)])).unwrap();
+        let c = enter_cargo_with_env(env_map(&[("WC_DEV_QUEUE", &ns), (QUEUE_HELD_ENV, q.namespace())])).unwrap();
+        assert_eq!(q.namespace(), ns);
+        assert_eq!(c.namespace(), ns);
     }
 }
