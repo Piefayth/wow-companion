@@ -404,32 +404,24 @@ C_QuestLine = {
 	GetAvailableQuestLines = function() return {} end,
 }
 
-TooltipDataProcessor = {
-	_postCalls = {},
-	_preCalls = {},
-	_linePreCalls = {},
-	_linePostCalls = {},
-	AddTooltipPostCall = function(dataType, fn)
-		TooltipDataProcessor._postCalls[dataType] = TooltipDataProcessor._postCalls[dataType] or {}
-		local list = TooltipDataProcessor._postCalls[dataType]
-		list[#list + 1] = fn
-	end,
-	AddTooltipPreCall = function(dataType, fn)
-		TooltipDataProcessor._preCalls[dataType] = TooltipDataProcessor._preCalls[dataType] or {}
-		local list = TooltipDataProcessor._preCalls[dataType]
-		list[#list + 1] = fn
-	end,
-	AddLinePreCall = function(lineType, fn)
-		TooltipDataProcessor._linePreCalls[lineType] = TooltipDataProcessor._linePreCalls[lineType] or {}
-		local list = TooltipDataProcessor._linePreCalls[lineType]
-		list[#list + 1] = fn
-	end,
-	AddLinePostCall = function(lineType, fn)
-		TooltipDataProcessor._linePostCalls[lineType] = TooltipDataProcessor._linePostCalls[lineType] or {}
-		local list = TooltipDataProcessor._linePostCalls[lineType]
-		list[#list + 1] = fn
-	end,
-}
+-- Blizzard keeps the calls in file-local tables (TooltipDataHandler.lua AddCall), out of reach
+do
+	local calls = { pre = {}, post = {}, linePre = {}, linePost = {} }
+	local function add(kind)
+		return function(key, fn)
+			calls[kind][key] = calls[kind][key] or {}
+			local list = calls[kind][key]
+			list[#list + 1] = fn
+		end
+	end
+	TooltipDataProcessor = {
+		AllTypes = "ALL",
+		AddTooltipPreCall = add("pre"),
+		AddTooltipPostCall = add("post"),
+		AddLinePreCall = add("linePre"),
+		AddLinePostCall = add("linePost"),
+	}
+end
 
 C_AddOns = {
 	SaveAddOns = function() return true end,
@@ -1794,6 +1786,8 @@ C_CreatureInfo = {
 C_Minimap = {
 	GetNumTrackingTypes = function() return 0 end,
 	GetTrackingInfo = function() return nil end,
+	-- the minimap's radius in yards, as the client sets it (SIM_MINIMAP_RADIUS; none until set)
+	GetViewRadius = function() return SIM_MINIMAP_RADIUS end,
 }
 C_PlayerInfo = {
 	CanUseItem = function() return true end,
@@ -1990,11 +1984,16 @@ do
 			end
 			if template:find("GamepadBaseDialogTemplate", 1, true) then
 				local fg = origCF("Frame", nil, f)
-				fg:SetAllPoints(f)
+				-- anchored to the window's NineSlice, as FrameGlowMixin does (S: FocusEffects.lua)
+				fg:SetAllPoints(f.NineSlice or f)
 				fg:SetFrameLevel(math.max(0, f:GetFrameLevel() - 1))
 				fg.GlowTexture = fg:CreateTexture(nil, "BACKGROUND")
 				fg:Hide()
 				f.FrameGlow = fg
+				-- the template's own handlers tell the controls manager in the caller's context
+				-- (S: BaseDialog.lua GamepadBaseDialogMixin), as the native client's do
+				f:HookScript("OnShow", function(self) GamepadMode.FrameControlsManager:FrameShown(self) end)
+				f:HookScript("OnHide", function(self) GamepadMode.FrameControlsManager:FrameHidden(self) end)
 			elseif template:find("InputIconTextureFrameTemplate", 1, true) then
 				function f:SetInputKey(key) self.mappedButtonKey = key end
 				function f:SetIsHoldAction(on) self.isHoldAction = on end

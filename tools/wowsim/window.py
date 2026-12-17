@@ -774,21 +774,16 @@ local function makeHandle(frame)
 			BINDINGS[frame][key] = { btn = btn, seq = BIND_SEQ }
 		end,
 		GetParent = function() return frame.parent and makeHandle(frame.parent) or nil end,
-		Hide = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Hide() SECURE_EXEC = prev end,
-		Show = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Show() SECURE_EXEC = prev end,
+		Hide = function() SIM_SECURE(frame.Hide, frame) end,
+		Show = function() SIM_SECURE(frame.Show, frame) end,
 		SetAttribute = function(_, k, v)
 			frame.attrs[k] = v
-			local prev = SECURE_EXEC
-			SECURE_EXEC = false
-			TRIGGER(frame, "OnAttributeChanged", k, v)
-			SECURE_EXEC = prev
+			SIM_INSECURE(TRIGGER, frame, "OnAttributeChanged", k, v)
 		end,
 	}
 end
 local function runSnippet(frame, code, extra)
 	if not code or code == "" then return end
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
 	local env = {
 		self = makeHandle(frame),
 		PlayerInCombat = function() return LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] == true end,
@@ -797,8 +792,7 @@ local function runSnippet(frame, code, extra)
 	if extra then for k, v in pairs(extra) do env[k] = v end end
 	local fn = assert(loadstring(code, "secure-snippet"))
 	setfenv(fn, env)
-	local ok, err = pcall(fn)
-	SECURE_EXEC = prev
+	local ok, err = pcall(SIM_SECURE, fn)
 	if not ok then error("Secure snippet failed: " .. tostring(err), 2) end
 end
 function SecureHandlerSetFrameRef(frame, label, target)
@@ -904,12 +898,12 @@ function FrameCreated(f, template)
 	if template and template:find("GamepadBaseDialogTemplate") then
 		f:HookScript("OnShow", function(self)
 			if not MOUSE and not GamepadMode.FrameControlsManager._bypassBaseDialog then
-				local prev = SECURE_EXEC SECURE_EXEC = true GamepadMode.FrameControlsManager:FrameShown(self) SECURE_EXEC = prev
+				GamepadMode.FrameControlsManager:FrameShown(self)
 			end
 		end)
 		f:HookScript("OnHide", function(self)
 			if not self:IsShown() and not MOUSE then
-				local prev = SECURE_EXEC SECURE_EXEC = true GamepadMode.FrameControlsManager:FrameHidden(self) SECURE_EXEC = prev
+				GamepadMode.FrameControlsManager:FrameHidden(self)
 			end
 		end)
 	end
@@ -930,20 +924,19 @@ end
 GamepadMode = {
 	FrameControlsManager = {
 		isUIFocused = false, focusedFrame = nil, shownFrames = {},
+		-- the game's own focus switch, secure (the controller's input or the manager's secure call)
 		_focus = function(self, f)
-			local prev = SECURE_EXEC SECURE_EXEC = true
-			if self.focusedFrame and self.focusedFrame ~= f and self.focusedFrame.FrameGlow then self.focusedFrame.FrameGlow:Hide() end
-			self.isUIFocused, self.focusedFrame = f ~= nil, f
-			if f and f.FrameGlow then f.FrameGlow:Show() end
-			SECURE_EXEC = prev
+			SIM_SECURE(function()
+				if self.focusedFrame and self.focusedFrame ~= f and self.focusedFrame.FrameGlow then self.focusedFrame.FrameGlow:Hide() end
+				self.isUIFocused, self.focusedFrame = f ~= nil, f
+				if f and f.FrameGlow then f.FrameGlow:Show() end
+			end, self)
 			EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 		end,
 		FrameHidden = function(self, f)
 			for i = #self.shownFrames, 1, -1 do if self.shownFrames[i] == f then table.remove(self.shownFrames, i) end end
 			if self.focusedFrame == f then
-				local prev = SECURE_EXEC SECURE_EXEC = true
-				if f.FrameGlow then f.FrameGlow:Hide() end
-				SECURE_EXEC = prev
+				if f.FrameGlow then SIM_SECURE(f.FrameGlow.Hide, f.FrameGlow) end
 				if #self.shownFrames > 0 and self.isUIFocused then self:_focus(self.shownFrames[1])
 				else self.focusedFrame, self.isUIFocused = nil, false EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus") end
 			elseif #self.shownFrames == 0 then
@@ -1019,9 +1012,7 @@ end
 function END_FOCUS(w)
 	local m = GamepadMode.FrameControlsManager
 	m.isUIFocused, m.focusedFrame = false, nil
-	local prev = SECURE_EXEC SECURE_EXEC = true
-	if w and w.FrameGlow then w.FrameGlow:Hide() end
-	SECURE_EXEC = prev
+	if w and w.FrameGlow then SIM_SECURE(w.FrameGlow.Hide, w.FrameGlow) end
 	EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 end
 function SWITCH_TO_MOUSE_REAL()

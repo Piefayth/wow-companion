@@ -404,15 +404,6 @@ function CreateFrame(kind,name,parent,template)
     if template then attach(f,template) end
     if template=="MinimalSliderWithSteppersTemplate" then slider(f) end
     if template=="Metal2DropdownWithSteppersAndLabelTemplate" then dropdown(f) end
-    if template and template:find("GamepadBaseDialogTemplate",1,true) then
-        f.FrameGlow=CreateFrame("Frame",nil,f)
-        f.FrameGlow:SetFrameLevel(math.max(0,f:GetFrameLevel()-1))
-        f.FrameGlow:SetAllPoints()
-        -- the template's own secure handlers tell the controls manager (S: BaseDialog.lua
-        -- GamepadBaseDialogMixin; M 2026-11-26: focused mid-fight from a secure show)
-        f:HookScript("OnShow",function(self) SIM_SECURE(GamepadMode.FrameControlsManager.FrameShown,GamepadMode.FrameControlsManager,self) end)
-        f:HookScript("OnHide",function(self) SIM_SECURE(GamepadMode.FrameControlsManager.FrameHidden,GamepadMode.FrameControlsManager,self) end)
-    end
     if template and template:find("ButtonFrameTemplate",1,true) then
         f.NineSlice=CreateFrame("Frame",nil,f)
         f.NineSlice:SetAllPoints()
@@ -422,6 +413,19 @@ function CreateFrame(kind,name,parent,template)
         f.TitleContainer=CreateFrame("Frame",nil,f)
         f.CloseButton=CreateFrame("Button",nil,f)
         f.Bg=f:CreateTexture(nil,"BACKGROUND",nil,-6)
+    end
+    if template and template:find("GamepadBaseDialogTemplate",1,true) then
+        f.FrameGlow=CreateFrame("Frame",nil,f)
+        f.FrameGlow:SetFrameLevel(math.max(0,f:GetFrameLevel()-1))
+        -- anchored to the window's NineSlice, as FrameGlowMixin does (S: FocusEffects.lua)
+        local container=f.NineSlice or f
+        f.FrameGlow:SetPoint("TOPLEFT",container,"TOPLEFT")
+        f.FrameGlow:SetPoint("BOTTOMRIGHT",container,"BOTTOMRIGHT")
+        -- the template's own handlers tell the controls manager, in the context of whoever showed
+        -- or hid the window (S: BaseDialog.lua GamepadBaseDialogMixin): a secure show keeps the
+        -- focus mid-fight (M 2026-11-26), our insecure code calling the manager in one is refused
+        f:HookScript("OnShow",function(self) GamepadMode.FrameControlsManager:FrameShown(self) end)
+        f:HookScript("OnHide",function(self) GamepadMode.FrameControlsManager:FrameHidden(self) end)
     end
     return f
 end

@@ -230,7 +230,7 @@ class Stability(unittest.TestCase):
             local panel = WC.Kept("Panels/Panel")
             assert(panel.ui.panel:IsVisible() and panel.built.hasLive)
             Minimap:SetSize(160,160)
-            SIM_SECURE(rawset, C_Minimap, "GetViewRadius", function() return 140 end) -- the game's, stood in for
+            SIM_MINIMAP_RADIUS = 140
             local route = WCPins.Route
             local calls = 0
             WCPins.Route = function(...) calls=calls+1 return route(...) end
@@ -291,7 +291,7 @@ class Stability(unittest.TestCase):
     def retired_pins(self):
         self.run_lua("""
             Minimap:SetSize(160,160)
-            SIM_SECURE(rawset, C_Minimap, "GetViewRadius", function() return 140 end) -- the game's, stood in for
+            SIM_MINIMAP_RADIUS = 140
             function WorldMapFrame:GetCanvas() return self.ScrollContainer end
             function WorldMapFrame:GetMapID() return 1454 end
             local k = WC.Kept("Pins")

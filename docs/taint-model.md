@@ -83,6 +83,11 @@ another addon's source; **R** = reported (wiki, another addon's notes), not meas
 
 ## Still open
 
+- **Our slash command in `SlashCmdList`** (`/wc`): every addon's lives there, and Blizzard walks
+  the table as it builds its command hash (S: ChatFrameUtil.lua `ImportListToHash`). Whether that
+  walk then runs as ours, and what it could reach, is unmeasured; the simulators list the entry
+  (crates/wowsim-core/tests/taint_known.txt) only so a new write stands out.
+
 - **File-local caches in Blizzard's gamepad mixins** (`castingAnimData`,
   ActionBarButton.lua:134 and :204; `SpellInfoCache`, :644) are invisible to the audit,
   which walks only what globals reach. Our buttons no longer touch that code.

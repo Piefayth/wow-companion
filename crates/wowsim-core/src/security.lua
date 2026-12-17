@@ -28,22 +28,29 @@ local function fighting() return InCombatLockdown() and insecure() end
 local function restricted()
 	return insecure() and C_RestrictedActions.IsAddOnRestrictionActive(Enum.AddOnRestrictionType.Combat)
 end
--- Run Blizzard's side as secure code. What it writes into the Blizzard table it runs on (its first
--- argument: the object of a method, the table a hook is set in) is Blizzard's, as the game keeps a
--- writer per value (taint model, mechanism 1); `refresh` is the taint snapshot's (`arm`).
-local refresh
+-- Run Blizzard's side as secure code. The keys it writes into the Blizzard table it runs on (its
+-- first argument: the object of a method) are Blizzard's; every other key keeps its writer, as the
+-- game keeps a writer per value (taint model, mechanism 1). `watch` is the taint snapshot's (`arm`):
+-- the table's entries before the call, to tell after it which keys the call wrote.
+local watch
 -- before `arm`, a hook is set as any write
 function SIM_HOOK(t, k, v) rawset(t, k, v) end
-local function finish(was, on, ok, ...)
+local function finish(was, on, before, ok, ...)
 	SECURE_EXEC = was
-	if refresh and not was then refresh(on) end
+	if before then before(on) end
 	if not ok then error((...), 0) end
 	return ...
 end
 function SIM_SECURE(fn, on, ...)
 	local was = SECURE_EXEC
 	SECURE_EXEC = true
-	return finish(was, on, pcall(fn, on, ...))
+	return finish(was, on, not was and watch and watch(on), pcall(fn, on, ...))
+end
+-- run an addon's handler from Blizzard's side, insecure as the game runs it (a frame's own script)
+function SIM_INSECURE(fn, ...)
+	local was = SECURE_EXEC
+	SECURE_EXEC = false
+	return finish(was, nil, nil, pcall(fn, ...))
 end
 
 SIM_REFUSED = {}
@@ -355,12 +362,20 @@ local function arm(engine)
 		local base = t == _G and roots or snaps[t]
 		if base then base[k] = v end
 	end
-	function refresh(t)
+	-- the table's entries now; the returned function marks the keys changed since as Blizzard's
+	function watch(t)
 		local base = snaps[t]
 		if not base then return end
-		-- the entries only: a value it now holds (an addon's frame) keeps its own writer
-		for k in next, base do base[k] = rawget(t, k) end
-		for k, v in next, t do base[k] = v end
+		local before = {}
+		for k, v in next, t do before[k] = v end
+		return function()
+			for k, v in next, t do
+				if before[k] ~= v then base[k] = v end
+			end
+			for k in next, before do
+				if rawget(t, k) == nil then base[k] = nil end
+			end
+		end
 	end
 	function issecurevariable(t, k)
 		if k == nil then t, k = _G, t end
