@@ -163,16 +163,18 @@ local function addPin(layers, p, e, atlas, lit, other)
 end
 Layers.addPin = addPin
 
--- The panel and Book share the same marks and layers.
+function Layers.subjectOf(sub)
+	return sub and not (sub.placed and sub.placed.reference) and sub.e and keyOf(sub.e) .. ":" .. sub.map or nil
+end
+
+-- The panel and Book share the same marks and layers. Callers own their asker's subject via Store.asking.
 function Layers.placeLayers(sub, layers, asker, heat)
 	local placed = sub.placed
 	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.waiting, layers.placed = {}, nil, nil, nil, nil, nil, nil
 	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
 	layers.reference = placed and placed.reference or nil
-	layers.thing = not layers.reference and sub.e and keyOf(sub.e) .. ":" .. sub.map or nil
-	if asker == "map" then Store.asking(asker, layers.thing) end
+	layers.thing = Layers.subjectOf(sub)
 	if layers.reference then
-		layers.thing = nil
 		for _, p in ipairs(placed.spots) do addPin(layers, p, nil, nil, true, true) end
 		return
 	end

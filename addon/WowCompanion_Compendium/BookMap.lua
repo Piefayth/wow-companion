@@ -880,6 +880,7 @@ local function drawMap(sub)
 			for _, p in ipairs(it.placed.spots) do Layers.addPin(E, p, it.e, entryAtlas(it.e), nil, it.placed.claimed) end
 		end
 	end
+	Store.asking("map", Layers.subjectOf(sub))
 	Layers.placeLayers(sub, E, "map", Map.heat)
 	for i = #E.marks, E.pinCount + 1, -1 do E.marks[i], E.laid = nil, nil end
 	if E.laid ~= E.marks then E.pinRevision = (E.pinRevision or 0) + 1 end

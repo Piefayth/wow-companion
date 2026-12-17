@@ -636,19 +636,6 @@ function Store.retainProduct(asker,key,value)
 	o.products[key] = value
 end
 local claimRev = Store.claimRev
-local claimIds, nextClaimId = setmetatable({}, { __mode = "k" }), 0
-local function claimTag(e)
-	if e.rawClaim then return 0 end
-	local c = e.claims
-	if not c then return 0 end
-	local id = claimIds[c]
-	if not id then
-		nextClaimId = nextClaimId + 1
-		id = nextClaimId
-		claimIds[c] = id
-	end
-	return id
-end
 local function claimVersion(e)
 	return claimRev[keyOf(e)] or 0
 end
@@ -659,11 +646,11 @@ local function enqueue(e,map,key,asker,kind)
 	local j = Store.want(asker,slot,tier,function()
 		local m = C.Map(map)
 		if not m then return end
-		local gen,n,cRev,tag = C.Claims.Generation(),e.positionRev,claimVersion(e),claimTag(e)
+		local gen,n,cRev = C.Claims.Generation(),e.positionRev,claimVersion(e)
 		if kind == "claim" or kind == "habitat" then
 			local publish = atOnce[kind].make(e,map,m,pace)
 			return function()
-				if gen == C.Claims.Generation() and n == e.positionRev and cRev == claimVersion(e) and tag == claimTag(e) then publish() end
+				if gen == C.Claims.Generation() and n == e.positionRev and cRev == claimVersion(e) then publish() end
 				Store.dirty("place",keyOf(e))
 			end
 		end
@@ -823,6 +810,7 @@ do
 		if pause and (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id) ~= raw then return end
 		if previous and subscriptions[previous.entry] ~= previous then return end
 		local existing = (kind == "npc" and catalogue.npcs or catalogue.objects)[id]
+		local oldRaw = existing and existing.rawClaim
 		local e = join(kind, id, view)
 		e.rawClaim = raw
 		local old = subscriptions[e]
@@ -848,7 +836,7 @@ do
 		elseif sub and not old then C.LoadLog.pendingClaimZones = C.LoadLog.pendingClaimZones + 1; Store.claimsMarked=false end
 		subscriptions[e] = sub
 		if previous or deps or view~=raw then FX.projectMaps(e) end
-		if previous or (existing and existing.rawClaim ~= raw) then
+		if previous or (oldRaw and oldRaw ~= raw) then
 			local k = keyOf(e)
 			claimRev[k] = (claimRev[k] or 0) + 1
 		end
@@ -991,7 +979,7 @@ local function makeHabitat(e, map, m, pace)
 end
 local function freshClaim(rec, e)
 	return rec.facts == C.Facts() and rec.gen == C.Claims.Generation()
-		and rec.rev == e.positionRev and rec.claimRev == claimVersion(e) and rec.tag == claimTag(e)
+		and rec.rev == e.positionRev and rec.claimRev == claimVersion(e)
 end
 atOnce = {
 	packed = {
@@ -1033,10 +1021,10 @@ atOnce = {
 		end,
 		make = function(e, map, m, pace)
 			local place = makeWindows(e, map, m, pace)
-			local facts, gen, rev, cRev, tag = C.Facts(), C.Claims.Generation(), e.positionRev, claimVersion(e), claimTag(e)
+			local facts, gen, rev, cRev = C.Facts(), C.Claims.Generation(), e.positionRev, claimVersion(e)
 			local key = "claim:" .. keyOf(e) .. ":" .. map
 			return function()
-				local rec = { facts = facts, gen = gen, rev = rev, claimRev = cRev, tag = tag, value = place or false }
+				local rec = { facts = facts, gen = gen, rev = rev, claimRev = cRev, value = place or false }
 				answers[key] = rec
 				return rec
 			end
@@ -1050,11 +1038,11 @@ atOnce = {
 		end,
 		make = function(e, map, m, pace)
 			local ans, geom = makeHabitat(e, map, m, pace)
-			local facts, gen, rev, cRev, tag = C.Facts(), C.Claims.Generation(), e.positionRev, claimVersion(e), claimTag(e)
+			local facts, gen, rev, cRev = C.Facts(), C.Claims.Generation(), e.positionRev, claimVersion(e)
 			local key = "habitat:" .. keyOf(e) .. ":" .. map
 			return function()
-				answers[key] = { facts = facts, gen = gen, rev = rev, claimRev = cRev, tag = tag, value = ans or false }
-				local rec = { facts = facts, gen = gen, rev = rev, claimRev = cRev, tag = tag, place = geom or false }
+				answers[key] = { facts = facts, gen = gen, rev = rev, claimRev = cRev, value = ans or false }
+				local rec = { facts = facts, gen = gen, rev = rev, claimRev = cRev, place = geom or false }
 				projections[key] = rec
 				if map == Store.warmedMap then Store.retainProduct("zone", key, rec) end
 				return rec
@@ -1118,6 +1106,12 @@ end
 -- visible while a stale background refresh runs (stale-while-revalidate).
 local function resolvePlace(e,map,asker,wantGeom,queue)
 	local m = map and C.Map(map)
+	if e.referenceOnly then
+		local ref = C.Claims.Baseline(e)
+		if not (ref and ref.points[map]) then return end
+		if not m then return {spots=EMPTY_LIST,areas=EMPTY_LIST,reference=true,rank=5,source="baseline_unverified"} end
+		return Store.reference(map,ref.points[map])
+	end
 	if not m then
 		local b = C.Claims.Baseline(e)
 		local c = e.claims or {}
