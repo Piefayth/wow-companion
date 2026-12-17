@@ -203,15 +203,15 @@ pub(crate) fn changed() {
     enqueue(Pending::Refresh);
 }
 
-/// The answer to one of the game's commands, after the state it depends on:
-/// the held values first, in the same batch, so the game applies them before
-/// the answer and the two never disagree.
-pub(crate) fn answer(msg: Msg, state: Vec<(&str, Msg, u64, Delivery)>) {
+/// Apply the held settings snapshot before its receipt, in one batch.
+pub(crate) fn answer(key: &str, response: crate::wire::Response, current: impl FnOnce() -> (Msg, u64)) {
     let destination = session::destination();
+    let status = matches!(response, crate::wire::Response::Changed(_)).then(current);
+    let msg = response.receipt(key);
     let mut queue = queue();
     if queue.closed { return }
-    for (key, value, rev, delivery) in state {
-        queue.waiting.push(Pending::Hold(key.to_string(), Some(value), rev, delivery, None));
+    if let Some((value, rev)) = status {
+        queue.waiting.push(Pending::Hold("status".into(), Some(value), rev, Delivery::Wake, None));
     }
     queue.waiting.push(Pending::Event(destination, msg));
     CHANNEL.moved.notify_all();

@@ -54,8 +54,8 @@ class Sim:
         self.sent = []  # every numbered line, as the mailbox would replay it
         sim = self
 
-        def command(verb, slot, ident):
-            sim.later(sim.rng.uniform(500, 2000), lambda: sim.pc_command(verb, slot, int(ident)), drop=0.25)
+        def command(verb, slot, ident, done=None):
+            sim.later(sim.rng.uniform(500, 2000), lambda: sim.pc_command(verb, slot, int(ident), done), drop=0.25)
 
         self.deps = self.lua.table_from({"now": lambda: sim.t, "wall": lambda: 1.79e12 + sim.t,
                                          "heard": lambda: True, "command": command,
@@ -117,8 +117,6 @@ class Sim:
     def game_receive(self, msg):
         if msg["kind"] == "job":
             self.m.Mail(self.m, self.lua.table_from([msg], recursive=True))
-        elif msg["kind"] == "ack":
-            self.m.Acked(self.m, msg["verb"], msg["job"])
         else:
             commit = self.m.Prepare(self.m, self.lua.table_from(msg))
             if commit:
@@ -191,17 +189,16 @@ class Sim:
         if queued and all(j.get("interrupted") for j in held):
             self.start(sorted(held + queued, key=lambda j: j["id"]))
 
-    def pc_command(self, verb, slot, ident):
+    def pc_command(self, verb, slot, ident, done):
         job = self.jobs.get(ident)
         if not job:
             return
         if verb == "now":
-            # src/requests.rs cancel_request: only a queued job's press counts
+            self.later(self.rng.uniform(300, 4000), lambda: done(True))
             if job["state"] == "queued":
                 for j in self.jobs.values():
                     if j["slot"] == slot and j["state"] == "running":
                         j["interrupted"] = True
-                self.send({"kind": "ack", "verb": "now", "slot": slot, "job": ident})
                 self.later(self.rng.uniform(100, 800), lambda: self.next_run(slot))
             return
         if RANK[job["state"]] < 3:

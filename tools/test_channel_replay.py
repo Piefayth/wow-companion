@@ -34,8 +34,8 @@ WC.Link.Handle("line", function(m)
     keep({text="l"..m.text:sub(2)})
 end)
 WC.Link.Handle("status", keep, function() REPLAY_APPLIED[#REPLAY_APPLIED + 1] = false end)
-WC.Link.Handle("answer", function(inbox)
-    REPLAY_APPLIED[#REPLAY_APPLIED + 1] = tostring(inbox.text) .. "<" .. tostring(inbox.after)
+WC.Link.Handle("receipt", function(inbox)
+    REPLAY_APPLIED[#REPLAY_APPLIED + 1] = inbox.key .. "<" .. inbox.answer.binding
 end)
 """
 # The main conversation's panel as Panel.lua saved it: its revision, its page's title
@@ -125,7 +125,7 @@ def replay(trace: list, collision=False):
     ended = {}
     published = expected_jobs = []
     problems = []
-    prefixes = {"notice": "m", "answer": "n", "action": "a", "line": "l"}
+    prefixes = {"notice": "m", "receipt": "n", "action": "a", "line": "l"}
 
     def destination():
         return (int(sim.lua.globals().WowCompanionLinkDB.loads), process)
