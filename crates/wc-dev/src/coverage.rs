@@ -839,6 +839,14 @@ fn run_suite(
         stats.wall_ms / 1000.,
         stats.processes
     );
+    if !ok {
+        let out = fs::read(dir.join("output.txt")).unwrap_or_default();
+        let text = String::from_utf8_lossy(&out);
+        let trimmed = text.trim_end();
+        if !trimmed.is_empty() {
+            println!("{trimmed}");
+        }
+    }
     Ok(ok)
 }
 
@@ -915,6 +923,21 @@ pub fn execute(action: Action) -> Result<bool> {
     fs::create_dir_all(&traces)?;
 
     let python = which::which("python")?;
+    let need_companion = work
+        .iter()
+        .any(|(id, _, _)| suites::COMPANION_BINARY.contains(&id.as_str()));
+    if need_companion {
+        let mut build = contain::cargo(
+            &"build --locked --bin wow-companion --no-default-features"
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+        );
+        ensure!(
+            contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
+            "wow-companion build failed"
+        );
+    }
     let need_lua = work.iter().any(|(_, lua, _)| *lua);
     let need_wowsim = work
         .iter()
