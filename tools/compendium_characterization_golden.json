@@ -13,9 +13,46 @@
         ]
       },
       "nearest_bank": {
-        "count": 0,
-        "pending": true,
-        "spots": []
+        "count": 4,
+        "pending": false,
+        "spots": [
+          {
+            "locationKind": "spot",
+            "map": 1431,
+            "npc": 7004,
+            "service": "bank",
+            "source": "eg_window",
+            "x": 72.2,
+            "y": 44
+          },
+          {
+            "locationKind": "spot",
+            "map": 1431,
+            "npc": 7005,
+            "service": "bank",
+            "source": "eg_window",
+            "x": 72.4,
+            "y": 44
+          },
+          {
+            "locationKind": "spot",
+            "map": 1431,
+            "npc": 7006,
+            "service": "bank",
+            "source": "eg_window",
+            "x": 72.6,
+            "y": 44
+          },
+          {
+            "locationKind": "spot",
+            "map": 7,
+            "npc": 2,
+            "service": "bank",
+            "source": "direct_window",
+            "x": 70,
+            "y": 30
+          }
+        ]
       },
       "nearest_inn": {
         "count": 1,
