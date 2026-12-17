@@ -93,13 +93,13 @@ pub(crate) fn run_from_copy() -> io::Result<Option<io::Result<()>>> {
 
 /// The mutex callback signals the incumbent. Until this check succeeds,
 /// nothing may announce a handover or replace a recovery file.
-pub(crate) fn acquire(addons: &Path) -> io::Result<wow_companion_settings::platform::Lock> {
+pub(crate) fn acquire(addons: &Path, agents: bool) -> io::Result<wow_companion_settings::platform::Lock> {
     let local = wow_companion_settings::dir().ok_or_else(|| io::Error::other("no LOCALAPPDATA"))?;
     wow_companion_settings::Settings::read()?;
     wow_companion_settings::blizzard::read()?;
     wow_companion_settings::harvest::read()?;
     crate::runs::inventory(&local)?;
-    crate::inbox::preflight(&local, addons)?;
+    crate::inbox::preflight(&local, addons, agents)?;
     lifecycle::hold()
 }
 

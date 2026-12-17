@@ -300,10 +300,8 @@ fn prepare(local: &Path, addons: &Path, session: &Session, agents: bool) -> io::
     Ok(Recovery { ledger, old, backup })
 }
 
-pub(crate) fn preflight(local: &Path, addons: &Path) -> io::Result<()> {
-    let agents = wow_companion_settings::Settings::read()
-        .ok()
-        .is_none_or(|s| s.get("agent") != Some(wow_companion_settings::AGENT_OFF));
+/// `agents` is the run's own resolved mode (`run`), never the settings file read again.
+pub(crate) fn preflight(local: &Path, addons: &Path, agents: bool) -> io::Result<()> {
     // Establish journal compatibility independently of the running client.
     prepare(local, addons, &Session::saved(addons)?, agents)?;
     Session::now(addons).map(drop)
