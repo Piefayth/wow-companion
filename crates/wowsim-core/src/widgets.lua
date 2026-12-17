@@ -464,8 +464,17 @@ local function dropdown(f)
     end
 end
 
+local allFrames,framePos={UIParent},{[UIParent]=1}
+function EnumerateFrames(cur)
+    if cur==nil then return allFrames[1] end
+    local i=framePos[cur]
+    return i and allFrames[i+1] or nil
+end
+
 function CreateFrame(kind,name,parent,template)
     local f=create(kind,name,parent,template)
+    allFrames[#allFrames+1]=f
+    framePos[f]=#allFrames
     if template then attach(f,template) end
     if template=="MinimalSliderWithSteppersTemplate" then slider(f) end
     if template=="Metal2DropdownWithSteppersAndLabelTemplate" then dropdown(f) end

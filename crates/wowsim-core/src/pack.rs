@@ -107,13 +107,18 @@ pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Simulator> {
             },
         );
     }
-    let mut sim = Simulator::new(
+    assemble(
         tree,
         art,
         data["items"].as_array().ok_or("missing item data")?,
-    )?;
+        &data["art"],
+    )
+}
 
-    sim.call_host_chunk_json(include_str!("art.lua"), "@art.lua", &data["art"])?;
+/// The simulator a `wowsim` session runs: the host, the art pack's map answers, a silent print.
+pub fn assemble(tree: Tree, art: Assets, items: &[Value], art_data: &Value) -> Result<Simulator> {
+    let mut sim = Simulator::new(tree, art, items)?;
+    sim.call_host_chunk_json(include_str!("art.lua"), "@art.lua", art_data)?;
     sim.exec_host("function print(...) end", "@print")?;
     Ok(sim)
 }

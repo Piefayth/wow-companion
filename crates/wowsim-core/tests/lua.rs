@@ -23,6 +23,21 @@ fn refuses_to_run_under_a_companion_tool() {
     );
 }
 
+#[test]
+fn host_apis_are_current() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wowsim"))
+        .arg("host-apis")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let listed =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/host_apis.txt")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout) == listed.replace("\r\n", "\n"),
+        "crates/wowsim-core/host_apis.txt is stale: write `wowsim host-apis` into it"
+    );
+}
+
 fn simulator() -> Simulator {
     let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
     let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();
