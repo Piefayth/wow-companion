@@ -297,7 +297,7 @@ local function build(frame, well, current, onStep)
 	frame.headIndicators = indicators
 	well:HookScript("OnSizeChanged", layout)
 	well:EnableMouseWheel(true)
-	well:SetScript("OnMouseWheel", function(_, delta) stepConv(delta > 0 and -1 or 1) end)
+	well:SetScript("OnMouseWheel", function(_, delta) WC.Input() stepConv(delta > 0 and -1 or 1) end)
 	WC.Module("ConvList"):On("INPUT_MODE", layout)
 	layout()
 end

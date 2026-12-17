@@ -54,7 +54,7 @@ pub struct Ops {
 pub fn runtime(addon: &Path) -> Result<(Lua, Arc<Mutex<Ops>>)> {
     let lua = places::lua_runtime()?;
     // Background's slice (WC.Slice), each step's own: walk() runs every step as a slice of its own
-    lua.load("WC = { Travel = {} } InCombatLockdown = function() return false end function WC.Slice() return SLICE_START end")
+    lua.load("WC = { Travel = {} } InCombatLockdown = function() return false end function WC.Slice() return SLICE_START end function WC.Saved(_, g) _G[g] = _G[g] or {} end")
         .exec()?;
     // every coroutine sampled every SAMPLE instructions while a step runs past its slice: where work that is not cut
     // runs (PAST[where] = samples)

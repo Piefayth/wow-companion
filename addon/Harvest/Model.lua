@@ -31,14 +31,32 @@ Harvest.Model = M
 
 -- Hash the exact wire bytes, including deferred lines. The multiply fits
 -- exactly in a Lua double. Feed each closed chunk into its predecessor.
+-- string.byte hands over eight bytes a call: a call a byte cost more than the
+-- arithmetic. The steps, and so the sum, are the same byte by byte.
+local byte = string.byte
 function M.Digest(text, sum, pause)
 	sum = sum or 1
-	local byte = string.byte
-	for first = 1, #text, 4096 do
-		for i = first, math.min(first + 4095, #text) do
-			sum = (sum * 65599 + byte(text,i)) % 4294967291
+	local size, i = #text, 1
+	while i <= size do
+		local last = i + 4095
+		if last > size then last = size end
+		for j = i, last - 7, 8 do
+			local a, b, c, d, e, f, g, h = byte(text, j, j + 7)
+			sum = (sum * 65599 + a) % 4294967291
+			sum = (sum * 65599 + b) % 4294967291
+			sum = (sum * 65599 + c) % 4294967291
+			sum = (sum * 65599 + d) % 4294967291
+			sum = (sum * 65599 + e) % 4294967291
+			sum = (sum * 65599 + f) % 4294967291
+			sum = (sum * 65599 + g) % 4294967291
+			sum = (sum * 65599 + h) % 4294967291
+			i = j + 8
 		end
-		if pause then pause(math.min(first + 4095, #text)) end
+		for j = i, last do
+			sum = (sum * 65599 + byte(text, j)) % 4294967291
+		end
+		i = last + 1
+		if pause then pause(last) end
 	end
 	return sum
 end

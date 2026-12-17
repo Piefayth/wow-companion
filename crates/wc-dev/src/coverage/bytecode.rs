@@ -7,7 +7,8 @@ use sha1::{Digest, Sha1};
 use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
-pub(super) struct Function {
+pub(crate) struct Function {
+    pub parent: Option<u32>,
     pub start: u32,
     pub end: u32,
     pub lines: BTreeMap<u32, u32>,
@@ -29,10 +30,11 @@ impl Dump<'_> {
         self.at += 8 + len as usize;
     }
 
-    fn function(&mut self, functions: &mut Vec<Function>, next: &mut u32) -> Result<()> {
+    fn function(&mut self, parent: Option<u32>, functions: &mut Vec<Function>, next: &mut u32) -> Result<()> {
         self.string();
         let index = functions.len();
         functions.push(Function {
+            parent,
             start: self.int(),
             end: self.int(),
             lines: BTreeMap::new(),
@@ -50,7 +52,7 @@ impl Dump<'_> {
             }
         }
         for _ in 0..self.int() {
-            self.function(functions, next)?;
+            self.function(Some(index as u32), functions, next)?;
         }
         for _ in 0..self.int() {
             let line = self.int();
@@ -80,12 +82,43 @@ fn tag(bytes: &mut [u8], next: &mut u32) -> Result<Vec<Function>> {
     );
     let mut dump = Dump { data: bytes, at: 12 };
     let mut functions = Vec::new();
-    dump.function(&mut functions, next)?;
+    dump.function(None, &mut functions, next)?;
     ensure!(dump.at == dump.data.len(), "invalid prototype boundary");
     Ok(functions)
 }
 
 pub(super) type Catalog = BTreeMap<String, Vec<Function>>;
+
+pub(super) struct Prepared {
+    pub size: u32,
+    /// Repo-relative addon path (e.g. `addon/WowCompanion_Panels/Panel.lua`) -> normalized source hash.
+    pub hashes: BTreeMap<String, [u8; 32]>,
+    /// 1-based line ID -> `(repo_path, proto_index, source_line)`. Empty `repo_path` for player-only files.
+    pub line_map: Vec<(String, u32, u32)>,
+}
+
+/// Strip leading UTF-8 BOM from LF-normalized Lua source. One owner for recording and diffing.
+pub(crate) fn normalize_source(code: &str) -> &str {
+    code.trim_start_matches('\u{feff}')
+}
+
+/// Content hash of normalized (LF, BOM-stripped) Lua source. One owner for recording and impact.
+pub(crate) fn source_hash(code: &str) -> [u8; 32] {
+    blake3::hash(normalize_source(code).as_bytes()).into()
+}
+
+/// Compile a Lua 5.1 chunk and return its prototype tree in pre-order DFS.
+pub(crate) fn prototypes(code: &str) -> Result<Vec<Function>> {
+    thread_local! { static VM: mlua::Lua = mlua::Lua::new(); }
+    let code = code.trim_start_matches('\u{feff}');
+    let mut bytes = VM.with(|lua| {
+        lua.load(code)
+            .into_function()
+            .map(|f| f.dump(false))
+            .map_err(|e| anyhow::anyhow!("{e}"))
+    })?;
+    tag(&mut bytes, &mut 0)
+}
 
 fn digest(code: &str) -> String {
     Sha1::digest(code.as_bytes())
@@ -94,20 +127,26 @@ fn digest(code: &str) -> String {
         .collect()
 }
 
-pub(super) fn prepare(root: &Path, player: &Path) -> Result<u32> {
+pub(super) fn prepare(root: &Path, player: &Path, with_probes: bool) -> Result<Prepared> {
     let lua = mlua::Lua::new();
     let mut catalog = Catalog::new();
+    let mut hashes = BTreeMap::new();
+    let mut line_map = vec![(String::new(), 0u32, 0u32)];
     let mut next = 0;
     let mut forced: BTreeMap<String, String> = serde_json::from_slice(&fs::read(root.join("forced.json"))?)?;
     let mut sources = BTreeMap::<String, Vec<String>>::new();
-    for dir in [Path::new("addon"), player] {
+    for (dir, is_repo) in [(Path::new("addon"), true), (player, false)] {
         for path in source::files(dir, "lua")? {
             let rel = source::slash(path.strip_prefix(dir)?);
             let code = source::read(&path)?;
             let code = code.trim_start_matches('\u{feff}');
             sources.entry(digest(code)).or_default().push(rel.clone());
             let mut first = next;
-            let instrumented = super::probes::instrument(&rel, code)?;
+            let instrumented = if with_probes {
+                super::probes::instrument(&rel, code)?
+            } else {
+                code.to_owned()
+            };
             let mut bytes = lua
                 .load(&instrumented)
                 .set_name(format!("@{rel}"))
@@ -144,6 +183,19 @@ pub(super) fn prepare(root: &Path, player: &Path) -> Result<u32> {
                     "probe changed line table in {rel}"
                 );
             }
+            let repo_path = if is_repo {
+                let key = format!("addon/{rel}");
+                hashes.insert(key.clone(), source_hash(code));
+                key
+            } else {
+                String::new()
+            };
+            line_map.resize(next as usize + 1, (String::new(), 0, 0));
+            for (proto_idx, func) in functions.iter().enumerate() {
+                for (&line, &id) in &func.lines {
+                    line_map[id as usize] = (repo_path.clone(), proto_idx as u32, line);
+                }
+            }
             ensure!(
                 catalog.insert(rel.clone(), functions).is_none(),
                 "duplicate addon path {rel}"
@@ -157,7 +209,11 @@ pub(super) fn prepare(root: &Path, player: &Path) -> Result<u32> {
     fs::write(root.join("sources.json"), serde_json::to_vec(&sources)?)?;
     fs::write(root.join("lines.json"), serde_json::to_vec(&catalog)?)?;
     println!("{} files, {next} function lines", catalog.len());
-    Ok(next)
+    Ok(Prepared {
+        size: next,
+        hashes,
+        line_map,
+    })
 }
 
 #[test]

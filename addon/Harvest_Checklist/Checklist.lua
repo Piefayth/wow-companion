@@ -547,11 +547,12 @@ function C.Read()
 				if coroutine.status(writer)=="dead" then break end
 				coroutine.yield()
 			until false
+			if rejected then return true end
 			local _,current,id,m = harvestChunks()
 			if not ok then
 				log.kept.error = tostring(out)
 				WC.Problem("The Compendium checkpoint was not written: "..log.kept.error)
-			elseif not rejected and current==chunks and id==install and m==manifest and state.tx==tx
+			elseif current==chunks and id==install and m==manifest and state.tx==tx
 				and source.generation==out.generation and source.roots[before]==out.root then
 				HarvestChecklistDB.checkpoint = out
 				log.kept.done,log.kept.ended = log.kept.total,GetTime()
