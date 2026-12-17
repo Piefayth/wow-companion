@@ -537,13 +537,17 @@ def show_alloc(sid, sites, r):
 # Each frame of a startup: the milestones newly marked, whether background work waits, and the
 # journal read's own instructions so far by phase. Read uncounted, after the frame.
 STARTUP_WATCH = r"""
+local alone = ...
 local marks, seen = WC.Kept("Startup").marks, {}
 local stats = WC.WorkStats
-return function()
+return function(frame)
     local new
     for k in pairs(marks) do
         if not seen[k] then seen[k] = true new = new or {} new[#new + 1] = k end
     end
+    -- a frame profiled alone: split before it and after it
+    if alone[frame + 1] then new = new or {} new[#new + 1] = "frame " .. frame end
+    if alone[frame] then new = new or {} new[#new + 1] = "frame " .. frame .. " alone" end
     local r = HarvestChecklist.LoadLog.read
     local phases
     if r then
@@ -562,14 +566,15 @@ STARTUP_EVERY = 4096  # addon instructions between a startup profile's stack sam
 STARTUP_LIMIT = 36000  # frames: ten minutes of the game's
 
 
-def startup(sim, screen, profile, limit=STARTUP_LIMIT):
+def startup(sim, screen, profile, limit=STARTUP_LIMIT, alone=()):
     """Boot to every startup milestone with the given screen open from the first frame: the frames
     and their rows, the milestone frames and, with profile, the samples."""
     sim.s.script("_INPUT_LATENCY.Arm()")
     sim.s.call("size", size="medium")
     sim.s.call("mode", mode="controller")
-    sim.s.script("local a = ... _INPUT_LATENCY.Startup(assert(loadstring(a.watch))(), a)",
-                 args=dict(watch=STARTUP_WATCH, profile=profile, every=STARTUP_EVERY))
+    sim.s.script("local a = ... local alone = {} for _, f in ipairs(a.alone) do alone[f] = true end "
+                 "_INPUT_LATENCY.Startup(assert(loadstring(a.watch))(alone), a)",
+                 args=dict(watch=STARTUP_WATCH, profile=profile, every=STARTUP_EVERY, alone=list(alone)))
     sim.s.call("goto", screen=screen)
     frames = 0
     landed = {}
@@ -750,6 +755,8 @@ def main(argv, addons):
     parser.add_argument("--startup", nargs="?", const="compendium:home", metavar="SCREEN")
     parser.add_argument("--setup", metavar="LUA", help="with --startup: a chunk run right after boot, before the first frame")
     parser.add_argument("--frames", type=int, default=STARTUP_LIMIT, help="with --startup: at most this many frames")
+    parser.add_argument("--alone", type=int, nargs="*", default=(), metavar="FRAME",
+                        help="with --startup --profile: these frames each profiled on their own")
     parser.add_argument("--logout", metavar="DIR", type=Path, help="with --startup --saves: the saves written at logout")
     parser.add_argument("--saves-from", metavar="DIR", type=Path, help="the saves in DIR (a --logout's) for this PC's")
     parser.add_argument("--archive", metavar="DIR", type=Path, help="with --saves: this Harvest_Archive folder for the installed one")
@@ -790,7 +797,7 @@ def main(argv, addons):
             sim = Sim(addons, saves, extra=extra, build=build)
             if args.setup:
                 sim.s.script(args.setup)
-            show_startup(startup(sim, args.startup, args.profile, args.frames))
+            show_startup(startup(sim, args.startup, args.profile, args.frames, args.alone))
             if args.eval:
                 print(json.dumps(sim.s.script(args.eval), indent=1, sort_keys=True))
             if args.logout:
