@@ -714,9 +714,9 @@ def test_live_workbench_e2e_journeys() -> None:
         def _measure_reload(addon: Path):
             s = Session(addon)
             try:
+                s.call("probe", per_ms=work_budget.INSTR_PER_MS)
                 s.call("boot", rich=True)
                 s.call("goto", screen="compendium:home")
-                s.script("debug.counter()")
                 b0 = int(s.script("return debug.instructions()"))
                 chart = "WowCompanion/Chart.lua"
                 s.script((addon / chart).read_text(encoding="utf-8-sig"), name="@" + chart)
