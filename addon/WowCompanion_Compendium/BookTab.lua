@@ -1058,7 +1058,12 @@ function UI.bindPage(p)
 		local wasActive = UI.wait:Active()
 		local _, hasWork = updateWait(ent, false)
 		if wasActive and not hasWork then
-			if UI.model and UI.model.waiting then UI.listDirty = true else header(ent) end
+			if UI.model and UI.model.waiting then
+				UI.listDirty = true
+			else
+				updateWait(ent, true)
+				header(ent)
+			end
 		elseif not wasActive and hasWork then
 			header(ent)
 		end
@@ -1097,6 +1102,7 @@ function UI.bindPage(p)
 		Store.focus(nil)
 		Store.follow("lookahead",1,{})
 		Store.asking("map",nil)
+		Map.stopWarmPins()
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.clearVisit()
 		UI.deferredQuote = nil

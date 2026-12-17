@@ -139,7 +139,12 @@ local function schedulePinWarm()
 	pinWarm.frame = WC.WorkStats.frames
 	WC.Schedule(pinWarm, 3)
 end
+local function stopWarmPins()
+	WC.Schedule(pinWarm, nil)
+	pinWarm.warmedFor, pinWarm.specs, pinWarm.idx = nil, nil, 1
+end
 Map.warmPins = schedulePinWarm
+Map.stopWarmPins = stopWarmPins
 Store.onZoneWarmed("BookMap:pins", schedulePinWarm)
 local function trimPins(n)
 	local shown = Map.pinShown
