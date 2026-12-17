@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -55,22 +56,21 @@ def working_files():
         staged = index.read_bytes()
         with patch.object(work_budget, "ROOT", repo), patch.object(work_budget, "CACHE", repo / "cache"):
             tree = work_budget.working_tree()
-            addon = work_budget.extract(tree)
-            assert {p.name: p.read_bytes() for p in addon.rglob("*.lua")} == {
-                "tracked.lua": b"edited", "new [file].lua": b"new"}
-            snapshot = addon / "Example/tracked.lua"
-            assert not snapshot.samefile(tracked)
-            try:
-                with snapshot.open("ab") as stream:
-                    stream.write(b"leak")
-            except PermissionError:
-                pass
-            assert tracked.read_bytes() == b"edited"
-            with patch.object(work_budget, "git", side_effect=AssertionError("extracted twice")):
-                assert work_budget.extract(tree) == addon
-            tracked.write_bytes(b"newest")
-            assert work_budget.working_tree() != tree
-            assert snapshot.read_bytes() == b"edited"
+            with work_budget.extracted(tree) as addon:
+                assert {p.name: p.read_bytes() for p in addon.rglob("*.lua")} == {
+                    "tracked.lua": b"edited", "new [file].lua": b"new"}
+                snapshot = addon / "Example/tracked.lua"
+                assert not snapshot.samefile(tracked)
+                try:
+                    with snapshot.open("ab") as stream:
+                        stream.write(b"leak")
+                except PermissionError:
+                    pass
+                assert tracked.read_bytes() == b"edited"
+                tracked.write_bytes(b"newest")
+                assert work_budget.working_tree() != tree
+                assert snapshot.read_bytes() == b"edited"
+            assert not addon.exists(), "a measured copy outlived its measurement"
             assert index.read_bytes() == staged
 
 
@@ -92,7 +92,7 @@ def base_cache():
         head = work_budget.ROOT / "addon"
         with (patch.object(work_budget, "CACHE", root),
               patch.object(work_budget, "working_tree", return_value="working"),
-              patch.object(work_budget, "extract", side_effect=lambda tree: head if tree == "working" else root),
+              patch.object(work_budget, "extracted", side_effect=lambda tree: nullcontext(head if tree == "working" else root)),
               patch.object(sys, "argv", [sys.argv[0], "--base", "HEAD"])):
             os.environ.pop("WC_COVERAGE", None)
             with patch.dict(os.environ, WC_COVERAGE=str(root)):

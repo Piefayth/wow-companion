@@ -45,7 +45,7 @@ if str(TOOLS) not in sys.path:
 
 import guard  # noqa: E402
 import work_budget  # noqa: E402
-from work_budget import INSTR_PER_MS, extract, working_tree  # noqa: E402
+from work_budget import INSTR_PER_MS, extracted, working_tree  # noqa: E402
 from wowsim import native  # noqa: E402
 from wowsim.native import Session  # noqa: E402
 
@@ -548,4 +548,5 @@ def main(argv, addons):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:], extract(working_tree()))
+    with extracted(working_tree()) as addon:
+        main(sys.argv[1:], addon)

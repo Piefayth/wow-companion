@@ -305,9 +305,9 @@ def test_explicit_base():
     # The plants differ only in the loop's bound. ADD and FORLOOP run once per iteration in Lua 5.1.
     before, after = 1000, 1500
     base = planted_commit(before)
-    head = work_budget.extract(work_budget.git("rev-parse", planted_commit(after) + ":addon"))
     sid, untouched = "tab.r1.compendium-counter", "list.down.settings"
-    with redirect_stdout(StringIO()) as log:
+    with (work_budget.extracted(work_budget.git("rev-parse", planted_commit(after) + ":addon")) as head,
+          redirect_stdout(StringIO()) as log):
         il.main(["--base", base, sid, untouched], head)
     changes = log.getvalue().split(f"compared to {base}:\n", 1)[1].splitlines()
     costs = [line for line in changes if not line.startswith("Input-Latency-Approve: ")]
@@ -501,11 +501,11 @@ if __name__ == "__main__":
     test_full_bag_sell_and_broad_home_search()
     test_fixed_intervals()
     test_screen_review()
-    addon = work_budget.extract(work_budget.working_tree())
-    test_extra_archive_build_check(addon)
-    test_phase_clocks_and_random_stream(addon)
-    test_checkout_paths(addon)
-    test_a_planted_slowdown_fails_the_gate(addon)
-    test_explicit_base()
-    test_planted_regressions(addon)
-    test_every_input(addon, commit, trailers)
+    with work_budget.extracted(work_budget.working_tree()) as addon:
+        test_extra_archive_build_check(addon)
+        test_phase_clocks_and_random_stream(addon)
+        test_checkout_paths(addon)
+        test_a_planted_slowdown_fails_the_gate(addon)
+        test_explicit_base()
+        test_planted_regressions(addon)
+        test_every_input(addon, commit, trailers)
