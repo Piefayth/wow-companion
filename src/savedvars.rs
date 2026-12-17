@@ -85,7 +85,7 @@ pub(crate) fn globals(text: &str) -> Result<Vec<(String, Lua)>, String> {
     Ok(found)
 }
 
-fn assignment(text: &str) -> Option<(&str, &str)> {
+pub(crate) fn assignment(text: &str) -> Option<(&str, &str)> {
     let end = text.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(text.len());
     if end == 0 || text.as_bytes()[0].is_ascii_digit() { return None }
     Some((&text[..end], skip(&text[end..]).strip_prefix('=')?))
@@ -108,8 +108,7 @@ pub(crate) fn global(text: &str, global: &str) -> Option<Lua> {
     globals(text).ok()?.into_iter().find(|(name, _)| name == global).map(|(_, value)| value)
 }
 
-/// Literal data from SavedVariables or Mail. Tables can have named fields,
-/// bracketed keys and bare list entries.
+/// Saved tables contain bracketed keys and bare list entries.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Lua {
     Text(String),
@@ -135,8 +134,6 @@ pub(crate) fn table<'a>(text: &'a str, visit: &mut dyn FnMut(Option<Lua>, &'a st
             let after = skip(after).strip_prefix(']').ok_or("a key is not closed")?;
             let after = skip(after).strip_prefix('=').ok_or("a key has no value")?;
             (Some(key), after)
-        } else if let Some((name, after)) = assignment(rest) {
-            (Some(Lua::Text(name.into())), after)
         } else {
             (None, rest)
         };
@@ -363,6 +360,13 @@ mod tests {
         assert_eq!(db.get("n").and_then(Lua::number), Some(1.0));
         assert!(global(save, "WowCompanionModulesDB").is_some());
         assert_eq!(constant_count(b"x = {nil --[[ \"hidden\" ]], \"a\",}"), constant_count(b"x = {nil, \"a\",}"));
+    }
+
+    #[test]
+    fn named_assignments_are_only_top_level_in_a_save() {
+        assert!(globals("DB = { name = true }").is_err());
+        assert!(globals("DB = { [1] = { name = true } }").is_err());
+        assert!(globals(r#"DB = { ["name"] = true, false }"#).is_ok());
     }
 
     #[test]

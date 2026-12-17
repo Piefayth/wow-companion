@@ -533,6 +533,13 @@ pub(crate) fn held_panel(slot: &str, rev: u64, lua: &str) -> bool {
         let mut map = serde_json::Map::new();
         let mut list = Vec::new();
         let rest = savedvars::table(text, &mut |key, start| {
+            // Mail also spells non-keyword map entries as name = value.
+            let (key, start) = match key {
+                None => savedvars::assignment(start).map_or((None, start), |(name, after)| {
+                    (Some(Lua::Text(name.into())), savedvars::skip(after))
+                }),
+                key => (key, start),
+            };
             let (value, rest) = literal(start, depth + 1)?;
             match key {
                 Some(Lua::Text(k)) if list.is_empty() => { map.insert(k, value); }
