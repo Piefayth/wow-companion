@@ -14,14 +14,18 @@ local SHOW = 5 -- Zone links to dedicated quest and haul lists
 local NEAR = 100        -- Nearby's first heading: within this many yards
 -- The held order of a list, the one owner of every list's row order. The player's rule
 -- (2026-12-09): the rows shown stay, in their order, while data arrives; a late row goes after
--- them or under its heading; at most one reorder, when everything has arrived. A list whose rows'
--- places or claims are still pending shows one loading state until its order is final, so it never
--- reorders (hasOrder, waitForOrder); only a search ("Matches so far") is taken before it is whole
--- and put right once, the cursor staying on its thing. ent's order is taken anew when it has none,
--- when the list was popped back to (ent.reorder), or when it was taken unsettled and now is
--- settled. groupOf(item) -> the item's heading's key, fixed when the order is taken. Returns the
--- order; the items are put in it, each under its group.
-local function orderRows(ent, items, before, groupOf, settled)
+-- them or under its heading; at most one reorder, when everything has arrived.
+-- A list of things placed (a zone, Nearby, the To-do lists, a service pick, Professions) shows at
+-- once the rows whose order is settled, their places known (heldRank, placedRows); a row known later
+-- goes after every row shown, under LATER (orderRows' late), so nothing shown ever moves. Its one
+-- reorder is the next time it is entered or popped back to (ent.reorder), never while it is looked
+-- at (ui-style.md: nothing moves when the value comes). Only a search ("Matches so far") is taken
+-- before it is whole and put right once, the cursor staying on its thing (settled).
+-- ent's order is taken anew when it has none, when the list was popped back to (ent.reorder), or
+-- when it was taken unsettled and now is settled; never from an empty list. groupOf(item) -> the
+-- item's heading's key, fixed when the order is taken; a row new to a held order goes under late
+-- when given, else under its own. Returns the order; the items are put in it, each under its group.
+local function orderRows(ent, items, before, groupOf, settled, late)
 	local o = ent and ent.order
 	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= ent.filter then
 		if before then table.sort(items, before) end
@@ -30,7 +34,7 @@ local function orderRows(ent, items, before, groupOf, settled)
 			C.Checkpoint.Pace()
 			o.rank[it.key], o.group[it.key] = i, groupOf(it)
 		end
-		if not ent then return o end
+		if not ent or #items == 0 then return o end
 		o.sig = ent.filter
 		ent.order, ent.reorder = o, nil
 	else
@@ -48,7 +52,7 @@ local function orderRows(ent, items, before, groupOf, settled)
 		for _, it in ipairs(fresh) do
 			o.n = o.n + 1
 			o.rank[it.key] = o.n
-			o.group[it.key] = groupOf(it)
+			o.group[it.key] = late or groupOf(it)
 		end
 		-- each key holds its own rank in 1..o.n: every item goes straight to its place
 		local at, j = {}, 0
@@ -80,15 +84,13 @@ local function grouped(items, o, groups)
 	return out
 end
 
-local function hasOrder(ent)
+-- the ranks of the rows a list holds: a row it does not hold waits to be shown until its order is
+-- settled (its place known), then goes under LATER
+local function heldRank(ent)
 	local o = ent and ent.order
-	return o ~= nil and not ent.reorder and o.sig == ent.filter and o.settled == true
+	return o and not ent.reorder and o.sig == ent.filter and o.rank or nil
 end
-local function waitForOrder(ent, pending)
-	if not pending or hasOrder(ent) then return false end
-	if ent then ent.order = nil end
-	return true
-end
+local LATER = { key = "later", name = "Added since" }
 local function claimsWaiting()
 	return not Store.mapsReady() and not (C.Ready() and Store.claimsFailed())
 end
@@ -99,7 +101,7 @@ end
 -- A list of the things of one map: the player's (Nearby: nearest first, under "Within 100 yd",
 -- "Farther", "Spot not known") or another's (by name, a heading a part of the zone the game names
 -- at each thing's place, "Not placed" last); filter: a kind (Book's B.KINDS) or "all".
--- Never emit a provisional order before claims and places settle: wait behind one loading state.
+-- A row shows once its place is known (orderRows' header).
 local function materialize(row)
 	local map,x,y = player()
 	local it = P.thingRow(row.e,row.map,row.map==map,x,y)
@@ -113,6 +115,7 @@ local HERE_GROUPS = {
 	{ key = "near", name = ("Within %d yd"):format(NEAR) },
 	{ key = "far", name = "Farther" },
 	{ key = "none", name = "Spot not known" },
+	LATER,
 }
 local function hereGroup(it)
 	if it.dist == nil then return "none" end
@@ -126,34 +129,29 @@ local function onMap(ent, map, filter, isZone)
 	if held and held.map == map and held.x == px and held.y == py and held.filter == filter then
 		ent.order = held.order
 	end
-	-- a held row whose place is pending again keeps its rank; a new one waits until its place, and
-	-- so its heading, is known, then goes after the rows held
-	local rank = hasOrder(ent) and ent.order.rank
+	-- a row waits until its place, and so its heading, is known
+	local rank = heldRank(ent)
 	local items, pending = {}, false
 	for _, e in ipairs(FX.forMap(map) or {}) do
 		C.Checkpoint.Pace()
 		if e.maps[map] and B.Holds(e, filter) then
 			local row = Store.localRow(e, map, px, py)
-			if not row.pending then
+			if not row.pending or rank and rank[row.key] then
 				items[#items + 1] = member(e, map, row)
 			else
 				pending = true
-				if rank and rank[row.key] then items[#items + 1] = member(e, map, row) end
 			end
 		end
 	end
 	local claimsPending = not map or claimsWaiting()
 	pending = claimsPending or pending
-	if pending and not rank then
-		if ent then ent.order = nil end
-		return nil, true, claimsPending
-	end
-	if isZone then ent = nil end
-	if #items == 0 and not pending then
+	if #items == 0 then
+		if pending then return items, true, claimsPending end
 		return { { note = "None seen", key = "note" } }, false, false
 	end
+	if isZone then ent = nil end
 	if here then
-		local o = orderRows(ent, items, byDistance, hereGroup, true)
+		local o = orderRows(ent, items, byDistance, hereGroup, true, LATER.key)
 		if reader and reader.request and reader.request.current() then
 			reader.nearby = { map = map, x = px, y = py, filter = filter, order = o }
 		end
@@ -166,16 +164,17 @@ local function onMap(ent, map, filter, isZone)
 		if not (p and m) then return "none" end
 		local at = R.MapAt(map, p.x / m.w, p.y / m.h)
 		return at and at.mapID ~= map and at.name or zoneName(map)
-	end, true)
+	end, true, LATER.key)
 	local seen, groups = {}, {}
 	for _, it in ipairs(items) do
 		local g = o.group[it.key]
-		if g ~= "none" and not seen[g] then
+		if g ~= "none" and g ~= LATER.key and not seen[g] then
 			seen[g] = true
 			groups[#groups + 1] = { key = g, name = g }
 		end
 	end
 	groups[#groups + 1] = { key = "none", name = "Not placed" }
+	groups[#groups + 1] = LATER
 	return grouped(items, o, groups), pending, claimsPending
 end
 
@@ -283,14 +282,15 @@ local function todoList(ent)
 	local filter = ent.filter or "all"
 	local items = {}
 	for _,e in ipairs(pmap and FX.forMap(pmap) or {}) do tasks(ent,e,pmap,px,py,items) end
-	local pending = claimsWaiting()
-	for _, it in ipairs(items) do pending = pending or (it.pending == true) end
-	if waitForOrder(ent, pending) then return nil, true end
-	-- a task's heading is what it is, never where: a late one goes after the rows held at once
-	local o = orderRows(ent, items, byDistance, function(it) return it.todo end, true)
+	local pending, rank, shown = claimsWaiting(), heldRank(ent), {}
+	for _, it in ipairs(items) do
+		if it.pending ~= true or rank and rank[it.key] then shown[#shown + 1] = it else pending = true end
+	end
+	local o = orderRows(ent, shown, byDistance, function(it) return it.todo end, true, LATER.key)
 	local groups = {}
 	for _, t in ipairs(B.TASKS[ent.place.set]) do groups[#groups + 1] = { key = t.key, name = filter == "all" and t.name or nil } end
-	return grouped(items, o, groups), pending
+	groups[#groups + 1] = LATER
+	return grouped(shown, o, groups), pending
 end
 
 -- the continent a map is on (the first map up its parents that is one), for the Zones list's headings
@@ -310,7 +310,6 @@ end
 -- shown until they have caught up after a reload (the page's status says what it waits on)
 local function zonesList(ent)
 	if claimsWaiting() or not FX.isZonesCaught() then
-		if ent then ent.order = nil end
 		return pendingRow(), true
 	end
 	local pmap = player()
@@ -372,7 +371,15 @@ end
 -- a need on a fact older records lack, the things of its kind no record has checked, nearest
 -- first, each saying what would check it (never an empty list while some could answer)
 local PICK_GROUPS = { { key = "here", name = "Here" }, { key = "away", name = "In other zones" },
-	{ key = "unchecked", name = "Not checked yet" }, { key = "uncheckedAway", name = "Not checked yet, in other zones" } }
+	{ key = "unchecked", name = "Not checked yet" }, { key = "uncheckedAway", name = "Not checked yet, in other zones" }, LATER }
+-- the rows of a pick shown now: each here whose place is known, or held already; pending says one waits
+local function placedRows(ent, items, pending)
+	local rank, shown = heldRank(ent), {}
+	for _, it in ipairs(items) do
+		if it.elsewhere or it.pending ~= true or rank and rank[it.key] then shown[#shown + 1] = it else pending = true end
+	end
+	return shown, pending
+end
 local function pickGroup(it)
 	if it.unchecked then return it.elsewhere and "uncheckedAway" or "unchecked" end
 	return it.elsewhere and "away" or "here"
@@ -384,16 +391,14 @@ local function pickList(ent, p)
 	for _,e in ipairs(Store.serviceList(p.key)) do
 		items[#items+1] = List.pickRow(e,p,pmap,px,py)
 	end
-	local pending = claimsWaiting()
-	for _, it in ipairs(items) do pending = pending or (not it.elsewhere and it.pending == true) end
-	if waitForOrder(ent, pending) then return nil, true end
-	local o = orderRows(ent, items, function(a, b)
+	local shown, pending = placedRows(ent, items, claimsWaiting())
+	local o = orderRows(ent, shown, function(a, b)
 		local ga, gb = PICK_RANK[pickGroup(a)], PICK_RANK[pickGroup(b)]
 		if ga ~= gb then return ga < gb end
 		if a.elsewhere and a.right ~= b.right then return a.right < b.right end
 		return byDistance(a, b)
-	end, pickGroup, true)
-	return grouped(items, o, PICK_GROUPS), pending
+	end, pickGroup, true, LATER.key)
+	return grouped(shown, o, PICK_GROUPS), pending
 end
 
 -- Home's Profession trainers, a level (the player, 2026-12-05: a trainer of fishing was found by
@@ -402,10 +407,10 @@ end
 -- kind no record said, profession trainers whose lessons none of us read, and trainers of another kind
 -- one of whose lessons is a profession's spell (a kind misread never hides a real trainer: Slagg,
 -- kind 0, teaching Cooking), nearest first, each saying what would tell
+local PROFESSION_GROUPS = { { key = "lines" }, PICK_GROUPS[3], PICK_GROUPS[4], LATER }
 function List.professionLevel(ent)
 	local pmap, px, py = player()
-	local count, unchecked = {}, {}
-	local pending = claimsWaiting()
+	local count, rows = {}, {}
 	for _, e in ipairs(Store.serviceList("trainer")) do
 		if B.Holds(e, "trainer") or FX.serviceHints(e, C.Claims.BaselineNpc(e.npc)).trainer then
 			local kind, any = FX.trainerKind(e), false
@@ -417,48 +422,44 @@ function List.professionLevel(ent)
 				local it = P.thingRow(e, here and pmap, here, px, py)
 				it.elsewhere, it.unchecked, it.lead = not here, true, "open its lessons"
 				it.right = List.led(it, it.right)
-				if not it.elsewhere and it.pending then pending = true end
-				unchecked[#unchecked + 1] = it
+				rows[#rows + 1] = it
 			end
 		end
 	end
-	if waitForOrder(ent, pending) then return pendingRow(), true end
-	local out = {}
 	for line, n in pairs(count) do
 		local name = R.SkillLineName(line)
 		if name then
-			out[#out + 1] = { key = "prof:" .. line, name = name, right = plural(n, "trainer", "trainers"), atlas = "Profession",
+			rows[#rows + 1] = { key = "prof:" .. line, line = line, name = name, right = plural(n, "trainer", "trainers"), atlas = "Profession",
 				dest = WC.Row.Place(P.list("profession", line, ("%s trainers"):format(name))) }
 		end
 	end
-	table.sort(out, function(x, y) return x.name < y.name or (x.name == y.name and x.key < y.key) end)
-	if #unchecked > 0 then
-		local o = orderRows(ent, unchecked, byDistance, function(it) return it.elsewhere and "uncheckedAway" or "unchecked" end, true)
-		for _, it in ipairs(grouped(unchecked, o, PICK_GROUPS)) do out[#out + 1] = it end
-	end
-	return out, pending
+	local shown, pending = placedRows(ent, rows, claimsWaiting())
+	local o = orderRows(ent, shown, function(x, y)
+		if (x.line ~= nil) ~= (y.line ~= nil) then return x.line ~= nil end
+		if x.line then return x.name < y.name or (x.name == y.name and x.key < y.key) end
+		return byDistance(x, y)
+	end, function(it) return it.line and "lines" or it.elsewhere and "uncheckedAway" or "unchecked" end, true, LATER.key)
+	return grouped(shown, o, PROFESSION_GROUPS), pending
 end
 -- A profession's trainers by skill line, nearest first, then by zone.
 function List.professionTrainers(ent, line)
 	local pmap, px, py = player()
 	local items = {}
-	local pending = claimsWaiting()
 	for _, e in ipairs(Store.serviceList("trainer")) do
 		if FX.professionsOf(e)[line] then
 			local here = Store.located(e,pmap)
 			local it = P.thingRow(e, here and pmap, here, px, py)
 			it.service, it.elsewhere = "trainer", not here
-			if not it.elsewhere and it.pending then pending = true end
 			items[#items + 1] = it
 		end
 	end
-	if waitForOrder(ent, pending) then return pendingRow(), true end
-	local o = orderRows(ent, items, function(x, y)
+	local shown, pending = placedRows(ent, items, claimsWaiting())
+	local o = orderRows(ent, shown, function(x, y)
 		if x.elsewhere ~= y.elsewhere then return not x.elsewhere end
 		if x.elsewhere and x.right ~= y.right then return x.right < y.right end
 		return byDistance(x, y)
-	end, function(it) return it.elsewhere and "away" or "here" end, true)
-	return grouped(items, o, PICK_GROUPS), pending
+	end, function(it) return it.elsewhere and "away" or "here" end, true, LATER.key)
+	return grouped(shown, o, PICK_GROUPS), pending
 end
 
 -- Keep one map's candidates, including the entries that own their solved
@@ -900,7 +901,9 @@ function List.homeItems(ent, loading, prevItems)
 end
 
 -- A zone's map rows arrive alongside landmarks, quests, fishing and haul sections.
--- Hold settled row order and heading membership through orderRows and emit each heading once.
+-- Hold row order and heading membership through orderRows, a row new to the held order under
+-- LATER, and emit each heading once followed by its rows.
+local LATER_HEAD = { key = "head:" .. LATER.key }
 local function zoneRows(ent, items)
 	local rows, headOf, headByKey, head = {}, {}, {}, nil
 	for _, row in ipairs(items) do
@@ -913,7 +916,7 @@ local function zoneRows(ent, items)
 		end
 	end
 	local prev = ent.order
-	local o = orderRows(ent, rows, nil, function(row) return headOf[row.key] end, true)
+	local o = orderRows(ent, rows, nil, function(row) return headOf[row.key] end, true, LATER_HEAD.key)
 	if o ~= prev then
 		local heads = {}
 		if prev and prev.heads then
@@ -944,7 +947,9 @@ local function zoneRows(ent, items)
 	local saved = o.heads or {}
 	for _, g in ipairs(groups) do
 		local h = headByKey[g] or saved[g]
-		if h then
+		if g == LATER_HEAD.key then
+			out[#out + 1] = { key = g, heading = LATER.name, right = tostring(#by[g]) }
+		elseif h then
 			out[#out + 1] = { key = h.key, heading = h.heading, right = h.right, cols = h.cols }
 		end
 		for _, row in ipairs(by[g]) do out[#out + 1] = row end
@@ -1018,18 +1023,14 @@ local function model(ent)
 			return {items={{key="map",note="Current zone unavailable"}},chips=chips,chip=ent.filter or "all"}
 		elseif map == "none" then
 			claimsPending = claimsWaiting() or not FX.isZonesCaught()
-			if waitForOrder(ent, claimsPending) then
-				items, waiting = nil, true
-			else
-				items = {}
-				FX.eachUnmapped(function(key)
-					local e = Store.entryOf(key)
-					if e and B.Holds(e,ent.filter or "all") then
-						items[#items+1] = P.thingRow(e,nil,false)
-					end
-				end)
-				table.sort(items, byName)
-			end
+			items = {}
+			FX.eachUnmapped(function(key)
+				local e = Store.entryOf(key)
+				if e and B.Holds(e,ent.filter or "all") then
+					items[#items+1] = P.thingRow(e,nil,false)
+				end
+			end)
+			table.sort(items, byName)
 		else
 			items, waiting, claimsPending = onMap(ent, map, ent.filter or "all", set == "zone")
 		end
@@ -1137,8 +1138,8 @@ local function model(ent)
 		chips = MK.CHIPS
 		items, waiting, right = MK.list(place, ent.filter, List.heldRow)
 	end
-	-- Append landmarks, quests, fishing and haul once the zone's entity order is settled.
-	if items and set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" then
+	-- what the map showed of itself (Zone.mapSections) and packed quests on this zone, without waiting on Store.claimWork
+	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" then
 		for _, s in ipairs(Zone.mapSections(place.arg)) do
 			items[#items + 1] = { heading = s.label, right = s.right, key = "head:" .. (s.part or s.rows[1].key), cols = s.cols }
 			for _, r in ipairs(s.rows) do items[#items + 1] = r end
@@ -1182,24 +1183,22 @@ local function model(ent)
 			end
 		end
 	end
-	if items and set == "zone" then items = zoneRows(ent, items) end
+	if set == "zone" then items = zoneRows(ent, items) end
 	items = items or {}
 	if (waiting or claimsPending) and #items == 0 then
 		items = pendingRow()
 	end
 	local rows = 0
-	if not (waiting or claimsPending) then
-		for _, it in ipairs(items) do
-			if not (it.heading or it.note) then rows = rows + 1 end
-		end
-		if rows > 0 then ent.shownRows = true end
+	for _, it in ipairs(items) do
+		if not (it.heading or it.note) then rows = rows + 1 end
 	end
+	if rows > 0 then ent.shownRows = true end
 	if #items == 0 and not waiting and not claimsPending then
 		items[1] = { key = "empty", note = set == "todo" and "No quests to take or turn in here."
 			or chips and "Nothing in this view. Choose another filter." or "Nothing recorded here yet." }
 	end
 	return { items = items, chips = chips, chip = ent.filter or "all", waiting = waiting,
-		claimsPending = claimsPending or nil, count = not (waiting or claimsPending) and rows or nil, right = right }
+		claimsPending = claimsPending or nil, count = not claimsPending and rows or nil, right = right }
 end
 
 function List.rowsOf(ent, e)
