@@ -15,7 +15,7 @@ agent = addon / "WowCompanion_Agent"
 luagame.runtime().execute("""
 local slotCount, nextSlot, BELLS, due, RELOAD_AT = 1, 1, 1, 1, 1
 local attempts, reports = 0, {}
-local handlers = {reload=function() attempts=attempts+1 error("panel failed") end}
+WC={Link={PromptReload=function() attempts=attempts+1 error("panel failed") end}}
 local function say(message) reports[#reports+1]=message end
 local function report(key,value) say(key .. value) end
 """ + link[link.index("-- Running low on slots"):link.index("local function receive")] + """
@@ -27,7 +27,7 @@ assert(reports[1]:find("panel failed") and reports[2]:find("reload soon"))
 
 lua = sim_window.window([JOBS_GAME, AGENT_GAME, """
 handlers, errors = {}, {}
-WC.Problem=function() end
+WC.Problem=function(text) errors[#errors+1]=text end
 WC.Link.Handle=function(k,fn) handlers[k]=fn end
 WC.Perf.Call=function(_,fn,...) return pcall(fn,...) end
 local send=WC.Send
@@ -37,6 +37,8 @@ WC.Send=function(...)
 end
 """ + "WC.ChatTab = { PublishSlots = function() end }\n"] + [(agent / f"{name}.lua").read_text(encoding="utf-8")
         for name in ("JobsModel", "Jobs", "Steps", "Agent")])
+for name in ("Catalog", "Wire"):
+    lua.execute((addon / f"WowCompanion_Link/{name}.lua").read_text(encoding="utf-8"))
 lua.execute(r"""
 local audit = function() end
 local function report(label,err) errors[#errors+1]=err end
@@ -44,22 +46,21 @@ local current
 """ + dispatch + r"""
 WC.Link.Current=function() return current end
 WC.Link.As=function(slot,fn,...) current=slot fn(...) current=nil end
-WC.Link.Run=function(step) return pcall(handlers[step.kind],step) end
 local queued, attempts = nil, {}
-WC.Sandbox={Busy=function() return true end,Queue=function(fn) queued=fn end}
-handlers.probe=function(step)
+WC.Sandbox={Busy=function() return queued==nil end,Queue=function(fn) queued=fn end}
+WC.Chat={Line=function(text)
     attempts[#attempts+1]=current
-    PAGE=step
-    if step.fail then error("step failed") end
-end
+    PAGE={title=text}
+    if text=="fail" then error("step failed") end
+end}
 local t=WC.Companion.window().messages
 t.scroll.IsVisible=function() return true end
 local db, model=WowCompanionAgentDB, WC.Jobs.Model()
-local line={kind="log",slot="",n=1,job=1,text="one\ntwo\nthree"}
+local line={kind="line",who="claude",slot="",n=1,job=1,text="one\ntwo\nthree"}
 model:Mail({{kind="job",job=1,state="answered",slot=""}})
 -- the panel is its own held value; a step stands in for a reply's actions
 PAGE={title="draft"}
-line.andThen={kind="batch",steps={{kind="probe",title="done"}}}
+local act={kind="act",slot="",of=1,steps={{kind="chat",text="done"}}}
 local label=WC.Conversations.Agent
 WC.Conversations.Agent=function() error("preparation") end
 dispatch(line,"Mail.write","write")
@@ -72,8 +73,10 @@ t.Add=function()
     error("first paint")
 end
 dispatch(line,"Mail.write","write")
+dispatch(act,"Mail.write","action")
 t.Add=add
 dispatch(line,"Mail.write","retry")
+dispatch(act,"Mail.write","duplicate")
 assert(#errors==2 and errors[2]:find("first paint"))
 assert(#db.log==3 and db.log[1].text=="one" and db.log[2].text=="two" and db.log[3].text=="three")
 assert(queued and PAGE.title=="draft" and #attempts==0)
@@ -85,25 +88,27 @@ local replayed = {}
 for i = 2, #t.rows do replayed[#replayed + 1] = t.rows[i].fs:GetText() end
 assert(t.rows[1].header and table.concat(replayed, "\n") == line.text and not t.live and not t.batching)
 COMBAT=true
-dispatch({kind="log",slot="",n=2,text="before switch"},"Mail.write","write")
+dispatch({kind="line",who="claude",slot="",n=2,text="before switch"},"Mail.write","write")
 WowCompanion_SetConversation("other")
 COMBAT=false
 AFTER()
 assert(#t.rows==0)
 for _,n in ipairs({2,1,2}) do
-    local mail={kind="log",slot="other",n=n,text="message "..n}
+    local mail={kind="line",who="claude",slot="other",n=n,text="message "..n}
     dispatch(mail,"Mail.lines","mailbox")
     if #db.log==5 then assert(db.lines.other==0 and db.lines.above.other[2]) end
-    mail.andThen={kind="probe",fail=n==1}
     dispatch(mail,"Mail.write","live")
+    local action={kind="act",slot="other",of=n,steps={{kind="chat",text=n==1 and "fail" or "ok"}}}
+    dispatch(action,"Mail.write","live")
     dispatch(mail,"Mail.write","live retry")
+    dispatch(action,"Mail.write","retry")
 end
 assert(#db.log==6 and db.lines.other==2 and not db.lines.above.other)
 assert(#attempts==3 and attempts[2]=="other" and attempts[3]=="other" and #errors==3)
 assert(errors[3]:find("step failed"))
 for size=299,301 do
     local text=("x\n"):rep(size-1).."last"
-    dispatch({kind="log",slot="large",job=33,n=size-298,who="you",text=text},"Mail.write","large")
+    dispatch({kind="line",slot="large",job=33,n=size-298,who="you",text=text},"Mail.write","large")
     local count=0
     for _,e in ipairs(db.log) do
         if e.slot=="large" then
@@ -119,7 +124,7 @@ assert(t.rows[1].job==33 and #t.rows==301 and t.rows[301].fs:GetText():find("tru
 -- between turns. The retained prefix must agree on replay.
 WowCompanion_SetConversation("trim")
 local function lines(slot,n,size)
-    dispatch({kind="log",slot=slot,n=n,who="you",job=n,text=("a\n"):rep(size-1).."end"},"Mail.write","trim")
+    dispatch({kind="line",slot=slot,n=n,who="you",job=n,text=("a\n"):rep(size-1).."end"},"Mail.write","trim")
 end
 lines("trim",1,125)
 lines("other",3,1)

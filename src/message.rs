@@ -92,8 +92,6 @@ fn map_lua(entries: &[(String, Value)]) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Msg {
     fields: Vec<(String, Value)>,
-    /// The read the game answers it under, for the PC alone (`answered_under`).
-    answer: Option<String>,
 }
 
 impl Msg {
@@ -104,7 +102,7 @@ impl Msg {
 
     /// A plain table (an entry of a list).
     pub(crate) fn table() -> Msg {
-        Msg { fields: Vec::new(), answer: None }
+        Msg { fields: Vec::new() }
     }
 
     pub(crate) fn text(mut self, key: &'static str, value: &str) -> Msg {
@@ -136,52 +134,51 @@ impl Msg {
         self
     }
 
-    pub(crate) fn ints(mut self, key: &'static str, items: Vec<i128>) -> Msg {
-        self.fields.push((key.into(), Value::List(items.into_iter().map(Value::Int).collect())));
-        self
-    }
-
     pub(crate) fn msg(mut self, key: &'static str, value: Msg) -> Msg {
         self.fields.push((key.into(), Value::Map(value.fields)));
         self
     }
 
-    /// The game answers it on the strip under read `id`, drawn only as it runs
-    /// the message, so only once it has applied the write it rode in.
-    pub(crate) fn answered_under(mut self, id: &str) -> Msg {
-        self.answer = Some(id.to_string());
-        self
-    }
-
-    pub(crate) fn answer(&self) -> Option<&str> {
-        self.answer.as_deref()
-    }
-
-    pub(crate) fn kind(&self) -> Option<&str> {
-        self.fields.iter().find_map(|(key, v)| match v {
-            Value::Text(s) if key == "kind" => Some(s.as_str()),
+    fn string(&self, key: &str) -> Option<&str> {
+        self.fields.iter().find_map(|(k, v)| match v {
+            Value::Text(s) if k == key => Some(s.as_str()),
             _ => None,
         })
+    }
+
+    pub(crate) fn kind(&self) -> Option<&str> { self.string("kind") }
+    pub(crate) fn slot(&self) -> Option<&str> { self.string("slot") }
+
+    pub(crate) fn answer(&self) -> Option<&str> {
+        (self.kind() == Some("ask")).then(|| self.string("key")).flatten()
+    }
+
+    pub(crate) fn launch_of(&self) -> Option<(&str, u64, u32)> {
+        let Value::Map(fields) = &self.fields.iter().find(|(k, _)| k == "for")?.1 else { return None };
+        let mut slot = None;
+        let mut lead = None;
+        let mut attempt = None;
+        for (key, v) in fields {
+            match (key.as_str(), v) {
+                ("slot", Value::Text(s)) => slot = Some(s.as_str()),
+                ("lead", Value::Int(n)) => lead = (*n).try_into().ok(),
+                ("attempt", Value::Int(n)) => attempt = (*n).try_into().ok(),
+                _ => {}
+            }
+        }
+        Some((slot?, lead?, attempt?))
     }
 
     pub(crate) fn int_of(&self, key: &str) -> Option<i128> {
         self.fields.iter().find_map(|(k, value)| match value {
-            Value::Int(n) if *k == key => Some(*n),
+            Value::Int(n) if k == key => Some(*n),
             _ => None,
         })
     }
 
-    pub(crate) fn slot(&self) -> Option<&str> {
-        self.fields.iter().find_map(|(key, value)| match value {
-            Value::Text(slot) if *key == "slot" => Some(slot.as_str()),
-            _ => None,
-        })
-    }
-
-    /// Only a numbered live reply spends an action receipt.
     pub(crate) fn action_receipt(&self) -> Option<(String, u64)> {
-        if !self.has("andThen") { return None }
-        Some((self.slot()?.into(), self.int_of("n")?.try_into().ok()?))
+        if self.kind() != Some("act") { return None }
+        Some((self.slot()?.into(), self.int_of("of")?.try_into().ok()?))
     }
 
     pub(crate) fn has(&self, key: &str) -> bool {
@@ -191,7 +188,7 @@ impl Msg {
     pub(crate) fn lua(&self) -> String { map_lua(&self.fields) }
 
     pub(crate) fn from_fields(fields: Vec<(String, Value)>) -> Self {
-        Self { fields, answer: None }
+        Self { fields }
     }
 }
 
@@ -207,10 +204,8 @@ pub(crate) struct Line {
     pub(crate) who: String,
     pub(crate) text: String,
     pub(crate) job: Option<u64>,
-    /// The changes a reply carries (macros, bars, code), run as it arrives.
-    /// Live only: never kept, never in the mailbox.
-    #[serde(skip)]
-    pub(crate) steps: Option<Msg>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reset: Option<bool>,
 }
 
 impl Line {
@@ -221,7 +216,7 @@ impl Line {
             who: who.to_string(),
             text: text.to_string(),
             job: None,
-            steps: None,
+            reset: None,
         }
     }
 
@@ -230,21 +225,11 @@ impl Line {
         self
     }
 
-    pub(crate) fn steps(mut self, steps: Option<Msg>) -> Line {
-        self.steps = steps;
-        self
-    }
+}
 
-    /// The `log` message the game takes, from a slot or from the mailbox (which
-    /// never carries steps).
-    pub(crate) fn msg(&self, with_steps: bool) -> Msg {
-        let mut msg = Msg::new("log").text("slot", &self.slot).int("n", self.n).text("who", &self.who).text("text", &self.text);
-        if let Some(id) = self.job { msg = msg.int("job", id); }
-        if let (true, Some(steps)) = (with_steps, &self.steps) {
-            msg = msg.msg("andThen", steps.clone());
-        }
-        msg
-    }
+pub(crate) struct Reply {
+    pub line: Line,
+    pub act: Option<Msg>,
 }
 
 /// A clip finishes on the courier, off the recognizer's event loop.
@@ -252,11 +237,6 @@ pub(crate) enum Out {
     Clip { job: u64, slot: &'static str, result: Result<Msg, String> },
     Line(Line),
     Now(Msg),
-}
-
-/// A line for the chat box the player opened (an agent's `chat` step).
-pub(crate) fn chat_line(text: &str) -> Msg {
-    Msg::new("chat").text("text", text)
 }
 
 /// Lua decimal escapes take up to three digits. Always pad so a following digit stays literal.
@@ -290,7 +270,7 @@ pub(crate) fn progress_job(msg: &Msg) -> Option<i128> {
 /// inbox (it also leaves at its answer or its due: src/inbox.rs).
 pub(crate) fn outdated_by(msg: &Msg) -> Option<String> {
     match msg.kind() {
-        Some("dev_load") => Some("dev_load".into()),
+        Some("ask") if msg.has("dev_load") => Some("dev_load".into()),
         _ => progress_job(msg).map(|job| format!("progress {job}")),
     }
 }
@@ -304,21 +284,15 @@ pub(crate) fn read(key: &str) -> Msg {
 
 /// The strip a `read` says was read.
 pub(crate) fn read_of(msg: &Msg) -> Option<&str> {
-    if msg.kind() != Some("read") {
-        return None;
-    }
-    msg.fields.iter().find_map(|(key, value)| match value {
-        Value::Text(text) if *key == "key" => Some(text.as_str()),
-        _ => None,
-    })
+    (msg.kind() == Some("read")).then(|| msg.string("key")).flatten()
 }
 
 #[cfg(test)]
 pub(crate) fn dev_load(files: &[(String, String)], key: &str, due: u64) -> Msg {
-    crate::strip::Ask::Edit {
-        action: crate::strip::Edit::Load("tree".into()), previous: "none".into(), build: "stamp".into(),
+    crate::wire::ask(crate::wire::Ask::Edit {
+        action: crate::wire::Edit::Load("tree".into()), previous: "none".into(), build: "stamp".into(),
         files: files.iter().map(|(path, text)| (path.clone(), text.clone(), "original".into())).collect(),
-    }.message("", key, due)
+    }, key, due, None).unwrap()
 }
 
 /// Expiry of a dev load or turn-owned strip, in Unix seconds.
@@ -397,24 +371,17 @@ mod tests {
         let msg = dev_load(&files, "17", 1_800_000_000);
         assert_eq!(
             msg.lua(),
-            r#"{ kind = "dev_load", previous = "none", build = "stamp", holder = "tree", preview = "17", changes = { { path = "WowCompanion/Style.lua", text = "local S = {}\nS.A = \"x\"", installed = "original" }, { path = "WowCompanion_Bags/AuctionCounter.lua", text = "-- b", installed = "original" } }, key = "17", due = 1800000000 }"#
+            r#"{ kind = "ask", key = "17", due = 1800000000, dev_load = { previous = "none", build = "stamp", holder = "tree", preview = "17", changes = { { path = "WowCompanion/Style.lua", text = "local S = {}\nS.A = \"x\"", installed = "original" }, { path = "WowCompanion_Bags/AuctionCounter.lua", text = "-- b", installed = "original" } } } }"#
         );
         assert_eq!(outdated_by(&msg).as_deref(), Some("dev_load"));
         assert_eq!(outdated_by(&Msg::new("progress").int("job", 3)).as_deref(), Some("progress 3"));
-        assert_eq!(outdated_by(&Msg::new("lua").text("code", "x")), None);
+        assert_eq!(outdated_by(&Msg::new("ask").text("lua", "x")), None);
     }
 
     #[test]
-    fn a_line_references_its_job_and_carries_steps_only_live() {
-        let line = Line::new("l1", "claude", "Done")
-            .job(7)
-            .steps(Some(Msg::new("reload")));
-        let mut numbered = line.clone();
-        numbered.n = 12;
-        assert_eq!(
-            numbered.msg(true).lua(),
-            r#"{ kind = "log", slot = "l1", n = 12, who = "claude", text = "Done", job = 7, andThen = { kind = "reload" } }"#
-        );
-        assert!(!numbered.msg(false).lua().contains("andThen"));
+    fn a_line_references_its_job() {
+        let mut line = Line::new("l1", "claude", "Done").job(7);
+        line.n = 12;
+        assert_eq!(line.msg().lua(), r#"{ kind = "line", slot = "l1", n = 12, who = "claude", text = "Done", job = 7 }"#);
     }
 }

@@ -1219,7 +1219,7 @@ WC.Link.Current = function() return "" end
 WC.Link.SetUnread = function() end
 local handlers = {}
 WC.Link.Handle = function(kind, fn) handlers[kind] = fn end
-function LOG(msg) return handlers.log(msg) end
+function LOG(msg) return handlers.line(msg) end
 function STREAM(msg) if handlers[msg.kind] then handlers[msg.kind](msg) end end
 WC.PanelShown = function() return true end
 WC.Board = { toastBoard = function() end, SetPoster = function() end }

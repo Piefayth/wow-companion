@@ -258,8 +258,8 @@ pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str
         let answer = session.finish(&run, shown, || false);
         let answer = answer?.ok_or_else(|| io::Error::other("the run was left"))?;
         println!("{}: {}", if round == 0 { "thought" } else { "said" }, answer.say);
-        if let Some(inbox) = &answer.inbox {
-            println!("would send: {}", inbox.lua());
+        if let Some(steps) = answer.steps.preview()? {
+            println!("would send: {steps}");
         }
     }
     Ok(())
@@ -396,7 +396,7 @@ pub(crate) mod execution {
 
     /// A committed stop is observed even when it precedes process publication.
     /// No cancellation thread needs a PID or a conversation lock.
-    pub(crate) fn begin(addons: &Path, session: &mut agent::Session, deliver: impl Fn(crate::message::Line)) -> io::Result<()> {
+    pub(crate) fn begin(addons: &Path, session: &mut agent::Session, deliver: impl Fn(crate::message::Reply)) -> io::Result<()> {
         let file = crate::conversation::Conversation::lock_file(&session.slot)?;
         file.lock()?;
         let _owner = OWNERS.read().unwrap_or_else(|p| p.into_inner());
@@ -443,18 +443,18 @@ pub(crate) mod execution {
         Ok(())
     }
 
-    fn follow(addons: &Path, session: &mut agent::Session, mut run: Run) -> io::Result<Option<crate::message::Line>> {
+    fn follow(addons: &Path, session: &mut agent::Session, mut run: Run) -> io::Result<Option<crate::message::Reply>> {
         let result = rounds(addons, session, &mut run);
         if !run.active() || result.is_err() { run.cancel()?; }
         let Some(answer) = result? else { return Ok(None) };
         accept(session, &run, answer)
     }
 
-    pub(super) fn accept(session: &mut agent::Session, run: &Run, completion: agent::engine::Answer) -> io::Result<Option<crate::message::Line>> {
+    pub(super) fn accept(session: &mut agent::Session, run: &Run, completion: agent::engine::Answer) -> io::Result<Option<crate::message::Reply>> {
         let Phase::Turn(state) = &run.phase else { return Err(io::Error::other("expected an answer")) };
         let answer = completion.spoken;
         let slot = &run.slot;
-        let line = crate::message::Line::new(slot, "claude", &answer.say).steps(answer.inbox);
+        let line = crate::message::Line::new(slot, "claude", &answer.say);
         let look = answer.look && !answer.fresh && slot.is_empty();
         let attempt = run.attempt().ok_or_else(|| io::Error::other("no request for this turn"))?;
         let ids = crate::turn::followups::acknowledged(run.job, attempt, answer.followups.as_deref());
@@ -466,7 +466,7 @@ pub(crate) mod execution {
                 attempt,
                 engine: &run.engine,
                 line,
-                edits: &answer.modules,
+                steps: answer.steps,
                 look,
                 fresh: answer.fresh,
                 ids: ids.as_deref().unwrap_or_default(),

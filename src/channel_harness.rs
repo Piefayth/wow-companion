@@ -274,9 +274,12 @@ impl World {
         self.writer = writer;
     }
 
-    fn line(&mut self, id: u32, line: Line) {
-        self.admit(id, if line.steps.is_some() { "action" } else { "line" });
-        self.send(vec![Pending::Event(Some(self.session_now().key()), line.msg(true))]);
+    fn line(&mut self, id: u32, line: Line, action: bool) {
+        let mut steps = crate::wire::Steps::default();
+        if action { steps.push(&serde_json::json!({"kind":"chat","text":format!("a{id}")})).unwrap(); }
+        let reply = self.book.reply(line, steps).unwrap();
+        self.admit(id, if action { "action" } else { "line" });
+        self.send(vec![Pending::reply(Some(self.session_now().key()), reply)]);
     }
 
     fn admit(&mut self, id: u32, kind: &'static str) {
@@ -369,13 +372,12 @@ impl World {
                 self.send(vec![Pending::Event(Some(self.session_now().key()), Msg::new("notice").text("text", &format!("m{id}")))]);
             }
             Ev::Line(id, action) => {
-                let line = self.book.number(Line::new("", "claude", &format!("m{id}"))
-                    .steps(action.then(|| Msg::new("macro").text("text", &format!("a{id}")))));
-                self.line(*id, line);
+                let line = self.book.number(Line::new("", "claude", &format!("m{id}")));
+                self.line(*id, line, *action);
             }
             Ev::Request(id) => {
                 let line = self.book.queue(u64::from(*id), "", crate::jobs::Sender::Player, &format!("m{id}"), Some(&id.to_string()));
-                self.line(*id, line);
+                self.line(*id, line, false);
             }
             Ev::Launch => {
                 self.book.begin("").unwrap();
@@ -384,7 +386,7 @@ impl World {
             Ev::Finish(id, state) => {
                 if let Some((lead, _)) = self.book.leader("") {
                     let line = self.book.finish(Line::new("", "claude", &format!("m{id}")), lead, *state).unwrap();
-                    self.line(*id, line);
+                    self.line(*id, line, false);
                 }
             }
             Ev::Settle => self.send(vec![Pending::Refresh]),
@@ -1215,7 +1217,7 @@ fn before_watch(reloaded: bool, admit: impl FnOnce()) -> World {
         admit();
         std::mem::take(&mut super::queue().waiting)
     });
-    w.outstanding.extend(1..=batch.iter().filter(|p| matches!(p, Pending::Event(..))).count() as u32);
+    w.outstanding.extend(1..=batch.iter().filter(|p| matches!(p, Pending::Event(..) | Pending::Reply(..))).count() as u32);
     w.send(batch);
     w
 }
@@ -1232,16 +1234,18 @@ fn early_settings_answer_and_receipt() {
 #[test]
 fn early_action() {
     let w = before_watch(true, || {
-        let mut line = Line::new("", "claude", "reply").steps(Some(Msg::new("macro")));
-        line.n = 1;
-        super::numbered(line);
+        let mut book = Book::default();
+        let line = book.number(Line::new("", "claude", "reply"));
+        let mut steps = crate::wire::Steps::default();
+        steps.reload();
+        super::reply(book.reply(line, steps).unwrap());
     });
-    assert!(w.withheld.is_empty() && w.mail_text().contains("andThen"), "withheld {:?}", w.withheld);
+    assert!(w.withheld.is_empty() && w.mail_text().contains(r#"text = "reply" }, { kind = "act", slot = "", of = 1"#), "withheld {:?}", w.withheld);
 }
 
 #[test]
 fn early_takeover_line() {
-    let w = before_watch(false, || super::send(&Line::new("", "error", "recovered").msg(false)));
+    let w = before_watch(false, || super::send(&Book::default().number(Line::new("", "error", "recovered")).msg()));
     assert!(w.mail_text().contains("recovered"), "{}", w.mail_text());
 }
 

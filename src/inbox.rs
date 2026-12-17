@@ -494,6 +494,8 @@ pub(crate) type Then = Box<dyn FnOnce() + Send>;
 
 pub(crate) enum Pending {
     Event(Option<Key>, Msg),
+    /// One admission decision for a line and its action, including on retry.
+    Reply(Option<Key>, Msg, Msg),
     /// A key's value (None: no value) at its owner's revision, delivered as
     /// stated, and what runs once inbox.json keeps it.
     Hold(String, Option<Msg>, u64, Delivery, Option<Then>),
@@ -625,7 +627,11 @@ impl Writer {
         let mut results = Vec::new();
         let mut alert = false;
         for item in batch {
-            let Pending::Event(destination, msg) = item else { continue };
+            let (destination, line, msg) = match item {
+                Pending::Event(key, msg) => (key, None, msg),
+                Pending::Reply(key, line, act) => (key, Some(line), act),
+                _ => continue,
+            };
             let refusal = if destination.as_ref() != Some(&key) { Some("destination changed or unknown") }
                 else if let Some(reason) = unavailable {
                     alert |= count == SLOTS && key.game.is_some() && !writes.alerted;
@@ -633,7 +639,7 @@ impl Writer {
                 } else if message::progress_job(msg).is_some() && count + PROGRESS_STOP >= SLOTS {
                     Some("last bells reserved for replies")
                 } else if !allow(msg) { Some("authorization withdrawn") }
-                else { accepted.push(msg); None };
+                else { accepted.extend(line); accepted.push(msg); None };
             results.push((msg, refusal));
         }
         let stream = io.stream(&key);
@@ -989,12 +995,22 @@ mod tests {
         assert!(writes.lua(&[], &[], None).len() < baseline + 300, "the inbox is back to its size, give or take three numbered writes");
     }
 
+    fn reply(n: u64, action: bool) -> Vec<Msg> {
+        let mut line = crate::message::Line::new("main", "claude", "Done");
+        line.n = n;
+        let mut steps = crate::wire::Steps::default();
+        if action { steps.reload(); }
+        let mut messages = vec![line.msg()];
+        messages.extend(steps.act(&line, |_, _| unreachable!()).unwrap());
+        messages
+    }
+
     #[test]
-    fn ordinary_messages_are_written_exactly_as_before_and_an_answer_keeps_what_came_after_its_ask() {
+    fn an_answer_keeps_what_came_after_its_ask() {
         let sequence = [
             vec![crate::wire::job(2, "", crate::message::State::Hearing, None, None)],
-            vec![crate::message::Line::new("l1", "claude", "Done").msg(true).msg("andThen", Msg::new("press"))],
-            vec![Msg::new("lua").text("code", "x()").int("job", 2)],
+            reply(1, true),
+            reply(2, false),
         ];
         let mut plain = Writes::for_session(None, &session(7, Some(1)));
         let mut asked = plain.clone();
@@ -1030,11 +1046,11 @@ mod tests {
 
     #[test]
     fn the_inbox_carries_the_ledgers_lines_and_jobs_and_is_never_empty() {
-        let line = crate::message::Line::new("l1", "you", "hi").msg(false);
+        let line = ledger::Book::default().number(crate::message::Line::new("l1", "you", "hi")).msg();
         let job = crate::wire::job(5, "l1", crate::message::State::Running, Some((5, 1)), Some("42"));
         assert_eq!(
             Writes::default().lua(&[line], &[job], None),
-            mail_fixture(0, 0, "{ },\nstate = { },\nlines = { { kind = \"log\", slot = \"l1\", n = 0, who = \"you\", text = \"hi\" } }, jobs = { { kind = \"job\", job = 5, slot = \"l1\", state = \"running\", lead = 5, attempt = 1, claim = \"42\" } }")
+            mail_fixture(0, 0, "{ },\nstate = { },\nlines = { { kind = \"line\", slot = \"l1\", n = 1, who = \"you\", text = \"hi\" } }, jobs = { { kind = \"job\", job = 5, slot = \"l1\", state = \"running\", lead = 5, attempt = 1, claim = \"42\" } }")
         );
         let mut w = sent_in(&session(7, Some(1)), 3);
         for set in 0..bells::SETS {
@@ -1058,7 +1074,7 @@ mod tests {
     fn sent_in(at: &Session, count: u64) -> Writes {
         let mut writes = Writes::for_session(None, at);
         for job in 1..=count {
-            writes.add(&[Msg::new("lua").text("code", "x").int("job", job)], 0);
+            writes.add(&[crate::wire::dictation(job, "x").unwrap()], 0);
         }
         writes
     }
@@ -1067,8 +1083,7 @@ mod tests {
     fn only_issued_actions_without_a_receipt_from_their_session_expire() {
         let mut writes = sent_in(&session(7, Some(100)), 0);
         for n in 1..=3 {
-            let line = Msg::new("log").text("slot", "main").int("n", n);
-            writes.add(&[if n == 3 { line } else { line.msg("andThen", Msg::new("press")) }], 0);
+            writes.add(&reply(n, n != 3), 0);
         }
         let writes = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();
         let mut next = session(8, Some(100));
@@ -1098,7 +1113,7 @@ mod tests {
         assert_eq!(messages(&b), 0);
         assert!(!b.lua(&[], &[], None).contains("private"));
         let restored = Writes::for_session(None, &a);
-        let mail = restored.lua(&[Msg::new("log").text("text", "private")], &[], None);
+        let mail = restored.lua(&[Msg::new("line").text("text", "private")], &[], None);
         assert!(mail.contains(r#"owner = "Player-A""#));
         assert_eq!(mail.matches("private").count(), 1);
     }

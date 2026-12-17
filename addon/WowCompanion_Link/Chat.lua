@@ -248,11 +248,7 @@ K.undeliverable:SetScript("OnEvent", function()
 	WC.Problem("Battle.net could not deliver that whisper: they are offline, or appearing offline")
 end)
 
--- the agent's `send` step: a chat line for the player to send from the chat box.
--- Not agent code, so it goes in a fight, where a lua step waits for its end.
-WC.Link.Handle("send", function(inbox) return chatLine(inbox.text or "") end)
-
-WC.Link.Handle("chat", function(inbox) return chatLine((inbox.text:gsub("^%s+", ""))) end)
+-- end)
 
 -- A release chooses the channel. Its hearing event names the clip, so even
 -- out-of-order transcriptions use the channel chosen for their own words.

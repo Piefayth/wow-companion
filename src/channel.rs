@@ -24,6 +24,14 @@ pub(crate) const SLOT_XML: &str =
     "<Ui xmlns=\"http://www.blizzard.com/wow/ui/\">\n\t<Script file=\"..\\WowCompanion_Mailbox\\Mail.lua\"></Script>\n</Ui>\n";
 
 impl Pending {
+    fn reply(key: Option<Key>, reply: message::Reply) -> Self {
+        let line = reply.line.msg();
+        match reply.act {
+            Some(act) => Self::Reply(key, line, act),
+            None => Self::Event(key, line),
+        }
+    }
+
     fn progress_of(&self) -> Option<u64> {
         if let Self::Event(_, msg) = self { message::progress_job(msg)?.try_into().ok() } else { None }
     }
@@ -129,9 +137,13 @@ pub(crate) fn post(_: &Path, line: Line) {
 
 fn number(line: Line) -> Msg {
     match crate::ledger::number(line) {
-        Ok(line) => line.msg(true),
+        Ok(line) => line.msg(),
         Err(line) => Msg::new("notice").text("text", &line.text),
     }
+}
+
+pub(crate) fn reply(reply: message::Reply) {
+    enqueue(Pending::reply(session::destination(), reply));
 }
 
 pub(crate) fn numbered(line: Line) {
@@ -139,7 +151,7 @@ pub(crate) fn numbered(line: Line) {
 }
 
 pub(crate) fn numbered_to(key: Option<Key>, line: Line) {
-    enqueue(Pending::Event(key, line.msg(true)));
+    enqueue(Pending::Event(key, line.msg()));
 }
 
 pub(crate) fn send(msg: &Msg) {
@@ -526,7 +538,7 @@ mod tests {
     fn a_batch_keeps_only_the_newest_progress_per_request_and_everything_else() {
         let batch = vec![
             progress(1, "reading a"),
-            Pending::Event(None, Line::new("l1", "you", "hi").job(2).msg(true)),
+            Pending::Event(None, crate::ledger::Book::default().number(Line::new("l1", "you", "hi").job(2)).msg()),
             progress(2, "thinking"),
             progress(1, "reading b"),
             progress(2, "writing"),

@@ -343,7 +343,7 @@ class StandaloneWindowTests(unittest.TestCase):
             assert(win:IsShown())
 
             -- the panel held in the inbox, as the companion carries it (src/turn/draft.rs `carry`)
-            local ok, out = WC.Link.Run({ kind = "panel", slot = "", rev = 1, page = 1, job = 0, writer = 0, body = {
+            local ok, out = WC.Link.Dispatch({ kind = "panel", slot = "", rev = 1, page = 1, job = 0, writer = 0, body = {
                 title = "Standalone Panel",
                 lead = "Rendered with zero WowCompanion_Agent",
                 sections = {
@@ -352,7 +352,7 @@ class StandaloneWindowTests(unittest.TestCase):
                         { label = "Count", kind = "count", n = 7 },
                     } },
                 },
-            }})
+            }}, "Mail.state", "panel")
             assert(ok and out == "panel", "Unexpected result: " .. tostring(out))
             assert(WC.Panel.IsOpen(""), "Panel must be open on default slot")
             assert(WC.Panel.Title("") == "Standalone Panel")
@@ -372,7 +372,7 @@ class StandaloneWindowTests(unittest.TestCase):
             assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Standalone Panel")
 
             -- Validation issues broadcast via PANEL_ISSUE bus without WC.Sandbox
-            WC.Link.Run({ kind = "panel_issues", issues = { "bad section" } })
+            WC.Panel.Issues({ "bad section" })
             assert(#issues == 1 and issues[1] == "bad section", "PANEL_ISSUE must emit without Sandbox")
         """)
         sim.tick(frames=4)
@@ -385,7 +385,7 @@ class StandaloneWindowTests(unittest.TestCase):
         self.assertIn("WowCompanion_Panels", sim.loaded_addons)
         sim.lua.execute(r"""
             assert(WC.Panel.IsOpen(""), "Standalone panel must persist across /reload")
-            -- a page with issues never replaces the panel (src/agent/spoken.rs panel_issues)
+            -- a page with issues never replaces the panel
             assert(WC.Panel.Title("") == "Standalone Panel", "Persisted title mismatch: " .. tostring(WC.Panel.Title("")))
         """)
         self._assert_clean(sim)
