@@ -214,7 +214,7 @@ end
 -- the cursor's thing is among them; on the Map its pins. false when the place shown cannot be made
 -- so (a thing's rows came or went, or the place is drawn only whole): the caller draws the page.
 function UI.patch(keys)
-	if not next(keys) then return true end
+	if not next(keys) or UI.model and UI.model.pendingModel then return true end
 	local ent = nav:Top()
 	local place = ent.place
 	if place.kind == "chart" or place.set == "spells" then return true end
@@ -1088,8 +1088,8 @@ function UI.bindPage(p)
 			return
 		end
 		-- places solved and records of things shown, while the things listed stayed: their rows made
-		-- again in place (the whole page only when they cannot be)
-		if next(touched) then
+		-- again in place (the whole page only when they cannot be); skip while a cold model is still building
+		if next(touched) and not (UI.model and UI.model.pendingModel) then
 			if not UI.patch(touched) then return draw() end
 			wipe(touched)
 		end
