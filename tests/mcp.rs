@@ -201,15 +201,21 @@ fn screenshot_propagates_capture_failures_without_reading_a_players_screen() {
         New-Item -ItemType Directory -Force (Split-Path -Parent $OutFile) | Out-Null
         $image = New-Object System.Drawing.Bitmap 4,3
         $image.Save($OutFile, [System.Drawing.Imaging.ImageFormat]::Png)"#).unwrap();
+    // a server that was killed left its folder: the next capture removes it
+    let servers = root.join("wow-companion/shots/mcp");
+    fs::create_dir_all(servers.join("0-0")).unwrap();
+    fs::write(servers.join("0-0/left.png"), "").unwrap();
     let r = call("take_screenshot",json!({"name":"UI_test-1"}));
     assert_eq!(r["isError"],false,"{r}");
     let path = std::path::Path::new(r["content"][0]["text"].as_str().unwrap());
-    assert_eq!(path.parent().unwrap(),root.join("wow-companion/shots"));
+    assert_eq!(path.parent().unwrap().parent().unwrap(),servers);
+    assert!(!servers.join("0-0").exists(), "a dead server's shots are removed");
     assert!(path.file_name().unwrap().to_str().unwrap().starts_with("UI_test-1-"));
     assert_eq!(path.extension().unwrap(),"png");
     assert!(fs::read(path).unwrap().starts_with(b"\x89PNG"));
     drop(call);
     assert!(child.wait().unwrap().success());
+    assert!(!path.exists() && !path.parent().unwrap().exists(), "a server's shots end with it");
     fs::remove_dir_all(root).unwrap();
 }
 

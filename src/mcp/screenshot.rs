@@ -1,8 +1,12 @@
 //! A window request must supply a visible, nonempty rectangle to the capture process.
+//! A server's shots are its own folder, `shots\mcp\<pid>-<start>\`: its agent (one turn,
+//! the server's parent process) reads them, and the folder goes when the server ends
+//! (`forget`); one a killed server left goes at the next capture, which removes every
+//! folder whose process is gone.
 use super::{Call, run_tool};
 use crate::strip;
 use serde_json::{Map, Value, json};
-use std::{io, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{fs, io, path::PathBuf, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
 use wow_companion_settings as settings;
 
 const NAME: &str = "^[A-Za-z0-9_-]{1,48}$";
@@ -63,8 +67,39 @@ fn window_never_falls_back_to_the_client() {
     assert_eq!(bounds(b"0,0,5,5,4,8").unwrap(), "0,0,5,5,4,8");
 }
 
+fn servers() -> io::Result<PathBuf> {
+    std::path::absolute(settings::made_dir()?.join("shots").join("mcp"))
+}
+
+/// This server's folder name: its process, told from a later one given the same id.
+fn own() -> io::Result<String> {
+    let pid = std::process::id();
+    let process = settings::platform::Process::open(pid).ok_or_else(|| io::Error::other("this process cannot be opened"))?;
+    Ok(format!("{pid}-{}", process.started()))
+}
+
+fn live(name: &str) -> bool {
+    name.split_once('-')
+        .and_then(|(pid, started)| Some((pid.parse().ok()?, started.parse::<u64>().ok()?)))
+        .and_then(|(pid, started)| settings::platform::Process::open(pid).filter(|p| p.running() && p.started() == started))
+        .is_some()
+}
+
+/// The server ends: its shots go with it.
+pub(super) fn forget() {
+    if let (Some(local), Ok(own)) = (settings::dir(), own()) {
+        let _ = fs::remove_dir_all(local.join("shots").join("mcp").join(own));
+    }
+}
+
 fn capture(name: &str, crop: bool) -> io::Result<String> {
-    let dir = std::path::absolute(settings::made_dir()?.join("shots"))?;
+    let servers = servers()?;
+    if let Ok(entries) = fs::read_dir(&servers) {
+        for entry in entries.flatten() {
+            if !entry.file_name().to_str().is_some_and(live) { let _ = fs::remove_dir_all(entry.path()); }
+        }
+    }
+    let dir = servers.join(own()?);
     let time = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
     let path = dir.join(format!("{name}-{time}.png"));
     let mut cmd = Command::new("powershell.exe");
@@ -75,7 +110,7 @@ fn capture(name: &str, crop: bool) -> io::Result<String> {
         cmd.arg("-Crop").arg(bounds(&reply)?);
     }
     if let Err(e) = run_tool(&cmd, Duration::from_secs(5)) {
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
         return Err(e);
     }
     Ok(path.display().to_string())
