@@ -548,8 +548,13 @@ fn invoke_worker(
                     &feed_msg,
                 );
             }
-            if turns > max_turns {
-                capped = Some(format!("turn cap ({max_turns} turns)"));
+            let effective_cap = if worker == "astra" {
+                max_turns.saturating_mul(3)
+            } else {
+                max_turns
+            };
+            if turns > effective_cap {
+                capped = Some(format!("step/turn cap ({effective_cap})"));
                 kill_pid(pid);
                 let _ = child.kill();
                 break;
@@ -649,7 +654,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                 if item_type == "command_execution" && ty == "item.started" {
                     let cmd = strip_shell_wrapper(item.get("command").and_then(|s| s.as_str()).unwrap_or(""));
                     return Some(ParsedEvent {
-                        is_turn: false,
+                        is_turn: true,
                         tokens: 0,
                         kind: "tool",
                         feed_msg: Some(format!("$ {}", truncate(cmd, 110))),
@@ -659,7 +664,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                 if item_type == "file_change" && ty == "item.completed" {
                     let count = item.get("changes").and_then(|c| c.as_array()).map(|a| a.len()).unwrap_or(1);
                     return Some(ParsedEvent {
-                        is_turn: false,
+                        is_turn: true,
                         tokens: 0,
                         kind: "tool",
                         feed_msg: Some(format!("Edited {count} file(s)")),

@@ -13,28 +13,62 @@ use std::{
 };
 
 const BOARD_HTML: &str = include_str!("board.html");
+const COOKIE_NAME: &str = "wc_orch_auth";
+const LOGIN_HTML: &str = r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WC Orch — Sign In</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1217;color:#e6ecf5;font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+form{background:#171c24;border:1px solid #2a3342;border-radius:12px;padding:22px;width:min(340px,92vw);display:flex;flex-direction:column;gap:12px}
+h1{margin:0;font-size:17px}
+input{background:#0f1217;color:#e6ecf5;border:1px solid #2a3342;border-radius:8px;padding:10px 12px;font-size:16px}
+button{background:#1e3a5f;color:#e6ecf5;border:1px solid #5aa9ff;border-radius:8px;padding:10px;font-size:15px;font-weight:600;cursor:pointer}
+.err{color:#f26464;font-size:13px;min-height:18px}
+</style></head><body>
+<form method="POST" action="/api/login">
+<h1>WC Orch</h1>
+<input name="token" type="password" placeholder="Passphrase (e.g. word-word-word-word)" autocomplete="current-password" autofocus required>
+<button type="submit">Unlock Board</button>
+<div class="err" id="e"></div>
+</form>
+<script>if(location.search.includes('bad=1'))document.getElementById('e').textContent='Invalid passphrase';</script>
+</body></html>"#;
 
 struct ServerCtx {
     orch_dir: PathBuf,
     pool_dir: PathBuf,
     repo_root: PathBuf,
+    auth_hash: Option<blake3::Hash>,
 }
 
 impl ServerCtx {
     fn store(&self) -> Result<Store> {
         Store::open(Some(self.orch_dir.clone()), Some(self.pool_dir.clone()))
     }
+
+    fn token_matches(&self, candidate: &str) -> bool {
+        let Some(expected) = self.auth_hash else {
+            return true;
+        };
+        blake3::hash(candidate.trim().as_bytes()) == expected
+    }
 }
 
 pub fn run(store: &Store, repo_root: PathBuf, port: u16) -> Result<()> {
     let addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&addr).with_context(|| format!("binding {addr}"))?;
+    let token = ensure_auth_token(&store.root)?;
+    let auth_hash = Some(blake3::hash(token.trim().as_bytes()));
     let ctx = Arc::new(ServerCtx {
         orch_dir: store.root.clone(),
         pool_dir: store.pool.clone(),
         repo_root,
+        auth_hash,
     });
-    println!("wc-dev orch Kanban board listening on http://{addr}/ (localhost only; front with Cloudflare Tunnel)");
+    println!(
+        "wc-dev orch Kanban board listening on http://{addr}/ (token auth active via {})",
+        store.root.join("auth.token").display()
+    );
     for stream in listener.incoming() {
         let Ok(stream) = stream else {
             continue;
@@ -45,6 +79,61 @@ pub fn run(store: &Store, repo_root: PathBuf, port: u16) -> Result<()> {
         });
     }
     Ok(())
+}
+
+fn ensure_auth_token(orch_dir: &std::path::Path) -> Result<String> {
+    let path = orch_dir.join("auth.token");
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let trimmed = existing.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_string());
+        }
+    }
+    let token = generate_passphrase();
+    std::fs::write(&path, format!("{token}\n"))
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok(token)
+}
+
+fn generate_passphrase() -> String {
+    const WORDS: &[&str] = &[
+        "amber", "anvil", "aspen", "atlas", "badge", "basalt", "beacon", "birch",
+        "blade", "blaze", "brook", "cairn", "cedar", "cinder", "cliff", "clover",
+        "cobalt", "comet", "copper", "coral", "crest", "crown", "delta", "drift",
+        "dune", "echo", "elder", "ember", "falcon", "fern", "fjord", "flint",
+        "forge", "frost", "gale", "garnet", "glade", "glint", "granite", "grove",
+        "harbor", "haven", "hazel", "hearth", "helm", "heron", "hollow", "horizon",
+        "indigo", "iron", "ivory", "jade", "jasper", "kelp", "kestrel", "kindle",
+        "lantern", "larch", "laurel", "ledge", "lichen", "linden", "lotus", "lunar",
+        "maple", "marble", "marsh", "meadow", "mesa", "mist", "moss", "nebula",
+        "north", "oak", "obsidian", "ochre", "olive", "onyx", "opal", "orbit",
+        "osprey", "otter", "peak", "pebble", "pelican", "perch", "pine", "plume",
+        "prism", "pulse", "quartz", "quill", "raven", "reef", "ridge", "ripple",
+        "river", "robin", "rowan", "ruby", "rune", "sable", "sage", "salmon",
+        "sand", "sapphire", "scout", "sequoia", "shade", "shale", "shore", "silver",
+        "slate", "solar", "sparrow", "spire", "spruce", "star", "steel", "stone",
+        "storm", "summit", "swift", "talon", "thistle", "thorn", "tide", "timber",
+        "topaz", "torch", "trail", "tundra", "umber", "vale", "vapor", "velvet",
+        "verge", "vortex", "walnut", "warden", "watch", "wave", "willow", "zephyr",
+    ];
+    let mut hasher = blake3::Hasher::new();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    hasher.update(&nanos.to_le_bytes());
+    hasher.update(&std::process::id().to_le_bytes());
+    let stack_addr = (&nanos as *const u128) as usize;
+    hasher.update(&stack_addr.to_le_bytes());
+    let seed = hasher.finalize();
+    let b = seed.as_bytes();
+    (0..4)
+        .map(|i| {
+            let idx = u16::from_le_bytes([b[i * 2], b[i * 2 + 1]]) as usize % WORDS.len();
+            WORDS[idx]
+        })
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
@@ -60,23 +149,76 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
         return write_response(&mut stream, "400 Bad Request", "text/plain", b"bad request");
     }
     let method = parts[0];
-    let raw_path = parts[1].split('?').next().unwrap_or("/");
+    let (raw_path, query) = match parts[1].split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (parts[1], None),
+    };
 
     let mut content_len: usize = 0;
+    let mut cookie_hdr = String::new();
+    let mut forwarded_proto = String::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
             break;
         }
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim().eq_ignore_ascii_case("content-length")
-        {
-            content_len = v.trim().parse().unwrap_or(0).min(1_048_576);
+        if let Some((k, v)) = line.split_once(':') {
+            let k = k.trim();
+            let v = v.trim();
+            if k.eq_ignore_ascii_case("content-length") {
+                content_len = v.parse().unwrap_or(0).min(1_048_576);
+            } else if k.eq_ignore_ascii_case("cookie") {
+                cookie_hdr = v.to_string();
+            } else if k.eq_ignore_ascii_case("x-forwarded-proto") {
+                forwarded_proto = v.to_string();
+            }
         }
     }
     let mut body = vec![0u8; content_len];
     if content_len > 0 {
         reader.read_exact(&mut body)?;
+    }
+
+    let is_https = forwarded_proto.eq_ignore_ascii_case("https");
+    let cookie_token = extract_cookie(&cookie_hdr, COOKIE_NAME);
+    let authed = cookie_token
+        .as_deref()
+        .is_some_and(|t| ctx.token_matches(t))
+        || ctx.auth_hash.is_none();
+
+    // One-tap login link: GET /?token=<passphrase> sets cookie and redirects cleanly to /
+    if method == "GET" && (raw_path == "/" || raw_path == "/index.html")
+        && let Some(q) = query
+        && let Some(tok) = extract_form_field(q, "token")
+    {
+        if ctx.token_matches(&tok) {
+            return write_login_redirect(&mut stream, &tok, is_https);
+        }
+        thread::sleep(Duration::from_secs(1));
+        return write_redirect(&mut stream, "/?bad=1");
+    }
+
+    if method == "POST" && raw_path == "/api/login" {
+        let raw_body = String::from_utf8_lossy(&body);
+        let tok = extract_form_field(&raw_body, "token")
+            .or_else(|| {
+                serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| v.get("token").and_then(|s| s.as_str()).map(String::from))
+            })
+            .unwrap_or_default();
+        if ctx.token_matches(&tok) {
+            return write_login_redirect(&mut stream, &tok, is_https);
+        }
+        thread::sleep(Duration::from_secs(1));
+        return write_redirect(&mut stream, "/?bad=1");
+    }
+
+    if !authed {
+        if method == "GET" && (raw_path == "/" || raw_path == "/index.html") {
+            return write_response(&mut stream, "401 Unauthorized", "text/html; charset=utf-8", LOGIN_HTML.as_bytes());
+        }
+        return write_response(&mut stream, "401 Unauthorized", "application/json", br#"{"error":"unauthorized"}"#);
     }
 
     match (method, raw_path) {
@@ -278,6 +420,48 @@ pub fn enqueue_task(store: &Store, title: &str, priority: &str, notes: Option<St
     Ok(id)
 }
 
+fn write_login_redirect(stream: &mut TcpStream, token: &str, is_https: bool) -> Result<()> {
+    let secure = if is_https { "; Secure" } else { "" };
+    let resp = format!(
+        "HTTP/1.1 303 See Other\r\nLocation: /\r\nSet-Cookie: {COOKIE_NAME}={}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict{secure}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        token.trim()
+    );
+    stream.write_all(resp.as_bytes())?;
+    stream.flush()?;
+    Ok(())
+}
+
+fn write_redirect(stream: &mut TcpStream, location: &str) -> Result<()> {
+    let resp = format!(
+        "HTTP/1.1 303 See Other\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(resp.as_bytes())?;
+    stream.flush()?;
+    Ok(())
+}
+
+fn extract_cookie(header: &str, name: &str) -> Option<String> {
+    for part in header.split(';') {
+        if let Some((k, v)) = part.trim().split_once('=')
+            && k.trim() == name
+        {
+            return Some(v.trim().to_string());
+        }
+    }
+    None
+}
+
+fn extract_form_field(qs: &str, key: &str) -> Option<String> {
+    for pair in qs.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == key
+        {
+            return Some(percent_decode(v));
+        }
+    }
+    None
+}
+
 fn write_json_ok(stream: &mut TcpStream, body: &str) -> Result<()> {
     write_response(stream, "200 OK", "application/json", body.as_bytes())
 }
@@ -319,9 +503,25 @@ fn percent_decode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{approve_task, enqueue_task, percent_decode};
+    use super::{approve_task, enqueue_task, extract_cookie, extract_form_field, generate_passphrase, percent_decode};
     use crate::orch::state::Store;
     use std::fs;
+
+    #[test]
+    fn passphrase_and_cookie_extraction_work() {
+        let phrase = generate_passphrase();
+        let parts: Vec<&str> = phrase.split('-').collect();
+        assert_eq!(parts.len(), 4);
+        assert!(parts.iter().all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase())));
+        assert_eq!(
+            extract_cookie("a=1; wc_orch_auth=amber-anvil-ridge-pine; b=2", "wc_orch_auth").as_deref(),
+            Some("amber-anvil-ridge-pine")
+        );
+        assert_eq!(
+            extract_form_field("foo=1&token=amber-anvil-ridge-pine", "token").as_deref(),
+            Some("amber-anvil-ridge-pine")
+        );
+    }
 
     #[test]
     fn percent_decode_handles_encoded_task_ids() {
