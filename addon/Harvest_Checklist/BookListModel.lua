@@ -12,12 +12,15 @@ C.BookListModel = List
 
 local SHOW = 5 -- Zone links to dedicated quest and haul lists
 local NEAR = 100        -- Nearby's first heading: within this many yards
--- The held order of a list (the design, section 5: sorted when entered and when popped back to;
--- while looked at, rows never move under the cursor; a thing new to the list goes after those
--- held; put right once when what it waits on has arrived, the cursor staying on its thing): ent's
--- order, taken anew when it has none, when it was popped back to (ent.reorder), or when it was taken
--- before everything arrived and now it has (settled). groupOf(item) -> the item's heading's key,
--- fixed when the order is taken. Returns the items in order, each under its group.
+-- The held order of a list, the one owner of every list's row order. The player's rule
+-- (2026-12-09): the rows shown stay, in their order, while data arrives; a late row goes after
+-- them or under its heading; at most one reorder, when everything has arrived. A list whose rows'
+-- places or claims are still pending shows one loading state until its order is final, so it never
+-- reorders (hasOrder, waitForOrder); only a search ("Matches so far") is taken before it is whole
+-- and put right once, the cursor staying on its thing. ent's order is taken anew when it has none,
+-- when the list was popped back to (ent.reorder), or when it was taken unsettled and now is
+-- settled. groupOf(item) -> the item's heading's key, fixed when the order is taken. Returns the
+-- order; the items are put in it, each under its group.
 local function orderRows(ent, items, before, groupOf, settled)
 	local o = ent and ent.order
 	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= ent.filter then
@@ -123,39 +126,25 @@ local function onMap(ent, map, filter, isZone)
 	if held and held.map == map and held.x == px and held.y == py and held.filter == filter then
 		ent.order = held.order
 	end
-	local o0 = ent and ent.order
-	local settled = o0 ~= nil and not ent.reorder and o0.sig == ent.filter and o0.settled == true
+	-- a held row whose place is pending again keeps its rank; a new one waits until its place, and
+	-- so its heading, is known, then goes after the rows held
+	local rank = hasOrder(ent) and ent.order.rank
 	local items, pending = {}, false
-	if not settled then
-		for _, e in ipairs(FX.forMap(map) or {}) do
-			C.Checkpoint.Pace()
-			if e.maps[map] and B.Holds(e, filter) then
-				local row = Store.localRow(e, map, px, py)
-				if row.pending then
-					pending = true
-				else
-					items[#items + 1] = member(e, map, row)
-				end
-			end
-		end
-	else
-		local rank = o0.rank
-		for _, e in ipairs(FX.forMap(map) or {}) do
-			C.Checkpoint.Pace()
-			if e.maps[map] and B.Holds(e, filter) then
-				local row = Store.localRow(e, map, px, py)
-				if row.pending then
-					pending = true
-					if rank[row.key] then items[#items + 1] = member(e, map, row) end
-				else
-					items[#items + 1] = member(e, map, row)
-				end
+	for _, e in ipairs(FX.forMap(map) or {}) do
+		C.Checkpoint.Pace()
+		if e.maps[map] and B.Holds(e, filter) then
+			local row = Store.localRow(e, map, px, py)
+			if not row.pending then
+				items[#items + 1] = member(e, map, row)
+			else
+				pending = true
+				if rank and rank[row.key] then items[#items + 1] = member(e, map, row) end
 			end
 		end
 	end
 	local claimsPending = not map or claimsWaiting()
 	pending = claimsPending or pending
-	if pending and not settled then
+	if pending and not rank then
 		if ent then ent.order = nil end
 		return nil, true, claimsPending
 	end
@@ -297,13 +286,7 @@ local function todoList(ent)
 	local pending = claimsWaiting()
 	for _, it in ipairs(items) do pending = pending or (it.pending == true) end
 	if waitForOrder(ent, pending) then return nil, true end
-	if hasOrder(ent) then
-		local keep = {}
-		for _, it in ipairs(items) do
-			if not it.pending or ent.order.rank[it.key] then keep[#keep + 1] = it end
-		end
-		items = keep
-	end
+	-- a task's heading is what it is, never where: a late one goes after the rows held at once
 	local o = orderRows(ent, items, byDistance, function(it) return it.todo end, true)
 	local groups = {}
 	for _, t in ipairs(B.TASKS[ent.place.set]) do groups[#groups + 1] = { key = t.key, name = filter == "all" and t.name or nil } end

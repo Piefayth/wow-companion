@@ -232,16 +232,26 @@ def zone_rows_settle():
         assertSameKeys(keysOf(m2.items), keysOf(fresh.items), "settled vs fresh")
         local settledKeys = keysOf(m2.items)
 
-        -- Adding a late entity to an already-settled zone keeps held rows in place and never blanks or repeats headings.
+        -- A late entity in an already-settled zone (the player, 2026-12-09): the rows shown stay, in
+        -- their order, the list never blanks, and the late row goes after them or under its heading.
+        local function holds(items, label)
+            local at, last = {}, 0
+            for i, it in ipairs(items) do at[it.key] = i end
+            for _, key in ipairs(settledKeys) do
+                assert(at[key], label .. ": shown row " .. key .. " went")
+                assert(at[key] > last, label .. ": shown row " .. key .. " moved above a row shown before it")
+                last = at[key]
+            end
+        end
         store.onRecord({ kind = "unit", npc = 99901, map = MAP, x = 400, y = 600, reaction = 5, level = 5 }, 999, "me")
         local mLive = list.of(ent)
         ent.order = mLive.order
-        assert(#mLive.items >= #settledKeys and mLive.items[1].key ~= "pending",
-            "live sighting must not blank an already-settled zone list")
+        holds(mLive.items, "live sighting")
         store.solve()
         local m3 = list.of(ent)
         ent.order = m3.order
         assertNoDupHeadings(m3.items, "after late row")
+        holds(m3.items, "after late row")
         local foundLate = false
         for _, it in ipairs(m3.items) do
             if it.key == "npc:99901" then foundLate = true end
