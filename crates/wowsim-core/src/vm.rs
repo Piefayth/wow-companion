@@ -56,13 +56,20 @@ impl Simulator {
         lua.set_app_data(tree);
         lua.set_app_data(assets);
         let start = Instant::now();
+        // Frozen Lua 5.1 instruction clock calibration shared with tools/work_budget.py (1 << 17 instr/ms).
         g.set(
-            "debugprofilestop",
+            "WOWSIM_WALL_MS",
             lua.create_function(move |_, ()| {
-                crate::record::nondet("wowsim-core.debugprofilestop");
+                crate::record::nondet("wowsim-core.wall_ms");
                 Ok(start.elapsed().as_secs_f64() * 1000.)
             })?,
         )?;
+        host(
+            &lua,
+            "@clock.lua",
+            "debug.counter() local instr = debug.instructions function debugprofilestop() return instr() / 131072 end",
+        )?
+        .call::<()>(())?;
         g.set(
             "InCombatLockdown",
             lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.combat))?,

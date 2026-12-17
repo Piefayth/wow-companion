@@ -59,6 +59,10 @@ fn log_path(kind: char, path: &Path) {
     }
 }
 
+pub fn init() {
+    let _ = state();
+}
+
 pub fn file(path: &Path) {
     log_path('F', path);
 }
