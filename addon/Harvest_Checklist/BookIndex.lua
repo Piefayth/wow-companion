@@ -103,26 +103,40 @@ local relations = {"byMap","byQuest","services"}
 local postings = {
 	byMap = setmetatable({},{__mode="v"}),
 	byQuest = setmetatable({},{__mode="v"}),
-	services = {},
+	services = setmetatable({},{__mode="v"}),
 }
--- a service's kept list while its version holds
+-- each service's list as resolved, with the version it was resolved at (FX.resetPostings' new revision
+-- tables retire every one)
+local servicesKept = {}
 local function kept(kind)
-	local c = postings.services[kind]
-	if c and c.root == FX.personal and c.rev == FX.revisions.services[kind] and c.pack == C.Claims.Generation() then return c.list end
-end
-local function current(name,id)
-	if name == "services" then return kept(id) end
-	return postings[name][id]
+	local c = servicesKept[kind]
+	local revs = FX.revisions.services
+	if c and c.revs == revs and c.rev == revs[kind] and c.root == FX.personal and c.pack == C.Claims.Generation() then return c.list end
 end
 function FX.forMap(id) return postings.byMap[id] or FX.posting("byMap",id,C.Checkpoint.Pace) end
 function FX.forQuest(id) return postings.byQuest[id] or FX.posting("byQuest",id,C.Checkpoint.Pace) end
-function FX.forService(kind) return kept(kind) or FX.posting("services",kind,C.Checkpoint.Pace) end
+function FX.forService(kind)
+	local list = kept(kind)
+	if list then return list end
+	list = FX.posting("services",kind,C.Checkpoint.Pace)
+	-- FX.posting returns a list only while its version still holds; a kept one only once the journal
+	-- is read (projections before then move no revision)
+	if list and C.Ready() then
+		local revs = FX.revisions.services
+		servicesKept[kind] = {list=list, revs=revs, rev=revs[kind], root=FX.personal, pack=C.Claims.Generation()}
+	end
+	return list
+end
 function FX.cachedPosting(name,id)
 	local t = postings[name]
 	if not t then return nil end
-	if id ~= nil then return current(name,id) end
-	for k in pairs(t) do if current(name,k) then return true end end
-	return false
+	if name == "services" then
+		if id ~= nil then return kept(id) end
+		for k in pairs(servicesKept) do if kept(k) then return true end end
+		return false
+	end
+	if id ~= nil then return t[id] end
+	return next(t) ~= nil
 end
 FX.extra = FX.extra or {}
 function FX.resetPostings()
@@ -193,17 +207,15 @@ end
 function FX.posting(name,id,pause)
 	if not id then return end
 	while true do
-		local hit = current(name,id)
-		if hit then return hit end
+		local index = postings[name]
+		local cached = index[id]
+		if cached then return cached end
 		local root,rev,pack = FX.personal,FX.revisions[name],C.Claims.Generation()
 		local before = rev[id]
 		local list = readPosting(name,id,pause)
 		if root==FX.personal and rev==FX.revisions[name] and before==rev[id] and pack==C.Claims.Generation() then
-			if #list==0 then return end
-			-- a kept list only once the journal is read: projections before then move no revision
-			if name ~= "services" then postings[name][id] = list
-			elseif C.Ready() then postings.services[id] = {list=list, rev=before, root=root, pack=pack} end
-			return list
+			if #list>0 then index[id]=list return list end
+			return
 		end
 	end
 end
