@@ -667,7 +667,16 @@ end
 local parkedPlaces = Store.parkedPlaces or {}
 Store.parkedPlaces = parkedPlaces
 local function placeInputs()
-	return Store.known() or C.Ready() and Store.claimsFailed()
+	return C.Ready() and (Store.claimsDone or Store.claimsFailed())
+end
+-- the parked solves run once their inputs are in: called as the journal is read and as the claims
+-- load or fail, never polled
+local function resumePlaces()
+	if not (next(parkedPlaces) and placeInputs()) then return end
+	for j in pairs(parkedPlaces) do
+		parkedPlaces[j] = nil
+		if jobs[j.key] == j then attach(nil, j, nil) end
+	end
 end
 local function enqueue(e,map,key,asker,kind,facts)
 	local slot = "place:" .. key
@@ -712,7 +721,7 @@ local function enqueue(e,map,key,asker,kind,facts)
 	-- A place is solved from the journal's facts and the packs' claims: until both are in (the journal
 	-- read, the claims loaded or failed) its solve would work on inputs about to change, and as the
 	-- open page's work it would take every frame from the reads it waits on. It waits, parked, and
-	-- runs when they are in (Store.wake).
+	-- runs when they are in (resumePlaces).
 	if not placeInputs() then
 		parkedPlaces[j] = true
 		WC.Schedule(j, nil)
@@ -2061,11 +2070,13 @@ function Store.claimWork()
 		C.NoteJobError("claims: " .. tostring(done))
 		WC.Problem("Compendium calculation failed (claims): " .. tostring(done))
 		Store.dirty("list")
+		resumePlaces()
 		return false
 	end
 	if done and currentPacks(c) then
 		Store.claimsDone, c.run = true, nil
 		Store.dirty("list")
+		resumePlaces()
 	end
 	Store.claimsPlaced()
 	return Store.claimsDone
@@ -2639,12 +2650,6 @@ do
 	function Store.wake()
 		local ready = C.Ready()
 		if not ready then C.Read(); claimState(); ready = C.Ready() end
-		if next(parkedPlaces) and placeInputs() then
-			for j in pairs(parkedPlaces) do
-				parkedPlaces[j] = nil
-				if jobs[j.key] == j then attach(nil, j, nil) end
-			end
-		end
 		Store.search()
 		currentMap()
 		if FX.searching() and not FX.isNamesDone() then index() end
@@ -2664,6 +2669,7 @@ do
 		Store.listening = true
 		C.OnSeen(function()
 			if not C.Ready() then return end
+			resumePlaces()
 			local root = FX.root()
 			if Store.published ~= root then
 				Store.published = root
