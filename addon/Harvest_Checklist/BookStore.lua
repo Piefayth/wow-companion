@@ -477,9 +477,7 @@ local function advance(stop,j)
 	if jobs[j.key] ~= j then return true end
 	retire(j)
 	if not ok then
-		local label = j.label or j.key
-		C.NoteJobError(label .. ": " .. tostring(publish))
-		WC.Problem("Compendium calculation failed (" .. label .. "): " .. tostring(publish))
+		C.Failed(j.label or j.key, j.co, publish)
 		if j.place then
 			local subject = j.key:sub(7)
 			stale[subject] = nil
@@ -954,7 +952,7 @@ do
 			if generation~=C.Claims.Generation() then retry.running=nil; arm(); return true end
 			stop = deadline
 			local ok, err = coroutine.resume(job)
-			if not ok then retry.running=nil; error(err) end
+			if not ok then retry.running=nil; error(WC.Stacked(job, err), 0) end
 			if coroutine.status(job) ~= "dead" then return false end
 			retry.running=nil; arm()
 			if published or Store.claimsPlaced() then Store.dirty("list"); Store.wake() end
@@ -2128,9 +2126,8 @@ function Store.claimWork()
 	local ok, done = coroutine.resume(c.run)
 	C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
 	if not ok then
+		C.Failed("claims", c.run, done)
 		c.run, c.failed = nil, true
-		C.NoteJobError("claims: " .. tostring(done))
-		WC.Problem("Compendium calculation failed (claims): " .. tostring(done))
 		Store.dirty("list")
 		resumePlaces()
 		return false
@@ -2270,8 +2267,9 @@ function Store.searchWork(s)
 	current = previous
 	Fmt.setWants(wants)
 	if not ok then
+		local co = j.run
 		j.run = nil
-		error(done, 0)
+		error(WC.Stacked(co, done), 0)
 	end
 	return done
 end

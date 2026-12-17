@@ -376,6 +376,9 @@ class ForcedYields(unittest.TestCase):
         self.assertEqual(len(sim.wc_problems), 1, sim.wc_problems)
         self.assertIn("Compendium calculation failed", sim.wc_problems[0])
         self.assertIn("injected model failure", sim.wc_problems[0])
+        # The failure names where the job's own stack stood: an error the VM raises itself (a yield
+        # across a C call, 2026-12-14) names no line, and the runner's stack is not the job's.
+        self.assertIn("Harvest_Checklist/", sim.wc_problems[0].split("injected model failure", 1)[1])
 
 
 if __name__ == "__main__":

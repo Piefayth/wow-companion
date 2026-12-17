@@ -108,6 +108,12 @@ function WC.RepeatInput(fn, held)
 		end
 	end
 end
+-- A coroutine's failure as its runner passes it on: the error and where the coroutine's own stack stood
+-- (the runner's stack is not the coroutine's, and an error the VM raises itself, a yield across a C call,
+-- names no line). Called only on the failure, so a resume that succeeds pays nothing.
+function WC.Stacked(co, err)
+	return tostring(err) .. "\n" .. debugstack(co)
+end
 local function problem(fn, err)
 	WC.Problem(("Background work stopped (%s): %s"):format(K.names[fn], tostring(err)))
 end

@@ -30,7 +30,21 @@ function E.Routed(plan)
 	local routed = store().routed
 	return routed and routed[plan]
 end
+-- A route record is the solver's answer (Route.lua: at, legs, sequence, stops, total), kept so a
+-- reload need not solve again. ROUTE_FORMAT names that shape: a record of another is the answer of
+-- a solver that no longer exists, dropped from every character's routes as the save is met, so the
+-- plan is solved again.
+local ROUTE_FORMAT = 2
+local saved = WC.Module("ErrandsRoutes")
+function saved:Enable()
+	for _, s in pairs(WowCompanionErrandsDB) do
+		for plan, route in pairs(type(s) == "table" and s.routes or {}) do
+			if type(route) ~= "table" or route.format ~= ROUTE_FORMAT then s.routes[plan] = nil end
+		end
+	end
+end
 function E.SaveRoute(plan, route)
+	if route then route.format = ROUTE_FORMAT end
 	local s = store()
 	s.routes = s.routes or {}
 	s.routes[plan] = route
@@ -78,7 +92,7 @@ function E.MinutesText(seconds) return ("%d min"):format(math.max(1, math.floor(
 local function stepOrder()
 	local positions = {}
 	for _, route in pairs(store().routes or {}) do
-		for i, id in ipairs(type(route) == "table" and route.sequence or {}) do positions[id] = i end
+		for i, id in ipairs(route.sequence) do positions[id] = i end
 	end
 	return function(a, b)
 		if a.doneAt ~= b.doneAt then return (a.doneAt or math.huge) < (b.doneAt or math.huge) end

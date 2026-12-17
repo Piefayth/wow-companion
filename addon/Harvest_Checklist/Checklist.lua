@@ -390,7 +390,13 @@ function C.Journal(name)
 	return k.owner[k.field]
 end
 C.LoadLog = C.LoadLog or {}
-function C.NoteJobError(msg) C.LoadLog.jobError = msg end
+-- A Compendium calculation's coroutine ended in error: kept in the load log and said once, with its
+-- stack (WC.Stacked)
+function C.Failed(label, co, err)
+	local text = label .. ": " .. WC.Stacked(co, err)
+	C.LoadLog.jobError = text
+	WC.Problem("Compendium calculation failed (" .. text .. ")")
+end
 function C.ReadRestored() return C.LoadLog.read and C.LoadLog.read.restored end
 function C.ReadPublished() return C.LoadLog.read and C.LoadLog.read.published end
 function C.ReadProgress()
@@ -552,7 +558,7 @@ function C.Read()
 			if rejected then return true end
 			local _,current,id,m = harvestChunks()
 			if not ok then
-				log.kept.error = tostring(out)
+				log.kept.error = WC.Stacked(writer, out)
 				WC.Problem("The Compendium checkpoint was not written: "..log.kept.error)
 			elseif current==chunks and id==install and m==manifest and state.tx==tx
 				and source.generation==out.generation and source.roots[before]==out.root then
@@ -586,8 +592,8 @@ function C.Read()
 		local ms = since-start
 		log.work,log.maxMS,log.wallMS = log.work+ms,math.max(log.maxMS,ms),since-epoch
 		if not ok then
-			log.error = tostring(result)
-			error(result)
+			log.error = WC.Stacked(run, result)
+			error(log.error, 0)
 		end
 		if result then
 			log.ended = GetTime()
@@ -831,8 +837,9 @@ function state.readTiles(stop)
 		q.run = q.run or coroutine.create(function(deadline) return revise(inst, q, deadline) end)
 		local ok, done = coroutine.resume(q.run, stop)
 		if not ok then
+			local co = q.run
 			q.run, changes[inst] = nil, nil
-			error(done, 0)
+			error(WC.Stacked(co, done), 0)
 		end
 		if not done then return false end
 	end
@@ -844,7 +851,7 @@ function state.readTiles(stop)
 		if not ok then
 			reads[job.map] = "partial"
 			table.remove(jobs, 1)
-			error(done, 0)
+			error(WC.Stacked(job.run, done), 0)
 		end
 		local ms = now - at
 		job.workMS, job.maxMS = job.workMS + ms, math.max(job.maxMS or 0, ms)
