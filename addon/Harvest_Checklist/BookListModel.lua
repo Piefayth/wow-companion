@@ -66,7 +66,7 @@ local function orderRows(ent, items, before, groupOf, settled, late)
 end
 
 -- items under their headings: groups { { key, name } } in order (a group none holds: no heading;
--- a group's name nil: its rows with no heading)
+-- a group's name nil: its rows with no heading); a heading counts its rows (counted)
 local function grouped(items, o, groups)
 	local out,by = {},{}
 	for _,it in ipairs(items) do
@@ -77,7 +77,7 @@ local function grouped(items, o, groups)
 	for _,g in ipairs(groups) do
 		local rows = by[g.key]
 		if rows then
-			if g.name then out[#out+1] = {heading=g.name,key="head:"..g.key,right=tostring(#rows)} end
+			if g.name then out[#out+1] = {heading=g.name,key="head:"..g.key,right=tostring(#rows),counted=true} end
 			for _,it in ipairs(rows) do out[#out+1] = it end
 		end
 	end
@@ -925,7 +925,7 @@ local function zoneRows(ent, items)
 			end
 		end
 		for k, h in pairs(headByKey) do
-			heads[k] = { key = h.key, heading = h.heading, cols = h.cols }
+			heads[k] = { key = h.key, heading = h.heading, cols = h.cols, counted = h.counted }
 		end
 		o.heads = heads
 	end
@@ -950,7 +950,8 @@ local function zoneRows(ent, items)
 		if g == LATER_HEAD.key then
 			out[#out + 1] = { key = g, heading = LATER.name, right = tostring(#by[g]) }
 		elseif h then
-			out[#out + 1] = { key = h.key, heading = h.heading, right = h.right, cols = h.cols }
+			-- a heading that counts its rows counts the rows held under it
+			out[#out + 1] = { key = h.key, heading = h.heading, right = h.counted and tostring(#by[g]) or h.right, cols = h.cols }
 		end
 		for _, row in ipairs(by[g]) do out[#out + 1] = row end
 	end
