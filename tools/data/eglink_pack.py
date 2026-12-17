@@ -965,10 +965,12 @@ def write(pack):
 
 
 def main(argv):
+    if argv and argv != ["stats"]:
+        raise SystemExit("usage: eglink_pack.py [stats]")
     pack = Pack()
     for b in eglink.builds():
         pack.add(b)
-    if argv[:1] == ["stats"]:
+    if argv:
         recs = pack.records()
         for k, rows in recs.items():
             print(k, len(rows), sum(len(s) for _, s in rows))

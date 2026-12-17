@@ -51,19 +51,16 @@ const PROVE_RESTORE: &str = "test_input_latency.py --prove-restore";
 const BINARY: &str = "cargo build --locked --bin wow-companion";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
-// Building the integration tests also builds the release CLI.
-macro_rules! dev_test {
-    ($args:literal) => {
-        concat!(
-            "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet ",
-            $args
-        )
+macro_rules! dev {
+    ($command:literal, $args:literal) => {
+        concat!("cargo ", $command, " --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet ", $args)
     };
 }
-const DEV: &str = dev_test!("--no-run");
-const TESTS: &str = dev_test!("--bin wc-dev");
-const SHIPPING: &str = dev_test!("--test shipping");
-const CLI: &str = dev_test!("--test cli");
+// An implicit CLI build under cargo test leaves a previous build's wc-dev.d in place.
+const DEV: &str = dev!("build", "--all-targets");
+const TESTS: &str = dev!("test", "--bin wc-dev");
+const SHIPPING: &str = dev!("test", "--test shipping");
+const CLI: &str = dev!("test", "--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 /// The measured Lupa VM's library, built once for every Python check.

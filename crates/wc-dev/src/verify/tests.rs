@@ -195,14 +195,13 @@ fn commands_and_shared_preparation() -> Result<()> {
     assert_eq!(
         command(DEV, py, false, &empty)?.get_args().collect::<Vec<_>>(),
         [
-            "test",
-            "--no-fail-fast",
+            "build",
             "--manifest-path",
             "crates/wc-dev/Cargo.toml",
             "--release",
             "--locked",
             "--quiet",
-            "--no-run"
+            "--all-targets"
         ]
     );
     for (prepare, checks, blocked) in [
