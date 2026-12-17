@@ -8,7 +8,7 @@ use crate::{bells::{self, SLOTS}, context::LINK};
 use wow_companion_voice as voice;
 use wow_companion_settings::replace_file;
 use crate::message::{self, Msg};
-use crate::session::{Fact, Key, Session};
+use crate::session::{Cursor, Fact, Key, Session};
 use crate::ledger;
 
 /// The mailbox addon's folder in AddOns; the inbox is its `Mail.lua`.
@@ -577,14 +577,15 @@ impl Writer {
             _ => None,
         });
         for fact in self.waiting.iter().chain(observed) {
-            if fact.session < key.number || key.account.as_ref().is_some_and(|a| a.id != fact.owner) { continue }
-            if fact.session > key.number || key.game.is_none() || key.account.is_none() {
-                if waiting.is_none_or(|old| (old.session, old.count) < (fact.session, fact.count)) {
+            if Some(fact.game) != key.game || fact.session < key.number || key.account.as_ref().is_some_and(|a| a.id != fact.owner) { continue }
+            if fact.session > key.number || key.account.is_none() {
+                if waiting.is_none_or(|old| (old.session, old.cursor) < (fact.session, fact.cursor)) {
                     waiting = Some(fact);
                 }
                 continue;
             }
-            let read = fact.count.unwrap_or(0);
+            let Cursor::Proof(count_read) = fact.cursor else { continue };
+            let read = count_read.unwrap_or(0);
             io.cursor_problem((read > count).then(|| format!(
                 "Link read {read} in session {}, journal has {count}. Restore the matching inbox.json or reload to start a new session.", key.number)));
             wake |= read == count;

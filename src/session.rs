@@ -24,12 +24,36 @@ pub(crate) struct Key {
     pub(crate) game: Option<u64>,
 }
 
-/// Screen observations carry scope and a read position, never execution rights.
+/// The active Link identifies its contract even when it needs no proof writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fact {
+    pub game: u64,
     pub owner: String,
     pub session: u64,
-    pub count: Option<u32>,
+    pub version: u8,
+    pub cursor: Cursor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Cursor {
+    Ready,
+    Proof(Option<u32>),
+}
+
+impl Fact {
+    pub(crate) fn parse(game: u64, bytes: &[u8]) -> Option<Self> {
+        let mut fields = std::str::from_utf8(bytes).ok()?.split(' ');
+        if fields.next()? != "link" { return None }
+        let owner = fields.next()?.into();
+        let session = fields.next()?.parse().ok()?;
+        let version = fields.next()?.parse().ok()?;
+        let cursor = match fields.next() {
+            None => Cursor::Ready,
+            Some("?") => Cursor::Proof(None),
+            Some(count) => Cursor::Proof(Some(count.parse().ok()?)),
+        };
+        fields.next().is_none().then_some(Self { game, owner, session, version, cursor })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

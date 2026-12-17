@@ -2,7 +2,7 @@
 //! whole snapshots, actual bell changes and read opportunities for Link replay.
 
 use super::{deliver_batch, Delivery, Pending};
-use crate::session::Fact;
+use crate::session::{Cursor, Fact};
 use crate::bells::{SETS, SLOTS};
 use crate::inbox::{self, Io as InboxIo, Writes};
 use crate::message::{Line, Msg};
@@ -187,8 +187,9 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
         Step::Quiet => serde_json::json!({ "quiet": true }),
         Step::Slot { slot, set, due, read, false_ring, admitted, status, panel } =>
             serde_json::json!({ "slot": slot, "set": set, "due": due, "read": read, "falseRing": false_ring, "admitted": admitted, "status": status, "panel": panel }),
-        Step::Observed(Fact { owner, session, count }, delayed) =>
+        Step::Observed(Fact { owner, session, cursor: Cursor::Proof(count), .. }, delayed) =>
             serde_json::json!({ "observed": [owner, session, count], "delayed": delayed }),
+        Step::Observed(..) => unreachable!(),
         Step::Outcome(id, n) => serde_json::json!({ "outcome": id, "write": n }),
         Step::Ring(set, n) => serde_json::json!({ "ring": [set, n] }),
         Step::Game(what, lines, status, panel) => serde_json::json!({ "game": what, "startup": lines, "status": status, "panel": panel }),
@@ -456,7 +457,8 @@ impl World {
         self.game?;
         let remaining = self.needed + u32::from(self.read.is_none());
         if self.needed == 0 || self.slots + remaining > SLOTS || self.read.unwrap_or(0) + remaining > SLOTS { return None }
-        Some(Fact { owner: self.owner.clone()?, session: self.session_now().number(), count: self.read })
+        Some(Fact { game: self.game?, owner: self.owner.clone()?, session: self.session_now().number(),
+            version: crate::wire::VERSION, cursor: Cursor::Proof(self.read) })
     }
 
     fn poll_set(&self) -> u64 {
@@ -845,7 +847,8 @@ fn a_closed_game_s_events_are_set_aside_and_its_values_kept() {
 fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
     let mut w = World::default();
     w.apply(&Ev::Open, &mut 0);
-    let read = |count| Pending::Observed(Fact { owner: OWNER.into(), session: 2, count: Some(count) });
+    let read = |count| Pending::Observed(Fact { game: 1, owner: OWNER.into(), session: 2,
+        version: crate::wire::VERSION, cursor: Cursor::Proof(Some(count)) });
     w.send(vec![read(0)]);
     w.apply(&Ev::Reload, &mut 0);
     w.apply(&Ev::Settle, &mut 0);
@@ -862,7 +865,8 @@ fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
 fn a_foreign_or_late_read_cannot_replace_a_future_loads_fact() {
     let mut w = World::default();
     for e in [Ev::Open, Ev::Reload, Ev::Settle] { w.apply(&e, &mut 0); }
-    let read = |owner: &str, session| Pending::Observed(Fact { owner: owner.into(), session, count: Some(0) });
+    let read = |owner: &str, session| Pending::Observed(Fact { game: 1, owner: owner.into(), session,
+        version: crate::wire::VERSION, cursor: Cursor::Proof(Some(0)) });
     w.send(vec![read(OWNER, 3), read(OWNER, 1), read("Player-other", 4)]);
     assert_eq!(w.published(), Some(0));
     w.apply(&Ev::Reload, &mut 0);

@@ -708,17 +708,21 @@ local function hold(state, label)
 	end
 end
 
-local streaming, mismatch
+local streaming, mismatch, warned
 local function accepts(mail)
 	if not ourMail(mail) then return false end
-	if mail.v == WC.Wire.Version then return true end
+	if mail.v == WC.Wire.Version then
+		mismatch = nil
+		return true
+	end
 	if streaming then
 		streaming.Unavailable()
 		streaming = nil
 	end
-	if not mismatch then
-		mismatch = true
-		say("Messages paused. Update the companion and addons together, then /reload.")
+	mismatch = "Messages paused. Update the companion and addons together, then /reload."
+	if not warned then
+		warned = true
+		say(mismatch)
 	end
 	return false
 end
@@ -731,9 +735,13 @@ local active, heard, read, needed, due = false, false, nil, 0, 1
 local function present()
 	if not strip then return end
 	local value
-	local remaining = needed + (read and 0 or 1)
-	if active and needed > 0 and math.min(slotCount-nextSlot+1, BELLS-due+1) >= remaining then
-		value = ("read %s %.0f %s"):format(WowCompanionLinkDB.mailOwner, WowCompanionLinkDB.loads, read or "?")
+	if active then
+		-- A replacement companion also needs to identify this load after proof is complete.
+		value = ("link %s %.0f %d"):format(WowCompanionLinkDB.mailOwner, WowCompanionLinkDB.loads, WC.Wire.Version)
+		local remaining = needed + (read and 0 or 1)
+		if needed > 0 and math.min(slotCount-nextSlot+1, BELLS-due+1) >= remaining then
+			value = value .. " " .. (read or "?")
+		end
 	end
 	strip.Fact(value)
 end
@@ -949,6 +957,7 @@ WC.Link = {
 	PreviewOwner = previewOwner,
 	-- Status.lua: the heartbeat went stale (false) or fresh again (true)
 	Heartbeat = heartbeat,
+	Paused = function() return mismatch end,
 	UNHEARD = UNHEARD,
 	Unheard = function() return not heard and UNHEARD or nil end,
 	Loads = function() return WowCompanionLinkDB and WowCompanionLinkDB.loads or 0 end,

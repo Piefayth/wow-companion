@@ -34,7 +34,9 @@ end
 
 local function describe(tooltip)
 	tooltip:AddLine("WoW Companion")
-	if up and not WC.Link.Mic() then
+	if WC.Link.Paused() then
+		tooltip:AddLine(WC.Link.Paused(), 1, 0.4, 0.4)
+	elseif up and not WC.Link.Mic() then
 		tooltip:AddLine("Companion running, no microphone: connect it and it is picked up.", 1, 0.82, 0)
 	elseif up and (WC.Link.Settings() or {}).speech == "none" then
 		tooltip:AddLine("Companion running, speech off: type your requests in the Companion window.", 0.4, 0.9, 0.4)
@@ -135,6 +137,7 @@ end)
 -- Heartbeat transitions update Link.lua (WC.Link.Heartbeat -> WC.Link.Unheard)
 -- and broadcast COMPANION_HEARD.
 local function show(isUp)
+	isUp = isUp and not WC.Link.Paused()
 	if up ~= isUp then
 		up = isUp
 		WC.Link.Heartbeat(isUp)

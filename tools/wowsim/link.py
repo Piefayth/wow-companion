@@ -529,9 +529,15 @@ class LinkBridge:
         }
 
     def observe(self, text: str) -> None:
-        kind, owner, session, count = text.split(" ")
-        assert kind == "read" and owner == self._current_owner() and int(session) == self._current_loads()
-        if self.connected and self.bell == (0 if count == "?" else int(count)):
+        kind, owner, session, version, *cursor = text.split(" ")
+        assert kind == "link" and owner == self._current_owner() and int(session) == self._current_loads()
+        assert int(version) == self.sim.lua.globals().WC.Wire.Version
+        self.fact = None
+        if not cursor:
+            return
+        count, = cursor
+        self.fact = [owner, int(session), None if count == "?" else int(count)]
+        if self.connected and self.bell == (self.fact[2] or 0):
             self.send_mail([], pump=False, stream_ad=self.stream_ad)
 
     def sample(self) -> None:
