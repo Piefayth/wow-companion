@@ -219,9 +219,14 @@ def main():
         sec:Click("LeftButton", false)
         assert(ran == 0, "macro ran without type1 == 'macro'")
         sec:SetAttribute("type1", "macro")
+        -- a Lua Click never runs the macro (crates/wowsim-core/src/security.lua); the player's press does
+        sec:Click("LeftButton", false)
+        assert(ran == 0, "a Lua Click ran the macro")
+        SIM_IN_HARDWARE_EVENT = true
         sec:Click("LeftButton", true)
         assert(ran == 0, "useOnKeyDown=false ran on down edge")
         sec:Click("LeftButton", false)
+        SIM_IN_HARDWARE_EVENT = false
         assert(ran == 1)
         MOUSE_EVENT(sec, "OnClick")
         assert(ran == 2)
@@ -235,7 +240,8 @@ def main():
         MOUSE_EVENT(sec, "OnClick")
         assert(ran == 2)
         LOCKDOWN = true
-        assert(not pcall(sec.SetAttribute, sec, "macrotext1", "/run _luagame_sec()"))
+        sec:SetAttribute("macrotext1", "/run _luagame_sec_fight()")
+        assert(sec:GetAttribute("macrotext1") == "/run _luagame_sec()" and SIM_REFUSED[#SIM_REFUSED]:find("^ADDON_ACTION_BLOCKED"))
         LOCKDOWN = false
         _G._luagame_sec = nil
 

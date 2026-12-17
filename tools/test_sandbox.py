@@ -85,12 +85,12 @@ end
 """
 
 
-def sandbox() -> Any:
+def sandbox():
     """Fast isolated Lua 5.1 VM running real `addon/WowCompanion_Agent/Sandbox.lua` with Core's gate."""
     lua = luagame.runtime()
     lua.execute(_SANDBOX_LUA_ENV, name="@wowsim_sandbox_env.lua")
     luagame.gate(lua)
-    agent_dir = Path(__file__).resolve().parents[2] / "addon" / "WowCompanion_Agent"
+    agent_dir = Path(__file__).resolve().parents[1] / "addon" / "WowCompanion_Agent"
     lua.execute((agent_dir / "AgentStore.lua").read_text(encoding="utf-8"), name="@WowCompanion_Agent/AgentStore.lua")
     lua.execute((agent_dir / "Sandbox.lua").read_text(encoding="utf-8"), name="@WowCompanion_Agent/Sandbox.lua")
     return lua
