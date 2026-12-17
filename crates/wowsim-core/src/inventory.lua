@@ -323,11 +323,27 @@ end
 -- Auction House & Mailbox live fixtures (Counter Sell/Buy/Posts/Bids/Inbox/Send!)
 _UI_POSTED = {}
 _UI_BOUGHT = {}
+local function isCommodity(id)
+	local it = id and items[id]
+	return it ~= nil and (it.stack or 1) > 1
+end
+local function fixturePrice(id, idx)
+	local baseMap = { [8170] = 1435, [14047] = 1190, [13468] = 885000, [13452] = 48000, [13444] = 24500, [10620] = 4200, [12363] = 485000, [15417] = 85000 }
+	local base = baseMap[id] or 1500
+	local mult = ({ 1.0, 1.06, 1.14 })[idx] or 1.2
+	local qtys = { 20, 10, 20 }
+	return math.floor(base * mult), qtys[idx] or 5
+end
 C_AuctionHouse = {
 	IsThrottledMessageSystemReady = function() return true end,
 	IsSellItemValid = function() return true end,
 	SupportsCopperValues = function() return true end,
-	GetItemCommodityStatus = function() return Enum.ItemCommodityStatus.Item end,
+	GetItemCommodityStatus = function(loc)
+		local b = loc and FIXTURE_BAGS[loc.bagID]
+		local e = b and b[loc.slotIndex]
+		if not e then return Enum.ItemCommodityStatus.Unknown end
+		return isCommodity(e.id) and Enum.ItemCommodityStatus.Commodity or Enum.ItemCommodityStatus.Item
+	end,
 	MakeItemKey = function(id, ilvl, suf) return { itemID = id, itemLevel = ilvl or 0, itemSuffix = suf or 0 } end,
 	GetItemKeyFromItem = function(loc)
 		if not loc then return nil end
@@ -345,7 +361,7 @@ C_AuctionHouse = {
 	GetItemKeyInfo = function(key)
 		local it = key and items[key.itemID]
 		if not it then return nil end
-		return { itemName = it.name, quality = it.quality, iconFileID = it.icon, isCommodity = false, isEquipment = false }
+		return { itemName = it.name, quality = it.quality, iconFileID = it.icon, isCommodity = isCommodity(key.itemID), isEquipment = false }
 	end,
 	GetPostItemDeposit = function() return 350 end,
 	CalculateItemDeposit = function() return 350 end,
@@ -370,7 +386,21 @@ C_AuctionHouse = {
 		if key then
 			C_Timer.After(0, function()
 				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
-				FIRE("ITEM_SEARCH_RESULTS_UPDATED", key)
+				if isCommodity(key.itemID) then
+					FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", key.itemID)
+				else
+					FIRE("ITEM_SEARCH_RESULTS_UPDATED", key)
+				end
+				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+				FIRE("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+			end)
+		end
+	end,
+	RefreshCommoditySearchResults = function(id)
+		if id then
+			C_Timer.After(0, function()
+				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+				FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", id)
 				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
 				FIRE("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
 			end)
@@ -380,8 +410,19 @@ C_AuctionHouse = {
 	GetBrowseResults = function() return {} end,
 	HasFullBrowseResults = function() return true end,
 	HasFullItemSearchResults = function() return true end,
+	HasFullCommoditySearchResults = function() return true end,
 	HasFullOwnedAuctionResults = function() return true end,
 	HasFullBidResults = function() return true end,
+	GetNumCommoditySearchResults = function(id) return id and 3 or 0 end,
+	GetCommoditySearchResultsQuantity = function(id) return id and 50 or 0 end,
+	GetCommoditySearchResultInfo = function(id, idx)
+		local each, qty = fixturePrice(id or 8170, idx)
+		return {
+			itemID = id or 8170, quantity = qty, unitPrice = each,
+			numOwnerItems = 0, containsOwnerItem = false,
+			owners = { "Grommash" }, totalNumberOfOwners = 1,
+		}
+	end,
 	GetNumItemSearchResults = function(key)
 		if not key then return 0 end
 		return 3
@@ -392,13 +433,9 @@ C_AuctionHouse = {
 	end,
 	GetItemSearchResultInfo = function(key, idx)
 		local id = key and key.itemID or 8170
-		local baseMap = { [8170] = 1435, [14047] = 1190, [13468] = 885000, [13452] = 48000, [13444] = 24500, [10620] = 4200, [12363] = 485000, [15417] = 85000 }
-		local base = baseMap[id] or 1500
-		local mult = ({ 1.0, 1.06, 1.14 })[idx] or 1.2
-		local each = math.floor(base * mult)
-		local qtys = { 20, 10, 20 }
+		local each, qty = fixturePrice(id, idx)
 		return {
-			auctionID = 9000 + id * 10 + idx, itemKey = key, quantity = qtys[idx] or 5,
+			auctionID = 9000 + id * 10 + idx, itemKey = key, quantity = qty,
 			buyoutAmount = each,
 			minBid = math.floor(each * 0.9),
 			timeLeft = 2, containsOwnerItem = false, owners = { "Grommash" },

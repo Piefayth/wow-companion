@@ -78,7 +78,7 @@ class Stability(unittest.TestCase):
                     collectgarbage("collect")
                 end
             end
-            assert(inn.located[map].rev == 2)
+            assert(S.answers["claim:npc:999999:" .. map].rev == 2)
         """)
 
     def test_compendium(self):

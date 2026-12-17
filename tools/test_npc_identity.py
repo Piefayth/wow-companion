@@ -32,7 +32,7 @@ C_TooltipInfo.GetHyperlink=function(link,...)
  if id==ids[4] and not v[1] then return nil end
  return {dataInstanceID=serial,lines={{leftText=v[1] or HIDDEN("hidden")},v[2] and {leftText=v[2],type=v[3]} or nil}}
 end
-c.OnNpcChanged(function(id) changes[id]=(changes[id] or 0)+1;c.BookStore.npcChanged(id) end)
+c.OnNpcChanged(function(id) if id then changes[id]=(changes[id] or 0)+1 end;c.BookStore.npcChanged(id) end)
 local function event(ev,arg)
  for _,fr in ipairs(FRAMES) do if fr.events and fr.events[ev] and fr.scripts.OnEvent then fr.scripts.OnEvent(fr,ev,arg) end end
 end
