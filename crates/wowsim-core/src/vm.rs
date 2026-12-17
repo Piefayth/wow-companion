@@ -361,12 +361,9 @@ unsafe extern "C-unwind" fn get_atlas_info(l: *mut lua_State) -> c_int {
 
 unsafe fn install_encoding(l: *mut lua_State) -> Result<()> {
     unsafe {
-        let src = concat!(
-            include_str!("cbor.lua"),
-            "\nreturn {SerializeCBOR=serialize,DeserializeCBOR=decode}"
-        );
-        ffi::load_host_chunk(l, src.as_bytes(), "@cbor.lua")?;
-        ffi::pcall(l, 0, 1)?;
+        ffi::lua_newtable(l);
+        ffi::set_field_cfunc(l, -1, c"SerializeCBOR", crate::cbor::serialize);
+        ffi::set_field_cfunc(l, -1, c"DeserializeCBOR", crate::cbor::deserialize);
         ffi::set_field_cfunc(l, -1, c"EncodeBase64", encode_base64);
         ffi::set_field_cfunc(l, -1, c"DecodeBase64", decode_base64);
         for (name, encode) in [(c"CompressString", 1), (c"DecompressString", 0)] {
@@ -1029,6 +1026,10 @@ mod tests {
                 deep(80)
                 local t = {}
                 for i = 1, 200 do t["k" .. i] = { i } end
+                -- more new strings than the string table has slots, whatever the boot left in it,
+                -- so it grows inside the trace
+                local s = {}
+                for i = 1, 131072 do s[i] = "s" .. i end
                 local measured = (collectgarbage("count") - before) * 1024
                 debug.alloctrace()
                 collectgarbage("restart")

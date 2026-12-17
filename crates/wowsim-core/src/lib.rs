@@ -10,6 +10,8 @@ pub mod assets;
 #[cfg(feature = "lua")]
 pub mod boot;
 #[cfg(feature = "lua")]
+mod cbor;
+#[cfg(feature = "lua")]
 mod host;
 #[cfg(feature = "lua")]
 pub mod inspect;
