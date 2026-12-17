@@ -1,5 +1,6 @@
 """Compare each navigation input to the base addon under the same native simulator and probe."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -30,12 +31,11 @@ def reference(commit):
 
 
 def reviews():
-    """Only the orchestrator writes this ledger, shared across worktrees and merges."""
-    common = Path(work_budget.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
-    try:
-        lines = (common / "input-latency.jsonl").read_bytes().splitlines()
-    except FileNotFoundError:
+    """Read only the protected review branch fetched from the base repository."""
+    ref = "refs/remotes/origin/reviews/input-latency"
+    if ref not in work_budget.git("for-each-ref", "--format=%(refname)", ref).splitlines():
         return {}
+    lines = work_budget.git("show", ref + ":input-latency.jsonl").splitlines()
     return {(sid, phase, base, head): costs for sid, phase, base, head, costs in map(json.loads, lines)}
 
 
@@ -186,6 +186,67 @@ def test_fixed_intervals():
         assert message.startswith("unsettled: case cold")
 
 
+def shallow_reviews(record):
+    """Exercise the workflow fetches in a detached clone of a tagged merge."""
+    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp:
+        origin, checkout = Path(tmp, "origin"), Path(tmp, "checkout")
+        origin.mkdir()
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=origin, text=True).strip()
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.org")
+        source = origin / "addon/Engine.lua"
+        source.parent.mkdir()
+        source.write_bytes(b"base")
+        git("add", "addon")
+        git("commit", "-qm", "base")
+        parent = git("rev-parse", "HEAD")
+        git("switch", "-qc", "candidate")
+        source.write_bytes(b"head")
+        ledger = origin / "input-latency.jsonl"
+        ledger.write_text(record)
+        git("add", ".")
+        git("commit", "-qm", "candidate with its own approval")
+        git("switch", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", "merge", "candidate")
+        git("tag", "vtest")
+        git("-c", "advice.detachedHead=false", "clone", "-q", "--no-local", "--depth=2",
+            "-b", "vtest", ".", str(checkout))
+
+        def fetch():
+            work_budget.git("fetch", "-q", "--no-tags", "--prune", "origin",
+                            "+refs/heads/reviews/*:refs/remotes/origin/reviews/*")
+
+        with (patch.object(work_budget, "ROOT", checkout), patch.object(work_budget, "CACHE", checkout / "target"),
+              patch.dict(os.environ, WC_WORK_BASE_COMMIT="HEAD^1")):
+            fetch()
+            assert work_budget.git("rev-parse", "--is-shallow-repository") == "true"
+            assert not work_budget.git("branch", "--show-current")
+            assert work_budget.base() == parent
+            assert (checkout / ledger.name).read_text() == record
+            assert not reviews()
+            git("switch", "-q", "--orphan", "reviews/input-latency")
+            ledger.write_text(record)
+            git("add", ledger.name)
+            git("commit", "-qm", "orchestrator review")
+            fetch()
+            del os.environ["WC_WORK_BASE_COMMIT"]
+            assert work_budget.base() == parent
+            measured = []
+
+            def measure(addon):
+                measured.append((addon / source.name).read_bytes())
+                return {"work": 1}
+
+            work_budget.compare_to_base("shallow", measure, inputs=tuple)
+            assert measured == [b"head", b"base"]
+            return reviews()
+
+
 def test_screen_review():
     base = dict.fromkeys(il.METRICS, 0)
     base.update(screen="old", observe=il.OBSERVE, unsettled=False)
@@ -193,14 +254,7 @@ def test_screen_review():
     report, *costs = verdicts("case", "cold", head, base)
     assert costs == ["slower: case cold press 0 -> 1", "slower: case cold api 0 -> 1"]
     record = report.split("  review ")[1]
-    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp, patch.object(work_budget, "ROOT", Path(tmp)):
-        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
-        ledger = Path(tmp, "input-latency.jsonl")
-        ledger.write_text(record)
-        assert not reviews()
-        ledger.rename(Path(tmp, ".git", ledger.name))
-        accepted = reviews()
+    accepted = shallow_reviews(record)
     with redirect_stdout(StringIO()) as log:
         assert not list(verdicts("case", "cold", head, base, accepted))
     assert log.getvalue().splitlines()[1:] == costs

@@ -66,8 +66,8 @@ def git(*args: str, **kwargs) -> str:
 def base() -> str:
     override = os.environ.get("WC_WORK_BASE_COMMIT")
     if override:
-        return override
-    if git("branch", "--show-current") == SHARED:
+        return git("rev-parse", "--verify", "--end-of-options", override + "^{commit}")
+    if git("branch", "--show-current") in ("", "main", SHARED):
         return git("rev-parse", "HEAD^1")
     return git("merge-base", "HEAD", "refs/heads/" + SHARED)
 

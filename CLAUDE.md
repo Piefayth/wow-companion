@@ -362,10 +362,19 @@ addons' records and every loot key form is read by some reader of the Compendium
 with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows it, or "deliberate").
 **No input gets slower unseen**. `wc-dev verify` runs `tools/test_input_latency.py` on the
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
-probe measure the working addon and the addon at the merge base with the shared branch
-(its first parent when on that branch). A temporary Git index snapshots tracked working
-files and non-ignored additions, including edits and excluding deletions. Native and Lupa
-checks share read-only extractions keyed by Git tree in `target/work-budget/`.
+probe measure the working addon and the addon at the merge base with `probe-windows-findings`.
+On that branch, on `main` and at detached HEAD, the base is the first parent.
+`WC_WORK_BASE_COMMIT` selects an explicit comparison commit.
+
+CI and release fetch two generations and set `WC_WORK_BASE_COMMIT=HEAD^1`. For a PR
+merge this is the target tip. A release tags a tested `main` commit and repeats its
+integration check. Older releases can lack today's screens and fixtures. This checks
+only the tip of a multi-commit push. A notes-only tip compares identical addon trees,
+so run the gate on each integration before tagging.
+
+A temporary Git index snapshots tracked files and non-ignored additions, including
+edits and excluding deletions. Native and Lupa checks share read-only extractions
+keyed by Git tree in `target/work-budget/`.
 Only base measurements are cached. The checksum binds them to the Git addon tree, harness,
 fixtures and runtime files, including Python's loaded modules. Coverage bypasses this cache.
 
@@ -373,12 +382,20 @@ The fingerprint covers the entire solved scene using the renderer's visibility a
 order, including masks and line endpoints. A change at or beyond the observation limit on
 either side fails the gate. A different settled screen requires a branch test proving the
 new screen correct. The gate prints both screens and costs and a JSON review record.
-After checking the test and each increase, only the orchestrator may append that JSON
-to `input-latency.jsonl` in `git rev-parse --path-format=absolute --git-common-dir`.
-Keep write access with the orchestrator. The gate only reads this file. Each line records
+After checking the test and each increase, the orchestrator appends that JSON to
+`input-latency.jsonl` on the separate orphan branch `reviews/input-latency` and
+publishes the review commit to origin. Each line records
 `[scenario, phase, base fingerprint, head fingerprint, {metric: [before, after], ...}]`.
 The same record applies after merge against the first parent. A different increase or a
 different screen pair requires fresh review. Matching screens never use these records.
+
+Reserve `reviews/*` on origin for the orchestrator alone, including branch creation,
+updates and deletion. Require trusted review of gate and workflow changes. Both test
+jobs fetch that namespace from the base repository with read-only access. Local
+reviewers refresh it with `git fetch --prune origin`. The gate reads only
+`refs/remotes/origin/reviews/input-latency:input-latency.jsonl`. Until that branch
+exists there are no approvals. A file in the candidate, its parents or a fork cannot
+supply a review.
 
 For every settled pair, report increases in addon VM instructions, Lua standard library C basic blocks,
 API calls and Lua heap growth separately for the press (including release), the sum of
