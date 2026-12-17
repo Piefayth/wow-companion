@@ -1044,8 +1044,8 @@ end
 -- Prepare a private layout. A newer query or page can discard it at
 -- any yield without affecting the current cursor, slots or buttons.
 function Rows.stage(specs,pace,reader)
-	local items = Row.Slots(specs,pace)
 	if not (st.content and host and host.isPageVisible()) then return end
+	local items = Row.Slots(specs,pace)
 	local L = layout(items, reader or C.BookStore.reader())
 	local hi = Rows.viewH()+1
 	layOn(function() return L.y>hi and L.tileCol==0 end,L,pace)
