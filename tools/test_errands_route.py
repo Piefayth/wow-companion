@@ -731,9 +731,13 @@ def ownership():
     SCRIPTS.OnEvent(nil,"PLAYER_LEVEL_UP")
     assert(done.doneAt and not E.Measured(done.id) and not E.Where(done))
     assert(E.Plan("P")[1]==done and E.Plan("P")[2]==near)
-    -- Legacy saved routes without sequence/legs fields must not crash List()
-    E.SaveRoute("Legacy", { at = 1, stops = { "1454 57.5,53.9 Old stop" } })
-    assert(#E.List() >= 1)
+    -- A save written by an older solver (the player's, 2026-12-13: stops as text, no sequence) is
+    -- never served as a route: it is dropped as the save is met, the plan solved again.
+    local name, realm = UnitFullName("player")
+    local mine = WowCompanionErrandsDB[name .. "-" .. realm]
+    mine.routes = { Legacy = { at = 1, total = 6, stops = { "1454 57.5,53.9 Old stop" },
+        legs = { { text = "Old stop", where = "Voggah Deathgrip", seconds = 6 } } } }
+    assert(#E.List() >= 1 and not E.RouteRecord("Legacy") and next(mine.routes) == nil)
     E.SaveRoute("Priced", { at = 1, legs = { { text = "Stop", seconds = 60 } }, sequence = {}, stops = {}, total = 60 })
     assert(E.RouteText("Priced"):find("Stop", 1, true))
     """)
