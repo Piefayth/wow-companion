@@ -1,6 +1,6 @@
 //! One reducer for stdout and explicit drafts. Only stdout flushes send Mail summaries.
 use std::{path::PathBuf, time::Instant};
-use crate::{channel, message::Msg, runs::{Phase, Run}, stream::{self, Status, Step, View, clip}, turn::draft};
+use crate::{channel, message::{Msg, clip}, runs::{Phase, Run}, stream::{self, Status, Step, View}, turn::draft};
 pub(super) use stream::LABEL;
 pub use stream::Tool;
 

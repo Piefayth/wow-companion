@@ -15,75 +15,30 @@ for i = 0, 1045 do
 	pairsOfGlyphs[i] = string.char(238, 128 + floor(i/64), 128 + i%64, 238, 128, 130)
 end
 
--- Minimal UTF-8, scalar values only. Text stays literal through the transport.
-local function validate(s, check, single)
-	local i = 1
-	while i <= #s do
-		check()
-		local c = s:byte(i)
-		local n = c < 128 and 0 or c < 194 and -1 or c < 224 and 1 or c < 240 and 2 or c < 245 and 3 or -1
-		assert(n >= 0)
-		if n > 0 then
-			c = c % 2^(6-n)
-			for j = 1, n do
-				local b = s:byte(i+j)
-				assert(b >= 128 and b < 192)
-				c = c*64 + b-128
-			end
-			assert((n ~= 2 or c >= 2048) and (n ~= 3 or c >= 65536))
-			assert((c < 55296 or c > 57343) and c <= 1114111)
-		end
-		assert(not single and c == 10 or (c >= 32 and (c < 127 or c >= 160)))
-		i = i+n+1
-	end
-	return s
-end
+local Wire = WC.Wire
+local reader, validate = Wire.Reader, Wire.Text
 
-local function reader(s)
-	local pos = 1
-	local function take(n)
-		assert(pos+n <= #s+1)
-		pos = pos+n
-		return s:sub(pos-n, pos-1)
+-- Only a complete revision can enter the panel handler.
+local function chunk(e, conv, slot, rev, uint, take, check)
+	local idx, chunks, n = uint(1), uint(1), uint(2)
+	assert(rev > 0 and idx < chunks and chunks <= Wire.PanelChunks)
+	assert(n > 0 and n <= Wire.PanelChunk and (idx+1 == chunks or n == Wire.PanelChunk))
+	local part = e.panels[conv]
+	if idx == 0 then
+		part = { rev = rev, count = chunks }
+		e.panels[conv] = part
 	end
-	local function uint(n)
-		local v = 0
-		for _ = 1, n do v, pos = v*256+s:byte(pos), pos+1 end
-		return v
+	local bytes = take(n)
+	if not part or rev ~= part.rev or part.count ~= chunks or idx ~= #part then
+		e.panels[conv] = nil
+		return {gap = true}
 	end
-	return uint, take, function() return pos == #s+1 end
-end
-
--- The panel grammar has only scalars, lists and string-keyed tables.
-local function panel(bytes, check)
-	local uint, take, finished = reader(bytes)
-	local function value(depth)
-		check()
-		assert(depth <= 32)
-		local tag = uint(1)
-		if tag <= 1 then return tag == 1 end
-		local n = uint(2)
-		if tag == 2 then return validate(take(n), check) end
-		if tag == 3 then
-			local number = tonumber(take(n))
-			assert(number and math.abs(number) < math.huge)
-			return number
-		end
-		assert(tag == 4 or tag == 5)
-		local out = {}
-		for i = 1, n do
-			local key = i
-			if tag == 5 then
-				key = take(uint(1))
-				assert(key:match("^[a-z][a-z0-9_]*$") and out[key] == nil)
-			end
-			out[key] = value(depth+1)
-		end
-		return out
-	end
-	local spec = value(0)
-	assert(finished() and type(spec) == "table" and (spec.to or spec.sections or spec.views))
-	return spec
+	part[idx+1] = bytes
+	if #part < chunks then return end
+	e.panels[conv] = nil
+	local msg = Wire.Value(table.concat(part), check)
+	assert(msg.kind == "panel" and msg.slot == slot and msg.rev == rev and Wire.Check(msg, "Stream", check))
+	return msg
 end
 
 -- Immutable FSB2 destinations, independent of tab order and status delivery.
@@ -98,19 +53,15 @@ local function records(body, e, check)
 		local kind, conv, high = uint(1), uint(1), uint(4)
 		assert(kind <= 2 and conv < 255 and high <= 0x1fffff)
 		local lead = high*4294967296 + uint(4)
-		local attempt, round, revision = uint(4), uint(4), uint(4)
-		local page, job
+		local slot = original[conv+1] or ("c" .. (conv - 5))
+		local v
 		if kind == 2 then
-			-- a panel: its revision, the job whose page it is, how far back its page
-			-- began (src/stream/wire.rs panel_record); its writer is in its tail
-			assert(lead > 0 and attempt <= 0x1fffff and revision < lead)
-			revision, job, page = lead, attempt*4294967296 + round, lead - revision
-			lead, attempt, round = 0, 0, 0
+			v = chunk(e, conv, slot, lead, uint, take, check)
 		else
+			local attempt, round, revision = uint(4), uint(4), uint(4)
 			assert(revision > 0 and lead > 0 and attempt > 0)
+			v = { kind = kind, slot = slot, lead = lead, attempt = attempt, round = round, revision = revision }
 		end
-		local v = { kind = kind, slot = original[conv+1] or ("c" .. (conv - 5)), lead = lead,
-			attempt = attempt, round = round, revision = revision, page = page, job = job ~= 0 and job or nil }
 		if kind == 0 then
 			assert(not e.seen[conv])
 			e.seen[conv] = true
@@ -155,34 +106,6 @@ local function records(body, e, check)
 			assert(flags <= 1 and total <= 16384 and offset+n <= total and (n > 0 or total == 0))
 			v.offset, v.total, v.omitted = offset, total, flags == 1
 			v.text = validate(take(n), check)
-		else
-			-- its tail: closed, the chunk, the chunks, the job that wrote this revision,
-			-- the chunk's length (src/stream/wire.rs panel_record, PANEL_CHUNK bytes a chunk)
-			local clear, idx, chunks, wrote = uint(1), uint(1), uint(1), uint(4)
-			assert(wrote <= 0x1fffff)
-			local writer, n = wrote*4294967296 + uint(4), uint(2)
-			v.writer = writer ~= 0 and writer or nil
-			assert(clear <= 1 and idx < chunks and chunks <= 6 and n <= 984)
-			assert((n > 0 or clear == 1) and (idx+1 == chunks or n == 984))
-			local part = e.panels[conv]
-			if clear == 1 then
-				assert(chunks == 1 and n == 0)
-				v.clear, e.panels[conv] = true, nil
-			else
-				if idx == 0 then
-					part = { revision = revision, count = chunks }
-					e.panels[conv] = part
-				end
-				local data = take(n)
-				if not part or part.revision ~= revision or part.count ~= chunks or idx ~= #part then
-					e.panels[conv], v.gap = nil, true
-				else
-					part[idx+1] = data
-					if #part == chunks then
-						v.spec, e.panels[conv] = panel(table.concat(part), check), nil
-					else v = nil end
-				end
-			end
 		end
 		views[#views+1] = v
 	end

@@ -616,7 +616,11 @@ end
 -- separate receipt for its action, identified by conversation and line number.
 local actions = {}
 local HELD = "held already"
-local function dispatch(inbox, label)
+local function dispatch(inbox, label, carrier)
+	if inbox.kind == "panel" and not WC.Wire.Check(inbox, carrier) then
+		report(label, "invalid panel")
+		return
+	end
 	local handler = inbox.kind == "dev_load" and devLoad or handlers[inbox.kind or ""]
 	if not handler then
 		report(label, "unknown kind: " .. tostring(inbox.kind))
@@ -696,7 +700,7 @@ local function hold(state, label)
 			and (type(s.msg) == "table" or s.msg == false) and s.v > (held[s.key] or 0) then
 			held[s.key] = s.v
 			if s.msg then
-				dispatch(s.msg, label)
+				dispatch(s.msg, label, "Mail.state")
 			elseif releases[s.key] then
 				safely("release " .. s.key, releases[s.key])
 			end

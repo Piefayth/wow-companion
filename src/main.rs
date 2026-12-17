@@ -26,6 +26,7 @@ mod items;
 mod mcp;
 mod inbox;
 mod message;
+mod wire;
 mod savedvars;
 mod session;
 mod stream;

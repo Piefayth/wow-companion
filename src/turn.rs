@@ -1,5 +1,5 @@
-//! Live turn identity, drafts (chat previews and slot panels), panel schema/wire
-//! encoding, and queued follow-up pickup. Shared by the agent runner, MCP tools,
+//! Live turn identity, drafts (chat previews and slot panels), panel schema
+//! validation, and queued follow-up pickup. Shared by the agent runner, MCP tools,
 //! hooks, strip requests and CLI commands without pulling in engine execution.
 
 use std::io;

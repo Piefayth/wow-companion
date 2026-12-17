@@ -636,7 +636,7 @@ assert(live.body.fs:GetText()=="combat")
 COMBAT=false
 local body="# Heading\n\n- **Bold** and `code` |T\n"..("A longer paragraph here.\n\n"):rep(80)
 draft(10,3,body)
-WC.Send("STREAM_VIEW",{kind=2,slot="",lead=0,attempt=0,revision=1,spec={title="First"}})
+WC.Send("STREAM_VIEW",{kind="panel",slot="",job=0,writer=0,rev=1,page=1,body={title="First",to="item:1"}})
 assert(t.live==live)
 local rendered=live.body.fs:GetText()
 for _,word in ipairs({"|cffffd100Heading","•","|cfff4ecdcBold","|cff9ad5ffcode","||T"}) do
@@ -716,7 +716,7 @@ assert(stable.y==priorY and t.height==priorH and inset:IsVisible())
 offset=stable.y+3
 draft(10,102,("More text "):rep(200))
 assert(offset==stable.y+3)
-WC.Send("STREAM_VIEW",{kind=2,slot="",lead=0,attempt=0,revision=2,spec={title="Second"}})
+WC.Send("STREAM_VIEW",{kind="panel",slot="",job=0,writer=0,rev=2,page=2,body={title="Second",to="item:1"}})
 assert(t.live==live)
 -- Pickup leaves the player header plain without disturbing the next queued message.
 local function queueIcons(id)
@@ -745,7 +745,7 @@ assert(#WowCompanionAgentDB.log==7 and WowCompanionAgentDB.log[7].text=="**Final
 assert(deliver(answer)==WC.Link.HELD and #WowCompanionAgentDB.log==7)
 start(11)
 draft(11,1,"never commit")
-WC.Send("STREAM_VIEW",{kind=2,slot="",lead=0,attempt=0,revision=3,spec={title="Temporary"}})
+WC.Send("STREAM_VIEW",{kind="panel",slot="",job=0,writer=0,rev=3,page=3,body={title="Temporary",to="item:1"}})
 local held=t.live
 offset=t.scroll:GetVerticalScrollRange()-4
 COMBAT=true

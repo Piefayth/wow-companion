@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use std::{io, sync::LazyLock};
 
-use crate::message::{Msg, Value as Lua};
+use crate::message::Value as Lua;
 
 fn object(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
@@ -273,13 +273,13 @@ pub(super) fn parse_widget_data(v: &Value, path: &str) -> Result<serde_json::Map
 }
 
 fn read_data(v: &Value, path: &str, depth: usize) -> Result<Lua> {
-    if depth > 16 {
-        return Err(format!("{path}: widget data nesting exceeds 16"));
+    if depth > DATA_DEPTH {
+        return Err(format!("{path}: widget data nesting exceeds {DATA_DEPTH}"));
     }
     match v {
         Value::Null => Err(format!("{path}: null is not allowed in widget data")),
         Value::Bool(b) => Ok(Lua::Bool(*b)),
-        Value::String(s) => Ok(Lua::Text(s.clone())),
+        Value::String(s) => Ok(Lua::Text(crate::message::text(s))),
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
                 Ok(Lua::Int(i.into()))
@@ -331,10 +331,11 @@ fn shape_for(v: &Value, name: &str, path: &str) -> Result<&'static Value> {
         .ok_or_else(|| format!("{path}: expected exactly one {name} layout"))
 }
 
-fn fields(mut msg: Msg, value: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Msg> {
+fn fields(value: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Lua> {
+    let mut entries = Vec::new();
     let obj = value.as_object().ok_or_else(|| format!("{path}: expected an object"))?;
     for key in obj.keys().filter(|key| !obj[*key].is_null() && shape["properties"].get(key).is_none()) {
-        issues.push(format!("{path}.{key}: unrecognized field ignored"));
+        issues.push(format!("{path}.{key}: unrecognized field"));
     }
     for key in shape["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         if value[key].is_null() {
@@ -343,10 +344,10 @@ fn fields(mut msg: Msg, value: &Value, shape: &'static Value, path: &str, issues
     }
     for (key, spec) in shape["properties"].as_object().unwrap() {
         if let Some(v) = obj.get(key).filter(|v| !v.is_null()) {
-            msg = msg.field(key, read(v, spec, &format!("{path}.{key}"), issues)?);
+            entries.push((key.clone(), read(v, spec, &format!("{path}.{key}"), issues)?));
         }
     }
-    Ok(msg)
+    Ok(Lua::Map(entries))
 }
 
 fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Lua> {
@@ -387,29 +388,21 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
         return Err(format!("{path}: must match ^[a-z][a-z0-9_]*$"));
     }
     let field = match ty {
-        "string" => v.as_str().map(|s| Lua::Text(s.to_owned())),
+        "string" => v.as_str().map(|s| Lua::Text(crate::message::text(s))),
         "boolean" => v.as_bool().map(Lua::Bool),
         "integer" => v.as_i64().map(|x| Lua::Int(x.into())),
         "number" => v.as_f64().map(Lua::Float),
-        "object" => Some(Lua::Msg(fields(Msg::table(), v, shape, path, issues)?)),
+        "object" => Some(fields(v, shape, path, issues)?),
         "array" => {
             let arr = v.as_array().ok_or_else(|| format!("{path}: expected a list"))?;
             if arr.is_empty() && shape["minItems"] == 1 {
                 return Err(format!("{path}: expected at least one entry"));
             }
-            // an entry that cannot be read is dropped with its indexed issue; its siblings stay
-            let item_type = shape["items"]["type"].as_str().or_else(|| {
-                shape["items"]["$ref"]
-                    .as_str()
-                    .and_then(|r| r.strip_prefix("#/$defs/"))
-                    .and_then(|name| DEFINITIONS[name]["type"].as_str())
-            });
+            // Collect every indexed issue. Any one rejects the whole page.
             let mut out = Vec::new();
             for (index, item) in arr.iter().enumerate() {
                 match read(item, &shape["items"], &format!("{path}[{}]", index + 1), issues) {
                     Ok(item) => out.push(item),
-                    // Positional/enum string lists (compare items/current/metrics, table cells) cannot drop one entry.
-                    Err(e) if item_type == Some("string") => return Err(e),
                     Err(e) => issues.push(e),
                 }
             }
@@ -423,91 +416,24 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
     field.ok_or_else(|| format!("{path}: expected {ty}"))
 }
 
-pub(crate) fn inbox(page: &Value, path: &str) -> Msg {
+/// A page is admitted as a whole. Keep indexed diagnostics for the answer.
+pub(crate) fn body(page: &Value, path: &str) -> std::result::Result<Lua, Vec<String>> {
     let mut issues = Vec::new();
-    let msg = checked(page, path, &mut issues);
-    if issues.is_empty() { msg } else { msg.texts("issues", issues) }
+    let result = shape_for(page, "page", path)
+        .and_then(|shape| read(page, shape, path, &mut issues));
+    match result {
+        Ok(body) if issues.is_empty() => Ok(body),
+        Err(error) if issues.is_empty() => Err(vec![error]),
+        _ => Err(issues),
+    }
 }
 
-/// What keeps `page` from being one the game can show; empty when nothing does.
 pub(crate) fn issues(page: &Value, path: &str) -> Vec<String> {
-    let mut issues = Vec::new();
-    checked(page, path, &mut issues);
-    issues
+    body(page, path).err().unwrap_or_default()
 }
 
-fn checked(page: &Value, path: &str, issues: &mut Vec<String>) -> Msg {
-    match shape_for(page, "page", path).and_then(|shape| fields(Msg::new("panel"), page, shape, path, issues)) {
-        Ok(msg) => msg,
-        Err(error) => {
-            if issues.is_empty() { issues.push(error); }
-            Msg::new("panel")
-        }
-    }
-}
-
-// Only validated fields enter the wire. Each scalar has a type tag, tables
-// carry counts, and keys come exclusively from the shared schema.
-fn encode(v: &Lua, out: &mut Vec<u8>, depth: usize) -> io::Result<()> {
-    fn number(out: &mut Vec<u8>, text: String) {
-        out.push(3);
-        out.extend((text.len() as u16).to_be_bytes());
-        out.extend(text.as_bytes());
-    }
-    if depth > 32 { return Err(io::Error::other("panel nesting exceeds 32")) }
-    let length = |out: &mut Vec<u8>, n: usize| out.extend((n as u16).to_be_bytes());
-    match v {
-        Lua::Bool(b) => out.push(*b as u8),
-        Lua::Text(s) => {
-            out.push(2);
-            let text = crate::stream::clip(s, s.len(), false).0;
-            length(out, text.len());
-            out.extend(text.as_bytes());
-        }
-        Lua::Int(n) => number(out, n.to_string()),
-        Lua::Float(n) => number(out, n.to_string()),
-        Lua::List(items) => {
-            out.push(4);
-            length(out, items.len());
-            for item in items { encode(item, out, depth+1)? }
-        }
-        Lua::Map(entries) => {
-            out.push(5);
-            length(out, entries.len());
-            for (key, value) in entries {
-                out.push(key.len() as u8);
-                out.extend(key.as_bytes());
-                encode(value, out, depth+1)?;
-            }
-        }
-        Lua::Msg(msg) => {
-            out.push(5);
-            length(out, msg.fields.len());
-            for (key, value) in &msg.fields {
-                out.push(key.len() as u8);
-                out.extend(key.as_bytes());
-                encode(value, out, depth+1)?;
-            }
-        }
-    }
-    if out.len() > crate::stream::PANEL {
-        return Err(io::Error::new(io::ErrorKind::FileTooLarge,
-            format!("panel draft exceeds {} wire bytes; shorten the preview", crate::stream::PANEL)));
-    }
-    Ok(())
-}
-
-pub(crate) fn draft(value: &Value) -> io::Result<Vec<u8>> {
-    let mut issues = Vec::new();
-    let msg = shape_for(value, "page", "panel")
-        .and_then(|shape| fields(Msg::table(), value, shape, "panel", &mut issues));
-    if !issues.is_empty() { return Err(io::Error::other(issues.join(", "))) }
-    let msg = msg.map_err(io::Error::other)?;
-    let mut bytes = Vec::new();
-    encode(&Lua::Msg(msg), &mut bytes, 0)?;
-    Ok(bytes)
-}
-
+pub(crate) const DEPTH: usize = 32;
+pub(crate) const DATA_DEPTH: usize = 16;
 pub(crate) const INPUT_LIMIT: usize = 64 * 1024;
 
 pub(crate) fn items<'a>(page: &'a mut Value, key: &str) -> io::Result<&'a mut Vec<Value>> {
@@ -527,87 +453,24 @@ fn incomplete_or_conflicting_targets_cannot_replace_a_draft() {
         json!({"kind":"live","values":[{"kind":"distance","target":"npc:2","map":1,"x":10,"y":20}]}),
     ] {
         let page = json!({"sections":[section]});
-        assert!(draft(&page).is_err(), "{page}");
-        assert!(inbox(&page, "panel").has("issues"), "{page}");
+        assert!(body(&page, "panel").is_err(), "{page}");
     }
 }
 
 #[test]
 fn malformed_controls_never_reach_history() {
-    let msg = inbox(&json!({"sections":[
+    let msg = issues(&json!({"sections":[
         {"kind":"actions","buttons":[{"label":"Nothing"},{"label":"Both","macro":"/x","to":"item:1"},
             {"label":"Blank","macro":" "},{"label":"Valid","macro":"/target Friend"}]},
         {"kind":"compare"}, {"kind":"compare","items":[]},
         {"kind":"compare","items":["a"],"current":["a","b"]},
         {"kind":"compare","items":["a",false],"current":["a","b"]},
         {"kind":"compare","items":["a"],"metrics":["level","invented"]}
-    ]}), "panel").lua();
-    assert!(msg.contains("Valid") && !msg.contains("kind = \"compare\"") && !msg.contains("Both"), "{msg}");
+    ]}), "panel").join(", ");
+    assert!(!msg.contains("buttons[4]"), "{msg}");
     for field in ["buttons[1]", "buttons[2]", "buttons[3]", "sections[2]", "sections[3]", "sections[4]", "sections[5]", "sections[6]"] {
         assert!(msg.contains(field), "{msg}");
     }
-}
-
-#[cfg(test)]
-pub(crate) fn decode_wire(bytes: &[u8]) -> Result<Value> {
-    fn take<'a>(bytes: &'a [u8], pos: &mut usize, n: usize) -> Result<&'a [u8]> {
-        if *pos + n > bytes.len() { return Err("unexpected EOF".into()) }
-        let slice = &bytes[*pos..*pos + n];
-        *pos += n;
-        Ok(slice)
-    }
-    fn u16_be(bytes: &[u8], pos: &mut usize) -> Result<usize> {
-        let s = take(bytes, pos, 2)?;
-        Ok(u16::from_be_bytes([s[0], s[1]]) as usize)
-    }
-    fn read_val(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<Value> {
-        if depth > 32 { return Err("depth > 32".into()) }
-        let tag = take(bytes, pos, 1)?[0];
-        if tag <= 1 { return Ok(Value::Bool(tag == 1)) }
-        let n = u16_be(bytes, pos)?;
-        match tag {
-            2 => {
-                let s = std::str::from_utf8(take(bytes, pos, n)?).map_err(|e| e.to_string())?;
-                Ok(Value::String(s.to_owned()))
-            }
-            3 => {
-                let s = std::str::from_utf8(take(bytes, pos, n)?).map_err(|e| e.to_string())?;
-                let num: f64 = s.parse().map_err(|e: std::num::ParseFloatError| e.to_string())?;
-                if !num.is_finite() { return Err("non-finite number".into()) }
-                if let Ok(i) = s.parse::<i64>() {
-                    Ok(json!(i))
-                } else {
-                    Ok(json!(num))
-                }
-            }
-            4 => {
-                let mut out = Vec::with_capacity(n);
-                for _ in 0..n { out.push(read_val(bytes, pos, depth + 1)?); }
-                Ok(Value::Array(out))
-            }
-            5 => {
-                let mut map = serde_json::Map::new();
-                for _ in 0..n {
-                    let klen = take(bytes, pos, 1)?[0] as usize;
-                    let key = std::str::from_utf8(take(bytes, pos, klen)?).map_err(|e| e.to_string())?.to_owned();
-                    if !valid_key(&key) { return Err(format!("invalid wire key {key:?}")) }
-                    if map.contains_key(&key) { return Err(format!("duplicate wire key {key:?}")) }
-                    let val = read_val(bytes, pos, depth + 1)?;
-                    map.insert(key, val);
-                }
-                Ok(Value::Object(map))
-            }
-            _ => Err(format!("unknown wire tag {tag}")),
-        }
-    }
-    let mut pos = 0;
-    let spec = read_val(bytes, &mut pos, 0)?;
-    if pos != bytes.len() { return Err("trailing bytes".into()) }
-    let obj = spec.as_object().ok_or("root must be table")?;
-    if !obj.contains_key("to") && !obj.contains_key("sections") && !obj.contains_key("views") {
-        return Err("root missing to/sections/views".into());
-    }
-    Ok(spec)
 }
 
 #[test]
@@ -663,8 +526,7 @@ fn v2_sections_facts_plan_list_and_views_round_trip_on_wire() {
             {"id":"ref","label":"Ref","lead":"Compendium page","to":"item:10620","part":"Vendors"}
         ]
     });
-    let bytes = draft(&page).unwrap();
-    let decoded = decode_wire(&bytes).unwrap();
+    let decoded = crate::wire::tests::round_trip_page(&page);
     let mut expected = page.clone();
     expected["views"][0]["sections"][3]["data"] = json!({
         "active": true, "count": 12, "ratio": 0.75,
@@ -673,9 +535,8 @@ fn v2_sections_facts_plan_list_and_views_round_trip_on_wire() {
     assert_eq!(decoded, expected);
 
     // Mail.lua path must quote Lua keywords like `end` inside widget.data
-    let lua = inbox(&page, "panel").lua();
+    let lua = body(&page, "panel").unwrap().lua();
     assert!(lua.contains(r#"["end"] = 200"#), "{lua}");
-    assert!(!inbox(&page, "panel").has("issues"));
 }
 
 #[test]
@@ -719,17 +580,17 @@ fn v2_validation_rejects_invalid_widget_data_ratios_and_ambiguous_entries() {
         json!({"sections":[{"kind":"list","entries":[{"text":"Row","page":{"to":"item:1"}}]}]}),
     ];
     for page in bad_pages {
-        assert!(draft(&page).is_err(), "expected error for {page}");
+        assert!(body(&page, "panel").is_err(), "expected error for {page}");
     }
 
     // Depth limit on widget.data: 16 nested levels ok, 17 rejected
     let mut ok_data = json!(1);
     for _ in 0..16 { ok_data = json!({"a": ok_data}); }
-    assert!(draft(&json!({"sections":[{"kind":"widget","name":"ok","data":ok_data.to_string()}]})).is_ok());
+    assert!(body(&json!({"sections":[{"kind":"widget","name":"ok","data":ok_data.to_string()}]}), "panel").is_ok());
 
     let mut deep_data = json!(1);
     for _ in 0..17 { deep_data = json!({"a": deep_data}); }
-    let err = draft(&json!({"sections":[{"kind":"widget","name":"ok","data":deep_data.to_string()}]})).unwrap_err();
+    let err = body(&json!({"sections":[{"kind":"widget","name":"ok","data":deep_data.to_string()}]}), "panel").unwrap_err().join(", ");
     assert!(err.to_string().contains("16"), "{err}");
 }
 
@@ -832,9 +693,7 @@ fn aesthetic_pass_plan_timeline_text_and_ratio_round_trip_and_validate() {
             }
         ]
     });
-    let bytes = draft(&page).unwrap();
-    assert_eq!(decode_wire(&bytes).unwrap(), page);
-    assert!(!inbox(&page, "panel").has("issues"));
+    assert_eq!(crate::wire::tests::round_trip_page(&page), page);
 
     for bad in [
         // plan.style enum + stop.icon union
@@ -861,7 +720,7 @@ fn aesthetic_pass_plan_timeline_text_and_ratio_round_trip_and_validate() {
         json!({"sections":[{"kind":"facts","rows":[{"kind":"ratio","label":"R","n":1,"total":2,"icon":" "}]}]}),
         json!({"sections":[{"kind":"facts","rows":[{"kind":"ratio","label":"R","n":1,"total":2,"icon":false}]}]}),
     ] {
-        assert!(draft(&bad).is_err(), "expected error for {bad}");
+        assert!(body(&bad, "panel").is_err(), "expected error for {bad}");
     }
 }
 
@@ -914,12 +773,10 @@ fn astra_weight_on_all_15_section_kinds_and_button_schema_cleanup() {
             s
         }).collect();
         let page = json!({"title":"Astra","sections":weighted});
-        let bytes = draft(&page).unwrap();
-        let mut expected = page.clone();
+            let mut expected = page.clone();
         expected["sections"][14]["data"] = json!({"ok":true});
-        assert_eq!(decode_wire(&bytes).unwrap(), expected);
-        let msg = inbox(&page, "panel");
-        assert!(!msg.has("issues"), "{}", msg.lua());
+        assert_eq!(crate::wire::tests::round_trip_page(&page), expected);
+        let msg = body(&page, "panel").unwrap();
         let lua = msg.lua();
         assert_eq!(lua.matches(&format!(r#"weight = "{w}""#)).count(), 15, "{lua}");
     }
@@ -927,9 +784,9 @@ fn astra_weight_on_all_15_section_kinds_and_button_schema_cleanup() {
     let mut nulled = samples[11].clone();
     nulled["weight"] = Value::Null;
     let nulled_page = json!({"sections":[nulled]});
-    let decoded = decode_wire(&draft(&nulled_page).unwrap()).unwrap();
+    let decoded = crate::wire::tests::round_trip_page(&nulled_page);
     assert!(decoded["sections"][0].get("weight").is_none());
-    let lua = inbox(&nulled_page, "panel").lua();
+    let lua = body(&nulled_page, "panel").unwrap().lua();
     assert!(!lua.contains("weight =") && !lua.contains("issues"), "{lua}");
 
     // Invalid weights, text.style, weight on non-section tagged items, and removed/misplaced button fields fail cleanly.
@@ -950,13 +807,10 @@ fn astra_weight_on_all_15_section_kinds_and_button_schema_cleanup() {
         json!({"sections":[{"kind":"actions","buttons":[{"label":"Go","guide":{"to":"npc:9019"},"cost":true}]}]}),
         json!({"sections":[{"kind":"actions","buttons":[{"label":"Go","pin":{"to":"npc:9019"},"open_tab":true}]}]}),
     ] {
-        assert!(draft(&bad).is_err(), "expected error for {bad}");
-        assert!(inbox(&bad, "panel").has("issues"), "expected issues for {bad}");
+        assert!(body(&bad, "panel").is_err(), "expected error for {bad}");
     }
-    // Specifically verify inbox strips text.style and reports it as unrecognized.
-    let style_msg = inbox(&json!({"sections":[{"kind":"text","body":"Hi","style":"plaque"}]}), "panel");
-    let style_lua = style_msg.lua();
-    assert!(style_lua.contains("sections[1].style: unrecognized field ignored") && !style_lua.contains("plaque"), "{style_lua}");
+    let errors = issues(&json!({"sections":[{"kind":"text","body":"Hi","style":"plaque"}]}), "panel");
+    assert!(errors.iter().any(|e| e.contains("sections[1].style: unrecognized field")));
 
     let edit_bytes = serde_json::to_vec(&edit_schema()).unwrap().len();
     assert!(edit_bytes <= 19_098, "panel_draft schema bytes: {edit_bytes}");

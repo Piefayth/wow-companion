@@ -167,7 +167,6 @@ local function tick(busy, deadline)
 			if view.gap then
 				S.Resync()
 			else
-				view.gen = w.generation
 				WC.Send("STREAM_VIEW", view)
 			end
 			if K.watch ~= w then return end

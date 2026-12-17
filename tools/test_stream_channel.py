@@ -226,12 +226,32 @@ def runtime():
     lua.execute(b"bit={bxor=bxor,bnot=function(a) return bxor(a,-1) end,rshift=function(a,n) return math.floor(a%2^32/2^n) end}; WC={}")
     lua.execute(STARTUP)
     lua.execute(MOCK)
-    for name in ("Inflate", "StreamDecode", "Stream"):
+    for name in ("Catalog", "Wire", "Inflate", "StreamDecode", "Stream"):
         lua.execute((LINK / (name + ".lua")).read_bytes())
     return lua
 
 
+def panel_part(index, count, data):
+    return ONE + struct.pack(">BBQBBH", 2, 0, 42, index, count, len(data)) + data
+
+
 class RustChannel(unittest.TestCase):
+    def test_panel_gap_clear_and_resync(self):
+        lua = runtime()
+        g = lua.globals()
+        g.files[1] = packet(raw=panel_part(1, 2, b"x"))
+        g.files[2] = (self.fixtures / "close.bin").read_bytes()
+        lua.execute(b"""
+            requests=0
+            WowCompanion_Strip={Command=function(cmd) assert(cmd=="stream") requests=requests+1 end}
+            assert(start(1,1)) calibrated() play(true) play(true) drain(1)
+            assert(requests==1 and #views==0)
+            play(true) play(true) drain(2)
+            assert(#views==1 and views[1].kind=="panel" and views[1].body==nil)
+            assert(views[1].rev==42 and views[1].page==40 and views[1].job==1 and views[1].writer==3)
+            assert(start(4,4) and requests==2)
+        """)
+
     def test_fonts(self):
         lua = runtime()
         g = lua.globals()
@@ -294,7 +314,7 @@ class RustChannel(unittest.TestCase):
     def test_rust_panels_grow_resync_and_clear(self):
         lua = self.rust_frames("panels.bin")
         lua.execute(b"""
-            -- Panels stream independently of any running job (lead=0, attempt=0), with
+            -- Panels stream independently of any running job, with
             -- their page, the job whose page it is and the job that wrote the revision
             -- (src/stream/mod.rs `panel`: 1, 7, 7)
             assert(start(1,1)) calibrated()
@@ -302,14 +322,14 @@ class RustChannel(unittest.TestCase):
             for seq=1,5 do
                 play(true) play(true) drain(seq)
                 local v = views[seq]
-                assert(#views==seq and v.kind==2 and v.lead==0 and v.attempt==0)
+                assert(#views==seq and v.kind=="panel" and v.slot=="")
                 assert(v.page==1 and v.job==7 and v.writer==7, "page "..tostring(v.page)..", job "..tostring(v.job)..", writer "..tostring(v.writer))
-                if v.revision > lastRev then
-                    lastRev = v.revision
-                    updates[#updates+1] = v.spec and #v.spec.sections or 0
+                if v.rev > lastRev then
+                    lastRev = v.rev
+                    updates[#updates+1] = v.body and #v.body.sections or 0
                 end
                 if seq<=3 then
-                    assert(updates[seq]==seq and #v.spec.sections[1].entries[1].label==500)
+                    assert(updates[seq]==seq and #v.body.sections[1].entries[1].label==500)
                 end
             end
             -- seq 4 was a duplicate snapshot (same revision), seq 5 cleared.
@@ -345,8 +365,8 @@ class RustChannel(unittest.TestCase):
             local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,command=function() end})
             model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
             for _,v in ipairs(views) do
-                if v.kind == 2 then
-                    panel = v.spec
+                if v.kind == "panel" then
+                    panel = v.body
                     assert(not model:Preview(v))
                 else
                     assert(model:Preview(v))
@@ -410,29 +430,11 @@ class Channel(unittest.TestCase):
             assert(#views==2 and WC.Stream.State().next_seq==2 and WC.Stream.State().next_slot==3)
         """)
 
-    def test_panel_gap_clear_and_resync(self):
-        lua = runtime()
-        g = lua.globals()
-        def panel(index, count, data, clear=0):
-            # a panel's header (src/stream/wire.rs panel_record): its revision (42), the job
-            # whose page it is (high 0, low 1) and how many revisions back its page began (2: page 40);
-            # its tail: closed, the chunk, the chunks, the job that wrote it (3, set apart from the
-            # page's so a decoder reading one for the other fails) and the chunk's length
-            return ONE+struct.pack(">BBQIIIBBBQH", 2, 0, 42, 0, 1, 2, clear, index, count, 3, len(data))+data
-        g.files[1] = packet(raw=panel(1, 2, b"x"))
-        g.files[2] = packet(2, 2, raw=panel(0, 1, b"", 1))
-        lua.execute(b"""
-            requests=0
-            WowCompanion_Strip={Command=function(cmd) assert(cmd=="stream") requests=requests+1 end}
-            assert(start(1,1)) calibrated() play(true) play(true) drain(1)
-            assert(requests==1 and #views==0)
-            play(true) play(true) drain(2)
-            assert(#views==1 and views[1].kind==2 and views[1].clear)
-            assert(views[1].revision==42 and views[1].page==40 and views[1].job==1 and views[1].writer==3)
-            assert(start(4,4) and requests==2)
-        """)
-        for raw in [panel(0, 0, b""), panel(0, 7, b""), panel(0, 1, b"return 1"),
-                    panel(0, 1, b"invalid", 1), panel(0, 2, b"x"), panel(0, 1, b"\\5\\0\\0")]:
+    def test_reject_malformed_panel_parts(self):
+        g = runtime().globals()
+        for raw in [panel_part(0, 0, b""), panel_part(0, g.WC.Wire.PanelChunks+1, b"x"),
+                    panel_part(0, 1, b"return 1"), panel_part(0, 1, b"invalid"),
+                    panel_part(0, 2, b"x"), panel_part(0, 1, b"\5\0\0")]:
             self.assertEqual(g.decode(packet(raw=raw), 5)[0], b"reject")
 
     def test_inflate(self):

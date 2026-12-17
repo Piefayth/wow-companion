@@ -471,7 +471,7 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
     # Verify companion is heard through real Status.lua heartbeat
     heard = (sim.lua.eval("WC.Link.Unheard()") is None)
 
-    # Stream FSB2 kind=2 live panel onto an IDLE conversation slot (lead=0, attempt=0)
+    # Stream FSB2 kind=2 live panel onto an IDLE conversation slot
     rev1 = sim.link.stream_panel(
         slot="",
         spec={
@@ -489,7 +489,7 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
                 {
                     "kind": "list",
                     "label": "Supplies",
-                    "items": [
+                    "entries": [
                         {"to": "item:8170", "note": "Rugged Leather"},
                     ],
                 },

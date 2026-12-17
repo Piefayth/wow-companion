@@ -308,7 +308,7 @@ impl World {
             else { serde_json::json!({ "title": format!("p{}", self.panel_id), "to": format!("item:{}", self.panel_id) }) };
         let mut snapshot = draft::Snapshot::default();
         (snapshot.rev, snapshot.page, snapshot.body) = (self.panel_file, self.panel_page, body);
-        if draft::stands_below(snapshot.rev, &draft::held(PANEL_SLOT, &snapshot).lua(), &carried) {
+        if draft::stands_below(snapshot.rev, &snapshot.encode(PANEL_SLOT).unwrap().0.lua(), &carried) {
             (snapshot.rev, snapshot.page) = (carried.0 + 1, carried.0 + 1);
             (self.panel_file, self.panel_page) = (snapshot.rev, snapshot.page);
         }
@@ -317,7 +317,7 @@ impl World {
         if snapshot.rev <= self.panel_applied {
             self.violations.push(format!("K14 panel v{} carried with the game at v{}", snapshot.rev, self.panel_applied));
         }
-        let msg = draft::held(PANEL_SLOT, &snapshot);
+        let msg = snapshot.encode(PANEL_SLOT).unwrap().0;
         self.panel_seen = Some((snapshot.rev, Some(msg.lua())));
         Some(Pending::Hold(key, Some(msg), snapshot.rev, draft::DELIVERY, None))
     }
@@ -1011,7 +1011,7 @@ fn the_carrier_streams_a_revision_only_once_its_hold_is_kept() {
     let conv = crate::stream::conversation(PANEL_SLOT).unwrap();
     let streamed = Arc::new(Mutex::new(Vec::new()));
     let channel = super::Channel::new();
-    let step = crate::turn::draft::stream_after(Some((conv, crate::stream::Panel { rev, page: rev, ..Default::default() })), {
+    let step = crate::turn::draft::stream_after((conv, crate::stream::Panel { rev, ..Default::default() }), {
         let streamed = streamed.clone();
         move |conv, panel| streamed.lock().unwrap().push((conv, panel.rev))
     });

@@ -87,15 +87,21 @@ struct Page {
 }
 
 impl Page {
+    fn validate(&self) -> io::Result<()> {
+        let body = panel::body(&self.value, "panel").map_err(|issues| io::Error::other(issues.join(", ")))?;
+        if body.bin()?.len() > crate::wire::PANEL { return Err(io::ErrorKind::FileTooLarge.into()) }
+        Ok(())
+    }
+
     // The page so far, when it is one the game can show.
     fn finish(&mut self, key: &str) -> io::Result<Value> {
         let item = serde_json::from_slice(&self.raw)?;
         if !matches!(key, "sections" | "views") {
             self.value[key] = item;
-            return panel::draft(&self.value).map(|_| self.value.clone())
+            return self.validate().map(|_| self.value.clone())
         }
         panel::items(&mut self.value, key)?.push(item);
-        let result = panel::draft(&self.value);
+        let result = self.validate();
         if result.is_err() {
             let list = panel::items(&mut self.value, key)?;
             list.pop();
@@ -352,7 +358,7 @@ mod tests {
             let mut expected = Vec::new();
             for (_, fields) in &parts {
                 page.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
-                expected.push(panel::draft(&page).unwrap());
+                expected.push(page.clone());
             }
             for (start, end) in [
                 (r#"{"panel":"#, r#","say":"ready","steps":[]}"#),
@@ -362,7 +368,7 @@ mod tests {
                 for ((part, _), want) in parts.iter().zip(&expected) {
                     input.push_str(part);
                     let mut snapshots = Vec::new();
-                    Say::snapshot(&input, false, &mut |p| if let Progress::Panel(v) = p { snapshots.push(panel::draft(&v).unwrap()) });
+                    Say::snapshot(&input, false, &mut |p| if let Progress::Panel(v) = p { snapshots.push(v) });
                     assert_eq!(snapshots, std::slice::from_ref(want));
                 }
                 input.push_str(tail);
@@ -371,7 +377,7 @@ mod tests {
                     let mut say = Say::default();
                     let mut panels = Vec::new();
                     for chunk in input.as_bytes().chunks(size) {
-                        say.feed(chunk, &mut |p| if let Progress::Panel(v) = p { panels.push(panel::draft(&v).unwrap()) }).unwrap();
+                        say.feed(chunk, &mut |p| if let Progress::Panel(v) = p { panels.push(v) }).unwrap();
                     }
                     assert!(say.complete());
                     assert_eq!(say.output.text, "ready");
@@ -385,7 +391,7 @@ mod tests {
     fn bad_tail_and_limits_keep_the_last_good_prefix() {
         let first = r#"{"panel":{"title":"Here","sections":[{"kind":"map","map":1}"#;
         let want = json!({"title":"Here","sections":[{"kind":"map","map":1}]});
-        for extra in [" ".repeat(panel::INPUT_LIMIT), format!(r#",{{"kind":"page","to":"{}"}}"#, "x".repeat(crate::stream::PANEL))] {
+        for extra in [" ".repeat(panel::INPUT_LIMIT), format!(r#",{{"kind":"page","to":"{}"}}"#, "x".repeat(crate::wire::PANEL))] {
             let input = format!(r#"{first}{extra},{{"kind":"map","map":2}}]}},"say":"ok"}}"#);
             let mut panels = Vec::new();
             let mut say = Say::default();

@@ -15,7 +15,10 @@ use std::{
     time::{Duration, Instant},
 };
 pub use wire::Tool;
-pub(crate) use wire::{ACTIVE, CONVERSATIONS, DETAIL, Helper, LABEL, PANEL, PREVIEW, STEPS, THOUGHT, Status, Step, View, clip};
+pub(crate) use wire::{CONVERSATIONS, Helper, Status, Step, View};
+pub(crate) use crate::wire::{ACTIVE, DETAIL, LABEL, PREVIEW, STEPS, THOUGHT};
+#[cfg(test)]
+pub(crate) use wire::PANEL_CHUNK;
 
 pub(crate) fn conversation(slot: &str) -> Option<u8> {
     wow_companion_voice::Slot::conversation(slot).map(wow_companion_voice::Slot::index)
@@ -87,7 +90,7 @@ impl Cell {
     // A revision no newer than one this cell holds is already on its way.
     fn set_panel(&mut self, edit: Panel) {
         let newest = self.next_panel.as_ref().map_or(self.panel.rev, |next| next.rev);
-        if edit.bytes.len() > PANEL || edit.rev <= newest { return }
+        if edit.rev <= newest { return }
         if self.chunk.is_some_and(|i| i > 0) {
             self.next_panel = Some(edit);
         } else {
@@ -216,16 +219,10 @@ pub(crate) fn offer(view: View) {
     }
 }
 
-/// One revision of a conversation's panel, numbered by its owner, the panel
-/// file (src/turn/draft.rs `Snapshot`): `page` is the revision its page began
-/// at, `job` the job whose page it is and `writer` the job that wrote this
-/// revision (0 for none); no bytes is a closed panel.
+/// Revision orders the queue. The bytes carry the whole value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Panel {
     pub(crate) rev: u64,
-    pub(crate) page: u64,
-    pub(crate) job: u64,
-    pub(crate) writer: u64,
     pub(crate) bytes: Vec<u8>,
 }
 
@@ -358,7 +355,7 @@ fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
             }
             continue;
         }
-        let records = q.freeze(6.min((wire::CAPACITY + 1 - bank.state.next_slot) as usize));
+        let records = q.freeze(wire::FRAMES.min((wire::CAPACITY + 1 - bank.state.next_slot) as usize));
         drop(guard);
         let s = &bank.state;
         let frames = records.frames(s.generation, s.next_seq, s.next_slot)?;
@@ -393,6 +390,22 @@ fn publish(
 }
 
 /// Headless FSB2 font pump for full-stack offline simulation (`tools/wowsim/rust_bridge.py`).
+/// WoWSim's in-memory bank takes the same complete frames as the font writer.
+pub(crate) fn sim_frames() -> io::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        slot: String, rev: u64, page: u64, job: u64, writer: u64, body: serde_json::Value,
+        generation: u32, seq: u16, first: u16,
+    }
+    let r: Request = serde_json::from_reader(io::stdin().lock())?;
+    let slot = wow_companion_voice::Slot::conversation(&r.slot).ok_or_else(|| io::Error::other("unknown conversation"))?;
+    let (_, bytes) = crate::wire::panel(slot.key(), r.rev, r.page, r.job, r.writer, &r.body)?;
+    let mut queue = Queue::default();
+    queue.cells[slot.index() as usize].set_panel(Panel { rev: r.rev, bytes });
+    let frames = queue.freeze(wire::FRAMES).frames(r.generation, r.seq, r.first)?;
+    Ok(serde_json::to_writer(io::stdout().lock(), &frames)?)
+}
+
 /// Reads JSON line ops on stdin, takes the daemon's pass over real panel files from `LOCALAPPDATA` (`draft::sim_carry`), encodes
 /// real `Queue`/`wire`/`ttf` frames into `dir/Bank/NNNNN.ttf`, and prints JSON emission lines.
 /// `carry_panels`: the daemon's pass over the panel files, streaming only
@@ -417,7 +430,7 @@ pub(crate) fn sim_stream(dir: &Path, mut carry_panels: impl FnMut(&mut dyn FnMut
     let flush = |queue: &mut Queue, next_seq: &mut u16, next_slot: &mut u16, font: &mut Vec<u8>| -> io::Result<Vec<serde_json::Value>> {
         let mut emitted = Vec::new();
         while queue.cells.iter().any(Cell::dirty) && *next_slot <= wire::CAPACITY {
-            let room = 6.min((wire::CAPACITY + 1 - *next_slot) as usize);
+            let room = wire::FRAMES.min((wire::CAPACITY + 1 - *next_slot) as usize);
             let batch = queue.freeze(room);
             let frames = batch.frames(generation, *next_seq, *next_slot)?;
             let seq = *next_seq;
@@ -513,6 +526,7 @@ pub(crate) fn fixtures() -> Fixtures {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire::PANEL;
 
     #[test]
     fn rust_frames_decode_in_lua() {
@@ -559,7 +573,7 @@ mod tests {
     }
 
     fn panel(rev: u64, bytes: Vec<u8>) -> Panel {
-        Panel { rev, page: 1, job: 7, writer: 7, bytes }
+        Panel { rev, bytes }
     }
 
     #[test]
@@ -646,6 +660,10 @@ mod tests {
         }
     }
 
+    fn encoded(rev: u64, body: serde_json::Value) -> Panel {
+        panel(rev, crate::wire::panel("", rev, 1, 7, 7, &body).unwrap().1)
+    }
+
     fn progressive_panels(dir: &std::path::Path) {
         use serde_json::json;
         let mut q = Queue::default();
@@ -653,37 +671,38 @@ mod tests {
         let mut frames = Vec::new();
         for revision in 1..=3 {
             sections.push(json!({"kind":"list","entries":[{"to":format!("item:{revision}"),"label":"x".repeat(500)}]}));
-            let bytes = crate::turn::panel::draft(&json!({"title":"Growing","sections":sections})).unwrap();
-            q.cells[0].set_panel(panel(revision.into(), bytes));
+            q.cells[0].set_panel(encoded(revision.into(), json!({"title":"Growing","sections":sections})));
             frames.extend(q.freeze(6).frames(1, revision, frames.len() as u16 + 1).unwrap());
         }
         q.snapshot();
         frames.extend(q.freeze(6).frames(1, 4, frames.len() as u16 + 1).unwrap());
-        q.cells[0].set_panel(panel(4, vec![]));
+        q.cells[0].set_panel(encoded(4, serde_json::Value::Null));
         frames.extend(q.freeze(6).frames(1, 5, frames.len() as u16 + 1).unwrap());
         fs::write(dir.join("panels.bin"), frames.concat()).unwrap();
+        let (_, bytes) = crate::wire::panel("", 42, 40, 1, 3, &json!(null)).unwrap();
+        q.cells[0].set_panel(panel(42, bytes));
+        fs::write(dir.join("close.bin"), q.freeze(1).frames(1, 2, 2).unwrap().concat()).unwrap();
     }
 
     fn concurrent_drafts(dir: &std::path::Path) {
         let mut q = Queue::default();
         let mut v = wire::example(0);
         v.preview = "Growing 🚀\n".repeat(180);
-        let panel = crate::turn::panel::draft(&serde_json::json!({"title":"Live","sections":[
+        let panel = encoded(1, serde_json::json!({"title":"Live","sections":[
             {"kind":"facts","rows":[{"kind":"count","label":"Found","n":42}]},
             {"kind":"list","entries":[{"to":"item:8170","label":"a".repeat(1500)}]}
-        ]})).unwrap();
+        ]}));
         q.cells[0].offer(v.clone());
-        q.cells[0].set_panel(self::panel(1, panel));
+        q.cells[0].set_panel(panel);
         let frames = q.freeze(6).frames(1,1,1).unwrap();
         assert!(!q.cells[0].dirty());
         assert!((2..=6).contains(&frames.len()));
         fs::write(dir.join("drafts.bin"), frames.concat()).unwrap();
         q.snapshot();
         assert_eq!(q.cells[0].chunk, Some(0));
-        q.cells[0].set_panel(self::panel(2, vec![]));
+        q.cells[0].set_panel(encoded(2, serde_json::Value::Null));
         assert_eq!(q.cells[0].panel.rev, 2);
-        let closed = wire::panel_record(0, &self::panel(2, vec![]), 0);
-        assert_eq!((&closed[10..18], &closed[18..22], closed[22]), (&7u64.to_be_bytes()[..], &1u32.to_be_bytes()[..], 1));
+        assert_eq!(q.cells[0].panel, encoded(2, serde_json::Value::Null));
         // Retiring a finished job preserves the slot's live panel.
         q.retire(0, 42, 1);
         assert_eq!(q.cells[0].panel.rev, 2);

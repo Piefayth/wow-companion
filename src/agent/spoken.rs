@@ -201,7 +201,7 @@ mod tests {
             {"kind":"compare","items":["npc:11735"],"metrics":["level"]},
             {"kind":"actions","buttons":[{"label":"Look","to":"item:8170"}]}
         ]});
-        assert_eq!(crate::turn::panel::inbox(&page, "panel").lua(), include_str!("../../tools/panel_contract.txt").trim());
+        assert_eq!(crate::wire::panel("", 1, 1, 0, 0, &page).unwrap().0.lua(), include_str!("../../tools/panel_contract.txt").trim());
     }
 
     #[test]
@@ -219,7 +219,7 @@ mod tests {
             json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"countdown","target":0}]}]}),
             json!({"sections":[{"kind":"live","values":[{"kind":"bag_count","id":0}]}]}),
         ] {
-            assert!(panel::draft(&broken).is_err());
+            assert!(panel::body(&broken, "panel").is_err());
             assert!(store.replace(turn, Some(broken.clone())).is_err());
             assert_eq!(store.latest().unwrap().body, page);
             let issues = super::spoken(&json!({"say":"ok","panel":broken,"steps":[]})).unwrap().inbox.unwrap();
@@ -281,9 +281,9 @@ mod tests {
     }
 
     #[test]
-    fn a_panel_step_serializes_addresses_sections_views_and_close() {
+    fn a_panel_step_serializes_addresses_and_sections() {
         let direct = serde_json::json!({ "kind": "panel", "panel": {"to":"item:8170"} });
-        assert_eq!(crate::turn::panel::inbox(&direct["panel"], "panel").lua(), r#"{ kind = "panel", to = "item:8170" }"#);
+        assert_eq!(crate::turn::panel::body(&direct["panel"], "panel").unwrap().lua(), r#"{ to = "item:8170" }"#);
 
         let payload = serde_json::json!({
             "lead": "Rutgar's camp is the nearest.",
@@ -301,10 +301,14 @@ mod tests {
                 ] }
             ]
         });
-        let step = serde_json::json!({ "kind": "panel", "panel": payload });
-        let lua = crate::turn::panel::inbox(&step["panel"], "steps[1].panel").lua();
+        let mut page = payload;
+        let errors = crate::turn::panel::body(&page, "steps[1].panel").unwrap_err().join(", ");
+        assert!(errors.contains("buttons[1].reply: unrecognized field") && errors.contains("buttons[1].send: unrecognized field"));
+        let button = page["sections"][5]["buttons"][0].as_object_mut().unwrap();
+        button.remove("reply");
+        button.remove("send");
+        let lua = crate::wire::panel("", 1, 1, 0, 0, &page).unwrap().0.lua();
         assert!(lua.contains(r#"kind = "panel""#) && lua.contains(r#"to = "npc:11735""#) && lua.contains("51.5") && lua.contains(r#"to = "zone:1451""#), "{lua}");
-        assert!(lua.contains("buttons[1].reply: unrecognized field") && !lua.contains("reply =") && !lua.contains("send ="), "{lua}");
         assert!(lua.contains(r#"target = "npc:9136""#), "{lua}");
         assert!(lua.contains(r#"lead = "Rutgar's camp is the nearest.""#), "the answer's lead reaches the panel: {lua}");
     }
@@ -340,14 +344,17 @@ mod tests {
                 ]
             }
         });
-        let lua = crate::turn::panel::inbox(&swap["panel"], "steps[1].panel").lua();
+        let mut page = swap["panel"].clone();
+        let errors = crate::turn::panel::body(&page, "steps[1].panel").unwrap_err().join(", ");
+        assert!(errors.contains("sections[2].rows[5].n: required") && errors.contains("sections[4].rows[1].kind"), "{errors}");
+        assert!(errors.contains("sections[3].items: expected at least one entry"), "{errors}");
+        page["sections"].as_array_mut().unwrap().truncate(2);
+        page["sections"][1]["rows"].as_array_mut().unwrap().pop();
+        let lua = crate::turn::panel::body(&page, "panel").unwrap().lua();
         assert!(lua.contains(r#"current = { "equip:3", "item:11973:0:0:0:0:0:-18:0" }"#), "{lua}");
         assert!(lua.contains(r#"items = { "item:252536", "item:19325" }"#), "{lua}");
         assert!(lua.contains(r#"weights = { source = "profile", stats = { { stat = "RESISTANCE0_NAME", weight = 0.1 }"#), "{lua}");
         // a fact is a thing or a typed value: a value in words is no fact
         assert!(lua.contains(r#"rows = { { kind = "thing", to = "npc:9033" }, { kind = "count", label = "Kills", n = 4 }"#), "{lua}");
-        assert!(lua.contains("sections[2].rows[5].n: required") && !lua.contains(r#"value = "0 / 4""#), "{lua}");
-        assert!(lua.contains("sections[4].rows[1].kind") && lua.contains("sections[4].rows: no entry could be read"), "{lua}");
-        assert!(lua.contains("sections[3].items: expected at least one entry"), "{lua}");
     }
 }

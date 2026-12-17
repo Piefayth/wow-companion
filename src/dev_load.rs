@@ -174,7 +174,7 @@ fn plan(worktree: &Path, installed: &Path) -> io::Result<Plan> {
 /// load for each MB, measured (31.7 MB: 65-70 ms, 2026-12-10). A changed set
 /// larger than this is never a preview's: the install it is measured against is
 /// behind (the incident's 43 code files from a stale install were 1.4 MB).
-const BUDGET: usize = 2 << 20;
+pub(crate) const BUDGET: usize = 2 << 20;
 
 /// Generated data addons can carry megabytes per file. Install and reload them as a unit.
 fn data_addon(addon: &str) -> bool {
