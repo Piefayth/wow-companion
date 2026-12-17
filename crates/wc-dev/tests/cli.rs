@@ -247,7 +247,7 @@ fn repository_impact() {
 
     let art = analyze(&["addon/WowCompanion/Art/Slate-6.tga"]);
     assert!(has(&art["tests"], "tools/test_fullstack_sim.py"));
-    assert!(has(&art["tests"], "tools/test_wowsim_browse.py"));
+    assert!(has(&art["tests"], "tools/test_ui_design.py"));
 
     let gitignore = analyze(&[".gitignore"]);
     assert!(has(&gitignore["tests"], "tools/test_repository_paths.py"));

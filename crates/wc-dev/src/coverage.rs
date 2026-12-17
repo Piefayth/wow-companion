@@ -182,8 +182,11 @@ impl<'a> BaseTree<'a> {
         let base_raw = changed
             .par_iter()
             .map(|path| {
+                // Use `--filters` so base bytes apply the repo's exact checkout filters
+                // (e.g. `core.autocrlf`, `.gitattributes`), matching raw on-disk hashes
+                // captured at recording time for both text and binary files.
                 let bytes = base_rev.and_then(|rev| {
-                    source::git_bytes(&["--no-optional-locks", "show", &format!("{rev}:{path}")]).ok()
+                    source::git_bytes(&["--no-optional-locks", "cat-file", "--filters", &format!("{rev}:{path}")]).ok()
                 });
                 (path.clone(), bytes)
             })
