@@ -95,46 +95,30 @@ end
 -- order. Wide-map projections and live edits join the same address set.
 -- A map's or quest's list holds that page's entries and goes with them when no page holds it (the
 -- tiered loading's release). A service's list is asked from anywhere (nearest, errands, the picks), one
--- per service: it is kept until its version moves (its revision, the personal root, the claims'
--- generation), never dropped by the collector, so what a nearest costs never turns on when the
--- collector last ran.
+-- per service, and is never dropped by the collector, so what a nearest costs never turns on when the
+-- collector last ran: a revision drops one (a projection's invalidate), FX.resetPostings all, and so do
+-- the claims' generation and the journal becoming read (projections before then move no revision).
 local POSTINGS = 64
 local relations = {"byMap","byQuest","services"}
 local postings = {
 	byMap = setmetatable({},{__mode="v"}),
 	byQuest = setmetatable({},{__mode="v"}),
-	services = setmetatable({},{__mode="v"}),
+	services = {},
 }
--- each service's list as resolved, with the version it was resolved at (FX.resetPostings' new revision
--- tables retire every one)
-local servicesKept = {}
-local function kept(kind)
-	local c = servicesKept[kind]
-	local revs = FX.revisions.services
-	if c and c.revs == revs and c.rev == revs[kind] and c.root == FX.personal and c.pack == C.Claims.Generation() then return c.list end
-end
+local servicesAt = {}
 function FX.forMap(id) return postings.byMap[id] or FX.posting("byMap",id,C.Checkpoint.Pace) end
 function FX.forQuest(id) return postings.byQuest[id] or FX.posting("byQuest",id,C.Checkpoint.Pace) end
 function FX.forService(kind)
-	local list = kept(kind)
-	if list then return list end
-	list = FX.posting("services",kind,C.Checkpoint.Pace)
-	-- FX.posting returns a list only while its version still holds; a kept one only once the journal
-	-- is read (projections before then move no revision)
-	if list and C.Ready() then
-		local revs = FX.revisions.services
-		servicesKept[kind] = {list=list, revs=revs, rev=revs[kind], root=FX.personal, pack=C.Claims.Generation()}
+	local pack, ready = C.Claims.Generation(), C.Ready()
+	if pack ~= servicesAt.pack or ready ~= servicesAt.ready then
+		wipe(postings.services)
+		servicesAt.pack, servicesAt.ready = pack, ready
 	end
-	return list
+	return postings.services[kind] or FX.posting("services",kind,C.Checkpoint.Pace)
 end
 function FX.cachedPosting(name,id)
 	local t = postings[name]
 	if not t then return nil end
-	if name == "services" then
-		if id ~= nil then return kept(id) end
-		for k in pairs(servicesKept) do if kept(k) then return true end end
-		return false
-	end
 	if id ~= nil then return t[id] end
 	return next(t) ~= nil
 end
