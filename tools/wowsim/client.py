@@ -2886,6 +2886,9 @@ class WoWSim:
         if "WowCompanion_Link" in self.loaded_addons:
             self.link.startup_mail()
         g.SIM_LOGGED_IN = True
+        if self.blizzard_ui and self.world is not None:
+            for chat_type, (r, gr, b) in self.world.chat_colors.items():
+                self.fire_event("UPDATE_CHAT_COLOR", chat_type, r, gr, b)
         self.fire_event("VARIABLES_LOADED")
         self.fire_event("PLAYER_LOGIN")
         self.fire_event("PLAYER_ENTERING_WORLD", not is_reload, is_reload)

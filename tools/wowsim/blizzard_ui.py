@@ -41,11 +41,16 @@ for _, fname in ipairs({
 	end
 end
 
+-- Each stand-in takes the anchors its frame has in Blizzard's XML (ANCHORS, read by
+-- `_xml_anchors`), set once every stand-in exists so a relative frame made later is there.
+local ANCHORS = ...
+local made = {}
 local function ensureFrame(kind, name, parent, w, h)
 	local f = _G[name]
 	if not f then
 		f = CreateFrame(kind, name, parent or UIParent)
 	end
+	made[#made + 1] = name
 	if w and h then f:SetSize(w, h) end
 	return f
 end
@@ -272,6 +277,15 @@ do
 	DEFAULT_CHAT_FRAME = ChatFrame1
 	SELECTED_CHAT_FRAME = ChatFrame1
 	SELECTED_DOCK_FRAME = ChatFrame1
+	-- the chat frames take each chat type's colour as the client sends it (ChatFrameOverrides.lua)
+	local colors = CreateFrame("Frame")
+	colors:RegisterEvent("UPDATE_CHAT_COLOR")
+	colors:SetScript("OnEvent", function(_, _, chatType, r, g, b)
+		for _, key in ipairs(chatType:upper() == "WHISPER" and { "WHISPER", "REPLY" } or { chatType:upper() }) do
+			local info = ChatTypeInfo[key]
+			if info then info.r, info.g, info.b = r, g, b end
+		end
+	end)
 	if not ChatFrame1Tab then ChatFrame1Tab = _G.ChatFrame1Tab end
 	FCF_GetChatWindowInfo = FCF_GetChatWindowInfo or function(id)
 		local cf = _G["ChatFrame" .. tostring(id or 1)]
@@ -1059,7 +1073,90 @@ do
 		list.MenuBackdrop = list.MenuBackdrop or CreateFrame("Frame", "DropDownList" .. lvl .. "MenuBackdrop", list)
 	end
 end
+
+-- An anchor's frame as the XML names it: relativeKey walks from the frame ("$parent" its parent),
+-- relativeTo is a global name ("$parent" its parent's name), neither is the parent.
+local function relative(f, a)
+	if a.key then
+		local at = f
+		for part in a.key:gmatch("[^%.]+") do
+			if not at then return nil end
+			if part == "$parent" then at = at:GetParent() else at = at[part] end
+		end
+		return at
+	end
+	if a.to then
+		local name = a.to
+		if name:find("$parent", 1, true) then
+			local parentName = f:GetParent() and f:GetParent():GetName()
+			if not parentName then return nil end
+			name = name:gsub("%$parent", parentName)
+		end
+		return _G[name]
+	end
+	return f:GetParent()
+end
+for _, name in ipairs(made) do
+	local f, anchors = _G[name], ANCHORS[name]
+	if anchors and f:GetNumPoints() == 0 then
+		local rel, whole = {}, true
+		for i, a in ipairs(anchors) do
+			rel[i] = relative(f, a)
+			whole = whole and rel[i] ~= nil
+		end
+		-- a frame anchored to one the stand-ins lack keeps no anchor rather than a wrong one
+		if whole then
+			for i, a in ipairs(anchors) do
+				f:SetPoint(a.point, rel[i], a.relativePoint or a.point, a.x, a.y)
+			end
+		end
+	end
+end
 """
+
+_UI_NS = "{http://www.blizzard.com/wow/ui/}"
+_ANCHORS: Optional[dict] = None
+
+
+def _xml_anchors() -> dict:
+    """Every named frame's own anchors in Blizzard's XML for this build (`game.UI_SOURCE`)."""
+    global _ANCHORS
+    if _ANCHORS is not None:
+        return _ANCHORS
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+
+    import game
+
+    if not game.UI_SOURCE:
+        raise RuntimeError(game.UI_SOURCE_MISSING)
+    out: dict = {}
+    for path in sorted((Path(game.UI_SOURCE) / "Interface").rglob("*.xml")):
+        try:
+            root = ET.parse(path).getroot()
+        except ET.ParseError:
+            continue
+        for el in root.iter():
+            name = el.get("name")
+            if not name or "$" in name or name in out:
+                continue
+            anchors = el.find(_UI_NS + "Anchors")
+            if anchors is None:
+                continue
+            spec = []
+            for a in anchors.findall(_UI_NS + "Anchor"):
+                x, y = float(a.get("x", 0)), float(a.get("y", 0))
+                offset = a.find(_UI_NS + "Offset")
+                if offset is not None:
+                    dim = offset.find(_UI_NS + "AbsDimension")
+                    at = dim if dim is not None else offset
+                    x, y = float(at.get("x", x)), float(at.get("y", y))
+                spec.append({"point": a.get("point"), "to": a.get("relativeTo"), "key": a.get("relativeKey"),
+                             "relativePoint": a.get("relativePoint"), "x": x, "y": y})
+            out[name] = spec
+    _ANCHORS = out
+    return out
+
 
 _BLIZZARD_UI_BC: Optional[bytes] = None
 
@@ -1069,4 +1166,4 @@ def boot_blizzard_ui(lua: Any) -> None:
     global _BLIZZARD_UI_BC
     if _BLIZZARD_UI_BC is None:
         _BLIZZARD_UI_BC = luagame.bytecode(_BLIZZARD_UI_LUA, "@sim_blizzard_ui.lua")
-    lua.execute(_BLIZZARD_UI_BC)
+    lua.execute(_BLIZZARD_UI_BC, lua.table_from({k: lua.table_from([lua.table_from({f: v for f, v in a.items() if v is not None}) for a in spec]) for k, spec in _xml_anchors().items()}))
