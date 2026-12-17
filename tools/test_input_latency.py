@@ -1,9 +1,7 @@
 """Compare each navigation input to the base addon under the same native simulator and probe."""
 import hashlib
 import json
-import subprocess
 import sys
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -46,11 +44,8 @@ def reference(commit):
     path = CACHE / (cache_key(tree) + ".json")
     with guard.produce(path) as stage:
         if stage:
-            with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
-                archive = Path(tmp) / "addon.tar"
-                work_budget.git("archive", "--format=tar", "--output=" + str(archive), tree)
-                subprocess.run(["tar", "-xf", archive, "-C", tmp], check=True)
-                stage.write(json.dumps(measure(Path(tmp))).encode())
+            with work_budget.extract(tree) as addon:
+                stage.write(json.dumps(measure(addon)).encode())
     return json.loads(path.read_bytes())
 
 

@@ -297,6 +297,7 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 
 ## Building and checking
 
+WoWSim requires LLVM's `clang-cl` and `llvm-lib` on `PATH` to instrument the Lua libraries.
 For a local CUDA build, set `CMAKE_CUDA_ARCHITECTURES` in the environment before building
 Whisper. Use the GPU's compute capability without the decimal point. Libclang is in
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a

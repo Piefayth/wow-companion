@@ -4,11 +4,15 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from typing import Any, Mapping
 
+import guard
+
 ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / "target" / "work-budget"
 SHARED = "probe-windows-findings"
 # 6ad33332 recorded P.Rate() in tools/input_latency_baseline.json. The measured rate
 # was 127,809 VM instructions/ms.
@@ -20,8 +24,7 @@ INSTR_PER_MS = 1 << 17
 @cache
 def _clock_module():
     crate = ROOT / "crates" / "wc-dev"
-    subprocess.run(["cargo", "build", "--quiet", "--locked", "--release", "--manifest-path",
-                    str(crate / "Cargo.toml"), "--example", "work_clock"], check=True)
+    guard.build_release(crate, "--example", "work_clock")
     name = "work_clock.dll" if os.name == "nt" else "libwork_clock.so"
     return str(crate / "target" / "release" / "examples" / name)
 
@@ -64,6 +67,18 @@ def assert_no_regression(
         raise AssertionError("deterministic work regression:\n" + "\n".join(regressions))
 
 
+@contextmanager
+def extract(tree):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+        archive = Path(tmp) / "addon.tar"
+        git("archive", "--format=tar", "--output=" + str(archive), tree)
+        addon = Path(tmp) / "addon"
+        addon.mkdir()
+        subprocess.run(["tar", "-xf", archive, "-C", addon], check=True)
+        yield addon
+
+
 def compare_to_base(name, measure, metrics=dict):
     """Run one procedure with today's harness and fixtures. Return its head result."""
     head = measure(ROOT / "addon")
@@ -72,11 +87,7 @@ def compare_to_base(name, measure, metrics=dict):
     if override:
         before = metrics(measure(Path(override) / "addon"))
     else:
-        commit = base()
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = Path(tmp) / "base.tar"
-            git("archive", "--format=tar", "--output=" + str(archive), commit, "addon")
-            subprocess.run(["tar", "-xf", archive, "-C", tmp], check=True)
-            before = metrics(measure(Path(tmp) / "addon"))
+        with extract(git("rev-parse", base() + ":addon")) as addon:
+            before = metrics(measure(addon))
     assert_no_regression(name, current, before)
     return head

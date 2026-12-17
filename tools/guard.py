@@ -158,6 +158,16 @@ def produce(path):
                 os.unlink(stage.name)
 
 
+def build_release(crate, *args):
+    """Build a standalone tool under this checkout's wc-dev limits."""
+    from pathlib import Path
+    import subprocess
+    root = Path(__file__).resolve().parents[1]
+    dev = root / "crates/wc-dev/target/release" / ("wc-dev.exe" if os.name == "nt" else "wc-dev")
+    subprocess.run([dev, "cargo", "build", "--quiet", "--locked", "--release",
+                    "--manifest-path", crate / "Cargo.toml", *args], cwd=root, check=True)
+
+
 def workers(default=4):
     """Parallel worker count for a test, capped for the player's PC and overridden by WC_TEST_WORKERS."""
     return max(1, min(int(os.environ.get("WC_TEST_WORKERS", str(default))), os.cpu_count() or 2))
