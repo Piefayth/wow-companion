@@ -168,7 +168,7 @@ local function noMap()
 	trimPins(0)
 	E.laid = nil
 	E.shapes = {}
-	E.heatKey, E.drawn, E.weak = nil, nil, nil
+	E.heatKey, E.drawn, E.weak, E.placed = nil, nil, nil, nil
 	E.fused, E.fusedDim, E.fusedEdge = nil, nil, nil
 	Map.layShapes()
 	if Map.ring then Map.ring:Hide() end
@@ -476,7 +476,7 @@ function Map.heatView(hk, a, d, placed)
 				Store.setHeat(key,placed,v)
 				Store.keep(key,"heat")
 			end
-		end, a, k, function() return C.Places.OccupancyKept(C.Facts(),hk.map,hk.npc) == a and E.drawn == d and E.sub and E.sub.placed == placed end)
+		end, a, k, function() return C.Places.OccupancyKept(C.Facts(),hk.map,hk.npc) == a and E.drawn == d and E.placed == placed end)
 	end
 	return Store.heatView(key,placed) or nil
 end
@@ -648,7 +648,7 @@ function Map.layShapes(live)
 	-- the heat map: its occupancy, held to the ground drawn (occView), and where it moves the edge
 	-- open on ground never looked at (Store.openEdge), the heat map on or off
 	local occ = E.heatKey and f and heatOf(E.heatKey)
-	local heat = Map.heat and E.heatKey and f and Map.heatView(E.heatKey, occ, E.drawn, E.sub and E.sub.placed) or nil
+	local heat = Map.heat and E.heatKey and f and Map.heatView(E.heatKey, occ, E.drawn, E.placed) or nil
 	local open = occ and E.weak and Map.openFor(E.heatKey, occ, E.weak) or nil
 	laid.shapes, laid.heat, laid.drawn = {}, heat, E.drawn
 	local want = {}
@@ -750,7 +750,7 @@ function Map.waitState()
 	local ent = top()
 	local onMap = ent and ent.place.kind == "map"
 	if E.reference then return nil end
-	local placed = E.sub and E.sub.e and E.sub.placed
+	local placed = E.placed or (E.sub and E.sub.e and E.sub.placed)
 	if not (Map.mini and Map.mini:IsShown() and (placed or E.fused)) then return nil end
 	local drawn = {}
 	for _, l in ipairs(laid.pool) do
@@ -832,18 +832,14 @@ local function boxOf(sub, pmap, px, py)
 	end
 	if pmap == map and px then take(px, py, 10) end
 	local function shaped(p)
-		if p.shape then
-			local b = G.ShapeBox(p.shape)
-			take(b[1], b[2], 0)
-			take(b[3], b[4], 0)
-		elseif p.x and p.y then
-			take(p.x, p.y, 10)
-		end
+		local b = G.ShapeBox(p.shape)
+		take(b[1], b[2], 0)
+		take(b[3], b[4], 0)
 	end
 	if placed then
 		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
 		for _, p in ipairs(B.Apart(placed)) do shaped(p) end
-		if placed.weak then shaped(placed.weak.rows and { shape = placed.weak } or placed.weak) end
+		if placed.weak then shaped({ shape = placed.weak }) end
 	end
 	if not x0 then return nil end
 	return { x0, y0, x1, y1 }

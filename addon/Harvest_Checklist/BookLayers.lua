@@ -166,7 +166,7 @@ Layers.addPin = addPin
 -- The panel and Book share the same marks and layers.
 function Layers.placeLayers(sub, layers, asker, heat)
 	local placed = sub.placed
-	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.waiting = {}, nil, nil, nil, nil, nil
+	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.waiting, layers.placed = {}, nil, nil, nil, nil, nil, nil
 	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
 	layers.reference = placed and placed.reference or nil
 	layers.thing = not layers.reference and sub.e and keyOf(sub.e) .. ":" .. sub.map or nil
@@ -182,10 +182,12 @@ function Layers.placeLayers(sub, layers, asker, heat)
 			if geom and geom.drawn then placed = geom else layers.waiting = waiting or true end
 		end
 		if placed.drawn then
+			layers.placed = placed
 			layers.drawn = placed.drawn
 			layers.shapes[1] = { shape = placed.drawn, fill = LOOK.area, edge = LOOK.areaEdge }
 		end
 	elseif Layers.usesFused(sub) then
+		layers.placed = placed
 		for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
 		local view, dim, merging = Layers.resolveFused(sub.e, sub.map, asker)
 		layers.waiting = merging or nil
@@ -195,20 +197,22 @@ function Layers.placeLayers(sub, layers, asker, heat)
 			layers.drawn = view.outline or view.shape
 		end
 		return
-	elseif placed and sub.e and #placed.spots > 0 and not placed.moved and #placed.areas == 0 and not placed.hasAreas then
+	elseif placed and sub.e and #placed.spots > 0 and not placed.moved and #placed.areas == 0 then
+		layers.placed = placed
 		for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
 		return
 	else
-		if placed and sub.e and ((placed.areas and placed.areas[1] and not placed.areas[1].shape) or ((placed.moved or placed.hasAreas) and placed.drawn == nil)) then
+		if placed and sub.e and placed.drawn == nil then
 			local geom, waiting = Store.geometryOf(sub.e, sub.map, asker)
 			if geom then
 				placed = geom
-			else
-				layers.waiting = waiting or true
+			elseif waiting then
+				layers.waiting = true
 				for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
 				return
 			end
 		end
+		layers.placed = placed
 		if placed then
 			if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
 			layers.drawn = B.Drawn(placed)

@@ -997,15 +997,11 @@ function B.Apart(placed, pace)
 	local G = HarvestChecklist.Grid
 	local out = {}
 	for _, a in ipairs(areas) do
-		if a.shape then
-			local reaches = false
-			for _, s in ipairs(spots) do
-				if G.ShapeNear(a.shape, s.x, s.y) <= (s.r or 0) then reaches = true break end
-			end
-			if not reaches then out[#out + 1] = a end
-		else
-			out[#out + 1] = a
+		local reaches = false
+		for _, s in ipairs(spots) do
+			if G.ShapeNear(a.shape, s.x, s.y) <= (s.r or 0) then reaches = true break end
 		end
+		if not reaches then out[#out + 1] = a end
 		if pace then pace() end
 	end
 	placed.areasApart = out
@@ -1055,10 +1051,8 @@ function B.Place(placed, x, y)
 				local a
 				if k == "spot" then
 					a = math.max(0, math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2) - (p.r or 0))
-				elseif p.shape then
-					a = G.ShapeNear(p.shape, x, y)
 				else
-					a = math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2)
+					a = G.ShapeNear(p.shape, x, y)
 				end
 				if not near or a < near or (a == near and RANK[k] < RANK[kind]) then kind, near, best = k, a, p end
 			elseif not kind or RANK[k] < RANK[kind] then
@@ -1072,10 +1066,10 @@ function B.Place(placed, x, y)
 		return kind, near
 	end
 	local moves = placed.sure or placed.weak
-	take(moves and { moves.rows and { shape = moves } or moves }, "roams") -- where it moves: Sure, else Weakly, once made
+	take(moves and { { shape = moves } }, "roams") -- where it moves: Sure, else Weakly, once made
 	if not kind and placed.moved then kind = "roams" end -- it moves, its tiers not made: no distance
 	take(B.Apart(placed), "area")
-	if kind == "area" and x then far = best.shape and G.ShapeFar(best.shape, x, y) or near end
+	if kind == "area" and x then far = G.ShapeFar(best.shape, x, y) end
 	placed.placeAt = { x = x, y = y, kind = kind, near = near, far = far }
 	if kind == "area" then return kind, near, far end
 	return kind, near
