@@ -4,7 +4,7 @@
 use crate::orch::{
     metrics::{self, CardMetrics, CmdTiming},
     pool,
-    state::{SlotState, Store, Task, check_disk_headroom, kill_pid, now_unix},
+    state::{SlotState, Store, Task, check_disk_headroom, kill_process_tree, now_unix},
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -18,7 +18,7 @@ use std::{
 
 const WORKER_TIMEOUT_SECS: u64 = 2700; // 45 min hard wall cap per worker invocation
 const FIX_MAX_TURNS: u32 = 20;
-const ASTRA_STEP_MULTIPLIER: u32 = 6; // Codex counts every shell/edit item as a step (~210 for 35 turns)
+const ASTRA_STEP_MULTIPLIER: u32 = 12; // Codex counts every shell/edit item (~420 for 35 turns; 45m wall cap bounds runaways)
 
 #[derive(Debug, Clone)]
 pub struct WorkerOutcome {
@@ -106,6 +106,7 @@ pub fn run_task(
     if task.status == "spec_needed" {
         bail!("task {task_id} is waiting for spec approval");
     }
+    store.clear_cancel(task_id);
 
     store.append_feed(
         task_id,
@@ -169,6 +170,10 @@ pub fn run_task(
     total_turns += outcome.turns;
     total_tokens += outcome.tokens;
 
+    if store.is_cancelled(task_id) {
+        m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+        return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+    }
     if !outcome.exit_ok && outcome.capped.is_none() {
         store.append_feed(task_id, "warn", "Worker exited non-zero; proceeding to VERIFY to inspect diff")?;
     }
@@ -188,6 +193,10 @@ pub fn run_task(
     // Phase 2: VERIFY + bounded FIX loop (hard max policy.max_ci_rounds)
     let mut ci_round: u32 = 0;
     loop {
+        if store.is_cancelled(task_id) {
+            m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+            return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+        }
         store.update_task(task_id, |t| t.status = "verifying".into())?;
         set_slot(
             store,
@@ -203,8 +212,25 @@ pub fn run_task(
             "Running wc-dev lint + verify --changed",
         )?;
         let t_ver = Instant::now();
-        let verify_res = verify_slot(store, task_id, &slot_dir, wc_dev_exe, &policy.base_branch, &mut m.uncached_suites)?;
+        let verify_res = verify_slot(
+            store,
+            slot_name,
+            task_id,
+            &branch,
+            &worker_kind,
+            total_turns,
+            total_tokens,
+            ci_round,
+            &slot_dir,
+            wc_dev_exe,
+            &policy.base_branch,
+            &mut m.uncached_suites,
+        )?;
         m.verify_s += t_ver.elapsed().as_secs();
+        if store.is_cancelled(task_id) {
+            m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+            return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+        }
         match verify_res {
             Ok(()) => {
                 store.append_feed(task_id, "check", "VERIFY passed (lint + verify --changed + privacy)")?;
@@ -273,6 +299,10 @@ pub fn run_task(
                 m.cmds.extend(fix_out.cmds);
                 total_turns += fix_out.turns;
                 total_tokens += fix_out.tokens;
+                if store.is_cancelled(task_id) {
+                    m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+                    return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+                }
                 if let Some(reason) = fix_out.capped {
                     m.flush(store, task_id, &worker_kind, "blocked", total_turns, total_tokens);
                     return block_task(
@@ -290,6 +320,10 @@ pub fn run_task(
     }
 
     // Phase 3: Optional single-pass diff-only Opus review
+    if store.is_cancelled(task_id) {
+        m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+        return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+    }
     if task.reviewer.as_deref() == Some("opus-diff-only") {
         store.update_task(task_id, |t| t.status = "reviewing".into())?;
         store.append_feed(task_id, "phase", format!("REVIEW (opus diff-only, cap {} turns)", policy.review_max_turns))?;
@@ -325,6 +359,10 @@ pub fn run_task(
         m.review_s += t_rev.elapsed().as_secs();
         total_turns += rev_out.turns;
         total_tokens += rev_out.tokens;
+        if store.is_cancelled(task_id) {
+            m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+            return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+        }
 
         if let Some(verdict) = parse_review_verdict(&rev_out.last_message) {
             if !verdict.backlog.is_empty() {
@@ -356,9 +394,30 @@ pub fn run_task(
                 m.cmds.extend(fix_out.cmds);
                 total_turns += fix_out.turns;
                 total_tokens += fix_out.tokens;
+                if store.is_cancelled(task_id) {
+                    m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+                    return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+                }
                 let t_ver2 = Instant::now();
-                let ver2 = verify_slot(store, task_id, &slot_dir, wc_dev_exe, &policy.base_branch, &mut m.uncached_suites)?;
+                let ver2 = verify_slot(
+                    store,
+                    slot_name,
+                    task_id,
+                    &branch,
+                    &worker_kind,
+                    total_turns,
+                    total_tokens,
+                    ci_round,
+                    &slot_dir,
+                    wc_dev_exe,
+                    &policy.base_branch,
+                    &mut m.uncached_suites,
+                )?;
                 m.verify_s += t_ver2.elapsed().as_secs();
+                if store.is_cancelled(task_id) {
+                    m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+                    return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+                }
                 if let Err(err) = ver2 {
                     m.flush(store, task_id, &worker_kind, "blocked", total_turns, total_tokens);
                     return block_task(
@@ -379,13 +438,17 @@ pub fn run_task(
         }
     }
 
+    if store.is_cancelled(task_id) {
+        m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+        return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+    }
     let head = pool::git(&slot_dir, &["rev-parse", "--short", "HEAD"])?;
     store.update_task(task_id, |t| {
         t.status = "ready".into();
         t.branch = Some(branch.clone());
         t.commit = Some(head.clone());
     })?;
-    record_totals(store, total_turns, total_tokens, false)?;
+    record_totals(store, total_turns, total_tokens)?;
     m.flush(store, task_id, &worker_kind, "ready", total_turns, total_tokens);
     clear_slot(store, slot_name)?;
     pool::release_slot(&store.pool, slot_name, &policy.base_branch)?;
@@ -619,6 +682,8 @@ fn invoke_worker(
     let started = Instant::now();
     let mut turns: u32 = 0;
     let mut tokens: u64 = 0;
+    let mut codex_thread_id: Option<String> = None;
+    let mut last_tok_poll = Instant::now();
     let mut last_text = String::new();
     let mut capped: Option<String> = None;
     let mut active_cmds: BTreeMap<String, (Instant, String)> = BTreeMap::new();
@@ -628,13 +693,21 @@ fn invoke_worker(
         let Ok(line) = line else {
             break;
         };
+        if store.is_cancelled(task_id) {
+            let _ = kill_process_tree(pid);
+            let _ = child.kill();
+            break;
+        }
         if started.elapsed() > Duration::from_secs(WORKER_TIMEOUT_SECS) {
             capped = Some(format!("wall timeout ({WORKER_TIMEOUT_SECS}s)"));
-            kill_pid(pid);
+            let _ = kill_process_tree(pid);
             let _ = child.kill();
             break;
         }
         if let Some(parsed) = parse_stream_event(worker, &line) {
+            if let Some(tid) = parsed.thread_id {
+                codex_thread_id = Some(tid);
+            }
             if let Some((cid, ctext)) = parsed.cmd_started {
                 active_cmds.insert(cid, (Instant::now(), ctext));
             }
@@ -650,7 +723,21 @@ fn invoke_worker(
             if parsed.is_turn {
                 turns += 1;
             }
-            tokens += parsed.tokens;
+            if parsed.tokens > 0 {
+                tokens = if worker == "astra" {
+                    tokens.max(parsed.tokens)
+                } else {
+                    tokens + parsed.tokens
+                };
+            } else if worker == "astra"
+                && last_tok_poll.elapsed() >= Duration::from_secs(5)
+                && let Some(tid) = codex_thread_id.as_deref()
+            {
+                last_tok_poll = Instant::now();
+                if let Some(live_tok) = read_codex_rollout_tokens(tid) {
+                    tokens = tokens.max(live_tok);
+                }
+            }
             if let Some(txt) = parsed.assistant_text {
                 last_text = txt;
             }
@@ -677,7 +764,7 @@ fn invoke_worker(
             };
             if turns > effective_cap {
                 capped = Some(format!("step/turn cap ({effective_cap})"));
-                kill_pid(pid);
+                let _ = kill_process_tree(pid);
                 let _ = child.kill();
                 break;
             }
@@ -685,6 +772,12 @@ fn invoke_worker(
     }
 
     let status = child.wait().context("waiting for worker process")?;
+    if worker == "astra"
+        && let Some(tid) = codex_thread_id.as_deref()
+        && let Some(final_tok) = read_codex_rollout_tokens(tid)
+    {
+        tokens = tokens.max(final_tok);
+    }
     let last_message = fs::read_to_string(&last_msg_path)
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -751,6 +844,7 @@ struct ParsedEvent {
     kind: &'static str,
     feed_msg: Option<String>,
     assistant_text: Option<String>,
+    thread_id: Option<String>,
     cmd_started: Option<(String, String)>,
     cmd_completed: Option<(String, Option<i32>)>,
 }
@@ -760,6 +854,19 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
     let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
     if worker == "astra" {
         match ty {
+            "thread.started" => {
+                let tid = v.get("thread_id").and_then(|s| s.as_str()).map(String::from)?;
+                Some(ParsedEvent {
+                    is_turn: false,
+                    tokens: 0,
+                    kind: "info",
+                    feed_msg: None,
+                    assistant_text: None,
+                    thread_id: Some(tid),
+                    cmd_started: None,
+                    cmd_completed: None,
+                })
+            }
             "turn.completed" => {
                 let usage = v.get("usage");
                 let input = usage.and_then(|u| u.get("input_tokens")).and_then(|n| n.as_u64()).unwrap_or(0);
@@ -770,6 +877,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                     kind: "info",
                     feed_msg: None,
                     assistant_text: None,
+                    thread_id: None,
                     cmd_started: None,
                     cmd_completed: None,
                 })
@@ -787,6 +895,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                         kind: "tool",
                         feed_msg: Some(format!("$ {short}")),
                         assistant_text: None,
+                        thread_id: None,
                         cmd_started: (!item_id.is_empty()).then_some((item_id, short)),
                         cmd_completed: None,
                     });
@@ -799,6 +908,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                         kind: "tool",
                         feed_msg: None,
                         assistant_text: None,
+                        thread_id: None,
                         cmd_started: None,
                         cmd_completed: (!item_id.is_empty()).then_some((item_id, rc)),
                     });
@@ -811,6 +921,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                         kind: "tool",
                         feed_msg: Some(format!("Edited {count} file(s)")),
                         assistant_text: None,
+                        thread_id: None,
                         cmd_started: None,
                         cmd_completed: None,
                     });
@@ -823,6 +934,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                         kind: "info",
                         feed_msg: Some(truncate(&first_line(&text), 120)),
                         assistant_text: Some(text),
+                        thread_id: None,
                         cmd_started: None,
                         cmd_completed: None,
                     });
@@ -866,6 +978,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                     kind: "tool",
                     feed_msg: msg,
                     assistant_text: text_out,
+                    thread_id: None,
                     cmd_started: None,
                     cmd_completed: None,
                 })
@@ -878,6 +991,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                     kind: "info",
                     feed_msg: None,
                     assistant_text: res,
+                    thread_id: None,
                     cmd_started: None,
                     cmd_completed: None,
                 })
@@ -887,9 +1001,71 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
     }
 }
 
+/// Read live cumulative `total_token_usage.total_tokens` from Codex's rollout JSONL for `thread_id`.
+/// Codex writes token_count events per turn into `$USERPROFILE/.codex/sessions/YYYY/MM/DD/rollout-*-<tid>.jsonl`.
+fn read_codex_rollout_tokens(thread_id: &str) -> Option<u64> {
+    let home = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".codex")))?;
+    let sessions = home.join("sessions");
+    let now_days = now_unix() / 86_400;
+    for day in [now_days, now_days.saturating_sub(1)] {
+        let (y, m, d) = civil_from_days(day);
+        let dir = sessions.join(format!("{y:04}")).join(format!("{m:02}")).join(format!("{d:02}"));
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.contains(thread_id) && name.ends_with(".jsonl") {
+                return parse_rollout_tokens(&e.path());
+            }
+        }
+    }
+    None
+}
+
+fn parse_rollout_tokens(path: &Path) -> Option<u64> {
+    let text = fs::read_to_string(path).ok()?;
+    for line in text.lines().rev() {
+        if !line.contains("\"token_count\"") {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line)
+            && let Some(tot) = v
+                .pointer("/payload/info/total_token_usage/total_tokens")
+                .and_then(|n| n.as_u64())
+        {
+            return Some(tot);
+        }
+    }
+    None
+}
+
+fn civil_from_days(days: u64) -> (i64, u64, u64) {
+    let z = days as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = y + if m <= 2 { 1 } else { 0 };
+    (y, m, d)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn verify_slot(
     store: &Store,
+    slot_name: &str,
     task_id: &str,
+    branch: &str,
+    worker: &str,
+    turns: u32,
+    tokens: u64,
+    ci_round: u32,
     slot_dir: &Path,
     wc_dev_exe: &Path,
     base_branch: &str,
@@ -907,12 +1083,15 @@ pub fn verify_slot(
     }
 
     store.append_feed(task_id, "check", "Running wc-dev lint...")?;
-    if let Err(err) = run_check(wc_dev_exe, &["lint"], slot_dir)? {
+    if let Err(err) = run_check(store, slot_name, task_id, branch, worker, turns, tokens, ci_round, wc_dev_exe, &["lint"], slot_dir)? {
         return Ok(Err(format!("wc-dev lint failed:\n{err}")));
+    }
+    if store.is_cancelled(task_id) {
+        return Ok(Err("cancelled".into()));
     }
 
     store.append_feed(task_id, "check", "Running wc-dev verify --changed...")?;
-    match run_check(wc_dev_exe, &["verify", "--changed"], slot_dir)? {
+    match run_check(store, slot_name, task_id, branch, worker, turns, tokens, ci_round, wc_dev_exe, &["verify", "--changed"], slot_dir)? {
         Ok(stdout) => {
             for s in metrics::extract_uncached_suites(&stdout) {
                 if !uncached_out.iter().any(|x| x == &s) {
@@ -929,12 +1108,23 @@ pub fn verify_slot(
             return Ok(Err(format!("wc-dev verify --changed failed:\n{err}")));
         }
     }
+    if store.is_cancelled(task_id) {
+        return Ok(Err("cancelled".into()));
+    }
 
     let changed = pool::git(slot_dir, &["diff", "--name-only", &format!("{base_branch}..HEAD")])
         .unwrap_or_default();
     if changed.lines().any(|l| l.starts_with("src/") || l.starts_with("crates/")) {
         store.append_feed(task_id, "check", "Running privacy check (data::tests)...")?;
         if let Err(err) = run_check(
+            store,
+            slot_name,
+            task_id,
+            branch,
+            worker,
+            turns,
+            tokens,
+            ci_round,
             wc_dev_exe,
             &["cargo", "test", "--bin", "wow-companion", "data::tests"],
             slot_dir,
@@ -946,22 +1136,99 @@ pub fn verify_slot(
     Ok(Ok(()))
 }
 
-fn run_check(exe: &Path, args: &[&str], cwd: &Path) -> Result<std::result::Result<String, String>> {
-    let out = Command::new(exe)
+#[allow(clippy::too_many_arguments)]
+fn run_check(
+    store: &Store,
+    slot_name: &str,
+    task_id: &str,
+    branch: &str,
+    worker: &str,
+    turns: u32,
+    tokens: u64,
+    ci_round: u32,
+    exe: &Path,
+    args: &[&str],
+    cwd: &Path,
+) -> Result<std::result::Result<String, String>> {
+    let mut child = Command::new(exe)
         .args(args)
         .current_dir(cwd)
-        .output()
-        .with_context(|| format!("running {} {}", exe.display(), args.join(" ")))?;
-    let mut combined = String::new();
-    combined.push_str(&String::from_utf8_lossy(&out.stdout));
-    if !out.stderr.is_empty() {
-        combined.push('\n');
-        combined.push_str(&String::from_utf8_lossy(&out.stderr));
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("spawning {} {}", exe.display(), args.join(" ")))?;
+    let pid = child.id();
+    let _ = set_slot(
+        store,
+        slot_name,
+        task_id,
+        branch,
+        "VERIFY",
+        worker,
+        Some(pid),
+        turns,
+        tokens,
+        ci_round,
+        &format!("Running {}", args.join(" ")),
+    );
+
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let err_thread = std::thread::spawn(move || {
+        let mut s = String::new();
+        let mut r = BufReader::new(stderr);
+        let _ = std::io::Read::read_to_string(&mut r, &mut s);
+        s
+    });
+
+    let mut out_buf = String::new();
+    for line in BufReader::new(stdout).lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        if store.is_cancelled(task_id) {
+            let _ = kill_process_tree(pid);
+            let _ = child.kill();
+            break;
+        }
+        out_buf.push_str(&line);
+        out_buf.push('\n');
+        let trimmed = line.trim();
+        if trimmed.starts_with("ok ")
+            || trimmed.starts_with("same ")
+            || trimmed.starts_with("FAIL ")
+            || trimmed.starts_with("blocked ")
+        {
+            let kind = if trimmed.starts_with("FAIL ") { "error" } else { "check" };
+            let short = truncate(trimmed, 120);
+            let _ = store.append_feed(task_id, kind, &short);
+            let _ = set_slot(
+                store,
+                slot_name,
+                task_id,
+                branch,
+                "VERIFY",
+                worker,
+                Some(pid),
+                turns,
+                tokens,
+                ci_round,
+                &short,
+            );
+        }
     }
-    if out.status.success() {
-        return Ok(Ok(combined));
+
+    let status = child.wait()?;
+    let err_buf = err_thread.join().unwrap_or_default();
+    if !err_buf.is_empty() {
+        out_buf.push('\n');
+        out_buf.push_str(&err_buf);
     }
-    Ok(Err(combined))
+    if status.success() && !store.is_cancelled(task_id) {
+        return Ok(Ok(out_buf));
+    }
+    Ok(Err(out_buf))
 }
 
 /// Auto-commit any uncommitted edits onto the task branch before releasing a slot on a
@@ -978,6 +1245,34 @@ pub fn autosave_wip(slot_dir: &Path, task_id: &str) -> Option<String> {
     let msg = format!("WIP: autosaved {task_id} before slot release");
     pool::git(slot_dir, &["commit", "-m", &msg]).ok()?;
     pool::git(slot_dir, &["rev-parse", "--short", "HEAD"]).ok()
+}
+
+fn cancel_task(
+    store: &Store,
+    slot_name: &str,
+    base_branch: &str,
+    task_id: &str,
+    turns: u32,
+    tokens: u64,
+) -> Result<String> {
+    let slot_dir = pool::slot_dir(&store.pool, slot_name);
+    let saved_sha = autosave_wip(&slot_dir, task_id);
+    store.update_task(task_id, |t| {
+        t.status = "parked".into();
+        if let Some(sha) = &saved_sha {
+            t.commit = Some(sha.clone());
+        }
+    })?;
+    record_totals(store, turns, tokens)?;
+    clear_slot(store, slot_name)?;
+    let _ = pool::release_slot(&store.pool, slot_name, base_branch);
+    store.clear_cancel(task_id);
+    let note = match saved_sha {
+        Some(sha) => format!("Stopped & parked by operator (autosaved WIP {sha})"),
+        None => "Stopped & parked by operator".into(),
+    };
+    store.append_feed(task_id, "warn", note)?;
+    Ok(format!("cancelled:{task_id}"))
 }
 
 fn block_task(
@@ -1002,7 +1297,7 @@ fn block_task(
             t.commit = Some(sha.clone());
         }
     })?;
-    record_totals(store, turns, tokens, true)?;
+    record_totals(store, turns, tokens)?;
     clear_slot(store, slot_name)?;
     let _ = pool::release_slot(&store.pool, slot_name, base_branch);
     store.append_feed(task_id, "error", format!("BLOCKED: {}", first_line(&full_reason)))?;
@@ -1023,13 +1318,14 @@ fn set_slot(
     ci_round: u32,
     last_line: &str,
 ) -> Result<()> {
+    let now = now_unix();
     store.mutate_runtime(|rt| {
         let started_at = rt
             .slots
             .get(slot_name)
             .filter(|s| s.task_id.as_deref() == Some(task_id))
             .map(|s| s.started_at)
-            .unwrap_or_else(now_unix);
+            .unwrap_or(now);
         rt.slots.insert(
             slot_name.to_string(),
             SlotState {
@@ -1040,6 +1336,7 @@ fn set_slot(
                 worker: Some(worker.to_string()),
                 pid,
                 started_at,
+                last_activity: now,
                 turns,
                 tokens,
                 ci_round,
@@ -1061,6 +1358,7 @@ fn clear_slot(store: &Store, slot_name: &str) -> Result<()> {
                 worker: None,
                 pid: None,
                 started_at: 0,
+                last_activity: 0,
                 turns: 0,
                 tokens: 0,
                 ci_round: 0,
@@ -1070,13 +1368,10 @@ fn clear_slot(store: &Store, slot_name: &str) -> Result<()> {
     })
 }
 
-fn record_totals(store: &Store, turns: u32, tokens: u64, blocked: bool) -> Result<()> {
+fn record_totals(store: &Store, turns: u32, tokens: u64) -> Result<()> {
     store.mutate_runtime(|rt| {
         rt.totals.total_turns += turns as u64;
         rt.totals.total_tokens += tokens;
-        if blocked {
-            rt.totals.tasks_blocked += 1;
-        }
     })
 }
 

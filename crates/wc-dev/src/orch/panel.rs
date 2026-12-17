@@ -114,7 +114,7 @@ pub fn build_panel_payload(st: &StatusSnapshot) -> Value {
             {"id": "k-active", "label": "In Flight", "value": in_flight.len().to_string()},
             {"id": "k-blocked", "label": "Blocked", "value": blocked.len().to_string(), "tone": if blocked.is_empty() { "good" } else { "bad" }},
             {"id": "k-queued", "label": "Queued", "value": queued.len().to_string()},
-            {"id": "k-merged", "label": "Merged", "value": st.totals.tasks_merged.max(merged.len() as u64).to_string()},
+            {"id": "k-merged", "label": "Merged", "value": merged.len().to_string()},
             {"id": "k-disk", "label": "S: Free", "value": disk}
         ]
     })];
@@ -191,9 +191,10 @@ pub fn build_panel_payload(st: &StatusSnapshot) -> Value {
     }
 
     if !merged.is_empty() {
-        let lines: Vec<String> = merged
+        let mut recent: Vec<_> = merged.to_vec();
+        recent.sort_by_key(|it| std::cmp::Reverse(it.task.merged_at.unwrap_or(0)));
+        let lines: Vec<String> = recent
             .iter()
-            .rev()
             .take(3)
             .map(|it| {
                 let c = it.task.commit.as_deref().unwrap_or("done");

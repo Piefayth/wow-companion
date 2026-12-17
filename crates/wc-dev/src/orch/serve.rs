@@ -1,9 +1,8 @@
 //! Minimal zero-dependency localhost (`127.0.0.1`) HTTP + SSE server for the Kanban card board.
-//! Intended to sit behind Cloudflare Tunnel + Cloudflare Access for phone reachability, and
-//! consumed locally by `player/tools/orch_bridge.py` for WoW's Dev panel.
+//! Fronted by plain $0 Cloudflare Tunnel (`orch.piefayth.dev`) with a 4-word passphrase cookie.
 use crate::orch::{
     metrics,
-    state::{Store, Task, kill_pid},
+    state::{Store, Task, kill_process_tree},
 };
 use anyhow::{Context, Result};
 use std::{
@@ -43,6 +42,7 @@ struct ServerCtx {
     pool_dir: PathBuf,
     repo_root: PathBuf,
     auth_hash: Option<blake3::Hash>,
+    fixture: Option<PathBuf>,
 }
 
 impl ServerCtx {
@@ -58,21 +58,33 @@ impl ServerCtx {
     }
 }
 
-pub fn run(store: &Store, repo_root: PathBuf, port: u16) -> Result<()> {
+pub fn run(store: &Store, repo_root: PathBuf, port: u16, fixture: Option<PathBuf>) -> Result<()> {
     let addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&addr).with_context(|| format!("binding {addr}"))?;
-    let token = ensure_auth_token(&store.root)?;
-    let auth_hash = Some(blake3::hash(token.trim().as_bytes()));
+    let auth_hash = if fixture.is_some() {
+        None
+    } else {
+        let token = ensure_auth_token(&store.root)?;
+        Some(blake3::hash(token.trim().as_bytes()))
+    };
     let ctx = Arc::new(ServerCtx {
         orch_dir: store.root.clone(),
         pool_dir: store.pool.clone(),
         repo_root,
         auth_hash,
+        fixture: fixture.clone(),
     });
-    println!(
-        "wc-dev orch Kanban board listening on http://{addr}/ (token auth active via {})",
-        store.root.join("auth.token").display()
-    );
+    if let Some(fix) = &fixture {
+        println!(
+            "wc-dev orch Kanban board listening on http://{addr}/ (fixture mode: {}, no auth)",
+            fix.display()
+        );
+    } else {
+        println!(
+            "wc-dev orch Kanban board listening on http://{addr}/ (token auth active via {})",
+            store.root.join("auth.token").display()
+        );
+    }
     for stream in listener.incoming() {
         let Ok(stream) = stream else {
             continue;
@@ -234,6 +246,10 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
             }
         },
         ("GET", "/api/state") => {
+            if let Some(fix) = &ctx.fixture {
+                let bytes = std::fs::read(fix).with_context(|| format!("reading fixture {}", fix.display()))?;
+                return write_response(&mut stream, "200 OK", "application/json", &bytes);
+            }
             let store = ctx.store()?;
             let snap = store.snapshot(Some(&ctx.repo_root), 8)?;
             let json = serde_json::to_vec(&snap)?;
@@ -242,6 +258,17 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
         ("GET", "/api/events") => serve_sse(&mut stream, ctx),
         ("GET", p) if p.starts_with("/api/feed/") => {
             let id = percent_decode(&p["/api/feed/".len()..]);
+            if let Some(fix) = &ctx.fixture {
+                let v: serde_json::Value = serde_json::from_slice(&std::fs::read(fix)?)?;
+                let feed = v
+                    .get("tasks")
+                    .and_then(|a| a.as_array())
+                    .and_then(|arr| arr.iter().find(|it| it.pointer("/task/id").and_then(|s| s.as_str()) == Some(id.as_str())))
+                    .and_then(|it| it.get("feed"))
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!([]));
+                return write_response(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&feed)?);
+            }
             let store = ctx.store()?;
             let events = store.read_feed(&id, 200);
             let json = serde_json::to_vec(&events)?;
@@ -249,6 +276,24 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
         }
         ("GET", p) if p.starts_with("/api/card/") => {
             let id = percent_decode(&p["/api/card/".len()..]);
+            if let Some(fix) = &ctx.fixture {
+                let v: serde_json::Value = serde_json::from_slice(&std::fs::read(fix)?)?;
+                let Some(item) = v
+                    .get("tasks")
+                    .and_then(|a| a.as_array())
+                    .and_then(|arr| arr.iter().find(|it| it.pointer("/task/id").and_then(|s| s.as_str()) == Some(id.as_str())))
+                else {
+                    return write_response(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#);
+                };
+                let payload = serde_json::json!({
+                    "task": item.get("task").cloned().unwrap_or_default(),
+                    "spec": item.get("spec").cloned().unwrap_or(serde_json::Value::Null),
+                    "feed": item.get("feed").cloned().unwrap_or_else(|| serde_json::json!([])),
+                    "decisions": v.get("decisions").cloned().unwrap_or_else(|| serde_json::json!([])),
+                    "metrics": item.get("metrics").cloned().unwrap_or(serde_json::Value::Null),
+                });
+                return write_response(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&payload)?);
+            }
             let store = ctx.store()?;
             let q = store.load_queue()?;
             let Some(task) = q.tasks.into_iter().find(|t| t.id == id) else {
@@ -346,9 +391,33 @@ fn serve_sse(stream: &mut TcpStream, ctx: &ServerCtx) -> Result<()> {
     let mut last_fp: u64 = 0;
     let mut ticks: u32 = 0;
     loop {
+        if let Some(fix) = &ctx.fixture {
+            let bytes = std::fs::read(fix).unwrap_or_default();
+            let fp = u64::from_le_bytes(blake3::hash(&bytes).as_bytes()[..8].try_into().unwrap());
+            if fp != last_fp || ticks == 0 {
+                last_fp = fp;
+                let text = String::from_utf8_lossy(&bytes).replace(['\r', '\n'], " ");
+                let payload = format!("data: {text}\n\n");
+                if stream.write_all(payload.as_bytes()).is_err() || stream.flush().is_err() {
+                    break;
+                }
+            } else if ticks.is_multiple_of(20) {
+                if stream.write_all(b": keepalive\n\n").is_err() || stream.flush().is_err() {
+                    break;
+                }
+            }
+            ticks = ticks.wrapping_add(1);
+            thread::sleep(Duration::from_millis(500));
+            continue;
+        }
         let store = ctx.store()?;
         let fp = store.fingerprint();
-        if fp != last_fp || ticks == 0 {
+        let has_active = store
+            .load_runtime()
+            .ok()
+            .is_some_and(|rt| rt.slots.values().any(|s| s.task_id.is_some()));
+        // Push immediately on any file change, or every 5s while a slot is active so elapsed/idle stay live.
+        if fp != last_fp || ticks == 0 || (has_active && ticks.is_multiple_of(10)) {
             last_fp = fp;
             let snap = store.snapshot(Some(&ctx.repo_root), 8)?;
             let payload = format!("data: {}\n\n", serde_json::to_string(&snap)?);
@@ -356,7 +425,6 @@ fn serve_sse(stream: &mut TcpStream, ctx: &ServerCtx) -> Result<()> {
                 break;
             }
         } else if ticks.is_multiple_of(20) {
-            // 10s keepalive comment so proxies/tunnels never drop idle SSE connections
             if stream.write_all(b": keepalive\n\n").is_err() || stream.flush().is_err() {
                 break;
             }
@@ -387,21 +455,33 @@ pub fn approve_task(store: &Store, id: &str, answer: Option<&str>) -> Result<()>
 }
 
 pub fn stop_task(store: &Store, id: &str) -> Result<()> {
+    // Write cancel request FIRST so the worker's phase loop catches it cleanly, autosaves WIP,
+    // and never transitions into VERIFY after the child process tree is killed.
+    store.request_cancel(id)?;
+    let mut killed_pids = Vec::new();
+    let mut had_slot = false;
     store.mutate_runtime(|rt| {
         for slot in rt.slots.values_mut() {
             if slot.task_id.as_deref() == Some(id) {
+                had_slot = true;
                 if let Some(pid) = slot.pid {
-                    let _ = kill_pid(pid);
+                    killed_pids.push(pid);
                 }
-                slot.task_id = None;
-                slot.pid = None;
-                slot.phase = "IDLE".into();
-                slot.last_line = format!("Stopped {id}");
+                slot.last_line = format!("Stopping {id}...");
             }
         }
     })?;
+    for pid in killed_pids {
+        let _ = kill_process_tree(pid);
+    }
     store.update_task(id, |t| t.status = "parked".into())?;
-    store.append_feed(id, "warn", "Stopped & parked by operator")?;
+    if !had_slot {
+        // No active worker thread to consume the cancel flag.
+        store.clear_cancel(id);
+        store.append_feed(id, "warn", "Stopped & parked by operator")?;
+    } else {
+        store.append_feed(id, "warn", "Stop requested — terminating process tree and saving WIP")?;
+    }
     Ok(())
 }
 
@@ -440,6 +520,7 @@ pub fn enqueue_task(store: &Store, title: &str, priority: &str, notes: Option<St
             branch: None,
             lane: None,
             commit: None,
+            merged_at: None,
             tags: Vec::new(),
             notes,
             decision_prompt: None,
@@ -534,9 +615,96 @@ fn percent_decode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{approve_task, enqueue_task, extract_cookie, extract_form_field, generate_passphrase, percent_decode};
+    use super::{
+        ServerCtx, approve_task, enqueue_task, extract_cookie, extract_form_field,
+        generate_passphrase, handle_client, percent_decode, stop_task,
+    };
     use crate::orch::state::Store;
-    use std::fs;
+    use std::{
+        fs,
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        path::PathBuf,
+        sync::Arc,
+        thread,
+    };
+
+    fn http_get(ctx: Arc<ServerCtx>, req: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let h = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let _ = handle_client(stream, &ctx);
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        h.join().unwrap();
+        resp
+    }
+
+    #[test]
+    fn fixture_mode_serves_state_and_card_without_auth() -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("wc-orch-fixture-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base)?;
+        let fix = base.join("fixture.json");
+        fs::write(
+            &fix,
+            r#"{"paused":true,"tasks":[{"task":{"id":"t1","priority":"P0","status":"queued","title":"Demo"},"column":"queued","runnable":false,"held_by":"paused","has_spec":false,"feed":[]}],"slots":[],"decisions":[]}"#,
+        )?;
+        let ctx = Arc::new(ServerCtx {
+            orch_dir: base.join("orch"),
+            pool_dir: base.join("pool"),
+            repo_root: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            auth_hash: None,
+            fixture: Some(fix),
+        });
+        let st = http_get(Arc::clone(&ctx), "GET /api/state HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(st.starts_with("HTTP/1.1 200 OK"), "{st}");
+        assert!(st.contains("\"held_by\":\"paused\""));
+
+        let card = http_get(Arc::clone(&ctx), "GET /api/card/t1 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(card.starts_with("HTTP/1.1 200 OK"), "{card}");
+        assert!(card.contains("\"title\":\"Demo\""));
+
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn stop_task_sets_cancel_flag_when_slot_active_and_parks() -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("wc-orch-stop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let store = Store::open(Some(base.join("orch")), Some(base.join("pool")))?;
+        let id = enqueue_task(&store, "Active card", "P0", None)?;
+        store.mutate_runtime(|rt| {
+            rt.slots.insert(
+                "slot-1".into(),
+                crate::orch::state::SlotState {
+                    slot: "slot-1".into(),
+                    task_id: Some(id.clone()),
+                    branch: Some("orch/active".into()),
+                    phase: "VERIFY".into(),
+                    worker: Some("astra".into()),
+                    pid: None,
+                    started_at: 100,
+                    last_activity: 100,
+                    turns: 5,
+                    tokens: 1200,
+                    ci_round: 0,
+                    last_line: "Running verify".into(),
+                },
+            );
+        })?;
+        stop_task(&store, &id)?;
+        assert!(store.is_cancelled(&id), "cancel flag must remain set for active worker loop");
+        let q = store.load_queue()?;
+        assert_eq!(q.tasks.iter().find(|t| t.id == id).unwrap().status, "parked");
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
 
     #[test]
     fn passphrase_and_cookie_extraction_work() {

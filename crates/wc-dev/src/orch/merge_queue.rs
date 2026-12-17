@@ -3,7 +3,7 @@
 //! fast-forwards the main checkout & pushes on green, and bisects (`O(log K)`) on red.
 use crate::orch::{
     pool,
-    state::{Store, Task, p0_lock_active},
+    state::{Store, Task, now_unix, p0_lock_active},
     worker::tail_lines,
 };
 use anyhow::{Context, Result, bail};
@@ -188,10 +188,12 @@ const FULL_VERIFY_EVERY_N_MERGES: u64 = 4;
             pool::git(repo_root, &["push", "origin", base_branch])?;
         }
 
+        let merged_ts = now_unix();
         for t in &merged_into_worktree {
             store.update_task(&t.id, |task| {
                 task.status = "done".into();
                 task.commit = Some(short.clone());
+                task.merged_at = Some(merged_ts);
             })?;
             let _ = store.append_feed(
                 &t.id,
@@ -205,7 +207,6 @@ const FULL_VERIFY_EVERY_N_MERGES: u64 = 4;
         }
         let merged_n = merged_into_worktree.len() as u64;
         store.mutate_runtime(|rt| {
-            rt.totals.tasks_merged += merged_n;
             if want_all {
                 rt.totals.merges_since_full_verify = 0;
             } else {
@@ -290,7 +291,6 @@ fn block_culprit(store: &Store, task_id: &str, reason: &str) -> Result<()> {
         t.status = "blocked_on_decision".into();
         t.decision_prompt = Some(reason.to_string());
     })?;
-    store.mutate_runtime(|rt| rt.totals.tasks_blocked += 1)?;
     store.append_feed(task_id, "error", format!("Merge-queue BLOCKED: {task_id}"))?;
     Ok(())
 }

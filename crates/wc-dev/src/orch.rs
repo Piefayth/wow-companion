@@ -68,6 +68,9 @@ pub enum Action {
     Serve {
         #[arg(long, default_value_t = 7420)]
         port: u16,
+        /// Serve a static state JSON fixture (for repeatable UI checks/screenshots, no auth).
+        #[arg(long)]
+        fixture: Option<PathBuf>,
         /// Also run the autonomous worker + merge-queue loop in the background.
         #[arg(long)]
         with_loop: bool,
@@ -262,10 +265,11 @@ pub fn execute(cmd: Orch) -> Result<bool> {
         }
         Action::Serve {
             port,
+            fixture,
             with_loop,
             no_push,
         } => {
-            if with_loop {
+            if with_loop && fixture.is_none() {
                 let dir = store.root.clone();
                 let pool_dir = store.pool.clone();
                 let repo = repo_root.clone();
@@ -276,7 +280,7 @@ pub fn execute(cmd: Orch) -> Result<bool> {
                     }
                 });
             }
-            serve::run(&store, repo_root, port)?;
+            serve::run(&store, repo_root, port, fixture)?;
             Ok(true)
         }
         Action::Logs { id, tail } => {
@@ -500,9 +504,11 @@ fn print_status(s: &state::StatusSnapshot) {
         s.p0_lock_active,
         s.next_runnable.as_deref().unwrap_or("none")
     );
+    let merged_n = s.tasks.iter().filter(|t| t.column == "merged").count();
+    let blocked_n = s.tasks.iter().filter(|t| t.column == "blocked").count();
     println!(
-        "Totals  | merged={} blocked={} turns={} tokens={}",
-        s.totals.tasks_merged, s.totals.tasks_blocked, s.totals.total_turns, s.totals.total_tokens
+        "Totals  | merged={merged_n} blocked={blocked_n} turns={} tokens={}",
+        s.totals.total_turns, s.totals.total_tokens
     );
     if !s.slots.is_empty() {
         println!("\nSlots:");

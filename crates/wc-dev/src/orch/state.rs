@@ -101,6 +101,8 @@ pub struct Task {
     pub lane: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,8 +169,6 @@ pub struct RuntimeState {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RunTotals {
-    pub tasks_merged: u64,
-    pub tasks_blocked: u64,
     pub total_turns: u64,
     pub total_tokens: u64,
     #[serde(default)]
@@ -184,6 +184,8 @@ pub struct SlotState {
     pub worker: Option<String>,
     pub pid: Option<u32>,
     pub started_at: u64,
+    #[serde(default)]
+    pub last_activity: u64,
     pub turns: u32,
     pub tokens: u64,
     pub ci_round: u32,
@@ -223,7 +225,10 @@ pub struct SlotSnapshot {
     pub worker: Option<String>,
     pub pid: Option<u32>,
     pub alive: bool,
+    pub started_at: u64,
+    pub last_activity: u64,
     pub elapsed_secs: u64,
+    pub idle_secs: u64,
     pub turns: u32,
     pub tokens: u64,
     pub ci_round: u32,
@@ -235,6 +240,8 @@ pub struct TaskSnapshot {
     pub task: Task,
     pub column: String,
     pub runnable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<String>,
     pub has_spec: bool,
     pub feed: Vec<FeedEvent>,
 }
@@ -256,7 +263,26 @@ impl Store {
             .with_context(|| format!("creating {}", root.join("feeds").display()))?;
         fs::create_dir_all(root.join("specs"))
             .with_context(|| format!("creating {}", root.join("specs").display()))?;
+        fs::create_dir_all(root.join("cancel"))
+            .with_context(|| format!("creating {}", root.join("cancel").display()))?;
         Ok(Self { root, pool })
+    }
+
+    pub fn cancel_path(&self, id: &str) -> PathBuf {
+        self.root.join("cancel").join(id)
+    }
+
+    pub fn request_cancel(&self, id: &str) -> Result<()> {
+        fs::write(self.cancel_path(id), format!("{}\n", now_unix()))?;
+        Ok(())
+    }
+
+    pub fn is_cancelled(&self, id: &str) -> bool {
+        self.cancel_path(id).exists()
+    }
+
+    pub fn clear_cancel(&self, id: &str) {
+        let _ = fs::remove_file(self.cancel_path(id));
     }
 
     pub fn queue_path(&self) -> PathBuf {
@@ -456,6 +482,7 @@ impl Store {
                         worker: None,
                         pid: None,
                         started_at: 0,
+                        last_activity: 0,
                         turns: 0,
                         tokens: 0,
                         ci_round: 0,
@@ -489,6 +516,8 @@ impl Store {
                 } else {
                     0
                 };
+                let act = if s.last_activity > 0 { s.last_activity } else { s.started_at };
+                let idle_secs = if act > 0 && now >= act { now - act } else { 0 };
                 SlotSnapshot {
                     slot: s.slot.clone(),
                     task_id: s.task_id.clone(),
@@ -497,7 +526,10 @@ impl Store {
                     worker: s.worker.clone(),
                     pid: s.pid,
                     alive,
+                    started_at: s.started_at,
+                    last_activity: act,
                     elapsed_secs,
+                    idle_secs,
                     turns: s.turns,
                     tokens: s.tokens,
                     ci_round: s.ci_round,
@@ -512,12 +544,14 @@ impl Store {
             .map(|t| {
                 let column = kanban_column(&t.status).to_string();
                 let runnable = runnable_ids.contains(&t.id);
+                let held_by = held_reason(&queue, &runtime, t);
                 let has_spec = self.spec_path(&t.id).exists();
                 let feed = self.read_feed(&t.id, feed_tail);
                 TaskSnapshot {
                     task: t.clone(),
                     column,
                     runnable,
+                    held_by,
                     has_spec,
                     feed,
                 }
@@ -641,6 +675,71 @@ pub fn runnable_tasks<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Vec<&
         .collect();
     out.sort_by_key(|(idx, t)| (t.priority_rank(), *idx));
     out.into_iter().map(|(_, t)| t).collect()
+}
+
+/// Single owner of why a queued/parked card is currently held (matches `runnable_tasks` rules).
+/// Returns `None` when the card is runnable now (or is already active/blocked/merged).
+pub fn held_reason(queue: &QueueFile, runtime: &RuntimeState, task: &Task) -> Option<String> {
+    if task.status == "parked" {
+        return Some("parked".into());
+    }
+    if task.status != "queued" {
+        return None;
+    }
+    if runtime.paused {
+        return Some("paused".into());
+    }
+    let done: BTreeSet<&str> = queue
+        .tasks
+        .iter()
+        .filter(|t| matches!(t.status.as_str(), "done" | "merged"))
+        .map(|t| t.id.as_str())
+        .collect();
+    let missing_deps: Vec<&str> = task
+        .depends_on
+        .iter()
+        .map(String::as_str)
+        .filter(|d| !done.contains(d))
+        .collect();
+    if !missing_deps.is_empty() {
+        return Some(format!("deps: {}", missing_deps.join(", ")));
+    }
+    let lock = p0_lock_active(queue);
+    if lock && !task.is_p0() && !(queue.policy.p0_backfill_disjoint && task.priority == "P1") {
+        return Some("p0_lock".into());
+    }
+    let active_ids: BTreeSet<&str> = runtime
+        .slots
+        .values()
+        .filter(|s| s.pid.is_some_and(pid_alive))
+        .filter_map(|s| s.task_id.as_deref())
+        .chain(
+            queue
+                .tasks
+                .iter()
+                .filter(|t| matches!(t.status.as_str(), "in_progress" | "verifying" | "reviewing"))
+                .map(|t| t.id.as_str()),
+        )
+        .collect();
+    if let Some(lane) = task.lane.as_deref()
+        && let Some(holder) = queue
+            .tasks
+            .iter()
+            .find(|t| active_ids.contains(t.id.as_str()) && t.lane.as_deref() == Some(lane))
+    {
+        return Some(format!("lane: {lane} ({})", holder.id));
+    }
+    let busy_count = active_ids.len().max(
+        runtime
+            .slots
+            .values()
+            .filter(|s| s.task_id.is_some() && s.pid.is_some_and(pid_alive))
+            .count(),
+    );
+    if busy_count >= queue.policy.max_wip {
+        return Some(format!("slots_full ({busy_count}/{})", queue.policy.max_wip));
+    }
+    None
 }
 
 pub fn pick_launch_batch<'a>(
@@ -816,11 +915,32 @@ pub fn kill_pid(_pid: u32) -> bool {
     false
 }
 
+/// Kill `pid` and its entire descendant process tree (cmd/codex/powershell/cargo/python).
+pub fn kill_process_tree(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let ok = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            return true;
+        }
+    }
+    kill_pid(pid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Policy, QueueFile, RuntimeState, Task, next_runnable, p0_lock_active, pick_launch_batch,
-        runnable_tasks,
+        Policy, QueueFile, RuntimeState, Task, held_reason, next_runnable, p0_lock_active,
+        pick_launch_batch, runnable_tasks,
     };
 
     fn mk(id: &str, priority: &str, status: &str, deps: &[&str], lane: Option<&str>) -> Task {
@@ -838,11 +958,40 @@ mod tests {
             branch: None,
             lane: lane.map(String::from),
             commit: None,
+            merged_at: None,
             tags: Vec::new(),
             notes: None,
             decision_prompt: None,
             decision_answer: None,
         }
+    }
+
+    #[test]
+    fn held_reason_explains_deps_p0_lock_lane_and_slots_full_accurately() {
+        let q = QueueFile {
+            policy: Policy {
+                max_wip: 2,
+                p0_starvation_lock: true,
+                p0_backfill_disjoint: true,
+                ..Policy::default()
+            },
+            tasks: vec![
+                mk("msg-4", "P0", "in_progress", &[], Some("channel")),
+                mk("msg-5", "P0", "queued", &["msg-4"], Some("channel")),
+                mk("msg-6", "P0", "queued", &[], Some("channel")),
+                mk("p1-ok", "P1", "queued", &[], None),
+                mk("p2-locked", "P2", "queued", &[], None),
+                mk("p1-parked", "P1", "parked", &[], None),
+            ],
+        };
+        let rt = RuntimeState::default();
+        assert_eq!(held_reason(&q, &rt, &q.tasks[1]).as_deref(), Some("deps: msg-4"));
+        assert_eq!(held_reason(&q, &rt, &q.tasks[2]).as_deref(), Some("lane: channel (msg-4)"));
+        // P1 backfill is runnable right now (1/2 slots used), NOT p0_lock!
+        assert_eq!(held_reason(&q, &rt, &q.tasks[3]), None);
+        // P2 IS locked by p0_lock!
+        assert_eq!(held_reason(&q, &rt, &q.tasks[4]).as_deref(), Some("p0_lock"));
+        assert_eq!(held_reason(&q, &rt, &q.tasks[5]).as_deref(), Some("parked"));
     }
 
     #[test]
