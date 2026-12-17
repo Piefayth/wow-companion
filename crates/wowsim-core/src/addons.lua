@@ -1,4 +1,4 @@
--- The reload harness and both WoWSim hosts supply TOCs, files and event dispatch.
+-- Every host supplies TOCs, files and event dispatch: the reload harness, and WoWSim booted or headless.
 local specs, files, event = ...
 local A, names, loaded, loading = C_AddOns, {}, {}, {}
 for name, spec in pairs(specs) do

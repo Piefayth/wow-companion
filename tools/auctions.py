@@ -408,6 +408,8 @@ def fetch():
         print("no client in %s: client_id and client_secret" % os.path.join(BASE, "blizzard.toml"))
         return 1
     os.makedirs(DIR, exist_ok=True)
+    # each faction's snapshot folder, for the Rust reader of the snapshots (src/market.rs)
+    write(os.path.join(DIR, "houses.json"), json.dumps({faction: house for house, faction in houses(cfg)}))
     failed = 0
     for house, faction in houses(cfg):
         try:

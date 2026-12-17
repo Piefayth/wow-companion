@@ -21,16 +21,14 @@ class Stability(unittest.TestCase):
             WC.Companion.Open("compendium", P.home())
         """)
         sim.tick(frames=12)
-        sim.security.start_draw_tracking()
+        sim.start_draw_tracking()
 
     def tearDown(self):
         sim = self.sim
-        audit = sim.security.run_taint_audit()
-        self.assertTrue(audit.done)
-        self.assertEqual(audit.hits, [])
+        self.assertEqual(sim.taint_writes(), [])
         self.assertEqual(sim.lua_errors, [])
         self.assertEqual(sim.wc_problems, [])
-        self.assertEqual(sim.security.stop_draw_tracking(), [])
+        self.assertEqual(sim.stop_draw_tracking(), [])
 
     def test_nearest_refresh(self):
         self.run_lua("""

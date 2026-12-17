@@ -13,6 +13,9 @@ static void mark_host(Proto *p) {
     for (int i = 0; i < p->sizep; i++) mark_host(p->p[i]);
 }
 
+#ifdef __cplusplus
+extern "C"
+#endif
 int wowsim_host(lua_State *L) {
     luaL_checktype(L, 1, LUA_TFUNCTION);
     luaL_argcheck(L, !lua_iscfunction(L, 1), 1, "Lua function required");

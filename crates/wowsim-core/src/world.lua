@@ -87,14 +87,15 @@ function HideUIPanel(f) manager:FrameHidden(f) f:Hide() end
 function hooksecurefunc(t,name,fn)
     if type(t)=="string" then t,name,fn=_G,t,name end
     local orig=assert(t[name],name)
-    t[name]=function(...)
+    -- the engine writes the hook securely: the original runs first and stays Blizzard's (taint model)
+    SIM_HOOK(t,name,function(...)
         local args,n={...},select("#",...)
         local function finish(...)
             fn(unpack(args,1,n))
             return ...
         end
         return finish(orig(...))
-    end
+    end)
 end
 
 Enum={UITextureVertex={TopLeft=1,BottomLeft=2,TopRight=3,BottomRight=4},BagIndex={Backpack=0},ItemQuality={Poor=0,Common=1,Uncommon=2,Rare=3,Epic=4,Legendary=5}}
@@ -185,6 +186,12 @@ function GetCVarDefault() end
 SmartNavigation={UpdateParent=empty,targets={}}
 function SmartNavigation:SetTargetButtonForFrame(frame,btn) self.targets[frame]=btn end
 function SmartNavigation:AttemptClose(frame) frame:Hide() end
+-- Blizzard_GamepadSmartNavigation/Utility.lua: a frame's mark for the controller's walk
+local focusable,ignored={},{}
+function SmartNavigation_MarkFrameFocusable(f) focusable[f]=true end
+function SmartNavigation_IsFrameFocusable(f) return focusable[f]==true end
+function SmartNavigation_MarkFrameIgnored(f) ignored[f]=true end
+function SmartNavigation_IsFrameIgnored(f) return ignored[f]==true end
 Constants={}
 C_Traits={GetConfigIDByTreeID=empty,GetNodeInfo=empty}
 C_TradeSkillUI={IsTradeSkillReady=no,GetAllRecipeIDs=none}

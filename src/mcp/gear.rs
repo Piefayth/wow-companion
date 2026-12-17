@@ -1,0 +1,1673 @@
+//! Equippable items found by what they are: inventory type, subtype, required level,
+//! item level, quality and stats, usable by the character, grouped by the slot they fill
+//! beside its equipped item. Each item's facts: stats, owned (equipped or in bags), its
+//! lowest buyout in the newest scan, and its Compendium sources by tier. Facts only: no
+//! score, stat weights, ranking formula or upgrade verdict; sorted by a field the caller names.
+//!
+//! Item facts come from the item census (`crate::items`), sources from the Compendium's
+//! bundled records (`crate::compendium`), prices from the house scans read here.
+//!
+//! All WoW 1.60.1 IDs and class bitmasks cite Forever client build 1.60.1.71427
+//! (`ItemConstantsDocumentation.lua`, `SkillLineAbility.csv`, `Profession.csv`).
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    io,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde_json::{Map, Value, json};
+use wow_companion_settings as settings;
+
+use super::{Call, LIMIT};
+use crate::{
+    compendium, context,
+    items::{self, GearCatalog as ItemCatalog, GearFact as ItemFact},
+    market::{self, ListingSummary, MarketScan},
+};
+
+const DEFAULT_LIMIT: usize = 15;
+const MAX_LIMIT: usize = 100;
+
+/// WoW `ChrClasses.db2` class ID -> `AllowableClass` / `SkillLineAbility.ClassMask` bit (`1 << (id - 1)`).
+fn class_id_to_bit(id: u32) -> Option<i64> {
+    (1..=32).contains(&id).then(|| 1_i64 << (id - 1))
+}
+
+fn armor_subclass_name(sub: i64) -> &'static str {
+    match sub {
+        0 => "Misc",
+        1 => "Cloth",
+        2 => "Leather",
+        3 => "Mail",
+        4 => "Plate",
+        5 => "Cosmetic",
+        6 => "Shield",
+        7 => "Libram",
+        8 => "Idol",
+        9 => "Totem",
+        _ => "Armor",
+    }
+}
+
+fn weapon_subclass_name(sub: i64) -> &'static str {
+    match sub {
+        0 => "1H Axe",
+        1 => "2H Axe",
+        2 => "Bow",
+        3 => "Gun",
+        4 => "1H Mace",
+        5 => "2H Mace",
+        6 => "Polearm",
+        7 => "1H Sword",
+        8 => "2H Sword",
+        10 => "Staff",
+        13 => "Fist",
+        14 => "Weapon",
+        15 => "Dagger",
+        16 => "Thrown",
+        18 => "Crossbow",
+        19 => "Wand",
+        20 => "Fishing Pole",
+        _ => "Weapon",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum SlotGroup {
+    Head, Neck, Shoulder, Shirt, Chest, Waist, Legs, Feet, Wrist, Hands,
+    Finger, Trinket, Back, MainHand, OffHand, Ranged, Tabard,
+}
+
+impl SlotGroup {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Head => "Head",
+            Self::Neck => "Neck",
+            Self::Shoulder => "Shoulder",
+            Self::Shirt => "Shirt",
+            Self::Chest => "Chest",
+            Self::Waist => "Waist",
+            Self::Legs => "Legs",
+            Self::Feet => "Feet",
+            Self::Wrist => "Wrist",
+            Self::Hands => "Hands",
+            Self::Finger => "Finger",
+            Self::Trinket => "Trinket",
+            Self::Back => "Back",
+            Self::MainHand => "Main Hand",
+            Self::OffHand => "Off Hand",
+            Self::Ranged => "Ranged / Relic",
+            Self::Tabard => "Tabard",
+        }
+    }
+
+    fn equip_slots(self) -> &'static [u8] {
+        match self {
+            Self::Head => &[1],
+            Self::Neck => &[2],
+            Self::Shoulder => &[3],
+            Self::Shirt => &[4],
+            Self::Chest => &[5],
+            Self::Waist => &[6],
+            Self::Legs => &[7],
+            Self::Feet => &[8],
+            Self::Wrist => &[9],
+            Self::Hands => &[10],
+            Self::Finger => &[11, 12],
+            Self::Trinket => &[13, 14],
+            Self::Back => &[15],
+            Self::MainHand => &[16],
+            Self::OffHand => &[17],
+            Self::Ranged => &[18],
+            Self::Tabard => &[19],
+        }
+    }
+}
+
+/// Map `Enum.InventoryType` (ItemConstantsDocumentation.lua) to `(slot_group, needs_dual_wield_verification)`.
+fn inventory_slots(inv: i64, dual_wield: Option<bool>) -> &'static [(SlotGroup, bool)] {
+    match inv {
+        1 => &[(SlotGroup::Head, false)],
+        2 => &[(SlotGroup::Neck, false)],
+        3 => &[(SlotGroup::Shoulder, false)],
+        4 => &[(SlotGroup::Shirt, false)],
+        5 | 20 => &[(SlotGroup::Chest, false)], // Chest, Robe
+        6 => &[(SlotGroup::Waist, false)],
+        7 => &[(SlotGroup::Legs, false)],
+        8 => &[(SlotGroup::Feet, false)],
+        9 => &[(SlotGroup::Wrist, false)],
+        10 => &[(SlotGroup::Hands, false)],
+        11 => &[(SlotGroup::Finger, false)],
+        12 => &[(SlotGroup::Trinket, false)],
+        13 => match dual_wield {
+            Some(true) => &[(SlotGroup::MainHand, false), (SlotGroup::OffHand, false)],
+            Some(false) => &[(SlotGroup::MainHand, false)],
+            None => &[(SlotGroup::MainHand, false), (SlotGroup::OffHand, true)],
+        },
+        17 | 21 => &[(SlotGroup::MainHand, false)],
+        14 | 23 => &[(SlotGroup::OffHand, false)], // Shield, Held In Off-Hand
+        22 => match dual_wield {
+            Some(true) => &[(SlotGroup::OffHand, false)],
+            Some(false) => &[],
+            None => &[(SlotGroup::OffHand, true)],
+        },
+        16 => &[(SlotGroup::Back, false)],
+        15 | 25 | 26 | 28 => &[(SlotGroup::Ranged, false)], // Ranged, Thrown, RangedRight, Relic
+        19 => &[(SlotGroup::Tabard, false)],
+        _ => &[],
+    }
+}
+
+/// `Enum.InventoryType` (ItemConstantsDocumentation.lua): every equippable type by name.
+const TYPES: [(&str, i64); 25] = [
+    ("head", 1), ("neck", 2), ("shoulder", 3), ("shirt", 4), ("chest", 5), ("waist", 6), ("legs", 7),
+    ("feet", 8), ("wrist", 9), ("hands", 10), ("finger", 11), ("trinket", 12), ("one_hand", 13),
+    ("shield", 14), ("ranged", 15), ("back", 16), ("two_hand", 17), ("tabard", 19), ("robe", 20),
+    ("main_hand", 21), ("off_hand", 22), ("held_in_off_hand", 23), ("thrown", 25), ("ranged_right", 26),
+    ("relic", 28),
+];
+
+/// The `Enum.ItemArmorSubclass` and `Enum.ItemWeaponSubclass` values `armor_subclass_name` and `weapon_subclass_name` name.
+const ARMOR_SUBS: [i64; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const WEAPON_SUBS: [i64; 17] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16, 18, 19, 20];
+
+fn subtypes() -> impl Iterator<Item = (&'static str, (i64, i64))> {
+    ARMOR_SUBS.into_iter().map(|s| (armor_subclass_name(s), (4, s)))
+        .chain(WEAPON_SUBS.into_iter().map(|s| (weapon_subclass_name(s), (2, s))))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SortBy {
+    Ilvl,
+    Level,
+    Price,
+    Dps,
+    Armor,
+    Stat(&'static str),
+}
+
+impl SortBy {
+    fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "ilvl" => Some(Self::Ilvl),
+            "level" => Some(Self::Level),
+            "price" => Some(Self::Price),
+            "dps" => Some(Self::Dps),
+            "armor" => Some(Self::Armor),
+            _ => items::stat_label(text).map(Self::Stat),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Query {
+    house: Option<&'static str>,
+    types: Vec<i64>,
+    subtypes: Vec<(i64, i64)>,
+    stats: Vec<&'static str>,
+    min_level: Option<u64>,
+    max_level: Option<u64>,
+    min_ilvl: Option<u64>,
+    min_quality: Option<u8>,
+    on_house: bool,
+    max_buyout: Option<u64>,
+    sourced: bool,
+    sort: SortBy,
+    limit: usize,
+    offset: usize,
+    conversation: Option<String>,
+}
+
+pub(super) fn definition() -> (&'static str, Value) {
+    let names = |about: &str| json!({"type":"array","minItems":1,"items":{"type":"string"},"description":about});
+    let int = |minimum: u64| json!({"type":"integer","minimum":minimum});
+    (
+        "Usable gear by what it is, per slot beside the worn item: stats, owned, lowest buyout, Compendium sources by tier. Facts only.",
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["types"],
+            "properties": {
+                "types": {"type":"array","minItems":1,"items":{"enum":TYPES.iter().map(|(name, _)| *name).collect::<Vec<_>>()}},
+                "subtypes": names("e.g. Leather, Dagger, 1H Mace"),
+                "stats": names("Any of, e.g. Healing Power, Spell Power"),
+                "min_level": int(0),
+                "max_level": {"type":"integer","minimum":0,"description":"Required level; default the character's"},
+                "min_ilvl": int(1),
+                "min_quality": {"type":"integer","minimum":0,"maximum":6,"description":"3 Rare, 4 Epic"},
+                "on_house": {"type":"boolean","description":"Listed in the newest scan"},
+                "max_buyout": {"type":"integer","minimum":1,"description":"Copper, listed only"},
+                "sourced": {"type":"boolean","description":"Has a source, evidence or listing"},
+                "house": {"type":"string","description":super::HOUSE},
+                "sort": {"type":"string","description":"ilvl, level, price, dps, armor or a stat"},
+                "limit": {"type":"integer","minimum":1,"maximum":MAX_LIMIT},
+                "offset": int(0),
+                "conversation": {"type":"string","minLength":1,"description":"Whose export"}
+            }
+        }),
+    )
+}
+
+fn number(args: &mut Map<String, Value>, key: &str, minimum: u64, maximum: u64) -> io::Result<Option<u64>> {
+    match args.remove(key) {
+        None => Ok(None),
+        Some(v) => v.as_u64().filter(|n| (minimum..=maximum).contains(n)).map(Some)
+            .ok_or_else(|| io::Error::other(format!("{key}: expected integer {minimum}..{maximum}"))),
+    }
+}
+
+/// `valid` names every accepted value for the refusal.
+fn named<T>(args: &mut Map<String, Value>, key: &str, find: impl Fn(&str) -> Option<T>, valid: impl Iterator<Item = &'static str>) -> io::Result<Vec<T>> {
+    let valid = valid.collect::<Vec<_>>().join(", ");
+    match args.remove(key) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(list)) if !list.is_empty() => list.iter()
+            .map(|v| v.as_str().and_then(&find).ok_or_else(|| io::Error::other(format!("{key}: unknown {v}; expected {valid}"))))
+            .collect(),
+        Some(_) => Err(io::Error::other(format!("{key}: expected a non-empty array of names"))),
+    }
+}
+
+pub(super) fn prepare(mut args: Map<String, Value>) -> io::Result<Call> {
+    let house = match args.remove("house") {
+        None => None,
+        Some(Value::String(s)) => Some(super::house(s.trim()).ok_or_else(|| io::Error::other(format!("house: expected {}", super::HOUSE)))?),
+        Some(_) => return Err(io::Error::other("house: expected string")),
+    };
+    let types = named(&mut args, "types", |s| TYPES.iter().find(|(name, _)| *name == s).map(|&(_, t)| t), TYPES.iter().map(|(name, _)| *name))?;
+    if types.is_empty() {
+        return Err(io::Error::other("types: required"));
+    }
+    let subtypes = named(&mut args, "subtypes", |s| {
+        let found: Vec<_> = subtypes().filter(|(name, _)| name.eq_ignore_ascii_case(s)).map(|(_, sub)| sub).collect();
+        (!found.is_empty()).then_some(found)
+    }, subtypes().map(|(name, _)| name))?.concat();
+    let stats = named(&mut args, "stats", items::stat_label, items::stat_labels())?;
+    let min_level = number(&mut args, "min_level", 0, u32::MAX.into())?;
+    let max_level = number(&mut args, "max_level", 0, u32::MAX.into())?;
+    let min_ilvl = number(&mut args, "min_ilvl", 1, u32::MAX.into())?;
+    let min_quality = number(&mut args, "min_quality", 0, 6)?.map(|q| q as u8);
+    let on_house = super::flag(&mut args, "on_house")?;
+    let max_buyout = number(&mut args, "max_buyout", 1, u64::MAX)?;
+    let sourced = super::flag(&mut args, "sourced")?;
+    let limit = number(&mut args, "limit", 1, MAX_LIMIT as u64)?.map_or(DEFAULT_LIMIT, |n| n as usize);
+    let offset = number(&mut args, "offset", 0, usize::MAX as u64)?.unwrap_or(0) as usize;
+    let sort = match args.remove("sort") {
+        None => SortBy::Ilvl,
+        Some(Value::String(s)) => SortBy::parse(&s)
+            .ok_or_else(|| io::Error::other(format!("sort: expected ilvl, level, price, dps, armor or a stat, not {s:?}")))?,
+        Some(_) => return Err(io::Error::other("sort: expected string")),
+    };
+    let conversation = match args.remove("conversation") {
+        None => None,
+        Some(Value::String(s)) if !s.trim().is_empty() => {
+            let key = crate::typed::conversation(s.trim())
+                .ok_or_else(|| io::Error::other(format!("conversation: unknown conversation {:?}", s.trim())))?;
+            Some(key.to_owned())
+        }
+        Some(_) => return Err(io::Error::other("conversation: expected non-empty string")),
+    };
+    if let Some(key) = args.keys().next() {
+        return Err(io::Error::other(format!("Unknown field {key}")));
+    }
+    let query = Query {
+        house, types, subtypes, stats, min_level, max_level, min_ilvl, min_quality,
+        on_house, max_buyout, sourced, sort, limit, offset, conversation,
+    };
+    Ok(Box::new(move || execute(&query)))
+}
+
+// --- Character export reader -----------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EquippedItem {
+    slot: u8,
+    slot_name: String,
+    item_id: u32,
+    name: String,
+    ilvl: Option<u32>,
+    two_hand: bool,
+    link: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SkillsState {
+    Complete(BTreeMap<u32, u32>),
+    Unknown { known: BTreeMap<u32, u32>, reason: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CharacterExport {
+    source_file: String,
+    read_at: Option<String>,
+    name: String,
+    level: u32,
+    class_name: String,
+    class_id: u32,
+    class_bit: i64,
+    faction: Option<&'static str>,
+    dual_wield: Option<bool>,
+    equipped: BTreeMap<u8, EquippedItem>,
+    /// Item ID -> count across the bags; None when the export has no bag contents.
+    bags: Option<BTreeMap<u32, u32>>,
+    skills: SkillsState,
+    skills_display: Vec<(String, u32)>,
+}
+
+/// Extract a trailing `(<id>)` numeric identifier from a display label, e.g. `Druid (11)` -> `("Druid", Some(11))`.
+fn split_trailing_id(raw: &str) -> (&str, Option<u32>) {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_suffix(')')
+        && let Some((label, id_str)) = rest.rsplit_once(" (")
+        && let Ok(id) = id_str.parse::<u32>()
+    {
+        return (label.trim(), Some(id));
+    }
+    (trimmed, None)
+}
+
+fn parse_character_export(text: &str, source_file: String) -> io::Result<CharacterExport> {
+    let mut name = None;
+    let mut level = None;
+    let mut class_raw: Option<String> = None;
+    let mut faction = None;
+    let mut dual_wield: Option<bool> = None;
+    let mut read_at = None;
+    let mut equipped = BTreeMap::new();
+    let mut bags = None;
+    let mut skills_map = BTreeMap::new();
+    let mut skills_display = Vec::new();
+    let mut saw_skills_section = false;
+    let mut skills_unknown_reason: Option<String> = None;
+
+    for (sec, lines) in context::sections(text, &["character", "equipped", "bag contents", "skills"]) {
+        match sec {
+            "character" => {
+                for line in lines {
+                    if let Some(rest) = line.strip_prefix("-- read ") {
+                        read_at = Some(rest.split(';').next().unwrap_or(rest).trim().to_owned());
+                        continue;
+                    }
+                    if line.starts_with("--") { continue }
+                    if let Some((k, v)) = line.split_once(':') {
+                        let v = v.trim();
+                        match k.trim() {
+                            "name" => name = Some(v.to_owned()),
+                            "level" => level = v.parse::<u32>().ok(),
+                            "class" => class_raw = Some(v.to_owned()),
+                            "faction" => faction = super::house(v),
+                            "dual wield" => {
+                                dual_wield = match v {
+                                    "yes" => Some(true),
+                                    "no" => Some(false),
+                                    _ => None,
+                                };
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            "equipped" => {
+                for line in lines {
+                    if line.starts_with("--") { continue }
+                    if let Some(item) = parse_equipped_line(line) {
+                        equipped.insert(item.slot, item);
+                    }
+                }
+            }
+            "bag contents" => {
+                let held: &mut BTreeMap<u32, u32> = bags.get_or_insert_default();
+                for line in lines {
+                    if line.starts_with("--") { continue }
+                    // `Name (id) xcount @bag:slot..., flags` (Export.lua)
+                    let Some((stack, count)) = line.split_once(" @").and_then(|(stack, _)| stack.rsplit_once(" x")) else { continue };
+                    if let (_, Some(id)) = split_trailing_id(stack)
+                        && let Ok(count) = count.parse::<u32>()
+                    {
+                        *held.entry(id).or_default() += count;
+                    }
+                }
+            }
+            "skills" => {
+                saw_skills_section = true;
+                for line in lines {
+                    let trimmed = line.trim();
+                    if let Some(comment) = trimmed.strip_prefix("--") {
+                        let c = comment.trim();
+                        if c.starts_with("none read")
+                            || c.starts_with("incomplete")
+                            || c.starts_with("FAILED")
+                        {
+                            skills_unknown_reason = Some(c.to_owned());
+                        }
+                        continue;
+                    }
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let parsed_skill = trimmed.rsplit_once(' ').and_then(|(skill_label, ratio)| {
+                        let (rank_s, max_s) = ratio.split_once('/')?;
+                        let rank = rank_s.parse::<u32>().ok()?;
+                        let _max = max_s.parse::<u32>().ok()?;
+                        Some((skill_label, rank))
+                    });
+                    if let Some((skill_label, rank)) = parsed_skill {
+                        let (display_name, id) = split_trailing_id(skill_label);
+                        if let Some(id) = id {
+                            skills_map.insert(id, rank);
+                        } else if skills_unknown_reason.is_none() {
+                            skills_unknown_reason = Some("missing numeric skill line IDs (/reload to refresh)".into());
+                        }
+                        skills_display.push((display_name.to_owned(), rank));
+                    } else {
+                        if let Some((skill_label, _)) = trimmed.rsplit_once(' ')
+                            && let (_, Some(id)) = split_trailing_id(skill_label)
+                        {
+                            skills_map.remove(&id);
+                        }
+                        if skills_unknown_reason.is_none() {
+                            skills_unknown_reason = Some(format!("unreadable skill rank: {trimmed}"));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let name = name.ok_or_else(|| io::Error::other(format!("{source_file}: missing character name")))?;
+    let level = level.ok_or_else(|| io::Error::other(format!("{source_file}: missing character level")))?;
+    let class_raw = class_raw.ok_or_else(|| io::Error::other(format!("{source_file}: missing character class")))?;
+    let (class_label, class_id_opt) = split_trailing_id(&class_raw);
+    let class_id = class_id_opt.ok_or_else(|| {
+        io::Error::other(format!(
+            "{source_file}: class {class_raw:?} lacks stable numeric ChrClasses ID (/reload in game to refresh export)"
+        ))
+    })?;
+    let class_bit = class_id_to_bit(class_id)
+        .ok_or_else(|| io::Error::other(format!("{source_file}: unsupported ChrClasses ID {class_id}")))?;
+    let skills = if !saw_skills_section {
+        SkillsState::Unknown { known: skills_map, reason: "skills section absent".into() }
+    } else if let Some(reason) = skills_unknown_reason {
+        SkillsState::Unknown { known: skills_map, reason }
+    } else {
+        SkillsState::Complete(skills_map)
+    };
+
+    Ok(CharacterExport {
+        source_file,
+        read_at,
+        name,
+        level,
+        class_name: class_label.to_owned(),
+        class_id,
+        class_bit,
+        faction,
+        dual_wield,
+        equipped,
+        bags,
+        skills,
+        skills_display,
+    })
+}
+
+/// Parse one line of `== equipped ==` (`Export.lua`), e.g.:
+/// `16 main hand: Test Greataxe (90016) ilvl 58, TWO-HAND, link item:90016:1234:::::::58::::::, durability 80/100`
+fn parse_equipped_line(line: &str) -> Option<EquippedItem> {
+    let trimmed = line.trim();
+    let (prefix, rest) = trimmed.split_once(':')?;
+    let (slot_str, slot_name) = prefix.trim().split_once(' ')?;
+    let slot: u8 = slot_str.parse().ok()?;
+    let rest = rest.trim();
+    if rest == "empty" {
+        return None;
+    }
+    let marker = ") ilvl ";
+    let ilvl_pos = rest.rfind(marker)?;
+    let before_marker = &rest[..ilvl_pos];
+    let open_paren = before_marker.rfind(" (")?;
+    let name = before_marker[..open_paren].trim().to_owned();
+    let item_id: u32 = before_marker[open_paren + 2..].parse().ok()?;
+    let tail = &rest[ilvl_pos + marker.len()..];
+    let mut parts = tail.split(", ");
+    let ilvl = parts.next().and_then(|s| s.trim().parse::<u32>().ok());
+    let mut two_hand = false;
+    let mut link = None;
+    for part in parts {
+        let part = part.trim();
+        if part == "TWO-HAND" {
+            two_hand = true;
+        } else if let Some(raw_link) = part.strip_prefix("link ") {
+            link = Some(raw_link.trim().to_owned());
+        }
+    }
+    Some(EquippedItem { slot, slot_name: slot_name.trim().to_owned(), item_id, name, ilvl, two_hand, link })
+}
+
+fn character_file(base: &Path, explicit: Option<&str>) -> io::Result<PathBuf> {
+    if let Some(slot) = explicit {
+        let path = base.join(if slot.is_empty() { "character.txt".into() } else { format!("character-{slot}.txt") });
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("character export not found: {}", path.display()),
+        ));
+    }
+    if let Ok(slot) = std::env::var(settings::AGENT_SLOT) {
+        let candidate = base.join(if slot.is_empty() { "character.txt".into() } else { format!("character-{slot}.txt") });
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    let fallback = base.join("character.txt");
+    if fallback.is_file() {
+        return Ok(fallback);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("no character export found in {} (/reload in game first)", base.display()),
+    ))
+}
+
+// --- Usability filter (pure, DB2-sourced; separates verified eligibility from unverified candidates) --
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Eligibility {
+    Verified,
+    Unverified(Vec<String>),
+    Ineligible,
+}
+
+/// Classify `item` for `character` (and whether the target slot requires dual-wield verification).
+fn classify(item: &ItemFact, character: &CharacterExport, needs_dw_verify: bool, catalog: &ItemCatalog) -> Eligibility {
+    let is_exported_profession = |line: u32| catalog.profession_lines.contains(&line);
+    let (Some(cls), Some(sub), Some(inv)) = (item.cls, item.sub, item.inventory) else {
+        return Eligibility::Ineligible;
+    };
+    if inv == 0 {
+        return Eligibility::Ineligible;
+    }
+    // Class bitmask (`ItemSparse.AllowableClass`, -1 or 0 = unrestricted).
+    if let Some(mask) = item.allowable_class
+        && mask != -1
+        && mask != 0
+        && (mask & character.class_bit) == 0
+    {
+        return Eligibility::Ineligible;
+    }
+    // Armor/Weapon proficiency: who learns the subclass's proficiency spell (the item reader's).
+    let Some(&prof_mask) = catalog.proficiency.get(&(cls, sub)) else {
+        return Eligibility::Ineligible;
+    };
+    if prof_mask != -1 && (prof_mask & character.class_bit) == 0 {
+        return Eligibility::Ineligible;
+    }
+
+    let mut unverified = Vec::new();
+    if item.required_level.is_none() {
+        unverified.push("required level unknown".into());
+    }
+    if item.bonding.is_none() {
+        unverified.push("bonding unknown".into());
+    }
+    if item.allowable_class.is_none() {
+        unverified.push("class restriction unknown".into());
+    }
+    if needs_dw_verify {
+        unverified.push("dual wield unknown in export".into());
+    }
+
+    // Skill requirement (`ItemSparse.RequiredSkill` / `RequiredSkillRank`).
+    // Check known facts independently of missing ones: a known disqualifying rank excludes
+    // the item even in a partial export, and a missing required rank never defaults to 1.
+    match item.skill {
+        None => unverified.push("skill requirement unknown".into()),
+        Some(0) => {}
+        Some(req_skill) => {
+            let char_rank = match &character.skills {
+                SkillsState::Complete(map) | SkillsState::Unknown { known: map, .. } => {
+                    map.get(&req_skill).copied()
+                }
+            };
+            if char_rank.is_none()
+                && is_exported_profession(req_skill)
+                && matches!(&character.skills, SkillsState::Complete(_))
+            {
+                return Eligibility::Ineligible;
+            }
+            match item.skill_rank {
+                Some(req_rank) => {
+                    if let Some(rank) = char_rank {
+                        if rank < req_rank {
+                            return Eligibility::Ineligible;
+                        }
+                    } else if is_exported_profession(req_skill) {
+                        if let SkillsState::Unknown { reason, .. } = &character.skills {
+                            unverified.push(format!("req skill {req_skill} ({req_rank}; skills unknown: {reason})"));
+                        }
+                    } else {
+                        unverified.push(format!("req skill {req_skill} ({req_rank}; not in export)"));
+                    }
+                }
+                None => {
+                    unverified.push(format!("req skill {req_skill} (required rank unknown)"));
+                }
+            }
+        }
+    }
+
+    // Reputation requirement (`ItemSparse.MinFactionID` / `MinReputation`) is not exported.
+    match item.min_faction {
+        None => unverified.push("reputation requirement unknown".into()),
+        Some(0) => {}
+        Some(fac) => {
+            let rep = item.min_reputation.map_or_else(|| "unknown".into(), |r| r.to_string());
+            unverified.push(format!("req faction {fac} rep {rep} (reputation not in export)"));
+        }
+    }
+
+    if unverified.is_empty() {
+        Eligibility::Verified
+    } else {
+        Eligibility::Unverified(unverified)
+    }
+}
+
+// --- Formatting helpers (named coins, UTC timestamps, pure facts) ----------------------------
+
+fn format_coins(copper: u64) -> String {
+    let g = copper / 10_000;
+    let s = (copper / 100) % 100;
+    let c = copper % 100;
+    let mut out = String::new();
+    if g > 0 { out.push_str(&format!("{g}g")); }
+    if s > 0 { out.push_str(&format!("{s}s")); }
+    if c > 0 || out.is_empty() { out.push_str(&format!("{c}c")); }
+    out
+}
+
+fn format_utc(epoch: u64) -> String {
+    let days = (epoch / 86_400) as i64;
+    let secs = epoch % 86_400;
+    let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+    // Howard Hinnant's civil_from_days algorithm (exact Gregorian calendar).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = y + i64::from(mo <= 2);
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02} UTC")
+}
+
+fn format_age(now: u64, taken: u64) -> String {
+    let diff = now.saturating_sub(taken);
+    if diff < 60 {
+        format!("{diff}s ago")
+    } else if diff < 3600 {
+        format!("{}m ago", diff / 60)
+    } else {
+        format!("{}h {}m ago", diff / 3600, (diff % 3600) / 60)
+    }
+}
+
+fn quality_tag(q: Option<u8>) -> &'static str {
+    match q {
+        Some(0) => "Poor",
+        Some(1) => "Common",
+        Some(2) => "Uncommon",
+        Some(3) => "Rare",
+        Some(4) => "Epic",
+        Some(5) => "Legendary",
+        Some(6) => "Artifact",
+        _ => "?",
+    }
+}
+
+fn binding_tag(b: Option<i64>) -> &'static str {
+    match b {
+        Some(0) => "NoBind",
+        Some(1) => "BoP",
+        Some(2) => "BoE",
+        Some(3) => "BoU",
+        Some(4) => "Quest",
+        Some(7) => "ToWoWAccount",
+        Some(8) => "ToBnetAccount",
+        Some(9) => "ToBnetAccountUntilEquipped",
+        _ => "Bind?",
+    }
+}
+
+fn subtype_label(item: &ItemFact) -> &'static str {
+    match (item.cls, item.sub) {
+        (Some(4), Some(sub)) => armor_subclass_name(sub),
+        (Some(2), Some(sub)) => weapon_subclass_name(sub),
+        _ => "?",
+    }
+}
+
+fn format_stats_inline(item: &ItemFact) -> String {
+    let mut parts = Vec::new();
+    if let Some(armor) = item.armor {
+        if item.bonus_armor != 0 {
+            parts.push(format!("Arm {armor} ({}+{}b)", item.base_armor.unwrap_or(0), item.bonus_armor));
+        } else {
+            parts.push(format!("Arm {armor}"));
+        }
+    }
+    if let Some(d) = &item.damage {
+        let tag = if d.caster_flagged { " [caster]" } else { "" };
+        parts.push(format!("{}-{} dmg {:.2}s ({:.1} dps){tag}", d.min, d.max, d.speed, d.dps));
+    }
+    if !item.stats.is_empty() {
+        let s: Vec<_> = item.stats.0.iter().map(|(k, v)| if *v > 0 { format!("+{v} {k}") } else { format!("{v} {k}") }).collect();
+        parts.push(s.join(", "));
+    }
+    if !item.resistances.is_empty() {
+        let r: Vec<_> = item.resistances.0.iter().map(|(k, v)| if *v > 0 { format!("+{v} {k}") } else { format!("{v} {k}") }).collect();
+        parts.push(r.join(", "));
+    }
+    if !item.effects.is_empty() {
+        let e: Vec<_> = item
+            .effects
+            .iter()
+            .map(|e| {
+                if e.cooldown_ms > 0 {
+                    let secs = e.cooldown_ms / 1000;
+                    let cd = if secs >= 60 && secs % 60 == 0 {
+                        format!("{}m", secs / 60)
+                    } else if secs >= 60 {
+                        format!("{}m{}s", secs / 60, secs % 60)
+                    } else {
+                        format!("{secs}s")
+                    };
+                    format!("{}: {} ({}, cd {cd})", e.trigger, e.spell_name, e.spell_id)
+                } else {
+                    format!("{}: {} ({})", e.trigger, e.spell_name, e.spell_id)
+                }
+            })
+            .collect();
+        parts.push(e.join("; "));
+    }
+    if let Some(set) = &item.set {
+        let b: Vec<_> = set.bonuses.iter().map(|b| format!("({}) {} ({})", b.threshold, b.spell_name, b.spell_id)).collect();
+        if b.is_empty() {
+            parts.push(format!("Set: {} ({})", set.name, set.id));
+        } else {
+            parts.push(format!("Set: {} ({}) [{}]", set.name, set.id, b.join("; ")));
+        }
+    }
+    if !item.limits.is_empty() {
+        parts.push(format!("caveat: {}", item.limits.join("; ")));
+    }
+    if parts.is_empty() {
+        "(no base stats)".into()
+    } else {
+        parts.join(" | ")
+    }
+}
+
+/// The query's own filters, before usability: type, subtype, census state, levels, quality, stats.
+fn wanted(item: &ItemFact, query: &Query, max_level: u64) -> bool {
+    let at_least = |value: Option<u32>, min: Option<u64>| min.is_none_or(|m| value.is_some_and(|v| u64::from(v) >= m));
+    item.inventory.is_some_and(|t| query.types.contains(&t))
+        && (query.subtypes.is_empty() || item.cls.zip(item.sub).is_some_and(|cs| query.subtypes.contains(&cs)))
+        && item.state != "refused"
+        && item.required_level.is_none_or(|r| {
+            query.min_level.is_none_or(|m| u64::from(r) >= m) && u64::from(r) <= max_level
+        })
+        && at_least(item.ilvl, query.min_ilvl)
+        && query.min_quality.is_none_or(|m| item.quality.is_some_and(|q| q >= m))
+        && (query.stats.is_empty() || query.stats.iter().any(|&s| stat(item, s).is_some_and(|v| v > 0)))
+}
+
+fn stat(item: &ItemFact, label: &str) -> Option<i64> {
+    item.stats.iter().chain(item.resistances.iter()).find(|&(k, _)| k == label).map(|(_, v)| v)
+}
+
+/// The value `sort` names; `None` sorts last.
+fn sort_value(item: &ItemFact, listing: Option<&ListingSummary>, sort: SortBy) -> Option<f64> {
+    match sort {
+        SortBy::Ilvl => item.ilvl.map(f64::from),
+        SortBy::Level => item.required_level.map(f64::from),
+        SortBy::Price => listing.map(|l| -(l.lowest_buyout as f64)),
+        SortBy::Dps => item.damage.as_ref().map(|d| d.dps),
+        SortBy::Armor => item.armor.map(|a| a as f64),
+        SortBy::Stat(label) => stat(item, label).map(|v| v as f64),
+    }
+}
+
+type Candidate<'a> = (&'a ItemFact, Option<&'a ListingSummary>, Vec<String>);
+
+fn sort_candidates(list: &mut [Candidate<'_>], sort: SortBy) {
+    list.sort_by(|(a, la, _), (b, lb, _)| {
+        let (va, vb) = (sort_value(a, *la, sort), sort_value(b, *lb, sort));
+        vb.is_some().cmp(&va.is_some())
+            .then_with(|| vb.unwrap_or(0.0).total_cmp(&va.unwrap_or(0.0)))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+/// Where the character already holds the item: equipped slots and bag stacks.
+fn owned(character: &CharacterExport, id: u32) -> String {
+    let mut held: Vec<String> = character.equipped.values()
+        .filter(|e| e.item_id == id)
+        .map(|e| format!("equipped slot {}", e.slot))
+        .collect();
+    if let Some(n) = character.bags.as_ref().and_then(|b| b.get(&id)) {
+        held.push(format!("bags x{n}"));
+    }
+    if held.is_empty() { String::new() } else { format!(" | owned: {}", held.join(", ")) }
+}
+
+fn format_item_line(item: &ItemFact, listing: Option<&ListingSummary>, evidence: Option<&BTreeMap<String, String>>, unverified: &[String], owned: &str) -> String {
+    let name = item.name.as_deref().unwrap_or("?");
+    let ilvl = item.ilvl.map(|n| n.to_string()).unwrap_or_else(|| "?".into());
+    let req = item.required_level.map(|n| n.to_string()).unwrap_or_else(|| "?".into());
+    let mut extra = String::new();
+    if item.state != "live" {
+        extra.push_str(&format!(" | census: {}", item.state));
+    }
+    extra.push_str(owned);
+    if let Some(evidence) = evidence.filter(|e| !e.is_empty()) {
+        let evidence: Vec<_> = evidence.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+        extra.push_str(&format!(" | availability: {}", evidence.join("; ")));
+    }
+    if !unverified.is_empty() {
+        extra.push_str(&format!(" | unverified: {}", unverified.join("; ")));
+    }
+    let price = match listing {
+        Some(l) => format!(" | AH {} ({} up)", format_coins(l.lowest_buyout), l.units),
+        None => String::new(),
+    };
+    if let Some(listing) = listing.filter(|l| !l.variants.is_empty()) {
+        let mut vars: Vec<_> = listing.variants.iter().collect();
+        vars.sort_by(|(ka, (pa, _)), (kb, (pb, _))| pa.cmp(pb).then_with(|| ka.cmp(kb)));
+        let all_vars: Vec<_> = vars
+            .iter()
+            .map(|(b, (p, c))| format!("{b}@{}({c})", format_coins(*p)))
+            .collect();
+        extra.push_str(&format!(
+            " | variants (base stats above exclude variant bonuses): {}",
+            all_vars.join(", ")
+        ));
+    }
+    format!(
+        "  [{} ilvl {ilvl} req {req} {} {}] {} {name} | {}{price}{extra}\n",
+        quality_tag(item.quality),
+        subtype_label(item),
+        binding_tag(item.bonding),
+        item.id,
+        format_stats_inline(item),
+    )
+}
+
+fn format_page_summary(offset: usize, shown: usize, total: usize, label: &str) -> String {
+    if total == 0 {
+        format!("0 {label}")
+    } else if shown == 0 {
+        format!("0 of {total} {label} at offset {offset}")
+    } else {
+        let start = offset + 1;
+        let end = offset + shown;
+        let next = if end < total { format!("; next offset: {end}") } else { String::new() };
+        format!("{start}-{end} of {total} {label}{next}")
+    }
+}
+
+/// `scan` is the house's newest scan, or why there is none.
+fn render_report(
+    character: &CharacterExport,
+    scan: &Result<std::sync::Arc<MarketScan>, String>,
+    catalog: &ItemCatalog,
+    availability: &items::Availability,
+    sources: &dyn Fn(u32) -> io::Result<Value>,
+    query: &Query,
+    now: u64,
+) -> io::Result<String> {
+    let evidence = |id: u32| availability.0.get(&id).filter(|e| !e.is_empty());
+    let two_hand_equipped = character.equipped.get(&16).is_some_and(|e| e.two_hand);
+    let max_level = query.max_level.unwrap_or(character.level.into());
+    let listed = query.on_house || query.max_buyout.is_some();
+    let scanned = scan.as_ref().ok();
+    if let (true, Err(why)) = (listed || query.sort == SortBy::Price, scan) {
+        return Err(io::Error::other(why.clone()));
+    }
+
+    let mut slots: BTreeMap<SlotGroup, [Vec<Candidate<'_>>; 2]> = BTreeMap::new();
+    for &t in &query.types {
+        for &(slot, _) in inventory_slots(t, character.dual_wield) {
+            slots.entry(slot).or_default();
+        }
+    }
+    for item in catalog.items.values() {
+        if !wanted(item, query, max_level) {
+            continue;
+        }
+        let listing = scanned.and_then(|s| s.items.get(&item.id));
+        if listed && listing.is_none_or(|l| query.max_buyout.is_some_and(|m| l.lowest_buyout > m)) {
+            continue;
+        }
+        if query.sourced && listing.is_none() && evidence(item.id).is_none()
+            && sources(item.id)?.as_object().is_none_or(Map::is_empty)
+        {
+            continue;
+        }
+        for &(slot, needs_dw_verify) in inventory_slots(item.inventory.unwrap_or(0), character.dual_wield) {
+            match classify(item, character, needs_dw_verify, catalog) {
+                Eligibility::Verified => slots.entry(slot).or_default()[0].push((item, listing, Vec::new())),
+                Eligibility::Unverified(reasons) => slots.entry(slot).or_default()[1].push((item, listing, reasons)),
+                Eligibility::Ineligible => {}
+            }
+        }
+    }
+
+    let mut out = String::new();
+    let skills_str = match &character.skills {
+        SkillsState::Complete(_) if character.skills_display.is_empty() => "none learned".to_owned(),
+        SkillsState::Complete(_) => character
+            .skills_display
+            .iter()
+            .map(|(n, r)| format!("{n} {r}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        SkillsState::Unknown { reason, .. } if character.skills_display.is_empty() => {
+            format!("unknown ({reason})")
+        }
+        SkillsState::Unknown { reason, .. } => {
+            let partial = character
+                .skills_display
+                .iter()
+                .map(|(n, r)| format!("{n} {r}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("unknown ({reason}; partial: {partial})")
+        }
+    };
+    let dw_str = match character.dual_wield {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    };
+    out.push_str(&format!(
+        "Character: {} (Level {} {} [id {}], {}, dual wield: {dw_str}; export {} from {}; skills: {}{})\n",
+        character.name,
+        character.level,
+        character.class_name,
+        character.class_id,
+        character.faction.unwrap_or("unknown"),
+        character.read_at.as_deref().unwrap_or("unknown"),
+        character.source_file,
+        skills_str,
+        if character.bags.is_some() { "" } else { "; bag contents not in export" },
+    ));
+    match scan {
+        Ok(scan) => out.push_str(&format!(
+            "Scan: {} {} taken {} ({})\n",
+            scan.house,
+            scan.id,
+            format_utc(scan.taken),
+            format_age(now, scan.taken),
+        )),
+        Err(why) => out.push_str(&format!("Scan: none ({why})\n")),
+    }
+    out.push_str(&format!("Items: {}; availability evidence {}\n", catalog.source, availability.1));
+    out.push_str("Note: Base item definitions only (no enchants, gems, random suffixes or bonus-list variants; check live tooltips for variants, enchants and set hotfixes).\n");
+    out.push_str("Sources: the Compendium's bundled records. forever_crowd: other Forever players' records (EG Link, Drop Tables; counts are drops of loot windows, opened or skinned corpses); baseline_unverified: reference filling their gaps, unverified on Forever; forever_client crafts: the client's recipes. availability: the item reader's evidence (observed or defined). Not included: your own Harvest observations (harvest_query). No client fact tells a test or placeholder item from an obtainable one: an item with no source, evidence or listing says so, and sourced:true leaves out real items no record holds too.\n");
+    out.push_str("Stats: the item's own and its equip spells' that no condition limits; an equip spell that needs an area, a form or an aura state stays an effect, unseen by stats and sort.\n");
+
+    for (slot, [verified, unverified]) in &mut slots {
+        sort_candidates(verified, query.sort);
+        sort_candidates(unverified, query.sort);
+
+        let v_slice: Vec<_> = verified.iter().skip(query.offset).take(query.limit).collect();
+        let u_slice: Vec<_> = unverified.iter().skip(query.offset).take(query.limit).collect();
+        let v_summary = format_page_summary(query.offset, v_slice.len(), verified.len(), "verified usable");
+        let u_summary = if unverified.is_empty() {
+            String::new()
+        } else {
+            format!("; {}", format_page_summary(query.offset, u_slice.len(), unverified.len(), "unverified candidates"))
+        };
+        out.push_str(&format!("\n=== {} ({v_summary}{u_summary}) ===\n", slot.label()));
+        out.push_str("Equipped:\n");
+        for &eq_slot in slot.equip_slots() {
+            if let Some(eq) = character.equipped.get(&eq_slot) {
+                let stats_str = catalog.items.get(&eq.item_id)
+                    .map(format_stats_inline)
+                    .unwrap_or_else(|| "(definition unknown)".into());
+                let two_h = if eq.two_hand { ", TWO-HAND" } else { "" };
+                let variant = eq.link.as_deref()
+                    .map(|l| format!(" | variant link (base stats above exclude enchant/suffix): {l}"))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "  slot {} ({}): [{}] {} (ilvl {}{two_h}) | {stats_str}{variant}\n",
+                    eq.slot,
+                    eq.slot_name,
+                    eq.item_id,
+                    eq.name,
+                    eq.ilvl.map(|n| n.to_string()).unwrap_or_else(|| "?".into()),
+                ));
+            } else if eq_slot == 17 && two_hand_equipped {
+                out.push_str("  slot 17 (off hand): empty (two-hand weapon equipped in slot 16)\n");
+            } else {
+                out.push_str(&format!("  slot {eq_slot}: empty\n"));
+            }
+        }
+        for (title, slice, total) in [
+            ("Verified usable", &v_slice, verified.len()),
+            ("Class-compatible candidates (unverified requirements)", &u_slice, unverified.len()),
+        ] {
+            if slice.is_empty() {
+                if total > 0 {
+                    out.push_str(&format!("{title}: none at offset {} (total {total})\n", query.offset));
+                }
+                continue;
+            }
+            out.push_str(&format!("{title}:\n"));
+            for (item, listing, reasons) in slice.iter() {
+                out.push_str(&format_item_line(item, *listing, evidence(item.id), reasons, &owned(character, item.id)));
+                let found = sources(item.id)?;
+                if found.as_object().is_some_and(|o| !o.is_empty()) {
+                    out.push_str(&format!("    sources: {found}\n"));
+                } else if listing.is_none() && evidence(item.id).is_none() {
+                    out.push_str("    sources: none: no bundled record, availability evidence or listing\n");
+                } else {
+                    out.push_str("    sources: none in the bundled records\n");
+                }
+            }
+        }
+        if verified.is_empty() && unverified.is_empty() {
+            out.push_str("Usable: none matching filters\n");
+        }
+    }
+    if slots.is_empty() {
+        out.push_str("\nNone of these types fits a slot this character fills.\n");
+    }
+
+    if out.len() > LIMIT {
+        return Err(io::Error::other(format!(
+            "Result is {} bytes (limit {LIMIT}). Narrow with types, subtypes, stats, levels, min_ilvl, min_quality, limit or offset.",
+            out.len()
+        )));
+    }
+    Ok(out.trim_end_matches('\n').to_owned())
+}
+
+fn parse_replay_cutoff(raw: Option<String>) -> io::Result<Option<u64>> {
+    match raw {
+        None => Ok(None),
+        Some(s) if s.is_empty() => Ok(None),
+        Some(s) => s.parse::<u64>().map(Some).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid WC_MARKET_AS_OF replay cutoff: {s:?} (expected unix timestamp in seconds)"),
+            )
+        }),
+    }
+}
+
+fn execute(query: &Query) -> io::Result<String> {
+    let base = settings::made_dir()?;
+    let char_path = character_file(&base, query.conversation.as_deref())?;
+    let char_text = fs::read_to_string(&char_path)?;
+    let source_file = char_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let character = parse_character_export(&char_text, source_file)?;
+
+    let as_of = parse_replay_cutoff(std::env::var("WC_MARKET_AS_OF").ok())?;
+    let now = as_of.unwrap_or_else(|| {
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    });
+    let scan = match query.house.or(character.faction) {
+        None => Err("no house given and the character export names no faction".to_owned()),
+        Some(house) => match market::newest(&base, house, as_of) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Err(e.to_string()),
+            other => Ok(other?),
+        },
+    };
+    let catalog = items::load_gear_facts()?;
+    let availability = items::availability()?;
+    render_report(&character, &scan, &catalog, &availability, &compendium::item_sources, query, now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE_EXPORT: &str = r#"-- WowCompanion context, 2025-01-15 12:00:00, client 1.60.1 build 70000
+== character ==
+-- read 2025-01-15 12:00:00; as it is now: WowCompanion_ExportText("character")
+name: Testdruid
+level: 58
+class: Druid (11)
+race: Night Elf
+faction: Alliance
+dual wield: no
+== equipped ==
+-- read 2025-01-15 12:00:00; as it is now: WowCompanion_ExportText("equipped")
+ 1 head: Synthetic Leather Helm (90001) ilvl 55, durability 45/50
+ 3 shoulder: Synthetic Leather Pauldrons (90003) ilvl 46, durability 38/40
+11 finger1: Synthetic Gold Band (90011) ilvl 56
+12 finger2: Synthetic Silver Ring of the Owl (90012) ilvl 42, link item:90012::::::::58:100:::1:5001::::::
+16 main hand: Synthetic Oak Staff (90016) ilvl 58, TWO-HAND, link item:90016:1111:::::::58:100::14::1:28:5002:::::, durability 90/100
+17 off hand: empty
+18 ranged: Synthetic Grove Idol (90018) ilvl 30
+== skills ==
+-- professions and secondary skills, rank / max
+Leatherworking (165) 210/300
+Herbalism (182) 240/300
+Cooking (185) 185/300
+"#;
+
+    /// The client's proficiencies and professions as build 1.60.1.71427's tables give them.
+    fn client(items: BTreeMap<u32, ItemFact>) -> ItemCatalog {
+        let proficiency = [
+            ((4, 0), -1), ((4, 5), -1), ((4, 1), 1503), ((4, 2), 1103), ((4, 3), 71), ((4, 4), 3), ((4, 6), 67),
+            ((4, 7), 2), ((4, 8), 1024), ((4, 9), 64), ((2, 0), 79), ((2, 1), 71), ((2, 2), 13), ((2, 3), 13),
+            ((2, 4), 1115), ((2, 5), 1091), ((2, 6), 1031), ((2, 7), 399), ((2, 8), 7), ((2, 10), 1493),
+            ((2, 13), 1101), ((2, 14), -1), ((2, 15), 1501), ((2, 16), 13), ((2, 18), 13), ((2, 19), 400), ((2, 20), -1),
+        ];
+        ItemCatalog {
+            source: "test census".into(),
+            items,
+            proficiency: proficiency.into_iter().collect(),
+            profession_lines: [129, 164, 165, 171, 182, 185, 186, 197, 202, 333, 356, 393].into_iter().collect(),
+        }
+    }
+
+    fn no_evidence() -> items::Availability {
+        (Default::default(), "test batch".into())
+    }
+
+    fn sample_item(id: u32, name: &str, quality: u8, ilvl: u32, req: u32, inv: i64, cls: i64, sub: i64) -> ItemFact {
+        ItemFact {
+            id,
+            name: Some(name.into()),
+            state: "live".into(),
+            source: "client".into(),
+            quality: Some(quality),
+            ilvl: Some(ilvl),
+            required_level: Some(req),
+            inventory: Some(inv),
+            cls: Some(cls),
+            sub: Some(sub),
+            bonding: Some(2),
+            skill: Some(0),
+            skill_rank: Some(0),
+            allowable_class: Some(-1),
+            min_faction: Some(0),
+            min_reputation: Some(0),
+            armor: None,
+            base_armor: None,
+            bonus_armor: 0,
+            stats: items::OrderedStats::default(),
+            resistances: items::OrderedStats::default(),
+            damage: None,
+            set: None,
+            effects: Vec::new(),
+            limits: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn parses_character_equipped_and_skills_from_stable_ids() {
+        let ch = parse_character_export(SAMPLE_EXPORT, "character-test.txt".into()).unwrap();
+        assert_eq!(ch.name, "Testdruid");
+        assert_eq!(ch.level, 58);
+        assert_eq!(ch.class_name, "Druid");
+        assert_eq!(ch.class_id, 11);
+        assert_eq!(ch.class_bit, 1 << 10);
+        assert_eq!(ch.faction, Some("Alliance"));
+        assert_eq!(ch.dual_wield, Some(false));
+        assert_eq!(ch.read_at.as_deref(), Some("2025-01-15 12:00:00"));
+        assert_eq!(ch.equipped[&1].item_id, 90001);
+        assert_eq!(ch.equipped[&12].link.as_deref(), Some("item:90012::::::::58:100:::1:5001::::::"));
+        assert!(ch.equipped[&16].two_hand);
+        assert!(!ch.equipped.contains_key(&17));
+        let SkillsState::Complete(ref map) = ch.skills else { panic!("expected complete skills") };
+        assert_eq!(map.get(&165), Some(&210));
+        assert_eq!(map.get(&182), Some(&240));
+        assert_eq!(map.get(&202), None);
+
+        // Localized non-English labels with stable numeric IDs parse cleanly without English matching.
+        let localized = "\
+== character ==
+name: Lokal
+level: 58
+class: Druide (11)
+faction: Horde
+dual wield: no
+== equipped ==
+== skills ==
+Lederverarbeitung (165) 210/300
+";
+        let loc = parse_character_export(localized, "de.txt".into()).unwrap();
+        assert_eq!(loc.class_id, 11);
+        assert_eq!(loc.class_bit, 1 << 10);
+        let SkillsState::Complete(ref lmap) = loc.skills else { panic!("expected complete skills") };
+        assert_eq!(lmap.get(&165), Some(&210));
+
+        // Export lacking numeric class ID is rejected cleanly rather than matching English words.
+        let no_id = "== character ==\nname: Old\nlevel: 60\nclass: Druid\n== skills ==\n";
+        assert!(parse_character_export(no_id, "old.txt".into()).is_err());
+    }
+
+    #[test]
+    fn unreadable_skills_and_unverified_requirements_are_kept_apart_from_verified() {
+        let unreadable = "\
+== character ==
+name: Testeng
+level: 60
+class: Druid (11)
+faction: Horde
+== equipped ==
+== skills ==
+-- professions and secondary skills, rank / max
+-- none read: ask with a lua step before claiming they lack one
+";
+        let ch = parse_character_export(unreadable, "unreadable.txt".into()).unwrap();
+        assert!(matches!(ch.skills, SkillsState::Unknown { .. }));
+        assert_eq!(ch.dual_wield, None);
+
+        // Engineering trinket MUST NOT be dropped as rank 0 when skills export is unreadable.
+        let mut eng_trinket = sample_item(91004, "Synthetic Reflector", 3, 52, 47, 12, 4, 0);
+        eng_trinket.skill = Some(202);
+        eng_trinket.skill_rank = Some(260);
+        match classify(&eng_trinket, &ch, false, &client(BTreeMap::new())) {
+            Eligibility::Unverified(reasons) => {
+                assert!(reasons.iter().any(|r| r.contains("req skill 202") && r.contains("skills unknown")), "{reasons:?}");
+            }
+            other => panic!("expected Unverified, got {other:?}"),
+        }
+
+        // A reputation requirement leaves an item Unverified, never counted as Verified usable.
+        let mut rep_item = sample_item(91005, "Reputation Mantle", 3, 58, 53, 3, 4, 2);
+        rep_item.min_faction = Some(529);
+        rep_item.min_reputation = Some(6);
+        assert!(matches!(classify(&rep_item, &ch, false, &client(BTreeMap::new())), Eligibility::Unverified(_)));
+
+        // Non-exported skill requirement is Unverified even when profession export is Complete.
+        let complete_ch = parse_character_export(SAMPLE_EXPORT, "c.txt".into()).unwrap();
+        let mut riding_item = sample_item(91006, "Riding Boots", 3, 50, 40, 8, 4, 2);
+        riding_item.skill = Some(762);
+        riding_item.skill_rank = Some(75);
+        assert!(matches!(classify(&riding_item, &complete_ch, false, &client(BTreeMap::new())), Eligibility::Unverified(_)));
+
+        // Dual wield unknown puts 1H off-hand into Unverified instead of assuming class eligibility.
+        assert_eq!(inventory_slots(13, Some(false)), &[(SlotGroup::MainHand, false)]);
+        assert_eq!(inventory_slots(13, Some(true)), &[(SlotGroup::MainHand, false), (SlotGroup::OffHand, false)]);
+        assert_eq!(inventory_slots(13, None), &[(SlotGroup::MainHand, false), (SlotGroup::OffHand, true)]);
+        let dagger = sample_item(91007, "Synthetic Dagger", 3, 55, 50, 13, 2, 15);
+        assert!(matches!(classify(&dagger, &ch, true, &client(BTreeMap::new())), Eligibility::Unverified(_)));
+
+        // Missing required skill rank MUST NOT default to 1 (known rank 210 cannot verify unknown req rank).
+        let mut missing_rank = sample_item(91008, "Unknown Rank Gloves", 3, 55, 50, 10, 4, 2);
+        missing_rank.skill = Some(165);
+        missing_rank.skill_rank = None;
+        match classify(&missing_rank, &complete_ch, false, &client(BTreeMap::new())) {
+            Eligibility::Unverified(reasons) => {
+                assert!(reasons.iter().any(|r| r.contains("req skill 165") && r.contains("required rank unknown")), "{reasons:?}");
+            }
+            other => panic!("expected Unverified for missing required skill rank, got {other:?}"),
+        }
+        // Complete export lacking the required skill is still Ineligible even when required rank is unknown.
+        missing_rank.skill = Some(202);
+        assert_eq!(classify(&missing_rank, &complete_ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
+
+        // Partial skills export: a known rank (210) below required (225) MUST be excluded as Ineligible,
+        // while a known rank (210) meeting required (200) is Verified, and an absent profession stays Unverified.
+        let partial = "\
+== character ==
+name: Partial
+level: 58
+class: Druid (11)
+faction: Alliance
+dual wield: no
+== equipped ==
+== skills ==
+-- incomplete: some skills were not read
+Leatherworking (165) 210/300
+";
+        let partial_ch = parse_character_export(partial, "partial.txt".into()).unwrap();
+        assert!(matches!(partial_ch.skills, SkillsState::Unknown { .. }));
+        let mut lw_high = sample_item(91009, "High LW Gloves", 3, 55, 50, 10, 4, 2);
+        lw_high.skill = Some(165);
+        lw_high.skill_rank = Some(225);
+        assert_eq!(classify(&lw_high, &partial_ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
+        lw_high.skill_rank = Some(200);
+        assert_eq!(classify(&lw_high, &partial_ch, false, &client(BTreeMap::new())), Eligibility::Verified);
+        assert!(matches!(classify(&eng_trinket, &partial_ch, false, &client(BTreeMap::new())), Eligibility::Unverified(_)));
+
+        // Malformed exported rank (`Mining (186) nil/75`) MUST be treated as unknown, NEVER excluded,
+        // while valid known ranks in the same export remain enforced.
+        let malformed = "\
+== character ==
+name: MalformedRank
+level: 58
+class: Druid (11)
+faction: Alliance
+dual wield: no
+== equipped ==
+== skills ==
+-- professions and secondary skills, rank / max
+Leatherworking (165) 210/300
+Mining (186) nil/75
+";
+        let mal_ch = parse_character_export(malformed, "malformed.txt".into()).unwrap();
+        assert!(matches!(mal_ch.skills, SkillsState::Unknown { .. }), "malformed rank must mark skills Unknown");
+        let mut mining_item = sample_item(91010, "Mining Helm", 3, 55, 50, 1, 4, 2);
+        mining_item.skill = Some(186);
+        mining_item.skill_rank = Some(50);
+        match classify(&mining_item, &mal_ch, false, &client(BTreeMap::new())) {
+            Eligibility::Unverified(reasons) => {
+                assert!(reasons.iter().any(|r| r.contains("req skill 186") && r.contains("skills unknown")), "{reasons:?}");
+            }
+            other => panic!("malformed exported rank must yield Unverified, got {other:?}"),
+        }
+        lw_high.skill_rank = Some(225);
+        assert_eq!(classify(&lw_high, &mal_ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
+        lw_high.skill_rank = Some(200);
+        assert_eq!(classify(&lw_high, &mal_ch, false, &client(BTreeMap::new())), Eligibility::Verified);
+    }
+
+    #[test]
+    fn usability_enforces_slot_class_armor_weapon_and_skill() {
+        let ch = parse_character_export(SAMPLE_EXPORT, "character-test.txt".into()).unwrap();
+
+        let leather_sh = sample_item(91001, "Synthetic Mantle", 3, 58, 53, 3, 4, 2);
+        assert_eq!(classify(&leather_sh, &ch, false, &client(BTreeMap::new())), Eligibility::Verified);
+
+        let plate_sh = sample_item(1, "Plate Shoulders", 3, 58, 53, 3, 4, 4);
+        assert_eq!(classify(&plate_sh, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
+
+        let polearm = sample_item(91002, "Synthetic Poleaxe", 3, 57, 52, 17, 2, 6);
+        assert_eq!(classify(&polearm, &ch, false, &client(BTreeMap::new())), Eligibility::Verified);
+
+        let sword2h = sample_item(2, "Big Sword", 3, 58, 55, 17, 2, 8);
+        assert_eq!(classify(&sword2h, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
+
+        let idol = sample_item(91003, "Synthetic Moon Idol", 3, 58, 55, 28, 4, 8);
+        let libram = sample_item(3, "Libram of Hope", 3, 58, 55, 28, 4, 7);
+        assert_eq!(classify(&idol, &ch, false, &client(BTreeMap::new())), Eligibility::Verified);
+        assert_eq!(classify(&libram, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
+
+        // With Complete skills, lacking Engineering (202) is verified Ineligible.
+        let mut eng_trinket = sample_item(91004, "Synthetic Reflector", 3, 52, 47, 12, 4, 0);
+        eng_trinket.skill = Some(202);
+        eng_trinket.skill_rank = Some(260);
+        assert_eq!(classify(&eng_trinket, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
+
+        // Leatherworking item at rank 200 vs 220 (Testdruid has 210)
+        let mut lw_ok = sample_item(4, "LW Gloves", 3, 55, 50, 10, 4, 2);
+        lw_ok.skill = Some(165);
+        lw_ok.skill_rank = Some(200);
+        assert_eq!(classify(&lw_ok, &ch, false, &client(BTreeMap::new())), Eligibility::Verified);
+        lw_ok.skill_rank = Some(220);
+        assert_eq!(classify(&lw_ok, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
+
+        // Binding says nothing of usability: a BoP ring is usable.
+        let mut bop = sample_item(6, "Soulbound Ring", 4, 58, 55, 11, 4, 0);
+        bop.bonding = Some(1);
+        assert_eq!(classify(&bop, &ch, false, &client(BTreeMap::new())), Eligibility::Verified);
+
+        // Class-restricted (Rogue only, bit 8) rejected
+        let mut rogue_only = sample_item(7, "Rogue Mask", 3, 58, 55, 1, 4, 2);
+        rogue_only.allowable_class = Some(1 << 3);
+        assert_eq!(classify(&rogue_only, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
+
+        // Binding 9 named per Enum.ItemBind (ItemConstantsDocumentation.lua)
+        assert_eq!(binding_tag(Some(9)), "ToBnetAccountUntilEquipped");
+    }
+
+    #[test]
+    fn replay_cutoff_is_a_unix_time_or_none() {
+        assert_eq!(parse_replay_cutoff(None).unwrap(), None);
+        assert_eq!(parse_replay_cutoff(Some(String::new())).unwrap(), None);
+        assert_eq!(parse_replay_cutoff(Some("1700000000".into())).unwrap(), Some(1_700_000_000));
+        assert!(parse_replay_cutoff(Some("not-a-timestamp".into())).is_err());
+        assert!(parse_replay_cutoff(Some("-5".into())).is_err());
+    }
+
+    fn query(types: &[&str]) -> Query {
+        Query {
+            house: None,
+            types: types.iter().map(|t| TYPES.iter().find(|(n, _)| n == t).unwrap().1).collect(),
+            subtypes: Vec::new(),
+            stats: Vec::new(),
+            min_level: None,
+            max_level: None,
+            min_ilvl: None,
+            min_quality: None,
+            on_house: false,
+            max_buyout: None,
+            sourced: false,
+            sort: SortBy::Ilvl,
+            limit: 10,
+            offset: 0,
+            conversation: None,
+        }
+    }
+
+    fn no_sources(_: u32) -> io::Result<Value> {
+        Ok(json!({}))
+    }
+
+    #[test]
+    fn renders_facts_only_report_with_caveats_unverified_candidates_and_paging() {
+        let ch = parse_character_export(SAMPLE_EXPORT, "character-test.txt".into()).unwrap();
+        let mut scan_items = BTreeMap::new();
+        let mut l1 = ListingSummary::default();
+        l1.record(906_490, 6, "");
+        scan_items.insert(91001, l1);
+        let mut l2 = ListingSummary::default();
+        l2.record(630_000, 6, "");
+        scan_items.insert(91011, l2);
+        let mut l2b = ListingSummary::default();
+        l2b.record(400_000, 2, "101");
+        l2b.record(410_000, 1, "102");
+        l2b.record(420_000, 1, "103");
+        l2b.record(430_000, 1, "104");
+        l2b.record(440_000, 1, "105");
+        scan_items.insert(91012, l2b);
+        let scan = Ok(std::sync::Arc::new(MarketScan { id: "api:114@1700000000".into(), house: "Alliance".into(), taken: 1_700_000_000, items: scan_items }));
+
+        let mut items = BTreeMap::new();
+        let mut cur_sh = sample_item(90003, "Synthetic Leather Pauldrons", 3, 46, 41, 3, 4, 2);
+        cur_sh.armor = Some(104);
+        cur_sh.stats.0.push(("Stamina".into(), 7));
+        items.insert(90003, cur_sh);
+
+        let mut ah_sh = sample_item(91001, "Synthetic Mantle", 3, 58, 53, 3, 4, 2);
+        ah_sh.armor = Some(129);
+        ah_sh.stats.0.push(("Stamina".into(), 20));
+        ah_sh.stats.0.push(("Strength".into(), 13));
+        ah_sh.limits.push("caster-flagged weapon: live damage scales lower".into());
+        items.insert(91001, ah_sh);
+
+        let mut rep_sh = sample_item(91020, "Faction Mantle", 4, 58, 55, 3, 4, 2);
+        rep_sh.min_faction = Some(529);
+        rep_sh.min_reputation = Some(6);
+        items.insert(91020, rep_sh);
+
+        let mut cur_r1 = sample_item(90011, "Synthetic Gold Band", 4, 56, 56, 11, 4, 0);
+        cur_r1.stats.0.push(("Stamina".into(), 11));
+        items.insert(90011, cur_r1);
+
+        let cur_r2 = sample_item(90012, "Synthetic Silver Ring", 2, 42, 37, 11, 4, 0);
+        items.insert(90012, cur_r2);
+
+        let mut ah_r = sample_item(91011, "Synthetic Signet", 4, 58, 53, 11, 4, 0);
+        ah_r.stats.0.push(("Stamina".into(), 17));
+        items.insert(91011, ah_r);
+
+        let mut ah_r2 = sample_item(91012, "Synthetic Loop", 3, 55, 50, 11, 4, 0);
+        ah_r2.stats.0.push(("Intellect".into(), 9));
+        items.insert(91012, ah_r2);
+
+        let future = sample_item(91013, "Future Ring", 4, 65, 59, 11, 4, 0);
+        items.insert(91013, future);
+
+        let plate_sh = sample_item(99999, "Plate Pauldrons", 4, 58, 55, 3, 4, 4);
+        items.insert(99999, plate_sh);
+
+        let catalog = client(items);
+        let text = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &query(&["shoulder", "finger", "held_in_off_hand"]), 1_700_000_600).unwrap();
+        assert!(text.contains("Character: Testdruid (Level 58 Druid [id 11], Alliance, dual wield: no"));
+        assert!(text.contains("=== Shoulder (1-2 of 2 verified usable; 1-1 of 1 unverified candidates) ==="), "{text}");
+        assert!(text.contains("slot 3 (shoulder): [90003] Synthetic Leather Pauldrons (ilvl 46) | Arm 104 | +7 Stamina"));
+        assert!(text.contains("caveat: caster-flagged weapon: live damage scales lower"));
+        assert!(text.contains("| AH 90g64s90c (6 up)"));
+        assert!(text.contains("Class-compatible candidates (unverified requirements):"));
+        assert!(text.contains("91020 Faction Mantle"));
+        assert!(text.contains("unverified: req faction 529 rep 6"));
+        assert!(!text.contains("Plate Pauldrons"));
+        assert!(!text.contains("Future Ring"), "required level above the character's");
+        assert!(text.contains("variant link (base stats above exclude enchant/suffix): item:90012::::::::58:100:::1:5001::::::"));
+        assert!(text.contains("105@44g(1)"));
+        assert!(text.contains("variants (base stats above exclude variant bonuses):"));
+        assert!(text.contains("slot 17 (off hand): empty (two-hand weapon equipped in slot 16)"));
+        assert!(text.contains("owned: equipped slot 11"));
+        assert!(text.contains("sources: none in the bundled records"));
+        assert!(!text.to_ascii_lowercase().contains("upgrade"));
+        assert!(!text.to_ascii_lowercase().contains("score"));
+
+        let ahead = Query { max_level: Some(60), ..query(&["finger"]) };
+        let t = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &ahead, 1_700_000_600).unwrap();
+        assert!(t.contains("91013 Future Ring"), "{t}");
+
+        let listed = Query { on_house: true, ..query(&["finger"]) };
+        let t = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &listed, 1_700_000_600).unwrap();
+        assert!(t.contains("=== Finger (1-2 of 2 verified usable) ==="), "{t}");
+        let missing = Err("no scans".to_owned());
+        assert!(render_report(&ch, &missing, &catalog, &no_evidence(), &no_sources, &listed, 0).is_err());
+        assert!(render_report(&ch, &missing, &catalog, &no_evidence(), &no_sources, &query(&["finger"]), 0).unwrap().contains("Scan: none (no scans)"));
+
+        // Paging: page 1 (limit=1, offset=0) shows next offset 1; page 2 (limit=1, offset=1) shows item 2.
+        let page1 = Query { limit: 1, ..query(&["finger"]) };
+        let t1 = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &page1, 1_700_000_600).unwrap();
+        assert!(t1.contains("=== Finger (1-1 of 4 verified usable; next offset: 1) ==="), "{t1}");
+        assert!(t1.contains("91011 Synthetic Signet"));
+        assert!(!t1.contains("91012 Synthetic Loop"));
+
+        let page2 = Query { offset: 1, ..page1 };
+        let t2 = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &page2, 1_700_000_600).unwrap();
+        assert!(t2.contains("=== Finger (2-2 of 4 verified usable; next offset: 2) ==="), "{t2}");
+        assert!(!t2.contains("91011 Synthetic Signet"));
+
+        let by_price = Query { sort: SortBy::Price, ..query(&["finger"]) };
+        let t = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &by_price, 1_700_000_600).unwrap();
+        assert!(t.find("91012 Synthetic Loop").unwrap() < t.find("91011 Synthetic Signet").unwrap());
+        assert!(t.find("91011 Synthetic Signet").unwrap() < t.find("90011 Synthetic Gold Band").unwrap());
+    }
+
+    /// The player's question of 2026-12-17: "Is there a good one handed healing weapon that I can
+    /// use for weapons swaps", answered for a level 60 druid from the census's facts of real items.
+    #[test]
+    fn finds_one_handed_healing_weapons_a_level_60_druid_can_use() {
+        let export = "\
+== character ==
+name: Testhealer
+level: 60
+class: Druid (11)
+faction: Horde
+dual wield: no
+== equipped ==
+16 main hand: Atiesh, Greatstaff of the Guardian (22632) ilvl 90, TWO-HAND
+== bag contents ==
+-- item (id) xcount @bag:slot..., flags: quest, spare bag, grey (junk), soulbound
+High Warlord's Tome of Mending (23469) x1 @0:3, soulbound
+Hearthstone (6948) x1 @0:4, soulbound
+== skills ==
+Leatherworking (165) 255/300
+";
+        let ch = parse_character_export(export, "character-test.txt".into()).unwrap();
+        let weapon = |id, name: &str, q, ilvl, req, inv, sub, stats: &[(&str, i64)]| {
+            let mut it = sample_item(id, name, q, ilvl, req, inv, 2, sub);
+            it.bonding = Some(1);
+            it.stats.0 = stats.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
+            it
+        };
+        let mut items = BTreeMap::new();
+        for it in [
+            weapon(2816, "Death Speaker Scepter", 3, 33, 28, 13, 4, &[("Health per 5 sec", 12), ("Healing Power", 68), ("Shadow Damage", 28)]),
+            weapon(17780, "Blade of Eternal Darkness", 4, 54, 49, 13, 15, &[("Spell Power", 62)]),
+            weapon(2243, "Hand of Edward the Odd", 4, 62, 57, 13, 4, &[("Spirit", 10), ("Intellect", 13)]),
+            weapon(22632, "Atiesh, Greatstaff of the Guardian", 5, 90, 60, 17, 10, &[("Healing Power", 300)]),
+        ] {
+            items.insert(it.id, it);
+        }
+        let mut tome = sample_item(23469, "High Warlord's Tome of Mending", 4, 78, 60, 23, 4, 0);
+        tome.stats.0 = vec![("Stamina".into(), 14), ("Intellect".into(), 14), ("Spirit".into(), 14), ("Healing Power".into(), 31)];
+        items.insert(tome.id, tome);
+        let mut shield = sample_item(279262, "Evergreen Shield", 4, 65, 60, 14, 4, 6);
+        shield.stats.0 = vec![("Healing Power".into(), 20)];
+        items.insert(shield.id, shield);
+        let catalog = client(items);
+
+        let mut listing = ListingSummary::default();
+        listing.record(1_250_000, 1, "");
+        let scan = Ok(std::sync::Arc::new(MarketScan { id: "api:114@1700000000".into(), house: "Horde".into(), taken: 1_700_000_000, items: BTreeMap::from([(17780, listing)]) }));
+        let sources = |id: u32| -> io::Result<Value> {
+            Ok(if id == 2816 {
+                json!({"forever_crowd":{"npcDrops":[{"kind":"npc","id":4428,"name":"Death Speaker Jargba",
+                    "counts":[{"key":"npc:4428|group","drops":2,"windows":4},{"key":"droptables","drops":1,"opened":5}]}]}})
+            } else {
+                json!({})
+            })
+        };
+        let ask = Query {
+            stats: vec!["Healing Power", "Spell Power"],
+            sort: SortBy::Stat("Healing Power"),
+            ..query(&["one_hand", "main_hand", "held_in_off_hand", "off_hand", "shield"])
+        };
+        let text = render_report(&ch, &scan, &catalog, &no_evidence(), &sources, &ask, 1_700_000_600).unwrap();
+        let main = &text[text.find("=== Main Hand").unwrap()..text.find("=== Off Hand").unwrap()];
+        assert!(main.contains("=== Main Hand (1-2 of 2 verified usable) ==="), "{text}");
+        assert!(main.find("2816 Death Speaker Scepter").unwrap() < main.find("17780 Blade of Eternal Darkness").unwrap(), "{main}");
+        assert!(main.contains("+68 Healing Power"));
+        assert!(main.contains(r#""name":"Death Speaker Jargba""#) && main.contains(r#"{"drops":1,"key":"droptables","opened":5}"#));
+        assert!(main.contains("| AH 125g (1 up)"), "{main}");
+        assert!(main.contains("slot 16 (main hand): [22632] Atiesh, Greatstaff of the Guardian (ilvl 90, TWO-HAND)"));
+        let off = &text[text.find("=== Off Hand").unwrap()..];
+        assert!(off.contains("23469 High Warlord's Tome of Mending") && off.contains("owned: bags x1"), "{off}");
+        assert!(!text.contains("] 22632 Atiesh") && !text.contains("] 279262 Evergreen Shield") && !text.contains("] 2243 Hand"), "{text}");
+    }
+
+    #[test]
+    fn formats_named_coins_and_utc_timestamps() {
+        assert_eq!(format_coins(0), "0c");
+        assert_eq!(format_coins(75), "75c");
+        assert_eq!(format_coins(310), "3s10c");
+        assert_eq!(format_coins(630_000), "63g");
+        assert_eq!(format_coins(906_490), "90g64s90c");
+        assert_eq!(format_coins(100_098), "10g98c");
+        assert_eq!(format_utc(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(format_utc(1_704_067_200), "2024-01-01 00:00:00 UTC");
+    }
+
+    #[test]
+    fn validates_schema_arguments_strictly() {
+        let ok = |v: Value| prepare(v.as_object().unwrap().clone()).is_ok();
+        assert!(ok(json!({"types":["one_hand"]})));
+        assert!(ok(json!({"house":"horde","types":["head","finger"],"subtypes":["Leather","1H Mace"],"stats":["healing power"],
+            "min_level":40,"max_level":60,"min_quality":3,"min_ilvl":50,"on_house":true,"max_buyout":5000000,"sourced":true,
+            "limit":10,"offset":20,"sort":"Spell Power"})));
+        for bad in [
+            json!({}), json!({"types":[]}), json!({"types":["bogus"]}), json!({"types":["head"],"house":"bogus"}),
+            json!({"types":["head"],"subtypes":["Mithril"]}), json!({"types":["head"],"stats":["Charisma"]}),
+            json!({"types":["head"],"min_quality":7}), json!({"types":["head"],"limit":0}), json!({"types":["head"],"offset":-1}),
+            json!({"types":["head"],"sort":"score"}), json!({"types":["head"],"on_house":"yes"}), json!({"types":["head"],"unknown":1}),
+        ] {
+            assert!(!ok(bad.clone()), "{bad}");
+        }
+    }
+}

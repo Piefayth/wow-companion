@@ -18,6 +18,7 @@ class TestWoWSimE2E(unittest.TestCase):
         self.assertEqual(res["lua_errors"], [], f"{name} Lua errors: {res['lua_errors']}")
         self.assertEqual(res["wc_problems"], [], f"{name} WC.Problem: {res['wc_problems']}")
         self.assertEqual(res["refused"], [], f"{name}: what the game would refuse")
+        self.assertEqual(res["taint_writes"], [], f"{name}: addon writes into Blizzard's tables")
         self.assertEqual(res["draw_loop_frames"], 0, f"{name} draw-loop parented frames")
         self.assertTrue(res["ok"], f"{name} failed assertions: {res['details']}")
 

@@ -756,8 +756,6 @@ local methods = {
 	StartMoving = function(s) s.moving = true end,
 	StartSizing = function(s) s.sizing = true end,
 	StopMovingOrSizing = function(s)
-		STOP_MOVING_CALLS = (STOP_MOVING_CALLS or 0) + 1
-		if LOCKDOWN and not SECURE_EXEC then STOP_MOVING_IN_COMBAT = (STOP_MOVING_IN_COMBAT or 0) + 1 end
 		s.moving, s.sizing = false, false
 	end,
 	SetID = function(s, id) s.id = id end, GetID = function(s) return s.id or 0 end,
@@ -1026,7 +1024,6 @@ local methods = {
 	SetAttributeNoHandler = function(s, k, v) s.attrs[k] = v end,
 	ClearAttribute = function(s, k) s.attrs[k] = nil end,
 	ClearAttributes = function(s) s.attrs = {} end,
-	CanChangeAttribute = function(s) return not (LOCKDOWN and not SECURE_EXEC and s.isProtected) end,
 	ExecuteAttribute = function(s, name, ...)
 		local fn = s.attrs[name]
 		if type(fn) == "function" then return fn(s, ...) end

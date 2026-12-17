@@ -408,6 +408,10 @@ function CreateFrame(kind,name,parent,template)
         f.FrameGlow=CreateFrame("Frame",nil,f)
         f.FrameGlow:SetFrameLevel(math.max(0,f:GetFrameLevel()-1))
         f.FrameGlow:SetAllPoints()
+        -- the template's own secure handlers tell the controls manager (S: BaseDialog.lua
+        -- GamepadBaseDialogMixin; M 2026-11-26: focused mid-fight from a secure show)
+        f:HookScript("OnShow",function(self) SIM_SECURE(GamepadMode.FrameControlsManager.FrameShown,GamepadMode.FrameControlsManager,self) end)
+        f:HookScript("OnHide",function(self) SIM_SECURE(GamepadMode.FrameControlsManager.FrameHidden,GamepadMode.FrameControlsManager,self) end)
     end
     if template and template:find("ButtonFrameTemplate",1,true) then
         f.NineSlice=CreateFrame("Frame",nil,f)
@@ -550,4 +554,4 @@ local function keyboard(key,text)
     end
 end
 
-return {tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard}
+return {tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,methods=M}

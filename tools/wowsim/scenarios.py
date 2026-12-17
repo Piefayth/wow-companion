@@ -36,8 +36,9 @@ def _finalize_scenario(
     draw_frames: Optional[List[Dict[str, Any]]] = None,
     screenshot_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Run the standing error, problem and refusal checks and produce a scenario result dict."""
+    """Run the standing error, problem, refusal and TaintAudit.lua checks and produce a scenario result dict."""
     refused = sim.combat_violations
+    taint_writes = sim.taint_writes()
     lua_errors = list(sim.lua_errors)
     wc_problems = list(sim.wc_problems)
     draw_count = len(draw_frames) if draw_frames is not None else 0
@@ -51,6 +52,7 @@ def _finalize_scenario(
         len(lua_errors) == 0
         and len(wc_problems) == 0
         and not refused
+        and not taint_writes
         and draw_count == 0
         and bool(details.get("assertions_ok", True))
     )
@@ -61,6 +63,7 @@ def _finalize_scenario(
         "lua_errors": lua_errors,
         "wc_problems": wc_problems,
         "refused": refused,
+        "taint_writes": taint_writes,
         "draw_loop_frames": draw_count,
         "screenshot": saved_shot,
         "details": details,

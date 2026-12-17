@@ -43,6 +43,7 @@ from wowsim.link import LinkBridge  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ADDON_ROOT = REPO_ROOT / "addon"
+TAINT_KNOWN = REPO_ROOT / "crates/wowsim-core/tests/taint_known.txt"
 STYLE_FILES: Tuple[str, ...] = (
     "WowCompanion/Style.lua",
     "WowCompanion/StyleControls.lua",
@@ -330,27 +331,17 @@ function BreakUpLargeNumbers(n)
 	local rev = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
 	return (rev:gsub("^,", ""))
 end
+-- the engine sets the hook securely (security.lua's SIM_HOOK)
 function hooksecurefunc(a, b, c)
-	if type(a) == "table" then
-		local tbl, name, fn = a, b, c
-		local orig = tbl[name]
-		if type(orig) == "function" then
-			tbl[name] = function(...)
-				local r1, r2, r3, r4, r5, r6 = orig(...)
-				fn(...)
-				return r1, r2, r3, r4, r5, r6
-			end
-		end
-	else
-		local name, fn = a, b
-		local orig = _G[name]
-		if type(orig) == "function" then
-			_G[name] = function(...)
-				local r1, r2, r3, r4, r5, r6 = orig(...)
-				fn(...)
-				return r1, r2, r3, r4, r5, r6
-			end
-		end
+	local tbl, name, fn = a, b, c
+	if type(a) ~= "table" then tbl, name, fn = _G, a, b end
+	local orig = tbl[name]
+	if type(orig) == "function" then
+		SIM_HOOK(tbl, name, function(...)
+			local r1, r2, r3, r4, r5, r6 = orig(...)
+			fn(...)
+			return r1, r2, r3, r4, r5, r6
+		end)
 	end
 end
 function securecall(fn, ...)
@@ -754,19 +745,16 @@ GamepadMode = {
 -- PanelTemplates & ButtonFrameTemplate are provided by real Blizzard SharedUIPanelTemplates.lua
 GetAppropriateTooltip = GetAppropriateTooltip or function() return GameTooltip end
 function CloseSpecialWindows() end
+-- the panel manager tells the controls manager, as the native client's does (world.lua)
 function ShowUIPanel(f)
 	if not f then return end
 	f:Show()
-	if GamepadMode and GamepadMode.FrameControlsManager and not SIM_MOUSE_MODE then
-		GamepadMode.FrameControlsManager:SetFocus(f)
-	end
+	if not SIM_MOUSE_MODE then GamepadMode.FrameControlsManager:FrameShown(f) end
 end
 function HideUIPanel(f)
 	if not f then return end
 	f:Hide()
-	if GamepadMode and GamepadMode.FrameControlsManager and GamepadMode.FrameControlsManager.focusedFrame == f then
-		GamepadMode.FrameControlsManager:ClearFocus()
-	end
+	GamepadMode.FrameControlsManager:FrameHidden(f)
 end
 UIPanelWindows, UISpecialFrames, StaticPopupDialogs = {}, {}, {}
 function SetUIPanelAttribute(f, name, value)
@@ -2692,7 +2680,16 @@ class WoWSim:
         # the one combat and taint model (crates/wowsim-core/src/security.lua), over this
         # client's Blizzard stand-ins, its snapshot taken before the first addon
         g.SIM_SECURITY.guard()
-        g.SIM_SECURITY.arm()
+        # this client's own machinery is no game's: its frame and capture lists, its widgets
+        # (whose state it keeps as Lua fields) and its SIM_ tables
+        g.SIM_SECURITY.arm(self.lua.eval("""function()
+            local engine = { [FRAMES] = true, [SHOWN] = true, [LEAKS] = true }
+            for i = 1, #FRAMES do engine[FRAMES[i]] = true end
+            for name, v in pairs(_G) do
+                if type(name) == "string" and name:find("^SIM_") and type(v) == "table" then engine[v] = true end
+            end
+            return engine
+        end""")())
         return plan
 
     def _execute_lua_file(self, path: Path, addon_name: str, addon_ns: Any) -> None:
@@ -3190,6 +3187,21 @@ class WoWSim:
         """What the game would have refused this session (security.lua's SIM_REFUSED)."""
         t = self.lua.globals().SIM_REFUSED
         return [str(t[i]) for i in range(1, len(t) + 1)]
+
+    def taint_writes(self, max_frames: int = 400) -> List[str]:
+        """The real TaintAudit.lua's lines no clean boot leaves (crates/wowsim-core/tests/taint_known.txt):
+        an addon's write into a table one of Blizzard's globals reached before the first addon."""
+        g = self.lua.globals()
+        g.WowCompanion_TaintAudit.Start()
+        for _ in range(max_frames):
+            if g.WowCompanion_TaintAudit.result.done:
+                break
+            self.tick(1.0 / 60.0, frames=1, shown_only=True)
+        result = g.WowCompanion_TaintAudit.result
+        assert result.done, "the taint audit did not finish"
+        known = {line for line in TAINT_KNOWN.read_text(encoding="utf-8").splitlines()
+                 if line and not line.startswith("#")}
+        return [h for h in (str(result.hits[i]) for i in range(1, len(result.hits) + 1)) if h not in known]
 
     def start_draw_tracking(self) -> None:
         self.lua.execute("SIM_DRAW_FRAMES = {} SIM_TRACKING_DRAW = true")

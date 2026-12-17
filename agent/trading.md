@@ -22,7 +22,7 @@ another, whatever its gold.
 ## The tools (Market's Trade.lua, `WC.Trade`)
 
 **Money is coins, each named** (3s10c, 6g20s46c, 75c) in every text of ours and every tool's
-output: the record, a Look, the notices, `market_query`, `market_gear` and `journal_query`. A number with no coin on it is never money. The numbers our Lua and the
+output: the record, a Look, the notices, `market_query`, `gear_find` and `journal_query`. A number with no coin on it is never money. The numbers our Lua and the
 presses take and give are copper (a press's `limit` and `each`, a Look's
 rows' `each`, the record's fields, a scan's `buyout`), and a file's column of copper ends in
 `_copper`. `WC.Trade.Coins(copper)` says copper in coins in a `lua` step.
@@ -70,7 +70,7 @@ rows' `each`, the record's fields, a scan's `buyout`), and a file's column of co
   buyers), its gain at the median after the cut, and
   how much more is listed between the line and the median. It needs the newest scan
   young and 12 h of scan pairs under 12 h apart.
-- **Scan refresh and custom analysis:** `market_query` and `market_gear` read existing scans;
+- **Scan refresh and custom analysis:** `market_query` and `gear_find` read existing scans;
   checking auction fetch status, triggering a fresh fetch, and running custom cross-item
   analysis over raw scans have no player MCP tool yet.
 - **The scans include Blizzard's snapshots** (ids `api:<house>@<time>`), about hourly,

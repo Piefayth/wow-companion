@@ -657,7 +657,6 @@ NOW, CPU_TIME, LOCKDOWN, MOUSE, SECURE_EXEC = 1000.0, 100.0, START_LOCKDOWN == t
 local COMBAT_RESTRICTION = Enum.AddOnRestrictionType.Combat
 RESTRICTED = LOCKDOWN and { [COMBAT_RESTRICTION] = true } or {}
 BINDINGS, MENU_UTIL_CALLS, ANCHOR_CALLS, IGNORED_FRAMES, FOCUSABLE_FRAMES = {}, 0, {}, {}, {}
-STOP_MOVING_CALLS, STOP_MOVING_IN_COMBAT = 0, 0
 function GetTime() return NOW end
 function time() return math.floor(NOW) end
 function debugprofilestop() return CPU_TIME end
@@ -802,14 +801,12 @@ local function runSnippet(frame, code, extra)
 	if not ok then error("Secure snippet failed: " .. tostring(err), 2) end
 end
 function SecureHandlerSetFrameRef(frame, label, target)
-	if LOCKDOWN and not SECURE_EXEC then error("SecureHandlerSetFrameRef in combat", 2) end
 	frame.frameRefs = frame.frameRefs or {}
 	frame.frameRefs[label] = target
 	frame.attrs = frame.attrs or {}
 	frame.attrs["frameref-" .. label] = target
 end
 function SecureHandlerWrapScript(frame, handler, header, snippet)
-	if LOCKDOWN and not SECURE_EXEC then error("SecureHandlerWrapScript in combat", 2) end
 	frame.wrapped = frame.wrapped or {}
 	frame.wrapped[handler] = { header = header, snippet = snippet }
 end

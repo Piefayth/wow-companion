@@ -1,6 +1,8 @@
 #![cfg(feature = "lua")]
+use serde_json::Value as Json;
 use wowsim_core::{
     assets::Assets,
+    lua_ffi::Result,
     render::Renderer,
     text::Fonts,
     tree::{Kind, Map, Tree},
@@ -38,9 +40,9 @@ fn simulator() -> Simulator {
 }
 
 #[test]
-fn strict_51_and_host_extensions() -> mlua::Result<()> {
-    let sim = simulator();
-    sim.lua.load(r#"
+fn strict_51_and_host_extensions() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(r#"
  assert(_VERSION=="Lua 5.1")
  local env={answer=42}
  local f=assert(loadstring("return answer"))
@@ -68,15 +70,14 @@ fn strict_51_and_host_extensions() -> mlua::Result<()> {
  assert(a=="a" and b=="" and c=="b,c")
  assert(strtrim(strjoin(":",unpack({" hello","world "})))=="hello:world")
  local x={} tinsert(x,7) assert(tremove(x)==7 and next(wipe({one=1}))==nil)
- "#).exec()
+ "#)
 }
 
 #[test]
-fn canonical_handles_events_timer_hooks_and_geometry() -> mlua::Result<()> {
-    let sim = simulator();
-    sim.lua
-        .load(
-            r#"
+fn canonical_handles_events_timer_hooks_and_geometry() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
  local a=CreateFrame("Frame","Parent",UIParent)
  a:SetPoint("CENTER") a:SetSize(120,40)
  local f=CreateFrame("Button",nil,a)
@@ -102,28 +103,24 @@ fn canonical_handles_events_timer_hooks_and_geometry() -> mlua::Result<()> {
  C_Timer.After(0.25,function() trace=trace.."T" end)
  C_Timer.NewTicker(0.25,function(t) trace=trace.."K" t:Cancel() end)
  "#,
-        )
-        .exec()?;
+    )?;
     sim.event("TEST", 1)?;
     sim.event("TEST", 2)?;
     sim.tick(0.25)?;
     sim.tick(0.25)?;
-    sim.lua
-        .load(
-            r#"Parent:Hide() local f=Parent:GetChildren()
+    sim.exec(
+        r#"Parent:Hide() local f=Parent:GetChildren()
  assert(f:IsShown() and not f:IsVisible() and trace=="TEST1HUTKX",trace)
  f:SetParent(UIParent) assert(f:IsVisible() and Parent:GetNumChildren()==0)
  "#,
-        )
-        .exec()
+    )
 }
 
 #[test]
-fn combat_and_hardware_boundaries() -> mlua::Result<()> {
-    let sim = simulator();
-    sim.lua
-        .load(
-            r#"
+fn combat_and_hardware_boundaries() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
  local f=CreateFrame("Button","Secure",UIParent,"SecureActionButtonTemplate")
  f:SetSize(100,50) f:SetPoint("CENTER")
  f:SetAttribute("type","macro") f:SetAttribute("macrotext","/run ran=(ran or 0)+1")
@@ -133,31 +130,34 @@ fn combat_and_hardware_boundaries() -> mlua::Result<()> {
  assert(posts==1 and not ran and SIM_REFUSED[#SIM_REFUSED]=="press: Secure macro")
  assert(not CreateFrame("Frame",nil,nil,"NotSecureFrameTemplate"):IsProtected())
  "#,
-        )
-        .exec()?;
+    )?;
     sim.combat(true)?;
-    sim.lua.load(r#"assert(Secure:GetAttribute("state-fight")=="combat")
+    sim.exec(
+        r#"assert(Secure:GetAttribute("state-fight")=="combat")
  for _,fn in ipairs({UnregisterStateDriver,Secure.Hide,Secure.ClearAllPoints,Secure.SetWidth,Secure.SetParent,Secure.Disable}) do
     local before=#SIM_REFUSED
     fn(Secure,1)
     assert(#SIM_REFUSED==before+1 and SIM_REFUSED[#SIM_REFUSED]:find("^ADDON_ACTION_BLOCKED"))
  end
- assert(Secure:IsShown() and Secure:IsEnabled())"#).exec()?;
+ assert(Secure:IsShown() and Secure:IsEnabled())"#,
+    )?;
     sim.click(640., 400., "LeftButton")?;
     sim.combat(false)?;
-    sim.lua.load(r#"assert(clicked and ran==1 and posts==2 and not IsHardwareEvent() and Secure:GetAttribute("state-fight")=="free")
- Secure:Hide()"#).exec()
+    sim.exec(
+        r#"assert(clicked and ran==1 and posts==2 and not IsHardwareEvent() and Secure:GetAttribute("state-fight")=="free")
+ Secure:Hide()"#,
+    )
 }
+
 #[test]
-fn companion_pages_and_real_taint_audit() -> mlua::Result<()> {
-    let sim = simulator();
+fn companion_pages_and_real_taint_audit() -> Result<()> {
+    let mut sim = simulator();
     let names = sim.boot(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"))?;
     assert!(names.contains(&"Harvest_Checklist".into()));
     assert!(names.contains(&"WowCompanion_Window".into()));
-    sim.lua.load(include_str!("../src/session.lua")).exec()?;
-    sim.lua
-        .load(
-            r#"
+    sim.exec_named(include_str!("../src/session.lua"), "@session.lua")?;
+    sim.exec(
+        r#"
  assert(C_AddOns.IsAddOnLoaded("WowCompanion_Travel"))
  local w=assert(WC.Companion.window())
  for n,p in pairs(w.pages) do assert(not p.failed,p.failed) end
@@ -165,25 +165,22 @@ fn companion_pages_and_real_taint_audit() -> mlua::Result<()> {
  assert(w:IsVisible())
  Resize("medium")
  "#,
-        )
-        .exec()?;
-    let assets = sim.lua.app_data_ref::<Assets>().unwrap();
+    )?;
+    let assets = sim.assets_rc();
     let mut renderer = Renderer::new(&assets, 1280, 800);
     for label in ["Home", "No messages yet"] {
         if label != "Home" {
-            sim.lua.load(r#"Navigate("chat")"#).exec()?
+            sim.exec(r#"Navigate("chat")"#)?;
         }
         for _ in 0..8 {
-            sim.tick(0.016)?
+            sim.tick(0.016)?;
         }
-        sim.lua
-            .load(
-                r#"local l,b,w,h=WowCompanionLog:GetRect()
+        sim.exec(
+            r#"local l,b,w,h=WowCompanionLog:GetRect()
  assert(l==260 and b==140 and w==760 and h==520)
  for _,problem in ipairs(WC.Problems()) do error(problem.text) end"#,
-            )
-            .exec()?;
-        let tree = sim.lua.app_data_ref::<Tree>().unwrap();
+        )?;
+        let tree = sim.tree();
         assert!(
             tree.widgets().any(|(_, w)| w.kind == Kind::FontString
                 && w.solved().visible
@@ -192,51 +189,62 @@ fn companion_pages_and_real_taint_audit() -> mlua::Result<()> {
         );
         assert!(
             renderer
-                .render(&tree)
+                .render(tree)
                 .chunks_exact(4)
                 .any(|p| p != [14, 15, 18, 255])
         );
     }
-    // Used as in the game: run before and after a write. Each write into a table one of Blizzard's
-    // globals reached before the first addon is a new line (finding 12: the controls manager,
-    // EventRegistry and the chat frame were never walked).
-    let audit = || -> mlua::Result<(u32, Vec<String>)> {
-        sim.lua.load("WowCompanion_TaintAudit.Start()").exec()?;
-        for _ in 0..8 {
-            sim.tick(0.016)?
-        }
-        let result: mlua::Table = sim
-            .lua
-            .load("return WowCompanion_TaintAudit.result")
-            .eval()?;
-        assert!(result.get::<bool>("done")?);
-        Ok((result.get("count")?, result.get("hits")?))
-    };
-    let (before, _) = audit()?;
-    sim.lua
-        .load("C_Sound.probe=true GamepadMode.FrameControlsManager.probe=true")
-        .exec()?;
-    let (after, hits) = audit()?;
-    assert_eq!(after, before + 2, "{hits:?}");
+    // As the audit is used in the game: what a clean boot leaves is its baseline, each line an
+    // addon's write by design (taint_known.txt); a new write into a table one of Blizzard's
+    // globals reached before the first addon is a new line (finding 12: the controls manager was
+    // never walked before).
+    let clean = audit(&mut sim)?;
+    let unknown: Vec<&String> = clean.iter().filter(|h| !known_write(h)).collect();
+    assert!(unknown.is_empty(), "a clean boot's addon writes into Blizzard's tables: {unknown:?}");
+    sim.exec("C_Sound.probe=true GamepadMode.FrameControlsManager.probe=true")?;
+    let after = audit(&mut sim)?;
+    assert_eq!(after.len(), clean.len() + 2, "{after:?}");
     for path in ["C_Sound.probe", "GamepadMode.FrameControlsManager.probe"] {
-        assert!(hits.iter().any(|h| h.ends_with(&format!("\t{path}"))), "{path}: {hits:?}");
+        assert!(after.iter().any(|h| h.ends_with(&format!("\t{path}"))), "{path}: {after:?}");
     }
     Ok(())
+}
+
+/// One run of the real TaintAudit.lua: its lines, as it sorts them.
+fn audit(sim: &mut Simulator) -> Result<Vec<String>> {
+    sim.exec("WowCompanion_TaintAudit.Start()")?;
+    for _ in 0..8 {
+        sim.tick(0.016)?;
+    }
+    let result = sim.eval_json("return WowCompanion_TaintAudit.result", "@check", &Json::Null)?;
+    assert_eq!(result["done"], Json::Bool(true));
+    let hits: Vec<String> = result["hits"]
+        .as_array()
+        .map(|a| a.iter().map(|h| h.as_str().unwrap().to_string()).collect())
+        .unwrap_or_default();
+    assert_eq!(result["count"], Json::from(hits.len() as u64));
+    Ok(hits)
+}
+
+/// The writes a clean boot of every addon leaves in Blizzard's tables (the simulated clients share
+/// the list, tools/wowsim/client.py `taint_writes`): each one is an addon's by design, with why.
+fn known_write(hit: &str) -> bool {
+    include_str!("taint_known.txt")
+        .lines()
+        .any(|l| !l.starts_with('#') && l.trim_end() == hit)
 }
 
 /// The measured combat cases (docs/taint-model.md, docs/game-code-rules.md), each refused case with
 /// its accepted control.
 #[test]
-fn measured_combat_cases() -> mlua::Result<()> {
-    let sim = simulator();
-    sim.lua
-        .load(include_str!("security_cases.lua"))
-        .exec()?;
-    sim.lua.load("cases(false)").exec()?;
+fn measured_combat_cases() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec_named(include_str!("security_cases.lua"), "@security_cases.lua")?;
+    sim.exec("cases(false)")?;
     sim.combat(true)?;
-    sim.lua.load("cases(true)").exec()?;
+    sim.exec("cases(true)")?;
     sim.combat(false)?;
-    sim.lua.load("cases(false)").exec()
+    sim.exec("cases(false)")
 }
 
 /// security.lua's protected templates are exactly those Blizzard's XML marks protected="true",
@@ -317,11 +325,10 @@ fn protected_templates_follow_blizzards_xml() {
 /// The audit's queue keeps every table it took: once its head was taken, Lua 5.1's `#queue`
 /// may name the empty front as the border, and a push there was never walked.
 #[test]
-fn taint_audit_walks_every_table_it_queues() -> mlua::Result<()> {
-    let sim = simulator();
-    sim.lua
-        .load(
-            r#"
+fn taint_audit_walks_every_table_it_queues() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
  TaintProbe={}
  for i=1,300 do TaintProbe[i]={inner={mine=true}} end
  function issecurevariable(t,k)
@@ -330,30 +337,27 @@ fn taint_audit_walks_every_table_it_queues() -> mlua::Result<()> {
     return true
  end
  "#,
-        )
-        .exec()?;
-    sim.lua
-        .load(include_str!("../../../addon/WowCompanion_Agent/TaintAudit.lua"))
-        .exec()?;
-    sim.lua.load("WowCompanion_TaintAudit.Start()").exec()?;
-    let result: mlua::Table = sim.lua.load("return WowCompanion_TaintAudit.result").eval()?;
+    )?;
+    sim.exec(include_str!("../../../addon/WowCompanion_Agent/TaintAudit.lua"))?;
+    sim.exec("WowCompanion_TaintAudit.Start()")?;
     for _ in 0..10_000 {
-        if result.get::<bool>("done")? {
+        let done = sim.eval_json("return WowCompanion_TaintAudit.result.done", "@check", &Json::Null)?;
+        if done == Json::Bool(true) {
             break;
         }
-        sim.tick(0.016)?
+        sim.tick(0.016)?;
     }
-    assert!(result.get::<bool>("done")?);
-    assert_eq!(result.get::<u32>("count")?, 300);
+    let result = sim.eval_json("return WowCompanion_TaintAudit.result", "@check", &Json::Null)?;
+    assert_eq!(result["done"], Json::Bool(true));
+    assert_eq!(result["count"], Json::from(300u64));
     Ok(())
 }
 
 #[test]
-fn callbacks_can_register_earlier_frames_without_repeating_dispatch() -> mlua::Result<()> {
-    let sim = simulator();
-    sim.lua
-        .load(
-            r#"
+fn callbacks_can_register_earlier_frames_without_repeating_dispatch() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
  local a,b,c=CreateFrame("Frame"),CreateFrame("Frame"),CreateFrame("Frame")
  trace=""
  a:SetScript("OnEvent",function() trace=trace.."a" end)
@@ -366,38 +370,34 @@ fn callbacks_can_register_earlier_frames_without_repeating_dispatch() -> mlua::R
  slider:SetValue(1)
  slider:SetValue(1)
  "#,
-        )
-        .exec()?;
+    )?;
     sim.event("TEST", ())?;
     sim.event("TEST", ())?;
-    sim.lua.load(r#"assert(trace=="1bcabc",trace)"#).exec()
+    sim.exec(r#"assert(trace=="1bcabc",trace)"#)
 }
 
 #[test]
-fn recoloring_text_repaints_without_layout() -> mlua::Result<()> {
-    let sim = simulator();
-    sim.lua
-        .load(
-            r#"
+fn recoloring_text_repaints_without_layout() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
         local f=UIParent:CreateFontString("Label")
         f:SetPoint("CENTER")
         f:SetText("A|cffff0000B|rC")
         f:SetTextColor(0,1,0)
     "#,
-        )
-        .exec()?;
+    )?;
     sim.tick(0.)?;
-    let assets = sim.lua.app_data_ref::<Assets>().unwrap();
+    let assets = sim.assets_rc();
     let mut renderer = Renderer::new(&assets, 1280, 800);
     let mut colors = vec![];
     for next in [false, true] {
         if next {
-            sim.lua.load("Label:SetTextColor(0,0,1)").exec()?;
+            sim.exec("Label:SetTextColor(0,0,1)")?;
         }
-        let mut t = sim.lua.app_data_mut::<Tree>().unwrap();
-        assert!(!t.solve());
+        assert!(!sim.tree_mut().solve());
         let mut channels = [false; 3];
-        for p in renderer.render(&t).chunks_exact(4) {
+        for p in renderer.render(sim.tree()).chunks_exact(4) {
             for i in 0..3 {
                 channels[i] |= p[i] == 255;
             }
@@ -409,11 +409,10 @@ fn recoloring_text_repaints_without_layout() -> mlua::Result<()> {
 }
 
 #[test]
-fn backdrop_metamethod_reentry_and_zero_text_scale() -> mlua::Result<()> {
-    let sim = simulator();
-    sim.lua
-        .load(
-            r#"
+fn backdrop_metamethod_reentry_and_zero_text_scale() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
         local f = CreateFrame("Frame", nil, UIParent)
         f:SetSize(40, 20)
         local bg = setmetatable({}, {
@@ -433,12 +432,11 @@ fn backdrop_metamethod_reentry_and_zero_text_scale() -> mlua::Result<()> {
         label:SetTextScale(0)
         assert(label:GetStringWidth() == 0 and label:GetStringHeight() == 0)
     "#,
-        )
-        .exec()
+    )
 }
 
 #[test]
-fn ambiguous_map_bounds_keep_the_parent() -> mlua::Result<()> {
+fn ambiguous_map_bounds_keep_the_parent() -> Result<()> {
     let font = ab_glyph::FontArc::try_from_slice(include_bytes!(
         "../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"
     ))
@@ -455,25 +453,22 @@ fn ambiguous_map_bounds_keep_the_parent() -> mlua::Result<()> {
             },
         );
     }
-    let sim = Simulator::new(tree, Assets::default(), &[])?;
-    sim.lua
-        .load(
-            r#"
+    let mut sim = Simulator::new(tree, Assets::default(), &[])?;
+    sim.exec(
+        r#"
         local at=C_Map.GetMapInfoAtPosition
         assert(at(1,.2,.5).mapID==2)
         assert(at(1,.5,.5).mapID==1)
         assert(at(1,.8,.5).mapID==3)
     "#,
-        )
-        .exec()
+    )
 }
 
 #[test]
-fn hardware_edges_drag_wheel_and_editing() -> mlua::Result<()> {
-    let sim = simulator();
-    sim.lua
-        .load(
-            r#"
+fn hardware_edges_drag_wheel_and_editing() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
         events={}
         local function record(_,s) events[#events+1]=s end
         f=CreateFrame("EditBox",nil,UIParent)
@@ -489,8 +484,7 @@ fn hardware_edges_drag_wheel_and_editing() -> mlua::Result<()> {
         f:SetScript("OnKeyDown",record)
         f:SetScript("OnClick",function() record(nil,"click") end)
     "#,
-        )
-        .exec()?;
+    )?;
     sim.click(20., 20., "RightButton")?;
     for action in ["down", "move", "up", "wheel"] {
         sim.mouse(30., 25., "LeftButton", action, -1)?;
@@ -498,19 +492,19 @@ fn hardware_edges_drag_wheel_and_editing() -> mlua::Result<()> {
     sim.key("A", "a")?;
     sim.key("B", "b")?;
     sim.key("BACKSPACE", "")?;
-    sim.lua.load(r#"
+    sim.exec(
+        r#"
         assert(f:GetText()=="a",f:GetText())
         local log=table.concat(events,",")
         assert(log=="RightButton,RightButton,click,LeftButton,LeftButton,stop,LeftButton,-1,A,B,BACKSPACE",log)
-    "#).exec()
+    "#,
+    )
 }
 
 #[test]
-fn setting_controls_step_and_report_changes() -> mlua::Result<()> {
-    simulator()
-        .lua
-        .load(
-            r#"
+fn setting_controls_step_and_report_changes() -> Result<()> {
+    simulator().exec(
+        r#"
         local s=CreateFrame("Frame",nil,UIParent,"MinimalSliderWithSteppersTemplate")
         s:Init(4,0,10,5)
         local values={}
@@ -538,46 +532,530 @@ fn setting_controls_step_and_report_changes() -> mlua::Result<()> {
         f.DecrementButton:Click()
         assert(at==1 and paint==2)
     "#,
-        )
-        .exec()
+    )
+}
+
+#[test]
+fn arena_restore_wipes_every_leak_class_byte_for_byte() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
+        math.randomseed(42)
+        local shared = 10
+        local box = { a = 1, b = { nested = "clean" } }
+        function get_state() return shared, box.a, box.b.nested end
+        function set_shared(v) shared = v end
+        function mutate_box(a, n) box.a, box.b.nested, box.extra = a, n, "leak" end
+
+        local env = { tag = "orig" }
+        function read_env() return tag end
+        setfenv(read_env, env)
+
+        -- Pre-snapshot live suspended coroutine with an open upvalue on its stack.
+        local co_acc = 100
+        PRE_CO = coroutine.create(function()
+            local step = 1
+            co_acc = co_acc + step
+            coroutine.yield("first:" .. co_acc)
+            step = step + 1
+            co_acc = co_acc + step
+            coroutine.yield("second:" .. co_acc)
+            return "done:" .. co_acc
+        end)
+        local ok, first = coroutine.resume(PRE_CO)
+        assert(ok and first == "first:101")
+
+        -- Pre-snapshot table with specific hash layout / iteration order.
+        LAYOUT_T = {}
+        for i = 1, 20 do LAYOUT_T["k" .. i] = i end
+        function layout_order(t)
+            local out = {}
+            for k in pairs(t) do out[#out + 1] = tostring(k) end
+            return table.concat(out, ",")
+        end
+
+        local frame = CreateFrame("Frame", "SnapFrame", UIParent)
+        frame:SetSize(100, 40)
+        frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 10, -20)
+        frame.custom = "before"
+        local fired = 0
+        frame:RegisterEvent("SNAP_TEST")
+        frame:SetScript("OnEvent", function() fired = fired + 1 end)
+        function get_fired() return fired end
+
+        debug.counter()
+    "#,
+    )?;
+
+    let snap = sim.snapshot();
+
+    // Capture exact baseline readings right after snapshot, then restore to undo those probes.
+    let rand_before = sim.eval_json(
+        "local r = {} for i = 1, 10 do r[i] = math.random(1, 100000) end return r",
+        "@rand",
+        &Json::Null,
+    )?;
+    sim.restore(&snap);
+
+    let g_order_before = sim.eval_json("return layout_order(_G)", "@gord", &Json::Null)?;
+    sim.restore(&snap);
+    let t_order_before = sim.eval_json("return layout_order(LAYOUT_T)", "@tord", &Json::Null)?;
+    sim.restore(&snap);
+
+    let gc_before = sim.eval_json("return collectgarbage('count')", "@gc", &Json::Null)?;
+    sim.restore(&snap);
+    let serial_before = sim.eval_json("return tostring({})", "@ser", &Json::Null)?;
+    sim.restore(&snap);
+    let instr_before = sim.eval_json("return debug.instructions()", "@ins", &Json::Null)?;
+    sim.restore(&snap);
+    let time_before = sim.eval_json("return GetTime()", "@tm", &Json::Null)?;
+    sim.restore(&snap);
+
+    // Plant EVERY leak class identified in simboot-review.md:
+    // 1. Globals, nested tables, upvalues, closure fenvs, widgets, timers, combat, C_Sound.
+    // 2. Table hash layout distortion (_G and LAYOUT_T grown & shrunk to alter node chains/lastfree).
+    // 3. Non-table type metatables (G(L)->mt[] for number, nil, boolean, function, string).
+    // 4. Registry entries (named key, integer luaL_ref-style slot, live coroutine in registry).
+    // 5. math.random / math.randomseed state.
+    // 6. GC accounting (stop GC, allocate megabytes, collect, leave stopped).
+    // 7. Coroutines (resume PRE_CO to death; create POST_CO suspended).
+    // 8. Debug hooks & instruction counters.
+    sim.exec(
+        r#"
+        LEAKED_GLOBAL = { poison = true }
+        set_shared(999)
+        mutate_box(77, "dirty")
+        setfenv(read_env, { tag = "mutated" })
+        SnapFrame:SetSize(500, 500)
+        SnapFrame.custom = "after"
+        SnapFrame.leakedField = true
+        SnapFrame:Hide()
+        local rogue = CreateFrame("Frame", "RogueFrame", UIParent)
+        rogue:SetSize(20, 20)
+        rogue:Show()
+        C_Timer.After(0.01, function() LEAKED_TIMER = true end)
+        C_Sound.probe = 123
+
+        -- Distort _G and LAYOUT_T hash tables past multiple rehash boundaries.
+        for i = 1, 500 do _G["__GROW_" .. i] = i end
+        for i = 1, 500 do _G["__GROW_" .. i] = nil end
+        for i = 1, 200 do LAYOUT_T["extra_" .. i] = i end
+        for i = 1, 200 do LAYOUT_T["extra_" .. i] = nil end
+
+        -- Type metatables in G(L)->mt[] for number, nil, boolean, function, string.
+        debug.setmetatable(0, { __index = { poison_num = true } })
+        debug.setmetatable(nil, { __index = { poison_nil = true } })
+        debug.setmetatable(true, { __index = { poison_bool = true } })
+        debug.setmetatable(function() end, { __index = { poison_fn = true } })
+        getmetatable("").poison_str = true
+
+        -- Registry entries: named key, integer ref slot, live coroutine in registry.
+        local reg = debug.getregistry()
+        reg.PLANTED_REG_KEY = "survive?"
+        reg[987654] = "int_ref_leak"
+        local reg_co = coroutine.create(function() coroutine.yield("reg_alive") end)
+        coroutine.resume(reg_co)
+        reg.PLANTED_REG_CO = reg_co
+
+        -- math.randomseed & draws.
+        math.randomseed(999999)
+        for i = 1, 50 do math.random() end
+
+        -- Resume PRE_CO to completion and create a new suspended POST_CO.
+        local ok2, v2 = coroutine.resume(PRE_CO)
+        assert(ok2 and v2 == "second:103")
+        local ok3, v3 = coroutine.resume(PRE_CO)
+        assert(ok3 and v3 == "done:103" and coroutine.status(PRE_CO) == "dead")
+        POST_CO = coroutine.create(function() coroutine.yield("post") end)
+        coroutine.resume(POST_CO)
+
+        -- Mutate GC state & accounting (allocate heavily and leave GC stopped).
+        collectgarbage("stop")
+        local junk = {}
+        for i = 1, 5000 do junk[i] = { s = "junk_" .. i, n = i } end
+    "#,
+    )?;
+    sim.combat(true)?;
+    sim.event("SNAP_TEST", ())?;
+    sim.tick(0.5)?;
+    assert_eq!(
+        sim.eval_json("return get_fired()", "@f", &Json::Null)?,
+        Json::from(1)
+    );
+    assert_eq!(
+        sim.eval_json("return LEAKED_TIMER", "@lt", &Json::Null)?,
+        Json::Bool(true)
+    );
+
+    // Restore snapshot: EVERY SINGLE leak class must vanish byte-for-byte.
+    sim.restore(&snap);
+
+    assert_eq!(
+        sim.eval_json("return collectgarbage('count')", "@gc", &Json::Null)?,
+        gc_before,
+        "GC accounting drifted across restore"
+    );
+    sim.restore(&snap);
+    assert_eq!(
+        sim.eval_json("return tostring({})", "@ser", &Json::Null)?,
+        serial_before
+    );
+    sim.restore(&snap);
+    assert_eq!(
+        sim.eval_json("return debug.instructions()", "@ins", &Json::Null)?,
+        instr_before
+    );
+    sim.restore(&snap);
+    assert_eq!(
+        sim.eval_json("return GetTime()", "@tm", &Json::Null)?,
+        time_before
+    );
+    sim.restore(&snap);
+    assert_eq!(
+        sim.eval_json(
+            "local r = {} for i = 1, 10 do r[i] = math.random(1, 100000) end return r",
+            "@rand",
+            &Json::Null,
+        )?,
+        rand_before,
+        "math.random state leaked across restore"
+    );
+    sim.restore(&snap);
+    assert_eq!(
+        sim.eval_json("return layout_order(_G)", "@gord", &Json::Null)?,
+        g_order_before,
+        "_G table iteration order / layout changed across restore"
+    );
+    sim.restore(&snap);
+    assert_eq!(
+        sim.eval_json("return layout_order(LAYOUT_T)", "@tord", &Json::Null)?,
+        t_order_before,
+        "LAYOUT_T table iteration order / layout changed across restore"
+    );
+    sim.restore(&snap);
+
+    sim.exec(
+        r#"
+        assert(LEAKED_GLOBAL == nil, "leaked global")
+        assert(LEAKED_TIMER == nil, "leaked timer")
+        assert(C_Sound.probe == nil, "leaked blizzard table write")
+        assert(RogueFrame == nil, "leaked named frame")
+        assert(POST_CO == nil, "leaked post-snapshot coroutine")
+        assert(not InCombatLockdown(), "leaked combat state")
+        local s, a, n = get_state()
+        assert(s == 10 and a == 1 and n == "clean")
+        assert(read_env() == "orig", "leaked fenv")
+        assert(SnapFrame:IsShown() and SnapFrame:GetWidth() == 100 and SnapFrame:GetHeight() == 40)
+        assert(SnapFrame.custom == "before" and SnapFrame.leakedField == nil)
+        assert(get_fired() == 0, "leaked upvalue counter")
+
+        -- Non-table type metatables completely wiped.
+        assert(debug.getmetatable(0) == nil, "number metatable leaked")
+        assert(debug.getmetatable(nil) == nil, "nil metatable leaked")
+        assert(debug.getmetatable(true) == nil, "boolean metatable leaked")
+        assert(debug.getmetatable(function() end) == nil, "function metatable leaked")
+        assert(getmetatable("").poison_str == nil, "string metatable entry leaked")
+
+        -- Registry entries completely wiped.
+        local reg = debug.getregistry()
+        assert(reg.PLANTED_REG_KEY == nil, "named registry entry leaked")
+        assert(reg[987654] == nil, "integer registry ref leaked")
+        assert(reg.PLANTED_REG_CO == nil, "registry coroutine leaked")
+
+        -- Pre-snapshot suspended coroutine restored mid-yield and resumes cleanly.
+        assert(coroutine.status(PRE_CO) == "suspended", "PRE_CO not suspended")
+        local ok2, v2 = coroutine.resume(PRE_CO)
+        assert(ok2 and v2 == "second:103", tostring(v2))
+        local ok3, v3 = coroutine.resume(PRE_CO)
+        assert(ok3 and v3 == "done:103", tostring(v3))
+    "#,
+    )?;
+
+    // Timer from before restore must not fire on subsequent tick.
+    sim.tick(1.0)?;
+    sim.exec("assert(LEAKED_TIMER == nil, 'stale timer fired after restore')")?;
+
+    // Repeat restore and verify PRE_CO is suspended again (non-destructive snapshot).
+    sim.restore(&snap);
+    sim.exec(
+        r#"
+        assert(coroutine.status(PRE_CO) == "suspended")
+        local ok2, v2 = coroutine.resume(PRE_CO)
+        assert(ok2 and v2 == "second:103")
+    "#,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn full_companion_boot_arena_restore_is_byte_exact() -> Result<()> {
+    let mut full = simulator();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
+    full.boot(&root)?;
+    full.exec_named(include_str!("../src/session.lua"), "@session.lua")?;
+    let snap = full.snapshot();
+    let widgets_before = full.tree().widgets().count();
+    let gc_before = full.eval_json("return collectgarbage('count')", "@gc", &Json::Null)?;
+    full.restore(&snap);
+
+    full.exec(
+        r#"
+        C_Sound.probe = "taint"
+        PLANTED_LEAK = 42
+        Navigate("compendium:home")
+        Resize("large")
+    "#,
+    )?;
+    full.tick(0.5)?;
+    assert!(full.tree().widgets().count() > widgets_before);
+
+    full.restore(&snap);
+    assert_eq!(full.tree().widgets().count(), widgets_before);
+    assert_eq!(
+        full.eval_json("return collectgarbage('count')", "@gc", &Json::Null)?,
+        gc_before
+    );
+    full.restore(&snap);
+    full.exec(
+        r#"
+        assert(PLANTED_LEAK == nil and C_Sound.probe == nil)
+        assert(not WowCompanionLog or not WowCompanionLog:IsVisible())
+        WowCompanion_TaintAudit.Start()
+    "#,
+    )?;
+    for _ in 0..8 {
+        full.tick(0.016)?;
+    }
+    let hits = full.eval_json("return WowCompanion_TaintAudit.result.hits", "@c", &Json::Null)?;
+    for hit in hits.as_array().into_iter().flatten() {
+        assert!(known_write(hit.as_str().unwrap()), "{hit}");
+    }
+
+    // Exact repeatability without running GC on restore.
+    let measure = r#"
+        collectgarbage("stop")
+        local b = collectgarbage("count")
+        local function deep(n)
+            if n == 0 then return { a = "str_" .. n, b = n } end
+            local t = deep(n - 1)
+            t[n] = "s" .. n
+            return t
+        end
+        local _ = deep(120)
+        local d = (collectgarbage("count") - b) * 1024
+        collectgarbage("restart")
+        return d
+    "#;
+    let mut allocs = Vec::new();
+    for _ in 0..4 {
+        full.restore(&snap);
+        allocs.push(full.eval_json(measure, "@m", &Json::Null)?);
+    }
+    assert_eq!(allocs[0], allocs[1]);
+    assert_eq!(allocs[1], allocs[2]);
+    assert_eq!(allocs[2], allocs[3]);
+    Ok(())
+}
+
+#[test]
+fn lua_errors_through_rust_frames_unwind_cleanly() -> Result<()> {
+    let mut sim = simulator();
+    // Every compression kind (including 0, 1, 2, 9 and out-of-range values) must
+    // return (false, message) cleanly across repeated calls without heap corruption.
+    sim.exec(
+        r#"
+        local kinds = { -1, 0, 1, 2, 3, 4, 5, 9, 10, 42, 255 }
+        for iter = 1, 50 do
+            for _, k in ipairs(kinds) do
+                local ok, err = pcall(C_EncodingUtil.DecompressString, "garbage", k)
+                assert(ok == false, "expected error for kind " .. tostring(k))
+                assert(type(err) == "string" and #err > 0, "expected error message for kind " .. tostring(k))
+            end
+        end
+        -- Valid round-trip still works cleanly after error stress.
+        for _, k in ipairs({ 0, 1, 2 }) do
+            local packed = C_EncodingUtil.CompressString("hello world", k)
+            assert(C_EncodingUtil.DecompressString(packed, k) == "hello world")
+        end
+        -- Metamethod error inside SetBackdrop unwinds cleanly.
+        local f = CreateFrame("Frame", nil, UIParent)
+        local bad = setmetatable({}, {
+            __index = function() error("meta boom") end,
+        })
+        local ok, err = pcall(f.SetBackdrop, f, bad)
+        assert(ok == false and type(err) == "string" and err:find("meta boom", 1, true), tostring(err))
+    "#,
+    )?;
+
+    // Verify a Rust Drop value inside a host callback is dropped exactly once when a
+    // Lua C API call inside that callback raises a Lua error (C++ exception unwind).
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wowsim_core::lua_ffi as ffi;
+
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    struct DropGuard;
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            DROPS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    unsafe extern "C-unwind" fn host_calls_erroring_index(l: *mut ffi::lua_State) -> std::ffi::c_int {
+        unsafe {
+            ffi::callback(l, |l| {
+                let _guard = DropGuard;
+                let _owned = vec![1u8; 256];
+                ffi::lua_getfield(l, 1, c"boom".as_ptr());
+                Ok(1)
+            })
+        }
+    }
+
+    unsafe {
+        let l = sim.raw_state();
+        ffi::set_field_cfunc(l, ffi::LUA_GLOBALSINDEX, c"HostIndex", host_calls_erroring_index);
+    }
+    DROPS.store(0, Ordering::SeqCst);
+    sim.exec(
+        r#"
+        local bad = setmetatable({}, { __index = function() error("index boom") end })
+        for i = 1, 10 do
+            local ok, err = pcall(HostIndex, bad)
+            assert(ok == false and type(err) == "string" and err:find("index boom", 1, true), tostring(err))
+        end
+    "#,
+    )?;
+    assert_eq!(DROPS.load(Ordering::SeqCst), 10);
+    Ok(())
+}
+
+#[test]
+fn forged_userdata_with_widget_metatable_is_refused() -> Result<()> {
+    let mut sim = simulator();
+    // 1. 0-byte newproxy() with widget handle metatable.
+    sim.exec(
+        r#"
+        local u = newproxy()
+        debug.setmetatable(u, getmetatable(UIParent))
+        local ok, err = pcall(UIParent.SetAlpha, u, 0.5)
+        assert(ok == false, "forged 0-byte proxy must fail")
+        assert(type(err) == "string" and err:find("expected widget handle", 1, true), tostring(err))
+    "#,
+    )?;
+
+    // 2. 8-byte forged userdata carrying UIParent's exact raw NodeId bits AND handle metatable.
+    use wowsim_core::lua_ffi as ffi;
+    unsafe {
+        let l = sim.raw_state();
+        ffi::lua_getfield(l, ffi::LUA_GLOBALSINDEX, c"UIParent".as_ptr());
+        let real_bits = *(ffi::lua_touserdata(l, -1) as *const u64);
+        let forged = ffi::lua_newuserdata(l, std::mem::size_of::<u64>()) as *mut u64;
+        *forged = real_bits;
+        assert_ne!(ffi::lua_getmetatable(l, -2), 0);
+        ffi::lua_setmetatable(l, -2);
+        ffi::lua_setfield(l, ffi::LUA_GLOBALSINDEX, c"ForgedWidget".as_ptr());
+        ffi::lua_pop(l, 1);
+    }
+    sim.exec(
+        r#"
+        assert(getmetatable(ForgedWidget) == getmetatable(UIParent))
+        local ok, err = pcall(UIParent.SetAlpha, ForgedWidget, 0.5)
+        assert(ok == false, "forged 8-byte userdata with widget metatable must fail")
+        assert(type(err) == "string" and err:find("expected widget handle", 1, true), tostring(err))
+        assert(UIParent:GetAlpha() == 1)
+    "#,
+    )
+}
+
+#[test]
+fn panicking_host_function_becomes_lua_error() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wowsim_core::lua_ffi as ffi;
+
+    static PANIC_DROPS: AtomicUsize = AtomicUsize::new(0);
+    struct DropGuard;
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            PANIC_DROPS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    unsafe extern "C-unwind" fn panicking_host(l: *mut ffi::lua_State) -> std::ffi::c_int {
+        unsafe {
+            ffi::callback(l, |_l| {
+                let _guard = DropGuard;
+                panic!("deliberate host panic");
+            })
+        }
+    }
+
+    let mut sim = simulator();
+    unsafe {
+        ffi::set_field_cfunc(
+            sim.raw_state(),
+            ffi::LUA_GLOBALSINDEX,
+            c"PanicHost",
+            panicking_host,
+        );
+    }
+    PANIC_DROPS.store(0, Ordering::SeqCst);
+    sim.exec(
+        r#"
+        local ok, err = pcall(PanicHost)
+        assert(ok == false, "panicking host function must return false from pcall")
+        assert(type(err) == "string" and err:find("deliberate host panic", 1, true), tostring(err))
+        -- VM stays healthy after catching the host panic.
+        assert(1 + 2 == 3)
+    "#,
+    )?;
+    assert_eq!(PANIC_DROPS.load(Ordering::SeqCst), 1);
+    Ok(())
 }
 
 // The order `pairs` visits tables keyed by objects a shared maker made and by frames CreateFrame made (the simulator's
 // own Lua shim, the maker of every frame), after another file made `before` of each through the same makers: the order
 // is the tables' own operations', never how many objects those makers made before.
 fn order_after(before: u32) -> String {
-    let sim = simulator();
-    sim.lua.load("function MAKE() return {} end").set_name("Maker.lua").exec().unwrap();
-    sim.lua
-        .load("local n = ... for _ = 1, n do local _ = MAKE() local _ = CreateFrame('Frame') end")
-        .set_name("Other.lua")
-        .call::<()>(before)
+    let mut sim = simulator();
+    sim.exec_named("function MAKE() return {} end", "Maker.lua")
         .unwrap();
-    sim.lua
-        .load(
-            r#"
-            local made, frames, seen = {}, {}, {}
-            for i = 1, 40 do made[MAKE()] = i frames[CreateFrame("Frame")] = i end
-            for _, i in pairs(made) do seen[#seen + 1] = i end
-            for _, i in pairs(frames) do seen[#seen + 1] = i end
-            return table.concat(seen, " ")
-            "#,
-        )
-        .set_name("Keys.lua")
-        .eval()
-        .unwrap()
+    sim.call_chunk_json(
+        "local n = ... for _ = 1, n do local _ = MAKE() local _ = CreateFrame('Frame') end",
+        "Other.lua",
+        &serde_json::json!(before),
+    )
+    .unwrap();
+    sim.eval_json(
+        r#"
+        local made, frames, seen = {}, {}, {}
+        for i = 1, 40 do made[MAKE()] = i frames[CreateFrame("Frame")] = i end
+        for _, i in pairs(made) do seen[#seen + 1] = i end
+        for _, i in pairs(frames) do seen[#seen + 1] = i end
+        return table.concat(seen, " ")
+        "#,
+        "Keys.lua",
+        &serde_json::Value::Null,
+    )
+    .unwrap()
+    .as_str()
+    .unwrap()
+    .to_owned()
 }
 
 #[test]
 fn pairs_order_does_not_depend_on_objects_made_before() {
     let none = order_after(0);
     for before in [1, 7, 300] {
-        assert_eq!(order_after(before), none, "after {before} made by the same makers in another file");
+        assert_eq!(
+            order_after(before),
+            none,
+            "after {before} made by the same makers in another file"
+        );
     }
 }
 
 #[test]
-fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> mlua::Result<()> {
+fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> Result<()> {
     let addon_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -598,8 +1076,8 @@ fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> mlua::Resu
         "HarvestArchiveDB = { format = 20, build = \"71427\" }\n",
     )?;
 
-    let res = (|| -> mlua::Result<()> {
-        let sim = simulator();
+    let res = (|| -> Result<()> {
+        let mut sim = simulator();
         let names = sim.boot_with(&addon_root, std::slice::from_ref(&archive), 1, None)?;
         let arch_pos = names
             .iter()
@@ -613,17 +1091,15 @@ fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> mlua::Resu
             arch_pos < check_pos,
             "Harvest_Archive must load before Harvest_Checklist"
         );
-        sim.lua
-            .load(
-                r#"
+        sim.exec(
+            r#"
             assert(C_AddOns.IsAddOnLoaded("Harvest_Archive"))
             assert(HarvestArchiveDB and HarvestArchiveDB.build == "71427")
             SetBuildInfo("1.60.1", "71427")
             local v, b, _, iface = GetBuildInfo()
             assert(v == "1.60.1" and b == "71427" and iface == 16001)
         "#,
-            )
-            .exec()?;
+        )?;
 
         let missing = tmp.join("NoSuchAddon");
         std::fs::create_dir_all(&missing)?;
@@ -648,11 +1124,9 @@ fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> mlua::Resu
 }
 
 #[test]
-fn screen_fingerprint_tracks_visible_changes_only() -> mlua::Result<()> {
-    simulator()
-        .lua
-        .load(
-            r#"
+fn screen_fingerprint_tracks_visible_changes_only() -> Result<()> {
+    simulator().exec(
+        r#"
         local f = CreateFrame("Frame", nil, UIParent)
         f:SetSize(80, 40)
         f:SetPoint("TOPLEFT", 10, -10)
@@ -707,13 +1181,12 @@ fn screen_fingerprint_tracks_visible_changes_only() -> mlua::Result<()> {
         change(line, "SetEndPoint", "BOTTOMRIGHT", f)
         change(line, "SetThickness", 2)
     "#,
-        )
-        .exec()
+    )
 }
 
 #[test]
-fn counter_tracks_coroutines_across_setup_measured_and_unmeasured_resumes() -> mlua::Result<()> {
-    let sim = simulator();
+fn counter_tracks_coroutines_across_setup_measured_and_unmeasured_resumes() -> Result<()> {
+    let mut sim = simulator();
     let chunk = r#"
         local function make_worker()
             return coroutine.create(function(n, calls)
@@ -791,21 +1264,17 @@ fn counter_tracks_coroutines_across_setup_measured_and_unmeasured_resumes() -> m
         resume(pre, n, calls)
         assert(debug.instructions() > paused)
     "#;
-    sim.lua.load(chunk).set_name("@Review/Body.lua").exec()
+    sim.exec_named(chunk, "@Review/Body.lua")
 }
 
 #[test]
-fn attribution_follows_loader_and_library_closures() -> mlua::Result<()> {
-    let sim = simulator();
-    let lua = &sim.lua;
-    let host = wowsim_core::vm::host(
-        lua,
+fn attribution_follows_loader_and_library_closures() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec_host(
+        "function host_loop(n) local s=0 for i=1,n do s=s+i end end",
         "@Looks/LikeAddon.lua",
-        "return function(n) local s=0 for i=1,n do s=s+i end end",
     )?;
-    lua.globals()
-        .set("host_loop", host.call::<mlua::Function>(())?)?;
-    lua.load(
+    sim.exec_named(
         r#"
         local function measure(f,n)
             debug.counter(true)
@@ -826,17 +1295,15 @@ fn attribution_follows_loader_and_library_closures() -> mlua::Result<()> {
         local _,calls=measure(function() pcall(GetTime) end)
         assert(calls==1)
     "#,
+        "@session",
     )
-    .set_name("@session")
-    .exec()
 }
 
 #[test]
-fn secure_handlers_and_numbered_macros_are_addon_work() -> mlua::Result<()> {
-    let sim = simulator();
-    sim.lua
-        .load(
-            r#"
+fn secure_handlers_and_numbered_macros_are_addon_work() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(
+        r#"
         local b=CreateFrame("Button","TestSecure",UIParent,
             "SecureHandlerClickTemplate,SecureHandlerShowHideTemplate,SecureHandlerStateTemplate")
         SecureHandlerExecute(b,"seen=0")
@@ -858,20 +1325,22 @@ fn secure_handlers_and_numbered_macros_are_addon_work() -> mlua::Result<()> {
         macro:SetAttribute("type1","macro")
         macro:SetAttribute("macrotext1","/run local s=0 for i=1,n do s=s+i end total=s")
     "#,
-        )
-        .exec()?;
+    )?;
     sim.combat(true)?;
-    sim.lua
-        .load("assert(TestSecure:GetAttribute('mode')=='combat')")
-        .exec()?;
+    sim.exec("assert(TestSecure:GetAttribute('mode')=='combat')")?;
     sim.combat(false)?;
     for name in ["TestSecure", "TestMacro"] {
-        let press = |n: i32| -> mlua::Result<i64> {
-            sim.lua
-                .load("n=... TestSecure:SetAttribute('n',n) debug.counter(true)")
-                .call::<()>(n)?;
+        let mut press = |n: i32| -> Result<i64> {
+            sim.call_chunk_json(
+                "n=... TestSecure:SetAttribute('n',n) debug.counter(true)",
+                "@press",
+                &serde_json::json!(n),
+            )?;
             sim.pad(name, false)?;
-            sim.lua.load("return debug.counter()").eval()
+            Ok(sim
+                .eval_json("return debug.counter()", "@count", &serde_json::Value::Null)?
+                .as_i64()
+                .unwrap())
         };
         let cold = press(0)?;
         let warm = press(0)?;
@@ -883,7 +1352,5 @@ fn secure_handlers_and_numbered_macros_are_addon_work() -> mlua::Result<()> {
         }
         assert_eq!(press(200)? - warm, 400);
     }
-    sim.lua
-        .load("assert(total==20100 and TestSecure:GetAttribute('sum')==total)")
-        .exec()
+    sim.exec("assert(total==20100 and TestSecure:GetAttribute('sum')==total)")
 }

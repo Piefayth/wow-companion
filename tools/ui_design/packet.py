@@ -45,10 +45,12 @@ def _capture_screen_set(
     window_size: str = "medium",
     states: Sequence[str] = ("populated",),
     crawl: bool = False,
+    sim: Any = None,
 ) -> Dict[str, Any]:
     """Capture crisp 1:1 PNGs + invariant & crawl telemetry for a set of screens."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    sim = populated_session(window_size)
+    if sim is None:
+        sim = populated_session(window_size)
 
     entries: List[CaptureEntry] = []
     sheet_items: List[tuple] = []
@@ -139,6 +141,7 @@ def build_design_packet(
     goal_text: str = "",
     include_gold_siblings: bool = True,
     states: Sequence[str] = ("populated", "mouse"),
+    sim: Any = None,
 ) -> Dict[str, Any]:
     """Assemble a complete model-agnostic Visual Anchor Design Packet before any Lua edits."""
     out_dir = Path(out_dir)
@@ -149,12 +152,12 @@ def build_design_packet(
     gold_screens = [g["screen"] for g in gold_entries if g.get("screen") not in target_screens]
 
     before_dir = out_dir / "before"
-    before_manifest = _capture_screen_set(target_screens, before_dir, states=states, crawl=True)
+    before_manifest = _capture_screen_set(target_screens, before_dir, states=states, crawl=True, sim=sim)
 
     gold_manifest: Dict[str, Any] = {}
     if gold_screens:
         gold_dir = out_dir / "gold_siblings"
-        gold_manifest = _capture_screen_set(gold_screens, gold_dir, states=("populated",), crawl=False)
+        gold_manifest = _capture_screen_set(gold_screens, gold_dir, states=("populated",), crawl=False, sim=sim)
 
     brief_lines = [
         "# UI Design Anchor Packet",
@@ -210,6 +213,7 @@ def build_review_pack(
     states: Sequence[str] = ("populated", "mouse"),
     purity_paths: Optional[Sequence[Path]] = None,
     critic_results: Optional[List[Dict[str, Any]]] = None,
+    sim: Any = None,
 ) -> Dict[str, Any]:
     """Capture After state, compute pixel/SSIM diff sheet vs Before, and emit Markdown Review Carousel."""
     before_dir = Path(before_dir)
@@ -217,7 +221,7 @@ def build_review_pack(
     after_dir = out_dir / "after"
     diff_dir = out_dir / "diff"
 
-    after_manifest = _capture_screen_set(target_screens, after_dir, states=states, crawl=True)
+    after_manifest = _capture_screen_set(target_screens, after_dir, states=states, crawl=True, sim=sim)
     diff_report = diff_storyboards(before_dir, after_dir, out_dir=diff_dir, include_identical_in_sheet=True)
 
     purity_viols = []

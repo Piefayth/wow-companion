@@ -1,26 +1,25 @@
 -- The one combat and taint model every simulated client runs (finding 12 of the 2026-12-15
--- review). Every rule here has its source beside it: measured in this game (docs/taint-model.md,
--- docs/game-code-rules.md, docs/history.md, the `ours` column of docs/api-surface.tsv) or read in
--- Blizzard's own code and documentation for this build (docs/wow-ui-source, the client's
--- IsProtectedFunction flag). A rule reported only elsewhere (the wiki) is not modelled. Where the
+-- review). Every rule here has its source beside it: measured in this game (M: docs/taint-model.md,
+-- docs/game-code-rules.md, docs/history.md) or read in Blizzard's own code for this build (S:
+-- docs/wow-ui-source). A rule reported only elsewhere (the wiki) is not modelled. Where the
 -- simulator and a measured rule disagree, the simulator is wrong.
 --
 -- As in the game, a refusal is never a Lua error in the caller: the call does nothing, and
---  * a protected call fires ADDON_ACTION_BLOCKED (addon, function) (measured: ReloadUI, history.md);
+--  * a protected call fires ADDON_ACTION_BLOCKED (addon, function) (M: ReloadUI, history.md);
 --  * a call SmartNavigation's SecureHelper wraps shows "Interface action failed" and fires
---    nothing (measured: game-code-rules.md, "with no ADDON_ACTION_BLOCKED");
---  * a protected action of a Lua Click simply does not run (measured 2026-11-14: PostClick runs,
---    the macro never).
+--    nothing (M: game-code-rules.md, "with no ADDON_ACTION_BLOCKED");
+--  * a protected action of a Lua Click simply does not run (M 2026-11-14: PostClick runs, the
+--    macro never).
 -- Each refusal is also kept in SIM_REFUSED, so a test sees what the player's game would refuse.
 --
 -- A client loads it over its widget method table (with its own IsProtected), a function listing
--- the frames it made explicitly protected, its way to protect one, and the rows of
--- docs/api-surface.tsv in the protected and nocombat tiers; IsHardwareEvent is the client's. The returned `guard` wraps the Blizzard
--- stand-ins defined so far (call it once they all exist), `arm` takes the taint snapshot just
--- before the first addon, and `combat` re-evaluates the state drivers when a fight starts or
--- ends. Secure execution is SECURE_EXEC, set while the client (or this model) runs Blizzard's
--- side: a secure snippet, a state driver, the game's own screen.
-local M, explicitFrames, protect, apiRows = ...
+-- the frames it made explicitly protected and its way to protect one; IsHardwareEvent is the
+-- client's. The returned `guard` wraps the Blizzard stand-ins defined so far (call it once they
+-- all exist), `arm` takes the taint snapshot just before the first addon, and `combat`
+-- re-evaluates the state drivers when a fight starts or ends. Secure execution is SECURE_EXEC:
+-- set while Blizzard's side runs (SIM_SECURE: a secure snippet, a state driver, a template's own
+-- handler, a call SecureHelper invokes).
+local M, explicitFrames, protect = ...
 
 local function insecure() return SECURE_EXEC ~= true end
 function issecure() return SECURE_EXEC == true end
@@ -28,6 +27,23 @@ local function fighting() return InCombatLockdown() and insecure() end
 -- SecureHelper's test (Blizzard_GamepadSmartNavigation/SecureHelper.lua:26)
 local function restricted()
 	return insecure() and C_RestrictedActions.IsAddOnRestrictionActive(Enum.AddOnRestrictionType.Combat)
+end
+-- Run Blizzard's side as secure code. What it writes into the Blizzard table it runs on (its first
+-- argument: the object of a method, the table a hook is set in) is Blizzard's, as the game keeps a
+-- writer per value (taint model, mechanism 1); `refresh` is the taint snapshot's (`arm`).
+local refresh
+-- before `arm`, a hook is set as any write
+function SIM_HOOK(t, k, v) rawset(t, k, v) end
+local function finish(was, on, ok, ...)
+	SECURE_EXEC = was
+	if refresh and not was then refresh(on) end
+	if not ok then error((...), 0) end
+	return ...
+end
+function SIM_SECURE(fn, on, ...)
+	local was = SECURE_EXEC
+	SECURE_EXEC = true
+	return finish(was, on, pcall(fn, on, ...))
 end
 
 SIM_REFUSED = {}
@@ -50,9 +66,8 @@ local function failed(what)
 end
 
 -- A template is protected when it or one it inherits is marked protected="true" in the XML of
--- Blizzard's game UI (not the login screen's)
--- (S: docs/wow-ui-source at 733304dd; tests/lua.rs `protected_templates_follow_blizzards_xml`
--- derives this list from it again).
+-- Blizzard's game UI, not the login screen's (S: docs/wow-ui-source at 733304dd;
+-- tests/lua.rs `protected_templates_follow_blizzards_xml` derives this list from it again).
 local PROTECTED_TEMPLATES = {}
 for name in ([[
 ActionBarButtonCodeTemplate ActionBarButtonTemplate ArenaEnemyMatchFrameTemplate
@@ -85,10 +100,11 @@ function SIM_PROTECTED_TEMPLATE(template)
 	return false
 end
 
--- Protection spreads to a protected frame's parents and to the frames it anchors to, and those
--- are protected in turn (M 2026-11-28: the chat legend's anchor target turned protected; M
--- 2026-12-10: FrameGlow and NineSlice above WCWindowState). Worked out when asked, from the
--- client's tree, so it cannot go stale.
+-- Protection spreads to a protected frame's parents and to the frames it anchors to (M
+-- 2026-11-28: the chat legend's anchor target turned protected), and on from a frame protected
+-- that way (M 2026-12-10, CombatProbe 1A: WCWindowState's parent FrameGlow turned protected, and so
+-- did NineSlice, which FrameGlow anchors to, S: FocusEffects.lua FrameGlowMixin). Worked out when
+-- asked, from the client's tree, so it cannot go stale.
 local explicit = M.IsProtected
 local function protectedSet()
 	local set, work = {}, explicitFrames()
@@ -117,13 +133,17 @@ end
 function M:CanChangeProtectedState()
 	return not (fighting() and protected(self))
 end
+-- S (SimpleFrameAPIDocumentation): whether this code may set the frame's attributes now; the
+-- same test as the attribute refusal below
+M.CanChangeAttribute = M.CanChangeProtectedState
 
 -- the windows the controller manages: marked focusable, or shown to the controls manager
 local managed = setmetatable({}, { __mode = "k" })
 
 -- A protected frame's layout, visibility and attributes, from insecure code in a fight (M: taint
--- model, "What fails"). Both clients route Show and Hide through SetShown and Enable and Disable
--- through SetEnabled. The originals stay the clients' and this model's secure path.
+-- model, "What fails": SetPoint/SetSize/Show on protected frames). Both clients route Show and
+-- Hide through SetShown and Enable and Disable through SetEnabled. The originals stay the clients'
+-- and this model's secure path.
 local original = {}
 for _, k in ipairs({ "SetShown", "SetPoint", "SetAllPoints", "ClearAllPoints", "SetSize", "SetWidth",
 	"SetHeight", "SetScale", "SetParent", "SetAttribute", "SetEnabled", "StartMoving", "StartSizing",
@@ -179,8 +199,8 @@ end
 
 -- State drivers: Blizzard's secure code sets a frame's state (or shows it) as the macro
 -- conditions change, in a fight too (M: taint model, "Secure snippets ... state drivers").
--- Only the conditions the clients can know are true: [combat] and [nocombat]; a unit or target
--- condition is false, as with no unit.
+-- Only the conditions the clients can know are true: [combat] and [nocombat]; any other
+-- condition (a unit, a group) is false, as with no unit and no group.
 local drivers = setmetatable({}, { __mode = "k" })
 local function conditional(expr)
 	local combat = InCombatLockdown()
@@ -203,17 +223,11 @@ end
 local function update(f, state, expr)
 	local value = conditional(expr)
 	value = tonumber(value) or value
-	local was = SECURE_EXEC
-	SECURE_EXEC = true
-	local ok, err = pcall(function()
-		if state == "visibility" then
-			if value == "show" or value == "hide" then original.SetShown(f, value == "show") end
-		elseif f:GetAttribute("state-" .. state) ~= value then
-			original.SetAttribute(f, "state-" .. state, value)
-		end
-	end)
-	SECURE_EXEC = was
-	if not ok then error(err, 0) end
+	if state == "visibility" then
+		if value == "show" or value == "hide" then SIM_SECURE(original.SetShown, f, value == "show") end
+	elseif f:GetAttribute("state-" .. state) ~= value then
+		SIM_SECURE(original.SetAttribute, f, "state-" .. state, value)
+	end
 end
 function RegisterStateDriver(f, state, expr)
 	if not f:CanChangeProtectedState() then return blocked("RegisterStateDriver()") end
@@ -232,25 +246,40 @@ local function combat()
 	end
 end
 
--- Calls the game refuses to insecure code, wrapped where the client defines them
-local wrapped = setmetatable({}, { __mode = "k" })
-local function wrap(t, k, make)
+-- Calls the game refuses to insecure code, wrapped where the client defines them. Each purpose
+-- wraps a function once, and wraps compose: remembering a managed window and refusing the call
+-- are two layers of one stand-in.
+local done = setmetatable({}, { __mode = "k" })
+local function wrap(t, k, purpose, make)
 	local fn = type(t) == "table" and rawget(t, k)
-	if type(fn) ~= "function" or wrapped[fn] then return end
-	local new = make(fn)
-	wrapped[new] = true
-	t[k] = new
+	if type(fn) ~= "function" then return end
+	done[t] = done[t] or {}
+	if done[t][k .. "\0" .. purpose] then return end
+	done[t][k .. "\0" .. purpose] = true
+	t[k] = make(fn)
 end
 local function refuse(t, k, when, report)
-	wrap(t, k, function(fn)
+	wrap(t, k, "refuse", function(fn)
 		return function(...)
 			if when() then return report(k .. "()") end
 			return fn(...)
 		end
 	end)
 end
+-- SecureHelper:WrapFunction: an insecure caller outside the combat restriction is let through,
+-- and the function then runs securely through the helper's attribute handler (S: SecureHelper.lua
+-- InvokeFunction); in the restriction it is refused with "Interface action failed" and no event
+-- (M: FrameHidden and MarkFrame*, game-code-rules.md)
+local function secureHelper(t, k)
+	wrap(t, k, "refuse", function(fn)
+		return function(...)
+			if restricted() then return failed(k .. "()") end
+			return SIM_SECURE(fn, ...)
+		end
+	end)
+end
 local function remember(t, k)
-	wrap(t, k, function(fn)
+	wrap(t, k, "remember", function(fn)
 		return function(a, b, ...)
 			managed[a == t and b or a] = true
 			return fn(a, b, ...)
@@ -260,51 +289,54 @@ end
 local function lookup(name)
 	local space, member = name:match("^([%w_]+)%.([%w_]+)$")
 	if space then return rawget(_G, space), member end
-	if name:match("^[%w_]+$") then return _G, name end
+	return _G, name
 end
 local function guard()
-	-- docs/api-surface.tsv: a protected function by the client's own IsProtectedFunction flag, or
-	-- measured protected, is refused to addon code at all (ReloadUI: ADDON_ACTION_BLOCKED ... Reload());
-	-- one measured out-of-combat only is refused in a fight
-	for _, row in ipairs(apiRows) do
-		local t, k = lookup(row.name)
-		local measured = row.ours:find("^measured") ~= nil
-		if t and row.tier == "protected" and (measured or row.conditions:find("IsProtectedFunction", 1, true)) then
-			refuse(t, k, insecure, k == "ReloadUI" and function() return blocked("Reload()") end or blocked)
-		elseif t and row.tier == "nocombat" and measured then
-			refuse(t, k, fighting, blocked)
-		end
+	-- refused to addon code at all: ReloadUI (M: `ADDON_ACTION_BLOCKED: WowCompanion called Reload()`,
+	-- history.md)
+	refuse(_G, "ReloadUI", insecure, function() return blocked("Reload()") end)
+	-- refused to addon code in a fight (M: taint model, "What fails": UseAction, SetBindingClick,
+	-- SetPreferredGamepadInteractTarget; the binding stack row: an override binding set again only
+	-- works out of a fight; PickupAction and spellbook pickups, 2026-11-24)
+	for _, name in ipairs({ "UseAction", "SetBindingClick", "SetPreferredGamepadInteractTarget",
+		"SetOverrideBinding", "SetOverrideBindingClick", "SetOverrideBindingSpell", "SetOverrideBindingMacro",
+		"SetOverrideBindingItem", "ClearOverrideBindings", "PickupAction", "C_SpellBook.PickupSpellBookItem" }) do
+		local t, k = lookup(name)
+		refuse(t, k, fighting, blocked)
 	end
-	-- M 2026-11-24 (taint model): PickupAction and spellbook pickups are refused to an addon in a fight
-	refuse(_G, "PickupAction", fighting, blocked)
-	refuse(rawget(_G, "C_SpellBook"), "PickupSpellBookItem", fighting, blocked)
-	-- the calls SmartNavigation's SecureHelper:WrapFunction wraps (S: FrameControlsManager.lua,
-	-- SmartNavigation.lua): refused to insecure code under the combat restriction, "Interface action
-	-- failed" with no event (M: FrameHidden and MarkFrame*, game-code-rules.md)
+	-- SecureHandlerSetFrameRef and SecureHandlerWrapScript set attributes of Blizzard's protected
+	-- LOCAL_API_Frame (S: SecureHandlers.lua), refused in a fight like any protected frame's
+	refuse(_G, "SecureHandlerSetFrameRef", fighting, function() return blocked("SecureHandlerSetFrameRef()") end)
+	refuse(_G, "SecureHandlerWrapScript", fighting, function() return blocked("SecureHandlerWrapScript()") end)
+	-- the windows the controller manages, as the calls that make them so go through (inside the
+	-- refusal, so a refused call manages nothing)
 	local gamepad = rawget(_G, "GamepadMode")
 	local controls = type(gamepad) == "table" and gamepad.FrameControlsManager
 	remember(_G, "SmartNavigation_MarkFrameFocusable")
 	remember(controls, "FrameShown")
+	-- the calls SmartNavigation's SecureHelper:WrapFunction wraps (S: FrameControlsManager.lua,
+	-- SmartNavigation.lua), and MarkFrame* (M, game-code-rules.md)
 	for _, k in ipairs({ "FrameShown", "FrameHidden", "HandlePopupShown", "HandlePopupHide" }) do
-		refuse(controls, k, restricted, failed)
+		secureHelper(controls, k)
 	end
 	for _, k in ipairs({ "OnDropDownShown", "SetRightStickScrollingEnabled", "ShowCursor", "HideCursor",
 		"RemovePanelInfo", "SelectFirstButton", "SelectTopLeftButton", "SetTargetButtonForFrame",
 		"SetScrollFrameForFrame", "SetWrapping", "SetGridHeightCompensation", "SetUseGridNavigation",
 		"HandlePanelOpen", "RefreshButtonGroups" }) do
-		refuse(rawget(_G, "SmartNavigation"), k, restricted, failed)
+		secureHelper(rawget(_G, "SmartNavigation"), k)
 	end
-	refuse(_G, "SmartNavigation_MarkFrameFocusable", restricted, failed)
-	refuse(_G, "SmartNavigation_MarkFrameIgnored", restricted, failed)
+	secureHelper(_G, "SmartNavigation_MarkFrameFocusable")
+	secureHelper(_G, "SmartNavigation_MarkFrameIgnored")
 end
 
 -- The taint audit's view: a global is Blizzard's when it existed before the first addon, and so is
 -- every value in a table those globals reached, as it was then (taint model: "every value
--- remembers who wrote it"); anything else an addon wrote.
-local function arm()
+-- remembers who wrote it"); anything else an addon wrote. Tables the client lists as its own
+-- machinery (`engine`) are no game's and are left out.
+local function arm(engine)
 	local roots, snaps = {}, setmetatable({}, { __mode = "k" })
 	local function snapshot(t)
-		if type(t) ~= "table" or snaps[t] then return end
+		if type(t) ~= "table" or snaps[t] or t == SIM_REFUSED or engine and engine[t] then return end
 		local s = {}
 		snaps[t] = s
 		for k, v in next, t do
@@ -315,6 +347,20 @@ local function arm()
 	for name, v in next, _G do
 		roots[name] = v
 		snapshot(v)
+	end
+	-- the engine's hooksecurefunc sets the hook securely: the entry stays Blizzard's (M: taint model,
+	-- "hooksecurefunc ... the original runs first and stays secure")
+	function SIM_HOOK(t, k, v)
+		rawset(t, k, v)
+		local base = t == _G and roots or snaps[t]
+		if base then base[k] = v end
+	end
+	function refresh(t)
+		local base = snaps[t]
+		if not base then return end
+		-- the entries only: a value it now holds (an addon's frame) keeps its own writer
+		for k in next, base do base[k] = rawget(t, k) end
+		for k, v in next, t do base[k] = v end
 	end
 	function issecurevariable(t, k)
 		if k == nil then t, k = _G, t end
