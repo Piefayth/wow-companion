@@ -30,13 +30,6 @@ fn authorized(msg: &crate::message::Msg) -> bool {
     strip::authorized(msg)
 }
 
-/// The channel's threads (courier and sender) are essential: one that died
-/// would leave nothing reaching the game and a handover waiting on it forever.
-fn essential(name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
-    thread::Builder::new().name(name.into()).spawn(move || { let _essential = crash::Essential; work() })
-        .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
-}
-
 pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     crate::audit::open()?;
     let addons = companion.addons.clone();
@@ -50,7 +43,9 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     if agents {
         if let Err(err) = crate::stream::start(&addons) { eprintln!("stream unavailable: {err}"); }
     }
-    crate::channel::COURIER.start(&addons, writer, authorized, essential)?;
+    // essential: a channel thread that died would leave nothing reaching the
+    // game and a handover waiting on it forever
+    crate::channel::COURIER.start(&addons, writer, authorized, crash::essential)?;
     if !agents { crate::channel::release("usage", crate::channel::Delivery::Wake); }
     // after the stream and the sender, the two carriers it feeds
     if agents && let Err(err) = crate::turn::draft::watch() {
@@ -169,21 +164,54 @@ fn keep_saves(addons: &Path) {
 
 #[cfg(test)]
 mod tests {
-    /// A channel thread that panics ends the process (101), so nothing waits on
-    /// a sender that is gone; the next start finds no clean exit and resumes.
+    use std::{env, fs, path::PathBuf, process::Command, sync::atomic::Ordering, thread, time::{Duration, Instant}};
+    use wow_companion_voice as voice;
+
+    /// Runs test `name` of this binary in a process of its own, ended within
+    /// `deadline`: its exit code.
+    fn alone(name: &str, marker: &PathBuf, deadline: Duration) -> Option<i32> {
+        let mut child = Command::new(env::current_exe().unwrap())
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .env("WC_TEST_MARKER", marker)
+            .spawn().unwrap();
+        let since = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() { return status.code() }
+            if since.elapsed() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{name} still ran after {deadline:?}: the process went on without its thread");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// A channel thread that panics ends the process (`crash::LOST`), so nothing
+    /// waits on a sender that is gone, and the voice loop closes its mic first;
+    /// the next start finds no clean exit and resumes.
     #[test]
-    fn a_panic_on_a_channel_thread_ends_the_process() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "takeover::tests::channel_thread_that_panics", "--ignored"])
-            .status().unwrap();
-        assert_eq!(status.code(), Some(101), "the process went on without its sender");
+    fn a_panic_on_a_channel_thread_closes_the_mic_and_ends_the_process() {
+        let marker = env::temp_dir().join(format!("wc-mic-closed-{}", std::process::id()));
+        let _ = fs::remove_file(&marker);
+        let code = alone("takeover::tests::channel_thread_that_panics", &marker, Duration::from_secs(30));
+        let closed = marker.exists();
+        let _ = fs::remove_file(&marker);
+        assert_eq!(code, Some(crate::crash::LOST));
+        assert!(closed, "the process ended with the voice loop's mic open");
     }
 
     #[test]
     #[ignore]
     fn channel_thread_that_panics() {
-        super::essential("sender", Box::new(|| panic!("a broken step"))).unwrap();
-        // only the thread's end ends this: a sender lost without it would hang here
-        loop { std::thread::park() }
+        let marker = PathBuf::from(env::var_os("WC_TEST_MARKER").unwrap());
+        voice::listen(&[], || crate::crash::essential("sender", Box::new(|| {
+            while !voice::READY.load(Ordering::SeqCst) { thread::sleep(Duration::from_millis(10)) }
+            panic!("a broken step")
+        })), move |event| {
+            if matches!(&event, voice::Event::Log(text) if text == voice::CLOSED) { fs::write(&marker, "")?; }
+            Ok(())
+        }).unwrap();
+        // only the sender's end ends this: a sender lost without it would hang here
+        loop { thread::park() }
     }
 }

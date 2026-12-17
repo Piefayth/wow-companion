@@ -8,9 +8,10 @@
 //! clean exit (a crash) while the game runs, it is started again, at most 3
 //! times in 10 minutes; then the watcher gives up until the game is restarted,
 //! and says so in failures.log and on its icon. Whether it stopped cleanly is
-//! lifecycle's exit record, asked of the companion the watcher last saw holding
-//! the lock (or the one it launched). A restart's hand-over is not a stop (the
-//! next copy holds the lock throughout), and neither is a clean exit.
+//! lifecycle's exit record, asked of the companion the watcher launched or saw
+//! holding the lock, followed through each hand-over to the copy that record
+//! names (`lifecycle::last`). A hand-over is not a stop, and neither is a clean
+//! exit; the copy handed to stopping before it names itself the holder is.
 //!
 //! It also fetches Blizzard's auction data (src/auctions.rs) for as long as it runs,
 //! game open or not: the companion holds the mic, so it lives only while the game
@@ -180,7 +181,9 @@ fn watch(choices: mpsc::Receiver<Choice>) {
             relaunches.clear();
         }
         if running {
-            // the holder named while its process lives (a starting one may not have named itself yet)
+            // the copy a hand-over named; else the holder named while its process
+            // lives (one started by hand)
+            watched = watched.map(lifecycle::last);
             if let Some(holder) = lifecycle::holder().filter(|holder| holder.open().is_some()) {
                 watched = Some(holder);
             }
@@ -201,7 +204,7 @@ fn watch(choices: mpsc::Receiver<Choice>) {
         if was_running {
             // it was running and is not: how did it end?
             was_running = false;
-            match watched.take().and_then(lifecycle::exit_of) {
+            match watched.take().map(lifecycle::last).and_then(lifecycle::exit_of) {
                 Some(reason) if reason == "stopped" => quiet = true,
                 Some(_) => {}
                 None if game => relaunch(&mut relaunches, &mut gave_up),

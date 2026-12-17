@@ -65,13 +65,40 @@ pub static MIC_GONE: AtomicBool = AtomicBool::new(false);
 /// been handed on yet: a restart waits for none.
 pub static PENDING: AtomicUsize = AtomicUsize::new(0);
 
-/// Set when the companion winds down (an exit, or a restart once the next copy
-/// listens): the voice loop closes the mic properly and returns. Abandoning a
-/// live hands-free stream (a killed process, an exit that skips destructors) is
-/// the likeliest way to wedge the link.
+/// Set by `close`: the voice loop closes the mic properly and returns.
 pub static SHUTDOWN: AtomicBool = AtomicBool::new(false);
-/// Set once the mic is closed after SHUTDOWN.
-pub static STOPPED: AtomicBool = AtomicBool::new(false);
+/// What the voice loop logs once it has closed the mic for `close`.
+pub const CLOSED: &str = "voice loop stopped, microphone closed";
+/// The thread inside `listen`, while one is: it holds the mic.
+static LISTENER: Mutex<Option<thread::ThreadId>> = Mutex::new(None);
+/// How long `close` waits for the voice loop to close the mic.
+const CLOSE_WAIT: Duration = Duration::from_secs(3);
+
+/// Clears `LISTENER` as `listen` ends, by return or unwind, after its mic is dropped.
+struct Listening;
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        *LISTENER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
+/// Close the mic before the process ends: the voice loop drops it and leaves
+/// `listen`, waited for up to `CLOSE_WAIT`. Abandoning a live hands-free stream
+/// (a killed process, an exit that skips the voice loop's destructors) is the
+/// likeliest way to wedge the link, so every exit comes through here. On the
+/// voice loop's own thread there is no wait: it drops its mic as it returns or
+/// unwinds.
+pub fn close() {
+    SHUTDOWN.store(true, Ordering::SeqCst);
+    let me = thread::current().id();
+    let asked = Instant::now();
+    while LISTENER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some_and(|listener| listener != me)
+        && asked.elapsed() < CLOSE_WAIT
+    {
+        thread::sleep(Duration::from_millis(20));
+    }
+}
 /// Set by the companion when something could not reach the game (every slot
 /// spent): the voice loop answers with three quick pulses, which need no slot.
 pub static ALERT: AtomicBool = AtomicBool::new(false);
@@ -384,6 +411,9 @@ pub fn listen(
     take_over: impl FnOnce() -> io::Result<()>,
     mut heard: impl FnMut(Event) -> io::Result<()>,
 ) -> io::Result<()> {
+    // declared before the mic, so it is cleared after the mic is dropped
+    *LISTENER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(thread::current().id());
+    let _listening = Listening;
     let mut options = options.to_vec();
     // the pad: `pad=vid:pid` or `pad=xinput`, picked in the setup window; none
     // for a keyboard and mouse
@@ -499,7 +529,7 @@ pub fn listen(
             end_press(&mut heard);
             // close the mic properly: an abandoned stream can wedge the link
             drop(microphone.take());
-            STOPPED.store(true, Ordering::SeqCst);
+            let _ = heard(Event::Log(CLOSED.into()));
             return Ok(None);
         }
         // settings changed on the game's page, taken between presses

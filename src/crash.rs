@@ -6,13 +6,16 @@
 //! - The request guard ends the job while unwinding, after the ledger
 //!   lock has been released and before another request owns the conversation.
 //! - A panic on an essential thread (`Essential`: the voice loop, the channel's
-//!   courier and sender) ends the process. Takeover resumes published rounds
-//!   and queued work and explains any launch that never published.
-//! - Elsewhere the panic is caught: the companion goes on, and crash.log keeps
-//!   the diagnostic. crash.log holds panics only; whether the companion stopped
-//!   is lifecycle's exit record (src/lifecycle.rs), never this log.
-//! - At a start, a companion before it that stopped unexpectedly is said once
-//!   in the window, pointing to crash.log when it holds that companion's panic.
+//!   courier and sender, the lifecycle watch) ends the process (`LOST`), the mic
+//!   closed first (`logfile::exit`). Takeover resumes published rounds and
+//!   queued work and explains any launch that never published.
+//! - Elsewhere only the panicking thread ends: nothing catches it, the
+//!   companion goes on without it, and crash.log keeps the diagnostic. crash.log
+//!   holds panics only; whether the companion stopped is lifecycle's exit record
+//!   (src/lifecycle.rs), never this log.
+//! - At a start, each companion before it that stopped unexpectedly and was not
+//!   yet said is said once in the window, pointing to crash.log when it holds
+//!   that companion's panic.
 
 use std::{fs, io, path::{Path, PathBuf}, thread};
 use crate::{channel::post, ledger, lifecycle::{self, Instance}, logfile};
@@ -68,6 +71,11 @@ pub(crate) fn install() {
     }));
 }
 
+/// The exit code of a process an essential thread's panic ended: its own, so
+/// it is told from an error (1), a usage error or a refusal (2) and a failed
+/// test (libtest's 101).
+pub(crate) const LOST: i32 = 3;
+
 /// While this lives, a panic on this thread ends the process: the thread is
 /// one the companion cannot go on without. The exit is not clean, so the next
 /// start says it (lifecycle's exit record) and takeover resumes what it left.
@@ -76,17 +84,29 @@ pub(crate) struct Essential;
 impl Drop for Essential {
     fn drop(&mut self) {
         if thread::panicking() {
-            logfile::exit(101);
+            logfile::exit(LOST);
         }
     }
 }
 
-/// At a start: the companion before this one, when it stopped unexpectedly,
-/// said once (a line of the main conversation: kept by the ledger, so it
-/// reaches the window even with the game closed).
+/// A thread the companion cannot go on without, named `name`.
+pub(crate) fn essential(name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+    thread::Builder::new().name(name.into()).spawn(move || { let _essential = Essential; work() })
+        .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
+}
+
+/// At a start: each companion before this one that stopped unexpectedly and
+/// was not said yet, said once (a line of the main conversation: kept by the
+/// ledger, so it reaches the window even with the game closed).
 pub(crate) fn after_start(addons: &Path) {
-    let Some(before) = lifecycle::stopped_unexpectedly() else { return };
-    post(addons, crate::message::Line::new("", "error", &stopped(before, log_path())));
+    let unsaid = lifecycle::unsaid();
+    if unsaid.is_empty() { return }
+    for before in unsaid {
+        post(addons, crate::message::Line::new("", "error", &stopped(before, log_path())));
+    }
+    if let Err(err) = lifecycle::said() {
+        eprintln!("the companions said to have stopped could not be forgotten ({err}): the next start says them again");
+    }
 }
 
 fn stopped(before: Instance, crashes: Option<PathBuf>) -> String {

@@ -964,7 +964,7 @@ fn a_hold_s_step_travels_with_it_and_runs_once_it_is_kept() {
 #[test]
 fn a_panicking_step_ends_its_sender_and_the_next_companion_carries_its_hold() {
     // a step's panic is not caught: it unwinds the sender, whose thread is
-    // essential (src/takeover.rs), so the process ends; the hold it followed is
+    // essential (crash::essential), so the process ends; the hold it followed is
     // already kept, and the next companion's first write carries it
     use Ev::*;
     let mut w = World::default();

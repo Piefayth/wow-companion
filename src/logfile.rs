@@ -95,11 +95,14 @@ pub(crate) fn tee() {
     imp::swap(log);
 }
 
-/// Every exit of a process that may have called `tee`: what it printed is in the log
-/// first. A copier thread reads its pipe on its own time, so an exit straight after a
+/// Every exit of the process, the only `process::exit`: the mic closed first
+/// (`voice::close`: an exit skips other threads' destructors, and an abandoned
+/// hands-free stream can wedge the link), then what it printed is in the log.
+/// A copier thread reads its pipe on its own time, so an exit straight after a
 /// print lost the print's end (a start's error logged as a bare "error: ",
 /// 2026-12-06).
 pub(crate) fn exit(code: i32) -> ! {
+    wow_companion_voice::close();
     crate::audit::close(DRAIN_TIMEOUT);
     imp::drain();
     std::process::exit(code);
@@ -278,6 +281,27 @@ mod tests {
         let mut held = Vec::new();
         assert_eq!(take(&mut held, b"plain"), (b"plain".to_vec(), false));
         assert!(held.is_empty());
+    }
+
+    /// `exit` closes the mic; a process ended anywhere else would skip it.
+    #[test]
+    fn the_process_ends_only_through_exit() {
+        fn sources(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() { sources(&path, found) } else if path.extension().is_some_and(|ext| ext == "rs") { found.push(path) }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        sources(&root, &mut found);
+        let ending = ["process::exit(", "process::abort("];
+        let elsewhere: Vec<_> = found.iter()
+            .filter(|path| !path.ends_with("logfile.rs"))
+            .filter(|path| fs::read_to_string(path).is_ok_and(|text| ending.iter().any(|call| text.contains(call))))
+            .collect();
+        assert!(elsewhere.is_empty(), "the process ends outside logfile::exit in {elsewhere:?}");
+        assert!(!found.is_empty());
     }
 
     #[test]

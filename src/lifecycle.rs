@@ -7,10 +7,13 @@
 //!   pid is another). The one that took the lock last is named in `companion.pid`.
 //! - The exit record owns whether a companion stopped unexpectedly: each clean
 //!   exit names its instance and reason in `exit.txt`: `stop` (a request file),
-//!   the game closing (when the watcher started us), and a restart's hand-over.
+//!   the game closing (when the watcher started us), and a restart's hand-over,
+//!   which names the copy it handed over to (`handover`).
 //!   A companion stopped unexpectedly exactly when `exit.txt` does not name it.
-//!   `hold` asks that of the one it replaces (said at the start, src/crash.rs),
-//!   and the watcher of the one it watched (src/watcher.rs).
+//!   `hold` asks that of the one it replaces and keeps it in `unsaid.txt` until a
+//!   start has said it (src/crash.rs), so a companion that exits before saying it
+//!   leaves it to the next; the watcher asks it of the one it watched, following
+//!   handovers (src/watcher.rs).
 //! - Pause: the tray's "Pause listening" is a file; while it exists the talk
 //!   button does nothing (voice::PAUSED).
 use std::{env, fmt, fs, io, path::{Path, PathBuf}, sync::{atomic::{AtomicUsize, Ordering}, OnceLock}, thread, time::{Duration, Instant}};
@@ -33,6 +36,8 @@ pub(crate) fn pause_file() -> io::Result<PathBuf> {
 
 const HOLDER: &str = "companion.pid";
 const EXIT: &str = "exit.txt";
+const UNSAID: &str = "unsaid.txt";
+const HANDOVER: &str = "handover";
 
 /// One process, named so that a reused pid is another: its pid and when it started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,20 +108,51 @@ fn exited_in(dir: &Path, me: Instance, reason: &str) -> io::Result<()> {
     wow_companion_settings::replace_file(dir.join(EXIT), format!("{me} {reason}"))
 }
 
-/// `me` named as the holder, in place of the one before; that one when it
-/// stopped unexpectedly.
-fn succeed_in(dir: &Path, me: Instance) -> io::Result<Option<Instance>> {
-    let before = holder_in(dir).filter(|before| exit_in(dir, *before).is_none());
-    wow_companion_settings::replace_file(dir.join(HOLDER), me.to_string())?;
-    Ok(before)
+/// The reason a restart's hand-over to `next` exits with.
+pub(crate) fn handover(next: Instance) -> String {
+    format!("{HANDOVER} {next}")
 }
 
-static UNEXPECTED: OnceLock<Option<Instance>> = OnceLock::new();
+/// The companion `watched` became: the copy it handed over to, when its exit
+/// record says so; else itself.
+pub(crate) fn last(watched: Instance) -> Instance {
+    wow_companion_settings::made_dir().ok().map_or(watched, |dir| last_in(&dir, watched))
+}
 
-/// The companion before this one, when it stopped unexpectedly; known once
-/// `hold` has the lock.
-pub(crate) fn stopped_unexpectedly() -> Option<Instance> {
-    UNEXPECTED.get().copied().flatten()
+fn last_in(dir: &Path, watched: Instance) -> Instance {
+    exit_in(dir, watched).and_then(|reason| Instance::parse(reason.strip_prefix(HANDOVER)?)).unwrap_or(watched)
+}
+
+/// `me` named as the holder, in place of the one before; that one kept
+/// unsaid first when it stopped unexpectedly.
+fn succeed_in(dir: &Path, me: Instance) -> io::Result<()> {
+    if let Some(before) = holder_in(dir).filter(|before| exit_in(dir, *before).is_none()) {
+        let mut unsaid = unsaid_in(dir);
+        if !unsaid.contains(&before) {
+            unsaid.push(before);
+            let text: String = unsaid.iter().map(|each| format!("{each}
+")).collect();
+            wow_companion_settings::replace_file(dir.join(UNSAID), text)?;
+        }
+    }
+    wow_companion_settings::replace_file(dir.join(HOLDER), me.to_string())
+}
+
+fn unsaid_in(dir: &Path) -> Vec<Instance> {
+    fs::read_to_string(dir.join(UNSAID)).unwrap_or_default().lines().filter_map(Instance::parse).collect()
+}
+
+/// The companions that stopped unexpectedly and no start has said yet.
+pub(crate) fn unsaid() -> Vec<Instance> {
+    wow_companion_settings::made_dir().map(|dir| unsaid_in(&dir)).unwrap_or_default()
+}
+
+/// What `unsaid` gave has been said.
+pub(crate) fn said() -> io::Result<()> {
+    match fs::remove_file(wow_companion_settings::made_dir()?.join(UNSAID)) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
 }
 
 /// Whether a companion is running (holds or waits for the lock).
@@ -154,8 +190,7 @@ pub(crate) fn hold() -> io::Result<platform::Lock> {
         }
         Ok(())
     })?;
-    let before = succeed_in(&wow_companion_settings::made_dir()?, this()?)?;
-    UNEXPECTED.set(before).map_err(|_| io::Error::other("the lock was taken twice"))?;
+    succeed_in(&wow_companion_settings::made_dir()?, this()?)?;
     Ok(lock)
 }
 
@@ -237,10 +272,12 @@ mod exit_record {
     #[test]
     fn a_clean_exit_is_not_a_stop() {
         let dir = folder("clean");
-        assert_eq!(succeed_in(&dir, A).unwrap(), None, "a first start has no one before it");
-        exited_in(&dir, A, "handover").unwrap();
-        assert_eq!(succeed_in(&dir, B).unwrap(), None);
-        assert_eq!(exit_in(&dir, A).as_deref(), Some("handover"));
+        succeed_in(&dir, A).unwrap();
+        assert!(unsaid_in(&dir).is_empty(), "a first start has no one before it");
+        exited_in(&dir, A, "stopped").unwrap();
+        succeed_in(&dir, B).unwrap();
+        assert!(unsaid_in(&dir).is_empty());
+        assert_eq!(exit_in(&dir, A).as_deref(), Some("stopped"));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -250,8 +287,26 @@ mod exit_record {
     fn a_holder_without_its_exit_stopped_unexpectedly() {
         let dir = folder("unclean");
         succeed_in(&dir, A).unwrap();
-        assert_eq!(succeed_in(&dir, B).unwrap(), Some(A));
+        succeed_in(&dir, B).unwrap();
+        assert_eq!(unsaid_in(&dir), [A]);
         assert_eq!(exit_in(&dir, B), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A start that exits cleanly before saying the stop it found (the game
+    /// closed while it waited for the lock) leaves it to the next start.
+    #[test]
+    fn a_stop_stays_unsaid_until_a_start_says_it() {
+        let dir = folder("unsaid");
+        succeed_in(&dir, A).unwrap();
+        succeed_in(&dir, B).unwrap();
+        exited_in(&dir, B, "game closed").unwrap();
+        let c = Instance { pid: 300, started: 3 };
+        succeed_in(&dir, c).unwrap();
+        assert_eq!(unsaid_in(&dir), [A], "B left A's stop unsaid, and B's own exit was clean");
+        fs::remove_file(dir.join(UNSAID)).unwrap();
+        succeed_in(&dir, Instance { pid: 400, started: 4 }).unwrap();
+        assert_eq!(unsaid_in(&dir), [c], "said once, then only the next stop");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -264,7 +319,23 @@ mod exit_record {
         exited_in(&dir, A, "stopped").unwrap();
         let again = Instance { started: A.started + 1, ..A };
         succeed_in(&dir, again).unwrap();
-        assert_eq!(succeed_in(&dir, B).unwrap(), Some(again));
+        succeed_in(&dir, B).unwrap();
+        assert_eq!(unsaid_in(&dir), [again]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A hand-over names the copy it handed to, so the watcher follows it even
+    /// when that copy stops before naming itself the holder: its stop is a stop.
+    #[test]
+    fn a_handover_names_the_copy_that_follows() {
+        let dir = folder("handover");
+        succeed_in(&dir, A).unwrap();
+        exited_in(&dir, A, &handover(B)).unwrap();
+        assert_eq!(last_in(&dir, A), B);
+        assert_eq!(exit_in(&dir, last_in(&dir, A)), None, "B never exited cleanly");
+        assert_eq!(last_in(&dir, B), B);
+        exited_in(&dir, B, "stopped").unwrap();
+        assert_eq!(last_in(&dir, B), B);
         fs::remove_dir_all(dir).unwrap();
     }
 }
