@@ -251,39 +251,50 @@
             {
               "line": 165,
               "name": "Guardian Gloves",
-              "rank": 165,
+              "spell": 7156
+            }
+          ],
+          "icon": 132939,
+          "quality": 2,
+          "requiredLevel": 33
+        },
+        "forever_crowd": {
+          "crafts": [
+            {
               "spell": 7156,
               "trainers": [
                 {
                   "id": 3007,
                   "kind": "npc",
                   "name": "Una",
-                  "name_tier": "forever_crowd"
+                  "name_tier": "forever_crowd",
+                  "rank": 165
                 },
                 {
                   "id": 4212,
                   "kind": "npc",
                   "name": "Telonis",
-                  "name_tier": "forever_crowd"
+                  "name_tier": "forever_crowd",
+                  "rank": 165
                 },
                 {
                   "id": 11097,
                   "kind": "npc",
                   "name": "Drakk Stonehand",
-                  "name_tier": "baseline_unverified"
+                  "name_tier": "baseline_unverified",
+                  "rank": 165
                 },
                 {
                   "id": 11098,
                   "kind": "npc",
                   "name": "Hahrana Ironhide",
-                  "name_tier": "forever_crowd"
+                  "name_tier": "forever_crowd",
+                  "rank": 165
                 }
               ]
             }
           ],
-          "icon": 132939,
-          "quality": 2,
-          "requiredLevel": 33
+          "source": "EG Link / Forever Drop Tables"
         },
         "id": 5966,
         "kind": "item",
