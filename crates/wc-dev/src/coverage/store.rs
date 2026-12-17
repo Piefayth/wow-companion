@@ -4,7 +4,7 @@
 //! and its deterministic seeds. No timestamps participate.
 //! Linked worktrees may read the main checkout's cache read-only; writes stay local.
 use super::bytecode;
-use crate::{source, verify::suites};
+use crate::{source, suites};
 use anyhow::Result;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};

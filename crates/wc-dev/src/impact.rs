@@ -7,8 +7,7 @@ use crate::{
         store::{self, Digest, SuiteCoverage},
     },
     graph::{Graph, Set, closure, dependents, join},
-    rust, source,
-    verify::{self, suites},
+    rust, source, suites,
 };
 use anyhow::Result;
 use rayon::prelude::*;
@@ -459,7 +458,7 @@ pub fn analyze(index: &Index, files: Set, base: Option<&str>) -> Impact {
         .map(|(d, _)| d.clone())
         .collect();
     let (companion_crates, setup_crates) = crate_graphs();
-    let companion_fallback = verify::companion_suites();
+    let companion_fallback: Set = suites::COMPANION_BINARY.iter().map(|&s| s.to_owned()).collect();
     let ctx = AnalysisContext {
         recorded: &recorded,
         addon_changes: &addon_changes,

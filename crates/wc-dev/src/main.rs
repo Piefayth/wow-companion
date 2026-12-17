@@ -23,6 +23,7 @@ mod rules;
 mod rust;
 mod seams;
 mod source;
+mod suites;
 mod ui;
 mod verify;
 

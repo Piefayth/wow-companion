@@ -1,8 +1,8 @@
 use super::{
     BINARY, CLI, DEV, LINT, Plan, SETUP, SHIPPING, Scratch, State, TESTS, TIMEOUT, TRAVEL, WORKSPACE, command, inputs,
-    plan, plan_from_impact, suites,
+    plan, plan_from_impact,
 };
-use crate::{contain, graph::Set, source};
+use crate::{contain, graph::Set, source, suites};
 use anyhow::{Result, ensure};
 use inputs::{Environment, Inputs};
 use rayon::prelude::*;

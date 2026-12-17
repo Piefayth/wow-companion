@@ -1,14 +1,13 @@
 //! Plan from the complete suite inventory. Prepare shared inputs once, run independent
 //! checks by descending CPU budget, then give each Cargo invocation the machine alone.
 mod inputs;
-pub(crate) mod suites;
 #[cfg(test)]
 mod tests;
 
 use crate::{
     contain::{self, Stats},
     graph::{Set, join},
-    memo, source, ui,
+    memo, source, suites, ui,
 };
 use anyhow::{Context, Result, ensure};
 use inputs::{Environment, Inputs};
@@ -69,37 +68,17 @@ const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked
 const PREPARE: &[(&str, &str)] = &[
     (LINT, DEV),
     (TRAVEL, BINARY),
-    ("test_travel.py", BINARY),
     ("test_travel.py", TRAVEL),
-    ("test_guard.py", BINARY),
-    ("test_fullstack_sim.py", BINARY),
-    ("test_items.py", BINARY),
-    ("test_presence_batch.py", BINARY),
-    ("test_harvest.py", BINARY),
-    ("test_map_overlays.py", BINARY),
-    ("test_profession_spells.py", BINARY),
-    ("test_offline_ui.py", BINARY),
-    ("test_input_latency.py", BINARY),
-    ("test_ui_design.py", BINARY),
-    ("test_window_standalone.py", BINARY),
-    ("test_wowsim.py", BINARY),
-    ("test_wowsim_e2e.py", BINARY),
-    ("test_wowsim_stability.py", BINARY),
-    ("test_wowsim_storyboard.py", BINARY),
-    ("test_wowsim_fidelity.py", BINARY),
-    ("test_wowsim_thirdparty.py", BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
 ];
 
-/// Every Python suite that depends on the compiled `wow-companion.exe` binary (one owner: `PREPARE`).
-pub(crate) fn companion_suites() -> Set {
+fn prepare_edges() -> impl Iterator<Item = (&'static str, &'static str)> {
     PREPARE
         .iter()
-        .filter(|&&(name, prep)| prep == BINARY && name.ends_with(".py"))
-        .map(|&(name, _)| name.to_owned())
-        .collect()
+        .copied()
+        .chain(suites::COMPANION_BINARY.iter().map(|&id| (id, BINARY)))
 }
 
 struct Plan {
@@ -110,11 +89,12 @@ struct Plan {
 }
 
 fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'static str>> {
+    let edges: Vec<_> = prepare_edges().collect();
     let mut needed_preps: Vec<&'static str> = Vec::new();
     let mut changed = true;
     while changed {
         changed = false;
-        for &(id, prep) in PREPARE {
+        for &(id, prep) in &edges {
             let wanted = checks.iter().any(|s| s == id)
                 || cargo.contains(&id)
                 || needed_preps.contains(&id);
@@ -128,7 +108,7 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
     while prepare.len() < needed_preps.len() {
         let next = needed_preps.iter().copied().find(|&p| {
             !prepare.contains(&p)
-                && PREPARE
+                && edges
                     .iter()
                     .filter(|&&(consumer, _)| consumer == p)
                     .all(|&(_, prereq)| !needed_preps.contains(&prereq) || prepare.contains(&prereq))
@@ -143,7 +123,7 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
 
 fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
     let registry = suites::registry(files)?;
-    for &(name, _) in PREPARE {
+    for (name, _) in prepare_edges() {
         ensure!(
             !name.ends_with(".py") || files.iter().any(|s| s == name),
             "missing {name}"
@@ -281,7 +261,7 @@ impl Plan {
     fn schedule(&self, jobs: usize, one: impl Fn(&str) -> State + Sync) -> Result<BTreeMap<&str, State>> {
         let mut results = BTreeMap::new();
         for &name in &self.prepare {
-            if let Some(&(_, prereq)) = PREPARE.iter().find(|&&(consumer, prereq)| {
+            if let Some((_, prereq)) = prepare_edges().find(|&(consumer, prereq)| {
                 consumer == name && matches!(results.get(prereq), Some(State::Fail | State::Blocked))
             }) {
                 println!("blocked {name} by {prereq}");
@@ -290,7 +270,7 @@ impl Plan {
             }
             results.insert(name, one(name));
         }
-        for &(name, prep) in PREPARE {
+        for (name, prep) in prepare_edges() {
             if matches!(results.get(prep), Some(State::Fail | State::Blocked))
                 && (self.checks.iter().any(|s| s == name) || self.cargo.contains(&name))
             {

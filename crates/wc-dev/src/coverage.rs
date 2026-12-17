@@ -6,7 +6,7 @@ mod probes;
 mod report;
 pub(crate) mod store;
 
-use crate::{contain, graph, python, source, verify::suites};
+use crate::{contain, graph, python, source, suites};
 use anyhow::{Result, ensure};
 use rayon::prelude::*;
 use std::{

@@ -73,6 +73,29 @@ pub const PRIVATE: [(&str, &str); 2] = [
     ("test_fieldlap.py", "FieldLap.lua"),
 ];
 
+/// Every Python suite that drives `wow-companion.exe` (one owner for both `verify` preparation
+/// and `impact` static Rust-crate fallback).
+pub const COMPANION_BINARY: &[&str] = &[
+    "test_travel.py",
+    "test_guard.py",
+    "test_fullstack_sim.py",
+    "test_items.py",
+    "test_presence_batch.py",
+    "test_harvest.py",
+    "test_map_overlays.py",
+    "test_profession_spells.py",
+    "test_offline_ui.py",
+    "test_input_latency.py",
+    "test_ui_design.py",
+    "test_window_standalone.py",
+    "test_wowsim.py",
+    "test_wowsim_e2e.py",
+    "test_wowsim_stability.py",
+    "test_wowsim_storyboard.py",
+    "test_wowsim_fidelity.py",
+    "test_wowsim_thirdparty.py",
+];
+
 pub fn budget(id: &str) -> u32 {
     match id {
         "test_checklist_window.py" => 325,
@@ -145,7 +168,7 @@ pub fn registry(files: &[String]) -> Result<Graph> {
             ensure!(group.insert(id.clone()), "duplicate suite {id} in {name}");
         }
     }
-    for name in include_str!("../../../../tools/companion_boot.txt").split_whitespace() {
+    for name in include_str!("../../../tools/companion_boot.txt").split_whitespace() {
         let id = format!("{name}.py");
         ensure!(
             owned.insert(id.clone()) && areas.get_mut("agent").unwrap().insert(id.clone()),
