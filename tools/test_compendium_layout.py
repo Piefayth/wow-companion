@@ -318,11 +318,38 @@ for i = 1, 200 do
     if M.pinWarm.specs and M.pinWarm.idx > #M.pinWarm.specs then break end
 end
 assert(M.pinWarm.specs and #M.pinWarm.specs > 0, "expected warmed zone to have pin specs")
-assert(#M.pins == #M.pinWarm.specs, "expected all zone pins prewarmed: " .. #M.pins .. " vs " .. #M.pinWarm.specs)
+local totalPins = #M.pinWarm.specs
+assert(#M.pins == totalPins, "expected all zone pins prewarmed: " .. #M.pins .. " vs " .. totalPins)
 for i = 1, #M.pins do
     assert(not M.pins[i]:IsShown() and not M.shadows[i]:IsShown(), "prewarmed pin " .. i .. " must start hidden")
     assert(M.pinMeta[i] and M.pinMeta[i].laid and M.pinShown[i] == false, "prewarmed pin meta missing")
 end
+-- Interrupt mid-warm by hiding the page: warm must resume and finish on next OnShow without duplicating pins.
+assert(totalPins >= 2, "expected at least 2 zone pins to test mid-warm interruption, got " .. totalPins)
+for i = #M.pins, 1, -1 do M.pins[i], M.shadows[i], M.pinMeta[i] = nil, nil, nil end
+M.pinWarm.warmedFor, M.pinWarm.specs, M.pinWarm.idx = nil, nil, 1
+M.warmPins()
+-- Advance exactly one pin by letting step hit its deadline after the first pin.
+local origStop = debugprofilestop
+local calls = 0
+debugprofilestop = function()
+    calls = calls + 1
+    return calls == 1 and 0 or 1e12
+end
+local doneEarly = M.pinWarm.step(1)
+debugprofilestop = origStop
+assert(not doneEarly and #M.pins == 1, "expected exactly 1 pin before interruption, got " .. #M.pins)
+BOOKPAGE:Hide()
+for i = 1, 10 do TICK(.05, true) end
+assert(#M.pins == 1 and M.pinWarm.warmedFor == nil,
+    "interrupted pin warm should clear warmedFor without creating hidden pins, pins=" .. #M.pins)
+BOOKPAGE:Show()
+for i = 1, 200 do
+    TICK(.05, true)
+    if M.pinWarm.specs and M.pinWarm.idx > #M.pinWarm.specs then break end
+end
+assert(#M.pins == totalPins and M.pinWarm.warmedFor == S.warmedMap,
+    "resumed pin warm did not reach exact pin count: " .. #M.pins .. " vs " .. totalPins)
 InCombatLockdown = origCombat
 """)
     print("Stable map, chart, dock and trail through detail and input changes. Shared specs unchanged.")

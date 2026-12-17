@@ -89,7 +89,13 @@ local pinWarm = Map.pinWarm or { key = "map pins", idx = 1 }
 Map.pinWarm = pinWarm
 pinWarm.combat = false
 pinWarm.step = function(stop)
-	if not (Map.marks and host and host.isPageVisible()) then return true end
+	if not (Map.marks and host and host.isPageVisible() and Store.zoneWarmed()) then
+		pinWarm.warmedFor, pinWarm.specs, pinWarm.idx = nil, nil, 1
+		return true
+	end
+	if pinWarm.warmedFor ~= Store.warmedMap then
+		pinWarm.warmedFor, pinWarm.specs, pinWarm.idx = Store.warmedMap, nil, 1
+	end
 	if not pinWarm.specs then
 		local have = {}
 		for i = 1, #pins do
