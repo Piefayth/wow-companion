@@ -211,12 +211,12 @@ frame()
 WC.Background(log("later"))
 frame()
 assert(steps[7] == "later")
--- WC.Scheduled reflects both membership and runner wake state; WC.Schedule wakes a hidden runner.
+-- WC.Scheduled reflects queue membership and tier; unscheduling clears it until re-scheduled.
 local probe = {key="probe", step=function() return true end}
 assert(not WC.Scheduled(probe))
 WC.Schedule(probe, 2)
-assert(WC.Scheduled(probe) and WC.Scheduled(probe, 2) and not WC.Scheduled(probe, 0))
-RUNNER:Hide()
+assert(RUNNER.shown and WC.Scheduled(probe) and WC.Scheduled(probe, 2) and not WC.Scheduled(probe, 0))
+WC.Schedule(probe, nil)
 assert(not WC.Scheduled(probe, 2))
 WC.Schedule(probe, 2)
 assert(RUNNER.shown and WC.Scheduled(probe, 2))
@@ -429,6 +429,24 @@ def reload_hold_and_mouse():
             assert(not f:IsEventRegistered("GLOBAL_MOUSE_DOWN") and not f:IsEventRegistered("GLOBAL_MOUSE_UP"),
                 "stale global mouse listener remained registered after release")
         end
+        -- A button release whose press already acted and queued background work must not yield that work.
+        local ran = 0
+        WIN.pages.Chat.pad.crossDown = function()
+            WC.Background(function() ran = ran + 1; return true end)
+        end
+        WCWinCross:GetScript("PreClick")(WCWinCross, "LeftButton", true)
+        WCWinCross:GetScript("PreClick")(WCWinCross, "LeftButton", false)
+        bgK.runner.scripts.OnUpdate(bgK.runner, 0.016)
+        assert(ran == 1, "dead Cross release yielded work newly scheduled by Cross down (ran=" .. ran .. ")")
+        WIN.pages.Chat.pad.crossDown = nil
+        WIN.pages.Chat.pad.move = function()
+            WC.Background(function() ran = ran + 1; return true end)
+        end
+        WCWinDown:GetScript("OnClick")(WCWinDown, "LeftButton", true)
+        WCWinDown:GetScript("OnClick")(WCWinDown, "LeftButton", false)
+        bgK.runner.scripts.OnUpdate(bgK.runner, 0.016)
+        assert(ran == 2, "dead Down release yielded work newly scheduled by Down press (ran=" .. ran .. ")")
+        WIN.pages.Chat.pad.move = nil
     """)
 
 
@@ -535,15 +553,15 @@ def reload_bookstore_and_ownership():
             Store.wakeViewport()
             assert(scheduledCalls == 2 and pendingCalls == 1,
                 "scheduled viewport must short-circuit via WC.Scheduled (calls=" .. scheduledCalls .. ", pending=" .. pendingCalls .. ")")
-            -- Hide the runner while the node still holds a queue link: WC.Scheduled returns false,
-            -- so wakeViewport must re-schedule and wake the runner rather than trusting n.queue alone.
-            runner:Hide()
-            Store.wakeViewport()
-            assert(scheduledCalls == 3 and pendingCalls == 2 and runner:IsShown(),
-                "wakeViewport must rely on WC.Scheduled when runner is hidden")
             runner.scripts.OnUpdate(runner, 0.016)
             assert(workRuns == 1 and fgRuns == 1 and READER.revision == 3,
                 ("viewport job did not service retained reader (work=%d, fg=%d, rev=%d)"):format(workRuns, fgRuns, READER.revision))
+            -- Once completed (unscheduled), wakeViewport re-schedules on new pending work.
+            local beforePending = pendingCalls
+            needWork = true
+            Store.wakeViewport()
+            assert(scheduledCalls == 3 and pendingCalls == beforePending + 1 and runner:IsShown(),
+                "wakeViewport must re-schedule via WC.Scheduled after completion")
             WC.Scheduled = realScheduled
         end
     """)

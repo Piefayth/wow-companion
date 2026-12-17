@@ -327,23 +327,25 @@ voice:On("TALK_UP", function() talkHeld = false end)
 -- In combat lockdown only the secure handler consumes either edge of the press.
 local function shoulderClick(key, dir)
 	return function(_, _, down)
-		WC.Input()
 		if InCombatLockdown() then return end
 		local w = WC.WindowStore.Built()
 		if down then
 			if not focusedRoot(w) then return end
+			WC.Input()
 			K.held, K.spoiled = key, talkHeld or othersDown(key)
 		elseif K.held == key then
 			local tap = not K.spoiled and not othersDown(key)
 			K.held = nil
-			if tap and focusedRoot(w) then w.StepTab(dir) end
+			if tap and focusedRoot(w) then
+				WC.Input()
+				w.StepTab(dir)
+			end
 		end
 	end
 end
 
 local function dirHandler(dx, dy)
 	return function(_, _, down)
-		WC.Input()
 		local w = WC.WindowStore.Built()
 		local root = focusedRoot(w)
 		if not root then
@@ -358,6 +360,7 @@ local function dirHandler(dx, dy)
 			repeats()
 			return
 		end
+		WC.Input()
 		if WC.Drawer and WC.Drawer.Open() then
 			if dy ~= 0 then WC.Drawer.Step(dy)
 			elseif dx ~= 0 then WC.Drawer.Close() end
@@ -444,11 +447,11 @@ WC.AfterCombat(function()
 	dirLeftBtn = secureClickBtn("WCWinLeft", "both", dirHandler(-1, 0))
 	dirRightBtn = secureClickBtn("WCWinRight", "both", dirHandler(1, 0))
 	backBtn = secureClickBtn("WCWinBack", "down", function(_, _, down)
-		WC.Input()
 		if not down then return end
 		local w = WC.WindowStore.Built()
 		local root = focusedRoot(w)
 		if not root then return end
+		WC.Input()
 		if WC.Drawer and WC.Drawer.Open() then return WC.Drawer.Back() end
 		local _, pad = page(w, root)
 		if pad and pad.circle then return pad.circle() end
@@ -456,23 +459,23 @@ WC.AfterCombat(function()
 		if not WC.InCombat() and not InCombatLockdown() then WC.HidePanel(w) end
 	end)
 	squareBtn = secureClickBtn("WCWinSquare", "both", function(_, _, down)
-		WC.Input()
 		local w = WC.WindowStore.Built()
 		local root = focusedRoot(w)
 		if not root then return clearHeld(false, w) end
 		local menu = WC.Drawer and WC.Drawer.Open()
 		local _, pad = page(w, root)
 		if not menu and pad and pad.squarePress then
+			WC.Input()
 			return pad.squarePress(down)
 		end
 		local _, tpad = tabPage(w)
 		if tpad and tpad.cancelHold then tpad.cancelHold() end
 		if not down then return end
+		WC.Input()
 		if menu then return WC.Drawer.Close() end
 		if pad and pad.square then pad.square() end
 	end)
 	triBtn = secureClickBtn("WCWinTriangle", "down", function(_, _, down)
-		WC.Input()
 		if not down then return end
 		local w = WC.WindowStore.Built()
 		local tframe, tpad
@@ -482,6 +485,7 @@ WC.AfterCombat(function()
 		end
 		local root = focusedRoot(w)
 		if not root then return end
+		WC.Input()
 		if WC.Drawer and WC.Drawer.Open() then return WC.Drawer.Close() end
 		local anchor, pad = tframe, tpad
 		if root ~= w then anchor, pad = page(w, root) end
@@ -505,7 +509,6 @@ WC.AfterCombat(function()
 	b:SetAttribute("useOnKeyDown", false)
 	b:RegisterForClicks("AnyDown", "AnyUp")
 	b:SetScript("PreClick", function(self, _, down)
-		WC.Input()
 		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
 		K.pendingPress = nil
 		local w = WC.WindowStore.Built()
@@ -522,6 +525,7 @@ WC.AfterCombat(function()
 			owner, crossDown, crossUp = pad, pad and pad.crossDown, pad and pad.crossUp
 		end
 		if down then
+			WC.Input()
 			K.armed = nil
 			if crossDown and crossDown() == "armed" then
 				K.armed = owner
@@ -534,6 +538,7 @@ WC.AfterCombat(function()
 			if type(was) == "table" and was.cancelHold then was.cancelHold() end
 			return
 		end
+		WC.Input()
 		local res = crossUp()
 		if type(res) ~= "table" then return end
 		after = res.after

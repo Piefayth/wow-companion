@@ -41,11 +41,12 @@ local function current(t)
 end
 for i, box in ipairs({ K.line, K.area }) do
 	box:SetScript("OnTextChanged", function(self, userInput)
+		local t = K.typing
+		if not (t and t.box == self and self:IsShown()) then return end
 		if userInput then WC.Input() end
-		if not (self:IsShown() and K.typing and K.typing.box == self) then return end
-		if not current(K.typing) then return letGo() end
-		K.typing.change((self:GetText() or ""):match("^%s*(.-)%s*$"))
-		K.typing.tool:Later()
+		if not current(t) then return letGo() end
+		t.change((self:GetText() or ""):match("^%s*(.-)%s*$"))
+		t.tool:Later()
 	end)
 	box:SetScript("OnEscapePressed", WC.InputHandler(function(self) if K.typing and K.typing.box == self then letGo() end end))
 	WC.KeptHook(K, "focusLost" .. i, box, "OnEditFocusLost", function(self) if K.typing and K.typing.box == self then letGo() end end)
