@@ -324,12 +324,12 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
 fn run() -> Result<bool> {
     use clap::Parser;
     let cmd = Command::parse();
-    // Windows charges every descendant to its ancestors. Each build or verification
-    // owns its aggregate budget, including when several share an orch supervisor.
-    job::join(match cmd {
-        Command::Orch(_) => None,
-        _ => Some(job::TOTAL),
-    })?;
+    // Orchestrator control-plane processes skip the kill-on-close job wrapper so `stack.rs`
+    // can hot-reload `loop` on rebuild without killing in-flight slot worker / merge-queue
+    // child processes (every `verify`/`cargo`/`bootstrap` child still creates its own 8 GiB job).
+    if !matches!(cmd, Command::Orch(_)) {
+        job::join(Some(job::TOTAL))?;
+    }
     if !matches!(
         cmd,
         Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::WorkClock | Command::Orch(_)

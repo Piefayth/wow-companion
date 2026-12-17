@@ -13,7 +13,13 @@ pub mod state;
 pub mod worker;
 
 use anyhow::{Result, bail};
-use std::{collections::BTreeMap, path::PathBuf, thread, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    thread,
+    time::Duration,
+};
 
 #[derive(clap::Args)]
 pub struct Orch {
@@ -244,7 +250,19 @@ pub fn execute(cmd: Orch) -> Result<bool> {
                     }
                 }
             };
-            let result = worker::run_task(&store, &repo_root, &exe, &slot, &target_id)?;
+            let result = match worker::run_task(&store, &repo_root, &exe, &slot, &target_id) {
+                Ok(res) => res,
+                Err(e) => {
+                    eprintln!("[orch] {target_id} error: {e:#}");
+                    let _ = worker::clear_slot(&store, &slot);
+                    let _ = store.append_feed(&target_id, "error", format!("Runner error: {e:#}"));
+                    let _ = store.update_task(&target_id, |t| {
+                        t.status = "blocked_on_decision".into();
+                        t.decision_prompt = Some(format!("Runner error: {e:#}"));
+                    });
+                    return Err(e);
+                }
+            };
             println!("{target_id}: {result}");
             if !no_merge && result.starts_with("ready:") {
                 let rep = merge_queue::run(&store, &repo_root, &exe, !no_push)?;
@@ -372,9 +390,24 @@ pub fn execute(cmd: Orch) -> Result<bool> {
 
 /// True multi-slot coordinator (`slot-1..=max_wip`) with lane exclusion, P0-first priority +
 /// disjoint P1 backfill, and batched `merge-queue`.
+fn spawn_detached(exe: &std::path::Path, args: &[String]) -> Result<Child> {
+    let mut cmd = Command::new(exe);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    Ok(cmd.spawn()?)
+}
+
 fn run_loop(
     store: &state::Store,
-    repo_root: &std::path::Path,
+    _repo_root: &std::path::Path,
     wc_dev_exe: &std::path::Path,
     do_merge: bool,
     push: bool,
@@ -384,30 +417,40 @@ fn run_loop(
         bail!("policy.max_wip must be >= 1");
     }
     let _ = store.reap_dead_slots();
-    let mut handles: BTreeMap<String, (String, thread::JoinHandle<()>)> = BTreeMap::new();
-    let mut merge_handle: Option<thread::JoinHandle<()>> = None;
+    // Each slot and merge-queue runs in its own independent child process so `stack.rs` can
+    // hot-reload `loop` on rebuild without interrupting any in-flight worker or verify run.
+    let mut children: BTreeMap<String, (String, Child)> = BTreeMap::new();
+    let mut merge_child: Option<Child> = None;
 
     loop {
-        // Reap finished worker threads.
-        let finished_slots: Vec<String> = handles
-            .iter()
-            .filter(|(_, (_, h))| h.is_finished())
-            .map(|(s, _)| s.clone())
+        let finished_slots: Vec<String> = children
+            .iter_mut()
+            .filter_map(|(s, (_, ch))| match ch.try_wait() {
+                Ok(Some(_)) | Err(_) => Some(s.clone()),
+                Ok(None) => None,
+            })
             .collect();
         for s in finished_slots {
-            if let Some((id, h)) = handles.remove(&s) {
-                let _ = h.join();
+            if let Some((id, _)) = children.remove(&s) {
                 println!("[orch] {s} finished {id}");
             }
         }
-        if merge_handle.as_ref().is_some_and(|h| h.is_finished())
-            && let Some(h) = merge_handle.take()
+        if let Some(ch) = merge_child.as_mut()
+            && !matches!(ch.try_wait(), Ok(None))
         {
-            let _ = h.join();
+            merge_child = None;
         }
 
-        let q = store.load_queue()?;
-        let rt = store.load_runtime()?;
+        let mut q = store.load_queue()?;
+        let mut rt = store.load_runtime()?;
+        // Self-heal any dead inherited slot runner or dead merge-queue (e.g. after a loop hot-reload).
+        let stale_slot = rt.slots.values().any(|st| st.task_id.is_some() && !st.is_alive());
+        let stale_merge = q.tasks.iter().any(|t| t.status == "merging") && !store.merge_lock_held();
+        if stale_slot || stale_merge {
+            let _ = store.reap_dead_slots();
+            q = store.load_queue()?;
+            rt = store.load_runtime()?;
+        }
         if !rt.paused {
             // Network-bound IMPLEMENT slots launch freely as long as physical RAM/disk stay above
             // safety floors; heavy VERIFY concurrency is bounded independently by VerifyPermit.
@@ -417,7 +460,7 @@ fn run_loop(
             } else {
                 (1..=q.policy.max_wip)
                     .map(|i| format!("slot-{i}"))
-                    .filter(|s| !handles.contains_key(s))
+                    .filter(|s| !children.contains_key(s))
                     .filter(|s| {
                         rt.slots.get(s).is_none_or(|st| {
                             st.task_id.is_none() || (st.phase == "IDLE" && !st.is_alive())
@@ -430,60 +473,82 @@ fn run_loop(
                 let batch = state::pick_launch_batch(&q, &rt, free_slots.len());
                 for (slot_name, task) in free_slots.into_iter().zip(batch.into_iter()) {
                     let task_id = task.id.clone();
-                    // Mark in_progress synchronously before spawning so sibling slots see it immediately.
-                    let _ = store.update_task(&task_id, |t| t.status = "in_progress".into());
-                    let dir = store.root.clone();
-                    let pool_dir = store.pool.clone();
-                    let repo = repo_root.to_path_buf();
-                    let exe = wc_dev_exe.to_path_buf();
-                    let slot_for_thread = slot_name.clone();
-                    let id_for_thread = task_id.clone();
-                    println!("[orch] launching {task_id} on {slot_name}");
-                    let h = thread::spawn(move || {
-                        let Ok(s) = state::Store::open(Some(dir), Some(pool_dir)) else {
-                            return;
-                        };
-                        match worker::run_task(&s, &repo, &exe, &slot_for_thread, &id_for_thread) {
-                            Ok(res) => println!("[orch] {id_for_thread} -> {res}"),
-                            Err(e) => {
-                                eprintln!("[orch] {id_for_thread} error: {e:#}");
-                                let _ = worker::clear_slot(&s, &slot_for_thread);
-                                let _ = s.append_feed(&id_for_thread, "error", format!("Runner error: {e:#}"));
-                                let _ = s.update_task(&id_for_thread, |t| {
-                                    t.status = "blocked_on_decision".into();
-                                    t.decision_prompt = Some(format!("Runner error: {e:#}"));
+                    let args = vec![
+                        "orch".into(),
+                        "--dir".into(),
+                        store.root.to_string_lossy().into_owned(),
+                        "--pool".into(),
+                        store.pool.to_string_lossy().into_owned(),
+                        "run".into(),
+                        "--slot".into(),
+                        slot_name.clone(),
+                        "--task".into(),
+                        task_id.clone(),
+                        "--no-merge".into(),
+                    ];
+                    match spawn_detached(wc_dev_exe, &args) {
+                        Ok(ch) => {
+                            let child_pid = ch.id();
+                            let now = state::now_unix();
+                            let _ = store.update_task(&task_id, |t| t.status = "in_progress".into());
+                            let _ = store.mutate_runtime(|r| {
+                                // Don't clobber if the fast-starting child already called slot_claim.
+                                let already_claimed = r.slots.get(&slot_name).is_some_and(|st| {
+                                    st.task_id.as_deref() == Some(task_id.as_str())
+                                        && st.owner_pid == Some(child_pid)
                                 });
-                            }
+                                if !already_claimed {
+                                    r.slots.insert(
+                                        slot_name.clone(),
+                                        state::SlotState {
+                                            slot: slot_name.clone(),
+                                            task_id: Some(task_id.clone()),
+                                            branch: Some(task.branch_name()),
+                                            phase: "PREPARE".into(),
+                                            worker: Some(task.effective_worker().to_string()),
+                                            pid: None,
+                                            owner_pid: Some(child_pid),
+                                            started_at: now,
+                                            last_activity: now,
+                                            turns: 0,
+                                            tokens: 0,
+                                            ci_round: 0,
+                                            last_line: "Launching worker process".into(),
+                                        },
+                                    );
+                                }
+                            });
+                            println!("[orch] launching {task_id} on {slot_name} (pid={child_pid})");
+                            children.insert(slot_name, (task_id, ch));
                         }
-                    });
-                    handles.insert(slot_name, (task_id, h));
+                        Err(e) => {
+                            eprintln!("[orch] failed to spawn {task_id} on {slot_name}: {e:#}");
+                        }
+                    }
                 }
             }
 
-            if do_merge && merge_handle.is_none() {
+            if do_merge && merge_child.is_none() && !store.merge_lock_held() {
                 let q2 = store.load_queue()?;
                 if q2.tasks.iter().any(|t| t.status == "ready") {
-                    let dir = store.root.clone();
-                    let pool_dir = store.pool.clone();
-                    let repo = repo_root.to_path_buf();
-                    let exe = wc_dev_exe.to_path_buf();
-                    merge_handle = Some(thread::spawn(move || {
-                        let Ok(s) = state::Store::open(Some(dir), Some(pool_dir)) else {
-                            return;
-                        };
-                        match merge_queue::run(&s, &repo, &exe, push) {
-                            Ok(rep) => {
-                                if !rep.merged.is_empty() || !rep.blocked.is_empty() {
-                                    println!(
-                                        "[orch] merge-queue: {} merged, {} blocked",
-                                        rep.merged.len(),
-                                        rep.blocked.len()
-                                    );
-                                }
-                            }
-                            Err(e) => eprintln!("[orch] merge-queue error: {e:#}"),
+                    let mut args = vec![
+                        "orch".into(),
+                        "--dir".into(),
+                        store.root.to_string_lossy().into_owned(),
+                        "--pool".into(),
+                        store.pool.to_string_lossy().into_owned(),
+                        "merge-queue".into(),
+                    ];
+                    if !push {
+                        args.push("--no-push".into());
+                    }
+                    match spawn_detached(wc_dev_exe, &args) {
+                        Ok(ch) => {
+                            println!("[orch] launched merge-queue (pid={})", ch.id());
+                            merge_child = Some(ch);
                         }
-                    }));
+                        Err(e) => eprintln!("[orch] failed to spawn merge-queue: {e:#}"),
+                    }
                 }
             }
         }
