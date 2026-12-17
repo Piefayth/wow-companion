@@ -27,6 +27,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 crc32fast = "1"
 
 [dev-dependencies]
+mlua = { version = "0.11", features = ["lua51", "vendored", "serialize"] }
 toml = "0.8"
 
 # the data strip is read with DXGI Desktop Duplication (src/duplication.rs), the

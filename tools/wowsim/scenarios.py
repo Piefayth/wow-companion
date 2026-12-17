@@ -88,7 +88,7 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
         assert(eid, "Errands.Add failed: " .. tostring(ewhy))
         _SIM_EID = eid
         -- Open a real side panel on main slot (persisted to WowCompanionPanelsDB.panels[""])
-        WC.Link.Run({kind="panel", slot="", rev=1, page=1,
+        WC.Link.Run({kind="panel", slot="", rev=1, page=1, job=0, writer=0, body={
             title = "Orgrimmar Prep",
             lead = "Saved across /reload",
             sections = {
@@ -96,7 +96,7 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
                     { label = "Bags", kind = "count", n = 4 },
                 }},
             },
-        })
+        }})
         -- Persist a setting flag in WowCompanionDB
         WowCompanionDB = WowCompanionDB or {}
         WowCompanionDB._e2eSetting = "warm-verified"
@@ -471,7 +471,7 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
     # Verify companion is heard through real Status.lua heartbeat
     heard = (sim.lua.eval("WC.Link.Unheard()") is None)
 
-    # Stream FSB2 kind=2 live panel onto an IDLE conversation slot (lead=0, attempt=0)
+    # Stream FSB2 kind=2 live panel onto an IDLE conversation slot
     rev1 = sim.link.stream_panel(
         slot="",
         spec={
@@ -489,7 +489,7 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
                 {
                     "kind": "list",
                     "label": "Supplies",
-                    "items": [
+                    "entries": [
                         {"to": "item:8170", "note": "Rugged Leather"},
                     ],
                 },

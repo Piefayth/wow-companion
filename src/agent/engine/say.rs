@@ -1,6 +1,6 @@
 //! Incremental JSON for public tool fields, answer text and validated panel prefixes.
 use super::Progress;
-use crate::{stream::PREVIEW, turn::panel};
+use crate::{stream::PREVIEW, wire::panel};
 use serde_json::{Value, json};
 use std::{collections::HashSet, io};
 
@@ -92,10 +92,10 @@ impl Page {
         let item = serde_json::from_slice(&self.raw)?;
         if !matches!(key, "sections" | "views") {
             self.value[key] = item;
-            return panel::draft(&self.value).map(|_| self.value.clone())
+            return crate::wire::panel_bound(None, Some(&self.value), "panel").map(|_| self.value.clone())
         }
         panel::items(&mut self.value, key)?.push(item);
-        let result = panel::draft(&self.value);
+        let result = crate::wire::panel_bound(None, Some(&self.value), "panel");
         if result.is_err() {
             let list = panel::items(&mut self.value, key)?;
             list.pop();
@@ -352,7 +352,7 @@ mod tests {
             let mut expected = Vec::new();
             for (_, fields) in &parts {
                 page.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
-                expected.push(panel::draft(&page).unwrap());
+                expected.push(page.clone());
             }
             for (start, end) in [
                 (r#"{"panel":"#, r#","say":"ready","steps":[]}"#),
@@ -362,7 +362,7 @@ mod tests {
                 for ((part, _), want) in parts.iter().zip(&expected) {
                     input.push_str(part);
                     let mut snapshots = Vec::new();
-                    Say::snapshot(&input, false, &mut |p| if let Progress::Panel(v) = p { snapshots.push(panel::draft(&v).unwrap()) });
+                    Say::snapshot(&input, false, &mut |p| if let Progress::Panel(v) = p { snapshots.push(v) });
                     assert_eq!(snapshots, std::slice::from_ref(want));
                 }
                 input.push_str(tail);
@@ -371,7 +371,7 @@ mod tests {
                     let mut say = Say::default();
                     let mut panels = Vec::new();
                     for chunk in input.as_bytes().chunks(size) {
-                        say.feed(chunk, &mut |p| if let Progress::Panel(v) = p { panels.push(panel::draft(&v).unwrap()) }).unwrap();
+                        say.feed(chunk, &mut |p| if let Progress::Panel(v) = p { panels.push(v) }).unwrap();
                     }
                     assert!(say.complete());
                     assert_eq!(say.output.text, "ready");
@@ -382,10 +382,24 @@ mod tests {
     }
 
     #[test]
+    fn prefixes_reserve_the_largest_envelope() {
+        use crate::wire::{PANEL, UINT, panel};
+        let slot = wow_companion_voice::Slot::conversations().max_by_key(|s| s.key().len()).unwrap();
+        let page = |n| json!({"to":"item:1","title":"x".repeat(n)});
+        let room = PANEL - panel(slot.key(), UINT, UINT, UINT, UINT, &page(0)).unwrap().1.len();
+        for n in [room, room + 1] {
+            let input = json!({"panel":page(n),"say":"ok"}).to_string();
+            let mut panels = Vec::new();
+            Say::default().parse_answer(input.as_bytes(), |p| panels.push(p)).unwrap();
+            assert_eq!(panels.contains(&page(n)), n == room);
+        }
+    }
+
+    #[test]
     fn bad_tail_and_limits_keep_the_last_good_prefix() {
         let first = r#"{"panel":{"title":"Here","sections":[{"kind":"map","map":1}"#;
         let want = json!({"title":"Here","sections":[{"kind":"map","map":1}]});
-        for extra in [" ".repeat(panel::INPUT_LIMIT), format!(r#",{{"kind":"page","to":"{}"}}"#, "x".repeat(crate::stream::PANEL))] {
+        for extra in [" ".repeat(panel::INPUT_LIMIT), format!(r#",{{"kind":"page","to":"{}"}}"#, "x".repeat(crate::wire::PANEL))] {
             let input = format!(r#"{first}{extra},{{"kind":"map","map":2}}]}},"say":"ok"}}"#);
             let mut panels = Vec::new();
             let mut say = Say::default();

@@ -128,7 +128,8 @@ The PC side:
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/conversation.rs`: each engine and slot's saved thread, prompt stamps, notes age, static engine catalog and per-conversation CLI/model/effort selection
-- `src/turn.rs`: live turn identity (`live_turn`), chat drafts and each conversation's panel file with its watcher (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
+- `src/turn.rs`: live turn identity (`live_turn`), chat drafts and each conversation's panel file with its watcher (`src/turn/draft.rs`), and follow-up pickup (`src/turn/followups.rs`)
+- `src/wire.rs` owns the message catalog and value codec, including the panel grammar in `src/wire/panel.rs`. Run `catalog_is_current` with `WC_WRITE_CATALOG=1` to regenerate Link's `Catalog.lua`.
 - `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
 - `src/agent/engine/say.rs` streams 16 KiB of Chat and validated panel prefixes on all three CLIs. It also reads selected Claude tool fields for the public labels in `src/agent/describe.rs`.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
@@ -525,7 +526,10 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   messages can leave a numbered write, as can work through an ask whose answer the
   PC has read.
 - **Reception** starts before drawing. Link takes durable lines and jobs at startup
-  and newer held values at every load and slot, before dependent answers. At first
+  and newer held values at every load and slot, before dependent answers.
+  Install the companion and addons together with the game closed (README.md, **Update**).
+  Link checks the Mail version before dispatch. On a mismatch it tracks the bell
+  position, dispatches nothing and gives the update instruction once in chat. At first
   login, Link displays the matching owner, session and count it has read. An unknown
   count needs a valid baseline first. Two strictly increasing counts in separate
   subsequent reads admit the full live backlog once. A jump counts once. One old

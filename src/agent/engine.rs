@@ -194,15 +194,6 @@ pub(super) struct Answer {
     pub(super) context: Option<(u64, u64)>,
 }
 
-/// What the answer leaves the panel as: its `panel`, else its last panel step
-/// (a page, or closed); none when it says nothing of the panel.
-fn final_panel(answer: &Value) -> Option<Option<Value>> {
-    if !answer["panel"].is_null() { return Some(Some(answer["panel"].clone())) }
-    answer["steps"].as_array()?.iter().rev()
-        .find(|step| step.get("kind").and_then(Value::as_str) == Some("panel"))
-        .map(|step| if step.get("close").and_then(Value::as_bool) == Some(true) { None } else { Some(step["panel"].clone()) })
-}
-
 fn read_stream(
     mut reader: Round,
     panel: Option<(draft::PanelStore, draft::Source)>,
@@ -220,15 +211,7 @@ fn read_stream(
     })? else { return Ok(None) };
     let (spoken, thread, context) = match end(reader, ending)? {
         Ended::Answered { answer, thread, context } => {
-            let spoken = super::spoken(&answer)?;
-            // the answer's panel is its turn's last write; an invalid one is
-            // reported (spoken's panel_issues) and leaves the panel as it was
-            if let Some((store, source)) = panel
-                && let Some(page) = final_panel(&answer)
-                && let Err(err) = store.replace(source, page) {
-                eprintln!("the answer's panel was not kept: {err}");
-            }
-            (spoken, thread, context)
+            (super::spoken(&answer, panel)?, thread, context)
         }
         Ended::OutOfSteps { thread, context } => (
             Spoken { followups: None, say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
@@ -453,10 +436,10 @@ pub(super) fn complete(run: &Run, progress: impl FnMut(Progress), leave: impl Fn
         Phase::Thinking { .. } => None,
         Phase::Turn(state) => state.thread.as_deref(),
     };
-    // the answer's end, after every position of its round's output
-    let panel = run.attempt().and_then(|attempt| draft::panel_store(&run.slot).ok().map(|store| {
-        (store, draft::Source::Turn { job: run.job, attempt, at: Some((run.round, u32::MAX)) })
-    }));
+    let panel = run.attempt().map(|attempt| {
+        let source = draft::Source::Turn { job: run.job, attempt, at: Some((run.round, u32::MAX)) };
+        draft::panel_store(&run.slot).map(|store| (store, source))
+    }).transpose()?;
     let answer = read_stream(
         engine.reader(resumed), panel,
         |line| crate::runs::follow(run, leave, line),
@@ -570,6 +553,65 @@ mod tests {
     }
 
     #[test]
+    fn refused_final_panel_preserves_the_reply_and_reaches_the_next_request() {
+        use super::{Ended, Followed, read_stream};
+        use crate::{message::Line, turn::draft::{PanelStore, Source}, wire};
+        use serde_json::json;
+        let dir = crate::stream::fixtures();
+        let store = || PanelStore::in_dir(&dir.0, "l1").unwrap();
+        let page = |n| json!({"to":"item:1","title":"x".repeat(n)});
+        let job = 7;
+        let room = wire::PANEL - wire::panel("l1", wire::UINT, wire::UINT, job, job, &page(0)).unwrap().1.len();
+        let finish = |round, n| {
+            let source = Source::Turn { job, attempt: 1, at: Some((round, u32::MAX)) };
+            let answer = json!({"say":"Ready","steps":[{"kind":"chat","text":"Hello"}],"panel":page(n)});
+            read_stream(super::DEFAULT.reader(Some("t")), Some((store(), source)),
+                |_| Ok(Followed::Ended(Default::default())),
+                |_, _| Ok(Ended::Answered { thread: "t".into(), answer, context: None }), |_| {}).unwrap().unwrap()
+        };
+        assert_eq!(finish(0, room).spoken.inbox.unwrap().kind(), Some("chat"));
+        let before = store().latest().unwrap();
+        assert_eq!(before.body, page(room));
+        let answer = finish(1, room + 1);
+        assert_eq!(answer.thread, "t");
+        assert_eq!(before, store().latest().unwrap());
+        let reply = Line::new("l1", "claude", &answer.spoken.say).steps(answer.spoken.inbox).msg(true);
+
+        let lua = mlua::Lua::new();
+        lua.load(r#"
+            local function noop() end
+            function CreateFrame() return {RegisterEvent=noop, SetScript=noop} end
+            time, date = os.time, os.date
+            local handlers, events, db = {}, {}, {runs={}}
+            WC = {Style={PANEL_PAD=0}, Chords={}, Row={}, Saved=noop, Kept=function() return {} end,
+                RowOwner=noop, RowCross=noop, ChildFrame=CreateFrame, Problem=error,
+                Link={Handle=function(k,f) handlers[k]=f end, Current=function() return "l1" end,
+                    Run=function(step) return pcall(handlers[step.kind],step) end},
+                AgentStore={Get=function(k) return db[k] end, Table=function(k) return db[k] end},
+                Module=function() return {On=function(_,k,f) events[k]=f end} end,
+                Send=function(k,...) if events[k] then events[k](...) end end}
+            WC.Link.Handle("chat",function(step) delivered=step.text end)
+        "#).exec().unwrap();
+        for file in ["WowCompanion_Panels/Panel", "WowCompanion_Agent/Sandbox", "WowCompanion_Agent/Steps", "WowCompanion_Agent/Export"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("addon/{file}.lua"));
+            lua.load(path.as_path()).exec().unwrap();
+        }
+        lua.load(format!("reply = {}", reply.lua())).exec().unwrap();
+        let export: String = lua.load(r#"
+            assert(reply.text == "Ready")
+            assert(WC.Link.Run(reply.andThen))
+            assert(delivered == "Hello")
+            return WowCompanion_ExportText("steps run")
+        "#).eval().unwrap();
+        let mut session = Session::resumed_slot("l1");
+        session.command = Some(crate::runs::Workspace { id: job, dir: dir.0.clone() });
+        let prompt = session.message("next", Some(export), super::DEFAULT.name(), &mut Default::default()).unwrap();
+        assert!(prompt.contains("steps run"));
+        let context = std::fs::read_to_string(session.file("character", "txt").unwrap()).unwrap();
+        assert!(context.contains(&format!("panel: panel exceeds {} wire bytes", wire::PANEL)), "{context}");
+    }
+
+    #[test]
     fn a_turn_s_end_carries_its_last_panel_before_its_reply_is_queued() {
         // review F1: the reply is queued once `complete` returns, so the turn's last
         // panel is in the sender queue ahead of it only if it was carried by then
@@ -581,11 +623,11 @@ mod tests {
         draft::carrier(dir.0.clone(), |_, _, rev, _| HELD.lock().unwrap().push(rev)).unwrap();
         let answer: Value = serde_json::from_str(&format!("{PANEL_FIRST}{PANEL_REST}")).unwrap();
         let source = draft::Source::Turn { job: 7, attempt: 1, at: Some((0, u32::MAX)) };
-        read_stream(super::DEFAULT.reader(Some("t")), Some((draft::PanelStore::in_dir(&dir.0, "l1"), source)), |emit| {
+        read_stream(super::DEFAULT.reader(Some("t")), Some((draft::PanelStore::in_dir(&dir.0, "l1").unwrap(), source)), |emit| {
             emit(Output::Line(&json!({"type":"result","session_id":"t","structured_output":answer}).to_string()));
             Ok(Followed::Ended(Default::default()))
         }, |reader, ending| reader.end(ending, ""), |_| {}).unwrap().unwrap();
-        let written = draft::PanelStore::in_dir(&dir.0, "l1").latest().unwrap();
+        let written = draft::PanelStore::in_dir(&dir.0, "l1").unwrap().latest().unwrap();
         assert_eq!(written.body, answer["panel"]);
         assert_eq!(*HELD.lock().unwrap(), [written.rev], "the answer's panel was not carried before the turn ended");
     }

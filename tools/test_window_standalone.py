@@ -343,7 +343,7 @@ class StandaloneWindowTests(unittest.TestCase):
             assert(win:IsShown())
 
             -- the panel held in the inbox, as the companion carries it (src/turn/draft.rs `carry`)
-            local ok, out = WC.Link.Run({ kind = "panel", slot = "", rev = 1, page = 1,
+            local ok, out = WC.Link.Run({ kind = "panel", slot = "", rev = 1, page = 1, job = 0, writer = 0, body = {
                 title = "Standalone Panel",
                 lead = "Rendered with zero WowCompanion_Agent",
                 sections = {
@@ -352,7 +352,7 @@ class StandaloneWindowTests(unittest.TestCase):
                         { label = "Count", kind = "count", n = 7 },
                     } },
                 },
-            })
+            }})
             assert(ok and out == "panel", "Unexpected result: " .. tostring(out))
             assert(WC.Panel.IsOpen(""), "Panel must be open on default slot")
             assert(WC.Panel.Title("") == "Standalone Panel")

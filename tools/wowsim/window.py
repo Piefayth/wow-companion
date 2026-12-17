@@ -553,7 +553,7 @@ end
 # Panels as the companion carries them: every value numbered by the slot's panel
 # file (src/turn/draft.rs). A slot's turn is a job; its writes share a page, a
 # close ends the page, and the turn's end (PANEL, the inbox's held panel) ends
-# the job. PANEL_STREAM is a revision of a turn still writing, PANEL_OPEN a page.
+# the job. PANEL_STREAM is a revision of a turn still writing.
 PANEL_CARRY = r"""
 PANEL_REV, PANEL_PAGE, PANEL_TURN, PANEL_CLOSED, PANEL_JOB, PANEL_RUNNING = 0, {}, {}, {}, 0, {}
 WC.Panel.SetRunning(function(job) return PANEL_RUNNING[job] or false end)
@@ -570,15 +570,15 @@ function PANEL_NUMBER(slot, spec, ends)
     if ends then PANEL_TURN[slot], PANEL_RUNNING[job] = nil, nil end
     return PANEL_REV, PANEL_PAGE[slot], job
 end
-function PANEL(msg)
-    local slot = msg.slot or ""
-    msg.slot, msg.rev, msg.page, msg.job = slot, PANEL_NUMBER(slot, not msg.close and msg or nil, true)
-    msg.writer = msg.job
-    return WC.Link.Run(msg)
+local function revision(slot, body, ends)
+    local rev, page, job = PANEL_NUMBER(slot, body, ends)
+    return {kind="panel", slot=slot, rev=rev, page=page, job=job, writer=job, body=body}
 end
-function PANEL_STREAM(slot, spec)
-    local rev, page, job = PANEL_NUMBER(slot, spec, false)
-    WC.Send("STREAM_VIEW", { kind = 2, slot = slot, revision = rev, page = page, job = job, writer = job, spec = spec, clear = not spec or nil })
+function PANEL(body, slot)
+    return WC.Link.Run(revision(slot or "", body, true))
+end
+function PANEL_STREAM(slot, body)
+    WC.Send("STREAM_VIEW", revision(slot, body, false))
 end
 -- a new turn: its first write starts a page
 function PANEL_NEW(slot)
@@ -586,12 +586,7 @@ function PANEL_NEW(slot)
     if job then PANEL_RUNNING[job] = nil end
     PANEL_TURN[slot or ""] = nil
 end
-function PANEL_OPEN(spec, slot)
-    local msg = {}
-    for k, v in pairs(spec) do msg[k] = v end
-    msg.kind, msg.slot = "panel", slot or ""
-    return PANEL(msg)
-end
+
 """
 
 

@@ -19,22 +19,10 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import game
 from PIL import ImageFont
 
 from .client import WoWSim
-from .link import LinkBridge
-
-
-
-def find_companion_exe(explicit: Optional[Path] = None) -> Path:
-    """The compiled `wow-companion.exe`: the one named, or game.companion()'s."""
-    if explicit is not None:
-        p = Path(explicit)
-        if not p.is_file():
-            raise FileNotFoundError(f"wow-companion binary not found at {p}")
-        return p
-    return Path(game.companion())
+from .link import LinkBridge, find_companion_exe
 
 
 class RustLinkBridge(LinkBridge):
@@ -151,6 +139,7 @@ class RustFullStackSim:
             raise RuntimeError(f"sim-stream failed to start: {err}")
         ready = json.loads(ready_line)
         join = ready["join"]
+        self.bridge.wire_version = int(join["v"])
         self.bridge.stream_generation = int(join["generation"])
         self.bridge.stream_next_slot = int(join["next_slot"])
         self.bridge.stream_next_seq = int(join["next_seq"])

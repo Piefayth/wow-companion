@@ -1,4 +1,4 @@
-//! FSB2 envelope, version 4 records. Each record fits without compression.
+//! FSB2 envelope. Each record fits without compression.
 
 use flate2::{Compression, write::ZlibEncoder};
 use std::io::{self, Write};
@@ -8,21 +8,12 @@ use std::io::{self, Write};
 pub const CONVERSATIONS: usize = wow_companion_voice::Slot::COUNT;
 pub const CAPACITY: u16 = 8192;
 const PLAIN: usize = 1024;
-pub const WIRE: usize = 1020;
-pub(crate) const DETAIL: usize = 160;
-pub(crate) const PREVIEW: usize = 16 * 1024;
+use crate::wire::{ACTIVE, CAPTION, DETAIL, LABEL, PANEL_CHUNK, PREVIEW, RECORD_COUNT, STEPS, THOUGHT, WIRE};
 const HEADER: usize = 22;
-pub const CHUNK: usize = WIRE - 1 - HEADER - 7;
-// a panel record's tail before its data (`panel_record`)
-const PANEL_TAIL: usize = 3 + 8 + 2;
-pub const PANEL_CHUNK: usize = WIRE - 1 - HEADER - PANEL_TAIL;
-pub const PANEL: usize = 6 * PANEL_CHUNK;
-const CAPTION: usize = 112;
-pub(crate) const THOUGHT: usize = 140;
-pub(crate) const LABEL: usize = 64;
-pub(crate) const STEPS: usize = 8;
-pub(crate) const ACTIVE: u16 = 256;
-const _: () = assert!(1 + HEADER + 13 + DETAIL + CAPTION + THOUGHT + STEPS * (5 + LABEL) <= WIRE);
+pub const CHUNK: usize = WIRE - RECORD_COUNT - HEADER - 7;
+pub const FRAMES: usize = 6;
+const _: () = assert!(crate::wire::PANEL <= FRAMES * PANEL_CHUNK);
+const _: () = assert!(RECORD_COUNT + HEADER + 13 + DETAIL + CAPTION + THOUGHT + STEPS * (5 + LABEL) <= WIRE);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(u8)]
@@ -48,18 +39,18 @@ pub struct Step {
 }
 
 impl Step {
-    // A printable subrecord inside the existing 64-byte label. Older readers
-    // display it verbatim. Only the round-local ordinal leaves the reducer.
+    // The reducer has already normalized both labels.
     fn wire_label(&self) -> std::borrow::Cow<'_, str> {
         let Some(helper) = &self.helper else { return self.label.as_str().into() };
         let prefix = format!("#{} ", helper.id);
         let room = LABEL - prefix.len();
         let role = self.label.replace('·', "-");
+        fn prefix_of(s: &str, bytes: usize) -> &str { &s[..s.floor_char_boundary(bytes.min(s.len()))] }
         if helper.child.is_empty() {
-            return format!("{prefix}{}", clip(&role, room, false).0).into();
+            return format!("{prefix}{}", prefix_of(&role, room)).into();
         }
-        let role = clip(&role, room / 2, false).0;
-        let child = clip(&helper.child, room - role.len() - " · ".len(), false).0;
+        let role = prefix_of(&role, room / 2);
+        let child = prefix_of(&helper.child, room - role.len() - " · ".len());
         format!("{prefix}{role} · {child}").into()
     }
 }
@@ -83,39 +74,6 @@ pub struct View {
     pub detail: String,
     pub preview: String,
     pub caption: String,
-}
-
-pub(crate) fn clip(s: &str, limit: usize, tail: bool) -> (String, bool) {
-    let mut out = String::with_capacity(limit.min(s.len()));
-    let mut chars = s.chars();
-    let mut clipped = false;
-    while let Some(mut c) = if tail {
-        chars.next_back()
-    } else {
-        chars.next()
-    } {
-        if tail && c == '\n' && chars.as_str().ends_with('\r') {
-            chars.next_back();
-        } else if !tail && c == '\r' && chars.as_str().starts_with('\n') {
-            chars.next();
-            c = '\n';
-        } else if c.is_control() && c != '\n' {
-            c = ' ';
-        }
-        if out.len() + c.len_utf8() > limit {
-            clipped = true;
-            break;
-        }
-        out.push(c);
-    }
-    (
-        if tail {
-            out.chars().rev().collect()
-        } else {
-            out
-        },
-        clipped,
-    )
 }
 
 impl View {
@@ -193,24 +151,13 @@ impl View {
     }
 }
 
-/// Slot-owned panel stream record (`kind = 2`). Panels belong to a conversation
-/// slot rather than a running job: the header carries the panel's revision (8
-/// bytes), the job whose page it is (8, 0 for none) and how many revisions back
-/// its page began (4; src/turn/draft.rs `Snapshot`); its tail, the closed flag,
-/// the chunk, the chunks, the job that wrote this revision (8, 0 for none) and
-/// the chunk's length.
+/// The destination and revision identify chunks across publications. Only the
+/// complete value says what to show, including a close.
 pub(crate) fn panel_record(conv: u8, panel: &super::Panel, index: usize) -> Vec<u8> {
     let bytes = &panel.bytes;
-    let mut dst = Vec::with_capacity(HEADER + PANEL_TAIL + PANEL_CHUNK.min(bytes.len()));
-    dst.extend([2, conv]);
-    dst.extend(panel.rev.to_be_bytes());
-    dst.extend(panel.job.to_be_bytes());
-    dst.extend(u32::try_from(panel.rev - panel.page).unwrap_or(u32::MAX).to_be_bytes());
-    let end = ((index + 1) * PANEL_CHUNK).min(bytes.len());
-    let data = &bytes[index * PANEL_CHUNK..end];
-    dst.extend([bytes.is_empty() as u8, index as u8, bytes.len().div_ceil(PANEL_CHUNK).max(1) as u8]);
-    dst.extend(panel.writer.to_be_bytes());
-    dst.extend((data.len() as u16).to_be_bytes());
+    let data = &bytes[index * PANEL_CHUNK..((index + 1) * PANEL_CHUNK).min(bytes.len())];
+    let mut dst = crate::wire::panel_header(2, conv, panel.rev, index as u8,
+        bytes.len().div_ceil(PANEL_CHUNK) as u8, data.len() as u16);
     dst.extend(data);
     dst
 }
@@ -231,7 +178,7 @@ impl Batch {
     }
 
     pub fn frames(self, generation: u32, seq: u16, first: u16) -> io::Result<Vec<Vec<u8>>> {
-        if !(1..=6).contains(&self.0.len()) || generation == 0 || seq == 0
+        if !(1..=FRAMES).contains(&self.0.len()) || generation == 0 || seq == 0
             || first < seq || first > CAPACITY || first + self.0.len() as u16 > CAPACITY + 1 {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -316,6 +263,14 @@ pub fn example(conv: u8) -> View {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn full_panel_part_fills_one_uncompressed_frame() {
+        let panel = crate::stream::Panel { rev: 1, bytes: vec![0; crate::wire::PANEL] };
+        let mut batch = Batch::default();
+        assert!(batch.push(&panel_record(0, &panel, 0), 1));
+        assert_eq!(batch.0[0].len(), WIRE);
+    }
 
     #[test]
     fn short_records_split_at_the_decoder_limit_even_when_bytes_remain() {
@@ -417,7 +372,7 @@ pub(super) mod tests {
         }
         v.preview.push('x');
         assert!(!v.valid());
-        assert_eq!(clip("ab\r\nc\t\0|", DETAIL, true).0, "ab\nc  |");
+        assert_eq!(crate::message::clip("ab\r\nc\t\0|", DETAIL, true).0, "ab\nc  |");
         // Uniform symbols and unique adjacent pairs leave DEFLATE no matches.
         let noise: Vec<_> = (0u16..513)
             .flat_map(|i| [i as u8, (i + 2 * (i / 256)) as u8])

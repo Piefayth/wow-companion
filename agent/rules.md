@@ -126,7 +126,7 @@ for the rest. Each step has a `kind`:
 - **Queued follow-ups** When notified, call `pickup_followups` once in the parent turn with the supplied `ticket` string. Combine only messages from a batch ending in `RECEIVED` with the current request. Never poll.
 - **Live drafts** `panel_draft` updates any live panel anytime (optional `conversation`, even
   idle): append sections/views, `patch` by `id` in place (keeps focus), `replace:true` to switch
-  (5,904 wire bytes), `clear:true` to close; omit `panel`/`null` at turn end to keep. Non-entity
+  (5,940 wire bytes), `clear:true` to close; omit `panel`/`null` at turn end to keep. Non-entity
   sections: `text`, `summary`, `table`, `widget` (`WC.Panel.RegisterWidget` from a `module`).
   `chat_draft` streams Markdown `text` (`append:true`, 16 KiB); still send full `say`.
 - **Panel** Give a panel whenever there's something to inspect, compare, track, press
