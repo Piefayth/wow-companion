@@ -26,6 +26,7 @@ if chunk then
         return loadstring(text, "@" .. path)
     end
 end
+if not emit then return end
 
 -- Snapshot before dispatch. A binding is a possible attempt, including while a
 -- page has to refuse it. Never execute a command or build a menu to find out.

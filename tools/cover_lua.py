@@ -42,6 +42,7 @@ def start():
     addon_dir = os.path.normcase(os.path.abspath(str(REPO / "addon"))) + os.sep
     opened = Counter()
     matched = Counter()
+    pending_compile = Counter()
 
     def audit_open(event, args):
         if event != "open":
@@ -79,10 +80,27 @@ def start():
             cells_handle[0] = handle
         handle.write(row if isinstance(row, bytes) else row.encode())
 
-    def chunk(text, name):
+    use_probes = os.environ.get("WC_COVERAGE_PROBES") != "0"
+
+    def chunk(text, name, *, compiled=False):
         if isinstance(text, str):
             text = text.encode("utf-8", "surrogateescape")
-        if not text or text.startswith(b"\x1bLua"):
+        if not text:
+            return
+        if text.startswith(b"\x1bLua"):
+            # Cached tagged bytecode re-executed across VMs (luagame.execute_file):
+            # pair the first execution with its compile, and count subsequent cached
+            # executions so execute_file's cache-validation reads are not flagged opaque.
+            if not compiled and len(text) >= 20:
+                slen = int.from_bytes(text[12:20], "little")
+                if slen > 1 and 20 + slen <= len(text):
+                    label = os.fsdecode(text[20:20 + slen - 1]).replace("\\", "/").lstrip("@")
+                    label = label.removeprefix("Interface/AddOns/")
+                    key = os.path.normcase(label).replace("\\", "/")
+                    if pending_compile[key] > 0:
+                        pending_compile[key] -= 1
+                    elif key in matched:
+                        matched[key] += 1
             return
         code = text.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         paths = sources.get(hashlib.sha1(code).hexdigest())
@@ -96,7 +114,10 @@ def start():
             if not path:
                 raise ValueError(f"ambiguous unnamed Lua chunk: {paths}")
         rel = path.removeprefix("forced/")
-        matched[os.path.normcase(rel).replace("\\", "/")] += 1
+        key = os.path.normcase(rel).replace("\\", "/")
+        matched[key] += 1
+        if compiled:
+            pending_compile[key] += 1
         # Lua 5.1 dumps store one source string after the 12-byte header.
         # Children inherit it. Keep the caller's name for debug.getinfo readers.
         data = (root / "chunks" / path).read_bytes()
@@ -107,10 +128,10 @@ def start():
 
     class LuaRuntime(base):
         def __init__(self, *args, **kwargs):
-            if "wowsim.storyboard" in sys.modules:
+            if use_probes and "wowsim.storyboard" in sys.modules:
                 observe_storyboard(sys.modules["wowsim.storyboard"])
             self.library = library
-            super().execute(observe, os.fsencode(hook), chunk, emit, name="@cover.lua")
+            super().execute(observe, os.fsencode(hook), chunk, emit if use_probes else None, name="@cover.lua")
             if getattr(base, "_recorded", False):
                 base.__init__(self, *args, **kwargs)
 
@@ -118,7 +139,7 @@ def start():
             return super().execute(chunk(code, kwargs.get("name", "<python>")) or code, *args, **kwargs)
 
         def compile(self, code, **kwargs):
-            return super().compile(chunk(code, kwargs.get("name", "<python>")) or code, **kwargs)
+            return super().compile(chunk(code, kwargs.get("name", "<python>"), compiled=True) or code, **kwargs)
 
     lua51.LuaRuntime = LuaRuntime
     inputs.instrument_children(

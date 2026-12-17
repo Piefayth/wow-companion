@@ -396,6 +396,7 @@ fn prepare_lua_env(root: &Path, player: &Path, python: &Path, with_probes: bool)
 fn run_suite(
     id: &str,
     lua_driving: bool,
+    with_probes: bool,
     traces: &Path,
     root: &Path,
     python: &Path,
@@ -422,7 +423,8 @@ fn run_suite(
         .env("WC_COVERAGE", &dir)
         .env("WC_COVERAGE_ROOT", root)
         .env("WC_COVERAGE_HOOK", hook)
-        .env("WC_COVERAGE_SIZE", prepared.size.to_string());
+        .env("WC_COVERAGE_SIZE", prepared.size.to_string())
+        .env("WC_COVERAGE_PROBES", if with_probes { "1" } else { "0" });
     } else {
         cmd.args([
             "-I",
@@ -434,6 +436,7 @@ fn run_suite(
         .args(suites::seeds(id))
         .env("WC_INPUTS", &inputs_dir)
         .env("WC_TEST_WORKERS", "1")
+        .env("WC_TIMING", "report")
         .stdout(log.try_clone()?)
         .stderr(log);
     if id == "load_all.py" {
@@ -564,6 +567,7 @@ pub fn execute(action: Action) -> Result<bool> {
                     match run_suite(
                         id,
                         *lua_driving,
+                        !record_only,
                         &traces,
                         &work_root,
                         &python,

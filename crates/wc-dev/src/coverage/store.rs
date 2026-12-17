@@ -31,7 +31,7 @@ pub(crate) struct ExecutedFile {
 pub(crate) struct SuiteCoverage {
     /// Suite ID relative to `tools/` (e.g. `test_agent_panel.py`, `nav/test_terrain.py`).
     pub id: String,
-    /// Executed addon Lua files (`addon/.../*.lua`) -> recording hash + executed `(proto, line)` pairs.
+    /// Executed addon Lua files (`addon/*/*.lua`) -> recording hash + executed `(proto, line)` pairs.
     pub executed: BTreeMap<String, ExecutedFile>,
     /// Repo-relative files opened for reading outside pure covered Lua execution
     /// (data files, docs, `.toc` manifests, raw-text or mutated addon `.lua` reads) -> raw bytes BLAKE3.
