@@ -240,7 +240,7 @@ def test_input_owns_the_first_update(addon):
             sim.open(mode, screen, setup)
             sim.s.script("""
                 local turns, firstTurn = {}
-                WC.Background(function() return true end, turns, true)
+                WC.Background(function() return true end, "input", true, nil, turns)
                 C_Timer.After(0, function() firstTurn = turns.input == 1 and not turns.ran end)
                 function InputYielded() return firstTurn and turns.ran == 1 end
             """)

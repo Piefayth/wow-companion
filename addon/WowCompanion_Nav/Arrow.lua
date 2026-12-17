@@ -722,7 +722,7 @@ local function background(a, field, work, urgent)
 	local t = a.trace
 	if t and t.phase ~= "search" then phase(a, field .. " queued") end
 	if t and field == "search" then t.searchFrames = t.searchFrames or {} end
-	WC.Background(job, t and field == "search" and t.searchFrames, urgent, true)
+	WC.Background(job, field, urgent, true, t and field == "search" and t.searchFrames)
 end
 
 local function distance(x, y, p) return math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2) end
@@ -988,7 +988,7 @@ local function restoreCharts(nodes)
 		live=nil
 		return true
 	end
-	if not read() then WC.Background(read) end
+	if not read() then WC.Background(read, "Arrow read") end
 end
 local function observation(a,c,x,y)
 	local at = a.at

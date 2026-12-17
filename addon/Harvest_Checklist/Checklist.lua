@@ -660,7 +660,7 @@ changedSeed = function(map, m, p, was)
 		q.add = q.add or {}
 		q.add[#q.add+1] = {x=top-p.y*m.h/1000, y=left-p.x*m.w/1000, z=p.z, ze=p.ze}
 	end
-	WC.Background(state.runTiles)
+	WC.Background(state.runTiles, "Journal tiles")
 end
 
 -- the walked points on instance map inst, in its world frame: a reach's seeds
@@ -881,7 +881,7 @@ function C.Walk(map)
 	reads[map] = "reading"
 	jobs[#jobs + 1] = job
 	job.queued = debugprofilestop()
-	WC.Background(state.runTiles)
+	WC.Background(state.runTiles, "Journal tiles")
 end
 
 -- Unknown ground stays nil. Only a tile still loading asks for another slice.

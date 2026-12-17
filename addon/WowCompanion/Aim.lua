@@ -79,7 +79,7 @@ local function draw(target,points)
 	pending = target
 	local done,status = direct()
 	if done then return status end
-	WC.Background(direct,nil,true)
+	WC.Background(direct, "Aim", true)
 	return "deferred"
 end
 

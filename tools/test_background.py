@@ -44,12 +44,13 @@ local out = {}
 local good, bad = 0, 0
 local function goodJob(stop) good = good + 1 return good >= 3 end
 local function badJob(stop) bad = bad + 1 error("the shape had no edge") end
-WC.Background(badJob)
+WC.Background(badJob, "shape")
 WC.Background(goodJob)
 local function frame() if RUNNER.shown then RUNNER.update(RUNNER) end end
 frame()
 out.problems = #PROBLEMS
 out.text = PROBLEMS[1] or ""
+assert(out.text:find("(shape)", 1, true))
 out.badRuns = bad
 out.goodAfterBad = good -- the good job ran in the frame the bad one threw
 frame() frame() frame()
@@ -57,7 +58,7 @@ out.badRunsLater = bad
 out.goodDone = good
 out.idle = not RUNNER.shown
 -- its owner adds it again: it runs again
-WC.Background(badJob)
+WC.Background(badJob, "shape")
 frame()
 out.badAgain = bad
 -- a fight runs none
@@ -97,7 +98,7 @@ local function job(stop)
 	return false
 end
 local counts = {}
-WC.Background(job, counts)
+WC.Background(job, "measured", nil, nil, counts)
 FIGHT = true
 frame()
 FIGHT = false
@@ -189,7 +190,7 @@ WC.Schedule({key="t1",step=holdTag("t1")}, 1)
 WC.Schedule({key="t2",step=holdTag("t2")}, 2)
 WC.Schedule({key="t3",step=holdTag("t3")}, 3)
 WC.Background(holdTag("urgent"), nil, true)
-WC.Background(holdTag("ordinary"), holdCounts)
+WC.Background(holdTag("ordinary"), "ordinary", nil, nil, holdCounts)
 frame()
 assert(repeats == 1 and table.concat(holdLog,",") == "draw,t0" and holdCounts.input == 1, table.concat(holdLog,","))
 frame()
@@ -197,7 +198,7 @@ assert(repeats == 2 and #holdLog == 7 and holdCounts.ran == 1, table.concat(hold
 assert(not RUNNER.events.GLOBAL_MOUSE_DOWN and not RUNNER.events.GLOBAL_MOUSE_UP)
 -- Multi-frame background work still finishes during a continuous hold without releasing.
 local turns, multiCounts = 0, {}
-WC.Background(function() turns = turns + 1; return turns >= 5 end, multiCounts)
+WC.Background(function() turns = turns + 1; return turns >= 5 end, "multi", nil, nil, multiCounts)
 for _ = 1, 10 do frame() end
 assert(turns == 5 and multiCounts.ran == 5 and multiCounts.input == 5, tostring(turns))
 assert(not RUNNER.events.GLOBAL_MOUSE_DOWN and not RUNNER.events.GLOBAL_MOUSE_UP)
