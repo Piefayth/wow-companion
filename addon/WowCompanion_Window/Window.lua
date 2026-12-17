@@ -914,7 +914,6 @@ local function toggleWindow(context)
 		local book = context and WC.Use("compendium")
 		local key = book and book.context and book.context()
 		showWindow(frame)
-		if WC.AgentsOff then WC.Pages.ShowTab("Compendium") end
 		if key and WC.Pages.CanOpen("thing", key) then WC.Pages.Open("thing", key) end
 	end
 end

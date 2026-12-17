@@ -294,7 +294,7 @@ def replay(data, last_chunk, before=None):
     lua.execute(sim_places.luagame.ENCODING)
     lua.execute("""
         local function noop() end
-        WC = { Travel = {}, Saved = noop, Slice = noop } -- (no runner: no slice of Background's)
+        WC = { Travel = {}, Slice = noop } -- (no runner: no slice of Background's)
         Harvest.Chunks, Harvest.On = noop, noop
         HarvestChecklist.Game = { CVar = noop, MapInfo = mapInfo, MapSize = mapSize, MapOrigin = mapOrigin }
         Enum = { UIMapType = { Zone = 3 }, CompressionMethod = { Zlib = 1 } }
@@ -302,6 +302,7 @@ def replay(data, last_chunk, before=None):
         debugprofilestop = CPU_MS
         CreateFrame = function() return { SetScript = noop, RegisterEvent = noop } end
     """)
+    lua.execute(sim_places.luagame.SAVED)
     lua.execute((root / "WowCompanion_Travel/Walk.lua").read_bytes())
     game = g.WC.Travel.Game
     game.CanLoad = parts.__contains__

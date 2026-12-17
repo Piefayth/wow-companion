@@ -191,7 +191,13 @@ function Store.visits(e,map)
 end
 Store.loading = Store.loading or { R = {} }
 local L = Store.loading
-local readers = setmetatable({}, {__mode="k"})
+local readers, tasks
+do
+	local kept = WC.Kept("HarvestChecklist/BookStore")
+	kept.readers = kept.readers or setmetatable({}, {__mode="k"})
+	kept.tasks = kept.tasks or {}
+	readers, tasks = kept.readers, kept.tasks
+end
 local current
 -- Synchronous model reads nest. Scheduled reads restore their owner on
 -- each resume, so a suspended model cannot charge the next panel.
@@ -386,6 +392,8 @@ local function retire(j)
 	jobs[j.key] = nil
 	for name in pairs(j.askers) do owners[name].keys[j.key] = nil end
 end
+-- An asker's tier for a job (a nil name: an anonymous demand), then the job run at the best tier wanted,
+-- or cancelled when nothing wants it.
 local function attach(name,j,tier)
 	if name == nil then
 		if tier and (not j.demand or tier < j.demand) then j.demand = tier end
@@ -414,13 +422,7 @@ function Store.asking(name,subject)
 	for key in pairs(o.keys) do
 		local j = jobs[key]
 		o.keys[key], j.askers[name] = nil, nil
-		if not j.demand and next(j.askers) == nil then
-			stats.cancelled = stats.cancelled+1
-			WC.Schedule(j,nil)
-			jobs[key] = nil
-		else
-			attach(nil,j,nil)
-		end
+		attach(nil,j,nil)
 	end
 	if o.hold and o.tier<=1 then for _,b in pairs(o.hold) do pin(b,-1) end end
 	o.hold,o.list,o.wanted,o.products = nil,nil,nil,nil
@@ -646,9 +648,10 @@ function Store.follow(name,tier,list)
 	end
 	for slot in pairs(o.keys) do if not o.wanted[slot] then attach(name,jobs[slot],nil) end end
 end
+-- the places last visited, newest first (made at load: a press never grows Store's own table)
+Store.mru = Store.mru or {}
 function Store.visit(p)
-	local mru = Store.mru or {}
-	Store.mru = mru
+	local mru = Store.mru
 	for i,v in ipairs(mru) do if address(v)==address(p) then table.remove(mru,i) break end end
 	table.insert(mru,1,{key=address(p)})
 	mru[17] = nil
@@ -2397,12 +2400,14 @@ Store.prepare, Store.spent, Store.pace = prepare, spent, pace
 Store.heatOf = heatOf
 do
 	local function task(key,tier,work,interactive)
-		local n = {key=key}
+		local n = tasks[key] or {key=key}
+		tasks[key] = n
 		function n.step(stop)
 			Store.sliceEnd = stop
 			return work(n)
 		end
-		return function()
+		return function(needed)
+			if needed and (WC.Scheduled(n, tier) or not needed()) then return end
 			n.combat = tier==0 or interactive and interactive()
 			if tier>1 and C.ReadPublished()==WC.WorkStats.frames then
 				n.frame=WC.WorkStats.frames
@@ -2437,7 +2442,19 @@ do
 	function Store.search()
 		if FX.eachSearch(searchDue) then return search() end
 	end
-	local foreground = task("viewport",0,function(n)
+	local function hasViewportWork()
+		local w = workLoaders
+		for reader in pairs(readers) do
+			local top = reader.place
+			if reader.foreground and top then
+				for i = 1, #w do
+					if w[i].pending(top, reader) then return true end
+				end
+			end
+		end
+		return false
+	end
+	Store.viewport = task("viewport",0,function()
 		if not visible() then return true end
 		Store.frameNo = WC.WorkStats.frames
 		local w = workLoaders
@@ -2613,10 +2630,12 @@ do
 		return Store.claimsDone or (Store.claims and Store.claims.failed)
 	end,visible)
 	FX.subscribe(Store.search)
+	function Store.wakeViewport()
+		Store.viewport(hasViewportWork)
+	end
 	function Store.wake()
 		local ready = C.Ready()
 		if not ready then C.Read(); claimState(); ready = C.Ready() end
-		if visible() then foreground() end
 		Store.search()
 		currentMap()
 		if FX.searching() and not FX.isNamesDone() then index() end
@@ -2646,6 +2665,7 @@ do
 				Store.dirty("geometry")
 			end
 			resumeSpot()
+			Store.wakeViewport()
 			Store.wake()
 		end)
 	end

@@ -392,6 +392,39 @@ fn poll_inputs(mut sleep: impl FnMut(Duration), mut sample: impl FnMut() -> io::
     Ok(())
 }
 
+/// A restart's new copy says it is ready inside `take_over` (src/lifecycle.rs
+/// `hold`) and the old copy then closes its mic, so the new one's must already be
+/// open or a hands-free headset drops its link between them and the first press
+/// records silence (docs/history.md). `listen`'s `take_over` takes a `MicOpened`,
+/// which only `open_then_take_over` makes, so the order is the type's. No mic
+/// opens for speech none.
+mod handover {
+    use std::io;
+
+    pub struct MicOpened(());
+
+    pub(super) fn open_then_take_over<M>(speech: &str, open: impl FnOnce() -> Option<M>, take_over: impl FnOnce(MicOpened) -> io::Result<()>) -> io::Result<Option<M>> {
+        let mic = if speech == "none" { None } else { open() };
+        take_over(MicOpened(()))?;
+        Ok(mic)
+    }
+
+    #[test]
+    fn the_mic_opens_before_ownership_is_taken() {
+        for (speech, expected) in [("whisper", vec!["mic", "ready"]), ("streaming", vec!["mic", "ready"]), ("none", vec!["ready"])] {
+            let order = std::cell::RefCell::new(Vec::new());
+            let mic = open_then_take_over(speech, || { order.borrow_mut().push("mic"); Some(()) }, |_| {
+                order.borrow_mut().push("ready");
+                Ok(())
+            }).unwrap();
+            assert_eq!(order.into_inner(), expected, "{speech}");
+            assert_eq!(mic.is_some(), speech != "none");
+        }
+    }
+}
+pub use handover::MicOpened;
+use handover::open_then_take_over;
+
 /// Hold the talk button, speak, release; `heard` is told each clip's events.
 /// With speech off (`speech_of`) no engine loads and no mic opens: the loop still
 /// reads the keys (the settings page sets them by pressing, and a change of
@@ -408,7 +441,7 @@ fn poll_inputs(mut sleep: impl FnMut(Duration), mut sample: impl FnMut() -> io::
 /// Each clip's prompt carries the vocabulary as `set_vocabulary` last set it.
 pub fn listen(
     options: &[String],
-    take_over: impl FnOnce() -> io::Result<()>,
+    take_over: impl FnOnce(MicOpened) -> io::Result<()>,
     mut heard: impl FnMut(Event) -> io::Result<()>,
 ) -> io::Result<()> {
     // declared before the mic, so it is cleared after the mic is dropped
@@ -432,7 +465,6 @@ pub fn listen(
         }
         None => None,
     };
-    let mut microphone: Option<Microphone> = None;
     let mut opening: Option<std::sync::mpsc::Receiver<io::Result<Microphone>>> = None;
     // A Bluetooth headset holding HFP for the mic has its A2DP render endpoint
     // switched off, so the cue has to name the hands-free one or it plays into a
@@ -444,7 +476,13 @@ pub fn listen(
 
     // The command service can ask for status as soon as it starts.
     publish(&options);
-    take_over()?;
+    // The mic opens on this thread before this copy takes its service: a mic
+    // that hangs opening holds the handover until it opens (a restart's old
+    // copy keeps serving and gives up at its deadline). The engine loads after.
+    let wanted = requested.as_ref().map_or("none", |(choice, _)| choice.as_str()).to_owned();
+    let mut microphone = open_then_take_over(&wanted, || {
+        Microphone::open(wanted_mic.as_deref()).map_err(|err| eprintln!("microphone: {err}")).ok()
+    }, take_over)?;
     if SHUTDOWN.load(Ordering::SeqCst) { return Ok(()) }
     READY.store(true, Ordering::SeqCst);
     let (mut rumbles, mut beeps) = feedback(&options);
@@ -588,6 +626,8 @@ pub fn listen(
                         Err(TryRecvError::Empty) => loading = Some(load),
                         failure => {
                             if engine.is_none() {
+                                // the mic opened for this engine at the start goes with it
+                                microphone = None;
                                 set_speech(&mut options, "none");
                                 publish(&options);
                             }
@@ -823,9 +863,10 @@ mod slot_tests {
 
     #[test]
     fn startup_keeps_the_configured_choice_visible() {
-        let options = vec!["speech=streaming".to_owned()];
+        // a mic no PC has: the handover's open fails without opening a device
+        let options = vec!["speech=streaming".to_owned(), "mic=wc-test-no-such-mic".to_owned()];
         let mut observed = None;
-        let result = super::listen(&options, || {
+        let result = super::listen(&options, |_| {
             observed = Some(super::running());
             Err(std::io::Error::other("stop before hardware polling"))
         }, |_| unreachable!());

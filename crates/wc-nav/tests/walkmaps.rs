@@ -618,7 +618,7 @@ fn walkmaps_shipped_repack_and_read() {
             continue;
         }
         let lua = places::lua_runtime().unwrap();
-        lua.load("WC = { Travel = {} } function WC.Slice() end InCombatLockdown = function() return false end")
+        lua.load("WC = { Travel = {} } function WC.Slice() end function WC.Saved(_, g) _G[g] = _G[g] or {} end InCombatLockdown = function() return false end")
             .exec()
             .unwrap();
         let walk_src = std::fs::read(addon.join("WowCompanion_Travel/Walk.lua")).unwrap();
@@ -778,7 +778,7 @@ fn walkmaps_shipped_repack_and_read() {
 fn the_edge_rule_has_no_allowance() {
     let root = checkout();
     let lua = places::lua_runtime().unwrap();
-    lua.load("WC = { Travel = {} } function WC.Slice() end InCombatLockdown = function() return false end").exec().unwrap();
+    lua.load("WC = { Travel = {} } function WC.Slice() end function WC.Saved(_, g) _G[g] = _G[g] or {} end InCombatLockdown = function() return false end").exec().unwrap();
     let walk_src = std::fs::read(root.join("addon/WowCompanion_Travel/Walk.lua")).unwrap();
     lua.load(&walk_src).set_name("Walk.lua").exec().unwrap();
     lua.load(

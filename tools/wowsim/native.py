@@ -86,6 +86,12 @@ class Session:
     def script(self, code, name="@session", args=None):
         return self.call("script", code=code, name=name, args=args)
 
+    def snapshot(self, name="default"):
+        return self.call("snapshot", name=name)
+
+    def restore(self, name="default"):
+        return self.call("restore", name=name)
+
     def tick(self, dt=1 / 60, frames=1):
         self.call("tick", dt=dt, frames=frames)
 

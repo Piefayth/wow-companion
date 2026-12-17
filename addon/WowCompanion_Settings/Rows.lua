@@ -37,6 +37,7 @@ local function step(dir)
 	local row = K.current
 	if row and row.rowStep and not WC.InCombat() and not InCombatLockdown() and not WC.Mouse()
 		and row == focused() then
+		WC.Input()
 		row.rowStep(dir)
 	end
 end

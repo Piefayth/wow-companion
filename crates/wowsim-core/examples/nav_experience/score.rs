@@ -1,6 +1,57 @@
-use mlua::{Function, Result, Table};
 use serde_json::{Value, json};
+use std::ffi::CStr;
+use wowsim_core::lua_ffi::{self as ffi, LUA_GLOBALSINDEX, Result, lua_State};
 type Point = (f64, f64);
+
+unsafe fn opt_f64_field(l: *mut lua_State, tbl: i32, key: &CStr) -> Result<Option<f64>> {
+    unsafe {
+        ffi::lua_getfield(l, tbl, key.as_ptr());
+        let val = if ffi::lua_type(l, -1) == ffi::LUA_TNIL {
+            None
+        } else {
+            Some(ffi::arg_f64(l, -1).map_err(ffi::Error)?)
+        };
+        ffi::lua_pop(l, 1);
+        Ok(val)
+    }
+}
+
+unsafe fn opt_str_field(l: *mut lua_State, tbl: i32, key: &CStr) -> Result<Option<String>> {
+    unsafe {
+        ffi::lua_getfield(l, tbl, key.as_ptr());
+        let val = if ffi::lua_type(l, -1) == ffi::LUA_TNIL {
+            None
+        } else {
+            Some(ffi::arg_string(l, -1).map_err(ffi::Error)?)
+        };
+        ffi::lua_pop(l, 1);
+        Ok(val)
+    }
+}
+
+unsafe fn opt_u32_field(l: *mut lua_State, tbl: i32, key: &CStr) -> Result<Option<u32>> {
+    Ok(unsafe { opt_f64_field(l, tbl, key)? }.map(|v| v as u32))
+}
+
+unsafe fn f64_field(l: *mut lua_State, tbl: i32, key: &CStr) -> Result<f64> {
+    unsafe { opt_f64_field(l, tbl, key)? }
+        .ok_or_else(|| ffi::Error(format!("missing number field {key:?}")))
+}
+
+unsafe fn str_field(l: *mut lua_State, tbl: i32, key: &CStr) -> Result<String> {
+    unsafe { opt_str_field(l, tbl, key)? }
+        .ok_or_else(|| ffi::Error(format!("missing string field {key:?}")))
+}
+
+unsafe fn bool_field(l: *mut lua_State, tbl: i32, key: &CStr) -> bool {
+    unsafe {
+        ffi::lua_getfield(l, tbl, key.as_ptr());
+        let v = ffi::lua_toboolean(l, -1) != 0;
+        ffi::lua_pop(l, 1);
+        v
+    }
+}
+
 #[derive(Default)]
 pub struct Frame {
     pub angle: Option<f64>,
@@ -23,28 +74,48 @@ pub struct Frame {
     change: Option<Value>,
 }
 impl Frame {
-    pub fn read(tick: &Function, t: f64, dt: f64, facing: f64, speed: f64) -> Result<Self> {
-        let a: Table = tick.call((t, dt, facing, speed))?;
-        Ok(Self {
-            angle: a.get("angle")?,
-            target: a.get::<Option<f64>>("x")?.zip(a.get("y")?),
-            mode: a.get("mode")?,
-            issue: a.get("issue")?,
-            reason: a.get("reason")?,
-            seq: a.get("seq")?,
-            route: a.get("route")?,
-            quote: a.get("quote")?,
-            change: a.get::<Option<Table>>("change")?.map(|v| json!(v)),
-            left: a.get("left")?,
-            action: a.get("action")?,
-            line: a.get::<Option<f64>>("lx")?.zip(a.get("ly")?),
-            linked: a.get("linked")?,
-            alpha: a.get("alpha")?,
-            arrow: a.get("arrow")?,
-            jobs: a.get("jobs")?,
-            busy: a.get("busy")?,
-            wet: a.get("wet")?,
-        })
+    pub fn read(l: *mut lua_State, t: f64, dt: f64, facing: f64, speed: f64) -> Result<Self> {
+        unsafe {
+            ffi::protect(l, |l| {
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"tick".as_ptr());
+                ffi::lua_pushnumber(l, t);
+                ffi::lua_pushnumber(l, dt);
+                ffi::lua_pushnumber(l, facing);
+                ffi::lua_pushnumber(l, speed);
+                ffi::pcall(l, 4, 1)?;
+                let a = ffi::lua_gettop(l);
+                let change = {
+                    ffi::lua_getfield(l, a, c"change".as_ptr());
+                    let v = if ffi::lua_type(l, -1) == ffi::LUA_TNIL {
+                        None
+                    } else {
+                        Some(ffi::to_json(l, -1)?)
+                    };
+                    ffi::lua_pop(l, 1);
+                    v
+                };
+                Ok(Self {
+                    angle: opt_f64_field(l, a, c"angle")?,
+                    target: opt_f64_field(l, a, c"x")?.zip(opt_f64_field(l, a, c"y")?),
+                    mode: str_field(l, a, c"mode")?,
+                    issue: opt_str_field(l, a, c"issue")?,
+                    reason: opt_str_field(l, a, c"reason")?,
+                    seq: opt_u32_field(l, a, c"seq")?,
+                    route: opt_str_field(l, a, c"route")?,
+                    quote: opt_f64_field(l, a, c"quote")?,
+                    change,
+                    left: opt_f64_field(l, a, c"left")?,
+                    action: opt_str_field(l, a, c"action")?,
+                    line: opt_f64_field(l, a, c"lx")?.zip(opt_f64_field(l, a, c"ly")?),
+                    linked: bool_field(l, a, c"linked"),
+                    alpha: f64_field(l, a, c"alpha")?,
+                    arrow: f64_field(l, a, c"arrow")?,
+                    jobs: f64_field(l, a, c"jobs")?,
+                    busy: bool_field(l, a, c"busy"),
+                    wet: bool_field(l, a, c"wet"),
+                })
+            })
+        }
     }
 }
 

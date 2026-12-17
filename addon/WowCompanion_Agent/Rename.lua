@@ -19,8 +19,9 @@ local function finish(keep)
 	box:Hide()
 	if keep and name ~= WC.Conversations.Label(slot) then WC.Conversations.Rename(slot, name) end
 end
-box:SetScript("OnEnterPressed", function() finish(true) end)
-box:SetScript("OnEscapePressed", function() finish(false) end)
+WC.KeptHook(K, "typed", box, "OnTextChanged", function(_, userInput) if userInput then WC.Input() end end)
+box:SetScript("OnEnterPressed", WC.InputHandler(function() finish(true) end))
+box:SetScript("OnEscapePressed", WC.InputHandler(function() finish(false) end))
 WC.KeptHook(K, "focusLost", box, "OnEditFocusLost", function() finish(false) end)
 box:RegisterEvent("PLAYER_REGEN_DISABLED")
 box:SetScript("OnEvent", function() finish(false) end)

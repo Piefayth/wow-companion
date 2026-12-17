@@ -45,10 +45,9 @@ SecureHandlerWrapScript = SecureHandlerWrapScript or function() end
 """
 
 WALK = r"""
--- Direction repeats have no frame callback while idle.
-local KEYS = assert(WC.Kept("Window/Keys").keys)
+local runner = WC.Kept("Background").runner
 function CROSS_TICK()
-	if KEYS.scripts.OnUpdate then KEYS.scripts.OnUpdate(KEYS, 0.016) end
+	if runner:IsShown() then runner.scripts.OnUpdate(runner, 0.016) end
 	WC.Motion.Step(.016)
 end
 local tick = CROSS_TICK

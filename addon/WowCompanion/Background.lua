@@ -1,5 +1,7 @@
--- The shared deadline covers interactive work, paint, lookahead and background
--- work. Ordinary WC callbacks retain their once-per-frame and combat contracts.
+-- Foreground (the page's draws, K.first, then its work, ready[0]) runs first in every update.
+-- Background (urgent, ready[1..3], jobs) takes the rest: urgent keeps a floor while foreground waits,
+-- the ordinary jobs the slice's last part, and the whole of the update after draws overran one.
+-- Input yields background for at most one update at a time (alternating during continuous input).
 WC.SLICE = 3
 local FRAME_MS, MIN_SLICE = 1000 / 60, 0.5 -- 60 Hz target and minimum job turn
 -- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
@@ -10,23 +12,25 @@ local K = WC.Kept("Background")
 K.urgent, K.jobs, K.queued, K.moves = K.urgent or {turn=1}, K.jobs or {turn=1}, K.queued or {}, K.moves or {}
 K.combat = K.combat or {}
 K.first, K.firstSet = K.first or {}, K.firstSet or {}
--- K.jobsFirst: the draws ran first last time both wanted the frame: the jobs' turn now
+K.ready = K.ready or {[0]={},{},{},{}}
+K.deferred = K.deferred or {}
+-- K.overran: the draws used the last update's whole slice while background waited: this one is background's
 -- While a measured job is queued, count each runner frame once (K.watched, K.counts). Missed turns are
 -- named by the last callback's registration site, not charged the time between frames.
 K.names = K.names or setmetatable({}, { __mode = "k" })
+-- state tracks K.runner's lifecycle: 0 = hidden/idle, 1 = shown (fg/repeat only), 2 = shown + watching global mouse.
+-- Initialized from runner:IsShown() so a second run of this file stays in sync with K.runner.
 if not K.runner then
 	K.runner = CreateFrame("Frame")
 	K.runner:Hide()
 end
-local function problem(fn, err)
-	WC.Problem(("Background work stopped (%s): %s"):format(K.names[fn], tostring(err)))
-end
--- Each resumable product is its own queue link. Relinking never discards
--- a suspended stack. A nil tier parks the product until its input arrives.
-K.ready = K.ready or {[0]={},{},{},{}}
-K.deferred = K.deferred or {}
-K.stats = K.stats or {steps=0,overruns=0,maxMS=0,frames=0,maxAge=0}
-WC.WorkStats = K.stats
+local ready0, ready1, ready2, ready3, deferred = K.ready[0], K.ready[1], K.ready[2], K.ready[3], K.deferred
+local first, firstSet, urgent, jobs = K.first, K.firstSet, K.urgent, K.jobs
+local queued, moves, combat, names = K.queued, K.moves, K.combat, K.names
+local runner = K.runner
+local showRunner, hideRunner = runner.Show, runner.Hide
+local registerEvent, unregisterEvent = runner.RegisterEvent, runner.UnregisterEvent
+local state = runner.IsShown and runner:IsShown() and 1 or 0
 local function unlink(n)
 	local q = n.queue
 	if not q then return end
@@ -39,14 +43,96 @@ local function append(n,q)
 	if q.tail then q.tail.next = n else q.head = n end
 	q.tail = n
 end
+local function restoreDeferred()
+	while deferred.head do
+		local n = deferred.head
+		unlink(n)
+		if n.tier then append(n, K.ready[n.tier]) end
+	end
+end
+local function hasBgWork()
+	return #urgent > 0 or #jobs > 0
+		or ready1.head ~= nil or ready2.head ~= nil or ready3.head ~= nil
+		or deferred.head ~= nil
+end
+local function onInput() K.input = true end
+runner:SetScript("OnEvent", onInput)
+local function watch()
+	if state == 0 then showRunner(runner) end
+	state = 2
+	if registerEvent then
+		registerEvent(runner, "GLOBAL_MOUSE_DOWN")
+		registerEvent(runner, "GLOBAL_MOUSE_UP")
+	end
+end
+local function unwatch()
+	if state == 2 then state = 1 end
+	if unregisterEvent then
+		unregisterEvent(runner, "GLOBAL_MOUSE_DOWN")
+		unregisterEvent(runner, "GLOBAL_MOUSE_UP")
+	end
+end
+restoreDeferred()
+do
+	if hasBgWork() then
+		watch()
+	else
+		unwatch()
+		if (#first > 0 or ready0.head ~= nil or K.repeatInput) and state == 0 then
+			state = 1
+			showRunner(runner)
+		end
+	end
+end
+-- Yield background queues on the next update only while background work is already queued
+-- (never wake an idle runner or delay work newly scheduled by the input itself).
+function WC.Input()
+	if state == 2 then K.input = true end
+end
+function WC.InputHandler(fn)
+	return function(...)
+		WC.Input()
+		return fn(...)
+	end
+end
+-- Only the focused control can repeat. Its predecessor may release later.
+function WC.RepeatInput(fn, held)
+	if held then
+		K.repeatInput = fn
+		if state == 0 then state = 1; showRunner(runner) end
+	elseif K.repeatInput == fn then
+		K.repeatInput = nil
+		if state == 1 and #first == 0 and ready0.head == nil then
+			state = 0
+			hideRunner(runner)
+		end
+	end
+end
+local function problem(fn, err)
+	WC.Problem(("Background work stopped (%s): %s"):format(K.names[fn], tostring(err)))
+end
+-- Each resumable product is its own queue link. Relinking never discards
+-- a suspended stack. A nil tier parks the product until its input arrives.
+K.stats = K.stats or {steps=0,overruns=0,maxMS=0,frames=0,maxAge=0}
+local stats = K.stats
+WC.WorkStats = stats
+function WC.Scheduled(n, tier)
+	if not n or (tier ~= nil and n.tier ~= tier) then return false end
+	return n.running == true or n.queue ~= nil
+end
 function WC.Schedule(n,tier)
 	if n.tier == tier and (n.queue or n.running) then return end
-	unlink(n)
+	if n.queue then unlink(n) end
 	n.tier = tier
 	if tier and not n.running then
-		n.since = K.stats.frames
+		n.since = stats.frames
 		append(n,K.ready[tier])
-		K.runner:Show()
+		if tier > 0 then
+			if state ~= 2 then watch() end
+		elseif state == 0 then
+			state = 1
+			showRunner(runner)
+		end
 	end
 end
 local function run(n,stop)
@@ -72,15 +158,14 @@ local function ready(limit)
 	end
 end
 local function dispatch(stop,limit,fight)
-	local stats = K.stats
 	while true do
 		local n = ready(limit)
-		if not n then return end
+		if not n then break end
 		local start = debugprofilestop()
-		if start >= stop then return end
+		if start >= stop then break end
 		if fight and not n.combat or n.live and stats.live >= 0.25 or n.frame == stats.frames then
 			unlink(n)
-			append(n,K.deferred)
+			append(n,deferred)
 		else
 			-- Reserve the last 0.05 ms of a unit for publication and queue rotation.
 			local quantum = math.min(stop,start+0.2)
@@ -97,6 +182,7 @@ local function dispatch(stop,limit,fight)
 			end
 		end
 	end
+	if deferred.head then restoreDeferred() end
 end
 local function serve(q, stop, target, onlyCombat)
 	local tried, served, last = 0
@@ -106,20 +192,20 @@ local function serve(q, stop, target, onlyCombat)
 		K.turnAt = now
 		if q.turn > #q then q.turn = 1 end
 		local job = q[q.turn]
-		if onlyCombat and not K.combat[job] then
+		if onlyCombat and not combat[job] then
 			q.turn, tried = q.turn + 1, tried + 1
 		else
 			last = job
 			if job == target then served = true end
 			local ok, done, wait
-			if WC.Perf and WC.Perf.Call then ok, done, wait = WC.Perf.Call("bg " .. (K.names[job] or "?"), job, stop)
+			if WC.Perf and WC.Perf.Call then ok, done, wait = WC.Perf.Call("bg " .. (names[job] or "?"), job, stop)
 			else ok, done, wait = pcall(job, stop) end
 			-- A blocked reader may subscribe its continuation to an input.
 			if ok and not done and type(wait)=="function" then wait(job); done=true end
 			if not ok then problem(job, done) end
 			if not ok or done then
 				if K.watched == job then K.watched, K.counts = nil, nil end
-				K.queued[job], K.moves[job], K.combat[job] = nil, nil, nil
+				queued[job], moves[job], combat[job] = nil, nil, nil
 				table.remove(q, q.turn)
 			else
 				q.turn, tried = q.turn + 1, tried + 1
@@ -135,101 +221,147 @@ local function headroom(start)
 	if dt <= 17.5 or dt >= 100 then return cap end
 	return math.max(MIN_SLICE, math.min(cap, cap * (FRAME_MS / dt)))
 end
-local function frame(self)
+K.runner:SetScript("OnUpdate", function(self, elapsed)
+	if deferred.head then restoreDeferred() end
+	if K.repeatInput then K.repeatInput(elapsed) end
+	local bg = state == 2 and (#jobs > 0 or #urgent > 0 or ready1.head ~= nil or ready2.head ~= nil or ready3.head ~= nil)
+	local yield
+	if bg then
+		yield = K.input and not K.yielded
+		K.input = nil
+		K.yielded = yield or nil
+		if yield then
+			if K.counts then K.counts.input = (K.counts.input or 0) + 1 end
+			if #first == 0 and ready0.head == nil then return end
+		end
+	else
+		if state == 2 then unwatch() end
+		K.input, K.yielded = nil, nil
+		if #first == 0 and ready0.head == nil then
+			if not K.repeatInput and state ~= 0 then state = 0; hideRunner(self) end
+			return
+		end
+	end
 	local start = debugprofilestop()
-	for i = 1, #K.moves do
-		local job = K.moves[i]
-		local to = K.moves[job]
+	local slice = headroom(start)
+	K.lastStart, K.slice = start, slice
+	local nextFrame = stats.frames + 1
+	stats.frames, stats.live, stats.active = nextFrame, 0, nextFrame
+	local stop = start + slice
+	if not bg or yield then
+		for _ = 1, #first do
+			if debugprofilestop() >= stop then break end
+			local fn = table.remove(first, 1)
+			firstSet[fn] = nil
+			local ok, err
+			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (names[fn] or "?"), fn)
+			else ok, err = pcall(fn) end
+			if not ok then problem(fn, err) end
+		end
+		if yield or state ~= 2 then
+			if ready0.head then dispatch(stop, 0, InCombatLockdown()) end
+			stats.active = nil
+			if not yield and state == 1 and #first == 0 and ready0.head == nil and not K.repeatInput then
+				state = 0
+				hideRunner(self)
+			end
+			return
+		end
+	end
+	local fight = InCombatLockdown()
+	for i = 1, #moves do
+		local job = moves[i]
+		local to = moves[job]
 		if to then
-			local from = K.queued[job]
+			local from = queued[job]
 			for k = #from, 1, -1 do
 				if from[k] == job then
 					table.remove(from, k)
 					if from.turn > k then from.turn = from.turn - 1 end
 				end
 			end
-			to[#to + 1], K.queued[job], K.moves[job] = job, to, nil
+			to[#to + 1], queued[job], moves[job] = job, to, nil
 		end
-		K.moves[i] = nil
-	end
-	local slice = headroom(start)
-	K.lastStart, K.slice = start, slice
-	local stats = K.stats
-	stats.frames,stats.live = stats.frames+1,0
-	-- Drain before dispatch. Only dispatch adds to the deferred queue.
-	while K.deferred.head do
-		local n = K.deferred.head
-		unlink(n)
-		append(n,K.ready[n.tier])
+		moves[i] = nil
 	end
 	local target, tally = K.watched, K.counts
 	local served, last
-	local fight = InCombatLockdown()
-	local stop = start+slice
 	-- Only runnable competitors need a share of the deadline.
-	local ordinary = #K.jobs>0 and not fight
+	local ordinary = #jobs > 0 and not fight
 	if fight then
-		for job in pairs(K.combat) do
-			if K.queued[job]==K.jobs then ordinary=true break end
+		for job in pairs(combat) do
+			if queued[job] == jobs then ordinary = true break end
 		end
 	end
-	local product = ready(3)
+	local product = ready0.head or ready1.head or ready2.head or ready3.head
 	while fight and product and not product.combat do
 		unlink(product)
-		append(product,K.deferred)
-		product = ready(3)
+		append(product, deferred)
+		product = ready0.head or ready1.head or ready2.head or ready3.head
 	end
 	-- Leave the final turn for ordinary jobs and the page's own OnUpdate.
-	local workStop = (ordinary or product) and stop-math.min(MIN_SLICE,slice/4) or stop
-	local draws = #K.first>0
-	if draws and (ordinary or #K.urgent>0) then
-		draws = not K.jobsFirst
-		K.jobsFirst = not K.jobsFirst
-	end
-	if draws then
-		for _ = 1, #K.first do
+	local floor = math.min(MIN_SLICE, slice / 4)
+	local workStop = (ordinary or product) and stop - floor or stop
+	if #first > 0 and not K.overran then
+		for _ = 1, #first do
 			if debugprofilestop() >= stop then break end
-			local fn = table.remove(K.first, 1)
-			K.firstSet[fn] = nil
+			local fn = table.remove(first, 1)
+			firstSet[fn] = nil
 			last = fn
 			local ok, err
-			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (K.names[fn] or "?"), fn)
+			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (names[fn] or "?"), fn)
 			else ok, err = pcall(fn) end
 			if not ok then problem(fn, err) end
 		end
+		K.overran = debugprofilestop() >= stop or nil
+	else
+		K.overran = nil
 	end
-	local hi,hlast=serve(K.urgent,product and workStop-0.2 or workStop,target,fight)
-	dispatch(workStop,3,fight)
-	if not tally and #K.urgent == 0 and #K.jobs == 0 then
-		if #K.first == 0 and not ready(3) and not K.deferred.head then self:Hide() end
+	if ready0.head then dispatch(#urgent > 0 and workStop - floor or workStop, 0, fight) end
+	local later = ready1.head or ready2.head or ready3.head
+	local hi, hlast = serve(urgent, later and workStop - 0.2 or workStop, target, fight)
+	if later or ready0.head then
+		dispatch(workStop, 3, fight)
+	elseif deferred.head then
+		restoreDeferred()
+	end
+	if not tally and #jobs == 0 then
+		stats.active = nil
+		if #urgent == 0 and ready1.head == nil and ready2.head == nil and ready3.head == nil then
+			if state == 2 then unwatch() end
+			K.yielded = nil
+			if #first == 0 and ready0.head == nil and not K.repeatInput and state ~= 0 then state = 0; hideRunner(self) end
+		end
 		return
 	end
-	if fight and not next(K.combat) then
+	if fight and not next(combat) then
 		if tally then tally.combat = (tally.combat or 0) + 1 end
+		stats.active = nil
 		return
 	end
-	local lo, llast = serve(K.jobs, stop, target, fight)
+	local lo, llast = serve(jobs, stop, target, fight)
 	served, last = hi or lo, llast or hlast or last
 	if tally then
-		if fight and target and not K.combat[target] then
+		if fight and target and not combat[target] then
 			tally.combat = (tally.combat or 0) + 1
 		else
-			local key = served and "ran" or (last and K.names[last]) or "frame setup"
+			local key = served and "ran" or (last and names[last]) or "frame setup"
 			tally[key] = (tally[key] or 0) + 1
 		end
 	end
-end
-K.runner:SetScript("OnUpdate", function(self)
-	K.stats.active = K.stats.frames+1
-	frame(self)
-	K.stats.active = nil
+	stats.active = nil
+	if #jobs == 0 and #urgent == 0 and ready1.head == nil and ready2.head == nil and ready3.head == nil then
+		if state == 2 then unwatch() end
+		K.yielded = nil
+		if #first == 0 and ready0.head == nil and not K.repeatInput and state ~= 0 then state = 0; hideRunner(self) end
+	end
 end)
 function WC.First(fn)
-	if K.firstSet[fn] then return end
-	K.names[fn] = K.names[fn] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown draw"
-	K.firstSet[fn] = true
-	K.first[#K.first + 1] = fn
-	K.runner:Show()
+	if firstSet[fn] then return end
+	names[fn] = names[fn] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown draw"
+	firstSet[fn] = true
+	first[#first + 1] = fn
+	if state == 0 then state = 1; showRunner(runner) end
 end
 -- the slice running now: when it began (debugprofilestop, its identity: one deadline for every job it serves), its ms
 -- and when the job running now was given its turn, for a job's own account of what it got; nothing outside the
@@ -244,19 +376,19 @@ function WC.MayPaint()
 end
 -- Ordinary WC callbacks change queues only between frames. Combat is opt-in.
 function WC.Background(job, frameCounts, direction, combat)
-	local q = direction and K.urgent or K.jobs
+	local q = direction and urgent or jobs
 	K.combat[job] = combat and true or nil
 	if frameCounts then K.watched, K.counts = job, frameCounts end
-	if K.queued[job] then
-		local to = K.queued[job] ~= q and q or nil
-		if to and not K.moves[job] then K.moves[#K.moves + 1] = job end
-		K.moves[job] = to
+	if queued[job] then
+		local to = queued[job] ~= q and q or nil
+		if to and not moves[job] then moves[#moves + 1] = job end
+		moves[job] = to
 		return
 	end
-	K.queued[job] = q
-	K.names[job] = K.names[job] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown job"
+	queued[job] = q
+	names[job] = names[job] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown job"
 	q[#q + 1] = job
-	K.runner:Show()
+	if state ~= 2 then watch() end
 end
 
 -- A sort done a slice at a time (the Counter's catalogue's orders, the Compendium's Market lists:
