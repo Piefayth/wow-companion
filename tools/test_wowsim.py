@@ -89,31 +89,49 @@ class TestM1BootAndReload(unittest.TestCase):
         self.assertEqual(count_lua51_constants(chunk), 6)
 
     def test_production_cold_boot_and_warm_reload(self) -> None:
+        import work_budget
+        from wowsim.blizzard_shared import work_fixture
+
         expected = discover_companion_addons(TOOLS.parent / "addon")
         self.assertGreaterEqual(len(expected), 15)
 
-        sim = WoWSim()
-        cold = sim.boot()
+        def run_boot_and_reload(addon_root: Path):
+            sim = WoWSim(addon_root=addon_root)
+            cold = sim.boot()
+            sim.lua.execute(r"""
+                WowCompanionDB = WowCompanionDB or {}
+                WowCompanionDB.simSentinel = { msg = "persisted", count = 7 }
+                WowCompanionAgentDB = WowCompanionAgentDB or {}
+                WowCompanionAgentDB.windowSize = 3
+                WowCompanionNavBind = { zone = "Orgrimmar", x = 50.5 }
+            """)
+            warm = sim.reload()
+            return sim, cold, warm
+
+        def metrics(result):
+            _, cold, warm = result
+            return {
+                "cold_boot_instructions": cold.boot_instructions,
+                "warm_reload_instructions": warm.boot_instructions,
+                "cold_files_loaded": cold.files_loaded,
+                "warm_files_loaded": warm.files_loaded,
+            }
+
+        sim, cold, warm = work_budget.compare_to_base(
+            "wowsim_boot", run_boot_and_reload, metrics, fixture=work_fixture())
         self.assertEqual(cold.lua_errors, [], f"Cold boot Lua errors: {cold.lua_errors}")
         self.assertEqual(cold.wc_problems, [], f"Cold boot WC.Problems: {cold.wc_problems}")
         self.assertEqual(cold.provider_problems, [], f"Cold boot provider problems: {cold.provider_problems}")
-        self.assertLess(cold.wall_ms, 1500.0, f"Cold boot too slow: {cold.wall_ms} ms")
+        self.assertEqual(cold.duplicate_files, [], f"Cold boot duplicate files: {cold.duplicate_files}")
+        self.assertEqual(len(cold.addons_loaded), len(set(cold.addons_loaded)), "Duplicate cold addons loaded")
         for name in expected:
             self.assertIn(name, cold.addons_loaded)
 
-        # Mutate SavedVariables & SavedVariablesPerCharacter, then full VM teardown sim.reload()
-        sim.lua.execute(r"""
-            WowCompanionDB = WowCompanionDB or {}
-            WowCompanionDB.simSentinel = { msg = "persisted", count = 7 }
-            WowCompanionAgentDB = WowCompanionAgentDB or {}
-            WowCompanionAgentDB.windowSize = 3
-            WowCompanionNavBind = { zone = "Orgrimmar", x = 50.5 }
-        """)
-        warm = sim.reload()
         self.assertEqual(warm.lua_errors, [], f"Warm reload Lua errors: {warm.lua_errors}")
         self.assertEqual(warm.wc_problems, [], f"Warm reload WC.Problems: {warm.wc_problems}")
         self.assertEqual(warm.provider_problems, [], f"Warm reload provider problems: {warm.provider_problems}")
-        self.assertLess(warm.wall_ms, 1000.0, f"Warm reload too slow: {warm.wall_ms} ms")
+        self.assertEqual(warm.duplicate_files, [], f"Warm reload duplicate files: {warm.duplicate_files}")
+        self.assertEqual(len(warm.addons_loaded), len(set(warm.addons_loaded)), "Duplicate warm addons loaded")
         self.assertGreater(len(warm.sv_files), 0)
         self.assertLess(warm.max_sv_consts, LUA51_CONST_LIMIT)
 
@@ -300,7 +318,8 @@ class TestMarketSearch(unittest.TestCase):
         sim.tick()
         sim.security.start_draw_tracking()
         sim.lua.execute("""
-            WCMarketSearchTrialOpen()
+            WC.Link.Run({kind="panel",slot="",rev=1,page=1,title="Market Search Trial",
+                sections={{id="trial",kind="widget",name="market_search_trial"}}})
             local slot = WC.Kept("Panels/Panel").ui.widgetHosts.trial
             assert(slot.created, tostring(slot.state))
             local state = slot.state
@@ -348,8 +367,7 @@ class TestMarketSearch(unittest.TestCase):
         sim = self.sim
         sim.lua.execute("""
             local prices = {{kind="price",id=2589},{kind="price",id=2318},{kind="price",id=2589}}
-            local panel = {title="Prices",sections={{kind="live",values=prices}}}
-            WC.Panel.Open(panel)
+            WC.Link.Run({kind="panel",slot="",rev=1,page=1,title="Prices",sections={{kind="live",values=prices}}})
             WC.Panel.Draw()
             assert(not WC.Market.Searching(2318), "drew a backlog")
             WC.Panel.Close()
@@ -357,7 +375,7 @@ class TestMarketSearch(unittest.TestCase):
         sim.tick()
         self.assertEqual(self.pending(), [])
         sim.lua.execute("""
-            WC.Panel.Open({title="Prices",sections={{kind="live",values={
+            WC.Link.Run({kind="panel",slot="",rev=2,page=2,title="Prices",sections={{kind="live",values={
                 {kind="price",id=2589},{kind="price",id=2318}
             }}}})
         """)

@@ -18,6 +18,7 @@ mod lexer;
 mod lua;
 mod memo;
 mod python;
+mod queue;
 mod rules;
 mod rust;
 mod seams;
@@ -107,9 +108,11 @@ fn ratchet(label: &str, found: &Set, detail: &str) -> Result<bool> {
 #[derive(clap::Parser)]
 #[command(name = "wc-dev", about = "Run contained commands and check the repository")]
 enum Command {
-    /// Run a program with memory limits and optional timeout. Print job accounting to stderr.
+    /// Run a program with memory limits and crash timeout. Print job accounting to stderr.
     Run(contain::Run),
-    /// Run Cargo with two build jobs.
+    /// Queue a contained command machine-wide via Global\ mutexes (up to 5 parallel jobs, 900 s default timeout; outermost only).
+    Queue(contain::Run),
+    /// Run Cargo with compile caching under the shared jobserver and crash timeout.
     Cargo {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -283,7 +286,12 @@ fn run() -> Result<bool> {
             eprintln!("{}", serde_json::to_string(&stats)?);
             stats
         }
-        Command::Cargo { args } => contain::run(&mut contain::cargo(&args)?, None)?,
+        Command::Queue(run) => {
+            let stats = run.execute_queued()?;
+            eprintln!("{}", serde_json::to_string(&stats)?);
+            stats
+        }
+        Command::Cargo { args } => contain::run(&mut contain::cargo(&args), contain::DEFAULT_TIMEOUT)?,
         Command::Verify(options) => return verify::run(options),
         Command::Coverage { action } => return coverage::execute(action),
         other => return check(other),
@@ -345,5 +353,51 @@ fn main() -> ExitCode {
             eprintln!("{e:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn cli_commands_default_to_crash_timeout_above_three_minutes_and_reject_zero() {
+        assert!(
+            Command::try_parse_from(["wc-dev", "queue", "--light", "--", "python", "-I", "-c", "pass"]).is_err(),
+            "--light must be rejected"
+        );
+        assert!(
+            Command::try_parse_from(["wc-dev", "run", "--timeout", "0", "--", "python", "-I", "-c", "pass"]).is_err(),
+            "--timeout 0 must be rejected"
+        );
+
+        let Command::Run(direct) =
+            Command::try_parse_from(["wc-dev", "run", "--", "python", "-I", "-c", "pass"]).unwrap()
+        else {
+            panic!("expected Run command");
+        };
+        assert_eq!(direct.timeout(), contain::DEFAULT_TIMEOUT);
+
+        let Command::Queue(run) =
+            Command::try_parse_from(["wc-dev", "queue", "--", "python", "-I", "-c", "pass"]).unwrap()
+        else {
+            panic!("expected Queue command");
+        };
+        assert_eq!(run.timeout(), contain::DEFAULT_TIMEOUT);
+        assert!(
+            run.timeout() > 180,
+            "default crash timeout must not kill a 3-minute job"
+        );
+        assert_eq!(contain::timeout_millis(run.timeout()), contain::DEFAULT_TIMEOUT * 1000);
+
+        let Command::Queue(explicit) =
+            Command::try_parse_from(["wc-dev", "queue", "--timeout", "180", "--", "python", "-I", "-c", "pass"])
+                .unwrap()
+        else {
+            panic!("expected Queue command");
+        };
+        assert_eq!(explicit.timeout(), 180);
+        assert_eq!(contain::timeout_millis(explicit.timeout()), 180_000);
     }
 }

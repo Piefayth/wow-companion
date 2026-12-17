@@ -59,7 +59,7 @@ Rules that exist so we never have to untangle knots or wait on slow tools again:
 - **Zero-cost nested black boxes (`wc-dev seams`, `tools/seams_known.txt`).** Every addon and module owns its own mutable state behind a narrow public surface in a strict bottom-up `.toc`/module DAG. Never share mutable state bags across files (e.g. `.bind(UI, ...)`), never read or mutate another file's raw fields or global frames, never monkey-patch callbacks onto lower layers, and never add forward references or cycles (`wc-dev lint` fails on any `NEW` fact and on any `GONE` fact still listed). Keep seams zero-cost on Lua 5.1 hot paths: direct local upvalues, plain parameters, and `.toc` load order — never per-frame wrapper tables, closure allocations, or indirection shims.
 - **Standalone tab boundaries.** `Compendium` and `Counter` must never hard-depend on `WowCompanion_Agent` or `WowCompanion_Link`; shared window/drawer chrome belongs in neutral infrastructure so gameplay tabs stay technically shippable without the AI companion. Personal automations (e.g. trade/news watches) live in `player/tools/` calling generic `wow-companion tell` / `ponder`, never hardcoded into shipped Rust.
 - **One-way Rust / Python boundary, and Rust for anything over a couple seconds.** Rust owns runtime engines, dev linters and harnesses (`crates/wc-dev`), and the simulator and renderer (`crates/wowsim-core`). The latter two crates have standalone workspaces to keep their dependencies out of daemon builds and the root `Cargo.lock`. Keep Python at the outer edge (thin test scripts, offline `numpy`/`scipy` pack builders, and `player/tools/`). Never route Rust commands through Python. Only `settings::tool` sets `WOW_COMPANION_TOOL`, which makes wow-companion, wc-dev and wowsim refuse to start. The verification runner still launches unmarked Python tests that drive Rust binaries (see below). Port any pure-Python tool, analyzer or test oracle taking more than a couple seconds to Rust and delete the replaced engine in the same change.
-- **Defend timeliness while WoW is open.** Assume the player is in game while developing: always build and test through `wc-dev cargo` (which enforces `-j 2`), never run parallel Cargo invocations, and never relax `BELOW_NORMAL` priority or Job Object memory caps. Content-hash cache expensive deterministic test fixtures rather than re-running them on every test.
+- **Defend timeliness while WoW is open.** Assume the player is in game while developing: always build and test under `wc-dev` (`wc-dev cargo`, `wc-dev run`, `wc-dev queue`, `wc-dev verify`, or `wc-dev coverage`), which shares one machine-wide 2-token Cargo jobserver semaphore (`CARGO_MAKEFLAGS`) across all launched processes (including Cargo invoked inside scripts and Python), runs every child under a bounded crash timeout, and never relaxes `BELOW_NORMAL` priority or Job Object memory caps. Content-hash cache expensive deterministic test fixtures rather than re-running them on every test.
 - **Strict Lua 5.1 coroutine discipline.** Never `coroutine.yield()` across a C-call or metamethod boundary (`pcall`, `xpcall`, `WC.Perf.Wrap`, `table.sort`, `string.gsub`, `__index`/`__newindex`). Every cooperative coroutine path must survive forced Lua 5.1 yields (`tools/wowsim/forced_yields.py`), and failed background jobs must settle into an error state instead of spin-retrying every frame.
 
 ## The player
@@ -117,7 +117,7 @@ The PC side:
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
 - `src/jobs.rs` holds words, clip counts and release times until a request enters the ledger
 - `src/savedvars.rs`: the game's save files read as values
-- `src/game.rs`: whether the game runs (its process, the clients open) and when it last wrote a file
+- `src/game.rs`: whether the game runs (its process, the clients open)
 - `src/requests.rs`: the game's commands (cancel, send now, start over, compact, ask, video, the settings page's), a look resumed after a reload, a committed reply delivered, `think`
 - `src/typed.rs`: typed requests other processes leave for the running companion (`tell`); the conversation a name means
 - `src/context.rs`: what the agent is given: the export, Lua errors, the installed integrations
@@ -127,7 +127,7 @@ The PC side:
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/conversation.rs`: each engine and slot's saved thread, prompt stamps, notes age, static engine catalog and per-conversation CLI/model/effort selection
-- `src/turn.rs`: live turn identity (`live_turn`), chat/panel drafts (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
+- `src/turn.rs`: live turn identity (`live_turn`), chat drafts and each conversation's panel file with its watcher (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
 - `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
 - `src/agent/engine/say.rs` streams 16 KiB of Chat and validated panel prefixes on all three CLIs. It also reads selected Claude tool fields for the public labels in `src/agent/describe.rs`.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
@@ -147,7 +147,7 @@ The PC side:
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
 - `src/audit.rs` owns the background writer for audit.log and timing.log
-- `src/crash.rs`: crash.log; a request ended failed (a panic's too); a crash said in game at the next start
+- `src/crash.rs`: crash.log (panics only); a request ended failed (a panic's too); essential threads; an unexpected stop (lifecycle's exit record) said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
 - `src/strip.rs` samples the live read position in the background and decodes full strips on request.
 - `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again as the addons' own code, available to developers and conversations enabled in Settings
@@ -297,6 +297,7 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 
 ## Building and checking
 
+WoWSim requires LLVM's `clang-cl` and `llvm-lib` on `PATH` to instrument the Lua libraries.
 For a local CUDA build, set `CMAKE_CUDA_ARCHITECTURES` in the environment before building
 Whisper. Use the GPU's compute capability without the decimal point. Libclang is in
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
@@ -345,11 +346,14 @@ and give a nonzero exit. Logs and compiled chunks can contain private data. Keep
 
 **A reload of every addon of ours, off the game** (`python -I tools/guard.py tools/load_all.py [--open]`): the
 installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
-save, handler and frame timed, a call past 3 s stopped with its stack, the run stopped at 2.5 GB
-of Lua heap. Each Python check gets one worker.
-**Protect the player's game.** `wc-dev run [--timeout S] -- program args` runs a command below normal
-priority with a 4 GiB process limit and prints job statistics as JSON on stderr. `wc-dev cargo <args>` enforces two build jobs. Builds and verification
-share an 8 GiB limit per invocation. Standalone Python tools still use `python -I tools/guard.py <script> [args]`
+save, handler and frame timed. The runaway guard uses the instruction equivalent of 3 s at
+the gate's fixed rate, including work inside coroutines. The heap limit is 2.5 GB.
+On the fixed fixture, the gate compares instructions for each file, save, event and handler,
+and for all frames combined, alongside peak costs. Each Python check gets one worker.
+**Protect the player's game.** `wc-dev run [--cwd DIR] [--timeout S] -- program args` runs a command below normal
+priority with a 4 GiB process limit and a 900 s default crash timeout (nothing launched through `wc-dev` waits forever) and prints job statistics as JSON on stderr. `wc-dev queue [--cwd DIR] [--timeout S] -- program args`
+applies the same guard across processes machine-wide via Windows `Global\` named mutexes (up to 5 parallel jobs, 900 s default crash timeout; defaults to the caller's working directory), replacing the external serial.py wrapper. `wc-dev queue` sets `WC_DEV_QUEUE_HELD` and refuses nested `wc-dev queue` before waiting; inner steps inside `wc-dev queue` run directly or via `wc-dev run`, `wc-dev cargo`, or `wc-dev verify`. Every process launched by `wc-dev` (`run`, `queue`, `cargo`, `verify`, and `coverage`) inherits `CARGO_MAKEFLAGS=--jobserver-auth=Global\<ns>-jobserver` backed by a machine-wide 2-token `Global\` named semaphore held open for the child tree's lifetime, so Cargo invocations—including those started inside `.cmd` or Python scripts—share one compile-job budget: `C` concurrent Cargo builds share the 2 semaphore tokens plus 1 implicit token each (at most `2 + C` concurrent compile jobs total, and at most 3 for any single Cargo). `wc-dev` passes Cargo arguments through untouched; if a caller passes `-j`/`--jobs`, Cargo accepts the flag, warns that `-j` is ignored in favor of the external jobserver, and still obeys the semaphore. `wc-dev cargo <args>` (running under the 900 s crash timeout) and `wc-dev verify`'s Cargo steps also enable `sccache` when it is on `PATH` and `RUSTC_WRAPPER` is unset (any existing `RUSTC_WRAPPER`, even empty, wins), defaulting `SCCACHE_DIR` to `<drive>:\wc-sccache` on the first non-system drive among the common checkout, cwd, and executable (skipping activation if all are system drives; an explicit nonempty `SCCACHE_DIR` is used verbatim) and setting `CARGO_INCREMENTAL=0` unless already set, while keeping each worktree's own `target/`.
+Builds and verification share an 8 GiB limit per invocation. Standalone Python tools still use `python -I tools/guard.py <script> [args]`
 for isolation and package setup. Verification launches test interpreters directly in native jobs.
 **No data we hold goes unread** (`python -I tools/guard.py tools/test_data_coverage.py`, `--table` for each shape,
 its count and its readers): every field of Harvest's records, every field, part and form of the data
@@ -357,11 +361,61 @@ addons' records and every loot key form is read by some reader of the Compendium
 with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows it, or "deliberate").
 **No input gets slower unseen**. `wc-dev verify` runs `tools/test_input_latency.py` on the
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
-probe measure the working addon and the addon at the merge base with the shared branch
-(its first parent when on that branch). Only the base results are cached, by content.
-Any increase fails, as does a screen still changing at the observation limit. The gate checks
-addon instructions and API calls in the press, frames to settle, extra instructions through
-settle, Lua heap growth over the press and settling, and standing instructions per frame.
+probe measure the working addon and the addon at the merge base with `probe-windows-findings`.
+On that branch, on `main` and at detached HEAD, the base is the first parent.
+`WC_WORK_BASE_COMMIT` selects an explicit comparison commit.
+
+CI and release fetch two generations and set `WC_WORK_BASE_COMMIT=HEAD^1`. For a PR
+merge this is the target tip. A release tags a tested `main` commit and repeats its
+integration check. Older releases can lack today's screens and fixtures. This checks
+only the tip of a multi-commit push. A notes-only tip compares identical addon trees,
+so run the gate on each integration before tagging.
+
+A temporary Git index snapshots tracked files and non-ignored additions, including
+edits and excluding deletions. Native and Lupa checks share read-only extractions
+keyed by Git tree in `target/work-budget/`.
+Only base measurements are cached. The checksum binds them to the Git addon tree, harness,
+fixtures and runtime files, including Python's loaded modules. Coverage bypasses this cache.
+
+The fingerprint covers the entire solved scene using the renderer's visibility and draw
+order, including masks and line endpoints. A change at or beyond the observation limit on
+either side fails the gate. A different settled screen requires a branch test proving the
+new screen correct. The gate prints both screens and costs and a JSON review record.
+After checking the test and each increase, the orchestrator appends that JSON to
+`input-latency.jsonl` on the separate orphan branch `reviews/input-latency` and
+publishes the review commit to origin. Each line records
+`[scenario, phase, base fingerprint, head fingerprint, {metric: [before, after], ...}]`.
+The same record applies after merge against the first parent. A different increase or a
+different screen pair requires fresh review. Matching screens never use these records.
+
+Reserve `reviews/*` on origin for the orchestrator alone, including branch creation,
+updates and deletion. Require trusted review of gate and workflow changes. Both test
+jobs fetch that namespace from the base repository with read-only access. Local
+reviewers refresh it with `git fetch --prune origin`. The gate reads only
+`refs/remotes/origin/reviews/input-latency:input-latency.jsonl`. Until that branch
+exists there are no approvals. A file in the candidate, its parents or a fork cannot
+supply a review.
+
+For every settled pair, report increases in addon VM instructions, Lua standard library C basic blocks,
+API calls and Lua heap growth separately for the press (including release), the sum of
+observation frames and the sum of all 60 subsequent idle frames. Also compare the single
+frame peaks for instructions, C blocks and API calls across both intervals, and the last
+visible change. Each phase resets simulation time before setup. The press resets the RNG
+and instruction clock while preserving the timestamps created during setup. Pending timers
+keep their remaining delay and the warm session keeps its addon state.
+
+The simulator loader marks its own code. Generated Lua, including secure snippets,
+`loadstring` and macro `/run` bodies, counts as addon work. Clang instruments executed
+basic blocks in Lua's C libraries. This measures library control flow and excludes the
+internals of platform routines. Compare both sides with the same binary.
+With GC stopped, count every byte of net Lua heap growth inside each dispatch, including
+the simulator. If deleting the last constant elsewhere means the press now interns a
+string, charge the press. The player pays for that allocation even if startup got cheaper.
+
+Both sides use the recorded 120-frame observation and 60-frame reference from `6ad33332`,
+with observation extended to 240 frames for Spells and full-bag Sell (`33516b54` window)
+and 720 for broad Home search (`5b25ca6d`). An earlier paint never shortens a measurement.
+Work past the final reference frame is outside the gate.
 `python -I tools/guard.py tools/input_latency.py` shows current counts. Use `--profile <input>`
 for the warm call profile or `--saves` to measure a copy of this PC's saves.
 
@@ -386,7 +440,7 @@ for the warm call profile or `--saves` to measure a copy of this PC's saves.
   with a tray icon starts `run` hidden when Wow.exe appears; the companion exits cleanly when
   the game closes (only when the watcher started it), and a crash is restarted at most 3 times
   in 10 minutes. `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:
-  `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (crashes), `failures.log` (what
+  `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (panics), `failures.log` (what
   fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`, the newest 20).
 - **Never kill it.** For compatible builds, `wow-companion restart` waits for speech
   to finish and buttons to be released. Each request starts one handover attempt.
@@ -438,8 +492,10 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   The sender retries transient I/O, reports a persistent
   refusal once and waits for the process, save or journal to change.
 - **Persistence** starts with `inbox.json`. Each held key keeps its highest revision
-  and either a value or an explicit absence. Equal content can advance the revision
-  without a bell. The ledger owns unsaved lines and jobs. The writer projects both
+  and either a value or an explicit absence. Its producer states at hold time how a
+  change reaches the game (`inbox::Delivery`): `Wake` (status, usage) writes and rings
+  now; `Ride` (panels) is published in Mail without a bell and reaches the game with
+  the next write or load. Equal content only advances the revision, without a bell. The ledger owns unsaved lines and jobs. The writer projects both
   records into `WowCompanion_Mailbox/Mail.lua` at takeover and on changes. Failed
   I/O stays pending. After commit only publication and missing rings need repair.
   A committed batch never gets appended again for repair. Expired and superseded
@@ -490,12 +546,34 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   run, addon errors and channel counts. A pending `look` resumes after the requested reload.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
   with the supplied command; unclaimed messages stay queued.
-  Without a draft, a top-level `panel` before `say` streams by section or view.
-  **Live panels & drafts** Panels belong to a conversation slot (`panels/<slot>.json`),
-  not a running job: `panel_draft` (with optional `conversation`) updates any slot's live
-  panel anytime—even when idle—over the FSB2 font stream (`kind = 2`, 5,940 wire bytes,
-  zero Mail slots) straight into `WowCompanionPanelsDB.panels[slot]`. `chat_draft` stays
-  launch-scoped (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
+  **A conversation's panel is one value** with one owner, its file `panels/<slot>.json`
+  (`src/turn/draft.rs`). Every write goes through it, under its lock: `panel_draft` (any
+  slot, even idle), the answer's panel as it streams by section or view, its final `panel`
+  and panel steps. Each write gets the file's revision, one past the last; a new or lost file is
+  unnumbered until the carrier numbers it (never from the clock); a turn's write names its place
+  `(job, attempt, round, n)`, so a round replayed after a restart writes nothing twice. A turn's
+  writes are one page, owned by its job; each revision also names its writer (the turn's job, or
+  none for an idle write, which leaves the page its owner's); an idle replace starts a page, and a close ends one
+  (a closed panel is a value with its revision, never the key's absence). The daemon's one
+  carrier (`carry`: one pass and its record behind one lock, run by the watcher and by a turn's
+  end on its request thread before the reply is queued, so the reply's write carries the turn's
+  last panel) carries each revision to both carriers unchanged, with its page, its page's job and its writer: held in the inbox under `panel.<slot>` at the file's revision (like every held value,
+  read at every slot and load, riding the next write or load with no bell of its own, so a
+  revision costs no slot and a reload restores the newest) and streamed (FSB2 `kind = 2`,
+  the one live carrier) once inbox.json keeps the hold, so the game never holds a revision
+  inbox.json lacks. A starting carrier begins past what the inbox holds or the game saved,
+  waiting while either cannot be read, and numbers a file that is unnumbered, below that, or at
+  it with another value past it.
+  A page is live while its job runs (the game asks its own jobs, `P.SetRunning`, and redraws
+  as they change). The game shows a revision only when it is newer than the one it saved
+  (`WowCompanionPanelsDB.panels[slot].rev`), whichever carrier brings it; a panel the player
+  closes stays closed while its turn writes that page. The
+  answer batch carries no panel, only `panel_issues`. A cancel of the running turn freezes
+  what that turn sends at the press: its chat, and every panel revision the cancelled job
+  wrote (the revision's writer; `P.Freeze`, saved), taken unshown; any other revision (an
+  idle draft, even on the cancelled job's page, a later job's page) shows as ever. An answer the PC finished after the press
+  (it never took the cancel) commits its chat, and its panel is taken unshown. `chat_draft` stays launch-scoped
+  (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
   CLI fallback: `wow-companion panel-draft <slot> --add` or `chat-draft <slot>`. Always
   finish a turn with the full `say`.
   Compendium includes recorded quest instructions. Use Harvest for personal observations

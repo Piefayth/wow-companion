@@ -513,7 +513,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (191)
+## Source (197)
 
 - Cargo.lock
 - Cargo.toml
@@ -551,6 +551,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/bootstrap.ps1
 - crates/wc-dev/bootstrap.rs
 - crates/wc-dev/examples/line_hook.rs
+- crates/wc-dev/examples/work_clock.rs
 - crates/wc-dev/src/addons.rs
 - crates/wc-dev/src/bindings.rs
 - crates/wc-dev/src/contain.rs
@@ -567,6 +568,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/main.rs
 - crates/wc-dev/src/memo.rs
 - crates/wc-dev/src/python.rs
+- crates/wc-dev/src/queue.rs
 - crates/wc-dev/src/rules.rs
 - crates/wc-dev/src/rust.rs
 - crates/wc-dev/src/seams.rs
@@ -577,6 +579,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/verify/suites.rs
 - crates/wc-dev/src/verify/tests.rs
 - crates/wc-dev/tests/cli.rs
+- crates/wc-dev/tests/common/mod.rs
 - crates/wc-dev/tests/shipping.rs
 - crates/wowsim-core/Cargo.lock
 - crates/wowsim-core/Cargo.toml
@@ -590,10 +593,12 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/bin/archive/same.lua
 - crates/wowsim-core/src/bin/archive/verify.lua
 - crates/wowsim-core/src/bin/wowsim.rs
+- crates/wowsim-core/src/blocks.h
 - crates/wowsim-core/src/boot.rs
 - crates/wowsim-core/src/cbor.lua
 - crates/wowsim-core/src/count.h
 - crates/wowsim-core/src/fixtures.lua
+- crates/wowsim-core/src/input_latency.lua
 - crates/wowsim-core/src/inspect.rs
 - crates/wowsim-core/src/inventory.lua
 - crates/wowsim-core/src/layout.rs
@@ -601,6 +606,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/menu.lua
 - crates/wowsim-core/src/pack.rs
 - crates/wowsim-core/src/render.rs
+- crates/wowsim-core/src/secure.lua
 - crates/wowsim-core/src/session.lua
 - crates/wowsim-core/src/text.rs
 - crates/wowsim-core/src/tree.rs

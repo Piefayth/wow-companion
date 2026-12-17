@@ -33,7 +33,7 @@ fn snapshot() -> Option<Msg> {
     let stdout_f = fs::File::create(&out_p).ok()?;
     let stderr_f = fs::File::create(&err_p).ok()?;
     const GB: u64 = 1 << 30;
-    let (proc, tree) = platform::Contained::spawn_hidden(&cmd, &stdin, &stdout_f, &stderr_f, 0x0800_0000 | 0x0000_0200, 2 * GB, 4 * GB, |_, _| Ok(())).ok()?;
+    let (proc, tree) = platform::Contained::spawn_hidden(&cmd, &stdin, &stdout_f, &stderr_f, 2 * GB, 4 * GB, |_, _| Ok(())).ok()?;
     drop((stdin, stdout_f, stderr_f));
     let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
     let ok = loop {
@@ -87,7 +87,7 @@ pub(crate) fn start(ready: fn() -> bool) {
                 }
                 if Instant::now() >= next {
                     if let Some(fresh) = snapshot() {
-                        crate::channel::hold("usage", fresh, crate::channel::revision());
+                        crate::channel::hold("usage", fresh, crate::channel::revision(), crate::channel::Delivery::Wake);
                     }
                     next = Instant::now() + Duration::from_secs(180);
                 }

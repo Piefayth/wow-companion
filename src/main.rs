@@ -93,4 +93,5 @@ fn main() {
         eprintln!("error: {err}");
         crate::logfile::exit(1);
     }
+    crate::logfile::exit(0);
 }

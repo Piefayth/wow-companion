@@ -87,11 +87,12 @@ struct Page {
 }
 
 impl Page {
-    fn finish(&mut self, key: &str) -> io::Result<Vec<u8>> {
+    // The page so far, when it is one the game can show.
+    fn finish(&mut self, key: &str) -> io::Result<Value> {
         let item = serde_json::from_slice(&self.raw)?;
         if !matches!(key, "sections" | "views") {
             self.value[key] = item;
-            return panel::draft(&self.value)
+            return panel::draft(&self.value).map(|_| self.value.clone())
         }
         panel::items(&mut self.value, key)?.push(item);
         let result = panel::draft(&self.value);
@@ -100,14 +101,14 @@ impl Page {
             list.pop();
             if list.is_empty() { self.value[key] = Value::Null; }
         }
-        result
+        result.map(|_| self.value.clone())
     }
 }
 
 pub(super) type Say = Json<Answer>;
 
 impl Say {
-    fn parse_answer(&mut self, bytes: &[u8], mut emit: impl FnMut(Vec<u8>)) -> Result<(), ()> {
+    fn parse_answer(&mut self, bytes: &[u8], mut emit: impl FnMut(Value)) -> Result<(), ()> {
         use Container::*;
         for &b in bytes {
             let opening = !self.string && matches!(self.want, Want::Value | Want::FirstElement);
@@ -138,7 +139,7 @@ impl Say {
                 _ => continue,
             };
             match page.finish(key) {
-                Ok(bytes) => emit(bytes),
+                Ok(page) => emit(page),
                 Err(e) if e.kind() == io::ErrorKind::FileTooLarge => self.output.page = None,
                 Err(_) => {}
             }
@@ -147,7 +148,7 @@ impl Say {
     }
 
     pub(super) fn feed(&mut self, bytes: &[u8], progress: &mut dyn FnMut(Progress)) -> Result<(), ()> {
-        self.parse_answer(bytes, |bytes| progress(Progress::Panel(bytes)))?;
+        self.parse_answer(bytes, |page| progress(Progress::Panel(page)))?;
         progress(Progress::Draft(&self.output.text, self.output.omitted));
         Ok(())
     }
@@ -156,8 +157,8 @@ impl Say {
     pub(super) fn snapshot(text: &str, done: bool, progress: &mut dyn FnMut(Progress)) {
         let mut say = Say::default();
         let mut latest = None;
-        if say.parse_answer(text.as_bytes(), |bytes| latest = Some(bytes)).is_ok() && (!done || say.complete()) {
-            if let Some(bytes) = latest { progress(Progress::Panel(bytes)); }
+        if say.parse_answer(text.as_bytes(), |page| latest = Some(page)).is_ok() && (!done || say.complete()) {
+            if let Some(page) = latest { progress(Progress::Panel(page)); }
             progress(Progress::Draft(&say.output.text, say.output.omitted));
         } else {
             progress(Progress::Draft("", false));
@@ -361,7 +362,7 @@ mod tests {
                 for ((part, _), want) in parts.iter().zip(&expected) {
                     input.push_str(part);
                     let mut snapshots = Vec::new();
-                    Say::snapshot(&input, false, &mut |p| if let Progress::Panel(v) = p { snapshots.push(v) });
+                    Say::snapshot(&input, false, &mut |p| if let Progress::Panel(v) = p { snapshots.push(panel::draft(&v).unwrap()) });
                     assert_eq!(snapshots, std::slice::from_ref(want));
                 }
                 input.push_str(tail);
@@ -370,7 +371,7 @@ mod tests {
                     let mut say = Say::default();
                     let mut panels = Vec::new();
                     for chunk in input.as_bytes().chunks(size) {
-                        say.feed(chunk, &mut |p| if let Progress::Panel(v) = p { panels.push(v) }).unwrap();
+                        say.feed(chunk, &mut |p| if let Progress::Panel(v) = p { panels.push(panel::draft(&v).unwrap()) }).unwrap();
                     }
                     assert!(say.complete());
                     assert_eq!(say.output.text, "ready");
@@ -383,7 +384,7 @@ mod tests {
     #[test]
     fn bad_tail_and_limits_keep_the_last_good_prefix() {
         let first = r#"{"panel":{"title":"Here","sections":[{"kind":"map","map":1}"#;
-        let want = panel::draft(&json!({"title":"Here","sections":[{"kind":"map","map":1}]})).unwrap();
+        let want = json!({"title":"Here","sections":[{"kind":"map","map":1}]});
         for extra in [" ".repeat(panel::INPUT_LIMIT), format!(r#",{{"kind":"page","to":"{}"}}"#, "x".repeat(crate::stream::PANEL))] {
             let input = format!(r#"{first}{extra},{{"kind":"map","map":2}}]}},"say":"ok"}}"#);
             let mut panels = Vec::new();

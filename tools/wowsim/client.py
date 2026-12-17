@@ -87,6 +87,9 @@ def spawn_base_vm(mouse_mode: bool = False, screen_w: int = 1280, screen_h: int 
     g.UIParent._ph = screen_h
     _run_sim_base_lua(lua, lua.table(), {}, None, None)
     boot_blizzard_shared(lua)
+    import work_budget
+
+    work_budget.install_clock(lua)
     return lua
 
 
@@ -2543,6 +2546,9 @@ class BootReport:
     sv_files: Dict[str, int] = field(default_factory=dict)  # filename -> Lua 5.1 const count
     max_sv_consts: int = 0
     is_reload: bool = False
+    files_loaded: int = 0
+    duplicate_files: List[str] = field(default_factory=list)
+    boot_instructions: int = 0
 
 
 class WoWSim:
@@ -2710,6 +2716,9 @@ class WoWSim:
         install_shared_xml_templates(self)
         if self.blizzard_ui:
             boot_blizzard_ui(self.lua)
+        import work_budget
+
+        work_budget.install_clock(self.lua)
 
         # Install the world and link before taking the security snapshot.
         if self.world is not None:
@@ -2768,6 +2777,8 @@ class WoWSim:
             ):
                 continue
             try:
+                rel_file = f"{name}/{fpath.relative_to(spec.dir).as_posix()}" if hasattr(spec, "dir") else str(fpath.resolve())
+                self._files_loaded.append(rel_file)
                 if fpath.suffix.lower() == ".xml":
                     load_xml_file(self, fpath, name, ns, self._xml_templates)
                 else:
@@ -2836,11 +2847,13 @@ class WoWSim:
         """Boot all configured addons in exact .toc order and pump initial frames."""
         t0 = time.perf_counter()
         self.loaded_addons = []
+        self._files_loaded: List[str] = []
         if self._renderer is not None:
             self._renderer.close()
             self._renderer = None
 
         plan = self._spawn_vm()
+        w0 = int(self.lua.eval("WORK_INSTRUCTIONS()"))
         step, problem = plan(self.lua.table_from(self._roots), self._demand)
         if problem:
             raise ValueError(problem)
@@ -2855,8 +2868,9 @@ class WoWSim:
         if initial_frames > 0:
             self.tick(1.0 / 60.0, frames=initial_frames, shown_only=True)
 
+        boot_instructions = int(self.lua.eval("WORK_INSTRUCTIONS()")) - w0
         wall_ms = (time.perf_counter() - t0) * 1000.0
-        report = self._collect_boot_report(wall_ms, is_reload=is_reload)
+        report = self._collect_boot_report(wall_ms, is_reload=is_reload, boot_instructions=boot_instructions)
         self.last_boot = report
         return report
 
@@ -2919,7 +2933,7 @@ class WoWSim:
         self.last_boot = report
         return report
 
-    def _collect_boot_report(self, wall_ms: float, is_reload: bool) -> BootReport:
+    def _collect_boot_report(self, wall_ms: float, is_reload: bool, boot_instructions: int = 0) -> BootReport:
         g = self.lua.globals()
         errors = [str(g.SIM_LUA_ERRORS[i]) for i in range(1, len(g.SIM_LUA_ERRORS) + 1)]
         problems = [str(g.SIM_PROBLEMS[i]) for i in range(1, len(g.SIM_PROBLEMS) + 1)]
@@ -2930,6 +2944,12 @@ class WoWSim:
                 for i in range(1, len(ps) + 1):
                     p = ps[i]
                     provider_problems.append(f"{p.cap}/{p.provider}: {p.why}")
+        seen: set[str] = set()
+        dups: List[str] = []
+        for entry in getattr(self, "_files_loaded", []):
+            if entry in seen:
+                dups.append(entry)
+            seen.add(entry)
         return BootReport(
             addons_loaded=list(self.loaded_addons),
             wall_ms=round(wall_ms, 1),
@@ -2939,6 +2959,9 @@ class WoWSim:
             sv_files=dict(self.sv_const_counts),
             max_sv_consts=max(self.sv_const_counts.values(), default=0),
             is_reload=is_reload,
+            files_loaded=len(getattr(self, "_files_loaded", [])),
+            duplicate_files=dups,
+            boot_instructions=boot_instructions,
         )
 
     @property

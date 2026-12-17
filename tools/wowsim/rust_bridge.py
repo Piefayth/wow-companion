@@ -43,7 +43,7 @@ def find_companion_exe(explicit: Optional[Path] = None) -> Path:
         cand = REPO_ROOT / rel
         if cand.is_file():
             return cand
-    raise FileNotFoundError("wow-companion binary not built; run wc-dev cargo build -j 2 --bin wow-companion --no-default-features")
+    raise FileNotFoundError("wow-companion binary not built; run wc-dev cargo build --bin wow-companion --no-default-features")
 
 
 class RustLinkBridge(LinkBridge):
@@ -217,7 +217,7 @@ class RustFullStackSim:
         return emitted
 
     def poll_panels(self, pump: bool = True) -> List[Dict[str, Any]]:
-        """Run real Rust `draft::poll_panels()` -> real `.ttf` frames -> Lua `Stream.lua` + `Panel.lua`."""
+        """Run the daemon's pass over the panel files (`draft::sim_carry`) -> real `.ttf` frames -> Lua `Stream.lua` + `Panel.lua`."""
         return self._stream_op({"op": "poll"}, pump=pump)
 
     def send_view(
