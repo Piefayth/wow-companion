@@ -1,5 +1,7 @@
-//! The same field lists describe a tool and compile its argv. Scripts run through
-//! `settings::tool`. Live profession reads (`plan.py`, `crafts.py --known`) stay in the shell.
+//! The same field lists describe a tool and compile its arguments. Market (`board`, `dips`,
+//! `gaps`, `history`, `gone`) and crafts (`economy_plan` mode `crafts`) run natively in Rust;
+//! remaining scripts run through `settings::tool`. Live profession reads (`plan.py`,
+//! `wow-companion crafts --known`) stay in the shell.
 use super::{Call, LIMIT, Tool, result, run_tool};
 use serde_json::{Map, Value, json};
 use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::{Duration, Instant}};
@@ -39,15 +41,27 @@ fn required_flag(key: &'static str, kind: Kind) -> Field {
     Field { required: true, ..flag(key, kind) }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Market,
+    Auctions,
+    Crafts,
+    Python(&'static str),
+}
+
 struct Mode {
     name: &'static str,
-    script: &'static str,
+    target: Target,
     prefix: Vec<&'static str>,
     fields: Vec<Field>,
 }
 
 fn mode(name: &'static str, script: &'static str, prefix: Vec<&'static str>, fields: Vec<Field>) -> Mode {
-    Mode { name, script, prefix, fields }
+    Mode { name, target: Target::Python(script), prefix, fields }
+}
+
+fn native_mode(name: &'static str, target: Target, prefix: Vec<&'static str>, fields: Vec<Field>) -> Mode {
+    Mode { name, target, prefix, fields }
 }
 
 struct Spec {
@@ -90,19 +104,19 @@ fn spec(tool: Tool) -> Spec {
             "Recorded health and spells for a creature ID or name."
         }
         Tool::Market => {
-            modes.push(mode("board", "market.py", vec!["board","--stdout"], vec![
+            modes.push(native_mode("board", Target::Market, vec!["board","--stdout"], vec![
                 opt("house", House),
                 Field { position: Position::Filter, ..opt("top", Positive) },
                 Field { position: Position::Filter, ..opt("items", Ids) },
             ]));
-            modes.push(mode("dips", "market.py", vec!["dips"], vec![opt("house", House)]));
-            modes.push(mode("gaps", "market.py", vec!["gaps"], vec![opt("limit", Positive)]));
-            modes.push(mode("history", "market.py", vec!["history"], vec![arg("item", OneOrMany), flag("house", House)]));
-            modes.push(mode("gone", "auctions.py", vec!["gone"], vec![arg("item", OneOrMany), flag("house", House), flag("hours", Hours)]));
+            modes.push(native_mode("dips", Target::Market, vec!["dips"], vec![opt("house", House)]));
+            modes.push(native_mode("gaps", Target::Market, vec!["gaps"], vec![opt("limit", Positive)]));
+            modes.push(native_mode("history", Target::Market, vec!["history"], vec![arg("item", OneOrMany), flag("house", House)]));
+            modes.push(native_mode("gone", Target::Auctions, vec!["gone"], vec![arg("item", OneOrMany), flag("house", House), flag("hours", Hours)]));
             "Auction board (first top rows, default 50, optionally filtered by items IDs) or dips by house, faction gaps (limit), item history over 30 scans or item departures (gone, hours). Departures alone do not prove sales."
         }
         Tool::Economy => {
-            modes.push(mode("crafts", "crafts.py", vec!["--stdout"], vec![
+            modes.push(native_mode("crafts", Target::Crafts, vec!["--stdout"], vec![
                 opt("house", House), flag("skill", Name), flag("rank", Rank), flag("min_demand", Demand), flag("sort", Text),
             ]));
             modes.push(mode("farm", "farm.py", vec![], vec![
@@ -215,7 +229,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const BOARD_ROWS: u64 = 50;
 
 struct Invocation {
-    script: &'static str,
+    target: Target,
     args: Vec<String>,
     filters: Map<String, Value>,
 }
@@ -296,7 +310,7 @@ fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
         options.extend(out);
         out = options;
     }
-    Ok(Invocation {script:mode.script, args:out, filters})
+    Ok(Invocation {target:mode.target, args:out, filters})
 }
 
 pub(super) fn prepare(tool: Tool, args: Map<String, Value>) -> io::Result<Call> {
@@ -387,7 +401,7 @@ fn journal_needs_items(args: &[String]) -> bool {
 
 fn script_needs_items(script: &str, args: &[String]) -> bool {
     match script {
-        "auctions.py" | "crafts.py" | "farm.py" | "market.py" | "recipes.py" => true,
+        "farm.py" | "recipes.py" => true,
         "journal.py" => journal_needs_items(args),
         _ => false,
     }
@@ -442,7 +456,6 @@ fn required_tables(script: &str, args: &[String]) -> &'static [(&'static str, Op
         ("SkillLineAbility", None),
     ];
     match script {
-        "crafts.py" => RECIPES,
         "recipes.py" => match args.first().map(String::as_str) {
             Some("item") => &[("SpellName", None)],
             _ => RECIPES,
@@ -501,26 +514,40 @@ fn attach_rust_data(
     })
 }
 
-fn call(Invocation {script, args, filters}: Invocation) -> io::Result<String> {
-    if script == "harvest.py" { return harvest(args) }
+fn call(Invocation {target, args, filters}: Invocation) -> io::Result<String> {
     let deadline = Instant::now() + TIMEOUT;
-    let mut command = settings::tool(script, &[]);
-    let _snap = attach_rust_data(&mut command, script, &args, deadline)?;
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err(io::Error::new(io::ErrorKind::TimedOut, "Tool deadline exceeded during data preparation"));
+    match target {
+        Target::Market => {
+            let base = crate::items::gamedata::home_dir()?;
+            let text = crate::items::with_deadline(deadline, || crate::market_report::run_cli_text(&base, &args))?;
+            if args.first().map(String::as_str) == Some("board") {
+                return board(&text, &filters);
+            }
+            return result(0, text.as_bytes());
+        }
+        Target::Auctions => {
+            let base = crate::items::gamedata::home_dir()?;
+            let text = crate::items::with_deadline(deadline, || crate::auctions::run_gone_args(&base, &args))?;
+            return result(0, text.as_bytes());
+        }
+        Target::Crafts => {
+            let base = crate::items::gamedata::home_dir()?;
+            let opts = crate::crafts::parse_args(&args)?;
+            let text = crate::items::with_deadline(deadline, || crate::crafts::run_text(&base, &opts))?;
+            return result(0, text.as_bytes());
+        }
+        Target::Python(script) => {
+            if script == "harvest.py" { return harvest(args) }
+            let mut command = settings::tool(script, &[]);
+            let _snap = attach_rust_data(&mut command, script, &args, deadline)?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "Tool deadline exceeded during data preparation"));
+            }
+            command.args(args);
+            run_tool(&command, remaining)
+        }
     }
-    let is_board = script == "market.py" && args[0] == "board";
-    command.args(args);
-    if is_board {
-        const MAX_BOARD: u64 = 16 * 1024 * 1024;
-        let (code, bytes) = platform::capture(&command, remaining, MAX_BOARD + 1,
-            crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
-        if code != 0 { return result(code, &bytes) }
-        if bytes.len() as u64 > MAX_BOARD { return Err(io::Error::other("Market board exceeds 16 MiB")) }
-        return board(std::str::from_utf8(&bytes).map_err(io::Error::other)?, &filters)
-    }
-    run_tool(&command, remaining)
 }
 
 fn board(text: &str, filters: &Map<String, Value>) -> io::Result<String> {
@@ -645,33 +672,33 @@ fn harvest(args: Vec<String>) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Tool, argv};
+    use super::{Target, Tool, argv};
     use serde_json::{Value, json};
     use std::{io, time::Duration};
 
     #[test]
-    fn only_the_selected_modes_options_reach_python() {
-        let check = |tool, args: Value, script, expected: &[&str]| {
+    fn only_the_selected_modes_options_reach_target() {
+        let check = |tool, args: Value, target, expected: &[&str]| {
             let actual = argv(tool, args.as_object().unwrap().clone()).unwrap();
-            assert_eq!(actual.script, script);
+            assert_eq!(actual.target, target);
             assert_eq!(actual.args, expected);
         };
         check(Tool::Journal,json!({"action":"belief","of":"main","subject":"--of","evidence":["- one","--why"]}),
-            "journal.py",&["--evidence=- one","--evidence=--why","--of=main","--","belief","--of"]);
+            Target::Python("journal.py"),&["--evidence=- one","--evidence=--why","--of=main","--","belief","--of"]);
         check(Tool::Harvest,json!({"action":"quest","query":"A Quest","blizzard":true}),
-            "harvest.py",&["quest","A Quest","--blizzard"]);
+            Target::Python("harvest.py"),&["quest","A Quest","--blizzard"]);
         check(Tool::Market,json!({"mode":"gone","item":123,"house":"nEuTral","hours":2.5}),
-            "auctions.py",&["gone","123","--house","Neutral","--hours","2.5"]);
+            Target::Auctions,&["gone","123","--house","Neutral","--hours","2.5"]);
         check(Tool::Market,json!({"mode":"history","item":[123,"Test Item"],"house":"Alliance"}),
-            "market.py",&["history","123","Test Item","--house","Alliance"]);
+            Target::Market,&["history","123","Test Item","--house","Alliance"]);
         check(Tool::Economy,json!({"mode":"crafts","min_demand":3,"sort":"margin_copper"}),
-            "crafts.py",&["--stdout","--min-demand","3","--sort","margin_copper"]);
+            Target::Crafts,&["--stdout","--min-demand","3","--sort","margin_copper"]);
         check(Tool::Economy,json!({"mode":"farm","level":50,"band":0,"sort":"per_kill"}),
-            "farm.py",&["50","--band","0","--sort","per_kill"]);
+            Target::Python("farm.py"),&["50","--band","0","--sort","per_kill"]);
         check(Tool::Economy,json!({"mode":"farm_mob","mob":123,"character":"Test Character"}),
-            "farm.py",&["mob","123","--character","Test Character"]);
+            Target::Python("farm.py"),&["mob","123","--character","Test Character"]);
         check(Tool::Economy,json!({"mode":"farm_sources","item":"Test Item","days":3}),
-            "farm.py",&["sources","Test Item","--days","3"]);
+            Target::Python("farm.py"),&["sources","Test Item","--days","3"]);
     }
 
     #[test]
@@ -695,7 +722,7 @@ mod tests {
         assert!(!super::script_needs_items("journal.py", &s(&["--claim=listed 42>=1", "--", "predict", "B1"])));
         assert!(!super::script_needs_items("journal.py", &s(&["--claim=floor 13760<=2s50c", "--", "predict", "B1"])));
         assert!(super::script_needs_items("journal.py", &s(&["--claim=listed \"Runecloth\" >= 5", "--", "predict", "B1"])));
-        assert!(super::script_needs_items("market.py", &s(&["board"])));
+        assert!(super::script_needs_items("farm.py", &s(&["50"])));
         assert!(!super::script_needs_items("combatlog.py", &s(&["creature", "101"])));
         assert!(!super::script_needs_items("harvest.py", &s(&["quest", "4742"])));
 

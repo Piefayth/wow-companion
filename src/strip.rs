@@ -550,6 +550,13 @@ fn print(payload: &[u8]) -> io::Result<()> {
     stdout.write_all(b"\n")
 }
 
+pub(crate) fn send_lua(lua: String, seconds: f64) -> io::Result<Vec<u8>> {
+    if std::env::var_os("WC_MARKET_AS_OF").is_some() {
+        return Err(io::Error::other("strip: a replay is an earlier moment, not the game now"));
+    }
+    ask(Ask::Lua(lua, None), seconds)
+}
+
 /// `wow-companion strip`: print what the strip shows now (or why not, exit 1).
 /// `wow-companion strip --chat`: the game's recent chat and caught links, now.
 /// `wow-companion strip --send <lua> [seconds]`: run Lua that draws a strip

@@ -310,7 +310,7 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
-    for name in ["guard","game","journal","scans","saves","scan_math","auctions","auction_catalogue","market"] {
+    for name in ["guard","game","journal","scans","saves","scan_math","auction_catalogue"] {
         let path = format!("tools/{name}.py");
         fs::copy(&path,root.join(&path)).unwrap();
     }
@@ -380,7 +380,7 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
         fs::create_dir_all(folder).unwrap();
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
-    for name in ["guard","game","journal","scans","saves","scan_math","auctions","auction_catalogue","market"] {
+    for name in ["guard","game","journal","scans","saves","scan_math","auction_catalogue"] {
         let path = format!("tools/{name}.py");
         fs::copy(&path, root.join(&path)).unwrap();
     }

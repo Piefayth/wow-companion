@@ -2,17 +2,419 @@
 //! kept for good. The game keeps only the last two scans per house, enough for
 //! one comparison. Publish complete batches under numeric filenames, as
 //! tools/scans.py reads them. `newest` reads a house's newest scan, these or Blizzard's
-//! snapshots (tools/auctions.py): the Rust reader of both, which the Rust port of
-//! tools/market.py and tools/auctions.py takes over.
+//! snapshots (`src/auctions.rs`), and shared scan decoding, money/number formatting, and
+//! house defaults live here at the bottom of the acyclic market/auctions/reports hierarchy.
 
 use crate::savedvars::{self, Lua};
 use flate2::read::{GzDecoder, ZlibDecoder};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::{self, BufRead, Read},
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
+
+pub(crate) const DIP: f64 = 0.2;
+pub(crate) const RATE: f64 = 100.0;
+pub(crate) const MED_H: i64 = 48;
+pub(crate) const MIN_SEEN: usize = 5;
+pub(crate) const PAIR_MAX: i64 = 12 * 3600;
+
+pub(crate) fn house_cut(house: &str) -> f64 {
+    if house.eq_ignore_ascii_case("Neutral") {
+        0.15
+    } else {
+        0.05
+    }
+}
+
+pub(crate) fn capitalize(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        None => String::new(),
+        Some(first) => first.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase(),
+    }
+}
+
+/// Python 3 `round(x)` (IEEE 754 ties-to-even).
+pub(crate) fn py_round(x: f64) -> i64 {
+    x.round_ties_even() as i64
+}
+
+/// Python 3 `round(x, 1)` (ties-to-even to 1 decimal place).
+pub(crate) fn py_round_1(x: f64) -> f64 {
+    let v = (x * 10.0).round_ties_even() / 10.0;
+    if v == 0.0 { 0.0 } else { v }
+}
+
+/// Format a float as Python `str(float)` (adds `.0` for exact integers).
+pub(crate) fn py_float_str(x: f64) -> String {
+    let x = if x == 0.0 { 0.0 } else { x };
+    let s = x.to_string();
+    if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+        format!("{s}.0")
+    } else {
+        s
+    }
+}
+
+/// Format copper as named coins (matching `tools/game.py` `money()` and `Coins.lua`).
+pub(crate) fn money(copper: f64) -> String {
+    let c = (copper + 0.5).floor() as i64;
+    let sign = if c < 0 { "-" } else { "" };
+    let a = c.unsigned_abs();
+    let g = a / 10000;
+    let s = (a / 100) % 100;
+    let k = a % 100;
+    let mut out = String::new();
+    if g > 0 {
+        out.push_str(&format!("{g}g"));
+    }
+    if s > 0 {
+        out.push_str(&format!("{s}s"));
+    }
+    if k > 0 || out.is_empty() {
+        out.push_str(&format!("{k}c"));
+    }
+    format!("{sign}{out}")
+}
+
+pub(crate) fn as_of_env() -> Option<i64> {
+    std::env::var("WC_MARKET_AS_OF")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.parse::<i64>().ok())
+}
+
+pub(crate) fn now_as_of() -> i64 {
+    as_of_env().unwrap_or_else(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    })
+}
+
+/// The faction of the character played last (`character-<slot>.txt` then `character.txt`).
+pub(crate) fn faction(base: &Path) -> Option<String> {
+    let mut names = Vec::new();
+    if let Ok(slot) = std::env::var(wow_companion_settings::AGENT_SLOT)
+        && !slot.is_empty()
+    {
+        names.push(format!("character-{slot}.txt"));
+    }
+    names.push("character.txt".into());
+    for name in names {
+        let Ok(text) = fs::read_to_string(base.join(&name)) else { continue };
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("faction: ") {
+                let word: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if !word.is_empty() {
+                    return Some(word);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn default_house(base: &Path) -> io::Result<String> {
+    faction(base).ok_or_else(|| {
+        io::Error::other(
+            "no character exported yet, so no house is the player's: pass the house (Horde, Alliance or Neutral)",
+        )
+    })
+}
+
+/// `(units, total_buyout_copper, band_1_to_4)`
+pub(crate) type RawRow = (u64, u64, u8);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Good {
+    Item(u32),
+    Version(u32, String),
+}
+
+#[derive(Default)]
+pub(crate) struct ScanData {
+    pub(crate) items: HashMap<u32, Vec<RawRow>>,
+    pub(crate) item_order: Vec<u32>,
+    pub(crate) versions: HashMap<(u32, String), Vec<RawRow>>,
+    pub(crate) version_order: Vec<(u32, String)>,
+    pub(crate) has_versions: bool,
+}
+
+impl ScanData {
+    pub(crate) fn rows_of(&self, good: &Good) -> &[RawRow] {
+        match good {
+            Good::Item(id) => self.items.get(id).map(Vec::as_slice).unwrap_or(&[]),
+            Good::Version(id, b) => self.versions.get(&(*id, b.clone())).map(Vec::as_slice).unwrap_or(&[]),
+        }
+    }
+
+    pub(crate) fn goods_order(&self) -> Vec<Good> {
+        let versioned: std::collections::HashSet<u32> = self.version_order.iter().map(|(id, _)| *id).collect();
+        let mut out = Vec::with_capacity(self.item_order.len() + self.version_order.len());
+        for &id in &self.item_order {
+            if !versioned.contains(&id) {
+                out.push(Good::Item(id));
+            }
+        }
+        for (id, b) in &self.version_order {
+            out.push(Good::Version(*id, b.clone()));
+        }
+        out
+    }
+}
+
+pub(crate) fn decode_lua_scan_data(raw_scan: &str, target_id: &str) -> io::Result<ScanData> {
+    let (scan, _) = Lua::parse(raw_scan)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("invalid market scan {target_id}: {e}")))?;
+    let items_tbl = scan
+        .get("items")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing items table"))?;
+    let has_unlinked = scan.get("unlinked").is_some();
+    let versions_flag = scan.get("versions").is_some_and(|v| !matches!(v, Lua::Nil | Lua::Bool(false)));
+    let has_pages = items_tbl.get("pages").is_some() || items_tbl.get("directory").is_some();
+    let mut data = ScanData::default();
+    let mut total_listings = 0usize;
+    let mut unlinked = 0usize;
+
+    let mut ingest = |id: u32, raw: &str| -> io::Result<()> {
+        if id == 0 && has_unlinked {
+            unlinked += raw.split(';').count();
+            return Ok(());
+        }
+        if id == 0 || data.items.contains_key(&id) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("invalid market item ID {id}")));
+        }
+        let mut rows = Vec::new();
+        let mut any_bonus = false;
+        let mut bonuses_list: Vec<String> = Vec::new();
+        for listing in raw.split(';') {
+            let parts: Vec<&str> = listing.split(',').collect();
+            if parts.len() < 3 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("malformed listing for {id}")));
+            }
+            let count: u64 = parts[0]
+                .parse()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid count"))?;
+            let buyout: u64 = parts[1]
+                .parse()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid buyout"))?;
+            let band: u8 = parts[2]
+                .parse()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid band"))?;
+            rows.push((count, buyout, band));
+            if parts.len() > 3 {
+                any_bonus = true;
+                bonuses_list.push(parts[3].to_owned());
+            } else {
+                bonuses_list.push(String::new());
+            }
+        }
+        total_listings += rows.len();
+        data.item_order.push(id);
+        if versions_flag && any_bonus {
+            for (bon, &row) in bonuses_list.into_iter().zip(rows.iter()) {
+                let key = (id, bon);
+                if !data.versions.contains_key(&key) {
+                    data.version_order.push(key.clone());
+                }
+                data.versions.entry(key).or_default().push(row);
+            }
+            data.has_versions = true;
+        }
+        data.items.insert(id, rows);
+        Ok(())
+    };
+
+    if has_pages {
+        let (Some(pages), Some(directory)) = (items_tbl.get("pages"), items_tbl.get("directory")) else {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "paged market scan missing pages or directory"));
+        };
+        let pe = pages.entries();
+        let de = directory.entries();
+        if pe.len() != de.len() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "mismatched market page/directory count"));
+        }
+        for ((_, pv), (_, dv)) in pe.iter().zip(de.iter()) {
+            let pt = decode_market_page(&pv.text())?;
+            let dt = decode_market_page(&dv.text())?;
+            let rows: Vec<&str> = pt.lines().collect();
+            let keys: Vec<&str> = if dt.is_empty() { Vec::new() } else { dt.split(',').collect() };
+            if rows.len() != keys.len() {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "mismatched market page row/directory length"));
+            }
+            for (row, key) in rows.into_iter().zip(keys.into_iter()) {
+                let Some((name, raw)) = row.split_once('\t') else {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed market page row"));
+                };
+                if name != key {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market page directory"));
+                }
+                let id: u32 = name
+                    .parse()
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid market item ID"))?;
+                ingest(id, raw)?;
+            }
+        }
+    } else {
+        let mut bare_idx = 0u32;
+        for (k, v) in items_tbl.entries() {
+            let id = match k {
+                None => {
+                    bare_idx += 1;
+                    bare_idx
+                }
+                Some(Lua::Number(n)) if *n >= 0.0 && n.fract() == 0.0 => *n as u32,
+                Some(Lua::Text(s)) => s
+                    .parse::<u32>()
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid market item ID"))?,
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market item key")),
+            };
+            ingest(id, &v.text())?;
+        }
+    }
+    if has_pages || scan.get("n").is_some() {
+        let expected = scan
+            .get("n")
+            .and_then(Lua::number)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "incomplete market scan"))?;
+        if (total_listings + unlinked) != expected as usize {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "incomplete market scan"));
+        }
+    }
+    Ok(data)
+}
+
+fn parse_bands_table(val: &Lua) -> HashMap<i64, i64> {
+    let mut out = HashMap::new();
+    let mut bare = 0i64;
+    for (k, v) in val.entries() {
+        let key = match k {
+            None => {
+                bare += 1;
+                bare
+            }
+            Some(Lua::Number(n)) => *n as i64,
+            _ => continue,
+        };
+        if let Some(n) = v.number() {
+            out.insert(key, n as i64);
+        }
+    }
+    out
+}
+
+pub(crate) struct ArchivedScanHeader {
+    pub(crate) id: String,
+    pub(crate) house: String,
+    pub(crate) taken: i64,
+    pub(crate) bands: HashMap<i64, i64>,
+    pub(crate) raw: String,
+}
+
+pub(crate) fn read_archive_headers(path: &Path) -> io::Result<Vec<ArchivedScanHeader>> {
+    let text = savedvars::read(path)?;
+    let mut out = Vec::new();
+    savedvars::assignments(&text, |name, db| {
+        if name != "WowCompanionMarketDB" {
+            return savedvars::skip_value(db);
+        }
+        savedvars::table(db, &mut |key, value| {
+            if key != Some(Lua::Text("scans".into())) {
+                return savedvars::skip_value(value);
+            }
+            savedvars::table(value, &mut |_, scan_src| {
+                let mut id = String::new();
+                let mut scan_house = String::new();
+                let mut taken = 0i64;
+                let mut bands = HashMap::new();
+                let after = savedvars::table(scan_src, &mut |k, v| match k {
+                    Some(Lua::Text(ref f)) if f == "id" => {
+                        let (val, rest) = Lua::parse(v)?;
+                        id = val.text();
+                        Ok(rest)
+                    }
+                    Some(Lua::Text(ref f)) if f == "house" => {
+                        let (val, rest) = Lua::parse(v)?;
+                        scan_house = val.text().trim().to_owned();
+                        Ok(rest)
+                    }
+                    Some(Lua::Text(ref f)) if f == "taken" => {
+                        let (val, rest) = Lua::parse(v)?;
+                        taken = val.number().unwrap_or(0.0) as i64;
+                        Ok(rest)
+                    }
+                    Some(Lua::Text(ref f)) if f == "bands" => {
+                        let (val, rest) = Lua::parse(v)?;
+                        bands = parse_bands_table(&val);
+                        Ok(rest)
+                    }
+                    _ => savedvars::skip_value(v),
+                })?;
+                let raw_scan = &scan_src[..scan_src.len() - after.len()];
+                if scan_house.is_empty() && !id.is_empty() {
+                    scan_house = id
+                        .split('@')
+                        .next()
+                        .unwrap_or("")
+                        .split_whitespace()
+                        .last()
+                        .unwrap_or("")
+                        .to_owned();
+                }
+                out.push(ArchivedScanHeader {
+                    id,
+                    house: scan_house,
+                    taken,
+                    bands,
+                    raw: raw_scan.to_owned(),
+                });
+                Ok(after)
+            })
+        })
+    })
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", path.display())))?;
+    Ok(out)
+}
+
+/// Fold immutable archived `market/*.lua` batches not yet in `batches`, yielding `(house, item_id, taken)`.
+pub(crate) fn game_listings(base: &Path, batches: &mut BTreeSet<String>) -> io::Result<Vec<(String, u32, i64)>> {
+    let dir = base.join("market");
+    let entries = match fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "lua") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    let mut out = Vec::new();
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue };
+        if batches.contains(&name) {
+            continue;
+        }
+        for hdr in read_archive_headers(&path)? {
+            let data = decode_lua_scan_data(&hdr.raw, &hdr.id)?;
+            for (&item, rows) in &data.items {
+                if rows.iter().any(|&(n, _, _)| n > 0) {
+                    out.push((hdr.house.clone(), item, hdr.taken));
+                }
+            }
+        }
+        batches.insert(name);
+    }
+    Ok(out)
+}
 
 /// Batches are immutable. Cache only their IDs and derive membership from
 /// the committed files on each save, so a partial publish cannot hide a scan.
@@ -120,7 +522,7 @@ pub(crate) struct MarketScan {
     pub(crate) items: BTreeMap<u32, ListingSummary>,
 }
 
-/// The snapshot folder of a faction's house, as tools/auctions.py records it at each fetch.
+/// The snapshot folder of a faction's house, as `src/auctions.rs` records it at each fetch.
 fn api_house_id(base: &Path, house: &str) -> io::Result<Option<u32>> {
     let text = match fs::read_to_string(base.join("api").join("houses.json")) {
         Ok(t) => t,
@@ -409,7 +811,23 @@ fn decode_base64(input: &str) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-fn decode_market_page(encoded: &str) -> io::Result<String> {
+pub(crate) fn encode_base64(raw: &[u8]) -> String {
+    const ALPH: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(raw.len().div_ceil(3) * 4);
+    for c in raw.chunks(3) {
+        let b0 = c[0] as u32;
+        let b1 = if c.len() > 1 { c[1] as u32 } else { 0 };
+        let b2 = if c.len() > 2 { c[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(ALPH[((n >> 18) & 63) as usize] as char);
+        out.push(ALPH[((n >> 12) & 63) as usize] as char);
+        out.push(if c.len() > 1 { ALPH[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if c.len() > 2 { ALPH[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+pub(crate) fn decode_market_page(encoded: &str) -> io::Result<String> {
     let compressed = decode_base64(encoded)?;
     let mut decoder = ZlibDecoder::new(&compressed[..]);
     let mut out = String::new();

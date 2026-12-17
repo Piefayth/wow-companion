@@ -17,7 +17,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 import recipes  # noqa: E402
-import market  # noqa: E402
+import scan_math  # noqa: E402
+import scans  # noqa: E402
 import game  # noqa: E402
 import eglink_pack  # noqa: E402
 
@@ -221,36 +222,36 @@ def kind(it):
 
 
 def house_scans(days, house):
-    since = market.now() - (days + 1) * 86400
-    scans = sorted((s for s in market.scans(since).values() if s["house"] == house and s["taken"] >= since + 86400),
+    since = scans.now() - (days + 1) * 86400
+    found = sorted((s for s in scans.research_scans(since).values() if s["house"] == house and s["taken"] >= since + 86400),
                    key=lambda s: s["taken"])
-    if not scans:
+    if not found:
         sys.exit("no %s auction house scan in the last %d days: scan there first" % (house, days))
-    return scans
+    return found
 
 
 def left_house(days, house):
     """Units, copper and scan pairs with departures, cause unknown."""
-    scans = house_scans(days, house)
+    found = house_scans(days, house)
     left = collections.defaultdict(lambda: [0, 0.0, 0])
-    for a, b in zip(scans, scans[1:]):
-        for item, (units, copper) in market.gone(a, b).items():
+    for a, b in zip(found, found[1:]):
+        for item, (units, copper) in scan_math.gone(a, b).items():
             left[item][0] += units
             left[item][1] += copper
             left[item][2] += 1
-    return scans, left
+    return found, left
 
 
 class Values:
     def __init__(self, house):
         self.scan = house_scans(PRICE_DAYS, house)[-1]
-        self.demand, _ = market.demand(house)
-        self.cut = market.CUT.get(house, 0.05)
+        self.demand, _ = scans.api_demand(house)
+        self.cut = scan_math.CUT.get(house, 0.05)
 
     def each(self, item):
         it = game.item(item)
         vendor = it.sell if it else None
-        price, basis = market.valuation(self.scan["items"].get(item, ()), it and it.stack, self.demand.get(item))
+        price, basis = scan_math.valuation(self.scan["items"].get(item, ()), it and it.stack, self.demand.get(item))
         net = price * (1 - self.cut) if basis in ("stack", "filled") else None
         if net and net > (vendor or 0):
             return net, basis
@@ -480,7 +481,7 @@ def rank(args):
                          breakdown=breakdown(t, by),
                          unpriced=unpriced))
     rows.sort(key=lambda r: (order == "per_kill" and bool(r["unpriced"]), r[order] is None, -(r[order] or 0), r["name"]))
-    age = (market.now() - v.scan["taken"]) / 3600
+    age = (scans.now() - v.scan["taken"]) / 3600
     print("Farms for level %d (creatures %d-%d), %s. The character: %s (level %d %s, %s, %s), its export of %s"
           % (level, level - band, level + band, side, name, own_level, cls, file, professions(skills),
              time.strftime("%Y-%m-%d %H:%M", time.localtime(at))))

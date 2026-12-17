@@ -40,11 +40,11 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import crafts  # noqa: E402
 import game  # noqa: E402
 import harvest  # noqa: E402
-import market  # noqa: E402
 import recipes  # noqa: E402
+import scan_math  # noqa: E402
+import scans  # noqa: E402
 
 FAVOR = 3402
 WAYLAID = range(248682, 248714)
@@ -224,7 +224,7 @@ class Book:
     """The newest scan of the house: each item's listings, cheapest each first."""
 
     def __init__(self):
-        lst = sorted((s for s in market.scans().values() if s["house"] == game.house()), key=lambda s: s["taken"])
+        lst = sorted((s for s in scans.research_scans().values() if s["house"] == game.house()), key=lambda s: s["taken"])
         if not lst:
             sys.exit("no %s scan archived" % game.house())
         self.scan = lst[-1]
@@ -235,7 +235,7 @@ class Book:
         stock = st["held"].get(item, 0) + sum(q for _, q in st["alts"].get(item, []))
         offers = sorted((v["price"], v["stack"], v["npc"], v["stock"])
                         for v in st["vendor"].get(item, []) if not v["favor"])
-        return crafts.purchase(max(0, n - stock), self.rows.get(item, []), offers)
+        return scan_math.purchase(max(0, n - stock), self.rows.get(item, []), offers)
 
 
 def acquire(wanted, st, book):

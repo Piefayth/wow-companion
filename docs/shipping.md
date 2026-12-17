@@ -2213,17 +2213,15 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (34)
+## Tools (31)
 
 - tools/agent_usage.py
 - tools/auction_catalogue.py
-- tools/auctions.py
 - tools/audit.py
 - tools/chatshot.py
 - tools/combatlog.py
 - tools/companion_boot.txt
 - tools/compendium.py
-- tools/crafts.py
 - tools/data/eglink.py
 - tools/data/eglink_pack.py
 - tools/data/fetch.py
@@ -2238,7 +2236,6 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/item_availability.py
 - tools/journal.py
 - tools/luarules_control.lua
-- tools/market.py
 - tools/perf.py
 - tools/plan.py
 - tools/preview.py
@@ -2250,7 +2247,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (257)
+## Source (259)
 
 - Cargo.lock
 - Cargo.toml
@@ -2446,6 +2443,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/composited.rs
 - src/context.rs
 - src/conversation.rs
+- src/crafts.rs
 - src/crash.rs
 - src/data.rs
 - src/dev_load.rs
@@ -2471,6 +2469,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/logfile.rs
 - src/main.rs
 - src/market.rs
+- src/market_report.rs
 - src/mcp.rs
 - src/mcp/dev.rs
 - src/mcp/gear.rs

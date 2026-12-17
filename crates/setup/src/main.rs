@@ -155,7 +155,7 @@ impl AuctionCheck {
     }
 }
 
-/// The auction data's Test: one snapshot fetched by tools/auctions.py.
+/// The auction data's Test: one snapshot fetched by `wow-companion auctions test`.
 #[derive(Clone, Default)]
 enum AuctionTest {
     #[default]
@@ -816,7 +816,7 @@ impl Setup {
     }
 }
 
-// the agents' Python (python.rs) and Blizzard's auction data (tools/auctions.py)
+// the agents' Python (python.rs)
 impl Setup {
     fn python(&mut self, ui: &mut egui::Ui) {
         let state = self.python.lock().unwrap().clone();
@@ -982,13 +982,14 @@ impl Setup {
                 if !self.save_client(client) { return; }
                 *result.lock().unwrap() = AuctionTest::Running;
                 thread::spawn(move || {
-                    let out = wow_companion_settings::tool("auctions.py", &["test"]).output();
+                    let out = companion().map(|exe| Command::new(exe).args(["auctions", "test"]).creation_flags(NO_WINDOW).output());
                     *result.lock().unwrap() = match out {
-                        Ok(out) => AuctionTest::Done(
+                        Some(Ok(out)) => AuctionTest::Done(
                             out.status.success(),
                             format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string(),
                         ),
-                        Err(_) => AuctionTest::Done(false, "Python was not found: the Python card above.".into()),
+                        Some(Err(err)) => AuctionTest::Done(false, err.to_string()),
+                        None => AuctionTest::Done(false, "wow-companion.exe was not found next to this window.".into()),
                     };
                 });
             }

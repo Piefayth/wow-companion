@@ -10,7 +10,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
-import auctions  # noqa: E402
 import compendium
 import eglink  # noqa: E402
 import game  # noqa: E402
@@ -121,10 +120,10 @@ def bake():
 
 def auction_witnesses(add):
     count = 0
-    for house in sorted((Path(auctions.DIR) / "hist").glob("[0-9]*")):
-        kept = auctions.snaps(int(house.name))
+    for house in sorted((Path(scans.API_DIR) / "hist").glob("[0-9]*")):
+        kept = scans.snaps(int(house.name))
         previous = {b: a for (a, _), (b, _) in zip(kept, kept[1:])}
-        for first, path in auctions.hist_since(int(house.name), 0):
+        for first, path in scans.hist_since(int(house.name), 0):
             count += 1
             for line in Path(path).read_text().splitlines():
                 item, low, _, _, stock, _ = line.split("\t")

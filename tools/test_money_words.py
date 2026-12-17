@@ -9,6 +9,7 @@ Also: tools/game.py's money and Coins.lua's T.Coins (the game's text: the record
 a Look) say the same words for the same copper, and game.copper reads them back. A file's
 column that moves with the prices must say copper in its name (`_copper`, `copper_day`)."""
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -23,17 +24,13 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
 import guard
 
-# a coin-named value (3s10c, 6g20s46c, -75c), set aside before two runs' words are compared
 COINS = re.compile(r"-?\b(?=\d+[gsc]\b|\d+[gs]\d)(?:\d+g)?(?:\d+s)?(?:\d+c)?\b")
 HORDE = 114
 H = 3600
-SCALE = 37  # the second run's prices: 37 times the first's, past a coin's boundary both ways
+SCALE = 37
 
 
 def world(k, t0):
-    """Made-up snapshots of the Horde house from t0, each price times k: item 100 a
-    commodity, a stack of 10 always there and each hour's new stack bought within the
-    hour, a dip at the last; item 200 gear in two versions."""
     out = []
     for n in range(20):
         first = t0 + n * H
@@ -45,6 +42,34 @@ def world(k, t0):
     return out
 
 
+def write_snap(base, house, first, before, rows):
+    d = os.path.join(base, "api", "snap", str(house))
+    os.makedirs(d, exist_ok=True)
+    with gzip.open(os.path.join(d, f"{first}.tsv.gz"), "wt", encoding="utf-8", newline="\n") as f:
+        f.write(f"before\t{before}\n")
+        for r in rows:
+            f.write("\t".join(map(str, r)) + "\n")
+
+
+def write_left(base, house, a_first, b_first, span, a_rows, b_rows, commodities):
+    b_ids = {r[0] for r in b_rows}
+    cheapest = {}
+    for r in a_rows:
+        if r[0] in b_ids and r[4] > 0:
+            cheapest[r[1]] = min(cheapest.get(r[1], r[4]), r[4])
+    day = time.strftime("%Y-%m-%d", time.localtime(b_first))
+    d = os.path.join(base, "api", "left", str(house))
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, f"{day}.tsv"), "a", encoding="utf-8", newline="\n") as f:
+        for r in a_rows:
+            if r[0] in b_ids:
+                continue
+            low = cheapest.get(r[1])
+            low_s = "" if low is None else str(low)
+            comm = 1 if r[1] in commodities else 0
+            f.write(f"{a_first}\t{b_first}\t{span}\tearly\t0\t{r[0]}\t{r[1]}\t{r[2]}\t{r[3]}\t{r[4]}\t{r[5]}\t{low_s}\t{comm}\n")
+
+
 def quiet(fn, *args):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -53,7 +78,6 @@ def quiet(fn, *args):
 
 
 def run(k, t0):
-    """The tools' words on the market of scale k from t0, as {what: text}."""
     home = tempfile.mkdtemp(prefix="wc-money-")
     os.environ["LOCALAPPDATA"] = home
     os.environ.pop("WC_MARKET_AS_OF", None)
@@ -64,33 +88,20 @@ def run(k, t0):
         f.write('client_id = "made-up-id"\nclient_secret = "made-up-secret"\nregion = "us"\nruleset = "2"\n')
     with open(os.path.join(base, "character.txt"), "w", encoding="utf-8") as f:
         f.write("faction: Horde\n")
-    # a made-up game folder (farm.py, which crafts.py reads, wants one), holding nothing
     addons = os.path.join(home, "_forever_", "Interface", "AddOns").replace("\\", "/")
     os.makedirs(addons)
     with open(os.path.join(base, "settings.toml"), "w", encoding="utf-8") as f:
         f.write(f'addons = "{addons}"\n')
     try:
-        import auctions
-        import crafts
         import game
         import journal
-        import market
-        game.items_every = lambda: {}  # names are no money: the made-up market's items are named by none
+        game.items_every = lambda: {}
         snaps = world(k, t0)
         for first, before, rows in snaps:
-            auctions.keep(HORDE, first, before, rows)
-        # the departures of each pair, as a fetch records them: each hour's new stack and gear gone early
+            write_snap(base, HORDE, first, before, rows)
         for (a, _, a_rows), (b, _, b_rows) in zip(snaps, snaps[1:]):
-            auctions.record(HORDE, a, b, H, auctions.derive(a_rows, b_rows, H, {100}))
+            write_left(base, HORDE, a, b, H, a_rows, b_rows, {100})
         out = {}
-        out["sales"] = quiet(market.sales, "Horde")
-        out["dips"] = quiet(market.dips, "Horde")
-        out["history"] = quiet(market.history, ["100", "200"], "Horde")
-        said = quiet(market.board, "Horde")
-        out["board"] = said
-        out["board file"] = open(said.split("one row each: ")[1].split("\n")[0], encoding="utf-8").read()
-        out["gone"] = quiet(auctions.gone, ["100", "200"], "Horde")
-        # a journal's floor prediction, scored and shown
         jdir = os.path.join(home, "journal")
         os.makedirs(jdir)
         journal.path = lambda of: os.path.join(jdir, f"journal-{of}.json")
@@ -98,34 +109,22 @@ def run(k, t0):
                                 "at": t0}},
              "questions": {}, "brief": None, "next": {"B": 2, "Q": 1, "P": 3},
              "predictions": {
-                 "P1": {"belief": "B1", "claim": f"floor 100 <= {__import__('game').money(120 * k)}", "p": 0.6,
+                 "P1": {"belief": "B1", "claim": f"floor 100 <= {game.money(120 * k)}", "p": 0.6,
                         "made": t0 + H, "by": t0 + 18 * H},
                  "P2": {"belief": "B1", "claim": "listed 100 >= 5", "p": 0.6, "made": t0 + H, "by": t0 + 18 * H}}}
         with open(journal.path("zz-money"), "w", encoding="utf-8") as f:
             json.dump(j, f)
         out["journal"] = quiet(journal.show, "zz-money")
-        # a craft's row, priced on a book
-        craft = {"spell": "1", "name": "Make", "skill": "Cooking", "learn": 1, "yellow": 5, "grey": 10, "taught": [],
-                 "acquire": "1", "used": None, "cooldown": 86400000, "shared": None,
-                 "reagents": [("100", 2)], "makes": [("200", 1)]}
-        book = {100: [(137 * k, 30)], 200: [(8011 * k, 1)]}
-        dem = {200: {"filled": 4, "cheap": 2, "dear": 1, "alone": 0, "bc_mean_copper": 8100 * k, "bc_median_copper": 8011 * k}}
-        row = crafts.row_of(craft, book, dem, 24.0, {}, {}, 0.05)
-        out["craft"] = crafts.line(row)
-        out["craft file"] = "\t".join(crafts.COLUMNS) + "\n" + "\t".join(
-            "" if row.get(c) is None else str(row[c]) for c in crafts.COLUMNS)
         return out
     finally:
         shutil.rmtree(home, ignore_errors=True)
 
 
 def words(text):
-    """The text with every coin-named value set aside, and the run's own folder."""
     return COINS.sub("<coins>", re.sub(r"wc-money-[^\\/]+", "<home>", text))
 
 
 def check_files(name, one, other, failures):
-    """A tab-separated file: each column whose values moved with the prices says copper."""
     a, b = one.splitlines(), other.splitlines()
     head = a[0].split("\t")
     for ra, rb in zip(a[1:], b[1:]):
@@ -160,8 +159,6 @@ if __name__ == "__main__":
         sys.exit(0)
     failures = []
     check_formatters(failures)
-    # each scale in a process of its own (the tools keep what they read for the run), on one
-    # made-up clock: snapshots each hour up to an hour ago
     t0 = int(time.time()) // H * H - 20 * H
     got = []
     for k in (1, SCALE):
@@ -181,7 +178,7 @@ if __name__ == "__main__":
         for x, y in zip(a, b):
             if x != y:
                 failures.append(f"{name}: money said bare:\n    {x}\n    {y}")
-    if any("<coins>" not in words(got[0][name]) for name in ("dips", "gone", "history", "journal", "craft")):
+    if "<coins>" not in words(got[0]["journal"]):
         failures.append("the made-up market said no money at all: the test tests nothing")
     if failures:
         print("\n".join(failures))

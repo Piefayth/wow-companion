@@ -52,7 +52,7 @@ fn prove_restore_selection_follows_impact() -> Result<()> {
     assert!(p.prepare.contains(&BINARY));
 
     let mut unrelated = crate::impact::Impact::default();
-    unrelated.files.insert("tools/market.py".into());
+    unrelated.files.insert("tools/scan_math.py".into());
     unrelated.tests.insert("tools/test_market_price.py".into());
     let p_off = plan_from_impact(&unrelated, &files, &Set::new(), &[])?;
     assert!(!p_off.checks.contains(&PROVE_RESTORE.into()));
@@ -255,7 +255,7 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     let tools = tmp.0.join("tools");
     fs::create_dir(&tools)?;
     fs::write(tools.join("preview.py"), "")?;
-    fs::write(tools.join("market.py"), "")?;
+    fs::write(tools.join("farm.py"), "")?;
     git(&["add", "."])?;
     git(&[
         "-c",
@@ -286,12 +286,12 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
 
     // Explicit --base HEAD sees only working-tree / index edits.
     git(&["mv", "tools/preview.py", "tools/harness_arrow.py"])?;
-    fs::remove_file(tools.join("market.py"))?;
+    fs::remove_file(tools.join("farm.py"))?;
     fs::write(tools.join("spells_pack.py"), "")?;
     let (_head, paths) = suites::changed_paths(&tmp.0, Some("HEAD"))?;
     assert_eq!(
         paths,
-        set("tools/preview.py tools/market.py tools/harness_arrow.py tools/spells_pack.py")
+        set("tools/preview.py tools/farm.py tools/harness_arrow.py tools/spells_pack.py")
     );
 
     // plan_from_impact selects only affected/unrecorded Python suites, plus all unrecorded

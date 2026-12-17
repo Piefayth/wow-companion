@@ -64,6 +64,15 @@ const COMMANDS: &[Command] = &[
     command("items", "[--] <id|name>... | compare | summary | list | pack | snapshot | effects | resolve | availability | table-path | build | bake-build", "Forever item facts, stats, comparisons, pack and client DB2 tables", |a| {
         Some(crate::items::command(a))
     }),
+    command("auctions", "fetch | tick | gone <id|name>... [--house H] [--hours N] | status | last | test", "Blizzard Auction House snapshots, demand and departures", |a| {
+        Some(crate::auctions::command(a))
+    }),
+    command("market", "sales [house] [n] | gaps [n] | dips [house] | board [house] [--stdout] | history <id|name>... [--house H]", "offline auction house scans, board, dips, gaps and item history", |a| {
+        Some(crate::market_report::command(a))
+    }),
+    command("crafts", "[house] [--skill NAME] [--rank LO-HI] [--min-demand N] [--known] [--sort COLUMN] [--stdout]", "every client craft priced at an auction house with demand and margins", |a| {
+        Some(crate::crafts::command(a))
+    }),
     command("follow-ups", "<ticket>", "pick up queued player messages for the calling launch", |a| match a {
         [ticket] => Some(crate::turn::followups::command(ticket)),
         _ => None,

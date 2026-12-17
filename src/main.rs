@@ -49,6 +49,8 @@ mod backups;
 mod market;
 mod harvest;
 mod auctions;
+mod market_report;
+mod crafts;
 mod combatlog;
 mod extensions;
 mod settings_page;

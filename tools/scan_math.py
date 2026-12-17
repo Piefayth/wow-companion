@@ -1,11 +1,11 @@
-"""Pure auction-scan constants and math shared across auctions.py, journal.py, and market.py.
+"""Pure auction-scan constants and math shared across farm.py, journal.py, plan.py, and tests.
 
 Zero I/O or tool dependencies beyond guard.py: operates strictly on in-memory scan dicts.
 """
 from collections import Counter, defaultdict
 
 # MED_H: the hours before the newest scan read scan by scan (medians, buyers), and so how
-# long auctions.py keeps Blizzard's snapshots
+# long src/auctions.rs keeps Blizzard's snapshots
 DIP, RATE, MED_H, MIN_SEEN, PAIR_MAX = 0.2, 100, 48, 5, 12 * 3600
 CUT = {"Neutral": 0.15}
 
@@ -102,3 +102,46 @@ def buyer_rate(pairs, item):
             units += left
             seconds += b["taken"] - a["taken"]
     return units * 86400 / seconds if seconds else None
+
+
+def valuation(rows, stack, cell):
+    """Gross copper per unit from purchases, else the ask for the last unit of one stack."""
+    if cell and cell["clearing_copper"]:
+        return cell["clearing_copper"], "filled"
+    if not stack or stack < 1:
+        return None, None
+    needed, price = stack, None
+    for price, units in sorted((b / n, n) for n, b, _ in rows if n > 0 and b > 0):
+        stack -= units
+        if stack <= 0:
+            return price, "stack"
+    return (price, f"thin {needed - stack}/{needed}") if price else (None, None)
+
+
+def purchase(n, levels, offers):
+    """Least cost for at least n units. Each house unit can be used only once."""
+    costs = {0: (0, [])}
+    bought = total = 0
+    for each, units in levels:
+        for _ in range(min(n - bought, units)):
+            bought += 1
+            total += each
+            costs[bought] = total, [("house", bought, total)]
+        if bought == n:
+            break
+    for price, stack, seller, *limit in offers:
+        if stack <= 0 or price < 0:
+            raise ValueError("invalid vendor offer")
+        available = limit[0] if limit else -1
+        unlimited = available == -1
+        for _ in range(1 if unlimited else min(available // stack, -(-n // stack))):
+            for have in (range(n) if unlimited else range(n - 1, -1, -1)):
+                if have not in costs:
+                    continue
+                cost, plan = costs[have]
+                count = min(n, have + stack)
+                if count not in costs or cost + price < costs[count][0]:
+                    costs[count] = cost + price, plan + [(seller, stack, price)]
+    got = max(costs)
+    cost, plan = costs[got]
+    return cost, plan, n - got

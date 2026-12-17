@@ -100,7 +100,7 @@ check(unpriced == {101: 1} and abs(least - (each - 2000 / 18 + 55)) < 1e-9,
 game.items_every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)._replace(stack=20)}
 asked = []
 farm.house_scans = lambda days, house: asked.append(house) or [{"items": {2: [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]}}]
-farm.market.demand = lambda house: asked.append(house) or ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
+farm.scans.api_demand = lambda house: asked.append(house) or ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
 v = farm.Values("Alliance")
 check(asked == ["Alliance", "Alliance"], "an Alliance character's values read the Alliance house: %r" % asked)
 # an export naming no faction prices at no house: said, never "no ? auction house scan"
