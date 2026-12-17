@@ -7,9 +7,11 @@ local player = Fmt.player
 local Store = C.BookStore or {
 	solves = 0, frameNo = 0, sliceEnd = 0,
 	places = {}, projections = {}, stale = {}, owners = {}, jobs = {},
-	zoneAt = {}, subjectOf = {},
+	zoneAt = {}, subjectOf = {}, claimRev = {},
 }
 C.BookStore = Store
+Store.claimRev = Store.claimRev or {}
+Store.claimRetryRev = nil
 
 Store.book = Store.book or B.Facts()
 Store.catalogue = Store.catalogue or { npcs = {}, objects = {} }
@@ -576,8 +578,12 @@ function Store.retainProduct(asker,key,value)
 	o.products = o.products or {}
 	o.products[key] = value
 end
+local claimRev = Store.claimRev
 local function claimToken(e)
 	return e.rawClaim or e.claims
+end
+local function claimVersion(e)
+	return claimRev[keyOf(e)] or 0
 end
 local function enqueue(e,map,key,asker,kind)
 	local slot = "place:" .. key
@@ -586,11 +592,11 @@ local function enqueue(e,map,key,asker,kind)
 	local j = Store.want(asker,slot,tier,function()
 		local m = C.Map(map)
 		if not m then return end
-		local claimed,n,retryRev = claimToken(e),e.positionRev,Store.claimRetryRev or 0
+		local claimed,n,cRev = claimToken(e),e.positionRev,claimVersion(e)
 		if kind == "claim" or kind == "habitat" then
 			local publish = atOnce[kind].make(e,map,m,pace)
 			return function()
-				if claimed == claimToken(e) and n == e.positionRev and retryRev == (Store.claimRetryRev or 0) then publish() end
+				if claimed == claimToken(e) and n == e.positionRev and cRev == claimVersion(e) then publish() end
 				Store.dirty("place",keyOf(e))
 			end
 		end
@@ -750,6 +756,7 @@ do
 		if pause and (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id) ~= raw then return end
 		if previous and subscriptions[previous.entry] ~= previous then return end
 		local existing = (kind == "npc" and catalogue.npcs or catalogue.objects)[id]
+		local prevRaw = existing and existing.rawClaim
 		local e = join(kind, id, view)
 		e.rawClaim = raw
 		local old = subscriptions[e]
@@ -775,7 +782,10 @@ do
 		elseif sub and not old then C.LoadLog.pendingClaimZones = C.LoadLog.pendingClaimZones + 1; Store.claimsMarked=false end
 		subscriptions[e] = sub
 		if previous or deps or view~=raw then FX.projectMaps(e) end
-		if previous then Store.claimRetryRev = (Store.claimRetryRev or 0) + 1 end
+		if previous or prevRaw == raw then
+			local k = keyOf(e)
+			claimRev[k] = (claimRev[k] or 0) + 1
+		end
 		if existing then
 			Store.others[e] = nil
 			Store.dirty("list",keyOf(e))
@@ -914,10 +924,10 @@ local function projection(kind, build)
 	local function keyFor(e,map) return kind .. ":" .. keyOf(e) .. ":" .. map end
 	local function make(e,map,m,pace)
 		local place = build(e,map,m,pace)
-		local facts,claim,rev,retryRev = C.Facts(),claimToken(e),e.positionRev,Store.claimRetryRev or 0
+		local facts,claim,rev,cRev = C.Facts(),claimToken(e),e.positionRev,claimVersion(e)
 		local key = keyFor(e,map)
 		return function()
-			local rec = {facts=facts, claim=claim, rev=rev, retryRev=retryRev, place=place or false}
+			local rec = {facts=facts, claim=claim, rev=rev, claimRev=cRev, place=place or false}
 			projections[key] = rec
 			if map == Store.warmedMap then Store.retainProduct("zone",key,rec) end
 			return rec
@@ -927,7 +937,7 @@ local function projection(kind, build)
 		local kept = projections[keyFor(e,map)]
 		if kept then
 			local fresh = kept.facts == C.Facts() and kept.claim == claimToken(e)
-				and kept.rev == e.positionRev and kept.retryRev == (Store.claimRetryRev or 0)
+				and kept.rev == e.positionRev and kept.claimRev == claimVersion(e)
 			return kept.place, not fresh, kept
 		end
 		local pts = build == makeWindows and windows(e,map)
@@ -1735,6 +1745,7 @@ local function claimState()
 		C.LoadLog.pendingClaimZones = 0
 		for _,side in pairs(catalogue) do wipe(side) end
 		wipe(projections)
+		wipe(claimRev)
 		for _, o in pairs(owners) do
 			if o.products then
 				for k in pairs(o.products) do
