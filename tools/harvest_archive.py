@@ -11,7 +11,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import game
-import gamedata
 import saves
 from wowsim import native
 
@@ -23,15 +22,15 @@ def main():
     mode.add_argument("--prune", action="store_true", help="Back up and prune the archived chunks after compiling")
     args = parser.parse_args()
     # Use the same account as the companion's journal copier (Account::latest).
-    link, client = saves.newest("WowCompanion_Link"), gamedata.installed()
-    if not link or not client:
+    link, build = saves.newest("WowCompanion_Link"), game.db2_build()
+    if not link or not build:
         sys.exit("Need the companion's account and one active Forever client in the configured installation")
-    gamedata.table("UiMap")
-    gamedata.table("UiMapAssignment")
+    game.db2_table("UiMap")
+    game.db2_table("UiMapAssignment")
     save = Path(link).with_name("Harvest.lua")
     action = "status" if args.dry_run else "prune" if args.prune else "build"
     subprocess.run([native.executable(), "harvest-archive", action, game.HOME, game.addons(),
-                    save, client["Version"]], check=True)
+                    save, build], check=True)
 
 
 if __name__ == "__main__":
