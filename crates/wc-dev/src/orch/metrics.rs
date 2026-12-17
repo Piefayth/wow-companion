@@ -111,10 +111,93 @@ pub fn summarize_commands(cmds: &[CmdTiming]) -> (u32, u32, Vec<CmdTiming>, Vec<
     (cmd_count, cmd_failed, sorted, repeat_failures)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SlowCmdEntry {
+    pub task_id: String,
+    pub cmd: String,
+    pub secs: u64,
+    pub exit_code: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuiteCount {
+    pub suite: String,
+    pub count: u32,
+}
+
+/// Board-wide aggregate across `metrics.jsonl` runs; shares timing/friction field names with
+/// `CardMetrics` so the UI can reuse the same phase-bar and friction-list renderer.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MetricsSummary {
+    pub runs: usize,
+    pub outcomes: BTreeMap<String, u32>,
+    pub total_s: u64,
+    pub prepare_s: u64,
+    pub implement_s: u64,
+    pub verify_s: u64,
+    pub fix_s: u64,
+    pub review_s: u64,
+    pub fix_rounds: u32,
+    pub steps: u32,
+    pub tokens: u64,
+    pub cmd_count: u32,
+    pub cmd_failed: u32,
+    pub slowest_cmds: Vec<SlowCmdEntry>,
+    pub repeat_failures: Vec<String>,
+    pub uncached_suites: Vec<SuiteCount>,
+}
+
+pub fn summarize(entries: &[CardMetrics]) -> MetricsSummary {
+    let mut s = MetricsSummary {
+        runs: entries.len(),
+        ..Default::default()
+    };
+    let mut all_slow: Vec<SlowCmdEntry> = Vec::new();
+    let mut uncached_counts: BTreeMap<String, u32> = BTreeMap::new();
+    for m in entries {
+        *s.outcomes.entry(m.outcome.clone()).or_default() += 1;
+        s.total_s += m.total_s;
+        s.prepare_s += m.prepare_s;
+        s.implement_s += m.implement_s;
+        s.verify_s += m.verify_s;
+        s.fix_s += m.fix_s;
+        s.review_s += m.review_s;
+        s.fix_rounds += m.fix_rounds;
+        s.steps += m.steps;
+        s.tokens += m.tokens;
+        s.cmd_count += m.cmd_count;
+        s.cmd_failed += m.cmd_failed;
+        for c in &m.slowest_cmds {
+            all_slow.push(SlowCmdEntry {
+                task_id: m.task_id.clone(),
+                cmd: c.cmd.clone(),
+                secs: c.secs,
+                exit_code: c.exit_code,
+            });
+        }
+        for r in &m.repeat_failures {
+            s.repeat_failures.push(format!("{}: {r}", m.task_id));
+        }
+        for suite in &m.uncached_suites {
+            *uncached_counts.entry(suite.clone()).or_default() += 1;
+        }
+    }
+    all_slow.sort_by(|a, b| b.secs.cmp(&a.secs));
+    all_slow.truncate(10);
+    s.slowest_cmds = all_slow;
+    let mut suites: Vec<SuiteCount> = uncached_counts
+        .into_iter()
+        .map(|(suite, count)| SuiteCount { suite, count })
+        .collect();
+    suites.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.suite.cmp(&b.suite)));
+    s.uncached_suites = suites;
+    s
+}
+
 pub fn print_report(orch_dir: &Path, json_out: bool) -> Result<()> {
     let all = load_all(orch_dir);
     if json_out {
-        println!("{}", serde_json::to_string_pretty(&all)?);
+        println!("{}", serde_json::to_string_pretty(&summarize(&all))?);
         return Ok(());
     }
     if all.is_empty() {
@@ -123,12 +206,9 @@ pub fn print_report(orch_dir: &Path, json_out: bool) -> Result<()> {
     }
     println!(
         "{:<22} {:<8} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>7} {:>5}",
-        "Task", "Outcome", "Impl", "Verify", "Fix", "Rev", "Total", "Steps", "Tokens", "FailC"
+        "Task", "Outcome", "Impl", "Verify", "Fix", "Rev", "Total", "Turns", "Tokens", "FailC"
     );
     println!("{}", "-".repeat(90));
-    let mut all_slow: Vec<(&str, &CmdTiming)> = Vec::new();
-    let mut uncached_counts: BTreeMap<String, u32> = BTreeMap::new();
-    let mut repeats: Vec<(&str, &str)> = Vec::new();
     for m in &all {
         println!(
             "{:<22} {:<8} {:>5}s {:>5}s {:>5}s {:>5}s {:>5}s {:>5} {:>6}k {:>5}",
@@ -143,35 +223,25 @@ pub fn print_report(orch_dir: &Path, json_out: bool) -> Result<()> {
             m.tokens / 1000,
             m.cmd_failed
         );
-        for c in &m.slowest_cmds {
-            all_slow.push((&m.task_id, c));
-        }
-        for s in &m.uncached_suites {
-            *uncached_counts.entry(s.clone()).or_default() += 1;
-        }
-        for r in &m.repeat_failures {
-            repeats.push((&m.task_id, r));
-        }
     }
-
-    if !all_slow.is_empty() {
-        all_slow.sort_by(|a, b| b.1.secs.cmp(&a.1.secs));
+    let summary = summarize(&all);
+    if !summary.slowest_cmds.is_empty() {
         println!("\nTop Slowest Commands:");
-        for (task, c) in all_slow.into_iter().take(10) {
+        for c in &summary.slowest_cmds {
             let rc = c.exit_code.map(|x| format!("rc={x}")).unwrap_or_else(|| "rc=?".into());
-            println!("  {:>4}s  {:<18} ({rc}) {}", c.secs, task, c.cmd);
+            println!("  {:>4}s  {:<18} ({rc}) {}", c.secs, c.task_id, c.cmd);
         }
     }
-    if !repeats.is_empty() {
+    if !summary.repeat_failures.is_empty() {
         println!("\nRepeat-Failure Friction Loops:");
-        for (task, msg) in repeats {
-            println!("  {:<18} {msg}", task);
+        for msg in &summary.repeat_failures {
+            println!("  {msg}");
         }
     }
-    if !uncached_counts.is_empty() {
+    if !summary.uncached_suites.is_empty() {
         println!("\nUncached Suites Dragging Verify:");
-        for (suite, count) in uncached_counts {
-            println!("  {count}x  {suite}");
+        for sc in &summary.uncached_suites {
+            println!("  {}x  {}", sc.count, sc.suite);
         }
     }
     Ok(())

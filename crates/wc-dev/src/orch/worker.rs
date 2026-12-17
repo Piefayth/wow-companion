@@ -143,7 +143,7 @@ pub fn run_task(
     .unwrap_or_default();
 
     // Phase 1: IMPLEMENT
-    let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, wc_dev_exe, &prior_commits);
+    let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, &prior_commits);
     store.append_feed(task_id, "phase", format!("IMPLEMENT ({worker_kind})"))?;
     slot_phase(store, slot_name, "IMPLEMENT", &worker_kind, 0, "Launching worker")?;
 
@@ -157,6 +157,7 @@ pub fn run_task(
         task_id,
         &worker_kind,
         &slot_dir,
+        wc_dev_exe,
         &impl_prompt,
         0,
         0,
@@ -250,7 +251,7 @@ pub fn run_task(
                 m.fix_rounds = ci_round;
                 let diff_stat = pool::git(&slot_dir, &["diff", "--stat", &format!("{}..HEAD", policy.base_branch)])
                     .unwrap_or_default();
-                let fix_prompt = build_fix_prompt(&task, &spec_text, &diff_stat, &failure_excerpt, wc_dev_exe);
+                let fix_prompt = build_fix_prompt(&task, &spec_text, &diff_stat, &failure_excerpt);
                 store.append_feed(
                     task_id,
                     "phase",
@@ -271,6 +272,7 @@ pub fn run_task(
                     task_id,
                     &worker_kind,
                     &slot_dir,
+                    wc_dev_exe,
                     &fix_prompt,
                     total_turns,
                     total_tokens,
@@ -326,6 +328,7 @@ pub fn run_task(
             task_id,
             "claude",
             &slot_dir,
+            wc_dev_exe,
             &review_prompt,
             total_turns,
             total_tokens,
@@ -351,7 +354,7 @@ pub fn run_task(
             if verdict.verdict == "must_fix" && !verdict.must_fix.is_empty() {
                 let items = verdict.must_fix.join("\n- ");
                 store.append_feed(task_id, "warn", format!("Review requested must_fix:\n- {items}"))?;
-                let fix_prompt = build_fix_prompt(&task, &spec_text, "", &format!("Reviewer must-fix items (strictly in spec):\n- {items}"), wc_dev_exe);
+                let fix_prompt = build_fix_prompt(&task, &spec_text, "", &format!("Reviewer must-fix items (strictly in spec):\n- {items}"));
                 slot_phase(
                     store,
                     slot_name,
@@ -367,6 +370,7 @@ pub fn run_task(
                     task_id,
                     &worker_kind,
                     &slot_dir,
+                    wc_dev_exe,
                     &fix_prompt,
                     total_turns,
                     total_tokens,
@@ -501,7 +505,6 @@ fn build_implement_prompt(
     task: &Task,
     spec: &str,
     decisions: &[crate::orch::state::Decision],
-    wc_dev: &Path,
     prior_commits: &str,
 ) -> String {
     let answer = task
@@ -530,8 +533,8 @@ fn build_implement_prompt(
          ## Rules (strict)\n\
          1. Removing obsolete code is top priority — never keep backwards-compatibility shims or old versions.\n\
          2. Stay strictly inside the task spec; do not touch `player/` or unrelated subsystems.\n\
-         3. Never run bare `cargo` — always use `{wc_dev} cargo ...`.\n\
-         4. NEVER run `wc-dev verify all` during IMPLEMENT (wastes 15+ min on unrelated crates). Run ONLY `{wc_dev} lint` and the targeted proof tests named in the spec; the orchestrator runs `verify --changed` automatically.\n\
+         3. `wc-dev` is on PATH. Never run bare `cargo` — always run `wc-dev cargo ...` directly (no path variables).\n\
+         4. NEVER run `wc-dev verify all` during IMPLEMENT (wastes 15+ min on unrelated crates). Run ONLY `wc-dev lint` and the targeted proof tests named in the spec; the orchestrator runs `verify --changed` automatically.\n\
          5. Leave the working tree clean with all changes committed on the current branch.\n\
          6. Keep your final reply concise: files changed, code deleted, and tests run.\n",
         id = task.id,
@@ -540,7 +543,6 @@ fn build_implement_prompt(
         decisions = format_decisions(decisions),
         answer = answer,
         prior = prior,
-        wc_dev = wc_dev.display(),
     )
 }
 
@@ -549,7 +551,6 @@ fn build_fix_prompt(
     spec: &str,
     diff_stat: &str,
     failure: &str,
-    wc_dev: &Path,
 ) -> String {
     format!(
         "You are a fresh fix worker in an isolated git worktree for task `{id}` ({title}).\n\
@@ -567,13 +568,12 @@ fn build_fix_prompt(
          {failure}\n\
          ```\n\
          \n\
-         Run `{wc_dev} lint` and the failing test(s), then commit your fix cleanly on this branch.\n",
+         `wc-dev` is on PATH. Run `wc-dev lint` and the failing test(s), then commit your fix cleanly on this branch.\n",
         id = task.id,
         title = task.title,
         spec = spec.trim(),
         diff_stat = diff_stat.trim(),
         failure = tail_lines(failure, 80),
-        wc_dev = wc_dev.display(),
     )
 }
 
@@ -638,6 +638,7 @@ fn invoke_worker(
     task_id: &str,
     worker: &str,
     slot_dir: &Path,
+    wc_dev_exe: &Path,
     prompt: &str,
     base_turns: u32,
     base_tokens: u64,
@@ -646,7 +647,7 @@ fn invoke_worker(
     let last_msg_path = store.root.join("feeds").join(format!("{task_id}.last.txt"));
     let _ = fs::remove_file(&last_msg_path);
 
-    let mut cmd = build_worker_command(worker, slot_dir, &last_msg_path, model_override)?;
+    let mut cmd = build_worker_command(worker, slot_dir, wc_dev_exe, &last_msg_path, model_override)?;
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -785,12 +786,13 @@ fn invoke_worker(
 fn build_worker_command(
     worker: &str,
     slot_dir: &Path,
+    wc_dev_exe: &Path,
     last_msg_path: &Path,
     model_override: Option<&str>,
 ) -> Result<Command> {
-    if worker == "astra" {
-        let mut cmd = Command::new("cmd");
-        cmd.args([
+    let mut cmd = if worker == "astra" {
+        let mut c = Command::new("cmd");
+        c.args([
             "/C",
             "codex",
             "exec",
@@ -802,14 +804,13 @@ fn build_worker_command(
             &last_msg_path.to_string_lossy(),
         ]);
         if let Some(m) = model_override {
-            cmd.args(["-m", m]);
+            c.args(["-m", m]);
         }
-        cmd.arg("-");
-        cmd.current_dir(slot_dir);
-        Ok(cmd)
+        c.arg("-");
+        c
     } else {
-        let mut cmd = Command::new("claude");
-        cmd.args([
+        let mut c = Command::new("claude");
+        c.args([
             "-p",
             "--output-format",
             "stream-json",
@@ -820,11 +821,21 @@ fn build_worker_command(
             "medium",
         ]);
         if let Some(m) = model_override {
-            cmd.args(["--model", m]);
+            c.args(["--model", m]);
         }
-        cmd.current_dir(slot_dir);
-        Ok(cmd)
+        c
+    };
+    cmd.current_dir(slot_dir);
+    if let Some(bin_dir) = wc_dev_exe.parent() {
+        let mut paths = vec![bin_dir.to_path_buf()];
+        if let Some(existing) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("PATH", joined);
+        }
     }
+    Ok(cmd)
 }
 
 enum UsageUpdate {

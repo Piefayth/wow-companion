@@ -256,6 +256,28 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
             write_response(&mut stream, "200 OK", "application/json", &json)
         }
         ("GET", "/api/events") => serve_sse(&mut stream, ctx),
+        ("GET", "/api/metrics") => {
+            if let Some(fix) = &ctx.fixture {
+                let v: serde_json::Value = serde_json::from_slice(&std::fs::read(fix)?)?;
+                if let Some(explicit) = v.get("metrics_summary") {
+                    return write_response(&mut stream, "200 OK", "application/json", &serde_json::to_vec(explicit)?);
+                }
+                let entries: Vec<metrics::CardMetrics> = v
+                    .get("tasks")
+                    .and_then(|a| a.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|it| it.get("metrics").cloned())
+                            .filter_map(|m| serde_json::from_value(m).ok())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let summary = metrics::summarize(&entries);
+                return write_response(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&summary)?);
+            }
+            let summary = metrics::summarize(&metrics::load_all(&ctx.orch_dir));
+            write_response(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&summary)?)
+        }
         ("GET", p) if p.starts_with("/api/feed/") => {
             let id = percent_decode(&p["/api/feed/".len()..]);
             if let Some(fix) = &ctx.fixture {
@@ -667,6 +689,10 @@ mod tests {
         assert!(sse.starts_with("HTTP/1.1 200 OK"), "{sse}");
         assert!(sse.contains("retry: 60000\ndata: "));
         assert!(sse.contains("\"held_by\":\"paused\""));
+
+        let met = http_get(Arc::clone(&ctx), "GET /api/metrics HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(met.starts_with("HTTP/1.1 200 OK"), "{met}");
+        assert!(met.contains("\"runs\":0"));
 
         let _ = fs::remove_dir_all(&base);
         Ok(())
