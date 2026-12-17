@@ -880,8 +880,9 @@ local function conOrder(a, b)
 end
 local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
 -- known: the region an earlier solve found for these bounds' first known.n, kept by the caller
--- ({ n, x, y, r, shape } or { n, none = true }): bounds only grow, so the same count is the same list;
--- shape, T.Shape's when one was made (false: none), is the region's at this G.SHAPE
+-- ({ n, x, y, r, shape, uncertain } or { n, none = true, uncertain }): bounds only grow, so the same
+-- count is the same list; shape, T.Shape's when one was made (false: none), and uncertain, the union of
+-- the bounds' circles a life without a place (or moving) stands on, are the region's at this G.SHAPE
 local function solved(bounds, m, yards, pace, moving, known)
 	local c = regions[bounds]
 	if c and c.n == #bounds and c.m == m and c.moving == moving then return c end
@@ -891,8 +892,19 @@ local function solved(bounds, m, yards, pace, moving, known)
 		cons[i] = yards(b)
 	end
 	-- in one order whatever order the records came in (live ones fold before the journal's older
-	-- ones: the same bounds, the same place): the tightest first
-	table.sort(cons, conOrder)
+	-- ones: the same bounds, the same place): the tightest first. A region already known needs only
+	-- its tightest bound first (the spot test's rounding, the places' order); a sort of a guard's
+	-- thousands of bounds was one unpausable call
+	if known and known.n == #bounds then
+		local best = 1
+		for i = 2, #cons do
+			if conOrder(cons[i], cons[best]) then best = i end
+			if pace and i % 256 == 0 then pace() end
+		end
+		cons[1], cons[best] = cons[best], cons[1]
+	else
+		table.sort(cons, conOrder)
+	end
 	tight = cons[1]
 	if tight and tight.hi < math.huge and not moving then
 		if #cons == 1 then
@@ -1013,12 +1025,21 @@ function T.Places(f, map, m, id, pace, known)
 			if #windows > 0 then s = placeOf(windows, m, pace) end
 		end
 		if not s.p or l and l.speedAt and #windows == 0 then
-			for _, b in ipairs(s.cons) do
-				if b.hi < math.huge then
-					local shape = Grid.Shape({b}, b.x, b.y, b.hi, pace)
-					if shape then uncertain[#uncertain+1] = shape end
+			-- the life's own ground, every bound's circle at once, kept with its region (false: none)
+			local kn = key and known and known[key]
+			local ground = kn and kn.n == #bounds and kn.uncertain
+			if ground == nil then
+				local shapes = {}
+				for _, b in ipairs(s.cons) do
+					if b.hi < math.huge then
+						local shape = Grid.Shape({b}, b.x, b.y, b.hi, pace)
+						if shape then shapes[#shapes+1] = shape end
+					end
 				end
+				ground = Grid.Union(shapes, pace) or false
 			end
+			if ground then uncertain[#uncertain+1] = ground end
+			if key and found[key] then found[key].uncertain = ground end
 			return
 		end
 		local p = s.p
