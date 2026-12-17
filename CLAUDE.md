@@ -117,7 +117,7 @@ The PC side:
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
 - `src/jobs.rs` holds words, clip counts and release times until a request enters the ledger
 - `src/savedvars.rs`: the game's save files read as values
-- `src/game.rs`: whether the game runs (its process, the clients open) and when it last wrote a file
+- `src/game.rs`: whether the game runs (its process, the clients open)
 - `src/requests.rs`: the game's commands (cancel, send now, start over, compact, ask, video, the settings page's), a look resumed after a reload, a committed reply delivered, `think`
 - `src/typed.rs`: typed requests other processes leave for the running companion (`tell`); the conversation a name means
 - `src/context.rs`: what the agent is given: the export, Lua errors, the installed integrations
@@ -127,7 +127,7 @@ The PC side:
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/conversation.rs`: each engine and slot's saved thread, prompt stamps, notes age, static engine catalog and per-conversation CLI/model/effort selection
-- `src/turn.rs`: live turn identity (`live_turn`), chat/panel drafts (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
+- `src/turn.rs`: live turn identity (`live_turn`), chat drafts and each conversation's panel file with its watcher (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
 - `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
 - `src/agent/engine/say.rs` streams 16 KiB of Chat and validated panel prefixes on all three CLIs. It also reads selected Claude tool fields for the public labels in `src/agent/describe.rs`.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
@@ -147,7 +147,7 @@ The PC side:
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
 - `src/audit.rs` owns the background writer for audit.log and timing.log
-- `src/crash.rs`: crash.log; a request ended failed (a panic's too); a crash said in game at the next start
+- `src/crash.rs`: crash.log (panics only); a request ended failed (a panic's too); essential threads; an unexpected stop (lifecycle's exit record) said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
 - `src/strip.rs` samples the live read position in the background and decodes full strips on request.
 - `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again as the addons' own code, available to developers and conversations enabled in Settings
@@ -388,7 +388,7 @@ for the warm call profile or `--saves` to measure a copy of this PC's saves.
   with a tray icon starts `run` hidden when Wow.exe appears; the companion exits cleanly when
   the game closes (only when the watcher started it), and a crash is restarted at most 3 times
   in 10 minutes. `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:
-  `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (crashes), `failures.log` (what
+  `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (panics), `failures.log` (what
   fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`, the newest 20).
 - **Never kill it.** For compatible builds, `wow-companion restart` waits for speech
   to finish and buttons to be released. Each request starts one handover attempt.
@@ -440,8 +440,10 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   The sender retries transient I/O, reports a persistent
   refusal once and waits for the process, save or journal to change.
 - **Persistence** starts with `inbox.json`. Each held key keeps its highest revision
-  and either a value or an explicit absence. Equal content can advance the revision
-  without a bell. The ledger owns unsaved lines and jobs. The writer projects both
+  and either a value or an explicit absence. Its producer states at hold time how a
+  change reaches the game (`inbox::Delivery`): `Wake` (status, usage) writes and rings
+  now; `Ride` (panels) is published in Mail without a bell and reaches the game with
+  the next write or load. Equal content only advances the revision, without a bell. The ledger owns unsaved lines and jobs. The writer projects both
   records into `WowCompanion_Mailbox/Mail.lua` at takeover and on changes. Failed
   I/O stays pending. After commit only publication and missing rings need repair.
   A committed batch never gets appended again for repair. Expired and superseded
@@ -492,12 +494,34 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   run, addon errors and channel counts. A pending `look` resumes after the requested reload.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
   with the supplied command; unclaimed messages stay queued.
-  Without a draft, a top-level `panel` before `say` streams by section or view.
-  **Live panels & drafts** Panels belong to a conversation slot (`panels/<slot>.json`),
-  not a running job: `panel_draft` (with optional `conversation`) updates any slot's live
-  panel anytime—even when idle—over the FSB2 font stream (`kind = 2`, 5,940 wire bytes,
-  zero Mail slots) straight into `WowCompanionPanelsDB.panels[slot]`. `chat_draft` stays
-  launch-scoped (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
+  **A conversation's panel is one value** with one owner, its file `panels/<slot>.json`
+  (`src/turn/draft.rs`). Every write goes through it, under its lock: `panel_draft` (any
+  slot, even idle), the answer's panel as it streams by section or view, its final `panel`
+  and panel steps. Each write gets the file's revision, one past the last; a new or lost file is
+  unnumbered until the carrier numbers it (never from the clock); a turn's write names its place
+  `(job, attempt, round, n)`, so a round replayed after a restart writes nothing twice. A turn's
+  writes are one page, owned by its job; each revision also names its writer (the turn's job, or
+  none for an idle write, which leaves the page its owner's); an idle replace starts a page, and a close ends one
+  (a closed panel is a value with its revision, never the key's absence). The daemon's one
+  carrier (`carry`: one pass and its record behind one lock, run by the watcher and by a turn's
+  end on its request thread before the reply is queued, so the reply's write carries the turn's
+  last panel) carries each revision to both carriers unchanged, with its page, its page's job and its writer: held in the inbox under `panel.<slot>` at the file's revision (like every held value,
+  read at every slot and load, riding the next write or load with no bell of its own, so a
+  revision costs no slot and a reload restores the newest) and streamed (FSB2 `kind = 2`,
+  the one live carrier) once inbox.json keeps the hold, so the game never holds a revision
+  inbox.json lacks. A starting carrier begins past what the inbox holds or the game saved,
+  waiting while either cannot be read, and numbers a file that is unnumbered, below that, or at
+  it with another value past it.
+  A page is live while its job runs (the game asks its own jobs, `P.SetRunning`, and redraws
+  as they change). The game shows a revision only when it is newer than the one it saved
+  (`WowCompanionPanelsDB.panels[slot].rev`), whichever carrier brings it; a panel the player
+  closes stays closed while its turn writes that page. The
+  answer batch carries no panel, only `panel_issues`. A cancel of the running turn freezes
+  what that turn sends at the press: its chat, and every panel revision the cancelled job
+  wrote (the revision's writer; `P.Freeze`, saved), taken unshown; any other revision (an
+  idle draft, even on the cancelled job's page, a later job's page) shows as ever. An answer the PC finished after the press
+  (it never took the cancel) commits its chat, and its panel is taken unshown. `chat_draft` stays launch-scoped
+  (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
   CLI fallback: `wow-companion panel-draft <slot> --add` or `chat-draft <slot>`. Always
   finish a turn with the full `say`.
   Compendium includes recorded quest instructions. Use Harvest for personal observations

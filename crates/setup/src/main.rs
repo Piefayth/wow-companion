@@ -1095,7 +1095,7 @@ impl Setup {
             });
             if let Some(command) = &self.autostart { ui.label(command); }
             if self.watcher.as_deref() == Some("gave-up") {
-                ui.colored_label(look::BAD, "It stopped 3 times in 10 minutes. Restart WoW to try again; crash.log in %LOCALAPPDATA%\\wow-companion has why.");
+                ui.colored_label(look::BAD, "It stopped 3 times in 10 minutes. Restart WoW to try again; companion.log and crash.log in %LOCALAPPDATA%\\wow-companion have why.");
             }
         });
     }

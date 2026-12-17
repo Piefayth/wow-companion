@@ -40,7 +40,7 @@ fn command(
     let page = |key: &str, answer: Option<Msg>| {
         if let Some(answer) = answer {
             let (status, rev) = crate::settings_page::current();
-            crate::channel::answer(answer.text("submission", key), vec![("status", status, rev)]);
+            crate::channel::answer(answer.text("submission", key), vec![("status", status, rev, crate::channel::Delivery::Wake)]);
         }
     };
     let words: Vec<&str> = line.split_whitespace().collect();
