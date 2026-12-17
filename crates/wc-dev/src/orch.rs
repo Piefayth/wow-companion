@@ -197,6 +197,7 @@ pub fn execute(cmd: Orch) -> Result<bool> {
                 }
                 PoolOp::Clean => {
                     let n = pool::clean_pool(&store.pool, &q.policy.base_branch)?;
+                    let _ = store.reap_dead_slots();
                     println!("cleaned {n} pool slot(s)");
                 }
                 PoolOp::List => {
@@ -378,6 +379,7 @@ fn run_loop(
     if q.policy.max_wip == 0 {
         bail!("policy.max_wip must be >= 1");
     }
+    let _ = store.reap_dead_slots();
     let mut handles: BTreeMap<String, (String, thread::JoinHandle<()>)> = BTreeMap::new();
     let mut merge_handle: Option<thread::JoinHandle<()>> = None;
 

@@ -171,6 +171,8 @@ pub struct RunTotals {
     pub tasks_blocked: u64,
     pub total_turns: u64,
     pub total_tokens: u64,
+    #[serde(default)]
+    pub merges_since_full_verify: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -438,6 +440,30 @@ impl Store {
 
     pub fn set_paused(&self, paused: bool) -> Result<()> {
         self.mutate_runtime(|rt| rt.paused = paused)
+    }
+
+    /// Clear any slot in `runtime.json` whose worker PID is no longer alive (prevents stale
+    /// `IMPLEMENT` rows from lingering after `orch down` or a crash).
+    pub fn reap_dead_slots(&self) -> Result<()> {
+        self.mutate_runtime(|rt| {
+            for (name, slot) in rt.slots.iter_mut() {
+                if slot.task_id.is_some() && !slot.pid.is_some_and(pid_alive) {
+                    *slot = SlotState {
+                        slot: name.clone(),
+                        task_id: None,
+                        branch: None,
+                        phase: "IDLE".into(),
+                        worker: None,
+                        pid: None,
+                        started_at: 0,
+                        turns: 0,
+                        tokens: 0,
+                        ci_round: 0,
+                        last_line: "Idle".into(),
+                    };
+                }
+            }
+        })
     }
 
     pub fn snapshot(&self, repo_root: Option<&Path>, feed_tail: usize) -> Result<StatusSnapshot> {

@@ -7,7 +7,7 @@ mod tests;
 use crate::{
     contain::{self, Stats},
     graph::{Set, join},
-    memo, source, suites, ui,
+    memo, rust, source, suites, ui,
 };
 use anyhow::{Context, Result, ensure};
 use inputs::{Environment, Inputs};
@@ -18,7 +18,7 @@ use std::{
     num::NonZeroUsize,
     path::{Path, PathBuf},
     process::{self, Command},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{LazyLock, atomic::{AtomicUsize, Ordering}},
     time::{Instant, SystemTime},
 };
 
@@ -348,8 +348,133 @@ struct Pass {
     when: SystemTime,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CargoPass {
+    digest: [u8; 32],
+    stats: Stats,
+    when: SystemTime,
+}
+
+/// Hash of `crates/wc-dev` sources excluding `src/orch*` so editing orchestration UI/control-plane
+/// code does not invalidate cached test passes. Falls back to `memo::binary()`.
+fn engine_digest() -> Option<[u8; 32]> {
+    static DIGEST: LazyLock<Option<[u8; 32]>> = LazyLock::new(|| {
+        let src = Path::new("crates/wc-dev/src");
+        if !src.is_dir() {
+            return memo::binary();
+        }
+        let mut files = source::files(src, "rs").ok()?;
+        files.retain(|p| {
+            let norm = source::slash(p);
+            !norm.ends_with("/orch.rs") && !norm.contains("/orch/")
+        });
+        for extra in ["crates/wc-dev/Cargo.toml", "crates/wc-dev/Cargo.lock"] {
+            let p = PathBuf::from(extra);
+            if p.is_file() {
+                files.push(p);
+            }
+        }
+        files.sort();
+        let mut h = blake3::Hasher::new();
+        for p in files {
+            h.update(source::slash(&p).as_bytes());
+            h.update(&[0]);
+            if let Ok(bytes) = fs::read(&p) {
+                h.update(&bytes);
+            }
+            h.update(&[0]);
+        }
+        Some(h.finalize().into())
+    });
+    *DIGEST
+}
+
+fn rustc_version() -> &'static str {
+    static VER: LazyLock<String> = LazyLock::new(|| {
+        Command::new("rustc")
+            .arg("-V")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    });
+    &VER
+}
+
+/// Deterministic content digest for cacheable `cargo test` commands (workspace, wc-nav, setup, wc-dev).
+/// Returns `None` for build-only prepare steps or unrecognized Cargo invocations.
+fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
+    if !name.starts_with("cargo test ") || name.contains("--no-run") {
+        return None;
+    }
+    let tokens: Vec<&str> = name.split_whitespace().collect();
+    let manifest = tokens
+        .windows(2)
+        .find(|w| w[0] == "--manifest-path")
+        .map(|w| PathBuf::from(w[1]))
+        .unwrap_or_else(|| PathBuf::from("Cargo.toml"));
+    let roots = rust::crate_roots(&manifest).ok()?;
+    let included = rust::crate_included_files(&roots).ok()?;
+
+    let mut files: Vec<PathBuf> = Vec::new();
+    for root in &roots {
+        let base = if root.is_empty() { PathBuf::from(".") } else { PathBuf::from(root) };
+        for sub in ["src", "tests", "examples"] {
+            let dir = base.join(sub);
+            if dir.is_dir()
+                && let Ok(found) = source::files(&dir, "rs")
+            {
+                files.extend(found);
+            }
+        }
+        for top in ["Cargo.toml", "Cargo.lock", "build.rs"] {
+            let f = base.join(top);
+            if f.is_file() {
+                files.push(f);
+            }
+        }
+    }
+    for inc in included {
+        let p = PathBuf::from(inc);
+        if p.is_file() {
+            files.push(p);
+        }
+    }
+    if manifest == Path::new("Cargo.toml") {
+        for f in ["Cargo.lock", ".mcp.json", ".codex/config.toml", ".agents/plugins/wc/mcp_config.json", "docs/shipping.md"] {
+            let p = PathBuf::from(f);
+            if p.is_file() {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+
+    let mut h = blake3::Hasher::new();
+    h.update(name.as_bytes());
+    h.update(&[0]);
+    h.update(rustc_version().as_bytes());
+    h.update(&[0]);
+    for p in files {
+        h.update(source::slash(&p).as_bytes());
+        h.update(&[0]);
+        let Ok(bytes) = fs::read(&p) else {
+            return None;
+        };
+        h.update(&bytes);
+        h.update(&[0]);
+    }
+    Some(h.finalize().into())
+}
+
+fn cargo_cache_path(name: &str) -> PathBuf {
+    let key = bincode::serialize(&("cargo-v1", engine_digest(), name)).unwrap();
+    Path::new(CACHE).join(format!("cargo-{}.json", blake3::hash(&key)))
+}
+
 fn cache_path(id: &str, python: &Path) -> PathBuf {
-    let key = bincode::serialize(&(memo::binary(), id, suites::seeds(id), python)).unwrap();
+    let key = bincode::serialize(&(engine_digest(), id, suites::seeds(id), python)).unwrap();
     Path::new(CACHE).join(format!("{}.json", blake3::hash(&key)))
 }
 fn cached(path: &Path) -> Option<Pass> {
@@ -398,6 +523,31 @@ pub(crate) fn passed(stats: &Stats) -> bool {
 }
 
 fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result<State> {
+    let cargo_digest = if !opts.no_cache {
+        cargo_suite_digest(name)
+    } else {
+        None
+    };
+    if let Some(digest) = cargo_digest
+        && !opts.strict
+    {
+        let cpath = cargo_cache_path(name);
+        if let Ok(bytes) = fs::read(&cpath)
+            && let Ok(pass) = serde_json::from_slice::<CargoPass>(&bytes)
+            && pass.stats.exit_code == Some(0)
+            && pass.digest == digest
+        {
+            println!(
+                "same {name} passed {:.0}s ago ({:.2}s wall, {:.2}s CPU, {:.0} MB peak)",
+                pass.when.elapsed().unwrap_or_default().as_secs_f64(),
+                pass.stats.wall_ms / 1000.,
+                pass.stats.cpu_ms / 1000.,
+                pass.stats.peak_mb
+            );
+            return Ok(State::Same);
+        }
+    }
+
     let recorded = name.ends_with(".py") || name == PROVE_RESTORE;
     let cache = recorded && !opts.no_cache;
     let path = cache_path(name, python);
@@ -440,6 +590,20 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     }
     if !ok {
         println!("{}", String::from_utf8_lossy(&fs::read(log)?).trim_end());
+    }
+    if let Some(digest) = cargo_digest {
+        let cpath = cargo_cache_path(name);
+        if ok {
+            let pass = CargoPass {
+                digest,
+                stats,
+                when: SystemTime::now(),
+            };
+            scratch.publish(&cpath, &serde_json::to_vec(&pass)?)?;
+            return Ok(State::Ok);
+        }
+        let _ = fs::remove_file(cpath);
+        return Ok(State::Fail);
     }
     if cache {
         if ok {

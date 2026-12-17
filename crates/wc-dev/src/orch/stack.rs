@@ -251,6 +251,7 @@ pub fn down(store: &Store) -> Result<bool> {
         }
     }
     let _ = fs::remove_file(&path);
+    let _ = store.reap_dead_slots();
     Ok(true)
 }
 

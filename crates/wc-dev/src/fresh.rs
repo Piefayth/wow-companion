@@ -36,9 +36,16 @@ fn newer_input(info: &str, built: SystemTime) -> Option<String> {
             _ => paths.last_mut().unwrap().push(c),
         }
     }
-    paths.into_iter().filter(|p| !p.is_empty()).find(|p| {
+    paths.into_iter().filter(|p| !p.is_empty() && !is_orch_input(p)).find(|p| {
         fs::metadata(Path::new(p)).and_then(|m| m.modified()).map_or(true, |t| t > built)
     })
+}
+
+/// Orchestration UI/supervisor files (`src/orch/*`, `src/orch.rs`) never change repo check
+/// verdicts (`lint`, `verify`, `impact`, `coverage`), so editing them must not mark `wc-dev` stale.
+fn is_orch_input(path: &str) -> bool {
+    let norm = path.replace('\\', "/");
+    norm.ends_with("/src/orch.rs") || norm.contains("/src/orch/")
 }
 
 #[cfg(test)]

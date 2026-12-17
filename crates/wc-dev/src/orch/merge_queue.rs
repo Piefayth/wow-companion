@@ -145,15 +145,22 @@ fn land_batch(
         wc_dev_exe.to_path_buf()
     };
 
-    // Run impact-scoped verification (`verify --changed --base <base>`) by default (~2 min),
-    // or full `verify all` only when explicitly requested (`full_verify` or task proof asks for `verify all`).
-    let want_all = batch
-        .iter()
-        .any(|t| t.proof.as_deref().is_some_and(|p| p.contains("verify all")));
+const FULL_VERIFY_EVERY_N_MERGES: u64 = 4;
+
+    // Run impact-scoped verification (`verify --changed --base <base> --jobs 6`) on routine merges,
+    // and full warm `verify all --jobs 6` every N merges or whenever a card's proof names `verify all`.
+    let merges_since = store
+        .load_runtime()
+        .map(|r| r.totals.merges_since_full_verify)
+        .unwrap_or(0);
+    let want_all = merges_since + (batch.len() as u64) >= FULL_VERIFY_EVERY_N_MERGES
+        || batch
+            .iter()
+            .any(|t| t.proof.as_deref().is_some_and(|p| p.contains("verify all")));
     let verify_args: Vec<&str> = if want_all {
-        vec!["verify", "all"]
+        vec!["verify", "all", "--jobs", "6"]
     } else {
-        vec!["verify", "--changed", "--base", base_branch]
+        vec!["verify", "--changed", "--base", base_branch, "--jobs", "6"]
     };
     let verify_label = verify_args.join(" ");
     for t in batch {
@@ -197,7 +204,14 @@ fn land_batch(
             report.merged.push(t.id.clone());
         }
         let merged_n = merged_into_worktree.len() as u64;
-        store.mutate_runtime(|rt| rt.totals.tasks_merged += merged_n)?;
+        store.mutate_runtime(|rt| {
+            rt.totals.tasks_merged += merged_n;
+            if want_all {
+                rt.totals.merges_since_full_verify = 0;
+            } else {
+                rt.totals.merges_since_full_verify += merged_n;
+            }
+        })?;
 
         let _ = pool::release_slot(&store.pool, "merge", base_branch);
         for t in &merged_into_worktree {
