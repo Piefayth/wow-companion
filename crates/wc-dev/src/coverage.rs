@@ -115,7 +115,7 @@ const OBSERVER_FILES: &[&str] = &[
     "crates/wc-dev/examples/work_clock.rs",
 ];
 
-fn is_wowsim_core_input(rel: &str) -> bool {
+pub(crate) fn is_wowsim_core_input(rel: &str) -> bool {
     if matches!(
         rel,
         "crates/wowsim-core/Cargo.toml"

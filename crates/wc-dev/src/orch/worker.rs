@@ -583,7 +583,7 @@ fn build_implement_prompt(
          1. Removing obsolete code is top priority — never keep backwards-compatibility shims or old versions.\n\
          2. Stay strictly inside the task spec; do not touch `player/` or unrelated subsystems.\n\
          3. `wc-dev` is on PATH. Never run bare `cargo` — always run `wc-dev cargo ...` directly (no path variables).\n\
-         4. NEVER run `wc-dev verify all` during IMPLEMENT (wastes 15+ min on unrelated crates). Run ONLY `wc-dev lint` and the targeted proof tests named in the spec; the orchestrator runs `verify --changed` automatically.\n\
+         4. NEVER run `wc-dev verify all`, `wc-dev verify --changed`, or any test unrelated to your task during IMPLEMENT. Run ONLY `wc-dev lint` and the exact targeted test(s) for the files you are changing; the orchestrator runs impact-scoped verification automatically.\n\
          5. Leave the working tree clean with all changes committed on the current branch.\n\
          6. Keep your final reply concise: files changed, code deleted, and tests run.\n",
         id = task.id,

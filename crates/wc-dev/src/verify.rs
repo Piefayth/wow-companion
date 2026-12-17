@@ -66,6 +66,7 @@ const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
+const WOWSIM_CORE: &str = "cargo test --manifest-path crates/wowsim-core/Cargo.toml --locked --quiet";
 /// The measured Lupa VM's library, built once for every Python check.
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
@@ -179,6 +180,7 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
         }
         if seen.contains("all") {
             cargo.push(SETUP);
+            cargo.push(WOWSIM_CORE);
         }
     }
     let mut extra = Set::new();
@@ -238,10 +240,8 @@ fn plan_from_impact(
     let mut checks = Vec::from_iter(selected);
     let mut cargo = Vec::new();
     if !impact.files.is_empty() {
-        // Lint and all Cargo suites have no per-file coverage recording: apply the same
-        // soundness fallback rule as unrecorded Python suites and select them on every change.
         checks.push(LINT.into());
-        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
+        cargo.extend(affected_cargo_suites(&impact.files));
     }
     let prepare = resolve_prepare(&checks, &cargo)?;
     Ok(Plan {
@@ -250,6 +250,75 @@ fn plan_from_impact(
         cargo,
         excluded,
     })
+}
+
+/// Select only the Cargo test suites whose static inputs overlap `changed` paths, so editing an
+/// unrelated area never pays for unrelated crates (e.g. `wc-nav` takes ~6 min, `setup` GUI, etc.).
+fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
+    let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
+    let mut cargo = Vec::new();
+
+    if any(|p| {
+        p.starts_with("src/")
+            || p.starts_with("tests/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/voice/")
+            || p.starts_with("crates/settings/")
+            || p.starts_with("addon/")
+            || p.starts_with("packaging/")
+            || p.starts_with("tools/")
+            || matches!(
+                p,
+                "Cargo.toml"
+                    | "Cargo.lock"
+                    | "docs/shipping.md"
+                    | ".mcp.json"
+                    | ".codex/config.toml"
+                    | ".agents/plugins/wc/mcp_config.json"
+            )
+    }) {
+        cargo.push(WORKSPACE);
+    }
+    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/settings/")) {
+        cargo.push(TESTS);
+    }
+    if any(|p| {
+        p.starts_with("packaging/")
+            || p.starts_with("addon/")
+            || p.starts_with("src/")
+            || p.starts_with("crates/settings/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/voice/")
+            || p == "crates/wc-dev/tests/shipping.rs"
+    }) {
+        cargo.push(SHIPPING);
+    }
+    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/settings/")) {
+        cargo.push(CLI);
+    }
+    if any(|p| {
+        p.starts_with("crates/wc-nav/")
+            || p.starts_with("addon/WowCompanion_Nav/")
+            || p.starts_with("addon/WowCompanion_Travel/")
+            || p.starts_with("addon/WowCompanion_Walk")
+            || matches!(
+                p,
+                "addon/WowCompanion/Background.lua" | "addon/WowCompanion/Startup.lua"
+            )
+    }) {
+        cargo.push(NAV);
+    }
+    if any(|p| {
+        p.starts_with("crates/setup/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/settings/")
+    }) {
+        cargo.push(SETUP);
+    }
+    if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {
+        cargo.push(WOWSIM_CORE);
+    }
+    cargo
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
