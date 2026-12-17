@@ -294,13 +294,16 @@ class RustChannel(unittest.TestCase):
     def test_rust_panels_grow_resync_and_clear(self):
         lua = self.rust_frames("panels.bin")
         lua.execute(b"""
-            -- Panels stream independently of any running job (lead=0, attempt=0).
+            -- Panels stream independently of any running job (lead=0, attempt=0), with
+            -- their page, the job whose page it is and the job that wrote the revision
+            -- (src/stream/mod.rs `panel`: 1, 7, 7)
             assert(start(1,1)) calibrated()
             local updates, lastRev = {}, 0
             for seq=1,5 do
                 play(true) play(true) drain(seq)
                 local v = views[seq]
                 assert(#views==seq and v.kind==2 and v.lead==0 and v.attempt==0)
+                assert(v.page==1 and v.job==7 and v.writer==7, "page "..tostring(v.page)..", job "..tostring(v.job)..", writer "..tostring(v.writer))
                 if v.revision > lastRev then
                     lastRev = v.revision
                     updates[#updates+1] = v.spec and #v.spec.sections or 0
@@ -339,7 +342,7 @@ class RustChannel(unittest.TestCase):
         lua.execute(b"""
             assert(start(1,1)) calibrated() play(true) play(true) drain(1)
             local panel
-            local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end})
+            local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,command=function() end})
             model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
             for _,v in ipairs(views) do
                 if v.kind == 2 then
@@ -352,6 +355,19 @@ class RustChannel(unittest.TestCase):
             assert(model.views[""].caption=="Hi" and model:Job(42).reply.text==expected)
             assert(panel.title=="Live" and panel.sections[1].rows[1].n==42 and #panel.sections[2].entries[1].label==1500)
             assert(model.store.jobs[42].reply.text==expected)
+            -- from a cancel's press on, the job's stream shows nothing more: a newer
+            -- view is shown before the press and refused after it
+            local last
+            for _,v in ipairs(views) do if v.kind == 0 then last = v end end
+            local function newer(by)
+                local v = {}
+                for k, x in pairs(last) do v[k] = x end
+                v.revision = last.revision + by
+                return v
+            end
+            assert(model:Preview(newer(1)))
+            model:CancelJob(42)
+            assert(not model:Preview(newer(2)))
             -- Failing the job clears its chat reply, never the slot's live panel.
             model:Apply({slot="",list={{job=42,state="failed"}}})
             assert(panel.title=="Live" and not next(model.drafts) and not model.store.jobs[42].reply)
@@ -398,7 +414,11 @@ class Channel(unittest.TestCase):
         lua = runtime()
         g = lua.globals()
         def panel(index, count, data, clear=0):
-            return ONE+struct.pack(">BBQIIIBBBH", 2, 0, 42, 1, 0, 1, clear, index, count, len(data))+data
+            # a panel's header (src/stream/wire.rs panel_record): its revision (42), the job
+            # whose page it is (high 0, low 1) and how many revisions back its page began (2: page 40);
+            # its tail: closed, the chunk, the chunks, the job that wrote it (3, set apart from the
+            # page's so a decoder reading one for the other fails) and the chunk's length
+            return ONE+struct.pack(">BBQIIIBBBQH", 2, 0, 42, 0, 1, 2, clear, index, count, 3, len(data))+data
         g.files[1] = packet(raw=panel(1, 2, b"x"))
         g.files[2] = packet(2, 2, raw=panel(0, 1, b"", 1))
         lua.execute(b"""
@@ -408,6 +428,7 @@ class Channel(unittest.TestCase):
             assert(requests==1 and #views==0)
             play(true) play(true) drain(2)
             assert(#views==1 and views[1].kind==2 and views[1].clear)
+            assert(views[1].revision==42 and views[1].page==40 and views[1].job==1 and views[1].writer==3)
             assert(start(4,4) and requests==2)
         """)
         for raw in [panel(0, 0, b""), panel(0, 7, b""), panel(0, 1, b"return 1"),
@@ -624,7 +645,6 @@ class Channel(unittest.TestCase):
         new.execute(b"""
             WowCompanion_Build="update"
             WowCompanionLinkDB.stream={generation=1,spent=floor}
-            WC.Stream.Bootstrap(false,ad(3,3))
             local wrong=ad(3,3)
             wrong.build="update" wrong.v=3
             assert(not WC.Stream.Join(wrong,1) and WC.Stream.State().reason=="unavailable")
@@ -655,11 +675,10 @@ class Channel(unittest.TestCase):
         """)
         g.files[8192] = packet(8192, 8192)
         lua.execute(b"assert(start(8192,8192)) play(true) play(true) drain(8192) assert(not WC.Stream.State().armed and #binds==19)")
-        for boot, spent in [(b"true,nil", b"nil"), (b"false,ad(1,1)", b"nil"), (b"false,nil", b"{generation=1,spent=1}")]:
-            g.reset()
-            lua.execute((LINK/"Stream.lua").read_bytes())
-            lua.execute(b"WowCompanionLinkDB.stream="+spent+b" WC.Stream.Bootstrap("+boot+b") assert(not start(1,1) and start(2,2))")
-        print("16-bell wrap, exhaustion, lost and repeated save exclusion")
+        g.reset()
+        lua.execute((LINK/"Stream.lua").read_bytes())
+        lua.execute(b"WowCompanionLinkDB.stream={generation=1,spent=1} assert(not start(1,1) and start(2,2))")
+        print("16-bell wrap, exhaustion and saved slot exclusion")
 
     def test_frame_budget(self):
         lua = runtime()
@@ -788,6 +807,108 @@ class Channel(unittest.TestCase):
         """)
         print("Offline TaintAudit.lua walk: positive control detected, zero writes to mock Blizzard roots")
 
+    def test_a_jump_and_equal_reads_cannot_admit_a_dead_process(self):
+        lua = runtime()
+        lua.execute((LINK/"Link.lua").read_bytes())
+        lua.execute(b"""
+            local poll, link=frames[2],frames[3]
+            WowCompanionLinkDB.mailOwner="Player-1"
+            link:OnEvent("ADDON_LOADED","WowCompanion_Link")
+            local mail={owner="Player-1",set=0,session=1,bell=1,
+                writes={{n=1,messages={{kind="notice",text="old"}}}}}
+            WowCompanion_Mail=mail
+            C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
+                LoadAddOn=function() WowCompanion_Mail=mail return true end}
+            local got={}
+            WC.Link.Handle("notice",function(m) table.insert(got,m.text) end)
+            link:OnEvent("PLAYER_ENTERING_WORLD",true,false)
+            local function read(n)
+                mail.bell=n
+                t=t+.11 poll:OnUpdate(.11)
+                t=t+.03 poll:OnUpdate(.03)
+            end
+            read(1)
+            assert(#got==0,"a false ring dispatched the boot file")
+            read(4) read(4)
+            assert(#got==0,"a single late publication was admitted")
+            mail.writes={{n=3,messages={{kind="notice",text="early"}}},{n=5,messages={{kind="notice",text="now"}}}}
+            read(5) read(5)
+            assert(table.concat(got,",")=="early,now","the whole current backlog must run once")
+        """)
+
+    def test_receiver_survives_a_broken_display(self):
+        lua = runtime()
+        lua.execute((LINK/"Link.lua").read_bytes())
+        lua.execute(b"""
+            WC.ChildFrame=function() error("paint failed") end
+            WC.Say=function() end
+            WC.Problem=function() end
+        """)
+        lua.execute((LINK/"Strip.lua").read_bytes())
+        lua.execute(b"""
+            local poll, link=frames[2],frames[3]
+            WowCompanionLinkDB.mailOwner="Player-1"
+            link:OnEvent("ADDON_LOADED","WowCompanion_Link")
+            WowCompanion_Mail={owner="Player-1",set=0,session=1,bell=0}
+            C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
+                LoadAddOn=function() return false,"failed" end}
+            local asked=0
+            WC.Link.Handle("reload",function() asked=asked+1 end)
+            WC.Link.Heartbeat(true)
+            local ok,err=pcall(link.OnEvent,link,"PLAYER_ENTERING_WORLD",true,false)
+            assert(poll.OnUpdate, "painting prevented poll installation: "..tostring(err))
+            assert(ok,err)
+            for i=1,513 do t=t+.11 poll:OnUpdate(.11) end
+            assert(asked==1, "failed slot loads must request a reload")
+        """)
+
+    def test_read_cursor_and_capacity(self):
+        for bell, slots, expected in [(0,512,"0"), (None,512,"?"), (510,512,"510"),
+                                      (511,512,None), (512,512,None), (0,0,None), (0,1,None)]:
+            lua = runtime()
+            lua.execute((LINK/"Link.lua").read_bytes())
+            g = lua.globals()
+            g.BELL, g.SLOTS = bell, slots
+            lua.execute(b"""
+                WC.Link.SetStrip({Fact=function(v) shown=v end})
+                asked=0
+                WC.Link.Handle("reload",function() asked=asked+1 end)
+                poll,link=frames[2],frames[3]
+                link:OnEvent("ADDON_LOADED","WowCompanion_Link")
+                WowCompanionLinkDB.mailOwner="Player-1"
+                WowCompanion_Mail={owner="Player-1",set=0,session=1,bell=BELL}
+                C_AddOns={GetNumAddOns=function() return SLOTS end,GetAddOnInfo=function() return "WowCompanion_S001" end}
+                link:OnEvent("PLAYER_ENTERING_WORLD",true,false)
+            """)
+            self.assertEqual(g.shown, ("read Player-1 1 " + expected).encode() if expected else None)
+            if expected is None:
+                self.assertEqual(g.asked, 1)
+            lua.execute(b"""
+                link:OnEvent("PLAYER_LOGOUT")
+                WC.Link.Heartbeat(true)
+                assert(not shown and not poll.OnUpdate)
+            """)
+
+    def test_reload_needs_no_proof_writes(self):
+        lua = runtime()
+        lua.execute((LINK/"Link.lua").read_bytes())
+        lua.execute(b"""
+            local poll, link=frames[2],frames[3]
+            WowCompanionLinkDB.mailOwner="Player-1"
+            link:OnEvent("ADDON_LOADED","WowCompanion_Link")
+            WC.Link.SetStrip({Fact=function(value) assert(not value) end})
+            local got=0
+            WC.Link.Handle("notice",function() got=got+1 end)
+            local mail={owner="Player-1",set=0,session=1,bell=1,writes={{n=1,messages={{kind="notice"}}}}}
+            WowCompanion_Mail=mail
+            C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
+                LoadAddOn=function() WowCompanion_Mail=mail return true end}
+            link:OnEvent("PLAYER_ENTERING_WORLD",false,true)
+            t=t+.11 poll:OnUpdate(.11)
+            t=t+.03 poll:OnUpdate(.03)
+            assert(got==1 and WC.Link.Slots()==1)
+        """)
+
     def test_link_and_reload(self):
         lua = runtime()
         lua.execute((LINK/"Link.lua").read_bytes())
@@ -798,20 +919,20 @@ class Channel(unittest.TestCase):
             local poll, link=frames[2],frames[3]
             link:OnEvent("ADDON_LOADED","WowCompanion_Link")
             WowCompanionLinkDB.mailOwner="Player-1"
-            WowCompanion_Mail={owner="Player-1",session=1,bell=3,stream=ad(1,1)}
-            C_AddOns={GetNumAddOns=function() return 8 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
+            WowCompanion_Mail={owner="Player-1",set=0,session=1,bell=3,stream=ad(1,1)}
+            C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
                 LoadAddOn=function() WowCompanion_Mail=mail return true end}
             link:OnEvent("PLAYER_ENTERING_WORLD")
             assert(not WC.Stream.State().armed)
             local function receive(n,k)
-                mail={owner="Player-1",session=1,bell=n,stream=ad(k,k)}
+                mail={owner="Player-1",set=0,session=1,bell=n,stream=ad(k,k)}
                 t=t+.11 poll:OnUpdate(.11)
                 t=t+.03 poll:OnUpdate(.03)
             end
             receive(3,1)
             assert(WC.Stream.State().next_slot==nil)
             receive(4,2)
-            assert(not WC.Stream.State().armed and WC.Stream.State().spent==2)
+            assert(not WC.Stream.State().armed and not WC.Stream.State().next_slot)
             receive(4,3)
             assert(not WC.Stream.State().armed)
             receive(5,3)
@@ -830,7 +951,14 @@ class Channel(unittest.TestCase):
             play(true) play(true)
         """)
         lua.globals().files[3] = packet(3, 3)
-        lua.execute(b"drain(3) assert(#views==1 and creates==1)")
+        lua.execute(b"""
+            drain(3)
+            assert(#views==1 and creates==1)
+            mail={owner="Player-1",set=0,session=1,bell=6}
+            t=t+.11 frames[2]:OnUpdate(.11)
+            t=t+.03 frames[2]:OnUpdate(.03)
+            assert(not WC.Stream.State().armed)
+        """)
         print("Link Mail floor, busy frame, stale writes, repeat-load with live cursor")
 
 

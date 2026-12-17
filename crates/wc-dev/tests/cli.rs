@@ -1,3 +1,4 @@
+mod common;
 use std::{fs, path::Path, process::Command};
 
 #[test]
@@ -104,10 +105,9 @@ fn edits_and_dependency_ratchet() {
 #[test]
 fn native_tree_limits_accounting_and_exit_code() {
     let code = r#"
-import ctypes, os, subprocess, sys
+import ctypes, subprocess, sys
 k = ctypes.windll.kernel32
 assert k.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000
-assert os.environ['CARGO_BUILD_JOBS'] == '2'
 probe = """import ctypes
 assert ctypes.windll.kernel32.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000
 try:
@@ -131,7 +131,6 @@ sys.exit(7)
             "-c",
             code,
         ])
-        .env("CARGO_BUILD_JOBS", "32")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(7), "{output:?}");
@@ -160,14 +159,29 @@ fn timeout_and_cargo_job_override() {
     let stats: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
     assert!(stats["exit_code"].is_null());
     assert_eq!(stats["processes"], 2);
+    // User-supplied `-j`/`--jobs` collides with the inserted `-j 2` and is refused by Cargo itself.
     for args in [
         &["cargo", "test", "-j8"][..],
         &["cargo", "--", "build", "--jobs", "3"],
         &["run", "cargo", "check", "--jobs=5"],
+        &["cargo", "check", "-j", "2"],
     ] {
         let output = run(args);
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("requires -j 2"));
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cannot be used multiple times"), "{args:?}: {stderr}");
+    }
+    // Unknown subcommands, aliases, and `-Zscript` are refused by wc-dev before invoking Cargo.
+    for args in [
+        &["cargo", "bogus"][..],
+        &["run", "cargo", "bx"],
+        &["cargo", "-Zscript", "build"],
+    ] {
+        let output = run(args);
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("known subcommands:"), "{args:?}: {stderr}");
+        assert!(stderr.contains("build"), "{args:?}: {stderr}");
     }
 }
 
@@ -240,4 +254,537 @@ fn repository_impact() {
     assert!(has(&backups["rust_modules"], "backups"));
     assert!(has(&backups["cargo_filters"], "backups::"));
     assert!(has(&backups["linters"], "wc-dev check-deps"));
+}
+
+fn queue_cmd(ns: &str) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wc-dev"));
+    cmd.env("WC_DEV_QUEUE", ns).env_remove("WC_DEV_QUEUE_HELD");
+    cmd
+}
+
+#[test]
+fn queue_serializes_heavy_and_allows_light_concurrently() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let ns = format!("wc-dev-test-{}-lanes", std::process::id());
+    let hold = "import sys; print('enter', flush=True); sys.stdin.readline(); print('leave', flush=True)";
+    let mut a = queue_cmd(&ns)
+        .args(["queue", "--", "python", "-I", "-c", hold])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut a_out = BufReader::new(a.stdout.take().unwrap());
+    let mut line = String::new();
+    a_out.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "enter");
+
+    let mut b = queue_cmd(&ns)
+        .args(["queue", "--", "python", "-I", "-c", "print('heavy-b')"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let light = queue_cmd(&ns)
+        .args(["queue", "--light", "--", "python", "-I", "-c", "print('light-ok')"])
+        .output()
+        .unwrap();
+    assert!(light.status.success(), "{light:?}");
+    assert_eq!(String::from_utf8(light.stdout).unwrap().trim(), "light-ok");
+    let light_stats: serde_json::Value = serde_json::from_slice(&light.stderr).unwrap();
+    assert_eq!(light_stats["exit_code"], 0);
+
+    // Heavy B must still be waiting because Heavy A has not been released yet.
+    assert!(b.try_wait().unwrap().is_none(), "heavy B ran while heavy A held the slot");
+
+    writeln!(a.stdin.take().unwrap(), "go").unwrap();
+    line.clear();
+    a_out.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "leave");
+    let a_out = a.wait_with_output().unwrap();
+    assert!(a_out.status.success(), "{a_out:?}");
+    let a_stats: serde_json::Value = serde_json::from_slice(&a_out.stderr).unwrap();
+    assert_eq!(a_stats["exit_code"], 0);
+
+    let b_out = b.wait_with_output().unwrap();
+    assert!(b_out.status.success(), "{b_out:?}");
+    assert_eq!(String::from_utf8(b_out.stdout).unwrap().trim(), "heavy-b");
+    let b_stats: serde_json::Value = serde_json::from_slice(&b_out.stderr).unwrap();
+    assert_eq!(b_stats["exit_code"], 0);
+}
+
+#[test]
+fn queue_cwd_containment_and_timeout() {
+    let ns = format!("wc-dev-test-{}-cwd", std::process::id());
+    let base = std::env::temp_dir().join(format!("wc-dev-queue-cwd-{}", std::process::id()));
+    let dir_a = base.join("a");
+    let dir_b = base.join("b");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+
+    let probe = "import ctypes, os, sys; assert ctypes.windll.kernel32.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000; print(os.getcwd()); sys.exit(5)";
+    let default_cwd = queue_cmd(&ns)
+        .current_dir(&dir_a)
+        .args(["queue", "--light", "--", "python", "-I", "-c", probe])
+        .output()
+        .unwrap();
+    assert_eq!(default_cwd.status.code(), Some(5), "{default_cwd:?}");
+    assert_eq!(
+        fs::canonicalize(String::from_utf8(default_cwd.stdout).unwrap().trim()).unwrap(),
+        fs::canonicalize(&dir_a).unwrap()
+    );
+    let stats: serde_json::Value = serde_json::from_slice(&default_cwd.stderr).unwrap();
+    assert_eq!(stats["exit_code"], 5);
+
+    let explicit_cwd = queue_cmd(&ns)
+        .current_dir(&dir_a)
+        .args([
+            "queue",
+            "--light",
+            "--cwd",
+            dir_b.to_str().unwrap(),
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "import os; print(os.getcwd())",
+        ])
+        .output()
+        .unwrap();
+    assert!(explicit_cwd.status.success(), "{explicit_cwd:?}");
+    assert_eq!(
+        fs::canonicalize(String::from_utf8(explicit_cwd.stdout).unwrap().trim()).unwrap(),
+        fs::canonicalize(&dir_b).unwrap()
+    );
+
+    let missing = queue_cmd(&ns)
+        .args([
+            "queue",
+            "--light",
+            "--cwd",
+            base.join("missing").to_str().unwrap(),
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "pass",
+        ])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("working directory does not exist"));
+
+    let timed_out = queue_cmd(&ns)
+        .args([
+            "queue",
+            "--light",
+            "--timeout",
+            "1",
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "import time; time.sleep(20)",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(timed_out.status.code(), Some(124), "{timed_out:?}");
+    let stats: serde_json::Value = serde_json::from_slice(&timed_out.stderr).unwrap();
+    assert!(stats["exit_code"].is_null());
+
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn queue_uses_global_mutex_and_recovers_abandoned_holder() {
+    use std::io::{BufRead, BufReader};
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Stdio;
+
+    let ns = format!("wc-dev-test-{}-recover", std::process::id());
+    let hold = "import sys; print('enter', flush=True); sys.stdin.readline()";
+    let mut a = queue_cmd(&ns)
+        .args(["queue", "--", "python", "-I", "-c", hold])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut a_out = BufReader::new(a.stdout.take().unwrap());
+    let mut line = String::new();
+    a_out.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "enter");
+
+    let global_name = common::wide(&format!("Global\\{ns}-heavy-0"));
+    let local_name = common::wide(&format!("Local\\{ns}-heavy-0"));
+    assert!(
+        common::open_mutex(common::SYNCHRONIZE, &local_name).is_none(),
+        "Local mutex should not exist"
+    );
+
+    // Low-integrity owner must be denied WRITE_DAC on the CLI-created Global\ mutex.
+    let low_owner = common::low_owner_token();
+    {
+        let _guard = common::impersonate(&low_owner);
+        common::assert_open_denied(&global_name, common::WRITE_DAC, "Low-integrity owner WRITE_DAC");
+    }
+
+    // Non-owner Medium caller can open Global\ with SYNCHRONIZE alone (holding it across kill),
+    // and is denied MUTEX_MODIFY_STATE and WRITE_DAC.
+    let non_owner = common::non_owner_medium_token();
+    let kept = {
+        let _guard = common::impersonate(&non_owner);
+        let handle = common::open_mutex(common::SYNCHRONIZE, &global_name)
+            .unwrap_or_else(|| panic!("expected Global\\{ns}-heavy-0 mutex while slot is held"));
+        common::assert_open_denied(&global_name, common::MUTEX_MODIFY_STATE, "non-owner MUTEX_MODIFY_STATE");
+        common::assert_open_denied(&global_name, common::WRITE_DAC, "non-owner WRITE_DAC");
+        handle
+    };
+    assert_eq!(common::wait_single(kept.as_raw_handle(), 0), common::WAIT_TIMEOUT);
+
+    // Terminate the holder abruptly while `kept` holds the kernel object open: b must recover via WAIT_ABANDONED_0.
+    a.kill().unwrap();
+    let _ = a.wait().unwrap();
+
+    let b = queue_cmd(&ns)
+        .args(["queue", "--", "python", "-I", "-c", "print('recovered')"])
+        .output()
+        .unwrap();
+    assert!(b.status.success(), "{b:?}");
+    assert_eq!(String::from_utf8(b.stdout).unwrap().trim(), "recovered");
+    drop(kept);
+}
+
+#[test]
+fn queue_refuses_all_nested_lanes_before_waiting() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Child, Stdio};
+
+    let ns = format!("wc-dev-test-{}-nest", std::process::id());
+    let exe = env!("CARGO_BIN_EXE_wc-dev");
+    let hold = "import sys; print('enter', flush=True); sys.stdin.readline()";
+
+    let spawn_holder = |args: &[&str]| -> Child {
+        let mut child = queue_cmd(&ns)
+            .args(args)
+            .args(["--", "python", "-I", "-c", hold])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "enter");
+        child
+    };
+    let release_holder = |mut child: Child| {
+        writeln!(child.stdin.take().unwrap(), "go").unwrap();
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{status:?}");
+    };
+    let assert_refused = |args: &[&str]| {
+        let out = queue_cmd(&ns).args(args).output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(out.stdout.is_empty(), "inner command should not run: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("already inside wc-dev queue"),
+            "{out:?}"
+        );
+    };
+
+    // 1. All four lane combinations refuse immediately (even with free slots).
+    assert_refused(&["queue", "--", exe, "queue", "--", "python", "-I", "-c", "print('bad')"]);
+    assert_refused(&["queue", "--", exe, "queue", "--light", "--", "python", "-I", "-c", "print('bad')"]);
+    assert_refused(&["queue", "--light", "--", exe, "queue", "--", "python", "-I", "-c", "print('bad')"]);
+    assert_refused(&[
+        "queue",
+        "--light",
+        "--",
+        exe,
+        "queue",
+        "--light",
+        "--",
+        "python",
+        "-I",
+        "-c",
+        "print('bad')",
+    ]);
+
+    // 2. heavy -> light refuses BEFORE waiting even when all 5 light slots are occupied.
+    let mut light_holders: Vec<Child> = (0..5).map(|_| spawn_holder(&["queue", "--light"])).collect();
+    assert_refused(&["queue", "--", exe, "queue", "--light", "--", "python", "-I", "-c", "print('bad')"]);
+
+    // 3. light -> light recursion refuses BEFORE waiting even when all 5 light slots are occupied
+    // (4 external holders + the outer light command holding the 5th slot).
+    release_holder(light_holders.pop().unwrap());
+    assert_refused(&[
+        "queue",
+        "--light",
+        "--",
+        exe,
+        "queue",
+        "--light",
+        "--",
+        "python",
+        "-I",
+        "-c",
+        "print('bad')",
+    ]);
+    for holder in light_holders {
+        release_holder(holder);
+    }
+
+    // 4. light -> heavy refuses BEFORE waiting even when the heavy slot is occupied.
+    let heavy_holder = spawn_holder(&["queue"]);
+    assert_refused(&["queue", "--light", "--", exe, "queue", "--", "python", "-I", "-c", "print('bad')"]);
+    release_holder(heavy_holder);
+
+    // Inner commands can still run via `wc-dev run` directly under both lanes.
+    for outer in [&["queue", "--"][..], &["queue", "--light", "--"]] {
+        let ok = queue_cmd(&ns)
+            .args(outer)
+            .args([exe, "run", "--", "python", "-I", "-c", "print('inner-run-ok')"])
+            .output()
+            .unwrap();
+        assert!(ok.status.success(), "{ok:?}");
+        assert_eq!(String::from_utf8(ok.stdout).unwrap().trim(), "inner-run-ok");
+    }
+}
+
+#[test]
+fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
+    let ns = format!("wc-dev-test-{}-cargo-cache", std::process::id());
+    let dir = std::env::temp_dir().join(format!("wc-dev-cargo-cache-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join(".cargo")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"x\"\npath = \"src/main.rs\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".cargo/config.toml"),
+        "[alias]\nbx = \"build\"\nb8 = \"build -j 8\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/main.rs"),
+        "fn main() { println!(\"{:?}\", std::env::args().skip(1).collect::<Vec<_>>()); }\n\
+         #[test] fn t() { println!(\"PROBE_TEST_RAN\"); }\n",
+    )
+    .unwrap();
+    let jobs_log = dir.join("jobs.log");
+    fs::write(
+        dir.join("build.rs"),
+        format!(
+            "use std::{{env, fs::OpenOptions, io::Write}};\n\
+             fn main() {{\n\
+                 println!(\"cargo:rerun-if-env-changed=PROBE_RUN\");\n\
+                 let run = env::var(\"PROBE_RUN\").unwrap();\n\
+                 let jobs = env::var(\"NUM_JOBS\").unwrap();\n\
+                 let mut f = OpenOptions::new().create(true).append(true).open(r#\"{}\"#).unwrap();\n\
+                 writeln!(f, \"{{run}}:{{jobs}}\").unwrap();\n\
+                 assert_eq!(jobs, \"2\", \"expected NUM_JOBS=2 for {{run}}\");\n\
+             }}\n",
+            jobs_log.display()
+        ),
+    )
+    .unwrap();
+    let log = dir.join("wrapper.log");
+    fs::write(
+        dir.join("sccache.cmd"),
+        format!("@echo off\r\necho %SCCACHE_DIR%>>\"{}\"\r\n%*\r\n", log.display()),
+    )
+    .unwrap();
+    let old_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut new_path = std::ffi::OsString::from(dir.as_os_str());
+    new_path.push(";");
+    new_path.push(old_path);
+    let exe = env!("CARGO_BIN_EXE_wc-dev");
+
+    let run_queued = |run_id: &str, args: &[&str]| {
+        queue_cmd(&ns)
+            .env("PATH", &new_path)
+            .env("SYSTEMDRIVE", "Z:")
+            .env("CARGO_BUILD_JOBS", "8")
+            .env("PROBE_RUN", run_id)
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("SCCACHE_DIR")
+            .env_remove("CARGO_TARGET_DIR")
+            .args(["queue", "--light", "--cwd", dir.to_str().unwrap(), "--"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    // Plain `wc-dev queue -- cargo` always inserts -j 2 after known build subcommands
+    // (overriding hostile --config build.jobs=1/8 and hostile CARGO_BUILD_JOBS=8)
+    // without enabling sccache or altering program/test arguments.
+    let mut cases: Vec<(&str, Vec<&str>, Option<&str>)> = vec![
+        ("check-post-1", vec!["cargo", "check", "--offline", "--config", "build.jobs=1"], None),
+        ("check-post-8", vec!["cargo", "check", "--offline", "--config", "build.jobs=8"], None),
+        ("check-pre-1", vec!["cargo", "--config", "build.jobs=1", "check", "--offline"], None),
+        ("check-pre-8", vec!["cargo", "--config", "build.jobs=8", "check", "--offline"], None),
+        (
+            "run-bare",
+            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "hello"],
+            Some(r#"["hello"]"#),
+        ),
+        (
+            "run-sep",
+            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "--", "hello"],
+            Some(r#"["hello"]"#),
+        ),
+        (
+            "r-prog-j",
+            vec!["cargo", "--config", "build.jobs=8", "r", "--offline", "hi", "-j", "8"],
+            Some(r#"["hi", "-j", "8"]"#),
+        ),
+        (
+            "run-bin-prog-jobs",
+            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "--bin", "x", "hi", "--jobs", "8"],
+            Some(r#"["hi", "--jobs", "8"]"#),
+        ),
+        (
+            "run-pkg-bin-prog-j",
+            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "-p", "probe", "--bin", "x", "hello", "-j", "8"],
+            Some(r#"["hello", "-j", "8"]"#),
+        ),
+        (
+            "run-bin-sep-j",
+            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "--bin", "x", "--", "-j", "8"],
+            Some(r#"["-j", "8"]"#),
+        ),
+        (
+            "test-nocapture",
+            vec!["cargo", "--config", "build.jobs=8", "test", "--offline", "--", "--nocapture"],
+            Some("PROBE_TEST_RAN"),
+        ),
+        (
+            "t-nocapture",
+            vec!["cargo", "--config", "build.jobs=8", "t", "--offline", "--", "--nocapture"],
+            Some("PROBE_TEST_RAN"),
+        ),
+        (
+            "test-bin-filter",
+            vec!["cargo", "--config", "build.jobs=8", "test", "--offline", "--bin", "x", "t", "--", "--nocapture"],
+            Some("PROBE_TEST_RAN"),
+        ),
+        (
+            "pre-config-build",
+            vec!["cargo", "--config", "build.jobs=1", "build", "--offline"],
+            None,
+        ),
+        (
+            "stable-toolchain",
+            vec!["cargo", "+stable", "--config", "build.jobs=8", "build", "--offline"],
+            None,
+        ),
+    ];
+    if Command::new("cargo")
+        .args(["+nightly", "--version"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        cases.push((
+            "nightly-build",
+            vec!["cargo", "+nightly", "--config", "build.jobs=8", "build", "--offline"],
+            None,
+        ));
+        cases.push((
+            "nightly-z-c-run",
+            vec![
+                "cargo",
+                "+nightly",
+                "-Zunstable-options",
+                "-C",
+                ".",
+                "--config",
+                "build.jobs=8",
+                "run",
+                "--offline",
+                "hi",
+            ],
+            Some(r#"["hi"]"#),
+        ));
+    }
+
+    let mut expected_jobs = Vec::new();
+    for (run_id, cargo_args, expected_stdout) in &cases {
+        let plain = run_queued(run_id, cargo_args);
+        assert!(plain.status.success(), "{run_id}: {plain:?}");
+        if let Some(expected) = expected_stdout {
+            let stdout = String::from_utf8(plain.stdout).unwrap();
+            assert!(stdout.contains(expected), "{run_id}: expected {expected:?} in {stdout:?}");
+        }
+        assert!(!log.exists(), "plain `queue -- cargo` ({run_id}) must not enable sccache");
+        expected_jobs.push(format!("{run_id}:2"));
+    }
+
+    // Any user `-j`/`--jobs` (including `-j 2` and `-vj2`) is refused by Cargo as a duplicate.
+    for (run_id, cargo_args) in [
+        ("dup-j1", &["cargo", "check", "--offline", "-j", "1"][..]),
+        ("dup-j2", &["cargo", "check", "--offline", "-j", "2"]),
+        ("dup-j8", &["cargo", "check", "--offline", "-j", "8"]),
+        ("dup-vj2", &["cargo", "check", "--offline", "-vj2"]),
+        ("dup-vj8", &["cargo", "check", "--offline", "-vj8"]),
+        ("dup-run-j2", &["cargo", "run", "--offline", "-j", "2", "hello"]),
+    ] {
+        let out = run_queued(run_id, cargo_args);
+        assert!(!out.status.success(), "{run_id}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("cannot be used multiple times"), "{run_id}: {stderr}");
+    }
+
+    // Top-level `-vj2` before a subcommand is rejected by Cargo (not a top-level option).
+    let bad_top = run_queued("bad-top", &["cargo", "-vj2", "check", "--offline"]);
+    assert!(!bad_top.status.success(), "{bad_top:?}");
+    assert!(
+        !String::from_utf8_lossy(&bad_top.stderr).contains("known subcommands:"),
+        "expected Cargo itself to reject -vj2: {bad_top:?}"
+    );
+
+    // Aliases (`bx`, `b8`), unknown subcommands, and `-Zscript` fail closed in wc-dev before Cargo runs.
+    for (run_id, cargo_args) in [
+        ("alias-bx", &["cargo", "--config", "build.jobs=8", "bx", "--offline"][..]),
+        ("alias-b8", &["cargo", "b8", "--offline"]),
+        ("unknown-sub", &["cargo", "bogus"]),
+        ("z-script", &["cargo", "-Zscript", "build"]),
+    ] {
+        let out = run_queued(run_id, cargo_args);
+        assert!(!out.status.success(), "{run_id}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("known subcommands:"), "{run_id}: {stderr}");
+        assert!(stderr.contains("build"), "{run_id}: {stderr}");
+    }
+
+    // `wc-dev queue -- wc-dev cargo` enables sccache as RUSTC_WRAPPER with SCCACHE_DIR on a non-system drive
+    // and enforces -j 2 even when --config precedes the subcommand and CARGO_BUILD_JOBS=8 is set.
+    let wrapped = run_queued(
+        "wrapped",
+        &[exe, "cargo", "--config", "build.jobs=1", "check", "--offline"],
+    );
+    assert!(wrapped.status.success(), "{wrapped:?}");
+    expected_jobs.push("wrapped:2".into());
+    let logged = fs::read_to_string(&log).expect("`queue -- wc-dev cargo` should invoke sccache");
+    assert!(
+        logged.lines().any(|l| l.ends_with(r":\wc-sccache")),
+        "unexpected SCCACHE_DIR log: {logged:?}"
+    );
+    let recorded_jobs: Vec<String> = fs::read_to_string(&jobs_log)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    assert_eq!(recorded_jobs, expected_jobs);
+
+    fs::remove_dir_all(&dir).unwrap();
 }

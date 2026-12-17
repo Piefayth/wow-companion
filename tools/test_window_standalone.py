@@ -57,7 +57,7 @@ class StandaloneWindowTests(unittest.TestCase):
             assert(#win.Tabs == 2, "Expected 2 tabs (Compendium, Settings), got " .. tostring(#win.Tabs))
             assert(win.Tabs[1].Text:GetText() == "Compendium", "Tab 1 must be Compendium")
             assert(win.Tabs[2].Text:GetText() == "Settings", "Tab 2 must be Settings")
-            assert(win.currentTab == 1, "Initial tab must be Compendium (1)")
+            assert(win:GetAttribute("tab") == "Compendium", "Initial tab must be Compendium")
 
             -- Controller focus + L1/R1 shoulder switching (without WC.Pad!)
             GamepadMode.FrameControlsManager:SetFocus(win)
@@ -69,7 +69,7 @@ class StandaloneWindowTests(unittest.TestCase):
             -- R1 -> Settings
             clickBtn("WCWinTabNext", true)
             clickBtn("WCWinTabNext", false)
-            assert(win.currentTab == 2, "R1 must switch to Settings (tab 2), got " .. tostring(win.currentTab))
+            assert(win:GetAttribute("tab") == "Settings", "R1 must switch to Settings, got " .. tostring(win:GetAttribute("tab")))
 
             -- Settings Status section must only contain neutral facts (no Agent/Link facts)
             local statusLabels = {}
@@ -88,7 +88,7 @@ class StandaloneWindowTests(unittest.TestCase):
             -- L1 -> back to Compendium
             clickBtn("WCWinTabPrev", true)
             clickBtn("WCWinTabPrev", false)
-            assert(win.currentTab == 1, "L1 must return to Compendium (tab 1), got " .. tostring(win.currentTab))
+            assert(win:GetAttribute("tab") == "Compendium", "L1 must return to Compendium, got " .. tostring(win:GetAttribute("tab")))
         """)
         sim.tick(frames=10)
 
@@ -124,9 +124,9 @@ class StandaloneWindowTests(unittest.TestCase):
         sim.tick(frames=4)
         sim.lua.execute(r"""
             assert(WC.Pages.ShowTab("Settings"))
-            assert(WC.Window.Built().currentTab == 2)
+            assert(WC.Window.Built():GetAttribute("tab") == "Settings")
             assert(WC.Pages.ShowTab("Compendium"))
-            assert(WC.Window.Built().currentTab == 1)
+            assert(WC.Window.Built():GetAttribute("tab") == "Compendium")
         """)
         sim.set_input_mode("controller")
         sim.tick(frames=4)
@@ -176,7 +176,7 @@ class StandaloneWindowTests(unittest.TestCase):
                 clickBtn("WCWinTabNext", true)
                 clickBtn("WCWinTabNext", false)
             end
-            assert(win.currentTab == #names, "Full R1 cycle must return to starting tab")
+            assert(win:GetAttribute("tab") == names[#names], "Full R1 cycle must return to starting tab")
             -- Close via neutral WC.Tap.Fire()
             WC.Tap.Fire()
             assert(not win:IsShown(), "Second Tap.Fire must hide window")
@@ -236,7 +236,7 @@ class StandaloneWindowTests(unittest.TestCase):
             assert(#win.Tabs == 2, "Expected 2 tabs (Counter, Settings), got " .. tostring(#win.Tabs))
             assert(win.Tabs[1].Text:GetText() == "Counter", "Tab 1 must be Counter")
             assert(win.Tabs[2].Text:GetText() == "Settings", "Tab 2 must be Settings")
-            assert(win.currentTab == 1, "Initial tab must be Counter (1)")
+            assert(win:GetAttribute("tab") == "Counter", "Initial tab must be Counter")
 
             -- Verify Counter pages & AH/Mail places resolve cleanly
             local frontPage = assert(WC.Pages.Resolve("counter"), "Counter front page did not resolve")
@@ -304,10 +304,10 @@ class StandaloneWindowTests(unittest.TestCase):
             -- R1 -> Settings, L1 -> back to Counter
             clickBtn("WCWinTabNext", true)
             clickBtn("WCWinTabNext", false)
-            assert(win.currentTab == 2, "R1 must switch to Settings")
+            assert(win:GetAttribute("tab") == "Settings", "R1 must switch to Settings")
             clickBtn("WCWinTabPrev", true)
             clickBtn("WCWinTabPrev", false)
-            assert(win.currentTab == 1, "L1 must switch back to Counter")
+            assert(win:GetAttribute("tab") == "Counter", "L1 must switch back to Counter")
         """)
         sim.tick(frames=6)
         self._assert_clean(sim)
@@ -343,7 +343,8 @@ class StandaloneWindowTests(unittest.TestCase):
             local win = assert(WC.Window.Show(), "Window.Show failed")
             assert(win:IsShown())
 
-            local out = WC.Panel.Open({
+            -- the panel held in the inbox, as the companion carries it (src/turn/draft.rs `carry`)
+            local ok, out = WC.Link.Run({ kind = "panel", slot = "", rev = 1, page = 1,
                 title = "Standalone Panel",
                 lead = "Rendered with zero WowCompanion_Agent",
                 sections = {
@@ -353,7 +354,7 @@ class StandaloneWindowTests(unittest.TestCase):
                     } },
                 },
             })
-            assert(out == "panel opened: Standalone Panel", "Unexpected Open result: " .. tostring(out))
+            assert(ok and out == "panel", "Unexpected result: " .. tostring(out))
             assert(WC.Panel.IsOpen(""), "Panel must be open on default slot")
             assert(WC.Panel.Title("") == "Standalone Panel")
             assert(WowCompanionPanelsDB.panels and WowCompanionPanelsDB.panels[""] and WowCompanionPanelsDB.panels[""].open == true)
@@ -372,8 +373,7 @@ class StandaloneWindowTests(unittest.TestCase):
             assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Standalone Panel")
 
             -- Validation issues broadcast via PANEL_ISSUE bus without WC.Sandbox
-            WC.Link.Run({ kind = "panel", title = "With Issue", issues = { "bad section" },
-                sections = { { kind = "facts", rows = { { label = "Ok", kind = "count", n = 1 } } } } })
+            WC.Link.Run({ kind = "panel_issues", issues = { "bad section" } })
             assert(#issues == 1 and issues[1] == "bad section", "PANEL_ISSUE must emit without Sandbox")
         """)
         sim.tick(frames=4)
@@ -386,7 +386,8 @@ class StandaloneWindowTests(unittest.TestCase):
         self.assertIn("WowCompanion_Panels", sim.loaded_addons)
         sim.lua.execute(r"""
             assert(WC.Panel.IsOpen(""), "Standalone panel must persist across /reload")
-            assert(WC.Panel.Title("") == "With Issue", "Persisted title mismatch: " .. tostring(WC.Panel.Title("")))
+            -- a page with issues never replaces the panel (src/agent/spoken.rs panel_issues)
+            assert(WC.Panel.Title("") == "Standalone Panel", "Persisted title mismatch: " .. tostring(WC.Panel.Title("")))
         """)
         self._assert_clean(sim)
 

@@ -26,13 +26,18 @@ address always reads the character currently in game and preserves the worn item
 
 For offline base gear facts and deltas, use `item_info` with `items` or
 `compare` with `current` and `proposed` (from `ItemSparse`, server cache
-overrides and client CASC armor/stat/damage/set tables). Base tables omit enchants, random
-suffixes and bonus-list variants and note caster-weapon/set hotfix limits; live links and
-the panel's `compare` section (`items`, with `current` for a swap) are authoritative for exact
-worn/variant stats, tooltip effects, resistances, weapon damage/speed and set counts.
+overrides and client CASC armor/stat/damage/set tables). For auction house gear that fits the character's equipped slots, use `market_gear`:
+it lists matching listings per slot (slot, class/armor/weapon proficiency, required
+level, skill, binding, paging via `offset`) with base stats, reader caveats, lowest
+buyout per item and the worn item beside them (facts only), keeping verified usable
+items apart from class-compatible candidates with unverified requirements. Base tables omit enchants, random suffixes and bonus-list variants and
+note caster-weapon/set hotfix limits; live links and the panel's `compare`
+section (`items`, with `current` for a swap) are authoritative for exact
+worn/variant stats, tooltip effects, resistances, weapon damage/speed and set
+counts.
 
 **Any gear advice that includes a crafted piece is a profession plan**:
-`agent/profession-plans.md` and its `tools/plan.py` first, and every vendor by its name
+`agent/profession-plans.md` first, and every vendor by its name
 (`harvest_query` with `vendors` gives IDs. Resolve NPCs with `compendium_lookup` and
 check `name_tier` before naming them).
 

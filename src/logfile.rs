@@ -1,11 +1,8 @@
 //! Everything the companion prints also goes to
 //! `%LOCALAPPDATA%\wow-companion\companion.log`, so a player who started it
 //! hidden (the watcher, `start`) still has a record when something goes wrong.
-//! The console output is unchanged. Every log of ours rotates the same way: past
-//! a few MB `x.log` becomes `x.1.log` and a fresh one starts, so two files at
-//! most. Besides that one: `crash.log` (crashes only, which the next start says
-//! in game) and `failures.log` (what failed without crashing: an agent run, a tool's tick, a
-//! commit, an extension), each a line at a time (`append`).
+//! Companion, crash and failure logs keep one previous file as `x.1.log`.
+//! The audit writer rotates its own two logs to `x.old.log`.
 //!
 //! How: the process's stdout and stderr handles are swapped for pipes, and a
 //! thread per pipe copies what arrives to the original handle and to the file.
@@ -18,6 +15,8 @@ use std::{fs, path::PathBuf, sync::{Arc, Mutex}, thread, time::{SystemTime, UNIX
 use std::io::Write;
 
 const ROTATE_AT: u64 = 4 * 1024 * 1024;
+// Use the console pipe drain's existing five-second exit budget for each writer.
+const DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 struct LogFile {
     path: PathBuf,
@@ -78,9 +77,8 @@ pub(crate) fn append(name: &str, text: &str) {
     LogFile::open(dir.join(name)).write(format!("{} {text}\n", stamp()).as_bytes());
 }
 
-/// What failed without a crash (an agent run, a tool's tick, a commit, an extension that would
-/// not start): `failures.log`, never crash.log, whose growth the next start says
-/// in game as a crash.
+/// What failed without a panic (an agent run, a tool's tick, a commit, an extension that would
+/// not start, the watcher giving up): `failures.log`; crash.log holds panics only.
 pub(crate) fn failed(text: &str) {
     append(FAILURES, text);
 }
@@ -97,11 +95,15 @@ pub(crate) fn tee() {
     imp::swap(log);
 }
 
-/// Every exit of a process that may have called `tee`: what it printed is in the log
-/// first. A copier thread reads its pipe on its own time, so an exit straight after a
+/// Every exit of the process, the only `process::exit`: the mic closed first
+/// (`voice::close`: an exit skips other threads' destructors, and an abandoned
+/// hands-free stream can wedge the link), then what it printed is in the log.
+/// A copier thread reads its pipe on its own time, so an exit straight after a
 /// print lost the print's end (a start's error logged as a bare "error: ",
 /// 2026-12-06).
 pub(crate) fn exit(code: i32) -> ! {
+    wow_companion_voice::close();
+    crate::audit::close(DRAIN_TIMEOUT);
     imp::drain();
     std::process::exit(code);
 }
@@ -131,7 +133,7 @@ fn take(held: &mut Vec<u8>, bytes: &[u8]) -> (Vec<u8>, bool) {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use std::{ffi::c_void, sync::mpsc, time::Duration};
+    use std::{ffi::c_void, sync::mpsc};
 
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
     const STD_ERROR_HANDLE: u32 = -12i32 as u32;
@@ -195,7 +197,7 @@ mod imp {
             }
         }
         for pipe in swapped {
-            let _ = pipe.done.recv_timeout(Duration::from_secs(5));
+            let _ = pipe.done.recv_timeout(DRAIN_TIMEOUT);
         }
     }
 
@@ -279,6 +281,27 @@ mod tests {
         let mut held = Vec::new();
         assert_eq!(take(&mut held, b"plain"), (b"plain".to_vec(), false));
         assert!(held.is_empty());
+    }
+
+    /// `exit` closes the mic; a process ended anywhere else would skip it.
+    #[test]
+    fn the_process_ends_only_through_exit() {
+        fn sources(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() { sources(&path, found) } else if path.extension().is_some_and(|ext| ext == "rs") { found.push(path) }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        sources(&root, &mut found);
+        let ending = ["process::exit(", "process::abort("];
+        let elsewhere: Vec<_> = found.iter()
+            .filter(|path| !path.ends_with("logfile.rs"))
+            .filter(|path| fs::read_to_string(path).is_ok_and(|text| ending.iter().any(|call| text.contains(call))))
+            .collect();
+        assert!(elsewhere.is_empty(), "the process ends outside logfile::exit in {elsewhere:?}");
+        assert!(!found.is_empty());
     }
 
     #[test]

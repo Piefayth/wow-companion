@@ -7,7 +7,7 @@ One-page ownership index for engineers and agents. Read this first to jump direc
 ```text
 wc-dev verify <common|compendium|agent|nav|market|bags|errands|motion|mcp|all|test_ID.py> [--strict] [--plan]
 wc-dev verify --changed [--base REF] [--plan]
-wc-dev cargo test -j 2 --no-default-features --workspace
+wc-dev cargo test --no-default-features --workspace
 ```
 
 Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/release/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Use `WC_TIMING=report` when machine-speed ceilings should report rather than fail. Never run Cargo invocations in parallel.
@@ -39,7 +39,7 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 | **Daemon, Lifecycle & Handover** | `src/main.rs`, `src/watcher.rs` (tray watcher & auto-relaunch), `src/run.rs` (service entrypoint), `src/lifecycle.rs` / `src/restart.rs` / `src/takeover.rs` (handover & locks), `src/game.rs` (`Wow.exe` identity), `src/tray.rs`, `src/heartbeat.rs`, `src/doctor.rs` |
 | **Durable State & Wire** | `src/ledger.rs` (`ledger.json` turns, jobs, claims, line counters), `src/inbox.rs` (`inbox.json` & `Mail.lua` generation), `src/session.rs` (`Mailbox` account + `mailOwner` identity), `src/channel.rs` / `src/bells.rs` / `src/message.rs`, `src/stream/{mod,bank,wire,ttf}.rs` (FSB2 font-glyph streaming), `src/strip.rs` / `src/cells.rs` (screen-strip reader), `src/savedvars.rs` / `src/backups.rs` |
 | **Agent Engines & Context** | `src/agent.rs` (round controller), `src/runs.rs` (published job recovery), `src/context.rs` (prompt assembly), `src/agent/{engine,spoken,progress,describe}.rs`, `src/turn.rs`, `src/turn/{draft,followups,panel}.rs`, `src/agent/engine/{claude.rs,claude/stream.rs,codex.rs,agy.rs,say.rs}`, `src/hook.rs`, `src/dev_load.rs`, `src/usage.rs` |
-| **MCP Servers** | `src/mcp.rs` (17 player tools), `src/mcp/dev.rs` (4 developer tools), `src/mcp/{live.rs,live/schema.rs,python.rs,screenshot.rs}`, `src/compendium.rs`, `tests/mcp.rs` |
+| **MCP Servers** | `src/mcp.rs` (18 player tools), `src/mcp/dev.rs` (4 developer tools), `src/mcp/{live.rs,live/schema.rs,python.rs,screenshot.rs,item_info.rs,market_gear.rs}`, `src/items.rs`, `src/compendium.rs`, `tests/mcp.rs` |
 | **Install, Settings & Data Sync** | `src/install.rs` (ownership-checked install + 512 slots), `src/settings_page.rs`, `src/harvest.rs` / `src/market.rs` / `src/auctions.rs` / `src/combatlog.rs` / `src/data.rs`, `packaging/{shipped,addons,package,index}.ps1` |
 | **Workspace Crates** | `crates/settings/` (`lib.rs`, `platform.rs` Win32 jobs/locks/desktops, `changes.rs` install ledger), `crates/voice/` (`lib.rs`, `worker.rs` isolated speech child, `mic.rs`, `stream.rs`, `transcribe.rs`, `targets.rs`), `crates/pad/` (HID/XInput), `crates/setup/` (standalone Setup GUI wizard) |
 
@@ -47,5 +47,5 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 
 - **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev run`, `tools/guard.py`, `tools/timing.py`, `tools/test_agent_ergonomics.py`, `tools/test_repository_paths.py`
 - **Canonical Lua test harnesses:** `tools/luagame.py` + `tools/luagame_ui.lua` (`luagame.ui()`), `tools/harness_arrow.py` and `crates/wc-nav/src/harness.rs` (Nav's); every other page runs on WoWSim (`tools/wowsim/`, `crates/wowsim-core/`)
-- **MCP / agent runtime backends (shipped in `packaging/shipped.ps1`):** `tools/{market,auctions,auction_catalogue,scans,scan_math,farm,crafts,recipes,plan,journal,saves,items,itemdb,item_availability,gamedata,harvest,combatlog,compendium,agent_usage,audit,preview,harvest_upload}.py`, `tools/data/{eglink,eglink_pack,fetch}.py`
+- **MCP / agent runtime backends (shipped in `packaging/shipped.ps1`):** `tools/{market,auctions,auction_catalogue,scans,scan_math,farm,crafts,recipes,plan,journal,saves,item_availability,harvest,combatlog,compendium,agent_usage,audit,preview,harvest_upload}.py`, `tools/data/{eglink,eglink_pack,fetch}.py`
 - **Offline data & nav builders (dev-only):** `crates/wc-nav` (CASC, geometry, in-process Recast bake, join, bound, pack, travel, fieldlap, passages), `tools/data/{baseline_pack,compendium_index}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`

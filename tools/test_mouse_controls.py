@@ -216,12 +216,12 @@ local firstStart = COMMANDS[#COMMANDS]
 talk.onClick()
 talk.onClick()
 assert(firstStart ~= COMMANDS[#COMMANDS], "restarting the same row must give the capture a new identity")
-for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "5.2", settings = {} }) end
+for _, fn in ipairs(BUS.COMPANION_ANSWER or {}) do fn({ binding = "5.2" }) end
 local capture = _G.WCBindCapture
 capture.scripts.OnMouseDown(capture, "Button6")
 out.bound = COMMANDS[#COMMANDS]
 talk.onClick()
-for _, fn in ipairs(BUS.COMPANION_STATUS or {}) do fn({ binding = "5.3", settings = {} }) end
+for _, fn in ipairs(BUS.COMPANION_ANSWER or {}) do fn({ binding = "5.3" }) end
 capture.scripts.OnMouseDown(capture, "MiddleButton")
 out.middle = COMMANDS[#COMMANDS]
 -- a command the companion never reads (it is not running; the strip gives it up): the row says so,

@@ -15,6 +15,47 @@ use std::{
     process::Command,
 };
 
+/// Win32 ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION are temporary
+/// file conflicts. PermissionDenied alone can also mean a permanent ACL.
+pub fn transient(error: &io::Error) -> bool {
+    use io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+    matches!(error.kind(), Interrupted | TimedOut | WouldBlock)
+        || cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// Share the bell writer's file contention budget with Link save reads.
+pub fn wait_for_file(error: &io::Error, start: std::time::Instant) -> bool {
+    use std::time::Duration;
+    if !transient(error) || start.elapsed() >= Duration::from_secs(3) { return false }
+    std::thread::sleep(Duration::from_millis(25));
+    true
+}
+
+pub(crate) fn replace(part: &Path, path: &Path) -> io::Result<()> {
+    let result = std::fs::rename(part, path);
+    #[cfg(windows)]
+    let result = result.map_err(|err| replacement_error(path, err));
+    result
+}
+
+#[cfg(windows)]
+const DELETE: u32 = 0x0001_0000;
+
+#[cfg(windows)]
+fn replacement_error(path: &Path, err: io::Error) -> io::Error {
+    use std::os::windows::fs::OpenOptionsExt;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const FILE_WRITE_DATA: u32 = 2;
+    if err.raw_os_error() != Some(ERROR_ACCESS_DENIED) { return err }
+
+    // DELETE alone opens read-only files. If the destination is writable
+    // or gone, let the caller revalidate before trying to publish again.
+    match std::fs::File::options().access_mode(FILE_WRITE_DATA | DELETE).share_mode(0).open(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => e,
+        _ => io::Error::new(io::ErrorKind::WouldBlock, err),
+    }
+}
+
 /// A named mutex belongs to the thread that acquired it.
 pub struct Lock {
     handle: isize,
@@ -299,13 +340,13 @@ mod imp {
         1
     }
 
-    pub fn windowed_count(image: &str) -> usize {
+    pub fn windowed_count(ids: &[u32]) -> usize {
         let mut owners: Vec<u32> = Vec::new();
         // SAFETY: the callback only pushes into `owners`, which outlives the call
         unsafe {
             EnumWindows(note_window, &mut owners as *mut Vec<u32> as isize);
         }
-        pids(image).unwrap_or_default().into_iter().filter(|pid| owners.contains(pid)).count()
+        ids.iter().filter(|pid| owners.contains(pid)).count()
     }
 
     pub fn hide_window(command: &mut Command) -> &mut Command {
@@ -362,7 +403,7 @@ mod imp {
     pub fn process_count(_image: &str) -> usize {
         0
     }
-    pub fn windowed_count(_image: &str) -> usize {
+    pub fn windowed_count(_ids: &[u32]) -> usize {
         0
     }
     pub fn pids(_image: &str) -> io::Result<Vec<u32>> { Err(unsupported()) }
@@ -413,12 +454,8 @@ pub fn process_count(image: &str) -> usize {
     imp::process_count(image)
 }
 
-/// How many processes of `image` have a window open: a game that is closing
-/// has dropped its window but still runs while it saves, and is not a client
-/// any more (at a restart it would count as a second client beside the new one).
-pub fn windowed_count(image: &str) -> usize {
-    imp::windowed_count(image)
-}
+/// Count visible, unowned windows once per process in the given snapshot.
+pub use imp::windowed_count;
 
 #[cfg(windows)]
 pub use imp::foreground;
@@ -563,6 +600,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replacement_after_a_reader_closes_or_unlinks_the_target_is_retryable() {
+        use std::{fs, os::windows::fs::OpenOptionsExt};
+        let root = std::env::temp_dir().join(format!("wc-reader-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("Mail.lua");
+        let part = root.join("stage");
+        fs::write(&part, "new").unwrap();
+        fs::write(&path, "old").unwrap();
+        let held = fs::File::options().read(true).share_mode(1).open(&path).unwrap(); // FILE_SHARE_READ
+        let denied = || {
+            let err = fs::rename(&part, &path).unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(5));
+            err
+        };
+        let conflict = replacement_error(&path, denied());
+        let (closed, gone) = (denied(), denied());
+        drop(held);
+        let closed = replacement_error(&path, closed);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        fs::remove_file(&path).unwrap();
+        let gone = replacement_error(&path, gone);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(conflict.raw_os_error(), Some(32));
+        assert!(transient(&closed) && transient(&gone), "closed {closed}, deleted {gone}");
+    }
+
+    #[test]
+    fn replacement_of_read_only_files_and_directories_stays_denied() {
+        use std::{fs, os::windows::fs::OpenOptionsExt};
+        let root = std::env::temp_dir().join(format!("wc-denied-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("Mail.lua");
+        let part = root.join("stage");
+        fs::write(&part, "new").unwrap();
+        fs::write(&path, "old").unwrap();
+        let original = path.metadata().unwrap().permissions();
+        let mut protected = original.clone();
+        protected.set_readonly(true);
+        fs::set_permissions(&path, protected).unwrap();
+        let delete_only = fs::File::options().access_mode(DELETE).share_mode(0).open(&path).map(drop);
+        let file = replace(&part, &path).unwrap_err();
+        fs::set_permissions(&path, original).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let directory = replace(&part, &path).unwrap_err();
+        fs::remove_dir_all(root).unwrap();
+        delete_only.expect("DELETE alone opens a read-only NTFS file");
+        for err in [file, directory] {
+            assert_eq!(err.raw_os_error(), Some(5));
+            assert!(!transient(&err));
+        }
+    }
+
+    #[test]
     fn a_lock_is_seen_by_everyone_and_taken_once() {
         let name = format!("WowCompanionTest{}", std::process::id());
         assert!(!lock_exists(&name));
@@ -586,7 +677,7 @@ mod tests {
         let image = me.file_name().unwrap().to_string_lossy().to_string();
         assert!(process_count(&image) >= 1);
         assert_eq!(process_count("surely-not-running-12345.exe"), 0);
-        assert_eq!(windowed_count(&image), 0, "a test runs with no window: running, not open");
+        assert_eq!(windowed_count(&[std::process::id()]), 0, "a test runs with no window: running, not open");
     }
 
     #[test]
@@ -687,9 +778,7 @@ impl Contained {
     }
 }
 
-pub use contain::{capture, piped};
-#[cfg(windows)]
-pub use contain::capture_input;
+pub use contain::{capture, capture_input, piped};
 
 impl Drop for Contained {
     fn drop(&mut self) {
@@ -1215,6 +1304,10 @@ mod contain {
     }
 
     pub fn capture(_: &Command, _: std::time::Duration, _: u64, _: u64, _: u64) -> io::Result<(u32, Vec<u8>)> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub fn capture_input(_: &Command, _: std::time::Duration, _: u64, _: u64, _: u64, _: Option<Vec<u8>>) -> io::Result<(u32, Vec<u8>)> {
         Err(io::ErrorKind::Unsupported.into())
     }
 

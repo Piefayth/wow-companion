@@ -1,7 +1,7 @@
 //! Request entry points and live delivery of committed replies.
 
 use std::{fs, io, path::Path, time::Instant};
-use crate::{agent, channel::{post, send}, context::agent_context, typed::{asked, conversation}, jobs, agent::execution};
+use crate::{agent, channel::{post, send}, context::agent_context, typed::conversation, jobs, agent::execution};
 use crate::message::{job_entry, Line, Msg};
 
 /// A reload turns a pending look into a durable queued request. Takeover can
@@ -29,31 +29,29 @@ fn cancel_request(slot: &str, req: u64, now: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Dispatch one decoded command. No screen reader runs in the daemon.
-/// "WCCMD <nonce> cancel|now <slot> <job>", a message's Cancel or Send now,
-/// "fresh <slot>" (the conversation menu's Start over), "compact <slot>",
-/// "ask <slot> <words>" (the Chat tab's request box), and the settings page's
-/// `bind` and `set` (src/settings_page.rs).
-pub(crate) fn command(
+fn command(
+    nonce: &str,
     line: &str,
     begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
 ) -> io::Result<Option<u64>> {
-    // the settings page's answer (src/settings_page.rs), if a command has one
-    let page = |key: &str, status: Option<Msg>| {
-        if let Some(status) = status {
-            send(&status.text("submission", key));
+    // the settings page's answer (src/settings_page.rs), if a command has one,
+    // after the status it depends on (a new tab listed before `created` names it)
+    let page = |key: &str, answer: Option<Msg>| {
+        if let Some(answer) = answer {
+            let (status, rev) = crate::settings_page::current();
+            crate::channel::answer(answer.text("submission", key), vec![("status", status, rev, crate::channel::Delivery::Wake)]);
         }
     };
-    crate::audit::note("cmd", "", line);
     let words: Vec<&str> = line.split_whitespace().collect();
     let target = |slot: &str| conversation(slot).ok_or_else(|| io::Error::other(format!("no conversation {slot:?}")));
+    let value = || line.splitn(3, ' ').nth(2).unwrap_or_default();
     match words.as_slice() {
-        ["WCCMD", _nonce, verb @ ("cancel" | "now"), slot, req, ..] => {
+        [verb @ ("cancel" | "now"), slot, req, ..] => {
             cancel_request(if *slot == "say" { "say" } else { target(slot)? },
                 req.parse().map_err(io::Error::other)?, *verb == "now")?;
         }
-        ["WCCMD", _, "fresh", slot] => {
+        ["fresh", slot] => {
             let slot = target(slot)?;
             let engine = agent::engine::selected(slot)?;
             crate::ledger::reset(slot, engine)?;
@@ -61,42 +59,41 @@ pub(crate) fn command(
                 crate::logfile::failed(&format!("reset [{slot}] stays queued for recovery: {err}"));
             }
         }
-        ["WCCMD", key, "compact", slot] => return submit(key, target(slot)?, jobs::COMPACT).map(Some),
-        ["WCCMD", key, "ask", slot, ..] => {
-            let text = asked(line).ok_or_else(|| io::Error::other("empty request"))?;
-            return submit(key, target(slot)?, text).map(Some);
+        ["compact", slot] => return submit(nonce, target(slot)?, jobs::COMPACT).map(Some),
+        ["ask", slot, ..] => {
+            let text = value().trim();
+            if text.is_empty() { return Err(io::Error::other("empty request")); }
+            return submit(nonce, target(slot)?, text).map(Some);
         }
         // the game's video wheel (src/video.rs); with no video open, nothing to do
         #[cfg(windows)]
-        ["WCCMD", _nonce, "video", words @ ..] => {
+        ["video", words @ ..] => {
             let _ = crate::video::send(&words.join(" "));
         }
-        ["WCCMD", nonce, "bind", key, id, what] => page(nonce, crate::settings_page::bind(key, id, what)),
-        // the value is the rest of the line as drawn (a mic's name has spaces)
-        ["WCCMD", nonce, "set", key, ..] => {
-            let value = line.splitn(5, ' ').nth(4).unwrap_or_default();
-            page(nonce, crate::settings_page::set(key, value));
-        }
+        ["bind", key, id, what] => page(nonce, crate::settings_page::bind(key, id, what)),
+        ["set", key, ..] => page(nonce, crate::settings_page::set(key, value())),
         _ => return Err(io::Error::other("invalid command")),
     }
     Ok(None)
 }
 
-/// Serve the game's existing command uplink via `strip::serve`.
 pub(crate) fn watch_commands(
     begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
 ) {
-    crate::strip::serve(|line| command(&line, &begin, &submit))
+    crate::strip::serve(|nonce, line| command(nonce, line, &begin, &submit))
 }
 
 #[test]
 fn command_submission_keeps_the_original_key_without_a_screen_reader() {
-    let job = command("WCCMD 17943 ask l2 hello", |_| unreachable!(), |key, slot, text| {
-        assert_eq!((key, slot, text), ("17943", "l2", "hello"));
+    let job = command("17943", "ask l2 sell the ore  then mail it ", |_| unreachable!(), |key, slot, text| {
+        assert_eq!((key, slot, text), ("17943", "l2", "sell the ore  then mail it"));
         Ok(42)
     });
     assert_eq!(job.unwrap(), Some(42));
+    for empty in ["ask main", "ask main   "] {
+        assert!(command("17943", empty, |_| unreachable!(), |_, _, _| unreachable!()).is_err());
+    }
 }
 
 /// The only copy of a committed reply with live steps goes to the sender.
@@ -104,7 +101,7 @@ pub(crate) fn deliver(addons: &Path, reply: Line) {
     if let Err(err) = crate::ledger::apply_modules(addons) {
         let why = format!("was withheld because committed module files are pending ({err})");
         if reply.steps.is_some() {
-            crate::ledger::withheld(addons, &reply.slot, reply.n, &why);
+            crate::ledger::withheld(&reply.slot, reply.n, &why);
         } else {
             post(addons, Line::new(&reply.slot, "error", &format!("Committed module files are pending: {err}")));
         }

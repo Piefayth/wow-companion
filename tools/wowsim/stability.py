@@ -226,7 +226,8 @@ class Stability(unittest.TestCase):
                     return 20
                 end
             })
-            P.Open({title="Walking",sections={{id="here",kind="widget",name="position"},
+            PANEL_REV = (PANEL_REV or 0) + 1
+            WC.Link.Run({kind="panel", slot=nil, rev=PANEL_REV, page=PANEL_REV, title="Walking",sections={{id="here",kind="widget",name="position"},
                 {kind="list",items={{to="item:8170"},{to="npc:15174"}}}}})
             local panel = WC.Kept("Panels/Panel")
             assert(panel.ui.panel:IsVisible() and panel.built.hasLive)
@@ -383,7 +384,8 @@ class Stability(unittest.TestCase):
                 create=function() attempts=attempts+1 error("broken constructor") end,
                 layout=function() error("not constructed") end,
             })
-            P.Open({title="Test",sections={{kind="widget",name="fault",id="w"}}})
+            PANEL_REV = (PANEL_REV or 0) + 1
+            WC.Link.Run({kind="panel", slot=nil, rev=PANEL_REV, page=PANEL_REV, title="Test",sections={{kind="widget",name="fault",id="w"}}})
             assert(k.ui.widgetHosts.w.fallbackLines)
             local frames = #FRAMES
             for i=1,10 do TICK(.5,true) end

@@ -76,8 +76,8 @@ from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
-import itemdb  # noqa: E402
 import saves  # noqa: E402
+from scans import game_listings  # noqa: E402
 from auction_catalogue import catalogue, pages  # noqa: E402
 from scan_math import MED_H  # noqa: E402
 
@@ -562,26 +562,51 @@ def hist_since(house, since):
                   if n.endswith(".tsv") and n[:-4].isdigit() and int(n[:-4]) >= since)
 
 
-def hist_counts(house):
-    """{first: how many items that snapshot listed} for every history record kept of the house (a
-    line with a price is an item listed). Counted once a record and kept beside them
-    (hist/<house>/counts.tsv): the game is told every kept read's time and size at every tick, and
-    reading a month of records for that each time would take the tick's whole time."""
-    path = os.path.join(DIR, "hist", str(house), "counts.tsv")
-    known = {}
-    if os.path.exists(path):
-        for line in open(path, encoding="utf-8"):
-            first, n = line.split("\t")
-            known[int(first)] = int(n)
-    kept = dict(hist_since(house, 0))
-    out = {first: known[first] for first in kept if first in known}
-    for first, p in kept.items():
-        if first not in out:
-            out[first] = sum(1 for line in open(p, encoding="utf-8") if line.split("\t")[1] != "0")
-    if out != known:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        write(path, "".join(f"{first}\t{n}\n" for first, n in sorted(out.items())))
-    return out
+def market_reads(cfg, cache):
+    """Keep the last positive observation per item even after its price window expires."""
+    state = json.loads(cache.read_bytes()) if cache.is_file() else {}
+    batches = set(state.get("batches", []))
+    seen = state.get("seen", {})
+    counts = {}
+
+    def record(house, item, at):
+        if house not in FACTIONS:
+            return
+        items = seen.setdefault(house, {})
+        key = str(item)
+        items[key] = max(items.get(key, 0), at)
+
+    for faction, item, at in game_listings(batches):
+        record(faction, item, at)
+    for house, faction in houses(cfg):
+        known = state.get("counts", {}).get(faction, {})
+        kept = counts[faction] = {}
+        snapshots = snaps(house)
+        previous = {b: a for (a, _), (b, _) in zip(snapshots, snapshots[1:])}
+        for first, path in hist_since(house, 0):
+            key = str(first)
+            if key in known:
+                kept[key] = known[key]
+                continue
+            total = 0
+            with open(path, encoding="utf-8") as rows:
+                for line in rows:
+                    item, low, _, _, stock, _ = line.split("\t")
+                    if int(low) > 0:
+                        total += 1
+                        record(faction, int(item), first)
+                    elif int(stock) > 0 and first in previous:
+                        record(faction, int(item), previous[first])
+            kept[key] = total
+    cache.parent.mkdir(exist_ok=True, parents=True)
+    write(str(cache), json.dumps(dict(batches=sorted(batches), seen=seen, counts=counts)))
+    return counts, seen
+
+
+def sighting_lua(seen):
+    return "{ " + ", ".join(f"{house} = {{" + ", ".join(
+        f"[{int(item)}]={int(at)}" for item, at in sorted(seen[house].items())) + "}"
+        for house in FACTIONS if house in seen) + " }"
 
 
 def api_lua(cfg, now, history):
@@ -593,7 +618,10 @@ def api_lua(cfg, now, history):
     Prices tab and every reader of WC.Market sees the houses as they were within the
     hour with no scan in the game (Market.lua reads the game's and these together)."""
     newest = {house: max(row["times"]) for house, row in history.items() if row.get("times")}
-    out = [f"WowCompanionMarketAPI = {{ at = {int(now)}, houses = {{"]
+    for house, _ in houses(cfg):
+        hist_backfill(house)
+    counts, seen = market_reads(cfg, Path(DIR) / f"reads-{cfg['ruleset']}.json")
+    out = [f"WowCompanionMarketAPI = {{ at = {int(now)}, seen = {sighting_lua(seen)}, houses = {{"]
     # the houses played: the neutral one, the faction played last, and any the game
     # scanned within a week (another faction's alone is megabytes no one reads)
     played = {"Neutral", game.faction()} | {f for f, t in newest.items() if now - t < 7 * 86400}
@@ -601,7 +629,6 @@ def api_lua(cfg, now, history):
         kept = snaps(house)
         if not kept or faction not in played:
             continue
-        hist_backfill(house)
         first, path = kept[-1]
         before, rows = load(path)
         lag = first - before if before else None
@@ -626,8 +653,7 @@ def api_lua(cfg, now, history):
                 per[int(item)].append(f"{taken},{low},{pairs},{el},{stock},{gap}")
         # every kept read's time and how many items it listed, with no prices: a list of the
         # house's reads that left out the ones before the game's newest scan would be untrue
-        counts = hist_counts(house)
-        out.append("reads = { " + ", ".join(f"[{t}] = {n}" for t, n in sorted(counts.items())) + " },")
+        out.append("reads = { " + ", ".join(f"[{t}] = {n}" for t, n in sorted(counts[faction].items())) + " },")
         out.append("history = { times = { " + ", ".join(str(t) for t, _ in recs) + " }, items = {")
         out.append(pages((item, ";".join(r)) for item, r in sorted(per.items())))
         out.append("} } },")
@@ -716,13 +742,13 @@ def gone(wanted, house=None, hours=24):
     print(f"{house} ({hid}): the last {hours} h; a day = over the {covered:.1f} h of snapshot pairs spanning under "
           f"{LEAST['LONG'] // 3600} h (`demand`); the units below are of every pair")
     for w in wanted:
-        item = int(w) if w.isdigit() else (itemdb.named(w) or [None])[0]
+        item = int(w) if w.isdigit() else (game.items_named(w) or [None])[0]
         if item is None:
             print(f"== {w}: no item by that name")
             continue
         mine = [x for x in rows if x[5][1] == item]
         commodity = next((x[7] for x in mine if x[7] is not None), None)
-        print(f"== {itemdb.name(item) or item} ({item})" + {True: ", a commodity", False: ", not a commodity (bought by pick)",
+        print(f"== {game.item_name(item) or item} ({item})" + {True: ", a commodity", False: ", not a commodity (bought by pick)",
                                                        None: ""}[commodity])
         if not mine:
             print("   nothing left")

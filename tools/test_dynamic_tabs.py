@@ -50,7 +50,9 @@ end
 for _, slot in ipairs({"main","l1","l2","r1","r2","quick"}) do add(slot, slot ~= "main" and slot or "") end
 local function status(created, restored)
     WC.Conversations.Apply(settings)
-    WC.Send("COMPANION_STATUS", {settings=settings, created=created, restored=restored})
+    -- the held status first, then the answer naming the tab (src/requests.rs, Link.lua)
+    WC.Send("COMPANION_STATUS", {settings=settings})
+    if created or restored then WC.Send("COMPANION_ANSWER", {created=created, restored=restored}) end
 end
 local function pad(key, duration)
     assert(PRESS_KEY(key,true), key)
@@ -66,7 +68,7 @@ local function choose(label, duration)
 end
 status()
 do
-    win.SelectTab(#win.Tabs)
+    win.SelectTab("Settings")
     local page = WC.Kept("SettingsPage")
     local function check()
         local i=0
@@ -107,10 +109,10 @@ do
     end
     settings.agents[2],settings.agents[3]=settings.agents[3],settings.agents[2]
     status()
-    win.SelectTab(1)
+    win.SelectTab("Chat")
 end
 do
-    WC.Panel.Open({title="B",sections={{kind="facts",rows={{kind="count",label="Test",n=1}}}}},"l1")
+    WC.Link.Run({kind="panel", slot="l1", rev=1, page=1, title="B",sections={{kind="facts",rows={{kind="count",label="Test",n=1}}}}})
     local panel=WC.Panel.Frame()
     assert(win:GetAttribute("convPanel2") and not win:GetAttribute("convPanel3"))
     ENTER_COMBAT()
@@ -216,7 +218,7 @@ assert(WCTalkingWatch.slot=="")
 tap(2)
 assert(board.title:GetText()=="Speaking to Tab c9" and board.rows[1].detail:GetText():find("15/15"))
 pad("PADRSHOULDER")
-assert(win.currentTab==1)
+assert(win:GetAttribute("tab")=="Chat")
 for _,slot in ipairs(WC.Conversations.list) do
     tap(2)
     assert(WCTalkingWatch.slot==slot)

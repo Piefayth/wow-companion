@@ -114,8 +114,8 @@ struct Setup {
     confirm_uninstall: bool,
     removal: String,
     installing: Arc<AtomicBool>,
-    /// "Start with Windows", as the system has it
-    autostart: bool,
+    /// One registry read supplies both the checkbox and the displayed command.
+    autostart: Option<String>,
     /// what the watcher says (waiting, listening, paused...), None if none runs
     watcher: Option<String>,
     /// when the companion's state was last looked at
@@ -233,7 +233,7 @@ impl Setup {
             confirm_uninstall: false,
             removal: String::new(),
             installing: Arc::default(),
-            autostart: platform::autostart().is_some(),
+            autostart: platform::autostart(),
             watcher: platform::watcher_status(),
             looked: Instant::now(),
         };
@@ -1045,7 +1045,17 @@ impl Setup {
     }
 }
 
-// starting the companion: it wakes with WoW (wow-companion start, the watcher)
+fn update_autostart(command: &mut Option<String>, wanted: bool,
+                    write: impl FnOnce(Option<&str>) -> std::io::Result<()>,
+                    read: impl FnOnce() -> Option<String>) -> std::io::Result<bool> {
+    if wanted == command.is_some() { return Ok(false) }
+    let exe = wanted.then(std::env::current_exe).transpose()?;
+    let next = exe.map(|exe| format!("\"{}\" --start", exe.display()));
+    write(next.as_deref())?;
+    *command = read();
+    Ok(true)
+}
+
 impl Setup {
     fn starting(&mut self, ui: &mut egui::Ui) {
         if self.looked.elapsed() > Duration::from_secs(2) {
@@ -1068,17 +1078,12 @@ impl Setup {
             );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let mut wanted = self.autostart;
-                if ui.checkbox(&mut wanted, "Start with Windows").changed() {
-                    let command = std::env::current_exe().ok().map(|exe| format!("\"{}\" --start", exe.display()));
-                    let result = if wanted { platform::set_autostart(command.as_deref()) } else { platform::set_autostart(None) };
-                    match result {
-                        Ok(()) => {
-                            self.autostart = wanted;
-                            self.changes = None;
-                        }
-                        Err(err) => *self.report.lock().unwrap() = format!("Could not change Start with Windows: {err}"),
-                    }
+                let mut wanted = self.autostart.is_some();
+                ui.checkbox(&mut wanted, "Start with Windows");
+                match update_autostart(&mut self.autostart, wanted, platform::set_autostart, platform::autostart) {
+                    Ok(true) => self.changes = None,
+                    Ok(false) => {}
+                    Err(err) => *self.report.lock().unwrap() = format!("Could not change Start with Windows: {err}"),
                 }
                 if self.watcher.is_none() && ui.button("Start now").clicked() && self.save_game() {
                     *self.report.lock().unwrap() = match start_watcher() {
@@ -1088,9 +1093,9 @@ impl Setup {
                     self.looked = Instant::now() - Duration::from_secs(10);
                 }
             });
-            if let Some(command) = platform::autostart() { ui.label(command); }
+            if let Some(command) = &self.autostart { ui.label(command); }
             if self.watcher.as_deref() == Some("gave-up") {
-                ui.colored_label(look::BAD, "It stopped 3 times in 10 minutes. Restart WoW to try again; crash.log in %LOCALAPPDATA%\\wow-companion has why.");
+                ui.colored_label(look::BAD, "It stopped 3 times in 10 minutes. Restart WoW to try again; companion.log and crash.log in %LOCALAPPDATA%\\wow-companion have why.");
             }
         });
     }
@@ -1175,6 +1180,7 @@ The install did not finish: the line above says why. Close the game if it holds 
                 Ok(()) => format!("Selected files removed. Close Setup before deleting {}", program_folder()),
                 Err(e) => format!("Removal incomplete. Review and retry. {e}"),
             };
+            self.autostart = platform::autostart();
             self.changes = None;
         } else if ui.button("Cancel").clicked() { self.changes = None; }
     }
@@ -1663,6 +1669,29 @@ fn companion() -> Option<PathBuf> {
 mod tests {
     use super::{AuctionCheck, AuctionTest, Clip, Settings, Talk, judge};
     use std::sync::Arc;
+
+    #[test]
+    fn repainting_start_uses_the_last_registry_read() {
+        let queries = std::cell::Cell::new(0);
+        let query = || {
+            queries.set(queries.get() + 1);
+            Some("setup --start".to_owned())
+        };
+        let mut command = query();
+        for _ in 0..2 {
+            assert!(!super::update_autostart(&mut command, true, |_| unreachable!(), query).unwrap());
+            assert_eq!(command.as_deref(), Some("setup --start"));
+        }
+        assert_eq!(queries.get(), 1);
+        assert!(super::update_autostart(&mut command, false, |value| {
+            assert_eq!(value, None);
+            Ok(())
+        }, || None).unwrap());
+        assert!(command.is_none());
+        assert!(super::update_autostart(&mut command, true, |_| Ok(()), query).unwrap());
+        assert_eq!(queries.get(), 2);
+        assert_eq!(command.as_deref(), Some("setup --start"));
+    }
 
     #[test]
     fn editing_credentials_retires_even_an_unfinished_test() {

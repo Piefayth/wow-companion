@@ -4,11 +4,13 @@
 
 A stand-in of EG Link's combined pack: loot keys as EG Link writes them, a group's corpses and a
 gathering spell's windows apart; the totals, the pooling, the worth a kill, who can be attacked,
-what is a zone, and the vendors bought for gold alone.
+what is a zone, and the vendors bought for gold alone. And the house prices come from: the
+character's own.
 """
 import collections
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
@@ -63,7 +65,7 @@ check(p["skin"]["n"] == 10 and p["skin"]["items"][200] == 11, "pooled skins: %r"
 
 
 def item(i, cls, sub, quality):
-    return farm.itemdb.Item(i, "live", None, quality, *(None,) * 9, cls, sub, None, "")
+    return game.Item(i, "live", None, quality, *(None,) * 9, cls, sub, None)
 
 
 class Values:
@@ -95,11 +97,21 @@ least, by_least, _, unpriced = farm.worth(p, Unpriced(), {"skin": 300})
 check(unpriced == {101: 1} and abs(least - (each - 2000 / 18 + 55)) < 1e-9,
       "unpriced units are disclosed separately: %r %r" % (unpriced, by_least))
 # Net of the house cut, compared with the vendor even when no listing remains.
-farm.itemdb.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)._replace(stack=20)}
-farm.house_scans = lambda days, house: [{"items": {2: [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]}}]
-farm.market.demand = lambda house: ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
-v = farm.Values()
-assert farm.FARM_HOUSE == "Horde"
+game.items_every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)._replace(stack=20)}
+asked = []
+farm.house_scans = lambda days, house: asked.append(house) or [{"items": {2: [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]}}]
+farm.market.demand = lambda house: asked.append(house) or ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
+v = farm.Values("Alliance")
+check(asked == ["Alliance", "Alliance"], "an Alliance character's values read the Alliance house: %r" % asked)
+# an export naming no faction prices at no house: said, never "no ? auction house scan"
+exports = farm.exports
+farm.exports = lambda: {"pell": (0, "Pell Mell", 9, "Rogue", None, {}, "character.txt")}
+try:
+    farm.character()
+    check(False, "an export with no faction was priced")
+except SystemExit as e:
+    check("names no faction" in str(e), "an export with no faction: %s" % e)
+farm.exports = exports
 types = {4: "Elemental", 7: "Humanoid"}
 assert farm.bleed({"ctype": 4}, types) == "elemental excluded"
 assert farm.bleed({"ctype": 7, "bleedImmune": True}, types) == "bleed immune"
@@ -122,6 +134,40 @@ check(farm.where([(2437, 1, 1)], maps) is None, "an instance's map is no farm")
 
 v = sorted(farm.vendors(pack))
 check(v == [(1, 100, 0), (1, 101, 3)], "coin-only sources and stock: %r" % v)
+
+# Actual Export.lua format (stable numeric SkillLine IDs, locale-independent labels):
+# gathering skills must be read from == skills == and feed worth().
+old_home = game.HOME
+with tempfile.TemporaryDirectory() as tmp:
+    game.HOME = tmp
+    export_text = (
+        "-- WowCompanion context, 2026-01-15 12:00:00\n"
+        "== character ==\n"
+        "name: Gatherer\n"
+        "level: 50\n"
+        "class: Druid (11)\n"
+        "faction: Horde\n"
+        "== equipped ==\n"
+        "16 main hand: Some Pick (186) 1/1\n"
+        "== skills ==\n"
+        "-- professions and secondary skills, rank / max\n"
+        "Mining (186) 42/75\n"
+        "Kraeuterkunde (182) 150/150\n"
+        "Skinning (393) 225/225\n"
+        "== quest log ==\n"
+    )
+    with open(os.path.join(tmp, "character.txt"), "w", encoding="utf-8") as fh:
+        fh.write(export_text)
+    got_exports = farm.exports()
+game.HOME = old_home
+check("gatherer" in got_exports, "export parsed: %r" % got_exports)
+parsed_skills = got_exports["gatherer"][5]
+check(parsed_skills == {"mine": 42, "herb": 150, "skin": 225},
+      "gathering skill IDs parsed from Export.lua format: %r" % parsed_skills)
+g_total, g_parts, _, g_missing = farm.worth(p, Values(), parsed_skills)
+check(not g_missing and set(g_parts) == {"drop", "mine", "herb", "skin"}
+      and abs(g_total - (each + 55 + 12.5 + 150)) < 1e-9,
+      "parsed Export.lua gathering skills feed worth(): %r %r" % (g_total, g_parts))
 
 if problems:
     print("farm: %d problems" % len(problems))

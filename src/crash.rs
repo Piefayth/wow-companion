@@ -1,16 +1,24 @@
-//! When something in the companion panics, it says so and cleans up after it.
+//! When something in the companion panics, it says so and cleans up after it;
+//! and a start says when the companion before it stopped unexpectedly.
 //!
 //! The hook writes the panic (thread, message, place, backtrace) to
 //! `%LOCALAPPDATA%\wow-companion\crash.log`. Then:
 //! - The request guard ends the job while unwinding, after the ledger
 //!   lock has been released and before another request owns the conversation.
-//! - A panic on the voice loop ends the process. Takeover resumes published
-//!   rounds and queued work and explains any launch that never published.
-//! - At every start, a crash recorded since the last start is said once in the
-//!   window, so a companion that started again on its own is not a mystery.
+//! - A panic on an essential thread (`Essential`: the voice loop, the channel's
+//!   courier and sender, the lifecycle watch) ends the process (`LOST`), the mic
+//!   closed first (`logfile::exit`). Takeover resumes published rounds and
+//!   queued work and explains any launch that never published.
+//! - Elsewhere only the panicking thread ends: nothing catches it, the
+//!   companion goes on without it, and crash.log keeps the diagnostic. crash.log
+//!   holds panics only; whether the companion stopped is lifecycle's exit record
+//!   (src/lifecycle.rs), never this log.
+//! - At a start, each companion before it that stopped unexpectedly and was not
+//!   yet said is said once in the window, pointing to crash.log when it holds
+//!   that companion's panic.
 
 use std::{fs, io, path::{Path, PathBuf}, thread};
-use crate::{channel::post, ledger, logfile};
+use crate::{channel::post, ledger, lifecycle::{self, Instance}, logfile};
 use std::cell::Cell;
 
 thread_local! {
@@ -37,20 +45,14 @@ impl Drop for Working {
     }
 }
 
-fn file(name: &str) -> Option<PathBuf> {
-    wow_companion_settings::made_dir().ok().map(|dir| dir.join(name))
+fn log_path() -> Option<PathBuf> {
+    wow_companion_settings::made_dir().ok().map(|dir| dir.join(logfile::CRASHES))
 }
 
-pub(crate) fn log_path() -> Option<PathBuf> {
-    file(logfile::CRASHES)
-}
-
-/// A crash, added to crash.log: a panic here, or the watcher's verdict on a
-/// companion that stopped without a clean exit. Nothing else goes there (what
-/// failed without crashing is `logfile::failed`'s): its growth is what the next
-/// start says in game.
-pub(crate) fn note(text: &str) {
-    logfile::append(logfile::CRASHES, text);
+/// How the hook names the companion a panic was in (`Instance`), so a start
+/// finds its predecessor's.
+fn tag(companion: Instance) -> String {
+    format!("(companion {companion})")
 }
 
 /// Install the hook. Once, at the start of `run`.
@@ -64,26 +66,56 @@ pub(crate) fn install() {
         let job = WORKING_ON.with(|working| working.get());
         let backtrace = std::backtrace::Backtrace::force_capture();
         let on = job.map(|job| format!(", on job {job}")).unwrap_or_default();
-        note(&format!("panic in thread '{name}' (pid {}){on}: {info}\n{backtrace}\n", std::process::id()));
+        let who = lifecycle::this().map_or_else(|err| format!("(pid {}: {err})", std::process::id()), tag);
+        logfile::append(logfile::CRASHES, &format!("panic in thread '{name}' {who}{on}: {info}\n{backtrace}\n"));
     }));
 }
 
-/// At a start: a crash recorded since the last start is said once (a line of
-/// the main conversation: kept by the ledger, so it reaches the window even
-/// with the game closed).
-pub(crate) fn after_start(addons: &Path) {
-    let (Some(crashes), Some(seen)) = (log_path(), file("crash.seen")) else { return };
-    let size = fs::metadata(&crashes).map(|m| m.len()).unwrap_or(0);
-    let known: u64 = fs::read_to_string(&seen).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0);
-    if size > known {
-        let text = format!(
-            "The companion stopped unexpectedly and is running again. What happened is in {}.",
-            crashes.display()
-        );
-        post(addons, crate::message::Line::new("", "error", &text));
+/// The exit code of a process an essential thread's panic ended: its own, so
+/// it is told from an error (1), a usage error or a refusal (2) and a failed
+/// test (libtest's 101).
+pub(crate) const LOST: i32 = 3;
+
+/// While this lives, a panic on this thread ends the process: the thread is
+/// one the companion cannot go on without. The exit is not clean, so the next
+/// start says it (lifecycle's exit record) and takeover resumes what it left.
+pub(crate) struct Essential;
+
+impl Drop for Essential {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            logfile::exit(LOST);
+        }
     }
-    if size != known {
-        let _ = wow_companion_settings::replace_file(&seen, size.to_string());
+}
+
+/// A thread the companion cannot go on without, named `name`.
+pub(crate) fn essential(name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+    thread::Builder::new().name(name.into()).spawn(move || { let _essential = Essential; work() })
+        .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
+}
+
+/// At a start: each companion before this one that stopped unexpectedly and
+/// was not said yet, said once (a line of the main conversation: kept by the
+/// ledger, so it reaches the window even with the game closed).
+pub(crate) fn after_start(addons: &Path) {
+    let unsaid = lifecycle::unsaid();
+    if unsaid.is_empty() { return }
+    for before in unsaid {
+        post(addons, crate::message::Line::new("", "error", &stopped(before, log_path())));
+    }
+    if let Err(err) = lifecycle::said() {
+        eprintln!("the companions said to have stopped could not be forgotten ({err}): the next start says them again");
+    }
+}
+
+fn stopped(before: Instance, crashes: Option<PathBuf>) -> String {
+    let told = crashes.filter(|log| {
+        [log.clone(), log.with_extension("1.log")].iter().any(|log| fs::read_to_string(log).is_ok_and(|text| text.contains(&tag(before))))
+    });
+    match told {
+        Some(log) => format!("The companion stopped unexpectedly and is running again. What happened is in {}.", log.display()),
+        None => "The companion stopped unexpectedly and is running again.".to_string(),
     }
 }
 
@@ -123,7 +155,7 @@ mod tests {
         install();
         let session = crate::session::Session::now(&addons).unwrap();
         ledger::open(&session, true, &[], &Default::default(), ledger::Outlet { retire: |_,_,_| {},
-            rewrite: |_, _| Ok(()), post, numbered: |_| {},
+            changed: || {}, post, numbered: |_, _| {},
         }).unwrap();
         let job = ledger::submit(ledger::Submission::Automatic, "l2", crate::jobs::Sender::Player, "a request that panics").unwrap();
         ledger::begin("l2").unwrap();
@@ -138,6 +170,20 @@ mod tests {
         let log = fs::read_to_string(log_path().unwrap()).unwrap();
         assert!(log.contains("panic in thread 'boom'") && log.contains(&format!("on job {job}")) && log.contains("deliberate, for the test"), "{log}");
         assert_eq!(ledger::state("l2", job)[0].2, crate::message::State::Failed);
+    }
+
+    #[test]
+    fn an_unexpected_stop_points_to_crash_log_when_it_holds_that_companions_panic() {
+        let dir = env::temp_dir().join(format!("wc-crash-told-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join(logfile::CRASHES);
+        let before = Instance { pid: 100, started: 1 };
+        let other = Instance { pid: 100, started: 2 };
+        fs::write(&log, format!("panic in thread 'sender' {}: boom\n", tag(other))).unwrap();
+        assert!(!stopped(before, Some(log.clone())).contains("crash.log"), "another companion's panic is not this stop's");
+        fs::write(log.with_extension("1.log"), format!("panic in thread 'sender' {}: boom\n", tag(before))).unwrap();
+        assert!(stopped(before, Some(log.clone())).contains(&log.display().to_string()));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

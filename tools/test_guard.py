@@ -101,8 +101,10 @@ class Guard(unittest.TestCase):
                 "print('contained first import')\n")
             script = root / "tool.py"
             script.write_text("import first_import\n")
+            clean_env = dict(os.environ, LOCALAPPDATA=scratch)
+            clean_env.pop("WOW_COMPANION_SLOT", None)
             probe = subprocess.run(PY + [guard.__file__, str(script)],
-                                   env=dict(os.environ, LOCALAPPDATA=scratch), capture_output=True, text=True)
+                                   env=clean_env, capture_output=True, text=True)
             if probe.returncode or probe.stdout.strip() != "contained first import":
                 fails.append("launcher did not run the first import in the job with packages available: " + probe.stderr)
         p = subprocess.run(PY + ["-c", GROW % HERE], capture_output=True, text=True)
@@ -116,6 +118,87 @@ class Guard(unittest.TestCase):
             if p.stdout.split() != ["16384", "16384"]:
                 fails.append("priority, the contained and its child: %r (want below normal, 16384, both)" % p.stdout.strip())
         self.assertFalse(fails, "\n".join(fails))
+
+    def test_player_guardrail(self):
+        """Player conversations (WOW_COMPANION_SLOT set without active dev_load) cannot run
+        -c, -m, or any script resolving outside tools/; dev_load conversations keep access via
+        Rust's authoritative `wow-companion dev-permission` decision (failing closed on malformed
+        settings.toml or WOW_COMPANION_TOOL)."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            cfg_dir = root / "wow-companion"
+            cfg_dir.mkdir(parents=True)
+            settings = cfg_dir / "settings.toml"
+            settings.write_text(
+                'schema_version = "1"\n'
+                'conversations = "main l1 -quick c2"\n'
+                'dev_load_l1 = "on"\n'
+                'dev_load_quick = "on"\n',
+                encoding="utf-8",
+            )
+            outside = root / "scratch.py"
+            outside.write_text("print('OUTSIDE_RAN')\n", encoding="utf-8")
+
+            def run_guard(slot, args, extra_env=None):
+                env = dict(os.environ, LOCALAPPDATA=scratch)
+                if slot is None:
+                    env.pop("WOW_COMPANION_SLOT", None)
+                else:
+                    env["WOW_COMPANION_SLOT"] = slot
+                if extra_env:
+                    env.update(extra_env)
+                return subprocess.run(PY + [guard.__file__, *args], env=env, capture_output=True, text=True)
+
+            # Player conversation (c2: active, no dev_load_c2): refuses -c, -m, outside script, and .. escape
+            for bad in (["-c", "print('NO')"], ["-m", "timeit", "-n", "1", "pass"], [str(outside)],
+                        [os.path.join(HERE, "..", "README.md")]):
+                p = run_guard("c2", bad)
+                self.assertNotEqual(p.returncode, 0, f"player c2 should refuse {bad}: {p.stdout} {p.stderr}")
+                self.assertIn("refused", p.stderr)
+                self.assertNotIn("OUTSIDE_RAN", p.stdout)
+
+            # Player main conversation (WOW_COMPANION_SLOT=""): also refused when dev_load_main is off
+            p = run_guard("", ["-c", "print('NO')"])
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("refused", p.stderr)
+
+            # Archived conversation with dev_load_quick = "on" is NOT active -> refused (matches dev_load)
+            p = run_guard("quick", [str(outside)])
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("refused", p.stderr)
+
+            # Player conversation CAN still run shipped scripts inside tools/
+            p = run_guard("c2", [os.path.join(HERE, "game.py"), "packages"])
+            self.assertEqual(p.returncode, 0, f"player c2 should allow shipped tools/ script: {p.stderr}")
+
+            # Active developer conversation (l1 with dev_load_l1 = "on"): allowed -m and external scripts
+            p = run_guard("l1", [str(outside)])
+            self.assertEqual(p.returncode, 0, f"dev l1 should allow external script: {p.stderr}")
+            self.assertEqual(p.stdout.strip(), "OUTSIDE_RAN")
+            p = run_guard("l1", ["-m", "timeit", "-n", "1", "-r", "1", "pass"])
+            self.assertEqual(p.returncode, 0, f"dev l1 should allow -m: {p.stderr}")
+
+            # WOW_COMPANION_TOOL set (one-way boundary): fails closed even for dev l1
+            p = run_guard("l1", [str(outside)], extra_env={"WOW_COMPANION_TOOL": "test"})
+            self.assertNotEqual(p.returncode, 0, f"WOW_COMPANION_TOOL must fail closed: {p.stdout} {p.stderr}")
+            self.assertIn("refused", p.stderr)
+
+            # Malformed settings.toml (trailing garbage after quoted value) MUST be rejected by
+            # Rust's Settings::read() rather than accepted by a permissive fallback parser.
+            settings.write_text(
+                'schema_version = "1"\n'
+                'dev_load_main = "on" junk\n',
+                encoding="utf-8",
+            )
+            p = run_guard("", [str(outside)])
+            self.assertNotEqual(p.returncode, 0, f"malformed settings.toml must fail closed: {p.stdout} {p.stderr}")
+            self.assertIn("refused", p.stderr)
+            self.assertNotIn("OUTSIDE_RAN", p.stdout)
+
+            # Developer terminal (WOW_COMPANION_SLOT unset): allowed
+            p = run_guard(None, [str(outside)])
+            self.assertEqual(p.returncode, 0, f"developer terminal should allow external script: {p.stderr}")
+            self.assertEqual(p.stdout.strip(), "OUTSIDE_RAN")
 
 
 if __name__ == "__main__":

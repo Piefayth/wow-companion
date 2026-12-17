@@ -58,6 +58,12 @@ const COMMANDS: &[Command] = &[
     command("mcp", "--dev", "serve developer engineering tools over stdio (dev conversations and repo agents only)", |a| {
         matches!(a, [flag] if flag == "--dev").then(crate::mcp::serve_dev)
     }),
+    command("dev-permission", "", "exit 0 when developer execution is allowed for this environment", |a| {
+        a.is_empty().then(|| Settings::read().and_then(|s| crate::settings_page::dev_permission(&s)))
+    }),
+    command("items", "[--] <id|name>... | compare | summary | list | pack | snapshot | effects | resolve | availability | table-path | build | bake-build", "Forever item facts, stats, comparisons, pack and client DB2 tables", |a| {
+        Some(crate::items::command(a))
+    }),
     command("follow-ups", "<ticket>", "pick up queued player messages for the calling launch", |a| match a {
         [ticket] => Some(crate::turn::followups::command(ticket)),
         _ => None,
@@ -114,7 +120,10 @@ const COMMANDS: &[Command] = &[
         _ => None,
     }),
     command("sim-stream", "<dir>", "headless FSB2 TTF font pump for WoWSim full-stack tests", |a| match a {
-        [dir] => Some(crate::stream::sim_stream(Path::new(dir), crate::turn::draft::poll_panels)),
+        [dir] => {
+            let mut seen = crate::turn::draft::Seen::default();
+            Some(crate::stream::sim_stream(Path::new(dir), |stream| crate::turn::draft::sim_carry(&mut seen, stream)))
+        },
         _ => None,
     }),
     command("restore-save", "[file]", "the newest good copy of the save file back, game closed", |a| match a {
@@ -162,7 +171,13 @@ const COMMANDS: &[Command] = &[
         [mic] => Some(voice::reconnect(Some(mic.as_str()))),
         _ => None,
     }),
-    command("voice", "[options]", "hold the button and speak", |a| Some(Settings::read().and_then(|file| voice::listen(&crate::run::with_settings(a, &file), || Ok(()), |_| 0, |_| Ok(()))))),
+    command("voice", "[options]", "hold the button and speak", |a| Some(Settings::read().and_then(|file| {
+        voice::Roster::read(&file).publish();
+        voice::listen(&crate::run::with_settings(a, &file), || Ok(()), |event| {
+            if let voice::Event::Log(text) = event { println!("{text}"); }
+            Ok(())
+        })
+    }))),
     command("transcribe", "<model> <clip.wav>", "Whisper alone on a recorded clip, timed", |a| match a {
         [model, wav] => Some(voice::transcribe_file(Path::new(model), Path::new(wav))),
         _ => None,

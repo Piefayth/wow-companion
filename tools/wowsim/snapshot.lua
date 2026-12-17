@@ -78,7 +78,6 @@ wrap("SetFontObject",function(f,font)
     elseif font and font.GetFont then emit(call(f,"SetFont",font:GetFont())) end
 end)
 wrap("SetStatusBarTexture",function(f) emit(call(f,"SetStatusBarTexture",f._sbTex)) end)
-wrap("SetStatusBarColor",function(f,...) emit(call(f,"SetStatusBarColor",...)) end)
 for key in ([[
     GetWidth GetHeight GetRect GetLeft GetRight GetTop GetBottom GetCenter
     GetEffectiveScale GetFrameStrata GetFrameLevel GetVerticalScrollRange GetHorizontalScrollRange

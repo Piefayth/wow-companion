@@ -1,9 +1,21 @@
-"""The frame contract is scoped to one Lua state."""
+"""Each ordinary UI state and its coroutines start without a debug hook."""
+import os
+import tempfile
+from pathlib import Path
+
 import luagame
 
 
 def main():
     lua = luagame.ui()
+    lua.execute("""
+        local active = ...
+        local function check(hook, mask)
+            if active then assert(hook and mask == "l") else assert(hook == nil) end
+        end
+        check(debug.gethook())
+        check(debug.gethook(coroutine.create(function() end)))
+    """, "WC_COVERAGE" in os.environ)
     lua.execute("""
         local a, log = CreateFrame("Frame"), {}
         local b = CreateFrame("EditBox", nil, a)
@@ -48,9 +60,85 @@ def main():
         assert(not calls)
         TICK(.5)
         assert(calls==1)
+
+        -- Disabled Button still receives OnMouseDown, never OnClick (Blizzard_CustomizationTemplates.lua:110-122).
+        local btn, downs, clicks, sawDown = CreateFrame("Button"), 0, 0, nil
+        btn:SetScript("OnMouseDown", function() downs = downs + 1 end)
+        btn:SetScript("OnClick", function(_, _, down) clicks = clicks + 1; sawDown = down end)
+        btn:Disable()
+        MOUSE_EVENT(btn, "OnMouseDown")
+        MOUSE_EVENT(btn, "OnClick")
+        btn:Click("LeftButton", false)
+        assert(downs == 1 and clicks == 0)
+        btn:Enable()
+        MOUSE_EVENT(btn, "OnClick")
+        assert(clicks == 1 and sawDown == false)
+
+        btn:RegisterForClicks("AnyDown", "RightButtonUp")
+        BUTTON_EVENT(btn, "LeftButton", true, true)
+        BUTTON_EVENT(btn, "LeftButton", false, true)
+        assert(clicks == 2 and sawDown)
+        MOUSE_EVENT(btn, "OnClick", "RightButton")
+        assert(clicks == 3 and not sawDown)
+        btn:RegisterForClicks()
+        MOUSE_EVENT(btn, "OnClick", "RightButton")
+        assert(clicks == 3)
+
+        -- SecureTemplates.lua:450-464,792-826 selects a saved macro before inline text.
+        local sec, ran = CreateFrame("Button", nil, nil, "SecureActionButtonTemplate"), 0
+        _G._luagame_sec = function() ran = ran + 1 end
+        sec:SetAttribute("useOnKeyDown", false)
+        sec:SetAttribute("macrotext1", "/run _luagame_sec()")
+        sec:Click("LeftButton", true)
+        sec:Click("LeftButton", false)
+        assert(ran == 0, "macro ran without type1 == 'macro'")
+        sec:SetAttribute("type1", "macro")
+        sec:Click("LeftButton", true)
+        assert(ran == 0, "useOnKeyDown=false ran on down edge")
+        sec:Click("LeftButton", false)
+        assert(ran == 1)
+        MOUSE_EVENT(sec, "OnClick")
+        assert(ran == 2)
+        GetMacroInfo = function(id)
+            if id == 1 then return "Saved", nil, "/run savedRan = true" end
+        end
+        sec:SetAttribute("macro1", 1)
+        MOUSE_EVENT(sec, "OnClick")
+        assert(savedRan and ran == 2)
+        sec:SetAttribute("macro1", "Missing")
+        MOUSE_EVENT(sec, "OnClick")
+        assert(ran == 2)
+        LOCKDOWN = true
+        assert(not pcall(sec.SetAttribute, sec, "macrotext1", "/run _luagame_sec()"))
+        LOCKDOWN = false
+        _G._luagame_sec = nil
+
+        -- ScrollFrame:UpdateScrollChildRect recomputes scroll range and fires OnScrollRangeChanged.
+        local sf, sc, rangeEvents, lastY = CreateFrame("ScrollFrame"), CreateFrame("Frame"), 0, 0
+        sf:SetSize(200, 100)
+        sc:SetSize(200, 350)
+        sf:SetScript("OnScrollRangeChanged", function(_, _, y) rangeEvents = rangeEvents + 1; lastY = y end)
+        sf:SetScrollChild(sc)
+        assert(sf:GetVerticalScrollRange() == 250 and rangeEvents == 1 and lastY == 250)
+        sc:SetHeight(500)
+        sf:UpdateScrollChildRect()
+        assert(sf:GetVerticalScrollRange() == 400 and rangeEvents == 2 and lastY == 400)
     """)
     luagame.ui().execute("TICK(2) assert(not calls and not GetCurrentKeyBoardFocus())")
     lua.execute("TICK(0) assert(calls==2)")
+    # Cached chunks must run in the receiving VM, even across a same-size, same-mtime edit.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp, "addon.lua")
+        path.write_bytes(b"calls = (calls or 0) + 1")
+        stamp = path.stat()
+        luagame.execute_file(lua, path, path.name)
+        fresh = luagame.runtime()
+        luagame.execute_file(fresh, path, path.name)
+        assert lua.globals().calls == 3 and fresh.globals().calls == 1
+        path.write_bytes(b"calls = (calls or 0) + 2")
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        luagame.execute_file(fresh, path, path.name)
+        assert fresh.globals().calls == 3
     print("UI states, hooks, events, parents, focus, vocabulary and nested timers passed")
 
 

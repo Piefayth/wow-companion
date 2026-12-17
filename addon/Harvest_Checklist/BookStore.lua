@@ -68,14 +68,9 @@ local function join(kind,id,claim)
 	return e
 end
 
-function Store.hasReward(item)
-	return FX.hasReward(item)
-end
-function Store.rewardsFor(item)
-	local rows = {}
-	for id in pairs(FX.rewardQuests(item) or {}) do rows[id]=Store.book.quests[id] end
-	return rows
-end
+local empty = {}
+function Store.observations(id) return Store.book.items[id] or empty end
+function Store.hasReward(id) return Store.observations(id).rewards ~= nil end
 function Store.surfaces(e, map, service)
 	if not e then return end
 	local id = e.npc or -e.object
@@ -89,15 +84,78 @@ function Store.surfaces(e, map, service)
 		node, node and C.Claims.Npc(e.npc), confirmed)
 end
 function Store.itemSeen(id, held)
-	if FX.hasPersonalItem(id) or Store.hasReward(id) or C.Claims.ItemSeen(id) then return true end
+	if FX.hasPersonalItem(id) or C.Claims.ItemSeen(id) or Src.Listed(id) then return true end
 	held = held or WC.LiveValue.Holdings(id)
 	if (held.carried.count or 0) > 0 or (held.equipped.count or 0) > 0 or (held.bank.count or 0) > 0 then return true end
 	local _, _, _, facts = Src.ItemAvailability(id)
 	for _, f in ipairs(facts or {}) do if f.key:match("^observed:") then return true end end
-	return false
+	local loot = Src.Loot()
+	return loot and loot.ItemSamples and #loot.ItemSamples(id) > 0 or false
 end
-function Store.itemSources(id)
-	return FX.forItem(id) or {}, C.Ready()==true
+function Store.wareIn(vendor, id)
+	for _, w in ipairs(vendor and vendor.rows or empty) do
+		if w.item == id then return w end
+	end
+end
+function Store.vendors(id, visit)
+	for npc, v in pairs(Store.observations(id).vendors or empty) do
+		local e = Store.book.npcs[npc]
+		visit(npc, Store.wareIn(e and e.vendor, id), v)
+	end
+end
+function Store.trainers(id, visit)
+	for npc, v in pairs(Store.observations(id).trainers or empty) do
+		local e = Store.book.npcs[npc]
+		visit(npc, Store.wareIn(e and e.trainer, id), v)
+	end
+end
+-- Join dated sightings to the tally for the same source. Only Loot owns the trials.
+function Store.personalSources(id)
+	local facts, rows, counted = Store.observations(id), {}, {}
+	local function add(row)
+		row.item, row.source = id, "Harvest"
+		rows[#rows + 1] = row
+	end
+	local loot = Src.Loot()
+	for _, sample in ipairs(loot and loot.ItemSamples and loot.ItemSamples(id) or empty) do
+		local key = B.LootKey(sample)
+		local seen = facts.loot and facts.loot[key]
+		local row = {}
+		for k, v in pairs(sample) do row[k] = v end
+		row.at, row.loot, counted[key] = seen and seen.t, true, true
+		add(row)
+	end
+	for key, r in pairs(facts.loot or empty) do
+		if not counted[key] then
+			add({type=r.type, npc=r.npc, object=r.object, container=r.container, map=r.map, group=r.group, at=r.t, loot=true})
+		end
+	end
+	Store.vendors(id, function(npc, offer, v)
+		add({type="vendor", npc=npc, offer=offer, at=v.t, standing=v.reaction, character=v.by})
+	end)
+	Store.trainers(id, function(npc, offer, v)
+		add({type="trainer", npc=npc, offer=offer, at=v.t, character=v.by})
+	end)
+	for quest, offers in pairs(facts.rewards or empty) do
+		for who, r in pairs(offers) do
+			add({type="reward", quest=quest, choice=r.choice, quantity=r.quantity, character=who, at=r.t})
+		end
+	end
+	for who, r in pairs(facts.made or empty) do
+		add({type="made", quantity=r.units, character=who, at=r.t})
+	end
+	for _, r in pairs(facts.variants or empty) do
+		local row = {type="variant", suffix=r.suffix, bonus=r.bonus, at=r.t}
+		if r.src and r.id then row[r.src == "item" and "container" or r.src] = r.id end
+		add(row)
+	end
+	if facts.opened then add({type="opened", at=facts.opened.t}) end
+	table.sort(rows, function(a, b)
+		if a.at ~= b.at then return (a.at or 0) > (b.at or 0) end
+		if a.type ~= b.type then return a.type < b.type end
+		return (a.npc or a.object or a.container or a.quest or 0) < (b.npc or b.object or b.container or b.quest or 0)
+	end)
+	return rows
 end
 function Store.services(kind)
 	return FX.forService(kind) or {}, Store.mapsReady()
@@ -213,6 +271,7 @@ local function spent() return debugprofilestop() >= Store.sliceEnd end
 local function pace()
 	if spent() then coroutine.yield() end
 end
+function Store.placeRevision() return Store.solves end
 -- Publish every completed revision, including an unchanged answer after pending.
 local function store(q, p)
 	if #p.spots == 0 and #p.areas == 0 and not p.moved and not p.measured_motion then p = false end
@@ -281,13 +340,15 @@ local function advance(stop,j)
 	Store.sliceEnd = stop
 	local ok,publish = true
 	if not j.valid or j.valid() then
-		local previous, wants = current, Fmt.getWants()
+		local previous, wants = current, nil
 		local reader = j.reader
 		local awaited = reader and reader.awaited
 		current = reader
 		if j.wants then
-			Fmt.setWants(j.wants)
-			reader.awaited = j.awaited
+			wants = Fmt.swapWants(j.wants)
+			if reader then reader.awaited = j.awaited end
+		elseif reader then
+			wants = Fmt.getWants()
 		end
 		ok,publish = coroutine.resume(j.co)
 		current = previous
@@ -295,6 +356,8 @@ local function advance(stop,j)
 			j.wants, j.awaited = Fmt.getWants(), reader.awaited
 			Fmt.setWants(wants)
 			reader.awaited = awaited
+		elseif j.wants then
+			Fmt.setWants(wants)
 		end
 		if publish == "frame" then j.frame = WC.WorkStats.frames end
 		if ok and coroutine.status(j.co) ~= "dead" then return false end
@@ -333,6 +396,13 @@ local function advance(stop,j)
 	end
 	if j.askers.saved then resumeSpot() end
 	return true
+end
+function Store.reuse(asker,slot,tier,id,id2)
+	local j = jobs[slot]
+	if j and j.id == id and j.id2 == id2 and (not j.valid or j.valid()) then
+		attach(asker,j,tier)
+		return j
+	end
 end
 function Store.want(asker,slot,tier,make,id,id2,valid)
 	local j = jobs[slot]
@@ -428,7 +498,7 @@ function fill(name,active)
 					elseif value.side=="quest" then
 						value.parties = FX.posting("byQuest",id,pace)
 					elseif value.side=="item" then
-						value.sources = FX.posting("byItem",id,pace)
+						value.sources = Store.observations(id)
 					end
 					return function(readers)
 						for who,epoch in pairs(readers) do
@@ -1112,10 +1182,8 @@ function Store.onRecord(rec, time, character)
 	if a then
 		class,reaction,them,ctype,uclass,pvp,attack = a.class,a.reaction,a.them,a.ctype,a.uclass,a.pvp,a.attack
 	end
-	local list = rec.kind=="vendor" or rec.kind=="trainer"
-	local seller = list and rec.npc and Store.book.npcs[rec.npc]
-	local previous = seller and seller[rec.kind]
-	local side,id,bosses = B.Add(Store.book,rec,time,character)
+	local changed = C.Ready() and not sight and {} or nil
+	local side,id,bosses = B.Add(Store.book,rec,time,character,changed)
 	if side=="npc" and a then
 		if not C.Ready() then return end
 		if rec.map then prior.maps[rec.map] = a.maps[rec.map] end
@@ -1130,25 +1198,25 @@ function Store.onRecord(rec, time, character)
 		for _, npc in ipairs(bosses) do
 			if npc ~= id then
 				FX.project(Store.book.npcs[npc])
-				if C.Ready() then local e=join("npc",npc); membership(e); FX.mark(e,true) end
+				if C.Ready() then local e=join("npc",npc); membership(e); FX.mark(e) end
 			end
 		end
 	end
 	local entity = side=="npc" or side=="object"
 	if entity then FX.project(Store.book[side.."s"][id]) end
-	if rec.kind=="handin" and side then FX.fileRewards(rec.quest,Store.book.quests[rec.quest]) end
 	-- Historical folds never open a runtime list. Publish the complete
 	-- prefix once, then deliver each live change directly to its readers.
 	if not C.Ready() then return end
 	local e = entity and join(side, id)
 	if e then
 		membership(e)
-		FX.mark(e,rec.kind=="loot" or list and previous~=e[rec.kind],previous and previous.rows)
+		FX.mark(e)
 		Store.wake()
 	end
-	if list or rec.kind=="recipes" or rec.kind=="craft" or rec.kind=="handin" or rec.kind=="loot" then
-		if rec.kind ~= "loot" and rec.kind ~= "vendor" then FX.syncSpells() end
-		FX.indexRecord(rec)
+	local spells = rec.kind=="trainer" or rec.kind=="recipes" or rec.kind=="craft"
+	if spells then FX.syncSpells() end
+	if spells or changed and next(changed) then
+		if changed then FX.indexItems(changed) end
 		Store.dirty("list")
 		Store.wake()
 	end
@@ -1332,7 +1400,7 @@ L.reader("zones", { words = "Counting the zones",
 	pending = function(ent) return needsCounts(ent.place) and Store.mapsReady() and not FX.isZonesCaught() end,
 	progress = function() return FX.countProgress() end,
 	work = function() return FX.countWork(spent, pace, Store.claimsDone) end })
--- Publish provenance changes too: an identical spelling can newly be targetable.
+-- Creatures already invalidated tooltip consumers when the update arrived.
 function Store.npcChanged(id)
 	local e=Store.entry("npc",id)
 	if not e then return end
@@ -2069,6 +2137,7 @@ do
 			local root = FX.root()
 			if Store.published ~= root then
 				Store.published = root
+				B.TouchGen()
 				FX.resetPostings()
 				Store.dirty("list")
 			else
@@ -2078,21 +2147,22 @@ do
 			Store.wake()
 		end)
 	end
-	Store.itemNameRev = Store.itemNameRev or 0
-	Store.questNameRev = Store.questNameRev or 0
-	function Store.revisions() return Store.solves, Store.itemNameRev, Store.questNameRev end
 	Store.bus = Store.bus or WC.Module("HarvestChecklist/BookStore")
+	Store.bus:On("MARKET_SCAN", function()
+		FX.syncMarket()
+		Store.dirty("list")
+		Store.wake()
+	end)
 	Store.bus:On("ITEM_ARRIVED", function(ids)
-		local woke, any = false, false
+		local woke = false
 		for id, ok in pairs(ids or {}) do
 			if ok then
-				any = true
+				Fmt.arrived("items", id)
 				R.Arrived("item", id, true)
 				woke = FX.itemArrived(id) or woke
 				Store.dirty("item", id)
 			end
 		end
-		if any then Store.itemNameRev = Store.itemNameRev + 1 end
 		if woke then Store.wake() end
 	end)
 	WC.KeptEvents("HarvestChecklist/BookStore", {
@@ -2107,7 +2177,7 @@ do
 		elseif event == "QUEST_DATA_LOAD_RESULT" then
 			arg = R.Arrived("quest", arg, success)
 			if not arg then return end
-			Store.questNameRev = Store.questNameRev + 1
+			Fmt.arrived("quests", arg)
 			if FX.questArrived(arg) then Store.wake() end
 			Store.dirty("quest", arg)
 		elseif event == "TOOLTIP_DATA_UPDATE" or event == "UNIT_NAME_UPDATE" or event == "NAME_PLATE_UNIT_ADDED" then

@@ -1,13 +1,8 @@
-//! The game: whether it runs (its process, the clients open) and when it last wrote a file.
+//! Process identity for mailbox admission and change detection.
 
-use std::{fs, path::Path, sync::Mutex, time::UNIX_EPOCH};
+use std::{fs, path::Path, sync::Mutex};
 
 use wow_companion_settings::platform::Process;
-
-/// The game, held while it runs: asking the held process costs microseconds,
-/// where finding it walks every process (about 50 ms), so the walk happens only
-/// when no game is held or it has exited.
-static GAME: Mutex<Option<Process>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Identity {
@@ -17,30 +12,58 @@ pub(crate) enum Identity {
     Unknown,
 }
 
-/// A window count misses loading clients. A cached handle alone misses a second client.
-pub(crate) fn identity(addons: &Path) -> Identity {
-    let Ok(ids) = Process::matching("Wow.exe") else { return Identity::Unknown };
-    let pid = match ids.as_slice() {
-        [] => return Identity::None,
-        [pid] => *pid,
-        _ => return Identity::Multiple,
-    };
-    let mut held = GAME.lock().unwrap_or_else(|p| p.into_inner());
-    if !held.as_ref().is_some_and(|p| p.pid == pid && p.running()) {
-        *held = Process::open(pid);
-    }
-    let Some(process) = held.as_ref() else { return Identity::Unknown };
-    let Some(root) = addons.parent().and_then(Path::parent) else { return Identity::Unknown };
-    let Ok(expected) = root.join("Wow.exe").canonicalize() else { return Identity::Unknown };
-    if !process.executable().and_then(fs::canonicalize).is_ok_and(|p| p == expected) || !process.running() {
-        return Identity::Unknown;
-    }
-    Identity::Single { pid, created: process.started() }
+#[derive(Default)]
+struct Observation {
+    identity: Option<Identity>,
+    process: Option<Process>,
 }
 
-/// The active Forever product in the launcher's local build manifest.
+static GAME: Mutex<Observation> = Mutex::new(Observation { identity: None, process: None });
+
+/// A window count misses loading clients. A cached handle misses a second client.
+pub(crate) fn identity(addons: &Path) -> Identity {
+    observe(&GAME, Process::matching("Wow.exe").as_deref().ok(), |p| verify(addons, p))
+}
+
+fn observe(cache: &Mutex<Observation>, ids: Option<&[u32]>, verify: impl FnOnce(&Process) -> Option<Identity>) -> Identity {
+    let mut process = None;
+    let identity = match ids {
+        None => Identity::Unknown,
+        Some([]) => Identity::None,
+        Some([pid]) => {
+            process = Process::open(*pid);
+            process.as_ref().and_then(verify).unwrap_or(Identity::Unknown)
+        }
+        Some(_) => Identity::Multiple,
+    };
+    *cache.lock().unwrap_or_else(|p| p.into_inner()) = Observation { identity: Some(identity), process };
+    identity
+}
+
+fn verify(addons: &Path, process: &Process) -> Option<Identity> {
+    let expected = addons.parent()?.parent()?.join("Wow.exe").canonicalize().ok()?;
+    let actual = process.executable().and_then(fs::canonicalize).ok()?;
+    (actual == expected && process.running()).then(|| Identity::Single { pid: process.pid, created: process.started() })
+}
+
+/// A hint to re-read, never authority to publish. The periodic client check
+/// also observes arrivals and the end of a multiple-client refusal.
+pub(crate) fn latest() -> Option<Identity> {
+    let guard = GAME.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(Identity::Single { created, .. }) = guard.identity
+        && !guard.process.as_ref().is_some_and(|p| p.started() == created && p.running()) {
+        return Some(Identity::None);
+    }
+    guard.identity
+}
+
 pub(crate) fn supported(addons: &Path) -> std::io::Result<bool> {
-    let Some(root) = addons.ancestors().nth(3) else { return Ok(false) };
+    Ok(version(addons)?.is_some())
+}
+
+/// Only a single active Forever product identifies the client build.
+pub(crate) fn version(addons: &Path) -> std::io::Result<Option<String>> {
+    let Some(root) = addons.ancestors().nth(3) else { return Ok(None) };
     let text = fs::read_to_string(root.join(".build.info"))?;
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     let fields: Vec<_> = lines.next().unwrap_or_default().split('|').map(|s| s.split('!').next().unwrap()).collect();
@@ -49,23 +72,22 @@ pub(crate) fn supported(addons: &Path) -> std::io::Result<bool> {
         let get = |key| row.clone().find(|(name, _)| *name == key).map(|(_, value)| value);
         (get("Product") == Some("wowf") && get("Active") == Some("1")).then(|| get("Version"))
     });
-    Ok(active.next().flatten().is_some_and(|v| !v.is_empty()) && active.next().is_none())
+    Ok(active.next().flatten().filter(|v| !v.is_empty() && active.next().is_none()).map(str::to_owned))
 }
 
 /// When the running game started, or None when it does not run.
 pub(crate) fn started() -> Option<u64> {
-    started_of(&mut GAME.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), "Wow.exe")
+    started_of(&GAME, "Wow.exe")
 }
 
-/// The process held, or the oldest of `image` once it has exited: none only when
-/// no process of `image` runs. Never a window: a game busy loading (a reload, a
-/// loading screen) stops answering its window, which Windows then hides behind a
-/// ghost window of its own, and a window count read the game as closed (2026-12-06).
-fn started_of(held: &mut Option<Process>, image: &str) -> Option<u64> {
-    if !held.as_ref().is_some_and(Process::running) {
-        *held = Process::find(image);
-    }
-    held.as_ref().map(Process::started)
+/// A loading game can lose its window while its process is still running.
+fn started_of(cache: &Mutex<Observation>, image: &str) -> Option<u64> {
+    let lock = || cache.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(process) = lock().process.as_ref().filter(|p| p.running()) { return Some(process.started()) }
+    let found = Process::find(image);
+    let mut held = lock();
+    if !held.process.as_ref().is_some_and(Process::running) { held.process = found; }
+    held.process.as_ref().map(Process::started)
 }
 
 /// Whether the game runs: a process of it has not exited.
@@ -73,25 +95,28 @@ pub(crate) fn running() -> bool {
     started().is_some()
 }
 
-/// How many game clients have a window open (multiboxing: each reads every
-/// message). Never whether the game runs: `running`.
-pub(crate) fn clients() -> usize {
-    wow_companion_settings::platform::windowed_count("Wow.exe")
-}
-
-pub(crate) fn modified_millis(path: &Path) -> Option<u128> {
-    fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|since| since.as_millis())
+/// Count only windowed clients for the warning, checking all clients for Mail.
+pub(crate) fn clients(addons: &Path) -> usize {
+    let ids = Process::matching("Wow.exe");
+    observe(&GAME, ids.as_deref().ok(), |p| verify(addons, p));
+    wow_companion_settings::platform::windowed_count(&ids.unwrap_or_default())
 }
 
 
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_verification_never_holds_the_handle_cache() {
+        let cache = Mutex::new(Observation::default());
+        let pid = std::process::id();
+        let seen = observe(&cache, Some(&[pid]), |process| {
+            assert!(cache.try_lock().is_ok());
+            Some(Identity::Single { pid, created: process.started() })
+        });
+        assert!(matches!(seen, Identity::Single { .. }));
+    }
 
     #[test]
     fn the_launcher_must_identify_one_supported_forever_build() {
@@ -128,12 +153,12 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let mut held = None;
-        assert!(started_of(&mut held, &image).is_some());
-        assert_eq!(wow_companion_settings::platform::windowed_count(&image), 0, "no window");
-        assert!(started_of(&mut held, &image).is_some(), "running with no window");
+        let held = Mutex::new(Observation::default());
+        assert!(started_of(&held, &image).is_some());
+        assert_eq!(wow_companion_settings::platform::windowed_count(&[child.id()]), 0, "no window");
+        assert!(started_of(&held, &image).is_some(), "running with no window");
         child.wait().unwrap();
-        assert!(started_of(&mut held, &image).is_none(), "gone once exited");
+        assert!(started_of(&held, &image).is_none(), "gone once exited");
         drop(held);
         let _ = fs::remove_dir_all(&dir);
     }

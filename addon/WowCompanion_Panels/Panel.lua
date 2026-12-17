@@ -36,7 +36,6 @@ local P = WC.Panel
 local K = WC.Kept("Panels/Panel")
 K.slot = K.slot or ""
 K.historyLimit = 10
-K.streamRev = K.streamRev or {}
 K.dirty = K.dirty or {}
 K.widgets = K.widgets or {}
 -- slot -> true: a reload asked for this session (a look's, a `reload` step's, Link's running low),
@@ -642,6 +641,11 @@ local function setView(key)
 	draw()
 end
 
+local function visiblePrice(id, house)
+	local prices = K.built and K.built.livePrices
+	return prices and prices[id .. ":" .. house] and P.IsOpen() and K.ui.panel:IsVisible()
+end
+local buildOpts = { openInTab = openInTab, visible = visiblePrice }
 local function buildCurrent()
 	local nav = ensureNav()
 	local top = nav and nav:Top()
@@ -665,10 +669,8 @@ local function buildCurrent()
 			}
 		end
 	else
-		built = PB.Build(place.spec, top.filter, {
-			reload = isRoot and K.reload[currentSlot()],
-			openInTab = openInTab,
-		})
+		buildOpts.reload = isRoot and K.reload[currentSlot()]
+		built = PB.Build(place.spec, top.filter, buildOpts)
 	end
 	place.title = built.title or place.title
 	if isRoot and built.title then
@@ -892,9 +894,17 @@ function P.Deactivate()
 	selectRow(nil)
 end
 
+-- whether a job still runs: the Agent's to say (P.SetRunning, kept so a second run of
+-- this file keeps it); without it none does
+function P.SetRunning(fn)
+	K.running = fn
+end
+-- a page is live while the job whose page it is runs (the panel file names it)
+local function live(record)
+	return record and record.job and K.running and K.running(record.job) or false
+end
 function P.IsLive()
-	local record = activeRecord()
-	return record and record.live
+	return live(activeRecord())
 end
 
 local function layout(publication)
@@ -1111,8 +1121,7 @@ local function fit(ui, top, body, publication)
 	local page, sc, progress = K.built, ui.scroller, ui.progress
 	local same = ui.top == top and ui.body == body and not ui.blocksMoved
 	local moving = not progress:Settled()
-	local live = activeRecord() and activeRecord().live
-	local preserve = same and moving and (live or not page.map and #page.items == 0)
+	local preserve = same and moving and (live(activeRecord()) or not page.map and #page.items == 0)
 	local animate = publication and publication.live
 	local instant = not (animate or preserve)
 	if not same or animate and publication.first then
@@ -1144,7 +1153,7 @@ draw = function(publication)
 	if not frame then return end
 	local ui = ensureUI(frame)
 	if not ui then return end
-	if not P.IsOpen() or frame.currentTab ~= 1 then return end
+	if not P.IsOpen() or not ui.panel:IsVisible() then return end
 	ui.record, ui.slot = activeRecord(), currentSlot()
 	local built = buildCurrent()
 	if built then built = layoutRows(built) end
@@ -2048,8 +2057,9 @@ local function present(slot, keepLive)
 		end
 		K.nav, K.chosen, K.hovered, K.built, K.freeScroll = nil, nil, nil, nil, nil
 	end
-	if not frame or not frame:IsShown() or frame.currentTab ~= 1 then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
-	layout({ first = not scroll, follow = follow, live = record and record.live })
+	if not frame or not frame:IsShown() or frame:GetAttribute("tab") ~= frame:GetAttribute("panelTab") then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
+	K.drawnLive = live(record)
+	layout({ first = not scroll, follow = follow, live = K.drawnLive })
 	ui = K.ui
 	if not ui or not ui.root:IsShown() then return end
 	panelText(ui, function(fs, key)
@@ -2059,60 +2069,48 @@ local function present(slot, keepLive)
 	end)
 end
 
--- Live streamed panel update: persisted directly in WowCompanionPanelsDB.panels[slot].
--- Updating an open live panel refreshes the top entry in place without flooding history.
-function P.ApplyStream(slot, spec)
+-- A conversation's panel is one value numbered by its owner, the panel file
+-- (src/turn/draft.rs): `rev` orders its revisions, `page` names the page a
+-- revision belongs to, `job` the job whose page it is, `writer` the job that wrote
+-- the revision (nil for an idle write, which leaves the page its job's). The stream and the
+-- inbox's held state carry the same numbers, so a revision no newer than the
+-- one saved here was already shown, whichever carrier brings it, before or
+-- after a reload. A page's revisions update its history entry in place; a new
+-- page is a new entry, opened. Reached only through its two carriers (below).
+local function apply(slot, rev, page, spec, job, writer)
 	slot = slot or currentSlot()
+	local st = slotState(slot)
+	if type(rev) ~= "number" or rev <= (st.rev or 0) then return end
+	st.rev = rev
+	if writer and writer == st.frozen then return end
 	if type(spec) ~= "table" then
 		closePanel(slot)
 		return
 	end
-	local st = slotState(slot)
 	local saved = copyData(spec)
-	saved.kind = nil
-	saved.slot = nil
-	local top = st.open and st.active == #st.history and st.history[st.active]
-	if top and top.live then
-		top.at = time()
-		top.spec = saved
-		present(slot, true)
-	else
-		st.history[#st.history + 1] = { at = time(), spec = saved, live = true }
-		while #st.history > K.historyLimit do table.remove(st.history, 1) end
-		st.active = #st.history
-		st.view = nil
-		st.open = true
-		K.historyOpen[slot] = nil
-		present(slot, false)
+	saved.kind, saved.slot, saved.rev, saved.page, saved.job, saved.writer = nil, nil, nil, nil, nil, nil
+	local top = st.history[#st.history]
+	if top and top.page == page then
+		top.at, top.spec, top.job = time(), saved, job
+		if st.open and st.active == #st.history then present(slot, true) end
+		return
 	end
+	st.history[#st.history + 1] = { at = time(), spec = saved, page = page, job = job }
+	while #st.history > K.historyLimit do table.remove(st.history, 1) end
+	st.active = #st.history
+	st.view = nil
+	st.open = true
+	K.historyOpen[slot] = nil
+	present(slot, false)
 end
 
-function P.Open(spec, slot)
-	slot = slot or WC.Link.Current() or currentSlot()
-	local st = slotState(slot)
-	if type(spec) ~= "table" or spec.close == true then
-		closePanel(slot)
-		return "panel closed"
-	end
-	local saved = copyData(spec)
-	saved.kind = nil
-	saved.slot = nil
-	local top = st.open and st.active == #st.history and st.history[st.active]
-	local wasLive = top and top.live
-	if wasLive then
-		top.at = time()
-		top.spec = saved
-		top.live = nil
-	else
-		st.history[#st.history + 1] = { at = time(), spec = saved }
-		while #st.history > K.historyLimit do table.remove(st.history, 1) end
-		st.active = #st.history
-		st.view = nil
-		st.open = true
-		K.historyOpen[slot] = nil
-	end
-	present(slot, wasLive)
-	return ("panel opened: %s"):format(saved.title or saved.to or "Panel")
+-- A cancel of a conversation's running turn freezes what that turn sends: a revision
+-- the cancelled job wrote (`writer`) is taken (its revision saved, so a reload never
+-- shows it) and not shown; any other revision (an idle draft, even on the cancelled
+-- job's page, a later job's page) shows as ever (the player's rule, 2026-12-16). Job
+-- ids only grow, so nothing lifts it. Saved with the panel.
+function P.Freeze(slot, job)
+	slotState(slot).frozen = job
 end
 
 -- The same scroll frame serves every conversation. Keep its reading state
@@ -2145,13 +2143,16 @@ end
 
 P.Draw = draw
 
--- Step dispatch handler: `{ kind = "panel", ... }`
+-- The panel held in the inbox (src/turn/draft.rs `carry_new`): read at every slot and load
 WC.Link.Handle("panel", function(inbox)
+	apply(inbox.slot, inbox.rev, inbox.page, not inbox.close and inbox or nil, inbox.job ~= 0 and inbox.job or nil,
+		inbox.writer ~= 0 and inbox.writer or nil)
+	return "panel"
+end)
+-- what kept an answer's page from showing (src/agent/spoken.rs)
+WC.Link.Handle("panel_issues", function(inbox)
 	for _, issue in ipairs(inbox.issues or {}) do WC.Send("PANEL_ISSUE", issue) end
-	if inbox.issues and not (inbox.to or inbox.sections or inbox.views) then
-		return "panel declined"
-	end
-	return P.Open(inbox, inbox.slot)
+	return "panel declined"
 end)
 -- `{ kind = "reload" }`: ReloadUI is protected, so a reload is the player's press of the panel's
 -- Reload UI action (K.reload), the agent's own panel kept under it
@@ -2170,6 +2171,8 @@ end
 K.events:RegisterEvent("BAG_UPDATE_DELAYED")
 K.events:RegisterEvent("QUEST_LOG_UPDATE")
 K.events:RegisterEvent("PLAYER_MONEY")
+K.events:RegisterEvent("AUCTION_HOUSE_SHOW")
+K.events:RegisterEvent("AUCTION_HOUSE_CLOSED")
 K.events:SetScript("OnEvent", function()
 	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then
 		draw()
@@ -2185,15 +2188,12 @@ end)
 
 local mod = WC.Module("AgentPanel")
 mod:On("STREAM_VIEW", function(view)
-	if not view or view.kind ~= 2 then return end
-	if view.gen and view.gen ~= K.streamGen then
-		K.streamGen = view.gen
-		K.streamRev = {}
-	end
-	local slot = view.slot or ""
-	if view.revision <= (K.streamRev[slot] or 0) then return end
-	K.streamRev[slot] = view.revision
-	P.ApplyStream(slot, view.clear and nil or view.spec)
+	if not view or view.kind ~= 2 or not (view.clear or view.spec) then return end
+	apply(view.slot or "", view.revision, view.page, view.spec, view.job, view.writer)
+end)
+-- a page's job ending (or starting) with no revision of its own: its live state redrawn
+mod:On("JOBS_CHANGED", function()
+	if K.drawnLive ~= nil and K.drawnLive ~= P.IsLive() then present(currentSlot(), true) end
 end)
 mod:On("COMBAT_CHANGED", function(inCombat)
 	if inCombat then

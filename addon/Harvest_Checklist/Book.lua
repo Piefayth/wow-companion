@@ -178,8 +178,48 @@ function B.OnZone(rec, z)
 	return out
 end
 
+-- Monotonic revision counters for derived caches (persisted across dev-load reloads).
+local rev = WC and WC.Kept and WC.Kept("HarvestChecklist/BookRev") or {}
+local revGen, revRecipe = rev.gen or 0, rev.recipe or 0
+local npcRev, objRev, itemRev, questRev = rev.npc, rev.obj, rev.item, rev.quest
+function B.Gen() return revGen end
+function B.TouchGen()
+	revGen = revGen + 1
+	rev.gen = revGen
+	return revGen
+end
+function B.EntityRev(key, id)
+	if id ~= nil then
+		if key == "npc" then return npcRev and npcRev[id] or 0 end
+		if key == "object" then return objRev and objRev[id] or 0 end
+		return 0
+	end
+	if type(key) ~= "string" then return 0 end
+	local side, num = key:match("^(%a+):(%d+)$")
+	num = tonumber(num)
+	if not num then return 0 end
+	if side == "npc" then return npcRev and npcRev[num] or 0 end
+	if side == "object" then return objRev and objRev[num] or 0 end
+	return 0
+end
+function B.ItemRev(id) return itemRev and itemRev[id] or 0 end
+function B.QuestRev(id) return questRev and questRev[id] or 0 end
+function B.RecipeRev() return revRecipe end
+local function bumpItem(id)
+	if not id then return end
+	if not itemRev then itemRev = {}; rev.item = itemRev end
+	itemRev[id] = (itemRev[id] or 0) + 1
+end
+local function bumpQuest(id)
+	if not id then return end
+	if not questRev then questRev = {}; rev.quest = questRev end
+	questRev[id] = (questRev[id] or 0) + 1
+end
+
 function B.Facts()
-	return { npcs = {}, objects = {}, quests = {}, flights = {} }
+	revGen = revGen + 1
+	rev.gen = revGen
+	return { npcs = {}, objects = {}, quests = {}, flights = {}, items = {} }
 end
 
 local GATHER = { herb = 182, mine = 186 }
@@ -344,6 +384,7 @@ local function questOf(b, q)
 		qf = { trivial = {}, creatures = {}, handin = {}, turnin = {}, ticks = {}, done = {}, areas = {}, lines = {} }
 		b.quests[q] = qf
 	end
+	bumpQuest(q)
 	return qf
 end
 -- what Harvest's records say of quest q (questOf's shape); nil when none says anything
@@ -395,6 +436,7 @@ local function offerState(e, q, character, state, time)
 	local w = e.whole and e.whole[character]
 	if state and w and time and time < w.t and not w.shows[q] then state = nil end
 	local by = e.offers[q]
+	local prev = by and by[character]
 	if state then
 		if not by then
 			by = {}
@@ -405,6 +447,7 @@ local function offerState(e, q, character, state, time)
 		by[character] = nil
 		if not next(by) then e.offers[q] = nil end
 	end
+	if prev ~= state then bumpQuest(q) end
 end
 
 -- whether a loot window's items (or currencies) hold anything: live, a table of ID -> count; read
@@ -414,9 +457,15 @@ local function held(v)
 	return type(v) == "string" and v:find("%d") ~= nil
 end
 
--- What B.Add does with each record kind: byKind[kind](b, rec, time, character, kind) -> what it changed.
--- The table is the kinds it reads (B.RECORD_KINDS, below): a kind it handles is declared by having
--- a handler here, so the journal's read never skips one it reads.
+-- Record positive sightings independently of the latest complete shop or quest window.
+local function observed(b, item, field, changed)
+	local facts = b.items[item] or {}
+	b.items[item] = facts
+	facts[field] = facts[field] or {}
+	bumpItem(item)
+	if changed then changed[item] = true end
+	return facts[field]
+end
 local byKind = {}
 byKind.unit = function(b, rec, time, character, kind)
 	if not rec.npc then return nil end
@@ -485,30 +534,57 @@ byKind.recipes = function(b, rec, time, character, kind)
 	for _, r in ipairs(type(rec.rows) == "table" and rec.rows or {}) do
 		if type(r) == "table" and r.spell then known[r.spell] = true end
 	end
+	revRecipe = revRecipe + 1
+	rev.recipe = revRecipe
 	return nil
 end
-byKind.vendor = function(b, rec, time, character, kind)
+byKind.vendor = function(b, rec, time, character, kind, changed)
 	if not rec.npc then return nil end
+	if kind == "vendor" then
+		for _, row in ipairs(rec.rows or {}) do
+			if row.item then
+				local sellers = observed(b, row.item, "vendors", changed)
+				if newer(sellers[rec.npc], time) then
+					sellers[rec.npc] = { t = time, by = character, reaction = rec.reaction }
+				end
+			end
+		end
+	end
 	local e = entry(b, rec.npc)
 	seen(e, rec, time)
 	local whole = rec.hid == nil and (kind == "vendor" or rec.filtered == false)
-	list(e, kind, rec, time, whole, character)
+	local previous = e[kind]
+	if list(e, kind, rec, time, whole, character) and previous then
+		for _, w in ipairs(previous.rows) do
+			if w.item then
+				bumpItem(w.item)
+				if changed then changed[w.item] = true end
+			end
+		end
+	end
 	reacted(e, rec, time, character)
 	fact(e, rec, time)
 	return "npc", rec.npc
 end
-byKind.trainer = function(b, rec, time, character, kind)
+byKind.trainer = function(b, rec, time, character, kind, changed)
 	if rec.npc then
 		b.trainerSpells = b.trainerSpells or {}
+		local anySpell
 		for _, row in ipairs(rec.rows or {}) do
 			if row.spell then
 				local tutors = b.trainerSpells[row.spell] or {}
 				b.trainerSpells[row.spell] = tutors
 				tutors[rec.npc] = true
+				anySpell = true
+			end
+			if row.item then
+				local tutors = observed(b, row.item, "trainers", changed)
+				if newer(tutors[rec.npc], time) then tutors[rec.npc] = { t = time, by = character } end
 			end
 		end
+		if anySpell then revRecipe = revRecipe + 1; rev.recipe = revRecipe end
 	end
-	return byKind.vendor(b, rec, time, character, kind)
+	return byKind.vendor(b, rec, time, character, kind, changed)
 end
 byKind.offer = function(b, rec, time, character, kind)
 	local e, side = giverOf(b, rec, time)
@@ -548,21 +624,32 @@ byKind.offer = function(b, rec, time, character, kind)
 	end
 	return side, rec.id
 end
-byKind.handin = function(b, rec, time, character, kind)
-	if not rec.quest then return nil end
+byKind.handin = function(b, rec, time, character, kind, changed)
+	if not rec.quest then return end
+	local rewards, choices = counts(rec.rewards), counts(rec.choices)
+	local function offers(items, choice)
+		for item, n in pairs(items or {}) do
+			local quests = observed(b, item, "rewards", changed)
+			local by = quests[rec.quest] or {}
+			quests[rec.quest] = by
+			if newer(by[character], time) then by[character] = { t = time, choice = choice, quantity = n } end
+		end
+	end
+	offers(rewards, false)
+	offers(choices, true)
+	local qf = questOf(b, rec.quest)
+	if newer(qf.handin[character], time) then
+		qf.handin[character] = { took = counts(rec.items), currencies = counts(rec.currencies), rewards = rewards,
+			choices = choices, coin = rec.coin, xp = rec.xp, spells = rec.spells, skill = rec.skill, t = time }
+	end
 	local e, side = giverOf(b, rec, time)
-	if not e then return nil end
+	if not e then return "quest", rec.quest end
 	seen(e, rec, time)
 	read(e, time, character)
 	local by = e.handins[rec.quest] or {}
 	e.handins[rec.quest] = by
 	local was = by[character]
 	if not was or (time and time < was) then by[character] = time or was or 0 end
-	local qf = questOf(b, rec.quest)
-	if newer(qf.handin[character], time) then
-		qf.handin[character] = { took = counts(rec.items), currencies = counts(rec.currencies), rewards = counts(rec.rewards),
-			choices = counts(rec.choices), coin = rec.coin, xp = rec.xp, spells = rec.spells, skill = rec.skill, t = time }
-	end
 	return side, rec.id
 end
 byKind.turnin = function(b, rec, time, character, kind)
@@ -632,7 +719,7 @@ end
 -- What each character crafted (Harvest's craft line: the recipe's spell, its colour then, the
 -- profession and its rank, where): b.crafts[spell][character] = { n, colors = { [colour] = n }, color
 -- (the newest), lo, hi (the ranks crafted at), line, places = { [map] = points }, t }; and what
--- crafting made (the made line: an item and how many): b.made[item][character] = { n, units }
+-- crafting made (the made line: an item and how many): b.items[item].made[character] = { n, units, t }
 byKind.craft = function(b, rec, time, character)
 	if not rec.spell then return nil end
 	b.crafts = b.crafts or {}
@@ -648,35 +735,28 @@ byKind.craft = function(b, rec, time, character)
 	if rec.line then c.line = rec.line end
 	if rec.rank then c.lo, c.hi = math.min(c.lo or rec.rank, rec.rank), math.max(c.hi or rec.rank, rec.rank) end
 	pointInto(c.places, rec.map, rec.x, rec.y)
+	revRecipe = revRecipe + 1
+	rev.recipe = revRecipe
 	return nil
 end
-byKind.made = function(b, rec, time, character)
-	if not rec.item then return nil end
-	b.made = b.made or {}
-	local per = b.made[rec.item] or {}
-	b.made[rec.item] = per
+byKind.made = function(b, rec, time, character, kind, changed)
+	if not rec.item then return end
+	local per = observed(b, rec.item, "made", changed)
 	local m = per[character] or { n = 0, units = 0 }
 	per[character] = m
+	if newer(m, time) then m.t = time end
 	m.n, m.units = m.n + 1, m.units + (rec.quantity or 0)
 	return "item", rec.item
 end
--- A looted item's variant (Harvest's variant line: its suffix and bonus IDs, from a window of a thing):
--- b.variants[item][suffix .. ":" .. bonus] = { suffix, bonus, n, from = { [side .. ":" .. id] = n } }.
--- A line before schema 27 has neither (its two fields were the link's others, read shifted: Model.lua's
--- BEFORE): it says no variant
-byKind.variant = function(b, rec)
-	if not (rec.item and (rec.suffix or rec.bonus)) then return nil end
-	b.variants = b.variants or {}
-	local per = b.variants[rec.item] or {}
-	b.variants[rec.item] = per
+-- Older links still witness a variant, but their shifted fields cannot identify it.
+byKind.variant = function(b, rec, time, character, kind, changed)
+	if not rec.item then return end
+	local per = observed(b, rec.item, "variants", changed)
 	local k = tostring(rec.suffix or "-") .. ":" .. tostring(rec.bonus or "-")
-	local v = per[k] or { suffix = rec.suffix, bonus = rec.bonus, n = 0, from = {}, window = rec.window }
+	local v = per[k] or { suffix = rec.suffix, bonus = rec.bonus, n = 0 }
 	per[k] = v
 	v.n = v.n + 1
-	if rec.src and rec.id then
-		local from = rec.src .. ":" .. rec.id
-		v.from[from] = (v.from[from] or 0) + 1
-	end
+	if newer(v, time) then v.t, v.src, v.id = time, rec.src, rec.id end
 	return "item", rec.item
 end
 -- A boss encounter's end (Harvest's encounter line: its ID, difficulty, group size, won, its bosses'
@@ -800,7 +880,35 @@ byKind.kill = function(b, rec, time, character, kind)
 	e.kills = e.kills + 1
 	return "npc", rec.npc
 end
-byKind.loot = function(b, rec, time, character, kind)
+function B.LootKey(r)
+	return table.concat({r.type, r.npc and "npc" or r.container and "container" or r.object and "object" or "-",
+		r.npc or r.container or r.object or 0, r.map or 0, r.group and 1 or 0}, ":")
+end
+local lootWays = { kill = "drop", item = "inside", object = "open" }
+byKind.loot = function(b, rec, time, character, kind, changed)
+	if rec.busy then return end
+	local items = counts(rec.items)
+	local way = kind == "container" and "inside" or lootWays[rec.window] or rec.window or "loot"
+	local side = way == "inside" and "container" or rec.src
+	local row = { type = way, t = time, map = way == "fish" and (rec.map or 0) or nil }
+	if way == "fish" then
+		row.object = side == "object" and rec.id or 0
+	elseif side then
+		row[side] = rec.id
+		if side == "npc" then row.group = (rec.group or 0) > 0 end
+	end
+	local key = B.LootKey(row)
+	for item in pairs(items or {}) do
+		local loot = observed(b, item, "loot", changed)
+		if newer(loot[key], time) then loot[key] = row end
+	end
+	if kind == "container" then
+		if rec.id then
+			local opened = observed(b, rec.id, "opened", changed)
+			if newer(opened, time) then opened.t = time end
+		end
+		return
+	end
 	if rec.src == "npc" and rec.window == "kill" then
 		-- a corpse's loot window: opened, and whether it held nothing (no coin, no item, no currency)
 		if not rec.id then return nil end
@@ -815,25 +923,16 @@ byKind.loot = function(b, rec, time, character, kind)
 	local e = entry(b, nil, rec.id)
 	seen(e, rec, time)
 	point(e, rec, time)
-	if kind == "loot" and rec.window == "fish" then
+	if rec.window == "fish" then
 		e.fish = true
-	elseif kind == "loot" then
+	else
 		e.opened = e.opened + 1
 		if GATHER[rec.window] then latest(e, timesOf(e), "gather", GATHER[rec.window], time) end
-		-- live, a table; read back, Harvest's "id:n,id:n" text
-		if type(rec.items) == "table" then
-			for item, n in pairs(rec.items) do
-				if type(item) == "number" and type(n) == "number" then e.gave[item] = (e.gave[item] or 0) + n end
-			end
-		elseif type(rec.items) == "string" then
-			for item, n in rec.items:gmatch("(%d+):(%d+)") do
-				item = tonumber(item)
-				e.gave[item] = (e.gave[item] or 0) + tonumber(n)
-			end
-		end
+		for item, n in pairs(items or {}) do e.gave[item] = (e.gave[item] or 0) + n end
 	end
 	return "object", rec.id
 end
+byKind.container = byKind.loot
 byKind.object = function(b, rec, time)
 	if rec.src ~= "object" or not rec.id then return nil end
 	local e = entry(b, nil, rec.id)
@@ -848,15 +947,28 @@ for kind in pairs(byKind) do recordKinds[#recordKinds + 1] = kind end
 table.sort(recordKinds)
 B.RECORD_KINDS = recordKinds
 function B.RecordKinds() return recordKinds end
--- Fold one of Harvest's records (Model.lua's shape, live or read back) written at the server's
--- time into b, by the character whose session it is (HarvestCharacterDB's ID; "?" when none).
--- Returns what it changed: "npc" or "object" and its ID, "quest" and the quest a quest's own record
--- (a turn-in, an objective's tick) names. Encounters also return bosses.
-function B.Add(b, rec, time, character)
+-- Return the primary address and any encounter bosses. Live callers collect affected item IDs in changed.
+function B.Add(b, rec, time, character, changed)
 	character = character or "?"
 	local add = byKind[rec.kind]
-	if add then return add(b, rec, time, character, rec.kind) end
-	return nil
+	if not add then return nil end
+	local side, id, bosses = add(b, rec, time, character, rec.kind, changed)
+	if side == "npc" and id then
+		if not npcRev then npcRev = {}; rev.npc = npcRev end
+		npcRev[id] = (npcRev[id] or 0) + 1
+	elseif side == "object" and id then
+		if not objRev then objRev = {}; rev.obj = objRev end
+		objRev[id] = (objRev[id] or 0) + 1
+	end
+	if bosses then
+		if not npcRev then npcRev = {}; rev.npc = npcRev end
+		for _, npc in ipairs(bosses) do
+			if npc ~= id then npcRev[npc] = (npcRev[npc] or 0) + 1 end
+		end
+		return side, id, bosses
+	end
+	if side == nil then return nil end
+	return side, id
 end
 
 -- A creature's standing by the reaction last read, the game's own three (UnitReaction: 1 hated,

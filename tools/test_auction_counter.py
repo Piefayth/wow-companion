@@ -3445,7 +3445,7 @@ def main():
                 "GetBindingAction = GetBindingAction or function() return '' end "
                 "SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end "
                 "SecureHandlerWrapScript = SecureHandlerWrapScript or function() end "
-                "WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE } "
+                "WINDOW:SetAttribute('tab', 2) WINDOW.pages = { [2] = PAGE } "
                 "WC.WindowStore = { Window = function() return WINDOW end, Built = function() return WINDOW end, Panel = function() return nil end, PanelProvider = function() return nil end } "
                 "WC.Drawer = { Open = function() return false end, Close = function() end, CancelHold = function() end } "
                 "WC.Companion.window = function() return WINDOW end "

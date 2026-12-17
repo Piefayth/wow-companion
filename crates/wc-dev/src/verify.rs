@@ -1,7 +1,7 @@
 //! Plan from the complete suite inventory. Prepare shared inputs once, run independent
 //! checks by descending CPU budget, then give each Cargo invocation the machine alone.
 mod inputs;
-mod suites;
+pub(crate) mod suites;
 #[cfg(test)]
 mod tests;
 
@@ -45,18 +45,18 @@ pub struct Options {
     jobs: Option<NonZeroUsize>,
 }
 
-const TIMEOUT: u32 = 900;
+const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink_pack.py combined";
-const BINARY: &str = "cargo build -j 2 --locked --bin wow-companion --no-default-features";
+const BINARY: &str = "cargo build --locked --bin wow-companion --no-default-features";
 const LINT: &str = "wc-dev lint";
-const WORKSPACE: &str = "cargo test -j 2 --no-default-features --workspace --locked --quiet";
+const WORKSPACE: &str = "cargo test --no-default-features --workspace --locked --quiet";
 // Building the integration tests also builds the release CLI. Charge each ported
 // suite for its own CPU time, excluding compilation.
 macro_rules! dev_test {
     ($args:literal) => {
         concat!(
-            "cargo test --manifest-path crates/wc-dev/Cargo.toml -j 2 --release --locked --quiet ",
+            "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet ",
             $args
         )
     };
@@ -65,12 +65,29 @@ const DEV: &str = dev_test!("--no-run");
 const TESTS: &str = dev_test!("--bin wc-dev");
 const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
-const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml -j 2 --release --locked --quiet";
-const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml -j 2 --locked --quiet";
-const PREPARE: [(&str, &str); 6] = [
+const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
+const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
+const PREPARE: &[(&str, &str)] = &[
     (LINT, DEV),
     (NAV, TRAVEL),
+    (TRAVEL, BINARY),
+    ("test_guard.py", BINARY),
     ("test_fullstack_sim.py", BINARY),
+    ("test_items.py", BINARY),
+    ("test_presence_batch.py", BINARY),
+    ("test_harvest.py", BINARY),
+    ("test_map_overlays.py", BINARY),
+    ("test_profession_spells.py", BINARY),
+    ("test_offline_ui.py", BINARY),
+    ("test_input_latency.py", BINARY),
+    ("test_ui_design.py", BINARY),
+    ("test_window_standalone.py", BINARY),
+    ("test_wowsim.py", BINARY),
+    ("test_wowsim_e2e.py", BINARY),
+    ("test_wowsim_stability.py", BINARY),
+    ("test_wowsim_storyboard.py", BINARY),
+    ("test_wowsim_fidelity.py", BINARY),
+    ("test_wowsim_thirdparty.py", BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
@@ -85,7 +102,7 @@ struct Plan {
 
 fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
     let registry = suites::registry(files)?;
-    for (name, _) in PREPARE {
+    for &(name, _) in PREPARE {
         ensure!(
             !name.ends_with(".py") || files.iter().any(|s| s == name),
             "missing {name}"
@@ -148,11 +165,33 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     if area {
         checks.push(LINT.into());
     }
-    let mut prepare = Vec::new();
-    for (id, prep) in PREPARE {
-        if (checks.iter().any(|s| s == id) || cargo.contains(&id)) && !prepare.contains(&prep) {
-            prepare.push(prep);
+    let mut needed_preps: Vec<&'static str> = Vec::new();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(id, prep) in PREPARE {
+            let wanted = checks.iter().any(|s| s == id)
+                || cargo.contains(&id)
+                || needed_preps.contains(&id);
+            if wanted && !needed_preps.contains(&prep) {
+                needed_preps.push(prep);
+                changed = true;
+            }
         }
+    }
+    let mut prepare: Vec<&'static str> = Vec::new();
+    while prepare.len() < needed_preps.len() {
+        let next = needed_preps.iter().copied().find(|&p| {
+            !prepare.contains(&p)
+                && PREPARE
+                    .iter()
+                    .filter(|&&(consumer, _)| consumer == p)
+                    .all(|&(_, prereq)| !needed_preps.contains(&prereq) || prepare.contains(&prereq))
+        });
+        let Some(p) = next else {
+            anyhow::bail!("cyclic preparation dependencies");
+        };
+        prepare.push(p);
     }
     Ok(Plan {
         prepare,
@@ -174,10 +213,17 @@ impl Plan {
     fn schedule(&self, jobs: usize, one: impl Fn(&str) -> State + Sync) -> Result<BTreeMap<&str, State>> {
         let mut results = BTreeMap::new();
         for &name in &self.prepare {
+            if let Some(&(_, prereq)) = PREPARE.iter().find(|&&(consumer, prereq)| {
+                consumer == name && matches!(results.get(prereq), Some(State::Fail | State::Blocked))
+            }) {
+                println!("blocked {name} by {prereq}");
+                results.insert(name, State::Blocked);
+                continue;
+            }
             results.insert(name, one(name));
         }
-        for (name, prep) in PREPARE {
-            if results.get(prep) == Some(&State::Fail)
+        for &(name, prep) in PREPARE {
+            if matches!(results.get(prep), Some(State::Fail | State::Blocked))
                 && (self.checks.iter().any(|s| s == name) || self.cargo.contains(&name))
             {
                 println!("blocked {name} by {prep}");
@@ -269,31 +315,34 @@ fn cached(path: &Path) -> Option<Pass> {
         .filter(|pass| pass.stats.exit_code == Some(0))
 }
 
-fn command(name: &str, python: &Path, record: bool) -> Result<Command> {
+fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result<Command> {
     if let Some(args) = name.strip_prefix("cargo ") {
-        return contain::cargo(&args.split_whitespace().map(String::from).collect::<Vec<_>>());
+        return contain::cargo_with_env(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), env);
     }
-    if name == LINT {
+    let mut cmd = if name == LINT {
         let mut cmd = Command::new("crates/wc-dev/target/release/wc-dev.exe");
         cmd.arg("lint");
-        return Ok(cmd);
-    }
-    let mut cmd = Command::new(python);
-    cmd.args(["-I", "-c"]);
-    let start = if record {
-        "import inputs; inputs.record(os.environ['WC_INPUTS'], start=True); "
+        cmd
     } else {
-        ""
+        let mut cmd = Command::new(python);
+        cmd.args(["-I", "-c"]);
+        let start = if record {
+            "import inputs; inputs.record(os.environ['WC_INPUTS'], start=True); "
+        } else {
+            ""
+        };
+        cmd.arg(format!(
+            "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
+        ));
+        if name == TRAVEL {
+            let (script, mode) = TRAVEL.split_once(' ').unwrap();
+            cmd.arg(Path::new("tools").join(script)).arg(mode);
+        } else {
+            cmd.arg(Path::new("tools").join(name)).args(suites::seeds(name));
+        }
+        cmd
     };
-    cmd.arg(format!(
-        "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
-    ));
-    if name == TRAVEL {
-        let (script, mode) = TRAVEL.split_once(' ').unwrap();
-        cmd.arg(Path::new("tools").join(script)).arg(mode);
-    } else {
-        cmd.arg(Path::new("tools").join(name)).args(suites::seeds(name));
-    }
+    cmd.env_clear().envs(env);
     Ok(cmd)
 }
 
@@ -321,8 +370,7 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     if cache {
         fs::create_dir(&records)?
     }
-    let mut cmd = command(name, python, cache)?;
-    cmd.env_clear().envs(env);
+    let mut cmd = command(name, python, cache, env)?;
     if cache {
         cmd.env("WC_INPUTS", std::path::absolute(&records)?);
     }

@@ -6,19 +6,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import luagame
 
 link = Path(luagame.ROOT, "addon/WowCompanion_Link/Link.lua").read_text(encoding="utf-8")
-dispatch = link[link.index("-- One message,"):link.index("-- Running low on slots")]
+dispatch = link[link.index("-- One message,"):link.index("-- The inbox, read through")]
 from wowsim import window as sim_window
 from wowsim.window import AGENT_GAME, JOBS_GAME
 
 addon = Path(luagame.ROOT, "addon")
 agent = addon / "WowCompanion_Agent"
 luagame.runtime().execute("""
-local slotCount, nextSlot, BELLS, applied, RELOAD_AT = 1, 1, 1, 0, 1
+local slotCount, nextSlot, BELLS, due, RELOAD_AT = 1, 1, 1, 1, 1
 local attempts, reports = 0, {}
 local handlers = {reload=function() attempts=attempts+1 error("panel failed") end}
 local function say(message) reports[#reports+1]=message end
 local function report(key,value) say(key .. value) end
-""" + link[link.index("-- Running low on slots"):link.index("-- The inbox, read through")] + """
+""" + link[link.index("-- Running low on slots"):link.index("local function receive")] + """
 askReload()
 askReload()
 assert(attempts==1 and #reports==2)
@@ -48,7 +48,7 @@ WC.Link.As=function(slot,fn,...) current=slot fn(...) current=nil end
 WC.Link.Run=function(step) return pcall(handlers[step.kind],step) end
 local queued, attempts = nil, {}
 WC.Sandbox={Busy=function() return true end,Queue=function(fn) queued=fn end}
-handlers.panel=function(step)
+handlers.probe=function(step)
     attempts[#attempts+1]=current
     PAGE=step
     if step.fail then error("step failed") end
@@ -58,8 +58,9 @@ t.scroll.IsVisible=function() return true end
 local db, model=WowCompanionAgentDB, WC.Jobs.Model()
 local line={kind="log",slot="",n=1,job=1,state="answered",text="one\ntwo\nthree"}
 model:Apply({job=1,state="running",slot="",lead=1,attempt=1})
-WC.Panel.ApplyStream("", {title="draft"})
-line.andThen={kind="batch",steps={{kind="panel",title="done"}}}
+-- the panel is its own held value; a step stands in for a reply's actions
+PAGE={title="draft"}
+line.andThen={kind="batch",steps={{kind="probe",title="done"}}}
 local label=WC.Conversations.Agent
 WC.Conversations.Agent=function() error("preparation") end
 dispatch(line,"write")
@@ -94,7 +95,7 @@ for _,n in ipairs({2,1,2}) do
     local mail={kind="log",slot="other",n=n,text="message "..n}
     dispatch(mail,"mailbox")
     if #db.log==5 then assert(db.lines.other==0 and db.lines.above.other[2]) end
-    mail.andThen={kind="panel",fail=n==1}
+    mail.andThen={kind="probe",fail=n==1}
     dispatch(mail,"live")
     dispatch(mail,"live retry")
 end
@@ -141,6 +142,16 @@ retained()
 for i=1,9 do lines("slot"..i,1,299) end
 assert(#db.log==8*299 and db.log[1].slot=="slot2" and not db.log[1].continued)
 assert(#t.rows==0 and #errors==3)
+-- A held cancel of the running job freezes its conversation's panel at the press
+WowCompanion_SetConversation("frz")
+local heard, clock = HEARD, 0
+HEARD, GetTime = true, function() return clock end
+model:Apply({job=60,state="running",slot="frz",lead=60,attempt=1})
+WC.Jobs.CancelPress(true)
+clock = clock + 1
+WC.Jobs.CancelPress(false)
+assert(FROZEN.frz==60, "the cancel froze the panel")
+HEARD = heard
 """)
 
 lua = luagame.runtime()
@@ -223,9 +234,9 @@ handlers.read({kind="read",key=key})
 confirm()
 assert(row.get()=="rumble" and row.text():find("unconfirmed"))
 row.set("both")
-events.COMPANION_STATUS({submission=old,set={key="feedback",error="late"},settings=actual})
+events.COMPANION_ANSWER({submission=old,set={key="feedback",error="late"}})
 assert(row.get()=="both" and row.text():find("Applying"))
-events.COMPANION_STATUS({submission=key,set={key="feedback",error="refused"},settings=actual})
+events.COMPANION_ANSWER({submission=key,set={key="feedback",error="refused"}})
 assert(row.get()=="both" and row.text():find("refused") and row.text():find("beep"))
 handlers.read({kind="read",key=key})
 row.set("both")
@@ -234,5 +245,16 @@ assert(row.get()=="both" and row.text():find("Disconnected"))
 actual.feedback="both"
 events.COMPANION_STATUS({settings=actual})
 assert(not row.text():find("Disconnected"))
+-- an edit that changes nothing: its answer ends "Applying" at once, since the held
+-- status, already showing the value, will not be sent again (review 2026-12-16, #6)
+row.set("rumble")
+handlers.read({kind="read",key=key})
+events.COMPANION_ANSWER({submission=key,set={key="feedback",error="refused"}})
+assert(row.text():find("refused"))
+row.set("both")
+assert(row.text():find("Applying"))
+handlers.read({kind="read",key=key})
+events.COMPANION_ANSWER({submission=key})
+assert(not row.text():find("Applying") and not row.text():find("unconfirmed") and row.get()=="both")
 """)
 print("Link receipts, retries, draft revisions and settings application passed")

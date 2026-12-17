@@ -31,9 +31,20 @@ fn files() -> Vec<String> {
 }
 
 #[test]
+fn coverage_is_never_scheduled() -> Result<()> {
+    let all = plan(&ids("all"), &files(), &Set::new(), &[])?;
+    for name in all.prepare.into_iter().chain(all.cargo).chain(all.checks.iter().map(String::as_str)) {
+        assert!(!name.contains("wc-dev coverage") && !name.contains("cover_lua") && !name.contains("line_hook"));
+    }
+    let cmd = command("test_luagame.py", Path::new("python"), true, &Environment::new())?;
+    assert!(!format!("{cmd:?}").contains("cover_lua"));
+    Ok(())
+}
+
+#[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 146);
+    assert_eq!(files.len(), 152);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -57,7 +68,7 @@ fn inventory_and_ownership() -> Result<()> {
     let private = set("test_arrow_incidents.py");
     let full = plan(&ids("all"), &files, &Set::new(), &[])?;
     assert_eq!(full.excluded, private);
-    assert_eq!(full.prepare, [DEV, TRAVEL, BINARY]);
+    assert_eq!(full.prepare, [DEV, BINARY, TRAVEL]);
     assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
     expected.sort();
@@ -66,8 +77,8 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 59),
-        ("agent", 35),
+        ("compendium", 60),
+        ("agent", 40),
         ("nav", 19),
         ("market", 44),
         ("motion", 28),
@@ -81,10 +92,10 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.prepare,
             match area {
-                "nav" => vec![DEV, TRAVEL],
-                "agent" => vec![DEV, BINARY],
-                _ => vec![DEV],
-            }
+                "nav" => vec![DEV, BINARY, TRAVEL],
+                _ => vec![DEV, BINARY],
+            },
+            "{area}"
         );
         assert_eq!(
             p.cargo,
@@ -96,7 +107,8 @@ fn inventory_and_ownership() -> Result<()> {
     }
     let p = plan(&ids("motion"), &files, &private, &ids("test_plan.py"))?;
     assert!(p.checks.contains(&"test_plan.py".into()));
-    assert_eq!(p.prepare, [DEV]);
+    assert_eq!(p.prepare, [DEV, BINARY]);
+    assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [BINARY]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &private, &[])?;
         assert!(p.checks.contains(&"test_bags_full.py".into()));
@@ -143,17 +155,18 @@ fn invalid_selections() {
 #[test]
 fn commands_and_shared_preparation() -> Result<()> {
     let py = Path::new("python");
-    let lint = command(LINT, py, false)?;
+    let empty = Environment::new();
+    let lint = command(LINT, py, false, &empty)?;
     assert_eq!(lint.get_program(), "crates/wc-dev/target/release/wc-dev.exe");
     assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
     assert_eq!(
-        command(DEV, py, false)?.get_args().collect::<Vec<_>>(),
+        command(DEV, py, false, &empty)?.get_args().collect::<Vec<_>>(),
         [
             "test",
-            "--manifest-path",
-            "crates/wc-dev/Cargo.toml",
             "-j",
             "2",
+            "--manifest-path",
+            "crates/wc-dev/Cargo.toml",
             "--release",
             "--locked",
             "--quiet",
@@ -163,7 +176,7 @@ fn commands_and_shared_preparation() -> Result<()> {
     for (prepare, checks, blocked) in [
         (vec![DEV], vec![LINT], vec![LINT, TESTS, SHIPPING, CLI]),
         (
-            vec![TRAVEL, BINARY],
+            vec![BINARY, TRAVEL],
             vec!["test_fullstack_sim.py", "independent"],
             vec![NAV, "test_fullstack_sim.py"],
         ),
@@ -183,7 +196,14 @@ fn commands_and_shared_preparation() -> Result<()> {
                 State::Ok
             }
         })?;
-        let mut expected = p.prepare.clone();
+        let mut expected = Vec::new();
+        for &prep in &p.prepare {
+            if prep == TRAVEL && p.prepare.contains(&BINARY) {
+                assert_eq!(result[TRAVEL], State::Blocked);
+                continue;
+            }
+            expected.push(prep);
+        }
         if p.prepare.contains(&TRAVEL) {
             expected.push("independent")
         }
@@ -212,6 +232,8 @@ fn changed_paths_and_areas() -> Result<()> {
         (r"tools/wowsim/market.py", "market mcp motion"),
         (r"tools/wowsim/compendium.py", "compendium"),
         (r"tools/wowsim/window.py", "agent mcp motion"),
+        (r"src/items.rs", "agent mcp market compendium nav motion"),
+        (r"src/items/cache.rs", "agent mcp market compendium nav motion"),
         (r"tools/naval/x.py", "all"),
     ] {
         assert_eq!(
@@ -316,14 +338,49 @@ fn no_imports_of_runnable_tests() -> Result<()> {
 
 fn record(script: &Path, env: &Environment) -> Result<Inputs> {
     let folder = Scratch::new(&env::temp_dir())?;
-    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true)?;
-    cmd.current_dir(root())
-        .env_clear()
-        .envs(env)
-        .env("WC_INPUTS", &folder.0);
+    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true, env)?;
+    cmd.current_dir(root()).env("WC_INPUTS", &folder.0);
     let stats = contain::run(&mut cmd, Some(10))?;
     ensure!(stats.exit_code == Some(0), "fixture failed: {stats:?}");
     inputs::fingerprints(&folder.0, stats.processes)
+}
+
+#[test]
+fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
+    let tmp = Scratch::new(&env::temp_dir())?;
+    fs::write(tmp.0.join("sccache.cmd"), "@echo off\r\n")?;
+    let py = Path::new("python");
+    let envs_of = |env: &Environment| -> Result<std::collections::HashMap<String, String>> {
+        let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, py, false, env));
+        assert_eq!(resolutions, 1, "verify cargo must resolve compile cache exactly once");
+        Ok(cmd?
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
+            .collect())
+    };
+
+    let mut with_cache = Environment::new();
+    with_cache.insert("PATH".into(), tmp.0.to_string_lossy().into_owned());
+    with_cache.insert("SYSTEMDRIVE".into(), "Z:".into());
+    let active = envs_of(&with_cache)?;
+    assert!(active["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("sccache.cmd"));
+    assert!(active["SCCACHE_DIR"].ends_with(r":\wc-sccache"));
+    assert_eq!(active["CARGO_INCREMENTAL"], "0");
+
+    let mut without_cache = Environment::new();
+    without_cache.insert("PATH".into(), String::new());
+    let none = envs_of(&without_cache)?;
+    assert!(!none.contains_key("RUSTC_WRAPPER"));
+    assert!(!none.contains_key("SCCACHE_DIR"));
+    assert!(!none.contains_key("CARGO_INCREMENTAL"));
+
+    let mut opted_out = with_cache.clone();
+    opted_out.insert("RUSTC_WRAPPER".into(), String::new());
+    let off = envs_of(&opted_out)?;
+    assert_eq!(off["RUSTC_WRAPPER"], "");
+    assert!(!off.contains_key("SCCACHE_DIR"));
+    assert!(!off.contains_key("CARGO_INCREMENTAL"));
+    Ok(())
 }
 
 #[test]

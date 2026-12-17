@@ -26,6 +26,8 @@ from wowsim.link import (
 WIDGETS = """
 function issecretvalue() return false end
 local methods = {}
+function methods:GetAttribute(key) return self.attrs[key] end
+function methods:SetAttribute(key, value) self.attrs[key] = value end
 function methods:GetLeft() return nil end
 function methods:GetName() return self.name end
 function methods:SetFrameStrata(strata) self.strata = strata end
@@ -44,7 +46,7 @@ function methods:IsShown() return self.shown end
 function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
 local widgets = {}
 local function widget(kind, parent)
-    local w = setmetatable({kind=kind, parent=parent, shown=true}, {__index=methods})
+    local w = setmetatable({kind=kind, parent=parent, shown=true, attrs={}}, {__index=methods})
     widgets[#widgets+1] = w
     return w
 end
@@ -96,8 +98,9 @@ class Game:
             end
             WC.AfterCombat = function(fn) deferred = fn end
             win = CreateFrame("Frame", nil, UIParent)
-            win.shown, win.opening, win.currentTab = false, 0, 2
-            win.pages = {CreateFrame("Frame", nil, win), CreateFrame("Frame", nil, win)}
+            win.shown, win.opening = false, 0
+            win:SetAttribute("tab", "Settings")
+            win.pages = {Chat=CreateFrame("Frame", nil, win), Settings=CreateFrame("Frame", nil, win)}
             win.Tabs = {{Text={GetText=function() return "Chat" end}}, {Text={GetText=function() return "Settings" end}}}
             function win:GetLeft() return 1 end
             function win:GetRight() return 10 end
@@ -108,7 +111,7 @@ class Game:
             function logFrame() return win end
             WC.Companion = { built=logFrame,
                 ShowTab=function(tab)
-                    win.currentTab=tab=="Chat" and 1 or 2
+                    win:SetAttribute("tab", tab)
                     if tab=="Chat" and drawPage then drawPage() end
                 end }
             WC.Tap = { Fire=function() win.shown=not win.shown if win.shown then win.opening=win.opening+1 end end }
@@ -155,7 +158,7 @@ class Game:
         assert self.lua.eval('WC.Style.Name()') == "old 1"
         assert self.lua.eval("WC.Style.NEW") is None
         assert self.g.branchOnly is None and self.g.WC.Companion.extra is None
-        assert not self.g.win.shown and self.g.win.currentTab == 2
+        assert not self.g.win.shown and self.lua.eval('win:GetAttribute("tab")') == "Settings"
 
 
 def lifecycle():
@@ -189,7 +192,7 @@ def lifecycle():
     g.WC.Tap.Fire()
     g.WC.Tap.Fire()
     assert "player has the Companion window open" in game.load("third", "second")
-    assert g.win.shown and g.win.currentTab == 1 and g.undos == 2
+    assert g.win.shown and game.lua.eval('win:GetAttribute("tab")') == "Chat" and g.undos == 2
     assert game.lua.eval("WC.Style.Name()") == "old 1"
     g.WC.Tap.Fire()
     assert game.load("third", "second").startswith("PREVIEW")
@@ -220,7 +223,7 @@ def lazy_widgets(stop):
     game = Game()
     installed = """
         function drawPage()
-            local page = win.pages[1]
+            local page = win.pages.Chat
             page.title = page.title or page:CreateFontString()
             page.title.text = "Installed"
             page.title:Show()
@@ -228,7 +231,7 @@ def lazy_widgets(stop):
     """
     game.lua.execute(installed + """
         drawPage()
-        original = win.pages[1].title
+        original = win.pages.Chat.title
         Addon = {state={UI={}}}
         kept = {}
         function WC.Kept() return kept end
@@ -236,7 +239,7 @@ def lazy_widgets(stop):
     branch = """
         local UI = Addon.state.UI
         function drawPage()
-            local page = win.pages[1]
+            local page = win.pages.Chat
             page.title.text = "Branch"
             UI.label = page:CreateFontString()
             UI.icon = page:CreateTexture()
@@ -276,7 +279,7 @@ def lazy_widgets(stop):
     game.lua.execute("""
         WC.Tap.Fire()
         WC.Companion.ShowTab("Chat")
-        assert(original == win.pages[1].title and original.text == "Installed" and original:IsVisible())
+        assert(original == win.pages.Chat.title and original.text == "Installed" and original:IsVisible())
         Addon.state.UI.icon:Show()
         kept.row:Show()
         assert(not Addon.state.UI.icon:IsVisible() and not kept.row.text:IsVisible())
@@ -287,7 +290,7 @@ def lazy_widgets(stop):
         game.lua.execute("""
             Addon.state.UI.label:Show()
             assert(not Addon.state.UI.label:IsVisible())
-            assert(select("#", win.pages[1]:GetRegions()) == 1 and not win.pages[1]:GetChildren())
+            assert(select("#", win.pages.Chat:GetRegions()) == 1 and not win.pages.Chat:GetChildren())
         """)
 
 
@@ -300,7 +303,7 @@ def ownership():
     game.lua.execute("tip:GetParent():Show(); tip:Show(); assert(not tip:IsVisible())")
     game.lua.execute("other = CreateFrame('Frame', nil, UIParent); art = other:CreateTexture(); title = win:CreateFontString()")
     assert game.load("moved", "overlay").startswith("PREVIEW")
-    game.lua.execute("art:SetParent(win.pages[1]); other:SetParent(win); title:SetParent(nil)")
+    game.lua.execute("art:SetParent(win.pages.Chat); other:SetParent(win); title:SetParent(nil)")
     reply = game.command("dev-load", "--release", "moved")[1]
     assert "changed parents" in reply and "/reload" in reply
     game.lua.execute("assert(other:GetParent() == UIParent and art:GetParent() == other and art:IsVisible() and title:GetParent() == win)")

@@ -104,40 +104,33 @@ local function source(kind,id,service)
 	return result
 end
 
+local function observations(item)
+	local rows = Store.personalSources(item)
+	C.Sources.Listed(item, function(house, at)
+		rows[#rows + 1] = {type="auction", house=house, at=at, source="Market"}
+	end)
+	for _, m in ipairs(Recipe.makeWays(item)) do
+		if m.witness then
+			m.type, m.source = "recipe", m.witness
+			rows[#rows + 1] = m
+		end
+	end
+	if not C.Ready() then Store.wake() end
+	return rows, C.Ready() == true
+end
+
 local itemSource = {
 	npc = function(id,service) return source("npc",id,service) end,
 	object = function(id,service) return source("object",id,service) end,
 	sources = function(item)
 		local ci = C.Claims.Item(item) or {}
-		local out = C.BookEntityModel.lootSamples(item, nil, ci)
-		local function add(row) out[#out + 1] = row end
-		local function vendor(npc, v, source)
-			for _, w in ipairs(v and v.rows or {}) do
-				if w.item == item then add({ type = "vendor", npc = npc, offer = w, source = source, at = v.time, standing = v.reaction, character = v.by }) end
-			end
-		end
-		local sources,ready = Store.itemSources(item)
-		if not ready then Store.wake() end
-		for _, e in ipairs(sources) do
-			if e.npc then vendor(e.npc, e.vendor, "Harvest") end
-		end
+		local out, ready = observations(item)
+		C.BookEntityModel.lootSamples(item, nil, ci, nil, out)
 		for _, npc in ipairs(ci.vendors or {}) do
 			local v = C.Claims.Vendor(npc)
-			if v then vendor(npc, v, C.Claims.Source(v.build, "vendors")) end
-		end
-		for quest, rec in pairs(Store.rewardsFor(item)) do
-			for who, handin in pairs(rec.handin) do
-				for _, field in ipairs({ "rewards", "choices" }) do
-					local qty = handin[field] and handin[field][item]
-					if qty then add({ type = "reward", quest = quest, choice = field == "choices", quantity = qty,
-						character = who, at = handin.t, source = "Harvest reward window" }) end
-				end
-			end
-		end
-		for _, m in ipairs(Recipe.makeWays(item)) do
-			if m.witness then
-				m.type, m.source = "recipe", m.witness
-				add(m)
+			local offer = Store.wareIn(v, item)
+			if offer then
+				out[#out + 1] = { type = "vendor", npc = npc, offer = offer, source = C.Claims.Source(v.build, "vendors") }
 			end
 		end
 		return #out > 0 and out or nil,ready
@@ -665,6 +658,7 @@ end
 
 WC.Provide("compendium", "Compendium", {
 	context = C.Game.Context,
+	observations = observations,
 	map = thingMap,
 	thing = function(kind, id)
 		local num = tonumber(id)
@@ -683,10 +677,7 @@ WC.Provide("compendium", "Compendium", {
 			local sources,ready = itemSource.sources(num)
 			sources = sources or {}
 			local ways = {}
-			for _, row in ipairs(sources) do ways[row.type == "vendor" and "sell" or row.type] = true end
-			for _, e in ipairs(Store.itemSources(num)) do
-				if e.gave and e.gave[num] then ways[e.npc and "drop" or "open"] = true end
-			end
+			for _, row in ipairs(sources) do ways[row.offer and "sell" or row.type] = true end
 			return {
 				kind = "item", id = num, key = "item:" .. num,
 				name = R.ItemName(num) or C.Claims.ItemName(num) or ("Item " .. num),

@@ -496,7 +496,7 @@ end
 -- (Find.lua's exact rule and order), each row saying why at its right
 local function recipeHit(row)
 	local spell = row.link.spell
-	row.icon, row.mark, row.right = Recipe.recipeIcon(spell), Recipe.knownBy(spell), Recipe.learnShort(spell)
+	row.icon, row.mark, row.right = Recipe.recipeIcon(spell), FX.knownBy(spell) == "you", Recipe.learnShort(spell)
 end
 local function hitRow(row)
 	local l = row.result
@@ -513,8 +513,7 @@ local function hitRow(row)
 		it = { key=l.key, name=recipes and recipes[l.recipe] and recipes[l.recipe][1] or ("Recipe " .. l.recipe), link={spell=l.recipe},
 			dest = WC.Row.Place(P.thing(l.key)), resolve=recipeHit, why="recipe" }
 	elseif l.item then
-		-- the packs' name of it (the client's), the game's with its icon and its first way to get it
-		-- once the row is painted (fill: never a hundred items asked of the server at once)
+		-- Resolve only visible icons and sources.
 		it = { key = l.key, item = l.item, name = l.name or "An item", right = "", link = { item = l.item },
 			dest = WC.Row.Place(P.thing(l.key)), resolve = Item.itemHit, why = "item" }
 	else
@@ -1160,7 +1159,7 @@ function List.prepare(ent,links,reader)
 			local side,id = (place.key or ""):match("^(%a+):(%d+)$")
 			if map then FX.posting("byMap",map,Store.pace)
 			elseif side=="quest" then FX.posting("byQuest",tonumber(id),Store.pace)
-			elseif side=="item" then FX.posting("byItem",tonumber(id),Store.pace) end
+			elseif side=="item" then Store.observations(tonumber(id)) end
 			local revision = reader.revision
 			local result = buildModel(input, input.links)
 			C.Checkpoint.Slice(nil)

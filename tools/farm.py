@@ -1,4 +1,5 @@
-"""Rank solo kills including one recorded gather per learned profession at home auction prices.
+"""Rank solo kills including one recorded gather per learned profession at auction prices of the
+character's own house (its export's faction); `sources` reads the player's house (game.house()).
 
 farm.py [LEVEL] [--zone TEXT] [--character NAME] [--band N] [--top N] [--sort per_kill|corpses]
 farm.py mob NAME_OR_ID [--character NAME]
@@ -15,8 +16,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
-import gamedata as gd  # noqa: E402
-import itemdb  # noqa: E402
 import recipes  # noqa: E402
 import market  # noqa: E402
 import game  # noqa: E402
@@ -27,6 +26,7 @@ CRITTER = 8       # the game's CreatureType for critters
 ZONE = "3"        # the game's UiMap type of a zone (an instance's map is another)
 SORTS = ("per_kill", "corpses")
 GATHERS = {"skin": "Skinning", "herb": "Herbalism", "mine": "Mining"}
+GATHER_SKILL_IDS = {393: "skin", 182: "herb", 186: "mine"}  # Forever SkillLine.ID: Skinning, Herbalism, Mining
 NORMAL = ("normal", 0)  # EG's classification: the creatures dataset's word, the details' number
 
 
@@ -220,9 +220,6 @@ def kind(it):
     return "other"
 
 
-FARM_HOUSE = "Horde"
-
-
 def house_scans(days, house):
     since = market.now() - (days + 1) * 86400
     scans = sorted((s for s in market.scans(since).values() if s["house"] == house and s["taken"] >= since + 86400),
@@ -232,9 +229,9 @@ def house_scans(days, house):
     return scans
 
 
-def left_house(days):
+def left_house(days, house):
     """Units, copper and scan pairs with departures, cause unknown."""
-    scans = house_scans(days, FARM_HOUSE)
+    scans = house_scans(days, house)
     left = collections.defaultdict(lambda: [0, 0.0, 0])
     for a, b in zip(scans, scans[1:]):
         for item, (units, copper) in market.gone(a, b).items():
@@ -245,14 +242,13 @@ def left_house(days):
 
 
 class Values:
-    def __init__(self):
-        house = FARM_HOUSE
+    def __init__(self, house):
         self.scan = house_scans(PRICE_DAYS, house)[-1]
         self.demand, _ = market.demand(house)
         self.cut = market.CUT.get(house, 0.05)
 
     def each(self, item):
-        it = itemdb.get(item)
+        it = game.item(item)
         vendor = it.sell if it else None
         price, basis = market.valuation(self.scan["items"].get(item, ()), it and it.stack, self.demand.get(item))
         net = price * (1 - self.cut) if basis in ("stack", "filled") else None
@@ -261,10 +257,10 @@ class Values:
         return (vendor, "vendor") if vendor else (None, "price unknown")
 
     def item(self, item):
-        return itemdb.get(item)
+        return game.item(item)
 
     def name(self, item):
-        return itemdb.name(item) or "item %d" % item
+        return game.item_name(item) or "item %d" % item
 
 
 def vendors(pack=None):
@@ -286,12 +282,12 @@ def vendors(pack=None):
 # --- the player ---------------------------------------------------------------------------------
 
 def exports():
-    """{first name: (export time, name, level, class, side, gathering ranks, file)}: the newest export
+    """{first name: (export time, name, level, class, side or None, gathering ranks, file)}: the newest export
     of each character in the companion's character files (character.txt, the last export, and
     each conversation's copy, character-<slot>.txt). An export's time is its header's, else the
     file's."""
     out = {}
-    for path in glob.glob(os.path.join(gd.HOME, "character*.txt")):
+    for path in glob.glob(os.path.join(game.HOME, "character*.txt")):
         text = open(path, encoding="utf-8").read(200000)
         name = re.search(r"^name: (.+)$", text, re.M)
         level = re.search(r"^level: (\d+)", text, re.M)
@@ -301,10 +297,22 @@ def exports():
         at = time.mktime(time.strptime(at.group(1), "%Y-%m-%d %H:%M:%S")) if at else os.path.getmtime(path)
         side = re.search(r"^faction: (\w+)", text, re.M)
         cls = re.search(r"^class: (.+)$", text, re.M)
-        skills = {k: int(hit[1]) for k, profession in GATHERS.items()
-                  if (hit := re.search(rf"^{profession} (\d+)/", text, re.M))}
+        skills = {}
+        in_skills = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("== ") and stripped.endswith(" =="):
+                in_skills = stripped == "== skills =="
+                continue
+            if not in_skills or stripped.startswith("--"):
+                continue
+            hit = re.search(r"\((\d+)\)\s+(\d+)/", stripped)
+            if hit:
+                method = GATHER_SKILL_IDS.get(int(hit.group(1)))
+                if method:
+                    skills[method] = int(hit.group(2))
         got = (at, name.group(1).strip(), int(level.group(1)), cls.group(1).strip() if cls else "?",
-               side.group(1) if side else "?", skills, os.path.basename(path))
+               side and side.group(1), skills, os.path.basename(path))
         key = got[1].split()[0].lower()
         if key not in out or at > out[key][0]:
             out[key] = got
@@ -316,11 +324,12 @@ def character(name=None):
     found = exports()
     if not found:
         sys.exit("no character exported yet: a reload in the game writes one")
-    if name is None:
-        return max(found.values()), found
-    got = found.get(name.split()[0].lower())
+    got = max(found.values()) if name is None else found.get(name.split()[0].lower())
     if not got:
         sys.exit("no export of %s; exported: %s" % (name, ", ".join(sorted(v[1] for v in found.values()))))
+    if not got[4]:
+        sys.exit("%s's export (%s) names no faction, so no house is theirs: a reload in the game writes a new one"
+                 % (got[1], got[6]))
     return got, found
 
 
@@ -370,11 +379,11 @@ def estimate(value, missing, v):
 
 def zones():
     """{uiMap: (name, type)} from the game's tables."""
-    return {int(r["ID"]): (r["Name_lang"], r["Type"]) for r in gd.table("UiMap")}
+    return {int(r["ID"]): (r["Name_lang"], r["Type"]) for r in game.db2_table("UiMap")}
 
 
 def creature_types():
-    return {int(r["ID"]): r["Name_lang"] for r in gd.table("CreatureType")}
+    return {int(r["ID"]): r["Name_lang"] for r in game.db2_table("CreatureType")}
 
 
 def normal(r):
@@ -385,7 +394,7 @@ def normal(r):
 def attackable(r, side):
     """By the reaction other players of the character's side read (the game's UnitReaction: 4
     neutral and below can be attacked); unknown when none of that side read it."""
-    got = (r.get("react") or {}).get((side or "?")[:1])
+    got = (r.get("react") or {}).get(side[:1])
     return got is None or int(got) <= 4
 
 
@@ -453,9 +462,9 @@ def rank(args):
     (at, name, own_level, cls, side, skills, file), found = character(who)
     level = int(rest[0]) if rest else own_level
     record, saved = loot_record()
-    v = Values()
+    v = Values(side)
     pack, maps, types = eglink_pack.combined(), zones(), creature_types()
-    theirs = their_totals(pack, gd.spell_names())
+    theirs = their_totals(pack, game.spell_names())
     mobs = record.get("mobs") or {}
     rows, unknown = [], []
     for nid, r, lv, (zone, centre) in candidates(level, band, zone_text, pack, maps, side, types):
@@ -481,7 +490,7 @@ def rank(args):
             f[1], f[2], f[3], professions(f[5]), time.strftime("%Y-%m-%d %H:%M", time.localtime(f[0]))) for f in others_)
               + ". --character NAME takes one.")
     print("Estimated per resolved solo kill, sorted by %s. %s scan %.1f h old. Loot saved %s." %
-          (order, FARM_HOUSE, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
+          (order, side, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
     print("Others' records from EG Link (Efficient Games, CC BY 4.0). Auction estimates assume sale after cut.")
     print(GATHER_NOTE)
     for r in rows[:top]:
@@ -511,7 +520,7 @@ def one(args):
     what = " ".join(args)
     (_, name, _, _, side, skills, _), _ = character(who)
     record, _ = loot_record()
-    v = Values()
+    v = Values(side)
     pack = eglink_pack.combined()
     if what.isdigit():
         nid = int(what)
@@ -527,13 +536,13 @@ def one(args):
                            creature_types().get(r.get("ctype"), "type unknown")))
     print(f"{name}: {professions(skills)}. {bleed(r, creature_types())}. {GATHER_NOTE}")
     mine = my_totals(m) if m else None
-    theirs = their_totals(pack, gd.spell_names()).get(nid)
+    theirs = their_totals(pack, game.spell_names()).get(nid)
     for label, t in (("yours", mine), ("other players' (EG Link)", theirs), ("together", pooled(mine, theirs))):
         if not t or not t["drop"]["n"]:
             print("%s: no corpse recorded" % label)
             continue
         each, by, drops, unpriced = worth(t, v, skills)
-        print("%s: %d corpses, %s estimate %s per kill" % (label, t["drop"]["n"], FARM_HOUSE, estimate(each, unpriced, v)))
+        print("%s: %d corpses, %s estimate %s per kill" % (label, t["drop"]["n"], side, estimate(each, unpriced, v)))
         if len(by) > 1:
             print("  included: " + breakdown(t, by))
         for c, i, q, _ in drops[:10]:
@@ -589,17 +598,18 @@ def sources(args):
         else:
             wanted.append(a)
     pack, maps, types = eglink_pack.combined(), zones(), creature_types()
-    scans, left = left_house(days)
-    known = whence(pack, gd.spell_names())
-    spells = gd.spell_names()
+    house = game.house()
+    scans, left = left_house(days, house)
+    known = whence(pack, game.spell_names())
+    spells = game.spell_names()
     if wanted:
         what = " ".join(wanted)
-        chosen = [int(what)] if what.isdigit() else itemdb.named(what)
+        chosen = [int(what)] if what.isdigit() else game.items_named(what)
         if not chosen:
             sys.exit("no item named %r" % what)
         shown = 10
     else:
-        chosen = sorted((i for i in left if kind(itemdb.get(i)) not in (None, "grey")), key=lambda i: -left[i][1])[:top]
+        chosen = sorted((i for i in left if kind(game.item(i)) not in (None, "grey")), key=lambda i: -left[i][1])[:top]
         shown = 3
 
     def creature(nid):
@@ -622,19 +632,19 @@ def sources(args):
         if how == "fish":
             return maps.get(s, ("map %s" % s,))[0]
         if how == "container":
-            return itemdb.name(s) or "item %d" % s
+            return game.item_name(s) or "item %d" % s
         skill, yellow, grey = amount
         return "%s (%s, yellow at %s, grey at %s)" % (spells.get(s, "spell %s" % s), skill, yellow, grey)
 
     print("What left the %s house between its scans of the last %d days (%d pairs; cause unknown, never an"
-          % ("Horde", days, len(scans) - 1))
+          % (house, days, len(scans) - 1))
     print("auction that could have expired), highest listed value first, and where")
     print("each comes from: other players' records on Forever (EG Link, Efficient Games, CC BY 4.0: what they looted,")
     print("skinned, gathered, fished and opened, and the shops they read) and the game's own recipes.")
     for item in chosen:
         units, copper, pairs = left.get(item, (0, 0.0, 0))
         low = min((b / n for n, b, _ in scans[-1]["items"].get(item, ()) if n > 0 and b > 0), default=None)
-        name = itemdb.name(item) or "item %d" % item
+        name = game.item_name(item) or "item %d" % item
         print()
         if len(scans) < 2:
             print(f"{name} ({item}): departures unknown, no scan pairs")

@@ -9,6 +9,7 @@ macro_rules! re {
 mod addons;
 mod bindings;
 mod contain;
+mod coverage;
 mod globals;
 mod graph;
 mod impact;
@@ -17,6 +18,7 @@ mod lexer;
 mod lua;
 mod memo;
 mod python;
+mod queue;
 mod rules;
 mod rust;
 mod scan;
@@ -109,6 +111,8 @@ fn ratchet(label: &str, found: &Set, detail: &str) -> Result<bool> {
 enum Command {
     /// Run a program with memory limits and optional timeout. Print job accounting to stderr.
     Run(contain::Run),
+    /// Queue a contained command machine-wide via Global\ mutexes (1 heavy job, or 5 with --light; outermost only).
+    Queue(queue::Queue),
     /// Run Cargo with two build jobs.
     Cargo {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -116,6 +120,11 @@ enum Command {
     },
     /// Plan or run verification suites.
     Verify(verify::Options),
+    /// On-demand addon line and behaviour coverage. Never part of verification.
+    Coverage {
+        #[command(subcommand)]
+        action: coverage::Action,
+    },
     /// Compile files under Lua 5.1 without executing them.
     Luacheck { paths: Vec<String> },
     /// Enforce the game-code rules, or run their positive control.
@@ -280,9 +289,15 @@ fn run() -> Result<bool> {
             eprintln!("{}", serde_json::to_string(&stats)?);
             stats
         }
+        Command::Queue(queue) => {
+            let stats = queue.execute()?;
+            eprintln!("{}", serde_json::to_string(&stats)?);
+            stats
+        }
         Command::Cargo { args } => contain::run(&mut contain::cargo(&args)?, None)?,
         Command::Verify(options) => return verify::run(options),
         Command::AddonScan(s) => return scan::run(s),
+        Command::Coverage { action } => return coverage::execute(action),
         other => return check(other),
     };
     std::process::exit(stats.exit_code.unwrap_or(124))

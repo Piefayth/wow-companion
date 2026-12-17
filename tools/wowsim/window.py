@@ -366,7 +366,8 @@ WC.AuctionPlan = function() return { { key = "8170", id = 8170, name = "Rugged L
 
 WINDOW = CreateFrame("Frame", "WowCompanionLog", UIParent)
 WINDOW:SetSize(820, 560)
-WINDOW.currentTab = 1
+WINDOW:SetAttribute("tab", 1)
+WINDOW:SetAttribute("panelTab", 1)
 WINDOW.headerBand = CreateFrame("Frame", nil, WINDOW)
 WINDOW.headerBand:SetSize(800, 32)
 WINDOW.convWell = CreateFrame("Frame", nil, WINDOW.headerBand)
@@ -548,6 +549,51 @@ end
 """
 
 
+# Panels as the companion carries them: every value numbered by the slot's panel
+# file (src/turn/draft.rs). A slot's turn is a job; its writes share a page, a
+# close ends the page, and the turn's end (PANEL, the inbox's held panel) ends
+# the job. PANEL_STREAM is a revision of a turn still writing, PANEL_OPEN a page.
+PANEL_CARRY = r"""
+PANEL_REV, PANEL_PAGE, PANEL_TURN, PANEL_CLOSED, PANEL_JOB, PANEL_RUNNING = 0, {}, {}, {}, 0, {}
+WC.Panel.SetRunning(function(job) return PANEL_RUNNING[job] or false end)
+function PANEL_NUMBER(slot, spec, ends)
+    PANEL_REV = PANEL_REV + 1
+    local job = PANEL_TURN[slot]
+    if not job or PANEL_CLOSED[slot] then PANEL_PAGE[slot] = PANEL_REV end
+    if not job then
+        PANEL_JOB = PANEL_JOB + 1
+        job = PANEL_JOB
+        PANEL_TURN[slot], PANEL_RUNNING[job] = job, true
+    end
+    PANEL_CLOSED[slot] = not spec
+    if ends then PANEL_TURN[slot], PANEL_RUNNING[job] = nil, nil end
+    return PANEL_REV, PANEL_PAGE[slot], job
+end
+function PANEL(msg)
+    local slot = msg.slot or ""
+    msg.slot, msg.rev, msg.page, msg.job = slot, PANEL_NUMBER(slot, not msg.close and msg or nil, true)
+    msg.writer = msg.job
+    return WC.Link.Run(msg)
+end
+function PANEL_STREAM(slot, spec)
+    local rev, page, job = PANEL_NUMBER(slot, spec, false)
+    WC.Send("STREAM_VIEW", { kind = 2, slot = slot, revision = rev, page = page, job = job, writer = job, spec = spec, clear = not spec or nil })
+end
+-- a new turn: its first write starts a page
+function PANEL_NEW(slot)
+    local job = PANEL_TURN[slot or ""]
+    if job then PANEL_RUNNING[job] = nil end
+    PANEL_TURN[slot or ""] = nil
+end
+function PANEL_OPEN(spec, slot)
+    local msg = {}
+    for k, v in pairs(spec) do msg[k] = v end
+    msg.kind, msg.slot = "panel", slot or ""
+    return PANEL(msg)
+end
+"""
+
+
 def panel_runtime() -> Any:
     lua = spawn_base_vm()
     lua.execute(COUNTER)
@@ -573,6 +619,7 @@ def panel_runtime() -> Any:
         "WowCompanion_Window/WindowStore.lua", "WowCompanion_Window/WindowKeys.lua",
         "WowCompanion_Panels/PanelBuild.lua", "WowCompanion_Panels/Panel.lua",
     ))
+    lua.execute(PANEL_CARRY)
     lua.execute("WC.WindowStore.SetBuilt(WINDOW); WC.WindowStore.SetWindowBuilder(function() return WINDOW end); WowCompanion_ViewSlot = function() return VIEW_SLOT end")
     lua.execute(REGISTER_STUB_COMPENDIUM)
     window_src = Path(WINDOW_ADDON, "Window.lua").read_text(encoding="utf-8")
@@ -584,6 +631,14 @@ def panel_runtime() -> Any:
         + "\n"
         + chat_src[chat_src.index("local function layoutChatRoom"):chat_src.index("local function chatInsides")]
         + """
+        WINDOW:SetScript("OnAttributeChanged", function(self, key, val)
+            if key == "tab" then
+                for i, p in pairs(self.pages) do
+                    p:SetShown(i == val)
+                    if p.host and p.host.head then p.host.head:SetShown(i == val) end
+                end
+            end
+        end)
         WINDOW.tabOpts = { [1] = { isChat = true, onLayout = layoutChatRoom } }
         WC.WindowKeys.PublishSlots = publishSlots
         WC.Module("ChatTabSlots"):On("PANEL_SLOTS_CHANGED", publishSlots)
@@ -724,7 +779,13 @@ local function makeHandle(frame)
 		GetParent = function() return frame.parent and makeHandle(frame.parent) or nil end,
 		Hide = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Hide() SECURE_EXEC = prev end,
 		Show = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Show() SECURE_EXEC = prev end,
-		SetAttribute = function(_, k, v) frame.attrs[k] = v end,
+		SetAttribute = function(_, k, v)
+			frame.attrs[k] = v
+			local prev = SECURE_EXEC
+			SECURE_EXEC = false
+			TRIGGER(frame, "OnAttributeChanged", k, v)
+			SECURE_EXEC = prev
+		end,
 	}
 end
 local function runSnippet(frame, code, extra)
@@ -1165,7 +1226,8 @@ WC.Link.Handle = function(kind, fn) if kind == "log" then LOG = fn end end
 WC.PanelShown = function() return true end
 WC.Board = { toastBoard = function() end, SetPoster = function() end }
 WC.Clip = function(s) return s end
-WC.Panel = { ApplyStream = function(_, spec) PAGE = spec end }
+FROZEN = {}
+WC.Panel = { Freeze = function(slot, job) FROZEN[slot] = job end }
 C_Timer.NewTicker = function() return { Cancel = function() end } end
 WC.Saved = function() end
 WC.CursorLocked = function() return false end

@@ -5,8 +5,8 @@
 -- beside them and never folded in, what other players recorded (Claims.lua); nothing of a database.
 --
 -- The checklist's ground, all of it computed here: each map's grid from the game's own size
--- of it, the cells seen from every "at" record of Harvest's journal (HarvestDB.chunks: the
--- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), each
+-- of it, the cells seen in the archived prefix and remaining journal chunks,
+-- and this session's path as Harvest writes it (Harvest.On), each
 -- walked (seen whole: every creature's nameplate could show) or only visited (the nameplate
 -- settings of its session's header lacked something: Grid.lua's G.Trusted, a setting a header
 -- lacks counting as off; nothing recorded inside an instance stands on a map's cells, and a point
@@ -460,7 +460,6 @@ function C.Read()
 		local scope = head and head.scope
 		if not base then
 			clearSaved()
-			if type(saved)~="table" or saved.format~=K.FORMAT then HarvestChecklistDB.checkpoint=nil end
 		else
 			log.restored = cut
 			if fromArchive then log.restoredFrom = "archive" end
@@ -478,7 +477,9 @@ function C.Read()
 		local write
 		if cut < before then
 			mark(base and "suffix" or "cold fold")
-			for seq=cut+1,before do
+			-- The verified carried import precedes the numbered journal in a private archive.
+			local first = cut == 0 and chunks[0] and 0 or cut + 1
+			for seq=first,before do
 				local text = chunks[seq]
 				if text then
 					local stream,chunk,whose,indoors = path()
@@ -503,15 +504,22 @@ function C.Read()
 					tx.line = nil
 					log.dropped = log.dropped+stream.dropped
 					state.at,state.done = nil,state.done+#text
+				else
+					log.missing = (log.missing or 0) + 1
 				end
 				pause()
 			end
 		end
 		if rejected then return true end
 		log.scope = scope
-		if before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
+		-- Never let a partial replay outrank a complete archive on the next login.
+		if log.missing then
+			WC.Problem("Some journal history is missing. Rebuild the private Harvest archive for this client.")
+		elseif before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
 			write = K.Freeze(tx,source,before,install,scope)
 			log.kept = {began=GetTime(),cut=before,blocks=0,done=0,total=tx.changes+1}
+		elseif fromArchive then
+			HarvestChecklistDB.checkpoint = base
 		end
 		mark("publish")
 		log.published = WC.WorkStats.frames
@@ -586,7 +594,9 @@ function C.Read()
 		end
 		return result
 	end
-	WC.Schedule({key="journal",step=job},3)
+	local reader = {key="journal",step=job}
+	WC.Schedule(reader,3)
+	return reader
 end
 function C.Ready() return state.ready end
 -- begun as the world first shows after a login or reload, not at the first look at a tab (the

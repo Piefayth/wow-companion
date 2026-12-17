@@ -2,7 +2,7 @@
 Lua 5.1 as the client's (luagame), on a broad
 stand-in of the game: every function and frame method the client has answers (nothing, unless this
 stand-in keeps it), so what runs is our code as it runs at a reload, not the game's answers. The maps
-answer from the client's own tables (tools/gamedata.py's UiMap and UiMapAssignment: every map's name,
+answer from the client's own tables (UiMap and UiMapAssignment: every map's name,
 parent, type, size and place in the world), so what waits on the game's maps (other players' records
 put on their zones, the walking maps) runs as in the game.
 
@@ -141,7 +141,11 @@ local M = {
 	UnregisterEvent = function(s, e) if EVENTS[e] then EVENTS[e][s] = nil end end,
 	UnregisterAllEvents = function(s) for _, set in pairs(EVENTS) do set[s] = nil end end,
 	IsEventRegistered = function(s, e) return EVENTS[e] and EVENTS[e][s] ~= nil or false end,
-	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
+	SetAttribute = function(s, k, v)
+		s.attrs[k] = v
+		if s.scripts.OnAttributeChanged then s.scripts.OnAttributeChanged(s,k,v) end
+	end,
+	GetAttribute = function(s, k) return s.attrs[k] end,
 	GetChildren = function(s) return unpack(s.children) end, GetNumChildren = function(s) return #s.children end,
 	GetRegions = function() end,
 	CreateTexture = function(s, n) return frame("Texture", n, s) end,
@@ -376,14 +380,13 @@ C_Map = over("C_Map", {
 
 
 def client_maps(lua):
-    """The game's maps from the client's tables (tools/gamedata.py's UiMap and UiMapAssignment): each
+    """The game's maps from the client's tables (UiMap and UiMapAssignment): each
     map's name, parent and type, and the region its whole lies on (its one assignment spanning the
     map, UiMin 0,0 to UiMax 1,1); none when the tables cannot be had."""
-    import gamedata
     out = {}
     try:
-        maps, whole = gamedata.table("UiMap"), gamedata.table("UiMapAssignment")
-    except (OSError, SystemExit) as e:
+        maps, whole = game.db2_table("UiMap"), game.db2_table("UiMapAssignment")
+    except (OSError, RuntimeError, SystemExit) as e:
         print(f"the client's map tables could not be had ({e}): no map but the one stood on answers")
         return lua.table()
     for r in maps:
@@ -643,7 +646,7 @@ function DEVCHECK_SIG()
 		for i, name in ipairs(names) do
 			-- (a tab's draw the stand-in cannot answer fails the same way every time: said, not stopped)
 			local ok, shown = pcall(WC.Companion.ShowTab, name)
-			chosen[#chosen + 1] = not ok and "E" or (shown and w.currentTab == i) and "y" or "N"
+			chosen[#chosen + 1] = not ok and "E" or (shown and w:GetAttribute("tab") == name) and "y" or "N"
 			local drawn = {}
 			local function walk(f)
 				if not rawget(f, "shown") then return end
@@ -994,8 +997,7 @@ def main():
     g.SEARCH = words
     g.THING, g.HEAT = thing, heat_on
     # the installed client's version and build (what a save's answers of the game held for: a checkpoint's)
-    import gamedata
-    g.CLIENT_VERSION, _, g.CLIENT_BUILD = gamedata.game_build().rpartition(".")
+    g.CLIENT_VERSION, _, g.CLIENT_BUILD = game.db2_build().rpartition(".")
     g.WATCHDOG, g.HEAPLIMIT = WATCHDOG_MS, HEAP_LIMIT_MB * 1024
     g.FAULTS = page_faults()
     g.HUNG, g.FIRSTERR, g.GREW, g.WORK, g.BGMS = (lua.table() for _ in range(5))
@@ -1230,6 +1232,8 @@ def main():
                   f"{'' if shown else ', its page not shown'}")
         g.FRAMENO = i
         total, worst, who = tick(1 / 60)
+        if i == 1:
+            print(f"frame 1: {total:.1f} ms, longest call {worst:.1f} ms ({who})")
         if thing and i >= 2:
             seen = watch()
             said = f"{seen}; jobs: {jobs() or 'none'}"

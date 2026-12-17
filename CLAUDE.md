@@ -59,7 +59,7 @@ Rules that exist so we never have to untangle knots or wait on slow tools again:
 - **Zero-cost nested black boxes (`wc-dev seams`, `tools/seams_known.txt`).** Every addon and module owns its own mutable state behind a narrow public surface in a strict bottom-up `.toc`/module DAG. Never share mutable state bags across files (e.g. `.bind(UI, ...)`), never read or mutate another file's raw fields or global frames, never monkey-patch callbacks onto lower layers, and never add forward references or cycles (`wc-dev lint` fails on any `NEW` fact and on any `GONE` fact still listed). Keep seams zero-cost on Lua 5.1 hot paths: direct local upvalues, plain parameters, and `.toc` load order — never per-frame wrapper tables, closure allocations, or indirection shims.
 - **Standalone tab boundaries.** `Compendium` and `Counter` must never hard-depend on `WowCompanion_Agent` or `WowCompanion_Link`; shared window/drawer chrome belongs in neutral infrastructure so gameplay tabs stay technically shippable without the AI companion. Personal automations (e.g. trade/news watches) live in `player/tools/` calling generic `wow-companion tell` / `ponder`, never hardcoded into shipped Rust.
 - **One-way Rust / Python boundary, and Rust for anything over a couple seconds.** Rust owns runtime engines, dev linters and harnesses (`crates/wc-dev`), the walking-map pipeline (`crates/wc-nav`), and the simulator and renderer (`crates/wowsim-core`). The latter three crates have standalone workspaces to keep their dependencies out of daemon builds and the root `Cargo.lock`. Keep Python at the outer edge (thin test scripts and `player/tools/`). Never route Rust commands through Python. Only `settings::tool` sets `WOW_COMPANION_TOOL`, which makes wow-companion, wc-dev and wowsim refuse to start. The verification runner still launches unmarked Python tests that drive Rust binaries (see below). Port any pure-Python tool, analyzer or test oracle taking more than a couple seconds to Rust and delete the replaced engine in the same change.
-- **Defend timeliness while WoW is open.** Assume the player is in game while developing: always build and test through `wc-dev cargo` (which enforces `-j 2`), never run parallel Cargo invocations, and never relax `BELOW_NORMAL` priority or Job Object memory caps. Content-hash cache expensive deterministic test fixtures rather than re-running them on every test.
+- **Defend timeliness while WoW is open.** Assume the player is in game while developing: always build and test through `wc-dev cargo` (which inserts `-j 2` after known build subcommands and refuses unknown subcommands/aliases; do not pass `-j`), never run parallel Cargo invocations, and never relax `BELOW_NORMAL` priority or Job Object memory caps. Content-hash cache expensive deterministic test fixtures rather than re-running them on every test.
 - **Strict Lua 5.1 coroutine discipline.** Never `coroutine.yield()` across a C-call or metamethod boundary (`pcall`, `xpcall`, `WC.Perf.Wrap`, `table.sort`, `string.gsub`, `__index`/`__newindex`). Every cooperative coroutine path must survive forced Lua 5.1 yields (`tools/wowsim/forced_yields.py`), and failed background jobs must settle into an error state instead of spin-retrying every frame.
 
 ## The player
@@ -105,18 +105,20 @@ The PC side:
 - `src/usage.rs`: periodic context and account-quota usage snapshots sent to the chat footer
 - `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
 - `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
-- `src/voice_events.rs`: the voice loop's events turned into jobs and messages, never waiting on a request
-- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/python.rs` maps typed player requests to guarded scripts.
+- `src/voice_events.rs`: the clip worker pairs releases and results in order and submits gathered speech
+- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/market_gear.rs` lists slot-matched auction gear beside equipped items. `src/mcp/python.rs` maps typed player requests to guarded scripts.
 - `src/compendium.rs` reads the bundled records and searches their names in process
+- `src/items.rs` owns Forever item facts (DB2 tables, CASC WDC5, DBCache hotfixes, ItemProbe, Availability.lua, `wow-companion items`)
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
 - `src/channel.rs`: the sender, the slots and the bells: one sender thread, one write and one bell a batch
 - `src/inbox.rs`: the one inbox (the Mailbox's `Mail.lua`): the session's numbered writes and the ledger's
+- `src/channel_harness.rs` (tests only) drives the real channel and inbox code over seeded histories of game events in an in-memory world, checks the channel's properties after every step and writes traces that `tools/test_channel_replay.py` replays through the real Link.lua
 - `src/stream/` holds activity, growing chat and panel drafts for each stable conversation ID, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
-- `src/jobs.rs`: a request's words while its clips gather (the pad's calls take no ledger or conversation lock), its ID and who it is from (`Sender`); once gathered the ledger owns it
+- `src/jobs.rs` holds words, clip counts and release times until a request enters the ledger
 - `src/savedvars.rs`: the game's save files read as values
-- `src/game.rs`: whether the game runs (its process, the clients open) and when it last wrote a file
+- `src/game.rs`: whether the game runs (its process, the clients open)
 - `src/requests.rs`: the game's commands (cancel, send now, start over, compact, ask, video, the settings page's), a look resumed after a reload, a committed reply delivered, `think`
 - `src/typed.rs`: typed requests other processes leave for the running companion (`tell`); the conversation a name means
 - `src/context.rs`: what the agent is given: the export, Lua errors, the installed integrations
@@ -126,7 +128,7 @@ The PC side:
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/conversation.rs`: each engine and slot's saved thread, prompt stamps, notes age, static engine catalog and per-conversation CLI/model/effort selection
-- `src/turn.rs`: live turn identity (`live_turn`), chat/panel drafts (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
+- `src/turn.rs`: live turn identity (`live_turn`), chat drafts and each conversation's panel file with its watcher (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
 - `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
 - `src/agent/engine/say.rs` streams 16 KiB of Chat and validated panel prefixes on all three CLIs. It also reads selected Claude tool fields for the public labels in `src/agent/describe.rs`.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
@@ -145,10 +147,10 @@ The PC side:
 - `src/harvest.rs` copies closed journal chunks off the save. Opt-in sharing uploads unsent chunks for the selected install.
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
-- `src/audit.rs`: audit.log, one line per thing that happened to a request
-- `src/crash.rs`: crash.log; a request ended failed (a panic's too); a crash said in game at the next start
+- `src/audit.rs` owns the background writer for audit.log and timing.log
+- `src/crash.rs`: crash.log (panics only); a request ended failed (a panic's too); essential threads; an unexpected stop (lifecycle's exit record) said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
-- `src/strip.rs` decodes explicit screen reads. The daemon has no background strip reader.
+- `src/strip.rs` samples the live read position in the background and decodes full strips on request.
 - `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again as the addons' own code, available to developers and conversations enabled in Settings
 - `src/cells.rs`: the data strip's cells: their layout, the corner a read takes, a capture read cell by cell
 - `src/duplication.rs`: the strip's corner read through DXGI Desktop Duplication, SDR or HDR undone
@@ -164,11 +166,11 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
 - `addon/WowCompanion_Link/Stream.lua` watches the stream once live Mail arms it and publishes or clears previews on `STREAM_VIEW`. `addon/WowCompanion_Link/StreamDecode.lua` and `addon/WowCompanion_Link/Inflate.lua` validate snapshots.
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
-- `addon/WowCompanion_Items/`: item names, quality, required levels and icon file IDs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
+- `addon/WowCompanion_Items/`: item names, quality, required levels and icon file IDs, packed by `wow-companion items pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
 - `addon/WowCompanion_Window/`: the neutral Companion window shell: bronze frame, dynamic tab strip, Settings and Status, controller keys (`WindowKeys.lua`), focus art (`FocusArt.lua`), and the slide-out drawer (`Drawer.lua`) (`Window.lua`)
 - `addon/WowCompanion_Panels/`: the Agent Chat side panel (`Panel.lua`) and view-model builder (`PanelBuild.lua`): rich pages, maps, charts, live values, views, and panel history persisted in `WowCompanionPanelsDB.panels` (`Panel.lua`)
 - `addon/WowCompanion_Agent/` owns the Chat tab (`ChatTab.lua`), conversations, action steps, agent code, modules and export. JobsModel accepts STREAM_VIEW for the running leader and attempt. Chat paints disposable strings. Only Mail commits history, actions and receipts.
-- `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, the mailbox (`Mail.lua`: read, taken, returned, deleted), our live reads of the house (one query at a time, only while its throttle is ready; agent code never sends one: `strip --look` asks Market's own file, `ReadModel.lua`) (`Market.lua`)
+- `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, the mailbox (`Mail.lua`: read, taken, returned, deleted), our live reads of the house (`Market.lua`). Agent Lua can enqueue looks with `WC.Market.Search`, and the strip with `strip --look`. Market's queue sends on its own turn, one query at a time when the throttle is ready.
 - `addon/WowCompanion_Bags/`: a verdict per bag item, bag swap, and make room (`BagsEvaluate.lua`)
 - `addon/WowCompanion_Counter/`: the Counter tab, every service's place, auction posting/buying, mailbox UI, standing in for Blizzard's auction house and mailbox (`AuctionCounter.lua`)
 - `addon/WowCompanion_Errands/`: the errands the agents add, routed fastest, the tracker and the Errands tab (`Errands.lua`)
@@ -321,13 +323,36 @@ Add `--plan` to inspect coverage. Every area includes the Lua and dependency che
 tests, plus the wc-dev tests for the runner, impact and shipping. Full verification adds setup. Without `--strict`, successful checks with complete,
 unchanged recorded inputs can be reused from `target/verify/`. `--no-cache` disables reuse and publication.
 Use `--jobs N` to schedule checks or pass a suite ID such as `test_arrow.py` for one test.
+
+**Addon coverage is on demand only.** Ordinary tests run without a coverage hook.
+Neither `wc-dev verify` (including `--changed`), CI, the release gate nor any test runs either report.
+Use `wc-dev coverage run` for the Python suites importing Lua or native WoWSim, including
+transitive imports, and the offline `load_all.py --repo --open` reload. Build the companion
+first for the full-stack tests with `wc-dev cargo build --locked --bin wow-companion --no-default-features`.
+For a focused recording use e.g. `wc-dev coverage run tools/test_window_cross.py tools/test_mail_places.py`.
+Each run replaces the recording. Then use `wc-dev coverage report` to merge workers and write
+both views in the checkout's ignored `target/coverage/`. Failed tests contribute partial evidence
+and give a nonzero exit. Logs and compiled chunks can contain private data. Keep them local.
+
+- `coverage.txt` summarizes addons and files. `functions.txt` lists each Lua 5.1 prototype by
+  source range and its missed lines. `lines.tsv` lists the tests reaching each executable line.
+  The compiler supplies the denominator for `addon/` and player addons. The hook follows
+  coroutines and counts complete matching chunks, including the forced-yield variants.
+  Debug line numbers in a recording are negative IDs. Measure performance without coverage.
+- `behaviour.tsv` shows inputs driven and bindings observed on registered pages, including
+  storyboard snapshots. Misses sort by player consequence, with transactions before guiding
+  and navigation. A hit means a dispatch attempt, even if refused. Unobserved states and
+  direct calls bypassing dispatch give no evidence about the corresponding inputs.
+
 **A reload of every addon of ours, off the game** (`python -I tools/guard.py tools/load_all.py [--open]`): the
 installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
 save, handler and frame timed, a call past 3 s stopped with its stack, the run stopped at 2.5 GB
 of Lua heap. Each Python check gets one worker.
-**Protect the player's game.** `wc-dev run [--timeout S] -- program args` runs a command below normal
-priority with a 4 GiB process limit and prints job statistics as JSON on stderr. `wc-dev cargo <args>` enforces two build jobs. Builds and verification
-share an 8 GiB limit per invocation. Standalone Python tools still use `python -I tools/guard.py <script> [args]`
+**Protect the player's game.** `wc-dev run [--cwd DIR] [--timeout S] -- program args` runs a command below normal
+priority with a 4 GiB process limit and prints job statistics as JSON on stderr. `wc-dev queue [--light] [--cwd DIR] [--timeout S] -- program args`
+applies the same guard across processes machine-wide via Windows `Global\` named mutexes (one heavy job at a time, 900 s default timeout; `--light` bounds concurrent quick checks to five,
+120 s default timeout; defaults to the caller's working directory) and replaces the external serial.py wrapper. Only callers using `wc-dev queue` participate (direct Cargo, `wc-dev verify`, and external `serial.py` locks do not coordinate with it). Queue admission is outermost: both lanes set `WC_DEV_QUEUE_HELD` and refuse any nested `wc-dev queue` before waiting; inner steps run directly or via `wc-dev run`, `wc-dev cargo`, or `wc-dev verify`. Plain `wc-dev queue` running Cargo inserts `-j 2` after known build subcommands alone (refusing unknown subcommands/aliases; callers must not pass `-j`); `wc-dev cargo <args>` (including `wc-dev queue -- wc-dev cargo <args>`) and `wc-dev verify`'s Cargo steps also enable `sccache` when it is on `PATH` and `RUSTC_WRAPPER` is unset (any existing `RUSTC_WRAPPER`, even empty, wins), defaulting `SCCACHE_DIR` to `<drive>:\wc-sccache` on the first non-system drive among the common checkout, cwd, and executable (skipping activation if all are system drives; an explicit nonempty `SCCACHE_DIR` is used verbatim) and setting `CARGO_INCREMENTAL=0` unless already set, while keeping each worktree's own `target/`.
+Builds and verification share an 8 GiB limit per invocation. Standalone Python tools still use `python -I tools/guard.py <script> [args]`
 for isolation and package setup. Verification launches test interpreters directly in native jobs.
 **No data we hold goes unread** (`python -I tools/guard.py tools/test_data_coverage.py`, `--table` for each shape,
 its count and its readers): every field of Harvest's records, every field, part and form of the data
@@ -364,11 +389,12 @@ for the warm call profile or `--saves` to measure a copy of this PC's saves.
   with a tray icon starts `run` hidden when Wow.exe appears; the companion exits cleanly when
   the game closes (only when the watcher started it), and a crash is restarted at most 3 times
   in 10 minutes. `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:
-  `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (crashes), `failures.log` (what
+  `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (panics), `failures.log` (what
   fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`, the newest 20).
-- **Never kill it.** `wow-companion restart` asks it to move onto the newest build: it waits
-  for no button held and nothing said still unfinished, starts the new copy, and the old one
-  leaves its agents running and exits. **A request outlives the copy that started it**
+- **Never kill it.** For compatible builds, `wow-companion restart` waits for speech
+  to finish and buttons to be released. Each request starts one handover attempt.
+  A refusal leaves the incumbent running. Resolve the logged error before asking again.
+  On success the old copy leaves its agents running and exits. **A request outlives the copy that started it**
   (`src/runs.rs`). Killing it has wedged a Bluetooth headset's voice link.
 - `wow-companion doctor` checks the whole chain in seconds. Run it first when something seems
   broken. `loaded` says whether the running game has loaded the last install.
@@ -378,8 +404,8 @@ for the warm call profile or `--saves` to measure a copy of this PC's saves.
 - Every tool finds the game's folder and the house it reads through `tools/game.py`, never a
   path or a faction written into it; importing it puts the tools' packages
   (`tools/requirements.txt`) in reach. The offline tools (`market.py`, `auctions.py`,
-  `farm.py`, `gamedata.py`, `recipes.py`, `journal.py`, `harvest.py`...) each say what they do in
-  their docstring. **Every item question is `tools/items.py`'s** (the shipped tables, the server's
+  `farm.py`, `recipes.py`, `journal.py`, `harvest.py`...) each say what they do in
+  their docstring. **Every item question is `src/items.rs`'s (`wow-companion items`)** (the shipped tables, the server's
   rows the client cached over them, the ItemProbe's answers; `tools/test_items.py` fails a tool
   that reads the item tables itself). **Blizzard's auction data**: Nothing kept past 30 days (Blizzard's terms);
   the player's client key is `%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo.
@@ -394,49 +420,116 @@ for the warm call profile or `--saves` to measure a copy of this PC's saves.
 
 ## The channel
 
-The PC reaches the game with two tricks, and the game reaches the PC only at a reload and
-through the data strip. **A live two-way path exists and is measured, unused**: addon enable
-states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and reread by
-`C_AddOns.ResetAddOns()`, a 16 ms round trip.
+The PC publishes Mail and signals it with sound files. Link sends live data through
+one screen strip. SavedVariables reach disk on reload and logout. The measured
+16 ms round trip through character AddOns.txt with `C_AddOns.SaveAddOns()` and
+`C_AddOns.ResetAddOns()` remains unused.
 
-- **One inbox** (`src/inbox.rs`, original trial in `docs/proposals/reliable-channel.md`). The game reads
-  the mailbox's `Mail.lua` at every load. It holds every batch sent this session as a numbered
-  write, and the ledger's unsaved lines and jobs. A write keeps its number but not what the game
-  will never read again: what a newer message outdates, a message past its due, and every write
-  up to an ask whose strip answer the PC has read. The PC replaces it whole at every send and
-  ledger change (written beside, renamed over): the game reports an empty or half-written Lua
-  file as a Lua error.
-- **Slots**: 512 load-on-demand addons, `WowCompanion_S001…`, each a .toc and a Slot.xml naming
-  `..\WowCompanion_Mailbox\Mail.lua`. Each loads once per UI session and reads the inbox as it
-  stands; a `/reload` refills them all. New slot folders need a full game restart.
-- **Bells** say "write n is in the inbox": `Signals\g<set>-<n>.wav`, a set per session, each
-  empty until rung, never emptied while its session runs. The addon plays the bell after the
-  last write it handled and asks `C_Sound.IsPlaying`; a ring loads the next slot. **An empty
-  bell reads as playing until the game's background open of it fails**: such a ring spends a
-  slot, nothing else. **All bell files go through `src/bells.rs`, which holds the rules the
-  game forced on us**; never write a sound file the game reads any other way. Polling runs from
-  `OnUpdate` under `pcall`, never a ticker.
-- **Game to PC** is SavedVariables, written at `/reload` and logout only (measured: nothing
-  else reaches disk while playing). The export carries character, bars, chords, macros,
-  spellbook, reach, steps run, Lua errors from non-Blizzard addons, and the channel's counts;
-  the agent's `look` asks for a Reload (its panel's Reload UI) and resumes after it.
-  The daemon does not sample the screen. Strip commands and answers need a separate uplink.
-  Stream recovery uses the existing strip uplink to request fresh snapshots without a Mail receipt.
+- **One writer** in `src/channel.rs` and `src/inbox.rs` owns numbered writes,
+  Mail and slot bells. Admission reads the sole client, install, Link account,
+  owner, load count and process start directly through `session::Session::now`.
+  The courier admits voice events off the pad thread. The ledger binds submissions
+  before taking its lock. Each event keeps that destination. The writer checks it again at commit and
+  before each replacement. A changed process with the same load count keeps
+  the write count and drops the old live messages.
+- **Observation** starts before the first watcher broadcast. The watcher and
+  parked sender compare save metadata and the last process observation. The
+  five-second client check shares its process snapshot with both. An exited
+  handle also invalidates a single client. A sharing conflict retries the
+  save read before checking the live process. A path or mtime change across
+  either step discards the read. A stable malformed save fails validation.
+  The sender retries transient I/O, reports a persistent
+  refusal once and waits for the process, save or journal to change.
+- **Persistence** starts with `inbox.json`. Each held key keeps its highest revision
+  and either a value or an explicit absence. Its producer states at hold time how a
+  change reaches the game (`inbox::Delivery`): `Wake` (status, usage) writes and rings
+  now; `Ride` (panels) is published in Mail without a bell and reaches the game with
+  the next write or load. Equal content only advances the revision, without a bell. The ledger owns unsaved lines and jobs. The writer projects both
+  records into `WowCompanion_Mailbox/Mail.lua` at takeover and on changes. Failed
+  I/O stays pending. After commit only publication and missing rings need repair.
+  A committed batch never gets appended again for repair. Expired and superseded
+  messages can leave a numbered write, as can work through an ask whose answer the
+  PC has read.
+- **Reception** starts before drawing. Link takes durable lines and jobs at startup
+  and newer held values at every load and slot, before dependent answers. At first
+  login, Link displays the matching owner, session and count it has read. An unknown
+  count needs a valid baseline first. Two strictly increasing counts in separate
+  subsequent reads admit the full live backlog once. A jump counts once. One old
+  replacement can already be in flight when the game crashes. The next advance
+  has to pass a fresh destination check after it. An ordinary `/reload` advances
+  the saved count in the same process and can take write one without proof traffic.
+  An unsaved owner needs a reload to bind. Bell polling starts only once bound.
+- **Slots and bells** use 512 load-on-demand addons (`WowCompanion_S001` onward).
+  Each Slot.xml reads the same Mail.lua once per UI load. New folders require a
+  full game restart. A sound only wakes Link. The whole Mail file names its
+  set and logical position (load count, write count). A later load starts on
+  the next set after a nonempty publication, or the same set after zero writes.
+  Skipped loads and failed renames consume no sets. After takeover the last
+  successful Mail header selects the set even when the journal is further ahead.
+- **Wrap** uses three sets for the preceding wake, current writes and quiet
+  successor. Before publishing, the writer completes the predecessor's first
+  ring if needed, keeps that set intact and clears the current suffix and
+  successor. Only one replacement checked before a new load can finish after
+  it boots. If it first makes an older load nonempty, Link can still be polling
+  its first bell. That wake either reads current Mail or advances to the quiet
+  successor, even after write 512. At most one successful stale wake costs a
+  slot. False sounds from empty files and failed loads independently spend
+  slots. Link checks capacity on discovery and after each take. `src/bells.rs`
+  verifies rings against the complete WAV.
+- **The strip** in Strip.lua and `src/strip.rs` uses the same length and checksums
+  for both regions. The daemon samples the first row and captures the full strip
+  for queued requests. The first 32 cells carry a current fact even during a command.
+  The reader deduplicates by process and bytes. A matching read can wake the
+  writer. It cannot authorize, acknowledge or discard
+  messages. A missing or obscured frame supplies no observation. Command retries
+  keep the same receipt key and identify each presentation. Stream recovery requests
+  a fresh snapshot without a Mail receipt. The pulse indicator is independent.
+- **Verification** uses `src/channel_harness.rs` and `tools/test_channel_replay.py`
+  to replay publications, clears, rings, reads and decisions through Link.
+  Keep the companion and addons on the same protocol. Takeover rejects nonempty
+  Mail without the publication header or ahead of the journal. For the first
+  upgrade follow **Update** in README.md. Stop after a clean game exit, remove
+  the old Mail.lua and set 0 bells, then install. Refresh Start with Windows
+  if the folder changed. Start the watcher and then launch WoW.
+- **SavedVariables** supply character, bars, chords, macros, spellbook, reach, steps
+  run, addon errors and channel counts. A pending `look` resumes after the requested reload.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
   with the supplied command; unclaimed messages stay queued.
-  Without a draft, a top-level `panel` before `say` streams by section or view.
-  **Live panels & drafts** Panels belong to a conversation slot (`panels/<slot>.json`),
-  not a running job: `panel_draft` (with optional `conversation`) updates any slot's live
-  panel anytime—even when idle—over the FSB2 font stream (`kind = 2`, 5,940 wire bytes,
-  zero Mail slots) straight into `WowCompanionPanelsDB.panels[slot]`. `chat_draft` stays
-  launch-scoped (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
+  **A conversation's panel is one value** with one owner, its file `panels/<slot>.json`
+  (`src/turn/draft.rs`). Every write goes through it, under its lock: `panel_draft` (any
+  slot, even idle), the answer's panel as it streams by section or view, its final `panel`
+  and panel steps. Each write gets the file's revision, one past the last; a new or lost file is
+  unnumbered until the carrier numbers it (never from the clock); a turn's write names its place
+  `(job, attempt, round, n)`, so a round replayed after a restart writes nothing twice. A turn's
+  writes are one page, owned by its job; each revision also names its writer (the turn's job, or
+  none for an idle write, which leaves the page its owner's); an idle replace starts a page, and a close ends one
+  (a closed panel is a value with its revision, never the key's absence). The daemon's one
+  carrier (`carry`: one pass and its record behind one lock, run by the watcher and by a turn's
+  end on its request thread before the reply is queued, so the reply's write carries the turn's
+  last panel) carries each revision to both carriers unchanged, with its page, its page's job and its writer: held in the inbox under `panel.<slot>` at the file's revision (like every held value,
+  read at every slot and load, riding the next write or load with no bell of its own, so a
+  revision costs no slot and a reload restores the newest) and streamed (FSB2 `kind = 2`,
+  the one live carrier) once inbox.json keeps the hold, so the game never holds a revision
+  inbox.json lacks. A starting carrier begins past what the inbox holds or the game saved,
+  waiting while either cannot be read, and numbers a file that is unnumbered, below that, or at
+  it with another value past it.
+  A page is live while its job runs (the game asks its own jobs, `P.SetRunning`, and redraws
+  as they change). The game shows a revision only when it is newer than the one it saved
+  (`WowCompanionPanelsDB.panels[slot].rev`), whichever carrier brings it; a panel the player
+  closes stays closed while its turn writes that page. The
+  answer batch carries no panel, only `panel_issues`. A cancel of the running turn freezes
+  what that turn sends at the press: its chat, and every panel revision the cancelled job
+  wrote (the revision's writer; `P.Freeze`, saved), taken unshown; any other revision (an
+  idle draft, even on the cancelled job's page, a later job's page) shows as ever. An answer the PC finished after the press
+  (it never took the cancel) commits its chat, and its panel is taken unshown. `chat_draft` stays launch-scoped
+  (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
   CLI fallback: `wow-companion panel-draft <slot> --add` or `chat-draft <slot>`. Always
   finish a turn with the full `say`.
   Compendium includes recorded quest instructions. Use Harvest for personal observations
   and batch current quest and item reads through `game_read`.
 - **The heartbeat**: while the companion runs, one of two `pulse` bells swaps every 4 s, and
   the minimap button shows it (`Status.lua`).
-- One client per install: two running at once both consume slots and bells.
+- One client and one Link account per install. Multiple clients share files and cannot be addressed separately.
 
 ## Changing the channel
 
@@ -452,16 +545,16 @@ files to escape a wedged one is a sign the change should not have shipped, not a
 
 The codebase keeps **player tools** and **developer tools** on separate surfaces so player conversations never pay schema overhead for engineering tools and cannot invoke repo/maintenance operations:
 
-- **Player MCP (`wow_companion`, `wow-companion mcp`):** 17 gameplay, Compendium, economy, navigation, errand, live-draft, and screenshot tools (`src/mcp.rs`). Attached to every in-game conversation and shipped in releases.
+- **Player MCP (`wow_companion`, `wow-companion mcp`):** 18 gameplay, Compendium, economy, market gear, navigation, errand, live-draft, and screenshot tools (`src/mcp.rs`). Attached to every in-game conversation and shipped in releases.
 - **Developer MCP (`wow_companion_dev`, `wow-companion mcp --dev`, `.mcp.json` for Claude Code, `.agents/plugins/wc/` for AGY, `.codex/config.toml` for Codex, each started through `tools/guard.py`):** 4 typed engineering tools (`src/mcp/dev.rs`) running contained commands:
   - `dev_impact` (`wc-dev impact`): cross-addon, `WC.Provide -> WC.Use`, Rust, shipping-index, and minimal test impact map.
   - `dev_triage` (`tools/triage.py`): disk daemon/ledger/audit summary and Lua 5.1 SavedVariables constant-ceiling Doctor.
   - `dev_load` (`wow-companion dev-load`): hot-load or restore edited Lua files in the running game without `/reload`.
-  - `dev_harvest_archive` (`tools/harvest_archive.py`): inspect, compile, or safely prune `Harvest.lua` into the offline `Harvest_Archive` LoD pack (refuses `--prune` while WoW is running).
+  - `dev_harvest_archive` runs native WoWSim's `harvest-archive` command directly. From the shell use `python -I tools/guard.py tools/harvest_archive.py` to rebuild the private startup addon before installing a new checkpoint format. The compiler replays verified journal copies through the addon's own fold and checks the staged archive. `--dry-run` checks coverage. `--prune` backs up the save and removes verified copies from it only with WoW closed.
 - **Executable selection.** Each external developer client runs a private copy of this checkout's `target/debug/wow-companion.exe` under `target/` and removes its own copy on exit (`tools/mcp_dev.py`). Shell tools using `game.companion()` take `WOW_COMPANION_EXE` from the agent or shell. Without it they use the checkout's debug build or the executable at the root of a release.
 - **Both servers** launch Python tools through `settings::tool`. Run scripts that drive Rust (`plan.py`, `crafts.py --known`, `preview.py`, `taint_audit.py`, `triage.py --live`, `wowsim/cli.py`) from a shell with `python -I tools/guard.py <tool>`.
 - **Run `wc-dev verify` from a shell.** Its test launcher bypasses `settings::tool`. The full-stack Python test starts wow-companion and simulator tests start wowsim. The only wc-dev command exposed over MCP is `impact`, which parses Python source in Rust.
-- **Access boundary:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`triage.py`, `harvest_archive.py`) never ship in end-user releases.
+- **Access boundary & launcher guardrail:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`triage.py`, `harvest_archive.py`) never ship in end-user releases. `tools/guard.py` enforces the same authoritative `wow-companion dev-permission` decision before allowing `-c`, `-m`, or paths outside `tools/` when `WOW_COMPANION_SLOT` is set; this is a launcher guardrail rather than a hard security boundary while agent clients retain shell execution for operations lacking dedicated MCP tools (a hard boundary requires host-level execution limits).
 
 ## The agent
 
@@ -476,8 +569,9 @@ what changed and where to read each section. Claude Code compacts at 20% of its 
 earlier in the background while idle. The agent's answer is optional `panel`, `say` and
 `steps`, the shapes the addon dispatches (chat, macro, reload, bar, lua, module, panel…), sent
 as one batch; what the player presses is the panel's (its actions, a reload's Reload UI). Requests run off the voice loop. **The voice loop
-must never wait on anything a request can hold** (a session's lock, a send): it reads the pad,
-so a wait there is a dead controller; locks, sends and lookups go on the request's own thread.
+must never wait on anything a request can hold**. The pad publishes events to the clip
+worker over an unbounded channel. File writes, model loading, clip gathering, session
+lookups and ledger admission all run off the pad thread.
 The agent must never wait for the player inside a turn (drafts are read-only):
 waiting goes to a detached process.
 

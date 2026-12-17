@@ -260,7 +260,11 @@ def main():
         end
         assert(not section(11083,"Talents")[1].right:find("Tree"))
         assert(section(901,"Taught by")[1].dest)
+        -- Only a recorded player cast unlocks this recipe. It says nothing about who learned it.
+        CompendiumSpells.mine.playerCasts={[19049]="2026-12-03"}
         assert(section(19049,"Recipes")[1].dest.place.key=="recipe:19049")
+        assert(not FX.knownBy(19049) and not C.BookRecipeModel.recipeRow(19049).mark)
+        assert(C.BookRecipeModel.recipeHowSections(19049)[1].rows[1].note:find("combat log.*3 Dec"))
         local item,spell
         for i,ids in pairs(CompendiumSpells.shipped.items) do
             if not CompendiumProfessions.Recipes[ids[1]] then item,spell=i,ids[1] break end

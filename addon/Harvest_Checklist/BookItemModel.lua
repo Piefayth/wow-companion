@@ -3,12 +3,12 @@ local C = HarvestChecklist
 local Src, R, Fmt = C.Sources, C.Game, C.BookFormat
 local FX, Store, MK, P = C.BookIndex, C.BookStore, C.BookMarket, C.BookPlaces
 local Loot, Recipe = C.BookLootModel, C.BookRecipeModel
-local keyOf, itemName, me, zoneName, player = Fmt.keyOf, Fmt.itemName, Fmt.me, Fmt.zoneName, Fmt.player
+local itemName, me, zoneName, player = Fmt.itemName, Fmt.me, Fmt.zoneName, Fmt.player
 local money, join, plural = Fmt.money, Fmt.join, Fmt.plural
 local ART, NOTE_ICON, ATLAS, price, questName = Fmt.ART, Fmt.NOTE_ICON, Fmt.ATLAS, Fmt.price, Fmt.questName
 local names = Fmt.names
 local itemRow, byDistance = P.itemRow, P.byDistance
-local npcName, teacherRow, knownBy, materialsCost = Recipe.npcName, Recipe.teacherRow, Recipe.knownBy, Recipe.materialsCost
+local npcName, teacherRow, materialsCost = Recipe.npcName, Recipe.teacherRow, Recipe.materialsCost
 local DT, verb = Loot.DT, Loot.verb
 local Item = WC.Kept("HarvestChecklist/BookItemModel")
 C.BookItemModel = Item
@@ -33,10 +33,7 @@ end
 
 function Item.tip(id, link)
 	local lines = R.ItemTip(id, link)
-	if #lines == 0 then
-		Fmt.want("items", id)
-		R.LoadItem(id)
-	end
+	if #lines == 0 then Fmt.want("items", id) end
 	return lines
 end
 -- Schema-reserved item card shown while the game's tooltip has not arrived yet.
@@ -51,11 +48,6 @@ function Item.pendingTip(id)
 		{ left = Fmt.PENDING, colour = S.CAPTION },
 	}
 end
--- What the characters' crafting made of item id (Book's b.made, b.crafts): how many times it was made
--- and how many in all; each recipe crafted whose schematic makes it (the game's), its profession, how
--- many times, the ranks it was crafted at and its colour the last time (the game's name), and where it
--- was crafted; the variants of it looted (Book's b.variants: each by the game's name of its link, how
--- many seen)
 function Item.craftSections(id)
 	local out = {}
 	-- this character's own, then the other characters' together, labelled
@@ -69,7 +61,8 @@ function Item.craftSections(id)
 	local function madeRows(m, prefix)
 		return { { key = prefix .. "n", kind = "fact", name = "Made", right = tostring(m.n) }, { key = prefix .. "units", kind = "fact", name = "Units", right = tostring(m.units) } }
 	end
-	local made, madeTheirs = split(Store.book.made and Store.book.made[id], function(to, x) to.n, to.units = (to.n or 0) + x.n, (to.units or 0) + x.units end)
+	local facts = Store.observations(id)
+	local made, madeTheirs = split(facts.made, function(to, x) to.n, to.units = (to.n or 0) + x.n, (to.units or 0) + x.units end)
 	if made then out[#out + 1] = { part = "made", label = "Made", right = "", kind = "facts", rows = madeRows(made, "made:") } end
 	if madeTheirs then out[#out + 1] = { part = "made", label = "Made" .. Fmt.ANOTHER, right = "", kind = "facts", rows = madeRows(madeTheirs, "made:o:") } end
 	-- each recipe whose schematic makes it: profession, times, the ranks crafted at; this character's
@@ -108,15 +101,17 @@ function Item.craftSections(id)
 	table.sort(where, byName)
 	if #where > 0 then out[#out + 1] = { part = "where-crafted", label = "Where crafted", right = tostring(#where), rows = where } end
 	local rows = {}
-	for k, v in pairs(Store.book.variants and Store.book.variants[id] or {}) do
-		-- the link's bonus IDs: their count, then each
-		local bonus = {}
-		for b in tostring(v.bonus or ""):gmatch("%d+") do bonus[#bonus + 1] = b end
-		local link = ("item:%d::::::%s::::::%s"):format(id, v.suffix or "", #bonus > 0 and (#bonus .. ":" .. table.concat(bonus, ":")) or "")
-		local vname = R.ItemLinkName(link)
-		if not vname then Fmt.want("items", id); R.LoadItem(id) end
-		rows[#rows + 1] = { key = "variant:" .. k, name = vname or Fmt.PENDING, right = "",
-			cols = { tostring(v.n) }, link = { item = id } }
+	for k, v in pairs(facts.variants or {}) do
+		if v.suffix or v.bonus then
+			-- the link's bonus IDs: their count, then each
+			local bonus = {}
+			for b in tostring(v.bonus or ""):gmatch("%d+") do bonus[#bonus + 1] = b end
+			local link = ("item:%d::::::%s::::::%s"):format(id, v.suffix or "", #bonus > 0 and (#bonus .. ":" .. table.concat(bonus, ":")) or "")
+			local vname = R.ItemLinkName(link)
+			if not vname then Fmt.want("items", id); R.LoadItem(id) end
+			rows[#rows + 1] = { key = "variant:" .. k, name = vname or Fmt.PENDING, right = "",
+				cols = { tostring(v.n) }, link = { item = id } }
+		end
 	end
 	table.sort(rows, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
 	if #rows > 0 then out[#out + 1] = { part = "variants-seen", label = "Variants seen", right = "", rows = rows, cols = { "Seen" } } end
@@ -243,17 +238,15 @@ function Item.itemSections(id, links, variant, block)
 	-- what it holds itself (other players' opening of it): no way to get it, so on the page
 	for _, s2 in ipairs(waySections or {}) do if not s2.way and s2.label ~= "Taught by" then out[#out + 1] = s2 end end
 	if #gaps > 0 then out[#out + 1] = { part = "to-fill-in", label = "To fill in", right = "", kind = "facts", rows = gaps } end
-	out[#out + 1] = Item.howDoorSection(id, waySections and waySections.reference)
+	out[#out + 1] = Item.howDoorSection(id, waySections)
 	return out, gaps
 end
 
 -- Every source of item id, as sections of rows, each section's way its kind (P.GET_KEY's keys; nil:
 -- not a way to get it, kept on the item's page; "how": where the facts came from, How we know's):
--- Harvest's own records (the book's vendors, corpses, what objects gave), then other players'
--- (claimItemSections). A row's src names the thing behind it ("npc:12", "object:3", "item:5",
--- "zone:1443"), n how many it gave there and cost its price, so Get it counts each thing once
--- whatever lists name it.
-local GATHER_WAY = { [182] = "herb", [186] = "mine" }
+-- Harvest's own records (Book.items + LootData), then other players' (claimItemSections).
+-- A row's src names the thing behind it ("npc:12", "object:3", "item:5", "zone:1443"), n how many
+-- it gave there and cost its price, so Get it counts each thing once whatever lists name it.
 -- An item's sources can be a thousand rows. One sliced job serves every reader.
 -- Open navigation entries retain results. Jobs retain their inputs until completion.
 Item.ways = Item.ways or setmetatable({}, { __mode = "v" })
@@ -264,21 +257,19 @@ local function itemOf(place)
 	if side == "item" or side == "known" or P.GET_SIDE[side] then return tonumber(id) end
 end
 local function inputs(id)
-	local ready, rev, root = C.Ready(), FX.itemRev(id), FX.root()
+	local ready, gen, rev = C.Ready(), C.Book.Gen(), C.Book.ItemRev(id)
 	local loot = Src.Loot()
 	local lootRev, generation = loot and loot.revision, C.Claims.Generation()
 	local evidence = Recipe.itemFacts(id).evidence
 	local map = player()
-	local solves, itemNames, questNames = Store.revisions()
-	local names = C.NpcRevision()
+	local solves = Store.placeRevision()
+	local names = C.NpcChangeRevision()
 	return function(result)
-		local curSolves, curItems, curQuests = Store.revisions()
-		if root ~= FX.root() or ready ~= C.Ready() or rev ~= FX.itemRev(id) or loot ~= Src.Loot()
+		if gen ~= C.Book.Gen() or ready ~= C.Ready() or rev ~= C.Book.ItemRev(id) or loot ~= Src.Loot()
 			or lootRev ~= (loot and loot.revision) or generation ~= C.Claims.Generation()
-			or evidence ~= Recipe.itemFacts(id).evidence
-			or itemNames ~= curItems or questNames ~= curQuests then return false end
+			or evidence ~= Recipe.itemFacts(id).evidence then return false end
 		if result then
-			if result.pendingPlace and solves ~= curSolves or result.hasNpc and names ~= C.NpcRevision() then return false end
+			if result.pendingPlace and solves ~= Store.placeRevision() or result.hasNpc and names ~= C.NpcChangeRevision() then return false end
 			if result.hasThing then
 				local m = player()
 				return map == m
@@ -293,25 +284,30 @@ function Item.itemWays(id)
 	local reader = Store.reader()
 	if reader then reader.ways = w end
 	local slot = "ways:" .. id
-	if w.valid and w.valid(w.sections) then return w.sections end
-	if w.failed and w.valid and w.valid(nil) then return {} end
-	do
-		local valid, made = inputs(id)
-		local job = Store.want(reader or "item", slot, Store.RANK.item, function()
-			made = Item.itemWaySections(id, Store.pace)
-			made.by = Item.waySources(made)
-			return function()
-				w.sections, w.valid, w.failed = made, valid, nil
-				Store.dirty("list")
-			end
-		end, w, nil, function() return valid(made) end)
-		job.label = slot
-		job.onError = function(err)
-			w.failed, w.valid = tostring(err), valid
-			Store.dirty("list")
-		end
-		Store.wake()
+	if w.valid and w.valid() then
+		Fmt.include(w.wants)
+		return w.sections
 	end
+	if Store.reuse(reader or "item", slot, Store.RANK.item, w) then
+		Store.wake()
+		return
+	end
+	local unchanged, made, wants, since = inputs(id), nil, { items = {}, spells = {}, quests = {}, npcs = {} }, Fmt.arrivalSeq()
+	local function valid() return Fmt.current(wants, since) and unchanged(made) end
+	local function publish()
+		w.sections, w.valid, w.wants = made or {}, valid, wants
+		Store.dirty("list")
+	end
+	local job = Store.want(reader or "item", slot, Store.RANK.item, function()
+		since = Fmt.arrivalSeq()
+		local sections = Item.itemWaySections(id, Store.pace)
+		sections.by = Item.waySources(sections)
+		made = sections
+		return publish
+	end, w, nil, valid)
+	job.wants = wants
+	job.onError = publish
+	Store.wake()
 end
 Store.registerLoader("ways", { words = "Finding where it comes from",
 	forPlace = function(ent) return itemOf(ent.place) ~= nil end,
@@ -342,49 +338,41 @@ function Item.itemWaySections(id, pace)
 		table.sort(rows, byDistance)
 		out[#out + 1] = { part = way or "teachers", label = label, right = tostring(#rows), rows = rows, way = way }
 	end
-	local sells, drops, teaches, ways = {}, {}, {}, {}
-	local gave = { mine = {}, herb = {}, fish = {}, open = {}, drop = {} }
-	local D = Src.Loot()
+	local sells, teaches, ways = {}, {}, {}
 	local thingRow = P.thingRows(pace)
-	-- the local entries that ever named it (FX.forItem) and the creatures whose loot holds it (Loot's givers)
-	for _, e in ipairs(Store.itemSources(id)) do
-		local function row(right, n)
-			local it = thingRow(e.npc and { npc = e.npc } or { object = e.object }, right)
-			it.src, it.n, it.cost = keyOf(e), n, right
-			return it
-		end
-		for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
-			if w.item == id then sells[#sells + 1] = row(price(w)) break end
-		end
-		for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
-			if w.item == id then teaches[#teaches + 1] = row(nil) break end
-		end
-		if e.gave and e.gave[id] then
-			local list = gave[e.npc and "drop" or e.fish and "fish" or GATHER_WAY[e.gather or 0] or "open"]
-			list[#list + 1] = row(("%d in all"):format(e.gave[id]), e.gave[id])
-		end
-	end
-	for _, npc in ipairs(D and D.Givers and D.Givers(id) or {}) do
-		for _, sample in ipairs(D.LootSamples(id, npc)) do
-			if not sample.map and sample.of and sample.of > 0 and sample.drops > 0 then
-				local kind = sample.type
-				local way = kind == "drop" and drops or ways[kind] or {}
-				if kind ~= "drop" then ways[kind] = way end
-				local right = join(" ", sample.group and "Group", ("%d of %d %s"):format(sample.drops, sample.of, sample.denominator))
-				local it = thingRow({ npc = npc }, right)
-				it.src, it.n, it.cost = "npc:" .. npc, sample.drops, right
-				way[#way + 1] = it
+	out.personal = Store.personalSources(id)
+	for _, r in ipairs(out.personal) do
+		if r.type == "vendor" and r.offer then
+			local cost = price(r.offer)
+			local row = thingRow(r, cost)
+			row.src, row.cost = "npc:" .. r.npc, cost
+			sells[#sells + 1] = row
+		elseif r.type == "trainer" and r.offer then
+			teaches[#teaches + 1] = thingRow(r)
+		elseif r.loot then
+			local right = r.of and join(" ", r.group and "Group", ("%d of %d %s"):format(r.drops, r.of, r.denominator))
+			local row, src
+			if r.container then
+				row, src = itemRow(r.container, right), "item:" .. r.container
+			elseif r.type == "fish" and r.map and r.map > 0 then
+				local name = zoneName(r.map)
+				row = {name=name, right=right or "", map=r.map, dest=WC.Row.Place(P.list("zone", r.map, name))}
+				src = "zone:" .. r.map
+			elseif r.npc or r.object and r.object > 0 then
+				row = thingRow(r, right)
+				src = r.npc and "npc:" .. r.npc or "object:" .. r.object
+			end
+			if row then
+				local list = ways[r.type] or {}
+				ways[r.type] = list
+				row.src, row.n, row.key = src, r.drops, "local:" .. src .. ":" .. (#list + 1)
+				list[#list + 1] = row
+				r.name = row.name
 			end
 		end
 	end
 	section("Sold by", sells, "sell")
-	section("Dropped by", drops, "drop")
 	for _, g in ipairs(P.GET) do if ways[g.way] then section(g.list, ways[g.way], g.way) end end
-	section("Mined from", gave.mine, "mine")
-	section("Herbs gathered from", gave.herb, "herb")
-	section("Fished from", gave.fish, "fish")
-	section("Comes from", gave.open, "open")
-	section("Gave", gave.drop, "drop")
 	section("Taught by", teaches, nil)
 	for _, s2 in ipairs(Item.claimItemSections(id, thingRow, pace)) do out[#out + 1] = s2 end
 	local present = {}
@@ -453,6 +441,33 @@ local function choiceWords(q, id)
 	if not mine or #others == 0 then return "" end
 	if #others == 1 then return ("your choice of this or %s"):format(itemName(others[1]) or C.Claims.ItemName(others[1]) or "another item") end
 	return ("one of %d choices"):format(#others + 1)
+end
+
+-- Use the journal export's UTC day even when the player is in a different time zone.
+local function onDay(at)
+	return at and " on " .. Recipe.dayOf(date("!%Y-%m-%d", at)) or ""
+end
+local function personalNotes(ways, brief)
+	local notes, seen = {}, {}
+	for _, r in ipairs(ways and ways.personal or {}) do
+		local kind = r.loot and "loot" or r.type
+		local words
+		if kind == "loot" then
+			words = r.type == "fish" and "You fished one" or "You looted one"
+			if r.type == "fish" and r.object and r.object > 0 then
+				words = words .. " from fishing object " .. r.object
+			elseif r.name then words = words .. (r.type == "fish" and " in " or " from ") .. r.name end
+		elseif kind == "made" then words = "You made one"
+		elseif kind == "opened" then words = "You opened one"
+		elseif kind == "variant" then words = "You looted a variant of it"
+		elseif kind == "vendor" then words = "You saw " .. (npcName(r.npc) or "vendor " .. r.npc) .. " selling it"
+		elseif kind == "reward" then words = "You were offered it as a reward from " .. questName(r.quest) end
+		if words and not seen[brief and kind or words] then
+			seen[brief and kind or words] = true
+			notes[#notes + 1] = words .. onDay(r.at) .. "."
+		end
+	end
+	return notes
 end
 
 -- Get it: one row per way, most direct first, each a door to what does it (the shop, the seller's
@@ -532,7 +547,10 @@ function Item.getItSection(id, waySections, held)
 	local sources = 0
 	for _, r in ipairs(rows) do if not r.note then sources = sources + 1 end end
 	-- the foot: what no record answers, once (never claim a definitive negative while local records are pending)
-	if #rows == 0 then
+	local personal = personalNotes(waySections, true)
+	if sources == 0 and Src.Listed(id) then
+		notes[#notes + 1] = "Seen at the auction house."
+	elseif #rows == 0 and #personal == 0 then
 		if localPending then
 			rows[1] = { key = "get:checking", note = Recipe.CHECKING, pending = true }
 			return sec
@@ -548,11 +566,10 @@ function Item.getItSection(id, waySections, held)
 			notes[#notes + 1] = listedOnly and ("The game lists a %s recipe; nobody has been seen making it."):format(listedOnly)
 				or "The game describes this item, but nobody has been seen with one, and nothing known drops, sells, rewards or makes it."
 		end
-	elseif sources == 0 and not localPending then
+	elseif sources == 0 and #personal == 0 and not localPending then
 		notes[#notes + 1] = "Where it comes from: not known."
 	end
-	-- the player's own loot: history, not directions, so a line of its own
-	if f.looted and f.looted ~= true then notes[#notes + 1] = ("You looted one on %s."):format(Recipe.dayOf(f.looted)) end
+	for _, words in ipairs(personal) do notes[#notes + 1] = words end
 	for i, words in ipairs(notes) do rows[#rows + 1] = { key = "get:note:" .. i, note = words } end
 	if localPending then rows[#rows + 1] = { key = "get:local", note = Item.CHECKING_LOCAL, pending = "journal" } end
 	return sec
@@ -613,8 +630,8 @@ function Item.recipePeek(spell)
 	-- Learn: "You know this" first (an alt may still want the source), then the first way, its place,
 	-- its cost at the right
 	do
-		local mine, other = knownBy(spell)
-		if mine then fact("Learn", "You know this") end
+		local known = FX.knownBy(spell)
+		if known == "you" then fact("Learn", "You know this") end
 		local teachers = Recipe.teachersOf(spell)
 		local patterns = p.RecipePatterns and p.RecipePatterns[spell]
 		if #teachers > 0 then
@@ -627,8 +644,8 @@ function Item.recipePeek(spell)
 			local s = Recipe.itemSellers(item, true)[1]
 			if s then fact("Learn", s.place and ("%s, %s"):format(s.name, s.place) or s.name, s.cost, true)
 			else fact("Learn", "seller not known", nil, true) end
-		elseif not mine then
-			fact("Learn", other and "Another of your characters knows this" or (C.Ready() and Recipe.LEARN_NONE or Fmt.PENDING))
+		elseif known ~= "you" then
+			fact("Learn", known and "Another of your characters knows this" or (C.Ready() and Recipe.LEARN_NONE or Fmt.PENDING))
 		end
 	end
 	-- the materials, count as Blizzard's reagent slots give it, and what all of each costs now
@@ -645,31 +662,29 @@ function Item.recipePeek(spell)
 	return out
 end
 -- How we know: the item page's last section, a door to its facts' sources (the level Item.howSections)
-function Item.howDoorSection(id, ref)
+function Item.howDoorSection(id, ways)
 	local f = Recipe.itemFacts(id)
 	local from, have = {}, {}
 	local function add(words) if not have[words] then have[words], from[#from + 1] = true, words end end
 	for _, fact in ipairs(f.types or {}) do
 		if fact.key:match("^observed:eglink%-") then add("other players' records")
-		elseif fact.key == "observed:ah" then add("the auction house")
 		elseif fact.key == "defined:eglink-quest" then add("EG Link quest data")
-		elseif fact.key:match("^defined:") then add("the game's own data")
-		else add("your play") end
+		else add("the game's own data") end
 	end
 	local ci = C.Claims.Item(id)
 	if ci and (#ci.dropped > 0 or #ci.skinned > 0) then add("Drop Tables' counts") end
-	if ref then add(C.Claims.REFERENCE) end
+	if Src.Listed(id) then add("auction house scans") end
+	if ways and ways.personal and #ways.personal > 0 then add("your journal") end
+	if ways and ways.reference then add(C.Claims.REFERENCE) end
 	local words = "Where these facts come from"
 	if #from == 1 then words = "From " .. from[1]
 	elseif #from > 1 then words = ("From %s and %s"):format(table.concat(from, ", ", 1, #from - 1), from[#from]) end
 	return { part = "how-we-know", label = "How we know", right = "", rows = { { key = "how", kind = "door", name = words, right = "", icon = NOTE_ICON, dest = WC.Row.Place(P.thing("known:" .. id)) } } }
 end
--- one evidence fact as a plain sentence: names for IDs, a day for a date, the source in brackets,
--- plainly (no build or file talk on a page: the player, 2026-12-11)
+-- one evidence fact as a plain sentence: names for IDs, the source in brackets, plainly (no build
+-- or file talk on a page: the player, 2026-12-11)
 local function factSentence(line, id)
-	local d = Recipe.dayOf(line:match("(%d+%-%d+%-%d+)$")) or "date not known"
 	local function eg(words) return ("%s (EG Link)."):format(words) end
-	if line:find("^Auction listing") then return ("Listed at the auction house, %s."):format(d) end
 	if line:find("^Recorded in loot %(EG Link") then return eg("Other players looted it") end
 	if line:find("^Listed by a vendor %(EG Link") then
 		local ci, who = C.Claims.Item(id), {}
@@ -680,15 +695,8 @@ local function factSentence(line, id)
 		return eg(("Other players saw %s selling it"):format(#who > 0 and table.concat(who, ", ") or "a vendor"))
 	end
 	if line:find("^Used by a player") then return eg("Other players used one") end
-	local npc = line:match("^Listed by vendor (%d+)")
-	if npc then return ("You saw %s selling it, %s."):format(npcName(tonumber(npc)) or "a vendor", d) end
-	if line:find("^Recorded in loot %d") then return ("You looted one, %s."):format(d) end
-	if line:find("^Loot variant seen") then return ("You looted a variant of it, %s."):format(d) end
-	if line:find("^Crafted") then return ("You made one, %s."):format(d) end
-	local q = line:match("^Reward offered by quest (%d+)")
-	if q then return ("You were offered it as the reward of %s, %s."):format(questName(tonumber(q)), d) end
-	q = line:match("^Listed in quest (%d+) reward data")
-	if q then return ("The game lists it as a reward of %s; nobody has been seen given it."):format(questName(tonumber(q))) end
+	local q = line:match("^EG Link quest cache lists a reward for quest (%d+)")
+	if q then return eg(("The game lists it as a reward of %s"):format(questName(tonumber(q)))) end
 	local spells = line:match("^Recipe in client data: ([%d, ]+)")
 	if spells then
 		local named, recipes = {}, Src.Professions().Recipes
@@ -710,15 +718,21 @@ function Item.howSections(id)
 	local rows = {}
 	P.referenceSource(rows, made and made.reference)
 	for i, line in ipairs(f.lines) do rows[#rows + 1] = { key = "how:" .. i, note = factSentence(line, id) } end
-	if not f.loaded then
-		rows[#rows + 1] = { key = "how:none", note = "The evidence pack is not loaded." }
-	elseif #f.lines == 0 and not localPending then
-		rows[#rows + 1] = { key = "how:none", note = "No record of this item: no sighting, no listing, no loot." }
-	end
 	local when = tostring(f.batch or ""):match("^%S+ / (%d+%-%d+%-%d+)")
-	if when then
+	if when and #f.lines > 0 then
 		local at = tostring(f.batch):match("(%d+:%d+)$")
 		rows[#rows + 1] = { key = "how:batch", note = ("These facts were gathered on %s%s."):format(Recipe.dayOf(when), at and (" at " .. at) or "") }
+	end
+	Src.Listed(id, function(house, at)
+		rows[#rows + 1] = { key = "how:house:" .. house, note = "Listed at the " .. house .. " auction house" .. onDay(at) .. "." }
+	end)
+	for i, words in ipairs(personalNotes(made)) do
+		rows[#rows + 1] = { key = "how:journal:" .. i, note = words }
+	end
+	if not f.loaded then
+		rows[#rows + 1] = { key = "how:none", note = "The evidence pack is not loaded." }
+	elseif #rows == 0 and not localPending then
+		rows[1] = { key = "how:none", note = "No record of this item: no sighting, no listing, no loot." }
 	end
 	if not made then
 		rows[#rows + 1] = { key = "how:checking", note = Recipe.CHECKING, pending = true }
@@ -891,11 +905,9 @@ function Item.claimItemSections(id, thingRow, pace)
 	if next(counted) then out[#out + 1] = { part = "source", label = "Source" .. DT, right = "", rows = Loot.dropSourceRows({ beta = beta, corpses = corpses }, "cidt"), way = "how" } end
 	return out
 end
--- Search shows the acquisition method when known. Attribution lives on the item page.
+-- Keep the name that matched and determined rank. ITEM_ARRIVED updates the index.
 function Item.itemHit(it)
-	local full = itemRow(it.item, "")
-	it.icon = full.icon
-	if full.name ~= "An item the game has not sent yet" then it.name = full.name end
+	it.icon = Fmt.itemIcon(it.item) or Fmt.NO_ICON
 	local way, unseen = Recipe.itemWayShort(it.item)
 	it.right, it.unseen = way == C.Claims.REFERENCE and "Item" or way, unseen
 end

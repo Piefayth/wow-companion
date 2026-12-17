@@ -6,13 +6,15 @@ use crate::{compendium, turn::{draft, panel}};
 pub(crate) const SERVER: &str = "wow_companion";
 pub(crate) use dev::SERVER as DEV_SERVER;
 pub(crate) mod dev;
+mod item_info;
 mod live;
+mod market_gear;
 mod python;
 mod screenshot;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Tool {
-    Draft(draft::Kind), Lookup, Search, Item, Harvest, Recipe, Combat, Market, Economy, Journal,
+    Draft(draft::Kind), Lookup, Search, Item, Harvest, Recipe, Combat, Market, MarketGear, Economy, Journal,
     Game, Nav, Errand, Cvar, Pickup, Screenshot,
 }
 
@@ -26,6 +28,7 @@ const TOOLS: &[(&str, Tool)] = &[
     ("recipe_lookup", Tool::Recipe),
     ("creature_combat", Tool::Combat),
     ("market_query", Tool::Market),
+    ("market_gear", Tool::MarketGear),
     ("economy_plan", Tool::Economy),
     ("journal_query", Tool::Journal),
     ("game_read", Tool::Game),
@@ -60,7 +63,9 @@ fn definition(&(name, tool): &(&str, Tool)) -> Value {
         Tool::Search => ("Find quests, NPCs, objects and items by name in the bundled Compendium.",
             json!({"type":"object","additionalProperties":false,"required":["query"],
                 "properties":{"query":{"type":"string","minLength":1},"kind":kind(),"limit":{"type":"integer","minimum":1,"maximum":40,"default":15}}})),
+        Tool::Item => item_info::definition(),
         Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::definition(tool),
+        Tool::MarketGear => market_gear::definition(),
         Tool::Screenshot => screenshot::definition(),
         _ => python::definition(tool),
     };
@@ -68,7 +73,8 @@ fn definition(&(name, tool): &(&str, Tool)) -> Value {
         Tool::Draft(draft::Panel) => "Draft panel", Tool::Draft(draft::Chat) => "Draft chat",
         Tool::Lookup => "Look up records", Tool::Search => "Search Compendium",
         Tool::Item => "Inspect items", Tool::Harvest => "Read observations", Tool::Recipe => "Find recipes",
-        Tool::Combat => "Read combat records", Tool::Market => "Query market", Tool::Economy => "Plan economy",
+        Tool::Combat => "Read combat records", Tool::Market => "Query market", Tool::MarketGear => "List AH gear by slot",
+        Tool::Economy => "Plan economy",
         Tool::Journal => "Manage journal", Tool::Game => "Read live game", Tool::Nav => "Navigate",
         Tool::Errand => "Manage errands", Tool::Cvar => "Inspect or set CVars",
         Tool::Pickup => "Pick up follow-ups", Tool::Screenshot => "Capture WoW screenshot",
@@ -112,7 +118,9 @@ impl Tool {
             Tool::Screenshot => screenshot::prepare(args),
             Tool::Lookup => Ok(Box::new(compendium::lookup(args, LIMIT)?)),
             Tool::Search => Ok(Box::new(compendium::search(args)?)),
+            Tool::Item => item_info::prepare(args),
             Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::prepare(self, args),
+            Tool::MarketGear => market_gear::prepare(args),
             _ => python::prepare(self, args),
         }
     }
@@ -177,16 +185,17 @@ fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
             }
             Ok(Box::new(move || {
                 let store = draft::panel_target(conversation.as_deref())?;
+                let source = store.explicit();
                 if clear {
-                    store.replace(None)?;
+                    store.replace(source, None)?;
                     return Ok("Panel cleared".into())
                 }
                 if let Some(ops) = patch {
-                    store.patch(args, ops)?;
+                    store.patch(source, args, ops)?;
                 } else if replace {
-                    store.replace(Some(Value::Object(args)))?;
+                    store.replace(source, Some(Value::Object(args)))?;
                 } else {
-                    store.add(args)?;
+                    store.add(source, args)?;
                 }
                 Ok("Panel updated".into())
             }))

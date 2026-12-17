@@ -476,7 +476,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (37)
+## Tools (34)
 
 - tools/agent_usage.py
 - tools/auction_catalogue.py
@@ -494,14 +494,11 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/farm.py
 - tools/feedback.py
 - tools/game.py
-- tools/gamedata.py
 - tools/guard.py
 - tools/harvest.py
 - tools/harvest_upload.py
 - tools/inputs.py
 - tools/item_availability.py
-- tools/itemdb.py
-- tools/items.py
 - tools/journal.py
 - tools/luarules_control.lua
 - tools/market.py
@@ -516,7 +513,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (173)
+## Source (193)
 
 - Cargo.lock
 - Cargo.toml
@@ -553,9 +550,14 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/Cargo.toml
 - crates/wc-dev/bootstrap.ps1
 - crates/wc-dev/bootstrap.rs
+- crates/wc-dev/examples/line_hook.rs
 - crates/wc-dev/src/addons.rs
 - crates/wc-dev/src/bindings.rs
 - crates/wc-dev/src/contain.rs
+- crates/wc-dev/src/coverage.rs
+- crates/wc-dev/src/coverage/bytecode.rs
+- crates/wc-dev/src/coverage/probes.rs
+- crates/wc-dev/src/coverage/report.rs
 - crates/wc-dev/src/globals.rs
 - crates/wc-dev/src/graph.rs
 - crates/wc-dev/src/impact.rs
@@ -565,6 +567,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/main.rs
 - crates/wc-dev/src/memo.rs
 - crates/wc-dev/src/python.rs
+- crates/wc-dev/src/queue.rs
 - crates/wc-dev/src/rules.rs
 - crates/wc-dev/src/rust.rs
 - crates/wc-dev/src/seams.rs
@@ -575,6 +578,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/verify/suites.rs
 - crates/wc-dev/src/verify/tests.rs
 - crates/wc-dev/tests/cli.rs
+- crates/wc-dev/tests/common/mod.rs
 - crates/wc-dev/tests/shipping.rs
 - crates/wowsim-core/Cargo.lock
 - crates/wowsim-core/Cargo.toml
@@ -583,6 +587,10 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/api.rs
 - crates/wowsim-core/src/art.lua
 - crates/wowsim-core/src/assets.rs
+- crates/wowsim-core/src/bin/archive/fold.lua
+- crates/wowsim-core/src/bin/archive/mod.rs
+- crates/wowsim-core/src/bin/archive/same.lua
+- crates/wowsim-core/src/bin/archive/verify.lua
 - crates/wowsim-core/src/bin/wowsim.rs
 - crates/wowsim-core/src/boot.rs
 - crates/wowsim-core/src/cbor.lua
@@ -630,6 +638,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/bells.rs
 - src/cells.rs
 - src/channel.rs
+- src/channel_harness.rs
 - src/combatlog.rs
 - src/commands.rs
 - src/companion.rs
@@ -649,6 +658,12 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/hook.rs
 - src/inbox.rs
 - src/install.rs
+- src/items.rs
+- src/items/cache.rs
+- src/items/casc.rs
+- src/items/dbd.rs
+- src/items/gamedata.rs
+- src/items/probe.rs
 - src/jobs.rs
 - src/ledger.rs
 - src/lifecycle.rs
@@ -657,12 +672,14 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/market.rs
 - src/mcp.rs
 - src/mcp/dev.rs
+- src/mcp/item_info.rs
 - src/mcp/live.rs
 - src/mcp/live/bags.lua
 - src/mcp/live/place.lua
 - src/mcp/live/reply.lua
 - src/mcp/live/schema.rs
 - src/mcp/live/tests.rs
+- src/mcp/market_gear.rs
 - src/mcp/python.rs
 - src/mcp/screenshot.rs
 - src/message.rs
