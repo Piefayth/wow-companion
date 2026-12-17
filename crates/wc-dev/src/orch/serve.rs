@@ -368,6 +368,23 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
             stop_task(&ctx.store()?, &id)?;
             write_json_ok(&mut stream, r#"{"ok":true}"#)
         }
+        ("POST", p) if p.starts_with("/api/priority/") => {
+            let id = percent_decode(&p["/api/priority/".len()..]);
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let priority = v.get("priority").and_then(|s| s.as_str()).unwrap_or("").trim();
+            if !matches!(priority, "P0" | "P1" | "P2") {
+                return write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    br#"{"error":"priority must be P0, P1, or P2"}"#,
+                );
+            }
+            match set_priority(&ctx.store()?, &id, priority) {
+                Ok(()) => write_json_ok(&mut stream, &serde_json::json!({ "ok": true, "priority": priority }).to_string()),
+                Err(_) => write_response(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#),
+            }
+        }
         ("POST", "/api/enqueue") => {
             let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
             let title = v.get("title").and_then(|s| s.as_str()).unwrap_or("").trim();
@@ -473,6 +490,17 @@ pub fn approve_task(store: &Store, id: &str, answer: Option<&str>) -> Result<()>
         None => "Approved & re-queued".into(),
     };
     store.append_feed(id, "info", msg)?;
+    Ok(())
+}
+
+pub fn set_priority(store: &Store, id: &str, priority: &str) -> Result<()> {
+    let mut prev = String::new();
+    store.update_task(id, |t| {
+        prev = std::mem::replace(&mut t.priority, priority.to_string());
+    })?;
+    if prev != priority {
+        let _ = store.append_feed(id, "info", format!("Priority {prev} → {priority} from board"));
+    }
     Ok(())
 }
 
@@ -775,6 +803,45 @@ mod tests {
         assert!(t.decision_prompt.is_none());
         assert_eq!(t.decision_answer.as_deref(), Some("No fallback, delete it"));
         assert_eq!(store.load_decisions()?.decision.len(), 1);
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn post_priority_updates_task_and_validates_values() -> anyhow::Result<()> {
+        let base = std::env::temp_dir().join(format!("wc-orch-prio-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let store = Store::open(Some(base.join("orch")), Some(base.join("pool")))?;
+        let id = enqueue_task(&store, "Test priority card", "P2", None)?;
+        let ctx = Arc::new(ServerCtx {
+            orch_dir: base.join("orch"),
+            pool_dir: base.join("pool"),
+            repo_root: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            auth_hash: None,
+            fixture: None,
+        });
+
+        let bad_body = r#"{"priority":"P0-PRE"}"#;
+        let bad_req = format!(
+            "POST /api/priority/{id} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{bad_body}",
+            bad_body.len()
+        );
+        let bad = http_get(Arc::clone(&ctx), &bad_req);
+        assert!(bad.starts_with("HTTP/1.1 400 Bad Request"), "{bad}");
+
+        let ok_body = r#"{"priority":"P0"}"#;
+        let ok_req = format!(
+            "POST /api/priority/{id} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{ok_body}",
+            ok_body.len()
+        );
+        let ok = http_get(Arc::clone(&ctx), &ok_req);
+        assert!(ok.starts_with("HTTP/1.1 200 OK"), "{ok}");
+
+        let q = store.load_queue()?;
+        let t = q.tasks.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(t.priority, "P0");
+        let feed = store.read_feed(&id, 5);
+        assert!(feed.iter().any(|ev| ev.msg == "Priority P2 → P0 from board"));
         let _ = fs::remove_dir_all(&base);
         Ok(())
     }
