@@ -1846,12 +1846,16 @@ def main() -> None:
     fixture = run_fixture_suite()
     t1 = time.perf_counter()
     expected = None if record else json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
-    # The fixture's answers are judged before the packs' work, so a change that is both wrong
-    # and costlier is named by what it got wrong.
-    diffs = [] if record else _diff(expected["fixture"], fixture, "$.fixture")
-    assert not diffs, f"Compendium characterization diverged ({len(diffs)} diffs):\n" + "\n".join(diffs[:40])
-    packs, _, gc_diffs = work_budget.compare_to_base(
-        "compendium_nearest", run_real_packs_suite, lambda result: result[1], fixture=work_fixture())
+    try:
+        packs, _, gc_diffs = work_budget.compare_to_base(
+            "compendium_nearest", run_real_packs_suite, lambda result: result[1], fixture=work_fixture())
+    except AssertionError as regression:
+        # A change both wrong and costlier is named by what it got wrong in the fixture too.
+        diffs = [] if record else _diff(expected["fixture"], fixture, "$.fixture")
+        if not diffs:
+            raise
+        raise AssertionError(f"Compendium characterization diverged ({len(diffs)} diffs):\n"
+                             + "\n".join(diffs[:40]) + f"\n{regression}") from None
     assert not gc_diffs, "Agent queries diverged after GC:\n" + "\n".join(gc_diffs[:20])
     t2 = time.perf_counter()
 
