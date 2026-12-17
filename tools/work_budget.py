@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -106,7 +105,7 @@ def working_files():
     names = subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "addon"],
         cwd=ROOT)
-    for name in names.split(b"\0"):
+    for name in names.split(b"\0")[:-1]:
         path = ROOT / os.fsdecode(name)
         if path.is_symlink():
             raise ValueError(f"addon must contain regular files: {path}")
@@ -116,13 +115,13 @@ def working_files():
 
 @contextmanager
 def working_addon():
-    """Stage only Git inputs, including edits, deletions and new public files."""
+    """Readers only. These hard links share the checkout's live file contents."""
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
         for path in working_files():
             dest = Path(tmp) / path.relative_to(ROOT)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, dest)
+            dest.hardlink_to(path)
         yield Path(tmp) / "addon"
 
 
