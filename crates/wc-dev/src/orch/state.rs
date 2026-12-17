@@ -217,7 +217,13 @@ pub struct SlotState {
     pub verify_done: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_total: Option<u32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waiting_verify: bool,
     pub last_line: String,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 impl SlotState {
@@ -564,6 +570,7 @@ impl Store {
                             ci_round: 0,
                             verify_done: None,
                             verify_total: None,
+                            waiting_verify: false,
                             last_line: "Idle".into(),
                         };
                     }
@@ -721,6 +728,45 @@ impl Store {
             }
             Err(_) => true,
         }
+    }
+
+    /// Priority-aware verify permit budget shared by `worker.rs` and `merge_queue.rs`:
+    /// - Yields (`Err(reason)`) if any strictly higher-priority live slot or waiting merge batch
+    ///   is waiting for a verify permit (so P1/P2 can never jump ahead of a waiting P0).
+    /// - While `p0_lock_active` and `max_verify > 1`, caps P1/P2 to `max_verify - 1` permits so
+    ///   one verify permit always stays reserved as a zero-wait P0 express lane.
+    pub fn verify_slot_budget(&self, my_rank: u8) -> Result<std::result::Result<(usize, usize), String>> {
+        let q = self.load_queue()?;
+        let rt = self.load_runtime()?;
+        let max_verify = q.policy.max_verify.max(1);
+        let p0_lock = p0_lock_active(&q);
+
+        let rank_of = |tid: &str| -> u8 {
+            q.tasks
+                .iter()
+                .find(|t| t.id == tid)
+                .map(Task::priority_rank)
+                .unwrap_or(4)
+        };
+
+        let higher_slot_waiting = rt.slots.values().any(|st| {
+            st.waiting_verify
+                && st.is_alive()
+                && st.task_id.as_deref().is_some_and(|tid| rank_of(tid) < my_rank)
+        });
+        let higher_merge_waiting = rt.merge_progress.as_ref().is_some_and(|mp| {
+            mp.stage == "waiting" && mp.tasks.iter().any(|tid| rank_of(tid) < my_rank)
+        });
+        if higher_slot_waiting || higher_merge_waiting {
+            return Ok(Err("Yielding verify slot to higher-priority P0".into()));
+        }
+
+        let effective_limit = if my_rank > 1 && p0_lock && max_verify > 1 {
+            max_verify - 1
+        } else {
+            max_verify
+        };
+        Ok(Ok((effective_limit, max_verify)))
     }
 
     /// Non-blocking file-locked semaphore for heavy `VERIFY` runs (`0..limit`).
@@ -1330,6 +1376,7 @@ mod tests {
                 ci_round: 0,
                 verify_done: None,
                 verify_total: None,
+                waiting_verify: false,
                 last_line: "verify".into(),
             },
         );
@@ -1399,6 +1446,7 @@ mod tests {
                 ci_round: 0,
                 verify_done: None,
                 verify_total: None,
+                waiting_verify: false,
                 last_line: "Waiting for verify slot".into(),
             },
         );
@@ -1466,6 +1514,65 @@ mod tests {
                 "merge", "merge_retry", "impl", "verify", "review", "ready", "merge", "merged"
             ]
         );
+    }
+
+    #[test]
+    fn verify_slot_budget_gives_p0_express_lane_and_makes_p1_yield_to_waiting_p0() {
+        use super::{SlotState, Store};
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-vbudget-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+        let q = QueueFile {
+            policy: Policy {
+                max_verify: 2,
+                ..Policy::default()
+            },
+            tasks: vec![
+                mk("p0-a", "P0", "verifying", &[], None),
+                mk("p1-a", "P1", "verifying", &[], None),
+            ],
+        };
+        store.save_queue(&q).unwrap();
+
+        // With open P0 and nobody waiting yet: P0 gets 2/2 permits; P1 capped to 1/2 (P0 express lane).
+        assert_eq!(store.verify_slot_budget(1).unwrap(), Ok((2, 2)));
+        assert_eq!(store.verify_slot_budget(2).unwrap(), Ok((1, 2)));
+
+        // When P0 is actively waiting for a verify slot, P1 must yield completely.
+        store
+            .mutate_runtime(|rt| {
+                rt.slots.insert(
+                    "slot-1".into(),
+                    SlotState {
+                        slot: "slot-1".into(),
+                        task_id: Some("p0-a".into()),
+                        branch: Some("orch/p0-a".into()),
+                        phase: "VERIFY".into(),
+                        worker: Some("astra".into()),
+                        pid: None,
+                        owner_pid: Some(std::process::id()),
+                        started_at: 100,
+                        last_activity: 100,
+                        turns: 1,
+                        tokens: 0,
+                        ci_round: 0,
+                        verify_done: None,
+                        verify_total: None,
+                        waiting_verify: true,
+                        last_line: "Waiting".into(),
+                    },
+                );
+            })
+            .unwrap();
+        assert_eq!(store.verify_slot_budget(1).unwrap(), Ok((2, 2)));
+        assert!(store.verify_slot_budget(2).unwrap().is_err());
+
+        // Once all P0s are done, P1 gets full 2/2 verify concurrency.
+        store.update_task("p0-a", |t| t.status = "done".into()).unwrap();
+        store.mutate_runtime(|rt| rt.slots.clear()).unwrap();
+        assert_eq!(store.verify_slot_budget(2).unwrap(), Ok((2, 2)));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 
