@@ -40,17 +40,21 @@ unsafe extern "C-unwind" fn read(l: *mut lua_State) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn install(l: *mut lua_State) -> i32 {
     unsafe {
-        let previous = lua_gethook(l);
-        if !previous.is_some_and(|f| std::ptr::fn_addr_eq(f, count as lua_Hook)) {
-            lua_pushlightuserdata(l, count as *mut _);
-            let clock = lua_newuserdata(l, size_of::<Clock>()).cast::<Clock>();
-            let period = lua_gethookcount(l) as u64;
-            clock.write(Clock { ticks: 0, period, previous });
-            lua_rawset(l, LUA_REGISTRYINDEX);
-            lua_sethook(l, Some(count), lua_gethookmask(l) | LUA_MASKCOUNT, 1);
-        }
         lua_pushlightuserdata(l, count as *mut _);
         lua_rawget(l, LUA_REGISTRYINDEX);
+        if lua_isnil(l, -1) != 0 {
+            lua_pop(l, 1);
+            let clock = lua_newuserdata(l, size_of::<Clock>()).cast::<Clock>();
+            clock.write(Clock {
+                ticks: 0,
+                period: lua_gethookcount(l) as u64,
+                previous: lua_gethook(l),
+            });
+            lua_pushlightuserdata(l, count as *mut _);
+            lua_pushvalue(l, -2);
+            lua_rawset(l, LUA_REGISTRYINDEX);
+        }
+        lua_sethook(l, Some(count), lua_gethookmask(l) | LUA_MASKCOUNT, 1);
         lua_pushcclosure(l, read, 1);
     }
     1

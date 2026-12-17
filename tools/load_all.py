@@ -45,6 +45,7 @@ import work_budget  # noqa: E402
 
 # Preserve the original 3 s per-call hang guard at the gate's frozen Lua 5.1 rate.
 WATCHDOG = 3 * 1000 * work_budget.INSTR_PER_MS
+SAMPLE_INTERVAL = 20000
 # the Lua heap it may hold, MB: past it the run stops (a runaway once took the PC's memory, and the game's with it)
 HEAP_LIMIT_MB = 2500
 # where --keep keeps an addon's saves between runs (this checkout's, never the game's)
@@ -518,8 +519,6 @@ local function errfn(e)
 	if #FIRSTERR[who] < 3 then FIRSTERR[who][#FIRSTERR[who] + 1] = tostring(e) end
 end
 ERRORS = errfn
--- a call stopped once it ran past the watchdog: its stack said
--- Track instruction ticks and stack samples from the longest call to each handler.
 PROFILE, LONGEST = {}, {}
 PEAK_HANDLER, PEAK_EVENT = 0, 0
 local CALL = {}
@@ -527,7 +526,7 @@ local function place(level)
 	local at = debug.getinfo(level, "Sl")
 	return at and ((at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline))
 end
-debug.sethook(function()
+local function poll()
 	if COUNTING then
 		local key = place(3)
 		if key then
@@ -553,7 +552,7 @@ debug.sethook(function()
 		end
 		error("WATCHDOG: " .. WATCH.what, 2)
 	end
-end, "", 20000)  -- stack sampling interval, independent of measured spans
+end
 function RUN(what, who, fn, ...)
 	local outer, caller, samples = WATCH, CURRENT, CALL
 	if type(fn) ~= "function" then errfn(what .. ": " .. tostring(fn)) return 0, false, 0 end
@@ -578,7 +577,12 @@ function RUN(what, who, fn, ...)
 	WATCH, CURRENT, CALL = outer, caller, samples
 	return ms, ok, ticks
 end
+return poll
 """
+
+
+def install_driver(lua):
+    work_budget.install_clock(lua, lua.execute(DRIVE), SAMPLE_INTERVAL)
 
 
 # What the session holds, asked through our own functions: what a file run a second time must leave as it
@@ -1017,8 +1021,7 @@ def reload(args, addons, who, account=None, chardir=None):
     g.HUNG, g.FIRSTERR, g.GREW, g.WORK, g.BGMS = (lua.table() for _ in range(5))
     lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in known}),
                                                             lua.table_from(blizzard_globals()))
-    lua.execute(DRIVE)
-    work_budget.install_clock(lua)
+    install_driver(lua)
     lua.execute(luagame.ENCODING)
     lua.execute("local raw = CPU_MS CPU_MS = function() return raw() - ENCODING_MS end")
     run = g.RUN

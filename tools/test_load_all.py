@@ -48,7 +48,27 @@ def dependencies(installed):
     print("Disabled header blocks the tile. Enabled header loads before it.")
 
 
+def coroutine_watchdog():
+    lua = luagame.runtime()
+    load_all.install_driver(lua)
+    lua.execute("""
+        WATCHDOG, HEAPLIMIT = ...
+        HUNG, FIRSTERR, FAULTS = {}, {}, function() return 0 end
+        local job = coroutine.create(function()
+            coroutine.yield()
+            for i = 1, WATCHDOG * 2 do end
+        end)
+        assert(coroutine.resume(job))
+        RUN("background", "test", function()
+            resumed, why = coroutine.resume(job)
+        end)
+        assert(resumed == false and why:find("WATCHDOG: background", 1, true), why)
+        assert(#HUNG == 1 and HUNG[1]:match("^background"))
+    """, load_all.SAMPLE_INTERVAL, load_all.HEAP_LIMIT_MB * 1024)
+
+
 def main():
+    coroutine_watchdog()
     root = Path(luagame.ROOT) / "addon"
     installed = load_all.tocs(root)
     dependencies(installed)

@@ -29,12 +29,29 @@ def _clock_module():
     return str(crate / "target" / "release" / "examples" / name)
 
 
-def install_clock(lua: Any) -> None:
+def install_clock(lua: Any, poll=None, interval=0) -> None:
     lua.execute("""
-        local module, per_ms = ...
-        WORK_INSTRUCTIONS = assert(package.loadlib(module, "install"))()
+        local module, per_ms, poll, interval = ...
+        local install = assert(package.loadlib(module, "install"))
+        local function attach()
+            if poll then debug.sethook(poll, "", interval) end
+            return install()
+        end
+        WORK_INSTRUCTIONS = attach()
+        -- Lua 5.1 inherits the native hook but stores the Lua callback per thread.
+        if poll then
+            for _, key in ipairs({"create", "wrap"}) do
+                local make = coroutine[key]
+                coroutine[key] = function(fn)
+                    return make(function(...)
+                        attach()
+                        return fn(...)
+                    end)
+                end
+            end
+        end
         function debugprofilestop() return WORK_INSTRUCTIONS() / per_ms end
-    """, _clock_module(), INSTR_PER_MS)
+    """, _clock_module(), INSTR_PER_MS, poll, interval)
 
 
 def git(*args: str) -> str:
