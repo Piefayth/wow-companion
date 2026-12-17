@@ -88,7 +88,8 @@ class TestBags(unittest.TestCase):
         self.lua.execute("bags.prompts[1]:SetWidth(140) bags:Prompt() checkFit(934)")
         before = self.lua.eval("bags:GetScale()")
         self.sim.enter_combat()
-        self.lua.execute("UIParent:SetSize(1280, 1080) bags.prompts[1]:SetWidth(70) bags:Prompt()")
+        # the game resizes its own screen, as secure code
+        self.lua.execute("SECURE_EXEC = true UIParent:SetSize(1280, 1080) SECURE_EXEC = false bags.prompts[1]:SetWidth(70) bags:Prompt()")
         self.sim.fire_event("DISPLAY_SIZE_CHANGED")
         self.assertEqual(self.lua.eval("bags:GetScale()"), before)
         self.assertEqual(self.lua.eval("bags:GetHeight()"), 934)

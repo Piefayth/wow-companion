@@ -160,6 +160,8 @@ local function watch(f, key, fn)
 	while at > 1 and ORDER[UPDATERS[at - 1]] > n do at = at - 1 end
 	table.insert(UPDATERS, at, f)
 end
+-- the engine's fight: LOCKDOWN, read by the combat model (crates/wowsim-core/src/security.lua)
+function InCombatLockdown() return LOCKDOWN == true end
 local Region = {}
 local function region(parent, kind, name, template)
 	local r = setmetatable({
@@ -765,7 +767,7 @@ local methods = {
 	SetTextureSliceMargins = function(s, l, t, r, b) s.sliceMargins = { l or 0, t or 0, r or 0, b or 0 } end,
 	GetTextureSliceMargins = function(s) local m = s.sliceMargins or { 0, 0, 0, 0 } return m[1], m[2], m[3], m[4] end,
 	SetEnabled = function(s, on) s.enabled = on and true or false end, IsEnabled = function(s) return s.enabled end,
-	Enable = function(s) s:SetEnabled(true) end, Disable = function(s) s:SetEnabled(false) end,
+
 	GetChecked = function(s) return s.checked == true end,
 	SetChecked = function(s, on) s.checked = not not on end,
 	SetPromptInputIconKey = function(s, idx, key) s.promptInputIconKey = key or idx end,
@@ -1610,6 +1612,10 @@ local inert = [[
 for k in inert:gmatch("%S+") do
 	if not methods[k] and Known(k) then methods[k] = function(_, ...) leak(k, ...) end end
 end
+-- Enable and Disable go through the methods table's SetEnabled (guarded by the combat model),
+-- never a SetEnabled field an addon set on its frame
+function methods.Enable(s) methods.SetEnabled(s, true) end
+function methods.Disable(s) methods.SetEnabled(s, false) end
 Region.__index = methods
 REGION_METHODS, REGION_META = methods, Region
 local SCROLLING_MSG_METHODS = setmetatable({

@@ -212,7 +212,6 @@ function issecurevariable(tbl, key)
 	end
 	return true, nil
 end
-function InCombatLockdown() return LOCKDOWN == true end
 function IsLoggedIn() return SIM_LOGGED_IN == true end
 function IsWindowFocused() return true end
 function GetPhysicalScreenSize() return UIParent._pw or 1280, UIParent._ph or 800 end
