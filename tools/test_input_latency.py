@@ -1,8 +1,13 @@
 """Compare each navigation input to the base addon under the same native simulator and probe."""
+import json
 import shutil
+import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
 from functools import partial
+from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -24,54 +29,72 @@ def reference(commit):
     return work_budget.reference("input_latency", commit, measure, files)
 
 
-def verdicts(sid, phase, head, before):
+def reviews():
+    """Only the orchestrator writes this ledger, shared across worktrees and merges."""
+    common = Path(work_budget.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    try:
+        lines = (common / "input-latency.jsonl").read_bytes().splitlines()
+    except FileNotFoundError:
+        return {}
+    return {(sid, phase, base, head): costs for sid, phase, base, head, costs in map(json.loads, lines)}
+
+
+def verdicts(sid, phase, head, before, accepted=None):
     if head["observe"] != before["observe"]:
         raise ValueError(f"{sid} {phase} observation intervals differ")
     if head["unsettled"] or before["unsettled"]:
         yield (f"unsettled: {sid} {phase} last change at frame {before['settle']} -> {head['settle']} "
                f"(limit {head['observe']} frames)")
         return
+    increases = {m: [before[m], head[m]] for m in il.METRICS if head[m] > before[m]}
+    reviewed = False
     if head["screen"] != before["screen"]:
         def describe(row):
             return f"screen={row['screen']} " + " ".join(f"{m}={row[m]}" for m in il.METRICS)
 
-        yield (f"behaviour change: {sid} {phase} requires a branch test proving the new screen correct\n"
-               f"  base {describe(before)}\n  head {describe(head)}")
-        return
-    for metric in il.METRICS:
-        if head[metric] > before[metric]:
-            yield f"slower: {sid} {phase} {metric} {before[metric]} -> {head[metric]}"
+        key = sid, phase, before["screen"], head["screen"]
+        reviewed = accepted is not None and accepted.get(key) == increases
+        if reviewed:
+            print(f"accepted behaviour change: {sid} {phase} {before['screen']} -> {head['screen']}")
+        else:
+            yield (f"behaviour change: {sid} {phase} requires a branch test and orchestrator review\n"
+                   f"  base {describe(before)}\n  head {describe(head)}\n"
+                   f"  review {json.dumps([*key, increases])}")
+    for metric, (old, new) in increases.items():
+        line = f"slower: {sid} {phase} {metric} {old} -> {new}"
+        if reviewed:
+            print(line)
+        else:
+            yield line
 
 
-def test_every_input():
+def test_every_input(addon):
     commit = work_budget.base()
     print("comparing inputs to", commit, flush=True)
     before = reference(commit)
-    with work_budget.working_addon() as addon:
-        head = measure(addon)
+    head = measure(addon)
+    accepted = reviews()
     failed = [v for sid in il.SCENARIOS for phase in ("cold", "warm")
-              for v in verdicts(sid, phase, head[sid][phase], before[sid][phase])]
+              for v in verdicts(sid, phase, head[sid][phase], before[sid][phase], accepted)]
     assert not failed, "\n".join(failed)
 
 
-def test_checkout_paths():
-    tree = work_budget.git("rev-parse", "HEAD:addon")
-    with work_budget.extract(tree) as addon:
-        cases = ("tab.r1.settings-chat", "list.down.counter-sell", "mouse.row.counter-front")
-        before = {sid: il.scenario(sid, addons=addon) for sid in cases}
-        other = addon.parent / "another checkout with a longer name"
-        other.mkdir()
-        moved = addon.rename(other / "addon")
-        # Move the executable too. Registry keys include addresses in its image.
-        binary = Path(shutil.copy(native.executable(), other))
-        with patch.object(native, "executable", return_value=binary):
-            for sid in cases:
-                assert il.scenario(sid, addons=moved) == before[sid], sid
+def test_checkout_paths(addon):
+    cases = ("tab.r1.settings-chat", "list.down.counter-sell", "mouse.row.counter-front")
+    before = {sid: il.scenario(sid, addon) for sid in cases}
+    other = addon.parent / "another checkout with a longer name"
+    other.mkdir()
+    moved = addon.rename(other / "addon")
+    # Move the executable too. Registry keys include addresses in its image.
+    binary = Path(shutil.copy(native.executable(), other))
+    with patch.object(native, "executable", return_value=binary):
+        for sid in cases:
+            assert il.scenario(sid, moved) == before[sid], sid
+    moved.rename(addon)
 
 
-def test_phase_clocks_and_random_stream():
-    with work_budget.working_addon() as addon:
-        sim = il.Sim(addon)
+def test_phase_clocks_and_random_stream(addon):
+    sim = il.Sim(addon)
     s = sim.s
     try:
         arm = """
@@ -123,9 +146,10 @@ def test_fixed_intervals():
     assert compare(spike, spread) == ["slower: case cold peak 110 -> 190"]
     changed = dict(spike, screen=2)
     for head, before in ((changed, spread), (spread, changed)):
-        message, = compare(head, before)
-        assert message.startswith("behaviour change: case cold") and "slower" not in message
-        for line, result in zip(message.splitlines()[1:], (before, head), strict=True):
+        message, *costs = compare(head, before)
+        assert message.startswith("behaviour change: case cold")
+        assert costs == (["slower: case cold peak 110 -> 190"] if head is changed else [])
+        for line, result in zip(message.splitlines()[1:3], (before, head), strict=True):
             assert line.split()[1:] == [f"{m}={result[m]}" for m in ("screen", *il.METRICS)]
     post = trace([110, 110, 10, 60, 10])
     assert compare(post, spread) == ["slower: case cold after 250 -> 300"]
@@ -158,12 +182,34 @@ def test_fixed_intervals():
         assert message.startswith("unsettled: case cold")
 
 
-def test_a_planted_slowdown_fails_the_gate():
-    with work_budget.working_addon() as addon:
-        check_slowdown(addon)
+def test_screen_review():
+    base = dict.fromkeys(il.METRICS, 0)
+    base.update(screen="old", observe=il.OBSERVE, unsettled=False)
+    head = dict(base, screen="new", press=1, api=1)
+    report, *costs = verdicts("case", "cold", head, base)
+    assert costs == ["slower: case cold press 0 -> 1", "slower: case cold api 0 -> 1"]
+    record = report.split("  review ")[1]
+    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp, patch.object(work_budget, "ROOT", Path(tmp)):
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+        ledger = Path(tmp, "input-latency.jsonl")
+        ledger.write_text(record)
+        assert not reviews()
+        ledger.rename(Path(tmp, ".git", ledger.name))
+        accepted = reviews()
+    with redirect_stdout(StringIO()) as log:
+        assert not list(verdicts("case", "cold", head, base, accepted))
+    assert log.getvalue().splitlines()[1:] == costs
+    for sid, phase, old, new in (
+        ("other", "cold", base, head), ("case", "warm", base, head),
+        ("case", "cold", dict(base, screen="other"), head),
+        ("case", "cold", base, dict(head, screen="other")),
+        ("case", "cold", base, dict(head, press=2)),
+    ):
+        assert list(verdicts(sid, phase, new, old, accepted)) == list(verdicts(sid, phase, new, old))
 
 
-def check_slowdown(addon):
+def test_a_planted_slowdown_fails_the_gate(addon):
     sid = "tab.r1.compendium-counter"
     mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
     sim = il.Sim(addon)
@@ -235,7 +281,7 @@ def planted(addon, *, mouse=False, paint=3, iterations=3000, **plan):
         sim.close()
 
 
-def test_planted_regressions():
+def test_planted_regressions(addon):
     iterations = 5000
     cases = {
         "clean": {},
@@ -258,7 +304,7 @@ def test_planted_regressions():
     for metric, location in (("press", dict(press=True)), ("after", dict(frame=4))):
         cases[metric + "_empty"] = dict(location, resume=True, iterations=0)
         cases[metric + "_full"] = dict(location, resume=True, iterations=iterations)
-    with work_budget.working_addon() as addon, ThreadPoolExecutor(guard.workers()) as pool:
+    with ThreadPoolExecutor(guard.workers()) as pool:
         results = dict(zip(cases, pool.map(lambda plan: planted(addon, **plan), cases.values())))
 
     def check(name, before, *required):
@@ -269,8 +315,9 @@ def test_planted_regressions():
             assert any(f"plant {metric} " in v for v in failures), (name, before, metric, failures)
 
     assert (results["clean"]["settle"], results["late"]["settle"]) == (3, 10)
-    message, = verdicts("paint", "cold", results["clean"], results["unpainted"])
+    message, *costs = verdicts("paint", "cold", results["clean"], results["unpainted"])
     assert message.startswith("behaviour change: paint cold")
+    assert any(line.startswith("slower: paint cold settle ") for line in costs)
     check("clean", "late")
     check("masked", "late", "after")
     check("small", "clean", "alloc")
@@ -300,8 +347,10 @@ if __name__ == "__main__":
     test_setup_only_settles_at_boundaries()
     test_full_bag_sell_and_broad_home_search()
     test_fixed_intervals()
-    test_phase_clocks_and_random_stream()
-    test_checkout_paths()
-    test_a_planted_slowdown_fails_the_gate()
-    test_planted_regressions()
-    test_every_input()
+    test_screen_review()
+    with work_budget.working_addon() as addon:
+        test_phase_clocks_and_random_stream(addon)
+        test_checkout_paths(addon)
+        test_a_planted_slowdown_fails_the_gate(addon)
+        test_planted_regressions(addon)
+        test_every_input(addon)

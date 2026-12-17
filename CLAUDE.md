@@ -363,20 +363,28 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
 **No input gets slower unseen**. `wc-dev verify` runs `tools/test_input_latency.py` on the
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
 probe measure the working addon and the addon at the merge base with the shared branch
-(its first parent when on that branch). Native and Lupa checks always measure the working
-addon. They reuse only base results in `target/work-budget/`, keyed by the Git addon tree,
-the current harness, fixtures and runtime binaries. The checksum binds a result to its inputs.
+(its first parent when on that branch). Native and Lupa checks stage tracked working files
+and non-ignored additions, including edits and excluding deletions. Only base results are
+cached in `target/work-budget/`. The checksum binds them to the Git addon tree, harness,
+fixtures and runtime files, including Python's loaded modules. Coverage bypasses this cache.
 
-Judge speed only when both runs settle on the same visible screen. If the settled screen
-fingerprints differ, the gate reports a behaviour change with both fingerprints and costs.
-The branch must carry a test proving the new screen correct. A change at or beyond the
-observation limit on either side leaves the comparison unsettled and fails the gate.
+The fingerprint covers the entire solved scene using the renderer's visibility and draw
+order, including masks and line endpoints. A change at or beyond the observation limit on
+either side fails the gate. A different settled screen requires a branch test proving the
+new screen correct. The gate prints both screens and costs and a JSON review record.
+After checking the test and each increase, only the orchestrator may append that JSON
+to `input-latency.jsonl` in `git rev-parse --path-format=absolute --git-common-dir`.
+Keep write access with the orchestrator. The gate only reads this file. Each line records
+`[scenario, phase, base fingerprint, head fingerprint, {metric: [before, after], ...}]`.
+The same record applies after merge against the first parent. A different increase or a
+different screen pair requires fresh review. Matching screens never use these records.
 
-For matching screens, flag increases in addon VM instructions, Lua standard library C basic blocks,
+For every settled pair, report increases in addon VM instructions, Lua standard library C basic blocks,
 API calls and Lua heap growth separately for the press (including release), the sum of
 observation frames and the sum of all 60 subsequent idle frames. Also compare the single
 frame peaks for instructions, C blocks and API calls across both intervals, and the last
-visible change.
+visible change. Each press starts with the same RNG seed and zeroed simulation and instruction
+clocks. Pending timers keep their remaining delay and the warm session keeps its addon state.
 
 The simulator loader marks its own code. Generated Lua, including secure snippets,
 `loadstring` and macro `/run` bodies, counts as addon work. Clang instruments executed
