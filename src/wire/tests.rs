@@ -187,6 +187,14 @@ fn every_kind_round_trips_in_lua51() {
 }
 
 #[test]
+fn agent_rules_quote_the_panel_cap_once() {
+    let rules = include_str!("../../agent/rules.md");
+    let limit = format!("({},{:03} wire bytes)", PANEL / 1000, PANEL % 1000);
+    assert!(rules.contains(&limit));
+    assert_eq!(rules.matches("wire bytes").count(), 1);
+}
+
+#[test]
 fn full_panel_limit_includes_envelope() {
     let encode = |n| panel("l1", UINT, UINT, UINT, UINT, &json!({"title":"x".repeat(n),"to":"item:1"}));
     let room = PANEL - encode(0).unwrap().1.len();
