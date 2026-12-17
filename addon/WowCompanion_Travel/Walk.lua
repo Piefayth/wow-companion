@@ -3211,8 +3211,10 @@ end
 T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf, heightAt = heightAt, holds = holds }
 
 -- The floors under a destination's point that the start reaches without a drop (a start or a jump can also put the
--- player on a component outside the fixed travel network): of A's polygons holding the point (holdingAt's floors),
--- those of a reachable component -> them, how many floors they are
+-- player on a component outside the fixed travel network): of A's polygons holding the point, those of a reachable
+-- component -> them, how many floors they are. A floor is a storey (the bake's, each polygon's: crates/wc-nav's
+-- mesh::storeys): no two polygons of a storey stand over each other, so over a point each storey is one floor, and the
+-- decks (T.Approach) are counted by the same key.
 local PIN_OUT, PIN_FL = {}, {}
 local function pinFloors(places, src, surface, d, A, pin)
 	local extra = {}
@@ -3228,10 +3230,10 @@ local function pinFloors(places, src, surface, d, A, pin)
 	local m = holdingAt(A, px, pz, PIN_OUT, PIN_FL)
 	local floors, seen, n = {}, {}, 0
 	for i = 1, m do
-		local c, f = A.pc[PIN_OUT[i]], PIN_FL[i]
-		if extra[c] or byte(d.fixed, c + 1) == 2 then
-			floors[#floors + 1] = PIN_OUT[i]
-			if not seen[f] then seen[f], n = true, n + 1 end
+		local p = PIN_OUT[i]
+		if extra[A.pc[p]] or byte(d.fixed, A.pc[p] + 1) == 2 then
+			floors[#floors + 1] = p
+			if not seen[A.ps[p]] then seen[A.ps[p]], n = true, n + 1 end
 		end
 	end
 	return floors, n
@@ -3416,8 +3418,8 @@ function T.Approach(places, flights, memo, policy)
 		-- time cannot tell the shop from its roof, so the decks it may be on are a set, never priced apart (T.Plan's
 		-- decks): from all its visits (its claim's reported positions) where its own point does not settle it, each
 		-- visit's floor where one floor holds it and every reachable floor under it where several do; where no visit
-		-- gives one, its own point's floors. A deck is a storey (the bake's, each polygon's: crates/wc-nav's
-		-- mesh::storeys), whichever point named it. One deck is the destination.
+		-- gives one, its own point's floors. A deck is a storey (pinFloors), and its places are every point naming it,
+		-- each kept: T.Plan's way to a deck is the fastest to any of them.
 		local mapPin = (pin.visits or pin.locationKind) and not (pin.z or pin.a or pin.interaction or pin.window)
 		local stacked
 		if issue == "floors" and not (pin.z or pin.interaction or pin.a) then
@@ -3434,21 +3436,16 @@ function T.Approach(places, flights, memo, policy)
 				stacked = true
 			end
 		end
-		local visits
 		if stacked or mapPin and issue == "nowhere" then
-			-- A storey's deck stands where its floors are stacked when a point names it there: a storey is a flood of the
-			-- mesh, not a building's floor, so the polygon one floor holds alone may share it with a floor stacked
-			-- elsewhere, and only over the stack is it told apart from the floors over and under it.
-			local decks, at, lone = {}, {}, {}
-			local function add(q, A, p, alone)
+			local decks, at = {}, {}
+			local function add(q, A, p)
 				if not q then return end
 				local i = at[A.ps[p]]
 				if not i then
-					decks[#decks + 1], lone[#decks + 1] = q, alone
-					at[A.ps[p]] = #decks
-				elseif lone[i] and not alone or lone[i] == alone and q.key < decks[i].key then
-					decks[i], lone[i] = q, alone
+					i = #decks + 1
+					decks[i], at[A.ps[p]] = {}, i
 				end
+				decks[i][#decks[i] + 1] = q
 			end
 			-- every deck point may be on, into the set; nil when the map would not read
 			local function decksOf(point)
@@ -3456,10 +3453,9 @@ function T.Approach(places, flights, memo, policy)
 				local m, why, A = standing(contacts(J, point.c, d, hold, true), point, out, false)
 				if m then
 					A = hold[point.c * 4096 + out[2]]
-					add(deck(point, A, out[1]), A, out[1], true)
+					add(deck(point, A, out[1]), A, out[1])
 				elseif why == "floors" then
-					local floors, n = pinFloors(places, src, surface, d, A, point)
-					for _, p in ipairs(floors) do add(deck(point, A, p), A, p, n == 1) end
+					for _, p in ipairs((pinFloors(places, src, surface, d, A, point))) do add(deck(point, A, p), A, p) end
 				elseif why == "unreadable" then
 					return nil
 				end
@@ -3472,14 +3468,12 @@ function T.Approach(places, flights, memo, policy)
 				end
 			end
 			if not decks[1] and stacked and not decksOf(pin) then return nil, "destination walking map unreadable" end
-			if decks[2] then
-				table.sort(decks, function(a, b) return a.h < b.h or a.h == b.h and a.key < b.key end)
-				return nil, T.UNKNOWN_FLOOR, decks
-			end
 			if decks[1] then
-				local q = decks[1]
-				local c = hold[q.c * 4096 + q.a].pc[q.p]
-				target, visits, issue = { [c] = true }, { [c] = q }, nil
+				-- lowest first: each deck's places by height, the decks by their lowest place's
+				local function lower(a, b) return a.h < b.h or a.h == b.h and a.key < b.key end
+				for _, places in ipairs(decks) do table.sort(places, lower) end
+				table.sort(decks, function(a, b) return lower(a[1], b[1]) end)
+				return nil, decks[2] and T.UNKNOWN_FLOOR, decks
 			end
 		end
 		if issue == "floors" then return nil, T.UNKNOWN_FLOOR end
@@ -3489,14 +3483,7 @@ function T.Approach(places, flights, memo, policy)
 		local function touches(a, b)
 			for c in pairs(a) do if b[c] then return true end end
 		end
-		local function arrival(set)
-			if not visits then return touches(target,set) and pin end
-			local best
-			for comp,q in pairs(visits) do
-				if set[comp] and (not best or q.key<best.key) then best=q end
-			end
-			return best
-		end
+		local function arrival(set) return touches(target,set) and pin end
 		-- Exact portal components are also the level itinerary's walk edges.
 		if policy=="level" then
 			local sets = {src,target}

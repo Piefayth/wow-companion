@@ -52,9 +52,10 @@ fn approach_visit_decks() {
     .unwrap();
 }
 
-/// A visit over one floor whose polygon no other visit names is still the floor it is: ground and a balcony over it
-/// (one component, by a ramp), one visit over both and one on the ground beyond the balcony, are two decks, the
-/// ground and the balcony (review 8's open item 3: an ordinal from the lowest or a bare component made it three).
+/// A deck is a storey and keeps every visit's place that names it: ground and a balcony over it (one component, by a
+/// ramp), one visit over both and one on the ground beyond the balcony, are two decks, the visit over both on each,
+/// and the visit beyond is a place of its own storey's deck (review 10's R2: a preference kept the stacked visit's
+/// place and dropped the lone visit's).
 #[test]
 fn approach_lone_visit_deck() {
     let root = checkout();
@@ -68,38 +69,52 @@ fn approach_lone_visit_deck() {
         local T = WC.Travel
         local words = T.UNKNOWN_FLOOR .. ": lower or upper"
         local over = {c=1,x=100,y=110,span=300}
+        local ground, balcony
+        -- the decks T.Approach gives, each as its places' polygons and points
         local function plan(visits)
             local pin = {c=1,x=100,y=110,key="goal",locationKind="npc",visits=visits}
-            -- the decks' ways, where they part (T.Split's ends: the decks)
-            local split, d = T.Split
-            T.Split = function(from, tos, ...) d = tos return split(from, tos, ...) end
+            local approach, decks = T.Approach
+            T.Approach = function(...)
+                local resume = approach(...)
+                return function(...)
+                    local done, goal, why, d = resume(...)
+                    decks = d or decks
+                    return done, goal, why, d
+                end
+            end
             local j = T.Plan({c=1,x=150,y=150,z=0}, pin, nil, {run=7,swim=4.72}, {}, "Horde")
             while not j.Step(function() return true end) do end
-            T.Split = split
+            T.Approach = approach
             local last = j.legs and j.legs[#j.legs]
             assert(last and last.kind == "split" and last.name == words or not j.legs and j.reason == words,
                 tostring(j.reason or last.kind .. " " .. tostring(last.name)))
-            -- the decks are the ground and the balcony over the visit that stands over both
-            local ground, balcony = T.Locate(1, 100, 110, 0), T.Locate(1, 100, 110, 8)
-            assert(ground and balcony and ground.p ~= balcony.p)
-            local got = {}
-            for _, q in ipairs(assert(d, "the ways never parted")) do got[#got + 1] = q.a * 65536 + q.p end
-            table.sort(got)
-            local want = {ground.a * 65536 + ground.p, balcony.a * 65536 + balcony.p}
-            table.sort(want)
-            assert(#got == 2 and got[1] == want[1] and got[2] == want[2], "decks " .. table.concat(got, ", "))
-            return ground
+            assert(decks and #decks == 2, "two decks")
+            local where = {}
+            for i, deck in ipairs(decks) do
+                for _, q in ipairs(deck) do where[("%d/%d/%.17g/%.17g"):format(q.a, q.p, q.x, q.y)] = i end
+            end
+            return where
         end
-        local ground = plan({over})
+        local function at(q, x, y) return ("%d/%d/%.17g/%.17g"):format(q.a, q.p, x, y) end
+        local where = plan({over})
+        -- (the walking map read by the plan)
+        ground, balcony = T.Locate(1, 100, 110, 0), T.Locate(1, 100, 110, 8)
+        assert(ground and balcony and ground.p ~= balcony.p, "ground and balcony")
+        assert(where[at(ground, 100, 110)] and where[at(balcony, 100, 110)]
+            and where[at(ground, 100, 110)] ~= where[at(balcony, 100, 110)], "the visit over both on each deck")
         -- (Recast's ground polygons are large: the visit beyond stands on ground polygons the other's ground is not)
         local lone = 0
         for _, xy in ipairs({{150,110},{300,300},{60,300},{300,60},{20,20},{200,110},{100,200},{100,40}}) do
             local beyond = {c=1,x=xy[1],y=xy[2],span=300}
-            local at = T.Locate(1, xy[1], xy[2], 0)
-            if at and at.p ~= ground.p then
+            local on = T.Locate(1, xy[1], xy[2], 0)
+            if on and on.p ~= ground.p then
                 lone = lone + 1
-                plan({over, beyond})
-                plan({beyond, over})
+                for _, visits in ipairs({{over, beyond}, {beyond, over}}) do
+                    where = plan(visits)
+                    assert(where[at(ground, 100, 110)] and where[at(balcony, 100, 110)]
+                        and where[at(ground, 100, 110)] ~= where[at(balcony, 100, 110)], "the visit over both on each deck")
+                    assert(where[at(on, xy[1], xy[2])], ("the visit at %d, %d kept"):format(xy[1], xy[2]))
+                end
             end
         end
         assert(lone > 0, "every visit beyond on the other's ground polygon")

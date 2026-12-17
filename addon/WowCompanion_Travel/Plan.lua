@@ -534,9 +534,23 @@ local function itinerary(from,to,knows,speeds,kept,side,jumps,trace,clock)
 	return job
 end
 
--- A destination whose floor is unknown (T.Approach's decks, lowest first) is planned to every deck, and no deck is
--- chosen: the legs answered are the stretch all those ways share, then a "split" leg at the place they part, named
--- with the decks that remain (those with a way). Where they part at once there are no legs, only those words.
+-- The better of two ways to places that are one destination (a deck's places, a service's surfaces): a level way
+-- before one with a drop, then one that arrives before one ending on a bearing (not priced to its end), then the
+-- faster, then by goal
+local function better(legs, best)
+	if not best then return true end
+	local level, priorLevel = legs.drops == 0, best.drops == 0
+	if level ~= priorLevel then return level end
+	local arrives, priorArrives = legs[#legs].kind ~= "bearing", best[#best].kind ~= "bearing"
+	if arrives ~= priorArrives then return arrives end
+	return legs.seconds < best.seconds or legs.seconds == best.seconds and legs.goal < best.goal
+end
+
+-- A destination over decks (T.Approach's, lowest first; a deck is a storey, its places every point naming it) is
+-- planned to every place, a deck's way the better of its places' (better). One deck is the destination. Over several,
+-- no deck is chosen: the legs answered are the stretch all the decks' ways share, then a "split" leg at the place they
+-- part, named with the decks that remain (those with a way). Where they part at once there are no legs, only those
+-- words.
 local function remaining(decks, routes)
 	local n, names = #decks, {}
 	for i in ipairs(decks) do
@@ -563,7 +577,7 @@ end
 local function decked(from,to,knows,speeds,kept,side,jumps,trace,clock)
 	local function plan(p) return itinerary(from,p,knows,speeds,kept,side,jumps,trace,clock) end
 	local current, job = plan(to), {}
-	local decks, routes, i, list, m, split, reason
+	local decks, routes, i, k, list, m, split, reason
 	local function assemble()
 		local words = remaining(decks, routes)
 		local legs, endAt = {}, m > 1 and list[1][m-1].to
@@ -595,15 +609,22 @@ local function decked(from,to,knows,speeds,kept,side,jumps,trace,clock)
 		if not decks then
 			if not current.Step(more) then return false end
 			if not current.decks then job.legs, job.reason = current.legs, current.reason return true end
-			decks, routes, i = current.decks, {}, 1
-			current = plan(decks[1])
+			decks, routes, i, k = current.decks, {}, 1, 1
+			current = plan(decks[1][1])
 		end
 		while i <= #decks do
 			if not current.Step(more) then return false end
-			routes[i], reason = current.legs, reason or current.reason
-			i = i + 1
-			current = decks[i] and plan(decks[i])
+			if current.legs and better(current.legs, routes[i]) then routes[i] = current.legs end
+			reason = reason or current.reason
+			k = k + 1
+			if not decks[i][k] then i, k = i + 1, 1 end
+			current = decks[i] and plan(decks[i][k])
 			if not more() then return false end
+		end
+		if not decks[2] then
+			job.legs, job.reason = routes[1], not routes[1] and reason or nil
+			if job.legs then job.legs.destination = to end
+			return true
 		end
 		if not list then
 			if not next(routes) then job.reason = reason or T.UNKNOWN_FLOOR return true end
@@ -647,16 +668,9 @@ function T.Plan(from,to,knows,speeds,kept,side,jumps,trace,clock)
 			end
 			if not current.Step(more) then return false end
 			local legs = current.legs
-			if legs then
-				-- (a way ending on a bearing is not priced to its end)
-				local arrives = legs[#legs].kind ~= "bearing"
-				local priorArrives = best and best[#best].kind ~= "bearing"
-				local level, priorLevel = legs.drops==0,best and best.drops==0
-				if not best or level and not priorLevel or level==priorLevel and (arrives and not priorArrives
-					or arrives==priorArrives and (legs.seconds<best.seconds or legs.seconds==best.seconds and legs.goal<best.goal)) then
-					best = legs
-					best.destination, best.surface = to, s
-				end
+			if legs and better(legs, best) then
+				best = legs
+				best.destination, best.surface = to, s
 			end
 			job.reason = current.reason or job.reason
 			i, current = i+1, nil
