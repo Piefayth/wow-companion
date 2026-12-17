@@ -55,10 +55,19 @@ fn coverage(lua: &mlua::Lua) -> Result<Option<std::path::PathBuf>> {
     let Some(dir) = env::var_os("WC_COVERAGE") else {
         return Ok(None);
     };
-    let trace = Path::new(&dir).join(format!("{}.cells", std::process::id()));
-    let out = fs::File::options().create(true).append(true).open(trace)?;
-    let emit = lua.create_function(move |_, row: mlua::String| {
-        (&out).write_all(&row.as_bytes()).map_err(Error::external)
+    let use_probes = env::var_os("WC_COVERAGE_PROBES").is_none_or(|v| v != "0");
+    let emit = if use_probes {
+        let trace = Path::new(&dir).join(format!("{}.cells", std::process::id()));
+        let out = fs::File::options().create(true).append(true).open(trace)?;
+        mlua::Value::Function(lua.create_function(move |_, row: mlua::String| {
+            (&out).write_all(&row.as_bytes()).map_err(Error::external)
+        })?)
+    } else {
+        mlua::Value::Nil
+    };
+    let nondet = lua.create_function(|_, reason: String| {
+        crate::record::nondet(&reason);
+        Ok(())
     })?;
     let hook = env::var("WC_COVERAGE_HOOK").map_err(Error::external)?;
     let base = Path::new(
@@ -70,7 +79,7 @@ fn coverage(lua: &mlua::Lua) -> Result<Option<std::path::PathBuf>> {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/cover.lua"),
     )?)
     .set_name("@cover.lua")
-    .call::<()>((hook, mlua::Value::Nil, emit))?;
+    .call::<()>((hook, mlua::Value::Nil, emit, nondet))?;
     Ok(Some(base))
 }
 
@@ -112,12 +121,18 @@ fn load_files(lua: &Lua, root: &Path, name: &str, toc: &Toc, coverage: Option<&P
         if !file.ends_with(".lua") {
             return Err(Error::runtime(format!("unsupported TOC entry {rel}")));
         }
+        crate::record::file(&path);
         let mut bytes = fs::read(&path).map_err(|e| Error::runtime(format!("{rel}: {e}")))?;
+        let mut covered = false;
         if let Some(chunks) = coverage {
             let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
             if fs::read(source.join(&rel)).is_ok_and(|original| original == bytes) {
                 bytes = fs::read(chunks.join(&rel))?;
+                covered = true;
             }
+        }
+        if !covered {
+            crate::record::opaque(&path);
         }
         lua.load(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
             .set_name(format!("@{rel}"))
@@ -128,7 +143,9 @@ fn load_files(lua: &Lua, root: &Path, name: &str, toc: &Toc, coverage: Option<&P
 
 /// Load one TOC without dispatching login events during an offline fold.
 pub fn load_addon(lua: &Lua, root: &Path, name: &str) -> Result<()> {
-    let toc = fs::read_to_string(root.join(name).join(format!("{name}.toc")))?;
+    let toc_path = root.join(name).join(format!("{name}.toc"));
+    crate::record::file(&toc_path);
+    let toc = fs::read_to_string(toc_path)?;
     load_files(lua, root, name, &parse(&toc), None)
 }
 
@@ -144,11 +161,13 @@ impl Simulator {
     ) -> Result<Vec<String>> {
         let coverage = coverage(&self.lua)?;
         let mut all = BTreeMap::new();
+        crate::record::dir(root);
         for dir in fs::read_dir(root)? {
             let dir = dir?;
             let name = dir.file_name().to_string_lossy().into_owned();
             let path = dir.path().join(format!("{name}.toc"));
             if path.is_file() {
+                crate::record::file(&path);
                 all.insert(name, parse(&fs::read_to_string(path)?));
             }
         }

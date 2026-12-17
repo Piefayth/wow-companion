@@ -92,6 +92,7 @@ impl Session<'_> {
                 if let Some(files) = q["saves"].as_array() {
                     for file in files {
                         let path = Path::new(file.as_str().ok_or("save path")?);
+                        wowsim_core::record::file(path);
                         l.load(path).exec()?;
                     }
                 }

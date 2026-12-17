@@ -48,7 +48,10 @@ impl Simulator {
         let start = Instant::now();
         g.set(
             "debugprofilestop",
-            lua.create_function(move |_, ()| Ok(start.elapsed().as_secs_f64() * 1000.))?,
+            lua.create_function(move |_, ()| {
+                crate::record::nondet("wowsim-core.debugprofilestop");
+                Ok(start.elapsed().as_secs_f64() * 1000.)
+            })?,
         )?;
         g.set(
             "GetTime",

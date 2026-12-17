@@ -10,6 +10,7 @@ pub mod inspect;
 mod layout;
 #[cfg(feature = "lua")]
 pub mod pack;
+pub mod record;
 pub mod render;
 pub mod text;
 pub mod tree;
