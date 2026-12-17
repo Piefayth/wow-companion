@@ -83,9 +83,9 @@ MOCK = rb"""
 local function noop() end
 function reset()
   t, cpu, cost, prior, busy = 0, 0, 0, 0, false
-  combat, held, stale, focus, volume, sound, bg = false, false, false, true, "1", "1", "1"
+  combat, stale, focus, volume, sound, bg = false, false, true, "1", "1", "1"
   listeners, files, binds, active, sounds, views, timers, attempts = {}, {}, {}, {}, {}, {}, {}, {}
-  frames, creates, clears, scale, writes, serial = {}, 0, 0, 1, 0, 0
+  frames, owned, clears, scale, writes, serial = {}, nil, 0, 1, 0, 0
   WowCompanionLinkDB, WowCompanion_Build = {}, "build"
   WC.kept = {}
   WC.Link = { Unheard=function() return stale end }
@@ -104,7 +104,7 @@ function reset()
       return msg
     end
   end
-  WC.AfterCombat, WC.Saved, WC.Held = noop, noop, function() return held end
+  WC.AfterCombat, WC.Saved, WC.Held = noop, noop, InCombatLockdown
   WC.Problem, WC.Say = error, error
   SlashCmdList = {}
   files.Cal = ramp
@@ -121,7 +121,8 @@ C_CVar = {GetCVar=function(k)
 end}
 UIParent = setmetatable({GetEffectiveScale=function() return scale end},{__newindex=error})
 local meter = {
-  SetPoint=noop, SetWordWrap=function(_,v) assert(v==false) end,
+  SetPoint=function(m,_,p) assert(not combat and p==m.parent) end,
+  SetWordWrap=function(_,v) assert(v==false) end,
   SetNonSpaceWrap=function(_,v) assert(v==false) end, SetAlpha=function(_,a) assert(a==0) end,
   GetFont=function(m) return m.font:GetFont() end,
   SetFontObject=function(m,f) assert(f==owned) m.font=f end,
@@ -139,26 +140,39 @@ local meter = {
     return (64+4*v)*scale+7.375
   end
 }
-function CreateFrame(kind,name,parent)
-  assert(kind=="Frame" and name==nil and (parent==nil or parent==UIParent))
-  local f = {RegisterEvent=noop, UnregisterEvent=noop, UnregisterAllEvents=noop,
-    SetSize=function(self,x,y) self.sized=x>0 and y>0 end,
-    SetPoint=function(self,_,p) assert(p==UIParent) self.anchored=true end,
-    Show=function(self) assert(self.sized and self.anchored) self.shown=true end,
+function CreateFrame(kind,name,parent,template)
+  assert(not combat and kind=="Frame" and name==nil and not template and parent==nil)
+  local f = {events={},
+    RegisterEvent=function(self,k) self.events[k]=true end,
+    UnregisterEvent=function(self,k) self.events[k]=nil end,
+    UnregisterAllEvents=function(self) self.events={} end,
+    SetParent=function(self,p) assert(not combat and p==UIParent) self.parent=p end,
+    SetSize=function(self,x,y) assert(not combat and x>0 and y>0) self.sized=true end,
+    SetPoint=function(self,_,p) assert(not combat and p==UIParent) self.anchored=true end,
     SetScript=function(self,k,v) self[k]=v end,
-    CreateFontString=function(self) meter.parent=self return meter end}
+    CreateFontString=function(self)
+      assert(not combat and self.parent==UIParent and self.sized and self.anchored)
+      meter.parent=self
+      return meter
+    end}
   frames[#frames+1]=f
   return f
 end
+function fight(on)
+  combat=on
+  local event=on and "PLAYER_REGEN_DISABLED" or "PLAYER_REGEN_ENABLED"
+  for _,f in ipairs(frames) do
+    if f.events[event] then f:OnEvent(event) end
+  end
+end
 function CreateFont(name)
-  assert(name=="WowCompanionStreamMeterFont" and not combat)
-  creates=creates+1
+  assert(not combat and not owned and name=="WowCompanionStreamMeterFont")
   owned = {
     SetFont=function(self,path,size,flags)
-      assert(size==64 and flags=="" and not combat and not held)
+      assert(self==owned and size==64 and flags=="")
       local key=path:match("([^\\]+)%.ttf$")
       if key~="test" then
-        assert(meter.parent.shown and not seenBind)
+        assert(not seenBind)
         seenBind=true
         if key~="Cal" then
           key=tonumber(key)
@@ -250,7 +264,7 @@ end
 function decode(data,slice)
   files.test=data
   local e={slot=1,generation=1,seq=1,capacity=8192,path="test.ttf"}
-  local status, batch, slices = run(WC.StreamDecode.Start(e,meter,CreateFont("WowCompanionStreamMeterFont")),slice)
+  local status, batch, slices = run(WC.StreamDecode.Start(e,meter,owned),slice)
   if status=="done" then
     for i,send in ipairs(batch) do if send then batch[i]=send() end end
   end
@@ -573,7 +587,7 @@ class Channel(unittest.TestCase):
                 assert(start(k,q))
                 busy=true tick() busy=false
                 prior=4 tick() prior=0
-                assert(creates==0)
+                assert(not owned.path)
                 calibrated()
                 play(false) play(true) play(false) play(true)
                 assert(#binds==0 and WC.Stream.State().streak==1 and sounds[1]==1+(q-1)%16)
@@ -604,7 +618,7 @@ class Channel(unittest.TestCase):
                     assert(next(active)==nil and WC.Stream.State().streak==0 and #binds==0)
                 """)
             elif case == 5:
-                mode = rng.choice([b"combat=true", b"held=true", b"stale=true", b"volume='0'", b"sound='0'",
+                mode = rng.choice([b"stale=true", b"volume='0'", b"sound='0'",
                                    b"bg='0' focus=false",
                                    b"frames[1]:OnEvent('LOADING_SCREEN_ENABLED')", b"failSound=true"])
                 lua.execute(b"t=t+.26 tick() "+mode+b"""
@@ -622,14 +636,15 @@ class Channel(unittest.TestCase):
                     assert(#binds==1 and not WC.Stream.State().armed and not start(k,q))
                     assert(start(last+1,q+1))
                     calibrated()
-                    assert(creates==1)
                 """)
             else:
                 lua.execute(b"""
-                    play(true) drain(q)
+                    play(true) tick()
+                    assert(WC.Stream.State().decoding)
+                    fight(true) drain(q)
                     assert(#views==last-k+1 and #binds==#views and WC.Stream.State().next_slot==last+1)
-                    frames[1]:OnEvent("PLAYER_REGEN_DISABLED") tick()
-                    assert(not WC.Stream.State().armed and next(active)==nil)
+                    fight(false)
+                    assert(WC.Stream.State().armed and clears==0 and next(active)==nil)
                 """)
         print("500 adversarial schedules, seed 1600171346")
 
@@ -699,7 +714,7 @@ class Channel(unittest.TestCase):
             local incompatible=ad(4,4)
             incompatible.v=2
             assert(not WC.Stream.Join(incompatible,4))
-            frames[1]:OnEvent("PLAYER_REGEN_ENABLED")
+            WC.Send("COMPANION_HEARD",true)
             assert(not WC.Stream.State().armed and WC.Stream.State().reason=="unavailable")
         """)
 
@@ -738,9 +753,10 @@ class Channel(unittest.TestCase):
             assert(WC.Perf.Used()==4)
             assert(start(1,1))
             WC.Stream.Tick(.016,false,8)
-            assert(creates==0)
+            assert(not owned.path)
             t=t+1
             assert(WC.Perf.Used()==0)
+            fight(true)
             calibrated()
             play(true) play(true)
             tick()
@@ -781,10 +797,11 @@ class Channel(unittest.TestCase):
             end
         """)
 
-    def test_stream_stays_armed_while_idle_and_rearms_after_combat(self):
+    def test_live_preview_across_combat_and_idle(self):
         lua = runtime()
         lua.execute((LINK.parent / "WowCompanion_Agent/JobsModel.lua").read_bytes())
         lua.globals().files[1] = packet()
+        lua.globals().files[2] = packet(2, 2, raw=record(caption=b"Working", revision=2))
         lua.execute(b"""
             local model=WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,
                 heard=function() return not stale end})
@@ -794,6 +811,17 @@ class Channel(unittest.TestCase):
             assert(WC.Stream.Join(ad(1,1),1))
             calibrated() play(true) play(true) drain(1)
             assert(model.views[""].caption=="Hi")
+            WowCompanion_Strip={Command=function() error("unexpected resync") end}
+            t=t+.26 tick()
+            assert(WC.Stream.State().playing)
+            fight(true)
+            t=t+.16 table.remove(timers,1)()
+            assert(WC.Stream.State().streak==1 and model.views[""].caption=="Hi")
+            play(true) drain(2)
+            assert(model.views[""].caption=="Working" and WC.Stream.State().next_slot==3)
+            fight(false)
+            assert(clears==0 and #binds==2 and #views==2)
+            WowCompanion_Strip=nil
             stale=true tick()
             assert(not next(model.views) and not WC.Stream.State().armed)
             stale=false
@@ -801,11 +829,6 @@ class Channel(unittest.TestCase):
             assert(WC.Stream.State().armed)
             -- Finishing all jobs keeps Stream armed for idle/cross-slot panel updates.
             model:Mail({{kind="job",job=42,state="answered",slot=""}})
-            assert(WC.Stream.State().armed)
-            -- Combat pauses Stream; leaving combat re-arms and requests resync.
-            combat=true frames[1]:OnEvent("PLAYER_REGEN_DISABLED")
-            assert(not WC.Stream.State().armed)
-            combat=false frames[1]:OnEvent("PLAYER_REGEN_ENABLED")
             assert(WC.Stream.State().armed)
         """)
 
@@ -838,7 +861,9 @@ class Channel(unittest.TestCase):
             C_Sound.control=true
             assert(audit()==1)
             C_Sound.control=nil
+            fight(true)
             assert(start(1,1)) calibrated() play(true) play(true) drain(1)
+            assert(#views==1 and WC.Stream.State().next_slot==2)
             WC.Stream.Stop("done")
             for name,root in pairs(secure) do
                 assert(_G[name]==root)
@@ -986,7 +1011,7 @@ class Channel(unittest.TestCase):
             read(WC.Wire.Version,3)
             assert(WC.Stream.State().armed)
             read(nil,4)
-            frames[1]:OnEvent("PLAYER_REGEN_ENABLED")
+            WC.Send("COMPANION_HEARD",true)
             assert(not WC.Stream.State().armed and WC.Stream.State().reason=="unavailable" and #status==1)
         """)
 
@@ -1017,7 +1042,7 @@ class Channel(unittest.TestCase):
             receive(4,3)
             assert(not WC.Stream.State().armed)
             receive(5,3)
-            assert(WC.Stream.State().armed and WC.Stream.State().next_slot==3 and creates==0)
+            assert(WC.Stream.State().armed and WC.Stream.State().next_slot==3 and not owned.path)
             calibrated()
             play(true)
             t=t+.26 tick()
@@ -1026,7 +1051,7 @@ class Channel(unittest.TestCase):
         for name in ["Inflate", "StreamDecode", "Stream"]:
             lua.execute((LINK/(name + ".lua")).read_bytes())
         lua.execute(b"""
-            assert(WC.Stream.State().next_slot==3 and creates==1 and next(active)==nil)
+            assert(WC.Stream.State().next_slot==3 and next(active)==nil)
             t=t+.16 table.remove(timers,1)()
             assert(WC.Stream.State().streak==0)
             play(true) play(true)
@@ -1035,7 +1060,7 @@ class Channel(unittest.TestCase):
         lua.execute(b"""
             WC.Link.Handle("activity", function(v) views[#views+1]=v end)
             drain(3)
-            assert(#views==1 and creates==1)
+            assert(#views==1)
             mail={v=WC.Wire.Version,owner="Player-1",set=0,session=1,bell=6}
             t=t+.11 frames[2]:OnUpdate(.11)
             t=t+.03 frames[2]:OnUpdate(.03)
