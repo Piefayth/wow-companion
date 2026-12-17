@@ -165,11 +165,11 @@ end
 function Rows.viewH() return math.max(1, st.scroll:GetHeight() or 1) end
 function Rows.most() return math.max(0, st.total - Rows.viewH()) end
 
--- While a result is pending, grow the pool one button per frame up to
--- the number of single-line rows the viewport can show.
+-- While a result is pending, grow the pool one button per frame up to the most single-line rows
+-- the viewport can show at any scroll: paint takes every row touching it, a part one at each edge.
 function Rows.reserve()
 	local i = #st.rowPool + 1
-	if i <= math.ceil(Rows.viewH() / ROW_H) then makeRow(i):Hide() end
+	if i <= math.floor(Rows.viewH() / ROW_H) + 2 then makeRow(i):Hide() end
 end
 
 -- the row button of stop i, while it is painted
