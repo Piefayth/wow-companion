@@ -895,18 +895,6 @@ function FrameCreated(f, template)
 		f.FocusJumpHint = CreateFrame("Frame", nil, f); f.FocusJumpHint.shown = false
 		f.EndFocus = function() error("Insecure code must NEVER call EndFocus()!", 2) end
 	end
-	if template and template:find("GamepadBaseDialogTemplate") then
-		f:HookScript("OnShow", function(self)
-			if not MOUSE and not GamepadMode.FrameControlsManager._bypassBaseDialog then
-				GamepadMode.FrameControlsManager:FrameShown(self)
-			end
-		end)
-		f:HookScript("OnHide", function(self)
-			if not self:IsShown() and not MOUSE then
-				GamepadMode.FrameControlsManager:FrameHidden(self)
-			end
-		end)
-	end
 	if template and template:find("ButtonFrameTemplate") then
 		f.Inset = CreateFrame("Frame", nil, f)
 		f.SetTitle = function() end
@@ -933,7 +921,9 @@ GamepadMode = {
 			end, self)
 			EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 		end,
+		-- with the mouse the controller manages nothing (the template's handlers, client.py, call these)
 		FrameHidden = function(self, f)
+			if MOUSE then return end
 			for i = #self.shownFrames, 1, -1 do if self.shownFrames[i] == f then table.remove(self.shownFrames, i) end end
 			if self.focusedFrame == f then
 				if f.FrameGlow then SIM_SECURE(f.FrameGlow.Hide, f.FrameGlow) end
@@ -945,6 +935,7 @@ GamepadMode = {
 			end
 		end,
 		FrameShown = function(self, f, _, shouldFocus)
+			if MOUSE then return false end
 			for _, cur in ipairs(self.shownFrames) do if cur == f then return false end end
 			self.shownFrames[#self.shownFrames + 1] = f
 			table.sort(self.shownFrames, function(a, b)
