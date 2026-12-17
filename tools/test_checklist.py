@@ -428,6 +428,7 @@ def main():
     known_regions(lua, G, Rules, rnd, check)
     absences(lua, G, Rules, rnd, check)
     occupancy(lua, G, Rules, rnd, check)
+    kept_looks(lua, G, Rules, rnd, check)
     hold_snapshots(lua, G, Rules, rnd, check)
     plate_samples(check)
     inside(check)
@@ -1301,6 +1302,61 @@ def absences(lua, G, T, rnd, check):
         check(not p.moved, "15 run %d (pulled): dragged in a fight, called a roamer" % run)
     check(T.When is None and T.During is None and T.Sizes is None,
           "15: holiday-guessing APIs (T.When / T.During / T.Sizes) must not exist")
+
+
+def kept_looks(lua, G, T, rnd, check):
+    """A session's look counts kept (T.LooksKept) and read by the next, which folded more points since,
+    count each square's looks exactly as a session counting them all afresh."""
+    m = G.Map(1000, 1000)
+    head = {"kind": "session", "schema": 19, "time": 1, "start": "login", "nameplateShowFriendlyNpcs": "1",
+            "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1",
+            "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"}
+    text = lua.eval("""function(a)
+        if not a then return "-" end
+        local js = {}
+        for j in pairs(a.looks) do js[#js + 1] = j end
+        table.sort(js)
+        local o = {}
+        for _, j in ipairs(js) do
+            local is = {}
+            for i in pairs(a.looks[j]) do is[#is + 1] = i end
+            table.sort(is)
+            for _, i in ipairs(is) do o[#o + 1] = j .. "," .. i .. "=" .. a.looks[j][i] end
+        end
+        return table.concat(o, ";")
+    end""")
+    store = lua.eval("""function()
+        local kept = {}
+        return function(map) return kept[map] end, function(map, _, final, cells) kept[map] = { final = final, cells = cells } end
+    end""")
+    for run in range(4):
+        r = random.Random(rnd.randrange(1 << 30))
+        points = [(500 + r.uniform(-60, 60), 500 + r.uniform(-60, 60)) for _ in range(80)]
+
+        def fold(n):
+            f = T.Facts()
+            T.Add(f, lua.table_from(head), 1, "s", 45)
+            T.Add(f, lua.table_from(dict(CALM, kind="edge", edge="in", npc=9, life=1, near=15, dead=False, loading=False,
+                                         map=7, x=500, y=500, ms=1)), 1, "s", 45)
+            for t, (x, y) in enumerate(points[:n]):
+                T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": x, "y": y}), 2 + t, "s", 45)
+            return f
+        read, write = store()
+        # the first session: the journal held 50 points, 10 more came in play
+        T.LooksKept(read, write)
+        first = fold(50)
+        T.JournalPublished(first)
+        for t, (x, y) in enumerate(points[50:60]):
+            T.Add(first, lua.table_from({"kind": "at", "map": 7, "x": x, "y": y}), 60 + t, "s", 45)
+        T.Occupancy(first, 7, m, 9)
+        # the next: the journal holds 70, read on the kept counts; and the same counted afresh
+        nxt = fold(70)
+        T.JournalPublished(nxt)
+        kept = text(T.Occupancy(nxt, 7, m, 9))
+        T.LooksKept(None, None)
+        fresh = text(T.Occupancy(fold(70), 7, m, 9))
+        check(kept == fresh and kept != "-", "15c looks %d: counts read on kept ones differ from counted afresh" % run)
+    T.LooksKept(None, None)
 
 
 def occupancy(lua, G, T, rnd, check):
