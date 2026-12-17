@@ -258,7 +258,7 @@ console.log(JSON.stringify(result));
         assert!(stopped.start(cancelled, 0, "stop", None).is_err());
         assert!(runs::left().is_empty());
         assert!(reopen().is_empty());
-        assert_eq!(ledger::state("r1", cancelled)[0].2, State::Cancelled);
+        assert_eq!(ledger::state("r1", cancelled).unwrap(), State::Cancelled);
 
         for slot in ["l1", "l2"] {
             fs::write(&settings, format!("agent_effort_{slot} = \"low\"\n")).unwrap();
@@ -282,7 +282,8 @@ console.log(JSON.stringify(result));
             let delivered = std::cell::Cell::new(0);
             execution::begin(&dir, &mut next, |reply| {
                 assert_eq!(reply.text, "original");
-                assert_eq!(reply.job, Some((id, State::Answered)));
+                assert_eq!(reply.job, Some(id));
+                assert_eq!(ledger::state(slot, id), Some(State::Answered));
                 assert!(reopen().is_empty(), "after commit the surviving stream has no work");
                 delivered.set(delivered.get() + 1);
             }).unwrap();

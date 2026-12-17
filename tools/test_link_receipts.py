@@ -42,7 +42,6 @@ local audit = function() end
 local function report(label,err) errors[#errors+1]=err end
 local current
 """ + dispatch + r"""
-WC.Link.HELD=HELD
 WC.Link.Current=function() return current end
 WC.Link.As=function(slot,fn,...) current=slot fn(...) current=nil end
 WC.Link.Run=function(step) return pcall(handlers[step.kind],step) end
@@ -56,8 +55,8 @@ end
 local t=WC.Companion.window().messages
 t.scroll.IsVisible=function() return true end
 local db, model=WowCompanionAgentDB, WC.Jobs.Model()
-local line={kind="log",slot="",n=1,job=1,state="answered",text="one\ntwo\nthree"}
-model:Apply({job=1,state="running",slot="",lead=1,attempt=1})
+local line={kind="log",slot="",n=1,job=1,text="one\ntwo\nthree"}
+model:Mail({{kind="job",job=1,state="answered",slot=""}})
 -- the panel is its own held value; a step stands in for a reply's actions
 PAGE={title="draft"}
 line.andThen={kind="batch",steps={{kind="probe",title="done"}}}
@@ -65,7 +64,7 @@ local label=WC.Conversations.Agent
 WC.Conversations.Agent=function() error("preparation") end
 dispatch(line,"Mail.write","write")
 assert(#errors==1 and errors[1]:find("preparation") and not db.log and not next(db.lines))
-assert(model:Running("") and PAGE.title=="draft" and not queued)
+assert(model:Ended(1) and PAGE.title=="draft" and not queued)
 WC.Conversations.Agent=label
 local add=t.Add
 t.Add=function()
@@ -146,7 +145,7 @@ assert(#t.rows==0 and #errors==3)
 WowCompanion_SetConversation("frz")
 local heard, clock = HEARD, 0
 HEARD, GetTime = true, function() return clock end
-model:Apply({job=60,state="running",slot="frz",lead=60,attempt=1})
+model:Mail({{kind="job",job=60,state="running",slot="frz",lead=60,attempt=1}})
 WC.Jobs.CancelPress(true)
 clock = clock + 1
 WC.Jobs.CancelPress(false)
@@ -185,11 +184,18 @@ WC = {Link={Handle=function(k,h) handlers[k]=h end, Unheard=noop, Settings=funct
     Conversations={Wire=function(s) return s end,Label=function(s) return s end,list={}}}
 """)
 lua.execute((addon / "WowCompanion/Background.lua").read_text(encoding="utf-8"))
-for name in ("Strip", "Conversations", "CompanionSettings"):
+for name in ("Catalog", "Wire", "Strip", "Conversations", "CompanionSettings"):
     lua.execute((addon / f"WowCompanion_Link/{name}.lua").read_text(encoding="utf-8"))
 lua.execute(link[link.index("function handlers.notice"):link.index("-- dev_load >>>")])
 chat = (addon / "WowCompanion_Agent/ChatTab.lua").read_text(encoding="utf-8")
 lua.execute(chat[chat.index("local function editor(slot)"):chat.index("local function writingSurface")] + """
+local strip = WC.Strip
+local function safely(_,fn,...) fn(...) end
+local function report(_,err) error(err) end
+""" + link[link.index("local held, releases"):link.index("local streaming, mismatch")] + """
+local function project(claim, job, slot)
+    snapshot({jobs={{kind="job",state="queued",slot=slot,claim=claim,job=job}}})
+end
 local command, key = WC.Strip.Command
 function WC.Strip.Command(...) key=command(...) return key end
 local b=editor("l1")
@@ -208,26 +214,32 @@ timeout()
 assert(b:GetText()=="question")
 b:OnEnterPressed()
 assert(key==first)
-local read={kind="read",key=key,accepted=true,job=31}
-handlers.read(read)
-assert(read.slot=="l1" and b:GetText()=="")
+project(key,31,"l1")
+assert(b:GetText()=="")
 b:SetText("question")
 b:OnEnterPressed()
 assert(key~=first)
-handlers.read(read)
+project(first,31,"l1")
 assert(b:GetText()=="question")
 timeout()
-WC.Strip.Receipt({kind="log",submission=key,job=32,n=1,slot="l1"})
+project(key,32,"l1")
 assert(b:GetText()=="")
 b:SetText("another")
 b:OnEnterPressed()
 b:SetText("replacement")
-handlers.read({kind="read",key=key,accepted=true,job=33})
+project(key,33,"l1")
 assert(b:GetText()=="replacement")
 local compact=command("compact main")
 handlers.notice({rejected=compact,text="failed"})
-assert(command("compact main")==compact)
-handlers.read({kind="read",key=compact,accepted=true,job=34})
+local confirmed = 0
+assert(command("compact main",function(ok,entry)
+    assert(ok and entry.job==34 and entry.slot=="")
+    confirmed=confirmed+1
+end)==compact)
+project(compact,34,"")
+handlers.read({kind="read",key=compact})
+project(compact,34,"")
+assert(confirmed==1)
 local row=rows.feedback
 row.set("rumble")
 local old=key

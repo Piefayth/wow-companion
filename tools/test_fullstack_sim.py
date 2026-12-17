@@ -155,8 +155,8 @@ class TestRustFullStackSim(unittest.TestCase):
 
     def test_rust_stream_view_activity_and_markdown_preview(self) -> None:
         with RustFullStackSim(enable_ui=False) as fs:
-            fs.bridge.send_mail([dict(kind="progress", started=True, state="running",
-                                      slot="", job=555, lead=555, attempt=1, text="Starting")])
+            fs.bridge.jobs = [dict(kind="job", state="running", slot="", job=555, lead=555, attempt=1)]
+            fs.bridge.send_mail([])
             emitted = fs.send_view(
                 slot="main",
                 lead=555,

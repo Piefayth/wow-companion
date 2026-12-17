@@ -28,9 +28,8 @@
 --                               nil while it has said none
 --   WC.Link.Status()            that last status message itself
 -- Bus messages sent: TALK_DOWN, TALK_RELEASE(held), TALK_UP, TALK_ENDED (the
--- talk button's press and release), JOB_MESSAGE(inbox) (a handled message that
--- names a job or lists jobs: their states for whoever keeps them),
--- LINK_STEP(step, ok, outcome) (a follow-up step ran), MAILBOX_JOBS(jobs),
+-- talk button's press and release), JOBS(entries) (a snapshot or a hearing job),
+-- LINK_STEP(step, ok, outcome) (a follow-up step ran),
 -- COMPANION_STATUS(inbox) (the held status, newest only), COMPANION_ANSWER(inbox)
 -- (the answer to one settings command, after the status it depends on).
 
@@ -87,7 +86,7 @@ local current
 -- where a change would come with no press for the companion to see. It runs on
 -- press and release, so a tap is told from a hold: a tap is the Companion
 -- button's (WC.Tap.Fire, Core's Tap.lua), a hold does nothing here (the PC's
--- push-to-talk, its clip named by the PC's `heard`). TALK_DOWN and TALK_UP go
+-- push-to-talk, its clip named by a hearing job). TALK_DOWN and TALK_UP go
 -- out on both edges so the board and chat wheel can follow the hold.
 local TAP_MAX = 0.35
 local downAt
@@ -163,10 +162,8 @@ WC.AfterCombat(function()
 end)
 local TALK_ACTION = "CLICK WCTalkKey:LeftButton"
 
--- A clip let go, named by the job the PC made for it: its state goes out as
--- every job's does (JOB_MESSAGE), to the window's model and dictation's wait.
-function handlers.heard()
-	return "heard"
+function handlers.job(entry)
+	WC.Send("JOBS", { entry })
 end
 
 -- The talk button's names as WoW binds a key: a key held with modifiers
@@ -607,7 +604,6 @@ end
 -- Ledger lines acknowledge text. Only a live copy can spend the session's
 -- separate receipt for its action, identified by conversation and line number.
 local actions = {}
-local HELD = "held already"
 local function deliver(inbox, label, carrier)
 	local handler = inbox.kind == "dev_load" and devLoad or handlers[inbox.kind or ""]
 	if not handler then
@@ -617,13 +613,9 @@ local function deliver(inbox, label, carrier)
 	current = inbox.slot
 	-- The receive log survives reloads. Previews belong only to this watch.
 	if carrier ~= "Stream" then
-		local list = {}
-		for _, e in ipairs(type(inbox.list) == "table" and inbox.list or {}) do
-			if type(e) == "table" then list[#list + 1] = ("%.0f=%s"):format(tonumber(e.job) or 0, tostring(e.state)) end
-		end
-		audit("recv", inbox.slot, ("%s%s%s%s%s%s"):format(tostring(inbox.kind),
+		audit("recv", inbox.slot, ("%s%s%s%s%s"):format(tostring(inbox.kind),
 			inbox.job and (" job=%.0f"):format(inbox.job) or "", inbox.state and (" " .. inbox.state) or "",
-			inbox.who and (" who=" .. inbox.who) or "", #list > 0 and (" list{" .. table.concat(list, ",") .. "}") or "",
+			inbox.who and (" who=" .. inbox.who) or "",
 			inbox.text and (" " .. tostring(inbox.text):sub(1, 60)) or ""))
 	end
 	local ok, result = WC.Perf.Call("Link handle " .. tostring(inbox.kind), handler, inbox)
@@ -632,7 +624,6 @@ local function deliver(inbox, label, carrier)
 		report(label, "error: " .. tostring(result))
 		return
 	end
-	if carrier ~= "Stream" and result ~= HELD and (inbox.job or inbox.list) then WC.Send("JOB_MESSAGE", inbox) end
 	-- A reply and the action it describes are one thought, so they ride in one
 	-- message: two sends would mean two bells and two seconds of waiting between
 	-- reading the answer and seeing what it did.
@@ -661,7 +652,7 @@ local function dispatch(inbox, carrier, label, check, size)
 		assert(WC.Wire.Check(inbox, carrier, check, size))
 		return function() deliver(inbox, label, carrier) end
 	end
-	if (inbox.kind == "panel" or inbox.kind == "activity" or inbox.kind == "draft")
+	if (inbox.kind == "job" or inbox.kind == "dictation" or inbox.kind == "panel" or inbox.kind == "activity" or inbox.kind == "draft")
 		and not WC.Wire.Check(inbox, carrier) then
 		report(label, "invalid " .. inbox.kind)
 		return
@@ -692,18 +683,27 @@ local function ourMail(mail)
 	return type(id) == "string" and id:match("^Player%-.+") and type(mail) == "table" and mail.owner == id
 end
 
--- The inbox's held state (src/inbox.rs `hold`: the settings page's status, the
--- usage footer): the newest of each key, numbered, read at the load and at every
--- slot, each number handled once, before the writes so an answer finds the state
--- it depends on.
+-- Every load and slot applies the snapshot before any lines or writes.
 local held, releases = {}, {}
-local function hold(state, label)
-	for _, s in ipairs(type(state) == "table" and state or {}) do
+local function snapshot(mail)
+	local jobs = mail.jobs
+	if type(jobs) == "table" then
+		for _, entry in ipairs(jobs) do
+			if not WC.Wire.Check(entry, "Mail.jobs") then return report("jobs", "invalid job") end
+		end
+		WC.Send("JOBS", jobs)
+		if strip then
+			for _, entry in ipairs(jobs) do
+				if entry.claim then safely("job receipt", strip.Receipt, entry) end
+			end
+		end
+	end
+	for _, s in ipairs(type(mail.state) == "table" and mail.state or {}) do
 		if type(s) == "table" and type(s.key) == "string" and type(s.v) == "number"
 			and (type(s.msg) == "table" or s.msg == false) and s.v > (held[s.key] or 0) then
 			held[s.key] = s.v
 			if s.msg then
-				dispatch(s.msg, "Mail.state", label)
+				dispatch(s.msg, "Mail.state", "state")
 			elseif releases[s.key] then
 				safely("release " .. s.key, releases[s.key])
 			end
@@ -789,7 +789,7 @@ local function receive(bell)
 		return
 	end
 	if not accepts(inbox) then return end
-	hold(inbox.state, "state")
+	snapshot(inbox)
 	if not last or needed > 0 or last <= applied then return end
 	audit("take", "", ("slot=%d writes %d-%d %s"):format(slot, applied + 1, last, bell))
 	local from = applied
@@ -931,11 +931,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		askReload()
 		safely("strip fact", present)
 		if accepts(mail) then
-			hold(mail.state, "state")
+			snapshot(mail)
 			for _, line in ipairs(type(mail.lines) == "table" and mail.lines or {}) do
 				if type(line) == "table" then dispatch(line, "Mail.lines", "mailbox") end
 			end
-			WC.Send("MAILBOX_JOBS", mail.jobs)
 		end
 	elseif event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
 		if active then safely("strip fact", present) end
@@ -962,7 +961,6 @@ WC.Link = {
 	Dispatch = dispatch,
 	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
-	HELD = HELD,
 	Handle = function(kind, fn, release) handlers[kind], releases[kind] = fn, release end,
 	Run = function(step)
 		local handler = handlers[step.kind or ""]

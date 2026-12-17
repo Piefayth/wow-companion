@@ -1,5 +1,5 @@
 """Replay Rust publications and bell effects through WoWSim and real Link, and
-the held panels through the real Panel.lua.
+the held panels and job ranks through Panel.lua and JobsModel.lua.
 WC_REPLAY_TRACES selects the directory written by WC_HARNESS_TRACE.
 """
 from __future__ import annotations
@@ -26,7 +26,13 @@ local function keep(inbox)
 end
 WC.Link.Handle("notice", keep)
 WC.Link.Handle("macro", keep)
-WC.Link.Handle("log", function(m) keep({text="l"..m.text:sub(2)}) end)
+WC.Link.Handle("log", function(m)
+    if m.job then
+        local model = WC.Jobs.Model()
+        assert(model:Job(m.job) and (m.who == "you" or model:Ended(m.job)), "line preceded its job")
+    end
+    keep({text="l"..m.text:sub(2)})
+end)
 WC.Link.Handle("status", keep, function() REPLAY_APPLIED[#REPLAY_APPLIED + 1] = false end)
 WC.Link.Handle("answer", function(inbox)
     REPLAY_APPLIED[#REPLAY_APPLIED + 1] = tostring(inbox.text) .. "<" .. tostring(inbox.after)
@@ -110,12 +116,13 @@ class Client(WoWSim):
 
 def replay(trace: list, collision=False):
     bridge = ReplayBridge()
-    sim = Client(addons=["WowCompanion", "WowCompanion_Link", "WowCompanion_Window", "WowCompanion_Panels"], link=bridge)
+    sim = Client(addons=["WowCompanion", "WowCompanion_Link", "WowCompanion_Window", "WowCompanion_Panels", "WowCompanion_Settings", "WowCompanion_Agent"], link=bridge)
     process = loads = through = delivered = highest = 0
     sent, outcomes, writes = {}, {}, {}
     status = None
     previous = stale = None
     ended = {}
+    published = expected_jobs = []
     problems = []
     prefixes = {"notice": "m", "answer": "n", "action": "a", "line": "l"}
 
@@ -208,15 +215,19 @@ def replay(trace: list, collision=False):
                 sim.boot(initial_frames=0)
             bridge.sample()
             status, through, stale = None, 0, None
+            expected_jobs = published
             drain(step, ["l" + text[1:] for text in step["startup"]])
         elif "mail" in step:
             bridge.mail_text = step["mail"]
+            published = step.get("ranks", [])
         elif "clear" in step:
             bridge.rung = {r for r in bridge.rung if r[0] != step["clear"] or r[1] <= step["after"]}
         elif "ring" in step:
             bridge.rung.add(tuple(step["ring"]))
         elif "slot" in step or "quiet" in step:
             poll(step)
+            if "slot" in step:
+                expected_jobs = published
         elif "observed" in step:
             actual = previous if step["delayed"] else bridge.fact
             if actual != step["observed"]:
@@ -242,6 +253,15 @@ def replay(trace: list, collision=False):
                 events.append(name)
         elif "end" in step:
             ended[destination()] = step["end"], through
+        # R6 follows the last projection this game actually read, even during
+        # session establishment, failed publications and silent refreshes.
+        if expected_jobs:
+            model = sim.lua.eval("WC.Jobs.Model()")
+            for ident, rank in expected_jobs:
+                job = model.Job(model, ident)
+                saw = model.RANK[job.state] if job else None
+                if saw != rank:
+                    problems.append(f"R6: {destination()} job {ident} expected rank {rank}, saw {saw}")
     for key, (where, name) in sent.items():
         if key not in outcomes:
             problems.append(f"R0: unaccounted {name} at {where}")

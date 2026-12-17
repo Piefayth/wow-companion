@@ -412,26 +412,21 @@ pub(crate) mod execution {
                     continue;
                 }
                 Work::Resume(id) => (id, None),
-                Work::Launch { lead, jobs, said, think } => (lead, Some((jobs, said, think))),
+                Work::Launch { lead, said, think } => (lead, Some((said, think))),
             };
             let _working = crash::working_on(lead);
             let run = match launch {
                 None => Run::recover(lead, &slot)?,
-                Some((jobs, said, think)) => {
+                Some((said, think)) => {
                     crate::audit::mark(&format!("agent starting [{slot}]"));
                     let started = match think {
                         Some(note) => session.start_thinking(lead, &note, &said),
                         None => session.start(lead, 0, &said, agent_context(addons)),
                     };
-                    let run = match started {
+                    match started {
                         Ok(run) => run,
                         Err(err) => { crash::failed(lead, &err)?; continue }
-                    };
-                    for id in jobs {
-                        send(&Msg::new("progress").flag("started", true).text("text", "thinking")
-                            .text("slot", &slot).int("job", id).text("state", "running").launch(lead, run.attempt().unwrap()));
                     }
-                    run
                 }
             };
             let result = follow(addons, session, run);
