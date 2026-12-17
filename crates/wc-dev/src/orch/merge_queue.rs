@@ -143,12 +143,18 @@ fn land_batch(
             let _ = store.append_feed(&t.id, "check", "Rebuilding wc-dev inside merge slot...");
         }
         rebuild_wc_dev(&merge_dir)?;
-        merge_dir.join("crates").join("wc-dev").join("target").join("release").join("wc-dev.exe")
+        // Copy out of target/release/wc-dev.exe so cargo test --release --no-run inside
+        // verify does not fail with Windows os error 5 (Access denied) overwriting itself.
+        let built = merge_dir.join("crates").join("wc-dev").join("target").join("release").join("wc-dev.exe");
+        let runner = merge_dir.join("crates").join("wc-dev").join("target").join("wc-dev-verify.exe");
+        std::fs::copy(&built, &runner)
+            .with_context(|| format!("copying {} -> {}", built.display(), runner.display()))?;
+        runner
     } else {
         wc_dev_exe.to_path_buf()
     };
 
-const FULL_VERIFY_EVERY_N_MERGES: u64 = 4;
+    const FULL_VERIFY_EVERY_N_MERGES: u64 = 4;
 
     // Run impact-scoped verification (`verify --changed --base <base> --jobs 6`) on routine merges,
     // and full warm `verify all --jobs 6` every N merges or whenever a card's proof names `verify all`.
@@ -253,7 +259,7 @@ const FULL_VERIFY_EVERY_N_MERGES: u64 = 4;
         block_culprit(
             store,
             &t.id,
-            &format!("Merge-queue `wc-dev verify all` failed:\n{}", extract_failure_summary(&err_text)),
+            &format!("Merge-queue `wc-dev {verify_label}` failed:\n{}", extract_failure_summary(&err_text)),
         )?;
         report.blocked.push(t.id.clone());
         return Ok(());
