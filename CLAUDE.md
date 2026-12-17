@@ -359,11 +359,15 @@ for isolation and package setup. Verification launches test interpreters directl
 its count and its readers): every field of Harvest's records, every field, part and form of the data
 addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
 with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows it, or "deliberate").
-**No input gets slower unseen**. `wc-dev verify` runs `tools/test_input_latency.py` on the
+**No input gets slower unseen** — every increase is shown; an increase merges only with the orchestrator's recorded reason.
+
+`wc-dev verify` runs `tools/test_input_latency.py` on the
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
 probe measure the working addon and the addon at the merge base with `probe-windows-findings`.
 On that branch, on `main` and at detached HEAD, the base is the first parent.
-`WC_WORK_BASE_COMMIT` selects an explicit comparison commit.
+All deterministic work suites using `tools/work_budget.py` share this comparison base and approval rule.
+`WC_WORK_BASE_COMMIT` selects an explicit comparison commit. During a pending merge
+all suites use the current HEAD, the future first parent.
 
 CI and release fetch two generations and set `WC_WORK_BASE_COMMIT=HEAD^1`. For a PR
 merge this is the target tip. A release tags a tested `main` commit and repeats its
@@ -380,21 +384,25 @@ fixtures and runtime files, including Python's loaded modules. Coverage bypasses
 The fingerprint covers the entire solved scene using the renderer's visibility and draw
 order, including masks and line endpoints. A change at or beyond the observation limit on
 either side fails the gate. A different settled screen requires a branch test proving the
-new screen correct. The gate prints both screens and costs and a JSON review record.
-After checking the test and each increase, the orchestrator appends that JSON to
-`input-latency.jsonl` on the separate orphan branch `reviews/input-latency` and
-publishes the review commit to origin. Each line records
-`[scenario, phase, base fingerprint, head fingerprint, {metric: [before, after], ...}]`.
-The same record applies after merge against the first parent. A different increase or a
-different screen pair requires fresh review. Matching screens never use these records.
+new screen correct. The orchestrator reviews that test and every increased cost at
+merge time. The player has no approval step.
 
-Reserve `reviews/*` on origin for the orchestrator alone, including branch creation,
-updates and deletion. Require trusted review of gate and workflow changes. Both test
-jobs fetch that namespace from the base repository with read-only access. Local
-reviewers refresh it with `git fetch --prune origin`. The gate reads only
-`refs/remotes/origin/reviews/input-latency:input-latency.jsonl`. Until that branch
-exists there are no approvals. A file in the candidate, its parents or a fork cannot
-supply a review.
+1. Start the merge with `git merge --no-ff --no-commit <branch>`. Run
+   `python -I tools/guard.py tools/test_input_latency.py` and the affected work suites.
+   Increases and settled screen changes print `Input-Latency-Approve: <json> reason=` for review.
+   Inputs group all increases by scenario and phase, with both screen fingerprints
+   even when they match. A changed screen needs review even with no increases.
+   Other suites print one line per increased metric with the suite name, `null` phase
+   and both Git addon tree IDs. Each metric carries its exact old and new values.
+2. Copy the approved lines into the final block of the merge message after a blank
+   line. Leave the JSON intact and write the reason after each `reason=`.
+3. Rerun each suite with `--approvals <file>` pointing to that message. Once they pass,
+   use the same file for `git commit -F <file>`.
+
+After commit the gate accepts only trailers on HEAD itself when HEAD is a merge
+and the compared base is its first parent. Candidate commits and earlier merges
+supply no approvals. A blank reason fails. A different identity or changed increase
+needs fresh review.
 
 For every settled pair, report increases in addon VM instructions, Lua standard library C basic blocks,
 API calls and Lua heap growth separately for the press (including release), the sum of

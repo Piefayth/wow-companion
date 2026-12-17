@@ -7,8 +7,8 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
 
 tools/test_input_latency.py runs these scenarios against Git trees of the working and
-base addons with the same simulator, fixtures and probe. Report every cost
-increase. A different settled screen requires a branch test and external review.
+base addons with the same simulator, fixtures and probe. Every increase requires a recorded
+reason at merge. A different settled screen also requires a branch test and orchestrator review.
 
 Each scenario boots a fresh native process. Open the screen with Navigate, let WoWSim settle
 after navigation, explicit WAIT boundaries and setup, then press a WCWin* binding button, type,
