@@ -308,16 +308,17 @@ impl World {
             else { serde_json::json!({ "title": format!("p{}", self.panel_id), "to": format!("item:{}", self.panel_id) }) };
         let mut snapshot = draft::Snapshot::default();
         (snapshot.rev, snapshot.page, snapshot.body) = (self.panel_file, self.panel_page, body);
-        if snapshot.ready(PANEL_SLOT, &carried).unwrap().is_none() {
+        let (mut msg, _) = snapshot.encode(PANEL_SLOT).unwrap();
+        if snapshot.needs_number(&msg, &carried) {
             (snapshot.rev, snapshot.page) = (carried.0 + 1, carried.0 + 1);
             (self.panel_file, self.panel_page) = (snapshot.rev, snapshot.page);
+            msg = snapshot.encode(PANEL_SLOT).unwrap().0;
         }
         if snapshot.rev <= carried.0 { return None }
         // K14: the game never refuses a new value as old
         if snapshot.rev <= self.panel_applied {
             self.violations.push(format!("K14 panel v{} carried with the game at v{}", snapshot.rev, self.panel_applied));
         }
-        let msg = snapshot.encode(PANEL_SLOT).unwrap().0;
         self.panel_seen = Some((snapshot.rev, Some(msg.lua())));
         Some(Pending::Hold(key, Some(msg), snapshot.rev, draft::DELIVERY, None))
     }

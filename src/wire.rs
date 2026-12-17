@@ -483,10 +483,14 @@ impl Message {
     }
 }
 
-// Until a page has an address and revision, reserve the widest legal envelope.
-pub(crate) fn panel_bound(body: &serde_json::Value) -> io::Result<()> {
+/// Before numbering, reserve both counters. A streamed prefix also lacks
+/// a destination, page owner and writer, so reserve their widest values.
+pub(crate) fn panel_bound(address: Option<(&str, u64, u64)>, body: &serde_json::Value)
+    -> io::Result<(Msg, Vec<u8>)>
+{
     static WIDEST: LazyLock<Slot> = LazyLock::new(|| Slot::conversations().max_by_key(|s| s.key().len()).unwrap());
-    panel(WIDEST.key(), UINT, UINT, UINT, UINT, body).map(drop)
+    let (slot, job, writer) = address.unwrap_or_else(|| (WIDEST.key(), UINT, UINT));
+    panel(slot, UINT, UINT, job, writer, body)
 }
 
 pub(crate) fn panel(slot: &str, rev: u64, page: u64, job: u64, writer: u64, body: &serde_json::Value)

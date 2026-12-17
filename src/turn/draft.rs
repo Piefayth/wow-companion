@@ -186,19 +186,16 @@ pub(crate) struct Snapshot {
 
 impl Snapshot {
     pub(crate) fn encode(&self, slot: &str) -> io::Result<(crate::message::Msg, Vec<u8>)> {
+        if self.rev == 0 {
+            return crate::wire::panel_bound(Some((slot, self.job(), self.writer())), &self.body)
+        }
         crate::wire::panel(slot, self.rev, self.page, self.job(), self.writer(), &self.body)
     }
 
     /// An unnumbered, older or conflicting file needs a new revision.
-    pub(crate) fn ready(&self, slot: &str, carried: &(u64, Option<String>))
-        -> io::Result<Option<(crate::message::Msg, Vec<u8>)>>
-    {
-        if self.rev == 0 || self.rev < carried.0 { return Ok(None) }
-        let encoded = self.encode(slot)?;
-        if self.rev == carried.0 && carried.1.as_ref().is_some_and(|was| *was != encoded.0.lua()) {
-            return Ok(None)
-        }
-        Ok(Some(encoded))
+    pub(crate) fn needs_number(&self, msg: &crate::message::Msg, carried: &(u64, Option<String>)) -> bool {
+        self.rev == 0 || self.rev < carried.0
+            || self.rev == carried.0 && carried.1.as_ref().is_some_and(|was| *was != msg.lua())
     }
 
     /// The job whose page it is: the game asks its own jobs whether it still
@@ -253,8 +250,7 @@ impl PanelStore {
     }
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<()> {
-        if snapshot.rev == 0 { crate::wire::panel_bound(&snapshot.body)? }
-        else { snapshot.encode(&self.slot)?; }
+        snapshot.encode(&self.slot)?;
         let bytes = serde_json::to_vec(snapshot)?;
         if bytes.len() > panel::INPUT_LIMIT + 256 {
             return Err(io::Error::other("panel snapshot exceeds 64 KiB"));
@@ -704,8 +700,8 @@ pub(crate) fn carry_new(local: &Path, seen: &mut Seen, carry: Carry<'_>) {
                 Err(err) => { report(refused, slot, Some(format!("waits for the inbox and the game's save: {err}"))); continue }
             },
         };
-        let result = snapshot.ready(slot, carried).and_then(|ready| {
-            if let Some(encoded) = ready { return Ok(encoded) }
+        let result = snapshot.encode(slot).and_then(|encoded| {
+            if !snapshot.needs_number(&encoded.0, carried) { return Ok(encoded) }
             snapshot = PanelStore::in_dir(local, slot).renumber(carried.0)?;
             snapshot.encode(slot)
         });
