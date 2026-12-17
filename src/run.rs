@@ -100,7 +100,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     let companion = Companion::new(addons, main);
     let mut owner = None;
     let mut early = None;
-    let take_over = || {
+    let take_over = |_: voice::MicOpened| {
         owner = Some(crate::restart::acquire(addons)?);
         let lifetime = match lifecycle::Lifetime::acquire() {
             Ok(life) => life,

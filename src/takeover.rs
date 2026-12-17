@@ -204,7 +204,7 @@ mod tests {
     #[ignore]
     fn channel_thread_that_panics() {
         let marker = PathBuf::from(env::var_os("WC_TEST_MARKER").unwrap());
-        voice::listen(&[], || crate::crash::essential("sender", Box::new(|| {
+        voice::listen(&[], |_| crate::crash::essential("sender", Box::new(|| {
             while !voice::READY.load(Ordering::SeqCst) { thread::sleep(Duration::from_millis(10)) }
             panic!("a broken step")
         })), move |event| {
