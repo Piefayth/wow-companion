@@ -184,6 +184,7 @@ WC = {Link={Handle=function(k,h) handlers[k]=h end, Unheard=noop, Settings=funct
     Style={FONT={},BRONZE={},DIM={},CLEAR=1}, Transcript={PAD_X=1}, ChildFrame=CreateFrame,
     Conversations={Wire=function(s) return s end,Label=function(s) return s end,list={}}}
 """)
+lua.execute((addon / "WowCompanion/Background.lua").read_text(encoding="utf-8"))
 for name in ("Strip", "Conversations", "CompanionSettings"):
     lua.execute((addon / f"WowCompanion_Link/{name}.lua").read_text(encoding="utf-8"))
 lua.execute(link[link.index("function handlers.notice"):link.index("-- dev_load >>>")])
