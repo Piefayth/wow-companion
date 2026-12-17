@@ -1,11 +1,14 @@
 //! Reduce the timestamped Python audit stream, then hash files in parallel.
 //! Missing records or inconsistent observations can never produce a reusable pass.
+use crate::queue;
 use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
 use sha1::{Digest, Sha1};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     path::Path,
     time::UNIX_EPOCH,
 };
@@ -14,13 +17,19 @@ use windows_sys::Win32::System::Registry::{RRF_NOEXPAND, RRF_RT_ANY, RegGetValue
 pub type Inputs = BTreeMap<String, String>;
 pub type Environment = BTreeMap<String, String>;
 
-pub fn environment() -> Environment {
-    let mut vars: Environment = env::vars().map(|(k, v)| (k.to_uppercase(), v)).collect();
+pub fn environment() -> Result<Environment> {
+    // Skip Windows per-drive CWD pseudo-variables (`=C:`, `=S:`) which Python's os.environ omits.
+    let mut vars: Environment = env::vars()
+        .filter(|(k, _)| !k.starts_with('='))
+        .map(|(k, v)| (k.to_uppercase(), v))
+        .collect();
     for key in ["WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE", "WC_INPUTS"] {
         vars.remove(key);
     }
     vars.insert("WC_TEST_WORKERS".into(), "1".into());
-    vars
+    let makeflags = queue::jobserver_makeflags_with_env(|k| vars.get(&k.to_uppercase()).map(OsString::from))?;
+    vars.insert(queue::CARGO_MAKEFLAGS_ENV.into(), makeflags);
+    Ok(vars)
 }
 
 fn stat(path: &str) -> Result<String> {

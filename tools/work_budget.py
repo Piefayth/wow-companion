@@ -1,0 +1,245 @@
+"""Deterministic Lua VM instruction clock and base-vs-head work gate."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+from functools import cache
+from pathlib import Path
+from typing import Any, Mapping
+
+import guard
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / "target" / "work-budget"
+SHARED = "probe-windows-findings"
+# 6ad33332 recorded P.Rate() in tools/input_latency_baseline.json. The measured rate
+# was 127,809 VM instructions/ms.
+# Choose the nearest power of two so WC.Perf.Call subtracts equal spans exactly
+# at every clock offset. Both native WoWSim and Lupa use this frozen calibration.
+INSTR_PER_MS = 1 << 17
+
+
+@cache
+def _clock_module():
+    crate = ROOT / "crates" / "wc-dev"
+    guard.build_release(crate, "--example", "work_clock")
+    name = "work_clock.dll" if os.name == "nt" else "libwork_clock.so"
+    return str(crate / "target" / "release" / "examples" / name)
+
+
+def install_clock(lua: Any, poll=None, interval=0) -> None:
+    lua.execute("""
+        local module, per_ms, poll, interval = ...
+        -- Reset Lua 5.1's process-wide RNG before Harvest generates journal IDs.
+        math.randomseed(1)
+        local install = assert(package.loadlib(module, "install"))
+        local function attach()
+            if poll then debug.sethook(poll, "", interval) end
+            return install()
+        end
+        WORK_INSTRUCTIONS = attach()
+        -- Lua 5.1 inherits the native hook but stores the Lua callback per thread.
+        if poll then
+            for _, key in ipairs({"create", "wrap"}) do
+                local make = coroutine[key]
+                coroutine[key] = function(fn)
+                    return make(function(...)
+                        attach()
+                        return fn(...)
+                    end)
+                end
+            end
+        end
+        function debugprofilestop() return WORK_INSTRUCTIONS() / per_ms end
+    """, _clock_module(), INSTR_PER_MS, poll, interval)
+
+
+def git(*args: str, **kwargs) -> str:
+    return subprocess.check_output(["git", *args], cwd=ROOT, **kwargs).decode().strip()
+
+
+def _base() -> str:
+    override = os.environ.get("WC_WORK_BASE_COMMIT")
+    if override:
+        return git("rev-parse", "--verify", "--end-of-options", override + "^{commit}")
+    if git("branch", "--show-current") in ("", "main", SHARED):
+        return git("rev-parse", "HEAD^1")
+    return git("merge-base", "HEAD", "refs/heads/" + SHARED)
+
+
+def approval_parser(**kwargs):
+    parser = argparse.ArgumentParser(allow_abbrev=False, **kwargs)
+    parser.add_argument("--approvals", type=Path, help="merge message to use with git commit -F")
+    return parser
+
+
+def suite_args():
+    """Leave suite options and unittest selectors to the test runner."""
+    args, rest = approval_parser(add_help=False).parse_known_args()
+    return args.approvals, [sys.argv[0], *rest]
+
+
+def comparison(approvals=None):
+    """Only the merge against the measured first parent can approve work."""
+    merge_head = Path(git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
+    if merge_head.is_file():
+        commit = git("rev-parse", "HEAD")
+        if not approvals:
+            return commit, ()
+        message = approvals.read_bytes()
+    else:
+        if approvals:
+            raise ValueError("--approvals requires a merge in progress")
+        commit = _base()
+        parents, body = git("show", "-s", "--format=%P%x00%B", "HEAD").split("\0", 1)
+        first, _, others = parents.partition(" ")
+        if not others or first != commit:
+            return commit, ()
+        message = body.encode()
+    trailers = git("interpret-trailers", "--parse", "--no-divider", input=message)
+    return commit, tuple(trailers.split("\n")) if trailers else ()
+
+
+def review(name, phase, base_id, head_id, increases, trailers) -> str | None:
+    """Return the exact line to complete, or show the recorded approval."""
+    record = json.dumps([name, phase, base_id, head_id, increases], allow_nan=False)
+    request = f"Input-Latency-Approve: {record} reason="
+    for line in trailers:
+        if line.startswith(request) and line.removeprefix(request).strip():
+            print(f"accepted {line}")
+            return None
+    return request
+
+
+def assert_no_regression(
+    name: str,
+    head: Mapping[str, int | float],
+    before: Mapping[str, int | float],
+    base_tree: str,
+    head_tree: str,
+    trailers: tuple[str, ...] = (),
+) -> None:
+    missing = sorted(set(before) - set(head))
+    failures = []
+    if missing:
+        failures.append(f"{name}: missing metrics compared to base: {missing}")
+    for metric, value in sorted(head.items()):
+        old = before.get(metric, 0)
+        if value > old:
+            request = review(name, None, base_tree, head_tree, {metric: [old, value]}, trailers)
+            cost = f"{name}.{metric}: {old} -> {value}"
+            if request:
+                failures.extend((cost, request))
+            else:
+                print(cost)
+    if failures:
+        raise AssertionError("deterministic work regression:\n" + "\n".join(failures))
+
+
+def working_files():
+    names = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "addon"],
+        cwd=ROOT)
+    for name in names.split(b"\0")[:-1]:
+        path = ROOT / os.fsdecode(name)
+        if path.is_symlink():
+            raise ValueError(f"addon must contain regular files: {path}")
+        if path.is_file():
+            yield path
+
+
+def working_tree() -> str:
+    """Use the real index only to enumerate names. Hash every working file afresh."""
+    names = b"".join(os.fsencode(p.relative_to(ROOT).as_posix()) + b"\0" for p in working_files())
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
+        git("--literal-pathspecs", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
+            input=names, env=env)
+        return git("write-tree", "--prefix=addon/", env=env)
+
+
+def extract(tree: str) -> Path:
+    """Publish a complete read-only addon for all readers of this Git tree."""
+    addon = CACHE / tree
+    with guard.locked(addon):
+        if addon.is_dir():
+            return addon
+        with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+            archive = Path(tmp) / "addon.tar"
+            git("archive", "--format=tar", "--output=" + str(archive), tree)
+            stage = Path(tmp) / "addon"
+            stage.mkdir()
+            subprocess.run(["tar", "-xf", archive, "-C", stage], check=True)
+            for path in stage.rglob("*"):
+                if path.is_symlink():
+                    raise ValueError(f"addon must contain regular files: {path}")
+                if path.is_file():
+                    path.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+            stage.rename(addon)
+    return addon
+
+
+def reference(name, commit, measure, files, fixture=None):
+    """Return the exact addon tree and its measurements together."""
+    tree = git("rev-parse", commit + ":addon")
+    # Coverage substitutes checkout-specific bytecode on both sides.
+    if "WC_COVERAGE" in os.environ:
+        return tree, measure(extract(tree))
+    key = hashlib.sha256(json.dumps([name, tree, INSTR_PER_MS, fixture], sort_keys=True).encode())
+    for path in sorted({Path(__file__), *files}):
+        key.update(path.as_posix().encode() + b"\0")
+        key.update(hashlib.sha256(path.read_bytes()).digest())
+    path = CACHE / f"{name}-{key.hexdigest()}.json"
+
+    def checksum(result):
+        data = json.dumps(result, sort_keys=True, allow_nan=False).encode()
+        return hashlib.sha256(key.digest() + data).hexdigest()
+
+    with guard.produce(path) as stage:
+        if stage:
+            result = measure(extract(tree))
+            stage.write(json.dumps([checksum(result), result], sort_keys=True).encode())
+    digest, result = json.loads(path.read_bytes())
+    if digest != checksum(result):
+        raise ValueError(f"damaged work measurement: {path}")
+    return tree, result
+
+
+def lupa_inputs():
+    yield Path(_clock_module())
+    yield Path(sys.executable)
+    if os.name == "nt":
+        import _winapi
+        yield Path(_winapi.GetModuleFileName(sys.dllhandle))
+    # Head has already run, including lazy imports of Lupa and fixture helpers.
+    for module in tuple(sys.modules.values()):
+        path = getattr(module, "__file__", None)
+        if path and Path(path).is_file():
+            yield Path(path)
+    yield ROOT / "docs/api-1.60.1-signatures.txt"
+    yield from (ROOT / "crates/wowsim-core/src").rglob("*.lua")
+    yield from (ROOT / "src").rglob("*.lua")
+    # Both sides use checkout helpers extracted from addon sources (luagame,
+    # market and the Compendium fixture builders), including uncommitted edits.
+    yield from (p for p in working_files() if p.suffix == ".lua")
+
+
+def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_inputs):
+    """Run one procedure with today's harness and fixtures. Return its head result."""
+    approvals, _ = suite_args()
+    commit, trailers = comparison(approvals)
+    head_tree = working_tree()
+    head = measure(extract(head_tree))
+    current = metrics(head)
+    harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
+    base_tree, before = reference(name, commit, lambda addon: metrics(measure(addon)),
+                                  [*harness, *inputs()], fixture)
+    assert_no_regression(name, current, before, base_tree, head_tree, trailers)
+    return head

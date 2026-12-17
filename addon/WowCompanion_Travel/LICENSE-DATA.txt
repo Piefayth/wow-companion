@@ -1,7 +1,7 @@
 WoW Companion: Travel, its data
 ==============================
 
-TravelData.lua is made by tools/nav/travel.py in the WoW Companion repository from the game client's
+TravelData.lua is made by `wc-nav travel` (crates/wc-nav) in the WoW Companion repository from the game client's
 own tables (World of Warcraft (c) Blizzard Entertainment: names, places and tracks are Blizzard's).
 
 The flights' `speed`, and `seconds` and `players` where a flight is off its client track, are from Efficient

@@ -55,8 +55,8 @@ pub(super) fn instrument(file: &str, code: &str) -> Result<String> {
         ],
         "WowCompanion_Panels/Panel.lua" => &[
             (
-                "local saved = copyData(spec)",
-                "if slot == currentSlot() then __wc.incoming(P) end local saved = copyData(spec)",
+                "closePanel(slot)\n\t\treturn\n\tend\n\tlocal saved = copyData(spec)",
+                "closePanel(slot)\n\t\treturn\n\tend\n\tif slot == currentSlot() then __wc.incoming(P) end local saved = copyData(spec)",
             ),
             ("return K.panel, pad", "__wc.panel(K.panel, pad, P) return K.panel, pad"),
             (

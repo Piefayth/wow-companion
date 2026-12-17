@@ -12,14 +12,17 @@ permissions:
 env:
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
   CARGO_TERM_COLOR: always
-  # time limits are the player's PC's: said here, never failed (tools/timing.py)
-  WC_TIMING: report
 
 jobs:
   test:
     runs-on: windows-latest
+    env:
+      # The PR merge's target tip, or the preceding main commit on a push.
+      WC_WORK_BASE_COMMIT: HEAD^1
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

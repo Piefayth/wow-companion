@@ -10,7 +10,7 @@ wc-dev verify --changed [--base REF] [--plan]
 wc-dev cargo test --no-default-features --workspace
 ```
 
-Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/release/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Use `WC_TIMING=report` when machine-speed ceilings should report rather than fail. Never run Cargo invocations in parallel.
+Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/release/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Never run Cargo invocations in parallel.
 
 ## Hard Boundaries
 
@@ -45,7 +45,7 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 
 ## Python Tools & Harnesses (`tools/`)
 
-- **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev run`, `tools/guard.py`, `tools/timing.py`, `tools/test_agent_ergonomics.py`, `tools/test_repository_paths.py`
-- **Canonical Lua test harnesses:** `tools/luagame.py` + `tools/luagame_ui.lua` (`luagame.ui()`), `tools/harness_{arrow,walk}.py` (Nav's); every other page runs on WoWSim (`tools/wowsim/`, `crates/wowsim-core/`)
+- **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `wc-dev run`, `tools/guard.py`, `tools/test_agent_ergonomics.py`, `tools/test_repository_paths.py`
+- **Canonical Lua test harnesses:** `tools/luagame.py` + `tools/luagame_ui.lua` (`luagame.ui()`), `tools/harness_arrow.py` and `crates/wc-nav/src/harness.rs` (Nav's); every other page runs on WoWSim (`tools/wowsim/`, `crates/wowsim-core/`)
 - **MCP / agent runtime backends (shipped in `packaging/shipped.ps1`):** `tools/{market,auctions,auction_catalogue,scans,scan_math,farm,crafts,recipes,plan,journal,saves,item_availability,harvest,combatlog,compendium,agent_usage,audit,preview,harvest_upload}.py`, `tools/data/{eglink,eglink_pack,fetch}.py`
-- **Offline data & nav builders (dev-only):** `tools/nav/{casc,geometry,bake,mesh,bound,pack,terrain,places,travel}.py`, `tools/data/{baseline_pack,compendium_index}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`
+- **Offline data & nav builders (dev-only):** `crates/wc-nav` (CASC, geometry, in-process Recast bake, join, bound, pack, travel, fieldlap, passages), `tools/data/{baseline_pack,compendium_index}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`

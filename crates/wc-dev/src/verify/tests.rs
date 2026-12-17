@@ -1,8 +1,8 @@
 use super::{
-    BINARY, CLI, DEV, LINT, Plan, SETUP, SHIPPING, Scratch, State, TESTS, TIMEOUT, TRAVEL, WORKSPACE, command, inputs,
-    plan, plan_from_impact,
+    BINARY, CLI, DEV, LINT, NAV, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL, WORKSPACE,
+    command, inputs, passed, plan, plan_from_impact,
 };
-use crate::{contain, graph::Set, source, suites};
+use crate::{contain, graph::Set, queue, source, suites};
 use anyhow::{Result, ensure};
 use inputs::{Environment, Inputs};
 use rayon::prelude::*;
@@ -36,7 +36,7 @@ fn coverage_is_never_scheduled() -> Result<()> {
     for name in all.prepare.into_iter().chain(all.cargo).chain(all.checks.iter().map(String::as_str)) {
         assert!(!name.contains("wc-dev coverage") && !name.contains("cover_lua") && !name.contains("line_hook"));
     }
-    let cmd = command("test_luagame.py", Path::new("python"), true, &Environment::new())?;
+    let cmd = command("test_luagame.py", Path::new("python"), true, &Environment::new());
     assert!(!format!("{cmd:?}").contains("cover_lua"));
     Ok(())
 }
@@ -44,7 +44,7 @@ fn coverage_is_never_scheduled() -> Result<()> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 161);
+    assert_eq!(files.len(), 152);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -52,7 +52,7 @@ fn inventory_and_ownership() -> Result<()> {
             "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_repository_paths.py test_requirements.py"
         )
     );
-    assert!(set("nav/test_itineraries.py nav/test_terrain.py").is_subset(&registry["nav"]));
+    assert!(set("test_arrow.py test_plan.py").is_subset(&registry["nav"]));
     assert!(
         set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_pages.py test_market_planner.py")
             .is_subset(&registry["market"])
@@ -65,11 +65,11 @@ fn inventory_and_ownership() -> Result<()> {
         registry["mcp"],
         mcp.split_whitespace().map(|s| format!("test_{s}.py")).collect()
     );
-    let private = set("test_arrow_incidents.py test_fieldlap.py");
+    let private = set("test_arrow_incidents.py");
     let full = plan(&ids("all"), &files, &Set::new(), &[])?;
     assert_eq!(full.excluded, private);
     assert_eq!(full.prepare, [DEV, BINARY, TRAVEL]);
-    assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, SETUP]);
+    assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
     expected.sort();
     expected.push(LINT.into());
@@ -79,7 +79,7 @@ fn inventory_and_ownership() -> Result<()> {
         ("common", 0),
         ("compendium", 60),
         ("agent", 40),
-        ("nav", 28),
+        ("nav", 19),
         ("market", 44),
         ("motion", 28),
         ("mcp", 23),
@@ -97,13 +97,18 @@ fn inventory_and_ownership() -> Result<()> {
             },
             "{area}"
         );
-        assert_eq!(p.cargo, [WORKSPACE, TESTS, SHIPPING, CLI]);
+        assert_eq!(
+            p.cargo,
+            match area {
+                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV],
+                _ => vec![WORKSPACE, TESTS, SHIPPING, CLI],
+            }
+        );
     }
-    let p = plan(&ids("motion"), &files, &private, &ids("test_travel.py"))?;
-    assert!(p.checks.contains(&"test_travel.py".into()));
-    assert_eq!(p.prepare, [DEV, BINARY, TRAVEL]);
+    let p = plan(&ids("motion"), &files, &private, &ids("test_plan.py"))?;
+    assert!(p.checks.contains(&"test_plan.py".into()));
+    assert_eq!(p.prepare, [DEV, BINARY]);
     assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [BINARY]);
-    assert_eq!(plan(&ids("test_travel.py"), &files, &private, &[])?.prepare, [BINARY, TRAVEL]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &private, &[])?;
         assert!(p.checks.contains(&"test_bags_full.py".into()));
@@ -112,9 +117,10 @@ fn inventory_and_ownership() -> Result<()> {
     let p = plan(&ids("test_nav.py"), &files, &private, &[])?;
     assert_eq!(p.checks, ["test_nav.py"]);
     assert_eq!(suites::seeds(&p.checks[0]), ["300", "71346"]);
-    assert_eq!(suites::budget("test_checklist_window.py"), 325);
-    assert_eq!(suites::budget("test_nav.py"), 10);
     assert_eq!(TIMEOUT, 900);
+    assert!(passed(&Stats { exit_code: Some(0), processes: 1, peak_mb: 10.0, cpu_ms: 999_999.0, wall_ms: 999_999.0 }));
+    assert!(!passed(&Stats { exit_code: Some(1), processes: 1, peak_mb: 10.0, cpu_ms: 1.0, wall_ms: 1.0 }));
+    assert!(!passed(&Stats { exit_code: None, processes: 1, peak_mb: 10.0, cpu_ms: 1.0, wall_ms: 1.0 }));
     Ok(())
 }
 
@@ -151,15 +157,13 @@ fn invalid_selections() {
 fn commands_and_shared_preparation() -> Result<()> {
     let py = Path::new("python");
     let empty = Environment::new();
-    let lint = command(LINT, py, false, &empty)?;
+    let lint = command(LINT, py, false, &empty);
     assert_eq!(lint.get_program(), "crates/wc-dev/target/release/wc-dev.exe");
     assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
     assert_eq!(
-        command(DEV, py, false, &empty)?.get_args().collect::<Vec<_>>(),
+        command(DEV, py, false, &empty).get_args().collect::<Vec<_>>(),
         [
             "test",
-            "-j",
-            "2",
             "--manifest-path",
             "crates/wc-dev/Cargo.toml",
             "--release",
@@ -172,14 +176,14 @@ fn commands_and_shared_preparation() -> Result<()> {
         (vec![DEV], vec![LINT], vec![LINT, TESTS, SHIPPING, CLI]),
         (
             vec![BINARY, TRAVEL],
-            vec!["test_travel.py", "test_fullstack_sim.py", "independent"],
-            vec!["test_travel.py", "test_fullstack_sim.py"],
+            vec!["test_fullstack_sim.py", "independent"],
+            vec![NAV, "test_fullstack_sim.py"],
         ),
     ] {
         let p = Plan {
             prepare,
             checks: checks.into_iter().map(String::from).collect(),
-            cargo: vec![WORKSPACE, TESTS, SHIPPING, CLI, SETUP],
+            cargo: vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP],
             excluded: Set::new(),
         };
         let calls = Mutex::new(Vec::new());
@@ -339,9 +343,9 @@ fn no_imports_of_runnable_tests() -> Result<()> {
 
 fn record(script: &Path, env: &Environment) -> Result<Inputs> {
     let folder = Scratch::new(&env::temp_dir())?;
-    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true, env)?;
+    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true, env);
     cmd.current_dir(root()).env("WC_INPUTS", &folder.0);
-    let stats = contain::run(&mut cmd, Some(10))?;
+    let stats = contain::run(&mut cmd, 10)?;
     ensure!(stats.exit_code == Some(0), "fixture failed: {stats:?}");
     inputs::fingerprints(&folder.0, stats.processes)
 }
@@ -354,7 +358,7 @@ fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
     let envs_of = |env: &Environment| -> Result<std::collections::HashMap<String, String>> {
         let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, py, false, env));
         assert_eq!(resolutions, 1, "verify cargo must resolve compile cache exactly once");
-        Ok(cmd?
+        Ok(cmd
             .get_envs()
             .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
             .collect())
@@ -385,6 +389,45 @@ fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
 }
 
 #[test]
+fn verify_environment_matches_jobserver_makeflags_for_cache_reuse() -> Result<()> {
+    let tmp = Scratch::new(&env::temp_dir())?;
+    let mut env = inputs::environment()?;
+    let default_makeflags = env
+        .get(queue::CARGO_MAKEFLAGS_ENV)
+        .expect("verify environment must populate CARGO_MAKEFLAGS")
+        .clone();
+    assert!(
+        default_makeflags.starts_with("--jobserver-auth=Global\\") && default_makeflags.ends_with("-jobserver"),
+        "unexpected default CARGO_MAKEFLAGS: {default_makeflags}"
+    );
+
+    let ns = format!("wc-dev-verify-js-{}", std::process::id());
+    env.insert("WC_DEV_QUEUE".into(), ns.clone());
+    let expected = format!("--jobserver-auth=Global\\{ns}-jobserver");
+    env.insert(queue::CARGO_MAKEFLAGS_ENV.into(), expected.clone());
+
+    let probe = tmp.0.join("probe_js.py");
+    fs::write(
+        &probe,
+        format!(
+            "import os\n\
+             assert os.environ['CARGO_MAKEFLAGS'] == {expected:?}\n\
+             _ = dict(os.environ)\n"
+        ),
+    )?;
+    let recorded = record(&probe, &env)?;
+    let changed: Vec<_> = recorded
+        .iter()
+        .filter(|(k, v)| !inputs::unchanged(&Inputs::from([(k.to_string(), v.to_string())]), &env))
+        .collect();
+    assert!(
+        inputs::unchanged(&recorded, &env),
+        "recorded E/E* inputs must match verify environment when CARGO_MAKEFLAGS is injected; changed={changed:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn exact_inputs_and_invalidation() -> Result<()> {
     let tmp = Scratch::new(&env::temp_dir())?;
     let base = &tmp.0;
@@ -401,7 +444,7 @@ fn exact_inputs_and_invalidation() -> Result<()> {
     ] {
         fs::write(base.join(f), "1")?;
     }
-    let mut env = inputs::environment();
+    let mut env = inputs::environment()?;
     env.insert("WC_TEST_INPUTS_VAR".into(), "one".into());
     let mut entries = Vec::new();
     for (name, extra) in [
@@ -486,7 +529,7 @@ fn unobserved_processes_invalidate_the_result() -> Result<()> {
     ] {
         fs::write(&path, format!("import sys,subprocess\n{body}"))?;
         assert!(
-            record(&path, &inputs::environment())
+            record(&path, &inputs::environment()?)
                 .unwrap_err()
                 .to_string()
                 .contains("unrecorded")

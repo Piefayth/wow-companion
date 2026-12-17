@@ -58,6 +58,8 @@ pub struct Impact {
     #[serde(skip)]
     pub(crate) setup_affected: bool,
     #[serde(skip)]
+    pub(crate) nav_affected: bool,
+    #[serde(skip)]
     pub(crate) wc_dev_affected: bool,
     #[serde(skip)]
     pub(crate) companion_exe_affected: bool,
@@ -498,13 +500,13 @@ fn analyze_with(index: &Index, files: Set, ctx: &AnalysisContext<'_>) -> Impact 
             recognized = true;
             result.tool_modules.insert("wowsim/client".into());
         }
-        if f == "tools/input_latency.lua" {
-            recognized = true;
-            result.tool_modules.insert("input_latency".into());
-        }
         if f.starts_with("crates/wc-dev/") {
             recognized = true;
             result.wc_dev_affected = true;
+        }
+        if f.starts_with("crates/wc-nav/") {
+            recognized = true;
+            result.nav_affected = true;
         }
         if in_crate_roots(f, ctx.companion_crates) {
             recognized = true;
@@ -519,6 +521,7 @@ fn analyze_with(index: &Index, files: Set, ctx: &AnalysisContext<'_>) -> Impact 
             recognized = true;
             result.workspace_affected = true;
             result.setup_affected = true;
+            result.nav_affected = true;
             result.wc_dev_affected = true;
             result.companion_exe_affected = true;
         }
@@ -534,6 +537,14 @@ fn analyze_with(index: &Index, files: Set, ctx: &AnalysisContext<'_>) -> Impact 
                 if index.addons.parts.contains_key(*name) {
                     recognized = true;
                     result.addons.insert(name.to_string());
+                }
+                if name.starts_with("WowCompanion_Walk")
+                    || matches!(
+                        *name,
+                        "WowCompanion" | "WowCompanion_Travel" | "WowCompanion_Nav" | "Harvest" | "Harvest_Checklist"
+                    )
+                {
+                    result.nav_affected = true;
                 }
                 lua |= f.ends_with(".lua");
                 if f.ends_with(".toc") {
@@ -555,6 +566,9 @@ fn analyze_with(index: &Index, files: Set, ctx: &AnalysisContext<'_>) -> Impact 
             }
             ["tools", ..] if f.ends_with(".py") => {
                 recognized = true;
+                if f.starts_with("tools/data/") {
+                    result.nav_affected = true;
+                }
                 let key = &f[6..f.len() - 3];
                 if index.tools.graph.contains_key(key) {
                     result.tool_modules.insert(key.into());

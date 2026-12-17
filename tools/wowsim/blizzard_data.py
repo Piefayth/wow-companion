@@ -428,12 +428,10 @@ def load_enums_and_constants(
     }
 
 
-def install_enums_and_constants(
-    lua: Any,
+def enum_chunk(
     ui_source: Optional[str] = None,
     cache_dir: Optional[str | Path] = None,
-) -> None:
-    """Install all Forever 1.60.1 Enum.* and Constants.* into `lua` using bytecode cache (~2 ms)."""
+) -> bytes:
     cdir = get_cache_dir(cache_dir)
     src = ui_source or game.UI_SOURCE
     fp = "fallback"
@@ -455,7 +453,11 @@ def install_enums_and_constants(
             if doc_dir is not None:
                 _atomic_write_bytes(path, chunk)
         _ENUM_BC_MEM[mem_key] = chunk
-    lua.execute(chunk)
+    return chunk
+
+
+def install_enums_and_constants(lua: Any, ui_source=None, cache_dir=None) -> None:
+    lua.execute(enum_chunk(ui_source, cache_dir))
 
 
 # ---------------------------------------------------------------------------

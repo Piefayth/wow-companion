@@ -386,26 +386,35 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
             self.assertTrue(sim.lua.eval("MyIntrinsicObj.fromIntrinsic == true"))
             self.assertTrue(sim.lua.eval('CreateFrame("TestIntrinsicFrame", nil, UIParent).fromIntrinsic == true'))
 
-    def test_auto_enums_constants_and_global_strings_fast(self) -> None:
-        import time
+    def test_auto_enums_constants_and_global_strings(self) -> None:
+        from unittest.mock import patch
         import luagame
+        import work_budget
+        from wowsim import blizzard_data
         from wowsim.blizzard_data import (
             install_enums_and_constants,
             install_global_strings,
             load_global_strings,
         )
 
-        # Warm both caches once, then verify fresh VM init stays well under 30 ms
+        # Warm both in-memory bytecode and GlobalStrings caches once.
         warm = luagame.ui()
         install_enums_and_constants(warm)
         install_global_strings(warm)
 
+        # Fresh VM install must hit warm caches with zero cold extraction or bytecode recompilation.
         lua = luagame.ui()
-        t0 = time.perf_counter()
-        install_enums_and_constants(lua)
-        install_global_strings(lua)
-        dt_ms = (time.perf_counter() - t0) * 1000.0
-        self.assertLess(dt_ms, 30.0, f"Enum+GlobalStrings VM init too slow: {dt_ms:.1f} ms")
+        work_budget.install_clock(lua)
+        w0 = int(lua.eval("WORK_INSTRUCTIONS()"))
+        with (
+            patch.object(blizzard_data, "extract_enums_and_constants", side_effect=AssertionError("cold enum extract")),
+            patch.object(blizzard_data, "_compile_to_bc_str", side_effect=AssertionError("cold enum compile")),
+            patch.object(blizzard_data, "extract_global_strings_from_casc", side_effect=AssertionError("cold CASC extract")),
+        ):
+            install_enums_and_constants(lua)
+            install_global_strings(lua)
+        warm_work = int(lua.eval("WORK_INSTRUCTIONS()")) - w0
+        self.assertGreater(warm_work, 0)
 
         # Verify Forever 1.60.1 Enum & Constants accuracy
         self.assertEqual(lua.eval("Enum.ItemQuality.Common"), 1)
@@ -437,16 +446,21 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
             self.assertEqual(fb["ITEM_LEVEL"], "Item Level %d")
             self.assertEqual(fb["UNKNOWN"], "Unknown")
 
-    def test_blizzard_shared_core_boots_real_lua_fast(self) -> None:
-        import time
+    def test_blizzard_shared_core_boots_real_lua(self) -> None:
+        from unittest.mock import patch
+        from wowsim import blizzard_data, blizzard_shared
         from wowsim.client import spawn_base_vm
 
-        # Warm bytecode caches once, then verify fresh VM spawn stays fast
+        # Warm the SharedXML, Enum, and GlobalStrings bytecode caches once, then verify a fresh VM
+        # reuses all in-memory bytecode caches without recompiling or re-extracting.
         spawn_base_vm()
-        t0 = time.perf_counter()
-        lua = spawn_base_vm()
-        dt_ms = (time.perf_counter() - t0) * 1000.0
-        self.assertLess(dt_ms, 80.0, f"Base VM + Blizzard SharedXML spawn too slow: {dt_ms:.1f} ms")
+        self.assertIsNotNone(blizzard_shared._PRE_SHARED_BC)
+        with (
+            patch.object(blizzard_shared, "_compile_to_bc_str", side_effect=AssertionError("cold shared compile")),
+            patch.object(blizzard_data, "extract_enums_and_constants", side_effect=AssertionError("cold enum extract")),
+            patch.object(blizzard_data, "extract_global_strings_from_casc", side_effect=AssertionError("cold CASC extract")),
+        ):
+            lua = spawn_base_vm()
         self.assertEqual(lua.eval("#SIM_LUA_ERRORS"), 0)
 
         # Forever 1.60.1 (Camelot) project & constants from real Blizzard Lua

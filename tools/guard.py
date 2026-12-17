@@ -128,7 +128,8 @@ def locked(path):
                     msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
                     break
                 except OSError as error:
-                    if error.errno != errno.EACCES:
+                    # The CRT reports EDEADLK when LK_LOCK exhausts its retries.
+                    if error.errno not in (errno.EACCES, errno.EDEADLK):
                         raise
         else:
             import fcntl
@@ -155,6 +156,16 @@ def produce(path):
         finally:
             if os.path.exists(stage.name):
                 os.unlink(stage.name)
+
+
+def build_release(crate, *args):
+    """Build a standalone tool under this checkout's wc-dev limits."""
+    from pathlib import Path
+    import subprocess
+    root = Path(__file__).resolve().parents[1]
+    dev = root / "crates/wc-dev/target/release" / ("wc-dev.exe" if os.name == "nt" else "wc-dev")
+    subprocess.run([dev, "cargo", "build", "--quiet", "--locked", "--release",
+                    "--manifest-path", crate / "Cargo.toml", *args], cwd=root, check=True)
 
 
 def workers(default=4):

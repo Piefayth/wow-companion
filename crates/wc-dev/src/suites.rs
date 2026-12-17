@@ -36,8 +36,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "nav",
-        "approach arrow arrow_display arrow_incidents crown fieldlap nav/itineraries nav/terrain
-        nav_corpse nav_stability npc_guides passages plan route service_approach thunder_bluff travel walk walkmaps",
+        "arrow arrow_display arrow_incidents crown nav_corpse nav_stability npc_guides plan route thunder_bluff",
         "nav terrain_publish checklist creature_map compendium_precompute compendium_providers
         errands_route agent_panel input_latency",
     ),
@@ -68,15 +67,11 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-pub const PRIVATE: [(&str, &str); 2] = [
-    ("test_arrow_incidents.py", "ArrowIncidents.lua"),
-    ("test_fieldlap.py", "FieldLap.lua"),
-];
+pub const PRIVATE: [(&str, &str); 1] = [("test_arrow_incidents.py", "ArrowIncidents.lua")];
 
 /// Every Python suite that drives `wow-companion.exe` (one owner for both `verify` preparation
 /// and `impact` static Rust-crate fallback).
 pub const COMPANION_BINARY: &[&str] = &[
-    "test_travel.py",
     "test_guard.py",
     "test_fullstack_sim.py",
     "test_items.py",
@@ -95,29 +90,6 @@ pub const COMPANION_BINARY: &[&str] = &[
     "test_wowsim_fidelity.py",
     "test_wowsim_thirdparty.py",
 ];
-
-pub fn budget(id: &str) -> u32 {
-    match id {
-        "test_checklist_window.py" => 325,
-        "test_input_latency.py" => 215,
-        "test_checklist.py" => 135,
-        "test_walkmaps.py" => 22,
-        "test_walk.py" | "test_nav_stability.py" => 55,
-        "test_arrow.py" => 35,
-        "test_auction_counter.py" => 50,
-        "test_data_coverage.py" | "test_wowsim_thirdparty.py" | "test_ui_design.py" => 45,
-        "test_checkpoint.py" | "test_profession_spells.py" | "test_wowsim.py" | "test_wowsim_fidelity.py" => 20,
-        "test_harvest.py"
-        | "test_jobs.py"
-        | "test_book.py"
-        | "test_compendium_cow_cache.py"
-        | "test_presence_batch.py" => 15,
-        "test_offline_ui.py" => 110,
-        "test_wowsim_e2e.py" | "test_wowsim_stability.py" | "test_fullstack_sim.py" => 30,
-        "test_wowsim_storyboard.py" => 90,
-        _ => 10,
-    }
-}
 
 const SEEDS: &[(&str, &[&str])] = &[
     (

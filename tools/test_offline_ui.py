@@ -16,7 +16,7 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 from functools import cache
-from wowsim.native import Session
+from wowsim.native import Session, work_inputs
 from wowsim.pack_assets import AssetStore
 import ui_workbench as wb  # noqa: E402
 
@@ -695,7 +695,37 @@ def test_live_workbench_e2e_journeys() -> None:
 
         rl = post("/api/reload", {"files": [os.path.join(app.worktree, "addon", "WowCompanion", "Chart.lua")]})
         assert not rl["errors"], f"hot-reload errors: {rl['errors']}"
-        assert rl["hot_reload_ms"] < 500.0, f"hot-reload too slow: {rl['hot_reload_ms']} ms"
+        assert rl["reloaded"] == ["addon/WowCompanion/Chart.lua"], f"unexpected reload files: {rl['reloaded']}"
+        assert rl["hot_reload_instructions"] > 0, "hot-reload instruction counter did not advance"
+        report["hot_reload_instructions"] = int(rl["hot_reload_instructions"])
+
+        st_once = json.loads(get("/api/state")[0].decode("utf-8"))
+        st_twice = json.loads(get("/api/state")[0].decode("utf-8"))
+        assert st_once["render_calls"] <= st_once["frame_seq"], (
+            f"redundant renders: {st_once['render_calls']} > frame_seq {st_once['frame_seq']}"
+        )
+        assert st_twice["render_calls"] == st_once["render_calls"], (
+            f"cached /api/state triggered a redundant render: {st_once['render_calls']} -> {st_twice['render_calls']}"
+        )
+
+        from pathlib import Path
+        import work_budget
+
+        def _measure_reload(addon: Path):
+            s = Session(addon)
+            try:
+                s.call("probe", per_ms=work_budget.INSTR_PER_MS)
+                s.call("boot", rich=True)
+                s.call("goto", screen="compendium:home")
+                b0 = int(s.script("return debug.instructions()"))
+                chart = "WowCompanion/Chart.lua"
+                s.script((addon / chart).read_text(encoding="utf-8-sig"), name="@" + chart)
+                s.tick(0.05, 2)
+                return {"chart_reload_instructions": int(s.script("return debug.instructions()")) - b0}
+            finally:
+                s.close()
+
+        work_budget.compare_to_base("offline_ui_reload", _measure_reload, inputs=work_inputs)
 
         snap = post("/api/snapshot", {"name": "e2e_verify"})
         assert os.path.isfile(snap["saved"]) and snap["saved"].lower().startswith(r"s:\wc-think\offline-ui-goal")
@@ -734,7 +764,6 @@ def test_live_workbench_e2e_journeys() -> None:
         assert st_end["lua_error_count"] == 0, f"E2E lua errors: {st_end['lua_errors']}"
         assert st_end["missing_assets"] == 0, f"E2E missing assets: {st_end['missing_assets']}"
         median_draw = round(sorted(draw_times)[len(draw_times) // 2], 1)
-        assert median_draw < 400.0, f"median draw {median_draw}ms >= 400ms"
 
         report.update(
             {

@@ -73,9 +73,18 @@ function GetTimePreciseSec() return Clock / 1000 end
 function hooksecurefunc() end
 function WC.Say() end
 function debugprofilestop() Clock = Clock + 1 return Clock end
--- the runner's slice this frame (Background.lua's WC.Slice): RunJobs' own, begun at its call
-SliceStart = 0
-function WC.Slice() return SliceStart, 3, SliceStart end
+-- the runner's slice (Background.lua's WC.Slice: when it began, its ms, when the job running was given its turn):
+-- RunJobs' own, each job's turn a slice; nothing outside it
+SliceStart, SliceMs = nil, nil
+function WC.Slice() if SliceStart then return SliceStart, SliceMs, SliceStart end end
+-- one job's turn as the runner gives it, a slice of its own until stop -> whether the job is done
+function Serve(j, stop)
+	SliceStart, SliceMs = Clock, stop - Clock
+	local ok, done = pcall(j, stop)
+	SliceStart = nil
+	if not ok then error(done, 0) end
+	return done
+end
 Jobs, CombatJobs = {}, {}
 function WC.Background(job, _, _, combat)
 	CombatJobs[job] = combat and true or nil
@@ -90,8 +99,7 @@ function RunJobs(slice)
 		local j = table.remove(Jobs, 1)
 		if Fight and not CombatJobs[j] then paused[#paused + 1] = j
 		else
-			SliceStart = Clock
-			if not j(Clock + (slice or 1e9)) then Jobs[#Jobs + 1] = j end
+			if not Serve(j, Clock + (slice or 1e9)) then Jobs[#Jobs + 1] = j end
 		end
 	end
 	for _, j in ipairs(paused) do Jobs[#Jobs + 1] = j end
@@ -126,21 +134,21 @@ C_Map = {
 
 
 def game(lua):
-    """The game as the arrow asks it, stood in for in lua (tools/test_walk.py runs the arrow on it too)."""
+    """The game as the arrow asks it, stood in for in lua (crates/wc-nav/tests/walk.rs runs the arrow on it too)."""
     luagame.strict(lua)
     lua.execute(STAND_IN)
 
 
-def shipped_mesh():
+def shipped_mesh(addon_root=None):
     import base64
     import zlib
     lua = luagame.runtime()
     game(lua)
-    addon = Path(os.path.dirname(os.path.dirname(ARROW)))
+    addon = Path(addon_root) if addon_root is not None else Path(os.path.dirname(os.path.dirname(ARROW)))
     travel = addon / "WowCompanion_Travel"
     for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
         luagame.execute_file(lua, travel / name, name)
-    luagame.execute_file(lua, Path(ARROW), "Arrow.lua")
+    luagame.execute_file(lua, addon / "WowCompanion_Nav" / "Arrow.lua", "Arrow.lua")
     g = lua.globals()
     loaded = {"loads": 0, "inflates": 0, "ms": 0.0}
 

@@ -1,10 +1,33 @@
 use crate::{assets::Assets, text::Fonts, tree::Tree, vm::Simulator};
 use mlua::LuaSerdeExt;
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn assets(root: &Path, cache: &Path) -> Result<(Fonts, Assets)> {
+fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
+    let Some(addon) = dir.file_name().map(|n| n.to_string_lossy()) else {
+        return Ok(());
+    };
+    let path = dir.join("Art");
+    if !path.is_dir() {
+        return Ok(());
+    }
+    crate::record::dir(&path);
+    for item in fs::read_dir(path)? {
+        let path = item?.path();
+        if path.extension().is_some_and(|e| e == "tga") {
+            let name = path.file_stem().unwrap().to_string_lossy();
+            art.file(&format!(r"Interface\AddOns\{addon}\Art\{name}"), path);
+        }
+    }
+    Ok(())
+}
+
+fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets)> {
     let font = |name: &str| -> Result<_> {
         let path = cache.join("fonts").join(name);
         crate::record::file(&path);
@@ -36,20 +59,10 @@ fn assets(root: &Path, cache: &Path) -> Result<(Fonts, Assets)> {
     }
     crate::record::dir(root);
     for e in fs::read_dir(root)? {
-        let dir = e?.path();
-        let addon = dir.file_name().unwrap().to_string_lossy();
-        let path = dir.join("Art");
-        if !path.is_dir() {
-            continue;
-        }
-        crate::record::dir(&path);
-        for item in fs::read_dir(path)? {
-            let path = item?.path();
-            if path.extension().is_some_and(|e| e == "tga") {
-                let name = path.file_stem().unwrap().to_string_lossy();
-                art.file(&format!(r"Interface\AddOns\{addon}\Art\{name}"), path);
-            }
-        }
+        add_art(&mut art, &e?.path())?;
+    }
+    for dir in extra {
+        add_art(&mut art, dir)?;
     }
     Ok((fonts, art))
 }
@@ -57,15 +70,15 @@ pub fn load_headless(maps: BTreeMap<u32, crate::tree::Map>) -> Result<Simulator>
     let mut tree = Tree::new(0, 0, Fonts::default());
     tree.world.maps = maps;
     let sim = Simulator::new(tree, Assets::default(), &[])?;
-    sim.lua.load("function print(...) end").exec()?;
+    crate::vm::host(&sim.lua, "@print", "function print(...) end")?.call::<()>(())?;
     Ok(sim)
 }
 
-pub fn load(root: &Path) -> Result<Simulator> {
+pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Simulator> {
     let cache = std::env::var_os("WC_UI_CACHE")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into());
-    let (fonts, mut art) = assets(root, &cache)?;
+    let (fonts, mut art) = assets(root, extra, &cache)?;
     let native_json = cache.join("native.json");
     crate::record::file(&native_json);
     let data: Value = serde_json::from_slice(&fs::read(native_json)?)?;
@@ -101,10 +114,8 @@ pub fn load(root: &Path) -> Result<Simulator> {
         data["items"].as_array().ok_or("missing item data")?,
     )?;
 
-    sim.lua
-        .load(include_str!("art.lua"))
-        .set_name("@art.lua")
+    crate::vm::host(&sim.lua, "@art.lua", include_str!("art.lua"))?
         .call::<()>(sim.lua.to_value(&data["art"])?)?;
-    sim.lua.load("function print(...) end").exec()?;
+    crate::vm::host(&sim.lua, "@print", "function print(...) end")?.call::<()>(())?;
     Ok(sim)
 }

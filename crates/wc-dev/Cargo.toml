@@ -12,6 +12,10 @@ publish = false
 name = "line_hook"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "work_clock"
+crate-type = ["cdylib"]
+
 [dependencies]
 anyhow = "1"
 blake3 = "1"

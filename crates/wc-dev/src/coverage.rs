@@ -103,7 +103,6 @@ fn select_tests(requested: Vec<String>, player: &Path, tools: &python::Tools, in
     files.retain(|id| {
         is_available(id, player) && (include_all_suites || is_lua_suite(id, tools, &lua_mods))
     });
-    files.sort_by_key(|id| std::cmp::Reverse(suites::budget(id)));
     Ok(files)
 }
 
@@ -115,26 +114,24 @@ fn is_wowsim_core_input(rel: &str) -> bool {
         "crates/wowsim-core/Cargo.toml"
             | "crates/wowsim-core/Cargo.lock"
             | "crates/wowsim-core/build.rs"
-            | "crates/wowsim-core/src/count.h"
     ) {
         return true;
     }
-    rel.starts_with("crates/wowsim-core/src/") && (rel.ends_with(".rs") || rel.ends_with(".lua"))
+    rel.starts_with("crates/wowsim-core/src/")
+        && (rel.ends_with(".rs") || rel.ends_with(".lua") || rel.ends_with(".h"))
 }
 
 fn wowsim_core_disk_files() -> Result<Vec<String>> {
     let mut files = Vec::new();
-    for path in source::files("crates/wowsim-core/src", "rs")? {
-        files.push(source::slash(&path));
-    }
-    for path in source::files("crates/wowsim-core/src", "lua")? {
-        files.push(source::slash(&path));
+    for ext in ["rs", "lua", "h"] {
+        for path in source::files("crates/wowsim-core/src", ext)? {
+            files.push(source::slash(&path));
+        }
     }
     for extra in [
         "crates/wowsim-core/Cargo.toml",
         "crates/wowsim-core/Cargo.lock",
         "crates/wowsim-core/build.rs",
-        "crates/wowsim-core/src/count.h",
     ] {
         if Path::new(extra).is_file() {
             files.push(extra.into());
@@ -799,9 +796,9 @@ fn prepare_lua_env(root: &Path, player: &Path, python: &Path, with_probes: bool)
             .split_whitespace()
             .map(String::from)
             .collect::<Vec<_>>(),
-    )?;
+    );
     ensure!(
-        contain::run(&mut build, None)?.exit_code == Some(0),
+        contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
         "line hook build failed"
     );
     let hook = std::path::absolute("crates/wc-dev/target/release/examples/line_hook.dll")?;
@@ -815,7 +812,7 @@ fn prepare_lua_env(root: &Path, player: &Path, python: &Path, with_probes: bool)
         ])
         .arg(root.join("forced.json"));
     ensure!(
-        contain::run(&mut fixtures, None)?.exit_code == Some(0),
+        contain::run(&mut fixtures, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
         "forced yield fixture failed"
     );
     let prepared = bytecode::prepare(root, player, with_probes)?;
@@ -867,13 +864,12 @@ fn run_suite(
         .args(suites::seeds(id))
         .env("WC_INPUTS", &inputs_dir)
         .env("WC_TEST_WORKERS", "1")
-        .env("WC_TIMING", "report")
         .stdout(log.try_clone()?)
         .stderr(log);
     if id == "load_all.py" {
         cmd.args(["--repo", "--open"]);
     }
-    let stats = contain::run(&mut cmd, Some(900))?;
+    let stats = contain::run(&mut cmd, contain::DEFAULT_TIMEOUT)?;
     fs::write(dir.join("stats.json"), serde_json::to_vec(&stats)?)?;
     let ok = stats.exit_code == Some(0);
     let mut status_note = String::new();

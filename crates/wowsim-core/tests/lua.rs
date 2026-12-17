@@ -15,7 +15,10 @@ fn refuses_to_run_under_a_companion_tool() {
         .unwrap();
     assert!(!out.status.success(), "{out:?}");
     let error = String::from_utf8_lossy(&out.stderr);
-    assert!(error.contains("tools/harvest_archive.py was run by our Rust and cannot run wowsim"), "{out:?}");
+    assert!(
+        error.contains("tools/harvest_archive.py was run by our Rust and cannot run wowsim"),
+        "{out:?}"
+    );
 }
 
 fn simulator() -> Simulator {
@@ -402,5 +405,351 @@ fn setting_controls_step_and_report_changes() -> mlua::Result<()> {
         assert(at==1 and paint==2)
     "#,
         )
+        .exec()
+}
+
+// The order `pairs` visits tables keyed by objects a shared maker made and by frames CreateFrame made (the simulator's
+// own Lua shim, the maker of every frame), after another file made `before` of each through the same makers: the order
+// is the tables' own operations', never how many objects those makers made before.
+fn order_after(before: u32) -> String {
+    let sim = simulator();
+    sim.lua.load("function MAKE() return {} end").set_name("Maker.lua").exec().unwrap();
+    sim.lua
+        .load("local n = ... for _ = 1, n do local _ = MAKE() local _ = CreateFrame('Frame') end")
+        .set_name("Other.lua")
+        .call::<()>(before)
+        .unwrap();
+    sim.lua
+        .load(
+            r#"
+            local made, frames, seen = {}, {}, {}
+            for i = 1, 40 do made[MAKE()] = i frames[CreateFrame("Frame")] = i end
+            for _, i in pairs(made) do seen[#seen + 1] = i end
+            for _, i in pairs(frames) do seen[#seen + 1] = i end
+            return table.concat(seen, " ")
+            "#,
+        )
+        .set_name("Keys.lua")
+        .eval()
+        .unwrap()
+}
+
+#[test]
+fn pairs_order_does_not_depend_on_objects_made_before() {
+    let none = order_after(0);
+    for before in [1, 7, 300] {
+        assert_eq!(order_after(before), none, "after {before} made by the same makers in another file");
+    }
+}
+
+#[test]
+fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> mlua::Result<()> {
+    let addon_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let tmp = std::env::temp_dir().join(format!(
+        "wowsim-extra-{}-{stamp}",
+        std::process::id()
+    ));
+    let archive = tmp.join("Harvest_Archive");
+    std::fs::create_dir_all(&archive)?;
+    std::fs::write(
+        archive.join("Harvest_Archive.toc"),
+        "## Interface: 16001\n## Group: WowCompanion\nArchive.lua\n",
+    )?;
+    std::fs::write(
+        archive.join("Archive.lua"),
+        "HarvestArchiveDB = { format = 20, build = \"71427\" }\n",
+    )?;
+
+    let res = (|| -> mlua::Result<()> {
+        let sim = simulator();
+        let names = sim.boot_with(&addon_root, std::slice::from_ref(&archive), 1, None)?;
+        let arch_pos = names
+            .iter()
+            .position(|n| n == "Harvest_Archive")
+            .expect("Harvest_Archive loaded");
+        let check_pos = names
+            .iter()
+            .position(|n| n == "Harvest_Checklist")
+            .expect("Harvest_Checklist loaded");
+        assert!(
+            arch_pos < check_pos,
+            "Harvest_Archive must load before Harvest_Checklist"
+        );
+        sim.lua
+            .load(
+                r#"
+            assert(C_AddOns.IsAddOnLoaded("Harvest_Archive"))
+            assert(HarvestArchiveDB and HarvestArchiveDB.build == "71427")
+            SetBuildInfo("1.60.1", "71427")
+            local v, b, _, iface = GetBuildInfo()
+            assert(v == "1.60.1" and b == "71427" and iface == 16001)
+        "#,
+            )
+            .exec()?;
+
+        let missing = tmp.join("NoSuchAddon");
+        std::fs::create_dir_all(&missing)?;
+        let err = simulator()
+            .boot_with(&addon_root, &[missing], 1, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("missing TOC"), "{err}");
+
+        let dup = tmp.join("Harvest");
+        std::fs::create_dir_all(&dup)?;
+        std::fs::write(dup.join("Harvest.toc"), "## Interface: 16001\n")?;
+        let err = simulator()
+            .boot_with(&addon_root, &[dup], 1, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("duplicate addon Harvest"), "{err}");
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    res
+}
+
+#[test]
+fn screen_fingerprint_tracks_visible_changes_only() -> mlua::Result<()> {
+    simulator()
+        .lua
+        .load(
+            r#"
+        local f = CreateFrame("Frame", nil, UIParent)
+        f:SetSize(80, 40)
+        f:SetPoint("TOPLEFT", 10, -10)
+        local label = f:CreateFontString()
+        label:SetAllPoints()
+        local function change(node, method, ...)
+            local before = ScreenFingerprint()
+            node[method](node, ...)
+            assert(before ~= ScreenFingerprint(), method)
+        end
+        change(label, "SetText", "alpha")
+        change(label, "SetFont", "alternate.ttf", 12)
+        change(label, "SetFont", "alternate.ttf", 14)
+        change(label, "SetFont", "alternate.ttf", 14, "OUTLINE")
+        change(label, "SetJustifyH", "RIGHT")
+        change(label, "SetShadowColor", 1, 0, 0, 1)
+        change(label, "SetShadowOffset", 1, 2)
+        change(f, "SetAlpha", 0.5)
+        change(f, "SetScale", 2)
+        change(f, "SetClipsChildren", true)
+        change(f, "SetFrameStrata", "HIGH")
+        change(f, "SetFrameLevel", f:GetFrameLevel()+1)
+        change(f, "SetBackdrop", {bgFile="bg", edgeFile="edge", edgeSize=1})
+        change(f, "SetBackdropBorderColor", 0, 0, 0)
+        change(label, "Hide")
+        local hidden = ScreenFingerprint()
+        label:SetText("hidden change")
+        local timer = CreateFrame("Frame")
+        timer:SetScript("OnUpdate", function() end)
+        assert(ScreenFingerprint() == hidden)
+
+        local pin = UIParent:CreateTexture()
+        pin:SetAllPoints(f)
+        change(pin, "SetTexture", "pin")
+        change(pin, "SetTexCoord", 0, 0.5, 0, 1)
+        change(pin, "SetRotation", 1)
+        change(pin, "SetVertexOffset", 1, 2, 3)
+        change(pin, "SetHorizTile", true)
+        change(pin, "SetDesaturation", 0.5)
+        change(pin, "SetBlendMode", "ADD")
+        change(pin, "SetGradient", "VERTICAL", CreateColor(1,0,0,1), CreateColor(0,0,1,1))
+        change(pin, "SetDrawLayer", "OVERLAY")
+        change(pin, "SetDrawLayer", "OVERLAY", 1)
+        local mask = f:CreateMaskTexture()
+        mask:SetAllPoints()
+        mask:SetTexture("mask")
+        change(pin, "AddMaskTexture", mask)
+        change(mask, "SetTexture", "other")
+        change(pin, "RemoveMaskTexture", mask)
+        local line = CreateFrame("Frame"):CreateLine()
+        line:SetStartPoint("TOPLEFT", f)
+        change(line, "SetEndPoint", "BOTTOMRIGHT", f)
+        change(line, "SetThickness", 2)
+    "#,
+        )
+        .exec()
+}
+
+#[test]
+fn counter_tracks_coroutines_across_setup_measured_and_unmeasured_resumes() -> mlua::Result<()> {
+    let sim = simulator();
+    let chunk = r#"
+        local function make_worker()
+            return coroutine.create(function(n, calls)
+                while true do
+                    local s = 0
+                    for i = 1, n do s = s + i end
+                    for _ = 1, calls do GetTime() end
+                    n, calls = coroutine.yield(s)
+                end
+            end)
+        end
+
+        local function resume(co, n, calls)
+            local ok, sum = coroutine.resume(co, n, calls)
+            assert(ok and sum == n * (n + 1) / 2)
+        end
+
+        local function measure(co, n, calls, profile)
+            local before = debug.instructions()
+            debug.counter(true, profile)
+            resume(co, n, calls)
+            local ours, api = debug.counter()
+            assert(api == calls)
+            return ours, debug.instructions() - before
+        end
+
+        debug.counter()
+        local pre = make_worker()
+        resume(pre, 1000, 3)
+        local empty, clock = measure(pre, 0, 0)
+        local n, calls = 10000, 5
+        local loop, loop_clock = measure(pre, n, 0)
+        -- Each sum iteration executes ADD and FORLOOP.
+        assert(loop - empty == 2 * n and loop_clock - clock == loop - empty)
+        local full, full_clock = measure(pre, n, calls)
+        -- GETGLOBAL, CALL and FORLOOP belong to the addon. Only the VM clock
+        -- also includes the simulator's Lua implementation of GetTime.
+        assert(full - loop == 3 * calls and full_clock - loop_clock > full - loop)
+
+        local function disarmed(co)
+            resume(co, n, calls)
+            local ours, api = debug.counter()
+            assert(ours == 0 and api == 0)
+        end
+        disarmed(pre)
+        assert(measure(pre, 0, 0) == empty)
+
+        local function create_measured(steps)
+            debug.counter(true)
+            local co = make_worker()
+            resume(co, steps, calls)
+            local ours, api = debug.counter()
+            assert(api == calls)
+            return ours, co
+        end
+        local first, born_armed = create_measured(n)
+        assert(first - create_measured(0) == loop - empty)
+        disarmed(born_armed)
+        local again, again_clock = measure(born_armed, n, calls)
+        assert(again == full and again_clock == full_clock)
+
+        local samples, names = 0, 0
+        local profiled, profile_clock = measure(pre, n, calls, function(v)
+            if type(v) == "number" then samples = samples + v
+            else names = names + 1 end
+        end)
+        assert(samples > 0 and names == calls)
+        assert(profiled == full and profile_clock == full_clock)
+
+        debug.counter(false)
+        local paused = debug.instructions()
+        resume(pre, n, calls)
+        assert(debug.instructions() == paused)
+        debug.counter()
+        resume(pre, n, calls)
+        assert(debug.instructions() > paused)
+    "#;
+    sim.lua.load(chunk).set_name("@Review/Body.lua").exec()
+}
+
+#[test]
+fn attribution_follows_loader_and_library_closures() -> mlua::Result<()> {
+    let sim = simulator();
+    let lua = &sim.lua;
+    let host = wowsim_core::vm::host(
+        lua,
+        "@Looks/LikeAddon.lua",
+        "return function(n) local s=0 for i=1,n do s=s+i end end",
+    )?;
+    lua.globals()
+        .set("host_loop", host.call::<mlua::Function>(())?)?;
+    lua.load(
+        r#"
+        local function measure(f,n)
+            debug.counter(true)
+            f(n)
+            return debug.counter()
+        end
+        local body = "return function(n) local s=0 for i=1,n do s=s+i end end"
+        for _,f in ipairs({loadstring(body)(),loadstring(body,"@widgets.lua")()}) do
+            assert(measure(f,200) - measure(f,0) == 400)
+        end
+        assert(measure(host_loop,200) == measure(host_loop,0))
+        local values = {}
+        for i=1,200000 do values[i]=200001-i end
+        local sort=table.sort
+        local _,api,empty=measure(sort,{})
+        local _,sorted_api,sorted=measure(sort,values)
+        assert(values[1]==1 and sorted>empty and api==0 and sorted_api==0)
+        local _,calls=measure(function() pcall(GetTime) end)
+        assert(calls==1)
+    "#,
+    )
+    .set_name("@session")
+    .exec()
+}
+
+#[test]
+fn secure_handlers_and_numbered_macros_are_addon_work() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+        local b=CreateFrame("Button","TestSecure",UIParent,
+            "SecureHandlerClickTemplate,SecureHandlerShowHideTemplate,SecureHandlerStateTemplate")
+        SecureHandlerExecute(b,"seen=0")
+        b:SetAttribute("_onstate-fight", [[self:SetAttribute("mode",newstate)]])
+        RegisterStateDriver(b,"fight","[combat] combat; free")
+        b:SetAttribute("_onhide", [[seen=seen+1]])
+        b:SetAttribute("_onshow", [[self:SetAttribute("shown",seen)]])
+        b:Hide()
+        b:Show()
+        assert(b:GetAttribute("shown")==1)
+        SecureHandlerWrapScript(b,"PreClick",b,[[owner:SetAttribute("pressed",button)]])
+        b:SetAttribute("_onclick", [[
+            assert(not _G and not debug and not loadstring and not self.Click)
+            assert(self:GetAttribute("pressed")==button)
+            local s=0 for i=1,self:GetAttribute("n") do s=s+i end
+            self:SetAttribute("sum",s)
+        ]])
+        local macro=CreateFrame("Button","TestMacro",UIParent,"SecureActionButtonTemplate")
+        macro:SetAttribute("type1","macro")
+        macro:SetAttribute("macrotext1","/run local s=0 for i=1,n do s=s+i end total=s")
+    "#,
+        )
+        .exec()?;
+    sim.combat(true)?;
+    sim.lua
+        .load("assert(TestSecure:GetAttribute('mode')=='combat')")
+        .exec()?;
+    sim.combat(false)?;
+    for name in ["TestSecure", "TestMacro"] {
+        let press = |n: i32| -> mlua::Result<i64> {
+            sim.lua
+                .load("n=... TestSecure:SetAttribute('n',n) debug.counter(true)")
+                .call::<()>(n)?;
+            sim.pad(name, false)?;
+            sim.lua.load("return debug.counter()").eval()
+        };
+        let cold = press(0)?;
+        let warm = press(0)?;
+        // Only secure handlers build and cache the snippet closures on first use.
+        if name == "TestSecure" {
+            assert!(cold > warm);
+        } else {
+            assert_eq!(cold, warm);
+        }
+        assert_eq!(press(200)? - warm, 400);
+    }
+    sim.lua
+        .load("assert(total==20100 and TestSecure:GetAttribute('sum')==total)")
         .exec()
 }
