@@ -239,17 +239,9 @@ pub fn install(lua: &Lua) -> Result<Table> {
     )?;
     lua.globals().set(
         "ScreenFingerprint",
-        lua.create_function(|l, args: Variadic<Value>| {
-            let mut roots = Vec::with_capacity(args.len());
-            for v in args {
-                if let Value::UserData(u) = v {
-                    if let Ok(h) = u.borrow::<Handle>() {
-                        roots.push(h.0);
-                    }
-                }
-            }
+        lua.create_function(|l, ()| {
             let mut t = l.app_data_mut::<Tree>().unwrap();
-            Ok(crate::inspect::fingerprint(&mut t, &roots) as f64)
+            Ok(crate::inspect::fingerprint(&mut t))
         })?,
     )?;
     method!("SetDrawLayer", |t, i, v: String, sub: Option<i32>| {

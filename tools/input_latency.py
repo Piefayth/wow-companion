@@ -6,10 +6,9 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
     python -I tools/guard.py tools/input_latency.py --saves [ID...]  on a copy of this PC's saves
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
 
-tools/test_input_latency.py runs these scenarios against the working addon's files and a Git
-archive of the base addon with the same simulator, fixtures and probe. Compare speed only
-on matching settled screens. A different screen requires a correctness test on the branch.
-Only base measurements are cached.
+tools/test_input_latency.py runs these scenarios against Git-visible working files and a Git
+archive of the base addon with the same simulator, fixtures and probe. Report every cost
+increase. A different settled screen requires a branch test and external review.
 
 Each scenario boots a fresh native process. Open the screen with Navigate, let WoWSim settle
 after navigation, explicit WAIT boundaries and setup, then press a WCWin* binding button, type,
@@ -18,7 +17,7 @@ including in coroutines. Frame budgets use a fixed instruction clock. Wall time 
 
 Compare addon VM instructions, Lua library C basic blocks and API calls for the press
 (including release), observation frames and reference frames, and the peak of each
-counter over both frame intervals. Settle is the last frame with a changed ScreenState.
+counter over both frame intervals. Settle is the last frame with a changed screen fingerprint.
 
 Bytes measure Lua heap growth with collection stopped, including simulator Lua.
 """
@@ -199,11 +198,6 @@ function PageRow(n)
     walk(WowCompanionLog)
     table.sort(found, function(a, b) return a:GetTop() > b:GetTop() end)
     return assert(found[n], "no painted row " .. n)
-end
--- what the player sees of our window, its panel, its menu, a tooltip and the simulator's menus, as one number: every
--- shown frame's and region's place, size, alpha, colour, words and art, hashed in compiled Rust (wowsim-core)
-function ScreenState()
-    return ScreenFingerprint(WowCompanionLog, WC.Panel.Frame(), WCConvMenu, GameTooltip, _UI_ACTIVE_MENU)
 end
 function Centre(f)
     local x, y = f:GetCenter()

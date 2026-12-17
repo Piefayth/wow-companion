@@ -2,7 +2,7 @@
 use crate::{
     assets::Assets,
     text::{Glyph, Ink},
-    tree::{Anchor, Color, Kind, NodeId, Paint, Pair, Rect, Tree, Widget},
+    tree::{Color, Kind, NodeId, Paint, Pair, Rect, Tree, Widget},
 };
 use std::{
     collections::{BTreeSet, HashMap},
@@ -263,30 +263,19 @@ impl<'a> Renderer<'a> {
         self.missing.clear();
         let h = self.canvas.height() as i32;
         let mut ops = vec![];
-        for (id, w) in t.widgets() {
+        for ((parent, id), w) in t.paint_nodes() {
             let s = w.solved;
-            if !s.visible || s.alpha == 0. || w.paint.mask_only {
-                continue;
-            }
             if w.paint.backdrop.is_some() {
                 ops.push((s.strata, s.level, 0, -9, id, id, Op::Background));
                 ops.push((s.strata, s.level, 1, 0, id, id, Op::Edge));
             }
             if w.kind.region() || w.kind == Kind::EditBox {
-                let parent = if w.kind.region() {
-                    w.parent.unwrap_or(t.root)
-                } else {
-                    id
-                };
                 let f = &t[parent];
                 let layer = if w.kind == Kind::EditBox {
                     3
                 } else {
                     w.paint.layer
                 };
-                if layer == 4 && !f.paint.highlight && t.world.hover != Some(parent) {
-                    continue;
-                }
                 ops.push((
                     f.solved.strata,
                     f.solved.level,
@@ -540,21 +529,9 @@ impl<'a> Renderer<'a> {
         }
     }
     fn line(&mut self, t: &Tree, w: &Widget, clip: BoxPx) {
-        let [Some(a), Some(b)] = w.paint.ends else {
+        let Some([[x, y], [u, v]]) = t.line_points(w, self.canvas.height() as f32) else {
             return;
         };
-        let at = |a: Anchor| {
-            let [x, y] = t[a.target.or(w.parent).unwrap_or(t.root)]
-                .solved
-                .rect
-                .at(a.relative);
-            [
-                x + a.offset[0] * w.solved.scale,
-                self.canvas.height() as f32 - y - a.offset[1] * w.solved.scale,
-            ]
-        };
-        let [x, y] = at(a);
-        let [u, v] = at(b);
         let width = w.paint.thickness * w.solved.scale;
         if !(width > 0. && [x, y, u, v, width].into_iter().all(f32::is_finite)) {
             return;

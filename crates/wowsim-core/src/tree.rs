@@ -65,6 +65,7 @@ impl Anchor {
     }
 }
 #[derive(Default, Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Rect {
     pub l: f32,
     pub b: f32,
@@ -100,6 +101,7 @@ impl Rect {
     }
 }
 #[derive(Default, Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Solved {
     pub rect: Rect,
     pub clip: Rect,
@@ -111,6 +113,7 @@ pub struct Solved {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub enum Kind {
     Frame,
     Button,
@@ -186,6 +189,7 @@ impl Spec {
     }
 }
 #[derive(Default)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Backdrop {
     pub bg: Option<String>,
     pub edge: Option<String>,
@@ -195,6 +199,7 @@ pub struct Backdrop {
     pub border: Color,
 }
 #[derive(Default)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Paint {
     pub layer: usize,
     pub sub: i32,
@@ -207,10 +212,13 @@ pub struct Paint {
     pub tile: [bool; 2],
     pub backdrop: Option<Backdrop>,
     pub thickness: f32,
+    // The fingerprint resolves line and mask references to their paint inputs.
+    #[cfg_attr(feature = "lua", serde(skip))]
     pub ends: [Option<Anchor>; 2],
     pub align: Pair,
     pub highlight: bool,
     pub mask_only: bool,
+    #[cfg_attr(feature = "lua", serde(skip))]
     pub masks: Vec<NodeId>,
     pub desaturation: f32,
     pub add: bool,
@@ -317,6 +325,41 @@ impl Tree {
     }
     pub fn widgets(&self) -> impl Iterator<Item = (NodeId, &Widget)> {
         self.nodes.iter()
+    }
+    pub(crate) fn paint_nodes(&self) -> impl Iterator<Item = ((NodeId, NodeId), &Widget)> {
+        self.widgets().filter_map(|(id, w)| {
+            if !w.solved.visible || w.solved.alpha == 0. || w.paint.mask_only {
+                return None;
+            }
+            let owner = if w.kind.region() {
+                let parent = w.parent.unwrap_or(self.root);
+                if LAYERS[w.paint.layer] == "HIGHLIGHT"
+                    && !self[parent].paint.highlight
+                    && self.world.hover != Some(parent)
+                {
+                    return None;
+                }
+                parent
+            } else {
+                id
+            };
+            Some(((owner, id), w))
+        })
+    }
+    pub(crate) fn line_points(&self, w: &Widget, height: f32) -> Option<[Pair; 2]> {
+        let [Some(a), Some(b)] = w.paint.ends else {
+            return None;
+        };
+        Some([a, b].map(|a| {
+            let [x, y] = self[a.target.or(w.parent).unwrap_or(self.root)]
+                .solved
+                .rect
+                .at(a.relative);
+            [
+                x + a.offset[0] * w.solved.scale,
+                height - y - a.offset[1] * w.solved.scale,
+            ]
+        }))
     }
     pub fn create(&mut self, kind: Kind, name: Option<String>, parent: Option<NodeId>) -> NodeId {
         self.complete = 0;

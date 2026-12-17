@@ -18,7 +18,7 @@ end
 local run, phase, profileKB, frames
 local function screen()
 	if per_ms then debug.counter(false) end
-	local state = ScreenState()
+	local state = ScreenFingerprint()
 	if per_ms then debug.counter() end
 	return state
 end
