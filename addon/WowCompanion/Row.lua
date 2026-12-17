@@ -93,18 +93,13 @@ function R.Display(spec, entries, index, here)
 	return row
 end
 
--- A list with lazy layout needs writable positions for its displays. A
--- catalogue can prepare that shallow copy under its publication deadline.
-local staged = setmetatable({}, { __mode = "k" })
+-- A list with lazy layout needs writable positions for its displays.
 function R.Slots(specs, pace)
-	local rows = staged[specs]
-	if rows then staged[specs] = nil return rows end
-	rows = {}
+	local rows = {}
 	for i = 1, #specs do
 		rows[i] = specs[i]
 		if pace and i % 400 == 0 then pace() end
 	end
-	if pace then staged[specs] = rows end
 	return rows
 end
 
