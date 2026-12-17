@@ -251,6 +251,13 @@
   .rc.bad { color: var(--red); }
   .repeat { font-family: var(--mono); font-size: 11px; color: #ffd782; background: #10141b; border-left: 3px solid var(--amber); border-radius: 4px; padding: 5px 8px; margin-top: 4px; overflow-wrap: anywhere; }
   /* Destructive actions live only here, fenced off from scrolling and card taps. */
+  .prio { display: flex; gap: 6px; align-items: center; margin-top: 12px; font-size: 12px; color: var(--muted); }
+  .prio span { margin-right: auto; }
+  .prio button { min-width: 56px; }
+  .prio button.on { opacity: 1; cursor: default; background: var(--card); }
+  .prio button.on.p0 { border-color: var(--red); color: #ff9a9a; }
+  .prio button.on.p1 { border-color: var(--amber); color: #ffd782; }
+  .prio button.on.p2 { border-color: var(--blue); color: #9accff; }
   .stop-zone { margin-top: 20px; padding-top: 12px; border-top: 1px solid #3a2228; display: flex; gap: 10px; align-items: center; }
   .stop-zone p { margin: 0; font-size: 12px; color: var(--muted); flex: 1; }
 
@@ -655,6 +662,12 @@ async function openCard(id) {
   if (t.branch) facts.push(['branch', t.branch]);
   if (t.commit) facts.push(['commit', t.commit]);
   if (facts.length) html += `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+  // Priority only steers what launches next, so only cards still waiting to launch offer it.
+  if (item && (item.column === 'queued' || item.column === 'blocked')) {
+    html += `<div class="prio"><span>Priority</span>${['P0', 'P1', 'P2'].map(p => p === t.priority
+      ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
+      : `<button onclick="postAction('/api/priority/${eid}', { priority: '${p}' }, this)">${p}</button>`).join('')}</div>`;
+  }
 
   if (item && item.column === 'blocked') {
     html += `<div class="detail-sec"><h4>Decision needed</h4><div class="prompt-box">${esc(t.decision_prompt || 'No question recorded.')}</div>${decideHtml(eid)}</div>`;
