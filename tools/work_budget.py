@@ -36,7 +36,28 @@ def _clock_module():
     return str(crate / "target" / "release" / "examples" / name)
 
 
+# WC_WORK_TRACE=1: every instruction each runtime of a measurement runs, by addon file and line, for
+# compare_to_base to set head's beside base's (an increase's cause, traced). Tracing bypasses the base cache.
+TRACE = bool(os.environ.get("WC_WORK_TRACE"))
+_traced: list[Any] = []
+LINE_COUNTER = r"""
+local counts, getinfo = {}, debug.getinfo
+WORK_TRACE = counts
+return function()
+    local i = getinfo(2, "Sl")
+    if i then
+        local src = i.source
+        local k = src .. ":" .. (i.currentline or 0)
+        counts[k] = (counts[k] or 0) + 1
+    end
+end
+"""
+
+
 def install_clock(lua: Any, poll=None, interval=0) -> None:
+    if TRACE and poll is None:
+        poll, interval = lua.execute(LINE_COUNTER), 1
+        _traced.append(lua)
     lua.execute("""
         local module, per_ms, poll, interval = ...
         -- Reset Lua 5.1's process-wide RNG before Harvest generates journal IDs.
@@ -239,11 +260,37 @@ def lupa_inputs():
     yield from (p for p in working_files() if p.suffix == ".lua")
 
 
+def _trace_of(measure, addon):
+    """The measurement's result and its runtimes' instructions by line."""
+    _traced.clear()
+    result = measure(addon)
+    counts: dict[str, int] = {}
+    for lua in _traced:
+        for k, v in (lua.globals().WORK_TRACE or {}).items():
+            counts[k] = counts.get(k, 0) + int(v)
+    _traced.clear()
+    return result, counts
+
+
+def show_trace(name, head, base, top=40):
+    diff = {k: head.get(k, 0) - base.get(k, 0) for k in set(head) | set(base)}
+    print(f"{name}: instructions by line, head - base (total {sum(diff.values()):+d})")
+    for k, d in sorted(diff.items(), key=lambda kv: -abs(kv[1]))[:top]:
+        if d:
+            print(f"  {d:+10d}  {base.get(k, 0):10d} -> {head.get(k, 0):10d}  {k}")
+
+
 def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_inputs):
     """Run one procedure with today's harness and fixtures. Return its head result."""
     args, _ = suite_args()
     base, trailers = comparison(args.approvals, args.base)
     head_tree = working_tree()
+    if TRACE:
+        head, head_lines = _trace_of(measure, extract(head_tree))
+        base_tree = git("rev-parse", base + ":addon")
+        _, base_lines = _trace_of(measure, extract(base_tree))
+        show_trace(name, head_lines, base_lines)
+        return head
     head = measure(extract(head_tree))
     current = metrics(head)
     harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")

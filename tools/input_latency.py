@@ -714,6 +714,8 @@ def show_startup(out, top=40):
             n = b - a + 1
             print("  frames %5d-%5d: clock %.2f, addon %.2f, simulator %.2f" % (
                 a, b, clock / n / INSTR_PER_MS, ours / n / INSTR_PER_MS, (clock - ours) / n / INSTR_PER_MS))
+    heavy = sorted(range(len(rows)), key=lambda i: -rows[i]["ours"])[:5]
+    print("heaviest frames:", ", ".join("%d (%.2f ms)" % (i + 1, rows[i]["ours"] / INSTR_PER_MS) for i in heavy))
     print("mean %.2f ms, max %.2f ms of addon work a frame" % (
         total / max(1, len(before)) / INSTR_PER_MS, max((r["ours"] for r in before), default=0) / INSTR_PER_MS))
     if out.get("profile"):
