@@ -1424,26 +1424,18 @@ function Store.mount(notify,stage,foreground)
 	function W.state()
 		local ent = W.place
 		if not ent then W.wait = nil; return nil end
-		local firstIdx
-		for i = 1, #L.R do
-			local r = L.R[i]
-			if (not r.forPlace or r.forPlace(ent, W)) and r.pending(ent, W) then firstIdx = i; break end
-		end
-		if not firstIdx then
-			W.wait = nil
-			return nil
-		end
 		local w = W.wait
 		if w and w.place ~= ent then w, W.wait = nil, nil end
-		local pending, pendingByKey = {}, {}
-		for i = firstIdx, #L.R do
+		local minOrder = w and w.lead and (w.lead.order or 99) or 0
+		local firstPending, lead
+		for i = 1, #L.R do
 			local r = L.R[i]
 			if (not r.forPlace or r.forPlace(ent, W)) and r.pending(ent, W) then
-				pending[#pending + 1] = r
-				pendingByKey[r.key or r] = r
+				if not firstPending then firstPending = r end
+				if not lead and (r.order or 99) >= minOrder then lead = r end
 			end
 		end
-		if #pending == 0 then
+		if not firstPending then
 			W.wait = nil
 			return nil
 		end
@@ -1452,15 +1444,9 @@ function Store.mount(notify,stage,foreground)
 			W.wait = w
 		end
 		for k in pairs(W.awaited) do w.places[k] = true end
-		if pendingByKey.places then w.hasPlaces = true end
 		-- Never move backwards in STAGE_ORDER during one wait: once places has
 		-- started, interleaving model rebuilds stay inside the places wait.
-		local minOrder = w.lead and (w.lead.order or 99) or 0
-		local lead
-		for _, r in ipairs(pending) do
-			if (r.order or 99) >= minOrder then lead = r; break end
-		end
-		lead = lead or w.lead or pending[1]
+		lead = lead or w.lead or firstPending
 		if w.lead and lead ~= w.lead then w.base = w.high end
 		w.lead = lead
 		local d, t = lead.progress(lead, ent, W)
@@ -1470,9 +1456,10 @@ function Store.mount(notify,stage,foreground)
 		local rem = 1
 		local leadOrder = lead.order or 99
 		local claimsNeed = needsClaims(ent) and not Store.mapsReady() and not Store.claimsFailed()
-		for _, r in ipairs(L.R) do
+		for i = 1, #L.R do
+			local r = L.R[i]
 			if (r.order or 99) > leadOrder and (not r.forPlace or r.forPlace(ent, W)) then
-				if pendingByKey[r.key or r]
+				if r.pending(ent, W)
 					or (r.key == "claims" and claimsNeed)
 					or (r.key == "zones" and not FX.isZonesCaught())
 					or (r.key == "places" and (not C.Ready() or claimsNeed))
@@ -2238,7 +2225,7 @@ do
 		end
 		local key = keyOf(e)
 		local row = { key = key, e = e, map = map, claim = e.claims, rev = e.positionRev, name = nameOf(e), placed = p,
-			x = x, y = y, dist = B.Distance(p, x, y) }
+			x = x, y = y, dist = p and x and B.Distance(p, x, y) or nil }
 		d.rows[key] = row
 		if e.object then
 			d.objects = d.objects or {}
@@ -2257,10 +2244,10 @@ do
 				row = cacheRow(d, e, map, p, x, y)
 			else
 				row = {key=key,e=e,map=map,claim=e.claims,rev=e.positionRev,name=nameOf(e),placed=p,pending=pending,
-					x=x,y=y,dist=B.Distance(p,x,y)}
+					x=x,y=y,dist=not pending and p and x and B.Distance(p,x,y) or nil}
 			end
 		elseif row.x~=x or row.y~=y then
-			row.x,row.y,row.dist = x,y,B.Distance(row.placed,x,y)
+			row.x,row.y,row.dist = x,y,row.placed and x and B.Distance(row.placed,x,y) or nil
 		end
 		return row
 	end
