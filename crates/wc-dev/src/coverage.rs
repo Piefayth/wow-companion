@@ -698,7 +698,7 @@ fn prepare_lua_env(
         "line_hook / work_clock build failed"
     );
     let hook = std::path::absolute("crates/wc-dev/target/release/examples/line_hook.dll")?;
-    let work_clock = std::path::absolute("crates/wc-dev/target/release/examples/work_clock.dll")?;
+    let work_clock = std::path::absolute(suites::WORK_CLOCK.path)?;
     let wowsim = if need_wowsim {
         let mut sim_build = contain::cargo(
             &"build --locked --release --manifest-path crates/wowsim-core/Cargo.toml --bin wowsim"
@@ -710,7 +710,7 @@ fn prepare_lua_env(
             contain::run(&mut sim_build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
             "wowsim build failed"
         );
-        Some(std::path::absolute("crates/wowsim-core/target/release/wowsim.exe")?)
+        Some(std::path::absolute(suites::WOWSIM.path)?)
     } else {
         None
     };
@@ -769,9 +769,9 @@ fn run_suite(
         .env("WC_COVERAGE_HOOK", &env.hook)
         .env("WC_COVERAGE_SIZE", env.prepared.size.to_string())
         .env("WC_COVERAGE_PROBES", if with_probes { "1" } else { "0" })
-        .env("WC_WORK_CLOCK", &env.work_clock);
+        .env(suites::WORK_CLOCK.var, &env.work_clock);
         if let Some(sim) = &env.wowsim {
-            cmd.env("WC_WOWSIM_EXE", sim);
+            cmd.env(suites::WOWSIM.var, sim);
         }
     } else {
         cmd.args([
@@ -928,7 +928,7 @@ pub fn execute(action: Action) -> Result<bool> {
         .any(|(id, _, _)| suites::COMPANION_BINARY.contains(&id.as_str()));
     if need_companion {
         let mut build = contain::cargo(
-            &"build --locked --bin wow-companion --no-default-features"
+            &"build --locked --bin wow-companion"
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>(),

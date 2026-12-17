@@ -299,8 +299,10 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 ## Building and checking
 
 WoWSim requires LLVM's `clang-cl` and `llvm-lib` on `PATH` to instrument the Lua libraries.
-For a local CUDA build, set `CMAKE_CUDA_ARCHITECTURES` in the environment before building
-Whisper. Use the GPU's compute capability without the decimal point. Libclang is in
+Whisper builds for the CPU unless a build asks for a GPU: the player's CUDA build is
+`wc-dev cargo build --features cuda` with `CMAKE_CUDA_ARCHITECTURES` set to the GPU's compute
+capability without the decimal point; tests never ask (a CUDA test is `wc-dev cargo test
+--features cuda` with the same variable). Libclang is in
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
 worktree's): the companion's files are the nearest folder holding its exe (`wow_companion_settings::home`).
 Build from the checkout root with `./crates/wc-dev/bootstrap.ps1`.
@@ -329,7 +331,7 @@ Use `--jobs N` to schedule checks or pass a suite ID such as `test_arrow.py` for
 Neither `wc-dev verify` (including `--changed`), CI, the release gate nor any test runs either report.
 Use `wc-dev coverage run` for the Python suites importing Lua or native WoWSim, including
 transitive imports, and the offline `load_all.py --repo --open` reload. Build the companion
-first for the full-stack tests with `wc-dev cargo build --locked --bin wow-companion --no-default-features`.
+first for the full-stack tests with `wc-dev cargo build --locked --bin wow-companion`.
 For a focused recording use e.g. `wc-dev coverage run tools/test_window_cross.py tools/test_mail_places.py`.
 Each run replaces the recording. Then use `wc-dev coverage report` to merge workers and write
 both views in the checkout's ignored `target/coverage/`. Failed tests contribute partial evidence

@@ -139,9 +139,10 @@ Build only in a developer checkout. Read the guarded Cargo command in the checko
 `CLAUDE.md` before building. Use `wc-dev cargo` (`crates/wc-dev/target/release/wc-dev.exe`)
 for every invocation. Never invoke Cargo directly. If `wc-dev` is missing, build it with
 `./crates/wc-dev/bootstrap.ps1` or skip builds and report that limitation.
-In worktrees append `test --no-default-features`. In the main checkout append
-`build` (set `CMAKE_CUDA_ARCHITECTURES` for CUDA) or, for an authorized install from a clean commit,
-`run -- install <AddOns>`.
+In worktrees append `test`. In the main checkout append
+`build` or, for an authorized install from a clean commit, `run -- install <AddOns>`;
+Whisper builds for the CPU unless `--features cuda` follows `build` or `run` (with
+`CMAKE_CUDA_ARCHITECTURES` set to the GPU's compute capability).
 Reload the UI, or restart the game for new folders. To switch the running companion to the
 new build, run `target/debug/wow-companion.exe restart`. It moves within seconds, even
 while you work: you keep running, the new copy delivers your answer, and the

@@ -47,9 +47,9 @@ pub struct Options {
 const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink_pack.py combined";
-const BINARY: &str = "cargo build --locked --bin wow-companion --no-default-features";
+const BINARY: &str = "cargo build --locked --bin wow-companion";
 const LINT: &str = "wc-dev lint";
-const WORKSPACE: &str = "cargo test --no-default-features --workspace --locked --quiet";
+const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
 // Building the integration tests also builds the release CLI.
 macro_rules! dev_test {
     ($args:literal) => {

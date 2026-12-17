@@ -18,7 +18,7 @@ publish = false
 [dependencies]
 wow-companion-pad = { path = "crates/pad" }
 wow-companion-settings = { path = "crates/settings" }
-wow-companion-voice = { path = "crates/voice", default-features = false }
+wow-companion-voice = { path = "crates/voice" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
@@ -38,10 +38,9 @@ wry = { version = "0.57", default-features = false, features = ["os-webview"] }
 webview2-com = "0.39"
 raw-window-handle = "0.6"
 
-# Whisper's backend (crates/voice/Cargo.toml): `cargo build` is CUDA;
-# `--no-default-features --features vulkan` for other GPUs; `--no-default-features`
-# for CPU only.
+# Whisper's backend (crates/voice/Cargo.toml): the CPU unless a build asks for a GPU,
+# `--features cuda` (with CMAKE_CUDA_ARCHITECTURES set) or `--features vulkan`. Tests
+# never ask, so nothing an agent runs to test needs CUDA.
 [features]
-default = ["cuda"]
 cuda = ["wow-companion-voice/cuda"]
 vulkan = ["wow-companion-voice/vulkan"]

@@ -430,7 +430,6 @@ def _run_rust_suite(troot: Path) -> subprocess.CompletedProcess[str]:
             str(troot / "Cargo.toml"),
             "-j",
             "2",
-            "--no-default-features",
             "--locked",
             "--test",
             "compendium_characterization",

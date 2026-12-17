@@ -43,7 +43,7 @@ def find_companion_exe(explicit: Optional[Path] = None) -> Path:
         cand = REPO_ROOT / rel
         if cand.is_file():
             return cand
-    raise FileNotFoundError("wow-companion binary not built; run wc-dev cargo build --bin wow-companion --no-default-features")
+    raise FileNotFoundError("wow-companion binary not built; run wc-dev cargo build --bin wow-companion")
 
 
 class RustLinkBridge(LinkBridge):
