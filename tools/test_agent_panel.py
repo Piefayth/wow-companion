@@ -373,8 +373,7 @@ local taken, takenPage = PANEL_REV, PANEL_PAGE[""]
 assert(P.Title()=="Before cancel" and WowCompanionPanelsDB.panels[""].rev==taken)
 WC.Link.Run({kind="panel",slot="",rev=taken,page=takenPage,job=cancelled,writer=cancelled,body={title="After cancel",sections={counts[2]}}})
 assert(P.Title()=="Before cancel", "a replay of a revision taken while frozen stays unshown")
--- the held panel carries the cancelled turn's newer revision when the stream cannot (a fight,
--- a loading screen, sound off, the game unfocused): taken and not shown
+-- Mail can carry a newer revision from the same frozen writer.
 PANEL_REV = PANEL_REV + 1
 WC.Link.Run({kind="panel",slot="",rev=PANEL_REV,page=takenPage,job=cancelled,writer=cancelled,body={title="Held after cancel",sections={counts[3]}}})
 assert(P.Title()=="Before cancel" and WowCompanionPanelsDB.panels[""].rev==PANEL_REV, "the cancelled turn's held revision shows")
