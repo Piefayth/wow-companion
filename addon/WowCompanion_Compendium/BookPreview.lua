@@ -380,7 +380,7 @@ local function previewContents()
 	if st.previewRule then st.previewRule:Hide() end
 	hidePeek()
 	local model = getModel()
-	if model and (model.pendingModel or (model.waiting and #Rows.stops() == 0)) then
+	if model and model.pendingModel then
 		Map.noMap()
 		Preview.clear()
 		return
@@ -538,10 +538,11 @@ local function previewContents()
 			end
 		end
 	end
-	if not sub and ent.place.kind == "list" and ent.place.set == "zone" and type(ent.place.arg) == "number" then
+	if not sub and ent.place.kind == "list" and ent.place.set == "zone" and type(ent.place.arg) == "number"
+		and not (model and model.waiting and #Rows.stops() == 0) then
 		sub = { map = ent.place.arg, whole = true, set = items }
 	end
-	if not sub and (ent.place.kind == "home" or ent.place.set == "nearby") then
+	if not sub and (ent.place.kind == "home" or (ent.place.set == "nearby" and not (model and model.waiting and #Rows.stops() == 0))) then
 		sub = { map = player(), set = items, overview = true }
 	end
 	st.previewSubject = sub

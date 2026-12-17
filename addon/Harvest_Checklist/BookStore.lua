@@ -1527,15 +1527,11 @@ L.reader("journal", { words = "Reading your journal",
 	forPlace = ofBook,
 	pending = function(ent) return not C.Ready() and ofBook(ent) end,
 	progress = function() return C.ReadProgress() end })
+local CLAIMS_SET = { nearby = true, zone = true, zones = true, pick = true, profession = true, services = true }
 local function needsClaims(ent)
 	local p = ent and ent.place
 	if not p then return false end
-	if p.kind == "home" then return true end
-	if p.kind == "list" then
-		local s = p.set
-		return s == "nearby" or s == "zone" or s == "zones" or s == "pick" or s == "profession" or s == "services" or B.TASKS[s] ~= nil
-	end
-	return false
+	return p.kind == "home" or (p.kind == "list" and (CLAIMS_SET[p.set] or B.TASKS[p.set] ~= nil))
 end
 L.reader("claims", { words = "Checking map coverage",
 	forPlace = needsClaims,

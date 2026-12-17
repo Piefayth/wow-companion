@@ -87,7 +87,7 @@ local function waitForOrder(ent, pending)
 	return true
 end
 local function claimsWaiting()
-	return not C.Ready() or (not Store.mapsReady() and not Store.claimsFailed())
+	return not Store.mapsReady() and not (C.Ready() and Store.claimsFailed())
 end
 local function pendingRow()
 	return { { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true } }
@@ -106,6 +106,15 @@ local function member(e,map,r)
 	return {e=e,key=r.key,map=map,name=r.name,placed=r.placed,pending=r.pending,dist=r.dist,
 		dest=WC.Row.Place(P.thing(r.key)),resolve=materialize}
 end
+local HERE_GROUPS = {
+	{ key = "near", name = ("Within %d yd"):format(NEAR) },
+	{ key = "far", name = "Farther" },
+	{ key = "none", name = "Spot not known" },
+}
+local function hereGroup(it)
+	if it.dist == nil then return "none" end
+	return it.dist <= NEAR and "near" or "far"
+end
 local function onMap(ent, map, filter, isZone)
 	local pmap, px, py = player()
 	local here = map ~= nil and map == pmap
@@ -114,37 +123,52 @@ local function onMap(ent, map, filter, isZone)
 	if held and held.map == map and held.x == px and held.y == py and held.filter == filter then
 		ent.order = held.order
 	end
-	local settled = hasOrder(ent)
+	local o0 = ent and ent.order
+	local settled = o0 ~= nil and not ent.reorder and o0.sig == ent.filter and o0.settled == true
 	local items, pending = {}, false
-	for _, e in ipairs(FX.forMap(map) or {}) do
-		C.Checkpoint.Pace()
-		if e.maps[map] and B.Holds(e, filter) then
-			local row = Store.localRow(e, map, px, py)
-			pending = pending or (row.pending == true)
-			if not settled then
-				if not pending then items[#items + 1] = member(e, map, row) end
-			elseif not row.pending or ent.order.rank[row.key] then
-				items[#items + 1] = member(e, map, row)
+	if not settled then
+		for _, e in ipairs(FX.forMap(map) or {}) do
+			C.Checkpoint.Pace()
+			if e.maps[map] and B.Holds(e, filter) then
+				local row = Store.localRow(e, map, px, py)
+				if row.pending then
+					pending = true
+				else
+					items[#items + 1] = member(e, map, row)
+				end
+			end
+		end
+	else
+		local rank = o0.rank
+		for _, e in ipairs(FX.forMap(map) or {}) do
+			C.Checkpoint.Pace()
+			if e.maps[map] and B.Holds(e, filter) then
+				local row = Store.localRow(e, map, px, py)
+				if row.pending then
+					pending = true
+					if rank[row.key] then items[#items + 1] = member(e, map, row) end
+				else
+					items[#items + 1] = member(e, map, row)
+				end
 			end
 		end
 	end
 	local claimsPending = not map or claimsWaiting()
 	pending = claimsPending or pending
-	if waitForOrder(ent, pending) then return nil, true, claimsPending end
+	if pending and not settled then
+		if ent then ent.order = nil end
+		return nil, true, claimsPending
+	end
 	if isZone then ent = nil end
 	if #items == 0 and not pending then
 		return { { note = "None seen", key = "note" } }, false, false
 	end
 	if here then
-		local o = orderRows(ent, items, byDistance, function(it)
-			if it.dist == nil then return "none" end
-			return it.dist <= NEAR and "near" or "far"
-		end, true)
+		local o = orderRows(ent, items, byDistance, hereGroup, true)
 		if reader and reader.request and reader.request.current() then
 			reader.nearby = { map = map, x = px, y = py, filter = filter, order = o }
 		end
-		return grouped(items, o, { { key = "near", name = ("Within %d yd"):format(NEAR) }, { key = "far", name = "Farther" },
-			{ key = "none", name = "Spot not known" } }), pending, claimsPending
+		return grouped(items, o, HERE_GROUPS), pending, claimsPending
 	end
 	-- another map: a part of it the game names at the thing's place, else the zone's own
 	local o = orderRows(ent, items, byName, function(it)
@@ -1181,10 +1205,12 @@ local function model(ent)
 		items = pendingRow()
 	end
 	local rows = 0
-	for _, it in ipairs(items) do
-		if not (it.heading or it.note or it.key == "pending") then rows = rows + 1 end
+	if not (waiting or claimsPending) then
+		for _, it in ipairs(items) do
+			if not (it.heading or it.note) then rows = rows + 1 end
+		end
+		if rows > 0 then ent.shownRows = true end
 	end
-	if rows > 0 then ent.shownRows = true end
 	if #items == 0 and not waiting and not claimsPending then
 		items[1] = { key = "empty", note = set == "todo" and "No quests to take or turn in here."
 			or chips and "Nothing in this view. Choose another filter." or "Nothing recorded here yet." }
