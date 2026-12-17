@@ -28,6 +28,19 @@ def executable():
     return binary
 
 
+def work_inputs():
+    """The executable contains the simulator, probe, Lua VM and rich fixtures."""
+    yield executable()
+    yield PACK
+    yield PACK.parent / "maps.tsv"
+    yield from (PACK.parent / "fonts").glob("*")
+    yield from (PACK.parent / "atlases").glob("*.png")
+    yield from (PACK.parent / "textures").glob("*.png")
+    symbols = Path(r"C:\Windows\Fonts\seguisym.ttf")
+    if symbols.is_file():
+        yield symbols
+
+
 class Session:
     def __init__(self, addons=ROOT / "addon"):
         self.process = subprocess.Popen(

@@ -90,6 +90,7 @@ class TestM1BootAndReload(unittest.TestCase):
 
     def test_production_cold_boot_and_warm_reload(self) -> None:
         import work_budget
+        from wowsim.blizzard_shared import work_fixture
 
         expected = discover_companion_addons(TOOLS.parent / "addon")
         self.assertGreaterEqual(len(expected), 15)
@@ -116,7 +117,8 @@ class TestM1BootAndReload(unittest.TestCase):
                 "warm_files_loaded": warm.files_loaded,
             }
 
-        sim, cold, warm = work_budget.compare_to_base("wowsim_boot", run_boot_and_reload, metrics)
+        sim, cold, warm = work_budget.compare_to_base(
+            "wowsim_boot", run_boot_and_reload, metrics, fixture=work_fixture())
         self.assertEqual(cold.lua_errors, [], f"Cold boot Lua errors: {cold.lua_errors}")
         self.assertEqual(cold.wc_problems, [], f"Cold boot WC.Problems: {cold.wc_problems}")
         self.assertEqual(cold.provider_problems, [], f"Cold boot provider problems: {cold.provider_problems}")

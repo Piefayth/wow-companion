@@ -189,7 +189,8 @@ def main():
             assert lua.eval('C_AddOns.IsAddOnLoaded("WowCompanion_Walk0")') == (True, True)
     print("Walk.lua preserves the populated map. Its scratch regression was detected.")
 
-    metrics = work_budget.compare_to_base("load_all", load_all.repo_work)
+    fixture = load_all.blizzard_globals(), sorted(luagame.known()), sorted(luagame.widget())
+    metrics = work_budget.compare_to_base("load_all", load_all.repo_work, fixture=fixture)
     for key in ("peak_frame", "peak_handler", "peak_event", "frames", "saved fixtures/Harvest",
                 "load WowCompanion_Window/Window.lua", "PLAYER_ENTERING_WORLD"):
         assert metrics[key] > 0, key

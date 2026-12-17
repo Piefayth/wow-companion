@@ -79,6 +79,7 @@ def _run_slash(lua, command: str, arg: str = "") -> bool:
 class ThirdPartyCompatTests(unittest.TestCase):
     def test_companion_and_simplecontroller_stack(self):
         import work_budget
+        from wowsim.blizzard_shared import work_fixture
 
         def run_stack(addon_root: Path):
             stack = compatibility_stack(addon_root)
@@ -94,7 +95,8 @@ class ThirdPartyCompatTests(unittest.TestCase):
             return {"boot_instructions": rep.boot_instructions, "tick_instructions": tick_work,
                     "files_loaded": rep.files_loaded}
 
-        sim, rep, stack, _ = work_budget.compare_to_base("wowsim_thirdparty", run_stack, metrics)
+        sim, rep, stack, _ = work_budget.compare_to_base(
+            "wowsim_thirdparty", run_stack, metrics, fixture=work_fixture())
         self.assertGreaterEqual(len(stack), 24)
         self.assertEqual(rep.lua_errors, [])
         self.assertEqual(sim.lua_errors, [])

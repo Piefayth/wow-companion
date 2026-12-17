@@ -38,6 +38,7 @@ if str(TOOLS) not in sys.path:
 import guard  # noqa: E402
 import saves  # noqa: E402
 import work_budget  # noqa: E402
+from wowsim.blizzard_shared import work_fixture
 from wowsim.compendium import (  # noqa: E402
     MODEL,
     OPEN,
@@ -1729,7 +1730,8 @@ def main() -> None:
     t0 = time.perf_counter()
     fixture = run_fixture_suite()
     t1 = time.perf_counter()
-    packs, _ = work_budget.compare_to_base("compendium_nearest", run_real_packs_suite, lambda result: result[1])
+    packs, _ = work_budget.compare_to_base(
+        "compendium_nearest", run_real_packs_suite, lambda result: result[1], fixture=work_fixture())
     t2 = time.perf_counter()
 
     actual = {

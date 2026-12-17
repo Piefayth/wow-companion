@@ -28,6 +28,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import work_budget  # noqa: E402
 
+from wowsim.blizzard_shared import work_fixture
 from wowsim.market import CORE, ROOT, load_counter as load  # noqa: E402
 
 WALK = r"""
@@ -3455,7 +3456,8 @@ def _walk(addon_root):
 
 def main():
     lua, o = work_budget.compare_to_base(
-        "auction_counter", _walk, lambda result: {k: int(result[1][k]) for k in WORK_KEYS}
+        "auction_counter", _walk, lambda result: {k: int(result[1][k]) for k in WORK_KEYS},
+        fixture=work_fixture()
     )
     # the window's keys and foot (WindowKeys.lua), the page the window shows
     lua.execute("WC.Window = {} "

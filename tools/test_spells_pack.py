@@ -293,7 +293,9 @@ class SpellPacks(unittest.TestCase):
                 lua, _ = shipped(addon)
                 return lua, load_pack(lua, local)
 
-            lua, local_metrics = work_budget.compare_to_base("spells_pack_local", with_local, lambda r: r[1])
+            local_pack = {p.name: p.read_text(encoding="utf-8") for p in local.iterdir()}
+            lua, local_metrics = work_budget.compare_to_base(
+                "spells_pack_local", with_local, lambda r: r[1], fixture=local_pack)
             self.assertLess(local_metrics["max_constants"], 262143)
             self.assertEqual(lua.eval("(function() local n=0 HarvestChecklist.Spells.Each(function(_,_,_,obs) if obs then n=n+1 end end) return n end)()"), len(data["bySpell"]))
             lua.execute("""

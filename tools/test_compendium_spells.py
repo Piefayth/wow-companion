@@ -2,6 +2,7 @@
 from pathlib import Path
 
 import work_budget
+from wowsim.blizzard_shared import work_fixture
 from wowsim.compendium import setup
 
 
@@ -190,7 +191,8 @@ def _run_spells_phase(addon_root: Path):
 
 
 def main():
-    lua, _ = work_budget.compare_to_base("compendium_spells", _run_spells_phase, lambda result: result[1])
+    lua, _ = work_budget.compare_to_base(
+        "compendium_spells", _run_spells_phase, lambda result: result[1], fixture=work_fixture())
     # HIDDEN enables a leak tracer on every frame method for the remainder of the world.
     lua.execute("""
         local n=H.size

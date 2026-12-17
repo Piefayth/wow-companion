@@ -740,7 +740,7 @@ def walks41(workers=1):
     def metrics(entries):
         return {"worst_step_work": max(row[6] for row in entries), "total_work": sum(row[7] for row in entries)}
 
-    _finish_walks(work_budget.compare_to_base("walk_41", measure, metrics))
+    _finish_walks(work_budget.compare_to_base("walk_41", measure, metrics, fixture=recs))
 
 
 def _fixed_contacts_one(c):

@@ -346,8 +346,10 @@ and give a nonzero exit. Logs and compiled chunks can contain private data. Keep
 
 **A reload of every addon of ours, off the game** (`python -I tools/guard.py tools/load_all.py [--open]`): the
 installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
-save, handler and frame timed, a call past 3 s stopped with its stack, the run stopped at 2.5 GB
-of Lua heap. Each Python check gets one worker.
+save, handler and frame timed. The runaway guard uses the instruction equivalent of 3 s at
+the gate's fixed rate, including work inside coroutines. The heap limit is 2.5 GB.
+On the fixed fixture, the gate compares instructions for each file, save, event and handler,
+and for all frames combined, alongside peak costs. Each Python check gets one worker.
 **Protect the player's game.** `wc-dev run [--cwd DIR] [--timeout S] -- program args` runs a command below normal
 priority with a 4 GiB process limit and prints job statistics as JSON on stderr. `wc-dev queue [--light] [--cwd DIR] [--timeout S] -- program args`
 applies the same guard across processes machine-wide via Windows `Global\` named mutexes (one heavy job at a time, 900 s default timeout; `--light` bounds concurrent quick checks to five,
@@ -361,7 +363,9 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
 **No input gets slower unseen**. `wc-dev verify` runs `tools/test_input_latency.py` on the
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
 probe measure the working addon and the addon at the merge base with the shared branch
-(its first parent when on that branch). Only the base results are cached, by content.
+(its first parent when on that branch). Native and Lupa checks always measure the working
+addon. They reuse only base results in `target/work-budget/`, keyed by the Git addon tree,
+the current harness, fixtures and runtime binaries. The checksum binds a result to its inputs.
 Any increase fails. Compare addon VM instructions, Lua standard library C basic blocks,
 API calls and Lua heap growth separately for the press (including release), the sum of
 observation frames and the sum of all 60 subsequent idle frames. Also compare the single

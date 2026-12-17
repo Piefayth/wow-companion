@@ -1,36 +1,16 @@
 """Compare each navigation input to the base addon under the same native simulator and probe."""
-import hashlib
-import json
+import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guard
 import input_latency as il
 import work_budget
 from wowsim import native
-
-CACHE = native.ROOT / "target" / "input-latency"
-
-
-def cache_key(tree):
-    # The executable includes the simulator's Lua, rich fixtures and VM.
-    binary = native.executable()
-    pack = native.PACK.parent
-    files = [binary, Path(native.__file__), Path(__file__), Path(il.__file__),
-             native.PACK, pack / "maps.tsv", *sorted((pack / "fonts").glob("*")),
-             *sorted((pack / "atlases").glob("*.png")), *sorted((pack / "textures").glob("*.png"))]
-    symbols = Path(r"C:\Windows\Fonts\seguisym.ttf")
-    if symbols.is_file():
-        files.append(symbols)
-    key = hashlib.sha256(f"{tree}:{il.INSTR_PER_MS}".encode())
-    for path in files:
-        key.update(path.as_posix().encode() + b"\0")
-        key.update(hashlib.sha256(path.read_bytes()).digest())
-    return key.hexdigest()
 
 
 def measure(addons):
@@ -40,13 +20,8 @@ def measure(addons):
 
 
 def reference(commit):
-    tree = work_budget.git("rev-parse", commit + ":addon")
-    path = CACHE / (cache_key(tree) + ".json")
-    with guard.produce(path) as stage:
-        if stage:
-            with work_budget.extract(tree) as addon:
-                stage.write(json.dumps(measure(addon)).encode())
-    return json.loads(path.read_bytes())
+    files = [Path(__file__), Path(il.__file__), Path(native.__file__), *native.work_inputs()]
+    return work_budget.reference("input_latency", commit, measure, files)
 
 
 def verdicts(sid, phase, head, before):
@@ -67,6 +42,21 @@ def test_every_input():
     failed = [v for sid in il.SCENARIOS for phase in ("cold", "warm")
               for v in verdicts(sid, phase, head[sid][phase], before[sid][phase])]
     assert not failed, "\n".join(failed)
+
+
+def test_checkout_paths():
+    tree = work_budget.git("rev-parse", "HEAD:addon")
+    with work_budget.extract(tree) as addon:
+        cases = ("tab.r1.settings-chat", "list.down.counter-sell", "mouse.row.counter-front")
+        before = {sid: il.scenario(sid, addons=addon) for sid in cases}
+        other = addon.parent / "another checkout with a longer name"
+        other.mkdir()
+        moved = addon.rename(other / "addon")
+        # Move the executable too. Registry keys include addresses in its image.
+        binary = Path(shutil.copy(native.executable(), other))
+        with patch.object(native, "executable", return_value=binary):
+            for sid in cases:
+                assert il.scenario(sid, addons=moved) == before[sid], sid
 
 
 def test_setup_only_settles_at_boundaries():
@@ -265,6 +255,7 @@ if __name__ == "__main__":
     test_setup_only_settles_at_boundaries()
     test_full_bag_sell_and_broad_home_search()
     test_fixed_intervals()
+    test_checkout_paths()
     test_a_planted_slowdown_fails_the_gate()
     test_planted_regressions()
     test_every_input()

@@ -1,7 +1,9 @@
 """UI runtime isolation and the opt-in VM instruction clock."""
 import os
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
 import luagame
 import work_budget
@@ -27,8 +29,46 @@ def exact_clock():
         assert span(prefix, 500) == base + 400  # ADD and FORLOOP per iteration
 
 
+def base_cache():
+    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp:
+        root = Path(tmp)
+        fixture = root / "fixture"
+        fixture.write_bytes(b"a")
+        calls = []
+
+        def measure(addon):
+            calls.append(addon)
+            return {"steps": 1}
+
+        def compare():
+            work_budget.compare_to_base("probe", measure, inputs=lambda: [fixture])
+
+        head = work_budget.ROOT / "addon"
+        with (patch.object(work_budget, "CACHE", root),
+              patch.object(work_budget, "extract", return_value=nullcontext(root)),
+              patch.dict(os.environ, WC_WORK_BASE="", WC_WORK_BASE_COMMIT="HEAD")):
+            compare()
+            compare()
+            assert calls == [head, root, head]
+            stamp = fixture.stat()
+            fixture.write_bytes(b"b")
+            os.utime(fixture, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            compare()
+            assert calls == [head, root, head, head, root]
+            for entry in root.glob("*.json"):
+                entry.write_bytes(entry.read_bytes().replace(b'"steps": 1', b'"steps": 2'))
+            try:
+                compare()
+            except ValueError as error:
+                assert "damaged work measurement" in str(error)
+            else:
+                raise AssertionError("accepted modified base metrics")
+
+
 def main():
     exact_clock()
+    base_cache()
     lua = luagame.ui()
     lua.execute("""
         local active = ...

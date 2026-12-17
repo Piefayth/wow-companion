@@ -16,7 +16,7 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 from functools import cache
-from wowsim.native import Session
+from wowsim.native import Session, work_inputs
 from wowsim.pack_assets import AssetStore
 import ui_workbench as wb  # noqa: E402
 
@@ -718,14 +718,14 @@ def test_live_workbench_e2e_journeys() -> None:
                 s.call("goto", screen="compendium:home")
                 s.script("debug.counter()")
                 b0 = int(s.script("return debug.instructions()"))
-                chart = (addon / "WowCompanion" / "Chart.lua").resolve()
-                s.script(chart.read_text(encoding="utf-8-sig"), name="@" + str(chart))
+                chart = "WowCompanion/Chart.lua"
+                s.script((addon / chart).read_text(encoding="utf-8-sig"), name="@" + chart)
                 s.tick(0.05, 2)
                 return {"chart_reload_instructions": int(s.script("return debug.instructions()")) - b0}
             finally:
                 s.close()
 
-        work_budget.compare_to_base("offline_ui_reload", _measure_reload)
+        work_budget.compare_to_base("offline_ui_reload", _measure_reload, inputs=work_inputs)
 
         snap = post("/api/snapshot", {"name": "e2e_verify"})
         assert os.path.isfile(snap["saved"]) and snap["saved"].lower().startswith(r"s:\wc-think\offline-ui-goal")

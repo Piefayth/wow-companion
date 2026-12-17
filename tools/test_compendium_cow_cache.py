@@ -1,6 +1,7 @@
 """Guarded reload, pressure, cut isolation and spatial equivalence gates."""
 from pathlib import Path
 import work_budget
+from wowsim.blizzard_shared import work_fixture
 from wowsim.compendium import snapshot as plain
 from wowsim.compendium import OPEN, inputs, literal, spatial_fixture, world
 
@@ -292,7 +293,8 @@ def warm(chunks):
     sv = "HarvestChecklistDB="+literal(saved)+"\nHarvestDB.manifest="+literal(manifest)
     print("Checklist serialized bytes", len(literal(saved).encode()))
     lua, _ = work_budget.compare_to_base(
-        "compendium_cow_warm", lambda addon: _warm_restore(chunks, sv, addon), lambda result: result[1]
+        "compendium_cow_warm", lambda addon: _warm_restore(chunks, sv, addon), lambda result: result[1],
+        fixture=(work_fixture(), chunks, sv)
     )
     lua.execute("""
         local p=S.places["7:7"]
@@ -594,7 +596,7 @@ def scale(chunks):
         """)
         return {k: int(v) for k, v in metrics.items()}
 
-    work_budget.compare_to_base("compendium_cow_scale", _scale_restore)
+    work_budget.compare_to_base("compendium_cow_scale", _scale_restore, fixture=(work_fixture(), sv))
     plus=world(SEED,[],start=False)
     plus.execute(sv+"""
         local d,M=HarvestDB,Harvest.Model
