@@ -51,12 +51,11 @@ impl Join {
             && crate::game::identity(&self.addons) == crate::game::Identity::Single { pid: self.pid, created: self.created }
     }
 
-    // Check the installation at render time. Bump v for incompatible
-    // changes to the stream envelope or records, not for UI edits.
+    // Check the installation at render time.
     fn lua(&self) -> Option<String> {
         let build = crate::context::stream_build(&self.addons).ok()?;
-        Some(format!("stream = {{ v = 2, build = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",
-            message::lua_string(&build), self.generation, self.capacity, self.next_slot, self.next_seq))
+        Some(format!("stream = {{ v = {}, build = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",
+            crate::wire::STREAM_VERSION, message::lua_string(&build), self.generation, self.capacity, self.next_slot, self.next_seq))
     }
 }
 
@@ -827,9 +826,9 @@ mod tests {
         assert!(!render().contains("stream"));
         crate::install::stamp(&join.addons, "a-b").unwrap();
         let live = render();
-        assert!(live.contains(r#"stream = { v = 2, build = "a-b", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
+        assert!(live.contains(r#"stream = { v = 3, build = "a-b", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
         crate::install::stamp(&join.addons, "b-c").unwrap();
-        assert!(render().contains(r#"stream = { v = 2, build = "b-c", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
+        assert!(render().contains(r#"stream = { v = 3, build = "b-c", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
         crate::install::stamp(&join.addons, "").unwrap();
         assert!(!render().contains("stream"));
         fs::remove_file(join.addons.join(crate::context::AGENT).join(OWNER)).unwrap();

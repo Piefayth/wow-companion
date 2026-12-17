@@ -171,7 +171,7 @@ function start(k,q)
   return WC.Stream.Join(ad(k,q),writes)
 end
 function ad(k,q)
-  return {v=2,capacity=8192,generation=1,build="build",next_slot=k,next_seq=q}
+  return {v=WC.Wire.StreamVersion,capacity=8192,generation=1,build="build",next_slot=k,next_seq=q}
 end
 function play(v,delay)
   t=t+0.251
@@ -648,7 +648,7 @@ class Channel(unittest.TestCase):
             WowCompanion_Build="update"
             WowCompanionLinkDB.stream={generation=1,spent=floor}
             local wrong=ad(3,3)
-            wrong.build="update" wrong.v=3
+            wrong.build="update" wrong.v=2
             assert(not WC.Stream.Join(wrong,1) and WC.Stream.State().reason=="unavailable")
             local spent=ad(2,2)
             spent.build="update"
@@ -659,6 +659,11 @@ class Channel(unittest.TestCase):
             play(true) play(true) drain(3)
             assert(#binds==1 and #views==1 and views[1].text=="new draft")
             assert(WowCompanionLinkDB.stream.spent==3 and WC.Stream.State().next_slot==4)
+            local incompatible=ad(4,4)
+            incompatible.v=2
+            assert(not WC.Stream.Join(incompatible,4))
+            frames[1]:OnEvent("PLAYER_REGEN_ENABLED")
+            assert(not WC.Stream.State().armed and WC.Stream.State().reason=="unavailable")
         """)
 
     def test_wrap_exhaustion_and_floors(self):

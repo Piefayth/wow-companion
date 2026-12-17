@@ -123,7 +123,7 @@ local function widget(v, check, depth, level)
 end
 local function data(v, check, depth) return widget(v, check, depth, 0) end
 local slots
-keys, kinds, slots, depthLimit, dataLimit, W.PanelChunk = WC.WireCatalog(
+keys, kinds, slots, depthLimit, dataLimit, W.PanelChunk, W.StreamVersion = WC.WireCatalog(
 	record, optional, list, either, one, str, number, boolean, finite, positive, key, data)
 
 function W.Slot(conv) return slots[conv+1] end

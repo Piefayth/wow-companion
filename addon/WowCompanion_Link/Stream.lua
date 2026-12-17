@@ -54,15 +54,14 @@ function S.Resync()
 	WowCompanion_Strip.Command("stream")
 end
 
--- Mail v2 identifies the stream contract, including its records. A UI
--- install or WoW patch can change the build stamp without changing this contract;
--- Cal.ttf verifies font-metric compatibility at runtime.
+-- Mail identifies the record contract. Cal.ttf checks font metrics.
 local function join(j, write)
 	if not integer(write, 1, 512) or write <= (K.write or 0) then return false end
 	K.write = write
-	if type(j) ~= "table" or j.v ~= 2 or type(j.build) ~= "string" or j.build == ""
+	if type(j) ~= "table" or j.v ~= WC.Wire.StreamVersion or type(j.build) ~= "string" or j.build == ""
 		or not integer(j.generation, 1, 4294967295) or (K.gen and j.generation ~= K.gen)
 		or j.capacity ~= 8192 or not integer(j.next_slot, 1, 8193) or not integer(j.next_seq, 1, 8193) then
+		K.capacity = nil
 		S.Stop("unavailable")
 		return false
 	end

@@ -139,6 +139,7 @@ class RustFullStackSim:
             raise RuntimeError(f"sim-stream failed to start: {err}")
         ready = json.loads(ready_line)
         join = ready["join"]
+        self.bridge.stream_version = int(join["v"])
         self.bridge.stream_generation = int(join["generation"])
         self.bridge.stream_next_slot = int(join["next_slot"])
         self.bridge.stream_next_seq = int(join["next_seq"])

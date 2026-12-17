@@ -338,6 +338,7 @@ class LinkBridge:
 
         # FSB2 Stream state
         self.stream_generation: int = 1
+        self.stream_version: int | None = None
         self.stream_next_slot: int = 1
         self.stream_next_seq: int = 1
         self.stream_bank: Dict[int, bytes] = {}
@@ -401,7 +402,7 @@ class LinkBridge:
 
     def _stream_descriptor(self) -> Dict[str, Any]:
         return {
-            "v": 2,
+            "v": self.stream_version,
             "build": self.build,
             "generation": self.stream_generation,
             "capacity": FSB2_CAPACITY,
@@ -455,6 +456,8 @@ class LinkBridge:
             "writes": self.writes,
         }
         if self.stream_ad:
+            if self.stream_version is None:
+                self.stream_version = self.sim.lua.globals().WC.Wire.StreamVersion
             mail["stream"] = self._stream_descriptor()
         self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)
 

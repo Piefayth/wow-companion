@@ -10,8 +10,8 @@ const COUNT: usize = u16::MAX as usize;
 const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
-// FSB2 frame payload and panel record space after the record count, kind,
-// destination, revision, index, part count and byte length.
+// Bump for incompatible changes to stream frames or records.
+pub(crate) const STREAM_VERSION: u8 = 3;
 pub(crate) const WIRE: usize = 1020;
 pub(crate) const PANEL_CHUNK: usize = WIRE - 5 * size_of::<u8>() - size_of::<u64>() - size_of::<u16>();
 // Approved panel limit, independent of record overhead.
