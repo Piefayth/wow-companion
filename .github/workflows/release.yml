@@ -34,9 +34,6 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
-    env:
-      # A tag certifies the same integration that main tested.
-      WC_WORK_BASE_COMMIT: HEAD^1
     steps:
       - uses: actions/checkout@v7
         with:

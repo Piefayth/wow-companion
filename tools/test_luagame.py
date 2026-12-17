@@ -1,6 +1,7 @@
 """UI runtime isolation and the opt-in VM instruction clock."""
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -92,7 +93,7 @@ def base_cache():
         with (patch.object(work_budget, "CACHE", root),
               patch.object(work_budget, "working_tree", return_value="working"),
               patch.object(work_budget, "extract", side_effect=lambda tree: head if tree == "working" else root),
-              patch.dict(os.environ, WC_WORK_BASE_COMMIT="HEAD")):
+              patch.object(sys, "argv", [sys.argv[0], "--base", "HEAD"])):
             os.environ.pop("WC_COVERAGE", None)
             with patch.dict(os.environ, WC_COVERAGE=str(root)):
                 compare()
