@@ -1,5 +1,5 @@
 //! Plan from the complete suite inventory. Prepare shared inputs once, run independent
-//! checks by descending CPU budget, then give each Cargo invocation the machine alone.
+//! checks by descending CPU budget, and share the machine-wide Cargo jobserver across all child steps.
 mod inputs;
 pub(crate) mod suites;
 #[cfg(test)]
@@ -312,7 +312,7 @@ fn cached(path: &Path) -> Option<Pass> {
         .filter(|pass| pass.stats.exit_code == Some(0))
 }
 
-fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result<Command> {
+fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Command {
     if let Some(args) = name.strip_prefix("cargo ") {
         return contain::cargo_with_env(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), env);
     }
@@ -340,7 +340,7 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result
         cmd
     };
     cmd.env_clear().envs(env);
-    Ok(cmd)
+    cmd
 }
 
 fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result<State> {
@@ -367,12 +367,12 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     if cache {
         fs::create_dir(&records)?
     }
-    let mut cmd = command(name, python, cache, env)?;
+    let mut cmd = command(name, python, cache, env);
     if cache {
         cmd.env("WC_INPUTS", std::path::absolute(&records)?);
     }
     cmd.stdout(output.try_clone()?).stderr(output);
-    let stats = contain::run(&mut cmd, Some(TIMEOUT))?;
+    let stats = contain::run(&mut cmd, TIMEOUT)?;
     let report = env.get("WC_TIMING").is_some_and(|s| s == "report");
     let over = held.is_some_and(|b| stats.cpu_ms > f64::from(b) * 1000.);
     let ok = stats.exit_code == Some(0) && (!over || report);
@@ -437,7 +437,7 @@ pub fn run(opts: Options) -> Result<bool> {
         .filter(|(_, file)| player.join("addons/WowCompanion_Preferences").join(file).is_file())
         .map(|(id, _)| id.to_string())
         .collect();
-    let env = inputs::environment();
+    let env = inputs::environment()?;
     let mut areas = opts.areas.clone();
     let mut dependents = Vec::new();
     let mut reason = "requested".to_owned();
