@@ -29,6 +29,7 @@ impl Simulator {
                 LuaOptions::default(),
             )
         };
+        crate::alloc::install(&lua)?;
         let g = lua.globals();
         g.set("date", g.get::<Table>("os")?.get::<Function>("date")?)?;
         for name in ["os", "dofile", "loadfile", "loadlib"] {
