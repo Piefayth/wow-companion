@@ -1,5 +1,7 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
 mod archive;
+#[cfg(test)]
+mod background;
 use serde_json::{Value as V, json};
 use std::{
     collections::BTreeMap,

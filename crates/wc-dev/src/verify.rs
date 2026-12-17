@@ -65,8 +65,13 @@ const TESTS: &str = dev_test!("--bin wc-dev");
 const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
-const CHECKPOINT: &str =
-    "cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet --bin wowsim checkpoint";
+macro_rules! sim_test {
+    ($suite:literal) => {
+        concat!("cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet --bin wowsim ", $suite)
+    };
+}
+const CHECKPOINT: &str = sim_test!("checkpoint");
+const BACKGROUND: &str = sim_test!("background");
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 /// The measured Lupa VM's library, built once for every Python check.
 const WORK_CLOCK: &str = crate::clock::BUILD;
@@ -145,7 +150,7 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     }
     let mut seen = Set::new();
     let mut selected = Set::new();
-    let mut area = false;
+    let mut areas = Set::new();
     ensure!(!requested.is_empty(), "empty selection");
     for name in requested {
         let key = name.strip_prefix("tools/").unwrap_or(name);
@@ -154,7 +159,6 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
             selected.insert(key.into());
             continue;
         }
-        area = true;
         if key == "all" {
             selected.extend(files.iter().cloned());
             selected.insert(PROVE_RESTORE.into());
@@ -169,21 +173,27 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
             }
         };
         for group in groups.split_whitespace() {
+            areas.insert(group.into());
             selected.extend(registry[group].iter().cloned());
         }
     }
+    let all = seen.contains("all");
+    let area = all || !areas.is_empty();
     let mut cargo = Vec::new();
     if area {
         selected.extend(registry["common"].iter().cloned());
         cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI]);
-        if seen.contains("all") || seen.contains("nav") || seen.contains("errands") {
+        if all || areas.contains("nav") {
             cargo.push(NAV);
         }
-        if seen.contains("all") {
+        if all {
             cargo.push(SETUP);
         }
-        if seen.contains("all") || seen.contains("compendium") {
+        if all || areas.contains("compendium") {
             cargo.push(CHECKPOINT);
+        }
+        if all || areas.contains("motion") {
+            cargo.push(BACKGROUND);
         }
     }
     let mut extra = Set::new();
@@ -246,7 +256,7 @@ fn plan_from_impact(
         // Lint and all Cargo suites have no per-file coverage recording: apply the same
         // soundness fallback rule as unrecorded Python suites and select them on every change.
         checks.push(LINT.into());
-        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, CHECKPOINT]);
+        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, CHECKPOINT, BACKGROUND]);
     }
     let prepare = resolve_prepare(&checks, &cargo)?;
     Ok(Plan {
@@ -408,8 +418,8 @@ fn rustc_version() -> &'static str {
 /// Deterministic content digest for cacheable `cargo test` commands (workspace, wc-nav, setup, wc-dev).
 /// Returns `None` for build-only prepare steps or unrecognized Cargo invocations.
 fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
-    // WoWSim loads the installed addon sources at runtime, outside Cargo's inputs.
-    if !name.starts_with("cargo test ") || name.contains("--no-run") || name == CHECKPOINT {
+    // WoWSim loads addon sources at runtime, outside Cargo's inputs.
+    if !name.starts_with("cargo test ") || name.contains("--no-run") || matches!(name, CHECKPOINT | BACKGROUND) {
         return None;
     }
     let tokens: Vec<&str> = name.split_whitespace().collect();

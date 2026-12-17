@@ -52,7 +52,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "motion",
-        "background bars_layout chat_motion controller_mouse_parity input_latency input_parity lamp_scale motion_core
+        "bars_layout chat_motion controller_mouse_parity input_latency input_parity lamp_scale motion_core
         mouse_buttons mouse_controls nav offline_ui page_chrome sc_collections simplecontroller tabs
         window_cross window_standalone",
         "agent_panel combat_window transcript_live dynamic_tabs checklist_window
