@@ -6,7 +6,7 @@
 -- longer than that unit is an overrun. Every step checks its deadline at least once a unit, so a
 -- frame's work ends by its slice plus one unit (input_latency.py --saves --slice holds it).
 WC.SLICE, WC.STEP, WC.RESERVE = 3, 0.2, 0.05
-local STEP, RESERVE = WC.STEP, WC.RESERVE
+local STEP, UNIT = WC.STEP, WC.STEP + WC.RESERVE
 local FRAME_MS, MIN_SLICE = 1000 / 60, 0.5 -- 60 Hz target and minimum job turn
 -- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
 -- goes on. WC.Slice reports the slice running: its start, budget and current turn.
@@ -184,7 +184,7 @@ local function dispatch(stop,limit,fight)
 			local ms = debugprofilestop()-start
 			stats.steps = stats.steps+1
 			if ms>stats.maxMS then stats.maxMS,stats.maxJob = ms,n.key end
-			if ms > STEP+RESERVE then stats.overruns = stats.overruns+1 end
+			if ms > UNIT then stats.overruns = stats.overruns+1 end
 			if n.live then
 				stats.live = stats.live+ms
 				stats.maxLive = math.max(stats.maxLive or 0,stats.live)
