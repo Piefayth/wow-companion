@@ -24,7 +24,7 @@ local NEAR = 100        -- Nearby's first heading: within this many yards
 -- ent's order is taken anew when it has none, when the list was popped back to (ent.reorder), or
 -- when it was taken unsettled and now is settled; never from an empty list. groupOf(item) -> the
 -- item's heading's key, fixed when the order is taken; a row new to a held order goes under
--- late(o, its own group) when given, else under its own. Returns the order; the items are put in
+-- late(o, item, groupOf) when given, else under its own. Returns the order; the items are put in
 -- it, each under its group.
 local function orderRows(ent, items, before, groupOf, settled, late)
 	local o = ent and ent.order
@@ -53,9 +53,7 @@ local function orderRows(ent, items, before, groupOf, settled, late)
 		for _, it in ipairs(fresh) do
 			o.n = o.n + 1
 			o.rank[it.key] = o.n
-			local g = groupOf(it)
-			if late then g = late(o, g) end
-			o.group[it.key] = g
+			o.group[it.key] = late and late(o, it, groupOf) or groupOf(it)
 		end
 		-- each key holds its own rank in 1..o.n: every item goes straight to its place
 		local at, j = {}, 0
@@ -908,10 +906,14 @@ end
 -- Hold row order and heading membership through orderRows, a row new to the held order at the end
 -- (zoneLate), and emit each heading once followed by its rows, in the order they were first held.
 local LATER_HEAD = { key = "head:" .. LATER.key }
+-- every Added since heading's key (zoneLate), kept across a second run of this file
+local laterHeads = List.laterHeads or { [LATER_HEAD.key] = true }
+List.laterHeads = laterHeads
 -- A row new to a zone's held order goes at the end, so nothing shown moves: under its own heading
 -- when that heading is the last shown or not shown yet (a section arriving whole: the player's
 -- rule's "under its heading"), else under Added since, a new one when the last is another heading.
-local function zoneLate(o, g)
+local function zoneLate(o, it, groupOf)
+	local g = groupOf(it)
 	local last, held, later = nil, false, false
 	for k, r in pairs(o.rank) do
 		local of = o.group[k]
@@ -920,8 +922,11 @@ local function zoneLate(o, g)
 		if of == LATER_HEAD.key then later = true end
 	end
 	if g ~= nil and (g == last or not held) then return g end
-	if last ~= nil and (last == LATER_HEAD.key or last:find("^head:later:")) then return last end
-	return later and LATER_HEAD.key .. ":" .. o.n or LATER_HEAD.key
+	if laterHeads[last] then return last end
+	if not later then return LATER_HEAD.key end
+	local key = LATER_HEAD.key .. ":" .. o.n
+	laterHeads[key] = true
+	return key
 end
 local function zoneRows(ent, items)
 	local rows, headOf, headByKey, head = {}, {}, {}, nil
@@ -966,7 +971,7 @@ local function zoneRows(ent, items)
 	local saved = o.heads or {}
 	for _, g in ipairs(groups) do
 		local h = headByKey[g] or saved[g]
-		if g == LATER_HEAD.key or g:find("^head:later:") then
+		if laterHeads[g] then
 			out[#out + 1] = { key = g, heading = LATER.name, right = tostring(#by[g]) }
 		elseif h then
 			-- a heading that counts its rows counts the rows held under it
