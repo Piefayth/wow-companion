@@ -822,14 +822,14 @@ local function locate(a, c, x, y)
 		local inside = c == b.c and T.InPassage(a.at, x, y, link, z, a.ze, wasInside)
 		local pastExit = c == b.c and (x - b.x) * (b.x - s.x) + (y - b.y) * (b.y - s.y) >= 0
 		w.inside = inside
-		if pastExit and (inside or wasInside or (a.at and not a.at.off)) then
+		if pastExit and (inside or wasInside or a.at) then
 			local nextWay = w.outgoing
 			if nextWay then
 				local exit
 				if not z and (inside or wasInside) and nextWay.walk and nextWay.walk.startpoint then
 					exit = T.Advance(nextWay.walk.startpoint, x, y)
 				end
-				if not exit and a.at and not a.at.off then
+				if not exit and a.at then
 					exit = a.at
 				end
 				if exit and ((nextWay.walks == 0 and (inside or wasInside))
@@ -904,7 +904,7 @@ local function measure(a,c,x,y)
 		a.floorQuery = nil
 		if why == "anchorless" then a.height="unavailable"
 		elseif (why == "fight" or why == "tooltip" or (type(why) == "string" and why:sub(1, 8) == "tracked."))
-			and a.why ~= "floors" and a.at and not a.at.off then
+			and a.why ~= "floors" and a.at then
 			a.height = "deferred"
 			a.floorWait = 0.5
 		elseif why ~= "busy" then a.floorWait = 0.25 end
@@ -994,11 +994,10 @@ local function restoreCharts(nodes)
 end
 local function observation(a,c,x,y)
 	local at = a.at
-	local exact = at and not at.off
-	-- (on the mesh, the place's own point: the player's, or the mesh's nearest within Travel's reach of it)
-	return {c=c,x=exact and at.x or x,y=exact and at.y or y,z=a.z,ze=a.ze,height=a.height or "continuous",
-		a=exact and at.a or nil,p=exact and at.p or nil,contacts=exact and at.contacts or nil,
-		dataset=WC.Travel.Dataset and WC.Travel.Dataset(c),castOnly=not exact}
+	-- (on the mesh, the place's own point: the player's, or the mesh's nearest within Travel's reach of it, its gap run)
+	return {c=c,x=at and at.x or x,y=at and at.y or y,z=a.z,ze=a.ze,height=a.height or "continuous",
+		a=at and at.a or nil,p=at and at.p or nil,contacts=at and at.contacts or nil,gap=at and at.gap or nil,
+		dataset=WC.Travel.Dataset and WC.Travel.Dataset(c),castOnly=not at}
 end
 local function services(ghost)
 	local nodes = {}
@@ -1063,7 +1062,7 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 				-- A first way or a replacement for a lost corridor must be followable here.
 				-- A challenge to a usable itinerary is prepared for the next steering frame.
 				if not old or old == a.replan and not (here and target(old,n,w,here)) then
-					if pos and (way.walks == 0 or here and not here.off and target(way,n,w,here)) then
+					if pos and (way.walks == 0 or here and target(way,n,w,here)) then
 						a.replan, stale = nil, nil
 						adopt(a,way,n,w,here,run,swim)
 						a.none, a.retryWait = nil, nil
@@ -1123,7 +1122,7 @@ target = function(w, x, y, at)
 	local t = w.target
 	if t and t.x == x and t.y == y and t.walk == w.walk and t.at
 		and t.a == at.a and t.p == at.p and t.c == at.c and t.dataset == at.dataset
-		and t.off == at.off and t.ax == at.x and t.ay == at.y then
+		and t.ax == at.x and t.ay == at.y then
 		return t[1], t[2], t[3], t[4], t[5]
 	end
 	local cx, cy, yards, swum, k, mk, corners = WC.Travel.Steer(w.walk, at, x, y)
@@ -1136,7 +1135,7 @@ target = function(w, x, y, at)
 	t = t or {}
 	w.target = t
 	t.x, t.y, t.at, t.walk = x, y, at, w.walk
-	t.a, t.p, t.c, t.dataset, t.off, t.ax, t.ay = at.a, at.p, at.c, at.dataset, at.off, at.x, at.y
+	t.a, t.p, t.c, t.dataset, t.ax, t.ay = at.a, at.p, at.c, at.dataset, at.x, at.y
 	t[1], t[2], t[3], t[4], t[5] = cx, cy, yards + w.rest[k], (swum and yards or 0) + w.water[k], mk
 	return cx, cy, t[3], t[4], mk
 end
@@ -1445,7 +1444,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	local falling = IsFalling()
 	if moved and not (cont == aim.zc and north == aim.zx and west == aim.zy) then
 		aim.z, aim.ze = nil, nil
-		aim.height = (aim.height == "measured" or aim.height == "continuous") and aim.at and not aim.at.off and "continuous" or nil
+		aim.height = (aim.height == "measured" or aim.height == "continuous") and aim.at and "continuous" or nil
 	end
 	if not known(falling) then return suspend() end
 	local justLanded = false
@@ -1527,7 +1526,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		end
 		-- A new polygon isn't necessarily a different floor. Keep the walk
 		-- only if it can still steer from the newly measured surface.
-		if fresh and (not prior or not aim.at or prior.p ~= aim.at.p or prior.a ~= aim.at.a or prior.off ~= aim.at.off)
+		if fresh and (not prior or not aim.at or prior.p ~= aim.at.p or prior.a ~= aim.at.a)
 			and not (aim.way and target(aim.way,north,west,aim.at)) then
 			reset(aim)
 			aim.want = true
@@ -1540,10 +1539,10 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		end
 	end
 	if canRoute then finishBearing(aim,north,west) end
-	-- Projection is useful for steering an existing walk, not for starting one.
-	-- This clock only controls the text; exact footing always resumes immediately.
+	-- Off the mesh (beyond Travel's reach of it) while moving: this clock only controls the text; footing always
+	-- resumes immediately.
 	local between = canRoute and not (falling or aim.bearing) and speedKnown and speed > 0
-		and (aim.at and aim.at.off or aim.why == "nowhere")
+		and aim.why == "nowhere"
 	aim.gapSince = between and (aim.gapSince or navClock) or nil
 	local offGround = offGroundLongEnough(aim)
 	if canRoute and not aim.bearing then
@@ -1580,7 +1579,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			elseif a.replan then reason="lost route"
 			elseif a.challenge then reason="compare trips"
 			elseif waiting then
-				if a.at and not a.at.off then reason="mapped footing" end
+				if a.at then reason="mapped footing" end
 			elseif a.run~=run or a.swim~=swim then reason="speed"
 			elseif not way and a.none and a.none ~= WC.Travel.UNKNOWN_FLOOR and a.x and (north~=a.x or west~=a.y) and (stopped or not a.retryWait) then
 				reason="position"

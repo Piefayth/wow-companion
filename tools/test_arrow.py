@@ -879,7 +879,7 @@ def walking_cost():
             frame()
         end
         assert(a.way and a.way.hx and not a.replan, ("never followed from leg 11: %s, %s, at p%s off %s"):format(
-            tostring(a.none), tostring(a.why), tostring(a.at and a.at.p), tostring(a.at and a.at.off)))
+            tostring(a.none), tostring(a.why), tostring(a.at and a.at.p), tostring(a.at and a.at.gap)))
         collectgarbage()
         local mem0 = collectgarbage("count")
         local blank = 0
@@ -2273,7 +2273,7 @@ def stationary():
     tal = dict(c=1, x=-1198.700073, y=29.600000, z=176.6, ze=.275)
     hearth = dict(name="Hearthstone", cast=10, c=1, x=1677.59, y=-4315.71, z=61.17)
     # At the first position no polygon holds the point: the middle floor's nearest stands 0.30 yd across at 45.75 yd
-    # (measured 2026-12-16), within Detour's placement box (T.Locate's REACH and RISE), so the body is on it there and
+    # (measured 2026-12-16), within T.Locate's REACH and RISE, so the body is on it there and
     # the way starts from it. The mailbox stands on a floor at its measured height (within a climb, T.Locate's own term).
     for x, y, z, ze, floor in ((-6865.800293, 737.600037, 45.695947, .074429, True),
                                (-6838., 736.200012, 41.986875, .057870, True)):
@@ -2470,7 +2470,7 @@ def narrow_passage_handoff():
             -- (until the plan is drawn, or none can be, or it waits for exact footing: the maps it reads load a part a frame)
             repeat tick() aim = WC.Arrow.Display() until aim and (aim.way and aim.way.legs or aim.none or aim.gapSince)
             assert(aim and aim.way and aim.way.passage and aim.way.passage.to.passage == idx,
-                "passage " .. idx .. " did not plan through link" .. (aim and aim.gapSince and ": waits for exact footing (at.off)" or ""))
+                "passage " .. idx .. " did not plan through link" .. (aim and aim.gapSince and ": waits for footing (nowhere)" or ""))
             local origLegs = aim.way.legs
             -- Step along the passage axis at 60 Hz until past b onto the outgoing surface.
             local s = 0

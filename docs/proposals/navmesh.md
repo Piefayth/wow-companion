@@ -29,9 +29,10 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
   heights further apart: Thousand Needles' ramps were cut, walks 35 and 38); seams between ADTs (the edges of both on the border line, over their overlap, where their
   heights agree within a climb at both ends of the overlap, the weld's rule), drops resolved to
   the polygon they land on, walk components (polygons joined by edges and seams), storeys (`mesh::storeys`: Recast's
-  layer partition, `rcBuildHeightfieldLayers`' flood, over polygons: a storey floods the joins to every polygon standing
-  over none already in it, two polygons standing over each other when their footprints share more than twice Recast's
-  contour simplification error; T.Approach's decks are storeys), drops between components, and reach
+  layer partition, `rcBuildHeightfieldLayers`' flood, over polygons: a storey floods the joins to every polygon whose
+  Recast region holds spans in no column a region already in it holds, the relation the bake emits; the bake splits a
+  watershed region that holds two spans of one column by the same flood; T.Approach's decks are storeys), drops between
+  components, and reach
   from the fixed places (the client's flight and transport nodes). A polygon's detail mesh (`Adt::tri`, Walk.lua's
   `heightAt`) is every height: drop landings, fixed places' contacts, T.Locate's floors, decks, and the Compendium's
   cells (`mesh::surfaces`). (Detail kept only where footprints overlap, with a vertex fan elsewhere, lost Kalimdor
@@ -69,11 +70,10 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd, each tried at the normal and ANGLES = 2 steps of ANGLE = 30 degrees either side | `rcbake_lib.cpp`, `bake.rs` SPACING 5 | a fall slides down steep ground, seldom along the normal (Thousand Needles' detours). Every direction, swept exactly, was measured (2026-12-10): Kalimdor 56.4 MB against 45.0, walks 35 and 38 about 1 s faster; the weld below was what they lacked |
 | WALK_OUT | 8 cells | `rcbake_lib.cpp` | a takeoff walks out over walkable spans first: an open edge can lie inside the ledge |
 | CROSS | 8 yd | Walk.lua | crossing points on a portal (the prototype's STEP8: midpoints alone went round the wrong side) |
-| OFF | 3 yd | Walk.lua | a place off the mesh joins its nearest polygon within this |
 | MOVED, ROUNDS | 1e-4 yd, 4 | Walk.lua | the shore slide stops when nothing moves, or after 4 rounds |
 | golden section | 40 steps | Walk.lua | the shore crossing's minimum, to 4e-9 of the portal |
 | MARKS (K) | 8 two-direction landmarks (16 `uint16`/node: 8 backward + 8 forward) | pack.py, bound.py | measured on the 41 walks (2026-12-10): Goldberg & Harrelson's `avoid` (SODA 2005 §4.3) 8x2 matches 16x1's byte budget while cutting walk 15 from 497,791 expanded to 282,501 (`10.4 s` CPU vs `17.9 s` with 16x1 on the fast loop, `38.4 s` in round 5) and total 41-walk CPU to `31.5 s` fresh / `30.3 s` one-state (vs `77.9 s` round 5, `63.1 s` today's grid). Bytes: Kalimdor `53.3 MB` (58 addons), Eastern Kingdoms `43.0 MB` (47 addons), under today's `58.5` and `45.6 MB` |
-| REACH | 2 x RADIUS = 0.61 yd across | Walk.lua T.Locate | Detour's: a body this near a polygon stands on it at its point nearest (dtCrowd::init's agent placement box, twice the agent's radius across), and is planned from there. The edge rule itself is exact (Shewchuk's orient2d): a path corner keeps its vertex's cells, a ray to it ends in the first polygon that has the vertex, and a line through a vertex leaves by either edge at it (2026-12-16, replacing a 1e-6-cell allowance) |
+| REACH, RISE | CS - RADIUS + MAX_ERR x CS = 0.89 yd across; REACH x tan(SLOPE) + 2 x CH = 1.56 yd up and down | Walk.lua T.Locate, `mesh::REACH` | the bake's own bound: a wall's face makes the cell it crosses unwalkable, so the walkable cells may end a cell short of it (no erosion), the body's centre stands its radius from the face, and the simplified contour lies within MAX_ERR cells of the cells' outline; up and down, walkable ground rises at most at SLOPE over it, and a polygon's height is its spans' tops (rounded up a voxel) within the detail mesh's error (a voxel). A body within it stands on the mesh at its point nearest and is planned from there, the yards between run; further out it is nowhere. The edge rule itself is exact (Shewchuk's orient2d): a path corner keeps its vertex's cells, a ray to it ends in the first polygon that has the vertex, and a line through a vertex leaves by either edge at it (2026-12-16, replacing a 1e-6-cell allowance) |
 | EDGE | 2 yd (4 and 8 off the mesh) | Arrow.lua | the bearing takes over this near the mapped edge (the old maps' 2, 4 and 8 samples) |
 
 Detour's own, taken with its corridor (Walk.lua's `T.Steer`), no choice of ours in them: `RANGE` = 30 x the body's
@@ -206,7 +206,7 @@ folder (its folders listed, each .toc read and parsed), and over a tree made fro
   to the first polygon holding the point; the corridor moves the same way, so the two never disagree: taking any
   neighbour holding the point, polygons over each other at a vertex three share put the player on one the move never
   crossed into, and the corridor planned again, Silithus, 2026-12-10). With a height, one rule, Detour's
-  `dtNavMeshQuery::findNearestPoly`: of the polygons within OFF, the nearest; one the point is over at the height
+  `dtNavMeshQuery::findNearestPoly`: of the polygons within REACH (and RISE of the height), the nearest; one the point is over at the height
   between (its height there, `heightAt`) less a climb, at least 0, any other at the distance to its nearest point.
   Polygons meeting at the point (joined across an edge it lies on) are one floor; two floors as near are "floors".
   With no height and nothing kept, the floor holding the point, "floors" when there are more. Left by an edge no

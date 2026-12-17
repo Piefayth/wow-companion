@@ -131,6 +131,7 @@ fn approach_footing() {
     deck.extend(harness::slab(100.0, 140.0, 100.0, 140.0, 20.0, 19.0, true));
     let m = harness::one_scene(&root, deck, vec![], &[]).unwrap();
     let lua = harness::game(&root, &m, true).unwrap();
+    lua.globals().set("REACH", mesh::REACH).unwrap();
     lua.load(
         r#"
         local T, p = WC.Travel, Player
@@ -177,12 +178,14 @@ fn approach_footing() {
         local at = T.Locate(1, 115, 120, 20)
         assert(at and T.Locate(1, 118.1, 120, nil, at) and T.Locate(1, 118.1, 120, nil, at).p == at.p, "the hitch lost the deck")
         local function deck(q) return q and T.Locate(1, 120, 120, 20).p == q.p end
-        local edge = at
-        for i = 1, 60 do
+        -- (stepping off the deck's edge: kept on it while within its reach, fallen beyond)
+        local edge, left = at
+        for i = 1, 120 do
             local n = T.Locate(1, 138 + i * .05, 120, nil, edge)
-            assert(deck(n), "the deck's edge stood on the ground under it at " .. (138 + i * .05))
+            if not deck(n) then left = 138 + i * .05 break end
             edge = n
         end
+        assert(left and left - edge.x > REACH, "the deck's edge left within its reach at " .. tostring(left))
         local landed, why = T.Locate(1, 144, 120, nil, edge)
         assert(landed and not deck(landed), "fallen off the deck, not the ground: " .. tostring(why))
         Harvest = nil
@@ -371,7 +374,7 @@ fn approach_shipped() {
             local x,y,z,ze = -7937.2001953125,1198.4000244141,-2.1239865309709,.092267043993873
             while not T.Load(1,x,y,hold) do end
             local at = assert(T.Locate(1,x,y,z))
-            assert(not at.off and math.abs(floorZ(1,at,x,y)-z) <= CLIMB)
+            assert(math.abs(floorZ(1,at,x,y)-z) <= CLIMB)
             local p = {c=1,x=x,y=y,z=z,ze=ze}
             local q = {c=1,x=x+5,y=y}
             for _,pair in ipairs({{p,q},{q,p}}) do
@@ -391,7 +394,7 @@ fn approach_shipped() {
             local job = T.Plan(start, goal, known, {run=run,swim=swim}, {}, "Horde")
             local legs = finish(job)
             local at = T.Locate(1,x,y,z)
-            assert(at and not at.off and math.abs(floorZ(1,at,x,y)-z) <= CLIMB and legs and legs[1].kind == "walk"
+            assert(at and math.abs(floorZ(1,at,x,y)-z) <= CLIMB and legs and legs[1].kind == "walk"
                 and legs[#legs].to.x == goal.x and legs[#legs].to.y == goal.y, tostring(job.reason))
         end
 
@@ -513,9 +516,9 @@ fn approach_shipped() {
     .unwrap();
 }
 
-/// A body off the mesh within Detour's reach of it (dtCrowd's placement box, twice the body's radius across) stands
-/// on it at its point nearest and is planned from there: 0.01 yd beyond the mapped edge at a hole gets a way, as it
-/// would 0.01 yd inside; a yard beyond is off the mesh, no start.
+/// A body beside the mesh within its reach (mesh::REACH, the furthest the bake leaves a body standing on walkable
+/// ground from it) stands on it at its point nearest, the yards between its gap, and is planned from there with the gap
+/// run; further out it is nowhere.
 #[test]
 fn approach_within_reach() {
     let root = checkout();
@@ -523,25 +526,39 @@ fn approach_within_reach() {
     let tris = harness::ground(0.0, -20.0, TILE + 20.0, -20.0, TILE + 20.0, 16.0, 0.0, 0.0, Some(&mut hole));
     let m = harness::one_scene(&root, tris, vec![], &[]).unwrap();
     let lua = harness::game(&root, &m, false).unwrap();
-    lua.load(
+    lua.load(format!(
         r#"
-        local T = WC.Travel
-        local hold = {}
+        local T, REACH = WC.Travel, {reach:?}
+        local hold = {{}}
         while not T.Load(1, 93, 110, hold) do end
-        -- a yard into the hole (its quads 92 to 124): off, at the edge's point nearest
-        local far = assert(T.Locate(1, 93, 110, 0))
-        assert(far.off, "a yard off the mesh stood on it")
-        local d = math.sqrt((93 - far.x) ^ 2 + (110 - far.y) ^ 2)
-        local x, y = far.x + (93 - far.x) * .01 / d, far.y + (110 - far.y) * .01 / d
+        -- along y = 110 from the ground (80) into the hole (its quads 92 to 124): the last point T.Locate places
+        local lo, hi = 80, 100
+        assert(T.Locate(1, lo, 110, 0) and not T.Locate(1, lo, 110, 0).gap and not T.Locate(1, hi, 110, 0))
+        for _ = 1, 60 do
+            local mid = (lo + hi) / 2
+            if T.Locate(1, mid, 110, 0) then lo = mid else hi = mid end
+        end
+        local far = assert(T.Locate(1, lo, 110, 0))
+        assert(far.gap and math.abs(REACH - far.gap) < 1e-9, "the reach is REACH: " .. tostring(far.gap))
+        local none, why = T.Locate(1, hi, 110, 0)
+        assert(not none and why == "nowhere", tostring(why))
+        local d = math.sqrt((lo - far.x) ^ 2 + (110 - far.y) ^ 2)
+        local x, y = far.x + (lo - far.x) * .01 / d, far.y + (110 - far.y) * .01 / d
         local near = assert(T.Locate(1, x, y, 0))
-        assert(not near.off and near.a == far.a and near.p == far.p, "0.01 yd off the mesh is off it")
-        assert(near.x ~= x or near.y ~= y, "the place is not the mesh's point nearest")
-        local j = T.Plan({c=1,x=near.x,y=near.y,z=0,a=near.a,p=near.p,dataset=near.dataset},
-            {c=1,x=150,y=150,z=0}, nil, {run=7,swim=4.72}, {}, "Horde")
-        while not j.Step(function() return true end) do end
-        assert(j.legs and j.legs[#j.legs].kind == "walk", tostring(j.reason))
+        assert(near.a == far.a and near.p == far.p and math.abs(near.gap - .01) < 1e-9, "0.01 yd beside the mesh")
+        local function seconds(at)
+            local j = T.Plan({{c=1,x=at.x,y=at.y,z=0,a=at.a,p=at.p,dataset=at.dataset,gap=at.gap}},
+                {{c=1,x=150,y=150,z=0}}, nil, {{run=7,swim=4.72}}, {{}}, "Horde")
+            while not j.Step(function() return true end) do end
+            assert(j.legs and j.legs[#j.legs].kind == "walk", tostring(j.reason))
+            return j.legs.seconds
+        end
+        -- (the gap run: the same way from the same point, the gap's seconds more)
+        local on = {{c=far.c,x=far.x,y=far.y,a=far.a,p=far.p,dataset=far.dataset}}
+        assert(math.abs(seconds(far) - seconds(on) - far.gap / 7) < 1e-9, "the gap is run")
         "#,
-    )
+        reach = mesh::REACH
+    ))
     .exec()
     .unwrap();
 }

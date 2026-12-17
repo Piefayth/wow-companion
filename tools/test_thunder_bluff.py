@@ -24,7 +24,7 @@ if __name__ == "__main__":
         local hold={}
         while not T.Load(s.c,s.x,s.y,hold) do end
         local at=assert(T.Locate(s.c,s.x,s.y,s.z,nil,s.ze))
-        assert(not at.off)
+        assert(at)
         s.a,s.p,s.dataset=at.a,at.p,at.dataset
         local path=run(s,p)
         assert(path=="walk/lift/walk/passage/walk",path)

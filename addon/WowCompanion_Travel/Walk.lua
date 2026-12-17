@@ -67,7 +67,7 @@
 --                          when there is no way. from and to are places ({ c, x, y, z }: c the instance map, x north
 --                          and y west, z the height when known); speeds { run, swim }, yards a second.
 --     A position resolves only on a single local floor, or with a polygon of this dataset. The player
---     and fixed transit nodes can stand within OFF of a boundary. A destination requires actual support.
+--     and fixed transit nodes can stand within REACH of a boundary. A destination requires actual support.
 --     The search (A*) is over crossing points: a portal (an edge two polygons share, or a seam's overlap) has one
 --     every CROSS yards, at the middles of its equal pieces; a drop's takeoff and landing are points too. From a
 --     point, every point of each polygon it is in (for a portal, the side other than the one crossed to reach it: by
@@ -84,7 +84,7 @@
 --     Between two askings of more() a walk does one unit of work at most: a load, a piece (up to CHUNK raw bytes) of
 --     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, a polygon expansion, a slice of the straightening.
 --   T.Locate(c, x, y, z, was)  where the player stands. With a height z (yards, measured), afresh, by one rule, Detour's
---                          dtNavMeshQuery::findNearestPoly: of the polygons within OFF, the nearest: a polygon the
+--                          dtNavMeshQuery::findNearestPoly: of the polygons within REACH, the nearest: a polygon the
 --                          point is over at the height between (heightAt's there) less a climb, at least 0; any
 --                          other at the distance to its nearest point. Polygons meeting at the point are one floor
 --                          (holdingAt: the one owner of that); two floors as near are "floors". Without z,
@@ -92,8 +92,8 @@
 --                          (moveAlongSurface), else the rule at was's height where it left (a body changes floors
 --                          only by a portal or a fall); with nothing kept, the floor holding the point when there is
 --                          one, "floors" when there are more.
---                          -> a place { c, a (ADT key), p (polygon), dataset, x, y } or nil, and why: "floors"
---                          (more than one, no height to choose by), "nowhere" (none within OFF), "unread" (not read
+--                          -> a place { c, a (ADT key), p (polygon), dataset, x, y, gap } or nil, and why: "floors"
+--                          (more than one, no height to choose by), "nowhere" (none within REACH), "unread" (not read
 --                          yet, or read and let go: T.Load reads it), "unreadable" (its bytes would not read), "no map"
 --                          (no walking map of c is installed, or it would not load)
 --   T.Load(c, x, y, hold)  one unit toward reading what T.Locate reads at world point x, y (a background job's: T.Locate
@@ -289,12 +289,19 @@ local NVP = 6
 local CLIMB = 6 -- voxels: Recast's whole voxels of STEP 1.6 yd
 local SPACING = 10 -- cells: a drop's takeoffs are the middles of pieces of an open edge, ceil(its cells * 2 / SPACING)
 local CROSS = 8
-local OFF = 3
 local RADIUS = 0.3056 -- yards: the body's (crates/wc-nav/src/bake.rs's RADIUS, CreatureModelData's CollisionWidth / 2)
--- yards: a body this near a polygon stands on it, at its point nearest (Detour's crowd places an agent on the mesh within
--- its placement extents, dtCrowd::init's m_agentPlacementHalfExtents: twice the agent's radius across, one and a half
--- times it up and down). Further out, to OFF, it is off the mesh: projected for steering, never a start
-local REACH, RISE = 2 * RADIUS, 1.5 * RADIUS
+local MAX_ERR = 1.3 -- cells: Recast's maxSimplificationError (bake.rs's MAX_ERR)
+local SLOPE = 50 -- degrees: the steepest ground walked (bake.rs's SLOPE)
+-- yards: the furthest a body standing on walkable ground is from the mesh, by the bake's construction (crates/wc-nav's
+-- mesh::REACH, the same): a wall's face makes the cell it crosses unwalkable, so the walkable cells may end up to a
+-- cell (CS) short of the face (no erosion: Recast's walkableRadius rounds the body's radius to 0 cells); the body's
+-- centre stands its radius from the face; and the simplified contour lies within MAX_ERR cells of the cells' outline
+-- (a ledge, with no face, is within MAX_ERR alone). Up and down: the walkable ground between rises at most at SLOPE
+-- over that, and a polygon's height is its spans' tops (rounded up to a voxel) within its detail mesh's error (a
+-- voxel). A body within it stands on the mesh at its point nearest, the yards between (a place's gap) priced as a
+-- run; further out it is off the mesh, nowhere.
+local REACH = CS - RADIUS + MAX_ERR * CS
+local RISE = REACH * math.tan(math.rad(SLOPE)) + 2 * CH
 local MOVED, ROUNDS = 1e-4, 4
 local DECODE = 256 -- items an ADT's decoding takes between two askings of more()
 local LSUB = 16
@@ -958,10 +965,10 @@ local function nearestOn(A, p, px, pz)
 	end
 	if best then return bx, bz, sqrt(best) end
 end
--- the point px, pz (cells) of an ADT in the cells of the one dx, dz over from it (dx along vx), where it is within OFF
--- yards of that one: the ADTs a place off the mesh is looked for in (standing, T.Load)
+-- the point px, pz (cells) of an ADT in the cells of the one dx, dz over from it (dx along vx), where it is within
+-- REACH of that one: the ADTs a place beside the mesh is looked for in (standing, T.Load)
 local function within(px, pz, dx, dz)
-	local r = OFF / CS
+	local r = REACH / CS
 	local qx, qz = px - dx * CELLS, pz - dz * CELLS
 	if qx >= -r and qx <= CELLS + r and qz >= -r and qz <= CELLS + r then return qx, qz end
 end
@@ -972,9 +979,9 @@ local function failedTile(A) return A == "fail" and "unreadable" or A == false a
 -- Where a point stands: its polygons into out (four a polygon: polygon, ADT key, x, y) -> how many, or nil and why.
 -- A place already located (a, p of this dataset) is checked: its polygon still holds it, and with a height is still on
 -- the floor nearest it. Else T.Locate's one rule, Detour's dtNavMeshQuery::findNearestPoly: of the polygons within
--- OFF, the nearest; one the point is over at its distance there (nearestFloor's: the floor nearest the height), any
--- other at the distance to its nearest point (with no height, the polygons holding the point are nearest, and the
--- others only when none holds it, by their nearest points). A destination (not allowEdge) stands only on a polygon
+-- REACH, the nearest; one the point is over at its distance there (nearestFloor's: the floor nearest the height),
+-- any other (within RISE of the height, given one) at the distance to its nearest point (with no height, the polygons
+-- holding the point are nearest, and the others only when none holds it, by their nearest points). A destination (not allowEdge) stands only on a polygon
 -- holding it.
 local function standing(get, point, out, allowEdge, candBuf)
 	local x, y, z = point.x, point.y, point.z
@@ -1019,7 +1026,7 @@ local function standing(get, point, out, allowEdge, candBuf)
 	local n, d = floorOf(A, px, pz, z, cand)
 	if not n and d == "floors" then return nil, "floors", A, cand end
 	if allowEdge and (z or not n) then
-		local r = OFF / CS
+		local r = REACH / CS
 		local best = n and d
 		local bq, bk, bx, by
 		for dx = -1, 1 do
@@ -1045,7 +1052,7 @@ local function standing(get, point, out, allowEdge, candBuf)
 								if dd <= r and not holds(B, q, qx, qz) then
 									local dist = dd * CS
 									local h = z and heightAt(B, q, sx, sz)
-									if z then dist = h and sqrt(dist * dist + (h * CH - z) ^ 2) end
+									if z then dist = h and abs(h * CH - z) <= RISE and sqrt(dist * dist + (h * CH - z) ^ 2) end
 									if dist and (not best or dist < best) then
 										best, bq, bk, bx, by = dist, q, B.key, B.x0 + sz * CS, B.y0 + sx * CS
 									end
@@ -1165,11 +1172,6 @@ local function moveAlong(c, from, x0, y0, x, y, to, slack)
 	return m
 end
 
--- whether a body at x, y (height z, yards, when known) stands on the mesh at its point nearest ax, ay (height h, the
--- polygon's there): within Detour's placement box, REACH across and RISE up and down
-local function reached(ax, ay, x, y, h, z)
-	return abs(ax - x) <= REACH and abs(ay - y) <= REACH and not (z and (not h or abs(h - z) > RISE))
-end
 local locC, locD
 local function locGet(key) return adt(locC, locD, key, nil, true) end
 local locOut, locPt, locCand = {}, {}, {}
@@ -1186,7 +1188,7 @@ function T.Locate(c, x, y, z, was)
 		if A and A ~= "fail" then
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			-- (kept, its point the one last located on it: the next move begins there)
-			if not was.off and holds(A, was.p, px, pz) then
+			if not was.gap and holds(A, was.p, px, pz) then
 				if was.x~=x or was.y~=y then was.contacts=nil end
 				was.x, was.y = x, y
 				return was
@@ -1194,18 +1196,17 @@ function T.Locate(c, x, y, z, was)
 			-- (moved along the surface from was's point on its polygon, off the mesh its nearest point)
 			local nextAt = T.Advance(was,x,y)
 			if nextAt then return nextAt end
-			-- left by an edge no portal crosses, with no height given: within OFF of was's polygon (T.Locate's own reach)
-			-- kept on it at its point nearest, off the mesh (Detour's moveAlongSurface keeps a move on the surface it is
-			-- on; a body changes floors only by a portal or a fall). Taken as the polygon nearest at was's height, the ground
-			-- under the Orgrimmar gate's deck stood the player there whenever they brushed its parapet (2026-12-10), and
-			-- a player beside Ironforge's Great Forge went onto a component they never stood on (M9). Further out it has
-			-- fallen: the floor nearest at was's height where it left it
+			-- left by an edge no portal crosses, with no height given: within REACH of was's polygon kept on it at its point
+			-- nearest (Detour's moveAlongSurface keeps a move on the surface it is on; a body changes floors only by a
+			-- portal or a fall). Taken as the polygon nearest at was's height, the ground under the Orgrimmar gate's deck
+			-- stood the player there whenever they brushed its parapet (2026-12-10), and a player beside Ironforge's Great
+			-- Forge went onto a component they never stood on (M9). Further out it has fallen: the floor nearest at was's
+			-- height where it left it
 			local bx, bz, dd = nearestOn(A, was.p, px, pz)
-			if dd <= OFF / CS then
+			if dd <= REACH / CS then
 				local ax, ay = A.x0 + bz * CS, A.y0 + bx * CS
-				local off = not reached(ax, ay, x, y)
-				if was.x == ax and was.y == ay and was.off == off then return was end
-				return {c=c,dataset=dataset,a=was.a,p=was.p,x=ax,y=ay,off=off}
+				if was.x == ax and was.y == ay and was.gap == dd * CS then return was end
+				return {c=c,dataset=dataset,a=was.a,p=was.p,x=ax,y=ay,gap=dd * CS}
 			end
 			local h = heightAt(A, was.p, bx, bz)
 			z = h and h * CH
@@ -1215,28 +1216,24 @@ function T.Locate(c, x, y, z, was)
 	locPt.x, locPt.y, locPt.z = x, y, z
 	local m, why = standing(locGet, locPt, locOut, true, locCand)
 	if not m then return nil, why end
-	-- (on the mesh: the polygon holds the point (holds' one rule), or its point nearest is within REACH, the place's
-	-- point then; else off it, its place the point nearest)
+	-- (the polygon holds the point (holds' one rule), or its point nearest within REACH is the place's point, the yards
+	-- between its gap)
 	local B = locGet(locOut[2])
-	local off = not holds(B, locOut[1], (y - B.y0) / CS, (x - B.x0) / CS)
-	if off then
-		local h = z and heightAt(B, locOut[1], (locOut[4] - B.y0) / CS, (locOut[3] - B.x0) / CS)
-		off = not reached(locOut[3], locOut[4], x, y, h and h * CH, z)
-	end
+	local gap = not holds(B, locOut[1], (y - B.y0) / CS, (x - B.x0) / CS) and sqrt((locOut[3] - x) ^ 2 + (locOut[4] - y) ^ 2) or nil
 	if was and m == 1 and not was.contacts and was.c == c and was.dataset == dataset
 		and was.a == locOut[2] and was.p == locOut[1] and was.x == locOut[3] and was.y == locOut[4]
-		and was.off == off then
+		and was.gap == gap then
 		return was
 	end
-	local at={c=c,dataset=dataset,a=locOut[2],p=locOut[1],x=locOut[3],y=locOut[4],off=off}
-	if m>1 and not at.off then
+	local at={c=c,dataset=dataset,a=locOut[2],p=locOut[1],x=locOut[3],y=locOut[4],gap=gap}
+	if m>1 then
 		at.contacts={}
 		for i=1,m do at.contacts[i]=locOut[4*i-3] end
 	end
 	return at
 end
 
--- one unit toward reading what T.Locate reads at world point x, y of map c (the ADT under it and those within OFF of
+-- one unit toward reading what T.Locate reads at world point x, y of map c (the ADT under it and those within REACH of
 -- it), each kept in hold while the caller keeps hold (other readers' reads never push it out): true once T.Locate
 -- there says something other than "unread"; false to ask again
 function T.Load(c, x, y, hold)
@@ -2396,8 +2393,9 @@ local function stepWalk(W, to, walk, J, boundOnly, limit, chain, via)
 			local via = key*65536+p
 			local start = W.starts[i]
 			if not start then
+				-- (from a place beside the mesh, its gap run too, as the goal's yards off it are)
 				local dx,dy = x-W.from.x,y-W.from.y
-				start = {x,y,via,nil,nil,sqrt(dx*dx+dy*dy)*W.sr}
+				start = {x,y,via,nil,nil,(sqrt(dx*dx+dy*dy) + (W.from.gap or 0))*W.sr}
 				W.starts[i] = start
 				if not expand(W,start,via,open) then walk.reason = "unreadable" return end
 			else finishAt(W,start,via,start[6]) end
@@ -2457,7 +2455,8 @@ local function stepWalk(W, to, walk, J, boundOnly, limit, chain, via)
 	end
 	local d, inst = W.d, W.inst
 	local pts, items = straighten(W, chain, via, J.pace)
-	local seconds, path = 0, {}
+	-- (from a place beside the mesh, its gap run first)
+	local seconds, path = (W.from.gap or 0) * W.sr, {}
 	for i, p in ipairs(pts) do
 		local q = { x = p.x, y = p.y, z = p.z }
 		if i > 1 then
@@ -2975,7 +2974,7 @@ function T.Advance(start,x,y)
 	local open,_,a,p = T.Sight(c,start,start.x,start.y,x,y)
 	if not open then
 		local from = start.a*65536+start.p
-		local n = moveAlong(c,from,start.x,start.y,x,y) or moveAlong(c,from,start.x,start.y,x,y,nil,0.5)
+		local n = moveAlong(c,from,start.x,start.y,x,y)
 		if not n then return end
 		a,p = floor(VIS[n]/65536),VIS[n]%65536
 	end
@@ -3009,8 +3008,8 @@ function T.Steer(walk, at, x, y)
 	end
 	-- movePosition; over the corridor's next drop (moveOverOffmeshConnection) when the player stands on its landing's
 	-- polygon, or the move finds no way to them but one from that landing does. The corridor moves to the place's own
-	-- point on the mesh (at.x, at.y: the player's, or its point nearest when they stand within REACH of the mesh or are
-	-- off it), never to yards read back.
+	-- point on the mesh (at.x, at.y: the player's, or its point nearest when they stand within REACH of the mesh), never
+	-- to yards read back.
 	local sx, sy = at.x or x, at.y or y
 	local key = at.a * 65536 + at.p
 	local c
@@ -3020,28 +3019,20 @@ function T.Steer(walk, at, x, y)
 	else
 		local fromKey = C.front[1] or cells[C.ci][1]
 		local n = moveAlong(C.inst, fromKey, C.x, C.y, sx, sy, key)
-		if not n then
-			local step = sqrt((sx - C.x) ^ 2 + (sy - C.y) ^ 2)
-			n = moveAlong(C.inst, fromKey, C.x, C.y, sx, sy, key, max(2.0, step * 0.5))
-		end
 		if not n and c then
 			local it = C.items[cells[c][2]]
 			n = moveAlong(C.inst, cells[c][1], it[2], it[3], sx, sy, key)
-			if not n then
-				local step = sqrt((sx - it[2]) ^ 2 + (sy - it[3]) ^ 2)
-				n = moveAlong(C.inst, cells[c][1], it[2], it[3], sx, sy, key, max(2.0, step * 0.5))
-			end
 			if n then C.front, C.ci, C.pre = {}, c, nil end
 		end
 		if n then
 			if mergeMoved(C, VIS, n) then C.left = (C.left or 0) + 1 topology(C, sx, sy) end
 		else
-			-- Jump/hop onto a corridor polygon or adjacent polygon within 15 yd without skipping a drop
+			-- Jumped or hopped onto a polygon of the corridor ahead without skipping a drop: rejoined there
 			local fp = placeOf(C, key)
 			local maxFp = c and (#C.front + c - C.ci) or nil
-			if fp and (not maxFp or fp <= maxFp) and (sx - C.x) ^ 2 + (sy - C.y) ^ 2 <= 225 then
+			if fp and (not maxFp or fp <= maxFp) then
 				rejoin(C, fp, {})
-			elseif (sx - C.x) ^ 2 + (sy - C.y) ^ 2 <= 225 then
+			else
 				-- Bounded A* reconnect from player's polygon to nearest corridor polygon ahead
 				local endKey, gx, gy = cells[#cells][1], C.gx, C.gy
 				local rn = 1
@@ -3130,8 +3121,6 @@ function T.Steer(walk, at, x, y)
 					end
 					return nil
 				end
-			else
-				return nil
 			end
 		end
 	end
@@ -3147,9 +3136,12 @@ function T.Steer(walk, at, x, y)
 		local c = CORNERS[1]
 		nx, ny = c and c[1] or fx, c and c[2] or fy
 	end
+	-- (Detour's dtPathCorridor::optimizePathVisibility, DetourPathCorridor.cpp: not within 0.01 of the corner; the ray
+	-- overshoots it by 0.01, to pathOptimizationRange at most; the shortcut taken when the ray crossed more than one
+	-- polygon and went more than 0.99 of its way)
 	local dist = sqrt((nx - sx) ^ 2 + (ny - sy) ^ 2)
 	if dist >= 0.01 then
-		local s = RANGE / dist
+		local s = RANGE / min(dist + 0.01, RANGE)
 		clear(RAY)
 		local clearLine, t = T.Sight(C.inst, at, sx, sy, sx + (nx - sx) * s, sy + (ny - sy) * s, RAY)
 		if (clearLine or t > 0.99) and #RAY > 1 then

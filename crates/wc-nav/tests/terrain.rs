@@ -39,7 +39,7 @@ fn terrain_measured_places() {
             local x, y, z = unpack(s)
             while not T.Load(1, x, y, keep) do end
             local at, why = T.Locate(1, x, y, z)
-            assert(at and not at.off, tostring(why))
+            assert(at, tostring(why))
             local A = keep[4096 + at.a]
             local px, pz = (y - A.y0) * 1024 * 3 / 1600, (x - A.x0) * 1024 * 3 / 1600
             local mine = math.abs(T.Mesh.heightAt(A, at.p, px, pz) * .25 - z)

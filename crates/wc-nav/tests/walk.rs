@@ -7,13 +7,12 @@ use std::path::{Path, PathBuf};
 
 use wc_nav::bake::{A_GROUND, A_WATER, CH, CS, MAX_ERR};
 use wc_nav::geometry::{TILE, WATER};
-use wc_nav::mesh::{CELLS, CLIMB, Mesh, WALK};
+use wc_nav::mesh::{CELLS, CLIMB, Mesh, REACH, WALK};
 use wc_nav::{cost, harness, pack, places};
 
 const RUN: f64 = 7.0;
 const SWIM: f64 = 4.72;
 const CROSS: f64 = 8.0;
-const OFF: f64 = 3.0;
 const WORK: i64 = 100_000;
 const WALKS_PATH: &str = r"S:\wc-think\navmesh-proto\today.json";
 const KNOWN: &[usize] = &[9, 18];
@@ -166,7 +165,7 @@ fn stand(m: &Mesh, x: f64, y: f64, z: Option<f64>) -> Vec<((i32, i32), usize, f6
         }
         return contacts.into_iter().map(|(q, _)| ((tx, ty), q, x, y)).collect();
     }
-    let near = a.nearest(px, pz, OFF / CS);
+    let near = a.nearest(px, pz, REACH / CS);
     if near.is_empty() {
         return vec![];
     }

@@ -13,7 +13,11 @@ pub const WALK: u8 = 2;
 pub const DROP: u8 = 1;
 pub const GRID: i32 = 32; // cells per locate bucket: 32 x 32 buckets per ADT
 pub const LAND_REACH: f64 = MAX_ERR;
-pub const OFF: f64 = 3.0;
+/// Yards: the furthest a body standing on walkable ground is from the mesh, by the bake's construction (Walk.lua's
+/// REACH, the same): a wall's face makes the cell it crosses unwalkable, so the walkable cells may end up to a cell (CS)
+/// short of it (no erosion: walkableRadius rounds RADIUS to 0 cells); the body's centre stands RADIUS from the face; and
+/// the simplified contour lies within MAX_ERR cells of the cells' outline.
+pub const REACH: f64 = CS - bake::RADIUS + MAX_ERR * CS;
 pub const FLOOR: f64 = 2.0;
 
 pub fn spacing_cells() -> i32 {

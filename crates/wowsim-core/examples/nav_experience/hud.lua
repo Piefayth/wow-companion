@@ -68,7 +68,7 @@ function compare(r)
         while not T.Load(q.c,q.x,q.y,hold) do end
         local surface,why=T.Locate(q.c,q.x,q.y,q.z,nil,q.ze)
         if not surface then return why end
-        return surface.off and "projected" or "exact"
+        return "exact"
     end
     return {origin=contact(r.from),goal=contact(T.Data.entrances[to.c] or to),
             best=best and best.seconds,ground=ground and ground.seconds,direct=r.direct or via,
@@ -135,7 +135,7 @@ function tick(time,dt,facing,speed)
             seq=way and seq,route=way and summary,quote=way and way.legs.seconds,left=way and way.left,change=change,
             action=way and action and action.kind,lx=head and head.x,ly=head and head.y,
             linked=not not linked,alpha=layer.alpha,arrow=split-start,jobs=jobs,busy=runner:IsShown(),
-            wet=at and not at.off and water(at) or false}
+            wet=at and water(at) or false}
 end
 
 function pose(q)
@@ -144,7 +144,7 @@ function pose(q)
     if q.z then Harvest.HeightSample=q end
 end
 function sight(x,y)
-    if at and not at.off and x then
+    if at and x then
         local clear,t=T.Sight(p.cont,at,p.north,p.west,x,y)
         return clear,t
     end
@@ -164,7 +164,7 @@ function move(x,y,run)
         local s=link.stops[3-b.stop]
         if (x-b.x)*(b.x-s.x)+(y-b.y)*(b.y-s.y)>=0 then
             local bat=T.Locate(p.cont,b.x,b.y,b.z)
-            local q=bat and not bat.off and T.Advance(bat,x,y)
+            local q=bat and T.Advance(bat,x,y)
             if q then
                 crossing=nil
                 at=q
@@ -173,7 +173,7 @@ function move(x,y,run)
             end
         end
     end
-    if not at or at.off then return nil,nil,"no contact" end
+    if not at then return nil,nil,"no contact" end
     -- The needle's point when it is made on the mesh (a corner's vertex, the walk's end) is reached by that identity.
     local to=corner and x==corner[1] and y==corner[2] and corner or nil
     local open,_,a,b=T.Sight(p.cont,at,p.north,p.west,x,y,nil,to)
@@ -185,7 +185,7 @@ function move(x,y,run)
         -- through portals, else slid along its polygon to the point nearest). A body's floating position along a wall
         -- can stand a rounding outside the wall's line, where an exact ray from it is stopped.
         q=T.Locate(p.cont,x,y,nil,at)
-        if not q or q.off then return nil,nil,"ray stopped" end
+        if not q then return nil,nil,"ray stopped" end
         if to and to.p and q.a==to.a and q.p==to.p then q.x,q.y=x,y end
         x,y=q.x,q.y
     end

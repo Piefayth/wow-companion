@@ -81,7 +81,7 @@ def test_jump_landing_and_parapet_floor_lock():
         local onRamp = assert(T.Locate(1, 1674.0, -4287.5, 53.3))
         local off1 = assert(T.Locate(1, 1674.1, -4287.5, nil, onRamp))
         -- (0.1 yd past the ramp's edge: within Detour's placement box, on the ramp at its point nearest)
-        assert(not off1.off and off1.p == onRamp.p and (off1.x ~= 1674.1 or off1.y ~= -4287.5),
+        assert(off1.p == onRamp.p and (off1.x ~= 1674.1 or off1.y ~= -4287.5),
             "frame 1 parapet projection failed")
         local off2 = assert(T.Locate(1, 1674.12, -4287.45, nil, off1))
         assert(off2.p == onRamp.p, "frame 2 parapet brush lost vertical floor lock!")
@@ -257,7 +257,7 @@ def test_m3_n84_parity_and_orgrimmar_hull():
                 local x, y, z = entry[1], entry[2], entry[3] or nil
                 while not T.Load(c, x, y, hold) do end
                 local at, why = T.Locate(c, x, y, z)
-                assert(at and not at.off, ("place %s on c=%d failed Locate: %s"):format(pid, c, tostring(why)))
+                assert(at, ("place %s on c=%d failed Locate: %s"):format(pid, c, tostring(why)))
                 local comp = hold[c * 4096 + at.a].pc[at.p]
                 assert(entry[4] == comp, ("place %s parity mismatch: packed=%s runtime=%s"):format(pid, tostring(entry[4]), tostring(comp)))
             end
@@ -279,7 +279,7 @@ def test_m3_n84_parity_and_orgrimmar_hull():
         }) do
             while not T.Load(1, pt[1], pt[2], hold1) do end
             local at, why = T.Locate(1, pt[1], pt[2], pt[3])
-            assert(at and not at.off, ("Orgrimmar plaza (%.1f,%.1f,%.1f) failed: %s"):format(pt[1], pt[2], pt[3], tostring(why)))
+            assert(at, ("Orgrimmar plaza (%.1f,%.1f,%.1f) failed: %s"):format(pt[1], pt[2], pt[3], tostring(why)))
             local h, A = height(at, pt[1], pt[2])
             assert(math.abs(h - pt[3]) <= CLIMB, ("Orgrimmar plaza (%.1f,%.1f) on a floor at %.2f"):format(pt[1], pt[2], h))
             plaza = plaza or A.pc[at.p]
@@ -288,7 +288,7 @@ def test_m3_n84_parity_and_orgrimmar_hull():
         -- (the plaza holds the point, just shown: on the mesh, never off it)
         for _, z in ipairs({10.0, 26.0}) do
             local at, why = T.Locate(1, 1657.4, -4417.0, z)
-            assert(at and not at.off or why == "floors", ("z=%.1f: %s"):format(z, at and "off the mesh" or tostring(why)))
+            assert(at or why == "floors", ("z=%.1f: %s"):format(z, tostring(why)))
             if at then
                 local A = hold1[4096 + at.a]
                 local px, pz = (-4417.0 - A.y0) / CS, (1657.4 - A.x0) / CS
@@ -666,7 +666,7 @@ def test_m7_gnomeregan_lift_entrances_and_manifest():
             local e=assert(D.entrances[mid])
             while not T.Load(e.c,e.x,e.y,hold) do end
             local at=assert(T.Locate(e.c,e.x,e.y,assert(e.z)))
-            assert(not at.off and at.a and at.p)
+            assert(at.a and at.p)
         end
 
         -- Cross-zone entrance routes
@@ -730,7 +730,7 @@ def test_m8_harvest_footing_terrain_capture_and_valley_of_honor():
         }
         for _, g in ipairs(good) do
             local at, why = loc(g[1], g[2], g[3], g[4], g[5])
-            assert(at and not at.off, ("M8 real-ground miss at %s: %s"):format(g[6], tostring(why)))
+            assert(at, ("M8 real-ground miss at %s: %s"):format(g[6], tostring(why)))
         end
 
         -- 2. A height far from every floor (on bare terrain, over a flat floor, midair in a gap, a zeppelin, a lift) is
@@ -765,8 +765,8 @@ def test_m8_harvest_footing_terrain_capture_and_valley_of_honor():
         for _, b in ipairs(bad) do
             local at, why = loc(b[1], b[2], b[3], b[4])
             assert(at or why == "floors", ("M8 %s refused: %s"):format(b[6], tostring(why)))
-            assert(not (at and at.off) or nearer(b[1], b[2], b[3], b[4], at), ("M8 %s off the mesh, a floor nearer"):format(b[6]))
-            if at and not at.off then
+            assert(not (at and at.gap) or nearer(b[1], b[2], b[3], b[4], at), ("M8 %s beside the mesh, a floor nearer"):format(b[6]))
+            if at then
                 local A = hold[b[1] * 4096 + at.a]
                 local px, pz = (b[3] - A.y0) / CS, (b[2] - A.x0) / CS
                 local function off(p) return math.max(0, math.abs(T.Mesh.heightAt(A, p, px, pz) * CH - b[4]) - CLIMB) end
@@ -876,7 +876,7 @@ def test_m9_stability_transports_lifts_ghost_and_reload():
             local la = T.Locate(landPt.c, landPt.x, landPt.y, landPt.z)
             assert(la, "M9 transit " .. name .. " disembark locate failed")
             local j2 = T.Plan(
-                {c=landPt.c, x=landPt.x, y=landPt.y, z=landPt.z, a=not la.off and la.a or nil, p=not la.off and la.p or nil, dataset=la.dataset},
+                {c=landPt.c, x=landPt.x, y=landPt.y, z=landPt.z, a=la.a, p=la.p, dataset=la.dataset},
                 goalPt, nil, {run=14, swim=4.72}, {}, side)
             while not j2.Step(function() return true end) do end
             assert(j2.legs and j2.legs[1].kind == "walk", "M9 transit " .. name .. " post-disembark failed: " .. tostring(j2.reason))
@@ -1013,7 +1013,7 @@ def test_m10_exact_region_field_rfd_nstop_and_determinism():
         assert(rfd and rfd.x==-4661.58434 and rfd.y==-2530.36567 and rfd.z==81.97356, "RFD threshold")
         while not T.Load(rfd.c, rfd.x, rfd.y, hold) do end
         local atRfd, whyRfd = T.Locate(rfd.c, rfd.x, rfd.y, rfd.z)
-        assert(atRfd and not atRfd.off, "M10 RFD exact locate failed: " .. tostring(whyRfd))
+        assert(atRfd, "M10 RFD exact locate failed: " .. tostring(whyRfd))
 
         -- 2. VESSEL_SPEED=30 makes t11167 N-stop Menethil -> Auberdine & Auberdine -> Southshore take the boat cleanly
         local function plan_pair(fromPt, toPt, side, knownFn, sliceMs)
