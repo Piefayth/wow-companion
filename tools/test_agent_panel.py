@@ -2318,13 +2318,30 @@ def test_zone_page_without_claims():
         assert(load and load.words == "Checking map coverage", "pending claims shown via existing loading state")
         assert(z.map and z.map.loading and z.map.loading.words == "Checking map coverage")
         assert(z.hasLive, "zone page remains live while claims arrive")
-        local function holds(previous, current)
-            for i, row in ipairs(previous.items) do
-                assert(current.items[i] and current.items[i].key == row.key,
-                    ("zone row %s lost position %d to %s"):format(row.key, i, current.items[i] and current.items[i].key or "nothing"))
+        -- zoneRows builds on orderRows: each heading appears once (no duplicate headings),
+        -- rows already shown stay present in held order within their heading while loading,
+        -- and once claims settle an unpinned zone list puts its rows into true distance order.
+        local function preserves(previous, current, sameOrder)
+            local pos, seenLabel = {}, {}
+            for i, row in ipairs(current.items) do
+                pos[row.key] = i
+                if row.label then
+                    assert(not seenLabel[row.label], "duplicate zone heading: " .. tostring(row.label))
+                    seenLabel[row.label] = true
+                end
+            end
+            local prevLabel, lastPos = nil, 0
+            for _, row in ipairs(previous.items) do
+                local at = pos[row.key]
+                assert(at ~= nil, ("zone row %s disappeared"):format(row.key))
+                if sameOrder then
+                    if row.label then prevLabel, lastPos = row.label, 0 end
+                    assert(at > lastPos, ("zone row %s lost order inside %s (%d <= %d)"):format(row.key, tostring(prevLabel), at, lastPos))
+                    lastPos = at
+                end
             end
         end
-        holds(z0, z)
+        preserves(z0, z, true)
         local countBefore = #z.items
 
         -- Unpause claims and let them arrive: zone fills in and clears loading state
@@ -2344,7 +2361,7 @@ def test_zone_page_without_claims():
         assert(zDone and not zDone.waiting and not zDone.hasLive, "zone settles completely once claims finish")
         assert(not hasLoading(zDone.lines) and not (zDone.map and zDone.map.loading), "loading state clears once claims arrive")
         assert(#zDone.items >= countBefore and #zDone.items > 0, ("arriving claims must preserve/fill the zone page (%d -> %d)"):format(countBefore, #zDone.items))
-        holds(z, zDone)
+        preserves(z, zDone, false)
         return "ok"
     """)
     assert out == "ok", f"unexpected zone test result: {out}"

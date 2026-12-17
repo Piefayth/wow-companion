@@ -750,7 +750,7 @@ end
 -- already-drawn layer are strictly filtered out by `missing[p]`.
 local MAP_WORDS = { shape = "Working out where it is", walks = "Working out where it walks", heat = "Working out the heat" }
 local MAP_ORDER = { "shape", "walks", "heat" }
-local PART = { extent = "shape", fill = "shape", fused = "shape", outline = "shape", edge = "shape", tiers = "walks" }
+local PART = { place = "shape", habitat = "shape", packed = "shape", extent = "shape", fill = "shape", fused = "shape", outline = "shape", edge = "shape", tiers = "walks" }
 function Map.waitState()
 	local ent = top()
 	local onMap = ent and ent.place.kind == "map"
@@ -779,7 +779,7 @@ function Map.waitState()
 		local p = part(l.kind)
 		if p then return MAP_WORDS[p], #laid.want - #laid.jobs, #laid.want end
 	end
-	local seen, done, total, counted, any = {}, 0, 0, true, false
+	local seen, done, total, any = {}, 0, 0, false
 	Store.eachJob("map", function(slot, size)
 		local p = part(slot:match("^(%a+):"))
 		if p then
@@ -788,7 +788,7 @@ function Map.waitState()
 				done = done + math.min(size[1] or 0, size[2])
 				total = total + size[2]
 			else
-				counted = false
+				total = total + 1
 			end
 		end
 	end)
@@ -797,8 +797,7 @@ function Map.waitState()
 	for _, kind in ipairs(MAP_ORDER) do
 		if seen[kind] then words = MAP_WORDS[kind] break end
 	end
-	if counted and total > 0 then return words, done, total end
-	return words, 0, 0
+	return words, done, total
 end
 Store.registerLoader("map", {
 	words = function() return (Map.waitState()) or MAP_WORDS.shape end,

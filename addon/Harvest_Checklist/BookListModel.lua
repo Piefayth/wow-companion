@@ -14,13 +14,13 @@ local SHOW = 5 -- Zone links to dedicated quest and haul lists
 local NEAR = 100        -- Nearby's first heading: within this many yards
 -- The held order of a list (the design, section 5: sorted when entered and when popped back to;
 -- while looked at, rows never move under the cursor; a thing new to the list goes after those
--- held; put right once when what it waits on has arrived, the cursor staying on its thing): ent's
--- order, taken anew when it has none, when it was popped back to (ent.reorder), or when it was taken
--- before everything arrived and now it has (settled). groupOf(item) -> the item's heading's key,
--- fixed when the order is taken. Returns the items in order, each under its group.
+-- held; put right once when what it waits on has arrived unless the player has pinned a cursor row):
+-- ent's order, taken anew when it has none, when it was popped back to (ent.reorder), or when it
+-- was taken before everything arrived and now it has (settled) without a pinned cursor.
+-- groupOf(item) -> the item's heading's key, fixed when the order is taken.
 local function orderRows(ent, items, before, groupOf, settled)
 	local o = ent and ent.order
-	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= ent.filter then
+	if not o or ent.reorder or (not o.settled and settled and not ent.pinned) or o.sig ~= ent.filter then
 		if before then table.sort(items, before) end
 		o = { group = {}, rank = {}, n = #items, held = #items, settled = settled }
 		for i, it in ipairs(items) do
@@ -1143,7 +1143,6 @@ local function model(ent)
 		items[1] = { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
 	elseif (waiting or claimsPending) and (set=="nearby" or B.TASKS[set]) then
 		items[#items+1] = { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
-		waiting = false
 	end
 	local rows = 0
 	for _, it in ipairs(items) do
@@ -1185,7 +1184,7 @@ end
 function List.of(ent, links, prevItems)
 	if ent.place.kind == "home" then return List.homeItems(ent, false, prevItems) end
 	local state = { place = ent.place, filter = ent.filter, source = ent.source, find = ent.find, links = links,
-		order = ent.order, reorder = ent.reorder, shownRows = ent.shownRows }
+		order = ent.order, reorder = ent.reorder, pinned = ent.pinned, shownRows = ent.shownRows }
 	local result = model(state)
 	result.order, result.shownRows = state.order, state.shownRows
 	return result
@@ -1198,7 +1197,7 @@ local function snapshot(ent,links)
 	for k,v in pairs(ent.place) do place[k]=v end
 	local mine, shipped = C.Fused.Packs()
 	return {place=place,address=ent.address,part=ent.part,filter=ent.filter,find=ent.find,source=ent.source,
-		map=R.PlayerMap(),order=ent.order,reorder=ent.reorder,shownRows=ent.shownRows,query=ent.query,after=ent.after,
+		map=R.PlayerMap(),order=ent.order,reorder=ent.reorder,pinned=ent.pinned,shownRows=ent.shownRows,query=ent.query,after=ent.after,
 		links=links and {quote=links.quote,buy=links.buy,sell=links.sell},
 		tx=C.JournalTx(),root=FX.root(),pack=C.Claims.Generation(),mine=mine,shipped=shipped,
 		home=place.kind=="home" and (ent.find or FX.want)}

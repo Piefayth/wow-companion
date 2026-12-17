@@ -1171,7 +1171,7 @@ function Rows.choose(i)
 	if b then Rows.setLit(b, true) end
 	if host then host.onAnchor(b) end
 	local ent = top()
-	ent.cursor, ent.row = Rows.ident(i), i
+	ent.cursor, ent.row, ent.pinned = Rows.ident(i), i, true
 	if host then host.onDrawShown() end
 end
 

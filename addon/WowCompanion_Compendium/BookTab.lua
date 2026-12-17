@@ -432,7 +432,7 @@ function UI.push(place, across)
 	browse(place, across and { across = true, path = P.pathOf(place) } or nil)
 	Editor.done(true)
 	Rows.setRestoreScroll(nav:Depth() <= depth and nav:Top().scroll or 0)
-	if nav:Depth() <= depth then nav:Top().reorder = true end
+	if nav:Depth() <= depth then nav:Top().reorder, nav:Top().pinned = true, nil end
 	UI.slide(nav:Depth() > depth and 1 or -1)
 	draw()
 end
@@ -451,7 +451,7 @@ function UI.popTo(i)
 	if i >= nav:Depth() then return end
 	Editor.done(true)
 	local ent = nav:PopTo(i)
-	ent.reorder = true
+	ent.reorder, ent.pinned = true, nil
 	Rows.setRestoreScroll(ent.scroll)
 	UI.slide(-1)
 	draw()
@@ -464,7 +464,7 @@ function UI.setFilter(key)
 	ent.positions = ent.positions or {}
 	ent.positions[ent.filter or "all"] = { cursor = ent.cursor, row = ent.row, scroll = Rows.scroll() }
 	local old = ent.positions[key] or {}
-	ent.filter, ent.order, ent.cursor, ent.row, ent.shownRows = key, nil, old.cursor, old.row or 1, nil
+	ent.filter, ent.order, ent.cursor, ent.row, ent.shownRows, ent.pinned = key, nil, old.cursor, old.row or 1, nil, nil
 	Rows.resetScroll(old.scroll or 0)
 	draw()
 end
@@ -1053,6 +1053,11 @@ function UI.bindPage(p)
 		setCircle()
 		Map.follow()
 		Map.drawArrow()
+		if UI.listDirty then
+			UI.since = 0
+			draw()
+			return
+		end
 		-- Tick the single header wait bar per frame (matching ToolPage.lua's showWait contract).
 		local ent = nav:Top()
 		local wasActive = UI.wait:Active()
@@ -1060,17 +1065,15 @@ function UI.bindPage(p)
 		if wasActive and not hasWork then
 			if UI.model and UI.model.waiting then
 				UI.listDirty = true
+				UI.since = 0
+				draw()
+				return
 			else
 				updateWait(ent, true)
 				header(ent)
 			end
 		elseif not wasActive and hasWork then
 			header(ent)
-		end
-		if UI.listDirty then
-			UI.since = 0
-			draw()
-			return
 		end
 		if UI.heated then
 			UI.heated = false

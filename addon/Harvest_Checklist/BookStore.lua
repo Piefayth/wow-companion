@@ -1528,7 +1528,7 @@ L.reader("journal", { words = "Reading your journal",
 	pending = function(ent) return not C.Ready() and ofBook(ent) end,
 	progress = function() return C.ReadProgress() end })
 local function needsClaims(ent)
-	local p = ent and ent.place
+	local p = ent and (ent.place or ent)
 	if not p then return false end
 	if p.kind == "home" then return true end
 	if p.kind == "list" then
@@ -1614,6 +1614,7 @@ L.reader("places", { words = "Finding where things stand",
 		return d, n
 	end,
 })
+local waitReader
 C.LoadLog.waits = C.LoadLog.waits or {}
 function Store.mount(notify,stage,foreground)
 	local W = {stage=stage,foreground=foreground,awaited={},revision=0}
@@ -1625,9 +1626,13 @@ function Store.mount(notify,stage,foreground)
 	function W.reset(keepWait)
 		W.model = nil
 		W.awaited = {}
-		if not keepWait then W.wait = nil end
+		if not keepWait then
+			W.wait = nil
+			if waitReader == W then waitReader = nil end
+		end
 	end
 	function W.close()
+		if waitReader == W then waitReader = nil end
 		Store.asking(W,nil)
 		if W.search then FX.unregisterSearch(W.search) end
 		owners[W],readers[W] = nil,nil
@@ -1637,7 +1642,11 @@ function Store.mount(notify,stage,foreground)
 	end
 	function W.state()
 		local ent = W.place
-		if not ent then W.wait = nil; return nil end
+		if not ent then
+			W.wait = nil
+			if waitReader == W then waitReader = nil end
+			return nil
+		end
 		local w = W.wait
 		if w and w.place ~= ent then w, W.wait = nil, nil end
 		local minOrder = w and w.lead and (w.lead.order or 99) or 0
@@ -1651,8 +1660,11 @@ function Store.mount(notify,stage,foreground)
 		end
 		if not firstIdx then
 			W.wait = nil
+			if waitReader == W then waitReader = nil end
 			return nil
 		end
+		if W.foreground and not needsClaims(ent) then waitReader = W
+		elseif waitReader == W then waitReader = nil end
 		if not w then
 			w = { place = ent, places = {}, base = 0, high = 0 }
 			W.wait = w
@@ -2590,11 +2602,15 @@ do
 		if FX.countWork(spent, pace, Store.claimsDone) and visible(needsCounts) then Store.dirty("list") end
 		return FX.counted()
 	end)
-	local claims = task("claims",3,function()
+	local claims = task("claims",3,function(n)
+		if waitReader then
+			n.frame = WC.WorkStats.frames
+			return false
+		end
 		Store.claimWork()
 		currentMap()
 		index()
-		if Store.known() then
+		if Store.claimsDone and Store.known() then
 			C.LoadLog.warm.ended = GetTime()
 			markWarm()
 			prewarmZone()

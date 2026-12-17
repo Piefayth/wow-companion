@@ -113,7 +113,7 @@ return function(key, hasShape, hasHeat, limit, reloaded, within)
 			for slot in pairs(reloaded and Store.jobs or {}) do
 				if slot:find("^extent:") or slot:find("^tiers:") then problem("%s after a reload: %s worked out again", key, slot) end
 			end
-			if reloaded and hasHeat and type(E.sub.placed.heat) ~= "table" then problem("%s after a reload: its heat map not kept with its place", key) end
+			if reloaded and hasHeat and type((E.placed or E.sub.placed).heat) ~= "table" then problem("%s after a reload: its heat map not kept with its place", key) end
 		end
 		local bar = UI.header and UI.header.progress
 		local working = bar and bar:IsShown() and not bar.ending
