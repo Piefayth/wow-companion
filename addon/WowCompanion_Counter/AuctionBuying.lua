@@ -497,6 +497,8 @@ end
 local inspected, expires
 local agentCode = WC.AgentCode
 function X.StopInspecting() inspected = nil end
+-- the selection still wants its own read: background reads wait for it
+function X.Selecting() return inspected ~= nil and inspected.state ~= "asked" end
 function X.Inspecting(row, as)
 	return T().Looking(as) or inspected and inspected.row == row and inspected.as == as and inspected.state == "queued"
 end
@@ -513,11 +515,12 @@ end
 -- One timer function for every selection: a later selection replaces what it sends.
 local function sendInspected()
 	local s, t = inspected, T()
-	if not (s and s.state == "queued") then return end
+	if not (s and s.state == "queued") then return true end
 	s.state = nil
-	if s.house ~= Mk().Open() or t.Looking() then return end
+	if s.house ~= Mk().Open() or t.Looking() then return true end
 	s.state = "asked"
 	if s.as then t.Look(s.id, redraw, s.key) else t.LookItem(s.id, redraw) end
+	return true
 end
 function X.Inspect(row, id, key, as, force)
 	if not id or not open() then return X.StopInspecting() end
@@ -539,7 +542,7 @@ function X.Inspect(row, id, key, as, force)
 	inspected.state = nil
 	if not t.Looking() and not agentCode() then
 		inspected.state, inspected.id, inspected.key = "queued", id, key
-		C_Timer.After(0, sendInspected)
+		WC.Background(sendInspected)
 	end
 	return nil, "reading"
 end

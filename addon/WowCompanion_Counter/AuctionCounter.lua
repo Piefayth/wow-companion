@@ -286,15 +286,29 @@ local AWAY = "At the auction house"
 local selling = K.selling or { id = "selling", title = "Sell", empty = "Nothing to sell",
 	icon = function() return SELLING_ICON end, closed = function() return not open() end,
 	hidden = X.StopInspecting }
--- Pick the next unchecked item while building the rows. The selected
--- item's own search takes precedence before the panel schedules this one.
-local sellPlan, nextSell = {}
+-- Stock reads run off input: Sell's draw schedules one in the background, and
+-- each answer asks the next. The selection's own read goes first; its answer resumes them.
+local sellPlan, stockPending = {}, false
 local agentCode = WC.AgentCode
-local function checkStock()
-	local job, t = nextSell, X.Tool()
-	nextSell = nil
-	if job and t and Mk().Open() == job.house and t:Top() == selling and t.page.scroll:IsVisible() and not T().Looking() then
-		T().Look(job.e.id, function() t:Later() end, job.key)
+local checkStock
+local function stockAnswered()
+	local t = X.Tool()
+	if t then t:Later() end
+	checkStock()
+end
+function checkStock()
+	local t = X.Tool()
+	if not (t and open() and t:Top() == selling and t.page.scroll:IsVisible()) or T().Looking() or agentCode() or X.Selecting() then
+		return true
+	end
+	for _, e in ipairs(sellPlan) do
+		if e.checking then
+			local key, as = lookOf(e)
+			if not T().Fresh(as) and not T().LookFailed(as) then
+				T().Look(e.id, stockAnswered, key)
+				return true
+			end
+		end
 	end
 	return true
 end
@@ -320,7 +334,7 @@ end
 local PRICE_SAMPLE = money(2 ^ 53 - 1)
 local resolveStock
 function selling.items()
-	sellPlan, nextSell = WC.AuctionPlan(), nil
+	sellPlan, stockPending = WC.AuctionPlan(), false
 	local posting = T().Posting()
 	local out = {}
 	for i, e in ipairs(sellPlan) do
@@ -338,10 +352,8 @@ function selling.items()
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
 			row.stepWords, row.menu = "Price", SELL_MENU
 		elseif e.checking then
-			local key, as = lookOf(e)
-			if not nextSell and not T().Looking() and not T().Fresh(as) and not T().LookFailed(as) and not agentCode() then
-				nextSell = { e = e, key = key, house = house() }
-			end
+			local _, as = lookOf(e)
+			stockPending = true
 			row.right = (e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
 			row.action = { words = "Post", wait = true }
 		elseif e.failed then
@@ -379,7 +391,6 @@ function resolveStock(row, chosen)
 			row.right, row.action = "No answer", RETRY_LOOK
 		else
 			row.look, row.check = X.Inspect(row.ident, row.e.id, key, as)
-			if row.check == "reading" then nextSell = nil end
 			if row.e.checking then
 				row.step = false
 				row.right = (row.check == "reading" or row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
@@ -393,12 +404,12 @@ function resolveStock(row, chosen)
 		end
 	elseif row.e.checking then
 		local _, as = lookOf(row.e)
-		row.right = (nextSell and nextSell.e == row.e or row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
+		row.right = (row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
 	end
 	if row.asking then standing(row, chosen) end
 end
 function selling.panel(t, item)
-	if nextSell then WC.Background(checkStock) end
+	if stockPending then WC.Background(checkStock) end
 	if not (item and item.e) then
 		X.StopInspecting()
 		return t:Lines({})
