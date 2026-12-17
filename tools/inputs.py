@@ -207,6 +207,7 @@ def _volatile(why):
 _EVENTS = {
     "open": _open,
     "sqlite3.connect": lambda args: _note("F", args[0]),
+    "ctypes.dlopen": lambda args: args[0] and os.path.isabs(args[0]) and _note("F", args[0]),
     "os.listdir": _listed,
     "os.scandir": _listed,
     "os.mkdir": _made,

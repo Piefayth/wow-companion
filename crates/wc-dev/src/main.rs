@@ -8,8 +8,10 @@ macro_rules! re {
 }
 mod addons;
 mod bindings;
+mod clock;
 mod contain;
 mod coverage;
+mod fresh;
 mod globals;
 mod graph;
 mod impact;
@@ -176,6 +178,8 @@ enum Command {
     Lint { paths: Vec<String> },
     /// Time the file side of the game's startup over an AddOns folder: its folders listed, .toc files read and parsed.
     AddonScan(scan::Scan),
+    /// Build the measured Lupa VM's library (examples/work_clock.rs) and print its path.
+    WorkClock,
 }
 
 impl Command {
@@ -310,6 +314,10 @@ fn run() -> Result<bool> {
     use clap::Parser;
     let cmd = Command::parse();
     job::join()?;
+    // a verdict is the rules this binary was built with: never from sources it no longer matches
+    if !matches!(cmd, Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::WorkClock) {
+        fresh::check()?;
+    }
     let stats = match cmd {
         Command::Run(run) => {
             let stats = run.execute()?;
@@ -324,6 +332,10 @@ fn run() -> Result<bool> {
         Command::Cargo { args } => contain::run(&mut contain::cargo(&args), contain::DEFAULT_TIMEOUT)?,
         Command::Verify(options) => return verify::run(options),
         Command::AddonScan(s) => return scan::run(s),
+        Command::WorkClock => {
+            println!("{}", clock::build()?.display());
+            return Ok(true);
+        }
         Command::Coverage { action } => return coverage::execute(action),
         other => return check(other),
     };
