@@ -158,14 +158,18 @@ def produce(path):
                 os.unlink(stage.name)
 
 
-def build_release(crate, *args):
-    """Build a standalone tool under this checkout's wc-dev limits."""
+def wc_dev(*args, **kw):
+    """Run this checkout's wc-dev from the checkout root."""
     from pathlib import Path
     import subprocess
     root = Path(__file__).resolve().parents[1]
     dev = root / "crates/wc-dev/target/release" / ("wc-dev.exe" if os.name == "nt" else "wc-dev")
-    subprocess.run([dev, "cargo", "build", "--quiet", "--locked", "--release",
-                    "--manifest-path", crate / "Cargo.toml", *args], cwd=root, check=True)
+    return subprocess.run([dev, *args], cwd=root, check=True, **kw)
+
+
+def build_release(crate, *args):
+    """Build a standalone tool under this checkout's wc-dev limits."""
+    wc_dev("cargo", "build", "--quiet", "--locked", "--release", "--manifest-path", crate / "Cargo.toml", *args)
 
 
 def workers(default=4):

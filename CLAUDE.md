@@ -307,6 +307,8 @@ Whisper. Use the GPU's compute capability without the decimal point. Libclang is
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
 worktree's): the companion's files are the nearest folder holding its exe (`wow_companion_settings::home`).
 Build from the checkout root with `./crates/wc-dev/bootstrap.ps1`.
+A wc-dev older than any source Cargo built it from refuses every verdict (impact, lint, verify,
+coverage) until rebuilt; run, queue and cargo stay available (`crates/wc-dev/src/fresh.rs`).
 The bootstrap uses rustc and the same Windows Job Object limits as the runner.
 Here `wc-dev` means `./crates/wc-dev/target/release/wc-dev.exe`. Run `wc-dev lint` for all lint checks. Individual commands are `wc-dev luacheck [file]`
 (Lua 5.1 syntax and compiler limits, including player addons and modules), `wc-dev luaglobals --notes`,
