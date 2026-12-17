@@ -965,7 +965,7 @@ class Channel(unittest.TestCase):
             WC.Link.SetStrip({Fact=function(value) assert(not value) end})
             local got=0
             WC.Link.Handle("notice",function() got=got+1 end)
-            local mail={v=WC.Wire.Version,owner="Player-1",set=0,session=1,bell=1,writes={{n=1,messages={{kind="notice"}}}}}
+            local mail={v=WC.Wire.Version,owner="Player-1",set=0,session=1,bell=1,writes={{n=1,messages={{kind="notice",text="now"}}}}}
             WowCompanion_Mail=mail
             C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
                 LoadAddOn=function() WowCompanion_Mail=mail return true end}
