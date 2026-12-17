@@ -351,7 +351,8 @@ local function groundAt(map, x, y)
 	end
 end
 T.Floor(groundAt)
-T.Fetch(function(t,key,pause) return C.Checkpoint.Fetch(t,key,pause) end)
+T.Fetch(function(t,key,pause) return C.Checkpoint.Fetch(t,key,pause) end,
+	function(t,key) C.Checkpoint.Missing(t,key) end)
 T.LooksKept(function(map,m) return Store.checkpoint.readLooks(map,m) end,
 	function(map,m,final,cells) Store.checkpoint.keepLooks(map,m,final,cells) end)
 T.Packed(function(npc,map,facts)
@@ -1824,8 +1825,10 @@ local function version(key,layer,p)
 	local m,f = C.Map(map),C.Facts()
 	if not m then return end
 	local tag = ("%d:%d:%.17g:%.17g:%s"):format(KEPT[layer],KEPT.base,m.w,m.h,tostring(R.MapArtID(map)))
-	-- a pass and a life's region say for themselves what they cover: a cursor, a count of bounds
-	if layer=="passes" or layer=="regions" then return tag end
+	-- a pass and a life's region say for themselves what they cover: a cursor, a count of bounds; a
+	-- region's shapes are drawn at the solver's squares and its search's step
+	if layer=="passes" then return tag end
+	if layer=="regions" then return tag..":"..G.SHAPE..":"..G.STEP end
 	tag = tag..":"..T.EvidenceRev(f,id,map)
 	if layer=="base" then return tag end
 	if layer~="tiers" then tag=tag..":"..tostring(p.tiers) end

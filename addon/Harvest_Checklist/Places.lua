@@ -203,19 +203,26 @@ end
 -- pages only, each of a bounded size (all lives in shards by key made a town guard's solve decode
 -- nearly every shard, and the cache over them ever again: 477 MB at one login, 2026-12-17)
 local LIFE_PAGE = 64
--- fetch(t, key, pause): t[key], a block it holds not yet read decoded over pause's frames; set by the
--- Compendium (Checkpoint's K.Fetch), a plain read without
-local fetch = function(t, key) return t[key] end
-function T.Fetch(fn) fetch = fn end
 local function pageName(npc, i) return npc .. ":" .. math.floor((i - 1) / LIFE_PAGE) end
+-- fetch(t, key, pause): t[key], a block it holds not yet read decoded over pause's frames; missing(t, key):
+-- a block an index names is not there. Set by the Compendium (Checkpoint's K.Fetch, K.Missing: a damaged
+-- checkpoint rejected); a plain read and nothing without
+local fetch = function(t, key) return t[key] end
+local missing = function() end
+function T.Fetch(fn, gone) fetch, missing = fn, gone or missing end
+-- the life at place i of a page its index names: one named and lacking is damage, never no life
+local function lifeIn(f, page, npc, i)
+	local l = page and page[(i - 1) % LIFE_PAGE + 1]
+	if not l then missing(f.lives, pageName(npc, i)) end
+	return l
+end
 local function pageOf(f, npc, i) return f.lives[pageName(npc, i)] end
 function T.LifeKey(l) return l.npc .. ":" .. l.id .. ":" .. l.map end
 -- creature npc's life by its key (nil when none)
 function T.LifeOf(f, npc, key)
 	local index = f.lifeAt[npc]
 	local i = index and index.at[key]
-	local page = i and pageOf(f, npc, i)
-	return page and page[(i - 1) % LIFE_PAGE + 1]
+	return i and lifeIn(f, pageOf(f, npc, i), npc, i)
 end
 function T.LifeCount(f, npc)
 	local index = f.lifeAt[npc]
@@ -224,8 +231,7 @@ end
 -- creature npc's i-th life in the order they began; with pause, a page not read yet is decoded over
 -- the reader's frames. Read in a numeric loop: an iterator cannot pause
 function T.LifeAt(f, npc, i, pause)
-	local page = fetch(f.lives, pageName(npc, i), pause)
-	return page and page[(i - 1) % LIFE_PAGE + 1]
+	return lifeIn(f, fetch(f.lives, pageName(npc, i), pause), npc, i)
 end
 -- a life by its key alone, which names its creature first (T.LifeKey)
 local function lifeByKey(f, key) return key and T.LifeOf(f, tonumber(key:match("^(%-?%d+):")), key) end
@@ -245,8 +251,7 @@ local function life(f, scope, n, npc, rec, t)
 	-- (the fold's: the journal's read registers its pause, K.Slice, and a live record has none)
 	local i, l = index.at[key], nil
 	if i then
-		local page = fetch(f.lives, pageName(npc, i))
-		l = page and page[(i - 1) % LIFE_PAGE + 1]
+		l = lifeIn(f, fetch(f.lives, pageName(npc, i)), npc, i)
 		if not l then return nil, false end
 	else
 		i = index.n + 1

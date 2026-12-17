@@ -318,6 +318,14 @@ function K.Pace()
 	local pause=readers[coroutine.running()]
 	if pause then pause() end
 end
+-- t[key] is named by another block (an index) and lacks: the checkpoint is damaged, rejected whole
+function K.Missing(t,key)
+	local d = getmetatable(t)
+	if d and d.tx and not d.tx.rejected then
+		d.tx.rejected = true
+		d.tx.reject(d.name)
+	end
+end
 -- t[key], a block not yet read decoded with pause, else the running reader's (K.Slice): a large block's
 -- hash spreads over frames, which a read through __index cannot (a metamethod cannot yield). Call it
 -- only where the caller may pause: never in an iterator, a metamethod or under pcall
