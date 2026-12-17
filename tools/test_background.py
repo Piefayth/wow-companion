@@ -523,7 +523,7 @@ def reload_bookstore_and_ownership():
         HarvestChecklist = {
             Sources = { TravelWaits = function() return false end, LoadTravel = function() return false end, Resume = function() end },
             Book = { Facts = function() return { npcs = {}, objects = {}, quests = {} } end, TASKS = {}, RecordKinds = function() return {} end },
-            Places = { Floor = function() end, Packed = function() end, OnPassDirty = function() end, OnPlaceDirty = function() end },
+            Places = { Floor = function() end, Fetch = function() end, LooksKept = function() end, Packed = function() end, OnPassDirty = function() end, OnPlaceDirty = function() end },
             Game = { Resume = function() end },
             Grid = {},
             BookFormat = {

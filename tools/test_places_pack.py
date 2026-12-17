@@ -620,7 +620,8 @@ local p=RESOLVE(kaja,map)
 assert(p.conflict and not p.measured_motion and p.rank==1 and p.spots[1].x==200)
 edge(3322,1,510,1003,2)
 edge(3322,1,510,1003,2)
-assert(select(2,S.placeOf(kaja,map)))
+local _, pending, stale = S.placeOf(kaja,map)
+assert(stale and not pending) -- the known place kept while its refresh runs
 p=RESOLVE(kaja,map)
 assert(p.measured_motion and not p.moved and p.source=="direct_window")
 local layers={marks={}}
@@ -823,7 +824,13 @@ CompendiumPlaces = {
 
             -- 7. noMap() clears stale E.heatKey / E.drawn / E.weak when frame() fails after a legacy draw
 
-            WowCompanionCompendium.BookMap.drawMap({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {{shape=G.BoxShape(80,80,120,120)}} } })
+            -- a legacy draw: a creature no pack holds, seen walking, as the solver places it (BookLayers
+            -- draws no place the solver did not answer)
+            for t=1300,1301 do
+                T.Add(f,{kind="edge",edge="in",loading=false,dead=false,npc=99999,life=1,map=1454,x=600+(t-1300)*40,y=300,
+                    near=0,combat=false,threat=-1,tap=false,mine=false,speed=2.5},t,1,45)
+            end
+            WowCompanionCompendium.BookMap.drawMap(subject(99999,1454))
             local heatBeforeFail = E.heatKey ~= nil
             FAIL_FRAME = true
             WowCompanionCompendium.BookMap.drawMap({ e = { npc = 99999, maps = { [1454] = 1900 } }, map = 1454, placed = { spots = { { x = 100, y = 100 } }, areas = {} } })

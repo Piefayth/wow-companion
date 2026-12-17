@@ -677,13 +677,9 @@ local claimRev = Store.claimRev
 local function claimVersion(e)
 	return claimRev[keyOf(e)] or 0
 end
-local function placeInputs()
-	return C.Ready() and (Store.claimsDone or Store.claimsFailed())
-end
--- the parked solves run once their inputs are in: called as the journal is read and as the claims
--- load or fail, never polled
+-- the parked solves run once the journal is read (C.OnSeen), never polled
 local function resumePlaces()
-	if not (next(parkedPlaces) and placeInputs()) then return end
+	if not (next(parkedPlaces) and C.Ready()) then return end
 	for j in pairs(parkedPlaces) do
 		parkedPlaces[j] = nil
 		if jobs[j.key] == j then attach(nil, j, nil) end
@@ -730,11 +726,11 @@ local function enqueue(e,map,key,asker,kind,facts)
 	j.place = true
 	j.live = j.live or C.Ready() and tier==0 and stale[key] or nil
 	if asker then owner(asker).lastPlace = slot end
-	-- A place is solved from the journal's facts and the packs' claims: until both are in (the journal
-	-- read, the claims loaded or failed) its solve would work on inputs about to change, and as the
-	-- open page's work it would take every frame from the reads it waits on. It waits, parked, and
-	-- runs when they are in (resumePlaces).
-	if not placeInputs() then
+	-- A place is solved from the journal's facts and the thing's own claims (read by its ID, never
+	-- changed by the bulk pass: Store.entry). Until the journal is read its solve would work on facts
+	-- about to change, and as the open page's work it would take every frame from that read. It waits,
+	-- parked, and runs when the journal is in (resumePlaces).
+	if not C.Ready() then
 		parkedPlaces[j] = true
 		WC.Schedule(j, nil)
 	end
@@ -2129,13 +2125,11 @@ function Store.claimWork()
 		C.Failed("claims", c.run, done)
 		c.run, c.failed = nil, true
 		Store.dirty("list")
-		resumePlaces()
 		return false
 	end
 	if done and currentPacks(c) then
 		Store.claimsDone, c.run = true, nil
 		Store.dirty("list")
-		resumePlaces()
 	end
 	Store.claimsPlaced()
 	return Store.claimsDone

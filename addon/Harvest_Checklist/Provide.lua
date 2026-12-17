@@ -1063,7 +1063,7 @@ if WC.Pages and WC.Pages.Register then
 			local model = owner and List.prepare(ent,nil,ent.reader) or List.of(ent)
 			if not model then return end
 			if model.pendingModel then return {title=parsed.raw,items={},lines={{loading={words="Reading records"}}},waiting=true,hasLive=true} end
-			ent.order, ent.query, ent.shownRows = model.order, model.query, model.shownRows
+			ent.order, ent.query = model.order, model.query
 			return Store.read(ent.reader,bookPage,model,parsed,place,ctx)
 		end,
 		canTab = function()

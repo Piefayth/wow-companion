@@ -65,6 +65,14 @@ class BrowseBase(BookInputs):
 
 
 class Browse(BrowseBase):
+    # These cases hold the cursor through menus, tabs and visits on lists whose order is final: a
+    # list opened before the current zone's places are found keeps its late rows under Added since
+    # until its one reorder (shown again, popped back to; orderRows' header), which moves them.
+    # Cold lists are ZoneFilter's and test_compendium_layout's.
+    def setUp(self):
+        super().setUp()
+        self.wait_for("HarvestChecklist.BookStore.during.warmed")
+
     def test_home(self):
         self.step("Down", "home:here")
         self.step("Up", "home:find")
