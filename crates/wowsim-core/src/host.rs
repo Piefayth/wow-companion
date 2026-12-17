@@ -45,7 +45,9 @@ pub(crate) unsafe extern "C" fn arena_alloc(
     osize: usize,
     nsize: usize,
 ) -> *mut c_void {
-    unsafe { (*ud.cast::<Host>()).arena.realloc(ptr, osize, nsize) }
+    // Project directly to the disjoint `arena` field via raw pointer so this never
+    // creates `&mut Host` that could alias sibling fields (`tree`, `assets`, etc.).
+    unsafe { (*(&raw mut (*ud.cast::<Host>()).arena)).realloc(ptr, osize, nsize) }
 }
 
 #[inline]

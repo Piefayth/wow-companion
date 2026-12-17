@@ -142,6 +142,12 @@ int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {",
     );
     // Keep math.random / math.randomseed state inside global_State (in the VM arena)
     // instead of the process/thread C runtime rand() state so snapshot/restore is exact.
+    // Source: WoW's closed-source math.random PRNG is undocumented; stock Lua 5.1 on
+    // Windows MSVC calls UCRT rand() (32-bit LCG: state = state * 214013 + 2531011,
+    // initial seed 1, output (state >> 16) & 0x7fff). Choosing the same LCG here is our
+    // choice and does not affect any verdict: addon code uses math.random only for UUID
+    // hex generation and confetti animation, and gates require only identical repeatability
+    // across snapshot/restore. Mask and divisor share WOWSIM_RAND_MAX.
     edit(
         "lmathlib.cpp",
         "#include \"lualib.h\"",
@@ -150,17 +156,18 @@ int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {",
     edit(
         "lmathlib.cpp",
         "static int math_random (lua_State *L) {",
-        "static int wowsim_rand (lua_State *L) {\n\
+        "#define WOWSIM_RAND_MAX 0x7fff\n\
+static int wowsim_rand (lua_State *L) {\n\
   global_State *g = G(L);\n\
   g->rng_state = g->rng_state * 214013u + 2531011u;\n\
-  return (int)((g->rng_state >> 16) & 0x7fff);\n\
+  return (int)((g->rng_state >> 16) & WOWSIM_RAND_MAX);\n\
 }\n\
 static int math_random (lua_State *L) {",
     );
     edit(
         "lmathlib.cpp",
-        "rand()%RAND_MAX",
-        "wowsim_rand(L)%RAND_MAX",
+        "(rand()%RAND_MAX) / (lua_Number)RAND_MAX",
+        "(wowsim_rand(L)%WOWSIM_RAND_MAX) / (lua_Number)WOWSIM_RAND_MAX",
     );
     edit(
         "lmathlib.cpp",

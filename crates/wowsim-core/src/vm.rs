@@ -125,13 +125,19 @@ impl PushArgs for (String, &str) {
 
 pub struct Simulator {
     l: *mut lua_State,
-    host: Box<Host>,
+    /// Sole owner of `Host` (allocated via `Box::into_raw`, freed in `Drop` after
+    /// `lua_close`). Owned as a raw pointer rather than `Box<Host>` so Lua callbacks
+    /// projecting disjoint fields via `host_ptr(l)` never alias a live `Box` reference.
+    host: *mut Host,
 }
 
 impl Drop for Simulator {
     fn drop(&mut self) {
-        // Close the Lua state before dropping `self.host` (which releases the arena).
-        unsafe { ffi::lua_close(self.l) };
+        // Close the Lua state before freeing `self.host` (which releases the arena).
+        unsafe {
+            ffi::lua_close(self.l);
+            drop(Box::from_raw(self.host));
+        }
     }
 }
 
@@ -146,7 +152,7 @@ unsafe fn open_lib(l: *mut lua_State, name: &CStr, open: ffi::lua_CFunction) -> 
 unsafe extern "C-unwind" fn player_position(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
-            let (map, x, y) = (*host_ptr(l)).tree.world.position;
+            let (map, x, y) = (*(&raw const (*host_ptr(l)).tree)).world.position;
             ffi::lua_pushnumber(l, map as f64);
             ffi::lua_pushnumber(l, x);
             ffi::lua_pushnumber(l, y);
@@ -158,7 +164,7 @@ unsafe extern "C-unwind" fn player_position(l: *mut lua_State) -> c_int {
 unsafe extern "C-unwind" fn debug_profile_stop(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
-            let ms = (*host_ptr(l)).start.elapsed().as_secs_f64() * 1000.;
+            let ms = (*(&raw const (*host_ptr(l)).start)).elapsed().as_secs_f64() * 1000.;
             ffi::lua_pushnumber(l, ms);
             Ok(1)
         })
@@ -168,7 +174,8 @@ unsafe extern "C-unwind" fn debug_profile_stop(l: *mut lua_State) -> c_int {
 unsafe extern "C-unwind" fn get_time(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
-            ffi::lua_pushnumber(l, (*host_ptr(l)).tree.world.time);
+            let time = (*(&raw const (*host_ptr(l)).tree)).world.time;
+            ffi::lua_pushnumber(l, time);
             Ok(1)
         })
     }
@@ -177,7 +184,8 @@ unsafe extern "C-unwind" fn get_time(l: *mut lua_State) -> c_int {
 unsafe extern "C-unwind" fn in_combat_lockdown(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
-            ffi::lua_pushboolean(l, (*host_ptr(l)).tree.world.combat as c_int);
+            let combat = (*(&raw const (*host_ptr(l)).tree)).world.combat;
+            ffi::lua_pushboolean(l, combat as c_int);
             Ok(1)
         })
     }
@@ -186,7 +194,8 @@ unsafe extern "C-unwind" fn in_combat_lockdown(l: *mut lua_State) -> c_int {
 unsafe extern "C-unwind" fn is_hardware_event(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
-            ffi::lua_pushboolean(l, (*host_ptr(l)).tree.world.hardware as c_int);
+            let hw = (*(&raw const (*host_ptr(l)).tree)).world.hardware;
+            ffi::lua_pushboolean(l, hw as c_int);
             Ok(1)
         })
     }
@@ -196,7 +205,7 @@ unsafe extern "C-unwind" fn get_cursor_position(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let (x, y) = {
-                let t = &(*host_ptr(l)).tree;
+                let t = &*(&raw const (*host_ptr(l)).tree);
                 (
                     (t.world.cursor[0] / t.pixel_ratio) as f64,
                     (t.world.cursor[1] / t.pixel_ratio) as f64,
@@ -212,7 +221,7 @@ unsafe extern "C-unwind" fn get_cursor_position(l: *mut lua_State) -> c_int {
 unsafe extern "C-unwind" fn get_mouse_focus(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
-            let hover = (*host_ptr(l)).tree.world.hover;
+            let hover = (*(&raw const (*host_ptr(l)).tree)).world.hover;
             api::push_opt_node(l, hover);
             Ok(1)
         })
@@ -223,7 +232,7 @@ unsafe extern "C-unwind" fn get_physical_screen_size(l: *mut lua_State) -> c_int
     unsafe {
         ffi::callback(l, |l| {
             let [w, h] = {
-                let t = &(*host_ptr(l)).tree;
+                let t = &*(&raw const (*host_ptr(l)).tree);
                 t[t.root()].spec().size
             };
             ffi::lua_pushnumber(l, w as f64);
@@ -332,8 +341,7 @@ unsafe extern "C-unwind" fn get_atlas_info(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let k = ffi::arg_string(l, 1)?;
-            let dims = (*host_ptr(l))
-                .assets
+            let dims = (*(&raw const (*host_ptr(l)).assets))
                 .get(&k)
                 .map(|p| (p.width(), p.height()));
             let Some((w, h)) = dims else {
@@ -384,7 +392,7 @@ unsafe fn install_encoding(l: *mut lua_State) -> Result<()> {
 impl Simulator {
     /// Only run trusted local addon code. The Lua 5.1 debug library exposes VM internals.
     pub fn new(tree: Tree, assets: Assets, items: &[JsonValue]) -> Result<Self> {
-        let mut host = Box::new(Host {
+        let host = Box::into_raw(Box::new(Host {
             arena: Arena::new(),
             tree,
             assets: Rc::new(assets),
@@ -393,10 +401,10 @@ impl Simulator {
             addons_catalog: BTreeMap::new(),
             coverage_chunks: None,
             coverage_file: None,
-        });
-        let ud = (&raw mut *host).cast::<c_void>();
-        let l = unsafe { ffi::lua_newstate(arena_alloc, ud) };
+        }));
+        let l = unsafe { ffi::lua_newstate(arena_alloc, host.cast::<c_void>()) };
         if l.is_null() {
+            unsafe { drop(Box::from_raw(host)) };
             return Err(Error("lua_newstate failed".into()));
         }
         let sim = Self { l, host };
@@ -467,7 +475,7 @@ impl Simulator {
                 // world.lua(maps)
                 ffi::load_chunk(l, include_bytes!("world.lua"), "@world.lua")?;
                 ffi::lua_newtable(l);
-                for (&id, m) in &(*host_ptr(l)).tree.world.maps {
+                for (&id, m) in &(*(&raw const (*host_ptr(l)).tree)).world.maps {
                     ffi::lua_createtable(l, 0, 9);
                     ffi::lua_pushnumber(l, id as f64);
                     ffi::lua_setfield(l, -2, c"mapID".as_ptr());
@@ -523,46 +531,53 @@ impl Simulator {
         self.l
     }
 
-    pub(crate) fn host_mut(&mut self) -> &mut Host {
-        &mut self.host
+    pub(crate) fn host_ptr(&self) -> *mut Host {
+        self.host
     }
 
     pub fn tree(&self) -> &Tree {
-        &self.host.tree
+        unsafe { &*(&raw const (*self.host).tree) }
     }
 
     pub fn tree_mut(&mut self) -> &mut Tree {
-        &mut self.host.tree
+        unsafe { &mut *(&raw mut (*self.host).tree) }
     }
 
     pub fn assets(&self) -> &Assets {
-        &self.host.assets
+        unsafe { &*(&raw const (*self.host).assets) }
     }
 
     pub fn assets_rc(&self) -> Rc<Assets> {
-        self.host.assets.clone()
+        unsafe { (*(&raw const (*self.host).assets)).clone() }
     }
 
     pub fn arena_bytes(&self) -> (usize, usize) {
-        (self.host.arena.active_bytes(), self.host.arena.committed_bytes())
+        unsafe {
+            let arena = &*(&raw const (*self.host).arena);
+            (arena.active_bytes(), arena.committed_bytes())
+        }
     }
 
     /// Capture an exact byte-for-byte snapshot of the Lua arena and all Rust host state.
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            arena: self.host.arena.snapshot(),
-            tree: self.host.tree.snapshot(),
-            addons_root: self.host.addons_root.clone(),
-            addons_catalog: self.host.addons_catalog.clone(),
+        unsafe {
+            Snapshot {
+                arena: (*(&raw const (*self.host).arena)).snapshot(),
+                tree: (*(&raw const (*self.host).tree)).snapshot(),
+                addons_root: (*(&raw const (*self.host).addons_root)).clone(),
+                addons_catalog: (*(&raw const (*self.host).addons_catalog)).clone(),
+            }
         }
     }
 
     /// Restore the Lua arena and all Rust host state byte-for-byte to `snap`.
     pub fn restore(&mut self, snap: &Snapshot) {
-        self.host.arena.restore(&snap.arena);
-        self.host.tree.restore(&snap.tree);
-        self.host.addons_root = snap.addons_root.clone();
-        self.host.addons_catalog = snap.addons_catalog.clone();
+        unsafe {
+            (*(&raw mut (*self.host).arena)).restore(&snap.arena);
+            (*(&raw mut (*self.host).tree)).restore(&snap.tree);
+            *(&raw mut (*self.host).addons_root) = snap.addons_root.clone();
+            *(&raw mut (*self.host).addons_catalog) = snap.addons_catalog.clone();
+        }
     }
 
     pub fn exec(&mut self, code: &str) -> Result<()> {
@@ -717,14 +732,14 @@ impl Simulator {
     }
 
     pub fn tick(&mut self, dt: f64) -> Result<()> {
-        self.host.tree.world.time += dt;
+        self.tree_mut().world.time += dt;
         self.dispatch(c"tick", dt)?;
-        self.host.tree.solve();
+        self.tree_mut().solve();
         Ok(())
     }
 
     pub fn combat(&mut self, active: bool) -> Result<()> {
-        self.host.tree.world.combat = active;
+        self.tree_mut().world.combat = active;
         self.dispatch(c"combat", ())?;
         self.event(
             if active {
@@ -738,7 +753,7 @@ impl Simulator {
 
     pub fn pointer(&mut self, x: f32, y: f32) -> Result<Option<NodeId>> {
         let (old, id) = {
-            let t = &mut self.host.tree;
+            let t = self.tree_mut();
             let id = t.hit(x, y);
             t.world.cursor = [x, y];
             (std::mem::replace(&mut t.world.hover, id), id)
@@ -755,9 +770,9 @@ impl Simulator {
     }
 
     fn hardware(&mut self, name: &CStr, args: impl PushArgs) -> Result<()> {
-        self.host.tree.world.hardware = true;
+        self.tree_mut().world.hardware = true;
         let result = self.dispatch(name, args);
-        self.host.tree.world.hardware = false;
+        self.tree_mut().world.hardware = false;
         result
     }
 

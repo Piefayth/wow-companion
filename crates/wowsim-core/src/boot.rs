@@ -86,7 +86,7 @@ unsafe extern "C-unwind" fn emit_coverage(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let row = ffi::arg_bytes(l, 1)?;
-            if let Some(ref file) = (*host_ptr(l)).coverage_file {
+            if let Some(ref file) = *(&raw const (*host_ptr(l)).coverage_file) {
                 (&*file).write_all(&row).map_err(|e| e.to_string())?;
             }
             Ok(0)
@@ -107,10 +107,10 @@ fn setup_coverage(sim: &mut Simulator) -> Result<()> {
         &env::var_os("WC_COVERAGE_ROOT").ok_or_else(|| Error("missing coverage root".into()))?,
     )
     .join("chunks");
-    {
-        let host = sim.host_mut();
-        host.coverage_file = Some(out);
-        host.coverage_chunks = Some(base);
+    unsafe {
+        let host = sim.host_ptr();
+        *(&raw mut (*host).coverage_file) = Some(out);
+        *(&raw mut (*host).coverage_chunks) = Some(base);
     }
     let cover = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/cover.lua"))?;
     let l = sim.raw_state();
@@ -232,16 +232,15 @@ unsafe extern "C-unwind" fn load_addon_files(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let name = ffi::arg_string(l, 1)?;
             let (root, files, coverage) = {
-                let host = &*host_ptr(l);
-                let root = host
-                    .addons_root
+                let host = host_ptr(l);
+                let root = (*(&raw const (*host).addons_root))
                     .clone()
                     .ok_or_else(|| "addons root not initialized".to_owned())?;
-                let toc = host
-                    .addons_catalog
+                let toc = (*(&raw const (*host).addons_catalog))
                     .get(&name)
                     .ok_or_else(|| "unknown addon".to_owned())?;
-                (root, toc.files.clone(), host.coverage_chunks.clone())
+                let cov = (*(&raw const (*host).coverage_chunks)).clone();
+                (root, toc.files.clone(), cov)
             };
             load_files(l, &root, &name, &files, coverage.as_deref()).map_err(|e| e.0)?;
             Ok(0)
@@ -279,10 +278,10 @@ impl Simulator {
                 all.insert(name, parse(&fs::read_to_string(path)?));
             }
         }
-        {
-            let host = self.host_mut();
-            host.addons_root = Some(root.to_owned());
-            host.addons_catalog = all.clone();
+        unsafe {
+            let host = self.host_ptr();
+            *(&raw mut (*host).addons_root) = Some(root.to_owned());
+            *(&raw mut (*host).addons_catalog) = all.clone();
         }
 
         let l = self.raw_state();

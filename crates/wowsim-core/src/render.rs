@@ -235,16 +235,7 @@ impl<'a> Renderer<'a> {
         }
     }
     pub fn reset(&mut self, width: u32, height: u32) {
-        let w = width.max(1);
-        let h = height.max(1);
-        if self.canvas.width() != w || self.canvas.height() != h {
-            self.canvas = Pixmap::new(w, h).expect("valid canvas dimensions");
-        } else {
-            self.canvas
-                .fill(tiny_skia::Color::from_rgba8(14, 15, 18, 255));
-        }
-        self.cache.clear();
-        self.missing.clear();
+        *self = Self::new(self.assets, width, height);
     }
     pub fn rgba(&self) -> &[u8] {
         self.canvas.data()

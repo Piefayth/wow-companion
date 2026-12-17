@@ -17,14 +17,16 @@ const HANDLE_MT_KEY: &CStr = c"handle_mt";
 const WIDGET_MT_KEY: &CStr = c"widget_mt";
 const HANDLES_KEY: &CStr = c"handles";
 
+/// Borrow the host `Tree` strictly within `f` (never held across any Lua C API call).
 #[inline]
-unsafe fn tree_ref<'a>(l: *mut lua_State) -> &'a Tree {
-    unsafe { &(*host_ptr(l)).tree }
+unsafe fn with_tree<R>(l: *mut lua_State, f: impl FnOnce(&Tree) -> R) -> R {
+    unsafe { f(&*(&raw const (*host_ptr(l)).tree)) }
 }
 
+/// Mutably borrow the host `Tree` strictly within `f` (never held across any Lua C API call).
 #[inline]
-unsafe fn tree_mut<'a>(l: *mut lua_State) -> &'a mut Tree {
-    unsafe { &mut (*host_ptr(l)).tree }
+unsafe fn with_tree_mut<R>(l: *mut lua_State, f: impl FnOnce(&mut Tree) -> R) -> R {
+    unsafe { f(&mut *(&raw mut (*host_ptr(l)).tree)) }
 }
 
 pub(crate) unsafe fn push_node(l: *mut lua_State, id: NodeId) {
@@ -70,7 +72,7 @@ pub(crate) unsafe fn arg_node(l: *mut lua_State, idx: c_int) -> Result<NodeId, S
             return Err(format!("expected widget handle at arg {idx}"));
         }
         let id = NodeId::from(KeyData::from_ffi(raw));
-        if !(*host_ptr(l)).tree.nodes.contains_key(id) {
+        if !with_tree(l, |t| t.nodes.contains_key(id)) {
             return Err(format!("invalid widget handle at arg {idx}"));
         }
         Ok(id)
@@ -166,12 +168,11 @@ unsafe extern "C-unwind" fn new_widget(l: *mut lua_State) -> c_int {
             .into_iter()
             .find(|k| format!("{k:?}").eq_ignore_ascii_case(&kind))
             .ok_or_else(|| format!("unknown widget {kind}"))?;
-            let id = {
-                let t = &mut (*host_ptr(l)).tree;
+            let id = with_tree_mut(l, |t| {
                 let id = t.create(k, name, parent);
                 t.nodes[id].protected = protected;
                 id
-            };
+            });
             create_handle(l, id);
             Ok(1)
         })
@@ -181,7 +182,7 @@ unsafe extern "C-unwind" fn new_widget(l: *mut lua_State) -> c_int {
 unsafe extern "C-unwind" fn get_current_keyboard_focus(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
-            let focus = (*host_ptr(l)).tree.world.focus;
+            let focus = with_tree(l, |t| t.world.focus);
             push_opt_node(l, focus);
             Ok(1)
         })
@@ -193,7 +194,7 @@ unsafe extern "C-unwind" fn set_width_raw(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_f32(l, 2)?;
-            tree_mut(l).set(i, |s| &mut s.size[0], v);
+            with_tree_mut(l, |t| t.set(i, |s| &mut s.size[0], v));
             Ok(0)
         })
     }
@@ -204,7 +205,7 @@ unsafe extern "C-unwind" fn set_height_raw(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_f32(l, 2)?;
-            tree_mut(l).set(i, |s| &mut s.size[1], v);
+            with_tree_mut(l, |t| t.set(i, |s| &mut s.size[1], v));
             Ok(0)
         })
     }
@@ -215,7 +216,7 @@ unsafe extern "C-unwind" fn set_alpha(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let a = ffi::arg_f32(l, 2)?;
-            tree_mut(l).style(i, |s| s.alpha = a);
+            with_tree_mut(l, |t| t.style(i, |s| s.alpha = a));
             Ok(0)
         })
     }
@@ -225,7 +226,8 @@ unsafe extern "C-unwind" fn get_alpha(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushnumber(l, tree_ref(l)[i].style.alpha as f64);
+            let v = with_tree(l, |t| t[i].style.alpha as f64);
+            ffi::lua_pushnumber(l, v);
             Ok(1)
         })
     }
@@ -236,7 +238,7 @@ unsafe extern "C-unwind" fn set_ignore_parent_alpha(l: *mut lua_State) -> c_int 
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_bool(l, 2);
-            tree_mut(l).style(i, |s| s.ignore_alpha = v);
+            with_tree_mut(l, |t| t.style(i, |s| s.ignore_alpha = v));
             Ok(0)
         })
     }
@@ -246,7 +248,8 @@ unsafe extern "C-unwind" fn get_ignore_parent_alpha(l: *mut lua_State) -> c_int 
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushboolean(l, tree_ref(l)[i].style.ignore_alpha as c_int);
+            let v = with_tree(l, |t| t[i].style.ignore_alpha as c_int);
+            ffi::lua_pushboolean(l, v);
             Ok(1)
         })
     }
@@ -259,7 +262,7 @@ macro_rules! prop_f32 {
                 ffi::callback(l, |l| {
                     let i = arg_node(l, 1)?;
                     let v = ffi::arg_f32(l, 2)?;
-                    tree_mut(l).set(i, |s| &mut s.$($field)+, v);
+                    with_tree_mut(l, |t| t.set(i, |s| &mut s.$($field)+, v));
                     Ok(0)
                 })
             }
@@ -268,7 +271,8 @@ macro_rules! prop_f32 {
             unsafe {
                 ffi::callback(l, |l| {
                     let i = arg_node(l, 1)?;
-                    ffi::lua_pushnumber(l, tree_ref(l)[i].spec.$($field)+ as f64);
+                    let v = with_tree(l, |t| t[i].spec.$($field)+ as f64);
+                    ffi::lua_pushnumber(l, v);
                     Ok(1)
                 })
             }
@@ -283,7 +287,7 @@ macro_rules! prop_bool {
                 ffi::callback(l, |l| {
                     let i = arg_node(l, 1)?;
                     let v = ffi::arg_bool(l, 2);
-                    tree_mut(l).set(i, |s| &mut s.$($field)+, v);
+                    with_tree_mut(l, |t| t.set(i, |s| &mut s.$($field)+, v));
                     Ok(0)
                 })
             }
@@ -292,7 +296,8 @@ macro_rules! prop_bool {
             unsafe {
                 ffi::callback(l, |l| {
                     let i = arg_node(l, 1)?;
-                    ffi::lua_pushboolean(l, tree_ref(l)[i].spec.$($field)+ as c_int);
+                    let v = with_tree(l, |t| t[i].spec.$($field)+ as c_int);
+                    ffi::lua_pushboolean(l, v);
                     Ok(1)
                 })
             }
@@ -315,7 +320,7 @@ unsafe extern "C-unwind" fn set_max_lines(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_usize(l, 2)?;
-            tree_mut(l).set(i, |s| &mut s.text.max_lines, v);
+            with_tree_mut(l, |t| t.set(i, |s| &mut s.text.max_lines, v));
             Ok(0)
         })
     }
@@ -325,7 +330,8 @@ unsafe extern "C-unwind" fn get_max_lines(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushnumber(l, tree_ref(l)[i].spec.text.max_lines as f64);
+            let v = with_tree(l, |t| t[i].spec.text.max_lines as f64);
+            ffi::lua_pushnumber(l, v);
             Ok(1)
         })
     }
@@ -336,7 +342,7 @@ unsafe extern "C-unwind" fn set_text_raw(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_string(l, 2)?;
-            tree_mut(l).set(i, |s| &mut s.text.value, v);
+            with_tree_mut(l, |t| t.set(i, |s| &mut s.text.value, v));
             Ok(0)
         })
     }
@@ -346,7 +352,7 @@ unsafe extern "C-unwind" fn get_text_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let s = tree_ref(l)[i].spec.text.value.clone();
+            let s = with_tree(l, |t| t[i].spec.text.value.clone());
             ffi::push_str(l, &s);
             Ok(1)
         })
@@ -359,7 +365,7 @@ unsafe extern "C-unwind" fn set_size_raw(l: *mut lua_State) -> c_int {
             let i = arg_node(l, 1)?;
             let x = ffi::arg_f32(l, 2)?;
             let y = ffi::arg_f32(l, 3)?;
-            tree_mut(l).set(i, |s| &mut s.size, [x, y]);
+            with_tree_mut(l, |t| t.set(i, |s| &mut s.size, [x, y]));
             Ok(0)
         })
     }
@@ -369,7 +375,7 @@ unsafe extern "C-unwind" fn get_name(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            match tree_ref(l)[i].name.clone() {
+            match with_tree(l, |t| t[i].name.clone()) {
                 Some(n) => ffi::push_str(l, &n),
                 None => ffi::lua_pushnil(l),
             }
@@ -382,7 +388,7 @@ unsafe extern "C-unwind" fn get_object_type(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let s = format!("{:?}", tree_ref(l)[i].kind);
+            let s = with_tree(l, |t| format!("{:?}", t[i].kind));
             ffi::push_str(l, &s);
             Ok(1)
         })
@@ -393,7 +399,7 @@ unsafe extern "C-unwind" fn protect(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            tree_mut(l).nodes[i].protected = true;
+            with_tree_mut(l, |t| t.nodes[i].protected = true);
             Ok(0)
         })
     }
@@ -403,7 +409,8 @@ unsafe extern "C-unwind" fn is_protected(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushboolean(l, tree_ref(l)[i].protected as c_int);
+            let v = with_tree(l, |t| t[i].protected as c_int);
+            ffi::lua_pushboolean(l, v);
             Ok(1)
         })
     }
@@ -413,7 +420,7 @@ unsafe extern "C-unwind" fn get_parent(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let p = tree_ref(l)[i].parent;
+            let p = with_tree(l, |t| t[i].parent);
             push_opt_node(l, p);
             Ok(1)
         })
@@ -425,10 +432,7 @@ unsafe extern "C-unwind" fn set_parent(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let p = opt_node(l, 2)?;
-            (*host_ptr(l))
-                .tree
-                .reparent(i, p)
-                .map_err(str::to_owned)?;
+            with_tree_mut(l, |t| t.reparent(i, p)).map_err(str::to_owned)?;
             Ok(0)
         })
     }
@@ -438,7 +442,8 @@ unsafe extern "C-unwind" fn is_shown(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushboolean(l, tree_ref(l)[i].spec.shown as c_int);
+            let v = with_tree(l, |t| t[i].spec.shown as c_int);
+            ffi::lua_pushboolean(l, v);
             Ok(1)
         })
     }
@@ -448,7 +453,8 @@ unsafe extern "C-unwind" fn is_visible(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushboolean(l, tree_ref(l).visible(i) as c_int);
+            let v = with_tree(l, |t| t.visible(i) as c_int);
+            ffi::lua_pushboolean(l, v);
             Ok(1)
         })
     }
@@ -459,7 +465,7 @@ unsafe extern "C-unwind" fn show_raw(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let on = ffi::arg_bool(l, 2);
-            let changed = tree_mut(l).set(i, |s| &mut s.shown, on);
+            let changed = with_tree_mut(l, |t| t.set(i, |s| &mut s.shown, on));
             ffi::lua_pushboolean(l, changed as c_int);
             Ok(1)
         })
@@ -471,14 +477,13 @@ unsafe extern "C-unwind" fn children(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let regions = ffi::arg_bool(l, 2);
-            let kids: Vec<NodeId> = {
-                let t = &(*host_ptr(l)).tree;
+            let kids: Vec<NodeId> = with_tree(l, |t| {
                 t[i].children
                     .iter()
                     .copied()
                     .filter(|&k| t[k].kind.region() == regions)
                     .collect()
-            };
+            });
             ffi::lua_checkstack(l, kids.len() as c_int + 4);
             for k in &kids {
                 push_node(l, *k);
@@ -492,7 +497,8 @@ unsafe extern "C-unwind" fn get_num_points(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushnumber(l, tree_ref(l)[i].spec.anchors.len() as f64);
+            let v = with_tree(l, |t| t[i].spec.anchors.len() as f64);
+            ffi::lua_pushnumber(l, v);
             Ok(1)
         })
     }
@@ -503,11 +509,12 @@ unsafe extern "C-unwind" fn get_point(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let n = ffi::opt_usize(l, 2)?;
-            let anchor = tree_ref(l)[i]
-                .spec
-                .anchors
-                .get(n.unwrap_or(1).wrapping_sub(1))
-                .copied();
+            let anchor = with_tree(l, |t| {
+                t[i].spec
+                    .anchors
+                    .get(n.unwrap_or(1).wrapping_sub(1))
+                    .copied()
+            });
             if let Some(a) = anchor {
                 ffi::push_str(l, a.point.name());
                 push_opt_node(l, a.target);
@@ -537,7 +544,7 @@ unsafe extern "C-unwind" fn point_raw(l: *mut lua_State) -> c_int {
             let x = ffi::arg_f32(l, 5)?;
             let y = ffi::arg_f32(l, 6)?;
             let a = Anchor::new(point(&p)?, target, point(&r)?, x, y);
-            tree_mut(l).edit(i, |s| s.point(a));
+            with_tree_mut(l, |t| t.edit(i, |s| s.point(a)));
             Ok(0)
         })
     }
@@ -547,7 +554,7 @@ unsafe extern "C-unwind" fn clear_all_points(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            tree_mut(l).set(i, |s| &mut s.anchors, vec![]);
+            with_tree_mut(l, |t| t.set(i, |s| &mut s.anchors, vec![]));
             Ok(0)
         })
     }
@@ -558,7 +565,7 @@ unsafe extern "C-unwind" fn all_raw(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let target = opt_node(l, 2)?;
-            tree_mut(l).edit(i, |s| s.all(target));
+            with_tree_mut(l, |t| t.edit(i, |s| s.all(target)));
             Ok(0)
         })
     }
@@ -568,7 +575,7 @@ unsafe extern "C-unwind" fn get_rect(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let s = tree_mut(l).geometry(i);
+            let s = with_tree_mut(l, |t| t.geometry(i));
             let r = s.rect;
             ffi::lua_pushnumber(l, (r.l / s.scale) as f64);
             ffi::lua_pushnumber(l, (r.b / s.scale) as f64);
@@ -583,8 +590,7 @@ unsafe extern "C-unwind" fn get_effective_scale(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let t = &mut (*host_ptr(l)).tree;
-            let v = t.geometry(i).scale / t.pixel_ratio;
+            let v = with_tree_mut(l, |t| t.geometry(i).scale / t.pixel_ratio);
             ffi::lua_pushnumber(l, v as f64);
             Ok(1)
         })
@@ -595,7 +601,8 @@ unsafe extern "C-unwind" fn get_effective_alpha(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushnumber(l, tree_ref(l)[i].solved.alpha as f64);
+            let v = with_tree(l, |t| t[i].solved.alpha as f64);
+            ffi::lua_pushnumber(l, v);
             Ok(1)
         })
     }
@@ -605,7 +612,7 @@ unsafe extern "C-unwind" fn get_frame_strata(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let s = STRATA[tree_ref(l)[i].solved.strata];
+            let s = with_tree(l, |t| STRATA[t[i].solved.strata]);
             ffi::push_str(l, s);
             Ok(1)
         })
@@ -618,7 +625,7 @@ unsafe extern "C-unwind" fn set_frame_strata(l: *mut lua_State) -> c_int {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_string(l, 2)?;
             let r = rank(&STRATA, &v)?;
-            tree_mut(l).style(i, |s| s.strata = Some(r));
+            with_tree_mut(l, |t| t.style(i, |s| s.strata = Some(r)));
             Ok(0)
         })
     }
@@ -628,7 +635,8 @@ unsafe extern "C-unwind" fn get_frame_level(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushnumber(l, tree_ref(l)[i].solved.level as f64);
+            let v = with_tree(l, |t| t[i].solved.level as f64);
+            ffi::lua_pushnumber(l, v);
             Ok(1)
         })
     }
@@ -639,9 +647,10 @@ unsafe extern "C-unwind" fn set_frame_level(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_i32(l, 2)?;
-            let t = &mut (*host_ptr(l)).tree;
-            let parent = t[i].parent.map_or(0, |id| t[id].solved.level);
-            t.style(i, |s| s.level = Some(v.max(0) - parent));
+            with_tree_mut(l, |t| {
+                let parent = t[i].parent.map_or(0, |id| t[id].solved.level);
+                t.style(i, |s| s.level = Some(v.max(0) - parent));
+            });
             Ok(0)
         })
     }
@@ -652,11 +661,14 @@ unsafe extern "C-unwind" fn set_scroll_child(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = opt_node(l, 2)?;
-            let t = &mut (*host_ptr(l)).tree;
-            if let Some(c) = v {
-                t.reparent(c, Some(i)).map_err(str::to_owned)?;
-            }
-            t.set(i, |s| &mut s.scroll_child, v);
+            with_tree_mut(l, |t| -> Result<(), &'static str> {
+                if let Some(c) = v {
+                    t.reparent(c, Some(i))?;
+                }
+                t.set(i, |s| &mut s.scroll_child, v);
+                Ok(())
+            })
+            .map_err(str::to_owned)?;
             Ok(0)
         })
     }
@@ -666,7 +678,7 @@ unsafe extern "C-unwind" fn get_scroll_child(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let c = tree_ref(l)[i].spec.scroll_child;
+            let c = with_tree(l, |t| t[i].spec.scroll_child);
             push_opt_node(l, c);
             Ok(1)
         })
@@ -679,9 +691,11 @@ unsafe extern "C-unwind" fn set_min_max_values(l: *mut lua_State) -> c_int {
             let i = arg_node(l, 1)?;
             let a = ffi::arg_f32(l, 2)?;
             let b = ffi::arg_f32(l, 3)?;
-            tree_mut(l).edit(i, |s| {
-                s.range[0] = a;
-                s.range[1] = b;
+            with_tree_mut(l, |t| {
+                t.edit(i, |s| {
+                    s.range[0] = a;
+                    s.range[1] = b;
+                });
             });
             Ok(0)
         })
@@ -692,7 +706,7 @@ unsafe extern "C-unwind" fn get_min_max_values(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let r = tree_ref(l)[i].spec.range;
+            let r = with_tree(l, |t| t[i].spec.range);
             ffi::lua_pushnumber(l, r[0] as f64);
             ffi::lua_pushnumber(l, r[1] as f64);
             Ok(2)
@@ -705,7 +719,7 @@ unsafe extern "C-unwind" fn set_orientation(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let o = ffi::arg_string(l, 2)?;
-            tree_mut(l).set(i, |s| &mut s.vertical, o == "VERTICAL");
+            with_tree_mut(l, |t| t.set(i, |s| &mut s.vertical, o == "VERTICAL"));
             Ok(0)
         })
     }
@@ -716,9 +730,12 @@ unsafe extern "C-unwind" fn fill_raw(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = arg_node(l, 2)?;
-            let t = &mut (*host_ptr(l)).tree;
-            t.reparent(v, Some(i)).map_err(str::to_owned)?;
-            t.set(i, |s| &mut s.fill, Some(v));
+            with_tree_mut(l, |t| -> Result<(), &'static str> {
+                t.reparent(v, Some(i))?;
+                t.set(i, |s| &mut s.fill, Some(v));
+                Ok(())
+            })
+            .map_err(str::to_owned)?;
             Ok(0)
         })
     }
@@ -728,7 +745,7 @@ unsafe extern "C-unwind" fn get_status_bar_texture(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let f = tree_ref(l)[i].spec.fill;
+            let f = with_tree(l, |t| t[i].spec.fill);
             push_opt_node(l, f);
             Ok(1)
         })
@@ -740,7 +757,7 @@ unsafe extern "C-unwind" fn enable_mouse(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_bool(l, 2);
-            tree_mut(l).nodes[i].mouse = v;
+            with_tree_mut(l, |t| t.nodes[i].mouse = v);
             Ok(0)
         })
     }
@@ -750,7 +767,8 @@ unsafe extern "C-unwind" fn is_mouse_over(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushboolean(l, ((*host_ptr(l)).tree.world.hover == Some(i)) as c_int);
+            let over = with_tree(l, |t| t.world.hover == Some(i));
+            ffi::lua_pushboolean(l, over as c_int);
             Ok(1)
         })
     }
@@ -764,7 +782,7 @@ unsafe extern "C-unwind" fn set_hit_rect_insets(l: *mut lua_State) -> c_int {
             let b = ffi::arg_f32(l, 3)?;
             let c = ffi::arg_f32(l, 4)?;
             let d = ffi::arg_f32(l, 5)?;
-            tree_mut(l).nodes[i].hit_insets = [a, b, c, d];
+            with_tree_mut(l, |t| t.nodes[i].hit_insets = [a, b, c, d]);
             Ok(0)
         })
     }
@@ -775,12 +793,11 @@ unsafe extern "C-unwind" fn focus_raw(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let on = ffi::arg_bool(l, 2);
-            let prev = {
-                let t = &mut (*host_ptr(l)).tree;
+            let prev = with_tree_mut(l, |t| {
                 let prev = t.world.focus;
                 t.world.focus = on.then_some(i);
                 prev
-            };
+            });
             push_opt_node(l, prev);
             Ok(1)
         })
@@ -791,7 +808,8 @@ unsafe extern "C-unwind" fn has_focus(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushboolean(l, ((*host_ptr(l)).tree.world.focus == Some(i)) as c_int);
+            let focused = with_tree(l, |t| t.world.focus == Some(i));
+            ffi::lua_pushboolean(l, focused as c_int);
             Ok(1)
         })
     }
@@ -804,9 +822,11 @@ unsafe extern "C-unwind" fn set_draw_layer(l: *mut lua_State) -> c_int {
             let v = ffi::arg_string(l, 2)?;
             let sub = ffi::opt_i32(l, 3)?;
             let layer = rank(&LAYERS, &v)?;
-            let p = tree_mut(l).paint(i);
-            p.layer = layer;
-            p.sub = sub.unwrap_or(0);
+            with_tree_mut(l, |t| {
+                let p = t.paint(i);
+                p.layer = layer;
+                p.sub = sub.unwrap_or(0);
+            });
             Ok(0)
         })
     }
@@ -823,10 +843,12 @@ unsafe extern "C-unwind" fn set_font(l: *mut lua_State) -> c_int {
                 ffi::lua_pushboolean(l, 0);
                 return Ok(1);
             }
-            tree_mut(l).edit(i, |s| {
-                s.text.face = face;
-                s.text.size = size;
-                s.text.flags = flags.unwrap_or_default();
+            with_tree_mut(l, |t| {
+                t.edit(i, |s| {
+                    s.text.face = face;
+                    s.text.size = size;
+                    s.text.flags = flags.unwrap_or_default();
+                });
             });
             ffi::lua_pushboolean(l, 1);
             Ok(1)
@@ -838,10 +860,10 @@ unsafe extern "C-unwind" fn get_font(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let (face, size, flags) = {
-                let f = &tree_ref(l)[i].spec.text;
+            let (face, size, flags) = with_tree(l, |t| {
+                let f = &t[i].spec.text;
                 (f.face.clone(), f.size, f.flags.clone())
-            };
+            });
             ffi::push_str(l, &face);
             ffi::lua_pushnumber(l, size as f64);
             ffi::push_str(l, &flags);
@@ -856,7 +878,7 @@ unsafe extern "C-unwind" fn set_justify_h(l: *mut lua_State) -> c_int {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_string(l, 2)?;
             let a = rank(&["LEFT", "CENTER", "RIGHT"], &v)? as f32 * 0.5;
-            tree_mut(l).paint(i).align[0] = a;
+            with_tree_mut(l, |t| t.paint(i).align[0] = a);
             Ok(0)
         })
     }
@@ -868,7 +890,7 @@ unsafe extern "C-unwind" fn set_justify_v(l: *mut lua_State) -> c_int {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_string(l, 2)?;
             let a = rank(&["TOP", "MIDDLE", "BOTTOM"], &v)? as f32 * 0.5;
-            tree_mut(l).paint(i).align[1] = a;
+            with_tree_mut(l, |t| t.paint(i).align[1] = a);
             Ok(0)
         })
     }
@@ -879,8 +901,7 @@ unsafe extern "C-unwind" fn measure(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::opt_string(l, 2)?;
-            let (w, h, u, rows, truncated) = {
-                let t = &mut (*host_ptr(l)).tree;
+            let (w, h, u, rows, truncated) = with_tree_mut(l, |t| {
                 let scale = t.geometry(i).scale;
                 let lines = if let Some(value) = v {
                     let mut text = t[i].spec.text.clone();
@@ -899,7 +920,7 @@ unsafe extern "C-unwind" fn measure(l: *mut lua_State) -> c_int {
                     lines.rows.len(),
                     lines.truncated,
                 )
-            };
+            });
             ffi::lua_pushnumber(l, w as f64);
             ffi::lua_pushnumber(l, h as f64);
             ffi::lua_pushnumber(l, u as f64);
@@ -918,7 +939,7 @@ unsafe extern "C-unwind" fn set_vertex_color(l: *mut lua_State) -> c_int {
             let g = ffi::arg_f32(l, 3)?;
             let b = ffi::arg_f32(l, 4)?;
             let a = ffi::opt_f32(l, 5)?;
-            tree_mut(l).paint(i).tint = [r, g, b, a.unwrap_or(1.)];
+            with_tree_mut(l, |t| t.paint(i).tint = [r, g, b, a.unwrap_or(1.)]);
             Ok(0)
         })
     }
@@ -928,7 +949,7 @@ unsafe extern "C-unwind" fn get_vertex_color(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            let [r, g, b, a] = tree_ref(l)[i].paint.tint;
+            let [r, g, b, a] = with_tree(l, |t| t[i].paint.tint);
             ffi::lua_pushnumber(l, r as f64);
             ffi::lua_pushnumber(l, g as f64);
             ffi::lua_pushnumber(l, b as f64);
@@ -946,7 +967,7 @@ unsafe extern "C-unwind" fn set_shadow_color(l: *mut lua_State) -> c_int {
             let g = ffi::arg_f32(l, 3)?;
             let b = ffi::arg_f32(l, 4)?;
             let a = ffi::opt_f32(l, 5)?;
-            tree_mut(l).paint(i).shadow = [r, g, b, a.unwrap_or(1.)];
+            with_tree_mut(l, |t| t.paint(i).shadow = [r, g, b, a.unwrap_or(1.)]);
             Ok(0)
         })
     }
@@ -958,7 +979,7 @@ unsafe extern "C-unwind" fn set_shadow_offset(l: *mut lua_State) -> c_int {
             let i = arg_node(l, 1)?;
             let x = ffi::arg_f32(l, 2)?;
             let y = ffi::arg_f32(l, 3)?;
-            tree_mut(l).paint(i).shadow_offset = [x, y];
+            with_tree_mut(l, |t| t.paint(i).shadow_offset = [x, y]);
             Ok(0)
         })
     }
@@ -972,11 +993,12 @@ unsafe extern "C-unwind" fn set_color_texture(l: *mut lua_State) -> c_int {
             let g = ffi::arg_f32(l, 3)?;
             let b = ffi::arg_f32(l, 4)?;
             let a = ffi::opt_f32(l, 5)?;
-            let t = &mut (*host_ptr(l)).tree;
-            let p = t.paint(i);
-            p.texture = None;
-            p.solid = Some([r, g, b, a.unwrap_or(1.)]);
-            t.set(i, |s| &mut s.atlas_size, [0.; 2]);
+            with_tree_mut(l, |t| {
+                let p = t.paint(i);
+                p.texture = None;
+                p.solid = Some([r, g, b, a.unwrap_or(1.)]);
+                t.set(i, |s| &mut s.atlas_size, [0.; 2]);
+            });
             Ok(0)
         })
     }
@@ -990,18 +1012,18 @@ unsafe extern "C-unwind" fn texture_raw(l: *mut lua_State) -> c_int {
             let atlas = ffi::arg_bool(l, 3);
             let x = ffi::opt_string(l, 4)?;
             let y = ffi::opt_string(l, 5)?;
-            let host = host_ptr(l);
             let size = v
                 .as_ref()
                 .filter(|_| atlas)
-                .and_then(|k| (*host).assets.get(k))
+                .and_then(|k| (*(&raw const (*host_ptr(l)).assets)).get(k))
                 .map_or([0.; 2], |p| [p.width() as f32, p.height() as f32]);
-            let t = &mut (*host).tree;
-            t.set(i, |s| &mut s.atlas_size, size);
-            let p = t.paint(i);
-            p.texture = v;
-            p.solid = None;
-            p.tile = [x, y].map(|s| s.as_deref() == Some("REPEAT"));
+            with_tree_mut(l, |t| {
+                t.set(i, |s| &mut s.atlas_size, size);
+                let p = t.paint(i);
+                p.texture = v;
+                p.solid = None;
+                p.tile = [x, y].map(|s| s.as_deref() == Some("REPEAT"));
+            });
             ffi::lua_pushboolean(l, 1);
             Ok(1)
         })
@@ -1013,7 +1035,7 @@ unsafe extern "C-unwind" fn set_rotation(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_f32(l, 2)?;
-            tree_mut(l).paint(i).rotation = v;
+            with_tree_mut(l, |t| t.paint(i).rotation = v);
             Ok(0)
         })
     }
@@ -1023,7 +1045,8 @@ unsafe extern "C-unwind" fn get_rotation(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushnumber(l, tree_ref(l)[i].paint.rotation as f64);
+            let v = with_tree(l, |t| t[i].paint.rotation as f64);
+            ffi::lua_pushnumber(l, v);
             Ok(1)
         })
     }
@@ -1033,7 +1056,7 @@ unsafe extern "C-unwind" fn mask_only(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            tree_mut(l).paint(i).mask_only = true;
+            with_tree_mut(l, |t| t.paint(i).mask_only = true);
             Ok(0)
         })
     }
@@ -1044,10 +1067,11 @@ unsafe extern "C-unwind" fn add_mask_texture(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = arg_node(l, 2)?;
-            let t = &mut (*host_ptr(l)).tree;
-            if !t[i].paint.masks.contains(&v) {
-                t.paint(i).masks.push(v);
-            }
+            with_tree_mut(l, |t| {
+                if !t[i].paint.masks.contains(&v) {
+                    t.paint(i).masks.push(v);
+                }
+            });
             Ok(0)
         })
     }
@@ -1058,7 +1082,7 @@ unsafe extern "C-unwind" fn remove_mask_texture(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = arg_node(l, 2)?;
-            tree_mut(l).paint(i).masks.retain(|k| *k != v);
+            with_tree_mut(l, |t| t.paint(i).masks.retain(|k| *k != v));
             Ok(0)
         })
     }
@@ -1069,7 +1093,7 @@ unsafe extern "C-unwind" fn set_desaturation(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_f32(l, 2)?;
-            tree_mut(l).paint(i).desaturation = v.clamp(0., 1.);
+            with_tree_mut(l, |t| t.paint(i).desaturation = v.clamp(0., 1.));
             Ok(0)
         })
     }
@@ -1079,7 +1103,8 @@ unsafe extern "C-unwind" fn get_desaturation(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushnumber(l, tree_ref(l)[i].paint.desaturation as f64);
+            let v = with_tree(l, |t| t[i].paint.desaturation as f64);
+            ffi::lua_pushnumber(l, v);
             Ok(1)
         })
     }
@@ -1089,7 +1114,7 @@ unsafe extern "C-unwind" fn get_texture(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            match tree_ref(l)[i].paint.texture.clone() {
+            match with_tree(l, |t| t[i].paint.texture.clone()) {
                 Some(s) => ffi::push_str(l, &s),
                 None => ffi::lua_pushnil(l),
             }
@@ -1103,7 +1128,7 @@ unsafe extern "C-unwind" fn set_horiz_tile(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_bool(l, 2);
-            tree_mut(l).paint(i).tile[0] = v;
+            with_tree_mut(l, |t| t.paint(i).tile[0] = v);
             Ok(0)
         })
     }
@@ -1114,7 +1139,7 @@ unsafe extern "C-unwind" fn set_vert_tile(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_bool(l, 2);
-            tree_mut(l).paint(i).tile[1] = v;
+            with_tree_mut(l, |t| t.paint(i).tile[1] = v);
             Ok(0)
         })
     }
@@ -1125,7 +1150,7 @@ unsafe extern "C-unwind" fn set_blend_mode(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_string(l, 2)?;
-            tree_mut(l).paint(i).add = v == "ADD";
+            with_tree_mut(l, |t| t.paint(i).add = v == "ADD");
             Ok(0)
         })
     }
@@ -1136,7 +1161,7 @@ unsafe extern "C-unwind" fn highlight_raw(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_bool(l, 2);
-            tree_mut(l).paint(i).highlight = v;
+            with_tree_mut(l, |t| t.paint(i).highlight = v);
             Ok(0)
         })
     }
@@ -1146,7 +1171,8 @@ unsafe extern "C-unwind" fn is_highlight_locked(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
-            ffi::lua_pushboolean(l, tree_ref(l)[i].paint.highlight as c_int);
+            let v = with_tree(l, |t| t[i].paint.highlight as c_int);
+            ffi::lua_pushboolean(l, v);
             Ok(1)
         })
     }
@@ -1167,7 +1193,7 @@ unsafe extern "C-unwind" fn set_tex_coord(l: *mut lua_State) -> c_int {
                 [a, b, c, d, e, f, g, h] => [[a, b], [c, d], [e, f], [g, h]],
                 _ => return Err("expected four or eight texture coordinates".into()),
             };
-            tree_mut(l).paint(i).uv = Some(uv);
+            with_tree_mut(l, |t| t.paint(i).uv = Some(uv));
             Ok(0)
         })
     }
@@ -1180,13 +1206,15 @@ unsafe extern "C-unwind" fn set_vertex_offset(l: *mut lua_State) -> c_int {
             let k = ffi::arg_usize(l, 2)?;
             let x = ffi::arg_f32(l, 3)?;
             let y = ffi::arg_f32(l, 4)?;
-            let slot = (*host_ptr(l))
-                .tree
-                .paint(i)
-                .offsets
-                .get_mut(k.wrapping_sub(1))
-                .ok_or_else(|| "bad vertex".to_owned())?;
-            *slot = [x, y];
+            with_tree_mut(l, |t| -> Result<(), String> {
+                let slot = t
+                    .paint(i)
+                    .offsets
+                    .get_mut(k.wrapping_sub(1))
+                    .ok_or_else(|| "bad vertex".to_owned())?;
+                *slot = [x, y];
+                Ok(())
+            })?;
             Ok(0)
         })
     }
@@ -1197,7 +1225,7 @@ unsafe extern "C-unwind" fn set_thickness(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             let v = ffi::arg_f32(l, 2)?;
-            tree_mut(l).paint(i).thickness = v;
+            with_tree_mut(l, |t| t.paint(i).thickness = v);
             Ok(0)
         })
     }
@@ -1213,7 +1241,7 @@ unsafe extern "C-unwind" fn line_raw(l: *mut lua_State) -> c_int {
             let x = ffi::arg_f32(l, 5)?;
             let y = ffi::arg_f32(l, 6)?;
             let a = Anchor::new(Point::Center, target, point(&p)?, x, y);
-            tree_mut(l).paint(i).ends[end as usize] = Some(a);
+            with_tree_mut(l, |t| t.paint(i).ends[end as usize] = Some(a));
             Ok(0)
         })
     }
@@ -1226,7 +1254,7 @@ unsafe extern "C-unwind" fn set_backdrop(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let i = arg_node(l, 1)?;
             if ffi::is_none_or_nil(l, 2) {
-                tree_mut(l).paint(i).backdrop = None;
+                with_tree_mut(l, |t| t.paint(i).backdrop = None);
                 return Ok(0);
             }
             if ffi::lua_type(l, 2) != LUA_TTABLE {
@@ -1265,13 +1293,15 @@ unsafe extern "C-unwind" fn set_backdrop(l: *mut lua_State) -> c_int {
             let edge = ffi::opt_string(l, edge_idx)?;
             ffi::lua_pop(l, 2);
 
-            tree_mut(l).paint(i).backdrop = Some(Backdrop {
-                bg,
-                edge,
-                insets,
-                thickness,
-                color: [1.; 4],
-                border: [1.; 4],
+            with_tree_mut(l, |t| {
+                t.paint(i).backdrop = Some(Backdrop {
+                    bg,
+                    edge,
+                    insets,
+                    thickness,
+                    color: [1.; 4],
+                    border: [1.; 4],
+                });
             });
             Ok(0)
         })
@@ -1286,9 +1316,11 @@ unsafe extern "C-unwind" fn set_backdrop_color(l: *mut lua_State) -> c_int {
             let g = ffi::arg_f32(l, 3)?;
             let b = ffi::arg_f32(l, 4)?;
             let a = ffi::opt_f32(l, 5)?;
-            if let Some(bg) = &mut tree_mut(l).paint(i).backdrop {
-                bg.color = [r, g, b, a.unwrap_or(1.)];
-            }
+            with_tree_mut(l, |t| {
+                if let Some(bg) = &mut t.paint(i).backdrop {
+                    bg.color = [r, g, b, a.unwrap_or(1.)];
+                }
+            });
             Ok(0)
         })
     }
@@ -1302,9 +1334,11 @@ unsafe extern "C-unwind" fn set_backdrop_border_color(l: *mut lua_State) -> c_in
             let g = ffi::arg_f32(l, 3)?;
             let b = ffi::arg_f32(l, 4)?;
             let a = ffi::opt_f32(l, 5)?;
-            if let Some(bg) = &mut tree_mut(l).paint(i).backdrop {
-                bg.border = [r, g, b, a.unwrap_or(1.)];
-            }
+            with_tree_mut(l, |t| {
+                if let Some(bg) = &mut t.paint(i).backdrop {
+                    bg.border = [r, g, b, a.unwrap_or(1.)];
+                }
+            });
             Ok(0)
         })
     }
@@ -1333,7 +1367,7 @@ unsafe extern "C-unwind" fn gradient_raw(l: *mut lua_State) -> c_int {
             let v = ffi::arg_bool(l, 2);
             let a = read_color_array(l, 3)?;
             let b = read_color_array(l, 4)?;
-            tree_mut(l).paint(i).gradient = Some((v, a, b));
+            with_tree_mut(l, |t| t.paint(i).gradient = Some((v, a, b)));
             Ok(0)
         })
     }
@@ -1363,7 +1397,7 @@ pub(crate) unsafe fn install(l: *mut lua_State) {
         ffi::lua_setfield(l, -2, c"__index".as_ptr());
         ffi::lua_setfield(l, LUA_REGISTRYINDEX, WIDGET_MT_KEY.as_ptr());
 
-        let root = (*host_ptr(l)).tree.root();
+        let root = with_tree(l, Tree::root);
         create_handle(l, root);
         ffi::lua_setfield(l, ffi::LUA_GLOBALSINDEX, c"UIParent".as_ptr());
         ffi::set_field_cfunc(l, ffi::LUA_GLOBALSINDEX, c"NewWidget", new_widget);

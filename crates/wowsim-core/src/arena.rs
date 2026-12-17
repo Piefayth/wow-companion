@@ -2,43 +2,64 @@
 //!
 //! Every allocation made by the Lua 5.1.5 VM (including `lua_State`, `global_State`,
 //! tables, strings, closures, upvalues, stacks, CallInfo arrays, userdata, and coroutines)
-//! lives inside one reserved virtual address range `[base, base + RESERVE_BYTES)`.
+//! lives inside one reserved virtual address range `[base, base + reserved)`.
 //!
-//! Snapshotting copies the allocator metadata and the active prefix `[0 .. bump + 16)`.
+//! Snapshotting copies the allocator metadata and the active prefix `[0 .. bump + SENTINEL_BYTES)`.
 //! Restoring copies those exact bytes back to the exact same virtual addresses, so every
 //! internal Lua pointer, table layout, hash chain, string table, registry slot, metatable,
 //! RNG state, GC counter, and coroutine is restored byte-for-byte.
 
-use std::{ffi::c_void, ptr};
+use std::{ffi::c_void, mem::size_of, ptr};
 
-/// Virtual address space reserved per Lua VM.
-///
-/// Source: `crates/wc-dev/src/job.rs` (`EACH = 4 << 30`), the 4 GiB per-process Windows
-/// Job Object commit limit enforced on every guarded process in this repository.
-/// `MEM_RESERVE` consumes zero commit charge and zero physical RAM until pages are committed.
-pub const RESERVE_BYTES: usize = 4 << 30;
+/// Header, footer, and free-list link word width (8 bytes on 64-bit).
+const WORD: usize = size_of::<u64>();
+/// Block alignment (16 bytes): matches x64 Windows ABI alignment (>= Lua 5.1's 8-byte
+/// `L_Umaxalign`) and leaves 4 zero low bits in every block size for header flags.
+const ALIGN: usize = 2 * WORD;
+/// Header offset within a block: word 0 is the previous block's footer (or payload tail
+/// while the previous block is in use); word 1 is this block's header.
+const HEADER_OFF: usize = WORD;
+/// Payload / free-list `next` link offset within a block (word 2).
+const PAYLOAD_OFF: usize = 2 * WORD;
+/// Free-list `prev` link offset within a free block (word 3).
+const PREV_OFF: usize = 3 * WORD;
+/// Smallest allocatable block (32 bytes): prev-footer slot + header + next + prev links.
+const MIN_BLOCK: usize = 4 * WORD;
+/// End-of-arena sentinel size (16 bytes): trailing footer slot + sentinel header word.
+const SENTINEL_BYTES: usize = 2 * WORD;
 
-const ALIGN: usize = 16;
-const MIN_BLOCK: usize = 32;
-const SENTINEL_BYTES: usize = 16;
-const IN_USE: u64 = 1;
-const PREV_IN_USE: u64 = 2;
-const SIZE_MASK: u64 = !0xFu64;
+const IN_USE: u64 = 1 << 0;
+const PREV_IN_USE: u64 = 1 << 1;
+const SIZE_MASK: u64 = !(ALIGN as u64 - 1);
 const NONE: u64 = u64::MAX;
 
-/// 31 exact small bins (32, 48, ..., 512) + 47 half-power large bins up to 4 GiB.
-const SMALL_BINS: usize = 31;
-const NUM_BINS: usize = 78;
+/// Exact `ALIGN`-byte bins cover `[MIN_BLOCK ..= SMALL_MAX]` (32..=512 B, covering Lua 5.1's
+/// fixed-size GC objects: Table, TString, Closure, Proto, CallInfo). Larger blocks use
+/// `LARGE_SUBBINS_PER_POW2` half-power bins per power of two up to `1 << MAX_RESERVE_LOG2`
+/// (128 TiB, the Windows x64 user-mode virtual address ceiling).
+const SMALL_MAX_LOG2: usize = 9;
+const SMALL_MAX: usize = 1 << SMALL_MAX_LOG2;
+const SMALL_BINS: usize = (SMALL_MAX - MIN_BLOCK) / ALIGN + 1;
+const MAX_RESERVE_LOG2: usize = 47;
+const MAX_RESERVE: usize = 1usize << MAX_RESERVE_LOG2;
+const LARGE_SUBBINS_PER_POW2: usize = 2;
+const NUM_BINS: usize =
+    SMALL_BINS + (MAX_RESERVE_LOG2 - SMALL_MAX_LOG2) * LARGE_SUBBINS_PER_POW2 + 1;
+const _: () = assert!(NUM_BINS <= u128::BITS as usize);
 
 #[cfg(windows)]
 mod os {
-    use std::ffi::c_void;
+    use std::{ffi::c_void, mem::size_of, ptr};
 
     const MEM_COMMIT: u32 = 0x1000;
     const MEM_RESERVE: u32 = 0x2000;
     const MEM_RELEASE: u32 = 0x8000;
     const PAGE_NOACCESS: u32 = 0x01;
     const PAGE_READWRITE: u32 = 0x04;
+
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+    const JOB_OBJECT_LIMIT_PROCESS_MEMORY: u32 = 0x100;
+    const JOB_OBJECT_LIMIT_JOB_MEMORY: u32 = 0x200;
 
     #[repr(C)]
     struct SystemInfo {
@@ -54,6 +75,45 @@ mod os {
         processor_revision: u16,
     }
 
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectExtendedLimitInformation {
+        basic: JobObjectBasicLimitInformation,
+        io_counters: [u64; 6],
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct MemoryStatusEx {
+        length: u32,
+        memory_load: u32,
+        total_phys: u64,
+        avail_phys: u64,
+        total_page_file: u64,
+        avail_page_file: u64,
+        total_virtual: u64,
+        avail_virtual: u64,
+        avail_extended_virtual: u64,
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn VirtualAlloc(
@@ -64,14 +124,22 @@ mod os {
         ) -> *mut c_void;
         fn VirtualFree(address: *mut c_void, size: usize, free_type: u32) -> i32;
         fn GetSystemInfo(info: *mut SystemInfo);
+        fn QueryInformationJobObject(
+            job: *mut c_void,
+            class: u32,
+            info: *mut c_void,
+            length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+        fn GlobalMemoryStatusEx(status: *mut MemoryStatusEx) -> i32;
     }
 
     pub fn commit_granularity() -> usize {
         let mut info = SystemInfo {
             oem_id: 0,
             page_size: 0,
-            min_app_addr: std::ptr::null_mut(),
-            max_app_addr: std::ptr::null_mut(),
+            min_app_addr: ptr::null_mut(),
+            max_app_addr: ptr::null_mut(),
             active_processor_mask: 0,
             number_of_processors: 0,
             processor_type: 0,
@@ -83,8 +151,45 @@ mod os {
         info.allocation_granularity as usize
     }
 
+    /// Query the current process's Job Object commit limit (`ProcessMemoryLimit` /
+    /// `JobMemoryLimit`). When not constrained by a Job Object, fall back to installed
+    /// physical memory (`GlobalMemoryStatusEx::ullTotalPhys`). `MEM_RESERVE` consumes zero
+    /// commit charge and zero physical RAM until pages are committed.
+    pub fn reserve_limit() -> usize {
+        let mut info = JobObjectExtendedLimitInformation::default();
+        let ok = unsafe {
+            QueryInformationJobObject(
+                ptr::null_mut(),
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                (&raw mut info).cast(),
+                size_of::<JobObjectExtendedLimitInformation>() as u32,
+                ptr::null_mut(),
+            )
+        };
+        if ok != 0 {
+            let flags = info.basic.limit_flags;
+            let mut limit = None;
+            if (flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY) != 0 && info.process_memory_limit > 0 {
+                limit = Some(info.process_memory_limit);
+            }
+            if (flags & JOB_OBJECT_LIMIT_JOB_MEMORY) != 0 && info.job_memory_limit > 0 {
+                limit = Some(limit.map_or(info.job_memory_limit, |a: usize| a.min(info.job_memory_limit)));
+            }
+            if let Some(bytes) = limit {
+                return bytes;
+            }
+        }
+        let mut mem = MemoryStatusEx {
+            length: size_of::<MemoryStatusEx>() as u32,
+            ..MemoryStatusEx::default()
+        };
+        let ok = unsafe { GlobalMemoryStatusEx(&mut mem) };
+        assert!(ok != 0 && mem.total_phys > 0, "GlobalMemoryStatusEx failed");
+        mem.total_phys as usize
+    }
+
     pub fn reserve(size: usize) -> *mut u8 {
-        let p = unsafe { VirtualAlloc(std::ptr::null_mut(), size, MEM_RESERVE, PAGE_NOACCESS) };
+        let p = unsafe { VirtualAlloc(ptr::null_mut(), size, MEM_RESERVE, PAGE_NOACCESS) };
         assert!(!p.is_null(), "VirtualAlloc(MEM_RESERVE, {size}) failed");
         p.cast()
     }
@@ -130,14 +235,16 @@ pub struct Arena {
 impl Arena {
     pub fn new() -> Self {
         let granularity = os::commit_granularity();
-        let base = os::reserve(RESERVE_BYTES);
+        let reserved = Self::align_up(os::reserve_limit().min(MAX_RESERVE), granularity)
+            .max(granularity);
+        let base = os::reserve(reserved);
         assert!(
             os::commit(base, granularity),
             "VirtualAlloc(MEM_COMMIT) initial chunk failed"
         );
         let mut arena = Self {
             base,
-            reserved: RESERVE_BYTES,
+            reserved,
             committed: granularity,
             granularity,
             meta: AllocMeta {
@@ -154,6 +261,10 @@ impl Arena {
 
     pub fn base_addr(&self) -> usize {
         self.base as usize
+    }
+
+    pub fn reserved_bytes(&self) -> usize {
+        self.reserved
     }
 
     pub fn committed_bytes(&self) -> usize {
@@ -202,18 +313,18 @@ impl Arena {
 
     #[inline]
     fn block_size(nsize: usize) -> usize {
-        Self::align_up(nsize.saturating_add(8), ALIGN).max(MIN_BLOCK)
+        Self::align_up(nsize.saturating_add(WORD), ALIGN).max(MIN_BLOCK)
     }
 
     #[inline]
     fn bin_of(size: usize) -> usize {
         debug_assert!(size >= MIN_BLOCK && size % ALIGN == 0);
-        if size <= 512 {
+        if size <= SMALL_MAX {
             (size - MIN_BLOCK) / ALIGN
         } else {
             let log = size.ilog2() as usize;
             let sub = (size >> (log - 1)) & 1;
-            (SMALL_BINS + (log - 9) * 2 + sub).min(NUM_BINS - 1)
+            (SMALL_BINS + (log - SMALL_MAX_LOG2) * LARGE_SUBBINS_PER_POW2 + sub).min(NUM_BINS - 1)
         }
     }
 
@@ -245,12 +356,12 @@ impl Arena {
 
     #[inline]
     unsafe fn read_header(&self, b: usize) -> u64 {
-        unsafe { self.read_u64(b + 8) }
+        unsafe { self.read_u64(b + HEADER_OFF) }
     }
 
     #[inline]
     unsafe fn write_header(&mut self, b: usize, val: u64) {
-        unsafe { self.write_u64(b + 8, val) }
+        unsafe { self.write_u64(b + HEADER_OFF, val) }
     }
 
     #[inline]
@@ -261,18 +372,18 @@ impl Arena {
     #[inline]
     unsafe fn unlink(&mut self, b: usize, size: usize) {
         let bin = Self::bin_of(size);
-        let next = unsafe { self.read_u64(b + 16) };
-        let prev = unsafe { self.read_u64(b + 24) };
+        let next = unsafe { self.read_u64(b + PAYLOAD_OFF) };
+        let prev = unsafe { self.read_u64(b + PREV_OFF) };
         if prev == NONE {
             self.meta.bins[bin] = next;
             if next == NONE {
                 self.meta.bitmap &= !(1u128 << bin);
             }
         } else {
-            unsafe { self.write_u64(prev as usize + 16, next) };
+            unsafe { self.write_u64(prev as usize + PAYLOAD_OFF, next) };
         }
         if next != NONE {
-            unsafe { self.write_u64(next as usize + 24, prev) };
+            unsafe { self.write_u64(next as usize + PREV_OFF, prev) };
         }
     }
 
@@ -282,14 +393,14 @@ impl Arena {
         let head = self.meta.bins[bin];
         unsafe {
             self.write_header(b, size as u64 | PREV_IN_USE);
-            self.write_u64(b + 16, head);
-            self.write_u64(b + 24, NONE);
+            self.write_u64(b + PAYLOAD_OFF, head);
+            self.write_u64(b + PREV_OFF, NONE);
             self.write_u64(b + size, size as u64);
             let next_hdr = self.read_header(b + size);
             self.write_header(b + size, next_hdr & !PREV_IN_USE);
         }
         if head != NONE {
-            unsafe { self.write_u64(head as usize + 24, b as u64) };
+            unsafe { self.write_u64(head as usize + PREV_OFF, b as u64) };
         }
         self.meta.bins[bin] = b as u64;
         self.meta.bitmap |= 1u128 << bin;
@@ -305,7 +416,7 @@ impl Arena {
                 if size >= need {
                     return Some((b, size));
                 }
-                cur = unsafe { self.read_u64(b + 16) };
+                cur = unsafe { self.read_u64(b + PAYLOAD_OFF) };
             }
             if start + 1 >= NUM_BINS {
                 return None;
@@ -343,7 +454,7 @@ impl Arena {
                     let next_hdr = self.read_header(b + bsize);
                     self.write_header(b + bsize, next_hdr | PREV_IN_USE);
                 }
-                return self.base.add(b + 16).cast();
+                return self.base.add(b + PAYLOAD_OFF).cast();
             }
         }
         let b = self.meta.bump;
@@ -362,7 +473,7 @@ impl Arena {
             self.write_header(b, need as u64 | IN_USE | PREV_IN_USE);
             self.write_sentinel(new_bump);
             self.meta.bump = new_bump;
-            self.base.add(b + 16).cast()
+            self.base.add(b + PAYLOAD_OFF).cast()
         }
     }
 
@@ -370,7 +481,7 @@ impl Arena {
         if ptr.is_null() {
             return;
         }
-        let mut b = (ptr as usize - self.base as usize) - 16;
+        let mut b = (ptr as usize - self.base as usize) - PAYLOAD_OFF;
         let hdr = unsafe { self.read_header(b) };
         debug_assert!((hdr & IN_USE) != 0, "double free in Lua arena");
         let mut size = (hdr & SIZE_MASK) as usize;
@@ -409,7 +520,7 @@ impl Arena {
         if ptr.is_null() {
             return unsafe { self.alloc(nsize) };
         }
-        let b = (ptr as usize - self.base as usize) - 16;
+        let b = (ptr as usize - self.base as usize) - PAYLOAD_OFF;
         let hdr = unsafe { self.read_header(b) };
         debug_assert!((hdr & IN_USE) != 0, "realloc on freed arena block");
         let cur_size = (hdr & SIZE_MASK) as usize;
@@ -544,13 +655,35 @@ mod tests {
                 assert_eq!(hdr & IN_USE, 0);
                 let size = (hdr & SIZE_MASK) as usize;
                 assert_eq!(Arena::bin_of(size), bin);
-                assert_eq!(unsafe { arena.read_u64(b + 24) }, prev);
+                assert_eq!(unsafe { arena.read_u64(b + PREV_OFF) }, prev);
                 prev = cur;
-                cur = unsafe { arena.read_u64(b + 16) };
+                cur = unsafe { arena.read_u64(b + PAYLOAD_OFF) };
                 listed += 1;
             }
         }
         assert_eq!(listed, free_count);
+    }
+
+    #[test]
+    fn arena_oom_preserves_live_blocks_and_runtime_reserve() {
+        let mut arena = Arena::new();
+        assert!(arena.reserved_bytes() >= arena.granularity);
+        assert_eq!(arena.reserved_bytes() % arena.granularity, 0);
+        assert_eq!(arena.active_bytes(), SENTINEL_BYTES);
+
+        let p = unsafe { arena.alloc(128) } as *mut u8;
+        assert!(!p.is_null());
+        unsafe { ptr::write_bytes(p, 0x5A, 128) };
+
+        let over = arena.reserved_bytes() + 1;
+        assert!(unsafe { arena.alloc(over) }.is_null());
+        assert!(unsafe { arena.realloc(p.cast(), 128, over) }.is_null());
+        assert!(unsafe { std::slice::from_raw_parts(p, 128) }.iter().all(|&b| b == 0x5A));
+        verify_invariants(&arena);
+
+        unsafe { arena.free(p.cast()) };
+        assert_eq!(arena.active_bytes(), SENTINEL_BYTES);
+        verify_invariants(&arena);
     }
 
     #[test]
