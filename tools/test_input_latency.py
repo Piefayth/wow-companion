@@ -307,6 +307,7 @@ def merge_approvals(*screens):
             ):
                 with TestCase().assertRaises(AssertionError):
                     work_budget.assert_no_regression(name, {metric: new}, {metric: old}, left, right, accepted)
+            work_budget.release()  # the copies in these folders, before they are removed
             return accepted
 
 

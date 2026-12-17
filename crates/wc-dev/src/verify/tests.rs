@@ -117,7 +117,7 @@ fn inventory_and_ownership() -> Result<()> {
         ("mcp", 23),
     ] {
         let p = plan(&ids(area), &files, &Set::new(), &[])?;
-        assert_eq!(p.checks.len() + p.excluded.len(), count + 10, "{area}");
+        assert_eq!(p.checks.len() + p.excluded.len(), count + 11, "{area}");
         let mut expected = &registry[area] | &registry["common"];
         expected.insert(LINT.into());
         assert_eq!(p.checks.into_iter().chain(p.excluded).collect::<Set>(), expected);

@@ -182,8 +182,16 @@ _HELD = {}
 def _hold(name):
     """Keep <name>.use open for this process's life. A copy whose use file someone holds is in
     use: Windows refuses to remove a file another handle holds open."""
-    if name not in _HELD:
-        _HELD[name] = open(CACHE / f"{name}.use", "a")
+    use = str(CACHE / f"{name}.use")
+    if use not in _HELD:
+        _HELD[use] = open(use, "a")
+
+
+def release():
+    """Let go of every copy this process holds: for a test that removes its own cache folder."""
+    for handle in _HELD.values():
+        handle.close()
+    _HELD.clear()
 
 
 def _remove(path):
@@ -239,7 +247,7 @@ def extract(tree: str) -> Path:
                 if path.is_file():
                     path.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
             stage.rename(addon)
-            _HELD.pop(stage.name).close()
+            _HELD.pop(str(CACHE / f"{stage.name}.use")).close()
             os.remove(f"{stage}.use")
     return addon
 
