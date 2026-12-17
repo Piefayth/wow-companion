@@ -92,8 +92,20 @@ pub(super) fn forget() {
     }
 }
 
+/// What every capture left in `shots\` before servers had folders: `<name>-<unix ns>.png`.
+/// The folder's other files (shot.ps1's default `now.png`, the art tools' inputs) stay.
+const LOOSE: &str = r"^[A-Za-z0-9_-]{1,48}-[0-9]{19}\.png$";
+
 fn capture(name: &str, crop: bool) -> io::Result<String> {
     let servers = servers()?;
+    if let Some(Ok(entries)) = servers.parent().map(fs::read_dir) {
+        let loose = regex::Regex::new(LOOSE).unwrap();
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_file()) && entry.file_name().to_str().is_some_and(|n| loose.is_match(n)) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
     if let Ok(entries) = fs::read_dir(&servers) {
         for entry in entries.flatten() {
             if !entry.file_name().to_str().is_some_and(live) { let _ = fs::remove_dir_all(entry.path()); }

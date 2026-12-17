@@ -1,9 +1,12 @@
 //! A Link observation couples the account, saved load, action receipts and
-//! game process. The watcher publishes changes to subscribers. Inbox writes
-//! recheck the destination before each replacement.
+//! game process, and when the account's Agent save was written: the game writes
+//! the two saves one after the other, and a first binding needs the Agent save to
+//! name the same owner, so its landing is a new observation. The watcher
+//! publishes changes to subscribers. Inbox writes recheck the destination before
+//! each replacement.
 
-use std::{io, path::Path, sync::{Arc, Mutex}, thread};
-use crate::{context::{LINK, Account}, game};
+use std::{fs, io, path::Path, sync::{Arc, Mutex}, thread, time::SystemTime};
+use crate::{context::{LINK, AGENT, Account}, game};
 use wow_companion_settings::platform::{transient, wait_for_file};
 use crate::savedvars::{self, Lua};
 
@@ -45,6 +48,8 @@ pub(crate) struct Session {
     pub(crate) began: u128,
     /// when the running Wow.exe started; None while the game is closed
     pub(crate) game: Option<u64>,
+    /// when the account's Agent save was written; None without one
+    pub(crate) agent: Option<SystemTime>,
 }
 
 pub(crate) fn count(n: f64) -> Option<u64> {
@@ -100,6 +105,13 @@ fn verified(identity: game::Identity) -> io::Result<Option<u64>> {
 pub(crate) struct Stamp {
     game: game::Identity,
     save: Result<Save, io::ErrorKind>,
+    agent: Option<SystemTime>,
+}
+
+/// When the Link account's Agent save was written.
+fn agent_save(save: &Result<Save, io::ErrorKind>) -> Option<SystemTime> {
+    let (account, _) = save.as_ref().ok()?.as_ref()?;
+    fs::metadata(account.save(AGENT).ok()??).ok()?.modified().ok()
 }
 
 impl Stamp {
@@ -108,8 +120,8 @@ impl Stamp {
     }
 
     pub(crate) fn changed(&self, addons: &Path, latest: Option<game::Identity>) -> bool {
-        latest.is_some_and(|now| now != self.game)
-            || self.save != Account::link(addons).map_err(|e| e.kind())
+        let save = Account::link(addons).map_err(|e| e.kind());
+        latest.is_some_and(|now| now != self.game) || self.save != save || self.agent != agent_save(&save)
     }
 
     fn read(addons: &Path, mut identity: impl FnMut(&Path) -> game::Identity, mut read: impl FnMut(&Path) -> io::Result<String>)
@@ -123,9 +135,11 @@ impl Stamp {
                 _ => Ok(Session::default()),
             };
             if save.as_ref().err().or(data.as_ref().err()).is_some_and(|e| wait_for_file(e, start)) { continue }
-            let stamp = Self { game: identity(addons), save: save.as_ref().cloned().map_err(io::Error::kind) };
+            let observed = save.as_ref().cloned().map_err(io::Error::kind);
+            let stamp = Self { game: identity(addons), agent: agent_save(&observed), save: observed };
             if stamp.changed(addons, None) { continue }
-            let result = verified(stamp.game).and_then(|game| save.and(data).map(|s| Session { game, ..s }));
+            let agent = stamp.agent;
+            let result = verified(stamp.game).and_then(|game| save.and(data).map(|s| Session { game, agent, ..s }));
             return (stamp, result)
         }
     }
@@ -137,7 +151,7 @@ impl Stamp {
         let Link { id, loads, actions } = savedvars::global(&text, "WowCompanionLinkDB")
             .as_ref().and_then(link).filter(|s| s.loads + 1 < 1 << 53)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Link save"))?;
-        Ok(Session { account: id.map(|id| Mailbox { account: account.clone(), id }), loads, began, game: None, actions })
+        Ok(Session { account: id.map(|id| Mailbox { account: account.clone(), id }), loads, began, game: None, actions, agent: None })
     }
 }
 
@@ -263,6 +277,36 @@ mod tests {
         fs::write(link, format!("WowCompanionLinkDB = {{ [\"mailOwner\"] = \"Player-test\", [\"loads\"] = {loads}, }}")).unwrap();
     }
 
+    /// The game writes the Link and Agent saves one after the other. A first
+    /// binding needs the Agent save to name the owner Link saved, so the Agent
+    /// save landing after the Link save wakes the reader with a new session.
+    #[test]
+    fn the_agent_save_landing_after_the_link_save_is_a_new_observation() {
+        let root = env::temp_dir().join(format!("wc-agent-lands-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let addons = root.join("Interface/AddOns");
+        let saves = root.join("WTF/Account/Test/SavedVariables");
+        fs::create_dir_all(&saves).unwrap();
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let stamp = |path: &Path, at| fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+        let link = saves.join(format!("{LINK}.lua"));
+        let agent = saves.join(format!("{AGENT}.lua"));
+        fs::write(&agent, "WowCompanionAgentDB = {}").unwrap();
+        stamp(&agent, t0);
+        save(&link, 7);
+        stamp(&link, t0 + Duration::from_secs(1));
+        let none = |_: &Path| game::Identity::None;
+        let mut last = None;
+        let first = poll(&mut last, &addons, None, none, savedvars::read).unwrap().unwrap();
+        assert!(poll(&mut last, &addons, None, none, savedvars::read).is_none(), "nothing landed");
+        fs::write(&agent, r#"WowCompanionAgentDB = {["mailOwner"]="Player-test"}"#).unwrap();
+        stamp(&agent, t0 + Duration::from_secs(2));
+        let landed = poll(&mut last, &addons, None, none, savedvars::read).expect("the Agent save landing wakes the reader").unwrap();
+        assert_ne!(landed, first, "subscribers hear it");
+        assert_eq!((landed.loads, landed.agent), (first.loads, Some(t0 + Duration::from_secs(2))));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn changed_save_reads_with_live_identity_despite_stale_cached_client() {
         let root = env::temp_dir().join(format!("wc-stale-cache-{}", std::process::id()));
@@ -341,7 +385,7 @@ mod tests {
     #[test]
     fn admission_releases_the_feed_before_reading() {
         let unlocked = before_watch(None, || FEED.try_lock().ok().map(|_| Session {
-            account: None, loads: 0, began: 0, game: None, actions: Default::default(),
+            account: None, loads: 0, began: 0, game: None, actions: Default::default(), agent: None,
         }), destination);
         assert!(unlocked.is_some());
     }

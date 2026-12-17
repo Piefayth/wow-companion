@@ -1383,6 +1383,24 @@ mod tests {
         assert!(book.withdrawn.is_empty());
     }
 
+    /// A first binding waits for the Agent save to name the owner Link saved
+    /// (session.rs wakes on its landing), then numbers above what it holds.
+    #[test]
+    fn a_first_binding_waits_for_the_agent_save_of_the_same_owner() {
+        let root = env::temp_dir().join(format!("wc-bind-pair-{}", std::process::id()));
+        let saves = root.join("SavedVariables");
+        fs::create_dir_all(&saves).unwrap();
+        let owner = Mailbox { account: crate::context::Account(root.clone()), id: "Player-A".into() };
+        let agent = saves.join(format!("{AGENT}.lua"));
+        fs::write(&agent, r#"WowCompanionAgentDB = {["lines"]={[""]=5}}"#).unwrap();
+        let mut book = Book::default();
+        assert!(book.clone().bind_above(Some(&owner)).is_err(), "the Agent save has not landed yet");
+        fs::write(&agent, r#"WowCompanionAgentDB = {["mailOwner"]="Player-A",["lines"]={[""]=5}}"#).unwrap();
+        book.bind_above(Some(&owner)).unwrap();
+        assert_eq!((book.account.as_ref(), book.next.get("")), (Some(&owner), Some(&6)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn every_unowned_obligation_blocks_binding() {
         let owner = bound().account.unwrap();

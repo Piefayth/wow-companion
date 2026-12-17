@@ -356,7 +356,7 @@ pub(crate) fn held_of(local: &Path, key: &str) -> io::Result<(u64, Option<String
 /// A test's inbox.json in `local`, holding `value` as `key` at revision `v`.
 #[cfg(test)]
 pub(crate) fn hold_in(local: &Path, key: &str, value: Msg, v: u64) {
-    let session = Session { account: None, loads: 1, began: 0, game: None, actions: Default::default() };
+    let session = Session { account: None, loads: 1, began: 0, game: None, actions: Default::default(), agent: None };
     let mut writes = Writes::for_session(None, &session);
     writes.reduce(&[Pending::Hold(key.into(), Some(value), v, Delivery::Ride, None)]).unwrap();
     ledger::disk::write(&local.join("inbox.json"), &writes).unwrap();
@@ -968,7 +968,7 @@ mod tests {
     /// A session's writes, as `Session::key` and `number` name it: `loads` in
     /// Link's save, the game started at `game` (None: closed).
     fn session(loads: u64, game: Option<u64>) -> Session {
-        Session { account: None, loads, began: 0, game, actions: Default::default() }
+        Session { account: None, loads, began: 0, game, actions: Default::default(), agent: None }
     }
 
     fn settle(kept: &Writes, now: &Session) -> Writes {

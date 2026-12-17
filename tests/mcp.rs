@@ -205,11 +205,16 @@ fn screenshot_propagates_capture_failures_without_reading_a_players_screen() {
     let servers = root.join("wow-companion/shots/mcp");
     fs::create_dir_all(servers.join("0-0")).unwrap();
     fs::write(servers.join("0-0/left.png"), "").unwrap();
+    // what captures left loose before servers had folders goes too; a developer's own file stays
+    let shots = root.join("wow-companion/shots");
+    fs::write(shots.join("UI_test-1-1797490333000000000.png"), "").unwrap();
+    fs::write(shots.join("now.png"), "").unwrap();
     let r = call("take_screenshot",json!({"name":"UI_test-1"}));
     assert_eq!(r["isError"],false,"{r}");
     let path = std::path::Path::new(r["content"][0]["text"].as_str().unwrap());
     assert_eq!(path.parent().unwrap().parent().unwrap(),servers);
     assert!(!servers.join("0-0").exists(), "a dead server's shots are removed");
+    assert!(!shots.join("UI_test-1-1797490333000000000.png").exists() && shots.join("now.png").exists());
     assert!(path.file_name().unwrap().to_str().unwrap().starts_with("UI_test-1-"));
     assert_eq!(path.extension().unwrap(),"png");
     assert!(fs::read(path).unwrap().starts_with(b"\x89PNG"));
