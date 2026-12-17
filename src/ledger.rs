@@ -110,10 +110,22 @@ impl Book {
         if self.account.is_some() && self.account.as_ref() != account {
             return Err(io::Error::other("Link account differs from the request ledger, refusing reconciliation"));
         }
-        if self.account.is_none() && *self != Book::default() {
+        // Accepted module revisions are the player's files, no account's history.
+        if self.account.is_none() && *self != (Book { modules: self.modules.clone(), ..Book::default() }) {
             return Err(io::Error::other("unbound history cannot be assigned to a new account"));
         }
         self.account = account.cloned();
+        Ok(())
+    }
+
+    /// Bind to `account` and number above the lines its Agent save holds, so
+    /// lines numbered after binding never reuse numbers the game already has.
+    fn bind_above(&mut self, account: Option<&Mailbox>) -> io::Result<()> {
+        self.bind(account)?;
+        if let Some(owner) = account && let Some(path) = owner.account.save(AGENT)? {
+            let held = held_in(&savedvars::read(&path)?, &owner.id).map_err(|err| io::Error::other(format!("{}: {err}", path.display())))?;
+            if let Some(lines) = &held.lines { self.continue_above(lines); }
+        }
         Ok(())
     }
 
@@ -496,8 +508,9 @@ fn say(addons: &Path, news: Vec<String>) {
     }
 }
 
-/// The three PC records use the same top-level version. Only takeover
-/// supplies Link evidence, and only after all records pass may it write.
+/// The three PC records carry one top-level version (`v`). A record without one
+/// is v0.6.4's: its reader's `older` says what of it carries over, and the original
+/// stays beside it as `.json.bak`, saved only after every record passes.
 pub(crate) mod disk {
     use std::{fs, io, path::{Path, PathBuf}};
     use serde_json::Value;
@@ -537,44 +550,39 @@ pub(crate) mod disk {
         }
     }
 
+    /// `body` is None for no file, or for an older record nothing of which carries over.
     pub struct Record<T> {
-        pub body: T,
+        pub body: Option<T>,
         pub backup: Option<Snapshot>,
-        pub path_only: bool,
     }
 
-    pub fn read<T: serde::de::DeserializeOwned>(path: &Path, proof: Option<(&Path, &crate::session::Session)>)
-        -> io::Result<Option<Record<T>>>
+    pub fn read<T: serde::de::DeserializeOwned>(path: &Path, older: impl FnOnce(Value) -> Result<Option<T>, String>)
+        -> io::Result<Record<T>>
     {
         let bytes = match fs::read(path) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Record { body: None, backup: None }),
             result => result?,
         };
         let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", path.display()));
         let mut json: Value = serde_json::from_slice(&bytes).map_err(|_| invalid("invalid or incomplete JSON"))?;
-        let legacy = match json.as_object_mut().ok_or_else(|| invalid("expected an object"))?.remove("v") {
-            None => true,
-            Some(v) if v.as_u64() == Some(1) => false,
-            Some(v) => return Err(invalid(&format!("unsupported version {}", v.as_u64().map_or("invalid".into(), |n| n.to_string())))),
-        };
-        let mut path_only = false;
-        if legacy && let Some((addons, session)) = proof {
-            let account = if json.get("session").is_some() { &mut json["session"] } else { &mut json };
-            if let Some(saved) = account.get_mut("account").filter(|v| v.is_string()) {
-                let owner = session.account.as_ref().ok_or_else(|| invalid("legacy account needs a verified Link mailOwner"))?;
-                if Path::new(saved.as_str().unwrap()) != owner.account.0
-                    || crate::context::Account::sole(addons).as_ref().ok() != Some(&owner.account)
-                {
-                    return Err(invalid("legacy account differs from Link or multiple Link accounts exist"));
-                }
-                *saved = serde_json::to_value(owner)?;
-                path_only = true;
+        match json.as_object_mut().ok_or_else(|| invalid("expected an object"))?.remove("v") {
+            Some(v) if v.as_u64() == Some(1) => {
+                let body = serde_json::from_value(json).map_err(|_| invalid("invalid record fields"))?;
+                Ok(Record { body: Some(body), backup: None })
+            }
+            Some(v) => Err(invalid(&format!("unsupported version {}", v.as_u64().map_or("invalid".into(), |n| n.to_string())))),
+            None => {
+                let body = older(json).map_err(|why| invalid(&why))?;
+                let backup = Snapshot { path: path.with_extension("json.bak"), bytes };
+                backup.verify()?;
+                Ok(Record { body, backup: Some(backup) })
             }
         }
-        let body = serde_json::from_value(json).map_err(|_| invalid("invalid record fields or unverified account"))?;
-        let backup = legacy.then(|| Snapshot { path: path.with_extension("json.bak"), bytes });
-        if proof.is_some() && let Some(snapshot) = &backup { snapshot.verify()?; }
-        Ok(Some(Record { body, backup, path_only }))
+    }
+
+    /// Whether `json` has every one of `keys`: the shape an older writer always wrote.
+    pub fn has_all(json: &Value, keys: &[&str]) -> bool {
+        keys.iter().all(|key| json.get(key).is_some())
     }
 }
 
@@ -583,9 +591,20 @@ fn valid_claim(key: &str) -> bool {
 }
 
 fn load(path: &Path) -> io::Result<Option<Book>> {
-    let Some(record) = disk::read::<Book>(path, None)? else { return Ok(None) };
-    validate(path, &record.body)?;
-    Ok(Some(record.body))
+    let book = disk::read(path, from_v064)?.body;
+    if let Some(book) = &book { validate(path, book)?; }
+    Ok(book)
+}
+
+/// v0.6.4's ledger names no account, so its lines, jobs and promised actions are
+/// delivered to none (the player accepted dropping them, 2026-12-15); its accepted
+/// module revisions are the player's files and carry over.
+fn from_v064(json: serde_json::Value) -> Result<Option<Book>, String> {
+    if !disk::has_all(&json, &["next", "modules", "actions", "lines", "jobs"]) {
+        return Err("an unversioned ledger that is not v0.6.4's".into());
+    }
+    let modules = serde_json::from_value(json["modules"].clone()).map_err(|_| "v0.6.4's modules are invalid")?;
+    Ok(Some(Book { modules, ..Book::default() }))
 }
 
 fn validate(path: &Path, book: &Book) -> io::Result<()> {
@@ -616,21 +635,11 @@ pub(crate) struct Recovery {
     pub backup: Option<disk::Snapshot>,
 }
 
-pub(crate) fn prepare(path: PathBuf, addons: &Path, session: &crate::session::Session, agents: bool) -> io::Result<Recovery> {
-    let (mut book, backup) = match disk::read::<Book>(&path, Some((addons, session)))? {
-        Some(record) => {
-            validate(&path, &record.body)?;
-            (record.body, record.backup)
-        }
-        None => (Book::default(), None),
-    };
-    book.bind(session.account.as_ref())?;
-    if agents && let Some(owner) = &session.account && let Some(path) = owner.account.save(AGENT)? {
-        let held = held_in(&savedvars::read(&path)?, &owner.id).map_err(|err| io::Error::other(format!("{}: {err}", path.display())))?;
-        if let Some(lines) = &held.lines {
-            book.continue_above(lines);
-        }
-    }
+pub(crate) fn prepare(path: PathBuf, session: &crate::session::Session, agents: bool) -> io::Result<Recovery> {
+    let disk::Record { body, backup } = disk::read(&path, from_v064)?;
+    let mut book = body.unwrap_or_default();
+    validate(&path, &book)?;
+    if agents { book.bind_above(session.account.as_ref())? } else { book.bind(session.account.as_ref())? }
     Ok(Recovery { path, book, backup })
 }
 
@@ -643,7 +652,7 @@ pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64
     fs::create_dir_all(&saves)?;
     fs::write(saves.join("WowCompanion_Link.lua"), format!(r#"WowCompanionLinkDB = {{["mailOwner"]="Player-Test",["loads"]={}}}"#, session.loads))?;
     let verified = crate::session::Session::saved(&addons).unwrap();
-    prepare(local.join("ledger.json"), &addons, &verified, agents)?.open(agents, runs, issued, outlet)
+    prepare(local.join("ledger.json"), &verified, agents)?.open(agents, runs, issued, outlet)
 }
 
 impl Recovery {
@@ -785,7 +794,7 @@ pub(crate) fn bind(session: &crate::session::Session) -> io::Result<()> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(store) = guard.as_mut().filter(|s| s.book.account != session.account) {
         let mut next = store.book.clone();
-        next.bind(session.account.as_ref())?;
+        next.bind_above(session.account.as_ref())?;
         store.commit(next)?;
     }
     Ok(())
@@ -1382,13 +1391,15 @@ mod tests {
             Book { claims: BTreeMap::from([("claim".into(), 1)]), ..empty.clone() },
             Book { next: BTreeMap::from([(String::new(), 2)]), ..empty.clone() },
             Book { actions: BTreeSet::from([(String::new(), 1)]), ..empty.clone() },
-            Book { modules: BTreeMap::from([("Example".into(), None)]), ..empty.clone() },
             Book { resets: BTreeMap::from([(String::new(), BTreeSet::new())]), ..empty.clone() },
             Book { withdrawn: BTreeMap::from([(String::new(), vec!["hi".into()])]), ..empty.clone() },
             Book { look: Some(Look { since: None, reply: 1 }), ..empty },
         ] {
             assert!(book.bind(Some(&owner)).is_err());
         }
+        // accepted module revisions are the player's files, no account's history
+        let mut book = Book { modules: BTreeMap::from([("Example".into(), None)]), ..Book::default() };
+        book.bind(Some(&owner)).unwrap();
     }
 
     #[test]

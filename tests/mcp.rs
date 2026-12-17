@@ -910,7 +910,7 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
     let local = root.join("wow-companion");
     let run = local.join("runs/42");
     fs::create_dir_all(&run).unwrap();
-    let leader = |attempt| fs::write(local.join("ledger.json"), json!({
+    let leader = |attempt| fs::write(local.join("ledger.json"), json!({ "v": 1,
         "claims":{}, "words":{"42":["player","test"]}, "withdrawn":{}, "modules":{}, "resets":{},
         "actions":[], "next":{}, "lines":[], "jobs":[[42,"","running"]],
         "leaders":{"":{"lead":42,"attempt":attempt,"interrupted":false,"sent":0,"last":[0,0]}}
@@ -1011,7 +1011,7 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
     let run = local.join("runs/42");
     fs::create_dir_all(&run).unwrap();
     let ledger = local.join("ledger.json");
-    let save = |attempt, state| fs::write(&ledger,json!({
+    let save = |attempt, state| fs::write(&ledger,json!({ "v": 1,
         "claims":{}, "words":{"42":["player","start"],"43":["player","add \"this\"\nline"],"44":["player","later"]},
         "withdrawn":{}, "modules":{}, "resets":{}, "actions":[], "next":{}, "lines":[],
         "jobs":[[42,"","running"],[43,"",state],[44,"","queued"]],

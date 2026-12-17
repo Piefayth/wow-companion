@@ -52,15 +52,23 @@ pub(crate) fn count(n: f64) -> Option<u64> {
 }
 
 pub(crate) struct Link {
-    pub id: String,
+    /// None in a save no Link of this version has written yet (v0.6.4's): a
+    /// session no account is verified for, as with no save, until Link saves one
+    pub id: Option<String>,
     pub loads: u64,
     pub actions: std::collections::BTreeSet<(String, u64)>,
 }
 
 pub(crate) fn link(db: &Lua) -> Option<Link> {
-    let id = db.text_of("mailOwner");
-    let guid = id.strip_prefix("Player-")?;
-    if guid.is_empty() || !guid.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') { return None }
+    let id = match db.get("mailOwner") {
+        None => None,
+        Some(Lua::Text(id)) => {
+            let guid = id.strip_prefix("Player-")?;
+            if guid.is_empty() || !guid.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') { return None }
+            Some(id.clone())
+        }
+        Some(_) => return None,
+    };
     let mut actions = std::collections::BTreeSet::new();
     if let Some(receipts) = db.get("actionReceipts") {
         let Lua::Table(slots) = receipts else { return None };
@@ -129,7 +137,7 @@ impl Stamp {
         let Link { id, loads, actions } = savedvars::global(&text, "WowCompanionLinkDB")
             .as_ref().and_then(link).filter(|s| s.loads + 1 < 1 << 53)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Link save"))?;
-        Ok(Session { account: Some(Mailbox { account: account.clone(), id }), loads, began, game: None, actions })
+        Ok(Session { account: id.map(|id| Mailbox { account: account.clone(), id }), loads, began, game: None, actions })
     }
 }
 
