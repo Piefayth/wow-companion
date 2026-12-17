@@ -108,7 +108,18 @@ function WC.RepeatInput(fn, held)
 		end
 	end
 end
+-- Work whose inputs were withdrawn under it (a Compendium transaction rejected as it read) raises
+-- WC.WITHDRAWN: it ends with no answer, and that is no problem. Its owner starts it again on the new inputs.
+WC.WITHDRAWN = WC.WITHDRAWN or setmetatable({}, { __tostring = function() return "its inputs were withdrawn" end })
+-- A coroutine's failure as its runner passes it on: the error and where the coroutine's own stack stood
+-- (the runner's stack is not the coroutine's, and an error the VM raises itself, a yield across a C call,
+-- names no line). Called only on the failure, so a resume that succeeds pays nothing.
+function WC.Stacked(co, err)
+	if err == WC.WITHDRAWN then return err end
+	return tostring(err) .. "\n" .. debugstack(co)
+end
 local function problem(fn, err)
+	if err == WC.WITHDRAWN then return end
 	WC.Problem(("Background work stopped (%s): %s"):format(K.names[fn], tostring(err)))
 end
 -- Each resumable product is its own queue link. Relinking never discards
@@ -142,7 +153,7 @@ local function run(n,stop)
 	if ok and not done and type(wait)=="function" then wait(n.step); done=true end
 	n.running = nil
 	if not ok then
-		WC.Problem("Background work stopped (" .. n.key .. "): " .. tostring(done))
+		if done ~= WC.WITHDRAWN then WC.Problem("Background work stopped (" .. n.key .. "): " .. tostring(done)) end
 		done = true
 	end
 	if done then n.tier = nil end

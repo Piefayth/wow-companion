@@ -469,18 +469,20 @@ local function advance(stop,j)
 	if jobs[j.key] ~= j then return true end
 	retire(j)
 	if not ok then
-		local label = j.label or j.key
-		C.NoteJobError(label .. ": " .. tostring(publish))
-		WC.Problem("Compendium calculation failed (" .. label .. "): " .. tostring(publish))
-		if j.place then
-			local subject = j.key:sub(7)
-			stale[subject] = nil
-			for reader in pairs(readers) do
-				if reader.awaited then reader.awaited[subject] = nil end
+		if C.Failed(j.label or j.key, j.co, publish) then
+			if j.place then
+				local subject = j.key:sub(7)
+				stale[subject] = nil
+				for reader in pairs(readers) do
+					if reader.awaited then reader.awaited[subject] = nil end
+				end
+				Store.dirty("list")
 			end
+			if j.onError then j.onError(publish) end
+		else -- its transaction was withdrawn under it
+			stats.cancelled = stats.cancelled+1
 			Store.dirty("list")
 		end
-		if j.onError then j.onError(publish) end
 	elseif j.valid and not j.valid() then
 		stats.cancelled = stats.cancelled+1
 		Store.dirty("list")
@@ -925,7 +927,7 @@ do
 			if generation~=C.Claims.Generation() then retry.running=nil; arm(); return true end
 			stop = deadline
 			local ok, err = coroutine.resume(job)
-			if not ok then retry.running=nil; error(err) end
+			if not ok then retry.running=nil; error(WC.Stacked(job, err), 0) end
 			if coroutine.status(job) ~= "dead" then return false end
 			retry.running=nil; arm()
 			if published or Store.claimsPlaced() then Store.dirty("list"); Store.wake() end
@@ -2055,9 +2057,11 @@ function Store.claimWork()
 	local ok, done = coroutine.resume(c.run)
 	C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
 	if not ok then
+		if not C.Failed("claims", c.run, done) then
+			Store.claims = nil
+			return false
+		end
 		c.run, c.failed = nil, true
-		C.NoteJobError("claims: " .. tostring(done))
-		WC.Problem("Compendium calculation failed (claims): " .. tostring(done))
 		Store.dirty("list")
 		return false
 	end
@@ -2195,8 +2199,9 @@ function Store.searchWork(s)
 	current = previous
 	Fmt.setWants(wants)
 	if not ok then
+		local co = j.run
 		j.run = nil
-		error(done, 0)
+		error(WC.Stacked(co, done), 0)
 	end
 	return done
 end
@@ -2336,7 +2341,7 @@ function Store.tiersFor(e, map, placed, asker)
 			movers = {}
 			for _,id in ipairs(f.livesOf[e.npc] or {}) do
 				local life = f.lives[id]
-				if life and life.map==map and life.moving then movers[#movers+1]=life end
+				if life.map==map and life.moving then movers[#movers+1]=life end
 				pace()
 			end
 		end

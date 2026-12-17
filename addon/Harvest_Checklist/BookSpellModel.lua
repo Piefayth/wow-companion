@@ -82,7 +82,7 @@ local function collect(c, pace)
 	end
 	while not c.ready do
 		local ok, done = coroutine.resume(c.read)
-		if not ok then c.read = nil; error(done, 0) end
+		if not ok then local co = c.read; c.read = nil; error(WC.Stacked(co, done), 0) end
 		c.ready = done
 		if c.ready then c.read = nil else pace() end
 	end

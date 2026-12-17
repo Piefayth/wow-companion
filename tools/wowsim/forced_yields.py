@@ -376,6 +376,38 @@ class ForcedYields(unittest.TestCase):
         self.assertEqual(len(sim.wc_problems), 1, sim.wc_problems)
         self.assertIn("Compendium calculation failed", sim.wc_problems[0])
         self.assertIn("injected model failure", sim.wc_problems[0])
+        # The failure names where the job's own stack stood: an error the VM raises itself (a yield
+        # across a C call, 2026-12-14) names no line, and the runner's stack is not the job's.
+        self.assertIn("Harvest_Checklist/", sim.wc_problems[0].split("injected model failure", 1)[1])
+
+        # A job whose transaction is withdrawn under it (WC.WITHDRAWN, a rejected checkpoint block)
+        # is cancelled, never a failure, and the page asks again.
+        run("""
+            local UI, P, FX = WowCompanionCompendium.BookUI, C.BookPlaces, C.BookIndex
+            local origOf = C.BookListModel.of
+            local withdrawn = 0
+            C.BookListModel.of = function(...)
+                coroutine.yield("frame")
+                withdrawn = withdrawn + 1
+                C.BookListModel.of = origOf
+                error(WC.WITHDRAWN, 0)
+            end
+            FX.resetPostings()
+            UI.pop()
+            UI.push(P.list("zone", 1451, "Silithus"))
+            local function settled()
+                return withdrawn == 1 and not S.pending("model:"..tostring(UI.reader)) and UI.model and not UI.model.pendingModel
+            end
+            for _ = 1, 2000 do
+                if settled() then break end
+                TICK(1/60, true)
+            end
+            assert(settled(), "the withdrawn job was never asked again")
+            assert(not UI.model.failed, tostring(UI.model.failed))
+            assert(#WowCompanionCompendium.BookList.items() > 0, "expected Silithus rows after the withdrawn job")
+        """)
+        self.assertEqual(sim.lua_errors, [])
+        self.assertEqual(len(sim.wc_problems), 1, sim.wc_problems)
 
 
 if __name__ == "__main__":

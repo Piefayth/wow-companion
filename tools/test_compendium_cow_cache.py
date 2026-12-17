@@ -406,7 +406,8 @@ def failures(chunks,saved,manifest):
         rows[7]=rows[7]:sub(1,-2).."!"
         C.Read()
         untilDone(C.Ready)
-        assert(not S.book.npcs[7] and not C.Ready())
+        local ok,err=pcall(function() return S.book.npcs[7] end)
+        assert(not ok and err==WC.WITHDRAWN and not C.Ready(),tostring(err))
         untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
         assert(C.LoadLog.checkpointError and not C.LoadLog.read.restored and S.book.npcs[7])
         compare(HarvestChecklistDB.checkpoint)
@@ -420,8 +421,22 @@ def failures(chunks,saved,manifest):
         rows[b]=rows[b]:sub(1,-2).."!"
         C.Read()
         untilDone(C.Ready)
-        local anyKey=K.Keys(C.Facts().lives)()
-        assert(not anyKey or not C.Facts().lives[anyKey] or not C.Ready())
+        -- every read of the rejected transaction is withdrawn, never an absent value: a life its
+        -- creature lists is never nil (Places.lua:1257 on the player's save, 2026-12-14)
+        local f=C.Facts()
+        local id
+        for npc in K.Keys(f.livesOf) do
+            for _,key in ipairs(f.livesOf[npc]) do
+                if K.ShardOf("places.lives",key)==b then id=npc end
+            end
+        end
+        assert(id,"no creature has a life in the damaged block")
+        local ok,err=pcall(function()
+            for k in K.Keys(f.lives) do local _=f.lives[k] end
+        end)
+        assert(not ok and err==WC.WITHDRAWN and not C.Ready(),tostring(err))
+        ok,err=pcall(C.Places.Places,f,1,{w=1000,h=1000},id)
+        assert(not ok and err==WC.WITHDRAWN,"a read of a rejected transaction answered: "..tostring(err))
         untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
         assert(C.LoadLog.checkpointError and not C.LoadLog.read.restored)
         compare(HarvestChecklistDB.checkpoint)
@@ -504,7 +519,8 @@ DAMAGES={
 }
 function rejected(name,read)
     untilDone(C.Ready)
-    assert(read()==nil and not C.Ready(),"damaged "..name.." accepted")
+    local ok,err=pcall(read)
+    assert(not ok and err==WC.WITHDRAWN and not C.Ready(),"damaged "..name.." accepted: "..tostring(err))
     untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
     assert(C.LoadLog.checkpointError=="Rejected "..name and not C.LoadLog.read.restored)
 end

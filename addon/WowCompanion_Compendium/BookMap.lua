@@ -619,9 +619,10 @@ function Map.layWork()
 		local l = laid.jobs[1]
 		local ok, err = coroutine.resume(l.co)
 		if not ok then
+			local co = l.co
 			l.co, l.key, l.slot = nil, nil, nil
 			table.remove(laid.jobs, 1)
-			geterrorhandler()(err)
+			geterrorhandler()(WC.Stacked(co, err))
 		elseif coroutine.status(l.co) == "dead" then
 			l.co = nil
 			table.remove(laid.jobs, 1)

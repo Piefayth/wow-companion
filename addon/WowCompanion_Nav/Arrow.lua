@@ -714,7 +714,7 @@ local function background(a, field, work, urgent)
 				a.replan=nil
 				if not a.way then a.none = "plan failed" end
 			end
-			error(done, 0)
+			error(WC.Stacked(co, done), 0)
 		end
 		return true
 	end

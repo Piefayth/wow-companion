@@ -199,13 +199,6 @@ def shipped():
         x.SetHomePick(1, original)
         c.Book.TouchGen()
         refreshNeeded("Replaced book reused the old model")
-        -- Regression: missing/rejected life block in places.lives must never crash Places.lua:1257 or Occupancy.
-        local fakeFacts = c.Places.Facts()
-        fakeFacts.livesOf[77777] = { "missing-life:1411" }
-        local res = c.Places.Places(fakeFacts, 1411, { w = 1000, h = 1000 }, 77777)
-        assert(res and #res.spots == 0, "Places.Places crashed or failed on nil f.lives[key]")
-        local occ = c.Places.Occupancy(fakeFacts, 1411, { w = 1000, h = 1000 }, 77777)
-        assert(occ == nil or type(occ) == "table", "Places.Occupancy crashed on nil f.lives[key]")
         return delta
     """)
     print("Idle Lua growth over packs and harness, KiB", round(idle, 1))

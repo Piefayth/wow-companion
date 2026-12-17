@@ -567,7 +567,7 @@ local function make(m, later, stop)
 	if coroutine.status(m.co) ~= "dead" then return WC.Background(makeOn) end
 	if not ok then
 		m.rows = {}
-		return geterrorhandler()(rows)
+		return geterrorhandler()(WC.Stacked(m.co, rows))
 	end
 	m.rows, m.items, m.counts, m.last = rows, items, counts, nil
 	if later then X.Lists() end

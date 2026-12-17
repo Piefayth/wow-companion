@@ -182,7 +182,9 @@ local function retainShard(d,b,bucket,bytes,per)
 	c.last,d.shardCache[b],c.bytes = n,n,c.bytes+n.bytes
 	trim(c)
 end
--- A damaged or misplaced block rejects the whole transaction.
+-- A damaged or misplaced block rejects the whole transaction, and every read of a rejected one
+-- raises WC.WITHDRAWN: its reader holds part of a world that no longer is, and ends with no answer
+-- (an absent value would read as "none": a life listed with no life, 2026-12-14).
 -- When pause is supplied (the yielding checkpoint writer), decode inside a coroutine
 -- so Digest can yield across frames without crossing a Lua 5.1 pcall C-call boundary.
 local function decodeBlock(d,key,pause,limit)
@@ -201,7 +203,7 @@ local function decodeBlock(d,key,pause,limit)
 	if not ok or d.shards and type(value)~="table" or not seq or seq>(limit or tx.cut) or not line or line<1 then
 		tx.rejected = true
 		tx.reject(d.name)
-		return
+		error(WC.WITHDRAWN, 0)
 	end
 	known[key] = blob
 	return value,bytes
@@ -217,9 +219,8 @@ local function decodeShard(d,b,force)
 		local old = d.shardCache[b]
 		if old then unlink(d.tx,old) end
 	end
-	if not d.blocks[b] or d.tx.rejected then return end
+	if d.tx.rejected then error(WC.WITHDRAWN, 0) end
 	local bucket,bytes = decodeBlock(d,b)
-	if not bucket then return end
 	local count = 0
 	for k in pairs(bucket) do
 		count = count+1
@@ -368,10 +369,9 @@ local function directory(tx,name,blocks,count)
 					end
 				end
 			elseif d.blocks[key] then
-				if tx.rejected then return end
+				if tx.rejected then error(WC.WITHDRAWN, 0) end
 				local bytes
 				v,bytes = decodeBlock(d,key)
-				if v==nil then return end
 				if type(v)=="table" then d.weak[key],tx.sizes[v] = v,bytes end
 				retain(d,key,v,bytes)
 			end
@@ -445,10 +445,7 @@ function K.Freeze(tx,source,cut,install,scope)
 					pause()
 					if tx.rejected then return end
 					local prior,pbytes = {},0
-					if old[b] then
-						prior,pbytes = decodeBlock(d,b,pause,priorCut)
-						if not prior then return end
-					end
+					if old[b] then prior,pbytes = decodeBlock(d,b,pause,priorCut) end
 					local changed,maxSeq,maxLine = false,0,1
 					local list = byShard[b]
 					for _,entry in ipairs(list) do
@@ -499,10 +496,7 @@ function K.Freeze(tx,source,cut,install,scope)
 						return d.values[key]
 					end
 					local prior,bytes
-					if old[key] then
-						prior,bytes = decodeBlock(d,key,pause,priorCut)
-						if prior==nil then return end
-					end
+					if old[key] then prior,bytes = decodeBlock(d,key,pause,priorCut) end
 					if not equal(value(),prior) then
 						if new==old then
 							new = {}
