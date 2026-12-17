@@ -353,14 +353,13 @@ fn main() -> Result<()> {
     }
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
-    if command == "extract" {
-        return extract::run(args).map_err(Into::into);
+    match command.as_str() {
+        "extract" => return extract::run(args).map_err(Into::into),
+        "images" => return extract::images(args).map_err(Into::into),
+        "host-apis" => return host_apis(),
+        _ => {}
     }
-    if command == "images" {
-        return extract::images(args).map_err(Into::into);
-    }
-    // Always named: a built-in default would be the checkout this exe was built in, which a
-    // copy of the exe run for another tree (wc-dev plant's overlay) would load instead.
+    // Copied binaries must load addons from the caller's checkout.
     let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?);
     let extra: Vec<PathBuf> = env::var_os("WOWSIM_EXTRA_ADDONS")
         .map(|v| {
@@ -371,9 +370,6 @@ fn main() -> Result<()> {
         .unwrap_or_default();
     if command == "harvest-archive" {
         return archive::run(&root, args.collect());
-    }
-    if command == "host-apis" {
-        return host_apis();
     }
     let cache = args.next().ok_or("expected the WoWSim pack directory")?;
     let mut sim = pack::load(&root, &extra, Path::new(&cache))?;
