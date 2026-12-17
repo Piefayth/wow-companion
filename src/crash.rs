@@ -64,9 +64,7 @@ pub(crate) fn install() {
         let backtrace = std::backtrace::Backtrace::force_capture();
         let on = job.map(|job| format!(", on job {job}")).unwrap_or_default();
         let who = lifecycle::this().map_or_else(|err| format!("(pid {}: {err})", std::process::id()), tag);
-        logfile::append(logfile::CRASHES, &format!("panic in thread '{name}' {who}{on}: {info}
-{backtrace}
-"));
+        logfile::append(logfile::CRASHES, &format!("panic in thread '{name}' {who}{on}: {info}\n{backtrace}\n"));
     }));
 }
 
@@ -161,11 +159,9 @@ mod tests {
         let log = dir.join(logfile::CRASHES);
         let before = Instance { pid: 100, started: 1 };
         let other = Instance { pid: 100, started: 2 };
-        fs::write(&log, format!("panic in thread 'sender' {}: boom
-", tag(other))).unwrap();
+        fs::write(&log, format!("panic in thread 'sender' {}: boom\n", tag(other))).unwrap();
         assert!(!stopped(before, Some(log.clone())).contains("crash.log"), "another companion's panic is not this stop's");
-        fs::write(log.with_extension("1.log"), format!("panic in thread 'sender' {}: boom
-", tag(before))).unwrap();
+        fs::write(log.with_extension("1.log"), format!("panic in thread 'sender' {}: boom\n", tag(before))).unwrap();
         assert!(stopped(before, Some(log.clone())).contains(&log.display().to_string()));
         fs::remove_dir_all(dir).unwrap();
     }
