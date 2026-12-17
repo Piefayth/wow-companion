@@ -39,13 +39,10 @@ def direct():
             assert(n>0 and n<=#WowCompanionCompendium.BookList.stops()+1 and n<102,set.." read "..n)
             assert(size(S.owners[WowCompanionCompendium.BookReader()].keys)<=n)
             assert(size(S.owners.lookahead.keys)<=16)
-            local pending=false
-            for _,it in ipairs(WowCompanionCompendium.BookList.items()) do if it.key=="pending" then pending=true end end
-            assert(pending or U.waiting)
-            if set~="todo" then
-                assert(not U.model.count)
-                for _,row in ipairs(WowCompanionCompendium.BookList.items()) do if row.heading then assert(not row.right) end end
-            end
+            -- what is placed shows at once, never a provisional order; the page says it still waits
+            for _,it in ipairs(WowCompanionCompendium.BookList.items()) do assert(it.key~="head:here") end
+            assert(U.model.waiting or U.model.claimsPending, set.." does not say it still waits")
+            if set~="todo" then assert(not U.model.count, set.." counted before claims") end
         end
         local R=WowCompanionCompendium.BookList
         R.choose(1)
@@ -136,12 +133,14 @@ def priority():
             end
             return use(k)
         end
+        -- the place solves parked until the journal and claims were in share these frames
+        local function settle(done) for _=1,30 do tick() if done() then return end end end
         S.recent()
-        tick()
+        settle(function() return S.owners.recent.hold["item:99876"] end)
         assert(S.owners.recent.hold["item:99876"])
         id=99877
         notify()
-        tick()
+        settle(function() return S.owners.recent.hold["item:99877"] end)
         assert(S.owners.recent.hold["item:99877"] and not S.owners.recent.hold["item:99876"])
         WC.Use=use
         local map=S.warmedMap
