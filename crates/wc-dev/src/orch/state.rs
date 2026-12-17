@@ -508,6 +508,7 @@ impl Store {
         if !self.queue_path().exists() {
             return Ok(());
         }
+        let merge_busy = self.merge_lock_held();
         let mut requeued: Vec<String> = Vec::new();
         let mut restored_ready: Vec<String> = Vec::new();
         self.with_lock(|| {
@@ -520,7 +521,7 @@ impl Store {
                     t.status = "queued".into();
                     requeued.push(t.id.clone());
                     changed = true;
-                } else if t.status == "merging" {
+                } else if t.status == "merging" && !merge_busy {
                     t.status = "ready".into();
                     restored_ready.push(t.id.clone());
                     changed = true;
@@ -626,6 +627,20 @@ impl Store {
     pub fn resource_hold_reason(&self) -> Option<String> {
         let disk = free_disk_gb(&self.pool).or_else(|| free_disk_gb(&self.root));
         resource_hold_from(disk, free_ram_gb())
+    }
+
+    pub fn merge_lock_held(&self) -> bool {
+        let path = self.root.join(".merge.lock");
+        let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
+            return false;
+        };
+        match file.try_lock() {
+            Ok(()) => {
+                let _ = file.unlock();
+                false
+            }
+            Err(_) => true,
+        }
     }
 
     /// Non-blocking file-locked semaphore for heavy `VERIFY` runs (`0..limit`).
@@ -1266,6 +1281,48 @@ mod tests {
         if cfg!(windows) {
             assert!(free_ram_gb().unwrap_or(0.0) > 0.1);
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reap_dead_slots_preserves_live_owner_pid_slots_across_loop_restart() {
+        use super::{SlotState, Store};
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-live-owner-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+        let q = QueueFile {
+            policy: Policy::default(),
+            tasks: vec![mk("live-task", "P0", "verifying", &[], None)],
+        };
+        store.save_queue(&q).unwrap();
+        let mut rt = RuntimeState::default();
+        rt.slots.insert(
+            "slot-1".into(),
+            SlotState {
+                slot: "slot-1".into(),
+                task_id: Some("live-task".into()),
+                branch: Some("orch/live-task".into()),
+                phase: "VERIFY".into(),
+                worker: Some("astra".into()),
+                pid: None,
+                owner_pid: Some(std::process::id()),
+                started_at: 100,
+                last_activity: 100,
+                turns: 12,
+                tokens: 5000,
+                ci_round: 0,
+                last_line: "Waiting for verify slot".into(),
+            },
+        );
+        store.save_runtime(&mut rt).unwrap();
+
+        store.reap_dead_slots().unwrap();
+
+        let q2 = store.load_queue().unwrap();
+        assert_eq!(q2.tasks[0].status, "verifying");
+        let rt2 = store.load_runtime().unwrap();
+        assert_eq!(rt2.slots["slot-1"].task_id.as_deref(), Some("live-task"));
         let _ = fs::remove_dir_all(&dir);
     }
 }
