@@ -351,7 +351,33 @@ fn shape_for(v: &Value, name: &str, path: &str) -> Result<&'static Value> {
         .ok_or_else(|| format!("{path}: expected exactly one {name} layout"))
 }
 
-fn fields(value: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Lua> {
+trait Input {
+    fn widget(v: &Value, path: &str) -> Result<Lua>;
+    fn list(v: &Value) -> Option<&[Value]>;
+}
+
+struct Agent;
+impl Input for Agent {
+    fn widget(v: &Value, path: &str) -> Result<Lua> {
+        read_data(&Value::Object(parse_widget_data(v, path)?), path, 0)
+    }
+    fn list(v: &Value) -> Option<&[Value]> { v.as_array().map(Vec::as_slice) }
+}
+
+// Mail already holds widget data as a table. Only the field shape can
+// distinguish Lua's empty list from its empty map.
+struct Mail;
+impl Input for Mail {
+    fn widget(v: &Value, path: &str) -> Result<Lua> {
+        if !v.is_object() { return Err(format!("{path}: expected widget data table")) }
+        read_data(v, path, 0)
+    }
+    fn list(v: &Value) -> Option<&[Value]> {
+        if v.as_object().is_some_and(|m| m.is_empty()) { Some(&[]) } else { Agent::list(v) }
+    }
+}
+
+fn fields<I: Input>(value: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Lua> {
     let mut entries = Vec::new();
     let obj = value.as_object().ok_or_else(|| format!("{path}: expected an object"))?;
     for key in obj.keys().filter(|key| !obj[*key].is_null() && shape["properties"].get(key).is_none()) {
@@ -365,26 +391,23 @@ fn fields(value: &Value, shape: &'static Value, path: &str, issues: &mut Vec<Str
     for (key, spec) in shape["properties"].as_object().unwrap() {
         if let Some(v) = obj.get(key).filter(|v| !v.is_null()) {
             if let Some(other) = spec["sameLengthAs"].as_str()
-                && v.as_array().map(Vec::len) != value[other].as_array().map(Vec::len) {
+                && I::list(v).map(<[_]>::len) != I::list(&value[other]).map(<[_]>::len) {
                 return Err(format!("{path}.{key}: expected one entry per element of {other}"));
             }
-            entries.push((key.clone(), read(v, spec, &format!("{path}.{key}"), issues)?));
+            entries.push((key.clone(), read::<I>(v, spec, &format!("{path}.{key}"), issues)?));
         }
     }
     Ok(Lua::Map(entries))
 }
 
-fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Lua> {
+fn read<I: Input>(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Lua> {
     if let Some(name) = shape["$ref"].as_str().and_then(|s| s.strip_prefix("#/$defs/")) {
-        if name == "data" {
-            let map = parse_widget_data(v, path)?;
-            return read_data(&Value::Object(map), path, 0);
-        }
-        return read(v, shape_for(v, name, path)?, path, issues);
+        if name == "data" { return I::widget(v, path) }
+        return read::<I>(v, shape_for(v, name, path)?, path, issues);
     }
     if let Some(options) = shape["anyOf"].as_array() {
         for opt in options {
-            if let Ok(value) = read(v, opt, path, issues) {
+            if let Ok(value) = read::<I>(v, opt, path, issues) {
                 return Ok(value);
             }
         }
@@ -413,16 +436,16 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
         "integer" => v.as_i64().map(|x| Lua::Int(x.into())),
         "number" if v.is_number() => Some(read_data(v, path, 0)?),
         "number" => None,
-        "object" => Some(fields(v, shape, path, issues)?),
+        "object" => Some(fields::<I>(v, shape, path, issues)?),
         "array" => {
-            let arr = v.as_array().ok_or_else(|| format!("{path}: expected a list"))?;
+            let arr = I::list(v).ok_or_else(|| format!("{path}: expected a list"))?;
             if arr.is_empty() && shape["minItems"] == 1 {
                 return Err(format!("{path}: expected at least one entry"));
             }
             // Collect every indexed issue. Any one rejects the whole page.
             let mut out = Vec::new();
             for (index, item) in arr.iter().enumerate() {
-                match read(item, &shape["items"], &format!("{path}[{}]", index + 1), issues) {
+                match read::<I>(item, &shape["items"], &format!("{path}[{}]", index + 1), issues) {
                     Ok(item) => out.push(item),
                     Err(e) => issues.push(e),
                 }
@@ -439,9 +462,17 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
 
 /// A page is admitted as a whole. Keep indexed diagnostics for the answer.
 pub(crate) fn body(page: &Value, path: &str) -> std::result::Result<Lua, Vec<String>> {
+    validate::<Agent>(page, path)
+}
+
+pub(super) fn held_body(page: &Value) -> std::result::Result<Lua, Vec<String>> {
+    validate::<Mail>(page, "panel")
+}
+
+fn validate<I: Input>(page: &Value, path: &str) -> std::result::Result<Lua, Vec<String>> {
     let mut issues = Vec::new();
     let result = shape_for(page, "page", path)
-        .and_then(|shape| read(page, shape, path, &mut issues));
+        .and_then(|shape| read::<I>(page, shape, path, &mut issues));
     match result {
         Ok(body) if issues.is_empty() => Ok(body),
         Err(error) if issues.is_empty() => Err(vec![error]),

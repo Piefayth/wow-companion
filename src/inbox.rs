@@ -14,6 +14,7 @@ use crate::ledger;
 /// The mailbox addon's folder in AddOns; the inbox is its `Mail.lua`.
 pub(crate) const EMPTY: &[u8] = b"WowCompanion_Mail = {}\n";
 pub(crate) const MAILBOX: &str = "WowCompanion_Mailbox";
+pub(crate) const PANEL_PREFIX: &str = "panel.";
 
 pub(crate) fn path(addons: &Path) -> PathBuf {
     addons.join(MAILBOX).join("Mail.lua")
@@ -554,6 +555,15 @@ impl Writer {
             io.settle_ledger(&session, old.receipts(&session).collect())?;
         }
         let mut writes = Writes::for_session(old, &session);
+        let mut discarded = Vec::new();
+        if self.committed.is_none() {
+            writes.held.retain(|key, held| {
+                let (Some(slot), Some(lua)) = (key.strip_prefix(PANEL_PREFIX), &held.lua) else { return true };
+                if crate::wire::held_panel(slot, held.v, lua) { return true }
+                discarded.push(key.clone());
+                false
+            });
+        }
         let held = writes.reduce(batch)?;
         let count = writes.writes.len() as u32;
         let mut wake = false;
@@ -600,8 +610,11 @@ impl Writer {
         let append = unavailable.is_none() && (held == Change::Wake || wake || opening || !accepted.is_empty());
         if append { writes.append(accepted, io.now().0); }
         writes.alerted |= alert;
-        if changed || append || alert || held != Change::None {
+        if changed || append || alert || held != Change::None || !discarded.is_empty() {
             io.keep(&writes)?;
+            for key in discarded {
+                eprintln!("inbox.json: discarded invalid held panel {key}");
+            }
         } else if self.committed.is_some() && !batch.is_empty() && batch.iter().all(|p| matches!(p, Pending::Hold(..))) {
             return Ok(Completion::Done);
         }
@@ -802,7 +815,23 @@ mod tests {
         assert_eq!(json(&ledger)["actions"], serde_json::json!([]));
         assert_eq!(json(&ledger)["next"][""], 2);
         let after = json(&ledger);
+        let mut writes = kept(&inbox).unwrap().unwrap();
+        let flat = Msg::new("panel").text("slot", "").int("rev", 1).int("page", 1)
+            .int("job", 0).int("writer", 0).text("to", "item:1");
+        let (valid, _) = crate::wire::panel("l1", 2, 1, 0, 0, &serde_json::json!({"to":"item:2"})).unwrap();
+        writes.reduce(&[
+            Pending::Hold("panel.".into(), Some(flat), 1, Delivery::Ride, None),
+            Pending::Hold("panel.l1".into(), Some(valid.clone()), 2, Delivery::Ride, None),
+        ]).unwrap();
+        keep(&writes).unwrap();
         start().unwrap();
+        let cleaned = fs::read(&inbox).unwrap();
+        assert_eq!(held_of(&local, "panel.").unwrap(), (0, None));
+        assert_eq!(held_of(&local, "panel.l1").unwrap(), (2, Some(valid.lua())));
+        let rendered = fs::read_to_string(&mail).unwrap();
+        assert!(!rendered.contains("item:1") && rendered.contains(&valid.lua()));
+        start().unwrap();
+        assert_eq!(fs::read(&inbox).unwrap(), cleaned);
         assert_eq!(json(&ledger), after);
         crate::session::before_watch(None, || panic!("queued cancellation read the session"), || {
             assert!(!ledger::cancel("", 42).unwrap().is_empty());

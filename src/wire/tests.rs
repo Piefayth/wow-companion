@@ -170,6 +170,9 @@ fn lua() -> Lua {
 
 fn round_trip(lua: &Lua, (msg, bytes): (Msg, Vec<u8>)) -> mlua::Value {
     let kind = CATALOG.iter().find(|k| Some(k.name) == msg.kind()).unwrap();
+    if kind.name == "panel" {
+        assert!(super::held_panel(msg.slot().unwrap(), msg.int_of("rev").unwrap() as u64, &msg.lua()), "{}", msg.lua());
+    }
     let call: mlua::Function = lua.globals().get("roundTrip").unwrap();
     call.call((msg.lua(), lua.create_string(&bytes).unwrap(), kind.carriers.to_vec())).unwrap()
 }
@@ -190,6 +193,24 @@ fn every_kind_round_trips_in_lua51() {
             }
             round_trip(&lua, msg.encode().unwrap());
         }
+    }
+}
+
+#[test]
+fn only_current_panel_literals_for_the_held_slot_and_revision_survive() {
+    use super::held_panel;
+    for body in [
+        Json::Null,
+        json!({"sections":[{"kind":"map","map":1,"marks":[{}],"areas":[]},
+            {"kind":"widget","name":"info","data":r#"{"end":"quoted\nline","nested":[1.25,{},false]}"#}]}),
+    ] {
+        let lua = panel("l1", 7, 4, 3, 2, &body).unwrap().0.lua();
+        assert!(held_panel("l1", 7, &lua), "{lua}");
+        assert!(!held_panel("r1", 7, &lua));
+        assert!(!held_panel("l1", 8, &lua));
+        assert!(!held_panel("l1", 7, &lua.replace("page = 4", "page = 8")));
+        assert!(!held_panel("l1", 7, &format!("{lua}; run()")));
+        assert!(!held_panel("l1", 7, &lua.replace("writer = 2", "writer = 2, unknown = true")));
     }
 }
 

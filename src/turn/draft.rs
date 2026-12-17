@@ -128,7 +128,7 @@ pub(crate) fn panel_store(slot: &str) -> io::Result<PanelStore> {
 
 /// The key a slot's panel is held under in the inbox (src/inbox.rs).
 pub(crate) fn held_key(slot: &str) -> String {
-    format!("panel.{slot}")
+    format!("{}{slot}", crate::inbox::PANEL_PREFIX)
 }
 
 /// The addon whose save keeps the revision the game last applied for each

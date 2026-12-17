@@ -485,12 +485,57 @@ pub(crate) fn panel_bound(body: &serde_json::Value) -> io::Result<()> {
 pub(crate) fn panel(slot: &str, rev: u64, page: u64, job: u64, writer: u64, body: &serde_json::Value)
     -> io::Result<(Msg, Vec<u8>)>
 {
-    let body = if body.is_null() { None } else {
-        Some(Page(panel::body(body, "panel").map_err(|errors| invalid(&errors.join(", ")))?))
-    };
+    let body = (!body.is_null()).then(|| panel::body(body, "panel"));
+    encode_panel(slot, rev, page, job, writer, body)
+}
+
+fn encode_panel(slot: &str, rev: u64, page: u64, job: u64, writer: u64, body: Option<Result<Value, Vec<String>>>)
+    -> io::Result<(Msg, Vec<u8>)>
+{
+    let body = body.transpose().map_err(|errors| invalid(&errors.join(", ")))?.map(Page);
     let slot = Slot::conversation(slot).ok_or_else(|| invalid("unknown conversation"))?;
     Message::Panel(Panel { slot, rev: UInt(rev), page: UInt(page),
         job: UInt(job), writer: UInt(writer), body }).encode()
+}
+
+/// Only a canonical catalog value belonging to this hold may reenter Mail.
+/// Parse literal data without executing anything from the journal.
+pub(crate) fn held_panel(slot: &str, rev: u64, lua: &str) -> bool {
+    use crate::savedvars::{self, Lua};
+    use serde_json::Value as Json;
+
+    fn literal(text: &str, depth: usize) -> Result<(Json, &str), String> {
+        if depth > DEPTH { return Err("wire nesting limit exceeded".into()) }
+        if !text.starts_with('{') {
+            let (v, rest) = Lua::parse(text)?;
+            let value = match v {
+                Lua::Bool(b) => Json::Bool(b),
+                Lua::Text(s) => Json::String(s),
+                Lua::Number(n) if n.fract() == 0.0 && n.abs() <= UINT as f64 && n.to_bits() != (-0.0_f64).to_bits() => Json::from(n as i64),
+                Lua::Number(n) => Json::from(n),
+                _ => return Err("expected a wire scalar".into()),
+            };
+            return Ok((value, rest))
+        }
+        let mut map = serde_json::Map::new();
+        let mut list = Vec::new();
+        let rest = savedvars::table(text, &mut |key, start| {
+            let (value, rest) = literal(start, depth + 1)?;
+            match key {
+                Some(Lua::Text(k)) if list.is_empty() => { map.insert(k, value); }
+                None if map.is_empty() => list.push(value),
+                _ => return Err("expected a wire map or list".into()),
+            }
+            Ok(rest)
+        })?;
+        Ok((if list.is_empty() { Json::Object(map) } else { Json::Array(list) }, rest))
+    }
+
+    let Ok((value, "")) = literal(lua, 0) else { return false };
+    let (Some(page), Some(job), Some(writer)) =
+        (value["page"].as_u64(), value["job"].as_u64(), value["writer"].as_u64()) else { return false };
+    let body = value.get("body").map(panel::held_body);
+    encode_panel(slot, rev, page, job, writer, body).is_ok_and(|(msg, _)| msg.lua() == lua)
 }
 
 #[cfg(test)]

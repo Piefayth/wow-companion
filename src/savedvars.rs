@@ -85,16 +85,18 @@ pub(crate) fn globals(text: &str) -> Result<Vec<(String, Lua)>, String> {
     Ok(found)
 }
 
+fn assignment(text: &str) -> Option<(&str, &str)> {
+    let end = text.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(text.len());
+    if end == 0 || text.as_bytes()[0].is_ascii_digit() { return None }
+    Some((&text[..end], skip(&text[end..]).strip_prefix('=')?))
+}
+
 /// Consume every top-level assignment, including those following the one requested.
 pub(crate) fn assignments<'a>(text: &'a str, mut visit: impl FnMut(&str, &'a str) -> Result<&'a str, String>) -> Result<(), String> {
     let mut rest = skip(text.trim_start_matches('\u{feff}'));
     while !rest.is_empty() {
-        let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
-        if end == 0 || rest.as_bytes()[0].is_ascii_digit() {
-            return Err(format!("not an assignment at {:?}", rest.chars().take(20).collect::<String>()));
-        }
-        let name = &rest[..end];
-        let after = skip(&rest[end..]).strip_prefix('=').ok_or_else(|| format!("{name} has no `=`"))?;
+        let (name, after) = assignment(rest)
+            .ok_or_else(|| format!("not an assignment at {:?}", rest.chars().take(20).collect::<String>()))?;
         rest = skip(visit(name, skip(after)).map_err(|err| format!("{name}: {err}"))?);
     }
     Ok(())
@@ -106,9 +108,8 @@ pub(crate) fn global(text: &str, global: &str) -> Option<Lua> {
     globals(text).ok()?.into_iter().find(|(name, _)| name == global).map(|(_, value)| value)
 }
 
-/// A value as the game writes SavedVariables: strings, numbers, booleans, nil,
-/// and tables of `["key"] = value`, `[n] = value` and bare list entries
-/// (`value, -- [n]`).
+/// Literal data from SavedVariables or Mail. Tables can have named fields,
+/// bracketed keys and bare list entries.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Lua {
     Text(String),
@@ -128,11 +129,14 @@ pub(crate) fn table<'a>(text: &'a str, visit: &mut dyn FnMut(Option<Lua>, &'a st
             return Err("a table is not closed".into());
         }
         let (key, after_key) = if let Some(inner) = rest.strip_prefix('[') {
+            if skip(inner).starts_with('{') { return Err("a table cannot be a literal key".into()) }
             let (key, after) = Lua::parse(inner)?;
             if !matches!(key, Lua::Number(_) | Lua::Text(_) | Lua::Bytes(_)) { return Err("expected a string or number key".into()) }
             let after = skip(after).strip_prefix(']').ok_or("a key is not closed")?;
             let after = skip(after).strip_prefix('=').ok_or("a key has no value")?;
             (Some(key), after)
+        } else if let Some((name, after)) = assignment(rest) {
+            (Some(Lua::Text(name.into())), after)
         } else {
             (None, rest)
         };
