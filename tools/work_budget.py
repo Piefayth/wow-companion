@@ -47,13 +47,6 @@ def base() -> str:
     return git("merge-base", "HEAD", "refs/heads/" + SHARED)
 
 
-def _same_as_base(commit: str) -> bool:
-    diff = subprocess.run(["git", "diff", "--quiet", commit, "--", "addon"], cwd=ROOT)
-    if diff.returncode != 0:
-        return False
-    return not git("ls-files", "--others", "--exclude-standard", "--", "addon")
-
-
 def assert_no_regression(
     name: str,
     head: Mapping[str, int | float],
@@ -80,8 +73,6 @@ def compare_to_base(name, measure, metrics=dict):
         before = metrics(measure(Path(override) / "addon"))
     else:
         commit = base()
-        if _same_as_base(commit):
-            return head
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "base.tar"
             git("archive", "--format=tar", "--output=" + str(archive), commit, "addon")
