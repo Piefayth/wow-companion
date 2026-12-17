@@ -60,9 +60,17 @@ pub fn git(args: &[&str]) -> Result<String> {
 }
 
 pub fn git_at(dir: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8(git_bytes_at(dir, args)?)?)
+}
+
+pub fn git_bytes(args: &[&str]) -> Result<Vec<u8>> {
+    git_bytes_at(Path::new("."), args)
+}
+
+pub fn git_bytes_at(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = Command::new("git").args(args).current_dir(dir).output()?;
     anyhow::ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    Ok(String::from_utf8(output.stdout)?)
+    Ok(output.stdout)
 }
 
 pub fn git_dir() -> Result<PathBuf> {

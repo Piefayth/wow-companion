@@ -1042,7 +1042,7 @@ function Style.NumberField(parent)
 	c.rest = Style.BRONZE_LIT
 	c.n:SetTextColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
 	c:SetScript("OnClick", function() if c.onClick then c.onClick() end end)
-	c:SetScript("OnMouseWheel", function(_, dir) if c.onWheel then c.onWheel(dir) end end)
+	c:SetScript("OnMouseWheel", function(_, dir) WC.Input() if c.onWheel then c.onWheel(dir) end end)
 	return c
 end
 function Style.MoneyField(parent)
@@ -1055,7 +1055,7 @@ function Style.MoneyField(parent)
 		c:SetPoint("RIGHT", f, "RIGHT", -x, 0)
 		x = x + MONEY_COINS[i][2] + 4
 		c:SetScript("OnClick", function() if f.onCell then f.onCell(i) end end)
-		c:SetScript("OnMouseWheel", function(_, dir) if f.onWheel then f.onWheel(i, dir) end end)
+		c:SetScript("OnMouseWheel", function(_, dir) WC.Input() if f.onWheel then f.onWheel(i, dir) end end)
 		f.cells[i] = c
 	end
 	f:SetWidth(x - 4)

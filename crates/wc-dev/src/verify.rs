@@ -1,14 +1,13 @@
 //! Prepare shared inputs once, run independent checks in parallel, then run Cargo suites
 //! in sequence. All steps share the machine-wide Cargo jobserver.
 mod inputs;
-pub(crate) mod suites;
 #[cfg(test)]
 mod tests;
 
 use crate::{
     contain::{self, Stats},
     graph::{Set, join},
-    memo, source, ui,
+    memo, source, suites, ui,
 };
 use anyhow::{Context, Result, ensure};
 use inputs::{Environment, Inputs};
@@ -48,6 +47,7 @@ pub struct Options {
 const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink_pack.py combined";
+const PROVE_RESTORE: &str = "test_input_latency.py --prove-restore";
 const BINARY: &str = "cargo build --locked --bin wow-companion --no-default-features";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test --no-default-features --workspace --locked --quiet";
@@ -70,27 +70,18 @@ const PREPARE: &[(&str, &str)] = &[
     (LINT, DEV),
     (NAV, TRAVEL),
     (TRAVEL, BINARY),
-    ("test_guard.py", BINARY),
-    ("test_fullstack_sim.py", BINARY),
-    ("test_items.py", BINARY),
-    ("test_presence_batch.py", BINARY),
-    ("test_harvest.py", BINARY),
-    ("test_map_overlays.py", BINARY),
-    ("test_profession_spells.py", BINARY),
-    ("test_offline_ui.py", BINARY),
-    ("test_input_latency.py", BINARY),
-    ("test_ui_design.py", BINARY),
-    ("test_window_standalone.py", BINARY),
-    ("test_wowsim.py", BINARY),
-    ("test_wowsim_e2e.py", BINARY),
-    ("test_wowsim_stability.py", BINARY),
-    ("test_wowsim_storyboard.py", BINARY),
-    ("test_wowsim_fidelity.py", BINARY),
-    ("test_wowsim_thirdparty.py", BINARY),
+    (PROVE_RESTORE, BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
 ];
+
+fn prepare_edges() -> impl Iterator<Item = (&'static str, &'static str)> {
+    PREPARE
+        .iter()
+        .copied()
+        .chain(suites::COMPANION_BINARY.iter().map(|&id| (id, BINARY)))
+}
 
 struct Plan {
     prepare: Vec<&'static str>,
@@ -99,11 +90,45 @@ struct Plan {
     excluded: Set,
 }
 
+fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'static str>> {
+    let edges: Vec<_> = prepare_edges().collect();
+    let mut needed_preps: Vec<&'static str> = Vec::new();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(id, prep) in &edges {
+            let wanted = checks.iter().any(|s| s == id)
+                || cargo.contains(&id)
+                || needed_preps.contains(&id);
+            if wanted && !needed_preps.contains(&prep) {
+                needed_preps.push(prep);
+                changed = true;
+            }
+        }
+    }
+    let mut prepare: Vec<&'static str> = Vec::new();
+    while prepare.len() < needed_preps.len() {
+        let next = needed_preps.iter().copied().find(|&p| {
+            !prepare.contains(&p)
+                && edges
+                    .iter()
+                    .filter(|&&(consumer, _)| consumer == p)
+                    .all(|&(_, prereq)| !needed_preps.contains(&prereq) || prepare.contains(&prereq))
+        });
+        let Some(p) = next else {
+            anyhow::bail!("cyclic preparation dependencies");
+        };
+        prepare.push(p);
+    }
+    Ok(prepare)
+}
+
 fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
     let registry = suites::registry(files)?;
-    for &(name, _) in PREPARE {
+    for (name, _) in prepare_edges() {
+        let suite = name.strip_suffix(" --prove-restore").unwrap_or(name);
         ensure!(
-            !name.ends_with(".py") || files.iter().any(|s| s == name),
+            !suite.ends_with(".py") || files.iter().any(|s| s == suite),
             "missing {name}"
         );
     }
@@ -114,13 +139,14 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     for name in requested {
         let key = name.strip_prefix("tools/").unwrap_or(name);
         ensure!(seen.insert(key.into()), "duplicate selection {key}");
-        if files.iter().any(|p| p == key) {
+        if key == PROVE_RESTORE || files.iter().any(|p| p == key) {
             selected.insert(key.into());
             continue;
         }
         area = true;
         if key == "all" {
             selected.extend(files.iter().cloned());
+            selected.insert(PROVE_RESTORE.into());
             continue;
         }
         let groups = match key {
@@ -164,34 +190,51 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     if area {
         checks.push(LINT.into());
     }
-    let mut needed_preps: Vec<&'static str> = Vec::new();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &(id, prep) in PREPARE {
-            let wanted = checks.iter().any(|s| s == id)
-                || cargo.contains(&id)
-                || needed_preps.contains(&id);
-            if wanted && !needed_preps.contains(&prep) {
-                needed_preps.push(prep);
-                changed = true;
-            }
+    let prepare = resolve_prepare(&checks, &cargo)?;
+    Ok(Plan {
+        prepare,
+        checks,
+        cargo,
+        excluded,
+    })
+}
+
+fn plan_from_impact(
+    impact: &crate::impact::Impact,
+    files: &[String],
+    private: &Set,
+    dependents: &[String],
+) -> Result<Plan> {
+    let mut selected = Set::new();
+    for path in &impact.tests {
+        let id = path.strip_prefix("tools/").unwrap_or(path);
+        if files.iter().any(|p| p == id) {
+            selected.insert(id.to_owned());
         }
     }
-    let mut prepare: Vec<&'static str> = Vec::new();
-    while prepare.len() < needed_preps.len() {
-        let next = needed_preps.iter().copied().find(|&p| {
-            !prepare.contains(&p)
-                && PREPARE
-                    .iter()
-                    .filter(|&&(consumer, _)| consumer == p)
-                    .all(|&(_, prereq)| !needed_preps.contains(&prereq) || prepare.contains(&prereq))
-        });
-        let Some(p) = next else {
-            anyhow::bail!("cyclic preparation dependencies");
-        };
-        prepare.push(p);
+    for id in dependents {
+        if files.contains(id) {
+            selected.insert(id.clone());
+        }
     }
+    if selected.contains("test_input_latency.py") {
+        selected.insert(PROVE_RESTORE.into());
+    }
+    let mut excluded = Set::new();
+    for (id, _) in suites::PRIVATE {
+        if !private.contains(id) && selected.remove(id) {
+            excluded.insert(id.into());
+        }
+    }
+    let mut checks = Vec::from_iter(selected);
+    let mut cargo = Vec::new();
+    if !impact.files.is_empty() {
+        // Lint and all Cargo suites have no per-file coverage recording: apply the same
+        // soundness fallback rule as unrecorded Python suites and select them on every change.
+        checks.push(LINT.into());
+        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
+    }
+    let prepare = resolve_prepare(&checks, &cargo)?;
     Ok(Plan {
         prepare,
         checks,
@@ -212,7 +255,7 @@ impl Plan {
     fn schedule(&self, jobs: usize, one: impl Fn(&str) -> State + Sync) -> Result<BTreeMap<&str, State>> {
         let mut results = BTreeMap::new();
         for &name in &self.prepare {
-            if let Some(&(_, prereq)) = PREPARE.iter().find(|&&(consumer, prereq)| {
+            if let Some((_, prereq)) = prepare_edges().find(|&(consumer, prereq)| {
                 consumer == name && matches!(results.get(prereq), Some(State::Fail | State::Blocked))
             }) {
                 println!("blocked {name} by {prereq}");
@@ -221,7 +264,7 @@ impl Plan {
             }
             results.insert(name, one(name));
         }
-        for &(name, prep) in PREPARE {
+        for (name, prep) in prepare_edges() {
             if matches!(results.get(prep), Some(State::Fail | State::Blocked))
                 && (self.checks.iter().any(|s| s == name) || self.cargo.contains(&name))
             {
@@ -325,12 +368,16 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Comman
         cmd.arg(format!(
             "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
         ));
-        if name == TRAVEL {
-            let (script, mode) = TRAVEL.split_once(' ').unwrap();
-            cmd.arg(Path::new("tools").join(script)).arg(mode);
-        } else {
-            cmd.arg(Path::new("tools").join(name)).args(suites::seeds(name));
+        let (script, extra) = match name {
+            TRAVEL => TRAVEL.split_once(' ').unwrap(),
+            PROVE_RESTORE => PROVE_RESTORE.split_once(' ').unwrap(),
+            _ => (name, ""),
+        };
+        cmd.arg(Path::new("tools").join(script));
+        if !extra.is_empty() {
+            cmd.arg(extra);
         }
+        cmd.args(suites::seeds(name));
         cmd
     };
     cmd.env_clear().envs(env);
@@ -342,7 +389,7 @@ pub(crate) fn passed(stats: &Stats) -> bool {
 }
 
 fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result<State> {
-    let recorded = name.ends_with(".py");
+    let recorded = name.ends_with(".py") || name == PROVE_RESTORE;
     let cache = recorded && !opts.no_cache;
     let path = cache_path(name, python);
     if cache && !opts.strict {
@@ -429,44 +476,57 @@ pub fn run(opts: Options) -> Result<bool> {
         .map(|(id, _)| id.to_string())
         .collect();
     let env = inputs::environment()?;
-    let mut areas = opts.areas.clone();
-    let mut dependents = Vec::new();
-    let mut reason = "requested".to_owned();
-    if opts.changed {
-        let base = opts.base.clone().or_else(|| {
-            env.get("GITHUB_BASE_REF")
-                .filter(|s| !s.is_empty())
-                .map(|s| format!("origin/{s}"))
-        });
-        match suites::changed_paths(Path::new("."), base.as_deref()) {
-            Ok(paths) => {
-                reason = format!("{} changed paths", paths.len());
-                areas = suites::changed(&paths, &suites::registry(&files)?)
-                    .into_iter()
+    let (summary, plan, rejected) = if opts.changed {
+        match suites::changed_paths(Path::new("."), opts.base.as_deref()) {
+            Ok((base_rev, paths)) => {
+                if paths.is_empty() {
+                    println!("0 changed paths (base {base_rev}): nothing to run");
+                    return Ok(true);
+                }
+                let index = crate::load_index()?;
+                let impact = crate::impact::analyze(&index, paths.clone(), Some(&base_rev));
+                let python = which::which("python")?;
+                let dependents: Vec<String> = files
+                    .par_iter()
+                    .filter(|id| {
+                        cached(&cache_path(id, &python)).is_some_and(|p| !inputs::unchanged(&p.inputs, &env))
+                    })
+                    .cloned()
                     .collect();
+                (
+                    format!("{} changed paths (base {:.8})", paths.len(), base_rev),
+                    plan_from_impact(&impact, &files, &private, &dependents)?,
+                    impact.rejected_recordings,
+                )
             }
-            Err(e) => {
-                areas = vec!["all".into()];
-                reason = format!("invalid comparison base ({e})");
-            }
+            Err(e) => (
+                format!("invalid comparison base ({e}): all"),
+                plan(&["all".into()], &files, &private, &[])?,
+                BTreeMap::new(),
+            ),
         }
-        if !areas.is_empty() && areas != ["all"] {
-            let python = which::which("python")?;
-            dependents = files
-                .par_iter()
-                .filter(|id| cached(&cache_path(id, &python)).is_some_and(|p| !inputs::unchanged(&p.inputs, &env)))
-                .cloned()
-                .collect();
-        }
-    }
-    let plan = plan(&areas, &files, &private, &dependents)?;
+    } else {
+        (
+            format!(
+                "requested: {}",
+                join(&opts.areas.iter().cloned().collect(), ", ")
+            ),
+            plan(&opts.areas, &files, &private, &[])?,
+            BTreeMap::new(),
+        )
+    };
     println!(
-        "{reason}: {}, {} discovered, {} eligible, {} excluded",
-        join(&areas.into_iter().collect(), ", "),
+        "{summary}, {} discovered, {} eligible, {} excluded",
         files.len(),
         plan.prepare.len() + plan.checks.len() + plan.cargo.len(),
         plan.excluded.len()
     );
+    if !rejected.is_empty() {
+        println!("rejected recordings ({}):", rejected.len());
+        for (suite, reason) in &rejected {
+            println!("  {suite}: {reason}");
+        }
+    }
     for name in &plan.excluded {
         println!("{name}: out of public scope")
     }

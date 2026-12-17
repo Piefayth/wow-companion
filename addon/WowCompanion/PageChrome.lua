@@ -20,6 +20,7 @@ function WC.ScrollHost(parent, opts)
 	scroll:EnableMouseWheel(true)
 	local host = { scroll = scroll, content = content, barWell = rail }
 	scroll:SetScript("OnMouseWheel", function(self, delta)
+		WC.Input()
 		local most = math.max(0, content:GetHeight() - self:GetHeight())
 		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * (opts and opts.step or 36))))
 		host:Overflow()

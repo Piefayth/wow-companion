@@ -118,10 +118,10 @@ win = WC.Window.Get()
 assert(not errandsPage.failed, "Errands tab fill failed: " .. tostring(errandsPage.failed))
 assert(not counterPage.failed, "Counter tab fill failed: " .. tostring(counterPage.failed))
 win:Show()
-local winKeysFrame = WC.Kept("Window/Keys").keys
+local driver = WC.Kept("Background")
 local rowsK = WC.Kept("Rows")
 local function tickWindowKeys(dt)
-	if winKeysFrame:IsVisible() then winKeysFrame.scripts.OnUpdate(winKeysFrame, dt or .05) end
+	if driver.runner:IsVisible() then driver.runner.scripts.OnUpdate(driver.runner, dt or .05) end
 	local n=math.ceil((dt or .05)/.05)
 	for i=1,n do WC.Motion.Step((dt or .05)/n) end
 end
@@ -177,7 +177,7 @@ assert(COMPETING_OWNERS("PAD1") == 1 and COMPETING_OWNERS("PADDLEFT") == 1)
 
 do
 	tickWindowKeys(1)
-	assert(not winKeysFrame:IsShown() and not winKeysFrame.scripts.OnUpdate, "idle input driver still active")
+	assert(not driver.repeatInput, "idle input driver still active")
 	local timer=assert(WC.Kept("Window/Keys").legendTimer)
 	local prompts, reads, calls = WC.WindowKeys.KeyPrompts, BIND_READS, 0
 	WC.WindowKeys.KeyPrompts = function(w) calls = calls + 1 return prompts(w) end
@@ -190,11 +190,11 @@ do
 	ClearOverrideBindings(win)
 	FIRE("UPDATE_BINDINGS")
 	assert(COUNT_BINDINGS(win) == 11 and BIND_READS > reads)
-	assert(PRESS_KEY("PADDDOWN", true) and winKeysFrame:IsShown())
+	assert(PRESS_KEY("PADDDOWN", true) and driver.repeatInput and driver.runner:IsShown())
 	tickWindowKeys(.05)
 	assert(PRESS_KEY("PADDDOWN", false))
 	tickWindowKeys(.05)
-	assert(not winKeysFrame:IsShown())
+	assert(not driver.repeatInput)
 end
 
 -- /wc mousepreview ON -> clears overrides without calling w:EndFocus(); combat entry (Activating -> locked)
@@ -757,7 +757,7 @@ for i=1,12 do
 	local k=5.83/.12*i/120
 	local want=.55+.45*(1+k)*math.exp(-k)
 	assert(math.abs(win:GetAlpha()-want)<1e-6 and win:GetAlpha()==pRoot:GetAlpha())
-	assert(not winKeysFrame.scripts.OnUpdate and not WC.Kept("Window/Keys").legendTimer)
+	assert(not driver.repeatInput and not WC.Kept("Window/Keys").legendTimer)
 end
 tickWindowKeys(1.0)
 assert(math.abs(win:GetAlpha() - 0.55) < 0.02 and math.abs(pRoot:GetAlpha() - 0.55) < 0.02,
@@ -901,23 +901,27 @@ do
 	assert(WC.MousePreview(false))
 end
 
--- Background normal headroom slice (WC.SLICE)
+-- The last input still owns this frame, even when combat starts before the update.
 LOCKDOWN = true
 function InCombatLockdown() return LOCKDOWN end
 local normalRan, combatRan, combatBudget = 0, 0, nil
 WC.Background(function() normalRan = normalRan + 1 return false end)
 WC.Background(function(stop) combatRan = combatRan + 1 combatBudget = stop - CPU_TIME return false end, nil, true, true)
 local bgK = WC.Kept("Background")
-local runs, queue = 0, bgK.deferred
-WC.Schedule({step=function() runs = runs + 1 return true end}, 1)
+local runs = 0
+local nonCombat = {step=function() runs = runs + 1 return true end}
+WC.Schedule(nonCombat, 1)
+WC.Input()
 ENTER_COMBAT()
 bgK.lastStart = nil
 TICK(0.016, true)
+assert(normalRan == 0 and combatRan == 0 and runs == 0 and WC.Scheduled(nonCombat, 1))
+TICK(0.016, true)
 assert(normalRan == 0 and combatRan == 1 and math.abs(combatBudget - WC.SLICE) < 0.001)
-assert(runs == 0 and queue.head and queue == bgK.deferred)
+assert(runs == 0 and WC.Scheduled(nonCombat, 1) and not bgK.deferred.head)
 LEAVE_COMBAT()
 TICK(0.016, true)
-assert(runs == 1 and not queue.head and queue == bgK.deferred)
+assert(runs == 1 and not WC.Scheduled(nonCombat) and not bgK.deferred.head)
 
 -- Capture pre-dev-load hook identities so DEV_LOAD_RERUN_ASSERT proves closures were replaced!
 local preHooks = WC.Kept("Window/Keys").hooks
@@ -1227,7 +1231,7 @@ assert(WC.Transcript.CopyText == nil and WC.Transcript.LastMessage == nil and WC
 win:Hide()
 local reads = BIND_READS
 FIRE("UPDATE_BINDINGS")
-assert(not wkK.keys:IsVisible() and not wkK.legendTimer and not wkK.keys.scripts.OnUpdate and BIND_READS == reads)
+assert(not WC.Kept("Background").repeatInput and not wkK.legendTimer and BIND_READS == reads)
 return "ok"
 """
 

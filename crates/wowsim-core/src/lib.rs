@@ -4,14 +4,21 @@
 mod alloc;
 #[cfg(feature = "lua")]
 mod api;
+#[cfg(feature = "lua")]
+pub mod arena;
 pub mod assets;
 #[cfg(feature = "lua")]
 pub mod boot;
 #[cfg(feature = "lua")]
+mod host;
+#[cfg(feature = "lua")]
 pub mod inspect;
 mod layout;
 #[cfg(feature = "lua")]
+pub mod lua_ffi;
+#[cfg(feature = "lua")]
 pub mod pack;
+pub mod record;
 pub mod render;
 pub mod text;
 pub mod tree;
