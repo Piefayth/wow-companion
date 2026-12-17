@@ -102,16 +102,20 @@ pub const WOWSIM: Prebuilt = Prebuilt {
     var: "WC_WOWSIM_EXE",
     path: "crates/wowsim-core/target/release/wowsim.exe",
 };
-pub const WORK_CLOCK: Prebuilt = Prebuilt {
-    var: "WC_WORK_CLOCK",
-    path: "crates/wc-dev/target/release/examples/work_clock.dll",
-};
 /// The companion a test runs, built in the tests profile (never the player's).
 pub const COMPANION: Prebuilt = Prebuilt {
     var: "WOW_COMPANION_EXE",
     path: crate::contain::TEST_COMPANION,
 };
-pub const PREBUILT: [Prebuilt; 3] = [WOWSIM, WORK_CLOCK, COMPANION];
+/// Every artifact a harness takes from a variable, with its path from the checkout root; the
+/// clock library's is clock.rs's.
+pub fn prebuilt() -> [(&'static str, String); 3] {
+    [
+        (WOWSIM.var, WOWSIM.path.into()),
+        (crate::clock::VAR, crate::clock::relative()),
+        (COMPANION.var, COMPANION.path.into()),
+    ]
+}
 
 const SEEDS: &[(&str, &[&str])] = &[
     (

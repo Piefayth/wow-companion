@@ -30,6 +30,9 @@ pub fn environment() -> Result<Environment> {
     // Every check runs the companion verify built for tests, never one the shell names.
     let companion = std::path::absolute(crate::suites::COMPANION.path)?;
     vars.insert(crate::suites::COMPANION.var.into(), companion.to_string_lossy().into_owned());
+    // Python checks load the prepared library instead of each building it in an unrecorded process.
+    let clock = crate::clock::library()?;
+    vars.insert(crate::clock::VAR.into(), clock.to_string_lossy().into_owned());
     let makeflags = queue::jobserver_makeflags_with_env(|k| vars.get(&k.to_uppercase()).map(OsString::from))?;
     vars.insert(queue::CARGO_MAKEFLAGS_ENV.into(), makeflags);
     Ok(vars)

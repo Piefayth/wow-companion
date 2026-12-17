@@ -42,7 +42,7 @@
 //! the tests profile's artifacts are reused (contain.rs): its others are built for running,
 //! the player's companion among them. A reused artifact's folder's DLLs come with it, as the
 //! loader finds them there. The test takes reused artifacts through the variables in
-//! `suites::PREBUILT`; everything else the test builds, it builds in the overlay.
+//! `suites::prebuilt()`; everything else the test builds, it builds in the overlay.
 //!
 //! The checkout's snapshot and the repository's refs, config and worktree list are compared
 //! after the run. A change there is reported, never taken for the plant's: the plant writes
@@ -460,9 +460,9 @@ impl Overlay {
         let start = Instant::now();
         let mut cmd = Command::new(&plant.test[0]);
         cmd.args(&plant.test[1..]).current_dir(&self.tree);
-        for prebuilt in suites::PREBUILT {
-            if self.artifacts.contains(prebuilt.path) {
-                cmd.env(prebuilt.var, self.tree.join(prebuilt.path));
+        for (var, path) in suites::prebuilt() {
+            if self.artifacts.contains(&path) {
+                cmd.env(var, self.tree.join(&path));
             }
         }
         let (code, output) = teed(cmd, plant.timeout)?;

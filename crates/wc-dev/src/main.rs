@@ -8,6 +8,7 @@ macro_rules! re {
 }
 mod addons;
 mod bindings;
+mod clock;
 mod contain;
 mod coverage;
 mod globals;
@@ -173,6 +174,8 @@ enum Command {
     Lint { paths: Vec<String> },
     /// Time the file side of the game's startup over an AddOns folder: its folders listed, .toc files read and parsed.
     AddonScan(scan::Scan),
+    /// Build the measured Lupa VM's library (examples/work_clock.rs) and print its path.
+    WorkClock,
 }
 
 impl Command {
@@ -305,6 +308,10 @@ fn run() -> Result<bool> {
         Command::Verify(options) => return verify::run(options),
         Command::Plant(plant) => return plant::run(plant),
         Command::AddonScan(s) => return scan::run(s),
+        Command::WorkClock => {
+            println!("{}", clock::build()?.display());
+            return Ok(true);
+        }
         Command::Coverage { action } => return coverage::execute(action),
         other => return check(other),
     };

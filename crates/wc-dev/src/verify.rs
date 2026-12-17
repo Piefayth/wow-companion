@@ -66,7 +66,12 @@ const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
+/// The measured Lupa VM's library, built once for every Python check.
+const WORK_CLOCK: &str = crate::clock::BUILD;
+/// A consumer naming every Python check.
+const PYTHON: &str = "python";
 const PREPARE: &[(&str, &str)] = &[
+    (PYTHON, WORK_CLOCK),
     (LINT, DEV),
     (NAV, TRAVEL),
     (TRAVEL, BINARY),
@@ -75,6 +80,10 @@ const PREPARE: &[(&str, &str)] = &[
     (SHIPPING, DEV),
     (CLI, DEV),
 ];
+
+fn consumes(consumer: &str, id: &str) -> bool {
+    consumer == id || (consumer == PYTHON && !id.starts_with("cargo ") && id != LINT)
+}
 
 fn prepare_edges() -> impl Iterator<Item = (&'static str, &'static str)> {
     PREPARE
@@ -97,7 +106,7 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
     while changed {
         changed = false;
         for &(id, prep) in &edges {
-            let wanted = checks.iter().any(|s| s == id)
+            let wanted = checks.iter().any(|s| consumes(id, s))
                 || cargo.contains(&id)
                 || needed_preps.contains(&id);
             if wanted && !needed_preps.contains(&prep) {
@@ -264,10 +273,10 @@ impl Plan {
             }
             results.insert(name, one(name));
         }
-        for (name, prep) in prepare_edges() {
-            if matches!(results.get(prep), Some(State::Fail | State::Blocked))
-                && (self.checks.iter().any(|s| s == name) || self.cargo.contains(&name))
-            {
+        for name in self.checks.iter().map(String::as_str).chain(self.cargo.iter().copied()) {
+            if let Some((_, prep)) = prepare_edges().find(|&(consumer, prep)| {
+                consumes(consumer, name) && matches!(results.get(prep), Some(State::Fail | State::Blocked))
+            }) {
                 println!("blocked {name} by {prep}");
                 results.insert(name, State::Blocked);
             }

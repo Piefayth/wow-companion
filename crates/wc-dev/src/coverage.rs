@@ -688,7 +688,7 @@ fn prepare_lua_env(
     need_wowsim: bool,
 ) -> Result<LuaEnv> {
     let mut build = contain::test_cargo(
-        &"build --locked --release --manifest-path crates/wc-dev/Cargo.toml --example line_hook --example work_clock"
+        &"build --locked --release --manifest-path crates/wc-dev/Cargo.toml --example line_hook"
             .split_whitespace()
             .map(String::from)
             .collect::<Vec<_>>(),
@@ -696,10 +696,10 @@ fn prepare_lua_env(
     )?;
     ensure!(
         contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
-        "line_hook / work_clock build failed"
+        "line_hook build failed"
     );
     let hook = std::path::absolute("crates/wc-dev/target/release/examples/line_hook.dll")?;
-    let work_clock = std::path::absolute(suites::WORK_CLOCK.path)?;
+    let work_clock = crate::clock::build()?;
     let wowsim = if need_wowsim {
         let mut sim_build = contain::test_cargo(
             &"build --locked --release --manifest-path crates/wowsim-core/Cargo.toml --bin wowsim"
@@ -772,7 +772,7 @@ fn run_suite(
         .env("WC_COVERAGE_HOOK", &env.hook)
         .env("WC_COVERAGE_SIZE", env.prepared.size.to_string())
         .env("WC_COVERAGE_PROBES", if with_probes { "1" } else { "0" })
-        .env(suites::WORK_CLOCK.var, &env.work_clock);
+        .env(crate::clock::VAR, &env.work_clock);
         if let Some(sim) = &env.wowsim {
             cmd.env(suites::WOWSIM.var, sim);
         }
