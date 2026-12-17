@@ -1,10 +1,8 @@
-//! Cross-process slot locks using Windows `Global\` named mutexes: zero polling, OS-enforced release on crash.
-//! Two disjoint lock classes with strict acyclic order `queue -> cargo`:
-//! - Queue slots (`QUEUE_SLOTS` concurrent jobs machine-wide, `Global\<ns>-slot-<0..N-1>`).
-//! - Cargo slot (1 Cargo invocation at a time machine-wide, `Global\<ns>-cargo-0`).
-//! Queue admission exports `WC_DEV_QUEUE_HELD` and refuses nested `wc-dev queue` or entering while
-//! `WC_DEV_CARGO_HELD` is set. Cargo admission exports `WC_DEV_CARGO_HELD` and refuses nested Cargo.
-//! Thus the Cargo slot is never held while waiting for a queue slot (no deadlock).
+//! Cross-process concurrency limits using Windows `Global\` named kernel objects:
+//! - Queue slots (`QUEUE_SLOTS` concurrent jobs machine-wide, `Global\<ns>-slot-<0..N-1>` mutexes:
+//!   zero polling, OS-enforced release on crash, `WC_DEV_QUEUE_HELD` refuses nested `wc-dev queue`).
+//! - Cargo jobserver (`CARGO_JOBSERVER_TOKENS` compile tokens machine-wide, `Global\<ns>-jobserver`
+//!   semaphore, passed to every child via `CARGO_MAKEFLAGS=--jobserver-auth=...`).
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     ffi::{OsString, c_void},
@@ -19,17 +17,23 @@ use std::{
 // (24 logical CPUs at 35% busy, 10.3 of 32 GiB free, 13 jobs waiting 1-4 minutes; tests are mostly
 // single-threaded, and each job runs below normal priority under wc-dev's memory caps).
 pub const QUEUE_SLOTS: usize = 5;
-// CLAUDE.md forbids parallel Cargo invocations machine-wide.
-const CARGO_SLOTS: usize = 1;
+// CLAUDE.md caps Cargo build jobs at 2; this semaphore is the one owner of that limit across all
+// Cargo processes launched directly or indirectly under wc-dev.
+pub const CARGO_JOBSERVER_TOKENS: i32 = 2;
 pub const QUEUE_HELD_ENV: &str = "WC_DEV_QUEUE_HELD";
-pub const CARGO_HELD_ENV: &str = "WC_DEV_CARGO_HELD";
+pub const CARGO_MAKEFLAGS_ENV: &str = "CARGO_MAKEFLAGS";
 const WAIT_ABANDONED_0: u32 = 0x80;
 const INFINITE: u32 = u32::MAX;
 const SDDL_REVISION_1: u32 = 1;
 const SYNCHRONIZE: u32 = 0x0010_0000;
+const SEMAPHORE_MODIFY_STATE: u32 = 0x0000_0002;
+const SEMAPHORE_ACCESS: u32 = SYNCHRONIZE | SEMAPHORE_MODIFY_STATE;
 // Grant SYNCHRONIZE (0x00100000) to Authenticated Users with a Medium mandatory label
 // (NO_WRITE_UP) so Medium+ callers across sessions share the lock without exposing WRITE_DAC to Low.
 const MUTEX_SDDL: &str = "D:(A;;0x00100000;;;AU)S:(ML;;NW;;;ME)";
+// Cargo's jobserver opens the semaphore with SYNCHRONIZE | SEMAPHORE_MODIFY_STATE (0x00100002).
+// Grant only those two rights to Authenticated Users with a Medium mandatory label (NO_WRITE_UP).
+const SEMAPHORE_SDDL: &str = "D:(A;;0x00100002;;;AU)S:(ML;;NW;;;ME)";
 
 #[repr(C)]
 struct SecurityAttributes {
@@ -52,6 +56,14 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn CreateMutexExW(
         attributes: *const SecurityAttributes,
+        name: *const u16,
+        flags: u32,
+        desired_access: u32,
+    ) -> RawHandle;
+    fn CreateSemaphoreExW(
+        attributes: *const SecurityAttributes,
+        initial_count: i32,
+        maximum_count: i32,
         name: *const u16,
         flags: u32,
         desired_access: u32,
@@ -130,7 +142,7 @@ fn namespace_from(env: &impl Fn(&str) -> Option<OsString>) -> Result<String> {
         None => "wc-dev-queue".into(),
     };
     ensure!(
-        !ns.is_empty() && !ns.contains(['\\', '\0']),
+        !ns.is_empty() && ns.bytes().all(|b| b.is_ascii_graphic() && b != b'\\'),
         "invalid WC_DEV_QUEUE namespace: {ns:?}"
     );
     Ok(ns)
@@ -141,6 +153,53 @@ fn mutex_name(namespace: &str, kind: &str, index: usize) -> Vec<u16> {
         .encode_utf16()
         .chain([0])
         .collect()
+}
+
+fn jobserver_name(namespace: &str) -> String {
+    format!("Global\\{namespace}-jobserver")
+}
+
+pub struct Jobserver {
+    _handle: OwnedHandle,
+    makeflags: String,
+}
+
+impl Jobserver {
+    pub fn makeflags(&self) -> &str {
+        &self.makeflags
+    }
+}
+
+pub fn jobserver_makeflags_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<String> {
+    let ns = namespace_from(&env)?;
+    Ok(format!("--jobserver-auth={}", jobserver_name(&ns)))
+}
+
+pub fn open_jobserver_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Jobserver> {
+    let ns = namespace_from(&env)?;
+    let name = jobserver_name(&ns);
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let sd = SecurityDescriptor::new(SEMAPHORE_SDDL)?;
+    let sa = sd.attributes();
+    // SAFETY: sa points to a valid security descriptor and wide is NUL-terminated;
+    // non-null return is a newly owned kernel handle (existing semaphores keep their live count).
+    let raw = unsafe {
+        CreateSemaphoreExW(
+            &sa,
+            CARGO_JOBSERVER_TOKENS,
+            CARGO_JOBSERVER_TOKENS,
+            wide.as_ptr(),
+            0,
+            SEMAPHORE_ACCESS,
+        )
+    };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error()).with_context(|| format!("create jobserver semaphore {name}"));
+    }
+    Ok(Jobserver {
+        _handle: unsafe { OwnedHandle::from_raw_handle(raw) },
+        makeflags: format!("--jobserver-auth={name}"),
+    })
 }
 
 fn acquire(namespace: &str, kind: &str, slots: usize) -> Result<Slot> {
@@ -188,25 +247,8 @@ fn enter_queue_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Slot> 
             held.to_string_lossy()
         );
     }
-    if let Some(held) = env(CARGO_HELD_ENV).filter(|v| !v.is_empty()) {
-        bail!(
-            "already inside a Cargo invocation ({}); waiting for wc-dev queue while holding the Cargo slot would deadlock",
-            held.to_string_lossy()
-        );
-    }
     let ns = namespace_from(&env)?;
     acquire(&ns, "slot", QUEUE_SLOTS)
-}
-
-pub fn enter_cargo_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Slot> {
-    if let Some(held) = env(CARGO_HELD_ENV).filter(|v| !v.is_empty()) {
-        bail!(
-            "already inside a Cargo invocation ({}); nesting Cargo is refused because the machine-wide Cargo slot is non-reentrant",
-            held.to_string_lossy()
-        );
-    }
-    let ns = namespace_from(&env)?;
-    acquire(&ns, "cargo", CARGO_SLOTS)
 }
 
 #[cfg(test)]
@@ -411,15 +453,15 @@ mod tests {
     #[test]
     fn acquire_uses_global_namespace_with_medium_synchronize_only_effective_access() {
         let ns = format!("wc-dev-unit-{}-global", std::process::id());
-        let slot = acquire(&ns, "cargo", CARGO_SLOTS).unwrap();
+        let slot = acquire(&ns, "slot", 1).unwrap();
         assert_eq!(
             granted_access_of(slot.handle.as_raw_handle()),
             SYNCHRONIZE,
             "acquire must request only SYNCHRONIZE"
         );
 
-        let global_name = win::wide(&format!("Global\\{ns}-cargo-0"));
-        let local_name = win::wide(&format!("Local\\{ns}-cargo-0"));
+        let global_name = win::wide(&format!("Global\\{ns}-slot-0"));
+        let local_name = win::wide(&format!("Local\\{ns}-slot-0"));
         assert!(win::open_mutex(SYNCHRONIZE, &local_name).is_none(), "Local mutex should not exist");
 
         // Owner at Low integrity must be denied WRITE_DAC by the Medium mandatory label.
@@ -529,8 +571,96 @@ mod tests {
     }
 
     #[test]
-    fn lock_order_enforces_queue_to_cargo_and_refuses_cycles_before_waiting() {
-        let ns = format!("wc-dev-unit-{}-order", std::process::id());
+    fn jobserver_uses_global_semaphore_with_medium_least_privilege_access() {
+        let ns = format!("wc-dev-unit-{}-jobserver", std::process::id());
+        let sem = open_jobserver_with_env(|k| (k == "WC_DEV_QUEUE").then(|| OsString::from(&ns))).unwrap();
+        assert_eq!(sem.makeflags(), format!("--jobserver-auth=Global\\{ns}-jobserver"));
+        assert_eq!(
+            granted_access_of(sem._handle.as_raw_handle()),
+            SEMAPHORE_ACCESS,
+            "jobserver must request only SYNCHRONIZE | SEMAPHORE_MODIFY_STATE"
+        );
+
+        let global_name = win::wide(&format!("Global\\{ns}-jobserver"));
+        let local_name = win::wide(&format!("Local\\{ns}-jobserver"));
+        assert!(
+            win::open_semaphore(SEMAPHORE_ACCESS, &local_name).is_none(),
+            "Local semaphore should not exist"
+        );
+
+        // Low-integrity owner must be denied WRITE_DAC by the Medium mandatory label.
+        let low_owner = win::low_owner_token();
+        {
+            let _guard = win::impersonate(&low_owner);
+            win::assert_semaphore_open_denied(&global_name, win::WRITE_DAC, "Low-integrity owner WRITE_DAC");
+        }
+
+        // Non-owner Medium caller can open with SYNCHRONIZE | SEMAPHORE_MODIFY_STATE (what Cargo's
+        // jobserver requests) and is denied every elevated or reserved right.
+        let non_owner = win::non_owner_medium_token();
+        let non_owner_handle = {
+            let _guard = win::impersonate(&non_owner);
+            let handle = win::open_semaphore(SEMAPHORE_ACCESS, &global_name).unwrap_or_else(|| {
+                panic!(
+                    "non-owner Medium caller could not open Global semaphore: {}",
+                    io::Error::last_os_error()
+                )
+            });
+            for (access, name) in [
+                (win::READ_CONTROL, "READ_CONTROL"),
+                (win::WRITE_DAC, "WRITE_DAC"),
+                (win::WRITE_OWNER, "WRITE_OWNER"),
+                (win::DELETE, "DELETE"),
+            ] {
+                win::assert_semaphore_open_denied(&global_name, access, name);
+            }
+            handle
+        };
+
+        // Effective DACL grants: Authenticated Users gets only SYNCHRONIZE | SEMAPHORE_MODIFY_STATE.
+        let owner_read = win::open_semaphore(win::READ_CONTROL, &global_name).expect("owner READ_CONTROL failed");
+        let au = win::OwnedSid::new(&win::SECURITY_NT_AUTHORITY, &[SECURITY_AUTHENTICATED_USER_RID]);
+        let ba = win::OwnedSid::new(
+            &win::SECURITY_NT_AUTHORITY,
+            &[SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS],
+        );
+        let sy = win::OwnedSid::new(&win::SECURITY_NT_AUTHORITY, &[SECURITY_LOCAL_SYSTEM_RID]);
+        assert_eq!(
+            effective_dacl_rights_for_sid(owner_read.as_raw_handle(), &au),
+            SEMAPHORE_ACCESS,
+            "Authenticated Users must receive only SYNCHRONIZE | SEMAPHORE_MODIFY_STATE"
+        );
+        assert_eq!(
+            effective_dacl_rights_for_sid(owner_read.as_raw_handle(), &ba),
+            0,
+            "Administrators must not have an explicit DACL grant"
+        );
+        assert_eq!(
+            effective_dacl_rights_for_sid(owner_read.as_raw_handle(), &sy),
+            SEMAPHORE_ACCESS,
+            "SYSTEM inherits only SYNCHRONIZE | SEMAPHORE_MODIFY_STATE via Authenticated Users"
+        );
+        drop(owner_read);
+
+        // Verify token count equals CARGO_JOBSERVER_TOKENS and a second open preserves the live count.
+        for _ in 0..CARGO_JOBSERVER_TOKENS {
+            assert_eq!(win::wait_single(non_owner_handle.as_raw_handle(), 0), win::WAIT_OBJECT_0);
+        }
+        assert_eq!(win::wait_single(non_owner_handle.as_raw_handle(), 0), win::WAIT_TIMEOUT);
+        let sem2 = open_jobserver_with_env(|k| (k == "WC_DEV_QUEUE").then(|| OsString::from(&ns))).unwrap();
+        assert_eq!(
+            win::wait_single(non_owner_handle.as_raw_handle(), 0),
+            win::WAIT_TIMEOUT,
+            "opening existing semaphore must preserve live token count"
+        );
+        assert_eq!(win::release_semaphore(non_owner_handle.as_raw_handle(), CARGO_JOBSERVER_TOKENS), 0);
+        drop(sem2);
+        drop(sem);
+    }
+
+    #[test]
+    fn nested_queue_refuses_before_waiting() {
+        let ns = format!("wc-dev-unit-{}-nest", std::process::id());
         let env_map = |pairs: &[(&str, &str)]| {
             let map: std::collections::HashMap<String, OsString> = pairs
                 .iter()
@@ -539,46 +669,30 @@ mod tests {
             move |k: &str| map.get(k).cloned()
         };
 
-        // Hold all QUEUE_SLOTS and the single Cargo slot on background threads so any attempt
-        // that waited instead of refusing up-front would block.
+        // Hold all QUEUE_SLOTS on background threads so any attempt that waited would block.
         let (ready_tx, ready_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
         let mut holders = Vec::new();
-        for kind in (0..QUEUE_SLOTS).map(|_| ("slot", QUEUE_SLOTS)).chain([("cargo", CARGO_SLOTS)]) {
+        for _ in 0..QUEUE_SLOTS {
             let ns_clone = ns.clone();
             let ready = ready_tx.clone();
             let (stop_tx, stop_rx) = mpsc::channel();
             done_tx.send(stop_tx).unwrap();
             holders.push(std::thread::spawn(move || {
-                let _slot = acquire(&ns_clone, kind.0, kind.1).unwrap();
+                let _slot = acquire(&ns_clone, "slot", QUEUE_SLOTS).unwrap();
                 ready.send(()).unwrap();
                 stop_rx.recv().unwrap();
             }));
         }
-        for _ in 0..=QUEUE_SLOTS {
+        for _ in 0..QUEUE_SLOTS {
             ready_rx.recv().unwrap();
         }
 
-        // queue -> queue is refused before waiting.
         let err = enter_queue_with_env(env_map(&[("WC_DEV_QUEUE", &ns), (QUEUE_HELD_ENV, &ns)]))
             .err()
             .expect("nested queue must fail")
             .to_string();
         assert!(err.contains("already inside wc-dev queue"), "{err}");
-
-        // cargo -> queue is refused before waiting (proves Cargo slot is never held while waiting for queue).
-        let err = enter_queue_with_env(env_map(&[("WC_DEV_QUEUE", &ns), (CARGO_HELD_ENV, &ns)]))
-            .err()
-            .expect("cargo -> queue must fail")
-            .to_string();
-        assert!(err.contains("holding the Cargo slot would deadlock"), "{err}");
-
-        // cargo -> cargo is refused before waiting.
-        let err = enter_cargo_with_env(env_map(&[("WC_DEV_QUEUE", &ns), (CARGO_HELD_ENV, &ns)]))
-            .err()
-            .expect("nested cargo must fail")
-            .to_string();
-        assert!(err.contains("already inside a Cargo invocation"), "{err}");
 
         while let Ok(stop) = done_rx.try_recv() {
             stop.send(()).unwrap();
@@ -586,11 +700,5 @@ mod tests {
         for h in holders {
             h.join().unwrap();
         }
-
-        // queue -> cargo is the allowed lock order.
-        let q = enter_queue_with_env(env_map(&[("WC_DEV_QUEUE", &ns)])).unwrap();
-        let c = enter_cargo_with_env(env_map(&[("WC_DEV_QUEUE", &ns), (QUEUE_HELD_ENV, q.namespace())])).unwrap();
-        assert_eq!(q.namespace(), ns);
-        assert_eq!(c.namespace(), ns);
     }
 }

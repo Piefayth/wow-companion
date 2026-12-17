@@ -36,7 +36,7 @@ fn coverage_is_never_scheduled() -> Result<()> {
     for name in all.prepare.into_iter().chain(all.cargo).chain(all.checks.iter().map(String::as_str)) {
         assert!(!name.contains("wc-dev coverage") && !name.contains("cover_lua") && !name.contains("line_hook"));
     }
-    let cmd = command("test_luagame.py", Path::new("python"), true, &Environment::new())?;
+    let cmd = command("test_luagame.py", Path::new("python"), true, &Environment::new());
     assert!(!format!("{cmd:?}").contains("cover_lua"));
     Ok(())
 }
@@ -151,15 +151,13 @@ fn invalid_selections() {
 fn commands_and_shared_preparation() -> Result<()> {
     let py = Path::new("python");
     let empty = Environment::new();
-    let lint = command(LINT, py, false, &empty)?;
+    let lint = command(LINT, py, false, &empty);
     assert_eq!(lint.get_program(), "crates/wc-dev/target/release/wc-dev.exe");
     assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
     assert_eq!(
-        command(DEV, py, false, &empty)?.get_args().collect::<Vec<_>>(),
+        command(DEV, py, false, &empty).get_args().collect::<Vec<_>>(),
         [
             "test",
-            "-j",
-            "2",
             "--manifest-path",
             "crates/wc-dev/Cargo.toml",
             "--release",
@@ -333,9 +331,9 @@ fn no_imports_of_runnable_tests() -> Result<()> {
 
 fn record(script: &Path, env: &Environment) -> Result<Inputs> {
     let folder = Scratch::new(&env::temp_dir())?;
-    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true, env)?;
+    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true, env);
     cmd.current_dir(root()).env("WC_INPUTS", &folder.0);
-    let stats = contain::run(&mut cmd, Some(10))?;
+    let stats = contain::run(&mut cmd, 10)?;
     ensure!(stats.exit_code == Some(0), "fixture failed: {stats:?}");
     inputs::fingerprints(&folder.0, stats.processes)
 }
@@ -348,7 +346,7 @@ fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
     let envs_of = |env: &Environment| -> Result<std::collections::HashMap<String, String>> {
         let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, py, false, env));
         assert_eq!(resolutions, 1, "verify cargo must resolve compile cache exactly once");
-        Ok(cmd?
+        Ok(cmd
             .get_envs()
             .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
             .collect())
@@ -379,43 +377,41 @@ fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
 }
 
 #[test]
-fn verify_cargo_commands_take_the_machine_wide_cargo_slot() -> Result<()> {
-    use std::sync::mpsc;
-    use std::time::Duration;
-
-    let ns = format!("wc-dev-verify-cargo-{}", std::process::id());
-    let (held_tx, held_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let ns_holder = ns.clone();
-    let holder = std::thread::spawn(move || {
-        let _slot = queue::enter_cargo_with_env(|k| (k == "WC_DEV_QUEUE").then(|| ns_holder.clone().into())).unwrap();
-        held_tx.send(()).unwrap();
-        release_rx.recv().unwrap();
-    });
-    held_rx.recv().unwrap();
-
-    let mut env = inputs::environment();
-    env.insert("WC_DEV_QUEUE".into(), ns.clone());
-    env.remove(queue::CARGO_HELD_ENV);
-
-    let (done_tx, done_rx) = mpsc::channel();
-    let waiter = std::thread::spawn(move || -> Result<contain::Stats> {
-        let mut cmd = command("cargo --version", Path::new("python"), false, &env)?;
-        cmd.env_remove(queue::CARGO_HELD_ENV);
-        let stats = contain::run(&mut cmd, Some(10))?;
-        done_tx.send(()).unwrap();
-        Ok(stats)
-    });
-
+fn verify_environment_matches_jobserver_makeflags_for_cache_reuse() -> Result<()> {
+    let tmp = Scratch::new(&env::temp_dir())?;
+    let mut env = inputs::environment()?;
+    let default_makeflags = env
+        .get(queue::CARGO_MAKEFLAGS_ENV)
+        .expect("verify environment must populate CARGO_MAKEFLAGS")
+        .clone();
     assert!(
-        done_rx.recv_timeout(Duration::from_millis(200)).is_err(),
-        "verify's Cargo call ran while the machine-wide Cargo slot was held"
+        default_makeflags.starts_with("--jobserver-auth=Global\\") && default_makeflags.ends_with("-jobserver"),
+        "unexpected default CARGO_MAKEFLAGS: {default_makeflags}"
     );
 
-    release_tx.send(()).unwrap();
-    holder.join().unwrap();
-    let stats = waiter.join().unwrap()?;
-    assert_eq!(stats.exit_code, Some(0), "{stats:?}");
+    let ns = format!("wc-dev-verify-js-{}", std::process::id());
+    env.insert("WC_DEV_QUEUE".into(), ns.clone());
+    let expected = format!("--jobserver-auth=Global\\{ns}-jobserver");
+    env.insert(queue::CARGO_MAKEFLAGS_ENV.into(), expected.clone());
+
+    let probe = tmp.0.join("probe_js.py");
+    fs::write(
+        &probe,
+        format!(
+            "import os\n\
+             assert os.environ['CARGO_MAKEFLAGS'] == {expected:?}\n\
+             _ = dict(os.environ)\n"
+        ),
+    )?;
+    let recorded = record(&probe, &env)?;
+    let changed: Vec<_> = recorded
+        .iter()
+        .filter(|(k, v)| !inputs::unchanged(&Inputs::from([(k.to_string(), v.to_string())]), &env))
+        .collect();
+    assert!(
+        inputs::unchanged(&recorded, &env),
+        "recorded E/E* inputs must match verify environment when CARGO_MAKEFLAGS is injected; changed={changed:?}"
+    );
     Ok(())
 }
 
@@ -436,7 +432,7 @@ fn exact_inputs_and_invalidation() -> Result<()> {
     ] {
         fs::write(base.join(f), "1")?;
     }
-    let mut env = inputs::environment();
+    let mut env = inputs::environment()?;
     env.insert("WC_TEST_INPUTS_VAR".into(), "one".into());
     let mut entries = Vec::new();
     for (name, extra) in [
@@ -521,7 +517,7 @@ fn unobserved_processes_invalidate_the_result() -> Result<()> {
     ] {
         fs::write(&path, format!("import sys,subprocess\n{body}"))?;
         assert!(
-            record(&path, &inputs::environment())
+            record(&path, &inputs::environment()?)
                 .unwrap_err()
                 .to_string()
                 .contains("unrecorded")

@@ -144,8 +144,8 @@ sys.exit(7)
 }
 
 #[test]
-fn timeout_and_cargo_job_override() {
-    let ns = format!("wc-dev-test-{}-override", std::process::id());
+fn timeout_kills_process_tree_and_rejects_zero() {
+    let ns = format!("wc-dev-test-{}-timeout", std::process::id());
     let run = |args: &[&str]| queue_cmd(&ns).args(args).output().unwrap();
     let output = run(&[
         "run",
@@ -160,30 +160,9 @@ fn timeout_and_cargo_job_override() {
     let stats: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
     assert!(stats["exit_code"].is_null());
     assert_eq!(stats["processes"], 2);
-    // User-supplied `-j`/`--jobs` collides with the inserted `-j 2` and is refused by Cargo itself.
-    for args in [
-        &["cargo", "test", "-j8"][..],
-        &["cargo", "--", "build", "--jobs", "3"],
-        &["run", "cargo", "check", "--jobs=5"],
-        &["cargo", "check", "-j", "2"],
-    ] {
-        let output = run(args);
-        assert!(!output.status.success(), "{args:?}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("cannot be used multiple times"), "{args:?}: {stderr}");
-    }
-    // Unknown subcommands, aliases, and `-Zscript` are refused by wc-dev before invoking Cargo.
-    for args in [
-        &["cargo", "bogus"][..],
-        &["run", "cargo", "bx"],
-        &["cargo", "-Zscript", "build"],
-    ] {
-        let output = run(args);
-        assert!(!output.status.success(), "{args:?}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("known subcommands:"), "{args:?}: {stderr}");
-        assert!(stderr.contains("build"), "{args:?}: {stderr}");
-    }
+
+    let zero = run(&["run", "--timeout", "0", "--", "python", "-I", "-c", "pass"]);
+    assert!(!zero.status.success(), "--timeout 0 must be rejected: {zero:?}");
 }
 
 #[test]
@@ -259,9 +238,7 @@ fn repository_impact() {
 
 fn queue_cmd(ns: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_wc-dev"));
-    cmd.env("WC_DEV_QUEUE", ns)
-        .env_remove("WC_DEV_QUEUE_HELD")
-        .env_remove("WC_DEV_CARGO_HELD");
+    cmd.env("WC_DEV_QUEUE", ns).env_remove("WC_DEV_QUEUE_HELD");
     cmd
 }
 
@@ -337,235 +314,273 @@ fn queue_runs_five_python_jobs_in_parallel_and_queues_sixth() {
 }
 
 #[test]
-fn queued_and_direct_cargo_builds_never_overlap_and_cargo_never_waits_for_queue() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::process::{Child, Stdio};
-    use std::time::{Duration, Instant};
+fn jobserver_bounds_concurrent_cargo_builds_via_cmd_and_python() {
+    use std::process::Stdio;
 
-    let ns = format!("wc-dev-test-{}-cargo-serial", std::process::id());
-    let base = std::env::temp_dir().join(format!("wc-dev-cargo-serial-{}", std::process::id()));
+    // Exact concurrency bound for C concurrent Cargo builds sharing T = 2 semaphore tokens:
+    // each Cargo process brings 1 implicit jobserver token and draws additional tokens from the
+    // shared Global\ semaphore, so:
+    // - any single Cargo build runs at most T + 1 = 3 concurrent compile jobs
+    // - two concurrent Cargo builds combined run at most T + 2 = 4 concurrent compile jobs
+    const TOKENS: usize = 2;
+    const MAX_PER_CARGO: usize = TOKENS + 1;
+    const MAX_TWO_CARGOS: usize = TOKENS + 2;
+    const LEAVES: usize = 8;
+
+    let ns = format!("wc-dev-test-{}-jobserver", std::process::id());
+    let base = std::env::temp_dir().join(format!("wc-dev-jobserver-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
-    let log = base.join("events.log");
-    let exe = env!("CARGO_BIN_EXE_wc-dev");
+    let ws = base.join("ws");
+    let inv_dir = base.join("invocations");
+    let ctrl_inv_dir = base.join("control_invocations");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&inv_dir).unwrap();
+    fs::create_dir_all(&ctrl_inv_dir).unwrap();
 
-    let make_crate = |name: &str| {
-        let dir = base.join(name);
-        fs::create_dir_all(dir.join("src")).unwrap();
+    // Build an 8-leaf synthetic workspace with enough real typechecking work per crate that
+    // concurrent builds overlap naturally without artificial sleeps.
+    let mut members = Vec::new();
+    let mut deps = Vec::new();
+    for i in 0..LEAVES {
+        let name = format!("leaf_{i}");
+        let cdir = ws.join(&name);
+        fs::create_dir_all(cdir.join("src")).unwrap();
         fs::write(
-            dir.join("Cargo.toml"),
+            cdir.join("Cargo.toml"),
             format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
         )
         .unwrap();
-        fs::write(
-            dir.join("build.rs"),
-            format!(
-                r##"use std::{{env, fs::{{self, OpenOptions}}, io::Write, path::Path, thread, time::{{Duration, Instant, SystemTime, UNIX_EPOCH}}}};
-fn now_ns() -> u128 {{ SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() }}
-fn main() {{
-    println!("cargo:rerun-if-env-changed=PROBE_RUN");
-    let log = Path::new(r#"{}"#);
-    let mut f = OpenOptions::new().create(true).append(true).open(log).unwrap();
-    writeln!(f, "enter:{name}:{{}}", now_ns()).unwrap();
-    drop(f);
-    if let Ok(entered) = env::var("PROBE_ENTERED_FILE") {{
-        fs::write(&entered, "1").unwrap();
-    }}
-    if let Ok(wait_file) = env::var("PROBE_WAIT_FILE") {{
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !Path::new(&wait_file).exists() {{
-            assert!(Instant::now() < deadline, "timed out waiting for release file {{wait_file}}");
-            thread::sleep(Duration::from_millis(25));
-        }}
-    }}
-    let mut f = OpenOptions::new().create(true).append(true).open(log).unwrap();
-    writeln!(f, "leave:{name}:{{}}", now_ns()).unwrap();
-}}
-"##,
-                log.display()
-            ),
-        )
-        .unwrap();
-        fs::write(
-            dir.join("src/main.rs"),
-            r#"use std::process::Command;
-fn main() {
-    let exe = std::env::var("PROBE_WC_DEV").unwrap();
-    let q = Command::new(&exe)
-        .args(["queue", "--", "python", "-I", "-c", "print('bad')"])
-        .output()
-        .unwrap();
-    assert!(!q.status.success(), "queue from cargo must fail: {q:?}");
-    let q_err = String::from_utf8_lossy(&q.stderr);
-    assert!(q_err.contains("holding the Cargo slot would deadlock"), "unexpected queue stderr: {q_err}");
+        let mut body = String::new();
+        for j in 0..600 {
+            use std::fmt::Write;
+            writeln!(
+                body,
+                "pub fn f_{j}(x: u64) -> u64 {{ x.wrapping_mul({}).wrapping_add({}) }}",
+                j + 3,
+                i + 1
+            )
+            .unwrap();
+        }
+        fs::write(cdir.join("src/lib.rs"), body).unwrap();
+        members.push(format!("\"{name}\""));
+        deps.push(format!("{name} = {{ path = \"../{name}\" }}"));
+    }
+    let top = ws.join("top");
+    fs::create_dir_all(top.join("src")).unwrap();
+    fs::write(
+        top.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n{}\n",
+            deps.join("\n")
+        ),
+    )
+    .unwrap();
+    let calls = (0..LEAVES)
+        .map(|i| format!("leaf_{i}::f_0(1)"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    fs::write(top.join("src/lib.rs"), format!("pub fn all() -> u64 {{ {calls} }}\n")).unwrap();
+    members.push("\"top\"".into());
+    fs::write(
+        ws.join("Cargo.toml"),
+        format!("[workspace]\nresolver = \"2\"\nmembers = [{}]\n", members.join(", ")),
+    )
+    .unwrap();
 
-    let c = Command::new(&exe).args(["cargo", "--version"]).output().unwrap();
-    assert!(!c.status.success(), "nested cargo must fail: {c:?}");
-    let c_err = String::from_utf8_lossy(&c.stderr);
-    assert!(c_err.contains("already inside a Cargo invocation"), "unexpected cargo stderr: {c_err}");
-    println!("deadlock-guards-ok");
+    // Compile a small RUSTC_WRAPPER binary that records exact [enter_ns, leave_ns] intervals
+    // for every real crate compilation (skipping Cargo's --print / -vV / ___ probes).
+    let wrapper_src = base.join("probe_rustc.rs");
+    let wrapper_exe = base.join("probe_rustc.exe");
+    fs::write(
+        &wrapper_src,
+        r#"use std::{env, fs, path::PathBuf, process::Command, time::{SystemTime, UNIX_EPOCH}};
+fn now_ns() -> u128 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() }
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let rustc = &args[0];
+    let rest = &args[1..];
+    let is_probe = rest.iter().any(|a| a == "-vV" || a == "--version" || a.starts_with("--print"));
+    let crate_name = rest
+        .windows(2)
+        .find_map(|w| (w[0] == "--crate-name").then(|| w[1].as_str()));
+    let record = !is_probe && crate_name.is_some_and(|c| c != "___");
+    let enter = if record { now_ns() } else { 0 };
+    let status = Command::new(rustc).args(rest).status().expect("run rustc");
+    if record {
+        let leave = now_ns();
+        let dir = PathBuf::from(env::var("PROBE_LOG_DIR").unwrap());
+        let build = env::var("PROBE_BUILD_ID").unwrap();
+        let cname = crate_name.unwrap();
+        let out = dir.join(format!("{build}_{cname}_{}.txt", std::process::id()));
+        fs::write(out, format!("{build} {cname} {enter} {leave}\n")).unwrap();
+    }
+    std::process::exit(status.code().unwrap_or(1));
 }
 "#,
-        )
+    )
+    .unwrap();
+    let compiled = Command::new("rustc")
+        .args([
+            "--edition",
+            "2021",
+            "-O",
+            wrapper_src.to_str().unwrap(),
+            "-o",
+            wrapper_exe.to_str().unwrap(),
+        ])
+        .output()
         .unwrap();
-        dir
-    };
+    assert!(compiled.status.success(), "compile probe_rustc: {compiled:?}");
 
-    let dir_a = make_crate("crate_a");
-    let dir_b = make_crate("crate_b");
-    let entered_a = base.join("entered_a");
-    let entered_b = base.join("entered_b");
-    let release_a = base.join("release_a");
-
-    let wait_for_file = |path: &Path| {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !path.exists() {
-            assert!(Instant::now() < deadline, "timed out waiting for {}", path.display());
-            std::thread::sleep(Duration::from_millis(25));
+    let analyze = |dir: &Path| -> (usize, usize, usize, bool, usize) {
+        let mut events: Vec<(u128, i32, String)> = Vec::new();
+        let mut count = 0usize;
+        for entry in fs::read_dir(dir).unwrap() {
+            let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+            let mut parts = text.split_whitespace();
+            let build = parts.next().unwrap().to_owned();
+            let _crate = parts.next().unwrap();
+            let enter: u128 = parts.next().unwrap().parse().unwrap();
+            let leave: u128 = parts.next().unwrap().parse().unwrap();
+            assert!(enter <= leave, "invalid interval {enter}..{leave}");
+            events.push((enter, 1, build.clone()));
+            events.push((leave, -1, build));
+            count += 1;
         }
+        // Process leaves (-1) before enters (+1) at identical timestamps.
+        events.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut cur_total = 0i32;
+        let mut cur_cmd = 0i32;
+        let mut cur_py = 0i32;
+        let mut max_total = 0usize;
+        let mut max_cmd = 0usize;
+        let mut max_py = 0usize;
+        let mut overlapped = false;
+        for (_, delta, build) in events {
+            cur_total += delta;
+            if build == "cmd" {
+                cur_cmd += delta;
+            } else if build == "py" {
+                cur_py += delta;
+            }
+            max_total = max_total.max(cur_total as usize);
+            max_cmd = max_cmd.max(cur_cmd as usize);
+            max_py = max_py.max(cur_py as usize);
+            if cur_cmd > 0 && cur_py > 0 {
+                overlapped = true;
+            }
+        }
+        (max_total, max_cmd, max_py, overlapped, count)
     };
-    let assert_non_overlapping = |log_path: &Path| {
-        let text = fs::read_to_string(log_path).unwrap();
-        let rows: Vec<(&str, &str, u128)> = text
-            .lines()
-            .map(|line| {
-                let mut parts = line.split(':');
-                (
-                    parts.next().unwrap(),
-                    parts.next().unwrap(),
-                    parts.next().unwrap().parse::<u128>().unwrap(),
-                )
-            })
-            .collect();
-        assert_eq!(rows.len(), 4, "expected 4 enter/leave events: {text:?}");
-        assert_eq!(
-            rows.iter().map(|(ev, id, _)| (*ev, *id)).collect::<Vec<_>>(),
-            vec![("enter", "crate_a"), ("leave", "crate_a"), ("enter", "crate_b"), ("leave", "crate_b")],
-            "Cargo builds overlapped: {text:?}"
-        );
-        assert!(rows[1].2 <= rows[2].2, "leave_a ({}) > enter_b ({})", rows[1].2, rows[2].2);
-    };
 
-    // 1. Two queued `wc-dev cargo` builds on separate crates never overlap, while a queued Python job runs alongside.
-    let a = queue_cmd(&ns)
-        .env("RUSTC_WRAPPER", "")
-        .env_remove("CARGO_TARGET_DIR")
-        .env("PROBE_RUN", "queued-pair")
-        .env("PROBE_ENTERED_FILE", &entered_a)
-        .env("PROBE_WAIT_FILE", &release_a)
-        .args(["queue", "--cwd", dir_a.to_str().unwrap(), "--", exe, "cargo", "check", "--offline"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    wait_for_file(&entered_a);
+    let manifest = top.join("Cargo.toml");
+    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver");
 
-    let mut b = queue_cmd(&ns)
-        .env("RUSTC_WRAPPER", "")
-        .env_remove("CARGO_TARGET_DIR")
-        .env("PROBE_RUN", "queued-pair")
-        .env("PROBE_ENTERED_FILE", &entered_b)
-        .args(["queue", "--cwd", dir_b.to_str().unwrap(), "--", exe, "cargo", "check", "--offline"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-
-    // Python job does not take the Cargo slot and completes immediately while A holds Cargo and B waits on Cargo.
-    let py = queue_cmd(&ns)
-        .args(["queue", "--", "python", "-I", "-c", "print('py-alongside-cargo')"])
+    // 1. Positive control (no jobserver, -j 6): proves the 8-leaf workspace exceeds the 4-job bound
+    //    when unconstrained by wc-dev's jobserver.
+    let ctrl_target = base.join("target_ctrl");
+    let ctrl = Command::new("cargo")
+        .env("RUSTC_WRAPPER", &wrapper_exe)
+        .env("PROBE_LOG_DIR", &ctrl_inv_dir)
+        .env("PROBE_BUILD_ID", "ctrl")
+        .env("CARGO_TARGET_DIR", &ctrl_target)
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MAKEFLAGS")
+        .env_remove("MFLAGS")
+        .env_remove("CARGO_BUILD_JOBS")
+        .args(["check", "--manifest-path", manifest.to_str().unwrap(), "--offline", "-j", "6"])
         .output()
         .unwrap();
-    assert!(py.status.success(), "{py:?}");
-    assert_eq!(String::from_utf8(py.stdout).unwrap().trim(), "py-alongside-cargo");
-
-    assert!(!entered_b.exists(), "queued cargo B entered build.rs while queued cargo A still held Cargo slot");
-    assert!(b.try_wait().unwrap().is_none(), "queued cargo B exited while A still held Cargo slot");
-
-    fs::write(&release_a, "go").unwrap();
-    let a_out = a.wait_with_output().unwrap();
-    let b_out = b.wait_with_output().unwrap();
-    assert!(a_out.status.success(), "cargo A failed: {a_out:?}");
-    assert!(b_out.status.success(), "cargo B failed: {b_out:?}");
-    assert_non_overlapping(&log);
-
-    // 2. Direct (unqueued) `wc-dev cargo` and queued `wc-dev cargo` share the same Cargo slot and never overlap.
-    for path in [&log, &entered_a, &entered_b, &release_a] {
-        let _ = fs::remove_file(path);
-    }
-    let a = queue_cmd(&ns)
-        .current_dir(&dir_a)
-        .env("RUSTC_WRAPPER", "")
-        .env_remove("CARGO_TARGET_DIR")
-        .env("PROBE_RUN", "direct-vs-queued")
-        .env("PROBE_ENTERED_FILE", &entered_a)
-        .env("PROBE_WAIT_FILE", &release_a)
-        .args(["cargo", "check", "--offline"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    wait_for_file(&entered_a);
-
-    let mut b = queue_cmd(&ns)
-        .env("RUSTC_WRAPPER", "")
-        .env_remove("CARGO_TARGET_DIR")
-        .env("PROBE_RUN", "direct-vs-queued")
-        .env("PROBE_ENTERED_FILE", &entered_b)
-        .args(["queue", "--cwd", dir_b.to_str().unwrap(), "--", exe, "cargo", "check", "--offline"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    std::thread::sleep(Duration::from_millis(250));
-    assert!(!entered_b.exists(), "queued cargo B entered while direct cargo A held Cargo slot");
-    assert!(b.try_wait().unwrap().is_none());
-
-    fs::write(&release_a, "go").unwrap();
-    let a_out = a.wait_with_output().unwrap();
-    let b_out = b.wait_with_output().unwrap();
-    assert!(a_out.status.success(), "direct cargo A failed: {a_out:?}");
-    assert!(b_out.status.success(), "queued cargo B failed: {b_out:?}");
-    assert_non_overlapping(&log);
-
-    // 3. Deadlock freedom: while all 5 queue slots are occupied, a process holding the Cargo slot refuses
-    //    `wc-dev queue` (and nested `wc-dev cargo`) immediately without waiting for any queue slot.
-    let hold = "import sys; print('enter', flush=True); sys.stdin.readline()";
-    let mut holders: Vec<Child> = (0..5)
-        .map(|_| {
-            let mut child = queue_cmd(&ns)
-                .args(["queue", "--", "python", "-I", "-c", hold])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            let mut out = BufReader::new(child.stdout.take().unwrap());
-            let mut line = String::new();
-            out.read_line(&mut line).unwrap();
-            assert_eq!(line.trim(), "enter");
-            child
-        })
-        .collect();
-
-    let guard_check = queue_cmd(&ns)
-        .current_dir(&dir_a)
-        .env("RUSTC_WRAPPER", "")
-        .env_remove("CARGO_TARGET_DIR")
-        .env("PROBE_RUN", "deadlock-check")
-        .env("PROBE_WC_DEV", exe)
-        .args(["cargo", "run", "--offline"])
-        .output()
-        .unwrap();
-    assert!(guard_check.status.success(), "{guard_check:?}");
+    assert!(ctrl.status.success(), "control cargo failed: {ctrl:?}");
+    let (ctrl_max, _, _, _, ctrl_count) = analyze(&ctrl_inv_dir);
+    assert_eq!(ctrl_count, LEAVES + 1);
     assert!(
-        String::from_utf8(guard_check.stdout).unwrap().contains("deadlock-guards-ok"),
-        "expected deadlock-guards-ok in stdout"
+        ctrl_max > MAX_TWO_CARGOS,
+        "expected unconstrained control to exceed {MAX_TWO_CARGOS} concurrent compiles, got {ctrl_max}"
     );
 
-    for mut holder in holders.drain(..) {
-        writeln!(holder.stdin.take().unwrap(), "go").unwrap();
-        assert!(holder.wait().unwrap().success());
-    }
+    // 2. Launch two concurrent Cargo builds under wc-dev:
+    //    - Build A via a `.cmd` script under `wc-dev run` (passing `-j 6` to prove jobserver still wins)
+    //    - Build B via `python` under `wc-dev queue` (no `-j`)
+    let target_cmd = base.join("target_cmd");
+    let target_py = base.join("target_py");
+    let build_cmd = base.join("run_build.cmd");
+    fs::write(
+        &build_cmd,
+        format!(
+            "@echo off\r\n\
+             if not \"%CARGO_MAKEFLAGS%\"==\"{expected_makeflags}\" exit /b 91\r\n\
+             cargo check --manifest-path \"{}\" --offline -j 6\r\n",
+            manifest.display()
+        ),
+    )
+    .unwrap();
+    let build_py = base.join("run_build.py");
+    fs::write(
+        &build_py,
+        format!(
+            "import os, subprocess, sys\n\
+             assert os.environ['CARGO_MAKEFLAGS'] == {expected_makeflags:?}, os.environ.get('CARGO_MAKEFLAGS')\n\
+             r = subprocess.run(['cargo', 'check', '--manifest-path', r'{}', '--offline'])\n\
+             sys.exit(r.returncode)\n",
+            manifest.display()
+        ),
+    )
+    .unwrap();
+
+    let a = queue_cmd(&ns)
+        .env("RUSTC_WRAPPER", &wrapper_exe)
+        .env("PROBE_LOG_DIR", &inv_dir)
+        .env("PROBE_BUILD_ID", "cmd")
+        .env("CARGO_TARGET_DIR", &target_cmd)
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MAKEFLAGS")
+        .env_remove("CARGO_BUILD_JOBS")
+        .args(["run", "--", "cmd", "/c", build_cmd.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let b = queue_cmd(&ns)
+        .env("RUSTC_WRAPPER", &wrapper_exe)
+        .env("PROBE_LOG_DIR", &inv_dir)
+        .env("PROBE_BUILD_ID", "py")
+        .env("CARGO_TARGET_DIR", &target_py)
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MAKEFLAGS")
+        .env_remove("CARGO_BUILD_JOBS")
+        .args(["queue", "--", "python", "-I", build_py.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let a_out = a.wait_with_output().unwrap();
+    let b_out = b.wait_with_output().unwrap();
+    assert!(a_out.status.success(), ".cmd build under wc-dev run failed: {a_out:?}");
+    assert!(b_out.status.success(), "python build under wc-dev queue failed: {b_out:?}");
+    assert!(
+        String::from_utf8_lossy(&a_out.stderr).contains("ignoring the `-j` parameter"),
+        "expected Cargo to warn that -j was ignored in favor of the external jobserver: {:?}",
+        String::from_utf8_lossy(&a_out.stderr)
+    );
+
+    let (max_total, max_cmd, max_py, overlapped, total_compiles) = analyze(&inv_dir);
+    assert_eq!(total_compiles, 2 * (LEAVES + 1));
+    assert!(overlapped, "expected .cmd and python Cargo builds to overlap in time");
+    assert!(
+        max_total <= MAX_TWO_CARGOS,
+        "concurrent compiles ({max_total}) exceeded exact bound T+2={MAX_TWO_CARGOS} (cmd={max_cmd}, py={max_py})"
+    );
+    assert!(
+        max_cmd <= MAX_PER_CARGO,
+        ".cmd build compiles ({max_cmd}) exceeded exact bound T+1={MAX_PER_CARGO}"
+    );
+    assert!(
+        max_py <= MAX_PER_CARGO,
+        "python build compiles ({max_py}) exceeded exact bound T+1={MAX_PER_CARGO}"
+    );
 
     fs::remove_dir_all(&base).unwrap();
 }
@@ -784,7 +799,7 @@ fn queue_refuses_nested_queue_before_waiting() {
 }
 
 #[test]
-fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
+fn queue_cargo_vs_wc_dev_cargo_compile_cache_and_passthrough() {
     let ns = format!("wc-dev-test-{}-cargo-cache", std::process::id());
     let dir = std::env::temp_dir().join(format!("wc-dev-cargo-cache-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -797,29 +812,27 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
     .unwrap();
     fs::write(
         dir.join(".cargo/config.toml"),
-        "[alias]\nbx = \"build\"\nb8 = \"build -j 8\"\n",
+        "[alias]\nbx = \"check\"\nb8 = \"check -j 8\"\n",
     )
     .unwrap();
     fs::write(
         dir.join("src/main.rs"),
-        "fn main() { println!(\"{:?}\", std::env::args().skip(1).collect::<Vec<_>>()); }\n\
-         #[test] fn t() { println!(\"PROBE_TEST_RAN\"); }\n",
+        "fn main() { println!(\"{:?}\", std::env::args().skip(1).collect::<Vec<_>>()); }\n",
     )
     .unwrap();
-    let jobs_log = dir.join("jobs.log");
+    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver");
     fs::write(
         dir.join("build.rs"),
         format!(
-            "use std::{{env, fs::OpenOptions, io::Write}};\n\
-             fn main() {{\n\
+            "fn main() {{\n\
                  println!(\"cargo:rerun-if-env-changed=PROBE_RUN\");\n\
-                 let run = env::var(\"PROBE_RUN\").unwrap();\n\
-                 let jobs = env::var(\"NUM_JOBS\").unwrap();\n\
-                 let mut f = OpenOptions::new().create(true).append(true).open(r#\"{}\"#).unwrap();\n\
-                 writeln!(f, \"{{run}}:{{jobs}}\").unwrap();\n\
-                 assert_eq!(jobs, \"2\", \"expected NUM_JOBS=2 for {{run}}\");\n\
-             }}\n",
-            jobs_log.display()
+                 let flags = std::env::var(\"CARGO_MAKEFLAGS\").unwrap();\n\
+                 assert!(\n\
+                     flags.split_whitespace().any(|t| t == {expected_makeflags:?}),\n\
+                     \"expected {{}} in CARGO_MAKEFLAGS={{flags:?}}\",\n\
+                     {expected_makeflags:?}\n\
+                 );\n\
+             }}\n"
         ),
     )
     .unwrap();
@@ -839,7 +852,6 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
         queue_cmd(&ns)
             .env("PATH", &new_path)
             .env("SYSTEMDRIVE", "Z:")
-            .env("CARGO_BUILD_JOBS", "8")
             .env("PROBE_RUN", run_id)
             .env_remove("RUSTC_WRAPPER")
             .env_remove("SCCACHE_DIR")
@@ -850,166 +862,60 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
             .unwrap()
     };
 
-    // Plain `wc-dev queue -- cargo` always inserts -j 2 after known build subcommands
-    // (overriding hostile --config build.jobs=1/8 and hostile CARGO_BUILD_JOBS=8)
-    // without enabling sccache or altering program/test arguments.
-    let mut cases: Vec<(&str, Vec<&str>, Option<&str>)> = vec![
-        ("check-post-1", vec!["cargo", "check", "--offline", "--config", "build.jobs=1"], None),
-        ("check-post-8", vec!["cargo", "check", "--offline", "--config", "build.jobs=8"], None),
-        ("check-pre-1", vec!["cargo", "--config", "build.jobs=1", "check", "--offline"], None),
-        ("check-pre-8", vec!["cargo", "--config", "build.jobs=8", "check", "--offline"], None),
-        (
-            "run-bare",
-            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "hello"],
-            Some(r#"["hello"]"#),
-        ),
-        (
-            "run-sep",
-            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "--", "hello"],
-            Some(r#"["hello"]"#),
-        ),
-        (
-            "r-prog-j",
-            vec!["cargo", "--config", "build.jobs=8", "r", "--offline", "hi", "-j", "8"],
-            Some(r#"["hi", "-j", "8"]"#),
-        ),
-        (
-            "run-bin-prog-jobs",
-            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "--bin", "x", "hi", "--jobs", "8"],
-            Some(r#"["hi", "--jobs", "8"]"#),
-        ),
-        (
-            "run-pkg-bin-prog-j",
-            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "-p", "probe", "--bin", "x", "hello", "-j", "8"],
-            Some(r#"["hello", "-j", "8"]"#),
-        ),
-        (
-            "run-bin-sep-j",
-            vec!["cargo", "--config", "build.jobs=8", "run", "--offline", "--bin", "x", "--", "-j", "8"],
-            Some(r#"["-j", "8"]"#),
-        ),
-        (
-            "test-nocapture",
-            vec!["cargo", "--config", "build.jobs=8", "test", "--offline", "--", "--nocapture"],
-            Some("PROBE_TEST_RAN"),
-        ),
-        (
-            "t-nocapture",
-            vec!["cargo", "--config", "build.jobs=8", "t", "--offline", "--", "--nocapture"],
-            Some("PROBE_TEST_RAN"),
-        ),
-        (
-            "test-bin-filter",
-            vec!["cargo", "--config", "build.jobs=8", "test", "--offline", "--bin", "x", "t", "--", "--nocapture"],
-            Some("PROBE_TEST_RAN"),
-        ),
-        (
-            "pre-config-build",
-            vec!["cargo", "--config", "build.jobs=1", "build", "--offline"],
-            None,
-        ),
-        (
-            "stable-toolchain",
-            vec!["cargo", "+stable", "--config", "build.jobs=8", "build", "--offline"],
-            None,
-        ),
-    ];
-    if Command::new("cargo")
-        .args(["+nightly", "--version"])
-        .output()
-        .is_ok_and(|o| o.status.success())
-    {
-        cases.push((
-            "nightly-build",
-            vec!["cargo", "+nightly", "--config", "build.jobs=8", "build", "--offline"],
-            None,
-        ));
-        cases.push((
-            "nightly-z-c-run",
-            vec![
-                "cargo",
-                "+nightly",
-                "-Zunstable-options",
-                "-C",
-                ".",
-                "--config",
-                "build.jobs=8",
-                "run",
-                "--offline",
-                "hi",
-            ],
-            Some(r#"["hi"]"#),
-        ));
-    }
-
-    let mut expected_jobs = Vec::new();
-    for (run_id, cargo_args, expected_stdout) in &cases {
-        let plain = run_queued(run_id, cargo_args);
-        assert!(plain.status.success(), "{run_id}: {plain:?}");
-        if let Some(expected) = expected_stdout {
-            let stdout = String::from_utf8(plain.stdout).unwrap();
-            assert!(stdout.contains(expected), "{run_id}: expected {expected:?} in {stdout:?}");
-        }
+    // Plain `wc-dev queue -- cargo` passes CARGO_MAKEFLAGS without enabling sccache, and passes
+    // through Cargo aliases, user `-j`, and program arguments untouched.
+    for (run_id, args, expect_j_warn) in [
+        ("plain-check", &["cargo", "check", "--offline"][..], false),
+        ("plain-j2", &["cargo", "check", "--offline", "-j", "2"], true),
+        ("alias-bx", &["cargo", "bx", "--offline"], false),
+        ("alias-b8", &["cargo", "b8", "--offline"], true),
+    ] {
+        let out = run_queued(run_id, args);
+        assert!(out.status.success(), "{run_id}: {out:?}");
         assert!(!log.exists(), "plain `queue -- cargo` ({run_id}) must not enable sccache");
-        expected_jobs.push(format!("{run_id}:2"));
-    }
-
-    // Any user `-j`/`--jobs` (including `-j 2` and `-vj2`) is refused by Cargo as a duplicate.
-    for (run_id, cargo_args) in [
-        ("dup-j1", &["cargo", "check", "--offline", "-j", "1"][..]),
-        ("dup-j2", &["cargo", "check", "--offline", "-j", "2"]),
-        ("dup-j8", &["cargo", "check", "--offline", "-j", "8"]),
-        ("dup-vj2", &["cargo", "check", "--offline", "-vj2"]),
-        ("dup-vj8", &["cargo", "check", "--offline", "-vj8"]),
-        ("dup-run-j2", &["cargo", "run", "--offline", "-j", "2", "hello"]),
-    ] {
-        let out = run_queued(run_id, cargo_args);
-        assert!(!out.status.success(), "{run_id}: {out:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("cannot be used multiple times"), "{run_id}: {stderr}");
+        assert_eq!(
+            stderr.contains("ignoring the `-j` parameter"),
+            expect_j_warn,
+            "{run_id}: unexpected stderr: {stderr}"
+        );
     }
 
-    // Top-level `-vj2` before a subcommand is rejected by Cargo (not a top-level option).
-    let bad_top = run_queued("bad-top", &["cargo", "-vj2", "check", "--offline"]);
-    assert!(!bad_top.status.success(), "{bad_top:?}");
-    assert!(
-        !String::from_utf8_lossy(&bad_top.stderr).contains("known subcommands:"),
-        "expected Cargo itself to reject -vj2: {bad_top:?}"
-    );
-
-    // Aliases (`bx`, `b8`), unknown subcommands, and `-Zscript` fail closed in wc-dev before Cargo runs.
-    for (run_id, cargo_args) in [
-        ("alias-bx", &["cargo", "--config", "build.jobs=8", "bx", "--offline"][..]),
-        ("alias-b8", &["cargo", "b8", "--offline"]),
-        ("unknown-sub", &["cargo", "bogus"]),
-        ("z-script", &["cargo", "-Zscript", "build"]),
-    ] {
-        let out = run_queued(run_id, cargo_args);
-        assert!(!out.status.success(), "{run_id}: {out:?}");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("known subcommands:"), "{run_id}: {stderr}");
-        assert!(stderr.contains("build"), "{run_id}: {stderr}");
-    }
-
-    // `wc-dev queue -- wc-dev cargo` enables sccache as RUSTC_WRAPPER with SCCACHE_DIR on a non-system drive
-    // and enforces -j 2 even when --config precedes the subcommand and CARGO_BUILD_JOBS=8 is set.
-    let wrapped = run_queued(
-        "wrapped",
-        &[exe, "cargo", "--config", "build.jobs=1", "check", "--offline"],
-    );
+    // `wc-dev queue -- wc-dev cargo` enables sccache as RUSTC_WRAPPER with SCCACHE_DIR on a
+    // non-system drive and still passes through user flags and CARGO_MAKEFLAGS.
+    let wrapped = run_queued("wrapped", &[exe, "cargo", "check", "--offline", "-j", "2"]);
     assert!(wrapped.status.success(), "{wrapped:?}");
-    expected_jobs.push("wrapped:2".into());
+    assert!(
+        String::from_utf8_lossy(&wrapped.stderr).contains("ignoring the `-j` parameter"),
+        "expected jobserver -j warning: {:?}",
+        String::from_utf8_lossy(&wrapped.stderr)
+    );
     let logged = fs::read_to_string(&log).expect("`queue -- wc-dev cargo` should invoke sccache");
     assert!(
         logged.lines().any(|l| l.ends_with(r":\wc-sccache")),
         "unexpected SCCACHE_DIR log: {logged:?}"
     );
-    let recorded_jobs: Vec<String> = fs::read_to_string(&jobs_log)
-        .unwrap()
-        .lines()
-        .map(String::from)
-        .collect();
-    assert_eq!(recorded_jobs, expected_jobs);
+
+    // Direct `wc-dev cargo` also exports CARGO_MAKEFLAGS and runs under the shared jobserver.
+    let direct = queue_cmd(&ns)
+        .current_dir(&dir)
+        .env("PROBE_RUN", "direct-cargo")
+        .env("RUSTC_WRAPPER", "")
+        .env_remove("CARGO_TARGET_DIR")
+        .args(["cargo", "check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(direct.status.success(), "direct `wc-dev cargo`: {direct:?}");
+
+    // Direct `wc-dev run` and `wc-dev queue` also export CARGO_MAKEFLAGS to arbitrary children.
+    let py_check = format!("import os; assert os.environ['CARGO_MAKEFLAGS'] == {expected_makeflags:?}");
+    for args in [
+        &["run", "--", "python", "-I", "-c", &py_check][..],
+        &["queue", "--", "python", "-I", "-c", &py_check],
+    ] {
+        let out = queue_cmd(&ns).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
 
     fs::remove_dir_all(&dir).unwrap();
 }
