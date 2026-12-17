@@ -2318,10 +2318,19 @@ def test_zone_page_without_claims():
         assert(load and load.words == "Checking map coverage", "pending claims shown via existing loading state")
         assert(z.map and z.map.loading and z.map.loading.words == "Checking map coverage")
         assert(z.hasLive, "zone page remains live while claims arrive")
-        local function holds(previous, current)
-            for i, row in ipairs(previous.items) do
-                assert(current.items[i] and current.items[i].key == row.key,
-                    ("zone row %s lost position %d to %s"):format(row.key, i, current.items[i] and current.items[i].key or "nothing"))
+        -- The rows shown stay, in their order: what arrives goes after them or under its heading
+        -- (the player, 2026-12-09), so a group's new rows may push the groups below it down.
+        -- Settled, the order is taken once and right (orderRows; test_compendium_models'
+        -- zone_rows_settle holds it to a fresh list), so then only that no row shown went is held.
+        local function holds(previous, current, settled)
+            local at = {}
+            for i, row in ipairs(current.items) do at[row.key] = i end
+            local last = 0
+            for _, row in ipairs(previous.items) do
+                local i = at[row.key]
+                assert(i, ("zone row %s went"):format(row.key))
+                assert(settled or i > last, ("zone row %s moved above a row shown before it"):format(row.key))
+                last = i
             end
         end
         holds(z0, z)
@@ -2344,7 +2353,7 @@ def test_zone_page_without_claims():
         assert(zDone and not zDone.waiting and not zDone.hasLive, "zone settles completely once claims finish")
         assert(not hasLoading(zDone.lines) and not (zDone.map and zDone.map.loading), "loading state clears once claims arrive")
         assert(#zDone.items >= countBefore and #zDone.items > 0, ("arriving claims must preserve/fill the zone page (%d -> %d)"):format(countBefore, #zDone.items))
-        holds(z, zDone)
+        holds(z, zDone, true)
         return "ok"
     """)
     assert out == "ok", f"unexpected zone test result: {out}"

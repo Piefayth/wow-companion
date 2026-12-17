@@ -91,7 +91,6 @@ assert(t.height==last.bottom and not t.paper.clips)
 LIVE = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
-debugprofilestop = debugprofilestop or CPU_MS
 t:Add({who="you", text="what is in my bags", job=1})
 local live = t:AddLive("Claude", "0s  reading")
 local below = t.height
@@ -134,7 +133,6 @@ WC.Companion.window = function() return window end
 WC.Companion.built = function() return window end
 WC.Companion.compacting = function() return false end
 WC.Companion.engineLabel = function() return "Claude" end
-debugprofilestop = debugprofilestop or CPU_MS
 HEARD = true
 WC.Jobs.Apply({kind="progress",slot="",job=99,state="hearing"})
 WC.Jobs.Refresh()
