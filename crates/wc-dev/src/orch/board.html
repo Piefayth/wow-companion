@@ -471,9 +471,7 @@ function metricsHtml(m, title, meta) {
     html += `<h5>Failed more than once</h5>${m.repeat_failures.map(f => `<div class="repeat">${esc(f)}</div>`).join('')}`;
   }
   if (m.uncached_suites && m.uncached_suites.length) {
-    html += `<h5>Verify suites that missed the cache</h5><div class="rels">${m.uncached_suites.map(u => u.suite
-      ? `<span class="rel-chip">${esc(u.suite)}${u.count > 1 ? ` ×${u.count}` : ''}</span>`
-      : `<span class="rel-chip">${esc(u)}</span>`).join('')}</div>`;
+    html += `<h5>Verify suites that missed the cache</h5><div class="rels">${m.uncached_suites.map(u => `<span class="rel-chip">${esc(u.suite)}${u.count > 1 ? ` ×${u.count}` : ''}</span>`).join('')}</div>`;
   }
   return html + '</div>';
 }
