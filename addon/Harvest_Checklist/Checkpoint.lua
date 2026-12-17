@@ -104,13 +104,22 @@ function K.Encode(name,key,value,seq,line,pause)
 end
 -- A caller that knows these exact bytes are intact at this address skips the hash.
 -- The body is hashed in its parts, the same sum as Encode's, without copying it whole.
-function K.Decode(name,key,blob,pause,intact)
+-- Kept free of an outer pcall so the yielding checkpoint writer can pause inside Digest.
+local function tryDecode(name,key,blob,pause,intact)
+	if type(blob)~="string" then return nil,"damaged "..name.." block" end
 	local digest,seq,line,data = blob:match("^(%d+):(%d+):(%d+):(.+)$")
-	assert(intact or tonumber(digest)==Src.Digest(data,Src.Digest(seq..":"..line..":",Src.Digest(name..":"..key..":")),pause),
-		"damaged "..name.." block")
-	local value,bytes = R.Unpack(data)
-	assert(value~=nil,"missing "..name.." block")
+	if not digest then return nil,"damaged "..name.." block" end
+	if not intact and tonumber(digest)~=Src.Digest(data,Src.Digest(seq..":"..line..":",Src.Digest(name..":"..key..":")),pause) then
+		return nil,"damaged "..name.." block"
+	end
+	local ok,value,bytes = pcall(R.Unpack,data)
+	if not ok or value==nil then return nil,"missing "..name.." block" end
 	return value,bytes,tonumber(seq),tonumber(line)
+end
+function K.Decode(name,key,blob,pause,intact)
+	local value,bytes,seq,line = tryDecode(name,key,blob,pause,intact)
+	assert(value~=nil,bytes)
+	return value,bytes,seq,line
 end
 
 local function copy(v)
@@ -183,10 +192,10 @@ local function retainShard(d,b,bucket,bytes,per)
 	trim(c)
 end
 -- A damaged or misplaced block rejects the whole transaction.
-local function decodeBlock(d,key)
+local function decodeBlock(d,key,pause,limit)
 	local tx,blob,known = d.tx,d.blocks[key],verified(d)
-	local ok,value,bytes,seq,line = pcall(K.Decode,d.name,key,blob,nil,known[key]==blob)
-	if not ok or d.shards and type(value)~="table" or not seq or seq>tx.cut or not line or line<1 then
+	local value,bytes,seq,line = tryDecode(d.name,key,blob,pause,known[key]==blob)
+	if value==nil or d.shards and type(value)~="table" or not seq or seq>(limit or tx.cut) or not line or line<1 then
 		tx.rejected = true
 		tx.reject(d.name)
 		return
@@ -409,9 +418,11 @@ function K.Freeze(tx,source,cut,install,scope)
 	return function(pause,stats)
 		local out = {format=K.FORMAT,build=R.Build(),install=install,generation=head.generation,
 			cut=cut,root=head.root,blocks={}}
+		local priorCut = tx.cut
 		tx.cut = cut
 		stats.done = 0
 		for name,d in pairs(dirs) do
+			if tx.rejected then return end
 			local old,new = d.blocks,d.blocks
 			local count,known = d.count,verified(d)
 			if d.shards then
@@ -429,8 +440,12 @@ function K.Freeze(tx,source,cut,install,scope)
 				table.sort(order)
 				for _,b in ipairs(order) do
 					pause()
+					if tx.rejected then return end
 					local prior,pbytes = {},0
-					if old[b] then prior,pbytes=K.Decode(name,b,old[b],pause,known[b]==old[b]) end
+					if old[b] then
+						prior,pbytes = decodeBlock(d,b,pause,priorCut)
+						if not prior then return end
+					end
 					local changed,maxSeq,maxLine = false,0,1
 					local list = byShard[b]
 					for _,entry in ipairs(list) do
@@ -475,12 +490,16 @@ function K.Freeze(tx,source,cut,install,scope)
 			else
 				for key,change in pairs(d.dirty) do
 					pause()
+					if tx.rejected then return end
 					local function value()
 						if change.frozen~=nil then return change.frozen end
 						return d.values[key]
 					end
 					local prior,bytes
-					if old[key] then prior,bytes=K.Decode(name,key,old[key],pause,known[key]==old[key]) end
+					if old[key] then
+						prior,bytes = decodeBlock(d,key,pause,priorCut)
+						if prior==nil then return end
+					end
 					if not equal(value(),prior) then
 						if new==old then
 							new = {}

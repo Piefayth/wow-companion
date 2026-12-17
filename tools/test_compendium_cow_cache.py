@@ -536,26 +536,57 @@ def damage(chunks,saved,manifest):
         C.Read()
         rejected("book.npcs",function() return S.book.npcs[7] end)
     """)
-    # A save block first read by the checkpoint's writer: a new key in its shard decoded nothing.
-    lua = world(SEED,chunks+[chunks[0].splitlines()[0]],saved,manifest,start=False)
+    # A damaged block first read by the checkpoint's writer (sharded or unsharded, saved or archive)
+    # goes through the same reject-and-recover path as any other read.
+    for kind in ("swapped", "payload", "seq"):
+        lua = world(SEED,chunks+[chunks[0].splitlines()[0]],saved,manifest,start=False)
+        lua.execute(TRUST+DAMAGE+"""
+            local kind = ...
+            local text,cp=HarvestDB.chunks[HarvestDB.seq],HarvestChecklistDB.checkpoint
+            -- a session that is no login or reload keeps the checkpoint's scope
+            local scope=assert(K.Decode("head",cp.cut,cp.head).scope)
+            local name="places.guids"
+            local rows=cp.blocks[name]
+            local life=1
+            while not rows[K.ShardOf(name,scope..":"..life)] do life=life+1 end
+            HarvestDB.chunks[HarvestDB.seq]=text.."\\n"..Harvest.Model.Line({kind="life",life=life,npc=7,guid="Creature-0-1-1-1-7-00000000FF"},1)
+            HarvestDB.manifest=nil
+            commit()
+            local damaged_key=K.ShardOf(name,scope..":"..life)
+            DAMAGES[kind](rows,damaged_key,name)
+            local problems={}
+            WC.Problem=function(t) problems[#problems+1]=t end
+            C.Read()
+            untilDone(function() return C.LoadLog.checkpointError=="Rejected "..name end)
+            untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
+            assert(not C.LoadLog.read.restored,"recovery did not fold from journal")
+            assert(#problems==0,"unexpected problem: "..tostring(problems[1]))
+            assert(HarvestChecklistDB.checkpoint and HarvestChecklistDB.checkpoint.cut==HarvestDB.seq)
+            local rebuilt=K.Decode(name,damaged_key,HarvestChecklistDB.checkpoint.blocks[name][damaged_key])
+            assert(type(rebuilt)=="table" and rebuilt[scope..":"..life]=="Creature-0-1-1-1-7-00000000FF")
+        """,kind)
+    # Archive block damaged and first read by the checkpoint writer: rejects archive and folds journal.
+    lua = world(SEED,chunks+[chunks[0].splitlines()[0]],None,manifest,start=False)
+    lua.globals().ARCHIVE = lua.table_from(saved["checkpoint"],recursive=True)
     lua.execute(TRUST+DAMAGE+"""
-        local text,cp=HarvestDB.chunks[HarvestDB.seq],HarvestChecklistDB.checkpoint
-        -- a session that is no login or reload keeps the checkpoint's scope
-        local scope=assert(K.Decode("head",cp.cut,cp.head).scope)
+        local text=HarvestDB.chunks[HarvestDB.seq]
+        local scope=assert(K.Decode("head",ARCHIVE.cut,ARCHIVE.head).scope)
         local name="places.guids"
-        local rows=cp.blocks[name]
+        HarvestArchiveDB=copy(ARCHIVE)
+        local rows=HarvestArchiveDB.blocks[name]
         local life=1
         while not rows[K.ShardOf(name,scope..":"..life)] do life=life+1 end
-        HarvestDB.chunks[HarvestDB.seq]=text.."\\n"..Harvest.Model.Line({kind="life",life=life,npc=7,guid="Creature-0-1-1-1-7-00000000FF"},1)
+        HarvestDB.chunks[HarvestDB.seq]=text.."\\n"..Harvest.Model.Line({kind="life",life=life,npc=7,guid="Creature-0-1-1-1-7-00000000EE"},1)
         HarvestDB.manifest=nil
         commit()
         DAMAGES.swapped(rows,K.ShardOf(name,scope..":"..life))
-        local old,problems=HarvestChecklistDB.checkpoint,{}
-        WC.Problem=function(text) problems[#problems+1]=text end
+        local problems={}
+        WC.Problem=function(t) problems[#problems+1]=t end
         C.Read()
-        finish()
-        assert(C.LoadLog.read.kept.error:find("damaged "..name,1,true),C.LoadLog.read.kept.error)
-        assert(#problems==1 and HarvestChecklistDB.checkpoint==old)
+        untilDone(function() return C.LoadLog.checkpointError=="Rejected "..name end)
+        untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
+        assert(not C.LoadLog.read.restored and #problems==0)
+        assert(HarvestChecklistDB.checkpoint and HarvestChecklistDB.checkpoint.cut==HarvestDB.seq)
     """)
     # Every life in one shard, so an entry's part of its bucket is less than the bucket.
     lua = world(SEED,chunks,None,manifest,start=False)

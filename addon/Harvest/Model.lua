@@ -38,9 +38,10 @@ function M.Digest(text, sum, pause)
 	sum = sum or 1
 	local size, i = #text, 1
 	while i <= size do
-		local last = math.min(i + 4095, size)
-		while i + 7 <= last do
-			local a, b, c, d, e, f, g, h = byte(text, i, i + 7)
+		local last = i + 4095
+		if last > size then last = size end
+		for j = i, last - 7, 8 do
+			local a, b, c, d, e, f, g, h = byte(text, j, j + 7)
 			sum = (sum * 65599 + a) % 4294967291
 			sum = (sum * 65599 + b) % 4294967291
 			sum = (sum * 65599 + c) % 4294967291
@@ -49,12 +50,12 @@ function M.Digest(text, sum, pause)
 			sum = (sum * 65599 + f) % 4294967291
 			sum = (sum * 65599 + g) % 4294967291
 			sum = (sum * 65599 + h) % 4294967291
-			i = i + 8
+			i = j + 8
 		end
-		while i <= last do
-			sum = (sum * 65599 + byte(text, i)) % 4294967291
-			i = i + 1
+		for j = i, last do
+			sum = (sum * 65599 + byte(text, j)) % 4294967291
 		end
+		i = last + 1
 		if pause then pause(last) end
 	end
 	return sum
