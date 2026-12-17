@@ -612,7 +612,7 @@ mod tests {
     }
 
     #[test]
-    fn a_managed_load_runs_files_then_save_then_addon_loaded() -> Result<()> {
+    fn a_managed_load_runs_files_then_save_then_addon_loaded() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let root = env::temp_dir().join(format!("wowsim-manage-{}", std::process::id()));
         let dir = root.join("Saver");
         fs::create_dir_all(&dir)?;
@@ -637,6 +637,7 @@ mod tests {
         sim.exec(
             r#"assert(SEEN.file == nil and SEEN.loaded == "Saver")
             assert(SEEN.event == SaverDB and SaverDB.n == 1)"#,
-        )
+        )?;
+        Ok(())
     }
 }
