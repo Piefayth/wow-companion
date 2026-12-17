@@ -392,6 +392,11 @@ local function retire(j)
 	jobs[j.key] = nil
 	for name in pairs(j.askers) do owners[name].keys[j.key] = nil end
 end
+-- place solves waiting for their inputs (enqueue, resumePlaces): attach leaves them parked
+local parkedPlaces = Store.parkedPlaces or {}
+Store.parkedPlaces = parkedPlaces
+-- An asker's tier for a job (a nil name: an anonymous demand), then the job run at the best tier wanted,
+-- or cancelled when nothing wants it.
 local function attach(name,j,tier)
 	if name == nil then
 		if tier and (not j.demand or tier < j.demand) then j.demand = tier end
@@ -406,17 +411,23 @@ local function attach(name,j,tier)
 	end
 	if best then
 		j.combat = best==0
-		WC.Schedule(j,best)
+		if not parkedPlaces[j] then WC.Schedule(j,best) end
 	else
 		stats.cancelled = stats.cancelled+1
-		retire(j)
+		parkedPlaces[j] = nil
+		WC.Schedule(j,nil)
+		jobs[j.key] = nil
 	end
 end
 function Store.asking(name,subject)
 	local o = owner(name)
 	if subject and o.subject == subject then return end
 	o.epoch, o.subject = o.epoch+1,subject
-	for key in pairs(o.keys) do attach(name,jobs[key],nil) end
+	for key in pairs(o.keys) do
+		local j = jobs[key]
+		o.keys[key], j.askers[name] = nil, nil
+		attach(nil,j,nil)
+	end
 	if o.hold and o.tier<=1 then for _,b in pairs(o.hold) do pin(b,-1) end end
 	o.hold,o.list,o.wanted,o.products = nil,nil,nil,nil
 end
@@ -664,8 +675,6 @@ local claimRev = Store.claimRev
 local function claimVersion(e)
 	return claimRev[keyOf(e)] or 0
 end
-local parkedPlaces = Store.parkedPlaces or {}
-Store.parkedPlaces = parkedPlaces
 local function placeInputs()
 	return C.Ready() and (Store.claimsDone or Store.claimsFailed())
 end
