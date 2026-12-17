@@ -28,7 +28,10 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
   climb at both ends, each the other's only such (Recast welds two regions' corner only within 2 voxels, and on steep ground their contours give it
   heights further apart: Thousand Needles' ramps were cut, walks 35 and 38); seams between ADTs (the edges of both on the border line, over their overlap, where their
   heights agree within a climb at both ends of the overlap, the weld's rule), drops resolved to
-  the polygon they land on, walk components (polygons joined by edges and seams), drops between components, and reach
+  the polygon they land on, walk components (polygons joined by edges and seams), storeys (`mesh::storeys`: Recast's
+  layer partition, `rcBuildHeightfieldLayers`' flood, over polygons: a storey floods the joins to every polygon standing
+  over none already in it, two polygons standing over each other when their footprints share more than twice Recast's
+  contour simplification error; T.Approach's decks are storeys), drops between components, and reach
   from the fixed places (the client's flight and transport nodes). A polygon's detail mesh (`Adt::tri`, Walk.lua's
   `heightAt`) is every height: drop landings, fixed places' contacts, T.Locate's floors, decks, and the Compendium's
   cells (`mesh::surfaces`). (Detail kept only where footprints overlap, with a vertex fan elsewhere, lost Kalimdor
@@ -96,7 +99,7 @@ were resolved, so a link that then found no polygon could hide one that would ha
 ## The data (`addon/WowCompanion_Walk*`)
 
 An ADT's string (`pack.rs`'s `tile_bytes` says the bytes): vertices in Morton order (delta coded, byte planes), polygons each
-begun at its least vertex and ordered by them, a component index a polygon, a region a polygon, the drops landing in
+begun at its least vertex and ordered by them, an index a polygon into the ADT's (component, storey) pairs, a region a polygon, the drops landing in
 the ADT, then those landing in another (takeoff polygon, edge, piece, the landing cell's offset, the landing polygon),
 the edges joined otherwise than the shared-vertex rule, the seams over its borders as this side sees them (border,
 polygon, edge, the overlap's columns, the polygon across) with each crossing point's `2K` labels (`K` backward

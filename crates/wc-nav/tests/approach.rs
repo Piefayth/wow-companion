@@ -52,6 +52,63 @@ fn approach_visit_decks() {
     .unwrap();
 }
 
+/// A visit over one floor whose polygon no other visit names is still the floor it is: ground and a balcony over it
+/// (one component, by a ramp), one visit over both and one on the ground beyond the balcony, are two decks, the
+/// ground and the balcony (review 8's open item 3: an ordinal from the lowest or a bare component made it three).
+#[test]
+fn approach_lone_visit_deck() {
+    let root = checkout();
+    let mut tris = harness::ground_default(0.0);
+    tris.extend(harness::slab(80.0, 120.0, 90.0, 130.0, 8.0, 7.5, true));
+    tris.extend(harness::ramp(60.0, 80.0, 100.0, 110.0, 0.0, 8.0));
+    let m = harness::one_scene(&root, tris, vec![], &[]).unwrap();
+    let lua = harness::game(&root, &m, false).unwrap();
+    lua.load(
+        r#"
+        local T = WC.Travel
+        local words = T.UNKNOWN_FLOOR .. ": lower or upper"
+        local over = {c=1,x=100,y=110,span=300}
+        local function plan(visits)
+            local pin = {c=1,x=100,y=110,key="goal",locationKind="npc",visits=visits}
+            -- the decks' ways, where they part (T.Split's ends: the decks)
+            local split, d = T.Split
+            T.Split = function(from, tos, ...) d = tos return split(from, tos, ...) end
+            local j = T.Plan({c=1,x=150,y=150,z=0}, pin, nil, {run=7,swim=4.72}, {}, "Horde")
+            while not j.Step(function() return true end) do end
+            T.Split = split
+            local last = j.legs and j.legs[#j.legs]
+            assert(last and last.kind == "split" and last.name == words or not j.legs and j.reason == words,
+                tostring(j.reason or last.kind .. " " .. tostring(last.name)))
+            -- the decks are the ground and the balcony over the visit that stands over both
+            local ground, balcony = T.Locate(1, 100, 110, 0), T.Locate(1, 100, 110, 8)
+            assert(ground and balcony and ground.p ~= balcony.p)
+            local got = {}
+            for _, q in ipairs(assert(d, "the ways never parted")) do got[#got + 1] = q.a * 65536 + q.p end
+            table.sort(got)
+            local want = {ground.a * 65536 + ground.p, balcony.a * 65536 + balcony.p}
+            table.sort(want)
+            assert(#got == 2 and got[1] == want[1] and got[2] == want[2], "decks " .. table.concat(got, ", "))
+            return ground
+        end
+        local ground = plan({over})
+        -- (Recast's ground polygons are large: the visit beyond stands on ground polygons the other's ground is not)
+        local lone = 0
+        for _, xy in ipairs({{150,110},{300,300},{60,300},{300,60},{20,20},{200,110},{100,200},{100,40}}) do
+            local beyond = {c=1,x=xy[1],y=xy[2],span=300}
+            local at = T.Locate(1, xy[1], xy[2], 0)
+            if at and at.p ~= ground.p then
+                lone = lone + 1
+                plan({over, beyond})
+                plan({beyond, over})
+            end
+        end
+        assert(lone > 0, "every visit beyond on the other's ground polygon")
+        "#,
+    )
+    .exec()
+    .unwrap();
+}
+
 #[test]
 fn approach_footing() {
     let root = checkout();

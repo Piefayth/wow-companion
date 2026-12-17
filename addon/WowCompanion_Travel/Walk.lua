@@ -381,7 +381,7 @@ local function decode(A)
 		A.of = A.ok + np
 		A.oo = A.of + 2 * np
 		if A.oo > A.endMesh then return nil end
-		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.pv, A.out, A.nxt = {}, {}, {}, {}, {}, {}, {}, {}, {}
+		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.ps, A.pv, A.out, A.nxt = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 		A.stage, A.at, A.x, A.z, A.y, A.others = "count", 1, 0, 0, 0, 0
 		return true
 	end
@@ -395,7 +395,7 @@ local function decode(A)
 		if stop < np then A.at = stop + 1 return true end
 		A.oc = A.oo + 2 * total
 		A.occ = A.oc + 2 * np
-		A.org = A.occ + 4 * A.nc
+		A.org = A.occ + 8 * A.nc
 		A.ol = { A.org + 2 * np }
 		A.ol[2] = A.ol[1] + 10 * A.nl[1]
 		A.ol[3] = A.ol[2] + 10 * A.nl[2]
@@ -420,16 +420,17 @@ local function decode(A)
 		end
 		A.x, A.z, A.y = x, z, y
 		if stop < nv then A.at = stop + 1 return true end
-		A.stage, A.at, A.components = "components", 1, {}
+		A.stage, A.at, A.components, A.storeys = "components", 1, {}, {}
 		return true
 	end
 	if A.stage == "components" then
-		local nc, cc, size = A.nc, A.components, #A.map.fixed
+		-- the ADT's (component, storey) pairs (crates/wc-nav's mesh::storeys)
+		local nc, cc, cs, size = A.nc, A.components, A.storeys, #A.map.fixed
 		stop = min(stop, nc)
 		for i = at, stop do
 			local c = planes(b, A.occ, nc, i)
 			if c >= size then return nil end
-			cc[i] = c
+			cc[i], cs[i] = c, planes(b, A.occ + 4 * nc, nc, i)
 		end
 		if stop < nc then A.at = stop + 1 return true end
 		A.stage, A.at, A.f, A.k = "polys", 1, 1, 0
@@ -438,8 +439,8 @@ local function decode(A)
 	if A.stage == "polys" then
 		-- pack.order rotates each polygon to its least vertex. Other indices
 		-- are nonnegative offsets. Prepend edges as we read their vertices.
-		local np, nv, pn, pw, pv, pc = A.np, A.nv, A.pn, A.pw, A.pv, A.pc
-		local out, nxt, cc, f, k = A.out, A.nxt, A.components, A.f, A.k
+		local np, nv, pn, pw, pv, pc, ps = A.np, A.nv, A.pn, A.pw, A.pv, A.pc, A.ps
+		local out, nxt, cc, cs, f, k = A.out, A.nxt, A.components, A.storeys, A.f, A.k
 		local kat, fat, oat, cat = A.ok, A.of, A.oo, A.oc
 		local fh, oh, ch = fat+np, oat+A.others, cat+np
 		stop = min(at+127, np)
@@ -447,9 +448,10 @@ local function decode(A)
 			local kind = byte(b, kat+p)
 			local n = kind % 4 + 3
 			f = f + byte(b,fat+p) + byte(b,fh+p)*256
-			local component = cc[1 + byte(b,cat+p) + byte(b,ch+p)*256]
+			local pair = 1 + byte(b,cat+p) + byte(b,ch+p)*256
+			local component = cc[pair]
 			if not component or f > nv then return nil end
-			pn[p], pw[p], pc[p] = n, kind >= 4, component
+			pn[p], pw[p], pc[p], ps[p] = n, kind >= 4, component, cs[pair]
 			local e = (p-1)*NVP
 			pv[e+1], nxt[e+1], out[f] = f, out[f], e+1
 			for j = e+2, e+n do
@@ -464,7 +466,7 @@ local function decode(A)
 		end
 		A.f, A.k = f, k
 		if stop < np then A.at = stop + 1 return true end
-		A.components = nil
+		A.components, A.storeys = nil, nil
 		A.jn, A.nb, A.ne, A.paired = {}, {}, {}, {}
 		A.stage, A.at = "joins", 1
 		return true
@@ -3104,7 +3106,7 @@ T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf, heightAt = hei
 
 -- The floors under a destination's point that the start reaches without a drop (a start or a jump can also put the
 -- player on a component outside the fixed travel network): of A's polygons holding the point (holdingAt's floors),
--- those of a reachable component -> them, each one's floor (from 1, the lowest), how many floors
+-- those of a reachable component -> them, how many floors they are
 local PIN_OUT, PIN_FL = {}, {}
 local function pinFloors(places, src, surface, d, A, pin)
 	local extra = {}
@@ -3118,26 +3120,15 @@ local function pinFloors(places, src, surface, d, A, pin)
 	end
 	local px, pz = (pin.y - A.y0) / CS, (pin.x - A.x0) / CS
 	local m = holdingAt(A, px, pz, PIN_OUT, PIN_FL)
-	-- the floors numbered from the lowest (a floor's height: its lowest polygon's there), so the k-th floor of a
-	-- building is the same number at each of its points
-	local low, order = {}, {}
+	local floors, seen, n = {}, {}, 0
 	for i = 1, m do
 		local c, f = A.pc[PIN_OUT[i]], PIN_FL[i]
 		if extra[c] or byte(d.fixed, c + 1) == 2 then
-			local h = heightAt(A, PIN_OUT[i], px, pz) or huge
-			if not low[f] then order[#order + 1] = f end
-			low[f] = math.min(low[f] or huge, h)
+			floors[#floors + 1] = PIN_OUT[i]
+			if not seen[f] then seen[f], n = true, n + 1 end
 		end
 	end
-	table.sort(order, function(a, b) return low[a] < low[b] or low[a] == low[b] and a < b end)
-	local number = {}
-	for k, f in ipairs(order) do number[f] = k end
-	local floors, fl = {}, {}
-	for i = 1, m do
-		local f = number[PIN_FL[i]]
-		if f then floors[#floors + 1], fl[#fl + 1] = PIN_OUT[i], f end
-	end
-	return floors, fl, #order
+	return floors, n
 end
 -- a deck of a destination: the point on polygon p of A, its height there (yards); nil where p has none (Recast could
 -- not triangulate it)
@@ -3319,12 +3310,12 @@ function T.Approach(places, flights, memo, policy)
 		-- time cannot tell the shop from its roof, so the decks it may be on are a set, never priced apart (T.Plan's
 		-- decks): from all its visits (its claim's reported positions) where its own point does not settle it, each
 		-- visit's floor where one floor holds it and every reachable floor under it where several do; where no visit
-		-- gives one, its own point's floors. A deck is a component, and where one point stands over several floors of a
-		-- component, its floor there too. One deck is the destination.
+		-- gives one, its own point's floors. A deck is a storey (the bake's, each polygon's: crates/wc-nav's
+		-- mesh::storeys), whichever point named it. One deck is the destination.
 		local mapPin = (pin.visits or pin.locationKind) and not (pin.z or pin.a or pin.interaction or pin.window)
 		local stacked
 		if issue == "floors" and not (pin.z or pin.interaction or pin.a) then
-			local floors, _, n = pinFloors(places, src, surface, d, tile, pin)
+			local floors, n = pinFloors(places, src, surface, d, tile, pin)
 			if not floors[1] then
 				if mapPin then issue = "nowhere" end
 			elseif n == 1 or pin.locationKind == "pin" and not pin.visits then
@@ -3339,20 +3330,19 @@ function T.Approach(places, flights, memo, policy)
 		end
 		local visits
 		if stacked or mapPin and issue == "nowhere" then
-			-- (a polygon is one deck, whichever point named it: a visit over one floor of a component another visit stands
-			-- over two floors of is that floor, never the component a second time, Thunder Bluff's bankers 2026-12-16)
-			local decks, byKey, byPolygon = {}, {}, {}
-			local function add(q, key)
+			-- A storey's deck stands where its floors are stacked when a point names it there: a storey is a flood of the
+			-- mesh, not a building's floor, so the polygon one floor holds alone may share it with a floor stacked
+			-- elsewhere, and only over the stack is it told apart from the floors over and under it.
+			local decks, at, lone = {}, {}, {}
+			local function add(q, A, p, alone)
 				if not q then return end
-				local poly = q.a * 65536 + q.p
-				local at = byPolygon[poly] or byKey[key]
-				if not at then
-					decks[#decks + 1] = q
-					at = #decks
-				elseif q.key < decks[at].key then
-					decks[at] = q
+				local i = at[A.ps[p]]
+				if not i then
+					decks[#decks + 1], lone[#decks + 1] = q, alone
+					at[A.ps[p]] = #decks
+				elseif lone[i] and not alone or lone[i] == alone and q.key < decks[i].key then
+					decks[i], lone[i] = q, alone
 				end
-				byKey[key], byPolygon[poly] = byKey[key] or at, at
 			end
 			-- every deck point may be on, into the set; nil when the map would not read
 			local function decksOf(point)
@@ -3360,15 +3350,10 @@ function T.Approach(places, flights, memo, policy)
 				local m, why, A = standing(contacts(J, point.c, d, hold, true), point, out, false)
 				if m then
 					A = hold[point.c * 4096 + out[2]]
-					add(deck(point, A, out[1]), "" .. A.pc[out[1]])
+					add(deck(point, A, out[1]), A, out[1], true)
 				elseif why == "floors" then
-					local floors, fl = pinFloors(places, src, surface, d, A, point)
-					local per = {}
-					for _, p in ipairs(floors) do per[A.pc[p]] = (per[A.pc[p]] or 0) + 1 end
-					for i, p in ipairs(floors) do
-						local c = A.pc[p]
-						add(deck(point, A, p), per[c] > 1 and c .. "/" .. A.key .. "/" .. fl[i] or "" .. c)
-					end
+					local floors, n = pinFloors(places, src, surface, d, A, point)
+					for _, p in ipairs(floors) do add(deck(point, A, p), A, p, n == 1) end
 				elseif why == "unreadable" then
 					return nil
 				end

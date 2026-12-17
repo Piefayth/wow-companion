@@ -304,6 +304,7 @@ pub struct TileInput {
     pub base: i64,
     pub drops: Vec<[i64; 7]>, // [poly, edge, slot, dx, dz, lp, list_kind]
     pub comps: Vec<u32>,
+    pub storeys: Vec<u32>,
     pub nei: Vec<[[i32; 2]; NVP]>,
     pub regs: Vec<u16>,
     pub srows: Vec<[i64; 6]>, // [border, poly, edge, lo, hi, across_poly]
@@ -320,14 +321,17 @@ pub fn tile_bytes(t: &TileInput) -> Result<Vec<u8>> {
     let np = t.polys.len();
     ensure!(nv <= 65535 && np <= 65535, "more than 65535 vertices or polygons in an ADT");
 
-    let mut cu: Vec<u32> = t.comps.clone();
-    cu.sort_unstable();
-    cu.dedup();
-    let local: Vec<u16> = t
-        .comps
+    // the ADT's (component, storey) pairs, and each polygon's
+    let pairs: Vec<(u32, u32)> = t.comps.iter().copied().zip(t.storeys.iter().copied()).collect();
+    let mut table = pairs.clone();
+    table.sort_unstable();
+    table.dedup();
+    let local: Vec<u16> = pairs
         .iter()
-        .map(|c| cu.binary_search(c).unwrap() as u16)
+        .map(|c| table.binary_search(c).unwrap() as u16)
         .collect();
+    let cu: Vec<u32> = table.iter().map(|c| c.0).collect();
+    let su: Vec<u32> = table.iter().map(|c| c.1).collect();
 
     let count: Vec<usize> = t
         .polys
@@ -414,6 +418,7 @@ pub fn tile_bytes(t: &TileInput) -> Result<Vec<u8>> {
     out.extend_from_slice(&planes_u16(&others));
     out.extend_from_slice(&planes_u16(&local));
     out.extend_from_slice(&planes_u32(&cu));
+    out.extend_from_slice(&planes_u32(&su));
     out.extend_from_slice(&planes_u16(&t.regs));
 
     for list in &lists {
@@ -583,6 +588,7 @@ pub struct UnpackedTile {
     pub polys: Vec<[i32; NVP]>,
     pub water: Vec<bool>,
     pub comps: Vec<u32>,
+    pub storeys: Vec<u32>,
     pub base: i64,
     pub drops: Vec<[i64; 7]>,
     pub nei: Vec<[[i32; 2]; NVP]>,
@@ -672,7 +678,9 @@ pub fn unpack_tile(b: &[u8], k: usize) -> Result<UnpackedTile> {
     }
     let local = take(&mut at, npl, 2)?;
     let cu = take(&mut at, nc, 4)?;
+    let su = take(&mut at, nc, 4)?;
     let comps: Vec<u32> = local.iter().map(|&l| cu[l as usize] as u32).collect();
+    let storeys: Vec<u32> = local.iter().map(|&l| su[l as usize] as u32).collect();
     let regs: Vec<u16> = take(&mut at, npl, 2)?.into_iter().map(|v| v as u16).collect();
 
     let mut drops = Vec::new();
@@ -765,6 +773,7 @@ pub fn unpack_tile(b: &[u8], k: usize) -> Result<UnpackedTile> {
         polys,
         water,
         comps,
+        storeys,
         base,
         drops,
         nei,
@@ -1198,6 +1207,7 @@ pub fn pack(
                 .iter()
                 .map(|&i| number[m.comp[m.offset[ki] + i] as usize])
                 .collect();
+            let storeys: Vec<u32> = po.iter().map(|&i| m.storey[m.offset[ki] + i]).collect();
             let regs: Vec<u16> = po.iter().map(|&i| b.reg[ki][i] as u16).collect();
             let nei = across(a, po, turn)?;
 
@@ -1208,6 +1218,7 @@ pub fn pack(
                 base: a.base,
                 drops: drop_rows,
                 comps,
+                storeys,
                 nei,
                 regs,
                 srows,
