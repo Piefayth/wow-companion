@@ -736,7 +736,6 @@ end
 function M.Home() return UnitFactionGroup("player") end
 function M.Neutral() return "Neutral" end
 function M.Open() return session.house end
-function M.House() return session.house end
 function M.Where(h) return WowCompanionMarketDB.where and WowCompanionMarketDB.where[h] end
 function M.Cut(h) return WC.House.Cut(h or session.house) end
 M.Rule = auctionRule
