@@ -4,7 +4,7 @@ local function no() return false end
 local function zero() return 0 end
 LUA_ERRORS={}
 function geterrorhandler() return function(e) table.insert(LUA_ERRORS,tostring(e)) end end
-function debugstack() return debug.traceback() end
+function debugstack(co) if type(co)=="thread" then return debug.traceback(co) end return debug.traceback() end
 GetTimePreciseSec=GetTime
 function time() return 1797336000+math.floor(GetTime()) end
 GetServerTime=time

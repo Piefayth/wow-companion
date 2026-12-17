@@ -62,7 +62,8 @@ function MV:StepLay(stop)
 	local ok, err = coroutine.resume(co)
 	if not ok then
 		self:StopLay()
-		if geterrorhandler then geterrorhandler()(err) else error(err) end
+		err = WC.Stacked(co, err)
+		if geterrorhandler then geterrorhandler()(err) else error(err, 0) end
 		return true
 	end
 	if coroutine.status(co) == "dead" then
