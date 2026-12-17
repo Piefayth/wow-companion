@@ -171,6 +171,14 @@ int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {
         "hashpointer(t, gcvalue(key))",
         "hashmod(t, gcvalue(key)->gch.hash)",
     );
+    // mlua keys the registry with addresses of statics. Light userdata
+    // has no GC header or serial. Keep these keys in a single chain with
+    // pointer equality, so relocating the executable cannot reorder the registry.
+    edit(
+        "ltable.c",
+        "hashpointer(t, pvalue(key))",
+        "hashmod(t, LUA_TLIGHTUSERDATA)",
+    );
     // The addon also builds string keys from widget identities.
     edit(
         "lbaselib.c",

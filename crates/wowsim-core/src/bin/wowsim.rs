@@ -92,7 +92,8 @@ impl Session<'_> {
                 if let Some(files) = q["saves"].as_array() {
                     for file in files {
                         let path = Path::new(file.as_str().ok_or("save path")?);
-                        l.load(path).exec()?;
+                        let name = path.file_name().ok_or("save filename")?.to_string_lossy();
+                        l.load(path).set_name(format!("@SavedVariables/{name}")).exec()?;
                     }
                 }
                 let start = Instant::now();
