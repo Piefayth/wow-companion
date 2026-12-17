@@ -29,9 +29,6 @@ pub struct Addon {
 pub struct Addons {
     pub parts: BTreeMap<String, Addon>,
     pub graph: Graph,
-    pub companion: Set,
-    pub controllers: Set,
-    pub compatibility: Set,
 }
 
 impl Addon {
@@ -172,7 +169,7 @@ pub fn inventory() -> Result<Inventory> {
 pub fn manifests(inventory: &Inventory, tracked: Option<&Set>, check: bool) -> Result<Addons> {
     let mut result = Addons::default();
     let mut required = Graph::new();
-    let mut lazy = Set::new();
+    let mut companion = Set::new();
     let mut by_name = BTreeMap::new();
     for (path, text) in &inventory.tocs {
         let name = path
@@ -210,7 +207,7 @@ pub fn manifests(inventory: &Inventory, tracked: Option<&Set>, check: bool) -> R
                 }
                 if !matches!(
                     key,
-                    "Group" | "Dependencies" | "RequiredDeps" | "Deps" | "Dep" | "LoadOnDemand"
+                    "Group" | "Dependencies" | "RequiredDeps" | "Deps" | "Dep"
                 ) {
                     continue;
                 }
@@ -218,13 +215,6 @@ pub fn manifests(inventory: &Inventory, tracked: Option<&Set>, check: bool) -> R
                     match key {
                         "Group" => group = v,
                         "Dependencies" | "RequiredDeps" | "Deps" | "Dep" => deps.extend(csv(&v)),
-                        "LoadOnDemand" => {
-                            if matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes") {
-                                lazy.insert(name.clone());
-                            } else {
-                                lazy.remove(&name);
-                            }
-                        }
                         _ => {}
                     }
                 }
@@ -233,18 +223,7 @@ pub fn manifests(inventory: &Inventory, tracked: Option<&Set>, check: bool) -> R
             }
         }
         if group == "WowCompanion" {
-            result.companion.insert(name.clone());
-        }
-        if name.starts_with("SimpleController") {
-            result.controllers.insert(name.clone());
-        }
-        if !lazy.contains(&name)
-            && !name.starts_with("WowCompanion_Walk")
-            && ["WowCompanion", "SimpleController", "Compendium_", "Harvest"]
-                .iter()
-                .any(|s| name.starts_with(s))
-        {
-            result.compatibility.insert(name.clone());
+            companion.insert(name.clone());
         }
         if rank != 0 || tracked.is_some_and(|t| !t.contains(&source::slash(path))) {
             continue;
@@ -268,16 +247,11 @@ pub fn manifests(inventory: &Inventory, tracked: Option<&Set>, check: bool) -> R
         }
         result.parts.insert(name, a);
     }
-    {
-        for root in result.companion.clone() {
-            result.companion.extend(closure(&required, &root));
-        }
-        for name in &result.companion {
-            anyhow::ensure!(check || required.contains_key(name), "missing required addon {name}");
-        }
-        result
-            .companion
-            .retain(|n| !lazy.contains(n) && !re!(r"^WowCompanion_Walk\d").is_match(n));
+    for root in companion.clone() {
+        companion.extend(closure(&required, &root));
+    }
+    for name in &companion {
+        anyhow::ensure!(check || required.contains_key(name), "missing required addon {name}");
     }
     let names: Set = result.parts.keys().cloned().collect();
     result.graph = result

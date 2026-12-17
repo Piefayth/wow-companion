@@ -99,6 +99,7 @@ impl Session<'_> {
                 if let Some(files) = q["saves"].as_array() {
                     for file in files {
                         let path = Path::new(file.as_str().ok_or("save path")?);
+                        wowsim_core::record::file(path);
                         let name = path.file_name().ok_or("save filename")?.to_string_lossy();
                         self.sim
                             .exec_file_named(path, &format!("@SavedVariables/{name}"))?;
@@ -302,6 +303,7 @@ impl Session<'_> {
     }
 }
 fn main() -> Result<()> {
+    wowsim_core::record::init();
     // wow_companion_settings::TOOL: a Python tool the companion's Rust runs never runs our Rust in turn
     if let Some(script) = env::var_os("WOW_COMPANION_TOOL") {
         return Err(format!(

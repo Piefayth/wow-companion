@@ -15,6 +15,7 @@ fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
     if !path.is_dir() {
         return Ok(());
     }
+    crate::record::dir(&path);
     for item in fs::read_dir(path)? {
         let path = item?.path();
         if path.extension().is_some_and(|e| e == "tga") {
@@ -27,9 +28,9 @@ fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
 
 fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets)> {
     let font = |name: &str| -> Result<_> {
-        Ok(ab_glyph::FontArc::try_from_vec(fs::read(
-            cache.join("fonts").join(name),
-        )?)?)
+        let path = cache.join("fonts").join(name);
+        crate::record::file(&path);
+        Ok(ab_glyph::FontArc::try_from_vec(fs::read(path)?)?)
     };
     let mut fonts = Fonts::new(font("FRIZQT__.TTF")?);
     for name in ["ARIALN.TTF", "MORPHEUS.TTF", "skurri.ttf"] {
@@ -38,6 +39,7 @@ fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets
 
     let symbols = Path::new(r"C:\Windows\Fonts\seguisym.ttf");
     if symbols.is_file() {
+        crate::record::file(symbols);
         fonts.add(
             "Segoe UI Symbol",
             ab_glyph::FontArc::try_from_vec(fs::read(symbols)?)?,
@@ -45,13 +47,16 @@ fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets
     }
     let mut art = Assets::default();
     for dir in ["textures", "atlases"] {
-        for e in fs::read_dir(cache.join(dir))? {
+        let dir_path = cache.join(dir);
+        crate::record::dir(&dir_path);
+        for e in fs::read_dir(&dir_path)? {
             let path = e?.path();
             if path.extension().is_some_and(|x| x == "png") {
                 art.file(path.file_stem().unwrap().to_str().unwrap(), path.clone());
             }
         }
     }
+    crate::record::dir(root);
     for e in fs::read_dir(root)? {
         add_art(&mut art, &e?.path())?;
     }
@@ -73,12 +78,16 @@ pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Simulator> {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into());
     let (fonts, mut art) = assets(root, extra, &cache)?;
-    let data: Value = serde_json::from_slice(&fs::read(cache.join("native.json"))?)?;
+    let native_json = cache.join("native.json");
+    crate::record::file(&native_json);
+    let data: Value = serde_json::from_slice(&fs::read(native_json)?)?;
     for (name, id) in data["aliases"].as_object().ok_or("invalid asset pack")? {
         art.alias(name, &id.to_string());
     }
     let mut tree = Tree::new(1280, 800, fonts);
-    for row in fs::read_to_string(cache.join("maps.tsv"))?.lines() {
+    let maps_tsv = cache.join("maps.tsv");
+    crate::record::file(&maps_tsv);
+    for row in fs::read_to_string(maps_tsv)?.lines() {
         let cols: Vec<_> = row.split('\t').collect();
         let bounds = match &cols[4..] {
             [] => None,

@@ -177,6 +177,7 @@ unsafe fn journal(l: *mut lua_State, db_idx: c_int, dir: &Path) -> Result<(c_int
 
         let folder = dir.join(install);
         if folder.try_exists()? {
+            wowsim_core::record::dir(&folder);
             for file in fs::read_dir(folder)? {
                 let path = file?.path();
                 if path.extension().is_none_or(|x| x != "txt") {
@@ -193,6 +194,7 @@ unsafe fn journal(l: *mut lua_State, db_idx: c_int, dir: &Path) -> Result<(c_int
                     ffi::lua_settop(l, top);
                     return Err("ambiguous chunk or copy past the journal".into());
                 }
+                wowsim_core::record::file(&path);
                 let raw = fs::read_to_string(path)?;
                 ffi::lua_rawgeti(l, chunks, n as c_int);
                 if let Some(saved) = ffi::read_bytes(l, -1)
@@ -287,7 +289,9 @@ fn load_maps(dir: &Path) -> Result<BTreeMap<u32, Map>> {
             .position(|h| h == name)
             .ok_or_else(|| format!("missing CSV column {name}").into())
     };
-    let uimap_rows = csv_rows(&fs::read_to_string(dir.join("UiMap.csv"))?);
+    let uimap_path = dir.join("UiMap.csv");
+    wowsim_core::record::file(&uimap_path);
+    let uimap_rows = csv_rows(&fs::read_to_string(uimap_path)?);
     let header = uimap_rows.first().ok_or("empty UiMap.csv")?;
     let (i_id, i_name, i_type, i_parent) = (
         col(header, "ID")?,
@@ -307,7 +311,9 @@ fn load_maps(dir: &Path) -> Result<BTreeMap<u32, Map>> {
             },
         );
     }
-    let assign_rows = csv_rows(&fs::read_to_string(dir.join("UiMapAssignment.csv"))?);
+    let assign_path = dir.join("UiMapAssignment.csv");
+    wowsim_core::record::file(&assign_path);
+    let assign_rows = csv_rows(&fs::read_to_string(assign_path)?);
     let header = assign_rows.first().ok_or("empty UiMapAssignment.csv")?;
     let (i_min0, i_min1, i_max0, i_max1) = (
         col(header, "UiMin_0")?,
@@ -485,6 +491,7 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
     let save = Path::new(save);
     let full_version = version.as_str();
     let (version, build) = full_version.rsplit_once('.').ok_or("missing client build")?;
+    wowsim_core::record::file(save);
     let original = fs::read(save)?;
     let maps = load_maps(&home.join("gamedata").join(full_version))?;
     let mut sim = pack::load_headless(maps)?;
@@ -536,7 +543,9 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
         let data = save_bytes("HarvestArchiveDB", l, checkpoint_idx)?;
         (data, check_idx)
     };
-    let interface = fs::read_to_string(root.join("Harvest_Checklist/Harvest_Checklist.toc"))?;
+    let checklist_toc = root.join("Harvest_Checklist/Harvest_Checklist.toc");
+    wowsim_core::record::file(&checklist_toc);
+    let interface = fs::read_to_string(checklist_toc)?;
     let interface = interface
         .lines()
         .find(|s| s.starts_with("## Interface:"))

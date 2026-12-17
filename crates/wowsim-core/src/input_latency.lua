@@ -1,7 +1,7 @@
 -- Count VM instructions in the simulator and addon, and calls across their boundary.
 local getinfo, gc = debug.getinfo, collectgarbage
 local per_ms = ...
-local wall = debugprofilestop
+local wall = WOWSIM_WALL_MS
 local origin = 0
 local function seed() math.randomseed(1) end
 if per_ms then

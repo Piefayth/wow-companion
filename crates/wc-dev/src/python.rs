@@ -1,11 +1,11 @@
-//! One Python AST supplies imports and executable string literals.
+//! One Python AST supplies imports and intra-tools dependency violations.
 use crate::{
     graph::{Graph, Set, cycles, join},
     source,
 };
 use anyhow::Result;
 use rayon::prelude::*;
-use rustpython_ast::{self as ast, Constant, Expr, Fold, Stmt, text_size::TextRange};
+use rustpython_ast::{self as ast, Fold, Stmt, text_size::TextRange};
 use rustpython_parser::Parse;
 use std::{collections::BTreeMap, path::Path};
 
@@ -13,15 +13,6 @@ use std::{collections::BTreeMap, path::Path};
 struct Scan {
     imports: Vec<(String, String)>,
     from: Vec<(usize, String, Vec<String>)>,
-    strings: Vec<String>,
-}
-
-fn skip_doc(body: &mut Vec<Stmt>) {
-    if let Some(Stmt::Expr(e)) = body.first() {
-        if matches!(&*e.value,Expr::Constant(c) if matches!(c.value,Constant::Str(_))) {
-            body.remove(0);
-        }
-    }
 }
 
 impl Fold<TextRange> for Scan {
@@ -35,9 +26,6 @@ impl Fold<TextRange> for Scan {
 
     fn fold_stmt(&mut self, mut node: Stmt) -> Result<Stmt, Self::Error> {
         match &mut node {
-            Stmt::FunctionDef(f) => skip_doc(&mut f.body),
-            Stmt::AsyncFunctionDef(f) => skip_doc(&mut f.body),
-            Stmt::ClassDef(f) => skip_doc(&mut f.body),
             Stmt::Import(i) => {
                 for a in &i.names {
                     let bound = a
@@ -56,18 +44,11 @@ impl Fold<TextRange> for Scan {
         }
         ast::fold::fold_stmt(self, node)
     }
-    fn fold_expr_constant(&mut self, mut node: ast::ExprConstant) -> Result<ast::ExprConstant, Self::Error> {
-        if let Constant::Str(s) = &mut node.value {
-            self.strings.push(std::mem::take(s))
-        }
-        Ok(node)
-    }
 }
 
 fn parse(src: &str, name: &str) -> Result<Scan> {
     let mut scan = Scan::default();
-    let mut body = ast::Suite::parse(src.trim_start_matches('\u{feff}'), name)?;
-    skip_doc(&mut body);
+    let body = ast::Suite::parse(src.trim_start_matches('\u{feff}'), name)?;
     for stmt in body {
         scan.fold_stmt(stmt).unwrap();
     }
@@ -78,26 +59,16 @@ fn parse(src: &str, name: &str) -> Result<Scan> {
 pub struct Tools {
     pub lua: Set,
     pub graph: Graph,
-    pub tokens: Graph,
-    pub mentions: Graph,
     pub violations: Set,
 }
 
-pub fn addon_paths() -> &'static regex::Regex {
-    re!(r"addon[/\\]([A-Za-z0-9_]+)(?:[/\\]([A-Za-z0-9_.-]+\.(?:lua|toc)))?")
-}
-
 pub fn scan() -> Result<Tools> {
-    scan_dir(Path::new("tools"))
-}
-
-pub fn scan_dir(dir: &Path) -> Result<Tools> {
-    crate::memo::batch("python", source::files(dir, "py")?, |files| {
+    crate::memo::batch("python", source::files("tools", "py")?, |files| {
         let paths: BTreeMap<_, _> = files
             .iter()
             .map(|(p, text)| {
                 (
-                    source::slash(&p.strip_prefix(dir).unwrap().with_extension("")),
+                    source::slash(&p.strip_prefix("tools").unwrap().with_extension("")),
                     text,
                 )
             })
@@ -163,35 +134,15 @@ pub fn scan_dir(dir: &Path) -> Result<Tools> {
                         violations.insert(format!("constants {name} -> {target} ({})", join(&attrs, ", ")));
                     }
                 }
-                Ok((name.clone(), imported, parsed.strings, violations, lua))
+                Ok((name.clone(), imported, violations, lua))
             })
             .collect::<Result<_>>()?;
         let mut tools = Tools::default();
-        for (name, imports, literals, violations, lua) in results {
+        for (name, imports, violations, lua) in results {
             if lua {
                 tools.lua.insert(name.clone());
             }
             tools.graph.insert(name.clone(), imports);
-            if name != "wowsim/boot"
-                && (name.rsplit('/').next().unwrap().starts_with("test_")
-                    || name.starts_with("harness_")
-                    || name.starts_with("wowsim/"))
-            {
-                for literal in literals {
-                    for m in addon_paths().captures_iter(&literal) {
-                        let mut key = m[1].to_owned();
-                        if let Some(rel) = m.get(2).filter(|s| s.as_str().ends_with(".lua")) {
-                            key.push('/');
-                            key.push_str(rel.as_str());
-                        }
-                        tools.mentions.entry(key).or_default().insert(name.clone());
-                    }
-                    let tok = literal.replace('\\', "/");
-                    if !tok.contains('/') || tok.ends_with(".lua") {
-                        tools.tokens.entry(tok).or_default().insert(name.clone());
-                    }
-                }
-            }
             tools.violations.extend(violations);
         }
         tools
@@ -213,10 +164,9 @@ pub fn imports_suite(src: &str, name: &str) -> Result<bool> {
 }
 
 #[test]
-fn import_and_docstrings() {
+fn parses_imports_and_relative_from_imports() {
     let src = "\"doc\"\nimport a.b as c\nclass X:\n 'class'\n async def f(x='default'):\n  'doc'\n  from ..w import (a, b)\n  return 'a' '.lua'\n";
     let s = parse(src, "test").unwrap();
     assert_eq!(s.imports, [("a.b".into(), "c".into())]);
     assert_eq!(s.from, [(2, "w".into(), vec!["a".into(), "b".into()])]);
-    assert_eq!(s.strings, ["default", "a.lua"]);
 }

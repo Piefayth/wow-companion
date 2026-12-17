@@ -105,14 +105,29 @@ unsafe extern "C-unwind" fn emit_coverage(l: *mut lua_State) -> c_int {
     }
 }
 
+unsafe extern "C-unwind" fn record_nondet(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let reason = ffi::arg_string(l, 1)?;
+            crate::record::nondet(&reason);
+            Ok(0)
+        })
+    }
+}
+
 // Only wc-dev coverage supplies a collector. The workbench can load alternate
 // trees, so only substitute bytecode for identical files in this checkout.
 fn setup_coverage(sim: &mut Simulator) -> Result<()> {
     let Some(dir) = env::var_os("WC_COVERAGE") else {
         return Ok(());
     };
-    let trace = Path::new(&dir).join(format!("{}.cells", std::process::id()));
-    let out = fs::File::options().create(true).append(true).open(trace)?;
+    let use_probes = env::var_os("WC_COVERAGE_PROBES").is_none_or(|v| v != "0");
+    let out = if use_probes {
+        let trace = Path::new(&dir).join(format!("{}.cells", std::process::id()));
+        Some(fs::File::options().create(true).append(true).open(trace)?)
+    } else {
+        None
+    };
     let hook = env::var("WC_COVERAGE_HOOK").map_err(|e| Error(e.to_string()))?;
     let base = Path::new(
         &env::var_os("WC_COVERAGE_ROOT").ok_or_else(|| Error("missing coverage root".into()))?,
@@ -120,7 +135,7 @@ fn setup_coverage(sim: &mut Simulator) -> Result<()> {
     .join("chunks");
     unsafe {
         let host = sim.host_ptr();
-        *(&raw mut (*host).coverage_file) = Some(out);
+        *(&raw mut (*host).coverage_file) = out;
         *(&raw mut (*host).coverage_chunks) = Some(base);
     }
     let cover = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/cover.lua"))?;
@@ -139,8 +154,13 @@ fn setup_coverage(sim: &mut Simulator) -> Result<()> {
         }
         ffi::push_str(l, &hook);
         ffi::lua_pushnil(l);
-        ffi::lua_pushcfunction(l, emit_coverage);
-        let res = ffi::pcall(l, 3, 0);
+        if use_probes {
+            ffi::lua_pushcfunction(l, emit_coverage);
+        } else {
+            ffi::lua_pushnil(l);
+        }
+        ffi::lua_pushcfunction(l, record_nondet);
+        let res = ffi::pcall(l, 4, 0);
         ffi::lua_settop(l, top);
         res
     }
@@ -206,12 +226,18 @@ unsafe fn load_files(
                 ffi::lua_settop(l, top);
                 return Err(Error(format!("unsupported TOC entry {rel}")));
             }
+            crate::record::file(&path);
             let mut bytes = fs::read(&path).map_err(|e| Error(format!("{rel}: {e}")))?;
+            let mut covered = false;
             if let Some(chunks) = coverage {
                 let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
                 if fs::read(source.join(&rel)).is_ok_and(|original| original == bytes) {
                     bytes = fs::read(chunks.join(&rel))?;
+                    covered = true;
                 }
+            }
+            if !covered {
+                crate::record::opaque(&path);
             }
             let src = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
             let chunk_name = format!("@{rel}");
@@ -234,7 +260,9 @@ unsafe fn load_files(
 /// Load one TOC without dispatching login events during an offline fold.
 pub fn load_addon(sim: &mut Simulator, root: &Path, name: &str) -> Result<()> {
     let dir = root.join(name);
-    let toc = fs::read_to_string(dir.join(format!("{name}.toc")))?;
+    let toc_path = dir.join(format!("{name}.toc"));
+    crate::record::file(&toc_path);
+    let toc = fs::read_to_string(toc_path)?;
     let parsed = parse(&toc);
     unsafe { load_files(sim.raw_state(), &dir, name, &parsed.files, None) }
 }
@@ -280,11 +308,13 @@ impl Simulator {
     ) -> Result<Vec<String>> {
         setup_coverage(self)?;
         let mut all = BTreeMap::new();
+        crate::record::dir(root);
         for dir in fs::read_dir(root)? {
             let dir = dir?;
             let name = dir.file_name().to_string_lossy().into_owned();
             let path = dir.path().join(format!("{name}.toc"));
             if path.is_file() {
+                crate::record::file(&path);
                 all.insert(
                     name,
                     Addon {
@@ -307,6 +337,7 @@ impl Simulator {
             if all.contains_key(&name) {
                 return Err(Error(format!("duplicate addon {name}")));
             }
+            crate::record::file(&path);
             all.insert(
                 name,
                 Addon {

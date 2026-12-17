@@ -160,9 +160,10 @@ unsafe extern "C-unwind" fn player_position(l: *mut lua_State) -> c_int {
     }
 }
 
-unsafe extern "C-unwind" fn debug_profile_stop(l: *mut lua_State) -> c_int {
+unsafe extern "C-unwind" fn wowsim_wall_ms(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
+            crate::record::nondet("wowsim-core.wall_ms");
             let ms = (*(&raw const (*host_ptr(l)).start)).elapsed().as_secs_f64() * 1000.;
             ffi::lua_pushnumber(l, ms);
             Ok(1)
@@ -419,8 +420,15 @@ impl Simulator {
                 }
 
                 // Host globals.
+                // Frozen Lua 5.1 instruction clock calibration shared with tools/work_budget.py (1 << 17 instr/ms).
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"PlayerPosition", player_position);
-                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"debugprofilestop", debug_profile_stop);
+                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"WOWSIM_WALL_MS", wowsim_wall_ms);
+                ffi::load_host_chunk(
+                    l,
+                    b"debug.counter() local instr = debug.instructions function debugprofilestop() return instr() / 131072 end",
+                    "@clock.lua",
+                )?;
+                ffi::pcall(l, 0, 0)?;
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"InCombatLockdown", in_combat_lockdown);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"IsHardwareEvent", is_hardware_event);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetCursorPosition", get_cursor_position);
@@ -599,6 +607,7 @@ impl Simulator {
     }
 
     pub fn exec_file_named(&mut self, path: &Path, name: &str) -> Result<()> {
+        crate::record::file(path);
         let bytes = fs::read(path)?;
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
         unsafe {
