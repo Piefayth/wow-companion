@@ -406,17 +406,6 @@ C_AuctionHouse = setmetatable({
 
 COUNTER_GAME = r"""
 REGIONS = FRAMES
-function MOUSE_EVENT(marker, event)
-	local surface = marker.surface
-	local b = surface and surface:IsVisible() and surface or marker
-	local function fire(name) TRIGGER(b, name, "LeftButton") end
-	if b == surface and event == "OnClick" then
-		fire("PreClick")
-		local text = b:GetAttribute("macrotext1")
-		if text and text ~= "" then assert(loadstring(assert(text:match("^/run (.+)$"))))() end
-		fire("PostClick")
-	else fire(event) end
-end
 function CHECK_ROW_INPUT(tool, pad)
 	local it = tool:Chosen()
 	if not it or tool.formFocus or InCombatLockdown() then return end
@@ -466,23 +455,6 @@ function HOVER_ROW(tool, row, on)
 	local event = on and "OnEnter" or "OnLeave"
 	TRIGGER(b, event)
 	tool:Draw()
-end
-function FrameCreated(f, template)
-	if not template or not template:find("SecureActionButtonTemplate", 1, true) then return end
-	function f:Click(button, down)
-		down = not not down
-		TRIGGER(self, "PreClick", button, down)
-		if down == SecureActionButton_ShouldUseOnKeyDown(self) then
-			for line in tostring(self.attrs.macrotext1 or self.attrs.macrotext or ""):gmatch("[^\n]+") do
-				local run = line:match("^/run (.*)$")
-				local name, edge = line:match("^/click (%S+) LeftButton ?(%S*)$")
-				if run then assert(loadstring(run))()
-				elseif name then _G[name]:Click("LeftButton", edge == "true")
-				else error("a macro line the stand-in cannot run: " .. line) end
-			end
-		end
-		TRIGGER(self, "PostClick", button, down)
-	end
 end
 function TIP(row)
 	if not GameTooltip.shown then return "hidden" end
@@ -565,16 +537,10 @@ function FIT(tool, pageWidth)
 	return bad
 end
 GetMouseFoci = function() return { HOVER } end
-KEYDOWN = true
-function SecureActionButton_ShouldUseOnKeyDown(s)
-	local u = s.attrs and s.attrs.useOnKeyDown
-	if u == nil then return KEYDOWN end
-	return u
-end
 function MOUSE(b, seconds)
-	for _, c in ipairs(b.clicks or {}) do if c == "LeftButtonDown" then b:Click("LeftButton", true) end end
+	BUTTON_EVENT(b, "LeftButton", true, false)
 	CLOCK = (CLOCK or 0) + (seconds or 0)
-	b:Click("LeftButton", false)
+	BUTTON_EVENT(b, "LeftButton", false, false)
 end
 geterrorhandler = function() return function(e) error(e, 0) end end
 BROWSES, BROWSED = {}, {}
@@ -873,11 +839,14 @@ def _finish_tool_page(lua: Any) -> Any:
     return lua
 
 
-def load_counter() -> Any:
+def load_counter(addon_root: Path = DEFAULT_ADDON_ROOT) -> Any:
     """Auction Counter UI runtime on WoWSim's base VM."""
+    import work_budget
+
     lua = spawn_base_vm()
     lua.execute(COUNTER_GAME)
-    load_addon_files(lua, ("WowCompanion_Market/ReadModel.lua",))
+    work_budget.install_clock(lua)
+    load_addon_files(lua, ("WowCompanion_Market/ReadModel.lua",), addon_root=addon_root)
     luagame.gate(lua)
     luagame.engine(lua, "ChildFrame", "Pointed")
     lua.execute(
@@ -889,9 +858,10 @@ def load_counter() -> Any:
         "function E.Get(id) for _,e in ipairs(E.List()) do if e.id == id then return e end end end function E.Pressing(e) PRESSING = e.id end"
     )
     luagame.errands_offers(lua)
-    load_addon_files(lua, ("WowCompanion_Market/PostModel.lua",))
+    load_addon_files(lua, ("WowCompanion_Market/PostModel.lua",), addon_root=addon_root)
     lua.execute("Market = {}")
-    lua.execute(QUEUE, "Market", lua.globals().Market)
+    queue_src = (addon_root / "WowCompanion_Market" / "HouseQueue.lua").read_text(encoding="utf-8")
+    lua.execute(queue_src, "Market", lua.globals().Market)
     lua.execute(
         """local T = WC.Trade
         local loc = ItemLocation:CreateFromBagAndSlot(0,1)
@@ -921,7 +891,7 @@ def load_counter() -> Any:
         + _POST_QUOTE
     )
     lua.execute(_BONUSES_OF + " WC.Market.Bonuses = bonusesOf WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
-    load_addon_files(lua, (*CORE_TOOL_FILES, "WowCompanion_Counter/AuctionCounter.lua"))
+    load_addon_files(lua, (*CORE_TOOL_FILES, "WowCompanion_Counter/AuctionCounter.lua"), addon_root=addon_root)
     lua.execute(r"""
         WC.Style.HeadIndicator({ key = "house", order = 1, icon = function()
                 local house = WC.Market.Open() or WC.Market.Home()

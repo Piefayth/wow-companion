@@ -108,13 +108,13 @@ fn an_undeletable_restart_is_reported_once_and_claimed_after_release() {
     let request = env::temp_dir().join(format!("wc-held-restart-{}", std::process::id()));
     fs::create_dir(&request).unwrap();
     let mut requests = Requests::default();
-    let first = requests.claim(&request, || panic!("unclaimed restart"));
-    let second = requests.claim(&request, || panic!("unclaimed restart"));
+    let first = requests.claim(&request, || -> io::Result<()> { panic!("unclaimed restart") });
+    let second = requests.claim(&request, || -> io::Result<()> { panic!("unclaimed restart") });
     fs::remove_dir(&request).unwrap();
     fs::write(&request, "").unwrap();
-    assert!(requests.claim(&request, || Ok(())).unwrap());
+    assert!(requests.claim(&request, || Ok(())).unwrap().is_some());
     assert!(first.is_err());
-    assert!(!second.unwrap());
+    assert!(second.unwrap().is_none());
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn incompatible_candidate_leaves_the_incumbent_running() {
         fs::write(&request, "").unwrap();
         let error = requests.claim(&request, || ready(&mut candidate, &flag, Duration::from_secs(5), &incumbent)).unwrap_err();
         assert!(error.to_string().contains("replacement exited"), "{error}");
-        assert!(!requests.claim(&request, || panic!("repeated a refused handover")).unwrap());
+        assert!(requests.claim(&request, || -> io::Result<()> { panic!("repeated a refused handover") }).unwrap().is_none());
         let output = candidate.wait_with_output().unwrap();
         assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"));
         assert!(incumbent.exit().is_none() && !flag.exists());
@@ -202,33 +202,34 @@ pub(crate) struct Requests {
 }
 
 impl Requests {
-    pub(crate) fn replace(&mut self, lifetime: &lifecycle::Lifetime) -> bool {
-        let (Ok(request), Some(source)) = (restart_request(), env::var_os(wow_companion_settings::SOURCE_EXE)) else { return false };
+    /// The copy this one handed over to, ready to take the lock as this one exits.
+    pub(crate) fn replace(&mut self, lifetime: &lifecycle::Lifetime) -> Option<lifecycle::Instance> {
+        let (Ok(request), Some(source)) = (restart_request(), env::var_os(wow_companion_settings::SOURCE_EXE)) else { return None };
         self.claim(&request, || handover(Path::new(&source), lifetime)).unwrap_or_else(|err| {
             eprintln!("restart failed, still running this build: {err}");
-            false
+            None
         })
     }
 
     // Keep trying a blocked claim, reporting only changes. Once claimed,
     // one request buys one attempt even if the replacement refuses to run.
-    fn claim(&mut self, request: &Path, attempt: impl FnOnce() -> io::Result<()>) -> io::Result<bool> {
+    fn claim<T>(&mut self, request: &Path, attempt: impl FnOnce() -> io::Result<T>) -> io::Result<Option<T>> {
         match fs::remove_file(request) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 self.failure = None;
-                Ok(false)
+                Ok(None)
             }
-            Err(err) if self.failure.replace(err.kind()) == Some(err.kind()) => Ok(false),
+            Err(err) if self.failure.replace(err.kind()) == Some(err.kind()) => Ok(None),
             Err(err) => Err(err),
             Ok(()) => {
                 self.failure = None;
-                attempt().map(|()| true)
+                attempt().map(Some)
             }
         }
     }
 }
 
-fn handover(source: &Path, lifetime: &lifecycle::Lifetime) -> io::Result<()> {
+fn handover(source: &Path, lifetime: &lifecycle::Lifetime) -> io::Result<lifecycle::Instance> {
     let next = copy_aside(source, &format!("companion-next-{}", std::process::id()))?;
     println!("restarting onto the new build");
     // The candidate validates recovery before signalling from the mutex callback.
@@ -243,5 +244,12 @@ fn handover(source: &Path, lifetime: &lifecycle::Lifetime) -> io::Result<()> {
         .env(wow_companion_settings::SOURCE_EXE, source)
         .env("WOW_COMPANION_READY_FILE", &flag);
     let mut child = wow_companion_settings::platform::hide_window(&mut cmd).spawn()?;
-    ready(&mut child, &flag, Duration::from_secs(120), lifetime)
+    // named before it can take the lock, for the exit record (lifecycle::handover)
+    let Some(next) = wow_companion_settings::platform::Process::open(child.id()).map(|process| lifecycle::Instance::of(&process)) else {
+        child.kill()?;
+        child.wait()?;
+        return Err(io::Error::other("the replacement's process could not be named"));
+    };
+    ready(&mut child, &flag, Duration::from_secs(120), lifetime)?;
+    Ok(next)
 }

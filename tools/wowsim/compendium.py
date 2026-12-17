@@ -872,6 +872,7 @@ def setup(
     closed: int = 0,
     headless: bool = False,
     before_load: str = "",
+    addon_root: Path = DEFAULT_ADDON_ROOT,
 ) -> tuple[Any, list[str]]:
     """Compendium UI runtime on WoWSim's base VM."""
     rnd = random.Random(seed)
@@ -891,13 +892,21 @@ def setup(
     lua.execute("WC.AfterCombat = WC.AfterCombat or function(fn) fn() end")
     luagame.gate(lua)
     luagame.engine(lua, "ChildFrame", "ObjectiveName")
-    load_addon_files(lua, ("WowCompanion/Background.lua",))
+    load_addon_files(lua, ("WowCompanion/Background.lua",), addon_root=addon_root)
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")
-    load_addon_files(lua, ("WowCompanion/ItemNames.lua", *STYLE_FILES, "WowCompanion/Motion.lua", "WowCompanion/LiveValue.lua"))
+    load_addon_files(
+        lua,
+        ("WowCompanion/ItemNames.lua", *STYLE_FILES, "WowCompanion/Motion.lua", "WowCompanion/LiveValue.lua"),
+        addon_root=addon_root,
+    )
     luagame.rows(lua)
     lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c + 0.5) .. "c" end')
-    load_addon_files(lua, ("WowCompanion/Nav.lua", "WowCompanion/Chart.lua", "WowCompanion/Aim.lua", "WowCompanion/Pages.lua"))
-    M = lua.execute(Path(MODEL).read_text(encoding="utf-8"), name="@Model.lua")
+    load_addon_files(
+        lua,
+        ("WowCompanion/Nav.lua", "WowCompanion/Chart.lua", "WowCompanion/Aim.lua", "WowCompanion/Pages.lua"),
+        addon_root=addon_root,
+    )
+    M = lua.execute((addon_root / "Harvest" / "Model.lua").read_text(encoding="utf-8"), name="@Model.lua")
     if plant:
         chunks, now = planted(lua, M)
         g.WEST = WEST
@@ -920,23 +929,26 @@ def setup(
     g.WCPins = lua.table()
     lua.execute(BOOK_LOOT)
     if claims:
-        load_addon_files(lua, ("WowCompanion_Items/Items.lua",))
+        load_addon_files(lua, ("WowCompanion_Items/Items.lua",), addon_root=addon_root)
         lua.execute(CLAIMS)
     for pack in ("Compendium_EGLink", "Compendium_DropTables") if packs else ():
-        with open(os.path.join(ROOT, "addon", pack, pack + ".toc"), encoding="utf-8") as toc:
+        with open(addon_root / pack / (pack + ".toc"), encoding="utf-8") as toc:
             pack_files = [f"{pack}/{line.strip()}" for line in toc if line.strip().endswith(".lua")]
-        load_addon_files(lua, pack_files)
+        load_addon_files(lua, pack_files, addon_root=addon_root)
     run = lua.eval("function(text, name) return assert(loadstring(text, '@' .. name))() end")
+    prof_dir = addon_root / "Compendium_Professions"
+    checklist_dir = addon_root / "Harvest_Checklist"
+    compendium_dir = addon_root / "WowCompanion_Compendium"
     for name in PROF_FILES:
-        run(Path(PROFESSIONS, name).read_text(encoding="utf-8"), name)
+        run((prof_dir / name).read_text(encoding="utf-8"), name)
     for name in FILES:
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
-        run(Path(ADDON, name).read_text(encoding="utf-8"), name)
+        run((checklist_dir / name).read_text(encoding="utf-8"), name)
     lua.execute("if WALK then for k, v in pairs(WALK) do HarvestChecklist.Sources[k] = v end end")
     if not headless:
         for name in UI_FILES:
-            run(Path(COMPENDIUM_UI, name).read_text(encoding="utf-8"), name)
+            run((compendium_dir / name).read_text(encoding="utf-8"), name)
         lua.execute(BUILD)
     if claims:
         for name in ("CompendiumEGLink", "CompendiumDropTables"):
@@ -950,8 +962,15 @@ def inputs(seed: int, plant: bool = False) -> list[str]:
     return [db.chunks[i + 1] for i in range(db.seq)]
 
 
-def world(seed: int, chunks: list[str], saved: Any = None, manifest: Any = None, start: bool = True) -> Any:
-    lua, _ = setup(seed, chunks=chunks, claims=True)
+def world(
+    seed: int,
+    chunks: list[str],
+    saved: Any = None,
+    manifest: Any = None,
+    start: bool = True,
+    addon_root: Path = DEFAULT_ADDON_ROOT,
+) -> Any:
+    lua, _ = setup(seed, chunks=chunks, claims=True, addon_root=addon_root)
     lua.execute(BOOT)
     g = lua.globals()
     g.HarvestDB.install = "A"

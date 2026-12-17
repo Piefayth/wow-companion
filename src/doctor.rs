@@ -65,7 +65,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
             state.changed, data.display())),
     }
     // the last line of each of our logs that is not this process's output
-    for (name, what) in [(crate::logfile::CRASHES, "crashes"), (crate::logfile::FAILURES, "failures")] {
+    for (name, what) in [(crate::logfile::CRASHES, "panics"), (crate::logfile::FAILURES, "failures")] {
         let Some(log) = wow_companion_settings::made_dir().ok().map(|dir| dir.join(name)).filter(|path| path.exists()) else { continue };
         let last = fs::read_to_string(&log)
             .unwrap_or_default()

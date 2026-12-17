@@ -29,6 +29,7 @@ for _p in (str(_TOOLS_DIR), str(_NAV_DIR)):
         sys.path.insert(0, _p)
 
 import game  # noqa: E402
+import luagame  # noqa: E402
 
 # Verified Forever 1.60.1 WDC5 DB2 FileDataID and table hash for GlobalStrings.db2
 _DB2_GLOBAL_STRINGS_FDID = 1394440
@@ -84,10 +85,9 @@ _FALLBACK_GLOBAL_STRINGS: Dict[str, str] = {
     "INSTANCE_RESET_SUCCESS": "%s has been reset.",
 }
 
-# Process-local caches: key -> (lua_bytes_str_bytecode, metadata_dict) / dict
-_ENUM_BC_MEM: Dict[str, Tuple[str, Dict[str, Any]]] = {}
+_ENUM_BC_MEM: Dict[str, bytes] = {}
 _GS_DICT_MEM: Dict[str, Dict[str, str]] = {}
-_UICOLOR_BC_MEM: Optional[str] = None
+_UICOLOR_BC_MEM: Optional[bytes] = None
 _DOC_FP_CACHE: Dict[str, str] = {}
 _BUILD_KEY_CACHE: Dict[str, Optional[Tuple[Path, str]]] = {}
 
@@ -136,32 +136,6 @@ def _lua_literal(v: Any) -> str:
     if isinstance(v, str):
         return _lua_quote(v)
     return "nil"
-
-
-def _lua_bc_header(lua: Any) -> bytes:
-    """Return the 12-byte Lua 5.1 bytecode header for the given runtime."""
-    hdr = lua.eval("string.dump(function() end)")
-    if isinstance(hdr, bytes):
-        return hdr[:12]
-    return hdr.encode("utf-8", "surrogateescape")[:12]
-
-
-def _compile_to_bc_str(lua: Any, src_bytes: bytes, chunk_name: str) -> str:
-    fn = lua.eval("function(s, n) return assert(loadstring(s, n)) end")(src_bytes, chunk_name)
-    return lua.globals().string.dump(fn)
-
-
-def _exec_bc_str(lua: Any, bc_str: str, chunk_name: str) -> None:
-    fn = lua.eval("function(b, n) return assert(loadstring(b, n)) end")(bc_str, chunk_name)
-    fn()
-
-
-def _bc_str_to_bytes(bc: Any) -> bytes:
-    return bc if isinstance(bc, bytes) else bc.encode("utf-8", "surrogateescape")
-
-
-def _bytes_to_bc_str(raw: bytes) -> str:
-    return raw.decode("utf-8", "surrogateescape")
 
 
 # ---------------------------------------------------------------------------
@@ -454,12 +428,10 @@ def load_enums_and_constants(
     }
 
 
-def install_enums_and_constants(
-    lua: Any,
+def enum_chunk(
     ui_source: Optional[str] = None,
     cache_dir: Optional[str | Path] = None,
-) -> None:
-    """Install all Forever 1.60.1 Enum.* and Constants.* into `lua` using bytecode cache (~2 ms)."""
+) -> bytes:
     cdir = get_cache_dir(cache_dir)
     src = ui_source or game.UI_SOURCE
     fp = "fallback"
@@ -471,28 +443,21 @@ def install_enums_and_constants(
             fp = _doc_dir_fingerprint(cand)
 
     mem_key = f"{cdir}|{fp}"
-    mem = _ENUM_BC_MEM.get(mem_key)
-    if mem is not None:
-        _exec_bc_str(lua, mem[0], "@blizzard_enums.lua")
-        return
+    chunk = _ENUM_BC_MEM.get(mem_key)
+    if chunk is None:
+        path = cdir / f"blizzard_enums-{fp}.luac"
+        chunk = path.read_bytes() if path.is_file() else b""
+        if not chunk.startswith(luagame.BYTECODE_HEADER):
+            data = load_enums_and_constants(ui_source=src, cache_dir=cdir)
+            chunk = luagame.bytecode(_build_enum_lua_source(data), "@blizzard_enums.lua")
+            if doc_dir is not None:
+                _atomic_write_bytes(path, chunk)
+        _ENUM_BC_MEM[mem_key] = chunk
+    return chunk
 
-    bc_path = cdir / f"blizzard_enums-{fp}.luac"
-    hdr = _lua_bc_header(lua)
-    if bc_path.is_file():
-        raw = bc_path.read_bytes()
-        if raw[:12] == hdr:
-            bc_str = _bytes_to_bc_str(raw)
-            _ENUM_BC_MEM[mem_key] = (bc_str, {})
-            _exec_bc_str(lua, bc_str, "@blizzard_enums.lua")
-            return
 
-    data = load_enums_and_constants(ui_source=src, cache_dir=cdir)
-    lua_src = _build_enum_lua_source(data)
-    bc_str = _compile_to_bc_str(lua, lua_src, "@blizzard_enums.lua")
-    if doc_dir is not None:
-        _atomic_write_bytes(bc_path, _bc_str_to_bytes(bc_str))
-    _ENUM_BC_MEM[mem_key] = (bc_str, {})
-    _exec_bc_str(lua, bc_str, "@blizzard_enums.lua")
+def install_enums_and_constants(lua: Any, ui_source=None, cache_dir=None) -> None:
+    lua.execute(enum_chunk(ui_source, cache_dir))
 
 
 # ---------------------------------------------------------------------------
@@ -728,11 +693,8 @@ end
 def install_ui_colors(lua: Any) -> None:
     """Install Forever 1.60.1 `C_UIColor` and `C_ColorOverrides` (bytecode-cached, <0.5 ms)."""
     global _UICOLOR_BC_MEM
-    if _UICOLOR_BC_MEM is not None:
-        _exec_bc_str(lua, _UICOLOR_BC_MEM, "@blizzard_uicolors.lua")
-        return
-    data = _load_engine_data()
-    src = _build_uicolor_lua_source(data)
-    _UICOLOR_BC_MEM = _compile_to_bc_str(lua, src, "@blizzard_uicolors.lua")
-    _exec_bc_str(lua, _UICOLOR_BC_MEM, "@blizzard_uicolors.lua")
+    if _UICOLOR_BC_MEM is None:
+        src = _build_uicolor_lua_source(_load_engine_data())
+        _UICOLOR_BC_MEM = luagame.bytecode(src, "@blizzard_uicolors.lua")
+    lua.execute(_UICOLOR_BC_MEM)
 

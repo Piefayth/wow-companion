@@ -43,7 +43,7 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
             if beat || sampled != Some(now) {
                 let (status, rev) = crate::settings_page::current();
                 if last != Some(rev) {
-                    crate::channel::hold("status", status, rev);
+                    crate::channel::hold("status", status, rev, crate::channel::Delivery::Wake);
                     last = Some(rev);
                 }
                 sampled = Some(now);

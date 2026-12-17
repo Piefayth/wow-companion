@@ -48,6 +48,31 @@ fn catalog(lua: &Lua, all: &BTreeMap<String, Toc>) -> Result<(Table, Table)> {
     }
     Ok((specs, roots))
 }
+// Only wc-dev coverage supplies a collector. The workbench can load alternate
+// trees, so only substitute bytecode for identical files in this checkout.
+fn coverage(lua: &mlua::Lua) -> Result<Option<std::path::PathBuf>> {
+    use std::{env, io::Write};
+    let Some(dir) = env::var_os("WC_COVERAGE") else {
+        return Ok(None);
+    };
+    let trace = Path::new(&dir).join(format!("{}.cells", std::process::id()));
+    let out = fs::File::options().create(true).append(true).open(trace)?;
+    let emit = lua.create_function(move |_, row: mlua::String| {
+        (&out).write_all(&row.as_bytes()).map_err(Error::external)
+    })?;
+    let hook = env::var("WC_COVERAGE_HOOK").map_err(Error::external)?;
+    let base = Path::new(
+        &env::var_os("WC_COVERAGE_ROOT").ok_or_else(|| Error::runtime("missing coverage root"))?,
+    )
+    .join("chunks");
+    lua.load_std_libs(mlua::StdLib::PACKAGE)?;
+    lua.load(fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/cover.lua"),
+    )?)
+    .set_name("@cover.lua")
+    .call::<()>((hook, mlua::Value::Nil, emit))?;
+    Ok(Some(base))
+}
 
 fn prepare(
     lua: &Lua,
@@ -55,9 +80,7 @@ fn prepare(
     files: Function,
     event: Function,
 ) -> Result<Function> {
-    let plan: Function = lua
-        .load(include_str!("addons.lua"))
-        .set_name("@addons.lua")
+    let plan: Function = crate::vm::host(lua, "@addons.lua", include_str!("addons.lua"))?
         .call((specs, files, event))?;
     let (next, problem): (Function, Option<String>) = plan.call(roots)?;
     if let Some(problem) = problem {
@@ -66,7 +89,13 @@ fn prepare(
     Ok(next)
 }
 
-fn load_files(lua: &Lua, root: &Path, name: &str, toc: &Toc) -> Result<()> {
+fn load_files(
+    lua: &Lua,
+    root: &Path,
+    name: &str,
+    toc: &Toc,
+    coverage: Option<&Path>,
+) -> Result<()> {
     let namespace = lua.create_table()?;
     for file in &toc.files {
         let rel = format!("{name}/{file}");
@@ -87,7 +116,13 @@ fn load_files(lua: &Lua, root: &Path, name: &str, toc: &Toc) -> Result<()> {
         if !file.ends_with(".lua") {
             return Err(Error::runtime(format!("unsupported TOC entry {rel}")));
         }
-        let bytes = fs::read(&path).map_err(|e| Error::runtime(format!("{rel}: {e}")))?;
+        let mut bytes = fs::read(&path).map_err(|e| Error::runtime(format!("{rel}: {e}")))?;
+        if let Some(chunks) = coverage {
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
+            if fs::read(source.join(&rel)).is_ok_and(|original| original == bytes) {
+                bytes = fs::read(chunks.join(&rel))?;
+            }
+        }
         lua.load(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
             .set_name(format!("@{rel}"))
             .call::<()>((name, namespace.clone()))?;
@@ -98,7 +133,7 @@ fn load_files(lua: &Lua, root: &Path, name: &str, toc: &Toc) -> Result<()> {
 /// Load one TOC without dispatching login events during an offline fold.
 pub fn load_addon(lua: &Lua, root: &Path, name: &str) -> Result<()> {
     let toc = fs::read_to_string(root.join(name).join(format!("{name}.toc")))?;
-    load_files(lua, root, name, &parse(&toc))
+    load_files(lua, root, name, &parse(&toc), None)
 }
 
 impl Simulator {
@@ -111,6 +146,7 @@ impl Simulator {
         frames: u32,
         fixture: Option<&str>,
     ) -> Result<Vec<String>> {
+        let coverage = coverage(&self.lua)?;
         let mut all = BTreeMap::new();
         for dir in fs::read_dir(root)? {
             let dir = dir?;
@@ -127,7 +163,7 @@ impl Simulator {
             let toc = all
                 .get(&name)
                 .ok_or_else(|| Error::runtime("unknown addon"))?;
-            load_files(lua, &root, &name, toc)
+            load_files(lua, &root, &name, toc, coverage.as_deref())
         })?;
         let dispatch = lua.named_registry_value::<Table>("dispatch")?;
         let next = prepare(lua, addons, files, dispatch.get("event")?)?;
@@ -137,7 +173,7 @@ impl Simulator {
             if name == "Harvest"
                 && let Some(script) = fixture
             {
-                lua.load(script).set_name("@fixtures.lua").exec()?;
+                crate::vm::host(lua, "@fixtures.lua", script)?.call::<()>(())?;
             }
             names.push(name);
         }

@@ -1406,7 +1406,7 @@ def generate_storyboard(
         if want("agent:panel", "live_v2"):
             _open_screen(sim, "agent:chat")
             sim.link.connect(pump=True)
-            sim.link.stream_panel(slot="", spec=_panel_v2_spec(), lead=0, attempt=0)
+            sim.link.stream_panel(slot="", spec=_panel_v2_spec())
             sim.tick(0.05, frames=12)
             take("agent:panel", "live_v2", notes="FSB2 kind=2 live Panel v2 (summary/facts/plan/table)")
 
@@ -1906,13 +1906,12 @@ def _filmstrip_agent_panel_stream(
                     },
                 ],
             },
-            lead=0,
-            attempt=0,
         )
 
     def step_draft_v2(s: WoWSim) -> None:
         s.link.stream_panel(
             slot="",
+            page=s.link.panel_page(""),
             spec={
                 "title": "Orgrimmar Raid Prep",
                 "lead": "Live AH facts loaded (2/3)",
@@ -1944,12 +1943,10 @@ def _filmstrip_agent_panel_stream(
                     },
                 ],
             },
-            lead=0,
-            attempt=0,
         )
 
     def step_draft_v3(s: WoWSim) -> None:
-        s.link.stream_panel(slot="", spec=_panel_v2_spec(), lead=0, attempt=0)
+        s.link.stream_panel(slot="", page=s.link.panel_page(""), spec=_panel_v2_spec())
 
     steps = [
         FilmstripStep("chat_only", step_chat_only, ticks=5, probe=probe_panel),
