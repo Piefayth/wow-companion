@@ -568,24 +568,16 @@ class Pack:
                         qo["itemDrops"] = [(int(it["itemId"]), int(it.get("count", 1))) for it in v["itemDrops"]]
                     qo["build"] = bi
                 if rw.get("reputation"):
-                    ti = self.turn_in.setdefault(int(i), {"obs": {}, "rewards": [], "build": 0})
-                    ti["rewards"] = [(int(r["factionId"]), r.get("tier"), r.get("override"))
-                                     for r in rw["reputation"] if r.get("factionId")]
-                    ti["build"] = bi
+                    q["reputation"] = [(int(r["factionId"]), r.get("tier"), r.get("override"))
+                                       for r in rw["reputation"] if r.get("factionId")]
         d = eglink.dataset(b, "turn_ins")
         if d:
             for legacy, bucket in ((0, "quests"), (1, "withLegacy")):
                 for qid, obs_list in (d.get(bucket) or {}).items():
-                    if not str(qid).isdigit():
+                    if not str(qid).isdigit() or not obs_list:
                         continue
-                    ti = self.turn_in.setdefault(int(qid), {"obs": {}, "rewards": [], "build": 0})
-                    for obs in obs_list or []:
-                        rep_rows = []
-                        for r in obs.get("rep") or []:
-                            if not r.get("factionId"):
-                                continue
-                            rep_rows.append((int(r["factionId"]), r.get("change"), r.get("to"), r.get("bonus")))
-                        rep_rows.sort()
+                    ti = self.turn_in.setdefault(int(qid), {"obs": {}})
+                    for obs in obs_list:
                         key = (
                             legacy,
                             (obs.get("faction") or "")[:1],
@@ -597,7 +589,8 @@ class Pack:
                             1 if obs.get("xpDisabled") else 0,
                             obs.get("diplomat") or 0,
                             {"event": "e", "comparison": "c"}.get(obs.get("repFrom") or "", ""),
-                            tuple(rep_rows),
+                            tuple(sorted((int(r["factionId"]), r.get("change"), r.get("to"), r.get("bonus"))
+                                         for r in obs.get("rep") or [] if r.get("factionId"))),
                         )
                         ti["obs"][key] = max(ti["obs"].get(key, 0), obs.get("sources") or 1)
                     ti["build"] = bi
@@ -874,11 +867,14 @@ class Pack:
             ])))
         qfr = quest_faction_reward()
         fac_q, fac_c = {}, {}
-        for qid, ti in sorted(self.turn_in.items()):
-            if not (ti["obs"] or ti["rewards"]):
+        # Definitions and measured payouts have independent build histories.
+        for qid in sorted(self.turn_in.keys() | self.quest.keys()):
+            ti = self.turn_in.get(qid, {})
+            rewards = self.quest.get(qid, {}).get("reputation", ())
+            if not (ti or rewards):
                 continue
             obs_rows, rep_rows = [], []
-            for idx, (key, src) in enumerate(sorted(ti["obs"].items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2], kv[0][3] or 0, kv[0][4] or 0, kv[0][5] or 0, kv[0][8], kv[0][9])), 1):
+            for idx, (key, src) in enumerate(sorted(ti.get("obs", {}).items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2], kv[0][3] or 0, kv[0][4] or 0, kv[0][5] or 0, kv[0][8], kv[0][9])), 1):
                 legacy, side, race, lvl, xp, money, maxl, xpdis, dip, rfrom, reps = key
                 obs_rows.append(",".join([
                     str(idx), str(legacy), side, race,
@@ -900,7 +896,7 @@ class Pack:
                         "" if bonus is None else str(bonus),
                     ]))
             rw_rows = []
-            for fid, tier, ovr in ti["rewards"]:
+            for fid, tier, ovr in rewards:
                 fac_q.setdefault(fid, set()).add(qid)
                 amt = rep_amount_of(tier, ovr, qfr)
                 rw_rows.append(",".join([
@@ -992,7 +988,7 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 7  # what combined() keeps: a change makes a new cache
+COMBINED_FORM = 8  # what combined() keeps: a change makes a new cache
 
 
 def combined():

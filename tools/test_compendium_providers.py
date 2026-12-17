@@ -509,7 +509,7 @@ def main():
                 return
             end
         end
-        error("Missing General Angerforge's grouped Hand of Justice windows")
+        error("Missing General Angerforge's grouped Battle Axe windows")
     """)
     lua.execute("""
         local c = HarvestChecklist
@@ -540,8 +540,15 @@ def main():
             return PROVIDED.compendium.thing("npc", id)
         end
         local pix = npc(227853)
-        assert(#pix.wares > 0 and #pix.wares == #c.Claims.Vendor(227853).rows)
-        for _, w in ipairs(pix.wares) do assert(w.key and w.costs[1].currency == 3469 and w.source.build) end
+        local prices = {}
+        for _, w in ipairs(c.Claims.Vendor(227853).rows) do prices[w.key] = w.costs[1].n end
+        assert(#pix.wares == 24 and prices["item:272437"] == 125)
+        for _, w in ipairs(pix.wares) do
+            local cost = w.costs[1]
+            assert(w.source.build and cost.currency == 3469 and cost.n > 0 and cost.n == prices[w.key])
+            prices[w.key] = nil
+        end
+        assert(not next(prices))
         local sellers = c.Claims.Item(252850).vendors
         assert(#sellers == 2)
         for _, id in ipairs(sellers) do

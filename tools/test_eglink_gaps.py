@@ -248,22 +248,21 @@ local Cl, B = C.Claims, C.Book
 local errs = {}
 local function need(cond, msg) if not cond then errs[#errs + 1] = msg end end
 
--- Timbermaw Hold (faction 576): Quest 8467 (Feathers for Nafien) measured +50 rep, 566 XP, event repFrom
-local ti8467 = Cl.TurnIn(8467)
+local function payouts(id) return PROVIDED.compendium.thing("quest", id).payouts end
+local ti8467 = payouts(8467)
 need(ti8467 and #ti8467.obs >= 1, "quest 8467 missing turn_ins observations")
 local saw576 = false
 for _, o in ipairs(ti8467 and ti8467.obs or {}) do
 	for _, r in ipairs(o.rep) do
-		if r.faction == 576 and r.change == 50 and r.to and o.repFrom == "event" then saw576 = true end
+		if r.faction == 576 and r.change == 50 and r.to and o.repFrom == "event" and o.xp == 566 and o.money == 0 then saw576 = true end
 	end
 end
-need(saw576, "quest 8467 missing +50 Timbermaw Hold rep via event")
+need(saw576, "quest 8467 missing 566 XP and +50 Timbermaw Hold rep via event")
 
--- Quest 77 has withLegacy Diplomat 5 payout
-local ti77 = Cl.TurnIn(77)
+local ti77 = payouts(77)
 local sawLegacy = false
 for _, o in ipairs(ti77 and ti77.obs or {}) do
-	if o.legacy and o.diplomat == 5 and o.race == "Skyborne" then sawLegacy = true end
+	if o.legacy and o.diplomat == 5 and o.race == "Skyborne" and o.money == 6600 then sawLegacy = true end
 end
 need(sawLegacy, "quest 77 missing withLegacy Diplomat 5 Skyborne observation")
 

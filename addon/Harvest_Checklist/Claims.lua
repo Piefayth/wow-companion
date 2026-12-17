@@ -870,60 +870,34 @@ function Cl.EncounterRolls(id) return (Cl.Reverse() or EMPTY_REV).encounter[id] 
 function Cl.ItemRolls(id) return (Cl.Reverse() or EMPTY_REV).item[id] or {} end
 function Cl.HiddenQuest(id) return (Cl.Reverse() or EMPTY_REV).hidden[id] end
 
--- Quest turn-in payouts (EG Link's turn_ins quests/withLegacy) and cache reward factions:
--- { obs = { { idx, legacy, side, race, level, xp, money, maxLevel, xpDisabled, diplomat, repFrom,
---   sources, rep = { { faction, change, to, bonus } } } },
---   rewards = { { faction, tier, override, amount } }, build }
+-- Only a recorded payout can establish a turn-in. Join its reputation changes
+-- by observation ID and keep cached reward tiers separate.
 function Cl.TurnIn(questId)
 	return cached("turnIn", questId, function(f)
-		local obs, byIdx = {}, {}
-		local function obsOf(idx)
-			local o = byIdx[idx]
-			if not o then
-				o = { idx = idx, rep = {} }
-				byIdx[idx] = o
-				obs[#obs + 1] = o
-			end
-			return o
+		local obs, changes, rewards = {}, {}, {}
+		for r in f[2]:gmatch("[^;]+") do
+			local p = columns(r)
+			local idx = num(p[1])
+			local rep = changes[idx] or {}
+			changes[idx] = rep
+			rep[#rep + 1] = { faction = num(p[2]), change = num(p[3]), to = num(p[4]), bonus = num(p[5]) }
 		end
-		for r in (f[1] or ""):gmatch("[^;]+") do
-			local p = {}
-			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
-			local idx = num(p[1] or "")
-			if idx then
-				local o = obsOf(idx)
-				o.legacy = p[2] == "1"
-				o.side = p[3] ~= "" and p[3] or nil
-				o.race = p[4] ~= "" and p[4] or nil
-				o.level = num(p[5] or "")
-				o.xp = num(p[6] or "")
-				o.money = num(p[7] or "")
-				o.maxLevel = p[8] == "1"
-				o.xpDisabled = p[9] == "1"
-				o.diplomat = num(p[10] or "")
-				o.repFrom = p[11] == "e" and "event" or p[11] == "c" and "comparison" or nil
-				o.sources = num(p[12] or "") or 0
-			end
+		for r in f[1]:gmatch("[^;]+") do
+			local p = columns(r)
+			local idx = num(p[1])
+			obs[#obs + 1] = {
+				idx = idx, legacy = p[2] == "1", side = p[3] ~= "" and p[3] or nil,
+				race = p[4] ~= "" and p[4] or nil, level = num(p[5]), xp = num(p[6]), money = num(p[7]),
+				maxLevel = p[8] == "1", xpDisabled = p[9] == "1", diplomat = num(p[10]),
+				repFrom = p[11] == "e" and "event" or p[11] == "c" and "comparison" or nil,
+				sources = num(p[12]), rep = changes[idx] or {},
+			}
 		end
-		for r in (f[2] or ""):gmatch("[^;]+") do
-			local p = {}
-			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
-			local idx, fid = num(p[1] or ""), num(p[2] or "")
-			if idx and fid then
-				local o = obsOf(idx)
-				o.rep[#o.rep + 1] = { faction = fid, change = num(p[3] or ""), to = num(p[4] or ""), bonus = num(p[5] or "") }
-			end
+		for r in f[3]:gmatch("[^;]+") do
+			local p = columns(r)
+			rewards[#rewards + 1] = { faction = num(p[1]), tier = num(p[2]), override = num(p[3]), amount = num(p[4]) }
 		end
-		local rewards = {}
-		for r in (f[3] or ""):gmatch("[^;]+") do
-			local p = {}
-			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
-			local fid = num(p[1] or "")
-			if fid then
-				rewards[#rewards + 1] = { faction = fid, tier = num(p[2] or ""), override = num(p[3] or ""), amount = num(p[4] or "") }
-			end
-		end
-		return { obs = obs, rewards = rewards, build = num(f[4] or "") }
+		return { obs = obs, rewards = rewards, build = num(f[4]) }
 	end)
 end
 
