@@ -6,13 +6,14 @@ use std::{
     ffi::{CStr, c_int},
     fs,
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process,
 };
 use wowsim_core::{
-    lua_ffi::{self as ffi, LUA_GLOBALSINDEX, LUA_TBOOLEAN, LUA_TNIL, LUA_TNUMBER, LUA_TSTRING, LUA_TTABLE, lua_State},
+    lua_ffi::{self as ffi, LUA_TBOOLEAN, LUA_TNIL, LUA_TNUMBER, LUA_TSTRING, LUA_TTABLE, lua_State},
     pack,
     tree::Map,
+    vm::Simulator,
 };
 
 const NAME: &str = "Harvest_Archive";
@@ -478,21 +479,16 @@ unsafe fn prune(
     }
 }
 
-pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
-    let [mode, home, addons, save, version] = args.as_slice() else {
-        return Err("expected mode, companion data, AddOns, Harvest.lua and client version".into());
-    };
-    if !matches!(mode.as_str(), "status" | "build" | "prune") {
-        return Err("invalid mode".into());
-    }
-    let home = Path::new(home);
-    let addons = Path::new(addons);
-    let save = Path::new(save);
-    let full_version = version.as_str();
+/// A headless client of `full_version` whose addon manager knows `root` and `extra`, with
+/// `saves` as their SavedVariables files.
+fn client(
+    maps: BTreeMap<u32, Map>,
+    full_version: &str,
+    root: &Path,
+    extra: &[PathBuf],
+    saves: BTreeMap<String, Vec<u8>>,
+) -> Result<Simulator> {
     let (version, build) = full_version.rsplit_once('.').ok_or("missing client build")?;
-    wowsim_core::record::file(save);
-    let original = fs::read(save)?;
-    let maps = load_maps(&home.join("gamedata").join(full_version))?;
     let mut sim = pack::load_headless(maps)?;
     let l = sim.raw_state();
     unsafe {
@@ -505,61 +501,78 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
         ffi::push_str(l, build);
         ffi::pcall(l, 2, 0)?;
     }
+    sim.manage_addons(root, extra, saves)?;
+    Ok(sim)
+}
+
+pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
+    let [mode, home, addons, save, full_version] = args.as_slice() else {
+        return Err("expected mode, companion data, AddOns, Harvest.lua and client version".into());
+    };
+    if !matches!(mode.as_str(), "status" | "build" | "prune") {
+        return Err("invalid mode".into());
+    }
+    let home = Path::new(home);
+    let addons = Path::new(addons);
+    let save = Path::new(save);
+    let build = full_version.rsplit_once('.').ok_or("missing client build")?.1;
+    wowsim_core::record::file(save);
+    let original = fs::read(save)?;
+    // Two clients, so each runs the game's order (files, save, ADDON_LOADED): the first is
+    // Harvest with no save, whose code checks the journal read from the player's save as data;
+    // the second starts from the copied prefix that check gives as Harvest's save.
+    let mut verifier = client(BTreeMap::new(), full_version, root, &[], BTreeMap::new())?;
+    verifier.load_addon("Harvest")?;
+    let v = verifier.raw_state();
+    let (db, prefix, cut) = unsafe {
+        let db = read_save(v, &original)?;
+        let store = home.join("harvest");
+        let (prefix, cut) = journal(v, db, &store)?;
+        let seq = get_field_u32(v, db, c"seq")?;
+        let chunks = push_field_table(v, db, c"chunks")?;
+        let count = table_pair_count(v, chunks);
+        ffi::lua_pop(v, 1);
+        println!("build={build} journal_chunks={seq} sv_chunks={count} copied_through={cut}");
+        (db, prefix, cut)
+    };
+    if mode == "status" {
+        return Ok(());
+    }
+    if cut == 0 {
+        return Err("no complete copied prefix".into());
+    }
+    let harvest = unsafe { save_bytes("HarvestDB", v, prefix)? };
     // A build stages the archive's folder before the client starts, since the addon list is
     // fixed at startup; its data is written once the fold has made it.
-    let stage = if mode == "status" {
-        None
-    } else {
-        fs::create_dir_all(addons)?;
-        let stage = addons.join(format!(".Harvest-stage-{}", process::id()));
-        fs::create_dir(&stage)?;
-        Some(stage)
-    };
-    let result = (|| -> Result<Option<(c_int, c_int)>> {
-        let archive = stage.as_ref().map(|s| s.join(NAME));
-        if let Some(archive) = &archive {
-            let checklist_toc = root.join("Harvest_Checklist/Harvest_Checklist.toc");
-            wowsim_core::record::file(&checklist_toc);
-            let interface = fs::read_to_string(checklist_toc)?;
-            let interface = interface
-                .lines()
-                .find(|s| s.starts_with("## Interface:"))
-                .ok_or("missing TOC interface")?;
-            fs::create_dir(archive)?;
-            fs::write(
-                archive.join("Harvest_Archive.toc"),
-                format!(
-                    "{interface}\n## Title: Harvest: Personal Archive\n## Group: WowCompanion\n\nArchive.lua\n"
-                ),
-            )?;
-        }
-        sim.manage_addons(root, archive.as_slice())?;
-        sim.load_addon("Harvest")?;
-        let (db, prefix, cut) = unsafe {
-            let db = read_save(l, &original)?;
-            let store = home.join("harvest");
-            let (prefix, cut) = journal(l, db, &store)?;
-            let seq = get_field_u32(l, db, c"seq")?;
-            let chunks = push_field_table(l, db, c"chunks")?;
-            let count = table_pair_count(l, chunks);
-            ffi::lua_pop(l, 1);
-            println!("build={build} journal_chunks={seq} sv_chunks={count} copied_through={cut}");
-            (db, prefix, cut)
-        };
-        let (Some(stage), Some(archive)) = (&stage, &archive) else {
-            return Ok(None);
-        };
-        if cut == 0 {
-            return Err("no complete copied prefix".into());
-        }
-        unsafe {
-            ffi::lua_pushvalue(l, prefix);
-            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"HarvestDB".as_ptr());
-            ffi::lua_newtable(l);
-            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"HarvestChecklistDB".as_ptr());
-        }
-        sim.load_addon("WowCompanion")?;
+    fs::create_dir_all(addons)?;
+    let stage = addons.join(format!(".Harvest-stage-{}", process::id()));
+    fs::create_dir(&stage)?;
+    let result = (|| -> Result<()> {
+        let archive = stage.join(NAME);
+        let checklist_toc = root.join("Harvest_Checklist/Harvest_Checklist.toc");
+        wowsim_core::record::file(&checklist_toc);
+        let interface = fs::read_to_string(checklist_toc)?;
+        let interface = interface
+            .lines()
+            .find(|s| s.starts_with("## Interface:"))
+            .ok_or("missing TOC interface")?;
+        fs::create_dir(&archive)?;
+        fs::write(
+            archive.join("Harvest_Archive.toc"),
+            format!(
+                "{interface}\n## Title: Harvest: Personal Archive\n## Group: WowCompanion\n\nArchive.lua\n"
+            ),
+        )?;
+        let maps = load_maps(&home.join("gamedata").join(full_version))?;
+        let mut sim = client(
+            maps,
+            full_version,
+            root,
+            std::slice::from_ref(&archive),
+            BTreeMap::from([("Harvest".to_owned(), harvest)]),
+        )?;
         sim.load_addon("Harvest_Checklist")?;
+        let l = sim.raw_state();
         let (data, check_idx) = unsafe {
             ffi::load_chunk(l, include_bytes!("same.lua"), "@same.lua")?;
             ffi::pcall(l, 0, 1)?;
@@ -590,23 +603,22 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
         if target.try_exists()? {
             fs::rename(&target, &old)?
         }
-        if let Err(e) = fs::rename(archive, &target) {
+        if let Err(e) = fs::rename(&archive, &target) {
             if old.exists() {
                 fs::rename(&old, &target)?
             }
             return Err(e.into());
         }
         println!("Built and verified Harvest_Archive (cut={cut}, build={build})");
-        Ok(Some((db, prefix)))
+        Ok(())
     })();
-    if let Some(stage) = &stage
-        && (result.is_ok() || !stage.join("previous").exists())
-    {
-        fs::remove_dir_all(stage)?
+    if result.is_ok() || !stage.join("previous").exists() {
+        fs::remove_dir_all(&stage)?
     }
-    if let (Some((db, prefix)), "prune") = (result?, mode.as_str()) {
+    result?;
+    if mode == "prune" {
         require_closed()?;
-        unsafe { prune(l, home, save, &original, db, prefix)? };
+        unsafe { prune(v, home, save, &original, db, prefix)? };
     }
     Ok(())
 }

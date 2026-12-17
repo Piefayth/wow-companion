@@ -295,7 +295,9 @@ fn run(input: impl BufRead, mut output: impl Write, dev: bool) -> io::Result<()>
 }
 
 pub(crate) fn serve() -> io::Result<()> {
-    run(io::stdin().lock(), io::stdout().lock(), false)
+    let served = run(io::stdin().lock(), io::stdout().lock(), false);
+    screenshot::forget();
+    served
 }
 
 pub(crate) fn serve_dev() -> io::Result<()> {

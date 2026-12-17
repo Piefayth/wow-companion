@@ -241,7 +241,7 @@ console.log(JSON.stringify(result));
         use crate::{agent::execution, jobs::Sender, ledger::{self, Submission, Work}, message::State};
         let dir = wow_companion_settings::made_dir().unwrap();
         let settings = dir.join("settings.toml");
-        let ui = crate::session::Session { account: None, loads: 0, game: None, began: 0, actions: Default::default() };
+        let ui = crate::session::Session { account: None, loads: 0, game: None, began: 0, actions: Default::default(), agent: None };
         let reopen = || {
             let left = runs::left();
             let ids: Vec<_> = left.iter().filter_map(runs::Run::request).collect();

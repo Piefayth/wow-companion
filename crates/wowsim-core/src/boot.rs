@@ -278,6 +278,7 @@ fn catalog(root: &Path, extra: &[PathBuf]) -> Result<BTreeMap<String, Addon>> {
                 Addon {
                     dir: dir.path(),
                     toc: parse(&fs::read_to_string(path)?),
+                    saved: None,
                 },
             );
         }
@@ -301,30 +302,32 @@ fn catalog(root: &Path, extra: &[PathBuf]) -> Result<BTreeMap<String, Addon>> {
             Addon {
                 dir: dir.clone(),
                 toc: parse(&fs::read_to_string(path)?),
+                saved: None,
             },
         );
     }
     Ok(all)
 }
 
-// A headless host's dispatch: an offline fold runs addons' files and no game event.
-unsafe extern "C-unwind" fn no_event(_: *mut lua_State) -> c_int {
-    0
-}
-
 unsafe extern "C-unwind" fn load_addon_files(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let name = ffi::arg_string(l, 1)?;
-            let (dir, files, coverage) = {
+            let (dir, files, saved, coverage) = {
                 let host = host_ptr(l);
                 let addon = (*(&raw const (*host).addons))
                     .get(&name)
                     .ok_or_else(|| "unknown addon".to_owned())?;
                 let cov = (*(&raw const (*host).coverage_chunks)).clone();
-                (addon.dir.clone(), addon.toc.files.clone(), cov)
+                (addon.dir.clone(), addon.toc.files.clone(), addon.saved.clone(), cov)
             };
             load_files(l, &dir, &name, &files, coverage.as_deref()).map_err(|e| e.0)?;
+            if let Some(saved) = saved {
+                let src = saved.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&saved);
+                ffi::load_host_chunk(l, src, &format!("@SavedVariables/{name}.lua"))
+                    .and_then(|()| ffi::pcall(l, 0, 0))
+                    .map_err(|e| e.0)?;
+            }
             Ok(0)
         })
     }
@@ -349,15 +352,29 @@ impl Simulator {
     }
 
     /// The addon manager over `root` and `extra` for a headless host: `C_AddOns` knows every
-    /// addon and has loaded none, and nothing loads until `load_addon` asks.
-    pub fn manage_addons(&mut self, root: &Path, extra: &[PathBuf]) -> Result<()> {
-        let all = catalog(root, extra)?;
+    /// addon and has loaded none, and nothing loads until `load_addon` asks. `saves` are the
+    /// SavedVariables files by addon; each load runs as the game's does: the addon's files,
+    /// its save, then ADDON_LOADED.
+    pub fn manage_addons(
+        &mut self,
+        root: &Path,
+        extra: &[PathBuf],
+        saves: BTreeMap<String, Vec<u8>>,
+    ) -> Result<()> {
+        let mut all = catalog(root, extra)?;
+        for (name, save) in saves {
+            all.get_mut(&name)
+                .ok_or_else(|| Error(format!("save for unknown addon {name}")))?
+                .saved = Some(save);
+        }
         let l = self.raw_state();
         unsafe {
             let top = ffi::lua_gettop(l);
             self.register(all);
             ffi::lua_pushcfunction(l, load_addon_files);
-            ffi::lua_pushcfunction(l, no_event);
+            ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
+            ffi::lua_getfield(l, -1, c"event".as_ptr());
+            ffi::lua_remove(l, -2);
             let res = install(l, top + 1, top + 3, top + 4);
             ffi::lua_settop(l, top);
             res
@@ -592,5 +609,35 @@ mod tests {
                 .to_string()
                 .contains("DEP_CIRCULAR")
         );
+    }
+
+    #[test]
+    fn a_managed_load_runs_files_then_save_then_addon_loaded() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = env::temp_dir().join(format!("wowsim-manage-{}", std::process::id()));
+        let dir = root.join("Saver");
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("Saver.toc"), "## SavedVariables: SaverDB\nSaver.lua\n")?;
+        fs::write(
+            dir.join("Saver.lua"),
+            r#"SEEN = {file = SaverDB, save = false}
+            SaverDB = "file"
+            local f = CreateFrame("Frame")
+            f:RegisterEvent("ADDON_LOADED")
+            f:SetScript("OnEvent", function(_, _, name) SEEN.event, SEEN.loaded = SaverDB, name end)"#,
+        )?;
+        let mut sim = crate::pack::load_headless(BTreeMap::new())?;
+        let managed = sim.manage_addons(
+            &root,
+            &[],
+            BTreeMap::from([("Saver".into(), b"SaverDB = {n = 1}".to_vec())]),
+        );
+        let loaded = managed.and_then(|()| sim.load_addon("Saver"));
+        fs::remove_dir_all(&root)?;
+        loaded?;
+        sim.exec(
+            r#"assert(SEEN.file == nil and SEEN.loaded == "Saver")
+            assert(SEEN.event == SaverDB and SaverDB.n == 1)"#,
+        )?;
+        Ok(())
     }
 }

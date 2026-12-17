@@ -16,6 +16,15 @@ pub(crate) fn restart_request() -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join("restart.request"))
 }
 
+/// A request an older release left (takeover, after migrating v0.6.4's records):
+/// it names no build of this one, so it would only spend a handover attempt.
+pub(crate) fn forget_request() -> io::Result<()> {
+    match fs::remove_file(restart_request()?) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 pub(crate) fn request_restart() -> io::Result<()> {
     fs::write(restart_request()?, "")?;
     println!("asked the companion to restart onto the newest build once it is idle");
@@ -93,13 +102,13 @@ pub(crate) fn run_from_copy() -> io::Result<Option<io::Result<()>>> {
 
 /// The mutex callback signals the incumbent. Until this check succeeds,
 /// nothing may announce a handover or replace a recovery file.
-pub(crate) fn acquire(addons: &Path) -> io::Result<wow_companion_settings::platform::Lock> {
+pub(crate) fn acquire(addons: &Path, agents: bool) -> io::Result<wow_companion_settings::platform::Lock> {
     let local = wow_companion_settings::dir().ok_or_else(|| io::Error::other("no LOCALAPPDATA"))?;
     wow_companion_settings::Settings::read()?;
     wow_companion_settings::blizzard::read()?;
     wow_companion_settings::harvest::read()?;
     crate::runs::inventory(&local)?;
-    crate::inbox::preflight(&local, addons)?;
+    crate::inbox::preflight(&local, addons, agents)?;
     lifecycle::hold()
 }
 
@@ -151,7 +160,7 @@ fn incompatible_candidate_leaves_the_incumbent_running() {
 #[ignore = "spawned by incompatible_candidate_leaves_the_incumbent_running"]
 fn candidate() {
     let root = PathBuf::from(env::var_os("WC_TEST_CANDIDATE").unwrap());
-    let err = acquire(&root.join("Interface/AddOns")).err().unwrap();
+    let err = acquire(&root.join("Interface/AddOns"), true).err().unwrap();
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     assert!(!root.join("ready").exists());
 }

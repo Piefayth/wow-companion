@@ -306,6 +306,7 @@ Polestar = { Pins = { SetLayer = function(layer, pins)
 	end
 end, ClearLayer = function() end } }
 WC.Conversations = {
+	Serve = function() end,
 	list = { "", "l1" },
 	Label = function(s) return s == "" and "Main" or "Addons" end,
 	Wire = function(s) return s == "" and "main" or s end,
@@ -1176,7 +1177,7 @@ end } end
 WC.Send = function(key, ...) for _, fn in ipairs(listeners[key] or {}) do fn(...) end end
 WC.Link = { Audit = function() end, Handle = function() end, UNHEARD = "companion not heard from",
 	Unheard = function() return not HEARD and "companion not heard from" or nil end }
-WC.Conversations = { Agent = function() end, Wire = function(k) return k == "" and "main" or k end }
+WC.Conversations = { Agent = function() end, Wire = function(k) return k == "" and "main" or k end, Serve = function() end }
 WC.MarkIgnored = function(b) b.ignored = true end
 function FrameCreated(f)
 	if f.kind == "Button" then

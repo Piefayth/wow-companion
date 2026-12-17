@@ -31,6 +31,12 @@ function C.Apply(settings)
 	C.list, C.pins, C.archived = list, pins, settings.archived
 end
 
+-- The Agent says at its load that it holds the conversations; without it (a
+-- dictation install leaves it out) every talk press is dictation.
+local K = WC.Kept("Conversations")
+function C.Serve() K.served = true end
+function C.Served() return K.served == true end
+
 function C.List() return C.list end
 function C.Pins() return C.pins end
 function C.Pin(key) return C.pins[key] end
