@@ -240,10 +240,9 @@ def main():
     args = parser.parse_args()
     build = source_hash = None
     if args.command == "build-shipped":
-        import gamedata
-        import itemdb
-        gamedata.BUILD = build = gamedata.bake_build()
-        indexes = catalog(gamedata.table, itemdb.effects())
+        import game
+        build = game.db2_bake_build()
+        indexes = catalog(game.db2_table, game.item_effects())
     else:
         raw = args.combatlog.read_bytes()
         state = json.loads(raw)

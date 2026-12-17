@@ -10,7 +10,7 @@ every sample set in §3.2:
   2. Full shipped packs (Compendium_EGLink, Compendium_DropTables,
      Compendium_Baseline, WowCompanion_Items, Compendium_Professions,
      Compendium_Spells): every sampled entity of every kind, faction census,
-     nav.nearest work budget, Search, Pages, and src/mcp/live/place.lua.
+     nav.nearest results, Search, Pages, and src/mcp/live/place.lua.
   3. Read-only copy of the player's saves (via tools/saves.py, never writing
      to player/ or WTF/). Keep its checkpoint and golden outside the checkout.
 
@@ -37,6 +37,8 @@ if str(TOOLS) not in sys.path:
 
 import guard  # noqa: E402
 import saves  # noqa: E402
+import work_budget  # noqa: E402
+from wowsim.blizzard_shared import work_fixture
 from wowsim.compendium import (  # noqa: E402
     MODEL,
     OPEN,
@@ -116,14 +118,14 @@ def _round_floats(v: Any) -> Any:
     return v
 
 
-def _load_pack_toc(lua: Any, pack_name: str) -> None:
-    toc = ROOT / "addon" / pack_name / f"{pack_name}.toc"
+def _load_pack_toc(lua: Any, pack_name: str, addon_root: Path = ROOT / "addon") -> None:
+    toc = addon_root / pack_name / f"{pack_name}.toc"
     files = [
         f"{pack_name}/{line.strip()}"
         for line in toc.read_text(encoding="utf-8").splitlines()
         if line.strip().endswith(".lua")
     ]
-    load_addon_files(lua, files)
+    load_addon_files(lua, files, addon_root=addon_root)
 
 
 def _sha256_files(paths: list[Path]) -> str:
@@ -997,12 +999,18 @@ def run_fixture_suite() -> dict[str, Any]:
 # 2. Full Shipped Packs Suite (every sampled entity in §3.2 across all surfaces)
 # ---------------------------------------------------------------------------
 
-def run_real_packs_suite() -> dict[str, Any]:
+def _boot_real_packs(addon_root: Path) -> Any:
+    lua, _ = setup(17, chunks=[], packs=True, headless=True, addon_root=addon_root)
+    for pack in ("Compendium_Baseline", "WowCompanion_Items", "Compendium_Spells"):
+        _load_pack_toc(lua, pack, addon_root=addon_root)
+    work_budget.install_clock(lua)
+    return lua
+
+
+def run_real_packs_suite(addon_root: Path) -> tuple[dict[str, Any], dict[str, int]]:
     """Run real-pack characterization against shipped EGLink, DropTables,
     Baseline, Items, Professions, and Spells packs."""
-    lua, _ = setup(17, chunks=[], packs=True, headless=True)
-    for pack in ("Compendium_Baseline", "WowCompanion_Items", "Compendium_Spells"):
-        _load_pack_toc(lua, pack)
+    lua = _boot_real_packs(addon_root)
 
     # Load src/mcp/live/place.lua helper to test MCP live place resolution
     place_helper = (ROOT / "src" / "mcp" / "live" / "place.lua").read_text(encoding="utf-8")
@@ -1294,16 +1302,20 @@ def run_real_packs_suite() -> dict[str, Any]:
             known = zone1429.known, seen = zone1429.seen, pending = zone1429.pending,
         }
 
-        -- B3: Measure thread work. On Windows os.clock includes time descheduled.
+        -- B3: Full-pack service and trainer destinations (deterministic instruction work)
+        NEAREST_WORK = {}
         local nearestFull = {
             "vendor", "repair", "mailbox", "bank", "flight", "innkeeper",
             "auction", "stable", "class", "trainer",
         }
+        local nearestPeak, nearestTotal = 0, 0
         for _, k in ipairs(nearestFull) do
-            local t0 = CPU_MS()
+            local w0 = WORK_INSTRUCTIONS()
             local pt, allPts, pend = nav.nearest(k)
-            local ms = CPU_MS() - t0
-            assert(ms < 100, "nav.nearest(" .. k .. ") exceeded 100ms work budget: " .. tostring(ms))
+            local w = WORK_INSTRUCTIONS() - w0
+            NEAREST_WORK[k] = w
+            nearestPeak = math.max(nearestPeak, w)
+            nearestTotal = nearestTotal + w
             -- Ensure no baseline_unverified spot leaked into nav.nearest
             for _, sp in ipairs(allPts or {}) do
                 assert(sp.source ~= "baseline_unverified", "nav.nearest(" .. k .. ") returned baseline_unverified")
@@ -1315,15 +1327,19 @@ def run_real_packs_suite() -> dict[str, Any]:
             }
         end
         for _, line in ipairs({ 165, 356, 185 }) do
-            local t0 = CPU_MS()
+            local w0 = WORK_INSTRUCTIONS()
             local pt, allPts, pend = nav.nearest("trainer", line)
-            local ms = CPU_MS() - t0
-            assert(ms < 100, "nav.nearest(trainer," .. line .. ") exceeded 100ms budget: " .. tostring(ms))
+            local w = WORK_INSTRUCTIONS() - w0
+            NEAREST_WORK["trainer_" .. line] = w
+            nearestPeak = math.max(nearestPeak, w)
+            nearestTotal = nearestTotal + w
             PACKS_RESULT.nav_nearest["trainer:" .. line] = {
                 count = #(allPts or {}), pending = pend,
                 first = pt and { npc = pt.npc, map = pt.map, source = pt.source } or nil,
             }
         end
+        NEAREST_WORK.peak = nearestPeak
+        NEAREST_WORK.total = nearestTotal
 
         -- ===== B4: Targeted full-pack nav.find queries (fast because name-filtered or object) =====
         local function findIds(q)
@@ -1386,7 +1402,7 @@ def run_real_packs_suite() -> dict[str, Any]:
         end
     """)
 
-    return _round_floats(plain(lua.globals().PACKS_RESULT))
+    return _round_floats(plain(lua.globals().PACKS_RESULT)), {k: int(v) for k, v in lua.globals().NEAREST_WORK.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -1714,7 +1730,8 @@ def main() -> None:
     t0 = time.perf_counter()
     fixture = run_fixture_suite()
     t1 = time.perf_counter()
-    packs = run_real_packs_suite()
+    packs, _ = work_budget.compare_to_base(
+        "compendium_nearest", run_real_packs_suite, lambda result: result[1], fixture=work_fixture())
     t2 = time.perf_counter()
 
     actual = {

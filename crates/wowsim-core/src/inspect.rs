@@ -125,3 +125,33 @@ pub fn audit(t: &Tree) -> Value {
     }
     json!({"frame_count":t.widgets().count(),"visible_fontstrings":labels.len(),"overlap_count":overlaps.len(),"overlaps":overlaps,"overflow_count":overflows.len(),"overflows":overflows})
 }
+
+/// Hash draw operations in paint order. IDs break ties but never enter the digest.
+pub fn fingerprint(t: &mut Tree) -> String {
+    t.solve();
+    let height = t[t.root()].solved().rect.t;
+    let mut bytes = Vec::new();
+    for (strata, level, id, op) in crate::render::paint_order(t) {
+        let w = &t[id];
+        let masks = w.paint.masks.iter().map(|&id| {
+            let m = &t[id];
+            (m.solved().rect, &m.paint)
+        });
+        let state = (
+            op,
+            strata,
+            level,
+            w.kind,
+            w.solved(),
+            &w.spec().text,
+            &w.paint,
+            t.line_points(w, height),
+            masks.len(),
+        );
+        bincode::serialize_into(&mut bytes, &state).unwrap();
+        for mask in masks {
+            bincode::serialize_into(&mut bytes, &mask).unwrap();
+        }
+    }
+    blake3::hash(&bytes).to_hex().to_string()
+}

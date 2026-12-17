@@ -130,10 +130,6 @@ Enum.TrainerType={General=0,TalentsObsolete=1,Tradeskills=2,Pet=3}
 Enum.UIMapType={Cosmic=0,World=1,Continent=2,Zone=3,Dungeon=4,Micro=5,Orphan=6}
 Enum.VignetteType={Normal=0,PvPBounty=1,Torghast=2,Treasure=3,FyrakkFlight=4}
 
-function SecureHandlerSetFrameRef(f,k,v) f:SetFrameRef(k,v) end
-function SecureHandlerWrapScript(f,script,owner,before,after) end
-function SecureHandlerExecute() end
-function SecureHandlerUnwrapScript() end
 StaticPopupSpecial_Show,StaticPopupSpecial_Hide=ShowUIPanel,HideUIPanel
 StaticPopup_Show,StaticPopup_Hide=empty,empty
 ChatFrameUtil={ActivateChat=empty,OpenChat=empty}

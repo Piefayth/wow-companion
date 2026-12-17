@@ -1,5 +1,9 @@
 test_wowsim
+test_wowsim_browse
 test_wowsim_e2e
+test_wowsim_inputs
+test_wowsim_navigation
+test_wowsim_positions
 test_wowsim_stability
 test_wowsim_storyboard
 test_fullstack_sim

@@ -7,7 +7,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from living import ROOT, living
 
-LIMITS = {"rules.md": 22872, "think.md": 3565, "dev-load.md": 1212}
+LIMITS = {"rules.md": 22115, "think.md": 3462, "dev-load.md": 1212}
 ESTIMATE = re.compile(r"[\x7e\uff5e][ \t]*(?=[+-]?(?:[0-9]|[.][0-9]))")
 GUARDED = re.compile(r"(?<![\w.-])wc-dev(?:\.exe)?[ \t]+cargo\b")
 CARGO = re.compile(r"(?i)(?<![\w.-])cargo(?:\.exe|\.py)?(?![\w.-])")
@@ -39,7 +39,7 @@ def mutations(registry):
         folder = Path(tmp) / "agent"
         folder.mkdir()
         valid = folder / "example.md"
-        valid.write_text("Cargo is required. Use \x60wc-dev cargo test -j 2\x60.", encoding="utf-8")
+        valid.write_text("Cargo is required. Use \x60wc-dev cargo test\x60.", encoding="utf-8")
         check(valid, registry)
 
         def reject(name, text, expected):

@@ -48,7 +48,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auctions  # noqa: E402
 import game  # noqa: E402
 import harvest  # noqa: E402
-import itemdb  # noqa: E402
 import market  # noqa: E402
 import recipes  # noqa: E402
 
@@ -114,7 +113,7 @@ def reagent_cost(reagents, book, shops):
             detail += " " + game.money(cost)
         if short:
             detail += f" short {short}"
-        parts.append(f"{itemdb.name(item) or item} x{n:g} {detail.strip()}")
+        parts.append(f"{game.item_name(item) or item} x{n:g} {detail.strip()}")
     return total if any(counts.values()) and missing < sum(counts.values()) else None, missing, "; ".join(parts)
 
 
@@ -173,14 +172,14 @@ def rows(house, as_of):
 def row_of(c, book, dem, covered, shops, trainers, cut):
     """A craft's row: gamedata's craft priced on book {item: [(each, units)]}, its product's
     demand from dem (`demand`) over `covered` hours, vendors' shops (`vendors`), the house's cut."""
-    how = ["item %s (%s)" % (i, itemdb.name(i) or "?") for i in c["taught"]]
+    how = ["item %s (%s)" % (i, game.item_name(i) or "?") for i in c["taught"]]
     taught = [(npc, t[int(c["spell"])]["rank"]) for npc, t in sorted(trainers.items()) if int(c["spell"]) in t]
     how += ["trainer npc %d (rank %s)" % t for t in taught]
     ranks = [rank for _, rank in taught if rank is not None]
     if c["acquire"] == "1":
         how.append("with the profession")
     if c["used"]:
-        how.append("using item %s (%s)" % (c["used"], itemdb.name(c["used"]) or "?"))
+        how.append("using item %s (%s)" % (c["used"], game.item_name(c["used"]) or "?"))
     priced, missing, inputs = reagent_cost(c["reagents"], book, shops)
     cost = None if missing else priced
     row = dict(missing_units=missing, priced_copper=priced, spell=c["spell"], name=c["name"], skill=c["skill"] or ("item" if c["used"] else ""),
@@ -190,7 +189,7 @@ def row_of(c, book, dem, covered, shops, trainers, cut):
     if len(c["makes"]) == 1 and c["makes"][0][1] > 0:
         (item, qty), = c["makes"]
         lv = book.get(int(item), [])
-        row.update(makes=item, makes_name=itemdb.name(item) or "?", qty=qty,
+        row.update(makes=item, makes_name=game.item_name(item) or "?", qty=qty,
                    out_floor_copper=lv[0][0] if lv else None, out_listed=sum(n for _, n in lv),
                    **auctions.demand_row(dem.get(int(item)), covered))
         if lv:

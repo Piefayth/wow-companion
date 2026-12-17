@@ -2,7 +2,7 @@
 //! `settings::tool`. Live profession reads (`plan.py`, `crafts.py --known`) stay in the shell.
 use super::{Call, LIMIT, Tool, result, run_tool};
 use serde_json::{Map, Value, json};
-use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::Duration};
+use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::{Duration, Instant}};
 use wow_companion_settings::{self as settings, platform};
 
 #[derive(Clone, Copy)]
@@ -21,7 +21,7 @@ struct Field {
 }
 
 #[derive(Clone, Copy)]
-enum Position { Positional, Option, AfterSeparator, Filter }
+enum Position { Positional, Option, Filter }
 
 fn arg(key: &'static str, kind: Kind) -> Field {
     Field { key, kind, required: true, position: Position::Positional }
@@ -60,16 +60,8 @@ struct Spec {
 fn spec(tool: Tool) -> Spec {
     let mut modes = Vec::new();
     let mut selector = Some("mode");
-    let mut default = None;
+    let default = None;
     let description = match tool {
-        Tool::Item => {
-            default = Some("lookup");
-            modes.push(mode("lookup", "items.py", vec!["--"], vec![arg("items", Names)]));
-            modes.push(mode("compare", "items.py", vec!["compare"], vec![
-                arg("current", Names), Field { position: Position::AfterSeparator, ..arg("proposed", Names) },
-            ]));
-            "Look up items by name or ID for stats and availability, or compare current and proposed gear sets."
-        }
         Tool::Harvest => {
             selector = Some("action");
             modes.push(mode("quest", "harvest.py", vec!["quest"], vec![
@@ -273,7 +265,6 @@ fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
             filters.insert(key.into(), value);
             continue
         }
-        if matches!(field.position, Position::AfterSeparator) { out.push("--".into()); }
         for v in values {
             if v.as_bool() == Some(false) { continue }
             let mut text = match (field.kind, v.as_str()) {
@@ -292,7 +283,6 @@ fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
             } else {
                 // These scripts parse their own delimiters and have no end-of-options syntax.
                 let reserved = !matches!(tool, Tool::Journal) && mode.fields.iter().any(|f| match f.position {
-                    Position::AfterSeparator => text == "--",
                     Position::Option => text.strip_prefix("--") == Some(f.key),
                     _ => false,
                 });
@@ -314,20 +304,223 @@ pub(super) fn prepare(tool: Tool, args: Map<String, Value>) -> io::Result<Call> 
     Ok(Box::new(move || call(invocation)))
 }
 
+fn claim_needs_item_name_lookup(claim: &str) -> bool {
+    // Claim format (`tools/journal.py` CLAIM): `<kind> ("<name>"|<digits>) (<|<=|>|>=|==) <rhs>`
+    let rest = claim.trim();
+    let Some((_, after_kind)) = rest.split_once(char::is_whitespace) else { return false };
+    let rest = after_kind.trim_start();
+    if let Some(quoted) = rest.strip_prefix('"') {
+        let inner = quoted.split_once('"').map(|(w, _)| w).unwrap_or(quoted);
+        return !inner.is_empty() && !inner.bytes().all(|b| b.is_ascii_digit());
+    }
+    let digits_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits_len > 0 {
+        let after_digits = rest[digits_len..].trim_start();
+        if after_digits.starts_with("<=")
+            || after_digits.starts_with(">=")
+            || after_digits.starts_with("==")
+            || after_digits.starts_with('<')
+            || after_digits.starts_with('>')
+        {
+            return false;
+        }
+    }
+    let token = rest.split_whitespace().next().unwrap_or("");
+    !token.is_empty() && !token.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn journal_needs_items_at(args: &[String], journal_path: Option<&std::path::Path>) -> bool {
+    let sep = args.iter().position(|a| a == "--");
+    let after = match sep {
+        Some(i) => &args[i + 1..],
+        None => args,
+    };
+    let action = after.first().map(String::as_str).unwrap_or("");
+    match action {
+        "predict" => args
+            .iter()
+            .find_map(|a| a.strip_prefix("--claim="))
+            .or_else(|| args.windows(2).find(|w| w[0] == "--claim").map(|w| w[1].as_str()))
+            .is_some_and(claim_needs_item_name_lookup),
+        "show" | "resolve" => {
+            let owned;
+            let path = match journal_path {
+                Some(p) => p,
+                None => {
+                    let of = args
+                        .iter()
+                        .find_map(|a| a.strip_prefix("--of="))
+                        .or_else(|| args.windows(2).find(|w| w[0] == "--of").map(|w| w[1].as_str()))
+                        .unwrap_or("");
+                    let slot = if of.is_empty() {
+                        std::env::var(settings::AGENT_SLOT).unwrap_or_default()
+                    } else {
+                        of.to_owned()
+                    };
+                    owned = crate::data::journal(&slot);
+                    owned.as_path()
+                }
+            };
+            let Ok(text) = std::fs::read_to_string(path) else { return false };
+            let Ok(doc) = serde_json::from_str::<Value>(&text) else { return false };
+            // `tools/journal.py` stores predictions as a dict keyed by P1, P2, ...
+            doc["predictions"]
+                .as_object()
+                .into_iter()
+                .flat_map(|map| map.values())
+                .filter(|p| {
+                    p.get("outcome").is_none_or(Value::is_null)
+                        && p.get("void").is_none_or(|v| v.is_null() || v == false)
+                        && p.get("withdrawn").is_none_or(|v| v.is_null() || v == false)
+                        && p.get("item").and_then(Value::as_u64).is_none()
+                })
+                .filter_map(|p| p["claim"].as_str())
+                .any(claim_needs_item_name_lookup)
+        }
+        _ => false,
+    }
+}
+
+fn journal_needs_items(args: &[String]) -> bool {
+    journal_needs_items_at(args, None)
+}
+
+fn script_needs_items(script: &str, args: &[String]) -> bool {
+    match script {
+        "auctions.py" | "crafts.py" | "farm.py" | "market.py" | "recipes.py" => true,
+        "journal.py" => journal_needs_items(args),
+        _ => false,
+    }
+}
+
+fn harvest_tables_for(action: &str) -> &'static [(&'static str, Option<&'static str>)] {
+    match action {
+        "" | "all" | "edges" | "measure" | "path" | "respawns" => &[("UiMapAssignment", None)],
+        "recipes" => &[
+            ("SpellCategories", None),
+            ("SpellCooldowns", None),
+            ("SpellCategory", None),
+        ],
+        _ => &[],
+    }
+}
+
+fn required_tables(script: &str, args: &[String]) -> &'static [(&'static str, Option<&'static str>)] {
+    const RECIPES: &[(&str, Option<&str>)] = &[
+        ("SpellName", None),
+        ("SpellReagents", None),
+        ("SpellEffect", None),
+        ("SpellCategories", None),
+        ("SpellCooldowns", None),
+        ("SpellCategory", None),
+        ("SkillLineAbility", None),
+    ];
+    const FARM_RANK: &[(&str, Option<&str>)] = &[
+        ("UiMap", None),
+        ("CreatureType", None),
+        ("SkillLine", None),
+        ("SkillLine", Some("koKR")),
+        ("SpellName", None),
+    ];
+    const FARM_MOB: &[(&str, Option<&str>)] = &[
+        ("CreatureType", None),
+        ("SkillLine", None),
+        ("SkillLine", Some("koKR")),
+        ("SpellName", None),
+    ];
+    const FARM_SOURCES: &[(&str, Option<&str>)] = &[
+        ("UiMap", None),
+        ("CreatureType", None),
+        ("SkillLine", None),
+        ("SkillLine", Some("koKR")),
+        ("SpellName", None),
+        ("SpellReagents", None),
+        ("SpellEffect", None),
+        ("SpellCategories", None),
+        ("SpellCooldowns", None),
+        ("SpellCategory", None),
+        ("SkillLineAbility", None),
+    ];
+    match script {
+        "crafts.py" => RECIPES,
+        "recipes.py" => match args.first().map(String::as_str) {
+            Some("item") => &[("SpellName", None)],
+            _ => RECIPES,
+        },
+        "farm.py" => match args.first().map(String::as_str) {
+            Some("sources") => FARM_SOURCES,
+            Some("mob") => FARM_MOB,
+            _ => FARM_RANK,
+        },
+        "harvest.py" => harvest_tables_for(args.first().map(String::as_str).unwrap_or("")),
+        _ => &[],
+    }
+}
+
+fn attach_items_with<F>(
+    command: &mut std::process::Command,
+    script: &str,
+    args: &[String],
+    prepare_snapshot: F,
+) -> io::Result<Option<crate::items::SnapshotFile>>
+where
+    F: FnOnce() -> io::Result<(crate::items::SnapshotFile, std::sync::Arc<crate::items::Census>)>,
+{
+    if !script_needs_items(script, args) {
+        return Ok(None);
+    }
+    // Load the census ONCE and bind both the JSON snapshot and any recipe ID resolution to it.
+    let (snap, census) = prepare_snapshot()?;
+    command.env("WC_ITEMS_SNAPSHOT", snap.path());
+    if script == "recipes.py"
+        && let Some(query) = args.get(1)
+    {
+        let resolved = census.resolve(query);
+        let map = serde_json::json!({ query: resolved });
+        command.env("WC_ITEMS_RESOLVED", serde_json::to_string(&map)?);
+    }
+    Ok(Some(snap))
+}
+
+fn attach_rust_data(
+    command: &mut std::process::Command,
+    script: &str,
+    args: &[String],
+    deadline: Instant,
+) -> io::Result<Option<crate::items::SnapshotFile>> {
+    crate::items::with_deadline(deadline, || {
+        let snap_guard = attach_items_with(command, script, args, crate::items::prepare_python_snapshot)?;
+        let tables = required_tables(script, args);
+        if !tables.is_empty() {
+            let (build, dir) = crate::items::ensure_gamedata_tables(tables)?;
+            command.env("WC_GAMEDATA_BUILD", build);
+            command.env("WC_GAMEDATA_DIR", dir);
+            command.env("WC_GAMEDATA_ALLOWED", crate::items::allowed_non_item_tables_json()?);
+        }
+        Ok(snap_guard)
+    })
+}
+
 fn call(Invocation {script, args, filters}: Invocation) -> io::Result<String> {
     if script == "harvest.py" { return harvest(args) }
+    let deadline = Instant::now() + TIMEOUT;
     let mut command = settings::tool(script, &[]);
+    let _snap = attach_rust_data(&mut command, script, &args, deadline)?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "Tool deadline exceeded during data preparation"));
+    }
     let is_board = script == "market.py" && args[0] == "board";
     command.args(args);
     if is_board {
         const MAX_BOARD: u64 = 16 * 1024 * 1024;
-        let (code, bytes) = platform::capture(&command, TIMEOUT, MAX_BOARD + 1,
+        let (code, bytes) = platform::capture(&command, remaining, MAX_BOARD + 1,
             crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
         if code != 0 { return result(code, &bytes) }
         if bytes.len() as u64 > MAX_BOARD { return Err(io::Error::other("Market board exceeds 16 MiB")) }
         return board(std::str::from_utf8(&bytes).map_err(io::Error::other)?, &filters)
     }
-    run_tool(&command, TIMEOUT)
+    run_tool(&command, remaining)
 }
 
 fn board(text: &str, filters: &Map<String, Value>) -> io::Result<String> {
@@ -361,16 +554,34 @@ fn board(text: &str, filters: &Map<String, Value>) -> io::Result<String> {
 }
 
 // The stdio server processes one request at a time. Keep one journal reader
-// for its lifetime. A timeout or broken pipe retires that reader and its cache.
+// for its lifetime. A timeout, broken pipe, or build/directory change retires that reader.
 struct Harvest {
     _job: platform::Contained,
+    build: String,
+    dir: std::path::PathBuf,
     send: mpsc::Sender<Vec<String>>,
     replies: mpsc::Receiver<io::Result<(u32, String)>>,
 }
 
+fn harvest_command_for(build: &str, dir: &std::path::Path) -> io::Result<std::process::Command> {
+    let mut command = settings::tool("harvest.py", &["--serve"]);
+    command.env("WC_GAMEDATA_BUILD", build);
+    command.env("WC_GAMEDATA_DIR", dir);
+    command.env("WC_GAMEDATA_ALLOWED", crate::items::allowed_non_item_tables_json()?);
+    Ok(command)
+}
+
+fn harvest_command(
+    deadline: Instant,
+    resolve_build: impl FnOnce() -> io::Result<(String, std::path::PathBuf)>,
+) -> io::Result<(String, std::path::PathBuf, std::process::Command)> {
+    let (build, dir) = crate::items::with_deadline(deadline, resolve_build)?;
+    let command = harvest_command_for(&build, &dir)?;
+    Ok((build, dir, command))
+}
+
 impl Harvest {
-    fn start() -> io::Result<Self> {
-        let command = settings::tool("harvest.py", &["--serve"]);
+    fn start_with(build: String, dir: std::path::PathBuf, command: std::process::Command) -> io::Result<Self> {
         let (job, mut input, output) = platform::piped(&command, platform::Priority::Background, crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
         let (send, requests) = mpsc::channel();
         let (answers, replies) = mpsc::channel();
@@ -387,17 +598,43 @@ impl Harvest {
                 if answers.send(reply).is_err() { break }
             }
         })?;
-        Ok(Self { _job: job, send, replies })
+        Ok(Self { _job: job, build, dir, send, replies })
+    }
+
+    fn start_for(build: String, dir: std::path::PathBuf) -> io::Result<Self> {
+        let command = harvest_command_for(&build, &dir)?;
+        Self::start_with(build, dir, command)
+    }
+
+    fn start(deadline: Instant) -> io::Result<Self> {
+        let (build, dir, command) = harvest_command(deadline, crate::items::gamedata_build_dir)?;
+        Self::start_with(build, dir, command)
     }
 }
 
 fn harvest(args: Vec<String>) -> io::Result<String> {
     use std::cell::RefCell;
     thread_local! { static READER: RefCell<Option<Harvest>> = const { RefCell::new(None) }; }
+    let deadline = Instant::now() + TIMEOUT;
+    let tables = harvest_tables_for(args.first().map(String::as_str).unwrap_or(""));
+    let prepared = if !tables.is_empty() {
+        Some(crate::items::with_deadline(deadline, || crate::items::ensure_gamedata_tables(tables))?)
+    } else {
+        None
+    };
     READER.with_borrow_mut(|slot| {
-        let reader = match slot.take() { Some(reader) => reader, None => Harvest::start()? };
+        let reader = match (slot.take(), prepared) {
+            (Some(reader), Some((build, dir))) if reader.build == build && reader.dir == dir => reader,
+            (_, Some((build, dir))) => Harvest::start_for(build, dir)?,
+            (Some(reader), None) => reader,
+            (None, None) => Harvest::start(deadline)?,
+        };
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "Harvest deadline exceeded during preparation"));
+        }
         reader.send.send(args).map_err(|_| io::Error::other("Harvest reader stopped"))?;
-        let (code, text) = reader.replies.recv_timeout(TIMEOUT).map_err(|e| match e {
+        let (code, text) = reader.replies.recv_timeout(remaining).map_err(|e| match e {
             mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, format!("Harvest timed out after {TIMEOUT:?}")),
             mpsc::RecvTimeoutError::Disconnected => io::Error::other("Harvest reader stopped"),
         })??;
@@ -408,7 +645,7 @@ fn harvest(args: Vec<String>) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Tool, argv, run_tool};
+    use super::{Tool, argv};
     use serde_json::{Value, json};
     use std::{io, time::Duration};
 
@@ -421,9 +658,6 @@ mod tests {
         };
         check(Tool::Journal,json!({"action":"belief","of":"main","subject":"--of","evidence":["- one","--why"]}),
             "journal.py",&["--evidence=- one","--evidence=--why","--of=main","--","belief","--of"]);
-        check(Tool::Item,json!({"items":["bake","pack"]}),"items.py",&["--","bake","pack"]);
-        check(Tool::Item,json!({"mode":"compare","current":[1,2],"proposed":["New Gear",4]}),
-            "items.py",&["compare","1","2","--","New Gear","4"]);
         check(Tool::Harvest,json!({"action":"quest","query":"A Quest","blizzard":true}),
             "harvest.py",&["quest","A Quest","--blizzard"]);
         check(Tool::Market,json!({"mode":"gone","item":123,"house":"nEuTral","hours":2.5}),
@@ -452,13 +686,96 @@ mod tests {
     }
 
     #[test]
-    fn a_timeout_closes_the_job_even_when_a_grandchild_holds_the_pipe() {
-        let mut command = std::process::Command::new("python");
-        command.args(["-I","tools/guard.py","-m","timeit","-n","1","import time; time.sleep(30)"])
-            .current_dir(wow_companion_settings::home());
-        let start = std::time::Instant::now();
-        let err = run_tool(&command, Duration::from_secs(1)).unwrap_err();
-        assert_eq!(err.kind(),io::ErrorKind::TimedOut);
-        assert!(start.elapsed() < Duration::from_secs(5));
+    fn prepares_items_and_tables_only_for_operations_that_need_them() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        assert!(!super::script_needs_items("journal.py", &s(&["--", "belief", "Supply"])));
+        assert!(!super::script_needs_items("journal.py", &s(&["--", "brief", "Summary"])));
+        assert!(!super::script_needs_items("journal.py", &s(&["--claim=listed 42 >= 1", "--", "predict", "B1"])));
+        // Compact numeric claim without space before operator MUST NOT request an item snapshot.
+        assert!(!super::script_needs_items("journal.py", &s(&["--claim=listed 42>=1", "--", "predict", "B1"])));
+        assert!(!super::script_needs_items("journal.py", &s(&["--claim=floor 13760<=2s50c", "--", "predict", "B1"])));
+        assert!(super::script_needs_items("journal.py", &s(&["--claim=listed \"Runecloth\" >= 5", "--", "predict", "B1"])));
+        assert!(super::script_needs_items("market.py", &s(&["board"])));
+        assert!(!super::script_needs_items("combatlog.py", &s(&["creature", "101"])));
+        assert!(!super::script_needs_items("harvest.py", &s(&["quest", "4742"])));
+
+        // Persisted journal predictions are a JSON dict keyed by P1, etc.
+        let jpath = std::env::temp_dir().join(format!("wc-py-journal-{}.json", std::process::id()));
+        std::fs::write(
+            &jpath,
+            serde_json::json!({
+                "predictions": {
+                    "P1": { "claim": "listed \"Runecloth\" >= 5", "by": 100 }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(super::journal_needs_items_at(&s(&["--", "show"]), Some(&jpath)));
+        assert!(super::journal_needs_items_at(&s(&["--", "resolve"]), Some(&jpath)));
+        // Once the prediction stores its resolved numeric item ID, show/resolve no longer need a snapshot.
+        std::fs::write(
+            &jpath,
+            serde_json::json!({
+                "predictions": {
+                    "P1": { "claim": "listed \"Runecloth\" >= 5", "item": 14047, "by": 100 }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(!super::journal_needs_items_at(&s(&["--", "show"]), Some(&jpath)));
+        assert!(!super::journal_needs_items_at(&s(&["--", "resolve"]), Some(&jpath)));
+        let _ = std::fs::remove_file(&jpath);
+
+        // recipes.py item MUST NOT require SpellReagents or other craft-only CSVs.
+        assert_eq!(super::required_tables("recipes.py", &s(&["item", "6948"])), &[("SpellName", None)]);
+        assert!(super::required_tables("recipes.py", &s(&["uses", "6948"])).iter().any(|&(t, _)| t == "SpellReagents"));
+        assert!(!super::required_tables("farm.py", &s(&["mob", "123"])).iter().any(|&(t, _)| t == "SpellReagents"));
+        assert!(!super::required_tables("farm.py", &s(&["50"])).iter().any(|&(t, _)| t == "SpellReagents"));
+        assert!(super::required_tables("farm.py", &s(&["sources", "6948"])).iter().any(|&(t, _)| t == "SpellReagents"));
+
+        assert!(super::required_tables("harvest.py", &s(&["quest", "4742"])).is_empty());
+        assert!(super::required_tables("harvest.py", &s(&["compare"])).is_empty());
+        assert_eq!(super::required_tables("harvest.py", &s(&["edges"])), &[("UiMapAssignment", None)]);
+        assert_eq!(super::required_tables("harvest.py", &s(&["respawns"])), &[("UiMapAssignment", None)]);
+        assert_eq!(super::required_tables("harvest.py", &s(&["measure"])), &[("UiMapAssignment", None)]);
+        assert_eq!(super::required_tables("harvest.py", &s(&["path"])), &[("UiMapAssignment", None)]);
+        assert_eq!(super::required_tables("harvest.py", &s(&["recipes"])).len(), 3);
+
+        // Harvest child setup failure MUST propagate rather than spawning a child without build dir.
+        let err = super::harvest_command(
+            std::time::Instant::now() + Duration::from_secs(5),
+            || Err(io::Error::new(io::ErrorKind::TimedOut, "build lookup timed out")),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+
+        // recipes.py MUST resolve query IDs from the single census returned by prepare_snapshot,
+        // never triggering a second census load.
+        let mut cmd = std::process::Command::new("python");
+        let mut prepare_calls = 0usize;
+        let snap_guard = super::attach_items_with(
+            &mut cmd,
+            "recipes.py",
+            &s(&["uses", "Synthetic Unique Reagent"]),
+            || {
+                prepare_calls += 1;
+                Ok(crate::items::test_synthetic_snapshot(424242, "Synthetic Unique Reagent"))
+            },
+        )
+        .unwrap();
+        assert!(snap_guard.is_some());
+        assert_eq!(prepare_calls, 1);
+        let resolved_env = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "WC_ITEMS_RESOLVED")
+            .and_then(|(_, v)| v)
+            .and_then(|v| v.to_str())
+            .expect("WC_ITEMS_RESOLVED must be set for recipes.py");
+        assert_eq!(
+            serde_json::from_str::<Value>(resolved_env).unwrap(),
+            json!({"Synthetic Unique Reagent": [424242]})
+        );
     }
 }

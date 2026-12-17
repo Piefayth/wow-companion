@@ -149,6 +149,61 @@ pub(crate) fn table<'a>(text: &'a str, visit: &mut dyn FnMut(Option<Lua>, &'a st
     Ok(&rest[1..])
 }
 
+/// Skip one balanced Lua value (table, string, or primitive) without allocating an AST.
+pub(crate) fn skip_value(text: &str) -> Result<&str, String> {
+    let text = skip(text);
+    let bytes = text.as_bytes();
+    let Some(&first) = bytes.first() else { return Err("unexpected EOF".into()) };
+    match first {
+        b'"' => {
+            let mut i = 1;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'"' => return Ok(&text[i + 1..]),
+                    b'\\' => i = (i + 2).min(bytes.len()),
+                    b'\n' | b'\r' => return Err("unclosed string".into()),
+                    _ => i += 1,
+                }
+            }
+            Err("unclosed string".into())
+        }
+        b'{' => {
+            let mut i = 1;
+            let mut depth = 1usize;
+            while i < bytes.len() && depth > 0 {
+                match bytes[i] {
+                    b'"' => {
+                        i += 1;
+                        while i < bytes.len() {
+                            match bytes[i] {
+                                b'"' => { i += 1; break }
+                                b'\\' => i = (i + 2).min(bytes.len()),
+                                b'\n' | b'\r' => return Err("unclosed string".into()),
+                                _ => i += 1,
+                            }
+                        }
+                    }
+                    b'-' if i + 1 < bytes.len() && bytes[i + 1] == b'-' => {
+                        i += 2;
+                        while i < bytes.len() && bytes[i] != b'\n' { i += 1; }
+                    }
+                    b'{' => { depth += 1; i += 1; }
+                    b'}' => { depth -= 1; i += 1; }
+                    _ => i += 1,
+                }
+            }
+            if depth == 0 { Ok(&text[i..]) } else { Err("unclosed table".into()) }
+        }
+        _ => {
+            let end = text.find(|c: char| c == ',' || c == ';' || c == '}' || c == ']' || c.is_whitespace()).unwrap_or(text.len());
+            if end == 0 {
+                return Err("expected value".into());
+            }
+            Ok(&text[end..])
+        }
+    }
+}
+
 impl Lua {
     /// One value from the start of `text`, and what follows it.
     pub(crate) fn parse(text: &str) -> Result<(Lua, &str), String> {

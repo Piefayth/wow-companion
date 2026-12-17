@@ -2,7 +2,7 @@
 use crate::{
     assets::Assets,
     text::{Glyph, Ink},
-    tree::{Anchor, Color, Kind, NodeId, Paint, Pair, Rect, Tree, Widget},
+    tree::{Color, Kind, NodeId, Paint, Pair, Rect, Tree, Widget},
 };
 use std::{
     collections::{BTreeSet, HashMap},
@@ -214,11 +214,55 @@ fn triangle(p: Pair, xy: [Pair; 4], indices: [usize; 3]) -> Option<Pair> {
     }
 }
 #[derive(Clone, Copy, Eq, Hash, PartialEq, Ord, PartialOrd)]
-enum Op {
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
+pub(crate) enum Op {
     Background,
     Edge,
     Region,
 }
+
+pub(crate) fn paint_order(t: &Tree) -> impl Iterator<Item = (usize, i32, NodeId, Op)> {
+    let mut ops = vec![];
+    for (id, w) in t.widgets() {
+        let s = w.solved;
+        if !s.visible || s.alpha == 0. || w.paint.mask_only {
+            continue;
+        }
+        if w.paint.backdrop.is_some() {
+            ops.push((s.strata, s.level, 0, -9, id, id, Op::Background));
+            ops.push((s.strata, s.level, 1, 0, id, id, Op::Edge));
+        }
+        if w.kind.region() || w.kind == Kind::EditBox {
+            let parent = if w.kind.region() {
+                w.parent.unwrap_or(t.root)
+            } else {
+                id
+            };
+            let f = &t[parent];
+            let layer = if w.kind == Kind::EditBox {
+                3
+            } else {
+                w.paint.layer
+            };
+            if layer == 4 && !f.paint.highlight && t.world.hover != Some(parent) {
+                continue;
+            }
+            ops.push((
+                f.solved.strata,
+                f.solved.level,
+                layer,
+                w.paint.sub,
+                parent,
+                id,
+                Op::Region,
+            ));
+        }
+    }
+    ops.sort_unstable();
+    ops.into_iter()
+        .map(|(strata, level, _, _, _, id, op)| (strata, level, id, op))
+}
+
 pub struct Renderer<'a> {
     assets: &'a Assets,
     canvas: Pixmap,
@@ -262,44 +306,7 @@ impl<'a> Renderer<'a> {
             .fill(tiny_skia::Color::from_rgba8(14, 15, 18, 255));
         self.missing.clear();
         let h = self.canvas.height() as i32;
-        let mut ops = vec![];
-        for (id, w) in t.widgets() {
-            let s = w.solved;
-            if !s.visible || s.alpha == 0. || w.paint.mask_only {
-                continue;
-            }
-            if w.paint.backdrop.is_some() {
-                ops.push((s.strata, s.level, 0, -9, id, id, Op::Background));
-                ops.push((s.strata, s.level, 1, 0, id, id, Op::Edge));
-            }
-            if w.kind.region() || w.kind == Kind::EditBox {
-                let parent = if w.kind.region() {
-                    w.parent.unwrap_or(t.root)
-                } else {
-                    id
-                };
-                let f = &t[parent];
-                let layer = if w.kind == Kind::EditBox {
-                    3
-                } else {
-                    w.paint.layer
-                };
-                if layer == 4 && !f.paint.highlight && t.world.hover != Some(parent) {
-                    continue;
-                }
-                ops.push((
-                    f.solved.strata,
-                    f.solved.level,
-                    layer,
-                    w.paint.sub,
-                    parent,
-                    id,
-                    Op::Region,
-                ));
-            }
-        }
-        ops.sort_unstable();
-        for (_, _, _, _, _, id, op) in ops {
+        for (_, _, id, op) in paint_order(t) {
             let w = &t[id];
             let s = w.solved;
             let clip = BoxPx::screen(s.clip, h).intersect(BoxPx {
@@ -540,21 +547,9 @@ impl<'a> Renderer<'a> {
         }
     }
     fn line(&mut self, t: &Tree, w: &Widget, clip: BoxPx) {
-        let [Some(a), Some(b)] = w.paint.ends else {
+        let Some([[x, y], [u, v]]) = t.line_points(w, self.canvas.height() as f32) else {
             return;
         };
-        let at = |a: Anchor| {
-            let [x, y] = t[a.target.or(w.parent).unwrap_or(t.root)]
-                .solved
-                .rect
-                .at(a.relative);
-            [
-                x + a.offset[0] * w.solved.scale,
-                self.canvas.height() as f32 - y - a.offset[1] * w.solved.scale,
-            ]
-        };
-        let [x, y] = at(a);
-        let [u, v] = at(b);
         let width = w.paint.thickness * w.solved.scale;
         if !(width > 0. && [x, y, u, v, width].into_iter().all(f32::is_finite)) {
             return;

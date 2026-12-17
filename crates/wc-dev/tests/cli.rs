@@ -1,3 +1,4 @@
+mod common;
 use std::{fs, path::Path, process::Command};
 
 #[test]
@@ -104,10 +105,9 @@ fn edits_and_dependency_ratchet() {
 #[test]
 fn native_tree_limits_accounting_and_exit_code() {
     let code = r#"
-import ctypes, os, subprocess, sys
+import ctypes, subprocess, sys
 k = ctypes.windll.kernel32
 assert k.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000
-assert os.environ['CARGO_BUILD_JOBS'] == '2'
 probe = """import ctypes
 assert ctypes.windll.kernel32.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000
 try:
@@ -131,7 +131,6 @@ sys.exit(7)
             "-c",
             code,
         ])
-        .env("CARGO_BUILD_JOBS", "32")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(7), "{output:?}");
@@ -145,8 +144,9 @@ sys.exit(7)
 }
 
 #[test]
-fn timeout_and_cargo_job_override() {
-    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_wc-dev")).args(args).output().unwrap();
+fn timeout_kills_process_tree_and_rejects_zero() {
+    let ns = format!("wc-dev-test-{}-timeout", std::process::id());
+    let run = |args: &[&str]| queue_cmd(&ns).args(args).output().unwrap();
     let output = run(&[
         "run",
         "--timeout",
@@ -160,15 +160,9 @@ fn timeout_and_cargo_job_override() {
     let stats: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
     assert!(stats["exit_code"].is_null());
     assert_eq!(stats["processes"], 2);
-    for args in [
-        &["cargo", "test", "-j8"][..],
-        &["cargo", "--", "build", "--jobs", "3"],
-        &["run", "cargo", "check", "--jobs=5"],
-    ] {
-        let output = run(args);
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("requires -j 2"));
-    }
+
+    let zero = run(&["run", "--timeout", "0", "--", "python", "-I", "-c", "pass"]);
+    assert!(!zero.status.success(), "--timeout 0 must be rejected: {zero:?}");
 }
 
 #[test]
@@ -240,4 +234,688 @@ fn repository_impact() {
     assert!(has(&backups["rust_modules"], "backups"));
     assert!(has(&backups["cargo_filters"], "backups::"));
     assert!(has(&backups["linters"], "wc-dev check-deps"));
+}
+
+fn queue_cmd(ns: &str) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wc-dev"));
+    cmd.env("WC_DEV_QUEUE", ns).env_remove("WC_DEV_QUEUE_HELD");
+    cmd
+}
+
+#[test]
+fn queue_runs_five_python_jobs_in_parallel_and_queues_sixth() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Child, Stdio};
+
+    let ns = format!("wc-dev-test-{}-parallel", std::process::id());
+    let rejected = queue_cmd(&ns)
+        .args(["queue", "--light", "--", "python", "-I", "-c", "pass"])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success(), "--light must be rejected: {rejected:?}");
+
+    let hold = "import sys; print('enter', flush=True); sys.stdin.readline(); print('leave', flush=True)";
+    let mut holders: Vec<(Child, BufReader<std::process::ChildStdout>)> = (0..5)
+        .map(|_| {
+            let mut child = queue_cmd(&ns)
+                .args(["queue", "--", "python", "-I", "-c", hold])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let reader = BufReader::new(child.stdout.take().unwrap());
+            (child, reader)
+        })
+        .collect();
+
+    // All 5 Python jobs must enter concurrently before any of them is released.
+    for (_, reader) in &mut holders {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "enter");
+    }
+
+    // A 6th queued job must wait while all 5 slots are held.
+    let mut sixth = queue_cmd(&ns)
+        .args(["queue", "--", "python", "-I", "-c", "print('sixth')"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(sixth.try_wait().unwrap().is_none(), "6th job ran while 5 queue slots were held");
+
+    // Releasing one slot unblocks the 6th job immediately.
+    let (mut first, mut first_out) = holders.pop().unwrap();
+    writeln!(first.stdin.take().unwrap(), "go").unwrap();
+    let mut line = String::new();
+    first_out.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "leave");
+    let first_res = first.wait_with_output().unwrap();
+    assert!(first_res.status.success(), "{first_res:?}");
+
+    let sixth_res = sixth.wait_with_output().unwrap();
+    assert!(sixth_res.status.success(), "{sixth_res:?}");
+    assert_eq!(String::from_utf8(sixth_res.stdout).unwrap().trim(), "sixth");
+    let sixth_stats: serde_json::Value = serde_json::from_slice(&sixth_res.stderr).unwrap();
+    assert_eq!(sixth_stats["exit_code"], 0);
+
+    for (mut child, mut reader) in holders {
+        writeln!(child.stdin.take().unwrap(), "go").unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "leave");
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stats: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(stats["exit_code"], 0);
+    }
+}
+
+#[test]
+fn jobserver_bounds_concurrent_cargo_builds_via_cmd_and_python() {
+    use std::process::Stdio;
+
+    // Exact concurrency bound for C concurrent Cargo builds sharing T = 2 semaphore tokens:
+    // each Cargo process brings 1 implicit jobserver token and draws additional tokens from the
+    // shared Global\ semaphore, so:
+    // - any single Cargo build runs at most T + 1 = 3 concurrent compile jobs
+    // - two concurrent Cargo builds combined run at most T + 2 = 4 concurrent compile jobs
+    const TOKENS: usize = 2;
+    const MAX_PER_CARGO: usize = TOKENS + 1;
+    const MAX_TWO_CARGOS: usize = TOKENS + 2;
+    const LEAVES: usize = 8;
+
+    let ns = format!("wc-dev-test-{}-jobserver", std::process::id());
+    let base = std::env::temp_dir().join(format!("wc-dev-jobserver-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let ws = base.join("ws");
+    let inv_dir = base.join("invocations");
+    let ctrl_inv_dir = base.join("control_invocations");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&inv_dir).unwrap();
+    fs::create_dir_all(&ctrl_inv_dir).unwrap();
+
+    // Build an 8-leaf synthetic workspace with enough real typechecking work per crate that
+    // concurrent builds overlap naturally without artificial sleeps.
+    let mut members = Vec::new();
+    let mut deps = Vec::new();
+    for i in 0..LEAVES {
+        let name = format!("leaf_{i}");
+        let cdir = ws.join(&name);
+        fs::create_dir_all(cdir.join("src")).unwrap();
+        fs::write(
+            cdir.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        )
+        .unwrap();
+        let mut body = String::new();
+        for j in 0..600 {
+            use std::fmt::Write;
+            writeln!(
+                body,
+                "pub fn f_{j}(x: u64) -> u64 {{ x.wrapping_mul({}).wrapping_add({}) }}",
+                j + 3,
+                i + 1
+            )
+            .unwrap();
+        }
+        fs::write(cdir.join("src/lib.rs"), body).unwrap();
+        members.push(format!("\"{name}\""));
+        deps.push(format!("{name} = {{ path = \"../{name}\" }}"));
+    }
+    let top = ws.join("top");
+    fs::create_dir_all(top.join("src")).unwrap();
+    fs::write(
+        top.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n{}\n",
+            deps.join("\n")
+        ),
+    )
+    .unwrap();
+    let calls = (0..LEAVES)
+        .map(|i| format!("leaf_{i}::f_0(1)"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    fs::write(top.join("src/lib.rs"), format!("pub fn all() -> u64 {{ {calls} }}\n")).unwrap();
+    members.push("\"top\"".into());
+    fs::write(
+        ws.join("Cargo.toml"),
+        format!("[workspace]\nresolver = \"2\"\nmembers = [{}]\n", members.join(", ")),
+    )
+    .unwrap();
+
+    // Compile a small RUSTC_WRAPPER binary that records exact [enter_ns, leave_ns] intervals
+    // for every real crate compilation (skipping Cargo's --print / -vV / ___ probes).
+    let wrapper_src = base.join("probe_rustc.rs");
+    let wrapper_exe = base.join("probe_rustc.exe");
+    fs::write(
+        &wrapper_src,
+        r#"use std::{env, fs, path::PathBuf, process::Command, time::{SystemTime, UNIX_EPOCH}};
+fn now_ns() -> u128 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() }
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let rustc = &args[0];
+    let rest = &args[1..];
+    let is_probe = rest.iter().any(|a| a == "-vV" || a == "--version" || a.starts_with("--print"));
+    let crate_name = rest
+        .windows(2)
+        .find_map(|w| (w[0] == "--crate-name").then(|| w[1].as_str()));
+    let record = !is_probe && crate_name.is_some_and(|c| c != "___");
+    let enter = if record { now_ns() } else { 0 };
+    let status = Command::new(rustc).args(rest).status().expect("run rustc");
+    if record {
+        let leave = now_ns();
+        let dir = PathBuf::from(env::var("PROBE_LOG_DIR").unwrap());
+        let build = env::var("PROBE_BUILD_ID").unwrap();
+        let cname = crate_name.unwrap();
+        let out = dir.join(format!("{build}_{cname}_{}.txt", std::process::id()));
+        fs::write(out, format!("{build} {cname} {enter} {leave}\n")).unwrap();
+    }
+    std::process::exit(status.code().unwrap_or(1));
+}
+"#,
+    )
+    .unwrap();
+    let compiled = Command::new("rustc")
+        .args([
+            "--edition",
+            "2021",
+            "-O",
+            wrapper_src.to_str().unwrap(),
+            "-o",
+            wrapper_exe.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "compile probe_rustc: {compiled:?}");
+
+    let analyze = |dir: &Path| -> (usize, usize, usize, bool, usize) {
+        let mut events: Vec<(u128, i32, String)> = Vec::new();
+        let mut count = 0usize;
+        for entry in fs::read_dir(dir).unwrap() {
+            let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+            let mut parts = text.split_whitespace();
+            let build = parts.next().unwrap().to_owned();
+            let _crate = parts.next().unwrap();
+            let enter: u128 = parts.next().unwrap().parse().unwrap();
+            let leave: u128 = parts.next().unwrap().parse().unwrap();
+            assert!(enter <= leave, "invalid interval {enter}..{leave}");
+            events.push((enter, 1, build.clone()));
+            events.push((leave, -1, build));
+            count += 1;
+        }
+        // Process leaves (-1) before enters (+1) at identical timestamps.
+        events.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut cur_total = 0i32;
+        let mut cur_cmd = 0i32;
+        let mut cur_py = 0i32;
+        let mut max_total = 0usize;
+        let mut max_cmd = 0usize;
+        let mut max_py = 0usize;
+        let mut overlapped = false;
+        for (_, delta, build) in events {
+            cur_total += delta;
+            if build == "cmd" {
+                cur_cmd += delta;
+            } else if build == "py" {
+                cur_py += delta;
+            }
+            max_total = max_total.max(cur_total as usize);
+            max_cmd = max_cmd.max(cur_cmd as usize);
+            max_py = max_py.max(cur_py as usize);
+            if cur_cmd > 0 && cur_py > 0 {
+                overlapped = true;
+            }
+        }
+        (max_total, max_cmd, max_py, overlapped, count)
+    };
+
+    let manifest = top.join("Cargo.toml");
+    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver");
+
+    // 1. Positive control (no jobserver, -j 6): proves the 8-leaf workspace exceeds the 4-job bound
+    //    when unconstrained by wc-dev's jobserver.
+    let ctrl_target = base.join("target_ctrl");
+    let ctrl = Command::new("cargo")
+        .env("RUSTC_WRAPPER", &wrapper_exe)
+        .env("PROBE_LOG_DIR", &ctrl_inv_dir)
+        .env("PROBE_BUILD_ID", "ctrl")
+        .env("CARGO_TARGET_DIR", &ctrl_target)
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MAKEFLAGS")
+        .env_remove("MFLAGS")
+        .env_remove("CARGO_BUILD_JOBS")
+        .args(["check", "--manifest-path", manifest.to_str().unwrap(), "--offline", "-j", "6"])
+        .output()
+        .unwrap();
+    assert!(ctrl.status.success(), "control cargo failed: {ctrl:?}");
+    let (ctrl_max, _, _, _, ctrl_count) = analyze(&ctrl_inv_dir);
+    assert_eq!(ctrl_count, LEAVES + 1);
+    assert!(
+        ctrl_max > MAX_TWO_CARGOS,
+        "expected unconstrained control to exceed {MAX_TWO_CARGOS} concurrent compiles, got {ctrl_max}"
+    );
+
+    // 2. Launch two concurrent Cargo builds under wc-dev:
+    //    - Build A via a `.cmd` script under `wc-dev run` (passing `-j 6` to prove jobserver still wins)
+    //    - Build B via `python` under `wc-dev queue` (no `-j`)
+    let target_cmd = base.join("target_cmd");
+    let target_py = base.join("target_py");
+    let build_cmd = base.join("run_build.cmd");
+    fs::write(
+        &build_cmd,
+        format!(
+            "@echo off\r\n\
+             if not \"%CARGO_MAKEFLAGS%\"==\"{expected_makeflags}\" exit /b 91\r\n\
+             cargo check --manifest-path \"{}\" --offline -j 6\r\n",
+            manifest.display()
+        ),
+    )
+    .unwrap();
+    let build_py = base.join("run_build.py");
+    fs::write(
+        &build_py,
+        format!(
+            "import os, subprocess, sys\n\
+             assert os.environ['CARGO_MAKEFLAGS'] == {expected_makeflags:?}, os.environ.get('CARGO_MAKEFLAGS')\n\
+             r = subprocess.run(['cargo', 'check', '--manifest-path', r'{}', '--offline'])\n\
+             sys.exit(r.returncode)\n",
+            manifest.display()
+        ),
+    )
+    .unwrap();
+
+    let a = queue_cmd(&ns)
+        .env("RUSTC_WRAPPER", &wrapper_exe)
+        .env("PROBE_LOG_DIR", &inv_dir)
+        .env("PROBE_BUILD_ID", "cmd")
+        .env("CARGO_TARGET_DIR", &target_cmd)
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MAKEFLAGS")
+        .env_remove("CARGO_BUILD_JOBS")
+        .args(["run", "--", "cmd", "/c", build_cmd.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let b = queue_cmd(&ns)
+        .env("RUSTC_WRAPPER", &wrapper_exe)
+        .env("PROBE_LOG_DIR", &inv_dir)
+        .env("PROBE_BUILD_ID", "py")
+        .env("CARGO_TARGET_DIR", &target_py)
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MAKEFLAGS")
+        .env_remove("CARGO_BUILD_JOBS")
+        .args(["queue", "--", "python", "-I", build_py.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let a_out = a.wait_with_output().unwrap();
+    let b_out = b.wait_with_output().unwrap();
+    assert!(a_out.status.success(), ".cmd build under wc-dev run failed: {a_out:?}");
+    assert!(b_out.status.success(), "python build under wc-dev queue failed: {b_out:?}");
+    assert!(
+        String::from_utf8_lossy(&a_out.stderr).contains("ignoring the `-j` parameter"),
+        "expected Cargo to warn that -j was ignored in favor of the external jobserver: {:?}",
+        String::from_utf8_lossy(&a_out.stderr)
+    );
+
+    let (max_total, max_cmd, max_py, overlapped, total_compiles) = analyze(&inv_dir);
+    assert_eq!(total_compiles, 2 * (LEAVES + 1));
+    assert!(overlapped, "expected .cmd and python Cargo builds to overlap in time");
+    assert!(
+        max_total <= MAX_TWO_CARGOS,
+        "concurrent compiles ({max_total}) exceeded exact bound T+2={MAX_TWO_CARGOS} (cmd={max_cmd}, py={max_py})"
+    );
+    assert!(
+        max_cmd <= MAX_PER_CARGO,
+        ".cmd build compiles ({max_cmd}) exceeded exact bound T+1={MAX_PER_CARGO}"
+    );
+    assert!(
+        max_py <= MAX_PER_CARGO,
+        "python build compiles ({max_py}) exceeded exact bound T+1={MAX_PER_CARGO}"
+    );
+
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn queue_cwd_containment_and_timeout() {
+    let ns = format!("wc-dev-test-{}-cwd", std::process::id());
+    let base = std::env::temp_dir().join(format!("wc-dev-queue-cwd-{}", std::process::id()));
+    let dir_a = base.join("a");
+    let dir_b = base.join("b");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+
+    let probe = "import ctypes, os, sys; assert ctypes.windll.kernel32.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000; print(os.getcwd()); sys.exit(5)";
+    let default_cwd = queue_cmd(&ns)
+        .current_dir(&dir_a)
+        .args(["queue", "--", "python", "-I", "-c", probe])
+        .output()
+        .unwrap();
+    assert_eq!(default_cwd.status.code(), Some(5), "{default_cwd:?}");
+    assert_eq!(
+        fs::canonicalize(String::from_utf8(default_cwd.stdout).unwrap().trim()).unwrap(),
+        fs::canonicalize(&dir_a).unwrap()
+    );
+    let stats: serde_json::Value = serde_json::from_slice(&default_cwd.stderr).unwrap();
+    assert_eq!(stats["exit_code"], 5);
+
+    let explicit_cwd = queue_cmd(&ns)
+        .current_dir(&dir_a)
+        .args([
+            "queue",
+            "--cwd",
+            dir_b.to_str().unwrap(),
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "import os; print(os.getcwd())",
+        ])
+        .output()
+        .unwrap();
+    assert!(explicit_cwd.status.success(), "{explicit_cwd:?}");
+    assert_eq!(
+        fs::canonicalize(String::from_utf8(explicit_cwd.stdout).unwrap().trim()).unwrap(),
+        fs::canonicalize(&dir_b).unwrap()
+    );
+
+    let missing = queue_cmd(&ns)
+        .args([
+            "queue",
+            "--cwd",
+            base.join("missing").to_str().unwrap(),
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "pass",
+        ])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("working directory does not exist"));
+
+    let timed_out = queue_cmd(&ns)
+        .args([
+            "queue",
+            "--timeout",
+            "1",
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "import time; time.sleep(20)",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(timed_out.status.code(), Some(124), "{timed_out:?}");
+    let stats: serde_json::Value = serde_json::from_slice(&timed_out.stderr).unwrap();
+    assert!(stats["exit_code"].is_null());
+
+    // Without --timeout, the default 900 s crash timeout lets jobs exceed short durations cleanly.
+    let not_killed = queue_cmd(&ns)
+        .args([
+            "queue",
+            "--",
+            "python",
+            "-I",
+            "-c",
+            "import time; time.sleep(1.5); print('completed')",
+        ])
+        .output()
+        .unwrap();
+    assert!(not_killed.status.success(), "{not_killed:?}");
+    assert_eq!(String::from_utf8(not_killed.stdout).unwrap().trim(), "completed");
+
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn queue_uses_global_mutex_and_recovers_abandoned_holder() {
+    use std::io::{BufRead, BufReader};
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Stdio;
+
+    let ns = format!("wc-dev-test-{}-recover", std::process::id());
+    let hold = "import sys; print('enter', flush=True); sys.stdin.readline()";
+    let mut a = queue_cmd(&ns)
+        .args(["queue", "--", "python", "-I", "-c", hold])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut a_out = BufReader::new(a.stdout.take().unwrap());
+    let mut line = String::new();
+    a_out.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "enter");
+
+    let global_name = common::wide(&format!("Global\\{ns}-slot-0"));
+    let local_name = common::wide(&format!("Local\\{ns}-slot-0"));
+    assert!(
+        common::open_mutex(common::SYNCHRONIZE, &local_name).is_none(),
+        "Local mutex should not exist"
+    );
+
+    // Low-integrity owner must be denied WRITE_DAC on the CLI-created Global\ mutex.
+    let low_owner = common::low_owner_token();
+    {
+        let _guard = common::impersonate(&low_owner);
+        common::assert_open_denied(&global_name, common::WRITE_DAC, "Low-integrity owner WRITE_DAC");
+    }
+
+    // Non-owner Medium caller can open Global\ with SYNCHRONIZE alone (holding it across kill),
+    // and is denied MUTEX_MODIFY_STATE and WRITE_DAC.
+    let non_owner = common::non_owner_medium_token();
+    let kept = {
+        let _guard = common::impersonate(&non_owner);
+        let handle = common::open_mutex(common::SYNCHRONIZE, &global_name)
+            .unwrap_or_else(|| panic!("expected Global\\{ns}-slot-0 mutex while slot is held"));
+        common::assert_open_denied(&global_name, common::MUTEX_MODIFY_STATE, "non-owner MUTEX_MODIFY_STATE");
+        common::assert_open_denied(&global_name, common::WRITE_DAC, "non-owner WRITE_DAC");
+        handle
+    };
+    assert_eq!(common::wait_single(kept.as_raw_handle(), 0), common::WAIT_TIMEOUT);
+
+    // Terminate the holder abruptly while `kept` holds the kernel object open: b must recover via WAIT_ABANDONED_0.
+    a.kill().unwrap();
+    let _ = a.wait().unwrap();
+
+    let b = queue_cmd(&ns)
+        .args(["queue", "--", "python", "-I", "-c", "print('recovered')"])
+        .output()
+        .unwrap();
+    assert!(b.status.success(), "{b:?}");
+    assert_eq!(String::from_utf8(b.stdout).unwrap().trim(), "recovered");
+    drop(kept);
+}
+
+#[test]
+fn queue_refuses_nested_queue_before_waiting() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Child, Stdio};
+
+    let ns = format!("wc-dev-test-{}-nest", std::process::id());
+    let exe = env!("CARGO_BIN_EXE_wc-dev");
+    let hold = "import sys; print('enter', flush=True); sys.stdin.readline()";
+
+    let spawn_holder = || -> Child {
+        let mut child = queue_cmd(&ns)
+            .args(["queue", "--", "python", "-I", "-c", hold])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "enter");
+        child
+    };
+    let release_holder = |mut child: Child| {
+        writeln!(child.stdin.take().unwrap(), "go").unwrap();
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{status:?}");
+    };
+    let assert_refused = |args: &[&str]| {
+        let out = queue_cmd(&ns).args(args).output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(out.stdout.is_empty(), "inner command should not run: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("already inside wc-dev queue"),
+            "{out:?}"
+        );
+    };
+
+    // 1. Nested `wc-dev queue` refuses immediately even when slots are free.
+    assert_refused(&["queue", "--", exe, "queue", "--", "python", "-I", "-c", "print('bad')"]);
+
+    // 2. Nested `wc-dev queue` refuses BEFORE waiting even when all 5 slots are occupied
+    //    (4 external holders + the outer queued command holding the 5th slot).
+    let holders: Vec<Child> = (0..4).map(|_| spawn_holder()).collect();
+    assert_refused(&["queue", "--", exe, "queue", "--", "python", "-I", "-c", "print('bad')"]);
+    for holder in holders {
+        release_holder(holder);
+    }
+
+    // Inner commands can still run via `wc-dev run` inside `wc-dev queue`.
+    let ok = queue_cmd(&ns)
+        .args(["queue", "--", exe, "run", "--", "python", "-I", "-c", "print('inner-run-ok')"])
+        .output()
+        .unwrap();
+    assert!(ok.status.success(), "{ok:?}");
+    assert_eq!(String::from_utf8(ok.stdout).unwrap().trim(), "inner-run-ok");
+}
+
+#[test]
+fn queue_cargo_vs_wc_dev_cargo_compile_cache_and_passthrough() {
+    let ns = format!("wc-dev-test-{}-cargo-cache", std::process::id());
+    let dir = std::env::temp_dir().join(format!("wc-dev-cargo-cache-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join(".cargo")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"x\"\npath = \"src/main.rs\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".cargo/config.toml"),
+        "[alias]\nbx = \"check\"\nb8 = \"check -j 8\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/main.rs"),
+        "fn main() { println!(\"{:?}\", std::env::args().skip(1).collect::<Vec<_>>()); }\n",
+    )
+    .unwrap();
+    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver");
+    fs::write(
+        dir.join("build.rs"),
+        format!(
+            "fn main() {{\n\
+                 println!(\"cargo:rerun-if-env-changed=PROBE_RUN\");\n\
+                 let flags = std::env::var(\"CARGO_MAKEFLAGS\").unwrap();\n\
+                 assert!(\n\
+                     flags.split_whitespace().any(|t| t == {expected_makeflags:?}),\n\
+                     \"expected {{}} in CARGO_MAKEFLAGS={{flags:?}}\",\n\
+                     {expected_makeflags:?}\n\
+                 );\n\
+             }}\n"
+        ),
+    )
+    .unwrap();
+    let log = dir.join("wrapper.log");
+    fs::write(
+        dir.join("sccache.cmd"),
+        format!("@echo off\r\necho %SCCACHE_DIR%>>\"{}\"\r\n%*\r\n", log.display()),
+    )
+    .unwrap();
+    let old_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut new_path = std::ffi::OsString::from(dir.as_os_str());
+    new_path.push(";");
+    new_path.push(old_path);
+    let exe = env!("CARGO_BIN_EXE_wc-dev");
+
+    let run_queued = |run_id: &str, args: &[&str]| {
+        queue_cmd(&ns)
+            .env("PATH", &new_path)
+            .env("SYSTEMDRIVE", "Z:")
+            .env("PROBE_RUN", run_id)
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("SCCACHE_DIR")
+            .env_remove("CARGO_TARGET_DIR")
+            .args(["queue", "--cwd", dir.to_str().unwrap(), "--"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    // Plain `wc-dev queue -- cargo` passes CARGO_MAKEFLAGS without enabling sccache, and passes
+    // through Cargo aliases, user `-j`, and program arguments untouched.
+    for (run_id, args, expect_j_warn) in [
+        ("plain-check", &["cargo", "check", "--offline"][..], false),
+        ("plain-j2", &["cargo", "check", "--offline", "-j", "2"], true),
+        ("alias-bx", &["cargo", "bx", "--offline"], false),
+        ("alias-b8", &["cargo", "b8", "--offline"], true),
+    ] {
+        let out = run_queued(run_id, args);
+        assert!(out.status.success(), "{run_id}: {out:?}");
+        assert!(!log.exists(), "plain `queue -- cargo` ({run_id}) must not enable sccache");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            stderr.contains("ignoring the `-j` parameter"),
+            expect_j_warn,
+            "{run_id}: unexpected stderr: {stderr}"
+        );
+    }
+
+    // `wc-dev queue -- wc-dev cargo` enables sccache as RUSTC_WRAPPER with SCCACHE_DIR on a
+    // non-system drive and still passes through user flags and CARGO_MAKEFLAGS.
+    let wrapped = run_queued("wrapped", &[exe, "cargo", "check", "--offline", "-j", "2"]);
+    assert!(wrapped.status.success(), "{wrapped:?}");
+    assert!(
+        String::from_utf8_lossy(&wrapped.stderr).contains("ignoring the `-j` parameter"),
+        "expected jobserver -j warning: {:?}",
+        String::from_utf8_lossy(&wrapped.stderr)
+    );
+    let logged = fs::read_to_string(&log).expect("`queue -- wc-dev cargo` should invoke sccache");
+    assert!(
+        logged.lines().any(|l| l.ends_with(r":\wc-sccache")),
+        "unexpected SCCACHE_DIR log: {logged:?}"
+    );
+
+    // Direct `wc-dev cargo` also exports CARGO_MAKEFLAGS and runs under the shared jobserver.
+    let direct = queue_cmd(&ns)
+        .current_dir(&dir)
+        .env("PROBE_RUN", "direct-cargo")
+        .env("RUSTC_WRAPPER", "")
+        .env_remove("CARGO_TARGET_DIR")
+        .args(["cargo", "check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(direct.status.success(), "direct `wc-dev cargo`: {direct:?}");
+
+    // Direct `wc-dev run` and `wc-dev queue` also export CARGO_MAKEFLAGS to arbitrary children.
+    let py_check = format!("import os; assert os.environ['CARGO_MAKEFLAGS'] == {expected_makeflags:?}");
+    for args in [
+        &["run", "--", "python", "-I", "-c", &py_check][..],
+        &["queue", "--", "python", "-I", "-c", &py_check],
+    ] {
+        let out = queue_cmd(&ns).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+
+    fs::remove_dir_all(&dir).unwrap();
 }

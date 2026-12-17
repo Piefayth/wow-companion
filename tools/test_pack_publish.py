@@ -93,7 +93,7 @@ class Publication(unittest.TestCase):
         (eg_out / "Compendium_EGLink.toc").write_text("Data.lua\nData_npc1.lua\n")
         (eg_out / "Data_npc1.lua").write_text("old")
         (eg_out / "Data_other1.lua").write_text("unowned")
-        with patch.object(eg, "OUT", eg_out), patch.object(eg.gamedata, "table", return_value=[]):
+        with patch.object(eg, "OUT", eg_out), patch.object(eg.game, "db2_table", return_value=[]):
             pack = eg.Pack()
             pack.builds = ["1.2"]
             pack.npc[42] = dict(name='Mira "M"', offers={1}, takes={2}, levels={4}, react={},

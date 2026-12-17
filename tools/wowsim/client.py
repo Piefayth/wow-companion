@@ -51,42 +51,15 @@ STYLE_FILES: Tuple[str, ...] = (
     "WowCompanion/StyleSummary.lua",
     "WowCompanion/StyleList.lua",
 )
-_LUA_BYTECODE_CACHE: Dict[Path, Tuple[int, int, Any]] = {}
-
-
-def _compile_cached(lua: Any, path: Path, rel: str) -> Any:
-    """Compile a Lua file to Lua 5.1 bytecode once per (mtime_ns, size) for fast sim.reload()."""
-    st = path.stat()
-    g = lua.globals()
-    cached = _LUA_BYTECODE_CACHE.get(path)
-    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
-        fn, err = g._SIM_COMPILE(cached[2], f"@{rel}")
-        if fn is not None:
-            return fn
-    src = path.read_bytes()
-    if src.startswith(b"\xef\xbb\xbf"):
-        src = src[3:]
-    fn, err = g._SIM_COMPILE(src, f"@{rel}")
-    if fn is None:
-        raise SyntaxError(f"Lua compile error in {rel}: {err}")
-    # Keep dumped bytecode as lua_bytes str directly (avoids Python UTF-8 re-encoding overhead)
-    _LUA_BYTECODE_CACHE[path] = (st.st_mtime_ns, st.st_size, g.string.dump(fn))
-    return fn
-
-
-_SIM_BASE_BC: Optional[str] = None
+_SIM_BASE_BC: Optional[bytes] = None
 
 
 def _run_sim_base_lua(lua, py_api_table, specs, files, event):
     """Install the base UI and the same addon API used by native WoWSim."""
     global _SIM_BASE_BC
-    g = lua.globals()
     if _SIM_BASE_BC is None:
-        fn = lua.eval(f"function(...) {_SIM_BASE_LUA} end")
-        _SIM_BASE_BC = g.string.dump(fn)
-    else:
-        fn = lua.eval("function(b) return assert(loadstring(b, '@sim_base.lua')) end")(_SIM_BASE_BC)
-    fn(py_api_table)
+        _SIM_BASE_BC = luagame.bytecode(_SIM_BASE_LUA, "@sim_base.lua")
+    lua.execute(_SIM_BASE_BC, py_api_table)
     plan = luagame.addon_loader(lua, specs, files, event)
     lua.execute("""
         LoadAddOn = C_AddOns.LoadAddOn
@@ -114,15 +87,16 @@ def spawn_base_vm(mouse_mode: bool = False, screen_w: int = 1280, screen_h: int 
     g.UIParent._ph = screen_h
     _run_sim_base_lua(lua, lua.table(), {}, None, None)
     boot_blizzard_shared(lua)
+    import work_budget
+
+    work_budget.install_clock(lua)
     return lua
 
 
 def load_addon_files(lua: Any, rel_paths: Sequence[str], addon_root: Path = DEFAULT_ADDON_ROOT) -> None:
     """Execute addon Lua files using the shared Lua 5.1 bytecode cache."""
     for rel in rel_paths:
-        path = addon_root / rel
-        fn = _compile_cached(lua, path, rel)
-        fn(rel.split("/", 1)[0], lua.table())
+        luagame.execute_file(lua, addon_root / rel, rel, rel.split("/", 1)[0], lua.table())
 
 
 # Baseline Blizzard global environment required by production addons on a real .toc boot.
@@ -172,11 +146,6 @@ if not tostringall then
 		return tostring(a), _ts(n, i + 1, ...)
 	end
 	function tostringall(...) return _ts(select("#", ...), 1, ...) end
-end
-
-function _SIM_COMPILE(src, name)
-	local fn, err = loadstring(src, name)
-	return fn, err or ""
 end
 
 if C_Timer and not C_Timer.NewTimer then
@@ -279,7 +248,7 @@ function UnitInRange() return true, true end
 function UnitIsAFK() return false end
 function UnitIsDND() return false end
 function UnitPowerType() return 0, "MANA" end
-function GetCursorInfo() return end
+function CursorHasItem() return GetCursorInfo() == "item" end
 function UnitThreatSituation() return nil end
 function GetThreatStatusColor(status)
 	if status == 3 then return 1.0, 0.0, 0.0
@@ -1098,22 +1067,13 @@ function GetItemInfo() return nil end
 function GetItemInfoInstant(id) return tonumber(id) end
 function GetItemCount() return 0 end
 function GetItemIcon() return 134400 end
-function GetInboxNumItems() return 0, 0 end
-function GetInboxHeaderInfo() return nil end
-function GetInboxItem() return nil end
-function GetInboxText() return nil end
-function InboxItemCanDelete() return true end
 function GetInboxInvoiceInfo() return nil end
 ATTACHMENTS_MAX_RECEIVE = 12
 ATTACHMENTS_MAX_SEND = 12
-function HasSendMailItem() return false end
-function GetSendMailItem() return nil end
-function GetSendMailItemLink() return nil end
-function GetSendMailMoney() return 0 end
+function SetSendMailShowing(on) SIM_SEND_MAIL_SHOWING = on end
 do
 	local _mailOpening = false
 	C_Mail = {
-		IsCommandPending = function() return false end,
 		CanCheckInbox = function() return true, 0 end,
 		IsCODEnabled = function() return true end,
 		HasInboxMoney = function() return false end,
@@ -1121,9 +1081,6 @@ do
 		SetOpeningAll = function(on) _mailOpening = not not on end,
 	}
 end
-function HasNewMail() return false end
-function CheckInbox() end
-function GetSendMailPrice() return 30 end
 function GetMerchantNumItems() return 0 end
 function GetMerchantItemInfo() return nil end
 function GetMerchantItemLink() return nil end
@@ -2489,7 +2446,6 @@ UnitLeadsAnyGroup = UnitLeadsAnyGroup or function() return false end
 GetCursorMoney = GetCursorMoney or function() return 0 end
 GetPlayerTradeMoney = GetPlayerTradeMoney or function() return 0 end
 GetTargetTradeMoney = GetTargetTradeMoney or function() return 0 end
-GetSendMailMoney = GetSendMailMoney or function() return 0 end
 GetUnitPowerBarInfo = GetUnitPowerBarInfo or function() return nil end
 GetUnitPowerBarInfoByID = GetUnitPowerBarInfoByID or function() return nil end
 GetArenaOpponentSpec = GetArenaOpponentSpec or function() return 0 end
@@ -2590,6 +2546,9 @@ class BootReport:
     sv_files: Dict[str, int] = field(default_factory=dict)  # filename -> Lua 5.1 const count
     max_sv_consts: int = 0
     is_reload: bool = False
+    files_loaded: int = 0
+    duplicate_files: List[str] = field(default_factory=list)
+    boot_instructions: int = 0
 
 
 class WoWSim:
@@ -2757,6 +2716,9 @@ class WoWSim:
         install_shared_xml_templates(self)
         if self.blizzard_ui:
             boot_blizzard_ui(self.lua)
+        import work_budget
+
+        work_budget.install_clock(self.lua)
 
         # Install the world and link before taking the security snapshot.
         if self.world is not None:
@@ -2772,28 +2734,16 @@ class WoWSim:
             self.security.bind(self)
         return plan
 
-    def _compile_lua(self, src_bytes: bytes, chunk_name: str) -> Any:
-        g = self.lua.globals()
-        fn, err = g._SIM_COMPILE(src_bytes, chunk_name)
-        if fn is None:
-            raise SyntaxError(f"Lua compile error in {chunk_name}: {err}")
-        return fn
-
     def _execute_lua_file(self, path: Path, addon_name: str, addon_ns: Any) -> None:
         rel = f"Interface/AddOns/{path.relative_to(self.addon_root).as_posix()}"
-        loader = _compile_cached(self.lua, path, rel)
-        loader(addon_name, addon_ns)
+        luagame.execute_file(self.lua, path, rel, addon_name, addon_ns)
 
     def _restore_addon_sv(self, spec: AddonSpec) -> None:
         for store_label, store in (("account", self.sv_account), ("char", self.sv_char)):
             text = store.get(spec.name)
             if not text:
                 continue
-            fn = self._compile_lua(
-                text.encode("utf-8", "surrogateescape"),
-                f"@SavedVariables/{store_label}/{spec.name}.lua",
-            )
-            fn()
+            self.lua.execute(text, name=f"@SavedVariables/{store_label}/{spec.name}.lua")
 
     def _hook_wc_problem(self) -> None:
         """Intercept WC.Problem after WowCompanion Core loads so every runtime problem is captured."""
@@ -2827,6 +2777,8 @@ class WoWSim:
             ):
                 continue
             try:
+                rel_file = f"{name}/{fpath.relative_to(spec.dir).as_posix()}" if hasattr(spec, "dir") else str(fpath.resolve())
+                self._files_loaded.append(rel_file)
                 if fpath.suffix.lower() == ".xml":
                     load_xml_file(self, fpath, name, ns, self._xml_templates)
                 else:
@@ -2895,11 +2847,13 @@ class WoWSim:
         """Boot all configured addons in exact .toc order and pump initial frames."""
         t0 = time.perf_counter()
         self.loaded_addons = []
+        self._files_loaded: List[str] = []
         if self._renderer is not None:
             self._renderer.close()
             self._renderer = None
 
         plan = self._spawn_vm()
+        w0 = int(self.lua.eval("WORK_INSTRUCTIONS()"))
         step, problem = plan(self.lua.table_from(self._roots), self._demand)
         if problem:
             raise ValueError(problem)
@@ -2914,8 +2868,9 @@ class WoWSim:
         if initial_frames > 0:
             self.tick(1.0 / 60.0, frames=initial_frames, shown_only=True)
 
+        boot_instructions = int(self.lua.eval("WORK_INSTRUCTIONS()")) - w0
         wall_ms = (time.perf_counter() - t0) * 1000.0
-        report = self._collect_boot_report(wall_ms, is_reload=is_reload)
+        report = self._collect_boot_report(wall_ms, is_reload=is_reload, boot_instructions=boot_instructions)
         self.last_boot = report
         return report
 
@@ -2946,7 +2901,7 @@ class WoWSim:
                         raise RuntimeError(
                             f"SavedVariables {name}.lua exceeded Lua 5.1 constant limit: {c} >= {LUA51_CONST_LIMIT}"
                         )
-                    self._compile_lua(text.encode("utf-8", "surrogateescape"), f"@SV/{name}.lua")
+                    self.lua.compile(text, name=f"@SV/{name}.lua")
                     self.sv_account[name] = text
                     counts[f"account/{name}.lua"] = c
             if spec.saved_variables_per_char:
@@ -2957,7 +2912,7 @@ class WoWSim:
                         raise RuntimeError(
                             f"SavedVariablesPerCharacter {name}.lua exceeded Lua 5.1 constant limit: {c} >= {LUA51_CONST_LIMIT}"
                         )
-                    self._compile_lua(text.encode("utf-8", "surrogateescape"), f"@SV_char/{name}.lua")
+                    self.lua.compile(text, name=f"@SV_char/{name}.lua")
                     self.sv_char[name] = text
                     counts[f"char/{name}.lua"] = c
         self.sv_const_counts = counts
@@ -2978,7 +2933,7 @@ class WoWSim:
         self.last_boot = report
         return report
 
-    def _collect_boot_report(self, wall_ms: float, is_reload: bool) -> BootReport:
+    def _collect_boot_report(self, wall_ms: float, is_reload: bool, boot_instructions: int = 0) -> BootReport:
         g = self.lua.globals()
         errors = [str(g.SIM_LUA_ERRORS[i]) for i in range(1, len(g.SIM_LUA_ERRORS) + 1)]
         problems = [str(g.SIM_PROBLEMS[i]) for i in range(1, len(g.SIM_PROBLEMS) + 1)]
@@ -2989,6 +2944,12 @@ class WoWSim:
                 for i in range(1, len(ps) + 1):
                     p = ps[i]
                     provider_problems.append(f"{p.cap}/{p.provider}: {p.why}")
+        seen: set[str] = set()
+        dups: List[str] = []
+        for entry in getattr(self, "_files_loaded", []):
+            if entry in seen:
+                dups.append(entry)
+            seen.add(entry)
         return BootReport(
             addons_loaded=list(self.loaded_addons),
             wall_ms=round(wall_ms, 1),
@@ -2998,6 +2959,9 @@ class WoWSim:
             sv_files=dict(self.sv_const_counts),
             max_sv_consts=max(self.sv_const_counts.values(), default=0),
             is_reload=is_reload,
+            files_loaded=len(getattr(self, "_files_loaded", [])),
+            duplicate_files=dups,
+            boot_instructions=boot_instructions,
         )
 
     @property
@@ -3091,7 +3055,7 @@ class WoWSim:
         self.fire_event("MAIL_INBOX_UPDATE")
 
     def close_mailbox(self) -> None:
-        self.world.mail_open = False
+        self.world.close_mailbox()
         g = self.lua.globals()
         if g.MailFrame is not None:
             g.MailFrame.Hide(g.MailFrame)
@@ -3194,6 +3158,7 @@ class WoWSim:
         m = mode.strip().lower()
         self.mouse_mode = (m == "mouse")
         self.lua.globals().SIM_MOUSE_MODE = self.mouse_mode
+        self.fire_event("INPUT_DEVICE_INTERFACE_TRANSITION")
         self.fire_event("INPUT_INTERFACE_STYLE_CHANGED")
         self.fire_event("INPUT_METHOD_CHANGED")
         self.lua.execute(r"""

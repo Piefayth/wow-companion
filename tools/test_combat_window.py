@@ -561,7 +561,7 @@ LEAVE_COMBAT()
 -- combat hold-cancel across L2/R2, WCTalkKey toggling both, L1/R1 Chat <-> Compendium in combat, Alt-Z)
 START_FOCUS(win)
 win.SelectTab("Chat")
-WC.Panel.Open({
+WC.Link.Run({kind="panel", slot=nil, rev=1, page=1,
 	title = "Three Rows",
 	sections = {
 		{ kind = "list", label = "Items", entries = {
@@ -712,7 +712,7 @@ assert(PRESS_KEY("PAD2", true) and not win:IsShown() and not pRoot:IsShown()
 -- Reopen with an open panel: let the native dialog show callbacks choose focus. Forcing START_FOCUS(win)
 -- here would hide a takeover by the restored side panel.
 WC.ShowPanel(win)
-WC.Panel.Open({ title = "Restored", sections = { { kind = "facts", rows = { { kind = "count", label = "R", n = 1 } } } } })
+WC.Link.Run({kind="panel", slot=nil, rev=2, page=2, title = "Restored", sections = { { kind = "facts", rows = { { kind = "count", label = "R", n = 1 } } } } })
 assert(pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win)
 assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
 WC.HidePanel(win)
@@ -736,7 +736,7 @@ assert(not pRoot:IsShown() and not WC.Panel.IsOpen())
 -- Passive arrival when world/gameplay owns focus (isUIFocused == false) must NEVER steal focus!
 END_FOCUS(win)
 GamepadMode.FrameControlsManager.shownFrames = { win }
-WC.Panel.Open({ title = "Quiet Arrival", sections = { { kind = "facts", rows = { { kind = "count", label = "N", n = 1 } } } } })
+WC.Link.Run({kind="panel", slot=nil, rev=3, page=3, title = "Quiet Arrival", sections = { { kind = "facts", rows = { { kind = "count", label = "N", n = 1 } } } } })
 assert(WC.Panel.IsOpen() and not pRoot:IsShown() and not GamepadMode.FrameControlsManager.isUIFocused,
 	"New panel while world has focus must NOT show or steal UI focus from gameplay")
 -- Focusing Log then shows Panel beside it while keeping Log focused!
@@ -1033,7 +1033,7 @@ local function errandsLink()
 	error("missing panel link to Errands")
 end
 win.SelectTab("Chat")
-WC.Panel.Open({ title = "Tab test", sections = { { kind = "list", entries = { { label = "Open" } } } } })
+WC.Link.Run({kind="panel", slot=nil, rev=4, page=4, title = "Tab test", sections = { { kind = "list", entries = { { label = "Open" } } } } })
 local panel = assert(WowCompanionPanel)
 local function expect(name, input)
 	assert(win:GetAttribute("tab") == name, input .. " expected " .. name .. ", got " .. tostring(win:GetAttribute("tab")))

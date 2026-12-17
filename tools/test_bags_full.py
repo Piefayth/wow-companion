@@ -210,7 +210,7 @@ class TestBags(unittest.TestCase):
             confirm()
             assert(deletes == 1 and closes == 1)
         """)
-        self.assertEqual(world.ah_sell_cursor, (0, 1))
+        self.assertEqual(world.bag_cursor, (0, 1))
         self.sim.tick()
         self.assertEqual(self.lua.eval("creations"), 0)
         self.sim.leave_combat()

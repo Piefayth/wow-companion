@@ -125,12 +125,13 @@ Compendium_Baseline fills gaps only. Identify each such reference as unverified 
 
 ## Speed and errors
 
-**Speed of our Lua** (Perf.lua, `WC.Perf`): `game_read` in `lua` mode with `WC.Perf.Text()` (or
-`python -I tools/guard.py tools/perf.py`, `reset`, `bench '<function>' n`) gives each addon's ms per frame
+**Speed of our Lua** (Perf.lua, `WC.Perf`): `game_read` in `lua` mode with `WC.Perf.Text()` gives each addon's ms per frame
 (the game's profiler), our timed spans, and the saved spikes (frames over 5 ms: which
 addons, which spans ran, where). Every module's events and messages are spans already;
 time anything else with `WC.Perf.Wrap(label, fn)` or `WC.Perf.Call(label, fn, ...)` where a
-spike points, and prove a fix with `WC.Perf.Bench(fn, n)` before and after.
+spike points, and prove a fix with `WC.Perf.Bench(fn, n)` before and after. Offline Lua
+validation (syntax, globals, rules), delivery audit, taint audit and PC-side benchmark
+helpers have no player MCP tool yet.
 
 ## Changing the companion
 
@@ -138,7 +139,7 @@ Build only in a developer checkout. Read the guarded Cargo command in the checko
 `CLAUDE.md` before building. Use `wc-dev cargo` (`crates/wc-dev/target/release/wc-dev.exe`)
 for every invocation. Never invoke Cargo directly. If `wc-dev` is missing, build it with
 `./crates/wc-dev/bootstrap.ps1` or skip builds and report that limitation.
-In worktrees append `test -j 2 --no-default-features`. In the main checkout append
+In worktrees append `test --no-default-features`. In the main checkout append
 `build` (set `CMAKE_CUDA_ARCHITECTURES` for CUDA) or, for an authorized install from a clean commit,
 `run -- install <AddOns>`.
 Reload the UI, or restart the game for new folders. To switch the running companion to the

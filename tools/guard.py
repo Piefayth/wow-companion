@@ -128,7 +128,8 @@ def locked(path):
                     msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
                     break
                 except OSError as error:
-                    if error.errno != errno.EACCES:
+                    # The CRT reports EDEADLK when LK_LOCK exhausts its retries.
+                    if error.errno not in (errno.EACCES, errno.EDEADLK):
                         raise
         else:
             import fcntl
@@ -157,6 +158,16 @@ def produce(path):
                 os.unlink(stage.name)
 
 
+def build_release(crate, *args):
+    """Build a standalone tool under this checkout's wc-dev limits."""
+    from pathlib import Path
+    import subprocess
+    root = Path(__file__).resolve().parents[1]
+    dev = root / "crates/wc-dev/target/release" / ("wc-dev.exe" if os.name == "nt" else "wc-dev")
+    subprocess.run([dev, "cargo", "build", "--quiet", "--locked", "--release",
+                    "--manifest-path", crate / "Cargo.toml", *args], cwd=root, check=True)
+
+
 def workers(default=4):
     """Parallel worker count for a test, capped for the player's PC and overridden by WC_TEST_WORKERS."""
     return max(1, min(int(os.environ.get("WC_TEST_WORKERS", str(default))), os.cpu_count() or 2))
@@ -173,6 +184,69 @@ def child():
     return [sys.executable, *flags, "-c", "import sys; sys.path.insert(0, %r); import guard; guard.run()" % here]
 
 
+def _companion_exe():
+    """Locate wow-companion.exe for authoritative permission checks (fails closed if absent)."""
+    exe = os.environ.get("WOW_COMPANION_EXE") or os.environ.get("WOW_COMPANION_SOURCE_EXE")
+    if exe and os.path.isfile(exe):
+        return exe
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    folder = os.path.join(root, "target", "debug") if os.path.exists(os.path.join(root, ".git")) else root
+    candidate = os.path.join(folder, "wow-companion.exe")
+    return candidate if os.path.isfile(candidate) else None
+
+
+def _has_dev_permission():
+    """Ask the authoritative Rust settings reader (wow-companion dev-permission).
+    Fails closed when invoked under WOW_COMPANION_TOOL (one-way Rust -> Python boundary)
+    or when wow-companion.exe is unavailable or rejects settings.toml."""
+    if os.environ.get("WOW_COMPANION_TOOL"):
+        return False
+    exe = _companion_exe()
+    if not exe:
+        return False
+    import subprocess
+    try:
+        return subprocess.run([exe, "dev-permission"], capture_output=True, text=True).returncode == 0
+    except OSError:
+        return False
+
+
+def _enforce_player_guardrail(args):
+    """Launcher guardrail for player conversations (WOW_COMPANION_SLOT set without active
+    dev_load): allow scripts under tools/ directly, and consult Rust's authoritative
+    dev-permission check before allowing -c, -m, or paths outside tools/.
+    This is a guardrail, not a hard security boundary: while agent clients retain shell
+    execution for operations lacking MCP tools, a hard boundary requires host-level
+    execution limits."""
+    slot = os.environ.get("WOW_COMPANION_SLOT")
+    if slot is None:
+        return
+    label = slot or "main"
+    if args and not args[0].startswith("-"):
+        tools_dir = os.path.normcase(os.path.realpath(os.path.dirname(os.path.abspath(__file__))))
+        target = os.path.normcase(os.path.realpath(args[0]))
+        try:
+            inside = os.path.commonpath([tools_dir, target]) == tools_dir
+        except ValueError:
+            inside = False
+        if inside and target != tools_dir and os.path.isfile(target):
+            return
+    if _has_dev_permission():
+        return
+    if not args:
+        sys.exit(f"tools/guard.py: no script given for player conversation {label!r}")
+    first = args[0]
+    if first.startswith("-"):
+        sys.exit(
+            f"tools/guard.py: refused {first!r} for player conversation {label!r}; "
+            "inline code and module execution are disabled for player conversations (use the companion's MCP tools)."
+        )
+    sys.exit(
+        f"tools/guard.py: refused {first!r} for player conversation {label!r}; "
+        "only shipped scripts under tools/ may run (use the companion's MCP tools)."
+    )
+
+
 def run():
     import runpy
     sys.excepthook = _say_limit
@@ -185,6 +259,7 @@ def run():
         import inputs
         inputs.distributions()
     args = sys.argv[1:]
+    _enforce_player_guardrail(args)
     if args[:1] == ["-m"]:
         sys.argv = args[1:]
         runpy.run_module(sys.argv[0], run_name="__main__", alter_sys=True)
@@ -200,6 +275,7 @@ if __name__ == "__main__":
     import subprocess
     if not sys.argv[1:]:
         sys.exit("usage: python -I tools/guard.py <script.py> [args]")
+    _enforce_player_guardrail(sys.argv[1:])
     sys.exit(subprocess.call(child() + sys.argv[1:]))
 elif os.environ.get("WC_INPUTS"):
     import inputs

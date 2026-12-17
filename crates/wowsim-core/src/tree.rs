@@ -65,6 +65,7 @@ impl Anchor {
     }
 }
 #[derive(Default, Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Rect {
     pub l: f32,
     pub b: f32,
@@ -100,6 +101,7 @@ impl Rect {
     }
 }
 #[derive(Default, Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Solved {
     pub rect: Rect,
     pub clip: Rect,
@@ -111,6 +113,7 @@ pub struct Solved {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub enum Kind {
     Frame,
     Button,
@@ -186,6 +189,7 @@ impl Spec {
     }
 }
 #[derive(Default)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Backdrop {
     pub bg: Option<String>,
     pub edge: Option<String>,
@@ -195,6 +199,7 @@ pub struct Backdrop {
     pub border: Color,
 }
 #[derive(Default)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Paint {
     pub layer: usize,
     pub sub: i32,
@@ -207,10 +212,13 @@ pub struct Paint {
     pub tile: [bool; 2],
     pub backdrop: Option<Backdrop>,
     pub thickness: f32,
+    // The fingerprint resolves line and mask references to their paint inputs.
+    #[cfg_attr(feature = "lua", serde(skip))]
     pub ends: [Option<Anchor>; 2],
     pub align: Pair,
     pub highlight: bool,
     pub mask_only: bool,
+    #[cfg_attr(feature = "lua", serde(skip))]
     pub masks: Vec<NodeId>,
     pub desaturation: f32,
     pub add: bool,
@@ -265,7 +273,6 @@ pub struct Map {
 pub struct World {
     pub maps: std::collections::BTreeMap<u32, Map>,
     pub position: (u32, f64, f64),
-    pub time: f64,
     pub combat: bool,
     pub hardware: bool,
     pub cursor: Pair,
@@ -318,6 +325,21 @@ impl Tree {
     }
     pub fn widgets(&self) -> impl Iterator<Item = (NodeId, &Widget)> {
         self.nodes.iter()
+    }
+    pub(crate) fn line_points(&self, w: &Widget, height: f32) -> Option<[Pair; 2]> {
+        let [Some(a), Some(b)] = w.paint.ends else {
+            return None;
+        };
+        Some([a, b].map(|a| {
+            let [x, y] = self[a.target.or(w.parent).unwrap_or(self.root)]
+                .solved
+                .rect
+                .at(a.relative);
+            [
+                x + a.offset[0] * w.solved.scale,
+                height - y - a.offset[1] * w.solved.scale,
+            ]
+        }))
     }
     pub fn create(&mut self, kind: Kind, name: Option<String>, parent: Option<NodeId>) -> NodeId {
         self.complete = 0;

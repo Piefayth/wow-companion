@@ -72,10 +72,10 @@ def run(k, t0):
     try:
         import auctions
         import crafts
-        import itemdb
+        import game
         import journal
         import market
-        itemdb.every = lambda: {}  # names are no money: the made-up market's items are named by none
+        game.items_every = lambda: {}  # names are no money: the made-up market's items are named by none
         snaps = world(k, t0)
         for first, before, rows in snaps:
             auctions.keep(HORDE, first, before, rows)
