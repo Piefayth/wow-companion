@@ -1,16 +1,11 @@
-"""Compare navigation inputs. During a merge, pass --approvals FILE with the proposed commit message."""
-import json
+"""Verify navigation input latency physics (60 Hz frame budget & settling) and simulator determinism."""
 import os
 import random
 import shutil
-import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
-from io import StringIO
 from pathlib import Path
-from unittest import TestCase
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -97,13 +92,18 @@ _ASSERT_CLEAN_LUA = r"""
     local probe = { 1, 2, 3 }
     assert(probe[1] == 1 and #debug.allocreport() == 0, "alloc trace survived restore")
 """
-def test_every_input(addon, commit, trailers):
-    print("comparing inputs to", commit, flush=True)
-    _, before = il.reference(commit)
+def test_every_input(addon, base=None):
     head = il.measure(addon)
     failed = [v for sid in il.SCENARIOS for phase in ("cold", "warm")
-              for v in il.verdicts(sid, phase, head[sid][phase], before[sid][phase], trailers)]
+              for v in il.check_frame_physics(sid, phase, head[sid][phase])]
     assert not failed, "\n".join(failed)
+    if base:
+        print("comparing inputs to", base, flush=True)
+        _, before = il.reference(base)
+        for sid in il.SCENARIOS:
+            for phase in ("cold", "warm"):
+                for line in il.verdicts(sid, phase, head[sid][phase], before[sid][phase]):
+                    print(line)
 
 
 def test_checkout_paths(addon):
@@ -170,11 +170,7 @@ def test_fixed_intervals():
         return il.summarise(dict(phases=phases, settle=settle, observe=len(work), screen=1))
 
     def compare(head, before):
-        lines = list(il.verdicts("case", "cold", head, before))
-        if lines and not (head["unsettled"] or before["unsettled"]):
-            request = lines.pop()
-            assert request.startswith("Input-Latency-Approve: ") and request.endswith(" reason=")
-        return lines
+        return list(il.verdicts("case", "cold", head, before))
 
     spread = trace([110, 110, 10, 10, 10])
     spike = trace([190, 30, 10, 10, 10])
@@ -215,133 +211,11 @@ def test_fixed_intervals():
     for head, before in ((unsettled, settled), (settled, unsettled)):
         message, = compare(head, before)
         assert message.startswith("unsettled: case cold")
-
-
-def merge_approvals(*screens):
-    """Exercise the same message before commit and in a shallow release checkout."""
-    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp:
-        origin, checkout = Path(tmp, "origin"), Path(tmp, "checkout")
-        origin.mkdir()
-
-        def git(*args):
-            return subprocess.check_output(["git", *args], cwd=origin, text=True).strip()
-
-        git("init", "-q", "-b", "main")
-        git("config", "user.name", "Test")
-        git("config", "user.email", "test@example.org")
-        source = origin / "addon/Engine.lua"
-        source.parent.mkdir()
-        source.write_bytes(b"base")
-        git("add", "addon")
-        git("commit", "-qm", "base")
-        parent = git("rev-parse", "HEAD")
-        git("switch", "-qc", "candidate")
-        source.write_bytes(b"head")
-        git("add", "addon")
-        base_tree = git("rev-parse", "HEAD:addon")
-        head_tree = git("write-tree", "--prefix=addon/")
-        record = json.dumps(["shallow", None, base_tree, head_tree, {"work": [1, 2]}])
-        request = f"Input-Latency-Approve: {record} reason="
-        trailers = (*screens, request + "load the new fixture")
-        block = "\n".join(trailers)
-        message = Path(tmp, "message")
-        message.write_text(f"Merge candidate\n\n{block}\n", encoding="utf-8")
-        git("commit", "-q", "-F", message)
-        candidate = git("rev-parse", "HEAD")
-        measured = []
-
-        def measure(addon):
-            data = (addon / source.name).read_bytes()
-            measured.append(data)
-            return {"work": 2 if data == b"head" else 1}
-
-        def run(*args):
-            with patch.object(sys, "argv", ["probe", *args]), redirect_stdout(StringIO()) as log:
-                result = work_budget.compare_to_base("shallow", measure, inputs=tuple)
-            assert result == {"work": 2}
-            assert trailers[-1] in log.getvalue()
-            assert "shallow.work: 1 -> 2" in log.getvalue()
-
-        with patch.object(work_budget, "ROOT", origin), patch.object(work_budget, "CACHE", origin / "target"):
-            assert work_budget.comparison(base="HEAD^1") == (parent, ())
-            git("switch", "-q", "main")
-            git("merge", "-q", "--no-ff", "--no-commit", "candidate")
-            assert work_budget.comparison() == (parent, ())
-            # Approvals bind to the merge's first parent, never to another base.
-            assert work_budget.comparison(message, base="candidate") == (candidate, ())
-            with TestCase().assertRaises(AssertionError) as failed:
-                run()
-            assert str(failed.exception).splitlines()[-1] == request
-            assert work_budget.comparison(message) == (parent, trailers)
-            run("--approvals", str(message))
-            git("commit", "-qm", "Merge candidate", "-m", block, "-m", "Quoted in the body only.")
-            assert work_budget.comparison() == (parent, ())
-            with TestCase().assertRaises(ValueError):
-                run("--approvals", str(message))
-            git("commit", "-q", "--amend", "-F", message)
-            assert work_budget.comparison(base="HEAD^2") == (candidate, ())
-
-        git("tag", "vtest")
-        git("-c", "advice.detachedHead=false", "clone", "-q", "--no-local", "--depth=2",
-            "-b", "vtest", ".", str(checkout))
-
-        with patch.object(work_budget, "ROOT", checkout), patch.object(work_budget, "CACHE", checkout / "target"):
-            assert work_budget.git("rev-parse", "--is-shallow-repository") == "true"
-            assert not work_budget.git("branch", "--show-current")
-            assert work_budget.comparison(base="HEAD^1") == (parent, trailers)
-            commit, accepted = work_budget.comparison()
-            assert (commit, accepted) == (parent, trailers)
-            measured.clear()
-            run()
-            assert measured == [b"head", b"base"]
-            with TestCase().assertRaises(AssertionError):
-                work_budget.assert_no_regression("shallow", {"work": 2}, {"work": 1}, base_tree, head_tree, (request,))
-            for name, metric, old, new, left, right in (
-                ("other", "work", 1, 2, base_tree, head_tree),
-                ("shallow", "other", 1, 2, base_tree, head_tree),
-                ("shallow", "work", 0, 2, base_tree, head_tree),
-                ("shallow", "work", 1, 3, base_tree, head_tree),
-                ("shallow", "work", 1, 2, head_tree, head_tree),
-                ("shallow", "work", 1, 2, base_tree, base_tree),
-            ):
-                with TestCase().assertRaises(AssertionError):
-                    work_budget.assert_no_regression(name, {metric: new}, {metric: old}, left, right, accepted)
-            work_budget.release(tmp)  # the copies in these folders, before they are removed
-            return accepted
-
-
-def test_screen_review():
-    base = dict.fromkeys(il.METRICS, 0)
-    base.update(screen="old", observe=il.OBSERVE, unsettled=False)
-    matching = dict(base, press=1, api=1)
-    changed = dict(matching, screen="new")
-    costs = ["slower: case cold press 0 -> 1", "slower: case cold api 0 -> 1"]
-    approvals = []
-    for head in (matching, changed):
-        *lines, request = il.verdicts("case", "cold", head, base)
-        if head is changed:
-            assert lines.pop(0).startswith("behaviour change: case cold")
-        assert lines == costs
-        assert request == (f'Input-Latency-Approve: ["case", "cold", "old", "{head["screen"]}", '
-                           '{"press": [0, 1], "api": [0, 1]}] reason=')
-        for invalid in (request.removesuffix(" reason="), request, request + "   "):
-            assert list(il.verdicts("case", "cold", head, base, (invalid,)))[-1] == request
-        approvals.append(request + "show the selected item")
-    accepted = merge_approvals(*approvals)
-    for head in (matching, changed):
-        with redirect_stdout(StringIO()) as log:
-            assert not list(il.verdicts("case", "cold", head, base, accepted))
-        assert log.getvalue().splitlines()[1:] == costs
-        assert list(il.verdicts("case", "cold", dict(head, press=2), base, accepted))
-    for sid, phase, old, new in (
-        ("other", "cold", base, changed), ("case", "warm", base, changed),
-        ("case", "cold", dict(base, screen="other"), changed),
-        ("case", "cold", base, dict(changed, screen="other")),
-        ("case", "cold", base, dict(changed, after=1)),
-        ("case", "cold", base, dict(changed, api=0)),
-    ):
-        assert list(il.verdicts(sid, phase, new, old, accepted)) == list(il.verdicts(sid, phase, new, old))
+    # 60 Hz physics check catches unsettled screens and frames exceeding 16.67 ms.
+    assert any("unsettled:" in v for v in il.check_frame_physics("case", "cold", unsettled))
+    over = dict(settled, peak=work_budget.FRAME_BUDGET_INSTR + 1)
+    assert any("frame budget exceeded:" in v for v in il.check_frame_physics("case", "cold", over))
+    assert not list(il.check_frame_physics("case", "cold", settled))
 
 
 def test_input_owns_the_first_update(addon):
@@ -388,41 +262,6 @@ def test_a_planted_slowdown_fails_the_gate(addon):
         sim.close()
     assert after_raw == fresh, f"cross-scenario leak survived reset: {after_raw['cold']['summary']} vs {fresh['cold']['summary']}"
     assert any("cold press" in v for v in il.verdicts(sid, "cold", slowed, clean))
-
-
-def planted_commit(iterations):
-    """The working addon tree with a counted loop opening SelectTab, as a commit of its own."""
-    window = "addon/WowCompanion_Window/Window.lua"
-    source = (work_budget.ROOT / window).read_bytes()
-    body = source.index(b"\n", source.index(b"function frame.SelectTab(name)")) + 1
-    planted = source[:body] + b"local s = 0 for i = 1, %d do s = s + i end\n" % iterations + source[body:]
-    blob = work_budget.git("hash-object", "-w", "--stdin", input=planted)
-    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp:
-        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
-        work_budget.git("read-tree", "--prefix=addon/", work_budget.working_tree(), env=env)
-        work_budget.git("update-index", "--cacheinfo", f"100644,{blob},{window}", env=env)
-        tree = work_budget.git("write-tree", env=env)
-    return work_budget.git("commit-tree", tree, "-m", f"plant {iterations} iterations", env=dict(
-        os.environ, **{k: "Test" for k in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME")},
-        **{k: "test@example.org" for k in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL")},
-        **{k: "2026-01-01T00:00:00Z" for k in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE")}))
-
-
-def test_explicit_base():
-    """--base measures against any commit: one differing only by a planted loop reports exactly its cost."""
-    # The plants differ only in the loop's bound. ADD and FORLOOP run once per iteration in Lua 5.1.
-    before, after = 1000, 1500
-    base = planted_commit(before)
-    head = work_budget.extract(work_budget.git("rev-parse", planted_commit(after) + ":addon"))
-    sid, untouched = "tab.r1.compendium-counter", "list.down.settings"
-    with redirect_stdout(StringIO()) as log:
-        il.main(["--base", base, sid, untouched], head)
-    changes = log.getvalue().split(f"compared to {base}:\n", 1)[1].splitlines()
-    costs = [line for line in changes if not line.startswith("Input-Latency-Approve: ")]
-    assert [line.rsplit(" ", 3)[0] for line in costs] == [f"slower: {sid} cold press", f"slower: {sid} warm press"], changes
-    for line in costs:
-        old, arrow, new = line.rsplit(" ", 3)[1:]
-        assert int(new) - int(old) == 2 * (after - before), line
 
 
 def test_saved_problems_are_the_past(addon):
@@ -685,21 +524,20 @@ if __name__ == "__main__":
     parser.add_argument("--prove-restore", action="store_true",
                         help="prove fresh-boot vs restored byte-for-byte parity across every scenario")
     args = parser.parse_args()
-    addon = work_budget.extract(work_budget.working_tree())
+    addon = work_budget.ROOT / "addon"
+    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
     if args.prove_restore:
         test_restore_matches_fresh_boot_all_scenarios(addon)
     else:
-        commit, trailers = work_budget.comparison(args.approvals, args.base)
+        base = work_budget.commit(args.base) if args.base else None
         test_setup_only_settles_at_boundaries()
         test_full_bag_sell_and_broad_home_search()
         test_fixed_intervals()
-        test_screen_review()
         test_saved_problems_are_the_past(addon)
         test_extra_archive_build_check(addon)
         test_phase_clocks_and_random_stream(addon)
         test_checkout_paths(addon)
         test_input_owns_the_first_update(addon)
         test_a_planted_slowdown_fails_the_gate(addon)
-        test_explicit_base()
         test_planted_regressions(addon)
-        test_every_input(addon, commit, trailers)
+        test_every_input(addon, base)

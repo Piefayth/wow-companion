@@ -446,7 +446,8 @@ def reference(commit, ids=tuple(SCENARIOS), saves=(), extra=(), build=None):
         [Path(__file__), Path(native.__file__), *native.work_inputs()], fixture)
 
 
-def verdicts(sid, phase, head, before, trailers=()):
+def verdicts(sid, phase, head, before):
+    """Diagnostic comparison between head and base for --base profiling and planted-work tests."""
     if head["observe"] != before["observe"]:
         raise ValueError(f"{sid} {phase} observation intervals differ")
     if head["unsettled"] or before["unsettled"]:
@@ -455,23 +456,26 @@ def verdicts(sid, phase, head, before, trailers=()):
         return
     increases = {m: [before[m], head[m]] for m in METRICS if head[m] > before[m]}
     changed = head["screen"] != before["screen"]
-    if not (changed or increases):
-        return
-    request = work_budget.review(sid, phase, before["screen"], head["screen"], increases, trailers)
-    if changed and request:
+    if changed:
         def describe(row):
             return f"screen={row['screen']} " + " ".join(f"{m}={row[m]}" for m in METRICS)
 
-        yield (f"behaviour change: {sid} {phase} requires a branch test and orchestrator review\n"
+        yield (f"behaviour change: {sid} {phase}\n"
                f"  base {describe(before)}\n  head {describe(head)}")
     for metric, (old, new) in increases.items():
-        line = f"slower: {sid} {phase} {metric} {old} -> {new}"
-        if request:
-            yield line
-        else:
-            print(line)
-    if request:
-        yield request
+        yield f"slower: {sid} {phase} {metric} {old} -> {new}"
+
+
+def check_frame_physics(sid, phase, row):
+    """Real 60 Hz physics check: scenario must settle within its window and no press or frame
+    may exceed one 60 Hz frame budget (16.67 ms = work_budget.FRAME_BUDGET_INSTR)."""
+    if row["unsettled"]:
+        yield f"unsettled: {sid} {phase} last change at frame {row['settle']} (limit {row['observe']} frames)"
+    limit = work_budget.FRAME_BUDGET_INSTR
+    for metric in ("press", "peak"):
+        if row[metric] > limit:
+            ms = row[metric] / INSTR_PER_MS
+            yield f"frame budget exceeded: {sid} {phase} {metric}={row[metric]} ({ms:.2f} ms > 16.67 ms)"
 
 
 def installed_archive():

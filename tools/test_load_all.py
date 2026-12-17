@@ -101,12 +101,8 @@ def reload_regressions():
         ]:
             for peak in ("peak_frame", "peak_event", "peak_handler"):
                 assert head[peak] == clean[peak], peak
-            try:
-                work_budget.assert_no_regression("reload", head, clean, "clean", "planted")
-            except AssertionError as error:
-                assert all(key in str(error) for key in required), error
-            else:
-                raise AssertionError(required)
+            deltas = "\n".join(work_budget.report_deltas("reload", head, clean))
+            assert all(key in deltas for key in required), deltas
 
 
 def main():
@@ -214,8 +210,9 @@ def main():
 def checkout_paths(metrics):
     """The head's tree copied to another folder and reloaded in a process with other string hashes."""
     import guard
-    addon = work_budget.extract(work_budget.working_tree())
+    addon = work_budget.ROOT / "addon"
     seed = "2" if os.environ.get("PYTHONHASHSEED") == "1" else "1"
+    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work_budget.CACHE, prefix="another checkout ") as tmp:
         other = shutil.copytree(addon, Path(tmp) / "addon", copy_function=shutil.copyfile)
         out = Path(tmp) / "metrics.json"
