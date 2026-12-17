@@ -132,9 +132,14 @@ function C.NpcVersion(id)
 	return index.revision + (r and (r.version or 1) or 0)
 end
 -- Search subscribes only rows it indexes, not the rest of the packed bestiary.
+if not index.inIndex then
+	index.inIndex = {}
+	for _, r in ipairs(indexed) do index.inIndex[r] = true end
+end
+local inIndex = index.inIndex
 function C.NpcFields(id,claim)
 	local r=record(id)
-	if not r.indexed then r.indexed=true; indexed[#indexed+1]=r end
+	if not inIndex[r] then inIndex[r]=true; indexed[#indexed+1]=r end
 	claim=claim or C.Claims.Npc(id)
 	return r.name or (claim and claim.name), r.title or (claim and claim.title)
 end

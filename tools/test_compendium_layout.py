@@ -290,4 +290,37 @@ assert(completeLines[1] and completeLines[1]:find("^Nearest: "),
 local noMapLines = pv.factLines({ tile = true, noMap = true, right = "--", pick = tile.pick })
 assert(noMapLines[1] == "No map known", "BookPreview mislabelled no-map tile: " .. tostring(noMapLines[1]))
 """)
+    # Pin pool prewarm: creates current zone's hidden pre-laid pins out of combat, never in combat.
+    lua2, _ = setup(17, plant=True, claims=True)
+    lua2.execute(r"""
+local C, S, M = HarvestChecklist, HarvestChecklist.BookStore, WowCompanionCompendium.BookMap
+local origCombat = InCombatLockdown
+local inFight = false
+InCombatLockdown = function() return inFight end
+S.wake()
+for i = 1, 500 do
+    TICK(.05, true)
+    if S.during and S.during.warmed then break end
+end
+assert(S.during and S.during.warmed, "expected current zone to prewarm")
+-- Reset pin pool and re-trigger under combat: no pins may be created while fighting.
+for i = #M.pins, 1, -1 do M.pins[i], M.shadows[i], M.pinMeta[i] = nil, nil, nil end
+inFight = true
+for _, l in ipairs(S.zoneWarmListeners) do l.fn(S.warmedMap) end
+assert(#M.pinWarm.specs > 0, "expected warmed zone to have pin specs")
+for i = 1, 30 do TICK(.05, true) end
+assert(#M.pins == 0, "pin prewarm must not run during combat, got " .. #M.pins)
+-- Out of combat, background slices create all hidden pre-laid pins.
+inFight = false
+for i = 1, 200 do
+    TICK(.05, true)
+    if M.pinWarm.idx > #M.pinWarm.specs then break end
+end
+assert(#M.pins == #M.pinWarm.specs, "expected all zone pins prewarmed: " .. #M.pins .. " vs " .. #M.pinWarm.specs)
+for i = 1, #M.pins do
+    assert(not M.pins[i]:IsShown() and not M.shadows[i]:IsShown(), "prewarmed pin " .. i .. " must start hidden")
+    assert(M.pinMeta[i] and M.pinMeta[i].laid and M.pinMeta[i].shown == false, "prewarmed pin meta missing")
+end
+InCombatLockdown = origCombat
+""")
     print("Stable map, chart, dock and trail through detail and input changes. Shared specs unchanged.")

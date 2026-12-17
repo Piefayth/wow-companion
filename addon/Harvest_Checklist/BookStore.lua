@@ -2219,6 +2219,18 @@ do
 		end
 		Store.zoneWarmers[#Store.zoneWarmers + 1] = { name = name, fn = fn }
 	end
+	Store.zoneWarmListeners = Store.zoneWarmListeners or {}
+	function Store.onZoneWarmed(name, fn)
+		for _, entry in ipairs(Store.zoneWarmListeners) do
+			if entry.name == name then entry.fn = fn; return end
+		end
+		Store.zoneWarmListeners[#Store.zoneWarmListeners + 1] = { name = name, fn = fn }
+	end
+	function Store.eachWarmedRow(fn)
+		local d = Store.during
+		if not (d and d.warmed) then return end
+		for _, row in pairs(d.rows) do fn(row) end
+	end
 	local function cacheRow(d, e, map, p, x, y)
 		if not x then
 			local here, px, py = player()
@@ -2297,6 +2309,7 @@ do
 				if Store.during == d and Store.warmedMap == map then
 					d.warmed = true
 					if WC.StartupMark then WC.StartupMark("Zone places found", map) end
+					for _, l in ipairs(Store.zoneWarmListeners) do l.fn(map) end
 				end
 			end
 		end, d, map, function()
