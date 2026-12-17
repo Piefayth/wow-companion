@@ -156,9 +156,12 @@ enum Command {
     Impact {
         #[arg(long)]
         git: bool,
+        /// Base git revision for diff-based selection (default: HEAD; uses merge-base with HEAD).
+        #[arg(long)]
+        base: Option<String>,
         #[arg(long)]
         json: bool,
-        #[arg(required_unless_present = "git")]
+        #[arg(required_unless_present_any = ["git", "base"])]
         paths: Vec<String>,
     },
     /// Check the whole tree. Paths also request an impact report.
@@ -310,8 +313,10 @@ fn check(cmd: Command) -> Result<bool> {
             pool.spawn(|_| tools = Some(python::scan()));
             pool.spawn(|_| {
                 changed = match &cmd {
-                    Command::Impact { paths, git, .. } => Some(impact::paths(paths.clone(), *git)),
-                    Command::Lint { paths } if !paths.is_empty() => Some(impact::paths(paths.clone(), false)),
+                    Command::Impact { paths, git, base, .. } => {
+                        Some(impact::paths(paths.clone(), *git, base.as_deref()))
+                    }
+                    Command::Lint { paths } if !paths.is_empty() => Some(impact::paths(paths.clone(), false, None)),
                     _ => None,
                 }
             });
@@ -334,7 +339,11 @@ fn check(cmd: Command) -> Result<bool> {
             )?;
         }
         if let Some(paths) = changed {
-            impact::analyze(&index, paths?).print(matches!(cmd, Command::Impact { json: true, .. }))?;
+            let base = match &cmd {
+                Command::Impact { base, .. } => base.as_deref(),
+                _ => None,
+            };
+            impact::analyze(&index, paths?, base).print(matches!(cmd, Command::Impact { json: true, .. }))?;
         }
     }
     Ok(ok)

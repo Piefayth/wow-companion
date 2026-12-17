@@ -24,6 +24,7 @@ import os
 import re
 import time
 import zlib
+from functools import cache
 from pathlib import Path
 
 import game  # noqa: E402 (Blizzard's UI source, found from a worktree too; and the tools' packages)
@@ -451,16 +452,25 @@ def ui(**kw):
     return lua
 
 
-ENGINE = Path(ROOT, "addon/WowCompanion/Engine.lua").read_text(encoding="utf-8")
+@cache
+def _engine_source():
+    return Path(ROOT, "addon/WowCompanion/Engine.lua").read_text(encoding="utf-8")
+
+
+def __getattr__(name):
+    if name == "ENGINE":
+        return _engine_source()
+    raise AttributeError(name)
 
 
 def engine(lua, *methods):
     """Boot Core, or install only the named Core functions in a domain's own WC."""
+    src = _engine_source()
     if not methods:
-        lua.execute(ENGINE, name="@Engine.lua")
+        lua.execute(src, name="@Engine.lua")
         return
     for name in methods:
-        part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, ENGINE)
+        part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, src)
         if not part:
             raise ValueError(f"WC.{name} missing in Engine.lua")
         lua.execute(part[0], name="@Engine.lua")
@@ -470,7 +480,7 @@ def gate(lua):
     """Core's gate (Engine.lua's block between its markers: WC.AgentCode, WC.AsAgent, WC.Press,
     WC.Pressing) into a test's runtime, with the game's debugstack stood in for; WC is made when the
     test has none yet."""
-    block = re.search(r"(?s)-- gate >>>.*?\n(.*?)-- <<< gate", ENGINE)
+    block = re.search(r"(?s)-- gate >>>.*?\n(.*?)-- <<< gate", _engine_source())
     if not block:
         raise SystemExit("Engine.lua's gate block (between its markers) was not found")
     lua.execute(DEBUGSTACK)
@@ -485,7 +495,8 @@ def focus_lua():
     Window.lua places it: a page's focus is asked of the page, never of a frame a stand-in calls
     focused whatever it is given (every harness did, and cross on a secure row did nothing in game
     while the tests passed, 2026-12-09). Lua text, run after the test's CreateFrame and UIParent."""
-    parts = [re.search(r"(?ms)^(\s*)%s.*?^\1end$" % head, ENGINE) for head in
+    src = _engine_source()
+    parts = [re.search(r"(?ms)^(\s*)%s.*?^\1end$" % head, src) for head in
              (r"local function manager\(\)", r"function WC\.IsFocused\(")]
     if not all(parts):
         raise SystemExit("Engine.lua's manager() or WC.IsFocused was not found")

@@ -1,4 +1,6 @@
 """On-demand wc-dev coverage run only. No hooks in verify, CI or ordinary tests."""
+import atexit
+from collections import Counter
 import ctypes
 import hashlib
 import json
@@ -11,6 +13,7 @@ import guard
 import inputs
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
 
 
 @cache
@@ -35,10 +38,46 @@ def start():
     # Keep the process's bitmap alive across Lua state destruction and reloads.
     library = ctypes.CDLL(hook)
     observe = (HERE / "cover.lua").read_bytes()
-    cells = (traces / f"{os.getpid()}.cells").open("ab", buffering=0)
+    cells_handle = [None]
+    addon_dir = os.path.normcase(os.path.abspath(str(REPO / "addon"))) + os.sep
+    opened = Counter()
+    matched = Counter()
+
+    def audit_open(event, args):
+        if event != "open":
+            return
+        path, mode, flags = args[0], args[1], args[2]
+        if isinstance(path, int):
+            return
+        if mode is None:
+            if ((flags or 0) & 3) == os.O_WRONLY:
+                return
+        else:
+            mode = mode or "r"
+            if "r" not in mode and not ("a" in mode and "+" in mode):
+                return
+        try:
+            full = os.path.normcase(os.path.abspath(os.fsdecode(os.fspath(path))))
+        except TypeError:
+            return
+        if full.startswith(addon_dir) and full.endswith(".lua"):
+            opened[full[len(addon_dir):].replace("\\", "/")] += 1
+
+    sys.addaudithook(audit_open)
+
+    def flush_opaque():
+        extra = sorted("addon/" + rel for rel, count in opened.items() if count > matched[rel])
+        if extra:
+            (traces / f"{os.getpid()}.opaque").write_text("\n".join(extra) + "\n", encoding="utf-8")
+
+    atexit.register(flush_opaque)
 
     def emit(row):
-        cells.write(row if isinstance(row, bytes) else row.encode())
+        handle = cells_handle[0]
+        if handle is None:
+            handle = (traces / f"{os.getpid()}.cells").open("ab", buffering=0)
+            cells_handle[0] = handle
+        handle.write(row if isinstance(row, bytes) else row.encode())
 
     def chunk(text, name):
         if isinstance(text, str):
@@ -56,18 +95,24 @@ def start():
             path = next((p for p in paths if label == p or label.endswith("/" + p)), None)
             if not path:
                 raise ValueError(f"ambiguous unnamed Lua chunk: {paths}")
+        rel = path.removeprefix("forced/")
+        matched[os.path.normcase(rel).replace("\\", "/")] += 1
         # Lua 5.1 dumps store one source string after the 12-byte header.
         # Children inherit it. Keep the caller's name for debug.getinfo readers.
         data = (root / "chunks" / path).read_bytes()
         source = os.fsencode(name if name is not None else text) + b"\0"
         return data[:12] + len(source).to_bytes(8, "little") + source + data[20 + int.from_bytes(data[12:20], "little"):]
 
-    class LuaRuntime(lua51.LuaRuntime):
+    base = lua51.LuaRuntime
+
+    class LuaRuntime(base):
         def __init__(self, *args, **kwargs):
             if "wowsim.storyboard" in sys.modules:
                 observe_storyboard(sys.modules["wowsim.storyboard"])
             self.library = library
             super().execute(observe, os.fsencode(hook), chunk, emit, name="@cover.lua")
+            if getattr(base, "_recorded", False):
+                base.__init__(self, *args, **kwargs)
 
         def execute(self, code, *args, **kwargs):
             return super().execute(chunk(code, kwargs.get("name", "<python>")) or code, *args, **kwargs)
@@ -77,7 +122,9 @@ def start():
 
     lua51.LuaRuntime = LuaRuntime
     inputs.instrument_children(
-        f"import sys; sys.path.insert(0,{str(HERE)!r}); import cover_lua,inputs; cover_lua.start(); inputs.launch()"
+        f"import os,sys; sys.path.insert(0,{str(HERE)!r}); import cover_lua,inputs; "
+        f"(inputs.record(os.environ['WC_INPUTS'], start=True) if os.environ.get('WC_INPUTS') else None); "
+        f"cover_lua.start(); inputs.launch()"
     )
 
 
