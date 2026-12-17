@@ -194,11 +194,15 @@ macro_rules! key {
 }
 
 macro_rules! record {
-    ($name:ident { $($k:ident : $ty:ty),* }) => {
+    ($name:ident { $($k:ident : $ty:ty),* $(; $check:ident($low:ident <= $high:ident))? }) => {
+        $(pub(crate) fn $check($low: u64, $high: u64) -> bool { $low <= $high })?
         struct $name { $($k: $ty),* }
         impl $name {
             const FIELDS: Fields = &[$((key!($k), <$ty>::SHAPE)),*];
             fn fields(self, _out: &mut Vec<(String, Value)>) -> io::Result<()> {
+                $(if !$check(self.$low.0, self.$high.0) {
+                    return Err(invalid(stringify!($low <= $high)));
+                })?
                 $(self.$k.append(key!($k), _out)?;)*
                 Ok(())
             }
@@ -211,7 +215,12 @@ macro_rules! record {
                 Ok(Value::Map(out))
             }
             #[cfg(test)]
-            fn sample(_r: &mut tests::Fuzz) -> Self { Self { $($k: <$ty>::sample(_r)),* } }
+            fn sample(_r: &mut tests::Fuzz) -> Self {
+                let sample = Self { $($k: <$ty>::sample(_r)),* };
+                $(let mut sample = sample;
+                sample.$low.0 = sample.$low.0.min(sample.$high.0);)?
+                sample
+            }
         }
     };
 }
@@ -265,8 +274,8 @@ exclusive!(Update { Code code: Text, Remove remove: bool });
 exclusive!(Config { Settings settings: Settings, Error error: Text });
 
 macro_rules! tagged {
-    ($enum:ident { $($name:ident $kind:ident { $($k:ident : $ty:ty),* })* }) => {
-        $(record!($name { $($k: $ty),* });)*
+    ($enum:ident { $($name:ident $kind:ident $fields:tt)* }) => {
+        $(record!($name $fields);)*
         #[cfg_attr(not(test), allow(dead_code))]
         enum $enum { $($name($name)),* }
         impl $enum {
@@ -302,6 +311,7 @@ tagged!(Action {
 struct Kind {
     name: &'static str,
     fields: Fields,
+    #[cfg(test)]
     order: Option<(&'static str, &'static str)>,
     cap: usize,
     owner: &'static str,
@@ -310,9 +320,10 @@ struct Kind {
 }
 
 macro_rules! catalog {
-    ($($name:ident $kind:ident ($($cap:ident,)? $owner:literal, $delivery:literal, $($carrier:literal),+) { $($k:ident : $ty:ty),* $(; $low:ident <= $high:ident)? })*) => {
-        tagged!(Message { $($name $kind { $($k: $ty),* })* });
+    ($($name:ident $kind:ident ($($cap:ident,)? $owner:literal, $delivery:literal, $($carrier:literal),+) { $($k:ident : $ty:ty),* $(; $check:ident($low:ident <= $high:ident))? })*) => {
+        tagged!(Message { $($name $kind { $($k: $ty),* $(; $check($low <= $high))? })* });
         const CATALOG: &[Kind] = &[$(Kind { name: stringify!($kind), fields: $name::FIELDS,
+            #[cfg(test)]
             order: catalog!(@order $($low $high)?),
             cap: catalog!(@cap $kind $name $($cap)?),
             owner: $owner, delivery: $delivery, carriers: &[$($carrier),+] }),*];
@@ -345,7 +356,7 @@ catalog! {
         mic: bool, config: Config }
     Usage usage ("usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
     Panel panel (PANEL, "turn/draft", "Held Ride", "Mail.state", "Stream") {
-        slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page>; page <= rev }
+        slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page>; panel_revision(page <= rev) }
     Activity activity ("agent/progress", "Preview", "Stream") {
         slot: Slot, lead: Id, attempt: Word, round: Word, revision: Word, phase: UInt<8>, tool: UInt<7>,
         event: UInt<3>, active: UInt<{ACTIVE as u64}>, helpers: UInt<{ACTIVE as u64}>, total: UInt<{u16::MAX as u64}>,
@@ -464,10 +475,6 @@ impl Message {
         let Value::Map(fields) = value else { unreachable!() };
         let msg = Msg::from_fields(fields);
         let kind = CATALOG.iter().find(|k| Some(k.name) == msg.kind()).unwrap();
-        if let Some((low, high)) = kind.order
-            && !matches!((msg.int_of(low), msg.int_of(high)), (Some(a), Some(b)) if a <= b) {
-            return Err(invalid(&format!("{} requires {low} <= {high}", kind.name)));
-        }
         if bytes.len() > kind.cap {
             return Err(io::Error::new(io::ErrorKind::FileTooLarge,
                 format!("{} exceeds {} wire bytes", kind.name, kind.cap)));

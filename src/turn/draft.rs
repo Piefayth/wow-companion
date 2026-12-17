@@ -232,7 +232,7 @@ impl PanelStore {
         let file = fs::File::open(path)?;
         let snapshot: Snapshot = serde_json::from_reader(io::BufReader::new(file.take((panel::INPUT_LIMIT + 256) as u64)))
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if snapshot.page > snapshot.rev || (snapshot.page == 0) != (snapshot.rev == 0) {
+        if !crate::wire::panel_revision(snapshot.page, snapshot.rev) || (snapshot.page == 0) != (snapshot.rev == 0) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid panel revision"));
         }
         Ok(snapshot)

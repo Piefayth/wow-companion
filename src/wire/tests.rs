@@ -187,10 +187,7 @@ fn every_kind_round_trips_in_lua51() {
     let lua = lua();
     let mut rng = Fuzz(1);
     for _ in 0..256 {
-        for mut msg in samples(&mut rng) {
-            if let Message::Panel(p) = &mut msg {
-                p.page.0 = p.page.0.min(p.rev.0);
-            }
+        for msg in samples(&mut rng) {
             round_trip(&lua, msg.encode().unwrap());
         }
     }
