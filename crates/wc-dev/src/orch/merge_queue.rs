@@ -100,6 +100,7 @@ fn land_batch(
         );
     }
 
+    let start_base = pool::git(repo_root, &["rev-parse", base_branch])?;
     let merge_dir = pool::prepare_slot(repo_root, &store.pool, "merge", base_branch, "--detach", false)?;
 
     // Attempt clean merges for every task in the batch.
@@ -131,10 +132,12 @@ fn land_batch(
         }
     }
 
-    // Check if crates/wc-dev changed in this batch.
-    let touched = pool::git(&merge_dir, &["diff", "--name-only", &format!("{base_branch}..HEAD")])
+    // Check if compiled crates/wc-dev sources changed in this batch (board.html is read live).
+    let touched = pool::git(&merge_dir, &["diff", "--name-only", &format!("{start_base}..HEAD")])
         .unwrap_or_default();
-    let wc_dev_changed = touched.lines().any(|l| l.starts_with("crates/wc-dev/"));
+    let wc_dev_changed = touched
+        .lines()
+        .any(|l| l.starts_with("crates/wc-dev/") && !l.ends_with(".html"));
     let verify_exe = if wc_dev_changed {
         for t in batch {
             let _ = store.append_feed(&t.id, "check", "Rebuilding wc-dev inside merge slot...");
@@ -178,8 +181,21 @@ const FULL_VERIFY_EVERY_N_MERGES: u64 = 4;
         let short = pool::git(&merge_dir, &["rev-parse", "--short", "HEAD"])?;
 
         // Fast-forward main checkout's base_branch to the verified merge commit.
+        // If base_branch moved strictly on `crates/wc-dev/src/orch/` files (excluded from verify
+        // digests, e.g. board.html edits) while we verified, complete a 3-way merge cleanly instead
+        // of throwing away the verified run.
         pool::git(repo_root, &["checkout", base_branch])?;
-        pool::git(repo_root, &["merge", "--ff-only", &sha])?;
+        if let Err(ff_err) = pool::git(repo_root, &["merge", "--ff-only", &sha]) {
+            let moved = pool::git(repo_root, &["diff", "--name-only", &format!("{start_base}..{base_branch}")])
+                .unwrap_or_default();
+            let orch_only = !moved.trim().is_empty()
+                && moved.lines().all(|l| l.starts_with("crates/wc-dev/src/orch/"));
+            if orch_only {
+                pool::git(repo_root, &["merge", "--no-edit", &sha])?;
+            } else {
+                return Err(ff_err);
+            }
+        }
 
         if wc_dev_changed {
             rebuild_wc_dev(repo_root)?;

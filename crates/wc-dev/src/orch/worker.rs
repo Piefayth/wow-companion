@@ -256,7 +256,7 @@ pub fn run_task(
                 }
                 ci_round += 1;
                 m.fix_rounds = ci_round;
-                let diff_stat = pool::git(&slot_dir, &["diff", "--stat", &format!("{}..HEAD", policy.base_branch)])
+                let diff_stat = pool::git(&slot_dir, &["diff", "--stat", &format!("{}...HEAD", policy.base_branch)])
                     .unwrap_or_default();
                 let fix_prompt = build_fix_prompt(&task, &spec_text, &diff_stat, &failure_excerpt);
                 store.append_feed(
@@ -325,7 +325,7 @@ pub fn run_task(
             ci_round,
             "Single-pass Opus diff review",
         )?;
-        let diff_text = pool::git(&slot_dir, &["diff", &format!("{}..HEAD", policy.base_branch)])
+        let diff_text = pool::git(&slot_dir, &["diff", &format!("{}...HEAD", policy.base_branch)])
             .unwrap_or_default();
         let review_prompt = build_review_prompt(&task, &spec_text, &decisions, &diff_text);
         let t_rev = Instant::now();
@@ -1241,7 +1241,7 @@ pub fn verify_slot(
         return Ok(Err("cancelled".into()));
     }
 
-    let changed = pool::git(slot_dir, &["diff", "--name-only", &format!("{base_branch}..HEAD")])
+    let changed = pool::git(slot_dir, &["diff", "--name-only", &format!("{base_branch}...HEAD")])
         .unwrap_or_default();
     if changed.lines().any(|l| l.starts_with("src/") || l.starts_with("crates/")) {
         store.append_feed(task_id, "check", "Running privacy check (data::tests)...")?;
