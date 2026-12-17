@@ -365,17 +365,16 @@ def scenario(sid, addons, saves=(), counting=True, profile=False, extra=(), buil
 def installed_archive():
     """This PC's installed Harvest_Archive addon folder and active Forever client version (read only)."""
     import game
-    import gamedata
     addons_dir = game.addons()
     if not addons_dir:
         game.need()
     archive = Path(addons_dir) / "Harvest_Archive"
     if not (archive / "Harvest_Archive.toc").is_file():
         sys.exit(f"installed Harvest_Archive not found at {archive}; rebuild with tools/harvest_archive.py")
-    client = gamedata.installed()
-    if not client or not client.get("Version"):
+    build = game.db2_build()
+    if not build:
         sys.exit("no active Forever client in the configured installation")
-    return archive, client["Version"]
+    return archive, build
 
 
 def copy_saves(addons):
