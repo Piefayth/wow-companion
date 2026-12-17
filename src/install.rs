@@ -548,8 +548,7 @@ mod tests {
                 }
             }
         }
-        // Only the player applications and their libraries require packaged tools.
-        // Require a classification for each new crate so its imports cannot go unchecked.
+        // Classify every crate so new player code can't skip the packaged tool check.
         let mut rs_dirs = vec![root.join("src")];
         for entry in fs::read_dir(root.join("crates")).unwrap() {
             let path = entry.unwrap().path();
@@ -558,7 +557,7 @@ mod tests {
             }
             match path.file_name().unwrap().to_str().unwrap() {
                 "setup" | "settings" | "voice" | "pad" => rs_dirs.push(path.join("src")),
-                "wc-dev" | "wc-nav" | "wowsim-core" => (),
+                "wc-casc" | "wc-dev" | "wc-nav" | "wowsim-core" => (),
                 name => panic!("classify crate {name} as player or developer tooling"),
             }
         }
