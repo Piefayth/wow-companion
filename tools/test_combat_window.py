@@ -886,16 +886,18 @@ do
 	local tool = {Top=function() return page end}
 	WC.RowPressSurface(tool, marker, {secure=true, label="Go"}, v)
 	local b = marker.surface
-	for _, down in ipairs(b.hooks.OnMouseDown) do down(b, "LeftButton") end
-	assert(b.down)
+	local function press() for _, down in ipairs(b.hooks.OnMouseDown) do down(b, "LeftButton") end end
+	-- the surface keeps its press privately: Disarm says what was armed
+	press()
 	local concat = table.concat
 	table.concat = error
 	for i=1,600 do b:Position() end
 	table.concat = concat
-	assert(b.down)
+	assert(b:Disarm())
+	press()
 	marker.left = marker.left + 1
 	b:Position()
-	assert(not b.down)
+	assert(not b:Disarm())
 	assert(WC.MousePreview(false))
 end
 
