@@ -57,35 +57,23 @@ pub fn inflate_b64_zlib(s: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-#[cfg(windows)]
-pub fn thread_cpu_ms() -> f64 {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetCurrentThread() -> *mut std::ffi::c_void;
-        fn GetThreadTimes(
-            h_thread: *mut std::ffi::c_void,
-            lp_creation_time: *mut u64,
-            lp_exit_time: *mut u64,
-            lp_kernel_time: *mut u64,
-            lp_user_time: *mut u64,
-        ) -> i32;
-    }
-    let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
-    unsafe {
-        let _ = GetThreadTimes(GetCurrentThread(), &mut c, &mut e, &mut k, &mut u);
-    }
-    (k + u) as f64 / 10_000.0
-}
-
-#[cfg(not(windows))]
-pub fn thread_cpu_ms() -> f64 {
-    0.0
-}
+/// Instructions a millisecond of the instruction clock: the latency gate's frozen calibration (tools/work_budget.py's
+/// INSTR_PER_MS, 1 << 17), so the harness's milliseconds are the VM's work, the same on every run and machine.
+pub const INSTR_PER_MS: f64 = (1u64 << 17) as f64;
+/// Instructions between two ticks of the clock's hook: its resolution (2^-7 ms), a power of two as INSTR_PER_MS is.
+const CLOCK_STEP: u32 = 1 << 10;
 
 /// Create a fresh Lua 5.1 runtime with WoW client globals, fast native `bit` library,
-/// `C_EncodingUtil` (`DecodeBase64`, `DecompressString`), and `CPU_MS()`.
+/// `C_EncodingUtil` (`DecodeBase64`, `DecompressString`), and `WORK_MS()`: the instruction clock, every thread's
+/// instructions as milliseconds (INSTR_PER_MS).
 pub fn lua_runtime() -> Result<Lua> {
     let lua = unsafe { Lua::unsafe_new() };
+    let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let hook = ticks.clone();
+    lua.set_global_hook(mlua::HookTriggers::new().every_nth_instruction(CLOCK_STEP), move |_, _| {
+        hook.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(mlua::VmState::Continue)
+    })?;
     let g = lua.globals();
 
     // Native 32-bit `bit` table (exact Lua 5.1 / WoW bitlib semantics)
@@ -177,8 +165,10 @@ pub fn lua_runtime() -> Result<Lua> {
     g.set("C_EncodingUtil", enc)?;
 
     g.set(
-        "CPU_MS",
-        lua.create_function(|_, ()| Ok(thread_cpu_ms()))?,
+        "WORK_MS",
+        lua.create_function(move |_, ()| {
+            Ok((ticks.load(std::sync::atomic::Ordering::Relaxed) * CLOCK_STEP as u64) as f64 / INSTR_PER_MS)
+        })?,
     )?;
 
     lua.load(CLIENT_SHIM).exec()?;

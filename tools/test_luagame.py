@@ -1,12 +1,137 @@
-"""Each ordinary UI state and its coroutines start without a debug hook."""
+"""UI runtime isolation and the opt-in VM instruction clock."""
 import os
+import subprocess
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import luagame
+import work_budget
+
+
+def exact_clock():
+    lua = luagame.runtime()
+    work_budget.install_clock(lua)
+    span = lua.eval("""function(prefix, n)
+        local function sum(limit)
+            local s = 0
+            for i = 1, limit do s = s + i end
+            return s
+        end
+        sum(prefix)
+        local t = WORK_INSTRUCTIONS()
+        sum(n)
+        return WORK_INSTRUCTIONS() - t
+    end""")
+    base = span(0, 300)
+    for prefix in range(1024):
+        assert span(prefix, 300) == base
+        assert span(prefix, 500) == base + 400  # ADD and FORLOOP per iteration
+    first = lua.eval("math.random()")
+    other = luagame.runtime()
+    work_budget.install_clock(other)
+    assert other.eval("math.random()") == first
+
+
+def working_files():
+    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp:
+        repo = Path(tmp)
+        folder = repo / "addon" / "Example"
+        folder.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        tracked = folder / "tracked.lua"
+        deleted = folder / "deleted.lua"
+        tracked.write_bytes(b"original")
+        deleted.touch()
+        subprocess.run(["git", "add", "addon"], cwd=repo, check=True)
+        deleted.unlink()
+        tracked.write_bytes(b"edited")
+        (repo / ".gitignore").write_bytes(b"Modules.lua\ntracked.lua\n")
+        (folder / "Modules.lua").write_bytes(b"private")
+        (folder / "new [file].lua").write_bytes(b"new")
+        index = repo / ".git/index"
+        staged = index.read_bytes()
+        with patch.object(work_budget, "ROOT", repo), patch.object(work_budget, "CACHE", repo / "cache"):
+            tree = work_budget.working_tree()
+            addon = work_budget.extract(tree)
+            assert {p.name: p.read_bytes() for p in addon.rglob("*.lua")} == {
+                "tracked.lua": b"edited", "new [file].lua": b"new"}
+            snapshot = addon / "Example/tracked.lua"
+            assert not snapshot.samefile(tracked)
+            try:
+                with snapshot.open("ab") as stream:
+                    stream.write(b"leak")
+            except PermissionError:
+                pass
+            assert tracked.read_bytes() == b"edited"
+            with patch.object(work_budget, "git", side_effect=AssertionError("extracted twice")):
+                assert work_budget.extract(tree) == addon
+            tracked.write_bytes(b"newest")
+            assert work_budget.working_tree() != tree
+            assert snapshot.read_bytes() == b"edited"
+            assert index.read_bytes() == staged
+
+
+def base_cache():
+    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp:
+        root = Path(tmp)
+        fixture = root / "fixture"
+        fixture.write_bytes(b"a")
+        calls = []
+
+        def measure(addon):
+            calls.append(addon)
+            return {"steps": 1}
+
+        def compare():
+            work_budget.compare_to_base("probe", measure, inputs=lambda: [fixture])
+
+        head = work_budget.ROOT / "addon"
+        with (patch.object(work_budget, "CACHE", root),
+              patch.object(work_budget, "working_tree", return_value="working"),
+              patch.object(work_budget, "extract", side_effect=lambda tree: head if tree == "working" else root),
+              patch.dict(os.environ, WC_WORK_BASE_COMMIT="HEAD")):
+            os.environ.pop("WC_COVERAGE", None)
+            with patch.dict(os.environ, WC_COVERAGE=str(root)):
+                compare()
+                assert not list(root.glob("*.json"))
+            calls.clear()
+            compare()
+            compare()
+            assert calls == [head, root, head]
+            calls.clear()
+            with patch.dict(os.environ, WC_COVERAGE=str(root)):
+                compare()
+            assert calls == [head, root]
+            calls.clear()
+            stamp = fixture.stat()
+            fixture.write_bytes(b"b")
+            os.utime(fixture, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            compare()
+            assert calls == [head, root]
+            for entry in root.glob("*.json"):
+                entry.write_bytes(entry.read_bytes().replace(b'"steps": 1', b'"steps": 2'))
+            try:
+                compare()
+            except ValueError as error:
+                assert "damaged work measurement" in str(error)
+            else:
+                raise AssertionError("accepted modified base metrics")
 
 
 def main():
+    exact_clock()
+    from lupa import lua51
+    runtime = set(work_budget.lupa_inputs())
+    assert {Path(lua51.__file__), Path(tempfile.__file__)} <= runtime
+    if os.name == "nt":
+        import _winapi
+        import sys
+        assert Path(_winapi.GetModuleFileName(sys.dllhandle)) in runtime
+    working_files()
+    base_cache()
     lua = luagame.ui()
     lua.execute("""
         local active = ...

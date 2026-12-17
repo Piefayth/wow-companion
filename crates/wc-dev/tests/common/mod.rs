@@ -9,6 +9,7 @@ use std::{
 
 pub const SYNCHRONIZE: u32 = 0x0010_0000;
 pub const MUTEX_MODIFY_STATE: u32 = 0x0000_0001;
+pub const SEMAPHORE_MODIFY_STATE: u32 = 0x0000_0002;
 pub const DELETE: u32 = 0x0001_0000;
 pub const READ_CONTROL: u32 = 0x0002_0000;
 pub const WRITE_DAC: u32 = 0x0004_0000;
@@ -56,6 +57,8 @@ struct TokenMandatoryLabel {
 unsafe extern "system" {
     fn GetCurrentProcess() -> RawHandle;
     fn OpenMutexW(desired_access: u32, inherit: i32, name: *const u16) -> RawHandle;
+    fn OpenSemaphoreW(desired_access: u32, inherit: i32, name: *const u16) -> RawHandle;
+    fn ReleaseSemaphore(handle: RawHandle, release_count: i32, previous_count: *mut i32) -> i32;
     fn WaitForSingleObject(handle: RawHandle, milliseconds: u32) -> u32;
 }
 
@@ -172,12 +175,39 @@ pub fn open_mutex(access: u32, name: &[u16]) -> Option<OwnedHandle> {
     }
 }
 
+pub fn open_semaphore(access: u32, name: &[u16]) -> Option<OwnedHandle> {
+    let raw = unsafe { OpenSemaphoreW(access, 0, name.as_ptr()) };
+    if raw.is_null() {
+        None
+    } else {
+        Some(unsafe { OwnedHandle::from_raw_handle(raw) })
+    }
+}
+
+pub fn release_semaphore(handle: RawHandle, count: i32) -> i32 {
+    let mut prev = 0i32;
+    let ok = unsafe { ReleaseSemaphore(handle, count, &mut prev) };
+    assert_ne!(ok, 0, "ReleaseSemaphore failed: {}", io::Error::last_os_error());
+    prev
+}
+
 pub fn wait_single(handle: RawHandle, milliseconds: u32) -> u32 {
     unsafe { WaitForSingleObject(handle, milliseconds) }
 }
 
 pub fn assert_open_denied(name: &[u16], access: u32, label: &str) {
     if open_mutex(access, name).is_some() {
+        panic!("expected {label} (access {access:#x}) to be denied");
+    }
+    assert_eq!(
+        io::Error::last_os_error().raw_os_error(),
+        Some(ERROR_ACCESS_DENIED),
+        "expected ERROR_ACCESS_DENIED for {label}"
+    );
+}
+
+pub fn assert_semaphore_open_denied(name: &[u16], access: u32, label: &str) {
+    if open_semaphore(access, name).is_some() {
         panic!("expected {label} (access {access:#x}) to be denied");
     }
     assert_eq!(

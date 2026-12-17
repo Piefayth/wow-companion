@@ -1,5 +1,5 @@
-//! Plan from the complete suite inventory. Prepare shared inputs once, run independent
-//! checks by descending CPU budget, then give each Cargo invocation the machine alone.
+//! Prepare shared inputs once, run independent checks in parallel, then run Cargo suites
+//! in sequence. All steps share the machine-wide Cargo jobserver.
 mod inputs;
 pub(crate) mod suites;
 #[cfg(test)]
@@ -51,8 +51,7 @@ const TRAVEL: &str = "data/eglink_pack.py combined";
 const BINARY: &str = "cargo build --locked --bin wow-companion --no-default-features";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test --no-default-features --workspace --locked --quiet";
-// Building the integration tests also builds the release CLI. Charge each ported
-// suite for its own CPU time, excluding compilation.
+// Building the integration tests also builds the release CLI.
 macro_rules! dev_test {
     ($args:literal) => {
         concat!(
@@ -230,13 +229,12 @@ impl Plan {
                 results.insert(name, State::Blocked);
             }
         }
-        let mut ready: Vec<_> = self
+        let ready: Vec<_> = self
             .checks
             .iter()
             .map(String::as_str)
             .filter(|id| !results.contains_key(id))
             .collect();
-        ready.sort_by_key(|id| std::cmp::Reverse(suites::budget(id)));
         let next = AtomicUsize::new(0);
         std::thread::scope(|scope| -> Result<()> {
             let mut workers = Vec::new();
@@ -299,14 +297,7 @@ struct Pass {
 }
 
 fn cache_path(id: &str, python: &Path) -> PathBuf {
-    let key = bincode::serialize(&(
-        memo::binary(),
-        id,
-        suites::seeds(id),
-        python,
-        env::var("WC_TIMING").ok(),
-    ))
-    .unwrap();
+    let key = bincode::serialize(&(memo::binary(), id, suites::seeds(id), python)).unwrap();
     Path::new(CACHE).join(format!("{}.json", blake3::hash(&key)))
 }
 fn cached(path: &Path) -> Option<Pass> {
@@ -315,7 +306,7 @@ fn cached(path: &Path) -> Option<Pass> {
         .filter(|pass| pass.stats.exit_code == Some(0))
 }
 
-fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result<Command> {
+fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Command {
     if let Some(args) = name.strip_prefix("cargo ") {
         return contain::cargo_with_env(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), env);
     }
@@ -343,12 +334,15 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result
         cmd
     };
     cmd.env_clear().envs(env);
-    Ok(cmd)
+    cmd
+}
+
+pub(crate) fn passed(stats: &Stats) -> bool {
+    stats.exit_code == Some(0)
 }
 
 fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result<State> {
     let recorded = name.ends_with(".py");
-    let held = (recorded || matches!(name, TESTS | SHIPPING)).then(|| suites::budget(name));
     let cache = recorded && !opts.no_cache;
     let path = cache_path(name, python);
     if cache && !opts.strict {
@@ -370,31 +364,25 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     if cache {
         fs::create_dir(&records)?
     }
-    let mut cmd = command(name, python, cache, env)?;
+    let mut cmd = command(name, python, cache, env);
     if cache {
         cmd.env("WC_INPUTS", std::path::absolute(&records)?);
     }
     cmd.stdout(output.try_clone()?).stderr(output);
-    let stats = contain::run(&mut cmd, Some(TIMEOUT))?;
-    let report = env.get("WC_TIMING").is_some_and(|s| s == "report");
-    let over = held.is_some_and(|b| stats.cpu_ms > f64::from(b) * 1000.);
-    let ok = stats.exit_code == Some(0) && (!over || report);
+    let stats = contain::run(&mut cmd, TIMEOUT)?;
+    let ok = passed(&stats);
     let state = if ok { "ok" } else { "FAIL" };
     println!(
-        "{state:4} {name} {:.3}s wall, {:.3}s CPU, {}s budget, {:.1} MB peak, {} processes",
+        "{state:4} {name} {:.3}s wall, {:.3}s CPU, {:.1} MB peak, {} processes",
         stats.wall_ms / 1000.,
         stats.cpu_ms / 1000.,
-        held.map_or("-".into(), |n| n.to_string()),
         stats.peak_mb,
         stats.processes
     );
     if stats.exit_code.is_none() {
         println!("{name} timed out after {TIMEOUT} s");
     }
-    if over {
-        println!("{name} exceeded CPU budget (WC_TIMING=report: {report})");
-    }
-    if !ok || report {
+    if !ok {
         println!("{}", String::from_utf8_lossy(&fs::read(log)?).trim_end());
     }
     if cache {
@@ -440,7 +428,7 @@ pub fn run(opts: Options) -> Result<bool> {
         .filter(|(_, file)| player.join("addons/WowCompanion_Preferences").join(file).is_file())
         .map(|(id, _)| id.to_string())
         .collect();
-    let env = inputs::environment();
+    let env = inputs::environment()?;
     let mut areas = opts.areas.clone();
     let mut dependents = Vec::new();
     let mut reason = "requested".to_owned();

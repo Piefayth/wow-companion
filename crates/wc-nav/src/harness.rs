@@ -432,15 +432,10 @@ pub fn shipped_mesh(checkout: &Path) -> Result<Lua> {
     Ok(lua)
 }
 
-pub fn cpu_ms() -> f64 {
-    places::thread_cpu_ms()
-}
-
 /// Runtime with real `Background.lua`, `Arrow.lua`, `Travel.lua`, `Walk.lua`, and `Plan.lua`.
 pub fn plan_replay_runtime(checkout: &Path, fps: f64) -> Result<Lua> {
     let lua = places::lua_runtime()?;
     install_kept(&lua, checkout)?;
-    lua.globals().set("CPU_MS", lua.create_function(|_, ()| Ok(cpu_ms()))?)?;
     lua.load(ARROW_STAND_IN).set_name("ARROW_STAND_IN").exec()?;
     lua.globals().set("FPS", fps)?;
     let addon = checkout.join("addon");
@@ -492,12 +487,13 @@ T.Game.LoadAddOn = function(n) return RS_LOAD(n) end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 date = os.date
 WC.Problem = error
-local wall, frameCpu = 0, 0
-function debugprofilestop() return wall + CPU_MS() - frameCpu end
+-- (the instruction clock's milliseconds, places::lua_runtime's WORK_MS: a frame's work, then the wall waits a frame)
+local wall, frameWork = 0, 0
+function debugprofilestop() return wall + WORK_MS() - frameWork end
 function GetTimePreciseSec() return debugprofilestop() / 1000 end
 function NEXT_FRAME()
     wall = math.max(wall + 1000 / FPS, debugprofilestop())
-    frameCpu = CPU_MS()
+    frameWork = WORK_MS()
 end
 Harvest = { Height = function(done)
     if Player.busy and Player.busy > 0 then Player.busy = Player.busy - 1 return false, "busy" end

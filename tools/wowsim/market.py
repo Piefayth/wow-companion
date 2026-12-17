@@ -839,11 +839,14 @@ def _finish_tool_page(lua: Any) -> Any:
     return lua
 
 
-def load_counter() -> Any:
+def load_counter(addon_root: Path = DEFAULT_ADDON_ROOT) -> Any:
     """Auction Counter UI runtime on WoWSim's base VM."""
+    import work_budget
+
     lua = spawn_base_vm()
     lua.execute(COUNTER_GAME)
-    load_addon_files(lua, ("WowCompanion_Market/ReadModel.lua",))
+    work_budget.install_clock(lua)
+    load_addon_files(lua, ("WowCompanion_Market/ReadModel.lua",), addon_root=addon_root)
     luagame.gate(lua)
     luagame.engine(lua, "ChildFrame", "Pointed")
     lua.execute(
@@ -855,9 +858,10 @@ def load_counter() -> Any:
         "function E.Get(id) for _,e in ipairs(E.List()) do if e.id == id then return e end end end function E.Pressing(e) PRESSING = e.id end"
     )
     luagame.errands_offers(lua)
-    load_addon_files(lua, ("WowCompanion_Market/PostModel.lua",))
+    load_addon_files(lua, ("WowCompanion_Market/PostModel.lua",), addon_root=addon_root)
     lua.execute("Market = {}")
-    lua.execute(QUEUE, "Market", lua.globals().Market)
+    queue_src = (addon_root / "WowCompanion_Market" / "HouseQueue.lua").read_text(encoding="utf-8")
+    lua.execute(queue_src, "Market", lua.globals().Market)
     lua.execute(
         """local T = WC.Trade
         local loc = ItemLocation:CreateFromBagAndSlot(0,1)
@@ -887,7 +891,7 @@ def load_counter() -> Any:
         + _POST_QUOTE
     )
     lua.execute(_BONUSES_OF + " WC.Market.Bonuses = bonusesOf WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
-    load_addon_files(lua, (*CORE_TOOL_FILES, "WowCompanion_Counter/AuctionCounter.lua"))
+    load_addon_files(lua, (*CORE_TOOL_FILES, "WowCompanion_Counter/AuctionCounter.lua"), addon_root=addon_root)
     lua.execute(r"""
         WC.Style.HeadIndicator({ key = "house", order = 1, icon = function()
                 local house = WC.Market.Open() or WC.Market.Home()

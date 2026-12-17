@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
-import time
 import unittest
 
 TOOLS = Path(__file__).resolve().parent
@@ -79,18 +78,31 @@ def _run_slash(lua, command: str, arg: str = "") -> bool:
 
 class ThirdPartyCompatTests(unittest.TestCase):
     def test_companion_and_simplecontroller_stack(self):
-        addon_root = ROOT / "addon"
-        stack = compatibility_stack(addon_root)
+        import work_budget
+        from wowsim.blizzard_shared import work_fixture
+
+        def run_stack(addon_root: Path):
+            stack = compatibility_stack(addon_root)
+            sim = WoWSim(addon_root=addon_root, addons=stack)
+            rep = sim.boot()
+            w0 = int(sim.lua.eval("WORK_INSTRUCTIONS()"))
+            sim.tick(0.1)
+            tick_work = int(sim.lua.eval("WORK_INSTRUCTIONS()")) - w0
+            return sim, rep, stack, tick_work
+
+        def metrics(result):
+            _, rep, _, tick_work = result
+            return {"boot_instructions": rep.boot_instructions, "tick_instructions": tick_work,
+                    "files_loaded": rep.files_loaded}
+
+        sim, rep, stack, _ = work_budget.compare_to_base(
+            "wowsim_thirdparty", run_stack, metrics, fixture=work_fixture())
         self.assertGreaterEqual(len(stack), 24)
-        t0 = time.perf_counter()
-        sim = WoWSim(addon_root=addon_root, addons=stack)
-        rep = sim.boot()
-        sim.tick(0.1)
-        wall_s = time.perf_counter() - t0
         self.assertEqual(rep.lua_errors, [])
         self.assertEqual(sim.lua_errors, [])
         self.assertEqual(rep.wc_problems, [])
-        self.assertLess(wall_s, 3.0, f"{len(stack)}-addon stack boot too slow: {wall_s:.2f}s")
+        self.assertEqual(rep.duplicate_files, [], f"Duplicate files loaded: {rep.duplicate_files}")
+        self.assertEqual(len(rep.addons_loaded), len(set(rep.addons_loaded)), "Duplicate addons loaded")
 
     @unittest.skipUnless((WOW_ADDONS / "LayerSwap").is_dir(), "LayerSwap not installed locally")
     def test_layerswap(self):

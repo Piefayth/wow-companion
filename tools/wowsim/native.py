@@ -10,6 +10,7 @@ from functools import cache
 from pathlib import Path
 
 from PIL import Image
+import guard
 
 ROOT = Path(__file__).resolve().parents[2]
 CRATE = ROOT / "crates" / "wowsim-core"
@@ -19,15 +20,25 @@ PACK = Path(os.environ.get("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache"))
 @cache
 def executable():
     binary = CRATE / "target" / "release" / ("wowsim.exe" if os.name == "nt" else "wowsim")
-    subprocess.run(
-        ["cargo", "build", "--locked", "--manifest-path", str(CRATE / "Cargo.toml"), "--release", "-j", "2", "--quiet"],
-        check=True,
-    )
+    guard.build_release(CRATE)
     if not PACK.exists():
         from wowsim.pack_assets import AssetStore, pack
 
         pack(AssetStore())
     return binary
+
+
+def work_inputs():
+    """The executable contains the simulator, probe, Lua VM and rich fixtures."""
+    yield executable()
+    yield PACK
+    yield PACK.parent / "maps.tsv"
+    yield from (PACK.parent / "fonts").glob("*")
+    yield from (PACK.parent / "atlases").glob("*.png")
+    yield from (PACK.parent / "textures").glob("*.png")
+    symbols = Path(r"C:\Windows\Fonts\seguisym.ttf")
+    if symbols.is_file():
+        yield symbols
 
 
 class Session:

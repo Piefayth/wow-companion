@@ -1,11 +1,11 @@
-//! Cross-process command queue using Windows `Global\` named mutexes: zero polling, OS-enforced release on crash.
-//! Heavy lane allows 1 job at a time machine-wide (builds, full suites; CLAUDE.md forbids parallel Cargo).
-//! Light lane (`--light`) bounds concurrent quick checks to 5 (policy choice) without waiting behind heavy jobs.
-//! Queue admission is outermost: both lanes export `WC_DEV_QUEUE_HELD` and refuse any nested queue before waiting.
-use crate::contain::{self, Run, Stats};
+//! Cross-process concurrency limits using Windows `Global\` named kernel objects:
+//! - Queue slots (`QUEUE_SLOTS` concurrent jobs machine-wide, `Global\<ns>-slot-<0..N-1>` mutexes:
+//!   zero polling, OS-enforced release on crash, `WC_DEV_QUEUE_HELD` refuses nested `wc-dev queue`).
+//! - Cargo jobserver (`CARGO_JOBSERVER_TOKENS` compile tokens machine-wide, `Global\<ns>-jobserver`
+//!   semaphore, passed to every child via `CARGO_MAKEFLAGS=--jobserver-auth=...`).
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    ffi::c_void,
+    ffi::{OsString, c_void},
     io,
     marker::PhantomData,
     mem::size_of,
@@ -13,17 +13,27 @@ use std::{
     ptr::null_mut,
 };
 
-const HEAVY_SLOTS: usize = 1;
-// Policy bound for concurrent quick checks alongside the single heavy slot.
-const LIGHT_SLOTS: usize = 5;
-const LIGHT_TIMEOUT: u32 = 120;
+// 5 concurrent queued jobs: measured 2026-12-15 with 3 slots busy, the swarm running, and the game open
+// (24 logical CPUs at 35% busy, 10.3 of 32 GiB free, 13 jobs waiting 1-4 minutes; tests are mostly
+// single-threaded, and each job runs below normal priority under wc-dev's memory caps).
+pub const QUEUE_SLOTS: usize = 5;
+// CLAUDE.md caps Cargo build jobs at 2; this semaphore is the one owner of that limit across all
+// Cargo processes launched directly or indirectly under wc-dev.
+pub const CARGO_JOBSERVER_TOKENS: i32 = 2;
+pub const QUEUE_HELD_ENV: &str = "WC_DEV_QUEUE_HELD";
+pub const CARGO_MAKEFLAGS_ENV: &str = "CARGO_MAKEFLAGS";
 const WAIT_ABANDONED_0: u32 = 0x80;
 const INFINITE: u32 = u32::MAX;
 const SDDL_REVISION_1: u32 = 1;
 const SYNCHRONIZE: u32 = 0x0010_0000;
+const SEMAPHORE_MODIFY_STATE: u32 = 0x0000_0002;
+const SEMAPHORE_ACCESS: u32 = SYNCHRONIZE | SEMAPHORE_MODIFY_STATE;
 // Grant SYNCHRONIZE (0x00100000) to Authenticated Users with a Medium mandatory label
 // (NO_WRITE_UP) so Medium+ callers across sessions share the lock without exposing WRITE_DAC to Low.
 const MUTEX_SDDL: &str = "D:(A;;0x00100000;;;AU)S:(ML;;NW;;;ME)";
+// Cargo's jobserver opens the semaphore with SYNCHRONIZE | SEMAPHORE_MODIFY_STATE (0x00100002).
+// Grant only those two rights to Authenticated Users with a Medium mandatory label (NO_WRITE_UP).
+const SEMAPHORE_SDDL: &str = "D:(A;;0x00100002;;;AU)S:(ML;;NW;;;ME)";
 
 #[repr(C)]
 struct SecurityAttributes {
@@ -50,18 +60,17 @@ unsafe extern "system" {
         flags: u32,
         desired_access: u32,
     ) -> RawHandle;
+    fn CreateSemaphoreExW(
+        attributes: *const SecurityAttributes,
+        initial_count: i32,
+        maximum_count: i32,
+        name: *const u16,
+        flags: u32,
+        desired_access: u32,
+    ) -> RawHandle;
     fn WaitForMultipleObjects(count: u32, handles: *const RawHandle, wait_all: i32, milliseconds: u32) -> u32;
     fn ReleaseMutex(mutex: RawHandle) -> i32;
     fn LocalFree(mem: *mut c_void) -> *mut c_void;
-}
-
-#[derive(clap::Args)]
-pub struct Queue {
-    /// Run in the light lane (quick checks, up to 5 concurrent, 120 s default timeout).
-    #[arg(long)]
-    light: bool,
-    #[command(flatten)]
-    run: Run,
 }
 
 struct SecurityDescriptor(*mut c_void);
@@ -103,10 +112,17 @@ impl Drop for SecurityDescriptor {
     }
 }
 
-struct Slot {
+pub struct Slot {
     handle: OwnedHandle,
+    namespace: String,
     // Win32 mutexes have thread affinity: ReleaseMutex must run on the acquiring thread.
     _unsend: PhantomData<*mut ()>,
+}
+
+impl Slot {
+    pub fn namespace(&self) -> &str {
+        &self.namespace
+    }
 }
 
 impl Drop for Slot {
@@ -118,37 +134,85 @@ impl Drop for Slot {
     }
 }
 
-fn namespace() -> Result<String> {
-    let ns = match std::env::var("WC_DEV_QUEUE") {
-        Ok(v) => v,
-        Err(std::env::VarError::NotPresent) => "wc-dev-queue".into(),
-        Err(std::env::VarError::NotUnicode(_)) => bail!("WC_DEV_QUEUE is not valid Unicode"),
+fn namespace_from(env: &impl Fn(&str) -> Option<OsString>) -> Result<String> {
+    let ns = match env("WC_DEV_QUEUE") {
+        Some(v) => v
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("WC_DEV_QUEUE is not valid Unicode"))?,
+        None => "wc-dev-queue".into(),
     };
     ensure!(
-        !ns.is_empty() && !ns.contains(['\\', '\0']),
+        !ns.is_empty() && ns.bytes().all(|b| b.is_ascii_graphic() && b != b'\\'),
         "invalid WC_DEV_QUEUE namespace: {ns:?}"
     );
     Ok(ns)
 }
 
-fn mutex_name(namespace: &str, lane: &str, index: usize) -> Vec<u16> {
-    format!("Global\\{namespace}-{lane}-{index}")
+fn mutex_name(namespace: &str, kind: &str, index: usize) -> Vec<u16> {
+    format!("Global\\{namespace}-{kind}-{index}")
         .encode_utf16()
         .chain([0])
         .collect()
 }
 
-fn acquire(namespace: &str, lane: &str, slots: usize) -> Result<Slot> {
+fn jobserver_name(namespace: &str) -> String {
+    format!("Global\\{namespace}-jobserver")
+}
+
+pub struct Jobserver {
+    _handle: OwnedHandle,
+    makeflags: String,
+}
+
+impl Jobserver {
+    pub fn makeflags(&self) -> &str {
+        &self.makeflags
+    }
+}
+
+pub fn jobserver_makeflags_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<String> {
+    let ns = namespace_from(&env)?;
+    Ok(format!("--jobserver-auth={}", jobserver_name(&ns)))
+}
+
+pub fn open_jobserver_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Jobserver> {
+    let ns = namespace_from(&env)?;
+    let name = jobserver_name(&ns);
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let sd = SecurityDescriptor::new(SEMAPHORE_SDDL)?;
+    let sa = sd.attributes();
+    // SAFETY: sa points to a valid security descriptor and wide is NUL-terminated;
+    // non-null return is a newly owned kernel handle (existing semaphores keep their live count).
+    let raw = unsafe {
+        CreateSemaphoreExW(
+            &sa,
+            CARGO_JOBSERVER_TOKENS,
+            CARGO_JOBSERVER_TOKENS,
+            wide.as_ptr(),
+            0,
+            SEMAPHORE_ACCESS,
+        )
+    };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error()).with_context(|| format!("create jobserver semaphore {name}"));
+    }
+    Ok(Jobserver {
+        _handle: unsafe { OwnedHandle::from_raw_handle(raw) },
+        makeflags: format!("--jobserver-auth={name}"),
+    })
+}
+
+fn acquire(namespace: &str, kind: &str, slots: usize) -> Result<Slot> {
     let sd = SecurityDescriptor::new(MUTEX_SDDL)?;
     let sa = sd.attributes();
     let mut handles = Vec::with_capacity(slots);
     for i in 0..slots {
-        let name = mutex_name(namespace, lane, i);
+        let name = mutex_name(namespace, kind, i);
         // SAFETY: sa points to a valid security descriptor and name is NUL-terminated;
         // non-null return is a newly owned kernel handle.
         let raw = unsafe { CreateMutexExW(&sa, name.as_ptr(), 0, SYNCHRONIZE) };
         if raw.is_null() {
-            return Err(io::Error::last_os_error()).with_context(|| format!("create queue mutex {lane}-{i}"));
+            return Err(io::Error::last_os_error()).with_context(|| format!("create queue mutex {kind}-{i}"));
         }
         handles.push(unsafe { OwnedHandle::from_raw_handle(raw) });
     }
@@ -167,30 +231,24 @@ fn acquire(namespace: &str, lane: &str, slots: usize) -> Result<Slot> {
     drop(handles);
     Ok(Slot {
         handle,
+        namespace: namespace.to_owned(),
         _unsend: PhantomData,
     })
 }
 
-impl Queue {
-    pub fn execute(mut self) -> Result<Stats> {
-        self.run.validate()?;
-        if let Some(held) = std::env::var_os("WC_DEV_QUEUE_HELD").filter(|v| !v.is_empty()) {
-            bail!(
-                "already inside wc-dev queue ({}); nesting is refused — run the inner command directly (or via wc-dev run, cargo, or verify)",
-                held.to_string_lossy()
-            );
-        }
-        let ns = namespace()?;
-        let (lane, slots, default_timeout) = if self.light {
-            ("light", LIGHT_SLOTS, LIGHT_TIMEOUT)
-        } else {
-            ("heavy", HEAVY_SLOTS, contain::DEFAULT_TIMEOUT)
-        };
-        let tag = format!("{ns}:{lane}");
-        self.run.set_default_timeout(default_timeout);
-        let _slot = acquire(&ns, lane, slots)?;
-        self.run.execute_with_env(&[("WC_DEV_QUEUE_HELD", &tag)])
+pub fn enter_queue() -> Result<Slot> {
+    enter_queue_with_env(|k| std::env::var_os(k))
+}
+
+fn enter_queue_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Slot> {
+    if let Some(held) = env(QUEUE_HELD_ENV).filter(|v| !v.is_empty()) {
+        bail!(
+            "already inside wc-dev queue ({}); nesting is refused — run the inner command directly (or via wc-dev run, cargo, or verify)",
+            held.to_string_lossy()
+        );
     }
+    let ns = namespace_from(&env)?;
+    acquire(&ns, "slot", QUEUE_SLOTS)
 }
 
 #[cfg(test)]
@@ -395,15 +453,15 @@ mod tests {
     #[test]
     fn acquire_uses_global_namespace_with_medium_synchronize_only_effective_access() {
         let ns = format!("wc-dev-unit-{}-global", std::process::id());
-        let slot = acquire(&ns, "heavy", 1).unwrap();
+        let slot = acquire(&ns, "slot", 1).unwrap();
         assert_eq!(
             granted_access_of(slot.handle.as_raw_handle()),
             SYNCHRONIZE,
             "acquire must request only SYNCHRONIZE"
         );
 
-        let global_name = win::wide(&format!("Global\\{ns}-heavy-0"));
-        let local_name = win::wide(&format!("Local\\{ns}-heavy-0"));
+        let global_name = win::wide(&format!("Global\\{ns}-slot-0"));
+        let local_name = win::wide(&format!("Local\\{ns}-slot-0"));
         assert!(win::open_mutex(SYNCHRONIZE, &local_name).is_none(), "Local mutex should not exist");
 
         // Owner at Low integrity must be denied WRITE_DAC by the Medium mandatory label.
@@ -510,5 +568,137 @@ mod tests {
         waiter.join().unwrap();
         assert_eq!(win::wait_single(kept.as_raw_handle(), 0), win::WAIT_OBJECT_0);
         assert_ne!(unsafe { ReleaseMutex(kept.as_raw_handle()) }, 0);
+    }
+
+    #[test]
+    fn jobserver_uses_global_semaphore_with_medium_least_privilege_access() {
+        let ns = format!("wc-dev-unit-{}-jobserver", std::process::id());
+        let sem = open_jobserver_with_env(|k| (k == "WC_DEV_QUEUE").then(|| OsString::from(&ns))).unwrap();
+        assert_eq!(sem.makeflags(), format!("--jobserver-auth=Global\\{ns}-jobserver"));
+        assert_eq!(
+            granted_access_of(sem._handle.as_raw_handle()),
+            SEMAPHORE_ACCESS,
+            "jobserver must request only SYNCHRONIZE | SEMAPHORE_MODIFY_STATE"
+        );
+
+        let global_name = win::wide(&format!("Global\\{ns}-jobserver"));
+        let local_name = win::wide(&format!("Local\\{ns}-jobserver"));
+        assert!(
+            win::open_semaphore(SEMAPHORE_ACCESS, &local_name).is_none(),
+            "Local semaphore should not exist"
+        );
+
+        // Low-integrity owner must be denied WRITE_DAC by the Medium mandatory label.
+        let low_owner = win::low_owner_token();
+        {
+            let _guard = win::impersonate(&low_owner);
+            win::assert_semaphore_open_denied(&global_name, win::WRITE_DAC, "Low-integrity owner WRITE_DAC");
+        }
+
+        // Non-owner Medium caller can open with SYNCHRONIZE | SEMAPHORE_MODIFY_STATE (what Cargo's
+        // jobserver requests) and is denied every elevated or reserved right.
+        let non_owner = win::non_owner_medium_token();
+        let non_owner_handle = {
+            let _guard = win::impersonate(&non_owner);
+            let handle = win::open_semaphore(SEMAPHORE_ACCESS, &global_name).unwrap_or_else(|| {
+                panic!(
+                    "non-owner Medium caller could not open Global semaphore: {}",
+                    io::Error::last_os_error()
+                )
+            });
+            for (access, name) in [
+                (win::READ_CONTROL, "READ_CONTROL"),
+                (win::WRITE_DAC, "WRITE_DAC"),
+                (win::WRITE_OWNER, "WRITE_OWNER"),
+                (win::DELETE, "DELETE"),
+            ] {
+                win::assert_semaphore_open_denied(&global_name, access, name);
+            }
+            handle
+        };
+
+        // Effective DACL grants: Authenticated Users gets only SYNCHRONIZE | SEMAPHORE_MODIFY_STATE.
+        let owner_read = win::open_semaphore(win::READ_CONTROL, &global_name).expect("owner READ_CONTROL failed");
+        let au = win::OwnedSid::new(&win::SECURITY_NT_AUTHORITY, &[SECURITY_AUTHENTICATED_USER_RID]);
+        let ba = win::OwnedSid::new(
+            &win::SECURITY_NT_AUTHORITY,
+            &[SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS],
+        );
+        let sy = win::OwnedSid::new(&win::SECURITY_NT_AUTHORITY, &[SECURITY_LOCAL_SYSTEM_RID]);
+        assert_eq!(
+            effective_dacl_rights_for_sid(owner_read.as_raw_handle(), &au),
+            SEMAPHORE_ACCESS,
+            "Authenticated Users must receive only SYNCHRONIZE | SEMAPHORE_MODIFY_STATE"
+        );
+        assert_eq!(
+            effective_dacl_rights_for_sid(owner_read.as_raw_handle(), &ba),
+            0,
+            "Administrators must not have an explicit DACL grant"
+        );
+        assert_eq!(
+            effective_dacl_rights_for_sid(owner_read.as_raw_handle(), &sy),
+            SEMAPHORE_ACCESS,
+            "SYSTEM inherits only SYNCHRONIZE | SEMAPHORE_MODIFY_STATE via Authenticated Users"
+        );
+        drop(owner_read);
+
+        // Verify token count equals CARGO_JOBSERVER_TOKENS and a second open preserves the live count.
+        for _ in 0..CARGO_JOBSERVER_TOKENS {
+            assert_eq!(win::wait_single(non_owner_handle.as_raw_handle(), 0), win::WAIT_OBJECT_0);
+        }
+        assert_eq!(win::wait_single(non_owner_handle.as_raw_handle(), 0), win::WAIT_TIMEOUT);
+        let sem2 = open_jobserver_with_env(|k| (k == "WC_DEV_QUEUE").then(|| OsString::from(&ns))).unwrap();
+        assert_eq!(
+            win::wait_single(non_owner_handle.as_raw_handle(), 0),
+            win::WAIT_TIMEOUT,
+            "opening existing semaphore must preserve live token count"
+        );
+        assert_eq!(win::release_semaphore(non_owner_handle.as_raw_handle(), CARGO_JOBSERVER_TOKENS), 0);
+        drop(sem2);
+        drop(sem);
+    }
+
+    #[test]
+    fn nested_queue_refuses_before_waiting() {
+        let ns = format!("wc-dev-unit-{}-nest", std::process::id());
+        let env_map = |pairs: &[(&str, &str)]| {
+            let map: std::collections::HashMap<String, OsString> = pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), OsString::from(v)))
+                .collect();
+            move |k: &str| map.get(k).cloned()
+        };
+
+        // Hold all QUEUE_SLOTS on background threads so any attempt that waited would block.
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let mut holders = Vec::new();
+        for _ in 0..QUEUE_SLOTS {
+            let ns_clone = ns.clone();
+            let ready = ready_tx.clone();
+            let (stop_tx, stop_rx) = mpsc::channel();
+            done_tx.send(stop_tx).unwrap();
+            holders.push(std::thread::spawn(move || {
+                let _slot = acquire(&ns_clone, "slot", QUEUE_SLOTS).unwrap();
+                ready.send(()).unwrap();
+                stop_rx.recv().unwrap();
+            }));
+        }
+        for _ in 0..QUEUE_SLOTS {
+            ready_rx.recv().unwrap();
+        }
+
+        let err = enter_queue_with_env(env_map(&[("WC_DEV_QUEUE", &ns), (QUEUE_HELD_ENV, &ns)]))
+            .err()
+            .expect("nested queue must fail")
+            .to_string();
+        assert!(err.contains("already inside wc-dev queue"), "{err}");
+
+        while let Ok(stop) = done_rx.try_recv() {
+            stop.send(()).unwrap();
+        }
+        for h in holders {
+            h.join().unwrap();
+        }
     }
 }

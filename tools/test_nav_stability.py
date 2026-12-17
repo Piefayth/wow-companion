@@ -334,14 +334,65 @@ def test_m3_n84_parity_and_orgrimmar_hull():
     print("ok   M3: 100% places parity (n84), Orgrimmar 3D hull band, Menethil South Pier + transports 292/293/295/301")
 
 
-def test_m4_plan_determinism_and_bound_reuse():
-    """Milestone 4 regressions:
-    1) WalkFrom boundOnly pre-probe + full search reuse matches a fresh Walk identically.
-    2) Sliced vs unsliced T.Plan produces 100% identical legs and seconds on cross-continent and vertical lift routes.
-    3) Reverse goalSrc sharing produces valid forward paths and arrival endpoints (T.Arrived).
-    """
-    lua, _ = harness_arrow.shipped_mesh()
-    lua.execute("""
+PLAN_PAIR = """
+local function planPair(fr, to, side, known)
+    local function solveWhole()
+        local job = WC.Travel.Plan(fr, to, known, {run=14, swim=4.72}, {}, side)
+        while not job.Step(function() return true end) do end
+        return assert(job.legs, "plan failed: " .. tostring(job.reason))
+    end
+    local function solveSliced()
+        local job = WC.Travel.Plan(fr, to, known, {run=14, swim=4.72}, {}, side)
+        local n, falsePolls, yields, peakBetween, peakStep = 0, 0, 0, 0, 0
+        local lastPoll = WORK_INSTRUCTIONS()
+        local more = function()
+            local now = WORK_INSTRUCTIONS()
+            local span = now - lastPoll
+            if span > peakBetween then peakBetween = span end
+            lastPoll = now
+            n = n + 1
+            if n % 5 == 0 then
+                falsePolls = falsePolls + 1
+                return false
+            end
+            return true
+        end
+        while true do
+            local s0 = WORK_INSTRUCTIONS()
+            lastPoll = s0
+            local done = job.Step(more)
+            local s1 = WORK_INSTRUCTIONS()
+            local tail = s1 - lastPoll
+            if tail > peakBetween then peakBetween = tail end
+            local sw = s1 - s0
+            if sw > peakStep then peakStep = sw end
+            if done then break end
+            yields = yields + 1
+        end
+        assert(n > 0, "sliced solver never polled more()")
+        if falsePolls > 0 then
+            assert(yields > 0, "sliced solver ignored false from more()")
+        end
+        return assert(job.legs, "plan failed: " .. tostring(job.reason)), {
+            polls = n,
+            yields = yields,
+            peak_between_polls = peakBetween,
+            peak_step = peakStep,
+        }
+    end
+    local whole = solveWhole()
+    local sliced, stats = solveSliced()
+    return whole, sliced, stats
+end
+"""
+
+
+def _run_m4_cases(addon_root=None):
+    import work_budget
+
+    lua, _ = harness_arrow.shipped_mesh(addon_root=addon_root)
+    work_budget.install_clock(lua)
+    metrics = lua.execute(PLAN_PAIR + """
         local T = WC.Travel
         local D = T.Data
         local more = function() return true end
@@ -374,24 +425,19 @@ def test_m4_plan_determinism_and_bound_reuse():
             end
             return table.concat(out, "|")
         end
-        local function solve(fr, to, side, ks, stride)
-            local n = 0
-            local job = T.Plan(fr, to, ks, {run=14, swim=4.72}, {}, side)
-            while not job.Step(function() n = n + 1 return stride == 0 or (n % stride ~= 0) end) do end
-            assert(job.legs, "plan failed: " .. tostring(job.reason))
-            return job.legs
-        end
         local cases = {
             { {c=0,x=1630.0,y=240.0,z=62.0}, {c=0,x=1594.7,y=291.75,z=-41.25}, "Horde", nil },
             { {c=1,x=-4660.73,y=-1852.71,z=85.7}, {c=1,x=-4664.24,y=-1834.9,z=-43.33}, "Horde", nil },
             { D.nodes[23], D.nodes[11], "Horde", function(n) return h_set[n] end },
             { D.nodes[2], D.nodes[26], "Alliance", function(n) return a_set[n] end },
         }
+        local peakBetween, peakStep = 0, 0
         for ci, c in ipairs(cases) do
             local fr = {c=c[1].c, x=c[1].x, y=c[1].y, z=c[1].z}
             local to = {c=c[2].c, x=c[2].x, y=c[2].y, z=c[2].z}
-            local whole = solve(fr, to, c[3], c[4], 0)
-            local sliced = solve(fr, to, c[3], c[4], 5)
+            local whole, sliced, stats = planPair(fr, to, c[3], c[4])
+            peakBetween = math.max(peakBetween, stats.peak_between_polls)
+            peakStep = math.max(peakStep, stats.peak_step)
             assert(sig(whole) == sig(sliced), ("case %d sliced mismatch: %s vs %s"):format(ci, sig(whole), sig(sliced)))
             local last = whole[#whole]
             if last.kind == "walk" then
@@ -402,7 +448,20 @@ def test_m4_plan_determinism_and_bound_reuse():
                     "case " .. ci .. " last walk path does not end at destination")
             end
         end
+        return { peak_between_polls = peakBetween, peak_step = peakStep }
     """)
+    return {k: int(v) for k, v in metrics.items()}
+
+
+def test_m4_plan_determinism_and_bound_reuse():
+    """Milestone 4 regressions:
+    1) WalkFrom boundOnly pre-probe + full search reuse matches a fresh Walk identically.
+    2) Sliced vs unsliced T.Plan produces 100% identical legs and seconds on cross-continent and vertical lift routes.
+    3) Reverse goalSrc sharing produces valid forward paths and arrival endpoints (T.Arrived).
+    """
+    import work_budget
+
+    work_budget.compare_to_base("nav_stability_m4", _run_m4_cases)
     print("ok   M4: WalkFrom boundOnly resume exactness, reverse goalSrc endpoints, sliced==unsliced determinism")
 
 
@@ -913,24 +972,16 @@ def test_m9_ghost_corpse_run(lua=None):
     print("ok   M9: ghost-mode corpse-run invariants", flush=True)
 
 
-def _slice(lua):
-    """The player's slice budget, WC.SLICE, as Background.lua (not loaded here) sets it."""
-    m = re.search(r"^WC\.SLICE = ([\d.]+)", (ADDON / "WowCompanion" / "Background.lua").read_text(encoding="utf-8"), re.M)
-    lua.execute("WC.SLICE = ...", float(m.group(1)))
-
-
 def test_slices_paced():
     """Two plans from cold maps served in the same frames by Background.lua itself, as the arrow's search (urgent,
     combat) and an errand route's quote (WC.Arrow.Trip's T.Plan, an ordinary job) are: Silithus to Undercity and
     Orgrimmar to Thunder Bluff, every map read on the way."""
+    import work_budget
+
     lua, _ = harness_arrow.shipped_mesh()
-    import luagame
-    g = lua.globals()
-    g.PY_CPU_MS = luagame.cpu_ms
-    lua.execute("""
-        function WC.Problem(text) error(text, 0) end
-        debugprofilestop = PY_CPU_MS
-    """)
+    # (the gate's instruction clock: debugprofilestop, so each frame's deadline, is the VM's instructions)
+    work_budget.install_clock(lua)
+    lua.execute("function WC.Problem(text) error(text, 0) end")
     lua.execute((ADDON / "WowCompanion" / "Background.lua").read_bytes())
     lua.execute("""
         local T, D = WC.Travel, WC.Travel.Data
@@ -951,9 +1002,9 @@ def test_slices_paced():
         function G.LoadAddOn(...)
             if frame and frame.worked then broken = broken or "a load after other work of its frame" end
             unit("a load")
-            local t = PY_CPU_MS()
+            local t = debugprofilestop()
             local ok = load(...)
-            loads[#loads + 1] = PY_CPU_MS() - t
+            loads[#loads + 1] = debugprofilestop() - t
             return ok
         end
         function G.Inflate(...) unit("an inflate") return inflate(...) end
@@ -1001,13 +1052,12 @@ def test_slices_paced():
     """)
 
 
-def test_m10_exact_region_field_rfd_nstop_and_determinism():
-    """Milestone 10: RFD threshold, VESSEL_SPEED=30 N-stop t11167/t11391, Moonglade n63, and exact sliced/unsliced determinism."""
-    lua, _ = harness_arrow.shipped_mesh()
-    _slice(lua)
-    import luagame
-    lua.globals().PY_CPU_MS = luagame.cpu_ms
-    lua.execute("""
+def _run_m10_cases(addon_root=None):
+    import work_budget
+
+    lua, _ = harness_arrow.shipped_mesh(addon_root=addon_root)
+    work_budget.install_clock(lua)
+    metrics = lua.execute(PLAN_PAIR + """
         local T = WC.Travel
         local D = T.Data
         local hold = {}
@@ -1020,20 +1070,6 @@ def test_m10_exact_region_field_rfd_nstop_and_determinism():
         assert(atRfd, "M10 RFD exact locate failed: " .. tostring(whyRfd))
 
         -- 2. VESSEL_SPEED=30 makes t11167 N-stop Menethil -> Auberdine & Auberdine -> Southshore take the boat cleanly
-        local function plan_pair(fromPt, toPt, side, knownFn, sliceMs)
-            collectgarbage("collect")
-            local t0 = PY_CPU_MS()
-            local job = T.Plan(fromPt, toPt, knownFn, {run=14, swim=4.72}, {}, side)
-            local ws = 0
-            repeat
-                local s0 = PY_CPU_MS()
-                local dl = s0 + (sliceMs or 100000)
-                local done = job.Step(function() return PY_CPU_MS() < dl end)
-                local dt = PY_CPU_MS() - s0
-                if dt > ws then ws = dt end
-            until done
-            return job, PY_CPU_MS() - t0, ws
-        end
         local function node(id) local n = D.nodes[id] return {c=n.c, x=n.x, y=n.y, z=n.z} end
         local allH = function(id) local n = D.nodes[id] return n and (n.side == "H" or n.side == "B") end
         local allA = function(id) local n = D.nodes[id] return n and (n.side == "A" or n.side == "B") end
@@ -1048,23 +1084,32 @@ def test_m10_exact_region_field_rfd_nstop_and_determinism():
             {"silithus_uc_xcont", node(72), node(11), "Horde", allH, "ride"},
             {"if_brd_ent230", node(6), {c=230, x=0, y=0}, "Alliance", allA, "flight"},
         }
+        local peakBetween, peakStep = 0, 0
         for _, tc in ipairs(checks) do
             local label, src, dst, side, kfn, expectKind = tc[1], tc[2], tc[3], tc[4], tc[5], tc[6]
-            local j1, ms1, ws1 = plan_pair(src, dst, side, kfn, WC.SLICE)
-            local j2, _, _ = plan_pair(src, dst, side, kfn, 100000.0)
-            assert(j1.legs and j2.legs, "M10 " .. label .. " failed: " .. tostring(j1.reason))
-            assert(#j1.legs == #j2.legs and math.abs(j1.legs.seconds - j2.legs.seconds) < 1e-4,
-                "M10 " .. label .. " sliced vs unsliced mismatch")
+            local whole, sliced, stats = planPair(src, dst, side, kfn)
+            peakBetween = math.max(peakBetween, stats.peak_between_polls)
+            peakStep = math.max(peakStep, stats.peak_step)
+            assert(#whole == #sliced and whole.seconds == sliced.seconds, "M10 " .. label .. " sliced vs unsliced mismatch")
             local saw = false
-            for i = 1, #j1.legs do
-                assert(j1.legs[i].kind == j2.legs[i].kind, "M10 " .. label .. " leg kind drift")
-                if j1.legs[i].kind == expectKind then saw = true end
-                assert(not (i > 1 and j1.legs[i].kind == "flight" and j1.legs[i-1].kind == "flight"),
+            for i, leg in ipairs(whole) do
+                assert(leg.kind == sliced[i].kind, "M10 " .. label .. " leg kind drift")
+                if leg.kind == expectKind then saw = true end
+                assert(not (i > 1 and leg.kind == "flight" and whole[i-1].kind == "flight"),
                     "M10 " .. label .. " flight->flight chain")
             end
             assert(saw, "M10 " .. label .. " missing expected " .. expectKind)
         end
+        return { peak_between_polls = peakBetween, peak_step = peakStep }
     """)
+    return {k: int(v) for k, v in metrics.items()}
+
+
+def test_m10_exact_region_field_rfd_nstop_and_determinism():
+    """Milestone 10: RFD threshold, VESSEL_SPEED=30 N-stop t11167/t11391, Moonglade n63, and exact sliced/unsliced determinism."""
+    import work_budget
+
+    work_budget.compare_to_base("nav_stability_m10", _run_m10_cases)
     print("ok   M10: RFD threshold, t11167/t11391 VESSEL_SPEED=30, Moonglade n63, and exact sliced/unsliced determinism")
 
 
@@ -1095,7 +1140,8 @@ def _run_test(name):
 
 
 if __name__ == "__main__":
-    workers = guard.workers(4)
+    # Each nav stability worker loads ~1.7 GB of walk meshes; cap at 2 to stay within the 8 GB job limit.
+    workers = guard.workers(2)
     if workers <= 1:
         for name in TESTS:
             _run_test(name)
