@@ -4,7 +4,7 @@ use mlua::{Lua, LuaSerdeExt};
 use serde_json::{Value as Json, json};
 use std::{fmt::Write, io, path::Path};
 
-fn record(fields: Fields, tag: Option<&str>, order: Option<(&str, &str)>) -> String {
+fn record(fields: Fields, tag: Option<&str>, order: Option<(&str, &str, &str)>) -> String {
     let mut out = "record({".to_string();
     let mut exclusive = Vec::new();
     if let Some(name) = tag { write!(out, "kind=one({name:?}),").unwrap() }
@@ -20,9 +20,9 @@ fn record(fields: Fields, tag: Option<&str>, order: Option<(&str, &str)>) -> Str
     }
     out.push('}');
     if !exclusive.is_empty() { write!(out, ",{{{}}}", exclusive.join(",")).unwrap() }
-    if let Some((low, high)) = order {
+    if let Some((low, op, high)) = order {
         if exclusive.is_empty() { out.push_str(",nil") }
-        write!(out, ",function(t) return t.{low} <= t.{high} end").unwrap()
+        write!(out, ",function(t) return t.{low} {op} t.{high} end").unwrap()
     }
     out + ")"
 }

@@ -194,14 +194,14 @@ macro_rules! key {
 }
 
 macro_rules! record {
-    ($name:ident { $($k:ident : $ty:ty),* $(; $check:ident($low:ident <= $high:ident))? }) => {
-        $(pub(crate) fn $check($low: u64, $high: u64) -> bool { $low <= $high })?
+    ($name:ident { $($k:ident : $ty:ty),* $(; $check:ident($low:ident $op:tt $high:ident))? }) => {
+        $(pub(crate) fn $check($low: u64, $high: u64) -> bool { $low $op $high })?
         struct $name { $($k: $ty),* }
         impl $name {
             const FIELDS: Fields = &[$((key!($k), <$ty>::SHAPE)),*];
             fn fields(self, _out: &mut Vec<(String, Value)>) -> io::Result<()> {
                 $(if !$check(self.$low.0, self.$high.0) {
-                    return Err(invalid(stringify!($low <= $high)));
+                    return Err(invalid(stringify!($low $op $high)));
                 })?
                 $(self.$k.append(key!($k), _out)?;)*
                 Ok(())
@@ -218,7 +218,9 @@ macro_rules! record {
             fn sample(_r: &mut tests::Fuzz) -> Self {
                 let sample = Self { $($k: <$ty>::sample(_r)),* };
                 $(let mut sample = sample;
-                sample.$low.0 = sample.$low.0.min(sample.$high.0);)?
+                if !$check(sample.$low.0, sample.$high.0) {
+                    std::mem::swap(&mut sample.$low, &mut sample.$high);
+                })?
                 sample
             }
         }
@@ -312,7 +314,7 @@ struct Kind {
     name: &'static str,
     fields: Fields,
     #[cfg(test)]
-    order: Option<(&'static str, &'static str)>,
+    order: Option<(&'static str, &'static str, &'static str)>,
     cap: usize,
     owner: &'static str,
     delivery: &'static str,
@@ -320,11 +322,11 @@ struct Kind {
 }
 
 macro_rules! catalog {
-    ($($name:ident $kind:ident ($($cap:ident,)? $owner:literal, $delivery:literal, $($carrier:literal),+) { $($k:ident : $ty:ty),* $(; $check:ident($low:ident <= $high:ident))? })*) => {
-        tagged!(Message { $($name $kind { $($k: $ty),* $(; $check($low <= $high))? })* });
+    ($($name:ident $kind:ident ($($cap:ident,)? $owner:literal, $delivery:literal, $($carrier:literal),+) { $($k:ident : $ty:ty),* $(; $check:ident($low:ident $op:tt $high:ident))? })*) => {
+        tagged!(Message { $($name $kind { $($k: $ty),* $(; $check($low $op $high))? })* });
         const CATALOG: &[Kind] = &[$(Kind { name: stringify!($kind), fields: $name::FIELDS,
             #[cfg(test)]
-            order: catalog!(@order $($low $high)?),
+            order: catalog!(@order $($low $op $high)?),
             cap: catalog!(@cap $kind $name $($cap)?),
             owner: $owner, delivery: $delivery, carriers: &[$($carrier),+] }),*];
         const _: () = {
@@ -341,7 +343,7 @@ macro_rules! catalog {
         }
     };
     (@order) => { None };
-    (@order $low:ident $high:ident) => { Some((key!($low), key!($high))) };
+    (@order $low:ident $op:tt $high:ident) => { Some((key!($low), stringify!($op), key!($high))) };
     (@cap $kind:ident $name:ident $limit:ident) => { $limit };
     (@cap $kind:ident $name:ident) => { maximum(Shape::Choice(&[(stringify!($kind), $name::FIELDS)])) };
 }
