@@ -228,6 +228,7 @@ impl World {
             began: self.loads as u128,
             game: self.game,
             actions: self.receipts.clone(),
+            agent: None,
         }
     }
 

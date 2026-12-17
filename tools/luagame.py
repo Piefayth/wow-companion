@@ -29,6 +29,7 @@ from pathlib import Path
 
 import game  # noqa: E402 (Blizzard's UI source, found from a worktree too; and the tools' packages)
 from lupa import lua51
+import work_budget
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -333,7 +334,7 @@ end })
 def runtime(**kw):
     kw.setdefault("unpack_returned_tuples", True)
     kw.setdefault("encoding", "lua_bytes")
-    lua = lua51.LuaRuntime(**kw)
+    lua = work_budget.runtime(lua51, **kw)
     lua.execute(CLIENT)
     lua.execute(KEPT)
     g = lua.globals()
@@ -346,13 +347,13 @@ def runtime(**kw):
     return lua
 
 
+SAVED = "function WC.Saved(_, name) _G[name] = _G[name] or {} end"
 ADDONS = Path(ROOT, "crates/wowsim-core/src/addons.lua").read_text(encoding="utf8")
 
 
 def addon_loader(lua, specs, files, event):
     """Install the native simulator's addon API and return its batch planner."""
     return lua.execute(ADDONS, lua.table_from(specs, recursive=True), files, event, name="@addons.lua")
-
 
 ENCODING = Path(ROOT, "crates/wowsim-core/src/cbor.lua").read_text(encoding="utf8") + r"""
 ENCODING_MS = 0
@@ -397,14 +398,21 @@ SAVE_LITERAL = function(v) local out = {} literal(v, out) return table.concat(ou
 """
 
 
-# The game's debugstack(start, top, bottom), as it prints a stack (measured 2026-12-06 from agent code:
+# The game's debugstack([thread,] start, top, bottom) (a thread's stack from its level 0), as it prints a stack (measured 2026-12-06 from agent code:
 # "[=code]:6: in function 'inner'", "[C]: in function 'pcall'", "[tail call]: ?"): a line a level from
 # the caller's `start`, a chunk by its name, the first `top` and last `bottom` lines.
 DEBUGSTACK = r"""
-function debugstack(start, top, bottom)
-	local lines, level = {}, (start or 1) + 1
+function debugstack(co, start, top, bottom)
+	local level
+	if type(co) == "thread" then
+		level = start or 0
+	else
+		co, start, top, bottom, level = nil, co, start, top, (co or 1) + 1
+	end
+	local lines = {}
 	while true do
-		local info = debug.getinfo(level, "Sl")
+		local info
+		if co then info = debug.getinfo(co, level, "Sl") else info = debug.getinfo(level, "Sl") end
 		if not info then break end
 		if info.what == "C" then lines[#lines + 1] = "[C]: ?"
 		elseif info.what == "tail" then lines[#lines + 1] = "[tail call]: ?"
@@ -616,23 +624,24 @@ def _source_commit():
 
 
 def _kept(name, make):
-    """make()'s names, kept in target/luagame under what they were read from: Blizzard's UI source's
+    """make()'s names in sorted order (a dict of them: asked by membership, walked in one order in
+    every process), kept in target/luagame under what they were read from: Blizzard's UI source's
     commit, the signatures and this file (reading Blizzard's source cost each test's process a second,
     thirty processes a run). A source that is no clone is read every time."""
     import hashlib
     commit = _source_commit()
     if not commit:
-        return make()
+        return dict.fromkeys(sorted(make()))
     sig = hashlib.sha1(Path(__file__).read_bytes() + commit.encode())
     sig.update(Path(ROOT, "docs", "api-1.60.1-signatures.txt").read_bytes())
     path = os.path.join(ROOT, "target", "luagame", "%s-%s.txt" % (name, sig.hexdigest()))
     import guard
     with guard.produce(path) as stage:
         if stage is None:
-            return set(Path(path).read_text(encoding="utf-8").split())
-        names = make()
-        stage.write("\n".join(sorted(names)).encode())
-        return names
+            return dict.fromkeys(Path(path).read_text(encoding="utf-8").split())
+        names = sorted(make())
+        stage.write("\n".join(names).encode())
+        return dict.fromkeys(names)
 
 
 def widget():

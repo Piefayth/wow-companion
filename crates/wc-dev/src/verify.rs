@@ -47,6 +47,7 @@ pub struct Options {
 const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink_pack.py combined";
+const PROVE_RESTORE: &str = "test_input_latency.py --prove-restore";
 const BINARY: &str = "cargo build --locked --bin wow-companion --no-default-features";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test --no-default-features --workspace --locked --quiet";
@@ -65,14 +66,24 @@ const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
+/// The measured Lupa VM's library, built once for every Python check.
+const WORK_CLOCK: &str = crate::clock::BUILD;
+/// A consumer naming every Python check.
+const PYTHON: &str = "python";
 const PREPARE: &[(&str, &str)] = &[
+    (PYTHON, WORK_CLOCK),
     (LINT, DEV),
     (NAV, TRAVEL),
     (TRAVEL, BINARY),
+    (PROVE_RESTORE, BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
 ];
+
+fn consumes(consumer: &str, id: &str) -> bool {
+    consumer == id || (consumer == PYTHON && !id.starts_with("cargo ") && id != LINT)
+}
 
 fn prepare_edges() -> impl Iterator<Item = (&'static str, &'static str)> {
     PREPARE
@@ -95,7 +106,7 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
     while changed {
         changed = false;
         for &(id, prep) in &edges {
-            let wanted = checks.iter().any(|s| s == id)
+            let wanted = checks.iter().any(|s| consumes(id, s))
                 || cargo.contains(&id)
                 || needed_preps.contains(&id);
             if wanted && !needed_preps.contains(&prep) {
@@ -124,8 +135,9 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
 fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
     let registry = suites::registry(files)?;
     for (name, _) in prepare_edges() {
+        let suite = name.strip_suffix(" --prove-restore").unwrap_or(name);
         ensure!(
-            !name.ends_with(".py") || files.iter().any(|s| s == name),
+            !suite.ends_with(".py") || files.iter().any(|s| s == suite),
             "missing {name}"
         );
     }
@@ -136,13 +148,14 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     for name in requested {
         let key = name.strip_prefix("tools/").unwrap_or(name);
         ensure!(seen.insert(key.into()), "duplicate selection {key}");
-        if files.iter().any(|p| p == key) {
+        if key == PROVE_RESTORE || files.iter().any(|p| p == key) {
             selected.insert(key.into());
             continue;
         }
         area = true;
         if key == "all" {
             selected.extend(files.iter().cloned());
+            selected.insert(PROVE_RESTORE.into());
             continue;
         }
         let groups = match key {
@@ -213,6 +226,9 @@ fn plan_from_impact(
             selected.insert(id.clone());
         }
     }
+    if selected.contains("test_input_latency.py") {
+        selected.insert(PROVE_RESTORE.into());
+    }
     let mut excluded = Set::new();
     for (id, _) in suites::PRIVATE {
         if !private.contains(id) && selected.remove(id) {
@@ -257,10 +273,10 @@ impl Plan {
             }
             results.insert(name, one(name));
         }
-        for (name, prep) in prepare_edges() {
-            if matches!(results.get(prep), Some(State::Fail | State::Blocked))
-                && (self.checks.iter().any(|s| s == name) || self.cargo.contains(&name))
-            {
+        for name in self.checks.iter().map(String::as_str).chain(self.cargo.iter().copied()) {
+            if let Some((_, prep)) = prepare_edges().find(|&(consumer, prep)| {
+                consumes(consumer, name) && matches!(results.get(prep), Some(State::Fail | State::Blocked))
+            }) {
                 println!("blocked {name} by {prep}");
                 results.insert(name, State::Blocked);
             }
@@ -361,12 +377,16 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Comman
         cmd.arg(format!(
             "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
         ));
-        if name == TRAVEL {
-            let (script, mode) = TRAVEL.split_once(' ').unwrap();
-            cmd.arg(Path::new("tools").join(script)).arg(mode);
-        } else {
-            cmd.arg(Path::new("tools").join(name)).args(suites::seeds(name));
+        let (script, extra) = match name {
+            TRAVEL => TRAVEL.split_once(' ').unwrap(),
+            PROVE_RESTORE => PROVE_RESTORE.split_once(' ').unwrap(),
+            _ => (name, ""),
+        };
+        cmd.arg(Path::new("tools").join(script));
+        if !extra.is_empty() {
+            cmd.arg(extra);
         }
+        cmd.args(suites::seeds(name));
         cmd
     };
     cmd.env_clear().envs(env);
@@ -378,7 +398,7 @@ pub(crate) fn passed(stats: &Stats) -> bool {
 }
 
 fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result<State> {
-    let recorded = name.ends_with(".py");
+    let recorded = name.ends_with(".py") || name == PROVE_RESTORE;
     let cache = recorded && !opts.no_cache;
     let path = cache_path(name, python);
     if cache && !opts.strict {

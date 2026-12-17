@@ -5,13 +5,12 @@ local C = HarvestChecklist
 local R, Src = C.Game, C.Sources
 local K = C.Checkpoint or {}
 C.Checkpoint = K
-K.FORMAT = 20
+K.FORMAT = 21
 K.BUDGET = 4 * 1024 * 1024
 -- High-cardinality directories packed into deterministic integer-keyed shards so
 -- SavedVariables never approaches Lua 5.1's 262,143 constant ceiling.
 K.SHARDS = {
 	["places.guids"] = 256,
-	["places.lives"] = 512,
 	["places.stretches"] = 128,
 }
 function K.ShardOf(name, key)
@@ -102,10 +101,12 @@ function K.Encode(name,key,value,seq,line,pause)
 	local body = seq..":"..line..":"..data
 	return Src.Digest(body,Src.Digest(name..":"..key..":"),pause)..":"..body,bytes
 end
-function K.Decode(name,key,blob,pause)
-	local digest,body = blob:match("^(%d+):(.+)$")
-	assert(tonumber(digest)==Src.Digest(body,Src.Digest(name..":"..key..":"),pause),"damaged "..name.." block")
-	local seq,line,data = body:match("^(%d+):(%d+):(.+)$")
+-- A caller that knows these exact bytes are intact at this address skips the hash.
+-- The body is hashed in its parts, the same sum as Encode's, without copying it whole.
+function K.Decode(name,key,blob,pause,intact)
+	local digest,seq,line,data = blob:match("^(%d+):(%d+):(%d+):(.+)$")
+	assert(intact or tonumber(digest)==Src.Digest(data,Src.Digest(seq..":"..line..":",Src.Digest(name..":"..key..":")),pause),
+		"damaged "..name.." block")
 	local value,bytes = R.Unpack(data)
 	assert(value~=nil,"missing "..name.." block")
 	return value,bytes,tonumber(seq),tonumber(line)
@@ -117,17 +118,61 @@ local function copy(v)
 	for k,x in pairs(v) do out[k] = copy(x) end
 	return out
 end
-local function equal(a,b)
+-- A value as the journal left it, for the writer to compare and write while play goes on: the copy
+-- a live edit froze (access), else one made now over the writer's frames. A live edit during that copy
+-- freezes its own copy first, which wins: the copy stops before it reads the edited table again.
+local function copied(v,pause,change)
+	if type(v)~="table" then return v,true end
+	pause()
+	if change.frozen~=nil then return nil,false end
+	local out = {}
+	for k,x in pairs(v) do
+		local c,ok = copied(x,pause,change)
+		if not ok then return nil,false end
+		out[k] = c
+	end
+	return out,true
+end
+local function settled(change,current,pause)
+	if change.frozen~=nil then return change.frozen end
+	local out,ok = copied(current,pause,change)
+	if not ok then return change.frozen end
+	change.frozen = out
+	return out
+end
+-- (the writer's pause at every table: a page of a creature's lives is thousands of them; both sides
+-- are settled, so nothing changes them meanwhile)
+local function equal(a,b,pause)
 	if a==b then return true end
 	if type(a)~="table" or type(b)~="table" then return false end
-	for k,v in pairs(a) do if not equal(v,b[k]) then return false end end
+	pause()
+	for k,v in pairs(a) do if not equal(v,b[k],pause) then return false end end
 	for k in pairs(b) do if a[k]==nil then return false end end
 	return true
 end
 
 -- The byte budget counts uncompressed CBOR. Entries retained by an active
 -- consumer keep their identity via weak references after leaving the LRU.
-local POPPED = {}
+-- Kept on K: a second run of this file (dev-load) meets buckets the first marked.
+K.popped = K.popped or {}
+local POPPED = K.popped
+-- Each of a bucket's count entries is charged an equal part of its bytes.
+local function entryBytes(bytes,count)
+	return math.max(1,math.floor(bytes/math.max(1,count)))
+end
+-- By directory and key, the exact bytes hashed or written there this session:
+-- a block is hashed at most once, however often the cache drops and decodes it
+-- again. Owned here, not by the directory, so directories an earlier run of
+-- this file built (dev-load) are verified by the same rule.
+local intact = setmetatable({},{__mode="k"})
+local function verified(d)
+	local v = intact[d]
+	if not v then
+		v = {}
+		intact[d] = v
+	end
+	return v
+end
 local function unlink(c,n)
 	if n.prev then n.prev.next=n.next else c.first=n.next end
 	if n.next then n.next.prev=n.prev else c.last=n.prev end
@@ -152,42 +197,61 @@ local function retain(d,key,value,bytes)
 	c.last,d.cache[key],c.bytes = n,n,c.bytes+n.bytes
 	trim(c)
 end
-local function retainShard(d,b,bucket,bytes)
+local function retainShard(d,b,bucket,bytes,per)
 	local c = d.tx
 	local n = d.shardCache[b]
-	if n then unlink(c,n) else n={dir=d,key=b,value=bucket,bytes=bytes,shard=true} end
+	if n then unlink(c,n) else n={dir=d,key=b,value=bucket,bytes=bytes,per=per,shard=true} end
 	n.prev = c.last
 	if c.last then c.last.next=n else c.first=n end
 	c.last,d.shardCache[b],c.bytes = n,n,c.bytes+n.bytes
 	trim(c)
+end
+-- A damaged or misplaced block rejects the whole transaction.
+-- When pause is supplied (the yielding checkpoint writer), decode inside a coroutine
+-- so Digest can yield across frames without crossing a Lua 5.1 pcall C-call boundary.
+local function decodeBlock(d,key,pause,limit)
+	local tx,blob,known = d.tx,d.blocks[key],verified(d)
+	local ok,value,bytes,seq,line
+	if pause then
+		local co = coroutine.create(K.Decode)
+		ok,value,bytes,seq,line = coroutine.resume(co,d.name,key,blob,pause,known[key]==blob)
+		while ok and coroutine.status(co)~="dead" do
+			coroutine.yield()
+			ok,value,bytes,seq,line = coroutine.resume(co)
+		end
+	else
+		ok,value,bytes,seq,line = pcall(K.Decode,d.name,key,blob,nil,known[key]==blob)
+	end
+	if not ok or d.shards and type(value)~="table" or not seq or seq>(limit or tx.cut) or not line or line<1 then
+		tx.rejected = true
+		tx.reject(d.name)
+		return
+	end
+	known[key] = blob
+	return value,bytes
 end
 local function decodeShard(d,b,force)
 	if not force then
 		local n = d.shardCache[b]
 		if n then
 			if n~=d.tx.last then retainShard(d,b,n.value) end
-			return n.value
+			return n.value,n.per
 		end
 	else
 		local old = d.shardCache[b]
 		if old then unlink(d.tx,old) end
 	end
-	local blob = d.blocks[b]
-	if not blob or d.tx.rejected then return end
-	local ok,bucket,bytes,seq,line = pcall(K.Decode,d.name,b,blob)
-	if not ok or type(bucket)~="table" or not seq or seq>d.tx.cut or not line or line<1 then
-		d.tx.rejected = true
-		d.tx.reject(d.name)
-		return
-	end
+	if not d.blocks[b] or d.tx.rejected then return end
+	local bucket,bytes = decodeBlock(d,b)
+	if not bucket then return end
 	local count = 0
 	for k in pairs(bucket) do
 		count = count+1
 		if d.values[k]~=nil or d.cache[k]~=nil or d.weak[k]~=nil then bucket[k] = POPPED end
 	end
-	d.shardBytes[b],d.shardCount[b] = bytes,count
-	retainShard(d,b,bucket,bytes)
-	return bucket
+	local per = entryBytes(bytes,count)
+	retainShard(d,b,bucket,bytes,per)
+	return bucket,per
 end
 
 -- A traversal owns an immutable directory and a fixed prefix of the
@@ -247,11 +311,35 @@ function K.Has(t,key)
 	return rawget(t,key)~=nil or d and d.blocks and (d.blocks[key]~=nil or d.values[key]~=nil)
 end
 -- Yield between reads in scheduled models. Lua 5.1 cannot yield inside __index or a for-loop iterator.
-local readers = setmetatable({},{__mode="k"})
+K.readers = K.readers or setmetatable({},{__mode="k"})
+local readers = K.readers
 function K.Slice(pause) readers[coroutine.running()]=pause end
 function K.Pace()
 	local pause=readers[coroutine.running()]
 	if pause then pause() end
+end
+-- t[key] is named by another block (an index) and lacks: the checkpoint is damaged, rejected whole
+function K.Missing(t,key)
+	local d = getmetatable(t)
+	if d and d.tx and not d.tx.rejected then
+		d.tx.rejected = true
+		d.tx.reject(d.name)
+	end
+end
+-- t[key], a block not yet read decoded with pause, else the running reader's (K.Slice): a large block's
+-- hash spreads over frames, which a read through __index cannot (a metamethod cannot yield). Call it
+-- only where the caller may pause: never in an iterator, a metamethod or under pcall
+function K.Fetch(t,key,pause)
+	local d = getmetatable(t)
+	pause = pause or readers[coroutine.running()]
+	if pause and d and d.blocks and not d.shards and d.values[key]==nil and not d.cache[key]
+		and d.weak[key]==nil and d.blocks[key] and not d.tx.rejected then
+		local v,bytes = decodeBlock(d,key,pause)
+		if v==nil then return end
+		if type(v)=="table" then d.weak[key],d.tx.sizes[v] = v,bytes end
+		retain(d,key,v,bytes)
+	end
+	return t[key]
 end
 function K.Each(t)
 	local keys = K.Keys(t)
@@ -298,8 +386,7 @@ end
 local function directory(tx,name,blocks,count)
 	local shards = K.SHARDS[name]
 	local d = {tx=tx,name=name,shards=shards,blocks=blocks or {},count=count or 0,dirty={},values={},pins={},
-		cache={},shardCache={},shardBytes={},shardCount={},added={},live={},
-		weak=setmetatable({},{__mode="v"})}
+		cache={},shardCache={},added={},live={},weak=setmetatable({},{__mode="v"})}
 	tx.dirs[name] = d
 	function d.__index(_,key)
 		local v = d.values[key]
@@ -311,18 +398,17 @@ local function directory(tx,name,blocks,count)
 			elseif shards then
 				local b = K.ShardOf(name,key)
 				if d.blocks[b] then
-					local bucket = decodeShard(d,b,false)
+					local bucket,per = decodeShard(d,b,false)
 					if bucket then
 						v = bucket[key]
 						if v==POPPED then
-							bucket = decodeShard(d,b,true)
+							bucket,per = decodeShard(d,b,true)
 							v = bucket and bucket[key]
 						end
 						if v~=nil and v~=POPPED then
 							bucket[key] = POPPED
-							local ebytes = math.max(1,math.floor((d.shardBytes[b] or 64)/math.max(1,d.shardCount[b] or 1)))
-							if type(v)=="table" then d.weak[key],tx.sizes[v] = v,ebytes end
-							retain(d,key,v,ebytes)
+							if type(v)=="table" then d.weak[key],tx.sizes[v] = v,per end
+							retain(d,key,v,per)
 						else
 							v = nil
 						end
@@ -330,13 +416,9 @@ local function directory(tx,name,blocks,count)
 				end
 			elseif d.blocks[key] then
 				if tx.rejected then return end
-				local ok,bytes,seq,line
-				ok,v,bytes,seq,line = pcall(K.Decode,name,key,d.blocks[key])
-				if not ok or not seq or seq>tx.cut or not line or line<1 then
-					tx.rejected = true
-					tx.reject(name)
-					return
-				end
+				local bytes
+				v,bytes = decodeBlock(d,key)
+				if v==nil then return end
 				if type(v)=="table" then d.weak[key],tx.sizes[v] = v,bytes end
 				retain(d,key,v,bytes)
 			end
@@ -386,11 +468,13 @@ function K.Freeze(tx,source,cut,install,scope)
 	return function(pause,stats)
 		local out = {format=K.FORMAT,build=R.Build(),install=install,generation=head.generation,
 			cut=cut,root=head.root,blocks={}}
+		local priorCut = tx.cut
 		tx.cut = cut
 		stats.done = 0
 		for name,d in pairs(dirs) do
+			if tx.rejected then return end
 			local old,new = d.blocks,d.blocks
-			local count = d.count
+			local count,known = d.count,verified(d)
 			if d.shards then
 				local byShard,order = {},{}
 				for key,change in pairs(d.dirty) do
@@ -406,14 +490,18 @@ function K.Freeze(tx,source,cut,install,scope)
 				table.sort(order)
 				for _,b in ipairs(order) do
 					pause()
+					if tx.rejected then return end
 					local prior,pbytes = {},0
-					if old[b] then prior,pbytes=K.Decode(name,b,old[b],pause) end
+					if old[b] then
+						prior,pbytes = decodeBlock(d,b,pause,priorCut)
+						if not prior then return end
+					end
 					local changed,maxSeq,maxLine = false,0,1
 					local list = byShard[b]
 					for _,entry in ipairs(list) do
 						local key,change = entry.key,entry.change
-						local val = change.frozen~=nil and change.frozen or d.values[key]
-						if not equal(val,prior[key]) then
+						local val = settled(change,d.values[key],pause)
+						if not equal(val,prior[key],pause) then
 							prior[key] = val
 							changed = true
 						end
@@ -434,6 +522,7 @@ function K.Freeze(tx,source,cut,install,scope)
 						end
 						if next(prior)~=nil then
 							new[b],bytes = K.Encode(name,b,prior,maxSeq,maxLine,pause)
+							known[b] = new[b]
 							if not old[b] then count=count+1 end
 						else
 							if old[b] then count=count-1 end
@@ -443,19 +532,22 @@ function K.Freeze(tx,source,cut,install,scope)
 						local cached = d.shardCache[b]
 						if cached then unlink(tx,cached) end
 					end
-					local per = math.max(1,math.floor((bytes or 64)/math.max(1,#list)))
+					local entries = 0
+					for _ in pairs(prior) do entries = entries+1 end
+					local per = entryBytes(bytes,entries)
 					for _,entry in ipairs(list) do entry.change.bytes = per end
 				end
 			else
 				for key,change in pairs(d.dirty) do
 					pause()
-					local function value()
-						if change.frozen~=nil then return change.frozen end
-						return d.values[key]
-					end
+					if tx.rejected then return end
 					local prior,bytes
-					if old[key] then prior,bytes=K.Decode(name,key,old[key],pause) end
-					if not equal(value(),prior) then
+					if old[key] then
+						prior,bytes = decodeBlock(d,key,pause,priorCut)
+						if prior==nil then return end
+					end
+					local val = settled(change,d.values[key],pause)
+					if not equal(val,prior,pause) then
 						if new==old then
 							new = {}
 							local n = 0
@@ -464,7 +556,8 @@ function K.Freeze(tx,source,cut,install,scope)
 								if n%256==0 then pause() end
 							end
 						end
-						new[key],bytes = K.Encode(name,key,value(),change.seq,change.line,pause)
+						new[key],bytes = K.Encode(name,key,val,change.seq,change.line,pause)
+						known[key] = new[key]
 						if not old[key] then count=count+1 end
 						stats.blocks = stats.blocks+1
 					end

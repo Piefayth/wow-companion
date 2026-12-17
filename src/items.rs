@@ -8,6 +8,7 @@ mod casc;
 mod dbd;
 mod gamedata;
 mod probe;
+mod spells;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -53,12 +54,16 @@ const ALLOWED_NON_ITEM_TABLES: &[&str] = &[
     "Spell",
     "SpellAuraOptions",
     "SpellCategories",
+    "SpellAuraRestrictions",
+    "SpellCastingRequirements",
     "SpellCategory",
     "SpellCooldowns",
     "SpellEffect",
+    "SpellEquippedItems",
     "SpellMisc",
     "SpellName",
     "SpellReagents",
+    "SpellShapeshift",
     "Talent",
     "TalentTab",
     "TaxiNodes",
@@ -160,77 +165,65 @@ impl<'de> Deserialize<'de> for OrderedStats {
     }
 }
 
-/// Enum.BonusStatIndex -> readable label.
+/// Enum.BonusStatIndex -> readable label: every value of the client's enum
+/// (ItemConstantsDocumentation.lua), named from its enum name where no label of ours was set.
+const BONUS_STATS: [(i64, &str); 130] = [
+    (0, "Mana"), (1, "Health"), (2, "Endurance"), (3, "Agility"), (4, "Strength"), (5, "Intellect"),
+    (6, "Spirit"), (7, "Stamina"), (8, "Energy"), (9, "Rage"), (10, "Focus"),
+    (11, "Weapon Skill Rating"), (12, "Defense"), (13, "Dodge"), (14, "Parry"), (15, "Block"),
+    (16, "Melee Hit"), (17, "Ranged Hit"), (18, "Spell Hit"), (19, "Melee Crit"),
+    (20, "Ranged Crit"), (21, "Spell Crit"), (22, "Corruption"), (23, "Corruption Resistance"),
+    (26, "Crit Taken Ranged Rating Obsolete"), (27, "Crit Taken Spell Rating Obsolete"),
+    (28, "Haste Melee Rating Obsolete"), (29, "Haste Ranged Rating Obsolete"),
+    (30, "Haste Spell Rating Obsolete"), (31, "Hit"), (32, "Crit"),
+    (33, "Hit Taken Rating Obsolete"), (34, "Crit Taken Rating Obsolete"), (35, "Resilience"),
+    (36, "Haste"), (37, "Expertise"), (38, "Attack Power"), (39, "Ranged Attack Power"),
+    (40, "Versatility"), (41, "Healing Power"), (42, "Spell Damage"), (43, "Mana per 5 sec"),
+    (44, "Armor Penetration"), (45, "Spell Power"), (46, "Health per 5 sec"),
+    (47, "Spell Penetration"), (48, "Block Value"), (49, "Mastery"), (50, "Bonus Armor"),
+    (51, "Fire Resistance"), (52, "Frost Resistance"), (53, "Holy Resistance"),
+    (54, "Shadow Resistance"), (55, "Nature Resistance"), (56, "Arcane Resistance"),
+    (57, "PvPPower"), (61, "Combat Rating Speed"), (62, "Combat Rating Lifesteal"),
+    (63, "Combat Rating Avoidance"), (64, "Combat Rating Sturdiness"),
+    (71, "Agility Or Strength Or Intellect"), (72, "Agility Or Strength"),
+    (73, "Agility Or Intellect"), (74, "Strength Or Intellect"), (75, "Profession Inspiration"),
+    (76, "Profession Resourcefulness"), (77, "Profession Finesse"), (78, "Profession Deftness"),
+    (79, "Profession Perception"), (80, "Profession Crafting Speed"), (81, "Profession Multicraft"),
+    (82, "Profession Ingenuity"), (83, "Physical Damage"), (84, "Holy Damage"), (85, "Fire Damage"),
+    (86, "Nature Damage"), (87, "Frost Damage"), (88, "Shadow Damage"), (89, "Arcane Damage"),
+    (90, "Two-Handed Axes Skill"), (91, "Two-Handed Maces Skill"), (92, "Two-Handed Swords Skill"),
+    (93, "Axes Skill"), (94, "Bows Skill"), (95, "Crossbows Skill"), (96, "Daggers Skill"),
+    (97, "Dual Wield Skill"), (98, "Fist Weapons Skill"), (99, "Guns Skill"), (100, "Maces Skill"),
+    (101, "Polearms Skill"), (102, "Staves Skill"), (103, "Swords Skill"), (104, "Thrown Skill"),
+    (105, "Wands Skill"), (106, "Alchemy Skill"), (107, "Blacksmithing Skill"),
+    (108, "Enchanting Skill"), (109, "Engineering Skill"), (110, "Jewelcrafting Skill"),
+    (111, "Leatherworking Skill"), (112, "Herbalism Skill"), (113, "Mining Skill"),
+    (114, "Skinning Skill"), (115, "Cooking Skill"), (116, "First Aid Skill"),
+    (117, "Fishing Skill"), (118, "Tailoring Skill"), (119, "Fire Penetration"),
+    (120, "Nature Penetration"), (121, "Frost Penetration"), (122, "Shadow Penetration"),
+    (123, "Arcane Penetration"), (124, "All Resistances"), (125, "Attack Power vs Humanoid"),
+    (126, "Attack Power vs Elemental"), (127, "Attack Power vs Demon"),
+    (128, "Attack Power vs Undead"), (129, "Attack Power vs Dragonkin"),
+    (130, "Attack Power vs Giant"), (131, "Attack Power vs Beast"),
+    (132, "Attack Power vs Mechanical"), (133, "Spell Damage vs Humanoid"),
+    (134, "Spell Damage vs Elemental"), (135, "Spell Damage vs Demon"),
+    (136, "Spell Damage vs Undead"), (137, "Spell Damage vs Dragonkin"),
+    (138, "Spell Damage vs Giant"), (139, "Spell Damage vs Beast"),
+    (140, "Spell Damage vs Mechanical"),
+];
+
 fn bonus_stat_label(stat_id: i64) -> String {
-    let known = match stat_id {
-        0 => "Mana",
-        1 => "Health",
-        3 => "Agility",
-        4 => "Strength",
-        5 => "Intellect",
-        6 => "Spirit",
-        7 => "Stamina",
-        12 => "Defense",
-        13 => "Dodge",
-        14 => "Parry",
-        15 => "Block",
-        16 => "Melee Hit",
-        17 => "Ranged Hit",
-        18 => "Spell Hit",
-        19 => "Melee Crit",
-        20 => "Ranged Crit",
-        21 => "Spell Crit",
-        31 => "Hit",
-        32 => "Crit",
-        35 => "Resilience",
-        36 => "Haste",
-        37 => "Expertise",
-        38 => "Attack Power",
-        39 => "Ranged Attack Power",
-        40 => "Versatility",
-        41 => "Healing Power",
-        42 => "Spell Damage",
-        43 => "Mana per 5 sec",
-        44 => "Armor Penetration",
-        45 => "Spell Power",
-        46 => "Health per 5 sec",
-        47 => "Spell Penetration",
-        48 => "Block Value",
-        49 => "Mastery",
-        50 => "Bonus Armor",
-        51 => "Fire Resistance",
-        52 => "Frost Resistance",
-        53 => "Holy Resistance",
-        54 => "Shadow Resistance",
-        55 => "Nature Resistance",
-        56 => "Arcane Resistance",
-        83 => "Physical Damage",
-        84 => "Holy Damage",
-        85 => "Fire Damage",
-        86 => "Nature Damage",
-        87 => "Frost Damage",
-        88 => "Shadow Damage",
-        89 => "Arcane Damage",
-        90 => "Two-Handed Axes Skill",
-        91 => "Two-Handed Maces Skill",
-        92 => "Two-Handed Swords Skill",
-        93 => "Axes Skill",
-        94 => "Bows Skill",
-        95 => "Crossbows Skill",
-        96 => "Daggers Skill",
-        97 => "Dual Wield Skill",
-        98 => "Fist Weapons Skill",
-        99 => "Guns Skill",
-        100 => "Maces Skill",
-        101 => "Polearms Skill",
-        102 => "Staves Skill",
-        103 => "Swords Skill",
-        104 => "Thrown Skill",
-        105 => "Wands Skill",
-        124 => "All Resistances",
-        _ => return format!("Stat {stat_id}"),
-    };
-    known.to_owned()
+    BONUS_STATS.iter().find(|&&(id, _)| id == stat_id).map_or_else(|| format!("Stat {stat_id}"), |&(_, label)| label.to_owned())
+}
+
+/// Every stat label the reader gives.
+pub(crate) fn stat_labels() -> impl Iterator<Item = &'static str> {
+    BONUS_STATS.iter().map(|&(_, label)| label)
+}
+
+/// The stat label `name` names, ignoring case.
+pub(crate) fn stat_label(name: &str) -> Option<&'static str> {
+    stat_labels().find(|label| label.eq_ignore_ascii_case(name.trim()))
 }
 
 fn is_resistance_stat(stat_id: i64) -> bool {
@@ -551,6 +544,10 @@ pub(crate) struct Census {
     pub(crate) effects_by_item: HashMap<u32, Vec<ItemEffectInfo>>,
     pub(crate) spell_names: HashMap<u32, String>,
     by_name: HashMap<String, Vec<u32>>,
+    /// Derived from the census's build's spell tables at first use.
+    spells: std::sync::OnceLock<Result<spells::SpellFacts, String>>,
+    /// Derived from this census at first use.
+    gear: std::sync::OnceLock<Result<Arc<GearCatalog>, String>>,
 }
 
 impl Census {
@@ -613,7 +610,16 @@ impl Census {
             effects_by_item,
             spell_names: p.spell_names,
             by_name,
+            spells: Default::default(),
+            gear: Default::default(),
         }
+    }
+
+    fn spell_facts(&self) -> Result<&spells::SpellFacts, &str> {
+        self.spells
+            .get_or_init(|| spells::load(&self.source.client).map_err(|e| format!("spell tables of {}: {e}", self.source.client)))
+            .as_ref()
+            .map_err(String::as_str)
     }
 
     pub(crate) fn get(&self, id: u32) -> Option<&Item> {
@@ -693,13 +699,29 @@ impl Census {
 
     pub(crate) fn stats(&self, id: u32) -> Option<ItemStats> {
         let it = self.get(id)?;
-        Some(compute_stats(
+        let mut st = compute_stats(
             it,
             self.tables.as_ref(),
             &self.source,
             self.item_effects(id),
             |sid| self.item_set(sid),
-        ))
+        );
+        if st.effects.iter().any(|e| e.trigger == 1) {
+            match self.spell_facts() {
+                Ok(facts) => {
+                    let ItemStats { effects, stats, .. } = &mut st;
+                    effects.retain(|e| match facts.equip.get(&e.spell_id).filter(|_| e.trigger == 1) {
+                        Some(gives) => {
+                            gives.iter().for_each(|(k, v)| stats.add(k, v));
+                            false
+                        }
+                        None => true,
+                    });
+                }
+                Err(why) => st.limits.push(format!("equip spells unread ({why}): their bonuses stay effects, unseen by stat filters")),
+            }
+        }
+        Some(st)
     }
 
     pub(crate) fn provenance(&self, ids: &[u32]) -> String {
@@ -2278,19 +2300,26 @@ fn lookup_text_with(
     lines.join("\n")
 }
 
-/// Format item lookup output (for `item_info` MCP tool and `wow-companion items`).
-pub(crate) fn lookup_text(queries: &[String]) -> io::Result<String> {
-    static AVAIL: Mutex<Option<(FileStamp, HashMap<u32, BTreeMap<String, String>>, String)>> = Mutex::new(None);
-    let census = load()?;
+/// Availability.lua's evidence by item (`observed:ah`, `defined:quest`...) and the batch it was
+/// baked in, read again when the file changes.
+pub(crate) type Availability = (HashMap<u32, BTreeMap<String, String>>, String);
+
+pub(crate) fn availability() -> io::Result<Arc<Availability>> {
+    static AVAIL: Mutex<Option<(FileStamp, Arc<Availability>)>> = Mutex::new(None);
     let path = gamedata::availability_path();
     let stamp = file_stamp_hashed(Some(&path));
     let mut guard = AVAIL.lock().unwrap();
-    if guard.as_ref().is_none_or(|(s, _, _)| s != &stamp) {
-        let (rows, at) = gamedata::read_availability_file(&path)?;
-        *guard = Some((stamp, rows, at));
+    if guard.as_ref().is_none_or(|(s, _)| s != &stamp) {
+        *guard = Some((stamp, Arc::new(gamedata::read_availability_file(&path)?)));
     }
-    let (_, avail_rows, avail_at) = guard.as_ref().unwrap();
-    Ok(lookup_text_with(&census, queries, avail_rows, avail_at))
+    Ok(guard.as_ref().unwrap().1.clone())
+}
+
+/// Format item lookup output (for `item_info` MCP tool and `wow-companion items`).
+pub(crate) fn lookup_text(queries: &[String]) -> io::Result<String> {
+    let census = load()?;
+    let avail = availability()?;
+    Ok(lookup_text_with(&census, queries, &avail.0, &avail.1))
 }
 
 fn resolve_one(census: &Census, token: &str) -> io::Result<u32> {
@@ -2416,7 +2445,7 @@ pub(crate) fn compare_text(current_tokens: &[String], proposed_tokens: &[String]
     Ok(lines.join("\n"))
 }
 
-// --- Direct facts API for `src/mcp/market_gear.rs` (zero subprocess, zero JSON seam) ---------
+// --- Direct facts API for `src/mcp/gear.rs` (zero subprocess, zero JSON seam) ----------------
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct GearFact {
@@ -2462,24 +2491,29 @@ pub(crate) struct GearEffectFact {
     pub(crate) cooldown_ms: i64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub(crate) struct GearCatalog {
     pub(crate) source: String,
     pub(crate) items: BTreeMap<u32, GearFact>,
+    /// (item class, subclass) -> the `ChrClasses` bitmask that may use it, -1 every class;
+    /// a subclass absent has no proficiency any class learns.
+    pub(crate) proficiency: HashMap<(i64, i64), i64>,
+    /// The professions' skill lines (the client's `Profession` table).
+    pub(crate) profession_lines: BTreeSet<u32>,
 }
 
-pub(crate) fn load_gear_facts(scan_ids: &[u32], equipped_ids: &[u32]) -> io::Result<GearCatalog> {
+/// Every weapon and armor item the census holds with an inventory type, built once per census.
+pub(crate) fn load_gear_facts() -> io::Result<Arc<GearCatalog>> {
     let census = load()?;
-    let equipped: BTreeSet<u32> = equipped_ids.iter().copied().collect();
-    let mut wanted = equipped.clone();
-    wanted.extend(scan_ids.iter().copied());
+    census.gear.get_or_init(|| gear_catalog(&census)).clone().map_err(io::Error::other)
+}
 
+fn gear_catalog(census: &Census) -> Result<Arc<GearCatalog>, String> {
+    let facts = census.spell_facts()?;
+    let (proficiency, profession_lines) = (facts.proficiency.clone(), facts.profession_lines.clone());
     let mut items = BTreeMap::new();
-    for id in wanted {
-        let Some(it) = census.get(id) else { continue };
-        if !equipped.contains(&id)
-            && (it.inventory.unwrap_or(0) == 0 || !matches!(it.cls, Some(2 | 4)))
-        {
+    for (&id, it) in &census.rows {
+        if it.inventory.unwrap_or(0) == 0 || !matches!(it.cls, Some(2 | 4)) {
             continue;
         }
         let st = census.stats(id);
@@ -2541,10 +2575,7 @@ pub(crate) fn load_gear_facts(scan_ids: &[u32], equipped_ids: &[u32]) -> io::Res
         );
     }
 
-    Ok(GearCatalog {
-        source: census.source.head(),
-        items,
-    })
+    Ok(Arc::new(GearCatalog { source: census.source.head(), items, proficiency, profession_lines }))
 }
 
 // --- Pack (`addon/WowCompanion_Items/Data.lua`) ----------------------------------------------
@@ -2979,14 +3010,24 @@ Display_lang
             x_effect_csv: file_stamp_meta(None),
             spell_name_csv: file_stamp_meta(None),
         };
+        let equip = |item: u32, spell: u32| RawItemEffect {
+            item_id: Some(item),
+            row: BTreeMap::from([("TriggerType".into(), "1".into()), ("SpellID".into(), spell.to_string())]),
+        };
         let census = Census::from_persisted(PersistedCensus {
             key: dummy_key,
             rows,
             tables: Some(tbls),
             source: src,
-            raw_effects: Vec::new(),
-            spell_names: HashMap::from([(14056, "Attack Power 50".into())]),
+            raw_effects: vec![equip(101, 1306158), equip(101, 1306632)],
+            spell_names: HashMap::from([(14056, "Attack Power 50".into()), (1306158, "Moonwoven".into()), (1306632, "Fallen Grove Walker".into())]),
         });
+        // Moonwoven applies its auras unconditioned: stats. Fallen Grove Walker needs an area: an effect.
+        let moonwoven = OrderedStats(vec![("Healing Power".into(), 22), ("Spell Damage".into(), 7)]);
+        let _ = census.spells.set(Ok(spells::SpellFacts { equip: HashMap::from([(1306158, moonwoven)]), ..Default::default() }));
+        let charge = census.stats(101).unwrap();
+        assert_eq!(charge.stats.to_btree().get("Healing Power"), Some(&22));
+        assert_eq!(charge.effects.iter().map(|e| e.spell_id).collect::<Vec<_>>(), [1306632]);
         let s1 = census.stats(100).unwrap();
         let s2 = census.stats(103).unwrap();
         assert_eq!(s1.armor, Some(104));

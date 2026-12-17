@@ -4,6 +4,7 @@ local Compendium = WowCompanionCompendium
 local C, S, Row = HarvestChecklist, WC.Style, WC.Row
 local P, List, Fmt = C.BookPlaces, C.BookListModel, C.BookFormat
 local keyOf, ART = Fmt.keyOf, Fmt.ART
+local ceil, floor, max, min = math.ceil, math.floor, math.max, math.min
 local Rows = WC.Kept("WowCompanionCompendium/BookList")
 Compendium.BookList = Rows
 local host = Rows.host
@@ -33,7 +34,7 @@ Rows.tileMin = TILE.min
 -- Home's original 38% preview (240 to 360 wide) gives way to the grid
 -- when fewer than three tiles fit. Each well needs its two panel pads.
 function Rows.homeSplit(w)
-	local rows = w - S.SEAM - 2 * WELL_PAD - math.floor(math.max(240, math.min(360, w * 0.38)))
+	local rows = w - S.SEAM - 2 * WELL_PAD - floor(max(240, min(360, w * 0.38)))
 	if rows < 2 * WELL_PAD + 3 * TILE.min + 2 * TILE.gap then return w end
 	return rows
 end
@@ -162,14 +163,14 @@ local function makeHead(i)
 	return f
 end
 -- the view's height and the farthest the scroll goes (of the rows laid: those asking lay past it first)
-function Rows.viewH() return math.max(1, st.scroll:GetHeight() or 1) end
-function Rows.most() return math.max(0, st.total - Rows.viewH()) end
+function Rows.viewH() return max(1, st.scroll:GetHeight() or 1) end
+function Rows.most() return max(0, st.total - Rows.viewH()) end
 
 -- While a result is pending, grow the pool one button per frame up to the most single-line rows
 -- the viewport can show at any scroll: paint takes every row touching it, a part one at each edge.
 function Rows.reserve()
 	local i = #st.rowPool + 1
-	if i <= math.floor(Rows.viewH() / ROW_H) + 2 then makeRow(i):Hide() end
+	if i <= floor(Rows.viewH() / ROW_H) + 2 then makeRow(i):Hide() end
 end
 
 -- the row button of stop i, while it is painted
@@ -318,7 +319,7 @@ local function measured(face, w, at, text)
 	local key = at .. text
 	local n = recall(Rows.textMeasures, key)
 	if not n then
-		n = math.ceil(Rows.gauge(face, text, w))
+		n = ceil(Rows.gauge(face, text, w))
 		keep(Rows.textMeasures, key, n)
 	end
 	return n
@@ -342,7 +343,7 @@ local function longestWord(name, at)
 	if most then return most end
 	most = 0
 	for word in (name or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gmatch("%S+") do
-		most = math.max(most, measured("row", 0, at, word))
+		most = max(most, measured("row", 0, at, word))
 	end
 	keep(Rows.textMeasures, key, most)
 	return most
@@ -356,10 +357,10 @@ local function metric(it, face, w, value)
 	local size = Rows.measureText(face, value, w)
 	if it.distance or it.where then
 		for _, text in ipairs(distances) do
-			size = math.max(size, Rows.measureText(face, List.led(it, text), w))
+			size = max(size, Rows.measureText(face, List.led(it, text), w))
 		end
 	elseif it.rightSample then
-		size = math.max(size, Rows.measureText(face, it.rightSample, w))
+		size = max(size, Rows.measureText(face, it.rightSample, w))
 	end
 	return size
 end
@@ -382,10 +383,10 @@ local function measureRow(it, s, W)
 		local h = lay.nameH + 2 * WELL_PAD
 		if lay.numsBelow then h = h + UNDER + lay.capH end
 		if lay.underH > 0 then h = h + UNDER + lay.underH end
-		return math.max(ROW_H, math.ceil(h))
+		return max(ROW_H, ceil(h))
 	end
 	local fact = it.kind == "fact"
-	local room = math.max(1, W - Rows.rowLead(it) - Rows.rowTail(it))
+	local room = max(1, W - Rows.rowLead(it) - Rows.rowTail(it))
 	local name, right = it.name or "", it.right or ""
 	local hasValue = right ~= "" or it.rightSample
 	local face = fact and (right ~= "" or it.quiet) and "caption" or "row"
@@ -400,7 +401,7 @@ local function measureRow(it, s, W)
 	s.two = Rows.measureText(face, name, 0) + width + 1 > room
 	if not s.two then return base end
 	local lines = hasValue and metric(it, value, room, right) + UNDER or 0
-	return math.max(base, Rows.measureText(face, name, room) + lines + 2 * (fact and S.FACT.air or WELL_PAD))
+	return max(base, Rows.measureText(face, name, room) + lines + 2 * (fact and S.FACT.air or WELL_PAD))
 end
 -- A changed record can repaint directly while its measured height holds.
 function Rows.replace(i, spec)
@@ -453,10 +454,11 @@ local function layCols(items, W)
 			end
 			for j, v in ipairs(it.cols) do
 				local width = j == it.where and metric(it, "caption", 0, v) or measured("caption", 0, capAt, v)
-				g.w[j] = math.max(g.w[j] or 0, width)
+				if width > (g.w[j] or 0) then g.w[j] = width end
 			end
 			c.groups[c.j] = g
-			g.floor = math.max(g.floor, longestWord(it.name, rowAt))
+			local lw = longestWord(it.name, rowAt)
+			if lw > g.floor then g.floor = lw end
 		end
 	end
 	function c.to(i)
@@ -484,7 +486,7 @@ function Rows.colRows(it, g, W)
 	end
 	local under = it.under or g.mode > 1 and g.under and it.cols[g.under] or ""
 	local beside = g.mode == 3 and 0 or colsWidth(w)
-	local nameRoom = math.max(1, room - beside)
+	local nameRoom = max(1, room - beside)
 	local lay = { texts = texts, w = w, nameRoom = nameRoom, numsBelow = g.mode == 3, under = under, capH = Rows.measureText("caption", "0", room) }
 	lay.nameH = Rows.measureText("row", it.name or "", nameRoom)
 	lay.underH = under ~= "" and metric(it, "caption", lay.numsBelow and room or nameRoom, under) or 0
@@ -500,19 +502,19 @@ local function headSize(it, s, W, base)
 		local g = s.group
 		right = colsWidth(g.w)
 		if g.mode > 1 and g.under then right = right - g.w[g.under] - COL_GAP end
-		right = math.max(0, right - COL_GAP)
+		right = max(0, right - COL_GAP)
 	end
-	local wide = math.max(1, W - 2 * WELL_PAD)
+	local wide = max(1, W - 2 * WELL_PAD)
 	local title = Rows.measureText(face, text, 0)
-	s.headWidth = math.min(wide, title)
-	local valueRoom = math.max(1, W - WELL_PAD - TAIL)
-	s.valueWidth = math.min(right, valueRoom)
+	s.headWidth = min(wide, title)
+	local valueRoom = max(1, W - WELL_PAD - TAIL)
+	s.valueWidth = min(right, valueRoom)
 	s.headLift = right > 0 and 2 * WELL_PAD + title > W - TAIL - right
 		and S.CLEAR + Rows.measureText("caption", s.group and "0" or it.right, valueRoom) or 0
 	local gap = right > 0 and TAIL + right + WELL_PAD or 0
 	s.vine = not it.note and title + 2 * WELL_PAD + 2 * S.VINE_CAP + gap <= W
 	local high = Rows.measureText(face, text, wide)
-	return base + s.headLift + math.max(0, high - Rows.measureText(face, "0", wide))
+	return base + s.headLift + max(0, high - Rows.measureText(face, "0", wide))
 end
 -- a frame's column font strings (f.colFs) set to texts at the widths w, right-aligned from the rows'
 -- values' edge, each on y below the frame's top (or above its bottom); the leftmost's, or nil
@@ -583,7 +585,7 @@ local function paintBlock(h, it, s)
 		return fs
 	end
 	local most = 1
-	for _, n in ipairs(it.bars) do most = math.max(most, n) end
+	for _, n in ipairs(it.bars) do most = max(most, n) end
 	local x0, x1, base, tall = HEAD_H / 2, W - HEAD_H / 2, s.h - BLOCK_GAP - 2 * S.SIZE.caption, PLOT
 	local wide = (x1 - x0) / #it.bars
 	for i, n in ipairs(it.bars) do
@@ -593,7 +595,7 @@ local function paintBlock(h, it, s)
 			k.bars[i] = bar
 		end
 		local l, r = x0 + (i - 1) * wide + 3, x0 + i * wide - 3
-		local high = math.floor(tall * n / most + 0.5)
+		local high = floor(tall * n / most + 0.5)
 		bar.foot:SetColorTexture(S.BRONZE[1] * 0.45, S.BRONZE[2] * 0.45, S.BRONZE[3] * 0.45, 1)
 		bar.foot:ClearAllPoints()
 		bar.foot:SetPoint("TOPLEFT", h, "TOPLEFT", l, -(base - 3))
@@ -602,7 +604,7 @@ local function paintBlock(h, it, s)
 		bar.body:SetColorTexture(S.BRONZE[1] * 0.7, S.BRONZE[2] * 0.7, S.BRONZE[3] * 0.7, 1)
 		bar.body:ClearAllPoints()
 		bar.body:SetPoint("BOTTOMLEFT", h, "TOPLEFT", l, -base)
-		bar.body:SetSize(r - l, math.max(1, high))
+		bar.body:SetSize(r - l, max(1, high))
 		bar.body:SetShown(high > 0)
 		bar.top:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.8)
 		bar.top:ClearAllPoints()
@@ -840,7 +842,7 @@ function Rows.paint()
 	-- the first slot that may reach the window (slots are in order of their top)
 	local a, z = 1, #slots
 	while a < z do
-		local m = math.floor((a + z) / 2)
+		local m = floor((a + z) / 2)
 		if slots[m].top + slots[m].h < lo then a = m + 1 else z = m end
 	end
 	local nr, nh = 0, 0
@@ -875,8 +877,9 @@ end
 
 -- the scroll set (kept within the list) and the rows painted for it
 function Rows.setScroll(v)
-	Rows.layTo((v or 0) + Rows.viewH() + 1)
-	v = math.min(Rows.most(), math.max(0, v or 0))
+	local h = Rows.viewH()
+	Rows.layTo((v or 0) + h + 1)
+	v = min(max(0, st.total - h), max(0, v or 0))
 	if v == st.vscroll and next(st.painted) then return end
 	st.vscroll = v
 	Rows.paint()
@@ -1032,7 +1035,7 @@ local function layout(items, reader)
 	-- the grid's edges are the containers' and the field's (it stood 6 inside them), its tiles sharing
 	-- the whole width (whole-unit tiles left what was over at the right: Home's list stood further from
 	-- its right edge than its left, the player, 2026-12-10)
-	local perLine = math.max(1, math.min(TILE.most, math.floor((W + TILE.gap) / (TILE.min + TILE.gap))))
+	local perLine = max(1, min(TILE.most, floor((W + TILE.gap) / (TILE.min + TILE.gap))))
 	return { items = items, W = W, i = 0, y = 0, line = 0, tileCol = 0, tileLine = 0, perLine = perLine,
 		tileW = (W - (perLine - 1) * TILE.gap) / perLine, here = top().place.id, fonts = fonts(),
 		combat = WC.InCombat(), cols = layCols(items, W), stops = {}, slots = {},
@@ -1041,8 +1044,8 @@ end
 -- Prepare a private layout. A newer query or page can discard it at
 -- any yield without affecting the current cursor, slots or buttons.
 function Rows.stage(specs,pace,reader)
-	local items = Row.Slots(specs,pace)
 	if not (st.content and host and host.isPageVisible()) then return end
+	local items = Row.Slots(specs,pace)
 	local L = layout(items, reader or C.BookStore.reader())
 	local hi = Rows.viewH()+1
 	layOn(function() return L.y>hi and L.tileCol==0 end,L,pace)
@@ -1057,7 +1060,7 @@ function Rows.layRows(specs)
 	useLay(L)
 	if specs or st.lastSpecs then Rows.kept[specs or st.lastSpecs] = L end
 	Rows.layTo(st.vscroll + Rows.viewH() + 1)
-	st.vscroll = math.min(st.vscroll, Rows.most())
+	st.vscroll = min(st.vscroll, Rows.most())
 	Rows.paint()
 end
 
@@ -1077,7 +1080,7 @@ function Rows.show(specs, ent)
 			st.items = k.items
 			useLay(k)
 			Rows.layTo(st.vscroll + Rows.viewH() + 1)
-			st.vscroll = math.min(st.vscroll, Rows.most())
+			st.vscroll = min(st.vscroll, Rows.most())
 			Rows.paint()
 		end
 	else
@@ -1086,9 +1089,9 @@ function Rows.show(specs, ent)
 	-- Restore the same record in either mode. A new mouse list starts unselected.
 	local mouse = WC.Mouse()
 	st.sel = 0
-	if ent.cursor or not mouse then Rows.layStop(math.max(1, ent.row or 1)) end
+	if ent.cursor or not mouse then Rows.layStop(max(1, ent.row or 1)) end
 	if (ent.cursor or not mouse) and #st.stops > 0 and ent.row ~= 0 then
-		local want = math.max(1, math.min(ent.row or 1, #st.stops))
+		local want = max(1, min(ent.row or 1, #st.stops))
 		if ent.cursor then
 			-- (its thing where it stood, else among the stops laid, else laid on to it)
 			local at = Rows.ident(want) == ent.cursor and want or nil
@@ -1177,6 +1180,7 @@ end
 
 local function bindScroll()
 	st.scroll:SetScript("OnMouseWheel", function(_, delta)
+		WC.Input()
 		Rows.setScroll(st.vscroll - delta * ROW_H)
 	end)
 end
@@ -1207,7 +1211,7 @@ function Rows.layout(left, wellPad, bottomReserve, shift)
 	st.scroll:ClearAllPoints()
 	st.scroll:SetPoint("TOPLEFT", wellPad, -wellPad)
 	st.scroll:SetPoint("BOTTOMRIGHT", shift, "BOTTOMLEFT", left - wellPad, wellPad + bottomReserve)
-	st.content:SetWidth(math.max(1, left - 2 * wellPad))
+	st.content:SetWidth(max(1, left - 2 * wellPad))
 end
 function Rows.clear(items)
 	st.items = items
@@ -1286,12 +1290,12 @@ function Rows.move(dx, dy)
 				i = i + dy
 			end
 		end
-		Rows.layTo(st.vscroll + Rows.viewH() + math.min(ROW_H, Rows.viewH()) + 1)
-		local at = math.max(0, math.min(Rows.most(), st.vscroll + dy * math.min(ROW_H, Rows.viewH())))
+		Rows.layTo(st.vscroll + Rows.viewH() + min(ROW_H, Rows.viewH()) + 1)
+		local at = max(0, min(Rows.most(), st.vscroll + dy * min(ROW_H, Rows.viewH())))
 		-- If both actions fit together, one press reveals the next without skipping any text.
 		-- Across a longer passage, read toward it one row at a time.
 		if best and (visibleSlot(best, st.vscroll) or (visibleSlot(cur, st.vscroll)
-			and math.max(cur.top + cur.h, best.top + best.h) - math.min(cur.top, best.top) <= Rows.viewH())) then
+			and max(cur.top + cur.h, best.top + best.h) - min(cur.top, best.top) <= Rows.viewH())) then
 			return Rows.choose(best.stop)
 		end
 		if at ~= st.vscroll then

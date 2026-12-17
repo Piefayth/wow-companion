@@ -715,12 +715,18 @@ WC.MailPlaces = { inbox = { id = "inbox", title = "Inbox", summary = function() 
 WC.Trade = {
 	Fresh = function(id, seconds)
 		if LOOK and LOOK.id == id then return LOOK end
+		if NOLOOKS and ANSWERED and ANSWERED[id] then return ANSWERED[id] end
 		if not NOLOOKS and not seconds then return { id = id, rows = {} } end
 	end,
 	Look = function(id, done, key)
 		LOOKING = key and WC.Trade.As(key) or id
 		ASKED_LOOKS[#ASKED_LOOKS + 1] = LOOKING
-		LOOK_ANSWER = function() LOOKING, LOOK_ANSWER = nil, nil done() end
+		-- an answered look is fresh, as the read model keeps it (ANSWERED: reset with NOLOOKS)
+		LOOK_ANSWER = function()
+			if NOLOOKS and ANSWERED then ANSWERED[LOOKING] = { id = LOOKING, rows = {} } end
+			LOOKING, LOOK_ANSWER = nil, nil
+			done()
+		end
 	end,
 	PostLook = function(id, done)
 		if not OPEN then return false end
@@ -1074,8 +1080,8 @@ LISTINGS = { { auction = 900, id = 26, status = "active" } }
 GONE = { [800] = "cancelled", [803] = "expired", [804] = "unlisted" }
 WC = {
 	Saved = function(_, name) _G[name] = _G[name] or {} end,
-	Module = function()
-		local m = { Event = function(_, ev, fn) HEARS[ev] = fn end, On = function(_, msg, fn) HEARS[msg] = fn end }
+	Module = function(name)
+		local m = { name = name, Event = function(_, ev, fn) HEARS[ev] = fn end, On = function(_, msg, fn) HEARS[msg] = fn end }
 		MODULES[#MODULES + 1] = m
 		return m
 	end,

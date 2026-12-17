@@ -188,7 +188,7 @@ impl Spec {
             .into();
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 #[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Backdrop {
     pub bg: Option<String>,
@@ -198,7 +198,7 @@ pub struct Backdrop {
     pub color: Color,
     pub border: Color,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 #[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Paint {
     pub layer: usize,
@@ -233,6 +233,7 @@ pub struct Style {
     pub level: Option<i32>,
     pub strata: Option<usize>,
 }
+#[derive(Clone)]
 pub struct Widget {
     pub(crate) children: Vec<NodeId>,
     pub(crate) style: Style,
@@ -263,13 +264,15 @@ impl Widget {
         self.solved
     }
 }
+#[derive(Clone)]
 pub struct Map {
     pub name: String,
     pub kind: u32,
     pub parent: u32,
-    pub bounds: Option<(i32, [f64; 4])>,
+    /// instance, then left, right, bottom, top: UiMapAssignment's region, float columns as the client holds them
+    pub bounds: Option<(i32, [f32; 4])>,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct World {
     pub maps: std::collections::BTreeMap<u32, Map>,
     pub position: (u32, f64, f64),
@@ -294,7 +297,34 @@ impl std::ops::Index<NodeId> for Tree {
         &self.nodes[id]
     }
 }
+#[derive(Clone)]
+pub struct TreeSnapshot {
+    nodes: SlotMap<NodeId, Widget>,
+    root: NodeId,
+    epoch: u64,
+    complete: u64,
+    world: World,
+    pixel_ratio: f32,
+}
 impl Tree {
+    pub fn snapshot(&self) -> TreeSnapshot {
+        TreeSnapshot {
+            nodes: self.nodes.clone(),
+            root: self.root,
+            epoch: self.epoch,
+            complete: self.complete,
+            world: self.world.clone(),
+            pixel_ratio: self.pixel_ratio,
+        }
+    }
+    pub fn restore(&mut self, snap: &TreeSnapshot) {
+        self.nodes = snap.nodes.clone();
+        self.root = snap.root;
+        self.epoch = snap.epoch;
+        self.complete = snap.complete;
+        self.world = snap.world.clone();
+        self.pixel_ratio = snap.pixel_ratio;
+    }
     pub fn new(width: u32, height: u32, fonts: Fonts) -> Self {
         let mut t = Self {
             nodes: SlotMap::with_key(),

@@ -101,6 +101,11 @@ function Navigate(screen,arg)
     ShowUIPanel(window())
 end
 local start
+-- The Problems list is kept through reloads (Board.lua), so a save brings the past's: they are not this session's.
+function SavesLoaded()
+    local saved=WowCompanionDB and WowCompanionDB.problems
+    start=saved and saved[1]
+end
 function Diagnostics(clear)
     local problems={}
     local all=WC and WC.Problems() or {}

@@ -871,7 +871,7 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
         let dir = wow_companion_settings::made_dir().unwrap();
         fs::write(dir.join("settings.toml"), "agent_cli_r1 = \"codex\"\nagent_model_r1 = \"gpt-6.2-astra\"\nagent_effort_r1 = \"medium\"").unwrap();
         use crate::{ledger, jobs::Sender, conversation::Conversation};
-        let session = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default() };
+        let session = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default(), agent: None };
         let outlet = ledger::Outlet { retire: |_,_,_| {}, changed: || {}, post: |_,_| {}, numbered: |_, _| {} };
         ledger::open(&session, true, &[], &Default::default(), outlet).unwrap();
         for (round, request) in [(1, "first request"), (2, "second request")] {

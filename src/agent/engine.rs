@@ -893,7 +893,7 @@ if (resume < 0) {
 
     fn open_pickups() {
         use crate::{ledger, runs};
-        let ui = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default() };
+        let ui = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default(), agent: None };
         let outlet = ledger::Outlet { retire: |_,_,_| {}, changed: || {}, post: |_,_| {}, numbered: |_, _| {} };
         let left: Vec<_> = runs::left().iter().filter_map(runs::Run::request).collect();
         let (errors, _) = ledger::open(&ui, true, &left, &Default::default(), outlet).unwrap();
@@ -1009,9 +1009,9 @@ if (resume < 0) {
             .unwrap()
             .len();
         for (name, caps) in [
-            ("claude", [(22828, 81646), (4175, 62993), (24042, 82860)]),
-            ("codex", [(23026, 89728), (4373, 71075), (24240, 90942)]),
-            ("agy", [(23054, 81872), (4401, 63219), (24268, 83086)]),
+            ("claude", [(22828, 81788), (4175, 63201), (24042, 83002)]),
+            ("codex", [(23026, 89870), (4373, 71283), (24240, 91084)]),
+            ("agy", [(23054, 82014), (4401, 63427), (24268, 83228)]),
         ] {
             for (mode, (prompt_cap, total_cap)) in
                 ["normal", "thinking", "dev-load"].into_iter().zip(caps)
@@ -1120,7 +1120,7 @@ if (resume < 0) {
                         reply_bytes,
                         if name == "codex" { 25661 } else { 17777 },
                     ),
-                    ("tools", tools_bytes, 41041),
+                    ("tools", tools_bytes, 41254),
                     ("total", total_bytes, total_cap),
                 ] {
                     assert!(

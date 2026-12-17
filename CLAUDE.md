@@ -106,7 +106,7 @@ The PC side:
 - `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
 - `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
 - `src/voice_events.rs`: the clip worker pairs releases and results in order and submits gathered speech
-- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/market_gear.rs` lists slot-matched auction gear beside equipped items. `src/mcp/python.rs` maps typed player requests to guarded scripts.
+- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/gear.rs` finds usable gear by what it is, beside equipped items, with prices and sources. `src/mcp/python.rs` maps typed player requests to guarded scripts.
 - `src/compendium.rs` reads the bundled records and searches their names in process
 - `src/items.rs` owns Forever item facts (DB2 tables, CASC WDC5, DBCache hotfixes, ItemProbe, Availability.lua, `wow-companion items`)
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
@@ -144,7 +144,7 @@ The PC side:
 - `src/tray.rs`: the watcher's tray icon and menu
 - `src/auctions.rs`: `tools/auctions.py tick` every 5 minutes from the watcher, game open or not
 - `src/combatlog.rs`: `tools/combatlog.py read` every 5 minutes while the game runs
-- `src/market.rs`: keeps Market's scans
+- `src/market.rs`: keeps Market's scans and reads a house's newest scan (Market's or Blizzard's snapshot)
 - `src/harvest.rs` copies closed journal chunks off the save. Opt-in sharing uploads unsent chunks for the selected install.
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
@@ -219,8 +219,9 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   What install wrote is its ledger, which is what uninstall removes. The Simple Controller
   suite, Buffs and Fonts are installed by hand and never ship with the companion: what of ours
   uses them takes them as optional integrations (OptionalDeps). With the agents off (the setup
-  window's agent "Off", `agent = "off"`) install leaves out every addon that requires the
-  Agent: a dictation install is Core, Link and every addon of the group that does not require it.
+  window's agent "Off", `agent = "off"`) install leaves out the Agent and every addon that
+  requires it; in the game, no Agent (it calls Link's `WC.Conversations.Serve` at load) means
+  every talk press is dictation.
 - **Nothing class- or player-specific ships** (no default wheels, buffs or layouts): it is made
   per character on request or read from the game.
 - **Module separation** (the player's rule: "keep module separation clean, no cyclic
@@ -305,6 +306,8 @@ Whisper. Use the GPU's compute capability without the decimal point. Libclang is
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
 worktree's): the companion's files are the nearest folder holding its exe (`wow_companion_settings::home`).
 Build from the checkout root with `./crates/wc-dev/bootstrap.ps1`.
+A wc-dev older than any source Cargo built it from refuses every verdict (impact, lint, verify,
+coverage) until rebuilt; run, queue and cargo stay available (`crates/wc-dev/src/fresh.rs`).
 The bootstrap uses rustc and the same Windows Job Object limits as the runner.
 Here `wc-dev` means `./crates/wc-dev/target/release/wc-dev.exe`. Run `wc-dev lint` for all lint checks. Individual commands are `wc-dev luacheck [file]`
 (Lua 5.1 syntax and compiler limits, including player addons and modules), `wc-dev luaglobals --notes`,
@@ -551,10 +554,9 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
 - **Verification** uses `src/channel_harness.rs` and `tools/test_channel_replay.py`
   to replay publications, clears, rings, reads and decisions through Link.
   Keep the companion and addons on the same protocol. Takeover rejects nonempty
-  Mail without the publication header or ahead of the journal. For the first
-  upgrade follow **Update** in README.md. Stop after a clean game exit, remove
-  the old Mail.lua and set 0 bells, then install. Refresh Start with Windows
-  if the folder changed. Start the watcher and then launch WoW.
+  Mail without the publication header or ahead of the journal; v0.6.4's records
+  (unversioned) are migrated at takeover, its Mail, bells and restart request
+  cleared (`inbox::open`). To upgrade follow **Update** in README.md.
 - **SavedVariables** supply character, bars, chords, macros, spellbook, reach, steps
   run, addon errors and channel counts. A pending `look` resumes after the requested reload.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up

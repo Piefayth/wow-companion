@@ -1,6 +1,10 @@
-"""The reload and second-run checks use the walking addons' real TOCs."""
+"""The reload and second-run checks use the walking addons' real TOCs and verify Walk.lua preserves maps and saved terrain.
+The repo reload's figures are the same from another folder in another process."""
+import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -165,11 +169,19 @@ def main():
 
     addon, file = "WowCompanion_Travel", "Walk.lua"
     source = (root / addon / file).read_text(encoding="utf-8")
+    lua.execute(luagame.SAVED)
     pack = "WowCompanion_Walk0"
+    check_ground = None
 
     def load_pack(name):
+        nonlocal check_ground
         if name == addon:
             lua.execute(source, name="@" + addon + "/" + file)
+            check_ground = lua.execute("""
+                local ground, map = WowCompanionGroundDB, {}
+                ground[0] = map
+                return function() assert(WowCompanionGroundDB == ground and ground[0] == map) end
+            """)
         elif name == pack:
             lua.execute((root / pack / "Map.lua").read_text(encoding="utf-8"))
         else:
@@ -187,7 +199,8 @@ def main():
             (Path(scratch) / file).write_text(text, encoding="utf-8")
             assert load_all.again(lua, addons, load, lambda dt: None, [addon + "/" + file], snapshot) == expected
             assert lua.eval('C_AddOns.IsAddOnLoaded("WowCompanion_Walk0")') == (True, True)
-    print("Walk.lua preserves the populated map. Its scratch regression was detected.")
+            check_ground()
+    print("Walk.lua preserves the populated map and saved terrain. Its scratch regression was detected.")
 
     fixture = load_all.blizzard_globals(), sorted(luagame.known()), sorted(luagame.widget())
     metrics = work_budget.compare_to_base("load_all", load_all.repo_work, fixture=fixture)
@@ -195,7 +208,28 @@ def main():
                 "load WowCompanion_Window/Window.lua", "PLAYER_ENTERING_WORLD"):
         assert metrics[key] > 0, key
     print("Repo reload", len(metrics), "metrics")
+    checkout_paths(metrics)
+
+
+def checkout_paths(metrics):
+    """The head's tree copied to another folder and reloaded in a process with other string hashes."""
+    import guard
+    addon = work_budget.extract(work_budget.working_tree())
+    seed = "2" if os.environ.get("PYTHONHASHSEED") == "1" else "1"
+    with tempfile.TemporaryDirectory(dir=work_budget.CACHE, prefix="another checkout ") as tmp:
+        other = shutil.copytree(addon, Path(tmp) / "addon", copy_function=shutil.copyfile)
+        out = Path(tmp) / "metrics.json"
+        subprocess.run([*guard.child(), __file__, "--reload", str(other), str(out)],
+                       env=dict(os.environ, PYTHONHASHSEED=seed), check=True, stdout=subprocess.DEVNULL)
+        elsewhere = json.loads(out.read_text(encoding="utf-8"))
+    here = json.loads(json.dumps(metrics))
+    differ = sorted(k for k in here.keys() | elsewhere.keys() if here.get(k) != elsewhere.get(k))
+    assert not differ, [(k, here.get(k), elsewhere.get(k)) for k in differ]
+    print("The repo reload's", len(here), "figures are the same from another folder and process")
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--reload"]:
+        Path(sys.argv[3]).write_text(json.dumps(load_all.repo_work(sys.argv[2])), encoding="utf-8")
+    else:
+        main()

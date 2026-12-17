@@ -321,12 +321,11 @@ reads = WC.ReadModel.New({
 	plainName = function(id) return (C_Item.GetItemInfo(id)) end,
 	loaded = loaded,
 	fail = function(err) geterrorhandler()(err) end,
-	-- the bids list is the character's own at a house: kept by both
 	bids = function(h)
-		local db = WowCompanionMarketDB
+		local db, who = WowCompanionMarketDB, me()
 		db.bidLists = db.bidLists or {}
-		db.bidLists[me()] = db.bidLists[me()] or {}
-		local mine = db.bidLists[me()]
+		db.bidLists[who] = db.bidLists[who] or {}
+		local mine = db.bidLists[who]
 		mine[h] = mine[h] or {}
 		return mine[h]
 	end,

@@ -20,6 +20,7 @@ function WC.ScrollHost(parent, opts)
 	scroll:EnableMouseWheel(true)
 	local host = { scroll = scroll, content = content, barWell = rail }
 	scroll:SetScript("OnMouseWheel", function(self, delta)
+		WC.Input()
 		local most = math.max(0, content:GetHeight() - self:GetHeight())
 		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * (opts and opts.step or 36))))
 		host:Overflow()
@@ -109,27 +110,27 @@ local function macroSurface(tool, marker, viewport)
 			return m:IsVisible() and m.action and m.action.secure and (not m.action.confirm or m.action.confirmed) and not m.action.disabled and m.page == tool:Top()
 				and WC.Mouse() and not WC.InCombat() and not InCombatLockdown()
 		end
+		local armed, downButton, release
 		function b:Disarm()
-			self.down, self.downButton = nil, nil
-			if self.release then self.release() self.release = nil end
+			local down, done = armed, release
+			armed, downButton, release = nil, nil, nil
+			if done then done() end
+			return down
 		end
-		b:HookScript("OnMouseDown", function(self, button)
-			self.down = valid() and marker.action
-			self.downButton = button
-			local press = self.down and self.down.press
-			if button == "LeftButton" and press and press.reserve then self.release = press.reserve() end
+		b:HookScript("OnMouseDown", function(_, button)
+			armed, downButton = valid() and marker.action, button
+			local press = armed and armed.press
+			if button == "LeftButton" and press and press.reserve then release = press.reserve() end
 		end)
 		b:HookScript("OnLeave", b.Disarm)
 		b:HookScript("OnHide", b.Disarm)
 		b:SetScript("PreClick", function(self, button)
-			-- the terms read again as the release comes: a verb whose terms changed is laid anew and
-			-- disarmed by RowPressSurface
+			-- Redrawing disarms the surface if the terms changed during the press.
 			if WC.Mouse() and not InCombatLockdown() then tool:Draw() end
 			self:Position()
-			local down = self.downButton == button and self.down
 			if InCombatLockdown() then return end
 			self:SetAttribute("macrotext1", nil)
-			if down and self:IsVisible() and valid() and S.Same(down, marker.action) then
+			if downButton == button and armed and self:IsVisible() and valid() and S.Same(armed, marker.action) then
 				if button == "RightButton" and marker.entry then return tool:VerbMenu(marker.entry, marker) end
 				if button ~= "LeftButton" then return end
 				local action = marker.action
@@ -188,7 +189,7 @@ end
 function WC.RowAction(it, press, of)
 	local a = S.Terms(it, press, of)
 	a.press = press
-	a.disabled = WC.Row.Cant(it) or press.wait and "Waiting" or not press.reserve and press.ready and not press.ready() and "Waiting for the auction house"
+	a.disabled = WC.Row.Cant(it) or press.wait and "Waiting"
 	a.secure = press.secure or press.hold or press.macro
 	a.run = press.fn and function() press.fn(it) end
 	return a
@@ -200,10 +201,10 @@ function WC.RowPressSurface(tool, marker, action, viewport, owner)
 	local page, old = tool:Top(), marker.action
 	local same = marker.page == page and marker.owner == owner
 	if not (same and S.Same(old, action)) then
+		local armed = marker.surface and marker.surface:Disarm()
 		marker.changed = same and old and action and old.label == action.label
-			and (marker.down or marker.surface and marker.surface.down) or nil
+			and (marker.down or armed) or nil
 		marker.down = nil
-		if marker.surface then marker.surface:Disarm() end
 	end
 	marker.page, marker.owner, marker.action = page, owner, action
 	if action and action.secure and (not action.confirm or action.confirmed) and not action.disabled then

@@ -133,7 +133,7 @@ class StandaloneWindowTests(unittest.TestCase):
 
         self._assert_clean(sim)
 
-    def test_compendium_counter_errands_without_agent_or_link(self) -> None:
+    def test_compendium_and_counter_without_agent_or_link(self) -> None:
         sim = WoWSim(
             addons=[
                 "WowCompanion",
@@ -143,7 +143,6 @@ class StandaloneWindowTests(unittest.TestCase):
                 "WowCompanion_Market",
                 "WowCompanion_Bags",
                 "WowCompanion_Counter",
-                "WowCompanion_Errands",
                 "Harvest",
                 "Compendium_Professions",
                 "Harvest_Checklist",
@@ -161,12 +160,12 @@ class StandaloneWindowTests(unittest.TestCase):
             assert(win:IsShown())
             local names = {}
             for i, tab in ipairs(win.Tabs) do names[i] = tab.Text:GetText() end
-            assert(#names == 4, "Expected 4 tabs (no Chat), got " .. table.concat(names, ", "))
+            assert(#names == 3, "Expected 3 tabs (no Chat, no Errands: it goes with the Agent), got " .. table.concat(names, ", "))
             assert(names[#names] == "Settings", "Settings must always be last")
-            for _, tabName in ipairs({ "Compendium", "Counter", "Errands", "Settings" }) do
+            for _, tabName in ipairs({ "Compendium", "Counter", "Settings" }) do
                 assert(WC.Pages.ShowTab(tabName), "Failed to show tab " .. tabName)
             end
-            -- Verify Counter and Errands stand up cleanly and respond to L1/R1
+            -- Verify Counter stands up cleanly and the tabs respond to L1/R1
             GamepadMode.FrameControlsManager:SetFocus(win)
             local function clickBtn(name, down)
                 local b = assert(_G[name], "Missing button " .. name)

@@ -174,7 +174,7 @@ const COMMANDS: &[Command] = &[
     }),
     command("voice", "[options]", "hold the button and speak", |a| Some(Settings::read().and_then(|file| {
         voice::Roster::read(&file).publish();
-        voice::listen(&crate::run::with_settings(a, &file), || Ok(()), |event| {
+        voice::listen(&crate::run::with_settings(a, &file), |_| Ok(()), |event| {
             if let voice::Event::Log(text) = event { println!("{text}"); }
             Ok(())
         })

@@ -2,7 +2,8 @@
 //!
 //! - One companion: `run` holds a lock (crates/settings/src/platform.rs) that
 //!   dies with its process. A second `run` refuses to start. The copy `restart`
-//!   launches opens its microphone first, then waits for ownership on the main thread.
+//!   launches opens its microphone first (crates/voice `handover`), then waits for
+//!   ownership on the main thread.
 //! - Who: each companion is an `Instance` (pid and process start, so a reused
 //!   pid is another). The one that took the lock last is named in `companion.pid`.
 //! - The exit record owns whether a companion stopped unexpectedly: each clean

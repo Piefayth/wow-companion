@@ -7,16 +7,12 @@ pub(super) fn instrument(file: &str, code: &str) -> Result<String> {
         "WowCompanion_Window/WindowKeys.lua" => &[
             ("local BIND_SNIPPET = \"\"", "__wc.keys(KEYS) local BIND_SNIPPET = \"\""),
             (
-                "b:SetScript(\"OnClick\", fn)",
-                "b:SetScript(\"OnClick\", __wc.button(name, fn, built, focusedRoot, page))",
-            ),
-            (
                 "b, \"OnClick\", fn)",
-                "b, \"OnClick\", __wc.button(name, fn, built, focusedRoot, page))",
+                "b, \"OnClick\", __wc.button(name, fn, WC.WindowStore.Built, focusedRoot, page))",
             ),
             (
-                "K.pendingPress = nil\n\t\tlocal w = built()",
-                "K.pendingPress = nil __wc.key('WCWinCross', down, built, focusedRoot, page)\n\t\tlocal w = built()",
+                "K.pendingPress = nil\n\t\tlocal w = WC.WindowStore.Built()",
+                "K.pendingPress = nil __wc.key('WCWinCross', down, WC.WindowStore.Built, focusedRoot, page)\n\t\tlocal w = WC.WindowStore.Built()",
             ),
             (
                 "K.focusedRoot = root",
@@ -88,8 +84,8 @@ pub(super) fn instrument(file: &str, code: &str) -> Result<String> {
                 "marker.page, marker.owner, marker.action = page, owner, action __wc.verb(tool, action)",
             ),
             (
-                "self.down = valid() and marker.action",
-                "__wc.press(tool, marker, button) self.down = valid() and marker.action",
+                "armed, downButton = valid() and marker.action, button",
+                "__wc.press(tool, marker, button) armed, downButton = valid() and marker.action, button",
             ),
             ("self.pressed = true", "__wc.press(owner, self, button) self.pressed = true"),
             (

@@ -212,9 +212,10 @@ end
 -- The rows of the things in keys made again in place (a record or a place of each since the page
 -- was drawn): each row its words, icon and mark anew, the held order kept; the preview again when
 -- the cursor's thing is among them; on the Map its pins. false when the place shown cannot be made
--- so (a thing's rows came or went, or the place is drawn only whole): the caller draws the page.
+-- so (a thing's rows came or went, or the place is drawn only whole): the caller draws the page. A
+-- placeholder still waiting on its model has no rows to patch: the model's arrival draws the page.
 function UI.patch(keys)
-	if not next(keys) then return true end
+	if not next(keys) or UI.model and UI.model.pendingModel then return true end
 	local ent = nav:Top()
 	local place = ent.place
 	if place.kind == "chart" or place.set == "spells" then return true end
@@ -680,13 +681,14 @@ function Editor.done(keep)
 	Editor.target.set(keep and text or "")
 	if UI.page and UI.page:IsVisible() then draw() end
 end
-Editor.box:SetScript("OnTextChanged", function(self)
+Editor.box:SetScript("OnTextChanged", function(self, userInput)
+	if userInput then WC.Input() end
 	if not Editor.typing then return end
 	Editor.target.set(self:GetText())
 	draw()
 end)
-Editor.box:SetScript("OnEnterPressed", function() Editor.done(true) end)
-Editor.box:SetScript("OnEscapePressed", function() Editor.done(false) end)
+Editor.box:SetScript("OnEnterPressed", WC.InputHandler(function() Editor.done(true) end))
+Editor.box:SetScript("OnEscapePressed", WC.InputHandler(function() Editor.done(false) end))
 WC.KeptHook(UI, "findFocus", Editor.box, "OnEditFocusLost", function() Editor.done(true) end)
 -- the box lives while its row does: the row gone from the screen (the window closed, another tab
 -- or place, the row repainted as another thing) lets it go, the words kept; asked each frame the
@@ -1048,8 +1050,8 @@ function UI.bindPage(p)
 	if UI.reader then UI.reader.close() end
 	UI.reader = Store.mount(changed,Rows.stage,foreground)
 	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
-		-- its work queued in the background while it is shown (a job's error drops it from the queue)
 		Store.wake()
+		if UI.waiting or Map.pending() then Store.viewport() else Store.wakeViewport() end
 		setCircle()
 		Map.follow()
 		Map.drawArrow()

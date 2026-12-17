@@ -50,6 +50,7 @@ C_Item = {
 	IsItemDataCachedByID = function() return true end,
 	RequestLoadItemDataByID = function() end,
 	GetItemNameByID = function(id) local it = items[id] return it and it.name or nil end,
+	GetItemMaxStackSizeByID = function(id) local it = items[id] return it and it.stack end,
 	GetItemIconByID = function(id) local it = items[id] return it and it.icon or 134400 end,
 	GetItemQualityByID = function(id) local it = items[id] return it and it.quality or 1 end,
 	GetItemQualityColor = function(q)

@@ -1,6 +1,6 @@
 use super::{
-    BINARY, CLI, DEV, LINT, NAV, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL, WORKSPACE,
-    command, inputs, passed, plan, plan_from_impact,
+    BINARY, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
+    WORK_CLOCK, WORKSPACE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
 use anyhow::{Result, ensure};
@@ -42,6 +42,37 @@ fn coverage_is_never_scheduled() -> Result<()> {
 }
 
 #[test]
+fn prove_restore_selection_follows_impact() -> Result<()> {
+    let files = files();
+    let mut affected = crate::impact::Impact::default();
+    affected.files.insert("crates/wowsim-core/src/arena.rs".into());
+    affected.tests.insert("tools/test_input_latency.py".into());
+    let p = plan_from_impact(&affected, &files, &Set::new(), &[])?;
+    assert!(p.checks.contains(&PROVE_RESTORE.into()));
+    assert!(p.prepare.contains(&BINARY));
+
+    let mut unrelated = crate::impact::Impact::default();
+    unrelated.files.insert("tools/market.py".into());
+    unrelated.tests.insert("tools/test_market_price.py".into());
+    let p_off = plan_from_impact(&unrelated, &files, &Set::new(), &[])?;
+    assert!(!p_off.checks.contains(&PROVE_RESTORE.into()));
+
+    let p_dep = plan_from_impact(&unrelated, &files, &Set::new(), &ids("test_input_latency.py"))?;
+    assert!(p_dep.checks.contains(&PROVE_RESTORE.into()));
+    assert!(p_dep.prepare.contains(&BINARY));
+
+    let p_direct = plan(&[PROVE_RESTORE.into()], &files, &Set::new(), &[])?;
+    assert_eq!(p_direct.checks, [PROVE_RESTORE]);
+    assert_eq!(p_direct.prepare, [WORK_CLOCK, BINARY]);
+
+    let cmd = command(PROVE_RESTORE, Path::new("python"), false, &Environment::new());
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args.last().map(String::as_str), Some("--prove-restore"));
+    assert!(args[args.len() - 2].ends_with("test_input_latency.py"));
+    Ok(())
+}
+
+#[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
     assert_eq!(files.len(), 152);
@@ -68,9 +99,10 @@ fn inventory_and_ownership() -> Result<()> {
     let private = set("test_arrow_incidents.py");
     let full = plan(&ids("all"), &files, &Set::new(), &[])?;
     assert_eq!(full.excluded, private);
-    assert_eq!(full.prepare, [DEV, BINARY, TRAVEL]);
+    assert_eq!(full.prepare, [WORK_CLOCK, DEV, BINARY, TRAVEL]);
     assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
+    expected.push(PROVE_RESTORE.into());
     expected.sort();
     expected.push(LINT.into());
     assert_eq!(full.checks, expected);
@@ -92,8 +124,8 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.prepare,
             match area {
-                "nav" => vec![DEV, BINARY, TRAVEL],
-                _ => vec![DEV, BINARY],
+                "nav" => vec![WORK_CLOCK, DEV, BINARY, TRAVEL],
+                _ => vec![WORK_CLOCK, DEV, BINARY],
             },
             "{area}"
         );
@@ -107,8 +139,8 @@ fn inventory_and_ownership() -> Result<()> {
     }
     let p = plan(&ids("motion"), &files, &private, &ids("test_plan.py"))?;
     assert!(p.checks.contains(&"test_plan.py".into()));
-    assert_eq!(p.prepare, [DEV, BINARY]);
-    assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [BINARY]);
+    assert_eq!(p.prepare, [WORK_CLOCK, DEV, BINARY]);
+    assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [WORK_CLOCK, BINARY]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &private, &[])?;
         assert!(p.checks.contains(&"test_bags_full.py".into()));
@@ -212,6 +244,21 @@ fn commands_and_shared_preparation() -> Result<()> {
             assert_eq!(result[id], State::Blocked)
         }
     }
+    // Without the measured VM's library no Python check runs; Lint and Cargo still do.
+    let p = Plan {
+        prepare: vec![WORK_CLOCK],
+        checks: vec!["test_a.py".into(), PROVE_RESTORE.into(), LINT.into()],
+        cargo: vec![WORKSPACE],
+        excluded: Set::new(),
+    };
+    let calls = Mutex::new(Vec::new());
+    let result = p.schedule(2, |name| {
+        calls.lock().unwrap().push(name.to_owned());
+        if name == WORK_CLOCK { State::Fail } else { State::Ok }
+    })?;
+    assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, LINT, WORKSPACE]);
+    assert_eq!(result["test_a.py"], State::Blocked);
+    assert_eq!(result[PROVE_RESTORE], State::Blocked);
     Ok(())
 }
 

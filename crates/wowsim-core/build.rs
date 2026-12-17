@@ -39,6 +39,12 @@ fn main() {
     let out = env::var_os("OUT_DIR").unwrap();
     let out = Path::new(&out);
     let mut build = cc::Build::new();
+    build.cpp(true);
+    // MSVC: /EHs enables synchronous C++ exceptions without assuming extern "C"
+    // functions never throw (unlike /EHsc). GCC/Clang: -fexceptions.
+    build.flag_if_supported("/EHs");
+    build.flag_if_supported("-fexceptions");
+
     // Count executed basic blocks in the Lua standard libraries. Keep the VM
     // dispatch, allocator, collector and the counter callback outside the pass.
     let mut library = cc::Build::new();
@@ -46,9 +52,11 @@ fn main() {
     if msvc {
         library.archiver("llvm-lib");
     }
+    library.cpp(true);
     library.define("lua_pushcclosure", "wowsim_pushlibrary");
     library
-        .compiler(if msvc { "clang-cl" } else { "clang" })
+        .compiler(if msvc { "clang-cl" } else { "clang++" })
+        .flag(if msvc { "/EHs" } else { "-fexceptions" })
         .flag(if msvc {
             "/clang:-fsanitize-coverage=trace-pc,bb,no-prune"
         } else {
@@ -56,12 +64,18 @@ fn main() {
         });
     for entry in fs::read_dir(source).unwrap() {
         let entry = entry.unwrap();
-        let path = out.join(entry.file_name());
-        fs::copy(entry.path(), &path).unwrap();
-        if entry.file_name().to_string_lossy().ends_with("lib.c") {
-            library.file(path);
-        } else if path.extension().is_some_and(|s| s == "c") {
-            build.file(path);
+        let src_path = entry.path();
+        if src_path.extension().is_some_and(|s| s == "c") {
+            let dst = out.join(entry.file_name()).with_extension("cpp");
+            fs::copy(&src_path, &dst).unwrap();
+            if entry.file_name().to_string_lossy().ends_with("lib.c") {
+                library.file(dst);
+            } else {
+                build.file(dst);
+            }
+        } else {
+            let dst = out.join(entry.file_name());
+            fs::copy(&src_path, &dst).unwrap();
         }
     }
     let edit = |file: &str, old: &str, new: &str| {
@@ -70,6 +84,19 @@ fn main() {
         assert_eq!(code.matches(old).count(), 1, "{file}: {old}");
         fs::write(path, code.replace(old, new)).unwrap();
     };
+
+    // Compile Lua 5.1 as C++ so LUAI_THROW throws a C++ exception instead of calling
+    // longjmp across Rust frames, while keeping C linkage for public LUA_API symbols.
+    let luaconf = fs::read_to_string(out.join("luaconf.h")).unwrap();
+    assert!(
+        luaconf.contains("#define LUAI_THROW(L,c)\tthrow(c)"),
+        "expected C++ exception LUAI_THROW in luaconf.h"
+    );
+    edit(
+        "luaconf.h",
+        "#define LUA_API\t\textern",
+        "#define LUA_API\t\textern \"C\"",
+    );
 
     // Lua 5.1 hashes reference keys by address, which differs every run. Hash
     // them by a creation serial instead (tostring's identity below too). Where
@@ -91,17 +118,17 @@ fn main() {
         "lu_byte nupvalues; lu_byte is_library; GCObject *gclist;",
     );
     edit(
-        "lfunc.c",
+        "lfunc.cpp",
         "c->c.isC = 1;",
         "c->c.isC = 1; c->c.is_library = 0;",
     );
     edit(
-        "lapi.c",
+        "lapi.cpp",
         "LUA_API void lua_pushcclosure (lua_State *L, lua_CFunction fn, int n) {",
-        "void wowsim_pushlibrary (lua_State *L, lua_CFunction fn, int n) {
-           lua_pushcclosure(L, fn, n);
-           clvalue(L->top - 1)->c.is_library = 1;
-         }
+        "LUA_API void wowsim_pushlibrary (lua_State *L, lua_CFunction fn, int n) {\n\
+           lua_pushcclosure(L, fn, n);\n\
+           clvalue(L->top - 1)->c.is_library = 1;\n\
+         }\n\
          LUA_API void lua_pushcclosure (lua_State *L, lua_CFunction fn, int n) {",
     );
     edit(
@@ -110,7 +137,7 @@ fn main() {
         "  lu_byte maxstacksize;\n  lu_byte is_host;\n} Proto;",
     );
     edit(
-        "lfunc.c",
+        "lfunc.cpp",
         "  f->maxstacksize = 0;",
         "  f->maxstacksize = 0;\n  f->is_host = 0;",
     );
@@ -125,51 +152,80 @@ fn main() {
         "LUAI_FUNC void luaE_freethread (lua_State *L, lua_State *L1);\nLUAI_FUNC void wowsim_profile_tick (lua_State *L);\nLUAI_FUNC lua_Number *wowsim_count_call (lua_State *L);",
     );
     edit(
-        "lstate.c",
+        "lstate.h",
+        "lua_CFunction panic;",
+        "lua_CFunction panic;\n  unsigned int rng_state;\n  struct { int armed, what; } alloc_trace;",
+    );
+    edit(
+        "lstate.h",
+        "#define G(L)\t(L->l_G)",
+        "#define G(L)\t(L->l_G)\nstruct WowsimAllocScope {\n  global_State *g;\n  int prev;\n  WowsimAllocScope(lua_State *L, int what) : g(G(L)), prev(g->alloc_trace.what) { g->alloc_trace.what = what; }\n  ~WowsimAllocScope() { g->alloc_trace.what = prev; }\n};",
+    );
+    edit(
+        "lstate.cpp",
         "L->tt = LUA_TTHREAD;",
-        "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;
-         g->counts.active = g->counts.profile = g->counts.clock_on = 0;
+        "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;\n\
+         g->counts.active = g->counts.profile = g->counts.clock_on = 0;\n\
          g->counts.clock = g->counts.ours = g->counts.api = g->counts.blocks = 0;",
     );
     edit(
-        "lvm.c",
+        "lvm.cpp",
         "const Instruction i = *pc++;",
         "const Instruction i = *pc++;\n    if (G(L)->counts.clock_on && L->allowhook) G(L)->counts.clock++;\n    if (G(L)->counts.active && L->allowhook && !cl->p->is_host) {\n      G(L)->counts.ours++;\n      if (G(L)->counts.profile) {\n        L->savedpc = pc;\n        wowsim_profile_tick(L);\n        base = L->base;\n      }\n    }",
     );
     edit(
-        "ldo.c",
+        "ldo.cpp",
         "    if (L->hookmask & LUA_MASKCALL) {\n      L->savedpc++;  /* hooks assume 'pc' is already incremented */\n      luaD_callhook(L, LUA_HOOKCALL, -1);\n      L->savedpc--;  /* correct 'pc' */\n    }",
         "    if (L->hookmask & LUA_MASKCALL) {\n      L->savedpc++;  /* hooks assume 'pc' is already incremented */\n      luaD_callhook(L, LUA_HOOKCALL, -1);\n      L->savedpc--;  /* correct 'pc' */\n    }\n    if (G(L)->counts.active && L->allowhook) {\n      L->savedpc++;\n      wowsim_count_call(L);\n      L->savedpc--;\n    }",
     );
+    // Bridge Lua's C++ exception (`struct lua_longjmp *`) cleanly across Rust's
+    // `catch_unwind` boundary without triggering Rust's foreign-exception abort,
+    // and scope Clang's trace-pc callback destination to each C invocation.
     edit(
-        "ldo.c",
+        "ldo.cpp",
         "int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {",
         r#"#include "blocks.h"
+extern "C" void *wowsim_lua_try (lua_State *L, void (*fn)(lua_State *, void *), void *ud) {
+  try {
+    fn(L, ud);
+    return NULL;
+  } catch (struct lua_longjmp *e) {
+    return (void *)e;
+  }
+}
+extern "C" void wowsim_lua_rethrow (void *e) {
+  throw (struct lua_longjmp *)e;
+}
 int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {
   lua_Number *outer = blocks;"#,
     );
     edit(
-        "ldo.c",
+        "ldo.cpp",
         "return lj.status;",
         "blocks = outer; return lj.status;",
     );
     edit(
-        "ldo.c",
+        "ldo.cpp",
         "n = (*curr_func(L)->c.f)(L);",
         "n = count_native(L);",
     );
     edit(
-        "lgc.c",
+        "lstate.cpp",
+        "g->panic = NULL;",
+        "g->panic = NULL;\n  g->rng_state = 1u;\n  g->alloc_trace.armed = g->alloc_trace.what = 0;",
+    );
+    edit(
+        "lgc.cpp",
         "o->gch.tt = tt;",
         "o->gch.tt = tt; o->gch.hash = ++g->serial;",
     );
     edit(
-        "lstring.c",
+        "lstring.cpp",
         "u->uv.tt = LUA_TUSERDATA;",
         "u->uv.tt = LUA_TUSERDATA; u->uv.hash = ++G(L)->serial;",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "hashpointer(t, gcvalue(key))",
         "hashmod(t, gcvalue(key)->gch.hash)",
     );
@@ -179,7 +235,7 @@ int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {
     // starts with, or what is in use (Lua's own HARDSTACKTESTS shrink): the heap
     // an input grows by is then the input's, whatever ran before it.
     edit(
-        "lgc.c",
+        "lgc.cpp",
         "  if (4*ci_used < L->size_ci && 2*BASIC_CI_SIZE < L->size_ci)
     luaD_reallocCI(L, L->size_ci/2);  /* still big enough... */
   condhardstacktests(luaD_reallocCI(L, ci_used + 1));
@@ -196,7 +252,7 @@ int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {
     // table the size growth from a fresh one reaches for the strings alive,
     // the buffer empty, as a fresh state's.
     edit(
-        "lgc.c",
+        "lgc.cpp",
         "  if (g->strt.nuse < cast(lu_int32, g->strt.size/4) &&
       g->strt.size > MINSTRTABSIZE*2)
     luaS_resize(L, g->strt.size/2);  /* table is too big */
@@ -239,7 +295,7 @@ int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {
 } Node;",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "  {{{NULL}, LUA_TNIL, NULL}}  /* key */
 };",
         "  {{{NULL}, LUA_TNIL, NULL}},  /* key */
@@ -256,14 +312,14 @@ int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {
 } Table;",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "  t->lastfree = gnode(t, size);  /* all positions are free */",
         "  t->lastfree = gnode(t, size);  /* all positions are free */
   t->placed = 0;
   t->phead = t->ptail = -1;",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "static TValue *newkey (lua_State *L, Table *t, const TValue *key) {",
         "/* a node with a key is in the placement list, one without is not */
 static void unplace (Table *t, Node *n) {
@@ -280,7 +336,7 @@ static void place (Table *t, Node *n) {
 static TValue *newkey (lua_State *L, Table *t, const TValue *key) {",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "      *n = *mp;  /* copy colliding node into free pos. (mp->next also goes) */",
         "      *n = *mp;  /* copy colliding node into free pos. (mp->next also goes) */
       { int i = cast_int(n - t->node);  /* and its place in the list */
@@ -289,14 +345,14 @@ static TValue *newkey (lua_State *L, Table *t, const TValue *key) {",
       setnilvalue(gkey(mp));  /* `mp' is no longer in the list */",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "  gkey(mp)->value = key->value; gkey(mp)->tt = key->tt;",
         "  if (!ttisnil(gkey(mp))) unplace(t, mp);  /* a removed key's node, taken again */
   place(t, mp);
   gkey(mp)->value = key->value; gkey(mp)->tt = key->tt;",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "  for (i -= t->sizearray; i < sizenode(t); i++) {  /* then hash part */
     if (!ttisnil(gval(gnode(t, i)))) {  /* a non-nil value? */
       setobj2s(L, key, key2tval(gnode(t, i)));
@@ -314,20 +370,20 @@ static TValue *newkey (lua_State *L, Table *t, const TValue *key) {",
   }",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "  Node *nold = t->node;  /* save old hash ... */",
         "  Node *nold = t->node;  /* save old hash ... */
   int ohead = t->phead;",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "  for (i = twoto(oldhsize) - 1; i >= 0; i--) {
     Node *old = nold+i;",
         "  for (i = ohead; i >= 0; i = nold[i].pnext) {  /* in the order placed */
     Node *old = nold+i;",
     );
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "  Node *mp = mainposition(t, key);
   if (!ttisnil(gval(mp)) || mp == dummynode) {
     Node *othern;
@@ -346,25 +402,62 @@ static TValue *newkey (lua_State *L, Table *t, const TValue *key) {",
     Node *othern;
     Node *n = getfreepos(t);  /* found: fewer placed than nodes */",
     );
-    edit("ltable.c", "  resize(L, t, nasize, totaluse - na);",
-      "  { int nh = totaluse - na, h = t->node == dummynode ? 0 : sizenode(t);
-    resize(L, t, nasize > t->sizearray ? nasize : t->sizearray, nh > h ? nh : h); }");
-    // mlua keys the registry with addresses of statics. Light userdata
-    // has no GC header or serial. Keep these keys in a single chain with
+    edit(
+        "ltable.cpp",
+        "  resize(L, t, nasize, totaluse - na);",
+        "  { int nh = totaluse - na, h = t->node == dummynode ? 0 : sizenode(t);
+    resize(L, t, nasize > t->sizearray ? nasize : t->sizearray, nh > h ? nh : h); }",
+    );
+    // Registry keys include addresses of statics (e.g. TRACEBACK_KEY, NODE_MT_KEY).
+    // Light userdata has no GC header or serial. Keep these keys in a single chain with
     // pointer equality, so relocating the executable cannot reorder the registry.
     edit(
-        "ltable.c",
+        "ltable.cpp",
         "hashpointer(t, pvalue(key))",
         "hashmod(t, LUA_TLIGHTUSERDATA)",
     );
-    // The addon also builds string keys from widget identities.
+    // Keep math.random / math.randomseed state inside global_State (in the VM arena)
+    // instead of the process/thread C runtime rand() state so snapshot/restore is exact.
+    // Source: WoW's closed-source math.random PRNG is undocumented; stock Lua 5.1 on
+    // Windows MSVC calls UCRT rand() (32-bit LCG: state = state * 214013 + 2531011,
+    // initial seed 1, output (state >> 16) & 0x7fff). Choosing the same LCG here is our
+    // choice and does not affect any verdict: addon code uses math.random only for UUID
+    // hex generation and confetti animation, and gates require only identical repeatability
+    // across snapshot/restore. Mask and divisor share WOWSIM_RAND_MAX.
     edit(
-        "lbaselib.c",
+        "lmathlib.cpp",
         "#include \"lualib.h\"",
         "#include \"lualib.h\"\n#include \"lstate.h\"",
     );
     edit(
-        "lbaselib.c",
+        "lmathlib.cpp",
+        "static int math_random (lua_State *L) {",
+        "#define WOWSIM_RAND_MAX 0x7fff\n\
+static int wowsim_rand (lua_State *L) {\n\
+  global_State *g = G(L);\n\
+  g->rng_state = g->rng_state * 214013u + 2531011u;\n\
+  return (int)((g->rng_state >> 16) & WOWSIM_RAND_MAX);\n\
+}\n\
+static int math_random (lua_State *L) {",
+    );
+    edit(
+        "lmathlib.cpp",
+        "(rand()%RAND_MAX) / (lua_Number)RAND_MAX",
+        "(wowsim_rand(L)%WOWSIM_RAND_MAX) / (lua_Number)WOWSIM_RAND_MAX",
+    );
+    edit(
+        "lmathlib.cpp",
+        "srand(luaL_checkint(L, 1));",
+        "G(L)->rng_state = (unsigned int)luaL_checkint(L, 1);",
+    );
+    // The addon also builds string keys from widget identities.
+    edit(
+        "lbaselib.cpp",
+        "#include \"lualib.h\"",
+        "#include \"lualib.h\"\n#include \"lstate.h\"",
+    );
+    edit(
+        "lbaselib.cpp",
         "lua_pushfstring(L, \"%s: %p\"",
         "if (iscollectable(L->base))
            { char id[17]; sprintf(id, \"%016x\", gcvalue(L->base)->gch.hash);
@@ -373,52 +466,53 @@ static TValue *newkey (lua_State *L, Table *t, const TValue *key) {",
     );
     // The allocation trace (src/alloc.rs): each heap change with the stack making it, read before
     // the allocator runs, while the old block and the CallInfo chain it may hold are still whole.
-    // The VM's own resizes say what they are (wowsim_alloc_what): a thread's stack (1) or call
-    // records (2), the string table (3), a table's array and hash parts (4); 0 is an object.
+    // The armed flag and VM resize tag (1: thread stack, 2: call records, 3: string table,
+    // 4: table array/hash parts; 0: object) live inside global_State (in the VM arena) so there
+    // are no C globals and snapshot/restore restores them byte-for-byte. WowsimAllocScope restores
+    // alloc_trace.what even across C++ OOM exceptions.
     edit(
-        "lmem.h",
-        "LUAI_FUNC void *luaM_realloc_ (lua_State *L, void *block, size_t oldsize,",
-        "extern int wowsim_alloc_what;\nLUAI_FUNC void *luaM_realloc_ (lua_State *L, void *block, size_t oldsize,",
+        "lmem.cpp",
+        "#include \"lstate.h\"",
+        "#include \"lstate.h\"\nextern \"C\" void wowsim_alloc_trace (lua_State *L, void *ud, long long delta, int what);\nextern \"C\" void wowsim_alloc_set_armed (lua_State *L, int armed) { G(L)->alloc_trace.armed = armed; }",
     );
     edit(
-        "lmem.c",
-        "#include \"lmem.h\"",
-        "#include \"lmem.h\"\nint wowsim_alloc_what = 0;\nextern volatile int wowsim_alloc_armed;\nvoid wowsim_alloc_trace (lua_State *L, long long delta, int what);",
-    );
-    edit(
-        "lmem.c",
+        "lmem.cpp",
         "  block = (*g->frealloc)(g->ud, block, osize, nsize);",
-        "  if (wowsim_alloc_armed) wowsim_alloc_trace(L, (long long)nsize - (long long)osize, wowsim_alloc_what);\n  block = (*g->frealloc)(g->ud, block, osize, nsize);",
+        "  if (g->alloc_trace.armed) wowsim_alloc_trace(L, g->ud, (long long)nsize - (long long)osize, g->alloc_trace.what);\n  block = (*g->frealloc)(g->ud, block, osize, nsize);",
     );
     for (file, old, what) in [
         (
-            "ldo.c",
+            "ldo.cpp",
             "  luaM_reallocvector(L, L->stack, L->stacksize, realsize, TValue);",
             1,
         ),
         (
-            "ldo.c",
+            "ldo.cpp",
             "  luaM_reallocvector(L, L->base_ci, L->size_ci, newsize, CallInfo);",
             2,
         ),
         (
-            "lstring.c",
+            "lstring.cpp",
             "    luaS_resize(L, tb->size*2);  /* too crowded */",
             3,
         ),
-        ("ltable.c", "  resize(L, t, nasize, nsize);", 4),
+        ("ltable.cpp", "  resize(L, t, nasize, nsize);", 4),
         // rehash's resize as the placement-order edit above rewrote it
-        ("ltable.c", "    resize(L, t, nasize > t->sizearray ? nasize : t->sizearray, nh > h ? nh : h); }", 4),
+        (
+            "ltable.cpp",
+            "    resize(L, t, nasize > t->sizearray ? nasize : t->sizearray, nh > h ? nh : h);",
+            4,
+        ),
     ] {
         edit(
             file,
             old,
-            // one block: lstring.c's resize is the body of an unbraced if
-            &format!("  {{ wowsim_alloc_what = {what};\n{old}\n  wowsim_alloc_what = 0; }}"),
+            // one block: lstring.cpp's resize is the body of an unbraced if
+            &format!("  {{ WowsimAllocScope _alloc_scope(L, {what});\n{old}\n  }}"),
         );
     }
     edit(
-        "ldblib.c",
+        "ldblib.cpp",
         "static const luaL_Reg dblib[] = {",
         "#include \"count.h\"\nstatic const luaL_Reg dblib[] = {\n{\"counter\", counter}, {\"instructions\", instructions},",
     );

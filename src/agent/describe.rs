@@ -97,7 +97,7 @@ pub(super) fn mcp(server: &str, tool: &str) -> String {
             Recipe => "Checking recipes",
             Combat => "Checking combat log",
             Market => "Checking market prices",
-            MarketGear => "Checking auction house gear",
+            Gear => "Finding gear",
             Economy => "Calculating economy plan",
             Journal => "Checking research journal",
             Game => "Reading live game state",
@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(mcp("wow_companion", "recipe_lookup"), "Checking recipes");
         assert_eq!(mcp("wow_companion", "creature_combat"), "Checking combat log");
         assert_eq!(mcp("wow_companion", "market_query"), "Checking market prices");
-        assert_eq!(mcp("wow_companion", "market_gear"), "Checking auction house gear");
+        assert_eq!(mcp("wow_companion", "gear_find"), "Finding gear");
         assert_eq!(mcp("wow_companion", "economy_plan"), "Calculating economy plan");
         assert_eq!(mcp("wow_companion", "journal_query"), "Checking research journal");
         assert_eq!(mcp("wow_companion", "take_screenshot"), "Taking a screenshot");

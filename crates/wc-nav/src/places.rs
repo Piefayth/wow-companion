@@ -2,10 +2,10 @@
 //! Embedded Lua 5.1 client runtime and fixed travel contact resolution.
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
-use flate2::read::ZlibDecoder;
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use mlua::{Function, Lua, Table, Value};
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 
 pub const CLIENT_SHIM: &str = r##"
@@ -47,7 +47,13 @@ function Mixin(o, ...)
 end
 function CreateFromMixins(...) return Mixin({}, ...) end
 floor, ceil, abs, min, max, mod = math.floor, math.ceil, math.abs, math.min, math.max, math.fmod
+Enum = Enum or { CompressionMethod = { Zlib = 1 } }
 "##;
+
+const CBOR_LUA: &str = concat!(
+    include_str!("../../wowsim-core/src/cbor.lua"),
+    "\nC_EncodingUtil.SerializeCBOR = serialize\nC_EncodingUtil.DeserializeCBOR = decode\n",
+);
 
 pub fn inflate_b64_zlib(s: &str) -> Result<Vec<u8>> {
     let raw = B64.decode(s.as_bytes()).context("base64 decode")?;
@@ -140,8 +146,14 @@ pub fn lua_runtime() -> Result<Lua> {
     )?;
     g.set("bit", bit)?;
 
-    // C_EncodingUtil (DecodeBase64, DecompressString)
+    // C_EncodingUtil (EncodeBase64, DecodeBase64, CompressString, DecompressString, Serialize/DeserializeCBOR)
     let enc = lua.create_table()?;
+    enc.set(
+        "EncodeBase64",
+        lua.create_function(|lua, s: mlua::String| {
+            lua.create_string(B64.encode(s.as_bytes()))
+        })?,
+    )?;
     enc.set(
         "DecodeBase64",
         lua.create_function(|lua, s: mlua::String| {
@@ -149,6 +161,16 @@ pub fn lua_runtime() -> Result<Lua> {
                 .decode(s.as_bytes())
                 .map_err(|e| mlua::Error::external(e))?;
             lua.create_string(&raw)
+        })?,
+    )?;
+    enc.set(
+        "CompressString",
+        lua.create_function(|lua, (s, _method): (mlua::String, Option<i32>)| {
+            let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(s.as_bytes().as_ref())
+                .map_err(|e| mlua::Error::external(e))?;
+            let out = enc.finish().map_err(|e| mlua::Error::external(e))?;
+            lua.create_string(&out)
         })?,
     )?;
     enc.set(
@@ -172,6 +194,7 @@ pub fn lua_runtime() -> Result<Lua> {
     )?;
 
     lua.load(CLIENT_SHIM).exec()?;
+    lua.load(CBOR_LUA).set_name("cbor.lua").exec()?;
     Ok(lua)
 }
 
@@ -179,7 +202,7 @@ pub fn lua_runtime() -> Result<Lua> {
 pub fn walker(checkout: &Path, addon_root: Option<&Path>) -> Result<Lua> {
     let lua = lua_runtime()?;
     // (no runner: no slice of Background's, each caller its own deadline)
-    lua.load("WC = {} function WC.Slice() end").exec()?;
+    lua.load("WC = {} function WC.Slice() end function WC.Saved(_, g) _G[g] = _G[g] or {} end function WC.Stacked(_, e) return e end").exec()?;
     let tdir = checkout.join("addon").join("WowCompanion_Travel");
     for name in ["TravelData", "Travel", "Walk"] {
         let p = tdir.join(format!("{name}.lua"));
