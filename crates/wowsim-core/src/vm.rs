@@ -513,7 +513,7 @@ impl Simulator {
                 ffi::load_host_chunk(l, include_bytes!("menu.lua"), "@menu.lua")?;
                 ffi::pcall(l, 0, 0)?;
 
-                // security.lua(methods, protected_frames, Protect): the one combat and taint model,
+                // security.lua(methods, protected_frames, Protect, all_frames): the one combat and taint model,
                 // over every Blizzard stand-in (`guard`); boot arms it before the first addon
                 // (dispatch.secure) and a fight re-runs the state drivers (dispatch.combat).
                 ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
@@ -522,7 +522,8 @@ impl Simulator {
                 ffi::lua_getfield(l, dispatch, c"methods".as_ptr());
                 ffi::lua_pushcfunction(l, api::protected_frames);
                 ffi::lua_getfield(l, -2, c"Protect".as_ptr());
-                ffi::pcall(l, 3, 1)?;
+                ffi::lua_pushcfunction(l, api::all_frames);
+                ffi::pcall(l, 4, 1)?;
                 ffi::lua_getfield(l, -1, c"guard".as_ptr());
                 ffi::pcall(l, 0, 0)?;
                 ffi::lua_getfield(l, -1, c"arm".as_ptr());

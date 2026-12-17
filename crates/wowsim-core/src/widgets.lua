@@ -1,4 +1,8 @@
 local M, secureHandlers = ...
+-- The engine's own state for a frame lives off the frame's Lua fields, as the game keeps it in C:
+-- a Lua field on a frame is an addon's write (or Blizzard's), never the engine's.
+local state=setmetatable({},{__mode="k"})
+local function own(f) local s=state[f] if not s then s={} state[f]=s end return s end
 local attach,dispatch
 local new = NewWidget
 NewWidget = nil
@@ -170,9 +174,9 @@ local function wrap(mode)
     if type(mode)=="boolean" then return mode and "REPEAT" or "CLAMP" end
     return mode
 end
-function M:SetTexture(v,x,y) self._atlas=nil return texture(self,v,false,wrap(x),wrap(y)) end
-function M:SetAtlas(v) self._atlas=v return texture(self,v,true) end
-function M:GetAtlas() return self._atlas end
+function M:SetTexture(v,x,y) own(self)._atlas=nil return texture(self,v,false,wrap(x),wrap(y)) end
+function M:SetAtlas(v) own(self)._atlas=v return texture(self,v,true) end
+function M:GetAtlas() return own(self)._atlas end
 function M:SetGradient(dir,a,b) self:GradientRaw(dir=="VERTICAL",{a:GetRGBA()},{b:GetRGBA()}) end
 for k,last in pairs({SetStartPoint=false,SetEndPoint=true}) do
     M[k]=function(self,p,f,x,y)
@@ -210,17 +214,17 @@ function M:SetText(v)
     local k=self:GetObjectType()
     if k=="EditBox" then trigger(self,"OnTextChanged",false)
     elseif k=="Button" or k=="CheckButton" then
-        if not self._label then
-            self._label=self:CreateFontString(nil,"OVERLAY",self._normalFont or "GameFontNormal")
-            self._label:SetPoint("CENTER")
+        if not own(self)._label then
+            own(self)._label=self:CreateFontString(nil,"OVERLAY",own(self)._normalFont or "GameFontNormal")
+            own(self)._label:SetPoint("CENTER")
         end
-        self._label:SetText(v)
+        own(self)._label:SetText(v)
     end
 end
 function M:SetFormattedText(...) self:SetText(string.format(...)) end
-function M:SetFontString(f) self._label=f end
-function M:GetFontString() return self._label end
-function M:SetNormalFontObject(f) self._normalFont=f if self._label then self._label:SetFontObject(f) end end
+function M:SetFontString(f) own(self)._label=f end
+function M:GetFontString() return own(self)._label end
+function M:SetNormalFontObject(f) own(self)._normalFont=f if own(self)._label then own(self)._label:SetFontObject(f) end end
 function M:SetFontObject(f)
     f=resolve(f)
     if not f then return end
@@ -245,7 +249,7 @@ end
 function M:ClearFocus() if self:HasFocus() then self:FocusRaw(false) trigger(self,"OnEditFocusLost") end end
 function M:Insert(v)
     local text=self:GetText()
-    local pos=self._CursorPosition or #text
+    local pos=own(self)._CursorPosition or #text
     self:SetText(text:sub(1,pos)..v..text:sub(pos+1))
     self:SetCursorPosition(pos+#v)
 end
@@ -269,10 +273,10 @@ function M:SetFrameRef(k,v) self:SetAttribute("ref-"..k,v) end
 function M:GetFrameRef(k) return self:GetAttribute("ref-"..k) end
 function M:SetEnabled(v)
     if self:IsEnabled()==not not v then return end
-    self._disabled=not v
+    own(self)._disabled=not v
     trigger(self,v and "OnEnable" or "OnDisable")
 end
-function M:IsEnabled() return not self._disabled end
+function M:IsEnabled() return not own(self)._disabled end
 function M:Enable() self:SetEnabled(true) end
 function M:Disable() self:SetEnabled(false) end
 local buttons={LeftButton="1",RightButton="2",MiddleButton="3"}
@@ -430,27 +434,27 @@ function CreateFrame(kind,name,parent,template)
     return f
 end
 for _,k in ipairs({"ID","ClampedToScreen","Movable","Resizable","AutoFocus","MultiLine","MaxLetters","CursorPosition","HistoryLines","ButtonState","MouseMotionEnabled","MouseClickEnabled","IsHoldAction","SnapToPixelGrid","TexelSnappingBias","MotionScriptsWhileDisabled"}) do
-    M["Set"..k]=function(f,v) f["_"..k]=v end
-    M["Get"..k]=function(f) return f["_"..k] end
+    M["Set"..k]=function(f,v) own(f)["_"..k]=v end
+    M["Get"..k]=function(f) return own(f)["_"..k] end
 end
 M.IsClampedToScreen=M.GetClampedToScreen
 for _,k in ipairs({"RegisterForClicks","RegisterForDrag","SetClampRectInsets","SetResizeBounds","EnableMouseWheel","SetAlphaGradient","HighlightText","SetDisabledFontObject","SetHighlightFontObject","SetTextInsets"}) do
-    M[k]=function(f,...) f["_"..k]={...} end
+    M[k]=function(f,...) own(f)["_"..k]={...} end
 end
-function M:ClearAlphaGradient() self._SetAlphaGradient=nil end
-function M:SetOwner(f) self._owner=f end
-function M:IsOwned(f) return self._owner==f end
-function M:ClearLines() self._lines={} end
-function M:AddLine(v) self._lines=self._lines or {} table.insert(self._lines,v) end
+function M:ClearAlphaGradient() own(self)._SetAlphaGradient=nil end
+function M:SetOwner(f) own(self)._owner=f end
+function M:IsOwned(f) return own(self)._owner==f end
+function M:ClearLines() own(self)._lines={} end
+function M:AddLine(v) own(self)._lines=own(self)._lines or {} table.insert(own(self)._lines,v) end
 
 function M:UpdateScrollChildRect()
     local c=self:GetScrollChild()
     if c then c:GetRect() end
 end
-function M:ClearBindings() self._bindings={} end
+function M:ClearBindings() own(self)._bindings={} end
 function M:SetBindingClick(priority,key,target,button)
-    self._bindings=self._bindings or {}
-    self._bindings[key]={target,button}
+    own(self)._bindings=own(self)._bindings or {}
+    own(self)._bindings[key]={target,button}
 end
 
 function M:CreateAnimationGroup()
@@ -488,7 +492,7 @@ end
 
 local function click(f,button,down)
     local edge=down and "Down" or "Up"
-    for _,v in ipairs(f._RegisterForClicks or {"AnyUp"}) do
+    for _,v in ipairs(own(f)._RegisterForClicks or {"AnyUp"}) do
         if v=="Any"..edge or v==button..edge then f:Click(button,down) return end
     end
 end
@@ -503,8 +507,8 @@ local function mouse(f,action,b,delta)
             trigger(f,"OnMouseDown",b)
             click(f,b,true)
         end
-    elseif action=="move" and pressed and not dragging and pressed._RegisterForDrag then
-        for _,button in ipairs(pressed._RegisterForDrag) do
+    elseif action=="move" and pressed and not dragging and own(pressed)._RegisterForDrag then
+        for _,button in ipairs(own(pressed)._RegisterForDrag) do
             if button==b then dragging=pressed trigger(pressed,"OnDragStart",b) break end
         end
     elseif action=="up" then
@@ -538,7 +542,7 @@ local function keyboard(key,text)
     local special=({ESCAPE="OnEscapePressed",ENTER="OnEnterPressed",TAB="OnTabPressed"})[key]
     if special then trigger(f,special) return end
     local value=f:GetText()
-    local pos=f._CursorPosition or #value
+    local pos=own(f)._CursorPosition or #value
     if key=="BACKSPACE" or key=="DELETE" then
         local before,after=value:sub(1,pos),value:sub(pos+1)
         if key=="BACKSPACE" then before=before:gsub("[%z\1-\127\194-\244][\128-\191]*$","")

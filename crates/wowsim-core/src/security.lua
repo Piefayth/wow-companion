@@ -13,13 +13,14 @@
 -- Each refusal is also kept in SIM_REFUSED, so a test sees what the player's game would refuse.
 --
 -- A client loads it over its widget method table (with its own IsProtected), a function listing
--- the frames it made explicitly protected and its way to protect one; IsHardwareEvent is the
--- client's. The returned `guard` wraps the Blizzard stand-ins defined so far (call it once they
+-- the frames it made explicitly protected, its way to protect one, and (where frames are userdata
+-- keeping their Lua fields in their environment table, as the native client's) a function listing
+-- every frame; IsHardwareEvent is the client's. The returned `guard` wraps the Blizzard stand-ins defined so far (call it once they
 -- all exist), `arm` takes the taint snapshot just before the first addon, and `combat`
 -- re-evaluates the state drivers when a fight starts or ends. Secure execution is SECURE_EXEC:
 -- set while Blizzard's side runs (SIM_SECURE: a secure snippet, a state driver, a template's own
 -- handler, a call SecureHelper invokes).
-local M, explicitFrames, protect = ...
+local M, explicitFrames, protect, allFrames = ...
 
 local function insecure() return SECURE_EXEC ~= true end
 function issecure() return SECURE_EXEC == true end
@@ -342,6 +343,10 @@ end
 -- machinery (`engine`) are no game's and are left out.
 local function arm(engine)
 	local roots, snaps = {}, setmetatable({}, { __mode = "k" })
+	-- a frame's Lua fields: the frame itself where frames are tables, its environment table where
+	-- they are userdata (native); Blizzard's frames are those made before the first addon
+	local fields = setmetatable({}, { __mode = "k" })
+	local function of(t) return type(t) == "userdata" and fields[t] or t end
 	local function snapshot(t)
 		if type(t) ~= "table" or snaps[t] or t == SIM_REFUSED or engine and engine[t] then return end
 		local s = {}
@@ -355,6 +360,27 @@ local function arm(engine)
 		roots[name] = v
 		snapshot(v)
 	end
+	local blizzard = {}
+	for _, f in ipairs(allFrames and allFrames() or {}) do
+		fields[f] = debug.getfenv(f)
+		snapshot(fields[f])
+		blizzard[#blizzard + 1] = f
+	end
+	-- the audit walks tables only, and these frames are userdata: the Lua fields written on
+	-- Blizzard's frames since, as the audit prints a line (M: game-code-rules.md's first rule)
+	function SIM_FRAME_WRITES()
+		local out = {}
+		for _, f in ipairs(blizzard) do
+			local t, base = fields[f], snaps[fields[f]]
+			for k, v in next, t do
+				if base[k] ~= v then
+					out[#out + 1] = "Addon\t" .. tostring(f:GetName() or f:GetObjectType()) .. "." .. tostring(k)
+				end
+			end
+		end
+		table.sort(out)
+		return out
+	end
 	-- the engine's hooksecurefunc sets the hook securely: the entry stays Blizzard's (M: taint model,
 	-- "hooksecurefunc ... the original runs first and stays secure")
 	function SIM_HOOK(t, k, v)
@@ -364,6 +390,7 @@ local function arm(engine)
 	end
 	-- the table's entries now; the returned function marks the keys changed since as Blizzard's
 	function watch(t)
+		t = of(t)
 		local base = snaps[t]
 		if not base then return end
 		local before = {}
@@ -379,6 +406,7 @@ local function arm(engine)
 	end
 	function issecurevariable(t, k)
 		if k == nil then t, k = _G, t end
+		t = of(t)
 		local base = t == _G and roots or snaps[t]
 		if not base then return true end
 		local v = base[k]

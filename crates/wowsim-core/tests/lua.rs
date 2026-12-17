@@ -207,6 +207,19 @@ fn companion_pages_and_real_taint_audit() -> Result<()> {
     for path in ["C_Sound.probe", "GamepadMode.FrameControlsManager.probe"] {
         assert!(after.iter().any(|h| h.ends_with(&format!("\t{path}"))), "{path}: {after:?}");
     }
+    // A Lua field written on one of Blizzard's frames (game-code-rules.md's first rule). The audit
+    // walks tables and this client's frames are userdata, so the model lists them itself.
+    let frames = |sim: &mut Simulator| -> Result<Vec<String>> {
+        let out = sim.eval_json("return SIM_FRAME_WRITES()", "@frames", &Json::Null)?;
+        Ok(out.as_array().into_iter().flatten().map(|h| h.as_str().unwrap().to_string()).collect())
+    };
+    let clean = frames(&mut sim)?;
+    let unknown: Vec<&String> = clean.iter().filter(|h| !known_write(h)).collect();
+    assert!(unknown.is_empty(), "Lua fields written on Blizzard's frames: {unknown:?}");
+    sim.exec("UIParent.probeField = true")?;
+    let after = frames(&mut sim)?;
+    assert_eq!(after.len(), clean.len() + 1, "{after:?}");
+    assert!(after.contains(&"Addon\tUIParent.probeField".to_string()), "{after:?}");
     Ok(())
 }
 
