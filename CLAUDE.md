@@ -58,7 +58,7 @@ Rules that exist so we never have to untangle knots or wait on slow tools again:
 
 - **Zero-cost nested black boxes (`wc-dev seams`, `tools/seams_known.txt`).** Every addon and module owns its own mutable state behind a narrow public surface in a strict bottom-up `.toc`/module DAG. Never share mutable state bags across files (e.g. `.bind(UI, ...)`), never read or mutate another file's raw fields or global frames, never monkey-patch callbacks onto lower layers, and never add forward references or cycles (`wc-dev lint` fails on any `NEW` fact and on any `GONE` fact still listed). Keep seams zero-cost on Lua 5.1 hot paths: direct local upvalues, plain parameters, and `.toc` load order — never per-frame wrapper tables, closure allocations, or indirection shims.
 - **Standalone tab boundaries.** `Compendium` and `Counter` must never hard-depend on `WowCompanion_Agent` or `WowCompanion_Link`; shared window/drawer chrome belongs in neutral infrastructure so gameplay tabs stay technically shippable without the AI companion. Personal automations (e.g. trade/news watches) live in `player/tools/` calling generic `wow-companion tell` / `ponder`, never hardcoded into shipped Rust.
-- **One-way Rust / Python boundary, and Rust for anything over a couple seconds.** Rust owns runtime engines, dev linters and harnesses (`crates/wc-dev`), and the simulator and renderer (`crates/wowsim-core`). The latter two crates have standalone workspaces to keep their dependencies out of daemon builds and the root `Cargo.lock`. Keep Python at the outer edge (thin test scripts, offline `numpy`/`scipy` pack builders, and `player/tools/`). Never route Rust commands through Python. Only `settings::tool` sets `WOW_COMPANION_TOOL`, which makes wow-companion, wc-dev and wowsim refuse to start. The verification runner still launches unmarked Python tests that drive Rust binaries (see below). Port any pure-Python tool, analyzer or test oracle taking more than a couple seconds to Rust and delete the replaced engine in the same change.
+- **One-way Rust / Python boundary, and Rust for anything over a couple seconds.** Rust owns runtime engines, dev linters and harnesses (`crates/wc-dev`), the walking-map pipeline (`crates/wc-nav`), and the simulator and renderer (`crates/wowsim-core`). The latter three crates have standalone workspaces to keep their dependencies out of daemon builds and the root `Cargo.lock`. Keep Python at the outer edge (thin test scripts and `player/tools/`). Never route Rust commands through Python. Only `settings::tool` sets `WOW_COMPANION_TOOL`, which makes wow-companion, wc-dev and wowsim refuse to start. The verification runner still launches unmarked Python tests that drive Rust binaries (see below). Port any pure-Python tool, analyzer or test oracle taking more than a couple seconds to Rust and delete the replaced engine in the same change.
 - **Defend timeliness while WoW is open.** Assume the player is in game while developing: always build and test under `wc-dev` (`wc-dev cargo`, `wc-dev run`, `wc-dev queue`, `wc-dev verify`, or `wc-dev coverage`), which shares one machine-wide 2-token Cargo jobserver semaphore (`CARGO_MAKEFLAGS`) across all launched processes (including Cargo invoked inside scripts and Python), runs every child under a bounded crash timeout, and never relaxes `BELOW_NORMAL` priority or Job Object memory caps. Content-hash cache expensive deterministic test fixtures rather than re-running them on every test.
 - **Strict Lua 5.1 coroutine discipline.** Never `coroutine.yield()` across a C-call or metamethod boundary (`pcall`, `xpcall`, `WC.Perf.Wrap`, `table.sort`, `string.gsub`, `__index`/`__newindex`). Every cooperative coroutine path must survive forced Lua 5.1 yields (`tools/wowsim/forced_yields.py`), and failed background jobs must settle into an error state instead of spin-retrying every frame.
 
@@ -98,6 +98,7 @@ The PC side:
 - `crates/settings`: this PC's `settings.toml`, Blizzard's API client, and the OS behind `platform.rs` (`crates/settings/src/lib.rs`)
 - `crates/setup`: the setup window: hardware, speech models, Python packages, auction data, start with Windows (`crates/setup/src/main.rs`)
 - `crates/wc-dev` contains builds and tests, checks Lua, dependency boundaries and change impact in a standalone binary (`crates/wc-dev/src/main.rs`)
+- `crates/wc-nav`: standalone walking-map pipeline (CASC reader, geometry, vendored Recast in-process bake, mesh join, ALT bound, addon pack, travel facts, fieldlap, passages, and Lua 5.1 nav test suites) (`crates/wc-nav/src/main.rs`)
 - `crates/wowsim-core` runs addons offline with native Lua 5.1 and a portable Rust widget tree and software renderer (`crates/wowsim-core/src/lib.rs`)
 - `src/main.rs`: the module list and `main`, which hands every command to `commands.rs`
 - `src/run.rs`: `run`, the companion itself: the list of what it starts, in order
@@ -175,7 +176,7 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Errands/`: the errands the agents add, routed fastest, the tracker and the Errands tab (`Errands.lua`)
 - `addon/WowCompanion_Pins/`: pins on the minimap and world map; the pins and nav capabilities (`Pins.lua`)
 - `addon/WowCompanion_Nav/`: our own navigation's arrow, the nav capability's aim, pointing at the planner's waypoint (art: `tools/art/make_arrow_art.py`) (`Arrow.lua`)
-- `addon/WowCompanion_Travel/`: travel facts from the client's tables (flights, transports, lifts, entrances; `tools/nav/travel.py`), the rules a flight follows, the planner (`Plan.lua`) and the walking maps' reader (`Walk.lua`), loaded on demand (`Travel.lua`)
+- `addon/WowCompanion_Travel/`: travel facts from the client's tables (flights, transports, lifts, entrances; `crates/wc-nav`), the rules a flight follows, the planner (`Plan.lua`) and the walking maps' reader (`Walk.lua`), loaded on demand (`Travel.lua`)
 - `addon/WowCompanion_Loot/`: loot tallies per creature, node, container and session from Harvest's records; tooltips (`Loot.lua`)
 - `addon/Harvest/`: a standalone journal of what play shows about the game, IDs and numbers only, in `HarvestDB` (`Core.lua`)
 - `addon/Harvest_Checklist/`: headless Compendium engine: what Harvest saw and others claim, creatures' places solved, models, map-layer solver (`BookLayers.lua`), and providers (`Checklist.lua`)
@@ -186,7 +187,7 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/Compendium_Baseline/` supplies unverified Tier 3 gaps from structured facts packed by `tools/data/baseline_pack.py`
 - `addon/Compendium_Places/`: settled fused creature habitat packs (`CompendiumPlaces.shipped`, empty shell in git; local personal pack `Compendium_PlacesLocal` built offline by `tools/places_pack.py`)
 - `addon/Compendium_Spells/`: Forever client spells, auras, item effects and talent trees. `tools/spells_pack.py` builds the shipped catalog from DB2 and a separate personal creature-cast addon outside the checkout from combatlog's read.json. `addon/Harvest_Checklist/Spells.lua` reads both through Sources.
-- `addon/WowCompanion_Walk*/`: our walking maps, one continent each, loaded on demand by Travel, built by `tools/nav/`
+- `addon/WowCompanion_Walk*/`: our walking maps, one continent each, loaded on demand by Travel, built by `crates/wc-nav`
 
 Installed by hand, never by the companion:
 
@@ -322,7 +323,7 @@ Choose `common`, `compendium`, `agent`, `nav`, `market`, `bags`, `errands`, `mot
 Add `--plan` to inspect coverage. Every area includes the Lua and dependency checks and CPU workspace
 tests, plus the wc-dev tests for the runner, impact and shipping. Full verification adds setup. Without `--strict`, successful checks with complete,
 unchanged recorded inputs can be reused from `target/verify/`. `--no-cache` disables reuse and publication.
-Use `--jobs N` to schedule checks or pass a suite ID such as `nav/test_terrain.py` for one test.
+Use `--jobs N` to schedule checks or pass a suite ID such as `test_arrow.py` for one test.
 
 **Addon coverage is on demand only.** Ordinary tests run without a coverage hook.
 Neither `wc-dev verify` (including `--changed`), CI, the release gate nor any test runs either report.
@@ -359,11 +360,15 @@ for isolation and package setup. Verification launches test interpreters directl
 its count and its readers): every field of Harvest's records, every field, part and form of the data
 addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
 with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows it, or "deliberate").
-**No input gets slower unseen**. `wc-dev verify` runs `tools/test_input_latency.py` on the
+**No input gets slower unseen** — every increase is shown; an increase merges only with the orchestrator's recorded reason.
+
+`wc-dev verify` runs `tools/test_input_latency.py` on the
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
 probe measure the working addon and the addon at the merge base with `probe-windows-findings`.
 On that branch, on `main` and at detached HEAD, the base is the first parent.
-`WC_WORK_BASE_COMMIT` selects an explicit comparison commit.
+All deterministic work suites using `tools/work_budget.py` share this comparison base and approval rule.
+`WC_WORK_BASE_COMMIT` selects an explicit comparison commit. During a pending merge
+all suites use the current HEAD, the future first parent.
 
 CI and release fetch two generations and set `WC_WORK_BASE_COMMIT=HEAD^1`. For a PR
 merge this is the target tip. A release tags a tested `main` commit and repeats its
@@ -380,21 +385,25 @@ fixtures and runtime files, including Python's loaded modules. Coverage bypasses
 The fingerprint covers the entire solved scene using the renderer's visibility and draw
 order, including masks and line endpoints. A change at or beyond the observation limit on
 either side fails the gate. A different settled screen requires a branch test proving the
-new screen correct. The gate prints both screens and costs and a JSON review record.
-After checking the test and each increase, the orchestrator appends that JSON to
-`input-latency.jsonl` on the separate orphan branch `reviews/input-latency` and
-publishes the review commit to origin. Each line records
-`[scenario, phase, base fingerprint, head fingerprint, {metric: [before, after], ...}]`.
-The same record applies after merge against the first parent. A different increase or a
-different screen pair requires fresh review. Matching screens never use these records.
+new screen correct. The orchestrator reviews that test and every increased cost at
+merge time. The player has no approval step.
 
-Reserve `reviews/*` on origin for the orchestrator alone, including branch creation,
-updates and deletion. Require trusted review of gate and workflow changes. Both test
-jobs fetch that namespace from the base repository with read-only access. Local
-reviewers refresh it with `git fetch --prune origin`. The gate reads only
-`refs/remotes/origin/reviews/input-latency:input-latency.jsonl`. Until that branch
-exists there are no approvals. A file in the candidate, its parents or a fork cannot
-supply a review.
+1. Start the merge with `git merge --no-ff --no-commit <branch>`. Run
+   `python -I tools/guard.py tools/test_input_latency.py` and the affected work suites.
+   Increases and settled screen changes print `Input-Latency-Approve: <json> reason=` for review.
+   Inputs group all increases by scenario and phase, with both screen fingerprints
+   even when they match. A changed screen needs review even with no increases.
+   Other suites print one line per increased metric with the suite name, `null` phase
+   and both Git addon tree IDs. Each metric carries its exact old and new values.
+2. Copy the approved lines into the final block of the merge message after a blank
+   line. Leave the JSON intact and write the reason after each `reason=`.
+3. Rerun each suite with `--approvals <file>` pointing to that message. Once they pass,
+   use the same file for `git commit -F <file>`.
+
+After commit the gate accepts only trailers on HEAD itself when HEAD is a merge
+and the compared base is its first parent. Candidate commits and earlier merges
+supply no approvals. A blank reason fails. A different identity or changed increase
+needs fresh review.
 
 For every settled pair, report increases in addon VM instructions, Lua standard library C basic blocks,
 API calls and Lua heap growth separately for the press (including release), the sum of

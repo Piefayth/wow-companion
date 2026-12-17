@@ -383,7 +383,7 @@ end
 -- text, "id,id", is "-" when it holds none). A list (`rows`) is one row after another
 -- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
 -- joined by "+". The writer, the Compendium and the PC reader share this schema.
-local journalSchema = { version = 32 }
+local journalSchema = { version = 33 }
 M.Schema = journalSchema
 journalSchema.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y", "late", "ms" },
@@ -428,6 +428,7 @@ journalSchema.FIELDS = {
 	questmap = { "map", "rows" },
 	craft = { "spell", "color", "line", "rank", "map", "x", "y" },
 	made ={ "item", "quantity" },
+	learned = { "spell" },
 	offer = { "source", "window", "hid", "rows" },
 	vignette = { "vignette", "source", "type", "quest", "map", "x", "y" },
 	questline = { "map", "rows" },

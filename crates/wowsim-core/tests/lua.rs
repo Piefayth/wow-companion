@@ -408,6 +408,40 @@ fn setting_controls_step_and_report_changes() -> mlua::Result<()> {
         .exec()
 }
 
+// The order `pairs` visits tables keyed by objects a shared maker made and by frames CreateFrame made (the simulator's
+// own Lua shim, the maker of every frame), after another file made `before` of each through the same makers: the order
+// is the tables' own operations', never how many objects those makers made before.
+fn order_after(before: u32) -> String {
+    let sim = simulator();
+    sim.lua.load("function MAKE() return {} end").set_name("Maker.lua").exec().unwrap();
+    sim.lua
+        .load("local n = ... for _ = 1, n do local _ = MAKE() local _ = CreateFrame('Frame') end")
+        .set_name("Other.lua")
+        .call::<()>(before)
+        .unwrap();
+    sim.lua
+        .load(
+            r#"
+            local made, frames, seen = {}, {}, {}
+            for i = 1, 40 do made[MAKE()] = i frames[CreateFrame("Frame")] = i end
+            for _, i in pairs(made) do seen[#seen + 1] = i end
+            for _, i in pairs(frames) do seen[#seen + 1] = i end
+            return table.concat(seen, " ")
+            "#,
+        )
+        .set_name("Keys.lua")
+        .eval()
+        .unwrap()
+}
+
+#[test]
+fn pairs_order_does_not_depend_on_objects_made_before() {
+    let none = order_after(0);
+    for before in [1, 7, 300] {
+        assert_eq!(order_after(before), none, "after {before} made by the same makers in another file");
+    }
+}
+
 #[test]
 fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> mlua::Result<()> {
     let addon_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");

@@ -5,12 +5,12 @@ client's own terrain, buildings and models, searched and followed in game by Tra
 2026-12-10 from the prototype the player approved (its measurements: the prototype's `RESULT.md`, 2026-12-09); it
 replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its straightening and sight lines).
 
-## The bake (`tools/nav/`)
+## The bake (`crates/wc-nav`)
 
-- `recast/`: upstream recastnavigation's Recast library at commit 9f4ce644 (2026-02-27), unmodified, under its zlib
-  licence (`recast/License.txt`). Vendored, not fetched: the bake needs no network and the exact source is in our
+- `crates/wc-nav/recast/`: upstream recastnavigation's Recast library at commit 9f4ce644 (2026-02-27), unmodified, under its zlib
+  licence (`crates/wc-nav/recast/License.txt`). Vendored, not fetched: the bake needs no network and the exact source is in our
   history; only `Recast/` is kept (Detour's search and corridor are ours in Lua, `Walk.lua`).
-- `rcbake.cpp`, built by `bake.py` with MSVC into `<checkout>/target/nav/rcbake.exe`: one ADT a Recast tile (1024 cells
+- `crates/wc-nav/cpp/rcbake_lib.cpp`, compiled into `wc-nav` in-process via `build.rs` (`cc` crate): one ADT a Recast tile (1024 cells
   of 0.52 yd), with a border holding the longest fall one of its edges starts. Around Recast's calls, ours:
   - **sunk**: a span deeper in the lowest liquid over it than SWIM (water), or under magma or slime at all, is no ground;
   - **step-over**: a steep strip between walkable spans within a climb of each other is walkable (below);
@@ -18,21 +18,29 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
     two under maxEdgeLen), so both sides of a border cut it at the same columns, with their own heights;
   - **bands**: a heightfield per band of walkable heights more than a fall and a body apart (a span holds 2,048 yd;
     Teldrassil's ADT reaches from the sea floor to the tree's top);
-  - **drops**: one-way links off ground polygons' open edges (below).
-- `bake.py <map>`: feeds each ADT (its terrain's triangles, 4 a quad to its middle height, holes out; its models'
+  - **drops**: one-way links off ground polygons' open edges (below);
+  - **detail**: each polygon's detail mesh (`rcBuildPolyMeshDetail`), its height at every point (below, Settings).
+- `wc-nav bake <map>` (`crates/wc-nav/src/bake.rs`): feeds each ADT (its terrain's triangles, 4 a quad to its middle height, holes out; its models'
   collision; liquids; water the game does not tire you in also as a walkable surface SWIM under its top) and caches
-  the result in `target/nav/<build>/<map>-<settings>/` (a settings change never mixes bakes). About 20 minutes a
-  continent at below-normal priority.
-- `mesh.py`: joins the ADTs: within an ADT, open edges running the same two columns whose heights agree within a
+  the result in `target/nav/<build>/<map>-<settings>/` (a settings change never mixes bakes), using all cores allowed
+  by the Job Object at below-normal priority.
+- `wc-nav join <map>` (`crates/wc-nav/src/mesh.rs`): joins the ADTs: within an ADT, open edges running the same two columns whose heights agree within a
   climb at both ends, each the other's only such (Recast welds two regions' corner only within 2 voxels, and on steep ground their contours give it
   heights further apart: Thousand Needles' ramps were cut, walks 35 and 38); seams between ADTs (the edges of both on the border line, over their overlap, where their
   heights agree within a climb at both ends of the overlap, the weld's rule), drops resolved to
-  the polygon they land on, walk components (polygons joined by edges and seams), drops between components, and reach
-  from the fixed places (the client's flight and transport nodes). `mesh.surfaces` is the Compendium's cells of it.
-- `bound.py`: the walk's lower bound (below, "The bound"): an ADT's regions, the relaxed graph and its landmarks' labels.
-- `pack.py <map>`: the data addons, one string an ADT (its header says the bytes): the edges whose neighbour (mesh.py's
-  nei) is not the shared-vertex rule's (the weld's joins, and Recast's few others: `Walk.lua` applies the rule and then
-  those rows, so its adjacency is mesh.py's by construction), each polygon's region, the seams from that side with
+  the polygon they land on, walk components (polygons joined by edges and seams), storeys (`mesh::storeys`: Recast's
+  layer partition, `rcBuildHeightfieldLayers`' flood, over polygons: a storey floods the joins to every polygon whose
+  Recast region holds spans in no column a region already in it holds, the relation the bake emits; the bake splits a
+  watershed region that holds two spans of one column by the same flood; T.Approach's decks are storeys), drops between
+  components, and reach
+  from the fixed places (the client's flight and transport nodes). A polygon's detail mesh (`Adt::tri`, Walk.lua's
+  `heightAt`) is every height: drop landings, fixed places' contacts, T.Locate's floors, decks, and the Compendium's
+  cells (`mesh::surfaces`). (Detail kept only where footprints overlap, with a vertex fan elsewhere, lost Kalimdor
+  80,550 of 5.5 M drops, 2026-12-16: a lone polygon's height decides where a fall lands.)
+- `crates/wc-nav/src/bound.rs`: the walk's lower bound (below, "The bound"): an ADT's regions, the relaxed graph and its landmarks' labels.
+- `wc-nav pack <map>` (`crates/wc-nav/src/pack.rs`): the data addons, one string an ADT (its header says the bytes): the edges whose neighbour (`mesh.rs`'s
+  `nei`) is not the shared-vertex rule's (the weld's joins, and Recast's few others: `Walk.lua` applies the rule and then
+  those rows, so its adjacency is `mesh.rs`'s by construction), each polygon's region, the seams from that side with
   their crossing points' backward and forward labels, the drops into other ADTs grouped with their landing polygons'
   backward and forward labels, and each ADT's incoming cross-ADT landing polygons with their forward labels.
 
@@ -46,6 +54,8 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | maxEdgeLen | 28 yd | approved |
 | maxVertsPerPoly | 6 | approved |
 | regions | watershed, minRegionArea 0, mergeRegionArea 400 | approved |
+| detail sample distance | 1 cell (0.52 yd) | the heightfield's own spacing: every column is sampled (RecastDemo's default is 6 cells; on Orgrimmar's ADT its height was a median 0.54 yd from the measured heights against 0.16 at one cell) |
+| detail sample error | 1 voxel (0.25 yd) | the heightfield's own quantum, and RecastDemo's default |
 | ledge and low-hanging filters | off | approved |
 | body | SLOPE 50, HEIGHT 1.9, STEP 1.6, SWIM 1.3, DROP 14.57 | the old maps' starting values, to be measured in play (DROP kept by the player as an unmeasured baseline until play measures it) |
 | radius | 0.3056 yd (CreatureModelData CollisionWidth / 2); erosion 0 cells (radius less the rasterizer's half cell) | approved |
@@ -56,15 +66,14 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 
 | constant | value | where | why |
 |---|---|---|---|
-| STEP_OVER | 2 cells | rcbake.cpp | steep strips stepped over: the old maps' 1.04 yd sample a step was checked across |
-| drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd, each tried at the normal and ANGLES = 2 steps of ANGLE = 30 degrees either side | rcbake.cpp, bake.py SPACING 5 | a fall slides down steep ground, seldom along the normal (Thousand Needles' detours). Every direction, swept exactly, was measured (2026-12-10): Kalimdor 56.4 MB against 45.0, walks 35 and 38 about 1 s faster; the weld below was what they lacked |
-| WALK_OUT | 8 cells | rcbake.cpp | a takeoff walks out over walkable spans first: an open edge can lie inside the ledge |
+| STEP_OVER | 2 cells | `rcbake_lib.cpp` | steep strips stepped over: the old maps' 1.04 yd sample a step was checked across |
+| drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd, each tried at the normal and ANGLES = 2 steps of ANGLE = 30 degrees either side | `rcbake_lib.cpp`, `bake.rs` SPACING 5 | a fall slides down steep ground, seldom along the normal (Thousand Needles' detours). Every direction, swept exactly, was measured (2026-12-10): Kalimdor 56.4 MB against 45.0, walks 35 and 38 about 1 s faster; the weld below was what they lacked |
+| WALK_OUT | 8 cells | `rcbake_lib.cpp` | a takeoff walks out over walkable spans first: an open edge can lie inside the ledge |
 | CROSS | 8 yd | Walk.lua | crossing points on a portal (the prototype's STEP8: midpoints alone went round the wrong side) |
-| OFF | 3 yd | Walk.lua | a place off the mesh joins its nearest polygon within this |
 | MOVED, ROUNDS | 1e-4 yd, 4 | Walk.lua | the shore slide stops when nothing moves, or after 4 rounds |
 | golden section | 40 steps | Walk.lua | the shore crossing's minimum, to 4e-9 of the portal |
 | MARKS (K) | 8 two-direction landmarks (16 `uint16`/node: 8 backward + 8 forward) | pack.py, bound.py | measured on the 41 walks (2026-12-10): Goldberg & Harrelson's `avoid` (SODA 2005 §4.3) 8x2 matches 16x1's byte budget while cutting walk 15 from 497,791 expanded to 282,501 (`10.4 s` CPU vs `17.9 s` with 16x1 on the fast loop, `38.4 s` in round 5) and total 41-walk CPU to `31.5 s` fresh / `30.3 s` one-state (vs `77.9 s` round 5, `63.1 s` today's grid). Bytes: Kalimdor `53.3 MB` (58 addons), Eastern Kingdoms `43.0 MB` (47 addons), under today's `58.5` and `45.6 MB` |
-| ON | 1e-6 cells (ON2, its square) | Walk.lua T.Sight | a point counts as on an edge's line this near it: the rounding of world points carried into cells (about 1e-13 cells at these magnitudes), far under the mesh's own cell. Without it a line along a wall, from one of its corners to the next, was out of sight as often as not (Orgrimmar's streets followed at mount speed: 18 plans and never arrived, against none) |
+| REACH, RISE | CS - RADIUS + MAX_ERR x CS = 0.89 yd across; REACH x tan(SLOPE) + 2 x CH = 1.56 yd up and down | Walk.lua T.Locate, `mesh::REACH` | the bake's own bound: a wall's face makes the cell it crosses unwalkable, so the walkable cells may end a cell short of it (no erosion), the body's centre stands its radius from the face, and the simplified contour lies within MAX_ERR cells of the cells' outline; up and down, walkable ground rises at most at SLOPE over it, and a polygon's height is its spans' tops (rounded up a voxel) within the detail mesh's error (a voxel). A body within it stands on the mesh at its point nearest; further out it is off the mesh, at the map's walkable point nearest it at any distance (Walk.lua's nearestAny: the locate buckets in rings until a ring lies further than the nearest found), nowhere only on a map with no polygon. Either way a walk from the body runs the straight line to that point first, its yards priced as the goal's are. The edge rule itself is exact (Shewchuk's orient2d): a path corner keeps its vertex's cells, a ray to it ends in the first polygon that has the vertex, and a line through a vertex leaves by either edge at it (2026-12-16, replacing a 1e-6-cell allowance) |
 | EDGE | 2 yd (4 and 8 off the mesh) | Arrow.lua | the bearing takes over this near the mapped edge (the old maps' 2, 4 and 8 samples) |
 
 Detour's own, taken with its corridor (Walk.lua's `T.Steer`), no choice of ours in them: `RANGE` = 30 x the body's
@@ -89,16 +98,24 @@ were resolved, so a link that then found no polygon could hide one that would ha
 
 ## The data (`addon/WowCompanion_Walk*`)
 
-An ADT's string (pack.py's docstring says the bytes): vertices in Morton order (delta coded, byte planes), polygons each
-begun at its least vertex and ordered by them, a component index a polygon, a region a polygon, the drops landing in
+An ADT's string (`pack.rs`'s `tile_bytes` says the bytes): vertices in Morton order (delta coded, byte planes), polygons each
+begun at its least vertex and ordered by them, an index a polygon into the ADT's (component, storey) pairs, a region a polygon, the drops landing in
 the ADT, then those landing in another (takeoff polygon, edge, piece, the landing cell's offset, the landing polygon),
 the edges joined otherwise than the shared-vertex rule, the seams over its borders as this side sees them (border,
 polygon, edge, the overlap's columns, the polygon across) with each crossing point's `2K` labels (`K` backward
 `d(u, L)`, `K` forward `d(L, u)`), the groups of its drops into other ADTs (takeoff polygon and edge, the landing ADT
 and polygon, the arc's yards) with their landing polygons' `2K` labels, and the ADT's distinct incoming cross-ADT
-landing polygons (`inlands`) with their `K` forward labels `d(L, q)`. The map's part holds `K` (`marks`). Same addon
-names as the old maps; a part at most 1 MB (pack.py's FILE: its load cannot be cut and is held under a frame's 8 ms
-slice, measured 2026-12-10); the number of part folders is what `pack.py` prints.
+landing polygons (`inlands`) with their `K` forward labels `d(L, q)`. The map's part holds `K` (`marks`). Each ADT's
+detail meshes are bytes of their own (`pack.rs`'s `detail_bytes`: a polygon's vertex and triangle counts, a byte each
+as Recast's own limits are, then the meshes), in pieces the map's `details` directory places in parts. Same addon names as the
+old maps; a part at most 384 KiB (`pack.rs`'s FILE: its load cannot be cut, so it begins only in a slice of
+Background's (`WC.Slice`) Travel has not yet worked in, Walk.lua's `fresh`; the longest, 2.7 ms on this PC (mlua, 2026-12-16), is inside `WC.SLICE`, 3 ms). The map's `parts` directory is a uint16 an ADT key (its tile's part, 0 for none) and `details`
+each ADT's uint16 key, uint16 piece count and a uint16 part a piece; piece i of ADT key is `detail[i * 4096 + key]`
+(`pack.rs`'s `piece_id`). `wc-nav pack <map>` prints the addons, `--measure` the parts and bytes without writing;
+`wc-nav held <map>` what a pack's addons hold, `wc-nav floors <map> x y` the polygons over a point, `wc-nav cost` what
+walks load and how long their steps run; `wc-dev addon-scan` times the file side of the client's start over an AddOns
+folder (its folders listed, each .toc read and parsed), and over a tree made from it to any number of folders. Packed 2026-12-16: Eastern Kingdoms 921 addons (316.5 MB), Kalimdor 1,167
+(402.0 MB), Zephras Isle 35 (11.8 MB), against the Python era's 171, 208 and 8.
 
 ## In game (`addon/WowCompanion_Travel/Walk.lua`)
 
@@ -144,9 +161,9 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
     attain the minimum for any $x \in B$ and is omitted from $B$'s cached exit list without changing `hBox(x)`.
   - **Paced in-place heapsort** in `valued()` over dense `vals[1..ne]`: avoids Lua 5.1 `table.sort` C-boundary GC
     bursts and guarantees worst-case $O(n \log n)$ paced sorting with zero allocations.
-  A goal no walk and drop from the start's components reaches has no way, before any search. `tools/test_walk.py` holds
+  A goal no walk and drop from the start's components reaches has no way, before any search. `crates/wc-nav/tests/walk.rs` holds
   the search's seconds to Dijkstra's over the same graph.
-- **The bound** (`tools/nav/bound.py`, consistent: the first pop of the goal is the fastest way): an ADT's polygons fall
+- **The bound** (`crates/wc-nav/src/bound.rs`, consistent: the first pop of the goal is the fastest way): an ADT's polygons fall
   into regions, the strongly connected parts of its own edges and drops; inside one every way is at least its straight
   line. The relaxed graph $G'$'s nodes are the seam crossing points, the landing polygons (their box widened by
   `LAND_REACH`, where every landing on them lies) and the drop groups (one edge's drops to one landing polygon of
@@ -188,11 +205,13 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
   surface from where it last located them (Detour's `moveAlongSurface`: across the portals within the circle on the move
   to the first polygon holding the point; the corridor moves the same way, so the two never disagree: taking any
   neighbour holding the point, polygons over each other at a vertex three share put the player on one the move never
-  crossed into, and the corridor planned again, Silithus, 2026-12-10); else the polygons holding the point, chosen by height range (its vertices', widened by a climb) when there
-  is a height (the nearest height there among those whose range holds it; none holding it, the nearest polygon within
-  OFF whose range does), "floors" when more than one and none. Left by an edge no portal crosses, with no height
-  given, the height is the kept polygon's where the player left it: a body changes floors only by a portal or a fall,
-  and a fall finds nothing at that height ("nowhere"), so the next locate, with nothing kept, takes the floor under it.
+  crossed into, and the corridor planned again, Silithus, 2026-12-10). With a height, one rule, Detour's
+  `dtNavMeshQuery::findNearestPoly`: of the polygons within REACH (and RISE of the height), the nearest; one the point is over at the height
+  between (its height there, `heightAt`) less a climb, at least 0, any other at the distance to its nearest point.
+  Polygons meeting at the point (joined across an edge it lies on) are one floor; two floors as near are "floors".
+  With no height and nothing kept, the floor holding the point, "floors" when there are more. Left by an edge no
+  portal crosses, with no height given, the height is the kept polygon's where the player left it (a body changes
+  floors only by a portal or a fall), and the rule takes the floor nearest it: past a deck's edge, the ground under it.
   (Taking the only polygon holding the point put the player on the ground under Orgrimmar's gate deck whenever they
   brushed its parapet, kept them there, as it holds the whole courtyard, and the arrow led them along the ground into the
   parapet, 2026-12-10.)
@@ -216,8 +235,14 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
 - The bound sees only what crosses an ADT's border or falls between its regions: a detour inside one region (round a
   hill, a lake) is invisible to it, so walks like 3, 8 and 23 expand about as many points as the straight line did.
 
-- Polygon heights are their vertices' only (the detail mesh was not worth its bytes): water polygons take their shore's
-  heights, and floors closer than about 2 yd may be told apart only by the polygon the player was on.
+- A polygon's height is its detail mesh's: Recast's voxel model of the surface (each column's top, rounded up to a
+  voxel), not the collision surface itself. Against 449 measured heights on Orgrimmar, Cenarion Hold and Thunder Bluff
+  it was a median 0.16 yd off (the vertices' fan: 0.74), at most about 2.4 yd where a voxel column takes a counter's
+  or step's top. The collision surface was tried and is not used: which surface belongs to which polygon is not
+  defined beyond the voxels (polygons too thin to hold a cell's middle, and polygon points over two of a region's
+  surfaces 2 yd apart, 2026-12-16). A water polygon's height is its swim surface's (SWIM under the water's).
+- A floor the bake never voxelised (Cenarion Hold's middle deck) is not on the maps.
+- The detail mesh takes 30 to 50 s an ADT to bake (Eastern Kingdoms 1,470 s, Kalimdor 2,062 s in Rust, 2026-12-16).
 - Walks 15 and 18 of the 41: a surface crossing the body's band within a sample's width, which the old maps stepped
   past and Recast's columns block; walk 9 is slower for the same reason. Only play says which is right: try
   (-5032.6, -2596.2) and (-7477, 1778).

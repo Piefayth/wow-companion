@@ -57,6 +57,8 @@ def shipped():
         demand()
         heap()
         assert(not x.cachedPosting("byMap",1429) and not s.catalogue.npcs[255])
+        -- a service's list outlives a collection: a nearest costs the same whenever the collector ran
+        assert(x.forService("vendor") and heap() and x.cachedPosting("services","vendor"))
         demand()
         x.search("Gerard Tiller")
         s.sliceEnd=math.huge

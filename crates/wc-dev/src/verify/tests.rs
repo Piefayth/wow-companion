@@ -1,6 +1,6 @@
 use super::{
-    BINARY, CLI, DEV, LINT, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL, WORKSPACE, command,
-    inputs, passed, plan, suites,
+    BINARY, CLI, DEV, LINT, NAV, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL, WORKSPACE,
+    command, inputs, passed, plan, suites,
 };
 use crate::{contain, graph::Set, queue, source};
 use anyhow::{Result, ensure};
@@ -44,7 +44,7 @@ fn coverage_is_never_scheduled() -> Result<()> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 161);
+    assert_eq!(files.len(), 152);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -52,7 +52,7 @@ fn inventory_and_ownership() -> Result<()> {
             "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_repository_paths.py test_requirements.py"
         )
     );
-    assert!(set("nav/test_itineraries.py nav/test_terrain.py").is_subset(&registry["nav"]));
+    assert!(set("test_arrow.py test_plan.py").is_subset(&registry["nav"]));
     assert!(
         set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_pages.py test_market_planner.py")
             .is_subset(&registry["market"])
@@ -65,11 +65,11 @@ fn inventory_and_ownership() -> Result<()> {
         registry["mcp"],
         mcp.split_whitespace().map(|s| format!("test_{s}.py")).collect()
     );
-    let private = set("test_arrow_incidents.py test_fieldlap.py");
+    let private = set("test_arrow_incidents.py");
     let full = plan(&ids("all"), &files, &Set::new(), &[])?;
     assert_eq!(full.excluded, private);
     assert_eq!(full.prepare, [DEV, BINARY, TRAVEL]);
-    assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, SETUP]);
+    assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
     expected.sort();
     expected.push(LINT.into());
@@ -79,7 +79,7 @@ fn inventory_and_ownership() -> Result<()> {
         ("common", 0),
         ("compendium", 60),
         ("agent", 40),
-        ("nav", 28),
+        ("nav", 19),
         ("market", 44),
         ("motion", 28),
         ("mcp", 23),
@@ -97,13 +97,18 @@ fn inventory_and_ownership() -> Result<()> {
             },
             "{area}"
         );
-        assert_eq!(p.cargo, [WORKSPACE, TESTS, SHIPPING, CLI]);
+        assert_eq!(
+            p.cargo,
+            match area {
+                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV],
+                _ => vec![WORKSPACE, TESTS, SHIPPING, CLI],
+            }
+        );
     }
-    let p = plan(&ids("motion"), &files, &private, &ids("test_travel.py"))?;
-    assert!(p.checks.contains(&"test_travel.py".into()));
-    assert_eq!(p.prepare, [DEV, BINARY, TRAVEL]);
+    let p = plan(&ids("motion"), &files, &private, &ids("test_plan.py"))?;
+    assert!(p.checks.contains(&"test_plan.py".into()));
+    assert_eq!(p.prepare, [DEV, BINARY]);
     assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [BINARY]);
-    assert_eq!(plan(&ids("test_travel.py"), &files, &private, &[])?.prepare, [BINARY, TRAVEL]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &private, &[])?;
         assert!(p.checks.contains(&"test_bags_full.py".into()));
@@ -171,14 +176,14 @@ fn commands_and_shared_preparation() -> Result<()> {
         (vec![DEV], vec![LINT], vec![LINT, TESTS, SHIPPING, CLI]),
         (
             vec![BINARY, TRAVEL],
-            vec!["test_travel.py", "test_fullstack_sim.py", "independent"],
-            vec!["test_travel.py", "test_fullstack_sim.py"],
+            vec!["test_fullstack_sim.py", "independent"],
+            vec![NAV, "test_fullstack_sim.py"],
         ),
     ] {
         let p = Plan {
             prepare,
             checks: checks.into_iter().map(String::from).collect(),
-            cargo: vec![WORKSPACE, TESTS, SHIPPING, CLI, SETUP],
+            cargo: vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP],
             excluded: Set::new(),
         };
         let calls = Mutex::new(Vec::new());
@@ -214,7 +219,7 @@ fn commands_and_shared_preparation() -> Result<()> {
 fn changed_paths_and_areas() -> Result<()> {
     let registry = suites::registry(&files())?;
     for (path, want) in [
-        (r"tools\nav\test_terrain.py", "nav compendium"),
+        (r"crates\wc-nav\src\bake.rs", "nav compendium"),
         (r"tools/test_nav.py", "motion nav compendium"),
         (r"tools/test_arrow.py", "nav mcp"),
         (r"crates/wc-dev/src/verify.rs", "all"),

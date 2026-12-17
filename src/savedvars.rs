@@ -21,10 +21,7 @@ pub(crate) fn constant_count(bytes: &[u8]) -> usize {
     let n = bytes.len();
     while i < n {
         match bytes[i] {
-            b'-' if i + 1 < n && bytes[i + 1] == b'-' => {
-                i += 2;
-                while i < n && bytes[i] != b'\n' { i += 1; }
-            }
+            b'-' if i + 1 < n && bytes[i + 1] == b'-' => i = comment_end(bytes, i),
             b'"' => {
                 let start = i;
                 i += 1;
@@ -183,10 +180,7 @@ pub(crate) fn skip_value(text: &str) -> Result<&str, String> {
                             }
                         }
                     }
-                    b'-' if i + 1 < bytes.len() && bytes[i + 1] == b'-' => {
-                        i += 2;
-                        while i < bytes.len() && bytes[i] != b'\n' { i += 1; }
-                    }
+                    b'-' if i + 1 < bytes.len() && bytes[i + 1] == b'-' => i = comment_end(bytes, i),
                     b'{' => { depth += 1; i += 1; }
                     b'}' => { depth -= 1; i += 1; }
                     _ => i += 1,
@@ -322,17 +316,50 @@ impl Lua {
 pub(crate) fn skip(mut text: &str) -> &str {
     loop {
         text = text.trim_start();
-        if let Some(comment) = text.strip_prefix("--") {
-            text = comment.find('\n').map_or("", |at| &comment[at..]);
-        } else {
+        if !text.starts_with("--") {
             return text;
         }
+        text = &text[comment_end(text.as_bytes(), 0)..];
     }
+}
+
+/// The index just past the comment starting at `bytes[at..]` (which begins with `--`):
+/// a long comment `--[[ ... ]]` / `--[==[ ... ]==]` runs to its matching close, which
+/// the game writes for a value it may not save (`nil --[[ secret value ]],`, 12.0's
+/// secret values), and any other comment runs to the end of its line.
+fn comment_end(bytes: &[u8], at: usize) -> usize {
+    let open = at + 2;
+    if bytes.get(open) == Some(&b'[') {
+        let level = bytes[open + 1..].iter().take_while(|&&b| b == b'=').count();
+        if bytes.get(open + 1 + level) == Some(&b'[') {
+            let body = open + 2 + level;
+            let mut close = vec![b']'];
+            close.extend(std::iter::repeat_n(b'=', level));
+            close.push(b']');
+            return bytes[body..].windows(close.len()).position(|w| w == close.as_slice())
+                .map_or(bytes.len(), |p| body + p + close.len());
+        }
+    }
+    bytes[open..].iter().position(|&b| b == b'\n').map_or(bytes.len(), |p| open + p)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_secret_value_written_as_a_long_comment_parses() {
+        // the line the game wrote at logout on 2026-12-16 (WowCompanion_Agent.lua:41115)
+        let save = "\nWowCompanionAgentDB = {\n[\"log\"] = {\n\"22:05:10 before\",\nnil --[[ secret value ]],\n\"22:05:10 after\",\n},\n[\"n\"] = 1 --[==[ a ]] inside ]==],\n}\nWowCompanionModulesDB = {\n}\n";
+        let db = global(save, "WowCompanionAgentDB").expect("the save parses");
+        let log = db.get("log").expect("log").entries();
+        assert_eq!(log.len(), 3);
+        assert_eq!(log[1].1, Lua::Nil);
+        assert_eq!(log[2].1, Lua::Text("22:05:10 after".into()));
+        assert_eq!(db.get("n").and_then(Lua::number), Some(1.0));
+        assert!(global(save, "WowCompanionModulesDB").is_some());
+        assert_eq!(constant_count(b"x = {nil --[[ \"hidden\" ]], \"a\",}"), constant_count(b"x = {nil, \"a\",}"));
+    }
 
     #[test]
     fn the_games_saved_table_is_read() {

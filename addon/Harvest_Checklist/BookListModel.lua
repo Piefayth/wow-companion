@@ -86,17 +86,18 @@ end
 local function onMap(ent, map, filter, isZone)
 	local pmap, px, py = player()
 	local here = map ~= nil and map == pmap
-	local items = {}
+	local items, pending = {}
 	for _, e in ipairs(FX.forMap(map) or {}) do
 		C.Checkpoint.Pace()
-		if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = member(e,map,Store.localRow(e,map,px,py)) end
+		if e.maps[map] and B.Holds(e, filter) then
+			local row = Store.localRow(e,map,px,py)
+			items[#items + 1] = member(e,map,row)
+			pending = pending or row.pending
+		end
 	end
 	local claimsPending = not map or not Store.mapsReady()
-	local pending = claimsPending
-	-- The zone holds its complete list, including the sections following these map rows.
+	pending = claimsPending or pending
 	if isZone then ent = nil end
-	for _, it in ipairs(items) do pending = pending or it.pending end
-	-- none: said, never a blank well (Nearby in a battleground was an empty page)
 	if #items == 0 and not pending then
 		return { { note = "None seen", key = "note" } }, false, false
 	end
@@ -411,7 +412,6 @@ function List.professionTrainers(ent, line)
 	return grouped(items, o, PICK_GROUPS), not Store.known()
 end
 
--- Home and Services recommend usable stops. Both factions remain browsable.
 function List.nearestAll(entries)
 	local pmap = player()
 	local by = {}
@@ -424,14 +424,9 @@ function List.nearestAll(entries)
 			r[slot] = { e = e, dist = d, placed = available, map = pmap }
 		end
 	end
-	local function anchorDist(available, e, key, allowRef)
-		if not available or (available.reference and not allowRef) then return nil end
-		for _, anchor in ipairs(Store.anchors(available, pmap, e, key)) do
-			if anchor.kind == "spot" and (not anchor.surfaces or next(anchor.surfaces))
-				or allowRef and anchor.kind == "reference" then
-				return anchor.yards
-			end
-		end
+	local function anchorDist(available, allowRef)
+		local a = Store.anchor(available, pmap)
+		if a and (a.kind == "spot" or allowRef and a.kind == "reference") then return a.yards end
 	end
 	local function tally(e, membership)
 		local here = pmap and e.maps[pmap]
@@ -447,8 +442,7 @@ function List.nearestAll(entries)
 					placed, finding = Store.placeOf(e,pmap)
 				end
 				local available = Store.forService(e,pmap,placed,key)
-				local d = anchorDist(available, e, key, false)
-				-- Only truly unsolved places count as finding; stale refreshes keep their solved distance.
+				local d = anchorDist(available, false)
 				if finding and not placed then r.finding = true end
 				note(r, a == "yes" and "best" or "near", e, d, available)
 			end
@@ -458,8 +452,6 @@ function List.nearestAll(entries)
 		local membership = FX.answersOf(e)
 		if next(membership) and not Fmt.otherSide(Fmt.npcSide(e)) then tally(e,membership) end
 	end
-	-- Baseline reference services fill any unverified nearest slot on the current map
-	-- so NPCs like unvisited innkeepers show honestly as "? <yd>" instead of "--".
 	if entries == nil and pmap then
 		local ref = C.Claims.Generation().reference
 		local onMap = ref and ref.byMap and ref.byMap[pmap]
@@ -479,10 +471,10 @@ function List.nearestAll(entries)
 					local r = by[key]
 					if r then
 						local available = placed and Store.forService(e, pmap, placed, key) or nil
-						local d = anchorDist(available, e, key, true)
+						local d = anchorDist(available, true)
 						if not d and refPlaced then
 							available = refPlaced
-							d = anchorDist(available, e, key, true)
+							d = anchorDist(available, true)
 						end
 						note(r, "near", e, d, available)
 					end
@@ -873,7 +865,7 @@ local function model(ent)
 				local name = R.SkillLineName(line) or ("Skill " .. line)
 				local confirmed = 0
 				if ready then
-					for _, spell in ipairs(ids) do if FX.recipeWitness(spell) then confirmed = confirmed + 1 end end
+					for _, spell in ipairs(ids) do if FX.witnessOf(spell) then confirmed = confirmed + 1 end end
 				end
 				items[#items + 1] = { key = "line:" .. line, name = name, right = ready and plural(confirmed, "recipe", "recipes") or Fmt.PENDING,
 					icon = prof.ProfessionIcons and prof.ProfessionIcons[line] or nil, dest = WC.Row.Place(P.list("recipes", line, name)) }

@@ -60,8 +60,12 @@ def newest(addon):
 
 # a Lua literal's tokens as the game writes a save: strings, numbers, keys, braces
 _TOKENS = re.compile(
-    r'\s+|--[^\n]*|"([^"\\\r\n]*(?:\\(?:\r\n|\n\r|.)[^"\\\r\n]*)*)"|'
-    r'([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)|[A-Za-z_]\w*|[][=,;{}]|.',
+    r'\s+|"([^"\\\r\n]*(?:\\(?:\r\n|\n\r|.)[^"\\\r\n]*)*)"|'
+    r'([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)|'
+    # a long comment runs to its matching close: the game writes a value it may not
+    # save as `nil --[[ secret value ]],` (12.0's secret values); the group after the
+    # string's and number's keeps their group numbers
+    r'--\[(=*)\[.*?\]\3\]|--[^\n]*|[A-Za-z_]\w*|[][=,;{}]|.',
     re.S | re.ASCII,
 )
 

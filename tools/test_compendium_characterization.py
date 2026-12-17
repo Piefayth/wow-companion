@@ -1302,7 +1302,10 @@ def run_real_packs_suite(addon_root: Path) -> tuple[dict[str, Any], dict[str, in
             known = zone1429.known, seen = zone1429.seen, pending = zone1429.pending,
         }
 
-        -- B3: Full-pack service and trainer destinations (deterministic instruction work)
+        -- B3: Full-pack service and trainer destinations (deterministic instruction work). A full
+        -- collection before each call keeps the collector's timing, which the packs' sizes move, out of
+        -- every measurement on base and head alike (a weak cache anywhere on the path would otherwise
+        -- be rebuilt inside some calls and not others).
         NEAREST_WORK = {}
         local nearestFull = {
             "vendor", "repair", "mailbox", "bank", "flight", "innkeeper",
@@ -1310,6 +1313,7 @@ def run_real_packs_suite(addon_root: Path) -> tuple[dict[str, Any], dict[str, in
         }
         local nearestPeak, nearestTotal = 0, 0
         for _, k in ipairs(nearestFull) do
+            collectgarbage("collect")
             local w0 = WORK_INSTRUCTIONS()
             local pt, allPts, pend = nav.nearest(k)
             local w = WORK_INSTRUCTIONS() - w0
@@ -1327,6 +1331,7 @@ def run_real_packs_suite(addon_root: Path) -> tuple[dict[str, Any], dict[str, in
             }
         end
         for _, line in ipairs({ 165, 356, 185 }) do
+            collectgarbage("collect")
             local w0 = WORK_INSTRUCTIONS()
             local pt, allPts, pend = nav.nearest("trainer", line)
             local w = WORK_INSTRUCTIONS() - w0

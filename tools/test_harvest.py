@@ -449,7 +449,7 @@ def fixed():
     p = []
     lua = Lua()
     schema = lua.M.Schema
-    if harvest.SCHEMA != 32 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
+    if harvest.SCHEMA != 33 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
         p.append("6 the PC reader disagrees with Harvest's journal version or source tags")
     fields = {kind: list(names.values()) for kind, names in plain(schema.FIELDS).items()}
     if fields != harvest.FIELDS:
@@ -1053,6 +1053,41 @@ def variants():
         got = got + (None,) * (2 - len(got))
         if got != want:
             p.append(f"variant, {what}: {got}, wanted {want}")
+    return p
+
+
+RECIPES = os.path.join(HERE, "..", "addon", "Harvest", "Recipes.lua")
+
+
+def learned_recipe():
+    """Recipes.lua on a stand-in of the game: a recipe the game says the character learned is a learned
+    line of its spell alone (the journal's learned fields), read through H.Read; a value the game hides
+    writes nothing."""
+    lua = luagame.runtime()
+    lua.execute("""
+        Harvest = {}
+        local H = Harvest
+        local handlers = {}
+        WRITTEN, HIDDEN = {}, {}
+        function H.Events(_, h) for k, v in pairs(h) do handlers[k] = v end end
+        function H.Read(name, v) if HIDDEN[name] then return nil end return v end
+        function H.Write(rec) WRITTEN[#WRITTEN + 1] = rec end
+        Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
+    """)
+    lua.execute(open(MODEL, encoding="utf-8").read())
+    lua.execute(open(RECIPES, encoding="utf-8").read())
+    p = []
+    got = lua.execute("""
+        Fire("NEW_RECIPE_LEARNED", 2152, nil, nil)
+        local rec = WRITTEN[1]
+        HIDDEN["learned.spell"] = true
+        Fire("NEW_RECIPE_LEARNED", 2153, nil, nil)
+        local n = #WRITTEN
+        local fields = Harvest.Model.Schema.FIELDS.learned
+        return rec and rec.kind, rec and rec.spell, n, fields and table.concat(fields, ",")
+    """)
+    if tuple(got) != ("learned", 2152, 1, "spell"):
+        p.append("learned recipe: %r" % (tuple(got),))
     return p
 
 
@@ -1909,7 +1944,7 @@ def main():
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
     for line in (fixed() + impossible() + height(random.Random(base)) + mode(random.Random(base))
-                 + travel(random.Random(base)) + graveyards() + empty_source() + variants() + snapshots()):
+                 + travel(random.Random(base)) + graveyards() + empty_source() + learned_recipe() + variants() + snapshots()):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/guard.py tools/test_harvest.py 1 <seed>)")
