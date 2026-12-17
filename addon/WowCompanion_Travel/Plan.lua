@@ -6,7 +6,8 @@
 -- unknown walk. Settle again after each change.
 -- A plan answers legs, each with its seconds (a bearing's and an entrance's none), their score (legs.seconds) and the
 -- place they end at (legs.goal, its key); legs that begin with a jump are given, once known, legs.rival: the score of
--- the fastest way to the same place that does not (nil: none).
+-- the fastest way to the same place that does not (nil: none). A destination over stacked decks with nothing to tell
+-- them apart (decked, below) answers the legs its decks' ways share and a "split" leg naming the decks, never an arrival.
 -- A trace, when the caller gives one (a table, and the clock it is timed by: ms), is filled as the plan goes: stages (ms of each:
 -- "bound" the places' lower bounds, "approach" T.Approach, "walks" the walks' searches, "settle" the rest),
 -- doing (the stage now), passes (the searches: a second over the graph with drops when the level one has no way,
@@ -25,7 +26,7 @@ function T.Arrived(legs, at)
 	local last = legs and legs[#legs]
 	if last and last.to and (last.to.visit or last.to.visits or last.to.floors) then return false end
 	local e = last and last.kind == "walk" and last.walk and last.walk.endpoint
-	return not not (e and at and not at.off and e.c == at.c and e.dataset == T.Dataset(e.c) and at.dataset == e.dataset
+	return not not (e and at and e.c == at.c and e.dataset == T.Dataset(e.c) and at.dataset == e.dataset
 		and at.a == e.a and at.p == e.p and (at.x-e.x)^2 + (at.y-e.y)^2 <= (last.to.radius or 0)^2)
 end
 
@@ -44,7 +45,7 @@ local function evidence(p)
 end
 local function place(e, id)
 	local p = e.point
-	local kind = p and (p.locationKind or not (p.npc or p.object) and "pin")
+	local kind = p and (p.locationKind or not (p.npc or p.object or p.service) and "pin")
 	return { c=e.c, x=e.x, y=e.y, z=e.z, ze=e.ze, a=e.a, p=e.p, dataset=e.dataset, id=id,
 		locationKind=kind, interaction=e.interaction, radius=e.radius, window=e.window, visits=e.visits,
 		key=table.concat({id, e.c, number(e.x), number(e.y), number(e.z), number(e.ze),
@@ -186,6 +187,7 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 	local function prepare(more)
 		while flightAt <= N and more() do
 			flightsOf(flightAt)
+			T.Worked()
 			flightAt = flightAt + 1
 		end
 		if flightAt <= N then return false end
@@ -196,6 +198,7 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 			end
 			if not j then return true end
 			used[j] = true
+			T.Worked()
 			local b = places[j]
 			for i, a in ipairs(places) do
 				if not used[i] then
@@ -307,11 +310,11 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 		if resolve then
 			local t0 = clock and clock()
 			if trace then trace.doing = "approach" end
-			local done, goal, why = resolve(more, tracing)
+			local done, goal, why, decks = resolve(more, tracing)
 			if clock then spend(trace, clock, "approach", t0) end
 			if not done then return false end
 			if not goal then
-				if why=="requires descent" then job.blocked=true else job.reason=why end
+				if why=="requires descent" then job.blocked=true else job.reason, job.decks = why, decks end
 				return true
 			end
 			places[GOAL], resolve = goal, nil
@@ -338,9 +341,9 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 				if not w.walk then
 					local a, b = places[w.from], places[w.dest]
 					local was
-					-- The level graph is symmetric. All arrivals at the goal
-					-- after a transfer can share one source.
-					local useGoal = T.WalkFrom and policy == "level" and w.dest == GOAL and w.from ~= 1 and not b.boundary
+					-- Carried transfers replan on landing. Passage exits need a forward corridor.
+					local useGoal = T.WalkFrom and policy == "level" and w.dest == GOAL and w.from ~= 1
+						and not a.passage and not b.boundary
 					local function walkOf(boundOnly)
 						if not T.WalkFrom then return T.Walk(a, b, speeds) end
 						if useGoal then
@@ -434,6 +437,7 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 				end
 				if not s then closeSources() settled() return true end
 				done[s] = true
+				T.Worked()
 				local i = placeOf(s)
 				if i == GOAL then
 					-- Check the prefix for impossible connections before pricing the suffix.
@@ -514,7 +518,7 @@ local function itinerary(from,to,knows,speeds,kept,side,jumps,trace,clock)
 			end
 			return true
 		end
-		job.legs = current.legs
+		job.legs, job.decks = current.legs, current.decks
 		if not job.legs then
 			job.reason = from.castOnly and T.NO_FOOTING or current.reason or (from.c ~= (D.entrances[to.c] or to).c and "no verified crossing route" or nil)
 			return true
@@ -530,12 +534,122 @@ local function itinerary(from,to,knows,speeds,kept,side,jumps,trace,clock)
 	return job
 end
 
+-- The better of two ways to places that are one destination (a deck's places, a service's surfaces): a level way
+-- before one with a drop, then one that arrives before one ending on a bearing (not priced to its end), then the
+-- faster, then by goal
+local function better(legs, best)
+	if not best then return true end
+	local level, priorLevel = legs.drops == 0, best.drops == 0
+	if level ~= priorLevel then return level end
+	local arrives, priorArrives = legs[#legs].kind ~= "bearing", best[#best].kind ~= "bearing"
+	if arrives ~= priorArrives then return arrives end
+	return legs.seconds < best.seconds or legs.seconds == best.seconds and legs.goal < best.goal
+end
+
+-- A destination over decks (T.Approach's, lowest first; a deck is a storey, its places every point naming it) is
+-- planned to every place, a deck's way the better of its places' (better). One deck is the destination. Over several,
+-- no deck is chosen: the legs answered are the stretch all the decks' ways share, then a "split" leg at the place they
+-- part, named with the decks that remain (those with a way). Where they part at once there are no legs, only those
+-- words.
+local function remaining(decks, routes)
+	local n, names = #decks, {}
+	for i in ipairs(decks) do
+		if routes[i] then
+			names[#names+1] = n == 2 and (i == 1 and "lower" or "upper") or i == 1 and "lowest" or i == n and "highest"
+				or n == 3 and "middle" or ("level %d"):format(i)
+		end
+	end
+	return T.UNKNOWN_FLOOR .. ": " .. table.concat(names, " or ")
+end
+local function shared(from,to,speeds,decks,routes)
+	local list = {}
+	for i in ipairs(decks) do if routes[i] then list[#list+1] = routes[i] end end
+	local first, m = list[1], 1
+	while first[m] do
+		local l = first[m]
+		for _, r in ipairs(list) do
+			if not (r[m] and r[m].kind == l.kind and r[m].to.key == l.to.key) then return list, m end
+		end
+		m = m + 1
+	end
+	return list, m
+end
+local function decked(from,to,knows,speeds,kept,side,jumps,trace,clock)
+	local function plan(p) return itinerary(from,p,knows,speeds,kept,side,jumps,trace,clock) end
+	local current, job = plan(to), {}
+	local decks, routes, i, k, list, m, split, reason
+	local function assemble()
+		local words = remaining(decks, routes)
+		local legs, endAt = {}, m > 1 and list[1][m-1].to
+		for j = 1, m - 1 do legs[j] = list[1][j] end
+		local w = split and split.path and split
+		if w then
+			local e = w.endpoint
+			endAt = {c=e.c,x=e.x,y=e.y,a=e.a,p=e.p,dataset=e.dataset,key=("split/%d/%d/%d/%.17g/%.17g"):format(e.c,e.a,e.p,e.x,e.y)}
+			legs[m] = {kind="walk",to=endAt,walk=w,path=w.path,seconds=w.seconds}
+		end
+		if not endAt then job.reason = words return end
+		legs[#legs+1] = {kind="split",to=endAt,name=words}
+		legs.drops, legs.seconds = 0, 0
+		for _, l in ipairs(legs) do
+			legs.drops, legs.seconds = legs.drops + (l.walk and l.walk.drops or 0), legs.seconds + (l.seconds or 0)
+		end
+		legs.goal, legs.destination = endAt.key, to
+		if legs[1].kind == "jump" then
+			local slack
+			for _, r in ipairs(list) do
+				if not r.rival then slack = nil break end
+				slack = math.min(slack or math.huge, r.rival - r.seconds)
+			end
+			legs.rival = slack and legs.seconds + slack
+		end
+		job.legs, job.reason = legs, nil
+	end
+	function job.Step(more)
+		if not decks then
+			if not current.Step(more) then return false end
+			if not current.decks then job.legs, job.reason = current.legs, current.reason return true end
+			decks, routes, i, k = current.decks, {}, 1, 1
+			current = plan(decks[1][1])
+		end
+		while i <= #decks do
+			if not current.Step(more) then return false end
+			if current.legs and better(current.legs, routes[i]) then routes[i] = current.legs end
+			reason = reason or current.reason
+			k = k + 1
+			if not decks[i][k] then i, k = i + 1, 1 end
+			current = decks[i] and plan(decks[i][k])
+			if not more() then return false end
+		end
+		if not decks[2] then
+			job.legs, job.reason = routes[1], not routes[1] and reason or nil
+			if job.legs then job.legs.destination = to end
+			return true
+		end
+		if not list then
+			if not next(routes) then job.reason = reason or T.UNKNOWN_FLOOR return true end
+			list, m = shared(from,to,speeds,decks,routes)
+			-- ways that part during a walk from one place share that walk up to where they part
+			local tos, drops = {}, false
+			for k, r in ipairs(list) do
+				if not (r[m] and r[m].kind == "walk") then tos = nil break end
+				tos[k], drops = r[m].to, drops or (r.drops or 0) > 0
+			end
+			if tos and #list > 1 then split = T.Split(m > 1 and list[1][m-1].to or from, tos, speeds, drops, {}) end
+		end
+		if split and not split.Step(more) then return false end
+		assemble()
+		return true
+	end
+	return job
+end
+
 -- Each surface is an independent observation in world yards. Never mix a
 -- height from one observation with the coordinates of another.
 function T.Plan(from,to,knows,speeds,kept,side,jumps,trace,clock)
 	local surfaces = to.surfaces
 	local function plan(p)
-		return itinerary(from,p,knows,speeds,kept,side,jumps,trace,clock)
+		return decked(from,p,knows,speeds,kept,side,jumps,trace,clock)
 	end
 	if not surfaces then return plan(to) end
 	kept = kept or {}
@@ -554,16 +668,9 @@ function T.Plan(from,to,knows,speeds,kept,side,jumps,trace,clock)
 			end
 			if not current.Step(more) then return false end
 			local legs = current.legs
-			if legs then
-				-- (a way ending on a bearing is not priced to its end)
-				local arrives = legs[#legs].kind ~= "bearing"
-				local priorArrives = best and best[#best].kind ~= "bearing"
-				local level, priorLevel = legs.drops==0,best and best.drops==0
-				if not best or level and not priorLevel or level==priorLevel and (arrives and not priorArrives
-					or arrives==priorArrives and (legs.seconds<best.seconds or legs.seconds==best.seconds and legs.goal<best.goal)) then
-					best = legs
-					best.destination, best.surface = to, s
-				end
+			if legs and better(legs, best) then
+				best = legs
+				best.destination, best.surface = to, s
 			end
 			job.reason = current.reason or job.reason
 			i, current = i+1, nil

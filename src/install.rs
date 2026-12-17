@@ -554,7 +554,7 @@ mod tests {
             }
             match path.file_name().unwrap().to_str().unwrap() {
                 "setup" | "settings" | "voice" | "pad" => rs_dirs.push(path.join("src")),
-                "wc-dev" | "wowsim-core" => (),
+                "wc-dev" | "wc-nav" | "wowsim-core" => (),
                 name => panic!("classify crate {name} as player or developer tooling"),
             }
         }

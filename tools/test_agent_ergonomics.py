@@ -39,7 +39,7 @@ def mutations(registry):
         folder = Path(tmp) / "agent"
         folder.mkdir()
         valid = folder / "example.md"
-        valid.write_text("Cargo is required. Use \x60wc-dev cargo test -j 2\x60.", encoding="utf-8")
+        valid.write_text("Cargo is required. Use \x60wc-dev cargo test\x60.", encoding="utf-8")
         check(valid, registry)
 
         def reject(name, text, expected):

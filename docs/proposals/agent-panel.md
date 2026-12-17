@@ -154,4 +154,4 @@ Unchanged from the approved round-2 layout and `docs/ui-style.md` §4 / §6:
 
 - **Real step**: `WC.Link.Run({ kind = "panel", to = "item:8170" })` (or composed `sections`/`views`).
 - **Live preview**: `python -I tools/guard.py tools/preview.py Chat --setup <setup.lua>` (setups and screenshots in `S:\wc-worktrees\panel3-neon-shots\`).
-- **Automated tests**: `python -I tools/guard.py tools/test_agent_panel.py`, `wc-dev cargo test -j 2 --workspace`, `wc-dev verify all`.
+- **Automated tests**: `python -I tools/guard.py tools/test_agent_panel.py`, `wc-dev cargo test --workspace`, `wc-dev verify all`.

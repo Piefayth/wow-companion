@@ -189,6 +189,16 @@ unsafe extern "C-unwind" fn get_current_keyboard_focus(l: *mut lua_State) -> c_i
     }
 }
 
+unsafe extern "C-unwind" fn screen_fingerprint(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let digest = with_tree_mut(l, crate::inspect::fingerprint);
+            ffi::push_str(l, &digest);
+            Ok(1)
+        })
+    }
+}
+
 unsafe extern "C-unwind" fn set_width_raw(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
@@ -1373,8 +1383,8 @@ unsafe extern "C-unwind" fn gradient_raw(l: *mut lua_State) -> c_int {
     }
 }
 
-/// Install widget metatables, globals (`UIParent`, `NewWidget`, `GetCurrentKeyBoardFocus`),
-/// and leave the `methods` table on top of the Lua stack.
+/// Install widget metatables, globals (`UIParent`, `NewWidget`, `GetCurrentKeyBoardFocus`,
+/// `ScreenFingerprint`), and leave the `methods` table on top of the Lua stack.
 pub(crate) unsafe fn install(l: *mut lua_State) {
     unsafe {
         // Handle metatable: forwards __index/__newindex to per-handle fenv table.
@@ -1406,6 +1416,12 @@ pub(crate) unsafe fn install(l: *mut lua_State) {
             ffi::LUA_GLOBALSINDEX,
             c"GetCurrentKeyBoardFocus",
             get_current_keyboard_focus,
+        );
+        ffi::set_field_cfunc(
+            l,
+            ffi::LUA_GLOBALSINDEX,
+            c"ScreenFingerprint",
+            screen_fingerprint,
         );
 
         let methods: &[(&CStr, ffi::lua_CFunction)] = &[

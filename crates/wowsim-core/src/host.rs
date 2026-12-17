@@ -26,13 +26,18 @@ pub(crate) struct Toc {
     pub metadata: BTreeMap<String, String>,
 }
 
+#[derive(Clone)]
+pub(crate) struct Addon {
+    pub dir: PathBuf,
+    pub toc: Toc,
+}
+
 pub(crate) struct Host {
     pub arena: Arena,
     pub tree: Tree,
     pub assets: Rc<Assets>,
     pub start: Instant,
-    pub addons_root: Option<PathBuf>,
-    pub addons_catalog: BTreeMap<String, Toc>,
+    pub addons: BTreeMap<String, Addon>,
     /// Append-only coverage evidence state (only populated when `WC_COVERAGE` is set;
     /// external to the VM and intentionally not rewound on restore).
     pub coverage_chunks: Option<PathBuf>,

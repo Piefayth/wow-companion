@@ -4,7 +4,7 @@ use crate::{
     api,
     arena::{Arena, ArenaSnapshot},
     assets::Assets,
-    host::{Host, Toc, arena_alloc, host_ptr},
+    host::{Addon, Host, arena_alloc, host_ptr},
     lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
     tree::{NodeId, Tree, TreeSnapshot},
 };
@@ -13,7 +13,7 @@ use std::{
     collections::BTreeMap,
     ffi::{CStr, CString, c_int, c_void},
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     rc::Rc,
     time::Instant,
 };
@@ -22,8 +22,7 @@ use std::{
 pub struct Snapshot {
     arena: ArenaSnapshot,
     tree: TreeSnapshot,
-    addons_root: Option<PathBuf>,
-    addons_catalog: BTreeMap<String, Toc>,
+    addons: BTreeMap<String, Addon>,
 }
 
 impl Snapshot {
@@ -166,16 +165,6 @@ unsafe extern "C-unwind" fn debug_profile_stop(l: *mut lua_State) -> c_int {
         ffi::callback(l, |l| {
             let ms = (*(&raw const (*host_ptr(l)).start)).elapsed().as_secs_f64() * 1000.;
             ffi::lua_pushnumber(l, ms);
-            Ok(1)
-        })
-    }
-}
-
-unsafe extern "C-unwind" fn get_time(l: *mut lua_State) -> c_int {
-    unsafe {
-        ffi::callback(l, |l| {
-            let time = (*(&raw const (*host_ptr(l)).tree)).world.time;
-            ffi::lua_pushnumber(l, time);
             Ok(1)
         })
     }
@@ -375,7 +364,7 @@ unsafe fn install_encoding(l: *mut lua_State) -> Result<()> {
             include_str!("cbor.lua"),
             "\nreturn {SerializeCBOR=serialize,DeserializeCBOR=decode}"
         );
-        ffi::load_chunk(l, src.as_bytes(), "@cbor.lua")?;
+        ffi::load_host_chunk(l, src.as_bytes(), "@cbor.lua")?;
         ffi::pcall(l, 0, 1)?;
         ffi::set_field_cfunc(l, -1, c"EncodeBase64", encode_base64);
         ffi::set_field_cfunc(l, -1, c"DecodeBase64", decode_base64);
@@ -397,8 +386,7 @@ impl Simulator {
             tree,
             assets: Rc::new(assets),
             start: Instant::now(),
-            addons_root: None,
-            addons_catalog: BTreeMap::new(),
+            addons: BTreeMap::new(),
             coverage_chunks: None,
             coverage_file: None,
         }));
@@ -431,7 +419,6 @@ impl Simulator {
                 // Host globals.
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"PlayerPosition", player_position);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"debugprofilestop", debug_profile_stop);
-                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetTime", get_time);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"InCombatLockdown", in_combat_lockdown);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"IsHardwareEvent", is_hardware_event);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetCursorPosition", get_cursor_position);
@@ -462,10 +449,11 @@ impl Simulator {
 
                 install_encoding(l)?;
 
-                // Widgets API + widgets.lua -> dispatch table.
-                ffi::load_chunk(l, include_bytes!("widgets.lua"), "@widgets.lua")?;
+                // Widgets API + secure.lua + widgets.lua -> dispatch table.
+                ffi::load_host_chunk(l, include_bytes!("widgets.lua"), "@widgets.lua")?;
                 api::install(l);
-                ffi::pcall(l, 1, 1)?;
+                ffi::load_host_chunk(l, include_bytes!("secure.lua"), "@secure.lua")?;
+                ffi::pcall(l, 2, 1)?;
                 ffi::lua_getfield(l, -1, c"event".as_ptr());
                 ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"FIRE".as_ptr());
                 ffi::lua_getfield(l, -1, c"trigger".as_ptr());
@@ -473,7 +461,7 @@ impl Simulator {
                 ffi::lua_setfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
 
                 // world.lua(maps)
-                ffi::load_chunk(l, include_bytes!("world.lua"), "@world.lua")?;
+                ffi::load_host_chunk(l, include_bytes!("world.lua"), "@world.lua")?;
                 ffi::lua_newtable(l);
                 for (&id, m) in &(*(&raw const (*host_ptr(l)).tree)).world.maps {
                     ffi::lua_createtable(l, 0, 9);
@@ -503,7 +491,7 @@ impl Simulator {
                 ffi::pcall(l, 1, 0)?;
 
                 // inventory.lua(items)
-                ffi::load_chunk(l, include_bytes!("inventory.lua"), "@inventory.lua")?;
+                ffi::load_host_chunk(l, include_bytes!("inventory.lua"), "@inventory.lua")?;
                 ffi::lua_createtable(l, items.len() as c_int, 0);
                 for (idx, item) in items.iter().enumerate() {
                     ffi::push_json(l, item);
@@ -512,7 +500,7 @@ impl Simulator {
                 ffi::pcall(l, 1, 0)?;
 
                 // menu.lua
-                ffi::load_chunk(l, include_bytes!("menu.lua"), "@menu.lua")?;
+                ffi::load_host_chunk(l, include_bytes!("menu.lua"), "@menu.lua")?;
                 ffi::pcall(l, 0, 0)?;
 
                 // C_Texture.GetAtlasInfo
@@ -564,8 +552,7 @@ impl Simulator {
             Snapshot {
                 arena: (*(&raw const (*self.host).arena)).snapshot(),
                 tree: (*(&raw const (*self.host).tree)).snapshot(),
-                addons_root: (*(&raw const (*self.host).addons_root)).clone(),
-                addons_catalog: (*(&raw const (*self.host).addons_catalog)).clone(),
+                addons: (*(&raw const (*self.host).addons)).clone(),
             }
         }
     }
@@ -575,8 +562,7 @@ impl Simulator {
         unsafe {
             (*(&raw mut (*self.host).arena)).restore(&snap.arena);
             (*(&raw mut (*self.host).tree)).restore(&snap.tree);
-            *(&raw mut (*self.host).addons_root) = snap.addons_root.clone();
-            *(&raw mut (*self.host).addons_catalog) = snap.addons_catalog.clone();
+            *(&raw mut (*self.host).addons) = snap.addons.clone();
         }
     }
 
@@ -593,13 +579,27 @@ impl Simulator {
         }
     }
 
-    pub fn exec_file(&mut self, path: &Path) -> Result<()> {
-        let bytes = fs::read(path)?;
-        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-        let name = format!("@{}", path.display());
+    /// Load and run a chunk marked as simulator/host code (excluded from addon instruction counts).
+    pub fn exec_host(&mut self, code: &str, name: &str) -> Result<()> {
         unsafe {
             ffi::protect(self.l, |l| {
-                ffi::load_chunk(l, bytes, &name)?;
+                ffi::load_host_chunk(l, code.as_bytes(), name)?;
+                ffi::pcall(l, 0, 0)
+            })
+        }
+    }
+
+    pub fn exec_file(&mut self, path: &Path) -> Result<()> {
+        let name = format!("@{}", path.display());
+        self.exec_file_named(path, &name)
+    }
+
+    pub fn exec_file_named(&mut self, path: &Path, name: &str) -> Result<()> {
+        let bytes = fs::read(path)?;
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        unsafe {
+            ffi::protect(self.l, |l| {
+                ffi::load_chunk(l, bytes, name)?;
                 ffi::pcall(l, 0, 0)
             })
         }
@@ -609,6 +609,16 @@ impl Simulator {
         unsafe {
             ffi::protect(self.l, |l| {
                 ffi::load_chunk(l, code.as_bytes(), name)?;
+                ffi::push_json(l, arg);
+                ffi::pcall(l, 1, 0)
+            })
+        }
+    }
+
+    pub fn call_host_chunk_json(&mut self, code: &str, name: &str, arg: &JsonValue) -> Result<()> {
+        unsafe {
+            ffi::protect(self.l, |l| {
+                ffi::load_host_chunk(l, code.as_bytes(), name)?;
                 ffi::push_json(l, arg);
                 ffi::pcall(l, 1, 0)
             })
@@ -648,6 +658,18 @@ impl Simulator {
                 ffi::lua_getfield(l, LUA_GLOBALSINDEX, cname.as_ptr());
                 ffi::push_str(l, arg);
                 ffi::pcall(l, 1, 0)
+            })
+        }
+    }
+
+    pub fn call_global_str2(&mut self, name: &str, a: &str, b: &str) -> Result<()> {
+        let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
+        unsafe {
+            ffi::protect(self.l, |l| {
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, cname.as_ptr());
+                ffi::push_str(l, a);
+                ffi::push_str(l, b);
+                ffi::pcall(l, 2, 0)
             })
         }
     }
@@ -732,7 +754,6 @@ impl Simulator {
     }
 
     pub fn tick(&mut self, dt: f64) -> Result<()> {
-        self.tree_mut().world.time += dt;
         self.dispatch(c"tick", dt)?;
         self.tree_mut().solve();
         Ok(())
@@ -793,5 +814,180 @@ impl Simulator {
     pub fn pad(&mut self, button: &str, down: bool) -> Result<()> {
         let f = self.global_node(button)?;
         self.hardware(c"click", (f, "LeftButton", down))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::Fonts;
+    use serde_json::json;
+
+    fn fresh_sim() -> Simulator {
+        Simulator::new(Tree::new(0, 0, Fonts::default()), Assets::default(), &[]).unwrap()
+    }
+
+    // What a workload allocates after a collection, with collection stopped, in a
+    // VM that first made calls `deep` deep, a concatenation `long` characters
+    // long, `strings` strings and `objects` tables, all dropped.
+    fn grown(deep: u32, long: u32, strings: u32, objects: u32) -> f64 {
+        let mut sim = fresh_sim();
+        sim.call_chunk_json(
+            r#"
+            function deep(n) local a, b, c, d, e, f, g, h if n > 0 then return 1 + deep(n - 1) end return 0 end
+            local args = ...
+            deep(args[1])
+            local s = string.rep("x", args[2]) .. "y"
+            for i = 1, args[3] do s = "s" .. i end
+            for i = 1, args[4] do s = {} end
+            collectgarbage("collect")
+            collectgarbage("stop")
+            "#,
+            "@setup",
+            &json!([deep, long, strings, objects]),
+        )
+        .unwrap();
+        sim.eval_json(
+            r#"
+            local was = collectgarbage("count")
+            deep(200)
+            local s = string.rep("z", 300) .. "y"
+            for i = 1, 5000 do s = "t" .. i end
+            return (collectgarbage("count") - was) * 1024
+            "#,
+            "@measure",
+            &JsonValue::Null,
+        )
+        .unwrap()
+        .as_f64()
+        .unwrap()
+    }
+
+    #[test]
+    fn what_a_workload_allocates_does_not_depend_on_what_ran_before() {
+        let fresh = grown(0, 0, 0, 0);
+        for (deep, long, strings, objects) in [
+            (50, 0, 0, 0),
+            (2000, 0, 0, 0),
+            (0, 200, 0, 0),
+            (0, 5000, 0, 0),
+            (0, 0, 100_000, 0),
+            (0, 0, 0, 1000),
+        ] {
+            assert_eq!(
+                grown(deep, long, strings, objects),
+                fresh,
+                "after calls {deep} deep, a concatenation {long} long, {strings} strings, {objects} tables"
+            );
+        }
+    }
+
+    // What a cache keyed by tables grows by at each key put in, when `gap(i)`
+    // other tables are made before the i-th key: where the keys hash differs;
+    // the keys put in and taken out do not.
+    fn cache(gap: &str) -> String {
+        let mut sim = fresh_sim();
+        sim.eval_json(
+            &format!(
+                r#"
+                local function gap(i) return {gap} end
+                collectgarbage("stop")
+                local kept, steps, n = {{}}, {{}}, 0
+                for round = 1, 300 do
+                    local last
+                    for _ = 1, round * 5 % 7 + 1 do
+                        n = n + 1
+                        for _ = 1, gap(n) do local _ = {{}} end
+                        local key = {{}}
+                        local was = collectgarbage("count")
+                        kept[key] = round
+                        steps[#steps + 1] = collectgarbage("count") - was
+                        last = key
+                    end
+                    for key in pairs(kept) do
+                        if key ~= last then kept[key] = nil end
+                    end
+                end
+                return table.concat(steps, " ")
+                "#
+            ),
+            "@cache",
+            &JsonValue::Null,
+        )
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned()
+    }
+
+    #[test]
+    fn a_table_grows_by_the_keys_put_in_not_where_they_hash() {
+        let none = cache("0");
+        for gap in ["1", "i % 3", "i * 7 % 5", "i % 11 == 0 and 4 or 0"] {
+            assert_eq!(cache(gap), none, "{gap} tables between keys");
+        }
+    }
+
+    // `next` visits a table's keys in the order they were placed: a removed key is left out, and growing (a resize)
+    // keeps the order, whatever the keys are and wherever they hash.
+    #[test]
+    fn next_visits_keys_in_the_order_they_were_placed() {
+        let mut sim = fresh_sim();
+        sim.exec(
+            r#"
+            local t, want = {}, {}
+            for i = 1, 300 do
+                local k = i % 3 == 0 and {} or i % 3 == 1 and ("k" .. i) or (i + 0.5)
+                t[k] = true
+                want[#want + 1] = k
+                if i % 7 == 0 then t[want[#want - 3]] = nil table.remove(want, #want - 3) end
+            end
+            -- (clearing a field while traversing, as Lua allows)
+            local seen = {}
+            for k in pairs(t) do
+                seen[#seen + 1] = k
+                t[k] = nil
+            end
+            assert(#seen == #want, #seen .. " visited, " .. #want .. " held")
+            for i = 1, #want do assert(seen[i] == want[i], "key " .. i .. " out of order") end
+            assert(next(t) == nil)
+            "#,
+        )
+        .unwrap();
+    }
+
+    // What putting ten keys into a table allocates, after it held 64 keys,
+    // lost all but one, then had `churn` keys put in and taken out.
+    fn refill(churn: u32) -> f64 {
+        let mut sim = fresh_sim();
+        sim.eval_json(
+            r#"
+            local churn = ...
+            local t = {}
+            for i = 1, 64 do t["k" .. i] = true end
+            for i = 2, 64 do t["k" .. i] = nil end
+            for j = 1, churn do t["c" .. j] = true t["c" .. j] = nil end
+            local names = {}
+            for i = 1, 10 do names[i] = "n" .. i end
+            collectgarbage("collect")
+            collectgarbage("stop")
+            local was = collectgarbage("count")
+            for i = 1, 10 do t[names[i]] = true end
+            return (collectgarbage("count") - was) * 1024
+            "#,
+            "@refill",
+            &json!(churn),
+        )
+        .unwrap()
+        .as_f64()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tables_size_follows_the_most_keys_it_held_not_when_its_inserts_came() {
+        let none = refill(0);
+        for churn in [1, 3, 70, 200] {
+            assert_eq!(refill(churn), none, "after {churn} keys put in and out");
+        }
     }
 }

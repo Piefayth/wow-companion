@@ -39,12 +39,13 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
    the same for `agent`, `tools`, `integrations`, `src`). Copy only the files of this
    change into the clone, at the same paths. One change per branch.
 3. Check it (clean-checkout prerequisites on Windows: Rust ≥ 1.85 via `rust-toolchain.toml`,
-   MSVC C++ Build Tools, `cmake`, LLVM with `LIBCLANG_PATH=C:\Program Files\LLVM\bin` for
+   MSVC C++ Build Tools, `cmake`, LLVM with `clang-cl` and `llvm-lib` on `PATH` for WoWSim
+   and `LIBCLANG_PATH=C:\Program Files\LLVM\bin` for
    `whisper-rs-sys`, Python ≥ 3.10 with `python -m pip install -r tools/requirements-dev.txt`,
    and Vulkan SDK `1.3.296.0` only for `--features vulkan`; the first build also fetches
    prebuilt `sherpa-onnx` DLLs):
    - Build with `./crates/wc-dev/bootstrap.ps1`. Here `wc-dev` means
-     `./crates/wc-dev/target/release/wc-dev.exe`. Use `wc-dev cargo test -j 2` for Rust and
+     `./crates/wc-dev/target/release/wc-dev.exe`. Use `wc-dev cargo test` for Rust and
      `wc-dev run -- program args` for other commands.
    - Run `wc-dev verify common --strict` for the common gate including
      all Lua and dependency checks. To check a single file,
@@ -58,9 +59,8 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
    - Run `wc-dev verify all --strict` for the CI gate, including CPU
      workspace tests and setup. Use `wc-dev verify --changed --plan`
      to inspect the checks for local changes. Remove `--plan` to run them.
-   - Before publishing terrain, certify every crossing with
-     `python -I tools/guard.py tools/test_passages.py --local-geometry` and check
-     `python -I tools/guard.py tools/nav/terrain.py` against the installed client.
+   - Before publishing walking maps, certify every crossing with
+     `crates/wc-nav/target/release/wc-nav.exe check-passages --local-geometry`.
    - Every rule in `docs/game-code-rules.md` holds for game code; a change that breaks
      one is not taken, however well it works.
    - Remove what the change replaces, in the same change: the old path, its settings,

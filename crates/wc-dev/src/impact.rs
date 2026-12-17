@@ -214,9 +214,6 @@ pub fn tool_modules(tools: &crate::python::Tools, files: &Set) -> Set {
         if f == "tools/wowsim/snapshot.lua" {
             modules.insert("wowsim/client".into());
         }
-        if f == "tools/input_latency.lua" {
-            modules.insert("input_latency".into());
-        }
         if let Some(rest) = f.strip_prefix("tools/").and_then(|s| s.strip_suffix(".py")) {
             if tools.graph.contains_key(rest) {
                 modules.insert(rest.into());

@@ -25,6 +25,7 @@ struct SessionSnapshot {
 struct Session<'a> {
     sim: &'a mut Simulator,
     root: &'a Path,
+    extra: &'a [PathBuf],
     paint: Renderer<'a>,
     width: u32,
     height: u32,
@@ -84,6 +85,13 @@ impl Session<'_> {
         let op = s("op");
         match op {
             "boot" => {
+                if let Some(full) = q["build"].as_str() {
+                    let (version, build) = full
+                        .rsplit_once('.')
+                        .filter(|(v, b)| !v.is_empty() && !b.is_empty())
+                        .ok_or("missing client build")?;
+                    self.sim.call_global_str2("SetBuildInfo", version, build)?;
+                }
                 let rich = flag("rich");
                 if rich {
                     self.sim.call_global_noargs("Populate")?;
@@ -91,12 +99,15 @@ impl Session<'_> {
                 if let Some(files) = q["saves"].as_array() {
                     for file in files {
                         let path = Path::new(file.as_str().ok_or("save path")?);
-                        self.sim.exec_file(path)?;
+                        let name = path.file_name().ok_or("save filename")?.to_string_lossy();
+                        self.sim
+                            .exec_file_named(path, &format!("@SavedVariables/{name}"))?;
                     }
                 }
                 let start = Instant::now();
                 let names = self.sim.boot_with(
                     self.root,
+                    self.extra,
                     q["frames"].as_u64().unwrap_or(3) as u32,
                     rich.then_some(include_str!("../fixtures.lua")),
                 )?;
@@ -104,6 +115,14 @@ impl Session<'_> {
                     self.sim.call_global_noargs("StartSession")?;
                 }
                 return Ok(json!({"addons":names,"boot_ms":start.elapsed().as_secs_f64()*1000.}));
+            }
+            "probe" => {
+                self.sim.call_host_chunk_json(
+                    include_str!("../input_latency.lua"),
+                    "@input_latency.lua",
+                    &q["per_ms"],
+                )?;
+                return Ok(V::Bool(true));
             }
             "snapshot" => {
                 let name = q["name"].as_str().unwrap_or("default").to_owned();
@@ -285,22 +304,34 @@ impl Session<'_> {
 fn main() -> Result<()> {
     // wow_companion_settings::TOOL: a Python tool the companion's Rust runs never runs our Rust in turn
     if let Some(script) = env::var_os("WOW_COMPANION_TOOL") {
-        return Err(format!("tools/{} was run by our Rust and cannot run wowsim in turn (Rust -> Python -> Rust)", script.to_string_lossy()).into());
+        return Err(format!(
+            "tools/{} was run by our Rust and cannot run wowsim in turn (Rust -> Python -> Rust)",
+            script.to_string_lossy()
+        )
+        .into());
     }
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
     let root = env::var_os("WOWSIM_ADDONS")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"));
+    let extra: Vec<PathBuf> = env::var_os("WOWSIM_EXTRA_ADDONS")
+        .map(|v| {
+            env::split_paths(&v)
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
     if command == "harvest-archive" {
         return archive::run(&root, args.collect());
     }
-    let mut sim = pack::load(&root)?;
-    sim.exec_named(include_str!("../session.lua"), "@session.lua")?;
+    let mut sim = pack::load(&root, &extra)?;
+    sim.exec_host(include_str!("../session.lua"), "@session.lua")?;
     let art = sim.assets_rc();
     let mut session = Session {
         sim: &mut sim,
         root: &root,
+        extra: &extra,
         paint: Renderer::new(&art, 1280, 800),
         width: 1280,
         height: 800,

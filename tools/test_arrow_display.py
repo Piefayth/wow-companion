@@ -276,7 +276,7 @@ for f = 1, 60 do
 	-- then each job one slice (the plan's search a step a slice)
 	local queued = Jobs
 	Jobs = {}
-	for _, j in ipairs(queued) do if not j(math.huge) then Jobs[#Jobs + 1] = j end end
+	for _, j in ipairs(queued) do if not Serve(j, math.huge) then Jobs[#Jobs + 1] = j end end
 	assert(mode == "route" and w, "frame " .. f .. ": no way shown (" .. tostring(mode) .. ")")
 	if w == old and f >= 10 then
 		assert(not angle and not o[23] and not o[24] and not WC.Arrow.At())

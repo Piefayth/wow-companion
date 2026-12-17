@@ -666,7 +666,7 @@ def stacked(rnd, run, check):
     lua.execute(open(BACKGROUND, encoding="utf-8").read())
     for name in ("Game.lua", "Grid.lua", "Sources.lua", "Records.lua", "Checkpoint.lua", "Checklist.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
-    # the walking maps' stand-in in Sources.lua's place (their reader is tools/test_walkmaps.py's)
+    # the walking maps' stand-in in Sources.lua's place (their reader is crates/wc-nav/tests/walkmaps.rs's)
     lua.execute("""return function(ground) local S = HarvestChecklist.Sources
         S.HasGround = function() return true end
         S.Ground = function(...) return ground(...) end

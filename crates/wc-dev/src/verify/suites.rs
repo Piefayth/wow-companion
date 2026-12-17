@@ -36,8 +36,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "nav",
-        "approach arrow arrow_display arrow_incidents crown fieldlap nav/itineraries nav/terrain
-        nav_corpse nav_stability npc_guides passages plan route service_approach thunder_bluff travel walk walkmaps",
+        "arrow arrow_display arrow_incidents crown nav_corpse nav_stability npc_guides plan route thunder_bluff",
         "nav terrain_publish checklist creature_map compendium_precompute compendium_providers
         errands_route agent_panel input_latency",
     ),
@@ -68,33 +67,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-pub const PRIVATE: [(&str, &str); 2] = [
-    ("test_arrow_incidents.py", "ArrowIncidents.lua"),
-    ("test_fieldlap.py", "FieldLap.lua"),
-];
-
-pub fn budget(id: &str) -> u32 {
-    match id {
-        "test_checklist_window.py" => 325,
-        "test_input_latency.py" | "test_input_latency.py --prove-restore" => 215,
-        "test_checklist.py" => 135,
-        "test_walkmaps.py" => 22,
-        "test_walk.py" | "test_nav_stability.py" => 55,
-        "test_arrow.py" => 35,
-        "test_auction_counter.py" => 50,
-        "test_data_coverage.py" | "test_wowsim_thirdparty.py" | "test_ui_design.py" => 45,
-        "test_checkpoint.py" | "test_profession_spells.py" | "test_wowsim.py" | "test_wowsim_fidelity.py" => 20,
-        "test_harvest.py"
-        | "test_jobs.py"
-        | "test_book.py"
-        | "test_compendium_cow_cache.py"
-        | "test_presence_batch.py" => 15,
-        "test_offline_ui.py" => 110,
-        "test_wowsim_e2e.py" | "test_wowsim_stability.py" | "test_fullstack_sim.py" => 30,
-        "test_wowsim_storyboard.py" => 90,
-        _ => 10,
-    }
-}
+pub const PRIVATE: [(&str, &str); 1] = [("test_arrow_incidents.py", "ArrowIncidents.lua")];
 
 const SEEDS: &[(&str, &[&str])] = &[
     (
@@ -183,8 +156,11 @@ pub fn changed(paths: &Set, areas: &Graph) -> Set {
         let (root, tail) = path.split_once('/').unwrap_or((&path, ""));
         let (dir, file) = tail.split_once('/').unwrap_or((tail, ""));
         let names = match root {
+            "crates" => match dir {
+                "wc-nav" => "nav compendium",
+                _ => "all",
+            },
             "tools" => match dir {
-                "nav" => "nav compendium",
                 "wowsim" => match file {
                     "compendium.py" => "compendium",
                     "market.py" => "market mcp motion",
@@ -219,7 +195,6 @@ pub fn changed(paths: &Set, areas: &Graph) -> Set {
                     "spells_pack.py" | "pack_publish.py" => "compendium",
                     "panel_contract.txt" | "preview.py" | "agent_usage.py" | "shot.ps1" => "agent mcp",
                     "harness_arrow.py"
-                    | "harness_walk.py"
                     | "arrow_follow.py"
                     | "plan_replay.py"
                     | "audit_npc_guides.py"

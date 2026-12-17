@@ -25,7 +25,7 @@ sys.path.insert(0, HERE)
 import luagame  # noqa: E402  (contained)
 import game  # noqa: E402
 from pathlib import Path  # noqa: E402
-from harness_arrow import ARROW, game as stand_in  # noqa: E402
+from harness_arrow import ARROW, STAND_IN, game as stand_in  # noqa: E402
 
 ADDON = os.path.join(os.path.dirname(HERE), "addon")
 # Masters a level 40 Horde character of the player's knows (their WowCompanionNavKnown, 2026-12-10)
@@ -50,6 +50,12 @@ TRIPS = {
 FRAMES = 60 * 120  # frames a plan may take before the replay calls it lost (two minutes at 60 a second)
 # --fps: the game's frames a second (the scheduler's slice shrinks as frames grow longer than 60 a second's: Background's
 # headroom); the player's plan of 2026-12-10 ran at 43
+
+
+def native(**extra):
+    """The same stand-in game for the native simulator's examples (nav_experience): its harness, globals and masters"""
+    return dict(harness="function debugstack() return 'nav' end\n" + luagame.KEPT + STAND_IN, strict=luagame.STRICT,
+                widget=dict.fromkeys(luagame.widget(), True), masters=KNOWN, **extra)
 
 
 def runtime(fps, walk=None):

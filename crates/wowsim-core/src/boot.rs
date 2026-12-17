@@ -1,10 +1,17 @@
 //! Eager Companion group, transitive requirements and present optional dependencies.
 use crate::{
-    host::{Toc, host_ptr},
+    host::{Addon, Toc, host_ptr},
     lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
     vm::Simulator,
 };
-use std::{collections::BTreeMap, env, ffi::c_int, fs, io::Write, path::Path};
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::c_int,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 fn parse(src: &str) -> Toc {
     let mut t = Toc::default();
@@ -31,15 +38,19 @@ fn parse(src: &str) -> Toc {
 }
 
 /// Push `(specs, roots)` tables onto the Lua stack.
-unsafe fn push_catalog(l: *mut lua_State, all: &BTreeMap<String, Toc>) {
+unsafe fn push_catalog<'a>(
+    l: *mut lua_State,
+    all: impl IntoIterator<Item = (&'a str, &'a Toc)>,
+) {
+    let items: Vec<_> = all.into_iter().collect();
     unsafe {
-        ffi::lua_createtable(l, 0, all.len() as c_int);
+        ffi::lua_createtable(l, 0, items.len() as c_int);
         let specs = ffi::lua_gettop(l);
         ffi::lua_newtable(l);
         let roots = ffi::lua_gettop(l);
         let mut root_idx = 0 as c_int;
 
-        for (name, t) in all {
+        for (name, t) in items {
             ffi::lua_createtable(l, 0, 3);
             let info = ffi::lua_gettop(l);
 
@@ -144,7 +155,7 @@ unsafe fn prepare(l: *mut lua_State) -> Result<()> {
         let files = base + 3;
         let event = base + 4;
 
-        ffi::load_chunk(l, include_bytes!("addons.lua"), "@addons.lua")?;
+        ffi::load_host_chunk(l, include_bytes!("addons.lua"), "@addons.lua")?;
         ffi::lua_pushvalue(l, specs);
         ffi::lua_pushvalue(l, files);
         ffi::lua_pushvalue(l, event);
@@ -166,7 +177,7 @@ unsafe fn prepare(l: *mut lua_State) -> Result<()> {
 
 unsafe fn load_files(
     l: *mut lua_State,
-    root: &Path,
+    dir: &Path,
     name: &str,
     files: &[String],
     coverage: Option<&Path>,
@@ -180,7 +191,7 @@ unsafe fn load_files(
             if rel == "WowCompanion_Agent/Modules.lua" {
                 continue;
             }
-            let path = root.join(&rel);
+            let path = dir.join(file);
             if !path.exists()
                 && matches!(
                     rel.as_str(),
@@ -222,27 +233,25 @@ unsafe fn load_files(
 
 /// Load one TOC without dispatching login events during an offline fold.
 pub fn load_addon(sim: &mut Simulator, root: &Path, name: &str) -> Result<()> {
-    let toc = fs::read_to_string(root.join(name).join(format!("{name}.toc")))?;
+    let dir = root.join(name);
+    let toc = fs::read_to_string(dir.join(format!("{name}.toc")))?;
     let parsed = parse(&toc);
-    unsafe { load_files(sim.raw_state(), root, name, &parsed.files, None) }
+    unsafe { load_files(sim.raw_state(), &dir, name, &parsed.files, None) }
 }
 
 unsafe extern "C-unwind" fn load_addon_files(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let name = ffi::arg_string(l, 1)?;
-            let (root, files, coverage) = {
+            let (dir, files, coverage) = {
                 let host = host_ptr(l);
-                let root = (*(&raw const (*host).addons_root))
-                    .clone()
-                    .ok_or_else(|| "addons root not initialized".to_owned())?;
-                let toc = (*(&raw const (*host).addons_catalog))
+                let addon = (*(&raw const (*host).addons))
                     .get(&name)
                     .ok_or_else(|| "unknown addon".to_owned())?;
                 let cov = (*(&raw const (*host).coverage_chunks)).clone();
-                (root, toc.files.clone(), cov)
+                (addon.dir.clone(), addon.toc.files.clone(), cov)
             };
-            load_files(l, &root, &name, &files, coverage.as_deref()).map_err(|e| e.0)?;
+            load_files(l, &dir, &name, &files, coverage.as_deref()).map_err(|e| e.0)?;
             Ok(0)
         })
     }
@@ -259,12 +268,13 @@ unsafe extern "C-unwind" fn is_logged_in_true(l: *mut lua_State) -> c_int {
 
 impl Simulator {
     pub fn boot(&mut self, root: &Path) -> Result<Vec<String>> {
-        self.boot_with(root, 3, None)
+        self.boot_with(root, &[], 3, None)
     }
 
     pub fn boot_with(
         &mut self,
         root: &Path,
+        extra: &[PathBuf],
         frames: u32,
         fixture: Option<&str>,
     ) -> Result<Vec<String>> {
@@ -275,20 +285,45 @@ impl Simulator {
             let name = dir.file_name().to_string_lossy().into_owned();
             let path = dir.path().join(format!("{name}.toc"));
             if path.is_file() {
-                all.insert(name, parse(&fs::read_to_string(path)?));
+                all.insert(
+                    name,
+                    Addon {
+                        dir: dir.path(),
+                        toc: parse(&fs::read_to_string(path)?),
+                    },
+                );
             }
         }
+        for dir in extra {
+            let name = dir
+                .file_name()
+                .ok_or_else(|| Error(format!("invalid addon folder {}", dir.display())))?
+                .to_string_lossy()
+                .into_owned();
+            let path = dir.join(format!("{name}.toc"));
+            if !path.is_file() {
+                return Err(Error(format!("missing TOC {}", path.display())));
+            }
+            if all.contains_key(&name) {
+                return Err(Error(format!("duplicate addon {name}")));
+            }
+            all.insert(
+                name,
+                Addon {
+                    dir: dir.clone(),
+                    toc: parse(&fs::read_to_string(path)?),
+                },
+            );
+        }
         unsafe {
-            let host = self.host_ptr();
-            *(&raw mut (*host).addons_root) = Some(root.to_owned());
-            *(&raw mut (*host).addons_catalog) = all.clone();
+            *(&raw mut (*self.host_ptr()).addons) = all.clone();
         }
 
         let l = self.raw_state();
         let mut names = Vec::new();
         unsafe {
             let top = ffi::lua_gettop(l);
-            push_catalog(l, &all);
+            push_catalog(l, all.iter().map(|(k, v)| (k.as_str(), &v.toc)));
             ffi::lua_pushcfunction(l, load_addon_files);
             ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
             ffi::lua_getfield(l, -1, c"event".as_ptr());
@@ -320,7 +355,7 @@ impl Simulator {
                 if name == "Harvest"
                     && let Some(script) = fixture
                 {
-                    ffi::load_chunk(l, script.as_bytes(), "@fixtures.lua")?;
+                    ffi::load_host_chunk(l, script.as_bytes(), "@fixtures.lua")?;
                     if let Err(e) = ffi::pcall(l, 0, 0) {
                         ffi::lua_settop(l, top);
                         return Err(e);
@@ -356,7 +391,7 @@ mod tests {
         let l = sim.raw_state();
         unsafe {
             let top = ffi::lua_gettop(l);
-            push_catalog(l, graph);
+            push_catalog(l, graph.iter().map(|(k, v)| (k.as_str(), v)));
             ffi::load_chunk(l, b"return function(n) table.insert(log, n) end", "@files")?;
             ffi::pcall(l, 0, 1)?;
             ffi::load_chunk(

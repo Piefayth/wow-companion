@@ -10,7 +10,9 @@ function time() return 1797336000+math.floor(GetTime()) end
 GetServerTime=time
 function GetGameTime() return 12,0 end
 function GetLocale() return "enUS" end
-function GetBuildInfo() return "1.60.1","0","",16001 end
+local clientVersion,clientBuild="1.60.1","0"
+function SetBuildInfo(v,b) clientVersion,clientBuild=v,b end
+function GetBuildInfo() return clientVersion,clientBuild,"",16001 end
 function GetScreenWidth() return UIParent:GetWidth() end
 function GetScreenHeight() return UIParent:GetHeight() end
 
@@ -128,10 +130,6 @@ Enum.TrainerType={General=0,TalentsObsolete=1,Tradeskills=2,Pet=3}
 Enum.UIMapType={Cosmic=0,World=1,Continent=2,Zone=3,Dungeon=4,Micro=5,Orphan=6}
 Enum.VignetteType={Normal=0,PvPBounty=1,Torghast=2,Treasure=3,FyrakkFlight=4}
 
-function SecureHandlerSetFrameRef(f,k,v) f:SetFrameRef(k,v) end
-function SecureHandlerWrapScript(f,script,owner,before,after) end
-function SecureHandlerExecute() end
-function SecureHandlerUnwrapScript() end
 StaticPopupSpecial_Show,StaticPopupSpecial_Hide=ShowUIPanel,HideUIPanel
 StaticPopup_Show,StaticPopup_Hide=empty,empty
 ChatFrameUtil={ActivateChat=empty,OpenChat=empty}

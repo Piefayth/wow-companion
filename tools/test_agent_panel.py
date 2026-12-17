@@ -35,7 +35,7 @@ local range=120
 scroll:SetHeight(10)
 scroll.GetVerticalScrollRange=function() return range end
 local function show(title, found)
-    P.ApplyStream("", {title=title,lead="A summary",sections={
+    PANEL_STREAM("", {title=title,lead="A summary",sections={
         {kind="facts",rows={{kind="count",label="Found",n=found or 42}}},
         {kind="list",entries={{label="Act now",macro="/reload"}}},
         {kind="actions",buttons={{label="Ready",macro="/reload"}}}
@@ -116,7 +116,7 @@ range=120
 offset=35
 local counts={}
 for n=1,8 do counts[n]={kind="facts",rows={{kind="count",label="Found",n=n}}} end
-WC.Link.Run({kind="panel",title="Committed",sections=counts})
+PANEL({kind="panel",title="Committed",sections=counts})
 assert(P.HistoryCount()==1 and P.Title()=="Committed" and not P.IsLive())
 assert(FOCUSED_FRAME==focus and P.Frame():IsShown() and offset==35 and K.ui.header.state:GetText() ~= "Live")
 local function switch(slot)
@@ -125,7 +125,7 @@ local function switch(slot)
     P.OnConversation(slot,previous)
 end
 switch("l1")
-P.Open({title="Other",sections=counts},"l1")
+PANEL_OPEN({title="Other",sections=counts},"l1")
 offset=91
 switch("")
 assert(offset==35 and P.Title()=="Committed","panel borrowed the other conversation's position")
@@ -134,7 +134,7 @@ assert(offset==91)
 switch("")
 show("Temporary")
 assert(P.HistoryCount()==2 and P.Title()=="Temporary" and P.IsLive())
-P.ApplyStream("", nil)
+PANEL_STREAM("", nil)
 assert(not P.IsOpen() and P.HistoryCount()==2)
 P.Close()
 assert(not P.IsOpen())
@@ -145,7 +145,7 @@ COMBAT=false
 WC.Send("COMBAT_CHANGED",false)
 assert(P.Frame():IsShown() and P.Title()=="Deferred")
 COMBAT=true
-P.ApplyStream("", nil)
+PANEL_STREAM("", nil)
 assert(P.Frame():IsShown())
 COMBAT=false
 WC.Send("COMBAT_CHANGED",false)
@@ -161,7 +161,7 @@ local function grow(n)
         spec.sections[i]={kind="facts",rows={{kind="count",label="Find "..i,n=i}}}
     end
     if n==4 then spec.sections[5]={kind="actions",buttons={{label="Open",to="item:8170"}}} end
-    WC.Send("STREAM_VIEW", {kind=2,slot="",lead=0,attempt=0,gen=7,revision=n,spec=spec})
+    PANEL_STREAM("", spec)
     assert(P.Frame():IsShown() and P.HistoryCount()==baseHist+1)
     return spec
 end
@@ -202,11 +202,11 @@ assert(content:GetHeight()>h2 and not content.clipping)
 local final=grow(4)
 assert(label(1)==first and first:GetAlpha()==1 and label(4):GetAlpha()<1)
 assert(K.built.items[1].name=="Open")
--- Duplicate or older revision on the same generation is ignored.
-WC.Send("STREAM_VIEW", {kind=2,slot="",lead=0,attempt=0,gen=7,revision=3,clear=true})
+-- An older revision, from either carrier, is one already shown.
+WC.Send("STREAM_VIEW", {kind=2,slot="",revision=PANEL_REV-1,page=PANEL_PAGE[""],clear=true})
 assert(P.Frame():IsShown())
 final.kind="panel"
-WC.Link.Run(final)
+PANEL(final)
 assert(P.HistoryCount()==baseHist+1 and not P.IsLive() and K.built.items[1].name=="Open")
 assert(not content.clipping and K.ui.progress:Settled(), "a committed action was still clipped")
 assert(first:GetAlpha()==1 and title:GetAlpha()==1 and offset==17 and LAYOUT_CALLS==layouts)
@@ -216,7 +216,7 @@ assert(label(4):GetAlpha()==1 and not next(K.ui.fades.active))
 local function views(n)
     local spec={title="Views",views={}}
     for i=1,n do spec.views[i]={label="View "..i,sections={final.sections[i]}} end
-    P.ApplyStream("",spec)
+    PANEL_STREAM("",spec)
     return spec
 end
 views(2)
@@ -233,19 +233,19 @@ assert(chips[1]:GetAlpha()==1 and chips[2]:GetAlpha()==1 and chips[3]:GetAlpha()
 assert(K.built.viewKey==2 and offset==21)
 local histBeforeViews = P.HistoryCount()
 page.kind="panel"
-WC.Link.Run(page)
+PANEL(page)
 assert(K.built.viewKey==2 and offset==21 and P.HistoryCount()==histBeforeViews)
 
 -- A map arrives above a settled section. Only the two edges move;
 -- viewport redraws cannot restart the motion, and map pins stay interactive.
 local spec={title="Survey",sections={final.sections[1]}}
-P.ApplyStream("",spec)
+PANEL_STREAM("",spec)
 step(0.2)
 assert(offset==0)
 local base=inset:GetHeight()
 local map=K.ui.mapView
 spec.sections[2]={kind="map",map=1451,marks={{x=50,y=40,label="Camp"}}}
-P.ApplyStream("",spec)
+PANEL_STREAM("",spec)
 assert(map.frame:IsVisible() and map.pins[1]:IsShown())
 assert(inset.clipping and inset:GetHeight()==base and label(1):GetAlpha()==1)
 local mh=map.frame:GetHeight()
@@ -255,12 +255,12 @@ step(0.09)
 local halfway=inset:GetHeight()
 assert(halfway>base and halfway<base+mh+WC.Style.PANEL_PAD and map.frame:GetHeight()==mh)
 map.Draw=prior
-P.ApplyStream("",spec)
+PANEL_STREAM("",spec)
 assert(inset:GetHeight()==halfway)
 step(0.09)
 assert(inset:GetHeight()==base+mh+WC.Style.PANEL_PAD and not inset.clipping)
 assert(not K.ui.motion:IsActive(), "a duplicate publication restarted the clock")
-P.Open(spec,"")
+PANEL_OPEN(spec,"")
 assert(not MOUSE or map.hits[1]:IsVisible())
 step(0.05)
 switch("l1")
@@ -275,19 +275,19 @@ for i=1,3 do facts.sections[i]=final.sections[i] end
 scroll:SetHeight(40)
 scroll.GetVerticalScrollRange=function() return math.max(0,content:GetHeight()-scroll:GetHeight()) end
 scroll.UpdateScrollChildRect=function() end
-P.ApplyStream("",facts)
+PANEL_STREAM("",facts)
 step(0.2)
 offset=scroll:GetVerticalScrollRange()
 local endAt=offset
 assert(endAt>0)
 facts.sections[4]=final.sections[4]
-P.ApplyStream("",facts)
+PANEL_STREAM("",facts)
 step(0.06)
 assert(offset>endAt and offset==scroll:GetVerticalScrollRange())
 offset=9
 step(0.03)
 local seen=content:GetHeight()
-P.Open(facts,"")
+PANEL_OPEN(facts,"")
 assert(content.clipping and content:GetHeight()==seen and offset==9)
 step(0.1)
 assert(not content.clipping and content:GetHeight()>seen and offset==9)
@@ -301,7 +301,7 @@ local function pageWith(n,withMap)
     local sections={}
     for i=1,n do sections[i]=counts[i] end
     if withMap then sections[n+1]=spec.sections[2] end
-    P.ApplyStream("",{title="Survey",sections=sections})
+    PANEL_STREAM("",{title="Survey",sections=sections})
 end
 local function covered()
     local sc=K.ui.scroller
@@ -345,12 +345,12 @@ assert(offset==0)
 resize(7,true,24)
 assert(offset>0)
 scroll.GetHeight=nil
-P.Open(facts,"")
+PANEL_OPEN(facts,"")
 
 -- The chart is plotted once at full size. Its frame must not stretch
 -- the axes as the reveal travels, even with a very short live update.
 local chart=K.ui.chart
-P.ApplyStream("",{sections={{kind="chart",item=8170}}})
+PANEL_STREAM("",{sections={{kind="chart",item=8170}}})
 assert(inset.clipping and chart:IsVisible() and not map.frame:IsShown())
 local height=chart:GetHeight()
 chart.Plot=function() error("chart replotted in a tick") end
@@ -359,6 +359,73 @@ assert(chart:GetHeight()==height and inset:GetHeight()>base and inset:GetHeight(
 content:Hide()
 for _, hook in ipairs(content.hooks.OnHide) do hook(content) end
 assert(not content.clipping and not inset.clipping and not K.ui.motion:IsActive())
+
+-- the saved revision is reached only through the two carriers, never a public call (review N4)
+assert(P.Apply == nil and P.ApplyStream == nil and P.Open == nil)
+-- A cancel freezes what the cancelled turn sends (the player's rule, 2026-12-16): the
+-- revisions its job wrote, from either carrier, are taken (their revision saved) and not
+-- shown, and a reload's replay of one stays unshown; any other revision shows, during the
+-- freeze too: an idle patch to the cancelled job's own page, an idle draft, a later job's page
+PANEL_NEW("")
+PANEL_STREAM("", {title="Before cancel",sections={counts[1]}})
+local cancelled = PANEL_TURN[""]
+P.Freeze("", cancelled)
+PANEL_STREAM("", {title="After cancel",sections={counts[2]}})
+local taken, takenPage = PANEL_REV, PANEL_PAGE[""]
+assert(P.Title()=="Before cancel" and WowCompanionPanelsDB.panels[""].rev==taken)
+WC.Link.Run({kind="panel",slot="",rev=taken,page=takenPage,job=cancelled,writer=cancelled,title="After cancel",sections={counts[2]}})
+assert(P.Title()=="Before cancel", "a replay of a revision taken while frozen stays unshown")
+-- the held panel carries the cancelled turn's newer revision when the stream cannot (a fight,
+-- a loading screen, sound off, the game unfocused): taken and not shown
+PANEL_REV = PANEL_REV + 1
+WC.Link.Run({kind="panel",slot="",rev=PANEL_REV,page=takenPage,job=cancelled,writer=cancelled,title="Held after cancel",sections={counts[3]}})
+assert(P.Title()=="Before cancel" and WowCompanionPanelsDB.panels[""].rev==PANEL_REV, "the cancelled turn's held revision shows")
+PANEL_REV = PANEL_REV + 1
+WC.Send("STREAM_VIEW", { kind = 2, slot = "", revision = PANEL_REV, page = takenPage, job = cancelled, spec = {title="Idle patch",sections={counts[2]}} })
+assert(P.Title()=="Idle patch", "an idle patch to the cancelled job's page shows during the freeze")
+PANEL_STREAM("", {title="Late on its page",sections={counts[1]}})
+assert(P.Title()=="Idle patch", "the cancelled turn's late revision on its page stays unshown")
+PANEL_REV = PANEL_REV + 1
+WC.Send("STREAM_VIEW", { kind = 2, slot = "", revision = PANEL_REV, page = PANEL_REV, job = 0, spec = {title="Idle draft",sections={counts[3]}} })
+assert(P.Title()=="Idle draft", "an idle draft made during a freeze shows")
+PANEL_STREAM("", {title="Late from the cancelled turn",sections={counts[1]}})
+assert(P.Title()=="Idle draft", "the cancelled turn's late page stays unshown")
+PANEL_NEW("")
+PANEL_STREAM("", {title="Next ask",sections={counts[2]}})
+assert(P.Title()=="Next ask", "a later job's page shows")
+-- live follows the job whose page it is (B2): it ends with the job, panel or not
+assert(P.IsLive() and K.drawnLive)
+PANEL_RUNNING[PANEL_TURN[""]] = nil
+assert(not P.IsLive())
+-- the job's end, with no revision of the panel's own, redraws its live state once
+local placed, place = {}, WINDOW.placeRoom
+WINDOW.placeRoom = function(publication) placed[#placed + 1] = publication return place(publication) end
+WC.Send("JOBS_CHANGED")
+assert(#placed == 1 and placed[1].live == false and K.drawnLive == false, "the page still drawn live after its job ended")
+WC.Send("JOBS_CHANGED")
+assert(#placed == 1, "a job change that changes nothing for the page redrew it")
+WINDOW.placeRoom = place
+-- a turn that closes its panel and writes again opens a new page (B3)
+P.Frame().Hide = nil
+PANEL_NEW("")
+PANEL_STREAM("", {title="Before close",sections={counts[1]}})
+local hist = WowCompanionPanelsDB.panels[""].history
+local before = hist[#hist].page
+PANEL_STREAM("", nil)
+assert(not P.IsOpen())
+PANEL_STREAM("", {title="After close",sections={counts[2]}})
+assert(P.IsOpen() and P.Title()=="After close" and hist[#hist].page > before)
+-- the player closing a page while its turn still writes it: it stays closed through the
+-- turn's end write (reopening on that write was offered to the player, not taken)
+PANEL_NEW("")
+PANEL_STREAM("", {title="Writing",sections={counts[1]}})
+P.Close()
+PANEL_STREAM("", {title="Still writing",sections={counts[2]}})
+PANEL({kind="panel",title="Answered",sections={counts[3]}})
+assert(not P.IsOpen() and hist[#hist].spec.title=="Answered")
+PANEL_NEW("")
+PANEL_STREAM("", {title="Next turn",sections={counts[1]}})
+assert(P.IsOpen() and P.Title()=="Next turn")
 """
 
 TESTS = r"""
@@ -426,14 +493,14 @@ DRAWING = true
 assert(not pcall(CreateFrame, "Frame", nil, WINDOW), "stand-in must reject parented frames while drawing")
 
 -- 1. Open a direct address (`to = "item:8170"`) and browse links across 3 levels!
-local res = WC.Link.Run({ kind = "panel", to = "item:8170" })
+local res = PANEL({ kind = "panel", to = "item:8170" })
 assert(WC.Panel.IsOpen(), "panel should be open")
 assert(not WC.Panel.Focused(), "panel should rest unfocused while Chat keeps focus (passive arrival)")
 assert(WC.Panel.Title() == "Rugged Leather", "resolved title should be Rugged Leather, got " .. tostring(WC.Panel.Title()))
 
 local K = WC.Kept("Panels/Panel")
 assert(WC.Panel.SetRunCaption == nil, "panel header no longer displays recent run captions")
-WC.Link.Run({ kind = "panel", issues = { "steps[1].panel.sections[2].kind: required" } })
+WC.Link.Run({ kind = "panel_issues", issues = { "steps[1].panel.sections[2].kind: required" } })
 assert(WC.Panel.Title() == "Rugged Leather" and LAST_RECORD[2]:find("sections[2]", 1, true))
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11", "bag_count excludes equipped copy in slot 16")
 assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "Not recorded")
@@ -735,13 +802,13 @@ end
 
 -- Plan steps are self-executing errand rows (never push an inner execution page on Cross);
 -- direct navigation to errand:7 still links onward to its subject item:8170.
-WC.Link.Run({ kind = "panel", to = "plan:Silithus" })
+PANEL({ kind = "panel", to = "plan:Silithus" })
 FOCUS_PANEL()
 assert(K.built.title == "Silithus" and K.ui.mapView.frame:IsShown())
 assert(not K.built.items[1].dest, "plan step must not have dest navigation into an inner execution page")
 pad.crossDown()
 assert(K.nav:Depth() == 1, "plan step must not open an inner page on Cross")
-WC.Link.Run({ kind = "panel", to = "errand:7" })
+PANEL({ kind = "panel", to = "errand:7" })
 assert(K.built.title == "Skin scorpids")
 local foundItemLink = false
 for _, it in ipairs(K.built.items) do
@@ -750,7 +817,7 @@ end
 assert(foundItemLink, "errand detail must link onward to its subject item:8170")
 
 -- 3. Browsable options (replacing choices): compare + list with inline `page` sub-page + map + plan + live + facts
-WC.Link.Run({ kind = "panel", sections = {
+PANEL({ kind = "panel", sections = {
 	{ kind = "compare", items = { "item:8170" }, metrics = { "bags", "level", "ilvl" } },
 	{ kind = "compare", items = { "equip:17" } },
 } })
@@ -762,7 +829,7 @@ assert(cells[1] == "11" and cells[2] == "0" and cells[3] == "50" and not K.built
 local emptyHand
 for _, l in ipairs(K.built.lines) do if l.tips then emptyHand = l end end
 assert(emptyHand and emptyHand.tips[1].kind == EMPTY and #K.built.items == 1, "an empty worn slot is the slot's own empty tooltip, no door")
-WC.Link.Run({
+PANEL({
 	kind = "panel",
 	title = "Farming Options",
 	views = {
@@ -842,7 +909,7 @@ local chartPage = WC.PanelBuild.Build({ sections = { { kind = "chart", item = 81
 assert(chartPage.lines[1].text == "Market block for 8170 at Horde", "the chart shows the market capability's own block")
 
 -- 4. Local Actions (protected tap vs hold macro, guide, pin, link, open_tab) 
-WC.Link.Run({
+PANEL({
 	kind = "panel",
 	title = "Actions",
 	sections = {
@@ -934,7 +1001,7 @@ WC.Send("INPUT_MODE", false)
 VIEW_SLOT = "l1"
 WC.Panel.OnConversation("l1")
 assert(not WC.Panel.IsOpen())
-WC.Link.Run({ kind = "panel", slot = "l1", to = "counter:posts" })
+PANEL({ kind = "panel", slot = "l1", to = "counter:posts" })
 assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Posts")
 VIEW_SLOT = ""
 WC.Panel.OnConversation("")
@@ -981,7 +1048,7 @@ end
 -- shared widths, the label carrying the titles, a missing value the unknown mark. Names that would
 -- wrap beside the values: rows of named things, the values in words on the line under each name, no
 -- grid. Cross goes in either way (one cursor).
-WC.Link.Run({ kind = "panel", sections = {
+PANEL({ kind = "panel", sections = {
 	{ kind = "compare", label = "Silithus", items = { "npc:11735", "npc:15170" }, metrics = { "level", "kills" } },
 } })
 FOCUS_PANEL()
@@ -1001,7 +1068,7 @@ do
 	cpad.move(0, 1)
 	assert(WC.Panel.Chosen().dest.to == "npc:15170", "down walks the things, no other stop between")
 end
-WC.Link.Run({ kind = "panel", sections = {
+PANEL({ kind = "panel", sections = {
 	{ kind = "compare", label = "Bosses", items = { "encounter:236", "encounter:2790" }, metrics = { "kills", "place", "distance" } },
 } })
 FOCUS_PANEL()
@@ -1017,7 +1084,7 @@ end
 
 -- 5c. Runs and weights drawn: the answer's own row (lead), a section that lost its heading (a run of its
 -- own, no label line), and what the answer points to (aside) each stand in a box of their own
-WC.Link.Run({ kind = "panel", sections = {
+PANEL({ kind = "panel", sections = {
 	{ kind = "list", weight = "lead", entries = { { to = "npc:9019", note = string.rep("A long line under the name ", 12) } } },
 	{ kind = "list", entries = { { to = "npc:9033" } } },
 	{ kind = "list", weight = "aside", entries = { { to = "item:8170" }, { to = "quest:9002" } } },
@@ -1032,7 +1099,7 @@ end
 
 -- 5d. One section's rows stay one box: a grid's label of no words is no label once the run is words
 -- under the names (R16 hoj: empty boxes between the item and the boss); nothing known said once
-WC.Link.Run({ kind = "panel", sections = {
+PANEL({ kind = "panel", sections = {
 	{ kind = "facts", weight = "lead", rows = {
 		{ kind = "thing", to = "item:8170" }, { kind = "thing", to = "npc:9019" },
 		{ kind = "none", label = "Recorded kills", metric = "kills", of = "npc:9019" },
@@ -1054,7 +1121,7 @@ end
 -- the player's screenshot of 2026-12-10): two rows, one lit, the cursor walks from one to the other
 -- and stays on the one it is on through a redraw and a level in and out
 C_AddOns.IsAddOnLoaded = function(name) return name == "Polestar" or name == "WowCompanion_Nav" end
-WC.Link.Run({ kind = "panel", to = "npc:11735" })
+PANEL({ kind = "panel", to = "npc:11735" })
 FOCUS_PANEL()
 _, pad = WC.Panel.Page()
 local function lit()
@@ -1100,7 +1167,7 @@ do
 		if address == "npc:11735" then return model end
 		return real(address, opts)
 	end
-	WC.Link.Run({ kind = "panel", sections = {{kind = "page", to = "zone:1451"}, {kind = "page", to = "npc:11735"}} })
+	PANEL({ kind = "panel", sections = {{kind = "page", to = "zone:1451"}, {kind = "page", to = "npc:11735"}} })
 	FOCUS_PANEL()
 	assert(WC.Panel.Chosen().key == K.built.map.marks[1].key)
 	local chosen = WC.Panel.Chosen().ident
@@ -1347,7 +1414,7 @@ do
 	local ready = items["item:252536"]
 	items["item:252536"] = nil
 	equippedLinks[3] = WORN_LINK
-	WC.Panel.Open({title="Gear", sections={{kind="compare", current={"equip:3"}, items={"item:252536"}}}})
+	PANEL_OPEN({title="Gear", sections={{kind="compare", current={"equip:3"}, items={"item:252536"}}}})
 	local ui = K.ui
 	local function doorY(i)
 		local row = ui.list.painted[i]
@@ -1520,13 +1587,13 @@ do
 	end
 	WC.Aim.Release("Panel")
 	C_QuestLog.IsComplete = nil
-	WC.Link.Run({ kind = "panel", sections = { { kind = "list", label = "In your log", entries = { { to = "quest:9002" } } } } })
+	PANEL({ kind = "panel", sections = { { kind = "list", label = "In your log", entries = { { to = "quest:9002" } } } } })
 	FOCUS_PANEL()
 	local drawn = K.list.rows[1] and K.list.rows[1].icon
 	assert(K.built.items[1].icon == WC.Style.QUEST.log and drawn and drawn.shown and drawn.atlas == WC.Style.QUEST.ready and drawn.desat
 		and drawn.vertexColor[1] < 1 and drawn.vertexColor[1] == drawn.vertexColor[2],
 		"a quest in the log: the hand-in mark greyed, got " .. tostring(drawn and drawn.atlas) .. " " .. tostring(drawn and drawn.desat))
-	WC.Link.Run({ kind = "panel", sections = { { kind = "list", label = "Quests", entries = { { to = "quest:9003" } } } } })
+	PANEL({ kind = "panel", sections = { { kind = "list", label = "Quests", entries = { { to = "quest:9003" } } } } })
 	FOCUS_PANEL()
 	drawn = K.list.rows[1].icon
 	assert(drawn.atlas == WC.Style.QUEST.offered and not drawn.desat and drawn.vertexColor[1] == 1, "the next mark on that row drawn as it is")
@@ -1555,7 +1622,7 @@ do
 		end
 	end
 	-- the answer's order kept: a list's rows, then its facts below them, laid in a room among the rows
-	WC.Link.Run({ kind = "panel", sections = {
+	PANEL({ kind = "panel", sections = {
 		{ kind = "list", label = "Leads", entries = { { to = "item:8170" } } },
 		{ kind = "facts", label = "Counts", rows = { { kind = "count", label = "Kills", n = 4 } } },
 	} })
@@ -1868,7 +1935,7 @@ local MAIL_OPEN = false
 WC.Mail.Open = function() return MAIL_OPEN end
 local entries = {}
 for i, e in ipairs(LIST) do entries[i] = { to = "errand:" .. e.id, label = "an agent's words" } end
-WC.Link.Run({ kind = "panel", title = "Penny tonight", sections = { { kind = "list", label = "Errands", entries = entries } } })
+PANEL({ kind = "panel", title = "Penny tonight", sections = { { kind = "list", label = "Errands", entries = entries } } })
 local K = WC.Kept("Panels/Panel")
 local list = K.list
 local problems = {}
@@ -1952,7 +2019,7 @@ do
 	WC.Trade.LookItem = function(id) reads[#reads + 1] = id end
 	WC.Trade.CanCancel = function() return false, "Reading" end
 	WC.Trade.Cancelling = function() end
-	WC.Link.Run({ kind = "panel", title = "Buy", sections = {
+	PANEL({ kind = "panel", title = "Buy", sections = {
 		{ kind = "plan", steps = { { to = "errand:4" }, { to = "errand:6" } } } } })
 	FOCUS_PANEL()
 	assert(#reads == 1 and reads[1] == 13756, "entering on a buy did not request its listings")
@@ -2039,7 +2106,7 @@ WC.Mail.Collect = function(pick)
 	assert(WC.Pressing() and pick == WC.Mail.House)
 	COLLECTED = COLLECTED + 1
 end
-WC.Link.Run({ kind = "panel", title = "Penny tonight", sections = {
+PANEL({ kind = "panel", title = "Penny tonight", sections = {
 	{ kind = "list", label = "Errands", entries = { { to = "errand:1" }, { to = "errand:2" }, { to = "errand:3" },
 		{ to = "item:8170", label = "Rugged Leather" }, { label = "Wave", macro = "/run WAVED = (WAVED or 0) + 1" } } } } })
 
@@ -2339,7 +2406,7 @@ def test_recycled_panel_row():
             WC.Row.Thing({key="b",name="B",dest=WC.Row.To("item:14047")}),
         } }
     end
-    WC.Panel.Open({title="Items"})
+    PANEL_OPEN({title="Items"})
     local list = K.ui.list
     local row = list.painted[1]
     local a, b = row.entry, list.painted[2].entry
@@ -2478,7 +2545,7 @@ def test_panel_v2():
     assert(foundStatic and foundStatic.kind == "fact" and foundStatic.cells[1] == nil)
 
     -- Render primitives panel to verify zero parented CreateFrame and WC.Lines layout
-    P.Open({
+    PANEL_OPEN({
         title = "Primitives Render",
         sections = {
             { id = "sum1", kind = "summary", label = "KPIs", items = { { label = "Gold", value = "50g", role = "lead", tone = "good" } } },
@@ -2556,7 +2623,7 @@ def test_panel_v2():
     }
     local wb = PB.Build(widgetSpec)
     assert(wb.hasWidgets == true and wb.flow[1].id == "w1" and wb.flow[1].widget.name == "demo_meter")
-    P.Open(widgetSpec)
+    PANEL_OPEN(widgetSpec)
     local function hostText(bid)
         local found = {}
         local slot = K.ui.widgetHosts[bid]
@@ -2596,7 +2663,7 @@ def test_panel_v2():
     assert(K.ui.widgetHosts["w1"].inner:GetHeight() == 48)
 
     -- Updating data reuses mounted widget without re-calling create
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Widget Host",
         sections = {
             { id = "w1", kind = "widget", label = "Telemetry", name = "demo_meter", data = { pct = 85, extra = 20 } },
@@ -2608,7 +2675,7 @@ def test_panel_v2():
     P.RegisterWidget("demo_meter", { create = meter.create, layout = meter.layout, release = meter.release })
     assert(releases == 1 and creates == 2 and not oldInner:IsShown())
     local host = K.ui.widgetHosts.w1.host
-    P.ApplyStream("", { sections = { { id = "w1", kind = "widget", name = "missing_default" } } })
+    PANEL_STREAM("", { sections = { { id = "w1", kind = "widget", name = "missing_default" } } })
     assert(releases == 2 and K.ui.widgetHosts.w1.host == host and host:IsShown())
     assert(hostText("w1"):find("Widget unavailable: missing_default", 1, true))
 
@@ -2624,7 +2691,7 @@ def test_panel_v2():
         layout = function() return 20 end,
         release = function() createReleases = createReleases + 1 end,
     })
-    P.Open({
+    PANEL_OPEN({
         title = "Error Isolation",
         sections = {
             { id = "err_c", kind = "widget", name = "broken_create" },
@@ -2636,7 +2703,7 @@ def test_panel_v2():
     assert(not (K.ui.widgetHosts["err_l"].inner and K.ui.widgetHosts["err_l"].inner:IsShown()), "broken inner host must be hidden")
 
     -- Unregister releases mounted instances and switches open panel back to fallback
-    P.Open(widgetSpec)
+    PANEL_OPEN(widgetSpec)
     assert(K.ui.widgetHosts["w1"].created == true)
     local relBefore = releases
     P.UnregisterWidget("demo_meter")
@@ -2648,7 +2715,7 @@ def test_panel_v2():
 
     -- 5. Keyed Live Update Preservation (view.id, drilled subId in-place update & pop-on-removal, address kept, K.chosen kept)
     MOUSE = false
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Live Plan",
         views = {
             { id = "v_a", label = "Alpha", sections = {
@@ -2676,7 +2743,7 @@ def test_panel_v2():
 
     -- Stream update inserts a NEW view BEFORE v_a/v_b AND inserts a new step BEFORE s2:
     -- active view MUST stay on "v_b" (now index 3) AND K.chosen MUST stay on "p_live/step:s2"!
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Live Plan",
         views = {
             { id = "v_new", label = "New", sections = { { id = "sn", kind = "text", body = "New" } } },
@@ -2700,7 +2767,7 @@ def test_panel_v2():
     -- Drill into step s2's sub-page (depth 2) and stream an update to s2's page: stays at depth 2 and updates in place!
     pad.crossDown()
     assert(K.nav:Depth() == 2 and K.built.title == "Second Details" and K.built.lines[1].text == "Version 1")
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Live Plan",
         views = {
             { id = "v_new", label = "New", sections = { { id = "sn", kind = "text", body = "New" } } },
@@ -2720,7 +2787,7 @@ def test_panel_v2():
         "drilled-in subId page updates in place on live stream")
 
     -- Remove s2 in the next stream update -> pops cleanly back to root (depth 1)!
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Live Plan",
         views = {
             { id = "v_b", label = "Beta", sections = {
@@ -2736,7 +2803,7 @@ def test_panel_v2():
     -- Drill into a canonical address (item:8170), stream a root update -> address stays intact!
     P.Navigate("item:8170", "Rugged Leather")
     assert(K.nav:Depth() == 2 and K.built.address == "item:8170")
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Live Plan v3",
         sections = { { id = "s_root", kind = "text", body = "Updated root" } },
     })
@@ -2747,11 +2814,12 @@ def test_panel_v2():
 
     -- 6. Unified Motion Block Offset Tracking & Semantic Ink (non-teleporting lower blocks + unchanged text no re-fade)
     P.Close()
+    PANEL_NEW("")
     local function frameY(frame)
         local p = frame.points[#frame.points]
         return p and p[5] or 0
     end
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Smooth Layout",
         sections = {
             { id = "top_blk", kind = "facts", rows = { { kind = "count", label = "Top", n = 1 } } },
@@ -2766,7 +2834,7 @@ def test_panel_v2():
     local yBefore = frameY(botHost)
     local listTargetBefore = K.ui.blockTargets["bot_list"].toY
     -- Insert a tall new block ABOVE bot_blk and a new row ABOVE keep_row!
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Smooth Layout",
         sections = {
             { id = "top_blk", kind = "facts", rows = {
@@ -2815,7 +2883,7 @@ def test_panel_v2():
     assert(not K.ui.motion:IsActive())
 
     -- Constant total body height while an interior block moves (top grows +1 row, bottom shrinks -1 row)
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Constant Height Glide",
         sections = {
             { id = "a", kind = "facts", rows = { { kind = "count", label = "A1", n = 1 } } },
@@ -2829,7 +2897,7 @@ def test_panel_v2():
     step(0.2)
     local bHost = K.ui.lineBlocks["b"].host
     local bY0, body0 = frameY(bHost), K.ui.body
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Constant Height Glide",
         sections = {
             { id = "a", kind = "facts", rows = {
@@ -2860,14 +2928,14 @@ def test_panel_v2():
     scroll.GetVerticalScroll = function() return offset end
     scroll.SetVerticalScroll = function(_, y) offset = y end
     scroll.GetVerticalScrollRange = function() return K.ui.body - 96 end
-    P.ApplyStream("", { title = "Groups", sections = sections })
+    PANEL_STREAM("", { title = "Groups", sections = sections })
     step(0.2)
     local before = K.ui.blockTargets.group4.toY
     offset = -before + 8
     list:View(offset, 96)
     assert(list.paintedLabels[7].points[1][5] == before)
     table.insert(sections, 1, { id = "intro", kind = "text", body = "New" })
-    P.ApplyStream("", { title = "Groups", sections = sections })
+    PANEL_STREAM("", { title = "Groups", sections = sections })
     local heading = list.paintedLabels[8]
     assert(heading.points[1][5] == before and heading.y < before)
     step(0.06)
@@ -2949,7 +3017,7 @@ def test_aesthetic_and_scroll():
         },
     }
     K.ui.scroll:SetHeight(1200)
-    P.Open(richSpec)
+    PANEL_OPEN(richSpec)
     assert(P.Frame():IsShown())
 
     -- Verify 1-line calm panel header (52u tall) and bottom view strip with all view names visible
@@ -3103,7 +3171,7 @@ def test_aesthetic_and_scroll():
               body = "Footer 1.\n\nFooter 2.\n\nFooter 3.\n\nFooter 4.\n\nFooter 5." },
         },
     }
-    P.Open(scrollSpec)
+    PANEL_OPEN(scrollSpec)
     local s = K.ui.scroll
     local scrollY = 0
     s.SetVerticalScroll = function(_, v) scrollY = v end
@@ -3222,7 +3290,7 @@ def test_aesthetic_and_scroll():
             },
         },
     }
-    P.Open(switchSpec)
+    PANEL_OPEN(switchSpec)
     FOCUS_PANEL()
     local function paintedBodies()
         local out = {}
@@ -3254,7 +3322,7 @@ def test_aesthetic_and_scroll():
     -- 8. Native Panel Header, State Words, Shared Lead Bands (with Medium Vines), Full-Bleed Lead Door Row & Zero Overhang
     WowCompanionPanelsDB.panels[""] = { open = false, active = nil, view = nil, history = {} }
     -- Static single panel: header 44u (8+28+8), NO state text shown!
-    P.Open({
+    PANEL_OPEN({
         title = "Static Single",
         sections = {
             { id = "f1", kind = "facts", weight = "lead", rows = {
@@ -3279,7 +3347,7 @@ def test_aesthetic_and_scroll():
     assert(K.ui.leadBands[1].dividers[1] and K.ui.leadBands[1].dividers[1]:IsShown(),
         "shared LeadBand must draw quiet bronze hairline between adjacent members")
     -- Inserting an open/aside section between two leads splits into TWO LeadBands; an empty lead takes no space.
-    P.ApplyStream("", {
+    PANEL_STREAM("", {
         title = "Split & Views",
         views = {
             { id = "v1", label = "Ledger", sections = {
@@ -3338,7 +3406,7 @@ def test_aesthetic_and_scroll():
     end
     assert(shownBands == 0, "empty lead run must draw 0 LeadBands")
     -- Multi-record static panel omits any top-right panel counter (history lives in More)
-    P.Open({ title = "Final Record", sections = { { id = "fin", kind = "text", body = "Committed." } } })
+    PANEL_OPEN({ title = "Final Record", sections = { { id = "fin", kind = "text", body = "Committed." } } })
     assert((K.ui.header.age:GetText() or "") == "" and (K.ui.header.state:GetText() or "") == "",
         "multi-record static panel must not show a panel counter in header, got " .. tostring(K.ui.header.age:GetText()) .. " " .. tostring(K.ui.header.state:GetText()))
     -- Non-lead 1-button actions section keeps authored heading
@@ -3378,7 +3446,7 @@ def test_live_price_search():
     local closedSpec = { title = "Live Price", sections = {
         { id = "lp", kind = "live", label = "Market", values = { { kind = "price", id = 8170, label = "Rugged Leather" } } },
     } }
-    P.Open(closedSpec)
+    PANEL_OPEN(closedSpec)
     assert(#searches == 0 and not K.built.waiting, "closed house must not search")
 
     -- 2. House open, panel NOT visible (offline Read without opts.visible): never calls mk.search
@@ -3434,7 +3502,7 @@ def test_live_price_search():
     P.Draw()
     assert(#searches == 1 and not K.built.waiting, "failed look must not spam searches")
     liveState = "needed"
-    P.Open({ title = "Other House", sections = {
+    PANEL_OPEN({ title = "Other House", sections = {
         { id = "lp2", kind = "live", values = { { kind = "price", id = 8170, house = "Neutral" } } },
     } })
     assert(#searches == 1, "mismatched house must not trigger live search")

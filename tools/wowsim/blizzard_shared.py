@@ -28,8 +28,10 @@ import game  # noqa: E402
 import luagame  # noqa: E402
 from wowsim.blizzard_data import (  # noqa: E402
     _atomic_write_bytes,
+    enum_chunk,
     get_cache_dir,
     install_ui_colors,
+    load_global_strings,
 )
 
 # Exact dependency-ordered Forever 1.60.1 pure-Lua core files from Blizzard's .toc manifests.
@@ -505,6 +507,20 @@ def _get_compiled_chunks(
     _atomic_write_bytes(bundle_path, _encode_bundle(chunks))
     _SHARED_BC_MEM[mem_key] = chunks
     return chunks
+
+
+def work_fixture():
+    """Fingerprint the same compiled fixtures that the simulator actually executes."""
+    key = hashlib.sha256(enum_chunk())
+    if game.UI_SOURCE:
+        addons = Path(game.UI_SOURCE) / "Interface/AddOns"
+        if addons.is_dir():
+            key.update(_encode_bundle(_get_compiled_chunks(addons, get_cache_dir())))
+            for rel in SHARED_VIRTUAL_XML_FILES:
+                path = addons / rel
+                if path.is_file():
+                    key.update(rel.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return key.hexdigest(), load_global_strings(), sorted(luagame.known()), sorted(luagame.widget())
 
 
 def boot_blizzard_shared(

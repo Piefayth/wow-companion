@@ -53,8 +53,9 @@ For an audit, run `python -I tools/guard.py tools/taint_audit.py` now.
 
 ## Measure one known commodity first
 
-1. Enter `/run WCMarketSearchTrialOpen()` and click **Search Linen Cloth**
-   once. Check chat and the widget for item **2589**, its lowest buyout
+1. Ask the agent to draft a panel page holding the section
+   `{"id":"trial","kind":"widget","name":"market_search_trial"}` and click
+   **Search Linen Cloth** once. Check chat and the widget for item **2589**, its lowest buyout
    if present, listed count and a complete answer. A partial book, missing
    entry or any failure is inconclusive. Stop and capture the visit.
 2. After settlement, repeat the player command above. Require both values

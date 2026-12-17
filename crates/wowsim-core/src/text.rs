@@ -2,6 +2,7 @@ use ab_glyph::{Font, FontArc, ScaleFont};
 use std::{collections::HashMap, rc::Rc};
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "lua", derive(serde::Serialize))]
 pub struct Text {
     pub value: String,
     pub face: String,

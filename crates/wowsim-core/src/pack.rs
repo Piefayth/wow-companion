@@ -1,9 +1,31 @@
 use crate::{assets::Assets, text::Fonts, tree::Tree, vm::Simulator};
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn assets(root: &Path, cache: &Path) -> Result<(Fonts, Assets)> {
+fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
+    let Some(addon) = dir.file_name().map(|n| n.to_string_lossy()) else {
+        return Ok(());
+    };
+    let path = dir.join("Art");
+    if !path.is_dir() {
+        return Ok(());
+    }
+    for item in fs::read_dir(path)? {
+        let path = item?.path();
+        if path.extension().is_some_and(|e| e == "tga") {
+            let name = path.file_stem().unwrap().to_string_lossy();
+            art.file(&format!(r"Interface\AddOns\{addon}\Art\{name}"), path);
+        }
+    }
+    Ok(())
+}
+
+fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets)> {
     let font = |name: &str| -> Result<_> {
         Ok(ab_glyph::FontArc::try_from_vec(fs::read(
             cache.join("fonts").join(name),
@@ -31,19 +53,10 @@ fn assets(root: &Path, cache: &Path) -> Result<(Fonts, Assets)> {
         }
     }
     for e in fs::read_dir(root)? {
-        let dir = e?.path();
-        let addon = dir.file_name().unwrap().to_string_lossy();
-        let path = dir.join("Art");
-        if !path.is_dir() {
-            continue;
-        }
-        for item in fs::read_dir(path)? {
-            let path = item?.path();
-            if path.extension().is_some_and(|e| e == "tga") {
-                let name = path.file_stem().unwrap().to_string_lossy();
-                art.file(&format!(r"Interface\AddOns\{addon}\Art\{name}"), path);
-            }
-        }
+        add_art(&mut art, &e?.path())?;
+    }
+    for dir in extra {
+        add_art(&mut art, dir)?;
     }
     Ok((fonts, art))
 }
@@ -51,15 +64,15 @@ pub fn load_headless(maps: BTreeMap<u32, crate::tree::Map>) -> Result<Simulator>
     let mut tree = Tree::new(0, 0, Fonts::default());
     tree.world.maps = maps;
     let mut sim = Simulator::new(tree, Assets::default(), &[])?;
-    sim.exec("function print(...) end")?;
+    sim.exec_host("function print(...) end", "@print")?;
     Ok(sim)
 }
 
-pub fn load(root: &Path) -> Result<Simulator> {
+pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Simulator> {
     let cache = std::env::var_os("WC_UI_CACHE")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into());
-    let (fonts, mut art) = assets(root, &cache)?;
+    let (fonts, mut art) = assets(root, extra, &cache)?;
     let data: Value = serde_json::from_slice(&fs::read(cache.join("native.json"))?)?;
     for (name, id) in data["aliases"].as_object().ok_or("invalid asset pack")? {
         art.alias(name, &id.to_string());
@@ -91,7 +104,7 @@ pub fn load(root: &Path) -> Result<Simulator> {
         data["items"].as_array().ok_or("missing item data")?,
     )?;
 
-    sim.call_chunk_json(include_str!("art.lua"), "@art.lua", &data["art"])?;
-    sim.exec("function print(...) end")?;
+    sim.call_host_chunk_json(include_str!("art.lua"), "@art.lua", &data["art"])?;
+    sim.exec_host("function print(...) end", "@print")?;
     Ok(sim)
 }

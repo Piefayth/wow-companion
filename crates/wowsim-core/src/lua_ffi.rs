@@ -143,6 +143,7 @@ unsafe extern "C-unwind" {
         ud: *mut c_void,
     ) -> *mut c_void;
     fn wowsim_lua_rethrow(e: *mut c_void) -> !;
+    pub fn wowsim_host(l: *mut lua_State) -> c_int;
 }
 
 static TRACEBACK_KEY: u8 = 0;
@@ -551,6 +552,16 @@ pub unsafe fn load_chunk(l: *mut lua_State, bytes: &[u8], name: &str) -> Result<
             .unwrap_or_else(|| "Lua syntax error".into());
         lua_pop(l, 1);
         Err(Error(msg))
+    }
+}
+
+/// Load a Lua chunk onto the stack and mark it (and all nested prototypes) as simulator/host code.
+pub unsafe fn load_host_chunk(l: *mut lua_State, bytes: &[u8], name: &str) -> Result<()> {
+    unsafe {
+        load_chunk(l, bytes, name)?;
+        lua_pushcfunction(l, wowsim_host);
+        lua_insert(l, -2);
+        pcall(l, 1, 1)
     }
 }
 

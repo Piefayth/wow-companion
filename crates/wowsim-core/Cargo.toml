@@ -9,9 +9,12 @@ publish = false
 
 [features]
 default = ["lua"]
-lua = ["dep:serde_json", "dep:base64", "dep:flate2", "dep:lua-src", "dep:cc"]
+lua = ["dep:serde_json", "dep:base64", "dep:flate2", "dep:lua-src", "dep:cc", "dep:serde", "dep:bincode", "dep:blake3"]
 
 [dependencies]
+bincode = { version = "1", optional = true }
+blake3 = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 base64 = { version = "0.22", optional = true }
 flate2 = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }

@@ -194,9 +194,18 @@ pub(super) struct Answer {
     pub(super) context: Option<(u64, u64)>,
 }
 
+/// What the answer leaves the panel as: its `panel`, else its last panel step
+/// (a page, or closed); none when it says nothing of the panel.
+fn final_panel(answer: &Value) -> Option<Option<Value>> {
+    if !answer["panel"].is_null() { return Some(Some(answer["panel"].clone())) }
+    answer["steps"].as_array()?.iter().rev()
+        .find(|step| step.get("kind").and_then(Value::as_str) == Some("panel"))
+        .map(|step| if step.get("close").and_then(Value::as_bool) == Some(true) { None } else { Some(step["panel"].clone()) })
+}
+
 fn read_stream(
     mut reader: Round,
-    panel: Option<(draft::PanelStore, u32)>,
+    panel: Option<(draft::PanelStore, draft::Source)>,
     follow: impl FnOnce(&mut dyn FnMut(Output)) -> io::Result<Followed>,
     end: impl FnOnce(Round, Ending) -> io::Result<Ended>,
     mut progress: impl FnMut(Progress),
@@ -211,22 +220,13 @@ fn read_stream(
     })? else { return Ok(None) };
     let (spoken, thread, context) = match end(reader, ending)? {
         Ended::Answered { answer, thread, context } => {
-            let fallback = panel.as_ref().and_then(|(store, start)| store.final_since(*start));
-            let spoken = super::spoken(&answer, fallback)?;
-            if let Some((store, _)) = panel {
-                if !answer["panel"].is_null() {
-                    let _ = store.replace(Some(answer["panel"].clone()));
-                } else if let Some(steps) = answer["steps"].as_array() {
-                    for step in steps {
-                        if step.get("kind").and_then(Value::as_str) == Some("panel") {
-                            if step.get("close").and_then(Value::as_bool) == Some(true) {
-                                let _ = store.replace(None);
-                            } else if !step["panel"].is_null() {
-                                let _ = store.replace(Some(step["panel"].clone()));
-                            }
-                        }
-                    }
-                }
+            let spoken = super::spoken(&answer)?;
+            // the answer's panel is its turn's last write; an invalid one is
+            // reported (spoken's panel_issues) and leaves the panel as it was
+            if let Some((store, source)) = panel
+                && let Some(page) = final_panel(&answer)
+                && let Err(err) = store.replace(source, page) {
+                eprintln!("the answer's panel was not kept: {err}");
             }
             (spoken, thread, context)
         }
@@ -235,6 +235,9 @@ fn read_stream(
             thread, context,
         ),
     };
+    // the turn's last panel into the sender queue ahead of its reply, so the
+    // reply's write carries it (draft::carry)
+    draft::carry();
     Ok(Some(Answer { spoken, thread, context }))
 }
 
@@ -450,13 +453,10 @@ pub(super) fn complete(run: &Run, progress: impl FnMut(Progress), leave: impl Fn
         Phase::Thinking { .. } => None,
         Phase::Turn(state) => state.thread.as_deref(),
     };
-    let panel = match (&run.phase, run.attempt()) {
-        (Phase::Turn(_), Some(_)) => draft::panel_store(&run.slot).ok().map(|s| {
-            let start = s.revision();
-            (s, start)
-        }),
-        _ => None,
-    };
+    // the answer's end, after every position of its round's output
+    let panel = run.attempt().and_then(|attempt| draft::panel_store(&run.slot).ok().map(|store| {
+        (store, draft::Source::Turn { job: run.job, attempt, at: Some((run.round, u32::MAX)) })
+    }));
     let answer = read_stream(
         engine.reader(resumed), panel,
         |line| crate::runs::follow(run, leave, line),
@@ -536,24 +536,23 @@ mod tests {
         let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
         let mut prefix = answer["panel"].clone();
         prefix["sections"].as_array_mut().unwrap().pop();
-        let one = crate::turn::panel::draft(&prefix).unwrap();
-        let two = crate::turn::panel::draft(&answer["panel"]).unwrap();
+        let (one, two) = (prefix, answer["panel"].clone());
         let mut panels = Vec::new();
         let mut chat = String::new();
         let reply = read_stream(engine.reader(Some("t")), None, |emit| {
             for event in events { emit(Output::Line(&event.to_string())); }
             Ok(Followed::Ended(Default::default()))
         }, |reader, ending| reader.end(ending, ""), |p| match p {
-            Progress::Panel(bytes) => panels.push((bytes, chat.clone())),
+            Progress::Panel(page) => panels.push((page, chat.clone())),
             Progress::Draft(s, _) => chat = s.into(),
             _ => {}
         }).unwrap().unwrap().spoken;
         assert_eq!(panels[0], (one, String::new()));
         assert_eq!(panels[1].0, two);
-        assert!(panels[2..].iter().all(|(bytes, _)| *bytes == two));
+        assert!(panels[2..].iter().all(|(page, _)| *page == two));
         assert_eq!(chat, "Ready");
         assert_eq!(reply.say, chat);
-        assert_eq!(reply.inbox.unwrap().lua(), include_str!("../../tools/panel_contract.txt").trim());
+        assert!(reply.inbox.is_none(), "the panel is the slot's value, not a message");
     }
 
     #[test]
@@ -568,6 +567,27 @@ mod tests {
             claude(PANEL_FIRST), claude(PANEL_REST),
             json!({"type":"result","session_id":"t","structured_output":answer}),
         ]);
+    }
+
+    #[test]
+    fn a_turn_s_end_carries_its_last_panel_before_its_reply_is_queued() {
+        // review F1: the reply is queued once `complete` returns, so the turn's last
+        // panel is in the sender queue ahead of it only if it was carried by then
+        use super::{Followed, Output, read_stream};
+        use crate::turn::draft;
+        use serde_json::{Value, json};
+        static HELD: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+        let dir = crate::stream::fixtures();
+        draft::carrier(dir.0.clone(), |_, _, rev, _| HELD.lock().unwrap().push(rev)).unwrap();
+        let answer: Value = serde_json::from_str(&format!("{PANEL_FIRST}{PANEL_REST}")).unwrap();
+        let source = draft::Source::Turn { job: 7, attempt: 1, at: Some((0, u32::MAX)) };
+        read_stream(super::DEFAULT.reader(Some("t")), Some((draft::PanelStore::in_dir(&dir.0, "l1"), source)), |emit| {
+            emit(Output::Line(&json!({"type":"result","session_id":"t","structured_output":answer}).to_string()));
+            Ok(Followed::Ended(Default::default()))
+        }, |reader, ending| reader.end(ending, ""), |_| {}).unwrap().unwrap();
+        let written = draft::PanelStore::in_dir(&dir.0, "l1").latest().unwrap();
+        assert_eq!(written.body, answer["panel"]);
+        assert_eq!(*HELD.lock().unwrap(), [written.rev], "the answer's panel was not carried before the turn ended");
     }
 
     /// What `claude` was started with, as the stand-in below saw it: one JSON object a run.
@@ -665,7 +685,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         std::fs::create_dir_all(&own.local).unwrap();
         std::fs::create_dir_all(own.home.join("addon").join("WowCompanion")).unwrap();
         std::fs::create_dir_all(own.home.join("agent")).unwrap();
-        for topic in std::fs::read_dir(wow_companion_settings::home().join("agent")).unwrap() {
+        // the agent's rules of the checkout this test was built from, never of whatever
+        // folder holds the test's exe (a target dir outside the checkout found an old copy)
+        for topic in std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("agent")).unwrap() {
             let topic = topic.unwrap();
             std::fs::copy(topic.path(), own.home.join("agent").join(topic.file_name())).unwrap();
         }
