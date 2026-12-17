@@ -300,7 +300,7 @@ local function savePlaceAnswer(key, p)
 	answers["place:npc:" .. key] = { facts = facts, rev = rev, value = compactPlace(p) }
 end
 
-local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1,regions=1}
+local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1,regions=1,looks=1}
 Store.checkpoint = KEPT
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
@@ -352,6 +352,8 @@ local function groundAt(map, x, y)
 end
 T.Floor(groundAt)
 T.Fetch(function(t,key,pause) return C.Checkpoint.Fetch(t,key,pause) end)
+T.LooksKept(function(map,m) return Store.checkpoint.readLooks(map,m) end,
+	function(map,m,final,cells) Store.checkpoint.keepLooks(map,m,final,cells) end)
 T.Packed(function(npc,map,facts)
 	return C.Fused.PackedThrough(C.Fused.Header(npc,map),facts)
 end)
@@ -1895,6 +1897,31 @@ function KEPT.keepRegions(key,regions)
 		return encodeLayer("regions",key,tag,kept)
 	end,regions,tag,function() return tag==version(key,"regions") end)
 end
+-- A map's look counts (Places' looksAt): the journal's points 1..final counted, tagged with what they
+-- were counted under (the map's size, the squares and the reach) and the journal cut they came from.
+local function looksTag(m)
+	return ("%d:%.17g:%.17g:%.17g:%.17g"):format(KEPT.looks,m.w,m.h,G.SHAPE,G.REACH)
+end
+function KEPT.readLooks(map,m)
+	if not (C.Ready() and C.ReadRestored()) then return end
+	local key = "looks:"..map
+	local row = layers(key)
+	local blob = row.looks
+	if not blob then return end
+	local ok,answer,_,cut = pcall(K.Decode,"looks",key,blob)
+	local before = C.JournalCut()
+	if ok and type(answer)=="table" and cut and before and cut<=before and answer.root
+		and answer.root==C.JournalRoot(cut) and answer.tag==looksTag(m) then return answer.value end
+	row.looks = nil
+end
+function KEPT.keepLooks(map,m,final,cells)
+	local _,root = C.JournalCut()
+	if not root then return end
+	local key,tag = "looks:"..map,looksTag(m)
+	Store.want("keep","keep:looks:"..map,Store.RANK.keep,function()
+		return encodeLayer("looks",key,tag,{final=final,cells=cells})
+	end,cells,final)
+end
 function KEPT.read(e,map,key)
 	local p = places[key]
 	if p~=nil or not (C.Ready() and C.ReadRestored()) then return p end
@@ -2705,6 +2732,7 @@ do
 			local root = FX.root()
 			if Store.published ~= root then
 				Store.published = root
+				T.JournalPublished(C.Facts(), K.Keys(C.Facts().paths))
 				B.TouchGen()
 				FX.resetPostings()
 				Store.dirty("list")

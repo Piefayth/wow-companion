@@ -85,7 +85,7 @@ local readers = setmetatable({}, { __mode = "k" })
 local function derived(f)
 	local memo = readers[f]
 	if not memo then
-		memo = { looks={}, occ={} }
+		memo = { looks={}, occ={}, journaled={} }
 		readers[f] = memo
 	end
 	return memo
@@ -328,8 +328,9 @@ local function plate(f, sc, l, key, rec)
 		if map and page(f,map,i).ok[i] then
 			page(f,map,i).ok[i] = false
 			f.pathRev[map] = f.pathRev[map]+1
+			-- a counted point withdrawn: counted again, and never from a kept count (false)
 			local looks = derived(f).looks[map]
-			if looks and i<=looks.final then derived(f).looks[map]=nil end
+			if looks and i<=looks.final then derived(f).looks[map]=false end
 			if onPassDirty then onPassDirty(map) end
 		end
 		sc.pending = true
@@ -1877,12 +1878,30 @@ function T.Crown(...)
 	job.Step(function() return true end)
 	return job.ways, job.best, job.under, job.unlooked, job.known
 end
+-- The look counts kept across sessions (set by the Compendium): read(map, m) -> { final, cells }, the
+-- counts of the map's points 1..final; keep(map, m, final, cells). Only a journal's points are kept: the
+-- prefix through the point before its last, which no later record withdraws (a burst withdraws only
+-- the newest point of its own session).
+local keptLooks, keepLooks
+function T.LooksKept(read, write) keptLooks, keepLooks = read, write end
+-- the journal's points on each map as its read was published (before any live record folds in)
+function T.JournalPublished(f, maps)
+	local j = derived(f).journaled
+	for map in maps do
+		local P = f.paths[map]
+		j[map] = P and P.n or nil
+	end
+end
 -- Finalize the prefix once. Only the last sample can still be withdrawn
 -- by the next burst. Copy just the rows changed since the previous read.
 local function looksAt(f,map,m,N,rev,pace,counted)
 	local maps = derived(f).looks
 	local L = maps[map]
 	if L and L.rev==rev then return L.cells end
+	if L == nil and keptLooks then
+		local k = keptLooks(map, m)
+		if k and k.final <= N - 1 then L = { n = k.final, final = k.final, prefix = k.cells } end
+	end
 	local function extend(shared,first,last)
 		if first>last then return shared end
 		local cells = {}
@@ -1896,7 +1915,16 @@ local function looksAt(f,map,m,N,rev,pace,counted)
 		end
 		return cells
 	end
-	local prefix = extend(L and L.prefix or {},L and L.final+1 or 1,N-1)
+	local from = L and L.final or 0
+	local journaled = derived(f).journaled[map]
+	local prefix = L and L.prefix or {}
+	if keepLooks and journaled and journaled - 1 > from and journaled - 1 <= N - 1 then
+		-- the journal's own prefix first, kept for the next session, then the live points after it
+		prefix = extend(prefix, from + 1, journaled - 1)
+		keepLooks(map, m, journaled - 1, prefix)
+		from = journaled - 1
+	end
+	prefix = extend(prefix,from+1,N-1)
 	local cells = extend(prefix,N,N)
 	if counted then counted(N-(L and L.n or 0)) end
 	if rev==f.pathRev[map] then maps[map]={n=N,final=N-1,rev=rev,prefix=prefix,cells=cells} end
