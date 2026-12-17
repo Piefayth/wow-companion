@@ -1148,7 +1148,7 @@ def reload(args, addons, who, account=None, chardir=None):
 
     tick = lua.eval(r"""function(dt)
         GAMETIME = GAMETIME + dt
-        local worst, who, total, work = 0, nil, 0, 0
+        local total, work = 0, 0
         local list = {}
         for _, f in ipairs(UPDATERS) do if f.scripts.OnUpdate and f:IsVisible() then list[#list + 1] = f end end
         for _, f in ipairs(list) do
@@ -1160,7 +1160,6 @@ def reload(args, addons, who, account=None, chardir=None):
                 GREW[label] = (GREW[label] or 0) + collectgarbage("count") - kb
                 WORK[label] = (WORK[label] or 0) + ms
                 total, work = total + ms, work + ticks
-                if ms > worst then worst, who = ms, label end
             end
         end
         local due, keep = {}, {}
@@ -1172,16 +1171,15 @@ def reload(args, addons, who, account=None, chardir=None):
         for _, t in ipairs(due) do
             local ms, _, ticks = RUN("a timer", "timer", t.fn, t)
             total, work = total + ms, work + ticks
-            if ms > worst then worst, who = ms, "a timer" end
             if t.every and (not t.left or t.left > 1) then
                 t.at, t.left = GAMETIME + t.every, t.left and t.left - 1
                 TIMERS[#TIMERS + 1] = t
             end
         end
-        return total, worst, who, work
+        return total, work
     end
 """)
-    longest, work, mark, peak_frame_ticks = (0, None, 0), 0.0, heap(), 0
+    work, mark, peak_frame_ticks = 0.0, heap(), 0
     lua.execute("COUNTING = true")
     # the collector between frames, timed apart: a collection runs inside whatever call allocates when
     # it is due, which charged one frame of the journal's reading with 15 ms of it; here it runs after
@@ -1197,7 +1195,6 @@ def reload(args, addons, who, account=None, chardir=None):
     gc.disable()
     live = lua.eval("collectgarbage('count')")
     gc_ms, gc_most, gc_runs = 0.0, 0.0, 0
-    by = {}
     # the shown thing's map, a frame at a time: the shapes drawn (in the look picked, else another), the
     # stars (pins of others' records and kills), the heat map, and what the map says it still works out
     watch = lua.eval("""function()
@@ -1239,10 +1236,10 @@ def reload(args, addons, who, account=None, chardir=None):
             print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}"
                   f"{'' if shown else ', its page not shown'}")
         g.FRAMENO = i
-        total, worst, who, ticks = tick(1 / 60)
+        total, ticks = tick(1 / 60)
         peak_frame_ticks = max(peak_frame_ticks, int(ticks))
         if i == 1:
-            print(f"frame 1: {total:.1f} ms, longest call {worst:.1f} ms ({who})")
+            print(f"frame 1: {total:.1f} ms, {int(ticks):,} instructions")
         if thing and i >= 2:
             seen = watch()
             said = f"{seen}; jobs: {jobs() or 'none'}"
@@ -1259,9 +1256,6 @@ def reload(args, addons, who, account=None, chardir=None):
             print(f"STOPPED at frame {i}: the Lua heap passed {HEAP_LIMIT_MB} MB in {g.OVER}")
             break
         work += total
-        if total > longest[0]:
-            longest = (total, i, who)
-        by[who] = max(by.get(who, 0), worst)
         if i % 300 == 0:
             h = heap()
             print(f"  frame {i}: {work:.0f} ms of work so far, heap {h:.0f} MB ({h - mark:+.0f}), "
@@ -1284,11 +1278,8 @@ def reload(args, addons, who, account=None, chardir=None):
         broken = again(lua, addons, load, tick, only, snapshot)
         del snapshot
     print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")
-    print(f"{nframes} frames: {work:.0f} ms of work, the longest {longest[0]:.1f} ms (frame {longest[1]}, "
-          f"its worst {longest[2]}), peak {peak_frame_ticks:,} instr/frame, {int(g.PEAK_HANDLER):,} instr/handler; heap {heap():.0f} MB; {time.perf_counter() - began:.0f} s here")
-    for who, ms in sorted(by.items(), key=lambda kv: -kv[1])[:6]:
-        if who:
-            print(f"  {ms:8.1f} ms  the longest of {who}")
+    print(f"{nframes} frames: {work:.0f} ms of work, peak {peak_frame_ticks:,} instr/frame, "
+          f"{int(g.PEAK_HANDLER):,} instr/handler, heap {heap():.0f} MB, {time.perf_counter() - began:.0f} s here")
     print("each frame's OnUpdate in all: its work, and what the heap grew while it ran (less what was collected)")
     grew = dict(g.GREW.items())
     for label, ms in sorted(g.WORK.items(), key=lambda kv: -kv[1])[:8]:
@@ -1304,13 +1295,13 @@ def reload(args, addons, who, account=None, chardir=None):
         print("where the frames' code was sampled:")
         for where, k in prof[:15]:
             print(f"  {100 * k / n:5.1f}%  {where}")
-    calls = sorted(g.LONGEST.values(), key=lambda c: -c.ms)
+    calls = sorted(g.LONGEST.values(), key=lambda c: (-c.ticks, c.what))
     if calls:
         print("longest calls by handler and sampled stacks:")
         for c in calls[:5]:
             top = list(c.top.values())
             n = sum(x[2] for x in top) or 1
-            print(f"  {c.ms:7.1f} ms  frame {c.frame}  {c.what}" + (f"  ({c.faults} page faults: memory first touched)" if c.faults else ""))
+            print(f"  {int(c.ticks):,} instr  {c.ms:7.1f} ms  frame {c.frame}  {c.what}" + (f"  ({c.faults} page faults: memory first touched)" if c.faults else ""))
             for x in top[:8]:
                 print(f"           {100 * x[2] / n:5.1f}%  {x[1]}")
     # the milestones on the game's clock (1/60 s a frame here), and the journal's read: its CPU and the
