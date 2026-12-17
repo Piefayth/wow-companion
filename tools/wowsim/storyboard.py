@@ -1815,11 +1815,29 @@ def _filmstrip_sell_items_async(
                 return { total = #plan, ready = ready, pending = pending }
             end)()"""
         )
+        # each Sell row on screen: the words at its right and the asking price it posts at
+        shown = s.lua.eval(
+            r"""(function()
+                local out = {}
+                for _, b in ipairs(FRAMES) do
+                    local e = b.entry and b.entry.e
+                    if e and b:IsVisible() and tostring(b.entry.key):find("^sell:") then
+                        out[#out + 1] = { id = e.id, right = b.right:GetText() or "", asking = b.entry.asking or false }
+                    end
+                end
+                return out
+            end)()"""
+        )
+        rows = {}
+        for i in range(1, len(shown) + 1):
+            r = shown[i]
+            rows[int(r["id"])] = {"right": r["right"], "asking": int(r["asking"]) if r["asking"] else None}
         return {
             "cached_ids": cached_ids,
             "plan_total": int(plan_info["total"]),
             "plan_ready": int(plan_info["ready"]),
             "plan_pending": int(plan_info["pending"]),
+            "rows": rows,
         }
 
     def step_open_uncached(s: WoWSim) -> None:

@@ -226,9 +226,26 @@ class TestStoryboardDiffAndFilmstrip(unittest.TestCase):
             self.assertEqual(f.overflow_count, 0)
             self.assertFalse(f.is_blank_flash)
             self.assertTrue((fs_dir / f.png_path).is_file())
-        for f in rep.frames[1:]:
-            self.assertGreater(f.changed_ratio_prev, 0.01)
-            self.assertLess(f.ssim_prev, 0.99)
+
+        # Each wave changes exactly the rows it delivered: the Lotus's info starts its listing read,
+        # the other two wait their turn behind it, and the listings price all three at their buyouts.
+        lotus, leather, crystal = 13468, 15417, 12363
+        rows = [f.state_trace["rows"] for f in rep.frames]
+        for r in rows:
+            self.assertEqual(set(r), {lotus, leather, crystal})
+
+        def changed(i):
+            return {iid for iid in rows[i] if rows[i][iid] != rows[i - 1][iid]}
+
+        self.assertEqual(changed(1), {lotus})
+        self.assertEqual(rows[1][lotus]["right"], "Reading")
+        self.assertEqual(changed(2), {leather, crystal})
+        self.assertEqual({rows[2][leather]["right"], rows[2][crystal]["right"]}, {"Waiting"})
+        self.assertEqual(changed(3), {lotus, leather, crystal})
+        self.assertEqual({iid: r["asking"] for iid, r in rows[3].items()},
+                         {lotus: 885000, leather: 85000, crystal: 485000})
+        for r in rows[:3]:
+            self.assertEqual({row["asking"] for row in r.values()}, {None})
 
     def test_async_filmstrip_agent_panel_stream(self) -> None:
         fs_dir = self.root / "filmstrip_panel"
