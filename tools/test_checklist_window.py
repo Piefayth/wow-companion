@@ -2736,7 +2736,7 @@ if theirMade ~= "made:o:n=1,made:o:units=5" then problem("item 159 made by anoth
 -- both characters crafted on MAP: one place, every character's points in it
 local where = section("item:159", "Where crafted")
 local points = 0
-for _, spot in ipairs(where and #where.rows == 1 and where.rows[1].placed and where.rows[1].placed.spots or {}) do points = points + #spot.windows end
+for _, spot in ipairs(where and #where.rows == 1 and where.rows[1].placed and where.rows[1].placed.spots or {}) do points = points + spot.support end
 if points ~= 3 then problem("item 159's Where crafted: %d rows, %d points (want one row, 3 points)", where and #where.rows or 0, points) end
 pack.RecipesMaking[159], pack.Recipes[3001] = making159, recipe3001
 -- one Used in, each recipe saying how many it takes (Boiled Clams: one water)
