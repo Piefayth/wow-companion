@@ -300,7 +300,7 @@ local function savePlaceAnswer(key, p)
 	answers["place:npc:" .. key] = { facts = facts, rev = rev, value = compactPlace(p) }
 end
 
-local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1}
+local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1,regions=1,looks=1}
 Store.checkpoint = KEPT
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
@@ -351,6 +351,10 @@ local function groundAt(map, x, y)
 	end
 end
 T.Floor(groundAt)
+T.Fetch(function(t,key,pause) return C.Checkpoint.Fetch(t,key,pause) end,
+	function(t,key) C.Checkpoint.Missing(t,key) end)
+T.LooksKept(function(map,m) return Store.checkpoint.readLooks(map,m) end,
+	function(map,m,final,cells) Store.checkpoint.keepLooks(map,m,final,cells) end)
 T.Packed(function(npc,map,facts)
 	return C.Fused.PackedThrough(C.Fused.Header(npc,map),facts)
 end)
@@ -713,12 +717,13 @@ local function enqueue(e,map,key,asker,kind,facts)
 			if KEPT.read(e,map,key) ~= nil and not stale[key] then
 				return function() Store.dirty("place",keyOf(e)) end
 			end
-			local p = T.Places(facts,map,m,e.npc,pace)
+			local p = T.Places(facts,map,m,e.npc,pace,KEPT.readRegions(key))
 			p.revision = rev
 			prepare(p,pace)
 			return function()
 				stale[key] = rev ~= T.EvidenceRev(facts,e.npc,map) or nil
 				store({key=key,e=e,map=map},p)
+				KEPT.keepRegions(key,p.regions)
 			end
 		end,e,facts,function() return facts == C.Facts() and not C.JournalRejected() end)
 	end
@@ -1818,7 +1823,10 @@ local function version(key,layer,p)
 	local m,f = C.Map(map),C.Facts()
 	if not m then return end
 	local tag = ("%d:%d:%.17g:%.17g:%s"):format(KEPT[layer],KEPT.base,m.w,m.h,tostring(R.MapArtID(map)))
+	-- a pass and a life's region say for themselves what they cover: a cursor, a count of bounds; a
+	-- region's shapes are drawn at the solver's squares and its search's step
 	if layer=="passes" then return tag end
+	if layer=="regions" then return tag..":"..G.SHAPE..":"..G.STEP end
 	tag = tag..":"..T.EvidenceRev(f,id,map)
 	if layer=="base" then return tag end
 	if layer~="tiers" then tag=tag..":"..tostring(p.tiers) end
@@ -1869,6 +1877,51 @@ function KEPT.passesFor(key,base,view,facts,map)
 		delta.pack = C.Fused.PassVersion(base,facts,pace)
 		return encodeLayer("passes",key,tag,delta)
 	end,base,view.cursor,function() return C.Facts()==facts and tag==version(key,"passes") end)
+end
+-- Each life's region the last solve found (Places' T.Places known): a creature seen again keeps
+-- the regions of every life the new records left alone. Only lives the journal's closed chunks hold
+-- whole are kept: a live record is in no journal yet, so the count of a life it touched means nothing
+-- at the next read.
+function KEPT.readRegions(key)
+	if not (C.Ready() and C.ReadRestored()) then return end
+	return readLayer(layers(key),key,"regions")
+end
+function KEPT.keepRegions(key,regions)
+	local kept,any = {},false
+	local cut,root = C.JournalCut()
+	for life,r in pairs(regions) do
+		if r.seq and cut and r.seq<=cut then kept[life],any = r,true end
+	end
+	local tag = any and root and version(key,"regions")
+	if not tag then return end
+	Store.want("keep","keep:regions:"..key,Store.RANK.keep,function()
+		return encodeLayer("regions",key,tag,kept)
+	end,regions,tag,function() return tag==version(key,"regions") end)
+end
+-- A map's look counts (Places' looksAt): the journal's points 1..final counted, tagged with what they
+-- were counted under (the map's size, the squares and the reach) and the journal cut they came from.
+local function looksTag(m)
+	return ("%d:%.17g:%.17g:%.17g:%.17g"):format(KEPT.looks,m.w,m.h,G.SHAPE,G.REACH)
+end
+function KEPT.readLooks(map,m)
+	if not (C.Ready() and C.ReadRestored()) then return end
+	local key = "looks:"..map
+	local row = layers(key)
+	local blob = row.looks
+	if not blob then return end
+	local ok,answer,_,cut = pcall(K.Decode,"looks",key,blob)
+	local before = C.JournalCut()
+	if ok and type(answer)=="table" and cut and before and cut<=before and answer.root
+		and answer.root==C.JournalRoot(cut) and answer.tag==looksTag(m) then return answer.value end
+	row.looks = nil
+end
+function KEPT.keepLooks(map,m,final,cells)
+	local _,root = C.JournalCut()
+	if not root then return end
+	local key,tag = "looks:"..map,looksTag(m)
+	Store.want("keep","keep:looks:"..map,Store.RANK.keep,function()
+		return encodeLayer("looks",key,tag,{final=final,cells=cells})
+	end,cells,final)
 end
 function KEPT.read(e,map,key)
 	local p = places[key]
@@ -2354,8 +2407,8 @@ function Store.tiersFor(e, map, placed, asker)
 		local movers = placed.movers
 		if not movers then
 			movers = {}
-			for _,id in ipairs(f.livesOf[e.npc] or {}) do
-				local life = f.lives[id]
+			for i=1,T.LifeCount(f,e.npc) do
+				local life = T.LifeAt(f,e.npc,i,pace)
 				if life and life.map==map and life.moving then movers[#movers+1]=life end
 				pace()
 			end
@@ -2680,6 +2733,7 @@ do
 			local root = FX.root()
 			if Store.published ~= root then
 				Store.published = root
+				T.JournalPublished(C.Facts())
 				B.TouchGen()
 				FX.resetPostings()
 				Store.dirty("list")

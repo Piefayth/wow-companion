@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import os
 import stat
 import subprocess
@@ -79,14 +80,54 @@ def runtime(lupa: Any, **kw) -> Any:
     return lua
 
 
+# WC_WORK_TRACE=<suite>: every instruction each runtime of that suite's measurement runs, by addon file
+# and line, for compare_to_base to set head's beside base's (an increase's cause, traced). The traced
+# suite bypasses the base cache and is not judged; the others are measured and shown, not judged.
+TRACE = os.environ.get("WC_WORK_TRACE")
+_traced: list[Any] | None = None
+# The hook's own work is never counted (Lua 5.1 runs no hook inside a hook), so the clock and every
+# pace it sets run as untraced. Each call of the work clock (a read) starts an epoch: a line's count
+# when its epoch began is kept, so its count at the last read is known without copying at every read.
+LINE_COUNTER = r"""
+local counts, snap, seen, getinfo = {}, {}, {}, debug.getinfo
+local state = { epoch = 0 }
+WORK_TRACE = { counts = counts, snap = snap, seen = seen, state = state }
+return function(event)
+    if event == "call" then
+        if state.clock and getinfo(2, "f").func == state.clock then
+            if state.epoch == 0 then
+                local first = {}
+                for k, v in pairs(counts) do first[k] = v end
+                state.first = first
+            end
+            state.epoch = state.epoch + 1
+        end
+        return
+    end
+    local i = getinfo(2, "Sl")
+    if i then
+        local k = i.source .. "|" .. i.linedefined .. "|" .. (i.currentline or 0)
+        local e = state.epoch
+        if seen[k] ~= e then snap[k], seen[k] = counts[k] or 0, e end
+        counts[k] = (counts[k] or 0) + 1
+    end
+end
+"""
+
+
 def install_clock(lua: Any, poll=None, interval=0) -> None:
+    traced = _traced is not None and poll is None
+    mask = ""
+    if traced:
+        poll, interval, mask = lua.execute(LINE_COUNTER), 1, "c"
+        _traced.append(lua)
     lua.execute("""
-        local module, per_ms, poll, interval = ...
+        local module, per_ms, poll, interval, mask = ...
         -- Reset Lua 5.1's process-wide RNG before Harvest generates journal IDs.
         math.randomseed(1)
         local install = assert(package.loadlib(module, "install"))
         local function attach()
-            if poll then debug.sethook(poll, "", interval) end
+            if poll then debug.sethook(poll, mask, interval) end
             assert(install(), "the clock measures only a VM made in its heap (luagame.runtime)")
         end
         attach()
@@ -104,7 +145,9 @@ def install_clock(lua: Any, poll=None, interval=0) -> None:
             end
         end
         function debugprofilestop() return WORK_INSTRUCTIONS() / per_ms end
-    """, _clock_module(), INSTR_PER_MS, poll, interval)
+    """, _clock_module(), INSTR_PER_MS, poll, interval, mask)
+    if traced:
+        lua.execute("WORK_TRACE.state.clock = WORK_INSTRUCTIONS")
 
 
 def git(*args: str, **kwargs) -> str:
@@ -283,15 +326,86 @@ def lupa_inputs():
     yield from (p for p in working_files() if p.suffix == ".lua")
 
 
+def _by_text(counts, addon):
+    """Instructions keyed by the text of their function's first line and their own, so a line that
+    moved between the trees lines up: 'file: function line | line' (a line whose text its function
+    holds twice is told by its place among them)."""
+    files: dict[str, list[str] | None] = {}
+
+    def lines(source):
+        if source not in files:
+            name = source.lstrip("@").replace("\\", "/")
+            found = [p for p in Path(addon).rglob(Path(name).name) if p.as_posix().endswith(name)]
+            files[source] = found[0].read_text(encoding="utf-8", errors="replace").splitlines() if len(found) == 1 else None
+        return files[source]
+
+    out: dict[str, int] = {}
+    for key, n in counts.items():
+        source, defined, line = key.rsplit("|", 2)
+        text = lines(source)
+        defined, line = int(defined), int(line)
+        if text and 0 < defined <= len(text) and 0 < line <= len(text):
+            # a function by its name: its parameters may change between the trees
+            head, body = re.sub(r"\(.*", "(", text[defined - 1].strip()), text[line - 1].strip()
+            if text[defined - 1:].count(text[line - 1]) > 1:
+                body += f"  (#{text[defined - 1:line].count(text[line - 1])} in its function)"
+            k = f"{source.lstrip('@')}: {head} | {body}"
+        else:
+            k = key
+        out[k] = out.get(k, 0) + n
+    return out
+
+
+def _trace_of(measure, addon):
+    """The measurement's result and its runtimes' instructions by line."""
+    global _traced
+    _traced = []
+    try:
+        result = measure(addon)
+        counts: dict[str, int] = {}
+        for lua in _traced:
+            t = lua.globals().WORK_TRACE
+            state = t.state
+            if state.epoch < 2:
+                continue  # a runtime that never read the clock twice measured nothing (a fixture's build)
+            # from the measurement's first read of the clock to its last
+            first, last = state.first, state.epoch
+            for k, v in t.counts.items():
+                at_last = t.snap[k] if t.seen[k] == last else v
+                counts[k] = counts.get(k, 0) + int(at_last) - int(first[k] or 0)
+    finally:
+        _traced = None
+    return result, _by_text(counts, addon)
+
+
+def show_trace(name, head, base, top=60):
+    diff = {k: head.get(k, 0) - base.get(k, 0) for k in set(head) | set(base)}
+    print(f"{name}: instructions by line, head - base (total {sum(diff.values()):+d})")
+    for k, d in sorted(diff.items(), key=lambda kv: -abs(kv[1]))[:top]:
+        if d:
+            print(f"  {d:+8d}  {base.get(k, 0):8d} -> {head.get(k, 0):8d}  {k}")
+
+
 def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_inputs):
     """Run one procedure with today's harness and fixtures. Return its head result."""
     args, _ = suite_args()
     base, trailers = comparison(args.approvals, args.base)
     head_tree = working_tree()
+    if TRACE == name:
+        head, head_lines = _trace_of(measure, extract(head_tree))
+        base_tree = git("rev-parse", base + ":addon")
+        _, base_lines = _trace_of(measure, extract(base_tree))
+        show_trace(name, head_lines, base_lines)
+        return head
     head = measure(extract(head_tree))
     current = metrics(head)
     harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
     base_tree, before = reference(name, base,lambda addon: metrics(measure(addon)),
                                   [*harness, *inputs()], fixture)
-    assert_no_regression(name, current, before, base_tree, head_tree, trailers)
+    try:
+        assert_no_regression(name, current, before, base_tree, head_tree, trailers)
+    except AssertionError as e:
+        if not TRACE:
+            raise
+        print(e)  # tracing another suite: this one's verdict is shown, the run goes on to it
     return head

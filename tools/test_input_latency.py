@@ -453,7 +453,7 @@ def test_extra_archive_build_check(addon):
             encoding="utf-8",
         )
         (archive / "Archive.lua").write_text(
-            'HarvestArchiveDB = { format = 20, build = "71427" }\n',
+            'HarvestArchiveDB = { format = 21, build = "71427" }\n',
             encoding="utf-8",
         )
         sim = il.Sim(addon, extra=(archive,), build="1.60.1.71427")
@@ -472,7 +472,7 @@ def test_extra_archive_build_check(addon):
             assert "71427" in msg and "99999" in msg, msg
 
         (archive / "Archive.lua").write_text(
-            'HarvestArchiveDB = { format = 19, build = "71427" }\n',
+            'HarvestArchiveDB = { format = 20, build = "71427" }\n',
             encoding="utf-8",
         )
         try:
@@ -480,7 +480,7 @@ def test_extra_archive_build_check(addon):
             raise AssertionError("expected format mismatch failure")
         except ValueError as e:
             msg = str(e)
-            assert "19" in msg and "20" in msg, msg
+            assert "20" in msg and "21" in msg, msg
 
         empty_addons = root / "EmptyAddOns"
         empty_addons.mkdir()

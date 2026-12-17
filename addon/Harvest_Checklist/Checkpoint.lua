@@ -5,13 +5,12 @@ local C = HarvestChecklist
 local R, Src = C.Game, C.Sources
 local K = C.Checkpoint or {}
 C.Checkpoint = K
-K.FORMAT = 20
+K.FORMAT = 21
 K.BUDGET = 4 * 1024 * 1024
 -- High-cardinality directories packed into deterministic integer-keyed shards so
 -- SavedVariables never approaches Lua 5.1's 262,143 constant ceiling.
 K.SHARDS = {
 	["places.guids"] = 256,
-	["places.lives"] = 512,
 	["places.stretches"] = 128,
 }
 function K.ShardOf(name, key)
@@ -119,10 +118,35 @@ local function copy(v)
 	for k,x in pairs(v) do out[k] = copy(x) end
 	return out
 end
-local function equal(a,b)
+-- A value as the journal left it, for the writer to compare and write while play goes on: the copy
+-- a live edit froze (access), else one made now over the writer's frames. A live edit during that copy
+-- freezes its own copy first, which wins: the copy stops before it reads the edited table again.
+local function copied(v,pause,change)
+	if type(v)~="table" then return v,true end
+	pause()
+	if change.frozen~=nil then return nil,false end
+	local out = {}
+	for k,x in pairs(v) do
+		local c,ok = copied(x,pause,change)
+		if not ok then return nil,false end
+		out[k] = c
+	end
+	return out,true
+end
+local function settled(change,current,pause)
+	if change.frozen~=nil then return change.frozen end
+	local out,ok = copied(current,pause,change)
+	if not ok then return change.frozen end
+	change.frozen = out
+	return out
+end
+-- (the writer's pause at every table: a page of a creature's lives is thousands of them; both sides
+-- are settled, so nothing changes them meanwhile)
+local function equal(a,b,pause)
 	if a==b then return true end
 	if type(a)~="table" or type(b)~="table" then return false end
-	for k,v in pairs(a) do if not equal(v,b[k]) then return false end end
+	pause()
+	for k,v in pairs(a) do if not equal(v,b[k],pause) then return false end end
 	for k in pairs(b) do if a[k]==nil then return false end end
 	return true
 end
@@ -294,6 +318,29 @@ function K.Pace()
 	local pause=readers[coroutine.running()]
 	if pause then pause() end
 end
+-- t[key] is named by another block (an index) and lacks: the checkpoint is damaged, rejected whole
+function K.Missing(t,key)
+	local d = getmetatable(t)
+	if d and d.tx and not d.tx.rejected then
+		d.tx.rejected = true
+		d.tx.reject(d.name)
+	end
+end
+-- t[key], a block not yet read decoded with pause, else the running reader's (K.Slice): a large block's
+-- hash spreads over frames, which a read through __index cannot (a metamethod cannot yield). Call it
+-- only where the caller may pause: never in an iterator, a metamethod or under pcall
+function K.Fetch(t,key,pause)
+	local d = getmetatable(t)
+	pause = pause or readers[coroutine.running()]
+	if pause and d and d.blocks and not d.shards and d.values[key]==nil and not d.cache[key]
+		and d.weak[key]==nil and d.blocks[key] and not d.tx.rejected then
+		local v,bytes = decodeBlock(d,key,pause)
+		if v==nil then return end
+		if type(v)=="table" then d.weak[key],d.tx.sizes[v] = v,bytes end
+		retain(d,key,v,bytes)
+	end
+	return t[key]
+end
 function K.Each(t)
 	local keys = K.Keys(t)
 	return function()
@@ -453,8 +500,8 @@ function K.Freeze(tx,source,cut,install,scope)
 					local list = byShard[b]
 					for _,entry in ipairs(list) do
 						local key,change = entry.key,entry.change
-						local val = change.frozen~=nil and change.frozen or d.values[key]
-						if not equal(val,prior[key]) then
+						local val = settled(change,d.values[key],pause)
+						if not equal(val,prior[key],pause) then
 							prior[key] = val
 							changed = true
 						end
@@ -494,16 +541,13 @@ function K.Freeze(tx,source,cut,install,scope)
 				for key,change in pairs(d.dirty) do
 					pause()
 					if tx.rejected then return end
-					local function value()
-						if change.frozen~=nil then return change.frozen end
-						return d.values[key]
-					end
 					local prior,bytes
 					if old[key] then
 						prior,bytes = decodeBlock(d,key,pause,priorCut)
 						if prior==nil then return end
 					end
-					if not equal(value(),prior) then
+					local val = settled(change,d.values[key],pause)
+					if not equal(val,prior,pause) then
 						if new==old then
 							new = {}
 							local n = 0
@@ -512,7 +556,7 @@ function K.Freeze(tx,source,cut,install,scope)
 								if n%256==0 then pause() end
 							end
 						end
-						new[key],bytes = K.Encode(name,key,value(),change.seq,change.line,pause)
+						new[key],bytes = K.Encode(name,key,val,change.seq,change.line,pause)
 						known[key] = new[key]
 						if not old[key] then count=count+1 end
 						stats.blocks = stats.blocks+1

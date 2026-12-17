@@ -332,7 +332,7 @@ fn load_maps(dir: &Path) -> Result<BTreeMap<u32, Map>> {
         col(header, "OrderIndex")?,
         col(header, "MapID")?,
     );
-    let mut best: BTreeMap<u32, (i32, i32, [f64; 4])> = BTreeMap::new();
+    let mut best: BTreeMap<u32, (i32, i32, [f32; 4])> = BTreeMap::new();
     for row in &assign_rows[1..] {
         let span = (
             row[i_min0].parse::<f64>()?,
