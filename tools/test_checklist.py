@@ -425,6 +425,7 @@ def main():
         got = None if got[0] is None else tuple(got)
         check(got == want, "13: %s seen with near %s, trusted %s, bounds %s, want %s" % (via, near, trusted, got, want))
     regions(lua, G, Rules, rnd, check)
+    known_regions(lua, G, Rules, rnd, check)
     absences(lua, G, Rules, rnd, check)
     occupancy(lua, G, Rules, rnd, check)
     hold_snapshots(lua, G, Rules, rnd, check)
@@ -1125,6 +1126,60 @@ def regions(lua, G, T, rnd, check):
             T.Add(f, lua.table_from({"kind": "kill", "k": 1, "npc": 9, "group": 0, "map": 7, "x": 500, "y": 500}), 30, "b", 45)
             out.append(f.lifeAt[9].n)
         check(out == [1, 2], "13 GUID %d: lives of one GUID in two UI sessions: %s (named, unnamed), not 1 and 2" % (run, out))
+
+
+def known_regions(lua, G, T, rnd, check):
+    """A solve given each life's kept region (T.Places' known) answers as one made afresh, and so does one
+    given kept regions whose counts are stale (the lives gained bounds since): stale entries are solved
+    again, never read."""
+    m = G.Map(1000, 1000)
+    same = lua.eval("""function(a, b)
+        local function shape(s)
+            if not s then return "-" end
+            local o = {}
+            for j = s.j0, s.j1 do o[#o + 1] = j .. ":" .. table.concat(s.rows[j] or {}, ",") end
+            return table.concat(o, ";")
+        end
+        local function text(p)
+            local o = { tostring(p.moved), tostring(p.conflict), tostring(p.measured_motion) }
+            for _, s in ipairs(p.spots) do o[#o + 1] = ("%.6f,%.6f,%.6f"):format(s.x, s.y, s.r) end
+            for _, a in ipairs(p.areas) do o[#o + 1] = shape(a.shape) end
+            return table.concat(o, "|")
+        end
+        return text(a) == text(b), text(a), text(b)
+    end""")
+    stale = lua.eval("""function(r)
+        local o = {}
+        for k, v in pairs(r) do o[k] = { n = v.n - 1, x = 0, y = 0, r = 1, shape = false, uncertain = false } end
+        return o
+    end""")
+    for run in range(6):
+        recs = [(dict(TRUSTED), 1)]
+        t = 2
+        for life in range(1, 5):
+            tx, ty = rnd.uniform(300, 700), rnd.uniform(300, 700)
+            for i in range(6):
+                a, d = rnd.uniform(0, 2 * math.pi), rnd.uniform(0, 4)
+                x, y = tx + d * math.cos(a), ty + d * math.sin(a)
+                if life == 4 and i == 3:
+                    x, y = x + 150, y + 150  # a life whose bounds hold nowhere at once: its ground only
+                speed = 4 if life == 3 and i == 2 else 0  # one measured speed: its ground, not a place
+                recs.append((dict(CALM, kind="edge", edge="near", npc=9, life=life, near=15, dead=False, loading=False,
+                                  map=7, x=x / m.w * 1000, y=y / m.h * 1000, ms=t, speed=speed), t))
+                t += 1
+
+        def fold():
+            f = T.Facts()
+            for rec, at in recs:
+                T.Add(f, lua.table_from(rec), at, "s", 45)
+            return f
+        fresh = T.Places(fold(), 7, m, 9)
+        kept = fresh.regions
+        check(len(list(fresh.areas.values())) > 0 and any(v.uncertain for v in kept.values()),
+              "13 known %d: the fixture makes no uncertain ground" % run)
+        for label, known in (("kept", kept), ("stale", stale(kept))):
+            ok, want, got = same(fresh, T.Places(fold(), 7, m, 9, None, known))
+            check(ok, "13 known %d: a solve given %s regions differs from a fresh one:\n%s\n%s" % (run, label, want, got))
 
 
 def absences(lua, G, T, rnd, check):

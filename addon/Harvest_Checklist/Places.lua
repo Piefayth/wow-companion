@@ -1028,7 +1028,8 @@ function T.Places(f, map, m, id, pace, known)
 		if not s.p or l and l.speedAt and #windows == 0 then
 			-- the life's own ground, every bound's circle at once, kept with its region (false: none)
 			local kn = key and known and known[key]
-			local ground = kn and kn.n == #bounds and kn.uncertain
+			local ground
+			if kn and kn.n == #bounds then ground = kn.uncertain end
 			if ground == nil then
 				local shapes = {}
 				for _, b in ipairs(s.cons) do
