@@ -408,6 +408,111 @@ fn setting_controls_step_and_report_changes() -> mlua::Result<()> {
         .exec()
 }
 
+// The order `pairs` visits tables keyed by objects a shared maker made and by frames CreateFrame made (the simulator's
+// own Lua shim, the maker of every frame), after another file made `before` of each through the same makers: the order
+// is the tables' own operations', never how many objects those makers made before.
+fn order_after(before: u32) -> String {
+    let sim = simulator();
+    sim.lua.load("function MAKE() return {} end").set_name("Maker.lua").exec().unwrap();
+    sim.lua
+        .load("local n = ... for _ = 1, n do local _ = MAKE() local _ = CreateFrame('Frame') end")
+        .set_name("Other.lua")
+        .call::<()>(before)
+        .unwrap();
+    sim.lua
+        .load(
+            r#"
+            local made, frames, seen = {}, {}, {}
+            for i = 1, 40 do made[MAKE()] = i frames[CreateFrame("Frame")] = i end
+            for _, i in pairs(made) do seen[#seen + 1] = i end
+            for _, i in pairs(frames) do seen[#seen + 1] = i end
+            return table.concat(seen, " ")
+            "#,
+        )
+        .set_name("Keys.lua")
+        .eval()
+        .unwrap()
+}
+
+#[test]
+fn pairs_order_does_not_depend_on_objects_made_before() {
+    let none = order_after(0);
+    for before in [1, 7, 300] {
+        assert_eq!(order_after(before), none, "after {before} made by the same makers in another file");
+    }
+}
+
+#[test]
+fn extra_addon_folders_load_beside_root_and_reject_invalid_paths() -> mlua::Result<()> {
+    let addon_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let tmp = std::env::temp_dir().join(format!(
+        "wowsim-extra-{}-{stamp}",
+        std::process::id()
+    ));
+    let archive = tmp.join("Harvest_Archive");
+    std::fs::create_dir_all(&archive)?;
+    std::fs::write(
+        archive.join("Harvest_Archive.toc"),
+        "## Interface: 16001\n## Group: WowCompanion\nArchive.lua\n",
+    )?;
+    std::fs::write(
+        archive.join("Archive.lua"),
+        "HarvestArchiveDB = { format = 20, build = \"71427\" }\n",
+    )?;
+
+    let res = (|| -> mlua::Result<()> {
+        let sim = simulator();
+        let names = sim.boot_with(&addon_root, std::slice::from_ref(&archive), 1, None)?;
+        let arch_pos = names
+            .iter()
+            .position(|n| n == "Harvest_Archive")
+            .expect("Harvest_Archive loaded");
+        let check_pos = names
+            .iter()
+            .position(|n| n == "Harvest_Checklist")
+            .expect("Harvest_Checklist loaded");
+        assert!(
+            arch_pos < check_pos,
+            "Harvest_Archive must load before Harvest_Checklist"
+        );
+        sim.lua
+            .load(
+                r#"
+            assert(C_AddOns.IsAddOnLoaded("Harvest_Archive"))
+            assert(HarvestArchiveDB and HarvestArchiveDB.build == "71427")
+            SetBuildInfo("1.60.1", "71427")
+            local v, b, _, iface = GetBuildInfo()
+            assert(v == "1.60.1" and b == "71427" and iface == 16001)
+        "#,
+            )
+            .exec()?;
+
+        let missing = tmp.join("NoSuchAddon");
+        std::fs::create_dir_all(&missing)?;
+        let err = simulator()
+            .boot_with(&addon_root, &[missing], 1, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("missing TOC"), "{err}");
+
+        let dup = tmp.join("Harvest");
+        std::fs::create_dir_all(&dup)?;
+        std::fs::write(dup.join("Harvest.toc"), "## Interface: 16001\n")?;
+        let err = simulator()
+            .boot_with(&addon_root, &[dup], 1, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("duplicate addon Harvest"), "{err}");
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    res
+}
+
 #[test]
 fn screen_fingerprint_tracks_visible_changes_only() -> mlua::Result<()> {
     simulator()

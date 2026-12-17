@@ -1,5 +1,5 @@
--- Our walking mesh's reader and the walk on it (WowCompanion_Walk<instance map>, load on demand, baked by tools/nav/
--- with Recast from the game client's own terrain, buildings and models and written by tools/nav/pack.py, which
+-- Our walking mesh's reader and the walk on it (WowCompanion_Walk<instance map>, load on demand, baked by crates/wc-nav
+-- with Recast from the game client's own terrain, buildings and models and written by `wc-nav pack`, which
 -- says the bytes; docs/proposals/navmesh.md is the design). Each map is one addon, WowCompanion_Walk<inst> (its
 -- components' reach, the drops between them, which part holds each ADT), and its ADTs a few more,
 -- WowCompanion_Walk<inst>_<part>. The first read loads the map and each ADT's first read loads its part,
@@ -8,8 +8,10 @@
 --
 -- The mesh. An ADT (tx, ty; key ty * 64 + tx; its least corner x0 = (31 - ty) * TILE, y0 = (31 - tx) * TILE) is
 -- 1024 cells of CS (0.52 yd) a side: convex polygons, each ground or water swum, over vertices (vx, vz cells
--- along world y and x from the least corner; a height in voxels of CH). Two polygons of an ADT are joined across
--- an edge they share; across an ADT's border by a seam (mesh.py's rule, packed on both sides); a drop
+-- along world y and x from the least corner; a height in voxels of CH). A polygon's height at a point is heightAt's
+-- (Detour's getPolyHeight), over its detail mesh (Recast's rcPolyMeshDetail, sampled every cell to within a voxel).
+-- The detail meshes are bytes of their own in pieces of the map's parts, read with the locate grid. Two polygons of an ADT are joined across
+-- an edge they share; across an ADT's border by a seam (crates/wc-nav's mesh.rs, packed on both sides); a drop
 -- leads one way from a ground polygon's open edge to the polygon it lands on. Polygons joined by edges and seams
 -- are a component; the map's part says which components a walk from a fixed place (the client's flight and
 -- transport nodes) gets to, and which a drop leads to from which.
@@ -18,20 +20,20 @@
 --                          what the maps' addons fill
 --   T.Game                 the game as the reader asks it: CanLoad(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not);
---                          tools/test_walkmaps.py stands in for it
+--                          crates/wc-nav/tests/walkmaps.rs stands in for it
 --   T.HasWalkMaps(inst)    whether the map is loaded or loadable on demand for this character, even if corrupt
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
---                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
---                          ADT); true while it is being loaded (ask again: its load, then each piece of its three
---                          blobs inflated, a call each); nil where none is installed or it would not load
+--                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; detailOf: each ADT's
+--                          detail pieces' parts; partOf: a uint16 an ADT, its tile's part, partAt reads it); true
+--                          while it is being loaded (ask again: its load, then each piece of its four blobs
+--                          inflated, a call each); nil where none is installed or it would not load
 --   T.TileAt(x, y)         the key of the ADT holding world point x, y (x north, y west) and its least corner x0,
 --                          y0 (yards); nil off the maps. For the Compendium an ADT is T.CELLS cells of T.CELL a side:
 --                          cell (I, J) is I cells along x from x0 and J along y from y0, I * T.CELLS + J + 1 in what
 --                          T.GroundRead says of it
---   T.Reach(inst, points)  where walks get to on inst: from the fixed places and from the points ({ x, y, z, ze }:
---                          world points a player walked, z the height where known, ze its error). A point stands
---                          on polygons compatible with the local height and error, seeding their components when they are
---                          one. A handle: .got (the components reached that no walk from a fixed place gets to),
+--   T.Reach(inst, points)  where walks get to on inst: from the fixed places and from the points ({ x, y, z }: world
+--                          points a player walked, z the height where known). A point stands on the floor of the
+--                          polygons holding it that T.Locate's rule takes (below), seeding its component. A handle: .got (the components reached that no walk from a fixed place gets to),
 --                          .Step(more): true when done, false to be gone on with, nil when it cannot tell
 --                          (an ADT would not load or is not the shape its counts say). nil where inst has no maps
 --   T.GroundRead(inst, key, reach, more)  ADT key's cells read: false where the map holds nothing there, true while the
@@ -45,20 +47,27 @@
 --                          the one under it). The map keeps one raster per ADT. Each reach filters its
 --                          component-dependent cells from the same samples. A cell holds a polygon where the polygon holds one of the cell's
 --                          4 x 4 sample points (every 2 cells of the mesh, at their middles); the polygon's
---                          surface there is its height at those points, their mean
+--                          surface there is its height (heightAt's detail mesh) at those points, their mean
 --   T.WalkFrom(from, speeds, closures, policy, hold) -> S.To(to) returns a walk job.
 --                          Supply hold to prepare and retain corridors for steering.
 --                          S.To(to, true, price) refines a lower bound up to the quoted price.
 --                          Sequential targets reuse the source's labels and open frontier.
 --                          S.Close() releases the search state.
+--   T.Split(from, tos, speeds, drops, hold) -> a walk job like T.Walk's along the stretch every way from to each of
+--                          tos shares, ending where they part (one search's labels are a tree); reason "parted" when
+--                          they part at the start
+--   T.Worked()             a unit of Travel's work done in this slice (Background's WC.Slice): a job's (its pace, a
+--                          load, an inflate) or a plan's own; a load or an unchunked inflate begins only in a slice
+--                          nothing of Travel's has worked in yet, whichever job did that work
 --   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then job.seconds
---                          (nil: no way) and job.path ({ { x, y, z, swim, drop }, ... }: from, each corner, to; swim
---                          the yards swum from the point before, omitted on dry stretches; drop: reached by a drop
+--                          (nil: no way) and job.path ({ { x, y, z, swim, drop }, ... }: from, each corner, to; z
+--                          only where from or to gave one (a height on the mesh is heightAt's, read where a place is
+--                          located); swim the yards swum from the point before, omitted on dry stretches; drop: reached by a drop
 --                          from the point before), job.corridor (what the arrow follows: T.Steer) and job.reason
 --                          when there is no way. from and to are places ({ c, x, y, z }: c the instance map, x north
 --                          and y west, z the height when known); speeds { run, swim }, yards a second.
 --     A position resolves only on a single local floor, or with a polygon of this dataset. The player
---     and fixed transit nodes can stand within OFF of a boundary. A destination requires actual support.
+--     and fixed transit nodes can stand within REACH of a boundary. A destination requires actual support.
 --     The search (A*) is over crossing points: a portal (an edge two polygons share, or a seam's overlap) has one
 --     every CROSS yards, at the middles of its equal pieces; a drop's takeoff and landing are points too. From a
 --     point, every point of each polygon it is in (for a portal, the side other than the one crossed to reach it: by
@@ -74,10 +83,18 @@
 --     stretch's speed, a drop's leg run: never more than the search's.
 --     Between two askings of more() a walk does one unit of work at most: a load, a piece (up to CHUNK raw bytes) of
 --     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, a polygon expansion, a slice of the straightening.
---   T.Locate(c, x, y, z, was, ze)  A new measurement always resolves afresh against local contact heights.
---                          Without one, continuity follows portals from was until a discontinuity.
---                          -> a place { c, a (ADT key), p (polygon), dataset, x, y } or nil, and why: "floors"
---                          (more than one, no height to choose by), "nowhere" (none within OFF), "unread" (not read
+--   T.Locate(c, x, y, z, was)  where the player stands. With a height z (yards, measured), afresh, by one rule, Detour's
+--                          dtNavMeshQuery::findNearestPoly: of the polygons within REACH, the nearest: a polygon the
+--                          point is over at the height between (heightAt's there) less a climb, at least 0; any
+--                          other at the distance to its nearest point; none within REACH, the map's walkable
+--                          point nearest at any distance (nearestAny). Polygons meeting at the point are one floor
+--                          (holdingAt: the one owner of that); two floors as near are "floors". Without z,
+--                          continuity: the polygon kept while it holds the point, else portals followed from was
+--                          (moveAlongSurface), else the rule at was's height where it left (a body changes floors
+--                          only by a portal or a fall); with nothing kept, the floor holding the point when there is
+--                          one, "floors" when there are more.
+--                          -> a place { c, a (ADT key), p (polygon), dataset, x, y, gap } or nil, and why: "floors"
+--                          (more than one, no height to choose by), "nowhere" (no polygon on the map), "unread" (not read
 --                          yet, or read and let go: T.Load reads it), "unreadable" (its bytes would not read), "no map"
 --                          (no walking map of c is installed, or it would not load)
 --   T.Load(c, x, y, hold)  one unit toward reading what T.Locate reads at world point x, y (a background job's: T.Locate
@@ -88,9 +105,9 @@
 --                          the way is followed), false to ask again
 --   T.Steer(walk, at, x, y)  the arrow's aim along a walk from world point x, y on place at (T.Locate's), the walk's
 --                          corridor followed as Detour's dtPathCorridor is: its header, at the function
---   T.Sight(c, at, x, y, tx, ty, res)  whether the straight line from x, y on place at to tx, ty lies on the mesh at one
---                          speed (Detour's raycast): its header, at the function
---   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for tools/test_walkmaps.py and test_arrow.py
+--   T.Sight(c, at, x, y, tx, ty, res, to)  whether the straight line from x, y on place at to tx, ty lies on the mesh
+--                          at one speed (Detour's raycast): its header, at the function
+--   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/walkmaps.rs and test_arrow.py
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
 local byte, char, concat = string.byte, string.char, table.concat
@@ -110,34 +127,33 @@ T.Game = {
 }
 
 local function name(inst, part) return "WowCompanion_Walk" .. inst .. (part and "_" .. part or "") end
+-- the uint16 at pos (from 1) of b, low byte first
+local function u16(b, pos) return byte(b, pos) + byte(b, pos + 1) * 256 end
+-- the part holding ADT key's tile (0: the map holds none there; nil: not a key), from the map's partOf
+local function partAt(d, key)
+	local lo, hi = byte(d.partOf, 2 * key + 1, 2 * key + 2)
+	return lo and lo + hi * 256
+end
 
--- The job running (job() below), and whether work has already been done in this Background frame: a load (or an
--- unchunked inflate) cannot be cut, so in a job it begins a frame of its own (fresh()), never on top of a slice.
-local running, workedFrame
-local function sliceStart()
-	return WC.WorkStats and WC.WorkStats.active
-end
-local function markWorked()
-	if running then running.worked = true end
-	workedFrame = sliceStart()
-end
+-- The job running (job() below), and the slice Travel last worked in. The slice is Background's (WC.Slice: its frame's
+-- one deadline for every job it serves). A load (or an unchunked inflate) cannot be cut, so in a job it begins only in a
+-- slice nothing of Travel's has worked in yet (fresh()), never on top of other work, any job's, under that deadline.
+-- Outside a slice (a caller stepping a job itself) no deadline is shared: the caller's more() alone paces it.
+local running, workedIn
 local function fresh()
 	if not running then return end
-	local s = sliceStart()
-	while running.worked or (s and workedFrame == s) or not running.more() do
-		coroutine.yield()
-		s = sliceStart()
-	end
+	while not running.more() or workedIn ~= nil and workedIn == WC.Slice() do coroutine.yield() end
 end
+function T.Worked() workedIn = WC.Slice() end
 
 -- A load or an inflate, counted into the running job's trace (when passed to Step): n and ms of each kind ("load",
 -- "inflate")
 local function counted(kind, fn, arg)
-	markWorked()
 	local tr = running and running.tracing
-	if not tr then return fn(arg) end
-	local t0 = tr.clock()
+	local t0 = tr and tr.clock()
 	local got = fn(arg)
+	T.Worked()
+	if not tr then return got end
 	local ms = tr.clock() - t0
 	tr = tr.trace
 	tr[kind .. "s"], tr[kind .. "Ms"] = (tr[kind .. "s"] or 0) + 1, (tr[kind .. "Ms"] or 0) + ms
@@ -173,27 +189,27 @@ function T.Dataset(c)
 end
 
 -- Check each package once per session. A load replaces that answer with "ready" (registered),
--- "corrupt" (loaded without registering) or "none" (refused). Readers share one load per Background frame.
-local packages, loadedFrame = {}
+-- "corrupt" (loaded without registering) or "none" (refused).
+local packages = {}
 local function answer(id)
 	if not packages[id] then packages[id] = T.Game.CanLoad(id) and "available" or "none" end
 	return packages[id]
 end
-local function load(inst, part, key)
+local function load(inst, part, has)
 	local id = name(inst, part)
 	local function registered()
 		local d = T.Maps[inst]
-		return d and (not part or d.tiles[key])
+		return d and (not has or has(d))
 	end
 	fresh()
 	if registered() then return true end
-	local state, frame = answer(id), sliceStart()
-	if state == "loading" or state == "available" and frame and frame == loadedFrame then
+	local state = answer(id)
+	if state == "loading" then
 		if running then coroutine.yield() end
 		return true
 	end
 	if state ~= "available" then return nil end
-	loadedFrame, packages[id] = frame, "loading"
+	packages[id] = "loading"
 	local ok = counted("load", T.Game.LoadAddOn, id)
 	packages[id] = registered() and "ready" or ok and "corrupt" or "none"
 	if running then coroutine.yield() end
@@ -220,9 +236,24 @@ function T.WalkMaps(inst)
 			got = inflateStep(d, d.drops)
 			if got and #got % 8 ~= 0 then got = nil end
 			if got then d.dropBytes, d.dropCount = got, #got / 8 end
+		elseif not d.detailOf then
+			-- each ADT's detail pieces' parts: uint16 key, uint16 pieces, a uint16 a piece (wc-nav's pack.rs)
+			got = inflateStep(d, d.details)
+			if got then
+				local of, at = {}, 1
+				while got and at <= #got do
+					if at + 3 > #got then got = nil break end
+					local key, n = u16(got, at), u16(got, at + 2)
+					if at + 3 + 2 * n > #got then got = nil break end
+					local parts = {}
+					for i = 1, n do parts[i] = u16(got, at + 2 + 2 * i) end
+					of[key], at = parts, at + 4 + 2 * n
+				end
+				if got then d.detailOf = of end
+			end
 		else
 			got = inflateStep(d, d.parts)
-			if got and #got ~= 4096 then got = nil end
+			if got and #got ~= 8192 then got = nil end
 			if got then d.partOf = got end
 		end
 		if got == nil then
@@ -236,11 +267,11 @@ end
 
 -- the ADT's string: false where the map holds none, true while its part is loaded, nil when it would not load
 local function source(d, inst, key)
-	local part = byte(d.partOf, key + 1)
+	local part = partAt(d, key)
 	if part == 0 then return false end
 	if not part then return nil end
 	if d.tiles[key] then return d.tiles[key] end
-	return load(inst, part, key)
+	return load(inst, part, function(m) return m.tiles[key] end)
 end
 
 -- the uint32 at index k (from 1) of a list of count laid as four byte planes from o
@@ -249,10 +280,8 @@ local function planes(s, o, count, k)
 end
 local function plane2(s, o, count, k) return byte(s, o + k) + byte(s, o + count + k) * 256 end
 local function unzigzag(u) return u % 2 == 0 and u * 0.5 or -(u + 1) * 0.5 end
-local BIT8 = { 1, 2, 4, 8, 16, 32, 64, 128 }
-local TERRAIN_BYTES = 68098 -- 2048 vbits + 4257*2 anchors + 12384*2 row4 deltas + 16384*2 inner residuals
 
--- The mesh's constants: tools/nav/bake.py's
+-- The mesh's constants: crates/wc-nav/src/bake.rs's
 local TILE = 1600 / 3
 local CELLS = 1024
 local CS = TILE / CELLS -- yards a cell
@@ -261,7 +290,20 @@ local NVP = 6
 local CLIMB = 6 -- voxels: Recast's whole voxels of STEP 1.6 yd
 local SPACING = 10 -- cells: a drop's takeoffs are the middles of pieces of an open edge, ceil(its cells * 2 / SPACING)
 local CROSS = 8
-local OFF = 3
+local RADIUS = 0.3056 -- yards: the body's (crates/wc-nav/src/bake.rs's RADIUS, CreatureModelData's CollisionWidth / 2)
+local MAX_ERR = 1.3 -- cells: Recast's maxSimplificationError (bake.rs's MAX_ERR)
+local SLOPE = 50 -- degrees: the steepest ground walked (bake.rs's SLOPE)
+-- yards: the furthest a body standing on walkable ground is from the mesh, by the bake's construction (crates/wc-nav's
+-- mesh::REACH, the same): a wall's face makes the cell it crosses unwalkable, so the walkable cells may end up to a
+-- cell (CS) short of the face (no erosion: Recast's walkableRadius rounds the body's radius to 0 cells); the body's
+-- centre stands its radius from the face; and the simplified contour lies within MAX_ERR cells of the cells' outline
+-- (a ledge, with no face, is within MAX_ERR alone). Up and down: the walkable ground between rises at most at SLOPE
+-- over that, and a polygon's height is its spans' tops (rounded up to a voxel) within its detail mesh's error (a
+-- voxel). A body within it stands on the mesh, at its point nearest (and within RISE of its height, given one);
+-- further out it is off the mesh, at the map's walkable point nearest it (nearestAny). Either way the place's gap is
+-- the yards between, and a walk from the body runs them first.
+local REACH = CS - RADIUS + MAX_ERR * CS
+local RISE = REACH * math.tan(math.rad(SLOPE)) + 2 * CH
 local MOVED, ROUNDS = 1e-4, 4
 local DECODE = 256 -- items an ADT's decoding takes between two askings of more()
 local LSUB = 16
@@ -289,10 +331,6 @@ local function seamSpan(A, dir, lo, hi)
 	return x, A.y0 + lo * CS, x, A.y0 + hi * CS
 end
 
-local function seamEnds(A, s)
-	local ax,ay,bx,by = seamSpan(A,s.dir,s.lo,s.hi)
-	return ax,ay,s.za0*CH,bx,by,s.za1*CH
-end
 
 -- ADTs ----------------------------------------------------------------------------------------------------------
 -- Decode geometry once. Only contact queries need the locate grid. Only directed
@@ -319,7 +357,6 @@ local function u32(b, pos)
 	local a, c, d, e = byte(b, pos, pos + 3)
 	return a + c * 256 + d * 65536 + e * 16777216
 end
-local function u16(b, pos) return byte(b, pos) + byte(b, pos + 1) * 256 end
 
 local delta, sign = {}, {}
 for i = 0, 255 do
@@ -345,11 +382,8 @@ local function decode(A)
 			b = counted("inflate", T.Game.Inflate, A.src)
 			A.src = nil
 		end
-		if not b or #b < 32 then return nil end
-		local heights = u16(b, #b-1)
-		if heights ~= 0 and heights ~= 33025 then return nil end
-		A.endMesh = #b - 2 - (heights > 0 and TERRAIN_BYTES or 0)
-		if heights > 0 then A.terrain = A.endMesh end
+		if not b or #b < 30 then return nil end
+		A.endMesh = #b
 		local nv, np = u16(b, 1), u16(b, 3)
 		local base = u32(b, 15)
 		if base >= 2147483648 then base = base - 4294967296 end
@@ -361,7 +395,7 @@ local function decode(A)
 		A.of = A.ok + np
 		A.oo = A.of + 2 * np
 		if A.oo > A.endMesh then return nil end
-		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.pv, A.out, A.nxt = {}, {}, {}, {}, {}, {}, {}, {}, {}
+		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.ps, A.pv, A.out, A.nxt = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 		A.stage, A.at, A.x, A.z, A.y, A.others = "count", 1, 0, 0, 0, 0
 		return true
 	end
@@ -375,7 +409,7 @@ local function decode(A)
 		if stop < np then A.at = stop + 1 return true end
 		A.oc = A.oo + 2 * total
 		A.occ = A.oc + 2 * np
-		A.org = A.occ + 4 * A.nc
+		A.org = A.occ + 8 * A.nc
 		A.ol = { A.org + 2 * np }
 		A.ol[2] = A.ol[1] + 10 * A.nl[1]
 		A.ol[3] = A.ol[2] + 10 * A.nl[2]
@@ -400,16 +434,17 @@ local function decode(A)
 		end
 		A.x, A.z, A.y = x, z, y
 		if stop < nv then A.at = stop + 1 return true end
-		A.stage, A.at, A.components = "components", 1, {}
+		A.stage, A.at, A.components, A.storeys = "components", 1, {}, {}
 		return true
 	end
 	if A.stage == "components" then
-		local nc, cc, size = A.nc, A.components, #A.map.fixed
+		-- the ADT's (component, storey) pairs (crates/wc-nav's mesh::storeys)
+		local nc, cc, cs, size = A.nc, A.components, A.storeys, #A.map.fixed
 		stop = min(stop, nc)
 		for i = at, stop do
 			local c = planes(b, A.occ, nc, i)
 			if c >= size then return nil end
-			cc[i] = c
+			cc[i], cs[i] = c, planes(b, A.occ + 4 * nc, nc, i)
 		end
 		if stop < nc then A.at = stop + 1 return true end
 		A.stage, A.at, A.f, A.k = "polys", 1, 1, 0
@@ -418,8 +453,8 @@ local function decode(A)
 	if A.stage == "polys" then
 		-- pack.order rotates each polygon to its least vertex. Other indices
 		-- are nonnegative offsets. Prepend edges as we read their vertices.
-		local np, nv, pn, pw, pv, pc = A.np, A.nv, A.pn, A.pw, A.pv, A.pc
-		local out, nxt, cc, f, k = A.out, A.nxt, A.components, A.f, A.k
+		local np, nv, pn, pw, pv, pc, ps = A.np, A.nv, A.pn, A.pw, A.pv, A.pc, A.ps
+		local out, nxt, cc, cs, f, k = A.out, A.nxt, A.components, A.storeys, A.f, A.k
 		local kat, fat, oat, cat = A.ok, A.of, A.oo, A.oc
 		local fh, oh, ch = fat+np, oat+A.others, cat+np
 		stop = min(at+127, np)
@@ -427,9 +462,10 @@ local function decode(A)
 			local kind = byte(b, kat+p)
 			local n = kind % 4 + 3
 			f = f + byte(b,fat+p) + byte(b,fh+p)*256
-			local component = cc[1 + byte(b,cat+p) + byte(b,ch+p)*256]
+			local pair = 1 + byte(b,cat+p) + byte(b,ch+p)*256
+			local component = cc[pair]
 			if not component or f > nv then return nil end
-			pn[p], pw[p], pc[p] = n, kind >= 4, component
+			pn[p], pw[p], pc[p], ps[p] = n, kind >= 4, component, cs[pair]
 			local e = (p-1)*NVP
 			pv[e+1], nxt[e+1], out[f] = f, out[f], e+1
 			for j = e+2, e+n do
@@ -444,7 +480,7 @@ local function decode(A)
 		end
 		A.f, A.k = f, k
 		if stop < np then A.at = stop + 1 return true end
-		A.components, A.surfaced = nil, true
+		A.components, A.storeys = nil, nil
 		A.jn, A.nb, A.ne, A.paired = {}, {}, {}, {}
 		A.stage, A.at = "joins", 1
 		return true
@@ -460,12 +496,12 @@ local function decode(A)
 			A.jn[(q - 1) * NVP + j] = r * 8 + (r > 0 and s or 0)
 		end
 		if stop < k then A.at = stop + 1 return true end
-		A.stage, A.at, A.seam, A.pts = "seams", 1, {}, 0
+		A.stage, A.at, A.seam, A.pts, A.joined = "seams", 1, {}, 0, true
 		return true
 	end
 	if A.stage == "drops" and not A.r0 then
 		A.r0, A.r1, A.poly = { {}, {}, {} }, { {}, {}, {} }, 0
-		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq, A.dj = {}, {}, {}, {}, {}, {}, {}
+		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq = {}, {}, {}, {}, {}, {}
 		return true
 	end
 	if A.stage == "drops" then
@@ -498,17 +534,10 @@ local function decode(A)
 			local q = plane2(b, o + 7 * ns, ns, i) + 1
 			if p > A.np or j > A.pn[p] or dir < 1 or dir > 4 then return nil end
 			local e = (p - 1) * NVP
-			local a, c = A.pv[e + j], A.pv[e + j % A.pn[p] + 1]
-			local along = dir <= 2 and A.vz or A.vx
-			local ca, cc, ha, hc = along[a], along[c], A.vh[a], A.vh[c]
-			if ca > cc then ca, cc, ha, hc = cc, ca, hc, ha end
-			local span = cc - ca
-			local slope = (hc - ha) / span
 			local ok = beyondKey(A, dir)
 			if not ok then return nil end
 			local m = seamPoints(hi - lo)
-			local s = { lo = lo, hi = hi, za0 = ha + slope * (lo - ca), za1 = ha + slope * (hi - ca), dir = dir,
-				a = A.key, oa = ok, op = q, m = m }
+			local s = { lo = lo, hi = hi, dir = dir, a = A.key, oa = ok, op = q, m = m }
 			local list = A.seam[e + j]
 			if not list then list = {} A.seam[e + j] = list end
 			list[#list + 1] = s
@@ -549,7 +578,46 @@ local function indexSurface(A)
 		end
 	end
 	A.indexAt = stop+1
-	if stop == A.np then A.loc, A.buckets = loc, nil end
+	if stop == A.np then A.grid, A.buckets = loc, nil end
+end
+
+-- A's detail meshes read (pack.rs's detail_bytes: its pieces, D[piece * 4096 + key] of the parts the map's details
+-- name, pack.rs's piece_id), a piece a call (its part loaded first), then each polygon's first detail vertex and
+-- triangle, DECODE a call; true
+-- when there is more, nil when it would not load or is not the shape its counts say. Read, the locate grid is A's.
+local function detailStep(A)
+	local d, key = A.map, A.key
+	if not A.db then
+		local parts = d.detailOf[key]
+		if not parts then return nil end
+		local i = (A.dat or 0) + 1
+		local id = i * 4096 + key
+		local src = d.detail[id]
+		if not src then return load(A.inst, parts[i], function(m) return m.detail[id] end) end
+		fresh()
+		if A.db or (A.dat or 0) + 1 ~= i then return true end
+		local b = counted("inflate", T.Game.Inflate, src)
+		if not b then return nil end
+		A.dpieces = A.dpieces or {}
+		A.dpieces[i], A.dat = b, i
+		if i < #parts then return true end
+		A.db, A.dpieces, A.dvb, A.dtb, A.dn, A.dt, A.tc = concat(A.dpieces), nil, { 0 }, { 0 }, 0, 0, {}
+		if #A.db < 2 * A.np then return nil end
+		return true
+	end
+	local s, np, p = A.db, A.np, #A.dvb
+	local stop = min(p + DECODE - 1, np)
+	local dvb, dtb, n, t = A.dvb, A.dtb, A.dn, A.dt
+	for q = p, stop do
+		n, t = n + byte(s, q), t + byte(s, np + q)
+		dvb[q + 1], dtb[q + 1] = n, t
+	end
+	A.dn, A.dt = n, t
+	if stop < np then return true end
+	A.dov, A.dot = 2 * np, 2 * np + 10 * n
+	if #s ~= A.dot + 3 * t then return nil end
+	A.loc, A.grid = A.grid, nil
+	return true
 end
 
 -- polygon p of A's neighbours worked out (nb, ne: the polygon across each edge and its edge there): the shared-vertex
@@ -578,7 +646,7 @@ local function neighbours(A, p)
 end
 
 -- polygon p of A's drops worked out (by drop k: tx, tz the takeoff, lx, lz the landing's cell middle in A's frame,
--- lk its ADT, lq its polygon, dj the edge): true, nil when the bytes are not what they say
+-- lk its ADT, lq its polygon): true, nil when the bytes are not what they say
 local function dropsOf(A, p)
 	local b = A.b
 	local base = 0
@@ -605,7 +673,7 @@ local function dropsOf(A, p)
 				local lx, lz = floor(tx) + dx + 0.5, floor(tz) + dz + 0.5
 				local lk = keyAt(A.txi - floor(lx / CELLS), A.ty - floor(lz / CELLS))
 				if not lk then return nil end
-				A.tx[k], A.tz[k], A.lx[k], A.lz[k], A.lk[k], A.dj[k] = tx, tz, lx, lz, lk, j
+				A.tx[k], A.tz[k], A.lx[k], A.lz[k], A.lk[k] = tx, tz, lx, lz, lk
 				A.lq[k] = lq + 1
 			end
 		end
@@ -638,7 +706,7 @@ local function adt(inst, d, key, hold, surface)
 		return A
 	end
 	if not hold then
-		local part = d.partOf and byte(d.partOf,key+1)
+		local part = d.partOf and partAt(d, key)
 		if part==0 then return false end
 		if part and not d.tiles[key] then
 			local state = answer(name(inst, part))
@@ -663,245 +731,249 @@ local function adt(inst, d, key, hold, surface)
 	local tr = A.stage ~= "src" and running and running.tracing
 	local t0 = tr and tr.clock()
 	local ok = true
-	if A.surfaced and surface ~= "mesh" and not A.loc then indexSurface(A) else ok = decode(A) end
+	if A.joined and surface ~= "mesh" and not A.loc then
+		if A.grid then ok = detailStep(A) else indexSurface(A) end
+	else ok = decode(A) end
 	if tr then tr.trace.decodeMs = (tr.trace.decodeMs or 0) + tr.clock() - t0 end
-	if not ok then A.stage, A.surfaced, A.b, A.src = "fail", nil, nil, nil return "fail" end
+	if not ok then A.stage, A.joined, A.b, A.src, A.db = "fail", nil, nil, nil, nil return "fail" end
 	return nil
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
--- Triangle fan contact height in voxels at this point, including boundary edges.
+-- Which side of an edge a point is on, exactly: Shewchuk's orient2d ("Adaptive Precision Floating-Point Arithmetic and
+-- Fast Robust Geometric Predicates", 1997) on the cells as computed, so rays, portal walks and point location agree at
+-- every edge and shared vertex with no allowance. The determinant in floating point first; where its error bound
+-- (ccwerrboundA, (3 + 16 eps) eps with eps = 2^-53, of the products' magnitudes) does not settle its sign, the
+-- determinant summed exactly as an expansion of doubles (Dekker's products, split by 2^27 + 1, and Knuth's sums), its
+-- sign its largest component's. A point made in world yards and read back in cells is where it was read: a place made
+-- on the mesh keeps its polygon (T.Locate's, standing's), never re-derived from its yards.
+local EPS = 2 ^ -53
+local ERRA, SPLIT = (3 + 16 * EPS) * EPS, 2 ^ 27 + 1
+local EXP = {}
+local function grow(n, b) -- EXP[1 .. n] plus b, exactly (Shewchuk's grow_expansion_zeroelim) -> its length
+	local m = 0
+	for i = 1, n do
+		local e = EXP[i]
+		local x = b + e
+		local bv = x - b
+		local h = (b - (x - bv)) + (e - bv)
+		b = x
+		if h ~= 0 then m = m + 1 EXP[m] = h end
+	end
+	if b ~= 0 then m = m + 1 EXP[m] = b end
+	return m
+end
+local function split(a) local c = SPLIT * a local hi = c - (c - a) return hi, a - hi end
+local function product(n, a, b) -- EXP[1 .. n] plus a * b, exactly -> its length
+	local x = a * b
+	local ah, al = split(a)
+	local bh, bl = split(b)
+	return grow(grow(n, x), al * bl - (((x - ah * bh) - al * bh) - ah * bl))
+end
+local function diff(a, b) local x = a - b local bv = a - x return x, (a - (x + bv)) + (bv - b) end
+-- -> the sign of (a - p) x (b - p) (cells), exactly (-1, 0, 1), and the determinant as computed
+local function orient(Ax, Az, Bx, Bz, px, pz)
+	local ax, az, bx, bz = Ax - px, Az - pz, Bx - px, Bz - pz
+	local l, r = ax * bz, az * bx
+	local det = l - r
+	local bound = ERRA * (abs(l) + abs(r))
+	if det > bound then return 1, det elseif -det > bound then return -1, det end
+	local axh, axl = diff(Ax, px)
+	local azh, azl = diff(Az, pz)
+	local bxh, bxl = diff(Bx, px)
+	local bzh, bzl = diff(Bz, pz)
+	local n = product(0, axh, bzh)
+	n = product(n, axh, bzl)
+	n = product(n, axl, bzh)
+	n = product(n, axl, bzl)
+	n = product(n, -azh, bxh)
+	n = product(n, -azh, bxl)
+	n = product(n, -azl, bxh)
+	n = product(n, -azl, bxl)
+	return n == 0 and 0 or EXP[n] > 0 and 1 or -1, det
+end
+-- -> whether (px, pz: cells) is outside the edge from vertex a to vertex b of A (Recast winds its polygons so an inner
+-- point's determinant with each edge is at most 0), and the determinant as computed (a crossing's fraction)
+local function outside(vx, vz, a, b, px, pz)
+	local s, det = orient(vx[a], vz[a], vx[b], vz[b], px, pz)
+	return s > 0, det
+end
+-- whether polygon p of A holds the point (px, pz: cells), its edges and corners included: a point on a corner
+-- polygons share is held by each of them (holdingAt makes them one floor, or floors a height chooses between)
 local function holds(A, p, px, pz)
-	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
+	local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
 	for j = 1, n do
-		local a, c = pv[e + j], pv[e + j % n + 1]
-		-- Recast winds its polygons so an inner point's cross product with each edge is at most 0
-		if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then return false end
+		if outside(vx, vz, pv[e + j], pv[e + j % n + 1], px, pz) then return false end
 	end
-	local a = pv[e + 1]
-	for t = 2, n - 1 do
-		local b, c = pv[e + t], pv[e + t + 1]
-		local den = (vz[b] - vz[c]) * (vx[a] - vx[c]) + (vx[c] - vx[b]) * (vz[a] - vz[c])
+	return true
+end
+
+-- the k-th (from 1) float32 of a list of count laid as four byte planes from o
+local ldexp = math.ldexp
+local function f32(s, o, count, k)
+	local b2, b3 = byte(s, o + 2 * count + k), byte(s, o + 3 * count + k)
+	local e = b3 % 128 * 2 + floor(b2 / 128)
+	local m = b2 % 128 * 65536 + byte(s, o + count + k) * 256 + byte(s, o + k)
+	local v = e == 0 and ldexp(m, -149) or ldexp(m + 8388608, e - 150)
+	return b3 >= 128 and -v or v
+end
+
+-- detail vertex i (from 1) of A: vx, vz (cells), its height (voxels)
+local function dvert(A, i)
+	local s, n, o = A.db, A.dn, A.dov
+	return f32(s, o, n, i), f32(s, o + 4 * n, n, i), A.base + plane2(s, o + 8 * n, n, i)
+end
+
+-- how many triangles polygon p's detail mesh has, the one source of its heights (crates/wc-nav's Adt::tri)
+local function trisOf(A, p) return A.dtb[p + 1] - A.dtb[p] end
+
+-- corner k (0 to 2) of triangle t (from 1) of polygon p's detail mesh: x, z (cells), height (voxels)
+local function corner(A, p, t, k)
+	return dvert(A, A.dvb[p] + 1 + byte(A.db, A.dot + k * A.dt + A.dtb[p] + t))
+end
+
+-- polygon p's detail triangles' corners as numbers, x, z (cells) and height (voxels) a corner, nine a triangle: read
+-- from the bytes at its first height and kept with A (a height read every frame decodes nothing)
+local function cornersOf(A, p)
+	local c = A.tc[p]
+	if c then return c end
+	c = {}
+	for t = 1, trisOf(A, p) do
+		for k = 0, 2 do
+			local i = (t - 1) * 9 + k * 3
+			c[i + 1], c[i + 2], c[i + 3] = corner(A, p, t, k)
+		end
+	end
+	A.tc[p] = c
+	return c
+end
+
+-- Polygon p's height (voxels) at (px, pz: cells; Detour's dtNavMeshQuery::getPolyHeight): the triangle of its detail
+-- mesh holding the point, else the nearest point of its triangles' edges (a point on an edge that rounding put
+-- outside every triangle, or the sliver a weld added); nil when it has no triangle (Recast could not triangulate it)
+local function heightAt(A, p, px, pz)
+	local c = cornersOf(A, p)
+	local n = #c
+	for i = 1, n, 9 do
+		local ax, az, ah, bx, bz, bh, cx, cz, hc = c[i], c[i + 1], c[i + 2], c[i + 3], c[i + 4], c[i + 5], c[i + 6], c[i + 7], c[i + 8]
+		local den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
 		if den ~= 0 then
-			local l1 = ((vz[b] - vz[c]) * (px - vx[c]) + (vx[c] - vx[b]) * (pz - vz[c])) / den
-			local l2 = ((vz[c] - vz[a]) * (px - vx[c]) + (vx[a] - vx[c]) * (pz - vz[c])) / den
-			local l3 = ((vz[a] - vz[b]) * (px - vx[b]) + (vx[b] - vx[a]) * (pz - vz[b])) / den
-			if l1 >= 0 and l2 >= 0 and l3 >= 0 then return true, l1 * vh[a] + l2 * vh[b] + l3 * vh[c] end
+			local l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / den
+			local l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / den
+			local l3 = 1 - l1 - l2
+			if l1 >= 0 and l2 >= 0 and l3 >= 0 then return l1 * ah + l2 * bh + l3 * hc end
 		end
 	end
-	return false
-end
-
-local function outerAt(b, o_anc, o_del, r, c)
-	local g = floor(c * 0.25)
-	local rem = c - g * 4
-	local v = plane2(b, o_anc, 4257, r * 33 + g + 1)
-	if rem > 0 then
-		local base = r * 96 + g * 3
-		for s = 1, rem do
-			v = (v + unzigzag(plane2(b, o_del, 12384, base + s))) % 65536
+	local best, h
+	for i = 1, n, 9 do
+		for k = 0, 2 do
+			local j, m = i + 3 * k, i + 3 * ((k + 1) % 3)
+			local ax, az, ah, bx, bz, bh = c[j], c[j + 1], c[j + 2], c[m], c[m + 1], c[m + 2]
+			local ex, ez = bx - ax, bz - az
+			local L = ex * ex + ez * ez
+			local f = L > 0 and max(0, min(1, ((px - ax) * ex + (pz - az) * ez) / L)) or 0
+			local dx, dz = ax + f * ex - px, az + f * ez - pz
+			local dd = dx * dx + dz * dz
+			if not best or dd < best then best, h = dd, ah + f * (bh - ah) end
 		end
 	end
-	return v
+	return h
 end
 
--- Recast keeps the outline of a walkable region, not the bumps and
--- hollows inside it. For bare land use the ADT triangle at the contact.
--- px runs west, pz north. Each 8-by-8 cell quad has a centre and four
--- corners. The larger offset from the centre selects the opposite edge.
-local function contactHeight(A, p, px, pz)
-	local o = A.terrain
-	if not o or A.pw[p] or px < 0 or px >= CELLS or pz < 0 or pz >= CELLS then return end
-	local i, j = floor(pz / 8), floor(px / 8)
-	local b = A.b
-	local idx = i * 128 + j
-	if floor(byte(b, o + floor(idx * 0.125) + 1) / BIT8[idx % 8 + 1]) % 2 == 0 then return end
-	local o_anc = o + 2048
-	local o_del = o_anc + 8514
-	local o_inn = o_del + 24768
-	local z00 = outerAt(b, o_anc, o_del, i, j)
-	local z10 = outerAt(b, o_anc, o_del, i + 1, j)
-	local z01 = outerAt(b, o_anc, o_del, i, j + 1)
-	local z11 = outerAt(b, o_anc, o_del, i + 1, j + 1)
-	local center = (floor((z00 + z10 + z01 + z11) * 0.25) + unzigzag(plane2(b, o_inn, 16384, idx + 1))) % 65536
-	local u, v = pz / 8 - i - .5, px / 8 - j - .5
-	local d, t, a, c
-	if abs(u) >= abs(v) then
-		d, t = abs(u), v
-		if u > 0 then a, c = z10, z11 else a, c = z00, z01 end
-	else
-		d, t = abs(v), u
-		if v > 0 then a, c = z01, z11 else a, c = z00, z10 end
-	end
-	return (center - 32768 + (d - t) * (a - center) + (d + t) * (c - center)) / (16 * CH)
-end
-
--- Exact 3D convex-hull Z interval [zlo, zhi] (voxels) across all valid triangulations of convex polygon p (n >= 4).
--- On planar ramps/floors zlo == zhi == fan height; on warped WMO/over-cave polygons this removes arbitrary v1 fan bias.
-local function hullBand(A, p, px, pz)
-	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
-	local zlo, zhi = math.huge, -math.huge
-	for i = 1, n - 2 do
-		local a = pv[e + i]
-		local ax, az, ah = vx[a], vz[a], vh[a]
-		for j = i + 1, n - 1 do
-			local b = pv[e + j]
-			local bx, bz, bh = vx[b], vz[b], vh[b]
-			for k = j + 1, n do
-				local c = pv[e + k]
-				local cx, cz, ch = vx[c], vz[c], vh[c]
-				local den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
-				if den ~= 0 then
-					local l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / den
-					local l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / den
-					local l3 = 1 - l1 - l2
-					if l1 >= -1e-9 and l2 >= -1e-9 and l3 >= -1e-9 then
-						local hh = l1 * ah + l2 * bh + l3 * ch
-						if hh < zlo then zlo = hh end
-						if hh > zhi then zhi = hh end
-					end
-				end
-			end
-		end
-	end
-	if zlo <= zhi then return zlo, zhi end
-end
-
-local function compatible(h, z, ze)
-	return not z or abs(h * CH - z) <= CLIMB * CH + (ze or 0)
-end
-
--- Exact geometric check that surface height g (voxels) belongs to polygon p's layer rather than a deck above/below it.
-local function nearPolyZ(A, p, g, fh)
-	local dz = abs(g - fh) * CH
-	if dz <= 6.5 then return true end
-	if dz > 20.0 then return false end
-	local e, n, pv, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vh
-	local vlo = vh[pv[e + 1]]
-	local vhi = vlo
-	for j = 2, n do
-		local h = vh[pv[e + j]]
-		if h < vlo then vlo = h elseif h > vhi then vhi = h end
-	end
-	return g >= vlo - CLIMB and g <= vhi + CLIMB
-end
-
--- Refine one contact, never collapse stacked polygons onto one level.
-local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
+-- The polygons of A holding (px, pz), into out, and each one's floor into fl (polygons meeting at the point, joined
+-- across an edge it lies on, are one floor; the floors numbered from 1) -> how many, how many floors. out and fl are
+-- the caller's own; pace (a job's) is asked after each polygon's test and each first neighbour reading.
+local function holdingAt(A, px, pz, out, fl, pace)
 	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
 	local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
 	local list = A.loc[bx * LSUB + bz + 1]
-	if not list then return 0 end
-	local m, level, single, height = 0
-	for _, p in ipairs(list) do
-		local inside, h = holds(A, p, px, pz)
-		if p == measured then h = elevation end
-		if inside and z and A.terrain then
-			if single == nil then single, height = p, h else single = false end
-		end
-		if inside and (not only or only == p) and compatible(h, z, ze) then
-			m = m + 1
-			out[m] = p
-			if level == nil then level = h elseif level ~= h then level = false end
-		end
+	local m = 0
+	for i = 1, list and #list or 0 do
+		local p = list[i]
+		if holds(A, p, px, pz) then m = m + 1 out[m], fl[m] = p, m end
+		if pace then pace() end
 	end
-	if single and (not only or only == single) then
-		local ground = single ~= measured and contactHeight(A, single, px, pz)
-		if ground and not nearPolyZ(A, single, ground, height) then ground = nil end
-		local h = ground or height
-		if compatible(h, z, ze) then
-			out[1] = single
-			return 1, h
-		end
-		if ground then return 0, nil, ground end
-	end
-	-- Fallback for stacked/curved WMO & covered-terrain polygons when fan height misses the true surface:
-	-- (1) exact CASC contactHeight if the polygon belongs to that surface layer (within 6.5 yd of its fan height),
-	-- (2) exact 3D vertex convex-hull Z-band (hullBand) for warped n >= 4 polygons without a surface height.
-	if m == 0 and z then
-		local tol = CLIMB * CH + (ze or 0)
-		local surf
-		for _, p in ipairs(list) do
-			if (not only or only == p) and p ~= measured then
-				local inside, fh = holds(A, p, px, pz)
-				if inside then
-					if not A.pw[p] and surf == nil then surf = contactHeight(A, p, px, pz) or false end
-					local g = not A.pw[p] and surf
-					if g and abs(g - fh) * CH <= 6.5 and compatible(g, z, ze) then
-						m = m + 1
-						out[m] = p
-						if level == nil then level = g elseif level ~= g then level = false end
-					elseif A.pn[p] >= 4 then
-						local zlo, zhi = hullBand(A, p, px, pz)
-						if zlo and z >= zlo * CH - tol and z <= zhi * CH + tol then
-							local h = max(zlo, min(zhi, z / CH))
-							m = m + 1
-							out[m] = p
-							if level == nil then level = h elseif level ~= h then level = false end
-						end
-					end
+	for i = 1, m do
+		local p = out[i]
+		neighbours(A, p)
+		if pace then pace() end
+		local e = (p - 1) * NVP
+		for j = 1, A.pn[p] do
+			local q = A.nb[e + j]
+			for k = 1, q and m or 0 do
+				if out[k] == q and fl[k] ~= fl[i] then
+					local from, to = max(fl[k], fl[i]), min(fl[k], fl[i])
+					for r = 1, m do if fl[r] == from then fl[r] = to end end
 				end
 			end
 		end
 	end
-	return m, level
-end
--- A surveyed segment identifies one polygon by its control point.
--- On stacked geometry the control height must select it uniquely.
-local surveys = {}
-for _,survey in ipairs(T.Data and T.Data.surveys or {}) do
-	for _,p in ipairs(survey.stops) do surveys[p.x] = survey.stops end
-end
-local function holding(A, x, y, out, z, ze, only)
-	local px,pz = (y-A.y0)/CS, (x-A.x0)/CS
-	local survey = z and surveys[x]
-	if survey then
-		for _,p in ipairs(survey) do
-			if p.c==A.inst and p.x==x and p.y==y then
-				local a,control = survey[1],{}
-				local u,v = (a.y-A.y0)/CS,(a.x-A.x0)/CS
-				local n = contactsAt(A,u,v,control)
-				if n>1 then n=contactsAt(A,u,v,control,a.z) end
-				if n==1 then return contactsAt(A,px,pz,out,z,ze,only,control[1],p.z/CH) end
-			end
-		end
+	local floors, number = 0, {}
+	for i = 1, m do
+		if not number[fl[i]] then floors = floors + 1 number[fl[i]] = floors end
+		fl[i] = number[fl[i]]
 	end
-	return contactsAt(A,px,pz,out,z,ze,only)
+	return m, floors
 end
--- the nearest point of polygon p of A's edges to (px, pz), its distance (cells) and its height there (voxels)
-local function nearestOn(A, p, px, pz, z, ze)
-	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
-	local best, bx, bz, bh
+
+-- Of the polygons of A holding (px, pz) (holdingAt's out, fl, m), the floor nearest height z (yards; the point's
+-- distance to a polygon over which it is is Detour's, dtNavMeshQuery::findNearestPoly's: the height between, less a
+-- climb, at least 0) -> the floor, its distance (yards), whether another floor is as near; pace after each height
+local function nearestFloor(A, px, pz, out, fl, m, z, pace)
+	local best, bf, tie
+	for i = 1, m do
+		local h = heightAt(A, out[i], px, pz)
+		if pace then pace() end
+		local d = h and max(0, abs(h * CH - z) - CLIMB * CH)
+		if not d then
+		elseif not best or d < best then best, bf, tie = d, fl[i], false
+		elseif d == best and fl[i] ~= bf then tie = true end
+	end
+	return bf, best, tie
+end
+function T.TileAt(x, y)
+	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
+	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil end
+	return ty * 64 + tx, (31 - ty) * TILE, (31 - tx) * TILE
+end
+
+-- The floor of A's polygons holding (px, pz) a place stands on: the one nearest height z (nearestFloor), or with no
+-- height the only one; its polygons first in out -> how many, its distance (yards; 0 with no height); or nil and why
+-- ("floors": two as near, or with no height two holding the point, all of them left in out; "nowhere": none holds it).
+-- out and fl are the caller's own scratch; pace as holdingAt's.
+local function floorOf(A, px, pz, z, out, fl, pace)
+	local m, floors = holdingAt(A, px, pz, out, fl, pace)
+	if m == 0 then return nil, "nowhere" end
+	local f, d, tie = 1, 0, floors > 1
+	if z then f, d, tie = nearestFloor(A, px, pz, out, fl, m, z, pace) end
+	if tie then return nil, "floors" end
+	local n = 0
+	for i = 1, m do
+		if fl[i] == f then n = n + 1 out[n] = out[i] end
+	end
+	return n, d
+end
+
+-- the nearest point of polygon p of A to (px, pz) (cells), and its distance (cells)
+local function nearestOn(A, p, px, pz)
+	local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
+	local best, bx, bz
 	for j = 1, n do
 		local a, c = pv[e + j], pv[e + j % n + 1]
 		local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
-		-- Project onto the part of each edge inside the contact band.
-		-- Its unconstrained nearest point can be above a ramp landing.
-		local lo,hi,dh = 0,1,vh[c]-vh[a]
-		if z then
-			if dh==0 then
-				if not compatible(vh[a],z,ze) then hi=-1 end
-			else
-				local mid = (z/CH-vh[a])/dh
-				local half = (CLIMB+(ze or 0)/CH)/abs(dh)
-				lo,hi = max(0,mid-half),min(1,mid+half)
-			end
-		end
-		if lo<=hi then
-			local L = ex * ex + ez * ez
-			local t = L == 0 and lo or max(lo, min(hi, ((px - vx[a]) * ex + (pz - vz[a]) * ez) / L))
-			local qx, qz = vx[a] + t * ex, vz[a] + t * ez
-			local dx, dz = qx - px, qz - pz
-			local dd = dx * dx + dz * dz
-			if not best or dd < best then best, bx, bz, bh = dd, qx, qz, vh[a] + t * dh end
-		end
+		local L = ex * ex + ez * ez
+		local t = L == 0 and 0 or max(0, min(1, ((px - vx[a]) * ex + (pz - vz[a]) * ez) / L))
+		local qx, qz = vx[a] + t * ex, vz[a] + t * ez
+		local dx, dz = qx - px, qz - pz
+		local dd = dx * dx + dz * dz
+		if not best or dd < best then best, bx, bz = dd, qx, qz end
 	end
-	if best then return bx, bz, sqrt(best), bh end
+	if best then return bx, bz, sqrt(best) end
 end
--- the point px, pz (cells) of an ADT in the cells of the one dx, dz over from it (dx along vx), where it is within OFF
--- yards of that one: the ADTs a place off the mesh is looked for in (standing, T.Load)
+-- the point px, pz (cells) of an ADT in the cells of the one dx, dz over from it (dx along vx), where it is within
+-- REACH of that one: the ADTs a place beside the mesh is looked for in (standing, T.Load)
 local function within(px, pz, dx, dz)
-	local r = OFF / CS
+	local r = REACH / CS
 	local qx, qz = px - dx * CELLS, pz - dz * CELLS
 	if qx >= -r and qx <= CELLS + r and qz >= -r and qz <= CELLS + r then return qx, qz end
 end
@@ -909,41 +981,94 @@ local function transit(p) return p.node or p.transport or p.transfer or p.passag
 
 local function failedTile(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
 
--- Surface references are meaningful only for their map, bake and contact point.
--- A computed boundary from Approach already lies on its edge (subject to rounding).
-local function standing(get, point, out, allowEdge, candBuf, wasComp)
-	local x, y, z, ze = point.x, point.y, point.z, point.ze
+-- The map's walkable point nearest world x, y at any distance (the player's rule, 2026-12-16: a player off the mesh is
+-- routed from the nearest walkable spot): the locate buckets (LSTEP cells a side, every ADT's) in rings out from the
+-- one holding the point, until a ring lies further than the nearest found -> its polygon, ADT key, x, y; or nil and
+-- why ("nowhere": no polygon on the map; "unread"/"unreadable": an ADT it must read)
+local BUCKET = LSTEP * CS -- yards a locate bucket
+local function nearestAny(get, x, y, pace)
+	local gi, gj = floor(x / BUCKET), floor(y / BUCKET)
+	local edge = 32 * LSUB -- buckets from the map's middle to its edge
+	local tiles, best, bq, bk, bx, by = {}, nil, nil, nil, nil, nil
+	local function bucket(i, j)
+		if i < -edge or i >= edge or j < -edge or j >= edge then return true end
+		local k = keyAt(31 - floor(j / LSUB), 31 - floor(i / LSUB))
+		if not k then return true end
+		local B = tiles[k]
+		if B == nil then B = get(k) tiles[k] = B end
+		if B == nil or B == "fail" then return nil, failedTile(B) end
+		if not B then return true end
+		local list = B.loc[(j % LSUB) * LSUB + i % LSUB + 1]
+		local px, pz = (y - B.y0) / CS, (x - B.x0) / CS
+		for n = 1, list and #list or 0 do
+			local q = list[n]
+			local sx, sz, dd = nearestOn(B, q, px, pz)
+			if not best or dd * CS < best then best, bq, bk, bx, by = dd * CS, q, B.key, B.x0 + sz * CS, B.y0 + sx * CS end
+		end
+		if pace then pace() end
+		return true
+	end
+	for ring = 0, 2 * edge do
+		if best and best <= (ring - 1) * BUCKET then break end
+		for d = -ring, ring do
+			local ok, why = bucket(gi + d, gj - ring)
+			if ok and ring > 0 then ok, why = bucket(gi + d, gj + ring) end
+			if ok and ring > 0 and d > -ring and d < ring then
+				ok, why = bucket(gi - ring, gj + d)
+				if ok then ok, why = bucket(gi + ring, gj + d) end
+			end
+			if not ok then return nil, why end
+		end
+	end
+	if not bq then return nil, "nowhere" end
+	return bq, bk, bx, by
+end
+
+-- Where a point stands: its polygons into out (four a polygon: polygon, ADT key, x, y) -> how many, or nil and why.
+-- A place already located (a, p of this dataset) is checked: its polygon still holds it, and with a height is still on
+-- the floor nearest it. Else T.Locate's one rule, Detour's dtNavMeshQuery::findNearestPoly: of the polygons within
+-- REACH, the nearest; one the point is over at its distance there (nearestFloor's: the floor nearest the height),
+-- any other (within RISE of the height, given one) at the distance to its nearest point (with no height, the polygons
+-- holding the point are nearest, and the others only when none holds it, by their nearest points). A destination (not
+-- allowEdge) stands only on a polygon holding it. cand and fl are the caller's scratch (a new one each when not given);
+-- pace (a job's) is asked after each unit: a polygon's test, a first height read, a locate bucket.
+local function standing(get, point, out, allowEdge, cand, fl, pace)
+	local x, y, z = point.x, point.y, point.z
 	local a, p = point.a, point.p
+	cand, fl = cand or {}, fl or {}
 	if a or p then
 		if not (a and p and point.dataset and point.dataset == T.Dataset(point.c)) then return nil, "stale surface" end
 		local A = get(a)
 		if not A or A == "fail" then return nil, failedTile(A) end
+		local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 		if point.floors then
-			for i,q in ipairs(point.floors) do
-				if not A.pn[q] or not holds(A,q,(y-A.y0)/CS,(x-A.x0)/CS) then return nil,"invalid surface" end
-				local j=(i-1)*4
-				out[j+1],out[j+2],out[j+3],out[j+4]=q,a,x,y
+			for i, q in ipairs(point.floors) do
+				if not A.pn[q] or not holds(A, q, px, pz) then return nil, "invalid surface" end
+				local j = (i - 1) * 4
+				out[j + 1], out[j + 2], out[j + 3], out[j + 4] = q, a, x, y
 			end
 			return #point.floors
 		end
 		if not A.pn[p] then return nil, "invalid surface" end
 		if point.contacts then
-			local candidates = candBuf or {}
-			local n=holding(A,x,y,candidates,z,ze)
-			if n~=#point.contacts then return nil,"stale surface" end
-			for i=1,n do
-				if candidates[i]~=point.contacts[i] or A.pc[candidates[i]]~=A.pc[p] then return nil,"invalid surface" end
-				local j=(i-1)*4
-				out[j+1],out[j+2],out[j+3],out[j+4]=candidates[i],a,x,y
+			local n = floorOf(A, px, pz, z, cand, fl, pace)
+			if n ~= #point.contacts then return nil, "stale surface" end
+			for i = 1, n do
+				if cand[i] ~= point.contacts[i] then return nil, "invalid surface" end
+				local j = (i - 1) * 4
+				out[j + 1], out[j + 2], out[j + 3], out[j + 4] = cand[i], a, x, y
 			end
 			return n
 		end
-		if not point.boundary then
-			if z then
-				if holding(A, x, y, out, z, ze, p) == 0 then return nil, "invalid surface" end
-			elseif not holds(A,p,(y-A.y0)/CS,(x-A.x0)/CS) then return nil, "invalid surface" end
+		-- (its polygon is its maker's, T.Locate's or a record's of this dataset; a point it does not hold, beside the
+		-- mesh or read back from yards just outside an edge, stands at its point nearest on it: a walk's first leg, or
+		-- its last, is the straight line between them)
+		if holds(A, p, px, pz) then
+			out[1], out[2], out[3], out[4] = p, a, x, y
+		else
+			local sx, sz = nearestOn(A, p, px, pz)
+			out[1], out[2], out[3], out[4] = p, a, A.x0 + sz * CS, A.y0 + sx * CS
 		end
-		out[1], out[2], out[3], out[4] = p, a, x, y
 		return 1
 	end
 	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
@@ -951,84 +1076,67 @@ local function standing(get, point, out, allowEdge, candBuf, wasComp)
 	local key = ty * 64 + tx
 	local A = get(key)
 	if A == false and not allowEdge then return nil, "no destination walking tile" end
-	if not A or A == "fail" then return nil, failedTile(A) end
-	local cand = candBuf or {}
-	local m, level, rejectedGround = holding(A, x, y, cand, z, ze)
-	if level == false then return nil, "floors", A, cand end
-	if m > 0 then
-		for i = 2, m do
-			if A.pc[cand[i]] ~= A.pc[cand[1]] then return nil, "floors", A, cand end
-		end
-		for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
-		return m
+	if A == nil or A == "fail" then return nil, failedTile(A) end
+	local n, d
+	local px, pz = A and (y - A.y0) / CS, A and (x - A.x0) / CS
+	if A then
+		n, d = floorOf(A, px, pz, z, cand, fl, pace)
+		if not n and d == "floors" then return nil, "floors", A, cand end
 	end
-	if not allowEdge then return nil, "nowhere" end
-	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-	-- off the mesh: the nearest point within OFF yards, of the polygons of the ADTs it reaches.
-	-- An edge on the same bare terrain that rejected this exact contact cannot outrank it (Silithus depression),
-	-- while an elevated deck/balcony (> 6.5 yd above that bare ground) remains reachable. When already projecting off-mesh
-	-- from `wasComp`, prefer an edge on `wasComp` over an unrelated disconnected trim polygon.
-	local r = OFF / CS
-	local bq, bk, bx, by, bd
-	local bqS, bkS, bxS, byS, bdS
-	for dx = -1, 1 do
-		for dz = -1, 1 do
-			local qx, qz = within(px, pz, dx, dz)
-			local B = qx and A
-			if B and (dx ~= 0 or dz ~= 0) then
-				local k = keyAt(tx - dx, ty - dz)
-				B = false
-				if k then B = get(k) end
-				if B == nil or B == "fail" then return nil, failedTile(B) end
-			end
-			if B then
-				local pn, pv, vx, vz, pc = B.pn, B.pv, B.vx, B.vz, B.pc
-				local qx0, qx1, qz0, qz1 = qx - r, qx + r, qz - r, qz + r
-				local function consider(q)
-					local e, n = (q - 1) * NVP, pn[q]
-					local v1 = pv[e + 1]
-					local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
-					for j = 2, n do
-						local v = pv[e + j]
-						local xv, zv = vx[v], vz[v]
-						if xv < x0 then x0 = xv elseif xv > x1 then x1 = xv end
-						if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
-					end
-					if x1 >= qx0 and x0 <= qx1 and z1 >= qz0 and z0 <= qz1 then
-						local sx, sz, dd, h = nearestOn(B, q, qx, qz, z, ze)
-						if dd and dd <= r and (not rejectedGround or abs(h - rejectedGround) * CH > 6.5) then
-							if wasComp and pc[q] == wasComp then
-								if not bdS or dd < bdS then
-									bqS, bkS, bxS, byS, bdS = q, B.key, B.x0 + sz * CS, B.y0 + sx * CS, dd
+	if A and allowEdge and (z or not n) then
+		local r = REACH / CS
+		local best = n and d
+		local bq, bk, bx, by
+		for dx = -1, 1 do
+			for dz = -1, 1 do
+				local qx, qz = within(px, pz, dx, dz)
+				local B = qx and A
+				if B and (dx ~= 0 or dz ~= 0) then
+					local k = keyAt(tx - dx, ty - dz)
+					B = false
+					if k then B = get(k) end
+					if B == nil or B == "fail" then return nil, failedTile(B) end
+				end
+				if B then
+					local g = B.loc
+					local bx0, bx1 = max(0, floor((qx - r) / LSTEP)), min(LSUB - 1, floor((qx + r) / LSTEP))
+					local bz0, bz1 = max(0, floor((qz - r) / LSTEP)), min(LSUB - 1, floor((qz + r) / LSTEP))
+					for gx = bx0, bx1 do
+						for gz = bz0, bz1 do
+							local list = g[gx * LSUB + gz + 1]
+							for i = 1, list and #list or 0 do
+								local q = list[i]
+								local sx, sz, dd = nearestOn(B, q, qx, qz)
+								if dd <= r and not holds(B, q, qx, qz) then
+									local dist = dd * CS
+									local h = z and heightAt(B, q, sx, sz)
+									if z then dist = h and abs(h * CH - z) <= RISE and sqrt(dist * dist + (h * CH - z) ^ 2) end
+									if dist and (not best or dist < best) then
+										best, bq, bk, bx, by = dist, q, B.key, B.x0 + sz * CS, B.y0 + sx * CS
+									end
 								end
-							elseif not bd or dd < bd then
-								bq, bk, bx, by, bd = q, B.key, B.x0 + sz * CS, B.y0 + sx * CS, dd
+								if pace then pace() end
 							end
 						end
 					end
 				end
-				local g = B.loc
-				local bx0, bx1 = max(0, floor(qx0 / LSTEP)), min(LSUB - 1, floor(qx1 / LSTEP))
-				local bz0, bz1 = max(0, floor(qz0 / LSTEP)), min(LSUB - 1, floor(qz1 / LSTEP))
-				for bx = bx0, bx1 do
-					local row = bx * LSUB + 1
-					for bz = bz0, bz1 do
-						local list = g[row + bz]
-						if list then
-							for i = 1, #list do consider(list[i]) end
-						end
-					end
-				end
 			end
 		end
+		if bq then
+			out[1], out[2], out[3], out[4] = bq, bk, bx, by
+			return 1
+		end
 	end
-	if bqS then
-		out[1], out[2], out[3], out[4] = bqS, bkS, bxS, byS
+	-- (further than REACH from every polygon: off the mesh, at the map's walkable point nearest, any distance away)
+	if not n and allowEdge then
+		local q, k, qx, qy = nearestAny(get, x, y, pace)
+		if not q then return nil, k end
+		out[1], out[2], out[3], out[4] = q, k, qx, qy
 		return 1
 	end
-	if not bq then return nil, "nowhere" end
-	out[1], out[2], out[3], out[4] = bq, bk, bx, by
-	return 1
+	if not n then return nil, "nowhere" end
+	for i = 0, n - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
+	return n
 end
 
 -- Moving along the surface (Detour's dtNavMeshQuery::moveAlongSurface): T.Locate's move from the place it kept, and the
@@ -1073,9 +1181,26 @@ local function segDist2(px, py, ax, ay, bx, by)
 	local dx, dy = ax + ex * t - px, ay + ey * t - py
 	return dx * dx + dy * dy, t
 end
--- from polygon from of map c at x0, y0 toward x, y: breadth first through the portals within the circle on the move
--- (its middle, half its length), until polygon to, or without to the first polygon holding the point -> into VIS the
--- polygons from from to it, how many; nil when none is reached
+local function exitEdge(A,p,sx,sz,fx,fz)
+	local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
+	-- where the line leaves the polygon: of the edges its end is outside (holds' rule), the crossing nearest its
+	-- start; none: it ends inside
+	local out, jo = 1, nil
+	for j = 1, n do
+		local a, b = pv[e + j], pv[e + j % n + 1]
+		local away, ne = outside(vx, vz, a, b, fx, fz)
+		if away then
+			local ex, ez = vx[b] - vx[a], vz[b] - vz[a]
+			local ns = ex * (sz - vz[a]) - ez * (sx - vx[a])
+			local f = ns < 0 and ns / (ns - ne) or 0
+			if f < out then out, jo = f, j end
+		end
+	end
+	return jo,out
+end
+
+-- Search portals intersecting the movement disk. VIS holds the path to
+-- the requested polygon, or the first polygon containing the endpoint.
 local QK, QP, VIS = {}, {}, {}
 local function moveAlong(c, from, x0, y0, x, y, to, slack)
 	local cx, cy = (x0 + x) / 2, (y0 + y) / 2
@@ -1088,7 +1213,11 @@ local function moveAlong(c, from, x0, y0, x, y, to, slack)
 		head = head + 1
 		local key = QK[i]
 		local A, p = polyAt(c, key)
-		if key == to or not to and A and holds(A, p, (y - A.y0) / CS, (x - A.x0) / CS) then found = i break end
+		if key == to then found = i break end
+		if not to and A then
+			local px,pz = (y-A.y0)/CS,(x-A.x0)/CS
+			if not exitEdge(A,p,px,pz,px,pz) then found = i break end
+		end
 		for k = 0, A and around(c, A, p) - 1 or -1 do
 			local nk = NB[5 * k + 1]
 			local seen = false
@@ -1111,81 +1240,69 @@ end
 
 local locC, locD
 local function locGet(key) return adt(locC, locD, key, nil, true) end
-local locOut, locPt, locCand = {}, {}, {}
+-- the synchronous locate's scratch (T.Locate, T.Load, T.InPassage: none yields, so one at a time is ever in it)
+local locOut, locPt, locCand, locFL = {}, {}, {}, {}
 
-function T.Locate(c, x, y, z, was, ze)
+function T.Locate(c, x, y, z, was)
 	local d = T.Maps[c]
 	local state = not d and answer(name(c))
 	if state == "none" then return nil, "no map" end
 	if d and d.corrupt or state == "corrupt" then return nil, "unreadable" end
 	if not d or not d.partOf then return nil, "unread" end
 	local dataset = T.Dataset(c)
-	local synthZ, wasComp = false, nil
-	if not z and was and not was.off and was.c == c and was.dataset == dataset then
+	if not z and was and was.c == c and was.dataset == dataset then
 		local A = adt(c, d, was.a, nil, true)
 		if A and A ~= "fail" then
-			wasComp = A.pc[was.p]
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			-- (kept, its point the one last located on it: the next move begins there)
-			if holds(A, was.p, px, pz) then
+			if not was.gap and holds(A, was.p, px, pz) then
 				if was.x~=x or was.y~=y then was.contacts=nil end
 				was.x, was.y = x, y
 				return was
 			end
-			-- moved along the surface from where it was last located, across the portals the move crosses (an edge, or a seam into the
-			-- ADT beyond), to the first polygon holding the point: the walk's corridor moves the same way (T.Steer). (Any
-			-- neighbour holding the point, polygons over each other at a vertex three share put the player on one the move
-			-- never crossed into, and the corridor, moved as Detour's is, could not follow them there: planned again,
-			-- Silithus, tools/arrow_follow.py --busy, 2026-12-10)
-			local fromKey = was.a * 65536 + was.p
-			local n = moveAlong(c, fromKey, was.x, was.y, x, y)
-			if not n then n = moveAlong(c, fromKey, was.x, was.y, x, y, nil, 0.5) end
-			if n then
-				local key = VIS[n]
-				return { c = c, dataset = dataset, a = floor(key / 65536), p = key % 65536, x = x, y = y }
+			-- (moved along the surface from was's point on its polygon, off the mesh its nearest point)
+			local nextAt = T.Advance(was,x,y)
+			if nextAt then return nextAt end
+			-- left by an edge no portal crosses, with no height given: within REACH of was's polygon kept on it at its point
+			-- nearest (Detour's moveAlongSurface keeps a move on the surface it is on; a body changes floors only by a
+			-- portal or a fall). Taken as the polygon nearest at was's height, the ground under the Orgrimmar gate's deck
+			-- stood the player there whenever they brushed its parapet (2026-12-10), and a player beside Ironforge's Great
+			-- Forge went onto a component they never stood on (M9). Further out it has fallen: the floor nearest at was's
+			-- height where it left it
+			local bx, bz, dd = nearestOn(A, was.p, px, pz)
+			if dd <= REACH / CS then
+				local ax, ay = A.x0 + bz * CS, A.y0 + bx * CS
+				if was.x == ax and was.y == ay and was.gap == dd * CS then return was end
+				return {c=c,dataset=dataset,a=was.a,p=was.p,x=ax,y=ay,gap=dd * CS}
 			end
-			-- left by an edge no portal crosses, with no height given: at was's height where it left it (taken as the only
-			-- polygon holding the point, the ground under the Orgrimmar gate's deck stood the player there whenever they
-			-- brushed its parapet, and the arrow sent them along the ground, 2026-12-10)
-			local _, _, _, h = nearestOn(A, was.p, px, pz)
-			z, synthZ = h * CH, true
-		end
-	elseif not z and was and was.off and was.c == c and was.dataset == dataset then
-		local A = adt(c,d,was.a,nil,true)
-		if A and A~="fail" then
-			wasComp = A.pc[was.p]
-			local _,_,_,h = nearestOn(A,was.p,(was.y-A.y0)/CS,(was.x-A.x0)/CS)
-			z, synthZ = h*CH,true
+			local h = heightAt(A, was.p, bx, bz)
+			z = h and h * CH
 		end
 	end
 	locC, locD = c, d
-	locPt.x, locPt.y, locPt.z, locPt.ze = x, y, z, ze
-	local m, why = standing(locGet, locPt, locOut, true, locCand, wasComp)
-	if not m and synthZ and why == "nowhere" then
-		-- If multiple stacked floors exist here (rather than single ground under a deck), report "floors"
-		-- immediately so callers can probe real height instead of stranding a frame on stale synthesized "nowhere".
-		locPt.z = nil
-		local m2, why2 = standing(locGet, locPt, locOut, true, locCand, wasComp)
-		if not m2 and why2 == "floors" then return nil, "floors" end
-	end
+	locPt.x, locPt.y, locPt.z = x, y, z
+	local m, why = standing(locGet, locPt, locOut, true, locCand, locFL)
 	if not m then return nil, why end
-	local off = x ~= locOut[3] or y ~= locOut[4]
+	-- (the polygon holds the point (holds' one rule), or its point nearest within REACH is the place's point, the yards
+	-- between its gap)
+	local B = locGet(locOut[2])
+	local gap = not holds(B, locOut[1], (y - B.y0) / CS, (x - B.x0) / CS) and sqrt((locOut[3] - x) ^ 2 + (locOut[4] - y) ^ 2) or nil
 	if was and m == 1 and not was.contacts and was.c == c and was.dataset == dataset
 		and was.a == locOut[2] and was.p == locOut[1] and was.x == locOut[3] and was.y == locOut[4]
-		and was.off == off then
+		and was.gap == gap then
 		return was
 	end
-	local at={c=c,dataset=dataset,a=locOut[2],p=locOut[1],x=locOut[3],y=locOut[4],off=off}
-	if m>1 and not at.off then
+	local at={c=c,dataset=dataset,a=locOut[2],p=locOut[1],x=locOut[3],y=locOut[4],gap=gap}
+	if m>1 then
 		at.contacts={}
 		for i=1,m do at.contacts[i]=locOut[4*i-3] end
 	end
 	return at
 end
 
--- one unit toward reading what T.Locate reads at world point x, y of map c (the ADT under it and those within OFF of
--- it), each kept in hold while the caller keeps hold (other readers' reads never push it out): true once T.Locate
--- there says something other than "unread"; false to ask again
+-- one unit toward reading what T.Locate reads at world point x, y of map c (the ADT under it, those within REACH of
+-- it, and off the mesh those nearestAny's rings reach), each kept in hold while the caller keeps hold (other readers'
+-- reads never push it out): true once T.Locate there says something other than "unread"; false to ask again
 function T.Load(c, x, y, hold)
 	local d = T.WalkMaps(c)
 	if d == true then return false end
@@ -1195,15 +1312,19 @@ function T.Load(c, x, y, hold)
 	if not key then return true end
 	local A = adt(c, d, key, hold)
 	if A == nil then return false end
-	if not A or A == "fail" then return true end
-	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-	for dx = -1, 1 do
-		for dz = -1, 1 do
-			local k = (dx ~= 0 or dz ~= 0) and within(px, pz, dx, dz) and keyAt(tx - dx, ty - dz)
-			if k and adt(c, d, k, hold) == nil then return false end
+	if A == "fail" then return true end
+	if A then
+		local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+		for dx = -1, 1 do
+			for dz = -1, 1 do
+				local k = (dx ~= 0 or dz ~= 0) and within(px, pz, dx, dz) and keyAt(tx - dx, ty - dz)
+				if k and adt(c, d, k, hold) == nil then return false end
+			end
 		end
 	end
-	return true
+	locPt.x, locPt.y, locPt.z = x, y, nil
+	local _, why = standing(function(k) return adt(c, d, k, hold) end, locPt, locOut, true, locCand, locFL)
+	return why ~= "unread"
 end
 
 function T.Hold(walk, hold)
@@ -1224,12 +1345,6 @@ local COMPENDIUM = 128 -- the Compendium's cells an ADT a side
 local NONE = {}
 local function always() return true end
 T.CELL, T.CELLS = TILE / COMPENDIUM, COMPENDIUM
-
-function T.TileAt(x, y)
-	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
-	if tx < 0 or tx > 63 or ty < 0 or ty > 63 then return nil end
-	return ty * 64 + tx, (31 - ty) * TILE, (31 - tx) * TILE
-end
 
 -- The walk over the map's component drops: from the components in from, as far as it needs to know whether one of
 -- want is reached (drops sorted by the component left, 64 at most between two askings of more()); r.beyond: the
@@ -1278,19 +1393,18 @@ end
 local function job(body)
 	local task = { more = always }
 	function task.pace()
-		markWorked()
+		T.Worked()
 		if not task.more() then coroutine.yield() end
 	end
 	local co = coroutine.create(function() return body(task) end)
 	function task.resume(more, tracing)
 		task.more, task.tracing = more or always, tracing
-		task.worked = false
 		local was = running
 		running = task
-		local ok, a, b = coroutine.resume(co)
+		local ok, a, b, c = coroutine.resume(co)
 		running = was
 		if not ok then error(a, 0) end
-		if coroutine.status(co) == "dead" then return true, a, b end
+		if coroutine.status(co) == "dead" then return true, a, b, c end
 		return false
 	end
 	return task
@@ -1333,16 +1447,14 @@ function T.Reach(inst, points)
 		local d = T.WalkMaps(inst)
 		while d == true do J.pace() d = T.WalkMaps(inst) end
 		if not d then return nil end
-		local hold = {}
-		local cand = {}
+		local hold, cand, fl = {}, {}, {}
 		for _, p in ipairs(points) do
 			local A = need(J, inst, d, select(1, T.TileAt(p.x, p.y)) or -1, hold, true)
 			if A == nil then return nil end
 			if A then
-				local m, level = holding(A, p.x, p.y, cand, p.z, p.ze)
+				local m = floorOf(A, (p.y - A.y0) / CS, (p.x - A.x0) / CS, p.z, cand, fl, J.pace)
 				local one
-				if level == false then m = 0 end
-				for i = 1, m do
+				for i = 1, m or 0 do
 					local c = A.pc[cand[i]]
 					if one == nil then one = c elseif one ~= c then one = false end
 				end
@@ -1423,24 +1535,23 @@ local function sampleGround(inst, d, key)
 		if not A then d.ground[key] = nil return nil end
 		local surf = {}
 		local changes, work = {}, 0
-		local vx, vz, vh, pv, pn = A.vx, A.vz, A.vh, A.pv, A.pn
 		for p = 1, A.np do
 			local c = A.pc[p]
 			local component = byte(d.fixed, c + 1) > 0 and 1 or c + 2
 			local tag = A.pw[p] and -component or component
-			local e, n = (p - 1) * NVP, pn[p]
 			local sums, counts = {}, {}
-			local a = pv[e + 1]
-			for t = 2, n - 1 do
-				local b, cc = pv[e + t], pv[e + t + 1]
-				local den = (vz[b] - vz[cc]) * (vx[a] - vx[cc]) + (vx[cc] - vx[b]) * (vz[a] - vz[cc])
+			-- the polygon's detail mesh (heightAt's)
+			for t = 1, trisOf(A, p) do
+				local ax, az, ha = corner(A, p, t, 0)
+				local bx, bz, hb = corner(A, p, t, 1)
+				local cx, cz, hc = corner(A, p, t, 2)
+				local den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
 				if den ~= 0 then
-					local x0, x1 = min(vx[a], vx[b], vx[cc]), max(vx[a], vx[b], vx[cc])
-					local z0, z1 = min(vz[a], vz[b], vz[cc]), max(vz[a], vz[b], vz[cc])
+					local x0, x1 = min(ax, bx, cx), max(ax, bx, cx)
+					local z0, z1 = min(az, bz, cz), max(az, bz, cz)
 					-- the triangle's terms read once, not at every sample (the same sums in the same order:
 					-- the same answers; each sample's table reads were most of an ADT's 0.36 s, 2026-12-10)
-					local ax1, az1, ax2, az2 = vz[b] - vz[cc], vx[cc] - vx[b], vz[cc] - vz[a], vx[a] - vx[cc]
-					local cx, cz, ha, hb, hc = vx[cc], vz[cc], vh[a], vh[b], vh[cc]
+					local ax1, az1, ax2, az2 = bz - cz, cx - bx, cz - az, ax - cx
 					local s0, s1 = max(ceil((z0 - 1) / 2), 0), min(floor((z1 - 1) / 2), 511)
 					-- sample points at odd cells: 2s + 1
 					for sx = max(ceil((x0 - 1) / 2), 0), min(floor((x1 - 1) / 2), 511) do
@@ -1516,7 +1627,7 @@ function T.GroundRead(inst, key, reach, more)
 	d.ground = d.ground or {}
 	local tile = d.ground[key]
 	if not tile then
-		if byte(d.partOf, key + 1) == 0 then return false end
+		if partAt(d, key) == 0 then return false end
 		tile = sampleGround(inst, d, key)
 		d.ground[key] = tile
 	end
@@ -1813,10 +1924,9 @@ end
 -- The simple stupid funnel: the corners ({ x, y, z }) from start to end through the portals pre[1..] (each { left,
 -- right }) and then items[i0..i1] (each { "P", left, right, ... }; their ends { x, y, z }), into out; with marks, each
 -- corner's portal's index in items at the corner's own; with stop (x to y to a path index), none past the first corner
--- it holds that is not the start itself (MIN_TARGET2 its square distance). Nothing is made: the corners are the portals'
+-- it holds that is not the start itself. Nothing is made: the corners are the portals'
 -- own ends.
 -- -> the index in items of the last corner's portal (i0 - 1 - #pre: none), and stop's index when it stopped
-local MIN_TARGET2 = 0.01 ^ 2 -- (yards: Detour's findCorners prunes corners this near the start, MIN_TARGET_DIST)
 local F_FROM, F_TO = { 0, 0 }, { 0, 0 }
 local function tri(ax, ay, bx, by, cx, cy) return (cx - ax) * (by - ay) - (bx - ax) * (cy - ay) end
 local function funnel(sx, sy, ex, ey, items, i0, i1, out, pace, marks, pre, stop)
@@ -1863,7 +1973,7 @@ local function funnel(sx, sy, ex, ey, items, i0, i1, out, pace, marks, pre, stop
 			if marks then marks[#out] = ai end
 			local s = stop and stop[corner[1]]
 			s = s and s[corner[2]]
-			if s and (corner[1] - sx) ^ 2 + (corner[2] - sy) ^ 2 > MIN_TARGET2 then return ai, s end
+			if s and (corner[1] ~= sx or corner[2] ~= sy) then return ai, s end
 			apex, left, right, li, ri = corner, corner, corner, ai, ai
 			i = ai + 1
 		else
@@ -1885,7 +1995,7 @@ local function pulled(items, run, pace)
 			if #fixed % 8 == 0 then pace() end
 		elseif it[1] == "S" then
 			local l, r, t = it[2], it[3], it[6]
-			fixed[#fixed + 1] = { i, l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t, l[3] + (r[3] - l[3]) * t, false, it[4] }
+			fixed[#fixed + 1] = { i, l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t, nil, false, it[4] }
 			if #fixed % 8 == 0 then pace() end
 		elseif i % 64 == 0 then
 			pace()
@@ -1902,7 +2012,7 @@ local function pulled(items, run, pace)
 		local last, lastPos = a, a[1]
 		for ci, c in ipairs(corners) do
 			if not ((c[1] == a[2] and c[2] == a[3]) or (c[1] == b[2] and c[2] == b[3])) then
-				pts[#pts + 1] = { x = c[1], y = c[2], z = c[3], speed = sp, item = a[1] + 0.5 }
+				pts[#pts + 1] = { x = c[1], y = c[2], speed = sp, item = a[1] + 0.5, ca = c.ca, cx = c.cx, cz = c.cz }
 				last, lastPos = { 0, c[1], c[2] }, marks[ci]
 			end
 			if ci % 8 == 0 then pace() end
@@ -1917,7 +2027,7 @@ local function pulled(items, run, pace)
 				local vx, vy = b[2] - last[2], b[3] - last[3]
 				local den = vx * uy - vy * ux
 				local f = den ~= 0 and max(0, min(1, ((l[1] - last[2]) * vy - (l[2] - last[3]) * vx) / den)) or 0.5
-				pts[#pts + 1] = { x = l[1] + ux * f, y = l[2] + uy * f, z = l[3] + (r[3] - l[3]) * f, speed = sp, item = a[1] + 0.5 }
+				pts[#pts + 1] = { x = l[1] + ux * f, y = l[2] + uy * f, speed = sp, item = a[1] + 0.5 }
 			end
 			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = run, drop = true, item = b[1] }
 		else
@@ -1941,13 +2051,18 @@ local function straighten(W, chain, vias, pace)
 		local via = vias[idx]
 		local sp = W.speed(via)
 		if n[4] then
-			local aux, ax, ay, az, bx, by, bz = n[5]
+			local aux, ax, ay, bx, by = n[5]
+			local pa, pb
 			if type(aux) == "table" then
-				ax, ay, az, bx, by, bz = seamEnds(W.adtOf(aux.a), aux)
+				ax, ay, bx, by = seamSpan(W.adtOf(aux.a), aux.dir, aux.lo, aux.hi)
+				pa, pb = { ax, ay }, { bx, by }
 			else
 				local A = W.adtOf(floor(n[3]/65536))
 				local a, c = A.pv[aux], A.pv[aux%NVP==0 and aux-NVP+1 or aux+1]
-				ax, ay, az, bx, by, bz = wx(A, a), wy(A, a), A.vh[a] * CH, wx(A, c), wy(A, c), A.vh[c] * CH
+				ax, ay, bx, by = wx(A, a), wy(A, a), wx(A, c), wy(A, c)
+				-- (a portal's ends are vertices: a corner made of one keeps its cells, T.Sight's)
+				pa = { ax, ay, ca = A.key, cx = A.vx[a], cz = A.vz[a] }
+				pb = { bx, by, ca = A.key, cx = A.vx[c], cz = A.vz[c] }
 			end
 			local fr, to = via, vias[idx+1]
 			if fr ~= to then
@@ -1956,7 +2071,6 @@ local function straighten(W, chain, vias, pace)
 				local cfx, cfy = centroid(fa, fp)
 				local ctx, cty = centroid(ta, tp)
 				local dx, dy = ctx - cfx, cty - cfy
-				local pa, pb = { ax, ay, az }, { bx, by, bz }
 				local mx, my = (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2
 				local left, right = pa, pb
 				if dx * (pa[2] - my) - dy * (pa[1] - mx) <= 0 then left, right = pb, pa end
@@ -1970,21 +2084,11 @@ local function straighten(W, chain, vias, pace)
 			end
 		elseif idx < #chain then
 			-- Only the sampled midpoint has a verified landing.
-			local A, p, k = W.adtOf(floor(via / 65536)), via % 65536, n[5]
-			local e = (p - 1) * NVP
-			local a, c = A.pv[e + A.dj[k]], A.pv[e + A.dj[k] % A.pn[p] + 1]
-			local ex, ez, eh = A.vx[c] - A.vx[a], A.vz[c] - A.vz[a], A.vh[c] - A.vh[a]
-			local L2 = ex * ex + ez * ez
-			local t = ((A.tx[k] - A.vx[a]) * ex + (A.tz[k] - A.vz[a]) * ez) / L2
-			local takeoff = { A.x0 + A.tz[k]*CS, A.y0 + A.tx[k]*CS, (A.vh[a]+t*eh)*CH }
+			local A, k = W.adtOf(floor(via / 65536)), n[5]
+			local takeoff = { A.x0 + A.tz[k]*CS, A.y0 + A.tx[k]*CS }
 			local nx, ny = n[1], n[2]
-			local land, q = W.adtOf(floor(n[3]/65536)), n[3]%65536
-			local px,pz = (ny-land.y0)/CS, (nx-land.x0)/CS
-			local _, h = holds(land,q,px,pz)
-			if not h then h = select(4, nearestOn(land,q,px,pz)) end
-			local nz = h * CH
 			items[#items + 1] = { "P", takeoff, takeoff, sp, via, false, drop = true }
-			items[#items + 1] = { "F", nx, ny, nz, true, run, node = idx }
+			items[#items + 1] = { "F", nx, ny, nil, true, run, node = idx }
 		else
 			local gp = W.goals[via]
 			local nz = W.to.z
@@ -2060,7 +2164,7 @@ local function straighten(W, chain, vias, pace)
 end
 
 -- Packed standing components for a fixed travel place (d.places[id] = { x, y, z or false, comp, ... },
--- written offline by pack.py); verified against coordinates so stale or synthetic places fall back to standing().
+-- written offline by wc-nav pack); verified against coordinates so stale or synthetic places fall back to standing().
 local function packedComps(d, p)
 	if not (p and transit(p) and p.id and d and d.places) then return nil end
 	local e = d.places[p.id]
@@ -2258,161 +2362,168 @@ local function field(W)
 	return result
 end
 
-local function stepWalk(W, to, walk, J, boundOnly, limit)
-	if to.c ~= W.inst then walk.reason = "different maps" return end
-	local d = W.d
-	if not d then
-		d = T.WalkMaps(W.inst)
-		while d == true do J.pace() d = T.WalkMaps(W.inst) end
-		if not d then walk.reason = T.NO_WALK_MAP return end
-		W.d = d
-	end
-	if W.fromFail then walk.reason = W.fromFail return end
-	local pf, pt = W.fromComps or packedComps(d, W.from), packedComps(d, to)
-	if pf and pt then
-		if not next(pf) or not next(pt) then walk.reason = T.NO_FOOTING return end
-		if not connected(W, pf, pt, J) then walk.reason = "no way" return end
-	end
-	local inst, hold = W.inst, W.hold
-	local function get(key) return need(J, inst, d, key, hold, not W.drops and "mesh") end
-	W.get = get
-	local contact = contacts(J, inst, d, hold, true)
-	if not W.fromComps then
-		local out = {}
-		local m, why = standing(contact, W.from, out, transit(W.from))
-		if not m then
-			W.fromFail = why == "nowhere" and T.NO_FOOTING or why
-			walk.reason = W.fromFail
+-- A walk searched and straightened (T.Walk's header). With walk.crossings the search's chain of crossings and
+-- the polygons they lead on in are answered instead; given them (T.Split's), only that chain is straightened.
+local function stepWalk(W, to, walk, J, boundOnly, limit, chain, via)
+	if not chain then
+		if to.c ~= W.inst then walk.reason = "different maps" return end
+		local d = W.d
+		if not d then
+			d = T.WalkMaps(W.inst)
+			while d == true do J.pace() d = T.WalkMaps(W.inst) end
+			if not d then walk.reason = T.NO_WALK_MAP return end
+			W.d = d
+		end
+		if W.fromFail then walk.reason = W.fromFail return end
+		local pf, pt = W.fromComps or packedComps(d, W.from), packedComps(d, to)
+		if pf and pt then
+			if not next(pf) or not next(pt) then walk.reason = T.NO_FOOTING return end
+			if not connected(W, pf, pt, J) then walk.reason = "no way" return end
+		end
+		local inst, hold = W.inst, W.hold
+		local function get(key) return need(J, inst, d, key, hold, not W.drops and "mesh") end
+		W.get = get
+		local contact = contacts(J, inst, d, hold, true)
+		if not W.fromComps then
+			local out = {}
+			local m, why = standing(contact, W.from, out, transit(W.from), nil, nil, J.pace)
+			if not m then
+				W.fromFail = why == "nowhere" and T.NO_FOOTING or why
+				walk.reason = W.fromFail
+				return
+			end
+			local fromComps = {}
+			for i = 0, m - 1 do fromComps[hold[inst * 4096 + out[4 * i + 2]].pc[out[4 * i + 1]]] = true end
+			W.fromStands, W.fromComps = { m = m, out = out }, fromComps
+		end
+		local gout = {}
+		local gm, gwhy = standing(contact, to, gout, transit(to), nil, nil, J.pace)
+		if not gm then
+			walk.reason = gwhy == "nowhere" and T.NO_FOOTING or gwhy
 			return
 		end
-		local fromComps = {}
-		for i = 0, m - 1 do fromComps[hold[inst * 4096 + out[4 * i + 2]].pc[out[4 * i + 1]]] = true end
-		W.fromStands, W.fromComps = { m = m, out = out }, fromComps
-	end
-	local gout = {}
-	local gm, gwhy = standing(contact, to, gout, transit(to))
-	if not gm then
-		walk.reason = gwhy == "nowhere" and T.NO_FOOTING or gwhy
-		return
-	end
-	-- the goal's polygons: the point on each and the seconds from it to the goal (run, off the mesh)
-	local goals, want = {}, {}
-	for i = 0, gm - 1 do
-		local p, key, x, y = gout[4 * i + 1], gout[4 * i + 2], gout[4 * i + 3], gout[4 * i + 4]
-		local dx, dy = x - to.x, y - to.y
-		goals[key * 65536 + p] = { x, y, sqrt(dx * dx + dy * dy) * W.sr, hold[inst * 4096 + key].pw[p] and W.ss or W.sr }
-		want[hold[inst * 4096 + key].pc[p]] = true
-	end
-	-- the start's components lead to the goal's (the map's drops), or there is no way
-	if not connected(W, W.fromComps, want, J) then walk.reason = "no way" return end
-	W.to, W.gx, W.gy, W.goals = to, to.x, to.y, goals
-	if not W.drops then
-		W.filters = nil
-		-- Each region allows a straight chord all the way to the requested
-		-- coordinates, including any off-mesh leg. By the triangle inequality
-		-- the field to one goal bounds another in the same region after
-		-- subtracting their separation.
-		local region
-		for via in pairs(goals) do
-			local A = W.adtOf(floor(via/65536))
-			local id = A.key*65536+plane2(A.b,A.org,A.np,via%65536)
-			if region and region~=id then region=to break end
-			region=id
+		-- the goal's polygons: the point on each and the seconds from it to the goal (run, off the mesh)
+		local goals, want = {}, {}
+		for i = 0, gm - 1 do
+			local p, key, x, y = gout[4 * i + 1], gout[4 * i + 2], gout[4 * i + 3], gout[4 * i + 4]
+			local dx, dy = x - to.x, y - to.y
+			goals[key * 65536 + p] = { x, y, sqrt(dx * dx + dy * dy) * W.sr, hold[inst * 4096 + key].pw[p] and W.ss or W.sr }
+			want[hold[inst * 4096 + key].pc[p]] = true
 		end
-		local cached = W.fields[region]
-		if not cached then
-			cached = field(W)
-			if not cached then walk.reason = "unreadable" return end
-			W.fields[region] = cached
-		end
-		W.field = cached
-		local dx,dy = cached.x-W.gx,cached.y-W.gy
-		W.offset = sqrt(dx*dx+dy*dy)
-		walk.bound,walk.pending = W.field.advance(nil,boundOnly and limit)
-		if not walk.bound then walk.reason = "unreadable" return end
-		if walk.bound == huge then walk.reason = "no way" return end
-	end
-	if boundOnly then return end
-	W.best, W.meet, W.last = huge, nil, nil
-	W.checked = walk.bound or 0
-	local open = W.open
-	local function rekey()
-		if W.field then W.field.dirty = false end
-		for i = 1,open.n do
-			local v = open[i]
-			v[10] = v[6]+potential(W,v)
-			if i%128 == 0 then J.pace() end
-		end
-		for i = floor((open.n+2)*0.25),1,-1 do
-			sink(open,i,open[i])
-			if i%64 == 0 then J.pace() end
-		end
-	end
-	W.filters = {}
-	rekey()
-	local s = W.fromStands
-	for i = 0,s.m-1 do
-		local p,key,x,y = s.out[4*i+1],s.out[4*i+2],s.out[4*i+3],s.out[4*i+4]
-		local via = key*65536+p
-		local start = W.starts[i]
-		if not start then
-			local dx,dy = x-W.from.x,y-W.from.y
-			start = {x,y,via,nil,nil,sqrt(dx*dx+dy*dy)*W.sr}
-			W.starts[i] = start
-			if not expand(W,start,via,open) then walk.reason = "unreadable" return end
-		else finishAt(W,start,via,start[6]) end
-		J.pace()
-	end
-	for gk in pairs(goals) do
-		local tile = W.tiles[floor(gk/65536)]
-		local list = tile and tile[gk%65536] or NONE
-		for i = 1,#list do
-			local v = list[i]
-			if v[6] then finishAt(W,v,gk,v[6]) end
-		end
-		local landed = W.closedLandings[gk] or NONE
-		for i = 1,#landed do finishAt(W,landed[i],gk,landed[i][6]) end
-		J.pace()
-	end
-	while open.n > 0 do
-		local n = open[1]
-		if n[10] >= W.best then
-			-- Every cheaper route has a reverse entry below the incumbent
-			-- in each region it visits. Refresh affected priorities before
-			-- accepting a route.
-			if W.field and not W.field.advance(W.best) then walk.reason = "unreadable" return end
-			if W.field and W.field.dirty then rekey() else break end
-		else
-			local last = open[open.n]
-			open[open.n],open.n,n[9] = nil,open.n-1,0
-			if open.n > 0 then sink(open,1,last) end
-			local via = n[3]
-			if n[4] then
-				if via == n[8] then via = n[4] end
-			else
-				local landed = W.closedLandings[via]
-				if not landed then landed = {} W.closedLandings[via] = landed end
-				landed[#landed+1] = n
+		-- the start's components lead to the goal's (the map's drops), or there is no way
+		if not connected(W, W.fromComps, want, J) then walk.reason = "no way" return end
+		W.to, W.gx, W.gy, W.goals = to, to.x, to.y, goals
+		if not W.drops then
+			W.filters = nil
+			-- Each region allows a straight chord all the way to the requested
+			-- coordinates, including any off-mesh leg. By the triangle inequality
+			-- the field to one goal bounds another in the same region after
+			-- subtracting their separation.
+			local region
+			for via in pairs(goals) do
+				local A = W.adtOf(floor(via/65536))
+				local id = A.key*65536+plane2(A.b,A.org,A.np,via%65536)
+				if region and region~=id then region=to break end
+				region=id
 			end
-			walk.expanded = walk.expanded+1
-			if not expand(W,n,via,open) then walk.reason = "unreadable" return end
+			local cached = W.fields[region]
+			if not cached then
+				cached = field(W)
+				if not cached then walk.reason = "unreadable" return end
+				W.fields[region] = cached
+			end
+			W.field = cached
+			local dx,dy = cached.x-W.gx,cached.y-W.gy
+			W.offset = sqrt(dx*dx+dy*dy)
+			walk.bound,walk.pending = W.field.advance(nil,boundOnly and limit)
+			if not walk.bound then walk.reason = "unreadable" return end
+			if walk.bound == huge then walk.reason = "no way" return end
+		end
+		if boundOnly then return end
+		W.best, W.meet, W.last = huge, nil, nil
+		W.checked = walk.bound or 0
+		local open = W.open
+		local function rekey()
+			if W.field then W.field.dirty = false end
+			for i = 1,open.n do
+				local v = open[i]
+				v[10] = v[6]+potential(W,v)
+				if i%128 == 0 then J.pace() end
+			end
+			for i = floor((open.n+2)*0.25),1,-1 do
+				sink(open,i,open[i])
+				if i%64 == 0 then J.pace() end
+			end
+		end
+		W.filters = {}
+		rekey()
+		local s = W.fromStands
+		for i = 0,s.m-1 do
+			local p,key,x,y = s.out[4*i+1],s.out[4*i+2],s.out[4*i+3],s.out[4*i+4]
+			local via = key*65536+p
+			local start = W.starts[i]
+			if not start then
+				-- (from a body beside the mesh, the yards to its point on it run, as the goal's yards off it are)
+				local dx,dy = x-W.from.x,y-W.from.y
+				start = {x,y,via,nil,nil,sqrt(dx*dx+dy*dy)*W.sr}
+				W.starts[i] = start
+				if not expand(W,start,via,open) then walk.reason = "unreadable" return end
+			else finishAt(W,start,via,start[6]) end
 			J.pace()
 		end
+		for gk in pairs(goals) do
+			local tile = W.tiles[floor(gk/65536)]
+			local list = tile and tile[gk%65536] or NONE
+			for i = 1,#list do
+				local v = list[i]
+				if v[6] then finishAt(W,v,gk,v[6]) end
+			end
+			local landed = W.closedLandings[gk] or NONE
+			for i = 1,#landed do finishAt(W,landed[i],gk,landed[i][6]) end
+			J.pace()
+		end
+		while open.n > 0 do
+			local n = open[1]
+			if n[10] >= W.best then
+				-- Every cheaper route has a reverse entry below the incumbent
+				-- in each region it visits. Refresh affected priorities before
+				-- accepting a route.
+				if W.field and not W.field.advance(W.best) then walk.reason = "unreadable" return end
+				if W.field and W.field.dirty then rekey() else break end
+			else
+				local last = open[open.n]
+				open[open.n],open.n,n[9] = nil,open.n-1,0
+				if open.n > 0 then sink(open,1,last) end
+				local via = n[3]
+				if n[4] then
+					if via == n[8] then via = n[4] end
+				else
+					local landed = W.closedLandings[via]
+					if not landed then landed = {} W.closedLandings[via] = landed end
+					landed[#landed+1] = n
+				end
+				walk.expanded = walk.expanded+1
+				if not expand(W,n,via,open) then walk.reason = "unreadable" return end
+				J.pace()
+			end
+		end
+		if not W.meet then walk.reason = "no way" return end
+		walk.searched = W.best
+		local back,n = {},W.meet
+		while n do
+			back[#back+1] = n
+			n = n[7]
+			if #back%256 == 0 then J.pace() end
+		end
+		chain,via = {},{}
+		for j = #back,1,-1 do
+			local v = back[j]
+			chain[#chain+1],via[#chain+1] = v,v[8]
+		end
+		chain[#chain+1],via[#chain+1] = {},W.last
+		if walk.crossings then return chain, via end
 	end
-	if not W.meet then walk.reason = "no way" return end
-	walk.searched = W.best
-	local back,n = {},W.meet
-	while n do
-		back[#back+1] = n
-		n = n[7]
-		if #back%256 == 0 then J.pace() end
-	end
-	local chain,via = {},{}
-	for j = #back,1,-1 do
-		local v = back[j]
-		chain[#chain+1],via[#chain+1] = v,v[8]
-	end
-	chain[#chain+1],via[#chain+1] = {},W.last
+	local d, inst = W.d, W.inst
 	local pts, items = straighten(W, chain, via, J.pace)
 	local seconds, path = 0, {}
 	for i, p in ipairs(pts) do
@@ -2543,21 +2654,77 @@ function T.Walk(from, to, speeds)
 	return T.WalkFrom(from, speeds, nil, nil, {}).To(to)
 end
 
+-- The stretch every walk from one place to each of tos follows: one search's
+-- labels form a tree, so their ways share crossings up to the last one common
+-- to all, where they part. -> a job like T.Walk's, its walk ending at that
+-- crossing (nil path and reason "parted" when they part at the start).
+function T.Split(from, tos, speeds, drops, hold)
+	local walk = { expanded = 0, drops = 0 }
+	local W = frontier(from, speeds, nil, drops)
+	local J = job(function(J)
+		W.pace = J.pace
+		local first, k
+		for i, to in ipairs(tos) do
+			walk.crossings = true
+			local chain = stepWalk(W, to, walk, J)
+			walk.crossings = nil
+			if not chain then return end
+			if not first then first, k = chain, #chain - 1
+			else
+				local j = 0
+				while j < k and chain[j + 1] == first[j + 1] do j = j + 1 end
+				k = j
+			end
+		end
+		if k < 2 then walk.reason = "parted" return end
+		local e = first[k]
+		local via = {}
+		for j = 1, k do via[j] = first[j][8] end
+		local chain = { unpack(first, 1, k) }
+		-- (past a crossing the way goes on in the polygon on its far side)
+		chain[k + 1], via[k + 1] = {}, e[4] and (e[3] == e[8] and e[4] or e[3]) or e[3]
+		W.to, W.goals = { c = W.inst, x = e[1], y = e[2] }, {}
+		stepWalk(W, W.to, walk, J, nil, nil, chain, via)
+		if hold then
+			while not T.Hold(walk, hold) do J.pace() end
+		end
+	end)
+	function walk.Step(more, tracing)
+		if walk.done then return true end
+		local done = J.resume(more, tracing)
+		if done then
+			walk.done, J = true, nil
+			release(W.points)
+			release(W.polygons)
+		end
+		return done
+	end
+	return walk
+end
+
 -- The arrow on a walk's corridor ---------------------------------------------------------------------------------
--- T.Sight(c, at, x, y, tx, ty, res) -> whether the straight line from world point x, y on place at (T.Locate's) to tx,
+-- T.Sight(c, at, x, y, tx, ty, res, to) -> whether the straight line from world point x, y on place at (T.Locate's) to tx,
 -- ty lies on the mesh: polygon after polygon, each the one across the edge the line leaves the last by (an edge two
 -- share, or a seam's overlap holding the crossing), all ground or all water as at's is (one speed, so the line is the
 -- fastest between its ends); when clear, returns true, 1 and the final tile and polygon;
 -- when not, false and the fraction of the line before what stops it. Detour's
 -- dtNavMeshQuery::raycast: with res (a list, empty), the polygons the line crosses into it (keys ADT * 65536 +
 -- polygon, at's first), at most RES of them, as raycast's path. Only ADTs read already (a frame's read): one not read
--- is no sight. Nothing is made.
+-- is no sight. to: the place (its a, p) tx, ty was made on (T.Locate's nearest point, off the mesh): the line ends
+-- there by that identity once it reaches that polygon (convex: the rest of the line is in it), never by reading back
+-- in cells a point made in world yards. Nothing is made.
 local seen = {} -- the polygons of a run of crossings that made no way along the line (through a vertex several share)
--- (a point counts as on an edge's line within 1e-6 cells of it (ON2 its square): the rounding of world points carried through cells, far
--- under the mesh's own cell, so that a line along a wall, from a corner of it to the next, stays on the mesh)
-local ON2 = 1e-12
 local RES = 32 -- polygons a ray's path holds (Detour's optimizePathVisibility and optimizePathTopology: MAX_RES)
-function T.Sight(c, at, x, y, tx, ty, res)
+-- the cells in B's frame of world point x, y made as q: when q is a vertex of the mesh (q.ca, q.cx, q.cz: its ADT and
+-- cells there, a path corner's), its own cells, exact in every ADT; else x, y read back
+local function cellsOf(B, q, x, y)
+	if q and q.ca then return q.cx + (B.txi - q.ca % 64) * CELLS, q.cz + (B.ty - floor(q.ca / 64)) * CELLS end
+	return (y - B.y0) / CS, (x - B.x0) / CS
+end
+-- A line to a vertex (to with ca, cx, cz: a path corner) ends in the first polygon it reaches that has the vertex
+-- (convex: the rest of the line is in it), and a line from at, when at is a vertex, starts at its cells. A line through
+-- a vertex leaves by either edge at it (exactly on the line: orient's 0), the one with a polygon across.
+function T.Sight(c, at, x, y, tx, ty, res, to)
 	if at.c ~= c or at.dataset ~= T.Dataset(c) then return false, 0 end
 	local d = T.Maps[c]
 	local A = d and adt(c, d, at.a, nil, "mesh")
@@ -2565,27 +2732,31 @@ function T.Sight(c, at, x, y, tx, ty, res)
 	local p, t, run = at.p, 0, 0
 	if res then res[1] = at.a * 65536 + p end
 	local water = A.pw[p]
+	local from = at.ca and at.x == x and at.y == y and at or nil
+	local corner = to and to.ca and to or nil
 	while true do
-		local sx, sz = (y - A.y0) / CS, (x - A.x0) / CS
-		local fx, fz = (ty - A.y0) / CS, (tx - A.x0) / CS
-		local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
-		-- where the line leaves the polygon: of the edges whose outside its end is in, the crossing nearest its start
-		-- (each edge's side: at most 0 inside, Recast's winding); none: it ends inside
-		local out, jo = 1, nil
-		for j = 1, n do
-			local a, b = pv[e + j], pv[e + j % n + 1]
-			local ex, ez = vx[b] - vx[a], vz[b] - vz[a]
-			local ne = ex * (fz - vz[a]) - ez * (fx - vx[a])
-			if ne > 0 and ne * ne > ON2 * (ex * ex + ez * ez) then
-				local ns = ex * (sz - vz[a]) - ez * (sx - vx[a])
-				local f = ns < 0 and ns / (ns - ne) or 0
-				if f < out then out, jo = f, j end
+		if to and p == to.p and A.key == to.a then return true, 1, A.key, p end
+		local sx, sz = cellsOf(A, from, x, y)
+		local fx, fz = cellsOf(A, corner, tx, ty)
+		local e, pv, vx, vz = (p - 1) * NVP, A.pv, A.vx, A.vz
+		if corner then
+			for j = e + 1, e + A.pn[p] do
+				if vx[pv[j]] == fx and vz[pv[j]] == fz then return true, 1, A.key, p end
 			end
 		end
+		local jo,out = exitEdge(A,p,sx,sz,fx,fz)
 		if not jo then return true, 1, A.key, p end
 		local dx, dz = fx - sx, fz - sz
 		neighbours(A, p)
 		local B, q = A, A.nb[e + jo]
+		if not q and not A.seam[e + jo] then
+			local n = A.pn[p]
+			local a, b, k = pv[e + jo], pv[e + jo % n + 1], nil
+			if orient(sx, sz, fx, fz, vx[b], vz[b]) == 0 then k = jo % n + 1
+			elseif orient(sx, sz, fx, fz, vx[a], vz[a]) == 0 then k = (jo - 2) % n + 1 end
+			local u, w = k and pv[e + k], k and pv[e + k % n + 1]
+			if k and A.nb[e + k] and orient(vx[u], vz[u], vx[w], vz[w], fx, fz) > 0 then jo, q = k, A.nb[e + k] end
+		end
 		if not q then
 			local list = A.seam[e + jo]
 			for i = 1, list and #list or 0 do
@@ -2645,9 +2816,9 @@ end
 --     corners found again (Detour's crowd steers by the corners found before; the needle shows the corridor as it is).
 -- A stretch that ends at a drop's landing crosses the takeoff's piece of edge as a portal, so the needle aims over the
 -- edge at the landing wherever the line crosses the piece.
-local RADIUS = 0.3056 -- yards: the body's (tools/nav/bake.py's RADIUS, CreatureModelData's CollisionWidth / 2)
 local RANGE = 30 * RADIUS -- yards: pathOptimizationRange as Detour sets it (RecastDemo's Tool_Crowd.cpp: radius * 30)
 local ITER = 32 -- optimizePathTopology's MAX_ITER
+local MIN_TARGET_DIST = 0.01 -- yards: dtPathCorridor::findCorners' (DetourPathCorridor.cpp)
 local H_SCALE = 0.999 -- dtNavMeshQuery's: the search's estimate scaled under the true distance
 local function clear(t) for n = #t, 1, -1 do t[n] = nil end end
 
@@ -2723,6 +2894,17 @@ local function portalsOf(C)
 			if NB[5 * k + 1] == to then pa, pb = { NB[5 * k + 2], NB[5 * k + 3] }, { NB[5 * k + 4], NB[5 * k + 5] } break end
 		end
 		if not pa then return nil end
+		-- (an edge two polygons of an ADT share: its ends are vertices, a corner made of one keeps its cells)
+		if floor(to / 65536) == A.key then
+			local e, n = (p - 1) * NVP, A.pn[p]
+			for j = 1, n do
+				if A.nb[e + j] == to % 65536 then
+					local a, b = A.pv[e + j], A.pv[e + j % n + 1]
+					pa.ca, pa.cx, pa.cz, pb.ca, pb.cx, pb.cz = A.key, A.vx[a], A.vz[a], A.key, A.vx[b], A.vz[b]
+					break
+				end
+			end
+		end
 		local cfx, cfy = centroid(A, p)
 		local ctx, cty = centroid(B, q)
 		local dx, dy = ctx - cfx, cty - cfy
@@ -2812,7 +2994,7 @@ local function corners(C, x, y)
 		end
 		if px then
 			fx, fy, j = px, py, i
-			if i == #items or #C.front > 0 or not (px == x and py == y) then break end
+			if i == #items or #C.front > 0 or (px - x) ^ 2 + (py - y) ^ 2 > MIN_TARGET_DIST ^ 2 then break end
 			i0 = i + 1
 		end
 		i = i + 1
@@ -2822,7 +3004,11 @@ local function corners(C, x, y)
 	if not pre then return nil end
 	clear(CORNERS)
 	local _, pk = funnel(x, y, fx, fy, items, i0, j - 1, CORNERS, always, nil, pre, C.corner[j])
-	while CORNERS[1] and (CORNERS[1][1] - x) ^ 2 + (CORNERS[1][2] - y) ^ 2 <= MIN_TARGET2 do table.remove(CORNERS, 1) end
+	-- (findCorners prunes the corners too near the start: within MIN_TARGET_DIST. A corner reached is a vertex, and the
+	-- body there stands on it only as its world image reads back, not exactly)
+	while CORNERS[1] and (CORNERS[1][1] - x) ^ 2 + (CORNERS[1][2] - y) ^ 2 <= MIN_TARGET_DIST ^ 2 do
+		table.remove(CORNERS, 1)
+	end
 	return fx, fy, j, C.at[j], pk, i0
 end
 
@@ -2833,18 +3019,43 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 	local a,b = link.stops[1],link.stops[2]
 	local d,t = segDist2(x,y,a.x,a.y,b.x,b.y)
 	if d > link.halfWidth^2 then return false end
-	local function floorAt(t)
-		if not link.riseFrom then return a.z + (b.z-a.z)*t end
+	local rise = t
+	if link.riseFrom then
 		local length = sqrt((b.x-a.x)^2+(b.y-a.y)^2)
-		return a.z+(b.z-a.z)*max(0,t*length-link.riseFrom)/(length-link.riseFrom)
+		rise = max(0,t*length-link.riseFrom)/(length-link.riseFrom)
 	end
-	if z then return compatible(floorAt(t)/CH,z,ze) end
-	if crossing then return true end
+	local floorZ = a.z+(b.z-a.z)*rise
+	if z then return abs(floorZ - z) <= CLIMB * CH + (ze or 0),floorZ,t end
+	if crossing then return true,floorZ,t end
 	if not at or not at.a or not at.p or at.c ~= a.c or at.dataset ~= T.Dataset(a.c) then return false end
 	local A, p = polyAt(at.c, at.a*65536+at.p)
-	if not A then return false end
-	local inside,h = holds(A,p,(at.y-A.y0)/CS,(at.x-A.x0)/CS)
-	return inside and compatible(h,floorAt(t))
+	if not A or not A.db then return false end
+	local n = floorOf(A, (at.y - A.y0) / CS, (at.x - A.x0) / CS, floorZ, locCand, locFL)
+	for i = 1, n or 0 do if locCand[i] == p then return true,floorZ,t end end
+	return false,floorZ,t
+end
+
+-- A clear ray establishes the exact polygon at a shared vertex. Between
+-- sparse observations, follow connected portals around any intervening bend.
+function T.Advance(start,x,y)
+	local c = start.c
+	if start.dataset ~= T.Dataset(c) then return end
+	local open,_,a,p = T.Sight(c,start,start.x,start.y,x,y)
+	if not open then
+		local from = start.a*65536+start.p
+		local n = moveAlong(c,from,start.x,start.y,x,y)
+		if not n then return end
+		a,p = floor(VIS[n]/65536),VIS[n]%65536
+	end
+	return {c=c,dataset=start.dataset,a=a,p=p,x=x,y=y}
+end
+
+-- A cached walk can serve several plans. Each follower owns its moving front.
+function T.Follow(walk)
+	local C = walk.corridor
+	return {path=walk.path,endpoint=walk.endpoint,startpoint=walk.startpoint,drops=walk.drops,
+		corridor={cells=C.cells,items=C.items,at=C.at,cum=C.cum,corner=C.corner,inst=C.inst,
+			run=C.run,swim=C.swim,adts=C.adts}}
 end
 
 function T.Steer(walk, at, x, y)
@@ -2865,9 +3076,10 @@ function T.Steer(walk, at, x, y)
 		C.gx, C.gy = path[#path].x, path[#path].y
 	end
 	-- movePosition; over the corridor's next drop (moveOverOffmeshConnection) when the player stands on its landing's
-	-- polygon, or the move finds no way to them but one from that landing does. For brief off-mesh projections (at.off),
-	-- move along the mesh to the projected point (at.x, at.y) while funneling from the player's true (x, y) for smooth rejoin.
-	local sx, sy = at.off and at.x or x, at.off and at.y or y
+	-- polygon, or the move finds no way to them but one from that landing does. The corridor moves to the place's own
+	-- point on the mesh (at.x, at.y: the player's, or its point nearest when they stand within REACH of the mesh), never
+	-- to yards read back.
+	local sx, sy = at.x or x, at.y or y
 	local key = at.a * 65536 + at.p
 	local c
 	for _, l in ipairs(C.landings) do if l > C.ci then c = l break end end
@@ -2876,28 +3088,20 @@ function T.Steer(walk, at, x, y)
 	else
 		local fromKey = C.front[1] or cells[C.ci][1]
 		local n = moveAlong(C.inst, fromKey, C.x, C.y, sx, sy, key)
-		if not n then
-			local step = sqrt((sx - C.x) ^ 2 + (sy - C.y) ^ 2)
-			n = moveAlong(C.inst, fromKey, C.x, C.y, sx, sy, key, max(2.0, step * 0.5))
-		end
 		if not n and c then
 			local it = C.items[cells[c][2]]
 			n = moveAlong(C.inst, cells[c][1], it[2], it[3], sx, sy, key)
-			if not n then
-				local step = sqrt((sx - it[2]) ^ 2 + (sy - it[3]) ^ 2)
-				n = moveAlong(C.inst, cells[c][1], it[2], it[3], sx, sy, key, max(2.0, step * 0.5))
-			end
 			if n then C.front, C.ci, C.pre = {}, c, nil end
 		end
 		if n then
 			if mergeMoved(C, VIS, n) then C.left = (C.left or 0) + 1 topology(C, sx, sy) end
 		else
-			-- Jump/hop onto a corridor polygon or adjacent polygon within 15 yd without skipping a drop
+			-- Jumped or hopped onto a polygon of the corridor ahead without skipping a drop: rejoined there
 			local fp = placeOf(C, key)
 			local maxFp = c and (#C.front + c - C.ci) or nil
-			if fp and (not maxFp or fp <= maxFp) and (sx - C.x) ^ 2 + (sy - C.y) ^ 2 <= 225 then
+			if fp and (not maxFp or fp <= maxFp) then
 				rejoin(C, fp, {})
-			elseif (sx - C.x) ^ 2 + (sy - C.y) ^ 2 <= 225 then
+			else
 				-- Bounded A* reconnect from player's polygon to nearest corridor polygon ahead
 				local endKey, gx, gy = cells[#cells][1], C.gx, C.gy
 				local rn = 1
@@ -2986,8 +3190,6 @@ function T.Steer(walk, at, x, y)
 					end
 					return nil
 				end
-			else
-				return nil
 			end
 		end
 	end
@@ -3003,6 +3205,8 @@ function T.Steer(walk, at, x, y)
 		local c = CORNERS[1]
 		nx, ny = c and c[1] or fx, c and c[2] or fy
 	end
+	-- (Detour's dtPathCorridor::optimizePathVisibility, DetourPathCorridor.cpp: not within 0.01 of the corner; the
+	-- shortcut taken when the ray crossed more than one polygon and went more than 0.99 of its way)
 	local dist = sqrt((nx - sx) ^ 2 + (ny - sy) ^ 2)
 	if dist >= 0.01 then
 		local s = RANGE / dist
@@ -3062,13 +3266,16 @@ function T.Steer(walk, at, x, y)
 	return c and c[1] or fx, c and c[2] or fy, yards, swum, k, pk or (c and k - 1 or k), CORNERS
 end
 
--- the reader's own, for tools/test_walkmaps.py: an ADT read (adt(inst, d, key, hold)), a polygon's neighbours and
+-- the reader's own, for crates/wc-nav/tests/walkmaps.rs: an ADT read (adt(inst, d, key, hold)), a polygon's neighbours and
 -- its drops worked out
-T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
+T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf, heightAt = heightAt, holds = holds }
 
--- Prefer contacts accessible without dropping. A start or jump can also
--- put the player on a component outside the fixed travel network.
-local function pinContact(places, src, surface, d, A, cand, pin)
+-- The floors under a destination's point that the start reaches without a drop (a start or a jump can also put the
+-- player on a component outside the fixed travel network): of A's polygons holding the point, those of a reachable
+-- component -> them, how many floors they are. A floor is a storey (the bake's, each polygon's: crates/wc-nav's
+-- mesh::storeys): no two polygons of a storey stand over each other, so over a point each storey is one floor, and the
+-- decks (T.Approach) are counted by the same key.
+local function pinFloors(places, src, surface, d, A, pin, pace)
 	local extra = {}
 	if places[1].c == pin.c then for c in pairs(src) do extra[c] = true end end
 	for i = 3, #places do
@@ -3078,16 +3285,26 @@ local function pinContact(places, src, surface, d, A, cand, pin)
 			for c in pairs(set) do extra[c] = true end
 		end
 	end
-	local floors, level, stacked = {}
-	for _,p in ipairs(cand) do
-		local c = A.pc[p]
-		if extra[c] or byte(d.fixed, c + 1) == 2 then
-			local _, h = holds(A, p, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS)
-			if floors[1] and (level ~= h or A.pc[floors[1]] ~= c) then stacked = true end
-			floors[#floors+1],level = p,h
+	local px, pz = (pin.y - A.y0) / CS, (pin.x - A.x0) / CS
+	local held = {}
+	local m = holdingAt(A, px, pz, held, {}, pace)
+	local floors, seen, n = {}, {}, 0
+	for i = 1, m do
+		local p = held[i]
+		if extra[A.pc[p]] or byte(d.fixed, A.pc[p] + 1) == 2 then
+			floors[#floors + 1] = p
+			if not seen[A.ps[p]] then seen[A.ps[p]], n = true, n + 1 end
 		end
 	end
-	return floors,stacked
+	return floors, n
+end
+-- a deck of a destination: the point on polygon p of A, its height there (yards); nil where p has none (Recast could
+-- not triangulate it)
+local function deck(point, A, p)
+	local h = heightAt(A, p, (point.y - A.y0) / CS, (point.x - A.x0) / CS)
+	return h and {c=point.c,x=point.x,y=point.y,a=A.key,p=p,dataset=T.Dataset(point.c),radius=point.radius,
+		visit=point.visit,h=h*CH,
+		key=point.key .. "/deck/" .. A.key .. "/" .. p}
 end
 
 -- Resolve the exact endpoint before pricing walks. Only an unconstrained pin
@@ -3168,17 +3385,31 @@ local function approachContact(J, d, hold, pin)
 	if (pin.x-w.x)^2 + (pin.y-w.y)^2 > w.span^2 then return false end
 	local get = contacts(J, c, d, hold)
 	local src, dest = {}, {}
-	if standing(get, pin, src, false) ~= 1 then return false end
+	if standing(get, pin, src, false, nil, nil, J.pace) ~= 1 then return false end
 	if w.node then
 		local node = T.Data.nodes[w.node]
 		if not node or node.c ~= c or node.x ~= pin.x or node.y ~= pin.y or node.z ~= pin.z then return false end
 	end
 	-- A footstep at the window itself already fixes its unique surface.
 	if pin.x == w.x and pin.y == w.y then return pin end
-	local n, why, tile, candidates = standing(get, {x=w.x, y=w.y, z=pin.z, ze=pin.ze+w.span}, dest, false)
-	if n ~= 1 and why ~= "floors" then return false end
+	-- The window's floors the interaction reached from the pin: those at most the span from its height by T.Locate's
+	-- distance (the height between less a climb). One is the window's; several are "floors".
+	local tile = get((T.TileAt(w.x, w.y)))
+	if type(tile) ~= "table" then return false end
+	local px, pz = (w.y - tile.y0) / CS, (w.x - tile.x0) / CS
+	local fl = {}
+	local m = holdingAt(tile, px, pz, dest, fl, J.pace)
+	local candidates, reached, n = {}, {}, 0
+	for i = 1, m do
+		local h = heightAt(tile, dest[i], px, pz)
+		if h and abs(h * CH - pin.z) - CLIMB * CH <= w.span then
+			candidates[#candidates + 1] = dest[i]
+			if not reached[fl[i]] then n, reached[fl[i]] = n + 1, true end
+		end
+	end
+	if n == 0 then return false end
 	-- At a tile corner the ray can also cross either of the other two tiles.
-	if src[2] ~= (tile and tile.key or dest[2]) then
+	if src[2] ~= tile.key then
 		get(T.TileAt(pin.x, w.y))
 		get(T.TileAt(w.x, pin.y))
 	end
@@ -3189,11 +3420,13 @@ local function approachContact(J, d, hold, pin)
 		return
 	end
 	if n == 1 and clear then
-		if a == dest[2] and p == dest[1] then return pin end
+		if a == tile.key then
+			for _, q in ipairs(candidates) do if q == p then return pin end end
+		end
 		return
 	end
-	if n == 1 then tile, candidates = get(dest[2]), {dest[1]} end
 	if clear and a ~= tile.key then return end
+	if n == 1 then candidates = {candidates[1]} end
 	local floor = localFloor(J, get, pin, at, tile, candidates, clear and p)
 	if not floor then return end
 	if clear then
@@ -3216,7 +3449,7 @@ function T.Approach(places, flights, memo, policy)
 			local packed = packedComps(d, p)
 			if packed then return packed, d end
 			local out = {}
-			local m, why, tile, candidates = standing(contacts(J, p.c, d, hold, true), p, out, transit(p))
+			local m, why, tile, candidates = standing(contacts(J, p.c, d, hold, true), p, out, transit(p), nil, nil, J.pace)
 			local set = {}
 			for i = 0, (m or 0) - 1 do
 				local A = hold[p.c * 4096 + out[4 * i + 2]]
@@ -3242,45 +3475,67 @@ function T.Approach(places, flights, memo, policy)
 				target, d, issue = surface(pin)
 			end
 		end
-		-- A map location can guide to any viable floor. A world contact
-		-- or an interaction must identify a surface without route costs.
+		-- An anonymous XY pin has no required deck: over several floors it is any of them. Any other place does: travel
+		-- time cannot tell the shop from its roof, so the decks it may be on are a set, never priced apart (T.Plan's
+		-- decks): from all its visits (its claim's reported positions) where its own point does not settle it, each
+		-- visit's floor where one floor holds it and every reachable floor under it where several do; where no visit
+		-- gives one, its own point's floors. A deck is a storey (pinFloors), and its places are every point naming it,
+		-- each kept: T.Plan's way to a deck is the fastest to any of them.
 		local mapPin = (pin.visits or pin.locationKind) and not (pin.z or pin.a or pin.interaction or pin.window)
-		local function resolve(point)
-			if issue ~= "floors" or point.z or point.interaction or point.a then return point end
-			local floors,stacked = pinContact(places, src, surface, d, tile, candidates, point)
+		local stacked
+		if issue == "floors" and not (pin.z or pin.interaction or pin.a) then
+			local floors, n = pinFloors(places, src, surface, d, tile, pin, J.pace)
 			if not floors[1] then
-				if mapPin then issue="nowhere" end
-				return point
+				if mapPin then issue = "nowhere" end
+			elseif n == 1 or pin.locationKind == "pin" and not pin.visits then
+				for _, p in ipairs(floors) do target[tile.pc[p]] = true end
+				issue = nil
+				pin = {c=pin.c,x=pin.x,y=pin.y,visit=pin.visit,visits=pin.visits,radius=pin.radius,
+					a=tile.key,p=floors[1],floors=n > 1 and floors,dataset=T.Dataset(pin.c),
+					key=pin.key .. "/" .. tile.key .. "/" .. table.concat(floors,",")}
+			else
+				stacked = true
 			end
-			if stacked and not mapPin then return point end
-			for _,p in ipairs(floors) do target[tile.pc[p]]=true end
-			issue=nil
-			return {c=point.c,x=point.x,y=point.y,visit=point.visit,visits=point.visits,radius=point.radius,
-				a=tile.key,p=floors[1],floors=stacked and floors,dataset=T.Dataset(point.c),
-				key=point.key .. "/" .. tile.key .. "/" .. table.concat(floors,",")}
 		end
-		pin = resolve(pin)
-		-- A single-floor visit is better evidence than an ambiguous
-		-- centre. If all reports are stacked, price the centre's floors.
-		local visits
-		if mapPin and (issue == "nowhere" or pin.floors) and pin.visits then
-			local found,prior,original={},target,issue
-			for _, v in ipairs(pin.visits) do
-				if v.c == pin.c and (v.x-pin.x)^2+(v.y-pin.y)^2 <= v.span^2 then
-					local q = {c=v.c,x=v.x,y=v.y,visit=true,
-						key=pin.key .. ("/visit/%.17g/%.17g"):format(v.x,v.y)}
-					target, d, issue, tile, candidates = surface(q)
-					q = resolve(q)
-					if issue=="unreadable" then return nil,"destination walking map unreadable" end
-					if not issue and not (pin.floors and q.floors) then
-						for comp in pairs(target) do
-							if not found[comp] or q.key<found[comp].key then found[comp]=q end
-						end
-					end
+		if stacked or mapPin and issue == "nowhere" then
+			local decks, at = {}, {}
+			local function add(q, A, p)
+				if not q then return end
+				local i = at[A.ps[p]]
+				if not i then
+					i = #decks + 1
+					decks[i], at[A.ps[p]] = {}, i
+				end
+				decks[i][#decks[i] + 1] = q
+			end
+			-- every deck point may be on, into the set; nil when the map would not read
+			local function decksOf(point)
+				local out = {}
+				local m, why, A = standing(contacts(J, point.c, d, hold, true), point, out, false, nil, nil, J.pace)
+				if m then
+					A = hold[point.c * 4096 + out[2]]
+					add(deck(point, A, out[1]), A, out[1])
+				elseif why == "floors" then
+					for _, p in ipairs((pinFloors(places, src, surface, d, A, point, J.pace))) do add(deck(point, A, p), A, p) end
+				elseif why == "unreadable" then
+					return nil
+				end
+				return true
+			end
+			for _, v in ipairs(mapPin and pin.visits or NONE) do
+				if v.c == pin.c and (v.x-pin.x)^2+(v.y-pin.y)^2 <= v.span^2
+					and not decksOf({c=v.c,x=v.x,y=v.y,visit=true,key=pin.key .. ("/visit/%.17g/%.17g"):format(v.x,v.y)}) then
+					return nil, "destination walking map unreadable"
 				end
 			end
-			if next(found) then target,visits,issue=found,found,nil
-			else issue,target=original,prior end
+			if not decks[1] and stacked and not decksOf(pin) then return nil, "destination walking map unreadable" end
+			if decks[1] then
+				-- lowest first: each deck's places by height, the decks by their lowest place's
+				local function lower(a, b) return a.h < b.h or a.h == b.h and a.key < b.key end
+				for _, places in ipairs(decks) do table.sort(places, lower) end
+				table.sort(decks, function(a, b) return lower(a[1], b[1]) end)
+				return nil, decks[2] and T.UNKNOWN_FLOOR, decks
+			end
 		end
 		if issue == "floors" then return nil, T.UNKNOWN_FLOOR end
 		if issue == "unreadable" then return nil, "destination walking map unreadable" end
@@ -3289,14 +3544,7 @@ function T.Approach(places, flights, memo, policy)
 		local function touches(a, b)
 			for c in pairs(a) do if b[c] then return true end end
 		end
-		local function arrival(set)
-			if not visits then return touches(target,set) and pin end
-			local best
-			for comp,q in pairs(visits) do
-				if set[comp] and (not best or q.key<best.key) then best=q end
-			end
-			return best
-		end
+		local function arrival(set) return touches(target,set) and pin end
 		-- Exact portal components are also the level itinerary's walk edges.
 		if policy=="level" then
 			local sets = {src,target}
@@ -3328,7 +3576,7 @@ function T.Approach(places, flights, memo, policy)
 				for tx = ptx - ring, ptx + ring do
 					for ty = pty - ring, pty + ring do
 						if (abs(tx - ptx) == ring or abs(ty - pty) == ring) and tx >= 0 and tx <= 63 and ty >= 0 and ty <= 63
-							and byte(d.partOf, ty * 64 + tx + 1) > 0 then
+							and partAt(d, ty * 64 + tx) > 0 then
 							local ax0, ay0 = (31 - ty) * TILE, (31 - tx) * TILE
 							local adx = ax0 > pin.x and ax0 - pin.x or (pin.x > ax0 + TILE and pin.x - ax0 - TILE or 0)
 							local ady = ay0 > pin.y and ay0 - pin.y or (pin.y > ay0 + TILE and pin.y - ay0 - TILE or 0)
@@ -3339,14 +3587,14 @@ function T.Approach(places, flights, memo, policy)
 								for p = 1, A.np do
 									local c = A.pc[p]
 									if not allowed or allowed[c] then
-										local sx, sz, dd, h = nearestOn(A, p, px, pz)
+										local sx, sz, dd = nearestOn(A, p, px, pz)
 										dd = dd * CS
 										if not best or dd*dd < best then best,found = dd*dd,{} end
 										if dd*dd == best then
 											local old = found[c]
 											if not old or A.key < old.a or A.key == old.a and p < old.p then
 												local x,y = A.x0+sz*CS,A.y0+sx*CS
-												found[c] = {c=pin.c,x=x,y=y,z=h*CH,a=A.key,p=p,dataset=T.Dataset(pin.c),
+												found[c] = {c=pin.c,x=x,y=y,z=heightAt(A,p,sx,sz) and heightAt(A,p,sx,sz)*CH,a=A.key,p=p,dataset=T.Dataset(pin.c),
 													boundary=true,key=("s%d/%d/%d/%.17g/%.17g"):format(pin.c,A.key,p,x,y)}
 											end
 										end

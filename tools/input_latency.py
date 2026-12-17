@@ -212,13 +212,50 @@ end
 class Sim:
     """One fresh simulator for one scenario: the probe in before anything boots."""
 
-    def __init__(self, addons, saves=(), counting=True):
-        self.s = Session(addons)
-        self.s.call("probe", per_ms=INSTR_PER_MS if counting else False)
-        self.rich = not saves
-        self.s.call("boot", rich=self.rich, saves=[str(p) for p in saves])
-        self.s.script(HELPERS, name="@input_latency_helpers")
+    def __init__(self, addons, saves=(), counting=True, extra=(), build=None):
+        self.s = Session(addons, extra=extra)
+        try:
+            self.s.call("probe", per_ms=INSTR_PER_MS if counting else False)
+            self.rich = not saves
+            boot = {"rich": self.rich, "saves": [str(p) for p in saves]}
+            if build is not None:
+                boot["build"] = build
+            self.s.call("boot", **boot)
+            if extra:
+                self._verify_archive()
+            self.s.script(HELPERS, name="@input_latency_helpers")
+        except Exception:
+            self.s.close()
+            raise
         self.height = 800
+
+    def _verify_archive(self):
+        info = self.s.script("""
+            if not C_AddOns.DoesAddOnExist("Harvest_Archive") then return nil end
+            local db = _G.HarvestArchiveDB
+            return {
+                loaded = C_AddOns.IsAddOnLoaded("Harvest_Archive"),
+                present = type(db) == "table",
+                build = type(db) == "table" and db.build or nil,
+                format = type(db) == "table" and db.format or nil,
+                expected_build = select(2, GetBuildInfo()),
+                expected_format = HarvestChecklist and HarvestChecklist.Checkpoint and HarvestChecklist.Checkpoint.FORMAT or nil,
+            }
+        """)
+        if info is None:
+            return
+        if not info["loaded"] or not info["present"]:
+            raise ValueError("installed Harvest_Archive did not load HarvestArchiveDB; rebuild with tools/harvest_archive.py")
+        if info["build"] != info["expected_build"]:
+            raise ValueError(
+                "installed Harvest_Archive build %r does not match client build %r; rebuild with tools/harvest_archive.py"
+                % (info["build"], info["expected_build"])
+            )
+        if info["expected_format"] is not None and info["format"] != info["expected_format"]:
+            raise ValueError(
+                "installed Harvest_Archive format %r does not match expected format %r; rebuild with tools/harvest_archive.py"
+                % (info["format"], info["expected_format"])
+            )
 
     def close(self):
         self.s.close()
@@ -321,14 +358,29 @@ def summarise(out):
     }
 
 
-def scenario(sid, addons, saves=(), counting=True, profile=False, alloc=False):
+def scenario(sid, addons, saves=(), counting=True, profile=False, extra=(), build=None, alloc=False):
     """Cold then warm for one scenario, each a summary; with profile, the warm input's functions;
     with alloc, every allocation site of both runs."""
-    sim = Sim(addons, saves, counting)
+    sim = Sim(addons, saves, counting, extra=extra, build=build)
     try:
         return sim.replay(*SCENARIOS[sid], profile=profile, alloc=alloc)
     finally:
         sim.close()
+
+
+def installed_archive():
+    """This PC's installed Harvest_Archive addon folder and active Forever client version (read only)."""
+    import game
+    addons_dir = game.addons()
+    if not addons_dir:
+        game.need()
+    archive = Path(addons_dir) / "Harvest_Archive"
+    if not (archive / "Harvest_Archive.toc").is_file():
+        sys.exit(f"installed Harvest_Archive not found at {archive}; rebuild with tools/harvest_archive.py")
+    build = game.db2_build()
+    if not build:
+        sys.exit("no active Forever client in the configured installation")
+    return archive, build
 
 
 def copy_saves(addons):
@@ -388,20 +440,22 @@ def main(argv, addons):
     unknown = set(ids) - SCENARIOS.keys()
     if unknown:
         parser.error("unknown scenario %s; known: %s" % (sorted(unknown), " ".join(SCENARIOS)))
-    saves = ()
+    saves, extra, build = (), (), None
     if args.saves:
+        archive, build = installed_archive()
+        extra = (archive,)
         folder, saves = copy_saves(addons)
     try:
         if args.time:
             for sid in ids:
-                ms = [scenario(sid, addons, saves, counting=False)["warm"]["ms"] for _ in range(5)]
+                ms = [scenario(sid, addons, saves, counting=False, extra=extra, build=build)["warm"]["ms"] for _ in range(5)]
                 print("%-32s warm press %.2f ms median of 5 (%.2f..%.2f)" % (sid, statistics.median(ms), min(ms), max(ms)))
             return
         print(HEAD)
         failed = []
         for sid in ids:
             try:
-                r = scenario(sid, addons, saves, profile=args.profile, alloc=args.alloc)
+                r = scenario(sid, addons, saves, profile=args.profile, extra=extra, build=build, alloc=args.alloc)
             except RuntimeError as e:
                 failed.append(sid)
                 print("%-32s failed: %s" % (sid, str(e).splitlines()[0][:300]), flush=True)
@@ -413,6 +467,8 @@ def main(argv, addons):
                 show_alloc(sid, r["alloc"], r)
         if failed:
             sys.exit("%d inputs failed: %s" % (len(failed), " ".join(failed)))
+    except ValueError as e:
+        sys.exit(str(e))
     finally:
         if saves:
             shutil.rmtree(folder, ignore_errors=True)

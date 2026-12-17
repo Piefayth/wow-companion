@@ -320,6 +320,62 @@ def test_a_planted_slowdown_fails_the_gate(addon):
     assert any("cold press" in v for v in verdicts(sid, "cold", slowed, clean))
 
 
+def test_extra_archive_build_check(addon):
+    from unittest.mock import patch
+    import game
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        archive = root / "Harvest_Archive"
+        archive.mkdir()
+        (archive / "Harvest_Archive.toc").write_text(
+            "## Interface: 16001\n## Group: WowCompanion\nArchive.lua\n",
+            encoding="utf-8",
+        )
+        (archive / "Archive.lua").write_text(
+            'HarvestArchiveDB = { format = 20, build = "71427" }\n',
+            encoding="utf-8",
+        )
+        sim = il.Sim(addon, extra=(archive,), build="1.60.1.71427")
+        try:
+            got = sim.s.script("local v, b = GetBuildInfo() return { v, b, HarvestArchiveDB.build }")
+            assert got == ["1.60.1", "71427", "71427"], got
+            assert not (native.ROOT / "addon" / "Harvest_Archive").exists()
+        finally:
+            sim.close()
+
+        try:
+            il.Sim(addon, extra=(archive,), build="1.60.1.99999")
+            raise AssertionError("expected build mismatch failure")
+        except ValueError as e:
+            msg = str(e)
+            assert "71427" in msg and "99999" in msg, msg
+
+        (archive / "Archive.lua").write_text(
+            'HarvestArchiveDB = { format = 19, build = "71427" }\n',
+            encoding="utf-8",
+        )
+        try:
+            il.Sim(addon, extra=(archive,), build="1.60.1.71427")
+            raise AssertionError("expected format mismatch failure")
+        except ValueError as e:
+            msg = str(e)
+            assert "19" in msg and "20" in msg, msg
+
+        empty_addons = root / "EmptyAddOns"
+        empty_addons.mkdir()
+        with patch.object(game, "addons", return_value=str(empty_addons)):
+            try:
+                il.installed_archive()
+                raise AssertionError("expected missing archive exit")
+            except SystemExit as e:
+                assert "Harvest_Archive" in str(e), e
+
+        with patch.object(game, "addons", return_value=str(root)), \
+             patch.object(game, "db2_build", return_value="1.60.1.71427"):
+            assert il.installed_archive() == (archive, "1.60.1.71427")
+
+
 # Matched hooks from the gate review. Install after setup so OnUpdate 1 belongs
 # to the input. The coroutine has already yielded once before counting starts.
 PLANT = """
@@ -448,6 +504,7 @@ if __name__ == "__main__":
     test_fixed_intervals()
     test_screen_review()
     addon = work_budget.extract(work_budget.working_tree())
+    test_extra_archive_build_check(addon)
     test_phase_clocks_and_random_stream(addon)
     test_checkout_paths(addon)
     test_a_planted_slowdown_fails_the_gate(addon)
