@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import os
 import stat
 import subprocess
@@ -47,8 +48,7 @@ WORK_TRACE = counts
 return function()
     local i = getinfo(2, "Sl")
     if i then
-        local src = i.source
-        local k = src .. ":" .. (i.currentline or 0)
+        local k = i.source .. "|" .. i.linedefined .. "|" .. (i.currentline or 0)
         counts[k] = (counts[k] or 0) + 1
     end
 end
@@ -261,6 +261,36 @@ def lupa_inputs():
     yield from (p for p in working_files() if p.suffix == ".lua")
 
 
+def _by_text(counts, addon):
+    """Instructions keyed by the text of their function's first line and their own, so a line that
+    moved between the trees lines up: 'file: function line | line' (a line whose text its function
+    holds twice is told by its place among them)."""
+    files: dict[str, list[str] | None] = {}
+
+    def lines(source):
+        if source not in files:
+            name = source.lstrip("@").replace("\\", "/")
+            found = [p for p in Path(addon).rglob(Path(name).name) if p.as_posix().endswith(name)]
+            files[source] = found[0].read_text(encoding="utf-8", errors="replace").splitlines() if len(found) == 1 else None
+        return files[source]
+
+    out: dict[str, int] = {}
+    for key, n in counts.items():
+        source, defined, line = key.rsplit("|", 2)
+        text = lines(source)
+        defined, line = int(defined), int(line)
+        if text and 0 < defined <= len(text) and 0 < line <= len(text):
+            # a function by its name: its parameters may change between the trees
+            head, body = re.sub(r"\(.*", "(", text[defined - 1].strip()), text[line - 1].strip()
+            if text[defined - 1:].count(text[line - 1]) > 1:
+                body += f"  (#{text[defined - 1:line].count(text[line - 1])} in its function)"
+            k = f"{source.lstrip('@')}: {head} | {body}"
+        else:
+            k = key
+        out[k] = out.get(k, 0) + n
+    return out
+
+
 def _trace_of(measure, addon):
     """The measurement's result and its runtimes' instructions by line."""
     global _traced
@@ -273,15 +303,15 @@ def _trace_of(measure, addon):
                 counts[k] = counts.get(k, 0) + int(v)
     finally:
         _traced = None
-    return result, counts
+    return result, _by_text(counts, addon)
 
 
-def show_trace(name, head, base, top=40):
+def show_trace(name, head, base, top=60):
     diff = {k: head.get(k, 0) - base.get(k, 0) for k in set(head) | set(base)}
     print(f"{name}: instructions by line, head - base (total {sum(diff.values()):+d})")
     for k, d in sorted(diff.items(), key=lambda kv: -abs(kv[1]))[:top]:
         if d:
-            print(f"  {d:+10d}  {base.get(k, 0):10d} -> {head.get(k, 0):10d}  {k}")
+            print(f"  {d:+8d}  {base.get(k, 0):8d} -> {head.get(k, 0):8d}  {k}")
 
 
 def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_inputs):
