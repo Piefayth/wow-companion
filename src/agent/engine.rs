@@ -221,12 +221,10 @@ fn read_stream(
     let (spoken, thread, context) = match end(reader, ending)? {
         Ended::Answered { answer, thread, context } => {
             let spoken = super::spoken(&answer)?;
-            // the answer's panel is its turn's last write; an invalid one is
-            // reported (spoken's panel_issues) and leaves the panel as it was
             if let Some((store, source)) = panel
-                && let Some(page) = final_panel(&answer)
-                && let Err(err) = store.replace(source, page) {
-                eprintln!("the answer's panel was not kept: {err}");
+                && let Some(page) = final_panel(&answer) {
+                store.replace(source, page).map_err(|err|
+                    io::Error::new(err.kind(), format!("the answer's panel was not kept: {err}")))?;
             }
             (spoken, thread, context)
         }
@@ -453,10 +451,10 @@ pub(super) fn complete(run: &Run, progress: impl FnMut(Progress), leave: impl Fn
         Phase::Thinking { .. } => None,
         Phase::Turn(state) => state.thread.as_deref(),
     };
-    // the answer's end, after every position of its round's output
-    let panel = run.attempt().and_then(|attempt| draft::panel_store(&run.slot).ok().map(|store| {
-        (store, draft::Source::Turn { job: run.job, attempt, at: Some((run.round, u32::MAX)) })
-    }));
+    let panel = run.attempt().map(|attempt| {
+        let source = draft::Source::Turn { job: run.job, attempt, at: Some((run.round, u32::MAX)) };
+        draft::panel_store(&run.slot).map(|store| (store, source))
+    }).transpose()?;
     let answer = read_stream(
         engine.reader(resumed), panel,
         |line| crate::runs::follow(run, leave, line),
@@ -567,6 +565,23 @@ mod tests {
             claude(PANEL_FIRST), claude(PANEL_REST),
             json!({"type":"result","session_id":"t","structured_output":answer}),
         ]);
+    }
+
+    #[test]
+    fn refused_final_panel_fails_the_answer() {
+        use super::{Ended, Followed, read_stream};
+        use crate::turn::draft::{PanelStore, Source};
+        let dir = crate::stream::fixtures();
+        let store = PanelStore::in_dir(&dir.0, "l1");
+        let source = Source::Turn { job: 7, attempt: 1, at: Some((0, u32::MAX)) };
+        let answer = serde_json::json!({"say":"Ready","steps":[],
+            "panel":{"to":"item:1","title":"x".repeat(crate::wire::PANEL)}});
+        let result = read_stream(super::DEFAULT.reader(Some("t")), Some((store, source)),
+            |_| Ok(Followed::Ended(Default::default())),
+            |_, _| Ok(Ended::Answered { thread: "t".into(), answer, context: None }), |_| {});
+        let err = result.err().expect("answer accepted after panel refusal");
+        assert_eq!(err.kind(), std::io::ErrorKind::FileTooLarge);
+        assert!(err.to_string().contains("wire bytes"));
     }
 
     #[test]

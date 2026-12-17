@@ -186,10 +186,19 @@ pub(crate) struct Snapshot {
 
 impl Snapshot {
     pub(crate) fn encode(&self, slot: &str) -> io::Result<(crate::message::Msg, Vec<u8>)> {
-        // Before the carrier assigns a number, reserve its full possible width.
-        let (rev, page) = if self.rev == 0 { (crate::wire::UINT, crate::wire::UINT) }
-            else { (self.rev, self.page) };
-        crate::wire::panel(slot, rev, page, self.job(), self.writer(), &self.body)
+        crate::wire::panel(slot, self.rev, self.page, self.job(), self.writer(), &self.body)
+    }
+
+    /// An unnumbered, older or conflicting file needs a new revision.
+    pub(crate) fn ready(&self, slot: &str, carried: &(u64, Option<String>))
+        -> io::Result<Option<(crate::message::Msg, Vec<u8>)>>
+    {
+        if self.rev == 0 || self.rev < carried.0 { return Ok(None) }
+        let encoded = self.encode(slot)?;
+        if self.rev == carried.0 && carried.1.as_ref().is_some_and(|was| *was != encoded.0.lua()) {
+            return Ok(None)
+        }
+        Ok(Some(encoded))
     }
 
     /// The job whose page it is: the game asks its own jobs whether it still
@@ -244,7 +253,8 @@ impl PanelStore {
     }
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<()> {
-        snapshot.encode(&self.slot)?;
+        if snapshot.rev == 0 { crate::wire::panel_bound(&snapshot.body)? }
+        else { snapshot.encode(&self.slot)?; }
         let bytes = serde_json::to_vec(snapshot)?;
         if bytes.len() > panel::INPUT_LIMIT + 256 {
             return Err(io::Error::other("panel snapshot exceeds 64 KiB"));
@@ -670,20 +680,12 @@ pub(crate) fn start(held: (u64, Option<String>), shown: u64) -> (u64, Option<Str
     if shown > held.0 { (shown, None) } else { held }
 }
 
-/// Whether a file at `rev` holding `lua` is numbered past `carried`:
-/// unnumbered, below it, or at it with another value, so the game never
-/// refuses a new value as old and one revision never has two values.
-pub(crate) fn stands_below(rev: u64, lua: &str, carried: &(u64, Option<String>)) -> bool {
-    rev == 0 || rev < carried.0 || rev == carried.0 && carried.1.as_deref().is_some_and(|was| was != lua)
-}
-
 /// Each slot's revision on disk newer than the last carried, from any process
 /// (the companion, MCP, the CLI, subagents), to `carry` unchanged: held in the
 /// inbox as `held_key(slot)` at the panels' `DELIVERY`, so a reload restores
 /// it, and streamed, the live carrier. A slot's first pass `start`s from the
 /// inbox and the game's save; until both read (the game may be writing its
-/// save), the slot waits for a later pass, its file as written. A file that
-/// `stands_below` what was carried is numbered past it. The simulator's stream
+/// save), the slot waits for a later pass. The simulator's stream
 /// takes the same pass (`sim_carry`).
 pub(crate) fn carry_new(local: &Path, seen: &mut Seen, carry: Carry<'_>) {
     let Ok(entries) = fs::read_dir(local.join("panels")) else { return };
@@ -702,8 +704,8 @@ pub(crate) fn carry_new(local: &Path, seen: &mut Seen, carry: Carry<'_>) {
                 Err(err) => { report(refused, slot, Some(format!("waits for the inbox and the game's save: {err}"))); continue }
             },
         };
-        let result = snapshot.encode(slot).and_then(|(msg, bytes)| {
-            if !stands_below(snapshot.rev, &msg.lua(), carried) { return Ok((msg, bytes)) }
+        let result = snapshot.ready(slot, carried).and_then(|ready| {
+            if let Some(encoded) = ready { return Ok(encoded) }
             snapshot = PanelStore::in_dir(local, slot).renumber(carried.0)?;
             snapshot.encode(slot)
         });

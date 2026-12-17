@@ -462,6 +462,12 @@ impl Message {
     }
 }
 
+// Until a page has an address and revision, reserve the widest legal envelope.
+pub(crate) fn panel_bound(body: &serde_json::Value) -> io::Result<()> {
+    static WIDEST: LazyLock<Slot> = LazyLock::new(|| Slot::conversations().max_by_key(|s| s.key().len()).unwrap());
+    panel(WIDEST.key(), UINT, UINT, UINT, UINT, body).map(drop)
+}
+
 pub(crate) fn panel(slot: &str, rev: u64, page: u64, job: u64, writer: u64, body: &serde_json::Value)
     -> io::Result<(Msg, Vec<u8>)>
 {

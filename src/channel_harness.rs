@@ -288,7 +288,7 @@ impl World {
 
     /// The panels carrier's pass (`draft::carry_new`) through its own rule: a
     /// starting carrier `start`s from the inbox and the game's save, or waits
-    /// while the save is refused; a file that `stands_below` what was carried
+    /// while the save is refused. A file needing a new revision
     /// is numbered past it; what is newer is held at the panels' word
     /// (`draft::DELIVERY`).
     fn carry(&mut self) -> Option<Pending> {
@@ -308,7 +308,7 @@ impl World {
             else { serde_json::json!({ "title": format!("p{}", self.panel_id), "to": format!("item:{}", self.panel_id) }) };
         let mut snapshot = draft::Snapshot::default();
         (snapshot.rev, snapshot.page, snapshot.body) = (self.panel_file, self.panel_page, body);
-        if draft::stands_below(snapshot.rev, &snapshot.encode(PANEL_SLOT).unwrap().0.lua(), &carried) {
+        if snapshot.ready(PANEL_SLOT, &carried).unwrap().is_none() {
             (snapshot.rev, snapshot.page) = (carried.0 + 1, carried.0 + 1);
             (self.panel_file, self.panel_page) = (snapshot.rev, snapshot.page);
         }

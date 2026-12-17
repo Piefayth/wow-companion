@@ -87,21 +87,15 @@ struct Page {
 }
 
 impl Page {
-    fn validate(&self) -> io::Result<()> {
-        // No destination or revision yet. Reject a prefix only when it cannot
-        // fit even the smallest envelope. The store admits the actual revision.
-        crate::wire::panel("", 1, 1, 0, 0, &self.value).map(drop)
-    }
-
     // The page so far, when it is one the game can show.
     fn finish(&mut self, key: &str) -> io::Result<Value> {
         let item = serde_json::from_slice(&self.raw)?;
         if !matches!(key, "sections" | "views") {
             self.value[key] = item;
-            return self.validate().map(|_| self.value.clone())
+            return crate::wire::panel_bound(&self.value).map(|_| self.value.clone())
         }
         panel::items(&mut self.value, key)?.push(item);
-        let result = self.validate();
+        let result = crate::wire::panel_bound(&self.value);
         if result.is_err() {
             let list = panel::items(&mut self.value, key)?;
             list.pop();
@@ -384,6 +378,20 @@ mod tests {
                     assert_eq!(panels, expected);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn prefixes_reserve_the_largest_envelope() {
+        use crate::wire::{PANEL, UINT, panel};
+        let slot = wow_companion_voice::Slot::conversations().max_by_key(|s| s.key().len()).unwrap();
+        let page = |n| json!({"to":"item:1","title":"x".repeat(n)});
+        let room = PANEL - panel(slot.key(), UINT, UINT, UINT, UINT, &page(0)).unwrap().1.len();
+        for n in [room, room + 1] {
+            let input = json!({"panel":page(n),"say":"ok"}).to_string();
+            let mut panels = Vec::new();
+            Say::default().parse_answer(input.as_bytes(), |p| panels.push(p)).unwrap();
+            assert_eq!(panels.contains(&page(n)), n == room);
         }
     }
 
