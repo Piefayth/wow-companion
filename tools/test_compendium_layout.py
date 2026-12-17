@@ -44,6 +44,7 @@ flayer = assert(store.entry("npc",11737))
 local habitat = { spots = { { x = 100, y = 100, r = 0 } }, areas = {} }
 c.Facts().rev["11737:1451"] = {n=1}
 store.places["11737:1451"] = habitat
+store.answers["place:npc:11737:1451"] = { facts = c.Facts(), rev = 1, value = habitat }
 local function showsHabitat(subject)
     return subject.e==flayer and subject.map==1451 and subject.placed.source=="range"
         and subject.placed.spots[1]==habitat.spots[1]
@@ -223,5 +224,133 @@ u.wait:Cancel()
 MOUSE=false
 WowCompanionCompendium.BookRedraw()
 assert(not u.dock.frame:IsShown() and pv.frame().pts.BOTTOMRIGHT[2]==S.PANEL_PAD)
+
+-- Finding 1: Retexting on player movement must never mutate Rows.kept[specs].items in place.
+-- Walking away, switching away, walking back, and switching back must show the cached distance.
+while #WowCompanionCompendium.BookNav.stack > 1 do u.pop() end
+local origPlace = c.Game.PlayerPlace
+local px1, py1 = 0.25, 0.25
+local px2, py2 = 0.75, 0.75
+c.Game.PlayerPlace = function(m) if m == MAP then return px1, py1 end end
+p:Hide(); p:Show()
+for i = 1, 150 do TICK(.05, true) end
+local tile, tileStop
+for stop, idx in ipairs(rows.stops()) do
+    local it = rows.items()[idx]
+    if it and it.tile and it.placed and it.map == MAP then
+        tile, tileStop = it, stop
+        break
+    end
+end
+assert(tile, "expected a measured Home tile on MAP")
+local d1 = tile.right
+rows.choose(tileStop)
+local m = c.Map(MAP)
+c.Game.PlayerPlace = function(m2) if m2 == MAP then return px2, py2 end end
+assert(u.wordsMoved(MAP, px2 * m.w, py2 * m.h), "expected tile distance to change on move")
+u.retext(MAP, px2 * m.w, py2 * m.h)
+local d2 = rows.painted()[tileStop].right:GetText()
+assert(d2 ~= d1, "expected painted tile distance to update on move")
+assert(tile.right == d1, "retext mutated cached Home tile right in place: " .. tostring(tile.right))
+assert(pv.facts()[1]:GetText():find(d2, 1, true), "preview did not show moved distance: " .. tostring(pv.facts()[1]:GetText()))
+p:Hide()
+c.Game.PlayerPlace = function(m2) if m2 == MAP then return px1, py1 end end
+p:Show()
+local dBack = rows.painted()[tileStop].right:GetText()
+assert(dBack == d1, "move-and-return painted stale distance " .. tostring(dBack) .. " instead of " .. tostring(d1))
+c.Game.PlayerPlace = origPlace
+
+-- Finding 8: A freshly created unlit fallback bronze pin (all look fields nil) must be sized and colored.
+M.drawMap({ map = MAP, whole = true })
+local freshIdx = #M.pins + 1
+local origCreate = M.marks.CreateTexture
+local colored, sized = 0, 0
+M.marks.CreateTexture = function(self, ...)
+    local tex = origCreate(self, ...)
+    local origColor, origSize = tex.SetColorTexture, tex.SetSize
+    tex.SetColorTexture = function(t, ...) colored = colored + 1; return origColor(t, ...) end
+    tex.SetSize = function(t, ...) sized = sized + 1; return origSize(t, ...) end
+    return tex
+end
+M.E.marks = {}
+for i = 1, freshIdx do M.E.marks[i] = { x = 100 + i, y = 100 + i } end
+M.E.laid = nil
+M.E.paint(M.E.motion)
+M.marks.CreateTexture = origCreate
+local pin = assert(M.pins[freshIdx], "expected fresh pin texture")
+assert(pin:GetWidth() == c.BookLayers.LOOK.dimSize and pin:GetHeight() == c.BookLayers.LOOK.dimSize, "fresh fallback bronze pin rendered wrong size")
+assert(colored == 2 and sized == 2, "fresh fallback bronze pin and shadow were not colored/sized: " .. colored .. "," .. sized)
+
+-- Finding 6d: BookPreview must label partial tile coverage honestly as 'Nearest so far'.
+local partialLines = pv.factLines({ tile = true, partial = true, e = tile.e, map = tile.map, placed = tile.placed, right = tile.right, pick = tile.pick })
+assert(partialLines[1] and partialLines[1]:find("^Nearest so far: "),
+    "BookPreview showed partial tile as complete: " .. tostring(partialLines[1]))
+local completeLines = pv.factLines({ tile = true, e = tile.e, map = tile.map, placed = tile.placed, right = tile.right, pick = tile.pick })
+assert(completeLines[1] and completeLines[1]:find("^Nearest: "),
+    "BookPreview lost complete tile label: " .. tostring(completeLines[1]))
+local noMapLines = pv.factLines({ tile = true, noMap = true, right = "--", pick = tile.pick })
+assert(noMapLines[1] == "No map known", "BookPreview mislabelled no-map tile: " .. tostring(noMapLines[1]))
+""")
+    # Pin pool prewarm: creates current zone's hidden pre-laid pins out of combat, never in combat.
+    lua2, _ = setup(17, plant=True, claims=True)
+    lua2.execute(r"""
+local C, S, M = HarvestChecklist, HarvestChecklist.BookStore, WowCompanionCompendium.BookMap
+local origCombat = InCombatLockdown
+local inFight = false
+InCombatLockdown = function() return inFight end
+BOOKPAGE:Show()
+S.wake()
+for i = 1, 500 do
+    TICK(.05, true)
+    if S.during and S.during.warmed then break end
+end
+assert(S.during and S.during.warmed, "expected current zone to prewarm")
+-- Reset pin pool and re-trigger under combat: no pins may be created while fighting.
+for i = #M.pins, 1, -1 do M.pins[i], M.shadows[i], M.pinMeta[i] = nil, nil, nil end
+M.pinWarm.warmedFor = nil
+inFight = true
+for _, l in ipairs(S.zoneWarmListeners) do l.fn(S.warmedMap) end
+for i = 1, 30 do TICK(.05, true) end
+assert(#M.pins == 0, "pin prewarm must not run during combat, got " .. #M.pins)
+-- Out of combat, background slices create all hidden pre-laid pins.
+inFight = false
+for i = 1, 200 do
+    TICK(.05, true)
+    if M.pinWarm.specs and M.pinWarm.idx > #M.pinWarm.specs then break end
+end
+assert(M.pinWarm.specs and #M.pinWarm.specs > 0, "expected warmed zone to have pin specs")
+local totalPins = #M.pinWarm.specs
+assert(#M.pins == totalPins, "expected all zone pins prewarmed: " .. #M.pins .. " vs " .. totalPins)
+for i = 1, #M.pins do
+    assert(not M.pins[i]:IsShown() and not M.shadows[i]:IsShown(), "prewarmed pin " .. i .. " must start hidden")
+    assert(M.pinMeta[i] and M.pinMeta[i].laid and M.pinShown[i] == false, "prewarmed pin meta missing")
+end
+-- Interrupt mid-warm by hiding the page: warm must resume and finish on next OnShow without duplicating pins.
+assert(totalPins >= 2, "expected at least 2 zone pins to test mid-warm interruption, got " .. totalPins)
+for i = #M.pins, 1, -1 do M.pins[i], M.shadows[i], M.pinMeta[i] = nil, nil, nil end
+M.pinWarm.warmedFor, M.pinWarm.specs, M.pinWarm.idx = nil, nil, 1
+M.warmPins()
+-- Advance exactly one pin by letting step hit its deadline after the first pin.
+local origStop = debugprofilestop
+local calls = 0
+debugprofilestop = function()
+    calls = calls + 1
+    return calls == 1 and 0 or 1e12
+end
+local doneEarly = M.pinWarm.step(1)
+debugprofilestop = origStop
+assert(not doneEarly and #M.pins == 1, "expected exactly 1 pin before interruption, got " .. #M.pins)
+BOOKPAGE:Hide()
+for i = 1, 10 do TICK(.05, true) end
+assert(#M.pins == 1 and M.pinWarm.warmedFor == nil,
+    "interrupted pin warm should clear warmedFor without creating hidden pins, pins=" .. #M.pins)
+BOOKPAGE:Show()
+for i = 1, 200 do
+    TICK(.05, true)
+    if M.pinWarm.specs and M.pinWarm.idx > #M.pinWarm.specs then break end
+end
+assert(#M.pins == totalPins and M.pinWarm.warmedFor == S.warmedMap,
+    "resumed pin warm did not reach exact pin count: " .. #M.pins .. " vs " .. totalPins)
+InCombatLockdown = origCombat
 """)
     print("Stable map, chart, dock and trail through detail and input changes. Shared specs unchanged.")

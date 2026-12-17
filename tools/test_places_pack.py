@@ -631,9 +631,9 @@ assert(#layers.marks==1 and not layers.heatKey and not layers.fused)
 local thund=npc(2857)
 edge(2857,2,550,1004,0)
 assert(RESOLVE(thund,map).rank==3)
-thund.claims={points={[map]={{x=100,y=300}}}}
+S.applyClaim("npc",2857,{points={[map]={{x=100,y=300}}}})
 assert(RESOLVE(thund,map).source=="eg_window")
-thund.claims={points={[map]={{x=105,y=300}}}}
+S.applyClaim("npc",2857,{points={[map]={{x=105,y=300}}}})
 assert(RESOLVE(thund,map).spots[1].x==105)
 edge(2857,2,850,1005,0)
 assert(RESOLVE(thund,map).rank==2)
@@ -814,11 +814,11 @@ CompendiumPlaces = {
 
             -- 6. Switching subjects cancels previously queued legacy occupancy job
 
-            C.BookLayers.placeLayers({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
+            WowCompanionCompendium.BookMap.drawMap({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } })
             Store.want("map", "occupancy:11737:1451", Store.RANK.occupancy, function() end, "11737:1451")
             local hadOccBeforeSwitch = Store.jobs["occupancy:11737:1451"] ~= nil
 
-            C.BookLayers.placeLayers(subject(11737,1451), { marks = {} }, "map", true)
+            WowCompanionCompendium.BookMap.drawMap(subject(11737,1451))
             local hadOccAfterSwitch = Store.jobs["occupancy:11737:1451"] ~= nil
 
             -- 7. noMap() clears stale E.heatKey / E.drawn / E.weak when frame() fails after a legacy draw
