@@ -8,13 +8,13 @@ pub(crate) use dev::SERVER as DEV_SERVER;
 pub(crate) mod dev;
 mod item_info;
 mod live;
-mod market_gear;
+mod gear;
 mod python;
 mod screenshot;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Tool {
-    Draft(draft::Kind), Lookup, Search, Item, Harvest, Recipe, Combat, Market, MarketGear, Economy, Journal,
+    Draft(draft::Kind), Lookup, Search, Item, Harvest, Recipe, Combat, Market, Gear, Economy, Journal,
     Game, Nav, Errand, Cvar, Pickup, Screenshot,
 }
 
@@ -28,7 +28,7 @@ const TOOLS: &[(&str, Tool)] = &[
     ("recipe_lookup", Tool::Recipe),
     ("creature_combat", Tool::Combat),
     ("market_query", Tool::Market),
-    ("market_gear", Tool::MarketGear),
+    ("gear_find", Tool::Gear),
     ("economy_plan", Tool::Economy),
     ("journal_query", Tool::Journal),
     ("game_read", Tool::Game),
@@ -65,7 +65,7 @@ fn definition(&(name, tool): &(&str, Tool)) -> Value {
                 "properties":{"query":{"type":"string","minLength":1},"kind":kind(),"limit":{"type":"integer","minimum":1,"maximum":40,"default":15}}})),
         Tool::Item => item_info::definition(),
         Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::definition(tool),
-        Tool::MarketGear => market_gear::definition(),
+        Tool::Gear => gear::definition(),
         Tool::Screenshot => screenshot::definition(),
         _ => python::definition(tool),
     };
@@ -73,7 +73,7 @@ fn definition(&(name, tool): &(&str, Tool)) -> Value {
         Tool::Draft(draft::Panel) => "Draft panel", Tool::Draft(draft::Chat) => "Draft chat",
         Tool::Lookup => "Look up records", Tool::Search => "Search Compendium",
         Tool::Item => "Inspect items", Tool::Harvest => "Read observations", Tool::Recipe => "Find recipes",
-        Tool::Combat => "Read combat records", Tool::Market => "Query market", Tool::MarketGear => "List AH gear by slot",
+        Tool::Combat => "Read combat records", Tool::Market => "Query market", Tool::Gear => "Find usable gear",
         Tool::Economy => "Plan economy",
         Tool::Journal => "Manage journal", Tool::Game => "Read live game", Tool::Nav => "Navigate",
         Tool::Errand => "Manage errands", Tool::Cvar => "Inspect or set CVars",
@@ -120,7 +120,7 @@ impl Tool {
             Tool::Search => Ok(Box::new(compendium::search(args)?)),
             Tool::Item => item_info::prepare(args),
             Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::prepare(self, args),
-            Tool::MarketGear => market_gear::prepare(args),
+            Tool::Gear => gear::prepare(args),
             _ => python::prepare(self, args),
         }
     }
