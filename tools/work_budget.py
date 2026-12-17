@@ -56,7 +56,8 @@ end
 
 
 def install_clock(lua: Any, poll=None, interval=0) -> None:
-    if _traced is not None and poll is None:
+    traced = _traced is not None and poll is None
+    if traced:
         poll, interval = lua.execute(LINE_COUNTER), 1
         _traced.append(lua)
     lua.execute("""
@@ -83,6 +84,19 @@ def install_clock(lua: Any, poll=None, interval=0) -> None:
         end
         function debugprofilestop() return WORK_INSTRUCTIONS() / per_ms end
     """, _clock_module(), INSTR_PER_MS, poll, interval)
+    if traced:
+        # each read of the clock marks the trace, so the window a metric spans (its first read of the
+        # clock to its last) is what the trace sets beside base's
+        lua.execute("""
+            local raw, counts, marks = WORK_INSTRUCTIONS, WORK_TRACE, {}
+            WORK_TRACE_MARKS = marks
+            WORK_INSTRUCTIONS = function()
+                local copy = {}
+                for k, v in pairs(counts) do copy[k] = v end
+                marks[#marks + 1] = copy
+                return raw()
+            end
+        """)
 
 
 def git(*args: str, **kwargs) -> str:
@@ -299,8 +313,14 @@ def _trace_of(measure, addon):
         result = measure(addon)
         counts: dict[str, int] = {}
         for lua in _traced:
-            for k, v in (lua.globals().WORK_TRACE or {}).items():
-                counts[k] = counts.get(k, 0) + int(v)
+            marks = lua.globals().WORK_TRACE_MARKS
+            n = len(marks) if marks else 0
+            if n < 2:
+                continue  # a runtime that never read the clock measured nothing (a fixture's build)
+            # from the measurement's first read of the clock to its last
+            first, last = marks[1], marks[n]
+            for k, v in last.items():
+                counts[k] = counts.get(k, 0) + int(v) - int(first[k] or 0)
     finally:
         _traced = None
     return result, _by_text(counts, addon)
