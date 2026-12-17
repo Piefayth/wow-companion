@@ -34,12 +34,13 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     crate::audit::open()?;
     let addons = companion.addons.clone();
     let left = runs::inventory(&wow_companion_settings::made_dir()?)?;
-    let (recovered, queued, writer) = inbox::recover(
+    let inbox::Opened { lines: recovered, queued, writer, upgraded } = inbox::recover(
         &addons,
         agents,
         &left.iter().filter_map(runs::Run::request).collect::<Vec<_>>(),
         ledger::Outlet { retire: crate::channel::retire, changed: crate::channel::changed, post, numbered: crate::channel::numbered_to },
     ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
+    if upgraded { crate::restart::forget_request()?; }
     if agents {
         if let Err(err) = crate::stream::start(&addons) { eprintln!("stream unavailable: {err}"); }
     }
@@ -204,7 +205,7 @@ mod tests {
     #[ignore]
     fn channel_thread_that_panics() {
         let marker = PathBuf::from(env::var_os("WC_TEST_MARKER").unwrap());
-        voice::listen(&[], || crate::crash::essential("sender", Box::new(|| {
+        voice::listen(&[], |_| crate::crash::essential("sender", Box::new(|| {
             while !voice::READY.load(Ordering::SeqCst) { thread::sleep(Duration::from_millis(10)) }
             panic!("a broken step")
         })), move |event| {

@@ -70,7 +70,7 @@ local function models(slot, parent)
 	draw()
 end
 
-if WC.SettingsPage and not WC.AgentsOff then
+if WC.SettingsPage then
 	WC.Conversations.SettingsRows("Models", "agent_model_", 0, function(slot, key, order)
 		WC.SettingsPage.Add({
 			kind = "button", section = "Models", order = order, key = key,

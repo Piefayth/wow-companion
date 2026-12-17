@@ -524,6 +524,7 @@ bus:On("COMPANION_ANSWER", follow)
 WC.Board.SetPoster(function(slot, text, opts) return WowCompanion_Recent(slot, text, opts) end)
 WC.Link.Handle("usage", usage, function() usage({}) end)
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
+WC.Conversations.Serve()
 
 -- /wc's agent commands (WowCompanion_Link owns /wc)
 local slash = WC.Link.Slash
