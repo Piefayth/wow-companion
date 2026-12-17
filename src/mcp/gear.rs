@@ -226,7 +226,7 @@ const TYPES: [(&str, i64); 25] = [
     ("relic", 28),
 ];
 
-/// `Enum.ItemArmorSubclass` and `Enum.ItemWeaponSubclass` values the subtype names above cover.
+/// The `Enum.ItemArmorSubclass` and `Enum.ItemWeaponSubclass` values `armor_subclass_name` and `weapon_subclass_name` name.
 const ARMOR_SUBS: [i64; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 const WEAPON_SUBS: [i64; 17] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16, 18, 19, 20];
 
