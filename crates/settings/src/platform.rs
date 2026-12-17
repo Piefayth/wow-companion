@@ -746,7 +746,7 @@ pub struct Contained {
 }
 
 impl Contained {
-    /// Start `command` inside a new contained tree on a hidden Win32 desktop
+    /// Start `command` in its own process group on a hidden Win32 desktop
     /// (`WowCompanionHidden`), with its stdio wired to `stdin`, `stdout`, and
     /// `stderr`. Neither the process nor any descendant it spawns (even with
     /// `CREATE_NEW_CONSOLE` or `AllocConsole`) can show a window on the user's
@@ -757,12 +757,11 @@ impl Contained {
         stdin: &std::fs::File,
         stdout: &std::fs::File,
         stderr: &std::fs::File,
-        flags: u32,
         each: u64,
         total: u64,
         publish: impl FnOnce(&Process, &Contained) -> io::Result<()>,
     ) -> io::Result<(Process, Contained)> {
-        contain::spawn_hidden(command, stdin, stdout, stderr, flags, each, total, Priority::Background, Some(publish))
+        contain::spawn_hidden(command, stdin, stdout, stderr, each, total, Priority::Background, Some(publish))
     }
 
     /// Reopen the named job only for its verified member. The port is borrowed
@@ -911,6 +910,7 @@ mod contain {
     }
 
     const CREATE_SUSPENDED: u32 = 0x4;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
     const STARTF_USESHOWWINDOW: u32 = 0x0000_0001;
     const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
@@ -1074,7 +1074,7 @@ mod contain {
     {
         let (read, write) = io::pipe()?;
         let output = std::fs::File::from(OwnedHandle::from(write));
-        let (child, job) = spawn_hidden(command, &input, &output, &output, super::imp::NO_WINDOW, each, total, priority,
+        let (child, job) = spawn_hidden(command, &input, &output, &output, each, total, priority,
             None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
         Ok((child, job, read))
     }
@@ -1147,7 +1147,6 @@ subprocess.check_call([sys.executable, "-I", "-c",
         stdin: &std::fs::File,
         stdout: &std::fs::File,
         stderr: &std::fs::File,
-        flags: u32,
         each: u64,
         total: u64,
         priority: super::Priority,
@@ -1227,6 +1226,9 @@ subprocess.check_call([sys.executable, "-I", "-c",
             si.lp_desktop = desktop.as_mut_ptr();
             si.attributes = list;
 
+            // Published runs can outlive the launcher and own their process group.
+            let scoped = publish.is_none();
+            let group = if scoped { 0 } else { CREATE_NEW_PROCESS_GROUP };
             let mut pi: ProcessInformation = std::mem::zeroed();
             let created = CreateProcessW(
                 app.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
@@ -1234,7 +1236,7 @@ subprocess.check_call([sys.executable, "-I", "-c",
                 std::ptr::null(),
                 std::ptr::null(),
                 1,
-                flags | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                super::imp::NO_WINDOW | group | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                 env.as_ptr().cast(),
                 cwd.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
                 &si,
@@ -1245,7 +1247,6 @@ subprocess.check_call([sys.executable, "-I", "-c",
             let mut process = super::Process { handle: pi.h_process, pid: pi.dw_process_id, started: 0 };
             let launch = (|| {
                 process.started = super::imp::creation(process.handle)?;
-                let scoped = publish.is_none();
                 if let Some(publish) = publish {
                     let mut lent = 0;
                     if DuplicateHandle(GetCurrentProcess(), port, process.handle, &mut lent, 0, 0, DUPLICATE_SAME_ACCESS) == 0 {
@@ -1352,7 +1353,6 @@ mod contain {
         _stdin: &std::fs::File,
         _stdout: &std::fs::File,
         _stderr: &std::fs::File,
-        _flags: u32,
         _each: u64,
         _total: u64,
         _priority: super::Priority,
@@ -1432,7 +1432,7 @@ mod live {
         let path = std::env::temp_dir().join(format!("wc-limit-{}", std::process::id()));
         let input = std::fs::File::open("NUL").unwrap();
         let output = std::fs::File::create(&path).unwrap();
-        let (child, tree) = super::Contained::spawn_hidden(&command, &input, &output, &output, 0, 96 * MB, 128 * MB, |_, _| Ok(())).expect("contained");
+        let (child, tree) = super::Contained::spawn_hidden(&command, &input, &output, &output, 96 * MB, 128 * MB, |_, _| Ok(())).expect("contained");
         let taken = super::Contained::reclaim(&child, tree.lent());
         assert_eq!(child.wait().unwrap(), 0, "the refused allocation was the process's own MemoryError");
         let grown: u64 = std::fs::read_to_string(&path).unwrap().trim().parse().unwrap();
@@ -1480,7 +1480,6 @@ print("err-ok", file=sys.stderr)
             &stdin,
             &stdout,
             &stderr,
-            0x0800_0000 | 0x0000_0200,
             256 * MB,
             512 * MB,
             |_, _| Ok(()),

@@ -214,24 +214,17 @@ impl Drop for Workspace {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); }
 }
 
-/// Start `agent` as round `round` of job `job`, detached and contained: `prompt`
-/// as its stdin, its stream and complaints to files. It keeps a console of its
-/// own, hidden, so the shells it starts open no window over the game.
+/// Start a contained round with file-backed streams that survive handover.
 pub(crate) fn start(dir: PathBuf, owner: RunOwner, job: u64, slot: &str, round: u32, engine: &str, model: Option<String>, effort: Option<String>, phase: Phase, agent: Command, prompt: &str) -> io::Result<Run> {
     let asked = dir.join(format!("round-{round}.prompt"));
     fs::write(&asked, prompt)?;
     let stdin = File::open(&asked)?;
     let stdout = File::create(dir.join(format!("round-{round}.jsonl")))?;
     let stderr = File::create(dir.join(format!("round-{round}.err")))?;
-    // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP on a hidden Win32 desktop
-    // (`WowCompanionHidden`); the tree's priority is below normal so the game
-    // keeps the CPU it wants, and neither the agent nor any descendant it spawns
-    // (even with CREATE_NEW_CONSOLE / AllocConsole) can show a window or steal
-    // focus from the game.
     let mut run = Run { dir: dir.clone(), recovered: false, backup: None, job, slot: slot.into(), round, engine: engine.into(), model, effort, phase,
         owner, pid: 0, started: 0, lent: Default::default(), process: None, tree: Default::default() };
     let (process, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr,
-        0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30, |process, tree| {
+        EACH_GB << 30, TOTAL_GB << 30, |process, tree| {
             run.pid = process.pid;
             run.started = process.started();
             run.lent = tree.lent().clone();
@@ -617,7 +610,7 @@ mod tests {
         let stdout = File::from(OwnedHandle::from(stdout));
         let mut command = Command::new("python");
         command.args(["-I", "-c", script]);
-        let (root, tree) = Contained::spawn_hidden(&command, &stdin, &stdout, &stdout, 0x0800_0000,
+        let (root, tree) = Contained::spawn_hidden(&command, &stdin, &stdout, &stdout,
             EACH_GB << 30, TOTAL_GB << 30, |_, _| Ok(())).unwrap();
         (root, tree, release, io::BufReader::new(output))
     }
@@ -655,7 +648,7 @@ sys.stdin.read()
         let input = File::open("NUL").unwrap();
         let (mut marker, output) = io::pipe().unwrap();
         let output = File::from(OwnedHandle::from(output));
-        let failed = Contained::spawn_hidden(&command, &input, &output, &output, 0x0800_0000,
+        let failed = Contained::spawn_hidden(&command, &input, &output, &output,
             EACH_GB << 30, TOTAL_GB << 30, |_, _| Err(io::Error::other("publication refused")));
         assert_eq!(failed.err().unwrap().to_string(), "publication refused");
         drop(output);

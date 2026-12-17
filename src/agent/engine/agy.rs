@@ -880,7 +880,6 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 &stdin,
                 &stdout,
                 &stderr,
-                0x0800_0000 | 0x0000_0200,
                 2 * GB,
                 4 * GB,
                 |_, _| Ok(()),
