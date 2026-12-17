@@ -33,7 +33,7 @@ from wowsim.market import CORE, ROOT, load_counter as load  # noqa: E402
 
 WALK = r"""
 -- a selection's read and the next stock read are sent off input, by the background runner
-local function RUN_SELECTION()
+function RUN_SELECTION()
 	local runner = WC.Kept("Background").runner
 	runner.scripts.OnUpdate(runner, 0.016)
 end
@@ -568,7 +568,7 @@ do
 		{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, deposit = 6, checking = true, why = "checking" },
 		{ key = "3820", id = 3820, link = "L3820", name = "Stranglekelp", q = 3, deposit = 2, failed = true, why = "no answer" },
 	}
-	NOLOOKS, ASKED_LOOKS, FAILED = true, {}, { [3820] = { why = "timeout" } }
+	NOLOOKS, ASKED_LOOKS, ANSWERED, FAILED = true, {}, {}, { [3820] = { why = "timeout" } }
 	tool:Home()
 	out.sell_door_checking = rowOf("selling").detail
 	tool:Push(rowOf("selling").dest.place)
@@ -614,7 +614,7 @@ do
 	RUN_SELECTION()
 	out.sell_failed_retried = tostring(LOOKING)
 	if LOOK_ANSWER then LOOK_ANSWER() end
-	NOLOOKS, FAILED, PLAN, ASK, UNITS, MARKS = nil, nil, kept, keptAsk, keptUnits, keptMarks
+	NOLOOKS, ANSWERED, FAILED, PLAN, ASK, UNITS, MARKS = nil, nil, nil, kept, keptAsk, keptUnits, keptMarks
 end
 -- Finish the selected stock's house read before visiting Buy.
 tool:Home()
@@ -2023,7 +2023,7 @@ do
 	X.Preview(tool, 4234)
 	assert(said[1].value == "reading" and not said[2].text:find("x8"))
 	FAILED = { [4234]={why="no answer"} }
-	ANSWER_ITEM(4234); X.Preview(tool, 4234)
+	RUN_SELECTION(); ANSWER_ITEM(4234); X.Preview(tool, 4234)
 	assert(said[1].value == "no answer")
 	for _, line in ipairs(said) do assert(not line.text:find(" x"), "timeout displayed scan or old book") end
 	tool.Lines, LOOK, FAILED = lines, old, nil
