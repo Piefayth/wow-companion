@@ -249,6 +249,36 @@ mod tests {
         out
     }
 
+    #[test]
+    fn shipped_packs_exclude_personal_observations() -> mlua::Result<()> {
+        let addon = Path::new(env!("CARGO_MANIFEST_DIR")).join("addon");
+        let lua = mlua::Lua::new();
+        lua.load("WowCompanionItems = {}").exec()?;
+        for file in ["WowCompanion_Items/Availability.lua", "Compendium_Professions/Data.lua"] {
+            lua.load(fs::read(addon.join(file))?).set_name(file).exec()?;
+        }
+        lua.load(r#"
+            local public = {
+                ["defined:recipe"] = true, ["defined:eglink-quest"] = true,
+                ["observed:eglink-loot"] = true, ["observed:eglink-use"] = true,
+                ["observed:eglink-vendor"] = true,
+            }
+            for row in WowCompanionItems.evidence:gmatch("[^\n]+") do
+                local id, facts = row:match("^(%d+)\t[^\t]+\t(.+)$")
+                assert(id, "missing item evidence")
+                for field in facts:gmatch("[^\t]+") do
+                    local source = field:match("^([^=]+)=")
+                    assert(public[source], "unapproved source for item " .. id .. ": " .. tostring(source))
+                end
+            end
+            for spell, recipe in pairs(CompendiumProfessions.Recipes) do
+                for key in pairs(recipe) do
+                    assert(key == 1 or key == 2 or key == 3, "extra recipe field for spell " .. spell)
+                end
+            end
+        "#).exec()
+    }
+
     /// The source repository is public: no tracked file is under player/, and none
     /// names an account or character of this PC's game (the WTF's folders, each
     /// account's `<realm>/<First-Last>`; their names whole, case as written) or

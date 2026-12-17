@@ -10,7 +10,18 @@ sys.path.insert(0, str(HERE))
 import game
 import item_availability
 import luagame
-from make_profession_spells import player_casts
+
+
+def test_reject_personal_evidence(path):
+    before = path.read_bytes()
+    for key in ("observed:harvest-loot", "observed:ah", "observed:unknown"):
+        try:
+            item_availability.publish({1: {"defined:recipe": "Recipe", key: "Private"}}, "test", path)
+        except ValueError as err:
+            assert key in str(err)
+        else:
+            raise AssertionError(f"published {key}")
+        assert path.read_bytes() == before
 
 
 def main():
@@ -28,10 +39,8 @@ def main():
         assert {t.key: t.text for t in types.values()} == evidence
         assert date == stamp
         assert facts.split("\t") == [v for _, v in sorted(evidence.items())], i
-        assert "observed:eglink-quest" not in evidence
-        direct = {k for k in evidence if k.startswith("observed:")}
-        assert label == ("Recorded in play" if direct - {"observed:ah"} else
-                         "Seen at auction" if direct else "Game data only"), i
+        assert label == ("Recorded by EG Link players" if any(k.startswith("observed:") for k in evidence) else
+                         "EG Link quest data" if "defined:eglink-quest" in evidence else "Game data only"), i
     assert len(rows) == reader.evidence.count("\n") - 1
     # Absence from the definition census does not erase a witnessed item.
     import os
@@ -46,8 +55,9 @@ def main():
         p = Path(tmp) / "status"
         assert item_availability.availability(1, p)[1] == "not baked"
         for n in ("a", "b"):
-            item_availability.publish({1: {"observed:test": n}}, "test / now", p)
-            assert item_availability.availability(1, p)[0] == {"observed:test": n}
+            item_availability.publish({1: {"observed:eglink-use": n}}, "test / now", p)
+            assert item_availability.availability(1, p)[0] == {"observed:eglink-use": n}
+        test_reject_personal_evidence(p)
         # Rust bake-build rejects mismatched client build vs game export.
         (Path(tmp) / ".build.info").write_text(
             "Active!DEC:1|Product!STRING:0|Version!STRING:0\n0|wowf|1.60.1.71091\n1|wowf|1.60.1.71309\n1|wowt|1.60.1.99999\n"
@@ -70,16 +80,8 @@ def main():
         assert ok_build.returncode == 0 and ok_build.stdout.split()[0] == "1.60.1.71309", ok_build.stderr
         bad_bake = subprocess.run([game.companion(), "items", "bake-build"], env=env, capture_output=True, text=True)
         assert bad_bake.returncode != 0, "published with a mismatched game build"
-        log = Path(tmp) / "log"
-        head = "t  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1,PROJECT_ID,"
-        cast = 't  SPELL_CAST_SUCCESS,Player-1,"Test",0,0,0,nil,0,0,'
-        log.write_text("\n".join([cast+"1,x", head+"18", cast+"2,x", cast.replace("Player-", "Creature-")+"3,x",
-                                  cast.replace("SUCCESS","FAILED")+"4,x",head+"1",cast+"5,x"])+"\n")
-        assert player_casts([log]) == {2}
     run(pack.parent / "Compendium_Professions" / "Data.lua")
-    recipes = lua.globals().CompendiumProfessions.Recipes
-    witnessed = {s for s, row in recipes.items() if row[4]}
-    print(f"{len(rows)} item projections agree; {len(witnessed)}/{sum(1 for _ in recipes.keys())} recipes witnessed")
+    print(f"{len(rows)} item projections agree")
     # Search is a different consumer from the item page. Compare it against the
     # independent PC evidence, including items absent from the drop/vendor indexes.
     for folder in ("Compendium_EGLink", "Compendium_DropTables", "WowCompanion_Items"):
@@ -512,14 +514,10 @@ def main():
     print("recipe pages: Wolfshead Helm's teacher not known and material total; Centaur Hoofwarmers' two sellers")
     if len(sys.argv) > 1:
         d = Path(sys.argv[1])
-        casts = {int(s) for s in json.loads((d/"casts.json").read_bytes())["hits"]}
-        assert casts and all(recipes[s] and "Cast by a player" in (recipes[s][4] or "") for s in casts)
         uses = {i for p in d.glob("uses-*.json") for q in json.loads(p.read_bytes())["quests"].values()
                 for i, v in q.items() if v["uses"] > 0}
         assert uses and all("observed:eglink-use" in rows[i] for i in uses)
-        official = json.loads((d/"controls.json").read_bytes())["publisher_control_notes_day_spell_teacher_seenTeacher_default"]
-        print(f"{len(casts)} historical casts, {len(uses)} historical uses retained; "
-              f"{sum(v[1] in witnessed for v in official.values())}/{len(official)} publisher controls directly witnessed")
+        print(f"{len(uses)} historical EG Link uses retained")
 
 
 if __name__ == "__main__":

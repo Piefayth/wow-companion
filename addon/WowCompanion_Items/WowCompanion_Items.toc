@@ -1,6 +1,7 @@
 ## Interface: 16001
 ## Title: WoW Companion: Items
 ## Notes: Item names, quality, required levels and icons from the client and its server cache.
+# Item evidence derived from Efficient Games (https://efficient.games), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 ## Group: WowCompanion
 
 Items.lua

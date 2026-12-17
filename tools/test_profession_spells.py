@@ -8,8 +8,7 @@ skill line, from the client's tables) is the lesson's spell's own line. Held to:
   1. other players' lessons (the EG Link pack's trainers): every lesson the map holds whose record
      names the skill it needs names that same line (a profession's lesson needs its own line; a
      rogue's Blind, needing Poisons, is no profession spell and not in the map)
-  2. our own records, where the player's journal is here (tools/harvest.py): how many of our
-     recorded lessons the map tells a profession of (said, nothing to hold: the map is the one word)
+  2. every recipe trainer must come from EG Link, and skill ranks from EG Link or the client
   3. the catalog's groups and skills (player/research/profession-catalog-design-2026-12-08.md): the
      skill a recipe needs from its lesson's rank or its pattern, never MinSkillLineRank (Rugged Armor
      Kit 225, Turtle Scale Breastplate 185, Wicked Leather Gauntlets 235); Season of Discovery's copy
@@ -61,10 +60,15 @@ def main():
         print("the client's Profession table: not here (%s)" % err)
     if client is not None and client != professions:
         problems.append("ProfessionLines %s are not the client's Profession table's %s" % (sorted(professions), sorted(client)))
-    # 1: others' lessons' needs
+    recipes = set(block("Recipes"))
+    trainers, ranks = {}, {}
     agree = 0
     import compendium
     for npc, lesson in compendium.lessons():
+        if lesson.spell in recipes:
+            trainers.setdefault(lesson.spell, set()).add(npc)
+            if lesson.skill and lesson.rank is not None:
+                ranks.setdefault(lesson.spell, set()).add(lesson.rank)
         if lesson.skill and lesson.spell in spells:
             if spells[lesson.spell] != lesson.skill:
                 problems.append(f"trainer {npc}'s lesson {lesson.spell} needs line {lesson.skill}, the map says {spells[lesson.spell]}")
@@ -73,17 +77,9 @@ def main():
     if not agree:
         problems.append("no profession lessons read from the shipped pack")
     print("others' lessons: %d profession lessons' needs agree with the map" % agree)
-    # 2: our records, where the journal is here
-    try:
-        import harvest
-        _, chunks = harvest.journal()
-    except Exception as err:  # no game folder, no save here
-        chunks = []
-        print("our records: none here (%s)" % err)
-    if chunks:
-        rows = [row for rec in harvest.records(chunks) if rec["kind"] == "trainer" for row in rec.get("rows") or []]
-        told = sum(1 for row in rows if row.get("spell") in spells)
-        print("our records: %d lessons, %d of them a profession's by the map" % (len(rows), told))
+    packed = {s: list(map(int, v.strip("{}").split(","))) for s, v in block("RecipeTrainers").items()}
+    if packed != {s: sorted(ids) for s, ids in trainers.items()}:
+        problems.append("RecipeTrainers differs from EG Link lessons")
     # 3: the catalog's groups and skills
     group = {s: int(v) for s, v in block("RecipeGroup").items()}
     skill = {s: int(v) for s, v in block("RecipeSkill").items()}
@@ -99,7 +95,6 @@ def main():
     last = max(int(v.strip("{}").split(",")[1]) for v in groups.values())
     if not groups[2597].endswith(",true}") or int(groups[2597].split(",")[1]) != last:
         problems.append("Season of Discovery's group is not the last: %s" % groups[2597])
-    recipes = set(block("Recipes"))
     stray = sorted(s for s in group if s not in recipes or group[s] not in groups)
     if stray:
         problems.append("grouped spells that are no recipe, or in no group named: %s" % stray[:10])
@@ -107,8 +102,12 @@ def main():
     # 4: every craft the client's tables hold that makes an item is among that item's makers
     if client is not None:
         import recipes as client_recipes
+        from make_profession_spells import recipe_skills
+        crafts = client_recipes.crafts()
+        if skill != recipe_skills(recipes, ranks, crafts):
+            problems.append("RecipeSkill differs from EG Link lessons and client recipes")
         making = {i: {int(s) for s in v.strip("{}").split(",")} for i, v in block("RecipesMaking").items()}
-        lost = sorted((int(i), int(spell)) for spell, c in client_recipes.crafts().items()
+        lost = sorted((int(i), int(spell)) for spell, c in crafts.items()
                       for i, _ in c["makes"] if int(spell) not in making.get(int(i), ()))
         if lost:
             problems.append("crafts missing from RecipesMaking (item, spell): %s" % lost[:10])
