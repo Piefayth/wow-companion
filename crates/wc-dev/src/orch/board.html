@@ -3,140 +3,208 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#171c24">
+<meta name="color-scheme" content="dark">
 <title>WC Orch — Live Kanban</title>
 <style>
   :root {
     --bg: #0f1217; --surface: #171c24; --card: #1d2430; --border: #2a3342;
     --text: #e6ecf5; --muted: #8b98ad; --green: #3ddc97; --amber: #f5b942;
     --red: #f26464; --blue: #5aa9ff; --purple: #b388ff;
+    --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+    --tap: 32px;
   }
+  @media (pointer: coarse) { :root { --tap: 42px; } }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); -webkit-tap-highlight-color: transparent;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
   header {
     position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border);
-    padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+    padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
   }
-  .brand { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 8px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); display: inline-block; }
+  .bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .brand { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); flex: none; }
   .dot.paused { background: var(--amber); }
   .dot.offline { background: var(--red); }
-  .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
-  .pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 11px; font-weight: 600; }
+  .meta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 4px; font-size: 11.5px; color: var(--muted); }
+  .meta span { white-space: nowrap; }
+  .pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 11px; font-weight: 600; white-space: nowrap; }
   .pill.p0 { border-color: var(--red); color: #ff9a9a; }
   .pill.p1 { border-color: var(--amber); color: #ffd782; }
   .pill.p2 { border-color: var(--blue); color: #9accff; }
   .pill.lock { border-color: var(--purple); color: var(--purple); }
-  .controls { display: flex; gap: 6px; align-items: center; }
+  .pill.paused { border-color: var(--amber); color: var(--amber); }
+  .controls { display: flex; gap: 6px; flex: none; }
+
   button {
     cursor: pointer; border: 1px solid var(--border); background: var(--card); color: var(--text);
-    padding: 6px 10px; border-radius: 7px; font-size: 12px; font-weight: 600;
+    min-height: var(--tap); padding: 0 12px; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 600;
+    touch-action: manipulation;
   }
   button:hover { border-color: var(--blue); }
+  button:disabled { opacity: .5; cursor: progress; }
   button.primary { background: #1e3a5f; border-color: var(--blue); }
   button.ok { background: #163b2d; border-color: var(--green); color: #b8f7dc; }
   button.danger { background: #3f1d22; border-color: var(--red); color: #ffb3b3; }
-  button.small { padding: 4px 8px; font-size: 11px; }
+  input, select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; min-height: var(--tap); padding: 0 10px; font: inherit; font-size: 13px; min-width: 0;
+  }
+  /* iOS zooms into any focused field under 16px. */
+  @media (pointer: coarse) { input, select { font-size: 16px; } }
 
   .add-bar {
     display: none; background: var(--surface); border-bottom: 1px solid var(--border);
-    padding: 10px 14px; gap: 8px; flex-wrap: wrap; align-items: center;
+    padding: 10px 12px; gap: 8px; flex-wrap: wrap; align-items: center;
   }
   .add-bar.open { display: flex; }
-  input, select, textarea {
-    background: var(--bg); color: var(--text); border: 1px solid var(--border);
-    border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 13px;
-  }
-  .add-bar input[name=title] { flex: 1 1 240px; }
+  .add-bar input { flex: 1 1 220px; }
 
+  .tabs { display: none; }
   .board {
-    display: grid; gap: 12px; padding: 12px;
-    grid-template-columns: repeat(4, minmax(260px, 1fr));
-    align-items: start;
+    display: grid; gap: 12px; padding: 12px; align-items: start;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-  @media (max-width: 1100px) { .board { grid-template-columns: repeat(2, minmax(260px, 1fr)); } }
-  @media (max-width: 680px) { .board { grid-template-columns: 1fr; padding: 10px; } }
+  @media (max-width: 1100px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-  .col { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+  .col { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; min-width: 0; }
   .col-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-  .col-head .cnt { background: var(--card); color: var(--text); padding: 1px 7px; border-radius: 999px; font-size: 11px; }
-  .col.blocked .col-head { color: #ff9a9a; }
-  .col.in_flight .col-head { color: #9accff; }
-  .col.merged .col-head { color: #8af0c4; }
+  .cnt { background: var(--card); color: var(--text); padding: 1px 7px; border-radius: 999px; font-size: 11px; }
+  .col.blocked .col-head, .tab.blocked { color: #ff9a9a; }
+  .col.in_flight .col-head, .tab.in_flight { color: #9accff; }
+  .col.merged .col-head, .tab.merged { color: #8af0c4; }
+
+  /* Phone: one column at a time behind a sticky tab strip. */
+  @media (max-width: 680px) {
+    .tabs {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px;
+    }
+    .tab {
+      min-height: 40px; padding: 0 4px; font-size: 12px; color: var(--muted); background: var(--bg);
+      display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1px; line-height: 1.1;
+    }
+    .tab b { font-size: 15px; color: var(--text); }
+    .tab[aria-selected=true] { background: var(--card); border-color: currentColor; }
+    .board { display: block; padding: 10px 8px; }
+    .col { background: none; border: 0; padding: 0; }
+    .col-head { display: none; }
+    body:not([data-tab=blocked]) .col.blocked,
+    body:not([data-tab=in_flight]) .col.in_flight,
+    body:not([data-tab=queued]) .col.queued,
+    body:not([data-tab=merged]) .col.merged { display: none; }
+  }
 
   .card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
-    padding: 10px; margin-bottom: 9px; cursor: pointer; transition: border-color .12s;
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px; margin-bottom: 9px; cursor: pointer; transition: border-color .12s; min-width: 0;
   }
   .card:hover { border-color: #465570; }
   .card:last-child { margin-bottom: 0; }
   .card.active { border-color: var(--blue); }
   .card.blocked { border-color: var(--red); }
-  .detail-sec { margin-top: 10px; }
-  .detail-sec h4 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
-  .detail-pre {
-    background: #10141b; border: 1px solid #222a36; border-radius: 6px; padding: 8px 10px;
-    font-size: 12.5px; white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow-y: auto;
-  }
-  .rels { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 5px 0; font-size: 11px; color: var(--muted); }
+  .card-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 5px; }
+  .card-id { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+  .card-title { font-weight: 600; font-size: 14px; margin-bottom: 4px; overflow-wrap: anywhere; }
+  .card-sub { font-size: 12px; color: var(--muted); margin-bottom: 4px; overflow-wrap: anywhere; }
+  .rels { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 5px 0; font-size: 11.5px; color: var(--muted); }
   .rel-chip {
-    display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 3px; min-height: 24px; padding: 0 8px; border-radius: 999px;
     border: 1px solid var(--border); background: #141922; color: var(--text);
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px; cursor: pointer;
+    font-family: var(--mono); font-size: 11px; font-weight: 400; max-width: 100%; overflow-wrap: anywhere;
   }
-  .rel-chip:hover { border-color: var(--blue); }
+  @media (pointer: coarse) { .rel-chip { min-height: 30px; } }
   .rel-chip.blocker { border-color: #7a3640; color: #ffb3b3; background: #26161a; }
   .rel-chip.done { border-color: #265442; color: #7ee3b6; background: #13261f; opacity: .8; }
   .rel-chip.unblocks { border-color: #2f4c73; color: #9accff; background: #142030; }
   .rel-chip.lock { border-color: var(--purple); color: var(--purple); background: #201830; cursor: default; }
-  .card-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 5px; }
-  .card-id { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; color: var(--muted); }
-  .card-title { font-weight: 600; font-size: 13.5px; margin-bottom: 5px; }
-  .card-sub { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 8px; }
   .prompt-box {
-    background: #2a181c; border: 1px solid #5c2a32; border-radius: 6px; padding: 7px 8px;
-    font-size: 12px; white-space: pre-wrap; margin: 6px 0; color: #ffd4d4;
-    max-height: 150px; overflow-y: auto;
+    background: #2a181c; border: 1px solid #5c2a32; border-radius: 8px; padding: 8px 10px;
+    font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; color: #ffd4d4;
   }
   .feed {
     background: #10141b; border: 1px solid #222a36; border-radius: 6px; padding: 6px 8px;
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px;
-    max-height: 125px; overflow-y: auto; margin-top: 6px;
+    font-family: var(--mono); font-size: 11px; margin-top: 6px;
   }
-  .feed-line { white-space: pre-wrap; word-break: break-word; padding: 1px 0; color: #c8d3e4; }
+  .feed-line { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px 0; color: #c8d3e4; }
+  /* On a card the feed is a glance: one line per event, newest few only. */
+  .card .feed-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 680px) { .card .feed-line:nth-last-child(n+4) { display: none; } }
   .feed-line.phase { color: var(--blue); font-weight: 600; }
   .feed-line.check { color: var(--green); }
   .feed-line.warn { color: var(--amber); }
   .feed-line.error { color: var(--red); }
   .feed-line.done { color: var(--green); font-weight: 700; }
   .feed-ts { color: #5f6d82; margin-right: 5px; }
-  .card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
-  .card-actions input { flex: 1 1 150px; padding: 4px 7px; font-size: 12px; }
-  .empty { color: var(--muted); font-size: 12px; padding: 8px 2px; font-style: italic; }
+  .card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .card-actions input { flex: 1 1 100%; }
+  .card-actions button { flex: 1 1 0; max-width: 220px; }
+  .empty { color: var(--muted); font-size: 13px; padding: 10px 2px; font-style: italic; }
 
   dialog {
     background: var(--surface); color: var(--text); border: 1px solid var(--border);
-    border-radius: 10px; max-width: 760px; width: 94vw; padding: 14px;
+    border-radius: 12px; max-width: 760px; width: 94vw; max-height: 90vh; padding: 0;
+    overscroll-behavior: contain;
   }
   dialog::backdrop { background: rgba(0, 0, 0, .65); }
-  dialog .feed { max-height: 65vh; }
+  .dlg-head {
+    position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 12px 14px;
+  }
+  .dlg-head strong { overflow-wrap: anywhere; }
+  #logBody { padding: 4px 14px 14px; }
+  @media (max-width: 680px) {
+    dialog {
+      width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    .dlg-head { padding-top: calc(12px + env(safe-area-inset-top)); }
+  }
+  .detail-sec { margin-top: 12px; }
+  .detail-sec h4 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .detail-pre {
+    background: #10141b; border: 1px solid #222a36; border-radius: 6px; padding: 8px 10px;
+    font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+
+  #toast {
+    position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: #3f1d22; border: 1px solid var(--red); color: #ffd4d4; border-radius: 8px;
+    padding: 10px 14px; font-size: 13px; max-width: 92vw; z-index: 20; display: none;
+  }
+  #toast.show { display: block; }
 </style>
 </head>
-<body>
+<body data-tab="in_flight">
 <header>
-  <div class="brand">
-    <span id="connDot" class="dot"></span>
-    <span>WC Orch</span>
-    <span id="headBadge" class="pill">...</span>
-    <span id="diskBadge" class="pill">S: --</span>
-    <span id="lockBadge" class="pill lock" style="display:none">P0 LOCK</span>
-  </div>
-  <div class="meta">
-    <span id="totalsText">0 merged · 0 turns · 0k tok</span>
+  <div class="bar">
+    <div class="brand">
+      <span id="connDot" class="dot"></span>
+      <span>WC Orch</span>
+      <span id="pausedBadge" class="pill paused" hidden>Paused</span>
+      <span id="lockBadge" class="pill lock" hidden>P0 lock</span>
+    </div>
     <div class="controls">
-      <button id="pauseBtn" onclick="togglePause()">Pause</button>
-      <button class="primary" onclick="toggleAdd()">+ Card / Decision</button>
+      <button id="pauseBtn" onclick="togglePause(this)">Pause</button>
+      <button class="primary" onclick="toggleAdd()">+ Add</button>
     </div>
   </div>
+  <div class="meta">
+    <span id="headBadge">…</span>
+    <span id="diskBadge">S: --</span>
+    <span id="totalsText"></span>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab blocked" role="tab" data-col="blocked" onclick="selectTab('blocked')"><b id="tab-blocked">0</b>Decide</button>
+    <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')"><b id="tab-in_flight">0</b>In flight</button>
+    <button class="tab queued" role="tab" data-col="queued" onclick="selectTab('queued')"><b id="tab-queued">0</b>Queued</button>
+    <button class="tab merged" role="tab" data-col="merged" onclick="selectTab('merged')"><b id="tab-merged">0</b>Merged</button>
+  </nav>
 </header>
 
 <div id="addBar" class="add-bar">
@@ -149,9 +217,9 @@
     <option value="P1" selected>P1</option>
     <option value="P2">P2</option>
   </select>
-  <input id="addTitle" name="title" placeholder="Card title (or human decision rule)..." />
-  <input id="addNotes" placeholder="Optional notes / verbatim quote..." style="flex: 1 1 180px" />
-  <button class="ok" onclick="submitAdd()">Add</button>
+  <input id="addTitle" placeholder="Card title (or human decision rule)..." enterkeyhint="next" />
+  <input id="addNotes" placeholder="Optional notes / verbatim quote..." enterkeyhint="send" />
+  <button class="ok" onclick="submitAdd(this)">Add</button>
 </div>
 
 <main class="board">
@@ -173,34 +241,48 @@
   </section>
 </main>
 
-<dialog id="logModal">
-  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+<dialog id="logModal" onclick="if (event.target === this) this.close()">
+  <div class="dlg-head">
     <strong id="logTitle">Card Details</strong>
-    <button class="small" onclick="document.getElementById('logModal').close()">Close</button>
+    <button onclick="document.getElementById('logModal').close()">Close</button>
   </div>
   <div id="logBody"></div>
 </dialog>
+<div id="toast" role="alert"></div>
 
 <script>
+const COLUMNS = ['blocked', 'in_flight', 'queued', 'merged'];
 let STATE = null;
+// Set once the player picks a tab; until then the phone opens on whatever needs them.
+let pickedTab = null;
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 function fmtTs(ts) {
   if (!ts) return '';
-  const d = new Date(ts * 1000);
-  return d.toTimeString().slice(0, 8);
+  return new Date(ts * 1000).toTimeString().slice(0, 8);
 }
 function fmtDur(secs) {
   if (!secs) return '0s';
   const m = Math.floor(secs / 60), s = secs % 60;
   return m ? `${m}m${String(s).padStart(2,'0')}s` : `${s}s`;
 }
+function fmtTokens(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  return Math.round(n / 1000) + 'k';
+}
 function priClass(p) {
   if (p === 'P0' || p === 'P0-PRE') return 'p0';
   if (p === 'P1') return 'p1';
   return 'p2';
+}
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove('show'), 4000);
 }
 
 function buildGraph(st) {
@@ -249,18 +331,28 @@ function renderRelsHtml(t, graph, st, showResolved) {
   return html;
 }
 
+function selectTab(col) {
+  pickedTab = col;
+  applyTab();
+}
+function applyTab() {
+  const blocked = STATE ? STATE.tasks.filter(i => i.column === 'blocked').length : 0;
+  const tab = pickedTab || (blocked ? 'blocked' : 'in_flight');
+  document.body.dataset.tab = tab;
+  for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-selected', b.dataset.col === tab);
+}
+
 function render(st) {
   STATE = st;
   const graph = buildGraph(st);
-  const dot = document.getElementById('connDot');
-  dot.className = 'dot' + (st.paused ? ' paused' : '');
-  document.getElementById('headBadge').textContent = `${st.base_branch} @ ${st.head_commit || '?'}`;
-  document.getElementById('diskBadge').textContent = st.free_gb != null ? `S: ${st.free_gb.toFixed(1)} GB` : 'S: --';
-  document.getElementById('lockBadge').style.display = st.p0_lock_active ? '' : 'none';
+  document.getElementById('connDot').className = 'dot' + (st.paused ? ' paused' : '');
+  document.getElementById('pausedBadge').hidden = !st.paused;
+  document.getElementById('lockBadge').hidden = !st.p0_lock_active;
   document.getElementById('pauseBtn').textContent = st.paused ? 'Resume' : 'Pause';
-  const tokK = Math.round((st.totals.total_tokens || 0) / 1000);
+  document.getElementById('headBadge').textContent = `${st.base_branch} @ ${st.head_commit || '?'}`;
+  document.getElementById('diskBadge').textContent = st.free_gb != null ? `S: ${st.free_gb.toFixed(1)} GB free` : 'S: --';
   document.getElementById('totalsText').textContent =
-    `${st.totals.tasks_merged} merged · ${st.totals.total_turns} turns · ${tokK}k tok`;
+    `${st.totals.tasks_merged} merged · ${st.totals.total_turns} turns · ${fmtTokens(st.totals.total_tokens || 0)} tok`;
 
   const slotByTask = {};
   for (const s of (st.slots || [])) {
@@ -273,15 +365,46 @@ function render(st) {
   }
   cols.merged.reverse();
 
-  for (const key of ['blocked', 'in_flight', 'queued', 'merged']) {
+  for (const key of COLUMNS) {
     document.getElementById('cnt-' + key).textContent = cols[key].length;
-    const host = document.getElementById('col-' + key);
-    if (!cols[key].length) {
-      host.innerHTML = '<div class="empty">None</div>';
-      continue;
-    }
-    host.innerHTML = cols[key].map(item => renderCard(item, slotByTask[item.task.id], graph, st)).join('');
+    document.getElementById('tab-' + key).textContent = cols[key].length;
+    const items = cols[key].map(item => ({ id: item.task.id, html: renderCard(item, slotByTask[item.task.id], graph, st) }));
+    if (!items.length) items.push({ id: '', html: '<div class="empty">None</div>' });
+    patchColumn(document.getElementById('col-' + key), items);
   }
+  applyTab();
+}
+
+// Replaces only the cards whose markup changed, so a pushed update never wipes a
+// half-typed decision, drops the phone keyboard, or jumps the scroll position.
+function patchColumn(host, items) {
+  const old = new Map([...host.children].map(el => [el.dataset.key, el]));
+  let prev = null;
+  for (const { id, html } of items) {
+    let el = old.get(id);
+    old.delete(id);
+    if (!el || el.renderedHtml !== html) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html.trim();
+      const fresh = tpl.content.firstElementChild;
+      fresh.dataset.key = id;
+      fresh.renderedHtml = html;
+      if (el) {
+        const typed = el.querySelector('input');
+        const into = fresh.querySelector('input');
+        if (typed && into) {
+          into.value = typed.value;
+          if (document.activeElement === typed) queueMicrotask(() => into.focus());
+        }
+        el.replaceWith(fresh);
+      }
+      el = fresh;
+    }
+    const want = prev ? prev.nextSibling : host.firstChild;
+    if (el !== want) host.insertBefore(el, want);
+    prev = el;
+  }
+  for (const el of old.values()) el.remove();
 }
 
 function renderCard(item, slot, graph, st) {
@@ -290,10 +413,7 @@ function renderCard(item, slot, graph, st) {
   const isActive = item.column === 'in_flight';
   const cls = 'card' + (isBlocked ? ' blocked' : isActive ? ' active' : '');
 
-  let sub = [];
-  if (t.worker) sub.push(`worker: ${esc(t.worker)}`);
-  if (t.branch) sub.push(`branch: ${esc(t.branch)}`);
-  if (t.commit) sub.push(`@${esc(t.commit)}`);
+  const sub = [];
   if (slot) {
     sub.push(`${esc(slot.slot)} · ${esc(slot.phase)} · ${fmtDur(slot.elapsed_secs)} · ${slot.turns}t`);
   } else if (t.status === 'parked') {
@@ -301,6 +421,8 @@ function renderCard(item, slot, graph, st) {
   } else if (item.runnable) {
     sub.push('runnable next');
   }
+  if (t.worker) sub.push(esc(t.worker));
+  if (t.branch) sub.push(esc(t.branch) + (t.commit ? ` @${esc(t.commit)}` : ''));
 
   const relsHtml = renderRelsHtml(t, graph, st, false);
 
@@ -321,31 +443,30 @@ function renderCard(item, slot, graph, st) {
     feedHtml = `<div class="feed"><div class="feed-line">${esc(slot.last_line)}</div></div>`;
   }
 
-  let actions = [];
+  const id = esc(t.id);
+  const actions = [];
   if (isBlocked) {
-    const inputId = 'ans-' + t.id;
-    actions.push(`<input id="${esc(inputId)}" placeholder="Decision / instruction (optional)..." />`);
-    actions.push(`<button class="ok small" onclick="approveTask('${esc(t.id)}')">Approve &amp; Queue</button>`);
-    actions.push(`<button class="small" onclick="postAction('/api/park/${esc(t.id)}')">Park</button>`);
+    actions.push(`<input id="ans-${id}" placeholder="Decision / instruction (optional)..." enterkeyhint="done" />`);
+    actions.push(`<button class="ok" onclick="approveTask('${id}', this)">Approve &amp; Queue</button>`);
+    actions.push(`<button onclick="postAction('/api/park/${id}', null, this)">Park</button>`);
   } else if (isActive) {
-    actions.push(`<button class="danger small" onclick="postAction('/api/stop/${esc(t.id)}')">Stop</button>`);
+    actions.push(`<button class="danger" onclick="stopTask('${id}', this)">Stop</button>`);
   } else if (item.column === 'queued') {
     if (t.status === 'parked') {
-      actions.push(`<button class="primary small" onclick="postAction('/api/requeue/${esc(t.id)}')">Unpark</button>`);
+      actions.push(`<button class="primary" onclick="postAction('/api/requeue/${id}', null, this)">Unpark</button>`);
     } else {
-      actions.push(`<button class="small" onclick="postAction('/api/park/${esc(t.id)}')">Park</button>`);
+      actions.push(`<button onclick="postAction('/api/park/${id}', null, this)">Park</button>`);
     }
   }
-  actions.push(`<button class="small" onclick="openCard('${esc(t.id)}')">Details</button>`);
 
-  return `<article class="${cls}" onclick="onCardClick(event, '${esc(t.id)}')">
+  return `<article class="${cls}" onclick="onCardClick(event, '${id}')">
     <div class="card-top">
       <span class="pill ${priClass(t.priority)}">${esc(t.priority)}</span>
       <span class="pill">${esc(t.status)}</span>
-      <span class="card-id">${esc(t.id)}</span>
+      <span class="card-id">${id}</span>
     </div>
     <div class="card-title">${esc(t.title)}</div>
-    <div class="card-sub">${sub.join(' · ')}</div>
+    ${sub.length ? `<div class="card-sub">${sub.join(' · ')}</div>` : ''}
     ${relsHtml}
     ${promptHtml}
     ${feedHtml}
@@ -360,7 +481,7 @@ function onCardClick(ev, id) {
 
 async function openCard(id) {
   const res = await fetch('/api/card/' + encodeURIComponent(id));
-  if (!res.ok) return;
+  if (!res.ok) { toast(`Could not load ${id} (${res.status})`); return; }
   const data = await res.json();
   const t = data.task;
   document.getElementById('logTitle').textContent = `[${t.priority}] ${t.id} — ${t.title}`;
@@ -372,14 +493,14 @@ async function openCard(id) {
   if (t.branch) meta.push(`branch: ${esc(t.branch)}`);
   if (t.commit) meta.push(`commit: ${esc(t.commit)}`);
   if (t.depends_on && t.depends_on.length) meta.push(`depends_on: ${esc(t.depends_on.join(', '))}`);
-  html += `<div class="card-sub">${meta.join(' · ')}</div>`;
+  html += `<div class="card-sub" style="margin-top:10px">${meta.join(' · ')}</div>`;
   if (STATE) {
     const rels = renderRelsHtml(t, buildGraph(STATE), STATE, true);
     if (rels) html += `<div class="detail-sec"><h4>Relationships</h4>${rels}</div>`;
   }
 
   if (t.decision_prompt) {
-    html += `<div class="detail-sec"><h4>Decision Needed</h4><div class="prompt-box" style="max-height:none">${esc(t.decision_prompt)}</div></div>`;
+    html += `<div class="detail-sec"><h4>Decision Needed</h4><div class="prompt-box">${esc(t.decision_prompt)}</div></div>`;
   }
   if (t.decision_answer) {
     html += `<div class="detail-sec"><h4>Your Answer</h4><div class="detail-pre">${esc(t.decision_answer)}</div></div>`;
@@ -395,9 +516,9 @@ async function openCard(id) {
   }
   if (data.metrics) {
     const m = data.metrics;
-    let lines = [
+    const lines = [
       `Total: ${m.total_s}s  (prep ${m.prepare_s}s · impl ${m.implement_s}s · verify ${m.verify_s}s · fix ${m.fix_s}s · review ${m.review_s}s)`,
-      `Steps: ${m.steps} · Tokens: ${Math.round((m.tokens||0)/1000)}k · Commands: ${m.cmd_count} (${m.cmd_failed} failed) · Fix rounds: ${m.fix_rounds}`
+      `Steps: ${m.steps} · Tokens: ${fmtTokens(m.tokens || 0)} · Commands: ${m.cmd_count} (${m.cmd_failed} failed) · Fix rounds: ${m.fix_rounds}`
     ];
     if (m.slowest_cmds && m.slowest_cmds.length) {
       lines.push('Slowest commands:');
@@ -411,56 +532,77 @@ async function openCard(id) {
     }
     html += `<div class="detail-sec"><h4>Timings &amp; Friction</h4><div class="detail-pre">${esc(lines.join('\n'))}</div></div>`;
   }
+  const events = data.feed || [];
+  const feedHtml = events.slice().reverse().map(ev =>
+    `<div class="feed-line ${esc(ev.kind)}"><span class="feed-ts">${fmtTs(ev.ts)}</span>${esc(ev.msg)}</div>`
+  ).join('') || '<div class="empty">No feed events yet</div>';
+  html += `<div class="detail-sec"><h4>Live Feed (${events.length}, newest first)</h4><div class="feed">${feedHtml}</div></div>`;
   if (data.spec) {
     html += `<div class="detail-sec"><h4>Spec (S:\\wc-orch\\specs\\${esc(t.id)}.md)</h4><div class="detail-pre">${esc(data.spec)}</div></div>`;
   }
-  const events = data.feed || [];
-  const feedHtml = events.map(ev =>
-    `<div class="feed-line ${esc(ev.kind)}"><span class="feed-ts">${fmtTs(ev.ts)}</span>${esc(ev.msg)}</div>`
-  ).join('') || '<div class="empty">No feed events yet</div>';
-  html += `<div class="detail-sec"><h4>Live Feed (${events.length})</h4><div class="feed" style="max-height:240px">${feedHtml}</div></div>`;
 
   document.getElementById('logBody').innerHTML = html;
-  document.getElementById('logModal').showModal();
+  const modal = document.getElementById('logModal');
+  if (!modal.open) modal.showModal();
+  modal.scrollTop = 0;
 }
 
-async function postAction(url, body) {
-  await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : '{}'
-  });
-  await refresh();
+// Every action names the button that sent it: the button stays disabled until the
+// server answers, and a refusal is shown rather than silently dropped.
+async function postAction(url, body, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : '{}'
+    });
+    if (res.status === 401) { location.reload(); return false; }
+    if (!res.ok) { toast(`${url} failed: ${res.status} ${(await res.text()).slice(0, 160)}`); return false; }
+    await refresh();
+    return true;
+  } catch (e) {
+    toast(`${url} failed: ${e.message}`);
+    return false;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
-async function togglePause() {
+async function togglePause(btn) {
   if (!STATE) return;
-  await postAction(STATE.paused ? '/api/resume' : '/api/pause');
+  await postAction(STATE.paused ? '/api/resume' : '/api/pause', null, btn);
 }
-async function approveTask(id) {
+async function stopTask(id, btn) {
+  if (!confirm(`Stop ${id}? The worker is killed mid-run.`)) return;
+  await postAction('/api/stop/' + encodeURIComponent(id), null, btn);
+}
+async function approveTask(id, btn) {
   const el = document.getElementById('ans-' + id);
   const answer = el ? el.value.trim() : '';
-  await postAction('/api/approve/' + encodeURIComponent(id), { answer });
+  await postAction('/api/approve/' + encodeURIComponent(id), { answer }, btn);
 }
 function toggleAdd() {
-  document.getElementById('addBar').classList.toggle('open');
+  const bar = document.getElementById('addBar');
+  bar.classList.toggle('open');
+  if (bar.classList.contains('open')) document.getElementById('addTitle').focus();
 }
-async function submitAdd() {
+async function submitAdd(btn) {
   const kind = document.getElementById('addKind').value;
   const priority = document.getElementById('addPriority').value;
   const title = document.getElementById('addTitle').value.trim();
   const notes = document.getElementById('addNotes').value.trim();
-  if (!title) return;
-  if (kind === 'decision') {
-    await postAction('/api/decision', { rule: title, quote: notes || title, tags: ['orchestration'] });
-  } else {
-    await postAction('/api/enqueue', { title, priority, notes });
-  }
+  if (!title) { document.getElementById('addTitle').focus(); return; }
+  const ok = kind === 'decision'
+    ? await postAction('/api/decision', { rule: title, quote: notes || title, tags: ['orchestration'] }, btn)
+    : await postAction('/api/enqueue', { title, priority, notes }, btn);
+  if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
   document.getElementById('addBar').classList.remove('open');
 }
 async function refresh() {
   const res = await fetch('/api/state');
+  if (res.status === 401) { location.reload(); return; }
   if (res.ok) render(await res.json());
 }
 
@@ -475,6 +617,8 @@ function connectSSE() {
     setTimeout(connectSSE, 2000);
   };
 }
+// A phone suspends the stream in the background; catch up the moment the board is seen again.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 refresh();
 connectSSE();
 </script>

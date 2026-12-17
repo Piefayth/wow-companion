@@ -15,6 +15,9 @@ use std::{
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const TASK_NAME: &str = "WC-Orch";
 const IDLE_NUDGE_DAYS: u64 = 7;
+/// Children restarted onto a rebuilt wc-dev. `loop` is left on the binary it started with: it owns
+/// worker slots mid-run, and the workers it launches next already start from the new binary.
+const RELOAD_ON_REBUILD: [&str; 2] = ["serve", "panel-watch"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StackState {
@@ -53,7 +56,8 @@ fn find_cloudflared() -> Option<PathBuf> {
     which::which("cloudflared").ok()
 }
 
-/// Supervise `serve`, `panel-watch`, `cloudflared` (if configured), and optional `run --loop`.
+/// Supervise `serve`, `panel-watch`, `cloudflared` (if configured), and optional `run --loop`,
+/// restarting any that exit and moving `RELOAD_ON_REBUILD` onto each newly installed wc-dev.
 pub fn up(
     store: &Store,
     wc_dev_exe: &Path,
@@ -143,8 +147,25 @@ pub fn up(
         std::process::id()
     );
 
+    let built = |exe: &Path| fs::metadata(exe).and_then(|m| m.modified()).ok();
+    let mut running_build = built(wc_dev_exe);
     let mut last_idle_check = Instant::now() - Duration::from_secs(86_400);
     loop {
+        // bootstrap.rs installs by renames, so the path names the new binary as soon as it exists.
+        if let Some(now) = built(wc_dev_exe)
+            && Some(now) != running_build
+        {
+            running_build = Some(now);
+            for (name, _, _, child_opt) in &mut running {
+                if RELOAD_ON_REBUILD.contains(name)
+                    && let Some(ch) = child_opt
+                {
+                    eprintln!("[orch up] wc-dev rebuilt; restarting `{name}`...");
+                    let _ = ch.kill();
+                    let _ = ch.wait();
+                }
+            }
+        }
         if last_idle_check.elapsed() >= Duration::from_secs(3600 * 6) {
             let _ = maybe_idle_nudge(store);
             last_idle_check = Instant::now();

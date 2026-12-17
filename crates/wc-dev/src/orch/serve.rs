@@ -15,7 +15,8 @@ use std::{
     time::Duration,
 };
 
-const BOARD_HTML: &str = include_str!("board.html");
+/// The board page, read from the checkout on every request so an edit shows on the next refresh.
+const BOARD_HTML: &str = "crates/wc-dev/src/orch/board.html";
 const COOKIE_NAME: &str = "wc_orch_auth";
 const LOGIN_HTML: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -225,9 +226,13 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
     }
 
     match (method, raw_path) {
-        ("GET", "/") | ("GET", "/index.html") => {
-            write_response(&mut stream, "200 OK", "text/html; charset=utf-8", BOARD_HTML.as_bytes())
-        }
+        ("GET", "/") | ("GET", "/index.html") => match std::fs::read(ctx.repo_root.join(BOARD_HTML)) {
+            Ok(page) => write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &page),
+            Err(e) => {
+                let msg = format!("reading {}: {e}", ctx.repo_root.join(BOARD_HTML).display());
+                write_response(&mut stream, "500 Internal Server Error", "text/plain", msg.as_bytes())
+            }
+        },
         ("GET", "/api/state") => {
             let store = ctx.store()?;
             let snap = store.snapshot(Some(&ctx.repo_root), 8)?;
