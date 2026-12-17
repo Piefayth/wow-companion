@@ -199,7 +199,7 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
 /// Each held value of a published Mail.lua: its key, revision and value as
 /// Lua (`false`: the key's absence), as src/inbox.rs `lua_at` writes them.
 fn held_values(mail: &str) -> Vec<(String, u64, String)> {
-    let Some(state) = mail.split_once(" state = ").and_then(|(_, rest)| rest.split_once(", lines = ")).map(|(state, _)| state) else { return Vec::new() };
+    let Some(state) = mail.split_once("m.state = ").and_then(|(_, rest)| rest.split_once("\nm.lines = ")).map(|(state, _)| state) else { return Vec::new() };
     state.split("{ key = \"").skip(1).filter_map(|entry| {
         let (key, rest) = entry.split_once("\", v = ")?;
         let (v, msg) = rest.split_once(", msg = ")?;

@@ -10,8 +10,8 @@ const COUNT: usize = u16::MAX as usize;
 const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
-// Bump for incompatible changes to stream frames or records.
-pub(crate) const STREAM_VERSION: u8 = 3;
+// Bump for incompatible changes to Mail or stream records.
+pub(crate) const VERSION: u8 = 3;
 pub(crate) const WIRE: usize = 1020;
 pub(crate) const RECORD_COUNT: usize = size_of::<u8>();
 

@@ -55,8 +55,8 @@ impl Join {
     // Check the installation at render time.
     fn lua(&self) -> Option<String> {
         let build = crate::context::stream_build(&self.addons).ok()?;
-        Some(format!("stream = {{ v = {}, build = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",
-            crate::wire::STREAM_VERSION, message::lua_string(&build), self.generation, self.capacity, self.next_slot, self.next_seq))
+        Some(format!("m.stream = {{ v = m.v, build = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}\n",
+            message::lua_string(&build), self.generation, self.capacity, self.next_slot, self.next_seq))
     }
 }
 
@@ -191,15 +191,15 @@ impl Writes {
         self.append(messages, now)
     }
 
-    /// The whole file: the session, its last write and every write (a write
-    /// left with nothing still says its number), the held state, then the
-    /// ledger's `lines` and `jobs`.
     #[cfg(test)]
     fn lua(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>) -> String {
         self.lua_at(lines, jobs, stream, 0, 0)
     }
 
     fn lua_at(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>, written: u128, set: u64) -> String {
+        // The save describes the preceding load. Check the running Link when
+        // Mail executes, leaving only the position header on a mismatch.
+        let version = crate::wire::VERSION;
         let stream = stream.unwrap_or_default();
         let owner = self.session.account.as_ref().map(|m| message::lua_string(&m.id)).unwrap_or_else(|| "nil".into());
         let list = |items: Vec<String>| if items.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", items.join(", ")) };
@@ -211,7 +211,10 @@ impl Writes {
             .collect();
         format!(
             "WowCompanion_Mail = {{ set = {set}, session = {}, bell = {},\n\
-             {stream}written = {written}, owner = {owner}, writes = {}, state = {}, lines = {}, jobs = {} }}\n",
+             v = {version}, written = {written}, owner = {owner} }}\n\
+             local m = WowCompanion_Mail\n\
+             if not WC.Wire or WC.Wire.Version ~= m.v then return end\n\
+             {stream}m.writes = {}\nm.state = {}\nm.lines = {}\nm.jobs = {}\n",
             self.session.number,
             self.writes.len(),
             list(writes),
@@ -855,9 +858,9 @@ mod tests {
         assert!(!render().contains("stream"));
         crate::install::stamp(&join.addons, "a-b").unwrap();
         let live = render();
-        assert!(live.contains(r#"stream = { v = 3, build = "a-b", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
+        assert!(live.contains(r#"stream = { v = m.v, build = "a-b", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
         crate::install::stamp(&join.addons, "b-c").unwrap();
-        assert!(render().contains(r#"stream = { v = 3, build = "b-c", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
+        assert!(render().contains(r#"stream = { v = m.v, build = "b-c", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
         crate::install::stamp(&join.addons, "").unwrap();
         assert!(!render().contains("stream"));
         fs::remove_file(join.addons.join(crate::context::AGENT).join(OWNER)).unwrap();
@@ -866,6 +869,40 @@ mod tests {
         fs::remove_dir_all(&join.addons).unwrap();
         assert!(!writes.lua(&[], &[], None).contains("stream"));
         assert!(!serde_json::to_string(&writes).unwrap().contains("stream"));
+    }
+
+    fn mail_fixture(session: u64, bell: u32, content: &str) -> String {
+        format!("WowCompanion_Mail = {{ set = 0, session = {session}, bell = {bell},\n\
+            v = {}, written = 0, owner = nil }}\nlocal m = WowCompanion_Mail\n\
+            if not WC.Wire or WC.Wire.Version ~= m.v then return end\n{content}", crate::wire::VERSION)
+    }
+
+    #[test]
+    fn mail_exposes_only_its_position_until_the_loaded_link_matches() {
+        let mut w = sent_in(&session(7, Some(1)), 1);
+        let panel = crate::wire::panel("", 1, 1, 0, 0, &serde_json::json!({"to":"item:1"})).unwrap().0;
+        w.reduce(&[Pending::Hold("panel.main".into(), Some(panel), 1, Delivery::Ride, None)]).unwrap();
+        let mail = w.lua(&[Msg::new("log")], &[Msg::new("job")], Some("m.stream = { v = m.v }\n"));
+        let lua = mlua::Lua::new();
+        lua.load("WC = {}").exec().unwrap();
+        lua.globals().set("version", crate::wire::VERSION).unwrap();
+        lua.globals().set("loadMail", lua.load(&mail).into_function().unwrap()).unwrap();
+        lua.load(r#"
+            local function refused()
+                loadMail()
+                local m = WowCompanion_Mail
+                assert(m.v == version and m.bell == 1 and m.session == 8)
+                assert(not (m.state or m.writes or m.lines or m.jobs or m.stream))
+            end
+            refused()
+            WC.Wire = {Version = version + 1}
+            refused()
+            WC.Wire.Version = version
+            loadMail()
+            local m = WowCompanion_Mail
+            assert(m.state[1].msg.body.to == "item:1" and #m.writes == 1)
+            assert(#m.lines == 1 and #m.jobs == 1 and m.stream.v == version)
+        "#).exec().unwrap();
     }
 
     fn progress(job: u64, text: &str) -> Msg {
@@ -880,10 +917,10 @@ mod tests {
         assert_eq!(writes.add(&[progress(1, "writing")], 0), 3);
         assert_eq!(
             writes.lua(&[], &[], None),
-            "WowCompanion_Mail = { set = 0, session = 8, bell = 3,\nwritten = 0, owner = nil, writes = { \
+            mail_fixture(8, 3, "m.writes = { \
              { n = 1, messages = { { kind = \"heard\", job = 2 } } }, \
              { n = 2, messages = { { kind = \"progress\", started = true, job = 1 } } }, \
-             { n = 3, messages = { { kind = \"progress\", text = \"writing\", job = 1 } } } }, state = { }, lines = { }, jobs = { } }\n"
+             { n = 3, messages = { { kind = \"progress\", text = \"writing\", job = 1 } } } }\nm.state = { }\nm.lines = { }\nm.jobs = { }\n")
         );
         // a write left with nothing still says its number, so a gap is a loss
         writes.add(&[progress(1, "done")], 0);
@@ -929,10 +966,10 @@ mod tests {
         assert!(writes.asks.is_empty());
         assert_eq!(
             writes.lua(&[], &[], None),
-            "WowCompanion_Mail = { set = 0, session = 8, bell = 6,\nwritten = 0, owner = nil, writes = { { n = 1, messages = { } }, { n = 2, messages = { } }, { n = 3, messages = { } }, \
+            mail_fixture(8, 6, "m.writes = { { n = 1, messages = { } }, { n = 2, messages = { } }, { n = 3, messages = { } }, \
              { n = 4, messages = { { kind = \"stopped\" } } }, \
              { n = 5, messages = { { kind = \"read\", key = \"17969287765925\" } } }, \
-             { n = 6, messages = { { kind = \"read\", key = \"42\" } } } }, state = { }, lines = { }, jobs = { } }\n"
+             { n = 6, messages = { { kind = \"read\", key = \"42\" } } } }\nm.state = { }\nm.lines = { }\nm.jobs = { }\n")
         );
         assert!(writes.lua(&[], &[], None).len() < baseline + 300, "the inbox is back to its size, give or take three numbered writes");
     }
@@ -982,8 +1019,7 @@ mod tests {
         let job = crate::message::job_entry(5, "l1", crate::message::State::Running);
         assert_eq!(
             Writes::default().lua(&[line], &[job], None),
-            "WowCompanion_Mail = { set = 0, session = 0, bell = 0,\nwritten = 0, owner = nil, writes = { }, state = { }, lines = { { kind = \"log\", slot = \"l1\", n = 0, who = \"you\", text = \"hi\" } }, \
-             jobs = { { job = 5, slot = \"l1\", state = \"running\" } } }\n"
+            mail_fixture(0, 0, "m.writes = { }\nm.state = { }\nm.lines = { { kind = \"log\", slot = \"l1\", n = 0, who = \"you\", text = \"hi\" } }\nm.jobs = { { job = 5, slot = \"l1\", state = \"running\" } }\n")
         );
         let mut w = sent_in(&session(7, Some(1)), 3);
         for set in 0..bells::SETS {

@@ -421,7 +421,7 @@ pub(crate) fn sim_stream(dir: &Path, mut carry_panels: impl FnMut(&mut dyn FnMut
     let mut out = io::stdout().lock();
     writeln!(out, "{}", serde_json::json!({
         "ready": true,
-        "join": { "v": crate::wire::STREAM_VERSION, "generation": generation, "capacity": wire::CAPACITY, "next_slot": next_slot, "next_seq": next_seq }
+        "join": { "v": crate::wire::VERSION, "generation": generation, "capacity": wire::CAPACITY, "next_slot": next_slot, "next_seq": next_seq }
     }))?;
     out.flush()?;
 

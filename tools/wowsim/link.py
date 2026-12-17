@@ -338,7 +338,7 @@ class LinkBridge:
 
         # FSB2 Stream state
         self.stream_generation: int = 1
-        self.stream_version: int | None = None
+        self.wire_version: int | None = None
         self.stream_next_slot: int = 1
         self.stream_next_seq: int = 1
         self.stream_bank: Dict[int, bytes] = {}
@@ -368,10 +368,10 @@ class LinkBridge:
         setup = sim.lua.eval(f"function(...) {_LINK_SOUND_STRIP_LUA} end")
         setup(self._cb_lua_tbl)
         self.install_stream_font_hooks()
-
-        # On reload (or pre-connected boot), seed WowCompanion_Mail just like WowCompanion_Mailbox/Mail.lua on disk
-        if self.connected:
-            self._seed_startup_mail()
+        if self.connected and "WowCompanion_Link" not in sim.sv_account:
+            sim.sv_account["WowCompanion_Link"] = (
+                f'WowCompanionLinkDB = {{ ["mailOwner"] = "{self._current_owner()}", ["loads"] = 1 }}\n'
+            )
 
     def install_stream_font_hooks(self) -> None:
         """Install FSB2 font-meter hooks on REGION_METHODS."""
@@ -402,7 +402,6 @@ class LinkBridge:
 
     def _stream_descriptor(self) -> Dict[str, Any]:
         return {
-            "v": self.stream_version,
             "build": self.build,
             "generation": self.stream_generation,
             "capacity": FSB2_CAPACITY,
@@ -410,33 +409,17 @@ class LinkBridge:
             "next_seq": self.stream_next_seq,
         }
 
-    def _seed_startup_mail(self) -> None:
-        """Populate `WowCompanion_Mail` before PLAYER_ENTERING_WORLD for the first Mail read."""
-        if self.sim is None or self.sim.lua is None:
-            return
-        # Predict the `loads` value after Link's ADDON_LOADED increments it (+1)
-        prev_loads = 0
-        sv = self.sim.sv_account.get("WowCompanion_Link", "")
-        m = re.search(r'\["loads"\]\s*=\s*(\d+)|\bloads\s*=\s*(\d+)', sv)
-        if m:
-            prev_loads = int(m.group(1) or m.group(2))
-        next_loads = prev_loads + 1
-        if "mailOwner" not in sv and prev_loads == 0:
-            owner = self._current_owner()
-            self.sim.sv_account["WowCompanion_Link"] = (
-                f'WowCompanionLinkDB = {{ ["mailOwner"] = "{owner}", ["loads"] = 1 }}\n'
-            )
-            next_loads = 2
-        mail = {
-            "owner": self._current_owner(),
-            # The last UI session left its Mail on disk.
-            "session": max(1, next_loads - 1),
-            "set": 0,
-            "bell": 0,
-            "writes": [],
-            "lines": [],
-            "stream": self._stream_descriptor() if self.stream_next_slot > 1 else None,
-        }
+    def startup_mail(self) -> None:
+        """Mail loads after Link, before PLAYER_ENTERING_WORLD."""
+        if self.connected:
+            self._publish({"session": self._current_loads() - 1, "bell": 0, "writes": [], "lines": []})
+
+    def _publish(self, mail: Dict[str, Any]) -> None:
+        if self.wire_version is None:
+            self.wire_version = self.sim.lua.globals().WC.Wire.Version
+        mail.update(v=self.wire_version, owner=self._current_owner(), set=0)
+        if "stream" in mail:
+            mail["stream"]["v"] = self.wire_version
         self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)
 
     def _ensure_strip_hook(self) -> None:
@@ -448,18 +431,10 @@ class LinkBridge:
 
     def load_slot(self) -> None:
         """Run a virtual slot's Mail.lua when the addon loader reaches it."""
-        mail = {
-            "owner": self._current_owner(),
-            "session": self._current_loads(),
-            "set": 0,
-            "bell": self.bell,
-            "writes": self.writes,
-        }
+        mail = {"session": self._current_loads(), "bell": self.bell, "writes": self.writes}
         if self.stream_ad:
-            if self.stream_version is None:
-                self.stream_version = self.sim.lua.globals().WC.Wire.StreamVersion
             mail["stream"] = self._stream_descriptor()
-        self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)
+        self._publish(mail)
 
     # ---- Lua -> Python callbacks (sound bells, FSB2 font meter, strip capture) ----
     def _py_callbacks(self) -> Dict[str, Any]:
