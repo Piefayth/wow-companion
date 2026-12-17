@@ -238,10 +238,10 @@ impl Impact {
             .filter(|name| recorded.contains_key(&format!("{name}.py")))
             .count();
 
-        let non_addon_lua_files: Vec<&String> = self
+        let data_files: Vec<&String> = self
             .files
             .iter()
-            .filter(|f| !(f.starts_with("addon/") && f.ends_with(".lua")))
+            .filter(|f| !(f.starts_with("addon/") && (f.ends_with(".lua") || f.ends_with(".toc"))))
             .collect();
 
         for name in suites_all {
@@ -272,7 +272,7 @@ impl Impact {
                     }
                 }
                 let toc_hit = !static_.toc_addon.is_disjoint(&deps);
-                let data_hit = non_addon_lua_files.iter().any(|f| cov.read_files.contains_key(*f));
+                let data_hit = data_files.iter().any(|f| cov.read_files.contains_key(*f));
 
                 if direct_hit {
                     &mut self.tests_direct
@@ -611,7 +611,23 @@ end
         let data_res = analyze_with(&index, Set::from(["docs/panel.md".into()]), &recorded, &BTreeMap::new());
         assert_eq!(data_res.tests_tool, Set::from(["tools/test_panel.py".into()]));
 
-        // 5. crates/wowsim-core change selects EVERY simulator test.
+        // 5. A .toc scanned during boot catalog discovery (in read_files) does not override
+        //    the static .toc manifest graph (one owner for .toc routing).
+        let mut rec_with_toc = recorded.clone();
+        rec_with_toc
+            .get_mut("test_panel.py")
+            .unwrap()
+            .read_files
+            .insert("addon/Core/Core.toc".into(), [2u8; 32]);
+        let toc_res = analyze_with(
+            &index,
+            Set::from(["addon/Core/Core.toc".into()]),
+            &rec_with_toc,
+            &BTreeMap::new(),
+        );
+        assert!(!toc_res.tests.contains("tools/test_panel.py"));
+
+        // 6. crates/wowsim-core change selects EVERY simulator test.
         let sim_res = analyze_with(&index, Set::from(["crates/wowsim-core/src/vm.rs".into()]), &recorded, &BTreeMap::new());
         assert_eq!(
             sim_res.tests_tool,

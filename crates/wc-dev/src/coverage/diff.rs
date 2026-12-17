@@ -19,10 +19,11 @@
 //!    `tools/wowsim/probe.lua`, `tools/luagame_ui.lua`)**: routed via the tool graph
 //!    (`wowsim/native`, `wowsim/client`, `luagame`) so any `crates/wowsim-core` change
 //!    selects every simulator test.
-//! 3. **Data files, docs, fixtures, and `.toc` manifests read by a test**: recorded per
-//!    suite via `WC_INPUTS` (`SuiteCoverage.read_files`); `.toc` changes also retain
-//!    the static addon/manifest dependency graph because a `.toc` change can cause a
-//!    suite to load a new file it did not load at recording time.
+//! 3. **Data files, docs, fixtures, and `.toc` manifests**: non-addon data files read
+//!    by a test are recorded per suite via `WC_INPUTS` (`SuiteCoverage.read_files`);
+//!    `.toc` manifests are owned solely by the static addon/manifest dependency graph
+//!    (boot catalog discovery reads every `.toc` in `addon/` without booting unrelated
+//!    addons, and `.toc` changes can add new files a suite did not load at recording).
 //! 4. **Addon `.lua` files read as raw text or modified before compilation** (e.g.
 //!    regex checks across `addon/*/*.lua`, function slicing, source concatenation):
 //!    detected by exact `opened > matched` accounting in `tools/cover_lua.py` and
