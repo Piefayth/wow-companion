@@ -164,6 +164,7 @@ fn commands_and_shared_preparation() -> Result<()> {
         command(DEV, py, false, &empty).get_args().collect::<Vec<_>>(),
         [
             "test",
+            "--no-fail-fast",
             "--manifest-path",
             "crates/wc-dev/Cargo.toml",
             "--release",
