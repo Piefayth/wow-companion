@@ -2,8 +2,8 @@
 //! Merges up to 4 `ready` branches in `S:\wc-pool\merge`, runs impact-scoped `wc-dev verify --changed`
 //! (with periodic full `verify all`), fast-forwards the main checkout & pushes on green, and bisects on red.
 use crate::orch::{
-    pool,
-    state::{Store, Task, now_unix, p0_lock_active},
+    metrics, pool,
+    state::{MergeProgress, Store, Task, now_unix, p0_lock_active, parse_verify_eligible},
     worker::tail_lines,
 };
 use anyhow::{Context, Result, bail};
@@ -12,6 +12,7 @@ use std::{
     io::{BufRead, BufReader, Read},
     path::Path,
     process::{Command, Stdio},
+    time::Instant,
 };
 
 const MAX_BATCH: usize = 4;
@@ -35,8 +36,49 @@ pub fn run(store: &Store, repo_root: &Path, wc_dev_exe: &Path, push: bool) -> Re
         .lock()
         .with_context(|| format!("locking {}", lock_path.display()))?;
     let res = run_locked(store, repo_root, wc_dev_exe, push);
+    clear_merge_progress(store);
     let _ = lock_file.unlock();
     res
+}
+
+fn set_merge_progress(
+    store: &Store,
+    batch: &[Task],
+    stage: &str,
+    done: Option<u32>,
+    total: Option<u32>,
+    last_line: &str,
+) {
+    let tasks: Vec<String> = batch.iter().map(|t| t.id.clone()).collect();
+    let _ = store.mutate_runtime(|rt| {
+        rt.merge_progress = Some(MergeProgress {
+            tasks,
+            stage: stage.to_string(),
+            done,
+            total,
+            last_line: last_line.to_string(),
+        });
+    });
+}
+
+fn clear_merge_progress(store: &Store) {
+    let _ = store.mutate_runtime(|rt| rt.merge_progress = None);
+}
+
+fn spawn_coverage_refresh(repo_root: &Path, wc_dev_exe: &Path) {
+    let mut cmd = Command::new(wc_dev_exe);
+    cmd.args(["coverage", "record", "--jobs", "4"])
+        .current_dir(repo_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = cmd.spawn();
 }
 
 fn run_locked(store: &Store, repo_root: &Path, wc_dev_exe: &Path, push: bool) -> Result<MergeReport> {
@@ -81,12 +123,14 @@ fn land_batch(
     if batch.is_empty() {
         return Ok(());
     }
+    let t_merge = Instant::now();
     let ids: Vec<&str> = batch.iter().map(|t| t.id.as_str()).collect();
+    set_merge_progress(store, batch, "merge", None, None, &format!("Merging [{}] onto {base_branch}", ids.join(", ")));
     for t in batch {
         let _ = store.update_task(&t.id, |task| task.status = "merging".into());
         let _ = store.append_feed(
             &t.id,
-            "phase",
+            "merge_step",
             format!("Merge-queue testing batch [{}] onto {base_branch}", ids.join(", ")),
         );
     }
@@ -108,7 +152,8 @@ fn land_batch(
             Err(err) => {
                 let _ = pool::git_ok(&merge_dir, &["merge", "--abort"]);
                 if batch.len() == 1 {
-                    block_culprit(store, &t.id, &format!("Merge conflict on {br} -> {base_branch}:\n{err}"))?;
+                    let merge_s = t_merge.elapsed().as_secs();
+                    block_culprit(store, &t.id, &format!("Merge conflict on {br} -> {base_branch}:\n{err}"), merge_s)?;
                     report.blocked.push(t.id.clone());
                     let _ = pool::release_slot(&store.pool, "merge", base_branch);
                     return Ok(());
@@ -130,8 +175,9 @@ fn land_batch(
         .lines()
         .any(|l| l.starts_with("crates/wc-dev/") && !l.ends_with(".html"));
     let verify_exe = if wc_dev_changed {
+        set_merge_progress(store, batch, "rebuild", None, None, "Rebuilding wc-dev inside merge slot");
         for t in batch {
-            let _ = store.append_feed(&t.id, "check", "Rebuilding wc-dev inside merge slot...");
+            let _ = store.append_feed(&t.id, "merge_step", "Rebuilding wc-dev inside merge slot...");
         }
         rebuild_wc_dev(&merge_dir)?;
         // Copy out of target/release/wc-dev.exe so cargo test --release --no-run inside
@@ -202,6 +248,7 @@ fn land_batch(
             }
             let msg = format!("Waiting for verify slot ({max_verify}/{max_verify} busy)");
             if msg != last_wait {
+                set_merge_progress(store, batch, "waiting", None, None, &msg);
                 for t in batch {
                     let _ = store.append_feed(&t.id, "wait", &msg);
                 }
@@ -209,8 +256,9 @@ fn land_batch(
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
         };
+        set_merge_progress(store, batch, "verify", Some(0), None, &format!("Running wc-dev {verify_label}"));
         for t in batch {
-            let _ = store.append_feed(&t.id, "check", format!("Merge-queue running `wc-dev {verify_label}`..."));
+            let _ = store.append_feed(&t.id, "merge_step", format!("Merge-queue running `wc-dev {verify_label}`..."));
         }
         run_merge_verify(store, batch, &verify_exe, &verify_args, &merge_dir)?
     };
@@ -218,6 +266,11 @@ fn land_batch(
     if verify_result.is_ok() {
         let sha = pool::git(&merge_dir, &["rev-parse", "HEAD"])?;
         let short = pool::git(&merge_dir, &["rev-parse", "--short", "HEAD"])?;
+
+        set_merge_progress(store, batch, "fast_forward", None, None, &format!("Fast-forwarding {base_branch} to {short}"));
+        for t in batch {
+            let _ = store.append_feed(&t.id, "merge_step", format!("Fast-forwarding {base_branch} to {short}"));
+        }
 
         // Fast-forward main checkout's base_branch to the verified merge commit.
         // If base_branch moved strictly on `crates/wc-dev/src/orch/` files (excluded from verify
@@ -240,19 +293,26 @@ fn land_batch(
         }
 
         if wc_dev_changed {
+            set_merge_progress(store, batch, "rebuild", None, None, "Rebuilding checkout wc-dev.exe");
             rebuild_wc_dev(repo_root)?;
         }
         if push {
+            set_merge_progress(store, batch, "push", None, None, &format!("Pushing {base_branch} ({short})"));
+            for t in batch {
+                let _ = store.append_feed(&t.id, "merge_step", format!("Pushing {base_branch} ({short})"));
+            }
             pool::git(repo_root, &["push", "origin", base_branch])?;
         }
 
         let merged_ts = now_unix();
+        let merge_s = t_merge.elapsed().as_secs();
         for t in &merged_into_worktree {
             store.update_task(&t.id, |task| {
                 task.status = "done".into();
                 task.commit = Some(short.clone());
                 task.merged_at = Some(merged_ts);
             })?;
+            let _ = metrics::record_merge_outcome(&store.root, &t.id, "merged", merge_s);
             let _ = store.append_feed(
                 &t.id,
                 "done",
@@ -279,19 +339,13 @@ fn land_batch(
                 let _ = pool::git_ok(repo_root, &["branch", "-d", &br]);
             }
         }
-        // Incrementally refresh any base coverage recordings invalidated by this merge (fresh
-        // suites are skipped in milliseconds), keeping subsequent `verify --changed` runs narrow.
+        // Incrementally refresh any invalidated base coverage recordings in the background so
+        // `merge-queue` returns immediately while keeping future `verify --changed` runs narrow.
         let non_orch_changed = touched
             .lines()
             .any(|l| !l.trim().is_empty() && !l.starts_with("crates/wc-dev/src/orch"));
         if non_orch_changed {
-            let _ = Command::new(wc_dev_exe)
-                .args(["coverage", "record", "--jobs", "4"])
-                .current_dir(repo_root)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            spawn_coverage_refresh(repo_root, wc_dev_exe);
         }
         return Ok(());
     }
@@ -302,10 +356,12 @@ fn land_batch(
 
     if batch.len() == 1 {
         let t = &batch[0];
+        let merge_s = t_merge.elapsed().as_secs();
         block_culprit(
             store,
             &t.id,
             &format!("Merge-queue `wc-dev {verify_label}` failed:\n{}", extract_failure_summary(&err_text)),
+            merge_s,
         )?;
         report.blocked.push(t.id.clone());
         return Ok(());
@@ -354,11 +410,12 @@ fn extract_failure_summary(output: &str) -> String {
     }
 }
 
-fn block_culprit(store: &Store, task_id: &str, reason: &str) -> Result<()> {
+fn block_culprit(store: &Store, task_id: &str, reason: &str, merge_s: u64) -> Result<()> {
     store.update_task(task_id, |t| {
         t.status = "blocked_on_decision".into();
         t.decision_prompt = Some(reason.to_string());
     })?;
+    let _ = metrics::record_merge_outcome(&store.root, task_id, "merge_blocked", merge_s);
     store.append_feed(task_id, "error", format!("Merge-queue BLOCKED: {task_id}"))?;
     Ok(())
 }
@@ -387,6 +444,8 @@ fn run_merge_verify(
         s
     });
     let mut out_buf = String::new();
+    let mut done: u32 = 0;
+    let mut total: Option<u32> = None;
     for line in BufReader::new(stdout).lines() {
         let Ok(line) = line else {
             break;
@@ -394,11 +453,18 @@ fn run_merge_verify(
         out_buf.push_str(&line);
         out_buf.push('\n');
         let trimmed = line.trim();
+        if total.is_none()
+            && let Some(n) = parse_verify_eligible(trimmed)
+        {
+            total = Some(n);
+            set_merge_progress(store, batch, "verify", Some(0), Some(n), &format!("0/{n} checks"));
+        }
         if trimmed.starts_with("ok ")
             || trimmed.starts_with("same ")
             || trimmed.starts_with("FAIL ")
             || trimmed.starts_with("blocked ")
         {
+            done += 1;
             let kind = if trimmed.starts_with("FAIL ") { "error" } else { "check" };
             let short = if trimmed.chars().count() > 120 {
                 let prefix: String = trimmed.chars().take(117).collect();
@@ -406,6 +472,7 @@ fn run_merge_verify(
             } else {
                 trimmed.to_string()
             };
+            set_merge_progress(store, batch, "verify", Some(done), total, &short);
             for t in batch {
                 let _ = store.append_feed(&t.id, kind, &short);
             }

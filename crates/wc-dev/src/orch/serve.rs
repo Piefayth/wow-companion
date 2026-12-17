@@ -97,6 +97,32 @@ pub fn run(store: &Store, repo_root: PathBuf, port: u16, fixture: Option<PathBuf
     Ok(())
 }
 
+/// Spawn a no-auth loopback board server on an ephemeral port (`127.0.0.1:0`) for `wc-dev orch shot`,
+/// serving either a static `--fixture` JSON file or the live `Store` + `metrics.jsonl`.
+pub fn spawn_ephemeral(store: &Store, repo_root: PathBuf, fixture: Option<PathBuf>) -> Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0").context("binding ephemeral shot server")?;
+    let port = listener.local_addr()?.port();
+    let ctx = Arc::new(ServerCtx {
+        orch_dir: store.root.clone(),
+        pool_dir: store.pool.clone(),
+        repo_root,
+        auth_hash: None,
+        fixture,
+    });
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else {
+                continue;
+            };
+            let ctx = Arc::clone(&ctx);
+            thread::spawn(move || {
+                let _ = handle_client(stream, &ctx);
+            });
+        }
+    });
+    Ok(port)
+}
+
 fn ensure_auth_token(orch_dir: &std::path::Path) -> Result<String> {
     let path = orch_dir.join("auth.token");
     if let Ok(existing) = std::fs::read_to_string(&path) {
@@ -570,6 +596,7 @@ pub fn enqueue_task(store: &Store, title: &str, priority: &str, notes: Option<St
             branch: None,
             lane: None,
             commit: None,
+            started_at: None,
             merged_at: None,
             tags: Vec::new(),
             notes,
@@ -751,6 +778,8 @@ mod tests {
                     turns: 5,
                     tokens: 1200,
                     ci_round: 0,
+                    verify_done: None,
+                    verify_total: None,
                     last_line: "Running verify".into(),
                 },
             );
