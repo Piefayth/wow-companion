@@ -151,7 +151,7 @@ fn incompatible_candidate_leaves_the_incumbent_running() {
 #[ignore = "spawned by incompatible_candidate_leaves_the_incumbent_running"]
 fn candidate() {
     let root = PathBuf::from(env::var_os("WC_TEST_CANDIDATE").unwrap());
-    let err = acquire(&root.join("Interface/AddOns")).err().unwrap();
+    let err = acquire(&root.join("Interface/AddOns"), true).err().unwrap();
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     assert!(!root.join("ready").exists());
 }
