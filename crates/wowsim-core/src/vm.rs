@@ -474,7 +474,7 @@ impl Simulator {
                 ffi::load_host_chunk(l, include_bytes!("world.lua"), "@world.lua")?;
                 ffi::lua_newtable(l);
                 for (&id, m) in &(*(&raw const (*host_ptr(l)).tree)).world.maps {
-                    ffi::lua_createtable(l, 0, 9);
+                    ffi::lua_createtable(l, 0, 11);
                     ffi::lua_pushnumber(l, id as f64);
                     ffi::lua_setfield(l, -2, c"mapID".as_ptr());
                     ffi::lua_pushnumber(l, m.kind as f64);
@@ -490,7 +490,13 @@ impl Simulator {
                             .into_iter()
                             .zip(bounds)
                         {
-                            ffi::lua_pushnumber(l, v);
+                            ffi::lua_pushnumber(l, v as f64);
+                            ffi::lua_setfield(l, -2, k.as_ptr());
+                        }
+                        // the client's world size is a float difference of its float bounds
+                        let [left, right, bottom, top] = bounds;
+                        for (k, v) in [(c"width", left - right), (c"height", top - bottom)] {
+                            ffi::lua_pushnumber(l, v as f64);
                             ffi::lua_setfield(l, -2, k.as_ptr());
                         }
                     }

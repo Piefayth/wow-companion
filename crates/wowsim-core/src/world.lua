@@ -228,7 +228,7 @@ function C_Map.GetMapInfoAtPosition(id,x,y)
 end
 function C_Map.GetMapWorldSize(id)
     local m=maps[id]
-    if m and m.instance then return m.left-m.right,m.top-m.bottom end
+    if m and m.instance then return m.width,m.height end
     return 0,0
 end
 function C_Map.GetMapChildrenInfo(id)
