@@ -2733,8 +2733,17 @@ local _, theirCrafts = rowsOf("item:159", "Crafted (another character)")
 if theirCrafts ~= "craft:o:3001=Leatherworking|1|90" then problem("item 159 crafted by another character: %s", theirCrafts) end
 local _, theirMade = rowsOf("item:159", "Made (another character)")
 if theirMade ~= "made:o:n=1,made:o:units=5" then problem("item 159 made by another character: %s", theirMade) end
-if not section("item:159", "Where crafted") then problem("item 159: no Where crafted") end
+-- both characters crafted on MAP: one place, every character's points in it
+local where = section("item:159", "Where crafted")
+local points = 0
+for _, spot in ipairs(where and #where.rows == 1 and where.rows[1].placed and where.rows[1].placed.spots or {}) do points = points + #spot.windows end
+if points ~= 3 then problem("item 159's Where crafted: %d rows, %d points (want one row, 3 points)", where and #where.rows or 0, points) end
 pack.RecipesMaking[159], pack.Recipes[3001] = making159, recipe3001
+-- one Used in, each recipe saying how many it takes (Boiled Clams: one water)
+local usedIn = 0
+for _, sec in ipairs(SECTIONS_MADE("item:159")) do if sec.label == "Used in" then usedIn = usedIn + 1 end end
+local _, usedWords = rowsOf("item:159", "Used in")
+if usedIn ~= 1 or not usedWords:find("recipe:6499=x1", 1, true) then problem("item 159's Used in (%d sections): %s", usedIn, usedWords) end
 local variants = section("item:159", "Variants seen")
 if not (variants and variants.rows[1].name == "Claimed Cloth of the Bear" and variants.rows[1].cols[1] == "1") then
 	problem("item 159's variants: %s", variants and variants.rows[1].name or "none")

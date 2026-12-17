@@ -58,7 +58,8 @@ function Recipe.recipeAnswer(spell)
 		noticeSource=notices and notices[spell] and p.RecipeNoticeSource }
 end
 -- the witnessed recipes taking item id (the pack's RecipesUsing), each with how many of it one craft
--- takes (its reagents' counts of it summed: an item used up by its use is one of them)
+-- takes (its reagents' counts of it summed: an item used up by its use is one of them), then the
+-- first way to learn it
 function Recipe.usedInRows(id)
 	local p, rows = prof(), {}
 	for _, spell in ipairs(p.RecipesUsing and p.RecipesUsing[id] or {}) do
@@ -67,7 +68,7 @@ function Recipe.usedInRows(id)
 			for i = 1, #takes, 2 do
 				if takes[i] == id then n = n + takes[i + 1] end
 			end
-			rows[#rows + 1] = Recipe.recipeRow(spell, ("%g each"):format(n))
+			rows[#rows + 1] = Recipe.recipeRow(spell, join("   ", ("x%g"):format(n), Recipe.learnShort(spell)))
 		end
 	end
 	return rows
