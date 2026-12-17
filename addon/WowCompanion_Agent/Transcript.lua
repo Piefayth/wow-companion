@@ -496,6 +496,7 @@ local function newTranscript(parent)
 	end)
 	scroll:EnableMouseWheel(true)
 	scroll:SetScript("OnMouseWheel", function(self, delta)
+		WC.Input()
 		local range = t.scroller:Range()
 		local step = IsShiftKeyDown() and range or 48
 		self:SetVerticalScroll(math.max(0, math.min(range, self:GetVerticalScroll() - delta * step)))

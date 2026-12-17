@@ -4,11 +4,11 @@ src/compendium.rs excludes |quest and |group entries from plain book.loot drops
 Expect: K9a item 4870 / NPC 3128 baseline
 
 diff --git a/src/compendium.rs b/src/compendium.rs
-index f0d8edc..babd149 100644
+index 1882f11..8b51f96 100644
 --- a/src/compendium.rs
 +++ b/src/compendium.rs
-@@ -222,6 +222,7 @@ impl Book {
-                     let row = unquote(raw)?;
+@@ -318,6 +318,7 @@ impl Book {
+                     }
                      if key == "loot" {
                          let address = index.trim_matches('"');
 +                        if address.contains("|quest") || address.contains("|group") { continue; }

@@ -5,11 +5,12 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from typing import Any, Mapping
@@ -174,25 +175,73 @@ def working_tree() -> str:
         return git("write-tree", "--prefix=addon/", env=env)
 
 
-@contextmanager
-def extracted(tree: str):
-    """A complete read-only addon of this Git tree for one measurement, removed after it: copies
-    kept per tree filled the disk (10 GB in one checkout, 2026-12-17). Every copy is a folder
-    named by its tree ID in a temporary folder, so head and base run at paths of one length."""
+_COPY = re.compile(r"[0-9a-f]{40}(\.stage)?")
+_HELD = {}
+
+
+def _hold(name):
+    """Keep <name>.use open for this process's life. A copy whose use file someone holds is in
+    use: Windows refuses to remove a file another handle holds open."""
+    if name not in _HELD:
+        _HELD[name] = open(CACHE / f"{name}.use", "a")
+
+
+def _remove(path):
+    for file in path.rglob("*"):
+        if file.is_file():
+            file.chmod(stat.S_IWRITE | stat.S_IREAD)
+    shutil.rmtree(path)
+
+
+def _prune(keep):
+    """Remove every copy no process holds but `keep`: copies of trees no longer measured and
+    stages a killed run left (an unheld copy kept forever filled 15 GB, 2026-12-17)."""
+    for path in CACHE.iterdir():
+        if path.name == keep or not path.is_dir() or not _COPY.fullmatch(path.name):
+            continue
+        with guard.locked(path):
+            try:
+                os.remove(f"{path}.use")
+            except FileNotFoundError:
+                pass
+            except PermissionError:
+                continue
+            if path.is_dir():
+                _remove(path)
+
+
+def extract(tree: str) -> Path:
+    """The complete read-only addon of this Git tree, shared by every reader in this checkout
+    and kept while any holds it. Making a new tree's copy removes the copies nobody holds."""
+    addon = CACHE / tree
     CACHE.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
-        archive = Path(tmp) / "addon.tar"
-        git("archive", "--format=tar", "--output=" + str(archive), tree)
-        addon = Path(tmp) / tree
-        addon.mkdir()
-        subprocess.run(["tar", "-xf", archive, "-C", addon], check=True)
-        archive.unlink()
-        for path in addon.rglob("*"):
-            if path.is_symlink():
-                raise ValueError(f"addon must contain regular files: {path}")
-            if path.is_file():
-                path.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
-        yield addon
+    with guard.locked(addon):
+        _hold(tree)
+        if addon.is_dir():
+            return addon
+    _prune(tree)
+    with guard.locked(addon):
+        if addon.is_dir():
+            return addon
+        stage = CACHE / f"{tree}.stage"
+        with guard.locked(stage):
+            _hold(stage.name)
+            if stage.exists():
+                _remove(stage)
+            stage.mkdir()
+            archive = stage / "addon.tar"
+            git("archive", "--format=tar", "--output=" + str(archive), tree)
+            subprocess.run(["tar", "-xf", archive, "-C", stage], check=True)
+            archive.unlink()
+            for path in stage.rglob("*"):
+                if path.is_symlink():
+                    raise ValueError(f"addon must contain regular files: {path}")
+                if path.is_file():
+                    path.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+            stage.rename(addon)
+            _HELD.pop(stage.name).close()
+            os.remove(f"{stage}.use")
+    return addon
 
 
 def reference(name, commit, measure, files, fixture=None):
@@ -200,8 +249,7 @@ def reference(name, commit, measure, files, fixture=None):
     tree = git("rev-parse", commit + ":addon")
     # Coverage substitutes checkout-specific bytecode on both sides.
     if "WC_COVERAGE" in os.environ:
-        with extracted(tree) as addon:
-            return tree, measure(addon)
+        return tree, measure(extract(tree))
     key = hashlib.sha256(json.dumps([name, tree, INSTR_PER_MS, fixture], sort_keys=True).encode())
     for path in sorted({Path(__file__), *files}):
         key.update(path.as_posix().encode() + b"\0")
@@ -214,8 +262,7 @@ def reference(name, commit, measure, files, fixture=None):
 
     with guard.produce(path) as stage:
         if stage:
-            with extracted(tree) as addon:
-                result = measure(addon)
+            result = measure(extract(tree))
             stage.write(json.dumps([checksum(result), result], sort_keys=True).encode())
     digest, result = json.loads(path.read_bytes())
     if digest != checksum(result):
@@ -247,8 +294,7 @@ def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_in
     args, _ = suite_args()
     base, trailers = comparison(args.approvals, args.base)
     head_tree = working_tree()
-    with extracted(head_tree) as addon:
-        head = measure(addon)
+    head = measure(extract(head_tree))
     current = metrics(head)
     harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
     base_tree, before = reference(name, base,lambda addon: metrics(measure(addon)),

@@ -29,7 +29,7 @@ GetCursorPosition = function() return CURSOR[1], CURSOR[2] end
 MOUSEDOWN = false
 IsMouseButtonDown = function() return MOUSEDOWN end
 InCombatLockdown = function() return false end
-GetTime = function() return CLOCK or 0 end
+debugprofilestop = function() return GetTime() * 1000 end
 C_Timer = { After = function() end }
 hooksecurefunc = function() end
 geterrorhandler = function() return function(e) error(e, 0) end end
@@ -45,11 +45,6 @@ WC = {
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	Send = function() end, HasAtlas = function() return true end, Mouse = function() return true end,
 	InCombat = function() return InCombatLockdown() end,
-	Keys = function(_, map)
-		if InCombatLockdown() then return end
-		ClearOverrideBindings()
-		for k, v in pairs(map or {}) do SetOverrideBindingClick(nil, true, k, v) end
-	end,
 	MarkFocusable = function() end, MarkIgnored = function(f) f.ignored = true end, RereadCursor = function() end,
 	Safely = function(_, fn, ...) return fn(...) end, AfterCombat = function(f) f() end,
 	Tap = { Fire = function() TAPS = TAPS + 1 end },
@@ -168,9 +163,15 @@ setting.IsHighlightLocked = function() return locked end
 setting.rowStep = function(dir) changes = changes + dir end
 SetOverrideBindingClick = function(_, _, k, name) keys[k] = name end
 ClearOverrideBindings = function() keys = {} end
-local function tick() WCRowKeys:GetScript("OnUpdate")(WCRowKeys, .1) end
+local function tick() TICK(.1, true) end
 local function press(k) _G[keys[k]]:GetScript("OnClick")() end
 tick(); assert(keys.PADDLEFT and keys.PADDRIGHT and not keys.PAD3 and not keys.PAD4)
+local ran = false
+WC.Background(function() ran = true return true end)
+press("PADDRIGHT"); assert(changes == 1)
+tick(); assert(not ran, "background work ran on the bound Right press")
+tick(); assert(ran, "queued work did not resume after Right")
+press("PADDLEFT"); assert(changes == 0)
 press("PADDRIGHT"); press("PADDLEFT"); assert(changes == 0)
 press("PADDRIGHT"); mouse = true; press("PADDRIGHT"); assert(changes == 1)
 tick(); assert(not next(keys))
@@ -264,9 +265,11 @@ def main():
     lua.execute(GAME)
     luagame.engine(lua, "ChildFrame")
     luagame.gate(lua)
-    for rel in (*STYLE_FILES, "WowCompanion/ScrollBar.lua", "WowCompanion_Settings/Rows.lua", "WowCompanion_Settings/SettingsPage.lua"):
-        lua.execute(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read())
+    for rel in ("WowCompanion/Background.lua", *STYLE_FILES, "WowCompanion/ScrollBar.lua",
+                "WowCompanion_Settings/Rows.lua", "WowCompanion_Settings/SettingsPage.lua"):
+        lua.execute(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read(), name="@" + rel)
     o = lua.execute(CHECK)
+    lua.execute(luagame.SAVED)
     rows = lua.eval("WC.SettingsPage.Count()")
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Pins", "Pins.lua"), encoding="utf-8").read())
     lua.execute("""

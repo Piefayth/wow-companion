@@ -6,6 +6,9 @@ static __declspec(thread) lua_Number *blocks;
 static _Thread_local lua_Number *blocks;
 #endif
 
+#ifdef __cplusplus
+extern "C"
+#endif
 void __sanitizer_cov_trace_pc(void) {
     if (blocks) ++*blocks;
 }

@@ -1,45 +1,51 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
 mod archive;
-use mlua::{Function, LuaSerdeExt};
 use serde_json::{Value as V, json};
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::{self, BufRead, BufWriter, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
 use wowsim_core::{
-    assets::Assets,
     inspect, pack,
     render::Renderer,
-    tree::{NodeId, Rect, Tree},
-    vm::Simulator,
+    tree::Rect,
+    vm::{Simulator, Snapshot},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-struct Session<'a> {
-    sim: &'a Simulator,
-    root: &'a Path,
-    extra: &'a [PathBuf],
-    assets: &'a Assets,
-    paint: Renderer<'a>,
+struct SessionSnapshot {
+    sim: Snapshot,
+    width: u32,
     height: u32,
 }
+
+struct Session<'a> {
+    sim: &'a mut Simulator,
+    root: &'a Path,
+    extra: &'a [PathBuf],
+    paint: Renderer<'a>,
+    width: u32,
+    height: u32,
+    snapshots: BTreeMap<String, SessionSnapshot>,
+}
 impl Session<'_> {
-    fn tick(&self, dt: f64, n: u64) -> Result<()> {
+    fn tick(&mut self, dt: f64, n: u64) -> Result<()> {
         for _ in 0..n {
             self.sim.tick(dt)?
         }
         Ok(())
     }
-    fn advance(&self, seconds: f64) -> Result<()> {
+    fn advance(&mut self, seconds: f64) -> Result<()> {
         if seconds > 0. {
             let n = (seconds * 60.).ceil() as u64;
             self.tick(seconds / n as f64, n)?
         }
         Ok(())
     }
-    fn pad(&self, k: &str, action: &str, hold: f64) -> Result<()> {
+    fn pad(&mut self, k: &str, action: &str, hold: f64) -> Result<()> {
         let name = match k {
             "CROSS" | "PAD1" | "A" => "WCWinCross",
             "CIRCLE" | "PAD2" | "B" => "WCWinBack",
@@ -54,10 +60,7 @@ impl Session<'_> {
             "L2" | "R2" | "PADLTRIGGER" | "PADRTRIGGER" | "LT" | "RT" => {
                 if action != "up" {
                     self.sim
-                        .lua
-                        .globals()
-                        .get::<Function>("PanelFocus")?
-                        .call::<()>(matches!(k, "R2" | "PADRTRIGGER" | "RT"))?;
+                        .call_global_bool("PanelFocus", matches!(k, "R2" | "PADRTRIGGER" | "RT"))?;
                 }
                 return Ok(());
             }
@@ -75,10 +78,6 @@ impl Session<'_> {
         Ok(())
     }
     fn run(&mut self, q: &V) -> Result<V> {
-        let sim = self.sim;
-        let l = &sim.lua;
-        let g = l.globals();
-        let func = |k| g.get::<Function>(k);
         let s = |k: &str| q[k].as_str().unwrap_or_default();
         let n = |k: &str| q[k].as_f64().unwrap_or_default();
         let pos = (n("x") as f32, self.height as f32 - n("y") as f32);
@@ -91,44 +90,75 @@ impl Session<'_> {
                         .rsplit_once('.')
                         .filter(|(v, b)| !v.is_empty() && !b.is_empty())
                         .ok_or("missing client build")?;
-                    func("SetBuildInfo")?.call::<()>((version, build))?;
+                    self.sim.call_global_str2("SetBuildInfo", version, build)?;
                 }
                 let rich = flag("rich");
                 if rich {
-                    func("Populate")?.call::<()>(())?;
+                    self.sim.call_global_noargs("Populate")?;
                 }
                 if let Some(files) = q["saves"].as_array() {
                     for file in files {
                         let path = Path::new(file.as_str().ok_or("save path")?);
                         wowsim_core::record::file(path);
                         let name = path.file_name().ok_or("save filename")?.to_string_lossy();
-                        l.load(path).set_name(format!("@SavedVariables/{name}")).exec()?;
+                        self.sim
+                            .exec_file_named(path, &format!("@SavedVariables/{name}"))?;
                     }
                 }
                 let start = Instant::now();
-                let names = sim.boot_with(
+                let names = self.sim.boot_with(
                     self.root,
                     self.extra,
                     q["frames"].as_u64().unwrap_or(3) as u32,
                     rich.then_some(include_str!("../fixtures.lua")),
                 )?;
                 if rich {
-                    func("StartSession")?.call::<()>(())?;
+                    self.sim.call_global_noargs("StartSession")?;
                 }
                 return Ok(json!({"addons":names,"boot_ms":start.elapsed().as_secs_f64()*1000.}));
             }
-            "probe" => wowsim_core::vm::host(
-                l,
-                "@input_latency.lua",
-                include_str!("../input_latency.lua"),
-            )?
-            .call::<()>(l.to_value(&q["per_ms"])?)?,
+            "probe" => {
+                self.sim.call_host_chunk_json(
+                    include_str!("../input_latency.lua"),
+                    "@input_latency.lua",
+                    &q["per_ms"],
+                )?;
+                return Ok(V::Bool(true));
+            }
+            "snapshot" => {
+                let name = q["name"].as_str().unwrap_or("default").to_owned();
+                let start = Instant::now();
+                let snap = self.sim.snapshot();
+                let arena_bytes = snap.arena_bytes();
+                self.snapshots.insert(
+                    name.clone(),
+                    SessionSnapshot {
+                        sim: snap,
+                        width: self.width,
+                        height: self.height,
+                    },
+                );
+                return Ok(json!({
+                    "name": name,
+                    "arena_bytes": arena_bytes,
+                    "snapshot_ms": start.elapsed().as_secs_f64() * 1000.
+                }));
+            }
+            "restore" => {
+                let name = q["name"].as_str().unwrap_or("default");
+                let snap = self
+                    .snapshots
+                    .get(name)
+                    .ok_or_else(|| format!("unknown snapshot {name}"))?;
+                let start = Instant::now();
+                self.sim.restore(&snap.sim);
+                self.width = snap.width;
+                self.height = snap.height;
+                self.paint.reset(self.width, self.height);
+                return Ok(json!({"name":name,"restore_ms":start.elapsed().as_secs_f64()*1000.}));
+            }
             "script" => {
-                let v = l
-                    .load(s("code"))
-                    .set_name(s("name"))
-                    .call::<mlua::Value>(l.to_value(&q["args"])?)?;
-                return Ok(l.from_value(v)?);
+                return Ok(self.sim.eval_json(s("code"), s("name"), &q["args"])?);
             }
             "tick" => {
                 self.tick(n("dt"), q["frames"].as_u64().unwrap_or(1))?;
@@ -138,16 +168,17 @@ impl Session<'_> {
                 self.advance(n("seconds"))?;
                 return Ok(V::Null);
             }
-            "size" => func("Resize")?.call::<()>(s("size"))?,
-            "mode" => func("Mode")?.call::<()>(s("mode") == "mouse")?,
+            "size" => self.sim.call_global_str("Resize", s("size"))?,
+            "mode" => self.sim.call_global_bool("Mode", s("mode") == "mouse")?,
             "goto" => {
-                func("Navigate")?.call::<()>((s("screen"), q["arg"].as_u64()))?;
+                self.sim
+                    .call_global_str_opt_u64("Navigate", s("screen"), q["arg"].as_u64())?;
                 self.tick(0.05, 14)?;
                 if s("screen") == "more" {
                     self.pad("PAD4", "press", 0.)?;
                 }
             }
-            "combat" => sim.combat(flag("combat"))?,
+            "combat" => self.sim.combat(flag("combat"))?,
             "display" => {
                 let w = n("width") as u32;
                 let h = n("height") as u32;
@@ -155,14 +186,12 @@ impl Session<'_> {
                 if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) || scale <= 0. {
                     return Err("invalid display".into());
                 }
+                self.width = w;
                 self.height = h;
-                self.paint = Renderer::new(self.assets, w, h);
-                {
-                    let mut t = l.app_data_mut::<Tree>().unwrap();
-                    t.display(w, h, scale, flag("hidpi"));
-                }
-                sim.event("DISPLAY_SIZE_CHANGED", ())?;
-                sim.event("UI_SCALE_CHANGED", ())?;
+                self.paint.reset(w, h);
+                self.sim.tree_mut().display(w, h, scale, flag("hidpi"));
+                self.sim.event("DISPLAY_SIZE_CHANGED", ())?;
+                self.sim.event("UI_SCALE_CHANGED", ())?;
             }
             "pad" => self.pad(
                 &s("button").to_ascii_uppercase(),
@@ -170,7 +199,12 @@ impl Session<'_> {
                 n("hold_s"),
             )?,
             "mouse" | "key" => {
-                func("SetModifiers")?.call::<()>((flag("shift"), flag("ctrl"), flag("alt")))?;
+                self.sim.call_global_bool3(
+                    "SetModifiers",
+                    flag("shift"),
+                    flag("ctrl"),
+                    flag("alt"),
+                )?;
                 if op == "key" {
                     let k = s("key");
                     let text = if s("text").is_empty()
@@ -182,49 +216,48 @@ impl Session<'_> {
                     } else {
                         s("text")
                     };
-                    sim.key(k, text)?;
+                    self.sim.key(k, text)?;
                 } else {
                     let button = q["button"].as_str().unwrap_or("LeftButton");
                     if s("action") == "click" {
-                        sim.click(pos.0, pos.1, button)?
+                        self.sim.click(pos.0, pos.1, button)?
                     } else {
-                        sim.mouse(pos.0, pos.1, button, s("action"), n("delta") as i32)?
+                        self.sim
+                            .mouse(pos.0, pos.1, button, s("action"), n("delta") as i32)?
                     }
                 }
             }
             "audit" | "inspect" | "layout" | "region" | "render" | "hit" => {
-                let mut t = l.app_data_mut::<Tree>().unwrap();
-                t.solve();
+                self.sim.tree_mut().solve();
                 match op {
-                    "audit" => return Ok(inspect::audit(&t)),
+                    "audit" => return Ok(inspect::audit(self.sim.tree())),
                     "hit" => {
+                        let t = self.sim.tree_mut();
                         return Ok(t
                             .hit(pos.0, pos.1)
-                            .map_or(V::Null, |i| inspect::region(&t, i)));
+                            .map_or(V::Null, |i| inspect::region(t, i)));
                     }
-                    "inspect" => return Ok(inspect::stack(&t, pos.0, pos.1)),
+                    "inspect" => return Ok(inspect::stack(self.sim.tree(), pos.0, pos.1)),
                     "layout" => {
+                        let t = self.sim.tree();
                         return Ok(V::Array(
-                            t.widgets().map(|(i, _)| inspect::region(&t, i)).collect(),
+                            t.widgets().map(|(i, _)| inspect::region(t, i)).collect(),
                         ));
                     }
-                    "region" => return Ok(inspect::region(&t, g.get::<NodeId>(s("name"))?)),
+                    "region" => {
+                        let id = self.sim.global_node(s("name"))?;
+                        return Ok(inspect::region(self.sim.tree(), id));
+                    }
                     _ => {}
                 }
                 let count = q["repeat"].as_u64().unwrap_or(1).max(1);
-                if count > 1 {
-                    self.paint.render(&t);
-                }
-                let start = Instant::now();
-                for _ in 0..count {
-                    self.paint.render(&t);
-                }
-                let ms = start.elapsed().as_secs_f64() * 1000. / count as f64;
-                let mut rect = t[t.root()].solved().rect;
-                if flag("crop") {
-                    let r = t[g.get::<NodeId>("WowCompanionLog")?].solved().rect;
+                let crop = flag("crop");
+                let crop_rect = if crop {
+                    let id = self.sim.global_node("WowCompanionLog")?;
+                    let t = self.sim.tree();
+                    let r = t[id].solved().rect;
                     let p = n("pad") as f32;
-                    rect = rect.intersect(Rect {
+                    let rect = t[t.root()].solved().rect.intersect(Rect {
                         l: r.l - p,
                         b: r.b - p,
                         r: r.r + p,
@@ -233,7 +266,19 @@ impl Session<'_> {
                     if rect.width() < 1. || rect.height() < 1. {
                         return Err("empty crop".into());
                     }
+                    Some(rect)
+                } else {
+                    None
+                };
+                let t = self.sim.tree();
+                if count > 1 {
+                    self.paint.render(t);
                 }
+                let start = Instant::now();
+                for _ in 0..count {
+                    self.paint.render(t);
+                }
+                let ms = start.elapsed().as_secs_f64() * 1000. / count as f64;
                 if !s("path").is_empty() {
                     let path = Path::new(s("path"));
                     if let Some(dir) = path.parent() {
@@ -241,7 +286,7 @@ impl Session<'_> {
                     }
                     self.paint.png(
                         BufWriter::new(fs::File::create(path)?),
-                        flag("crop").then_some(rect),
+                        crop_rect,
                     )?;
                 }
                 return Ok(
@@ -252,7 +297,7 @@ impl Session<'_> {
         }
         self.tick(1. / 60., 3)?;
         if op == "mouse" && s("action") == "wheel" {
-            sim.pointer(pos.0, pos.1)?;
+            self.sim.pointer(pos.0, pos.1)?;
         }
         Ok(V::Bool(true))
     }
@@ -282,17 +327,17 @@ fn main() -> Result<()> {
     if command == "harvest-archive" {
         return archive::run(&root, args.collect());
     }
-    let sim = pack::load(&root, &extra)?;
-    wowsim_core::vm::host(&sim.lua, "@session.lua", include_str!("../session.lua"))?
-        .call::<()>(())?;
-    let art = sim.lua.app_data_ref::<Assets>().unwrap();
+    let mut sim = pack::load(&root, &extra)?;
+    sim.exec_host(include_str!("../session.lua"), "@session.lua")?;
+    let art = sim.assets_rc();
     let mut session = Session {
-        sim: &sim,
-        assets: &art,
+        sim: &mut sim,
         root: &root,
         extra: &extra,
         paint: Renderer::new(&art, 1280, 800),
+        width: 1280,
         height: 800,
+        snapshots: BTreeMap::new(),
     };
     match command.as_str() {
         "stdio" => {

@@ -52,12 +52,12 @@ local function phased(name, fn)
 	return function(...)
 		if not run or phase then return fn(...) end
 		phase, profileKB = true, 0
-		if run.alloc then debug.alloctrace(name ~= "frame" and "press" or frames < run.observe and "observe" or "reference") end
 		if per_ms then debug.counter(true, run.profile and frames < run.observe and sample) end
 		local before, start = gc("count"), not per_ms and wall()
+		if run.alloc then debug.alloctrace(name ~= "frame" and "press" or frames < run.observe and "observe" or "reference") end
 		local ok, err = pcall(fn, ...)
-		local bytes = (gc("count") - before - profileKB) * 1024
 		if run.alloc then debug.alloctrace() end
+		local bytes = (gc("count") - before - profileKB) * 1024
 		local ms = start and wall() - start or 0
 		local ours, api, blocks
 		if per_ms then ours, api, blocks = debug.counter() end
@@ -94,7 +94,14 @@ end
 function _INPUT_LATENCY.Press(options)
 	frames = 0
 	run = { phases = {}, settle = 0, observe = options.observe, screen = screen() }
-	gc("collect")
+	-- Lua 5.1 marks a weak-keyed table's values strongly, so what hangs from a key that just died
+	-- outlives one collection: collect until nothing more is freed, or the heap an input grows by
+	-- depends on where the last incremental cycle happened to end.
+	local heap
+	repeat
+		heap = gc("count")
+		gc("collect")
+	until gc("count") >= heap
 	gc("stop")
 	if options.profile then run.profile = { incl = {}, self = {}, api = {} } end
 	-- the allocation trace (src/alloc.rs): kept outside Lua until debug.allocreport after the last run

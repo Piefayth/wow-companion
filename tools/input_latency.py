@@ -16,7 +16,8 @@ base addons with the same simulator, fixtures and probe. Every increase requires
 reason at merge. A different settled screen also requires a branch test and orchestrator review.
 Base measurements are cached by content (work_budget.reference), shared by this tool and the gate.
 
-Each scenario boots a fresh native process. Open the screen with Navigate, let WoWSim settle
+Each worker boots one native process, snapshots the VM right after boot and restores that
+snapshot before each scenario. Open the screen with Navigate, let WoWSim settle
 after navigation, explicit WAIT boundaries and setup, then press a WCWin* binding button, type,
 click or wheel at a frame's centre. Repeat in that session for warm. The VM counts every instruction,
 including in coroutines. Frame budgets use a fixed instruction clock. Wall time is diagnostic only.
@@ -45,7 +46,7 @@ if str(TOOLS) not in sys.path:
 
 import guard  # noqa: E402
 import work_budget  # noqa: E402
-from work_budget import INSTR_PER_MS, extracted, working_tree  # noqa: E402
+from work_budget import INSTR_PER_MS, extract, working_tree  # noqa: E402
 from wowsim import native  # noqa: E402
 from wowsim.native import Session  # noqa: E402
 
@@ -222,9 +223,9 @@ end
 
 
 class Sim:
-    """One fresh simulator for one scenario: the probe in before anything boots."""
+    """One native simulator, optionally snapshotted right after boot for exact reuse."""
 
-    def __init__(self, addons, saves=(), counting=True, extra=(), build=None):
+    def __init__(self, addons, saves=(), counting=True, extra=(), build=None, snapshot=False):
         self.s = Session(addons, extra=extra)
         try:
             self.s.call("probe", per_ms=INSTR_PER_MS if counting else False)
@@ -236,10 +237,15 @@ class Sim:
             if extra:
                 self._verify_archive()
             self.s.script(HELPERS, name="@input_latency_helpers")
+            if snapshot:
+                self.s.snapshot("boot")
         except Exception:
             self.s.close()
             raise
         self.height = 800
+
+    def reset(self):
+        self.s.restore("boot")
 
     def _verify_archive(self):
         info = self.s.script("""
@@ -370,21 +376,42 @@ def summarise(out):
     }
 
 
-def scenario(sid, addons, saves=(), counting=True, profile=False, extra=(), build=None, alloc=False):
+def scenario(sid, addons, saves=(), counting=True, profile=False, extra=(), build=None, alloc=False, sim=None):
     """Cold then warm for one scenario, each a summary; with profile, the warm input's functions;
     with alloc, every allocation site of both runs."""
-    sim = Sim(addons, saves, counting, extra=extra, build=build)
+    owned = sim is None
+    if owned:
+        sim = Sim(addons, saves, counting, extra=extra, build=build)
+    else:
+        sim.reset()
     try:
         return sim.replay(*SCENARIOS[sid], profile=profile, alloc=alloc)
     finally:
-        sim.close()
+        if owned:
+            sim.close()
 
 
 def measure(addons, ids=tuple(SCENARIOS), saves=(), extra=(), build=None):
     """Cold and warm summaries of the given scenarios on one addon tree, in the bounded worker pool."""
-    with ThreadPoolExecutor(guard.workers()) as pool:
-        runs = pool.map(lambda sid: scenario(sid, addons, saves, extra=extra, build=build), ids)
-        return dict(zip(ids, runs))
+    workers = min(guard.workers(), max(1, len(ids)))
+    buckets = [[] for _ in range(workers)]
+    for i, sid in enumerate(ids):
+        buckets[i % workers].append(sid)
+
+    def run_bucket(sids):
+        if not sids:
+            return {}
+        sim = Sim(addons, saves, extra=extra, build=build, snapshot=True)
+        try:
+            return {sid: scenario(sid, addons, saves, extra=extra, build=build, sim=sim) for sid in sids}
+        finally:
+            sim.close()
+
+    with ThreadPoolExecutor(workers) as pool:
+        merged = {}
+        for part in pool.map(run_bucket, buckets):
+            merged.update(part)
+        return {sid: merged[sid] for sid in ids}
 
 
 def reference(commit, ids=tuple(SCENARIOS), saves=(), extra=(), build=None):
@@ -510,20 +537,22 @@ def main(argv, addons):
         archive, build = installed_archive()
         extra = (archive,)
         folder, saves = copy_saves(addons)
+    sim = None
     try:
         if args.base:
             base = work_budget.commit(args.base)
             _, before = reference(base, ids, saves, extra, build)
+        sim = Sim(addons, saves, counting=not args.time, extra=extra, build=build, snapshot=True)
         if args.time:
             for sid in ids:
-                ms = [scenario(sid, addons, saves, counting=False, extra=extra, build=build)["warm"]["ms"] for _ in range(5)]
+                ms = [scenario(sid, addons, saves, counting=False, extra=extra, build=build, sim=sim)["warm"]["ms"] for _ in range(5)]
                 print("%-32s warm press %.2f ms median of 5 (%.2f..%.2f)" % (sid, statistics.median(ms), min(ms), max(ms)))
             return
         print(HEAD)
         failed, changes = [], []
         for sid in ids:
             try:
-                r = scenario(sid, addons, saves, profile=args.profile, extra=extra, build=build, alloc=args.alloc)
+                r = scenario(sid, addons, saves, profile=args.profile, extra=extra, build=build, alloc=args.alloc, sim=sim)
             except RuntimeError as e:
                 failed.append(sid)
                 print("%-32s failed: %s" % (sid, str(e).splitlines()[0][:300]), flush=True)
@@ -543,10 +572,11 @@ def main(argv, addons):
     except ValueError as e:
         sys.exit(str(e))
     finally:
+        if sim is not None:
+            sim.close()
         if saves:
             shutil.rmtree(folder, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    with extracted(working_tree()) as addon:
-        main(sys.argv[1:], addon)
+    main(sys.argv[1:], extract(working_tree()))

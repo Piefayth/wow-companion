@@ -26,11 +26,16 @@ address always reads the character currently in game and preserves the worn item
 
 For offline base gear facts and deltas, use `item_info` with `items` or
 `compare` with `current` and `proposed` (from `ItemSparse`, server cache
-overrides and client CASC armor/stat/damage/set tables). For auction house gear that fits the character's equipped slots, use `market_gear`:
-it lists matching listings per slot (slot, class/armor/weapon proficiency, required
-level, skill, binding, paging via `offset`) with base stats, reader caveats, lowest
-buyout per item and the worn item beside them (facts only), keeping verified usable
-items apart from class-compatible candidates with unverified requirements. Base tables omit enchants, random suffixes and bonus-list variants and
+overrides and client CASC armor/stat/damage/set tables). To find gear by what it is, use `gear_find`:
+every item the census holds of the inventory `types` asked (with `subtypes`, `stats`,
+required level, ilvl and quality) that the character can use, per slot beside the worn
+item, with base stats, reader caveats, whether it is owned, its lowest buyout in the newest
+scan (`on_house` or `max_buyout` for listed items only), its availability evidence and its
+Compendium sources by tier (drops with their counts, vendors, quests, crafts), sorted by a
+field you name, keeping verified usable items apart from class-compatible candidates with
+unverified requirements. Its stats are the item's own and its unconditioned equip spells'; an
+equip spell that needs an area, form or aura state stays an effect. The census holds only
+items the client has seen or probed, test items among them: no client fact marks those. Base tables omit enchants, random suffixes and bonus-list variants and
 note caster-weapon/set hotfix limits; live links and the panel's `compare`
 section (`items`, with `current` for a swap) are authoritative for exact
 worn/variant stats, tooltip effects, resistances, weapon damage/speed and set
