@@ -104,6 +104,7 @@ impl Session<'_> {
                         self.sim
                             .exec_file_named(path, &format!("@SavedVariables/{name}"))?;
                     }
+                    self.sim.call_global_noargs("SavesLoaded")?;
                 }
                 let start = Instant::now();
                 let names = self.sim.boot_with(
