@@ -65,11 +65,29 @@
 
   .card {
     background: var(--card); border: 1px solid var(--border); border-radius: 8px;
-    padding: 10px; margin-bottom: 9px;
+    padding: 10px; margin-bottom: 9px; cursor: pointer; transition: border-color .12s;
   }
+  .card:hover { border-color: #465570; }
   .card:last-child { margin-bottom: 0; }
   .card.active { border-color: var(--blue); }
   .card.blocked { border-color: var(--red); }
+  .detail-sec { margin-top: 10px; }
+  .detail-sec h4 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .detail-pre {
+    background: #10141b; border: 1px solid #222a36; border-radius: 6px; padding: 8px 10px;
+    font-size: 12.5px; white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow-y: auto;
+  }
+  .rels { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 5px 0; font-size: 11px; color: var(--muted); }
+  .rel-chip {
+    display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid var(--border); background: #141922; color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px; cursor: pointer;
+  }
+  .rel-chip:hover { border-color: var(--blue); }
+  .rel-chip.blocker { border-color: #7a3640; color: #ffb3b3; background: #26161a; }
+  .rel-chip.done { border-color: #265442; color: #7ee3b6; background: #13261f; opacity: .8; }
+  .rel-chip.unblocks { border-color: #2f4c73; color: #9accff; background: #142030; }
+  .rel-chip.lock { border-color: var(--purple); color: var(--purple); background: #201830; cursor: default; }
   .card-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 5px; }
   .card-id { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; color: var(--muted); }
   .card-title { font-weight: 600; font-size: 13.5px; margin-bottom: 5px; }
@@ -156,11 +174,11 @@
 </main>
 
 <dialog id="logModal">
-  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-    <strong id="logTitle">Feed</strong>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+    <strong id="logTitle">Card Details</strong>
     <button class="small" onclick="document.getElementById('logModal').close()">Close</button>
   </div>
-  <div id="logBody" class="feed"></div>
+  <div id="logBody"></div>
 </dialog>
 
 <script>
@@ -185,8 +203,55 @@ function priClass(p) {
   return 'p2';
 }
 
+function buildGraph(st) {
+  const byId = {};
+  const dependents = {};
+  for (const item of (st.tasks || [])) {
+    byId[item.task.id] = item;
+    dependents[item.task.id] = [];
+  }
+  for (const item of (st.tasks || [])) {
+    for (const dep of (item.task.depends_on || [])) {
+      if (dependents[dep]) dependents[dep].push(item.task.id);
+    }
+  }
+  return { byId, dependents };
+}
+
+function isDoneStatus(st) { return st === 'done' || st === 'merged'; }
+function isP0(pri) { return pri === 'P0' || pri === 'P0-PRE'; }
+
+function renderRelsHtml(t, graph, st, showResolved) {
+  const deps = t.depends_on || [];
+  const openDeps = deps.filter(d => !graph.byId[d] || !isDoneStatus(graph.byId[d].task.status));
+  const shownDeps = showResolved ? deps : openDeps;
+  const unblocks = (graph.dependents[t.id] || []).filter(u => !isDoneStatus(graph.byId[u]?.task.status));
+  const p0Held = st.p0_lock_active && !isP0(t.priority) && !isDoneStatus(t.status);
+
+  let html = '';
+  if (shownDeps.length || p0Held) {
+    const chips = [];
+    if (p0Held) chips.push(`<span class="rel-chip lock" title="P1/P2 cannot launch while any P0 card is incomplete">P0 lock</span>`);
+    for (const d of shownDeps) {
+      const done = graph.byId[d] && isDoneStatus(graph.byId[d].task.status);
+      const cls = done ? 'rel-chip done' : 'rel-chip blocker';
+      const icon = done ? '✓' : '⛔';
+      chips.push(`<button type="button" class="${cls}" onclick="openCard('${esc(d)}')">${icon} ${esc(d)}</button>`);
+    }
+    html += `<div class="rels"><span>Blocked by:</span>${chips.join('')}</div>`;
+  }
+  if (unblocks.length && !isDoneStatus(t.status)) {
+    const chips = unblocks.map(u =>
+      `<button type="button" class="rel-chip unblocks" onclick="openCard('${esc(u)}')">→ ${esc(u)}</button>`
+    );
+    html += `<div class="rels"><span>Unblocks:</span>${chips.join('')}</div>`;
+  }
+  return html;
+}
+
 function render(st) {
   STATE = st;
+  const graph = buildGraph(st);
   const dot = document.getElementById('connDot');
   dot.className = 'dot' + (st.paused ? ' paused' : '');
   document.getElementById('headBadge').textContent = `${st.base_branch} @ ${st.head_commit || '?'}`;
@@ -215,11 +280,11 @@ function render(st) {
       host.innerHTML = '<div class="empty">None</div>';
       continue;
     }
-    host.innerHTML = cols[key].map(item => renderCard(item, slotByTask[item.task.id])).join('');
+    host.innerHTML = cols[key].map(item => renderCard(item, slotByTask[item.task.id], graph, st)).join('');
   }
 }
 
-function renderCard(item, slot) {
+function renderCard(item, slot, graph, st) {
   const t = item.task;
   const isBlocked = item.column === 'blocked';
   const isActive = item.column === 'in_flight';
@@ -235,13 +300,14 @@ function renderCard(item, slot) {
     sub.push('parked');
   } else if (item.runnable) {
     sub.push('runnable next');
-  } else if (t.depends_on && t.depends_on.length && item.column === 'queued') {
-    sub.push('waits: ' + esc(t.depends_on.join(', ')));
   }
 
+  const relsHtml = renderRelsHtml(t, graph, st, false);
+
   let promptHtml = '';
-  if (isBlocked && t.decision_prompt) {
-    promptHtml = `<div class="prompt-box">${esc(t.decision_prompt)}</div>`;
+  if (isBlocked) {
+    const why = t.decision_prompt || t.notes || 'Tap card for details & spec.';
+    promptHtml = `<div class="prompt-box">${esc(why)}</div>`;
   }
 
   let feedHtml = '';
@@ -270,11 +336,9 @@ function renderCard(item, slot) {
       actions.push(`<button class="small" onclick="postAction('/api/park/${esc(t.id)}')">Park</button>`);
     }
   }
-  if (feed.length) {
-    actions.push(`<button class="small" onclick="openFeed('${esc(t.id)}')">Log</button>`);
-  }
+  actions.push(`<button class="small" onclick="openCard('${esc(t.id)}')">Details</button>`);
 
-  return `<article class="${cls}">
+  return `<article class="${cls}" onclick="onCardClick(event, '${esc(t.id)}')">
     <div class="card-top">
       <span class="pill ${priClass(t.priority)}">${esc(t.priority)}</span>
       <span class="pill">${esc(t.status)}</span>
@@ -282,10 +346,64 @@ function renderCard(item, slot) {
     </div>
     <div class="card-title">${esc(t.title)}</div>
     <div class="card-sub">${sub.join(' · ')}</div>
+    ${relsHtml}
     ${promptHtml}
     ${feedHtml}
     ${actions.length ? `<div class="card-actions">${actions.join('')}</div>` : ''}
   </article>`;
+}
+
+function onCardClick(ev, id) {
+  if (ev.target.closest('button, input, textarea, select, a')) return;
+  openCard(id);
+}
+
+async function openCard(id) {
+  const res = await fetch('/api/card/' + encodeURIComponent(id));
+  if (!res.ok) return;
+  const data = await res.json();
+  const t = data.task;
+  document.getElementById('logTitle').textContent = `[${t.priority}] ${t.id} — ${t.title}`;
+  let html = '';
+  const meta = [];
+  meta.push(`status: ${esc(t.status)}`);
+  if (t.worker) meta.push(`worker: ${esc(t.worker)}`);
+  if (t.reviewer) meta.push(`reviewer: ${esc(t.reviewer)}`);
+  if (t.branch) meta.push(`branch: ${esc(t.branch)}`);
+  if (t.commit) meta.push(`commit: ${esc(t.commit)}`);
+  if (t.depends_on && t.depends_on.length) meta.push(`depends_on: ${esc(t.depends_on.join(', '))}`);
+  html += `<div class="card-sub">${meta.join(' · ')}</div>`;
+  if (STATE) {
+    const rels = renderRelsHtml(t, buildGraph(STATE), STATE, true);
+    if (rels) html += `<div class="detail-sec"><h4>Relationships</h4>${rels}</div>`;
+  }
+
+  if (t.decision_prompt) {
+    html += `<div class="detail-sec"><h4>Decision Needed</h4><div class="prompt-box" style="max-height:none">${esc(t.decision_prompt)}</div></div>`;
+  }
+  if (t.decision_answer) {
+    html += `<div class="detail-sec"><h4>Your Answer</h4><div class="detail-pre">${esc(t.decision_answer)}</div></div>`;
+  }
+  if (t.notes) {
+    html += `<div class="detail-sec"><h4>Notes</h4><div class="detail-pre">${esc(t.notes)}</div></div>`;
+  }
+  if (t.deletes) {
+    html += `<div class="detail-sec"><h4>Must Delete</h4><div class="detail-pre">${esc(t.deletes)}</div></div>`;
+  }
+  if (t.proof) {
+    html += `<div class="detail-sec"><h4>Required Proof</h4><div class="detail-pre">${esc(t.proof)}</div></div>`;
+  }
+  if (data.spec) {
+    html += `<div class="detail-sec"><h4>Spec (S:\\wc-orch\\specs\\${esc(t.id)}.md)</h4><div class="detail-pre">${esc(data.spec)}</div></div>`;
+  }
+  const events = data.feed || [];
+  const feedHtml = events.map(ev =>
+    `<div class="feed-line ${esc(ev.kind)}"><span class="feed-ts">${fmtTs(ev.ts)}</span>${esc(ev.msg)}</div>`
+  ).join('') || '<div class="empty">No feed events yet</div>';
+  html += `<div class="detail-sec"><h4>Live Feed (${events.length})</h4><div class="feed" style="max-height:240px">${feedHtml}</div></div>`;
+
+  document.getElementById('logBody').innerHTML = html;
+  document.getElementById('logModal').showModal();
 }
 
 async function postAction(url, body) {
@@ -322,15 +440,6 @@ async function submitAdd() {
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';
   document.getElementById('addBar').classList.remove('open');
-}
-async function openFeed(id) {
-  const res = await fetch('/api/feed/' + encodeURIComponent(id));
-  const events = await res.json();
-  document.getElementById('logTitle').textContent = `Live Feed — ${id}`;
-  document.getElementById('logBody').innerHTML = events.map(ev =>
-    `<div class="feed-line ${esc(ev.kind)}"><span class="feed-ts">${fmtTs(ev.ts)}</span>${esc(ev.msg)}</div>`
-  ).join('') || '<div class="empty">No events yet</div>';
-  document.getElementById('logModal').showModal();
 }
 async function refresh() {
   const res = await fetch('/api/state');

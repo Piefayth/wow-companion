@@ -239,6 +239,24 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
             let json = serde_json::to_vec(&events)?;
             write_response(&mut stream, "200 OK", "application/json", &json)
         }
+        ("GET", p) if p.starts_with("/api/card/") => {
+            let id = percent_decode(&p["/api/card/".len()..]);
+            let store = ctx.store()?;
+            let q = store.load_queue()?;
+            let Some(task) = q.tasks.into_iter().find(|t| t.id == id) else {
+                return write_response(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#);
+            };
+            let spec = std::fs::read_to_string(store.spec_path(&id)).ok();
+            let feed = store.read_feed(&id, 200);
+            let decisions = store.matching_decisions(&task).unwrap_or_default();
+            let payload = serde_json::json!({
+                "task": task,
+                "spec": spec,
+                "feed": feed,
+                "decisions": decisions,
+            });
+            write_response(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&payload)?)
+        }
         ("POST", "/api/pause") => {
             ctx.store()?.set_paused(true)?;
             write_json_ok(&mut stream, r#"{"paused":true}"#)
