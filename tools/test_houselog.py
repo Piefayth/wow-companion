@@ -101,7 +101,7 @@ def reload_scan():
     lua.execute(THROTTLE)
     queue = load_scan(lua)
     block = re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", LINK_LUA.read_text(encoding="utf-8"))
-    rerun = lua.execute(block.group(1) + "\nreturn runFile")
+    rerun = lua.execute("local handlers={}\n" + block.group(1) + "\nreturn runFile")
 
     def reload(name):
         rerun(lua.compile((MARKET / name).read_text(encoding="utf-8")), MARKET.name)

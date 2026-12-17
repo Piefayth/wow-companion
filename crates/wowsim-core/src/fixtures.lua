@@ -176,9 +176,16 @@ function StartSession()
             full = "Claude Opus", icon = "Model-Claude-1", rank = 3,
         }
     end
-    assert(WC.Link.Dispatch({kind = "status", settings = {agents = agents, archived = {}}}, "Mail.state", "status"))
-    assert(WC.Link.Dispatch({kind = "context", tokens = 42000, window = 200000}, "Mail.state", "context"))
-    assert(WC.Link.Dispatch({kind = "usage", at = GetServerTime(), rows = {{slot = "", engine = "claude", five = 64, week = 82}}}, "Mail.state", "usage"))
+    -- Link reports missing handlers and failed deliveries in chat. Fail the boot on either.
+    local say = WC.Say
+    WC.Say = error
+    WC.Link.Dispatch({kind = "status", settings = {agents = agents, archived = {}}}, "Mail.state", "status")
+    WC.Link.Dispatch({kind = "context", tokens = 42000, window = 200000}, "Mail.state", "context")
+    WC.Link.Dispatch({kind = "usage", at = GetServerTime(), rows = {{slot = "", engine = "claude", five = 64, week = 82}}}, "Mail.state", "usage")
+    WC.Say = say
+    assert(WC.Link.Settings().agents == agents)
+    local context = WC.AgentStore.ContextSet()[""]
+    assert(context.tokens == 42000 and context.window == 200000)
     seedErrands()
     WC.Errands.SetTracker(false)
     FIRE("AUCTION_HOUSE_SHOW")
