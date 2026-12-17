@@ -239,6 +239,7 @@ class Sim:
             raise ValueError(op)
 
     def open(self, mode, screen, setup):
+        self.s.script("_INPUT_LATENCY.Arm()")
         self.s.call("size", size="medium")
         self.s.call("mode", mode=mode)
         self.s.call("goto", screen=screen)
@@ -257,7 +258,7 @@ class Sim:
 
     def measure(self, ops, profile=False, observe=OBSERVE):
         """Frames run by the input itself count toward the fixed observation interval."""
-        self.s.script("_INPUT_LATENCY.Arm(...)", args=dict(observe=observe, profile=profile))
+        self.s.script("_INPUT_LATENCY.Press(...)", args=dict(observe=observe, profile=profile))
         for op in ops:
             self.run(op)
         remaining = self.s.script("return _INPUT_LATENCY.Remaining()")

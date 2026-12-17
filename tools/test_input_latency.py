@@ -97,17 +97,23 @@ def test_phase_clocks_and_random_stream(addon):
     sim = il.Sim(addon)
     s = sim.s
     try:
-        arm = """
-            _INPUT_LATENCY.Arm({observe=1})
+        press = """
+            local seen = GetTime()
+            _INPUT_LATENCY.Press({observe=1})
+            assert(GetTime() == seen)
             return {GetTime(), GetTimePreciseSec(), time(), debugprofilestop(), math.random()}
         """
-        cold = s.script(arm)
-        s.script("math.random() C_Timer.After(2, function() fired = GetTime() end)")
+        s.script("_INPUT_LATENCY.Arm()")
+        s.tick(dt=1)
+        cold = s.script(press)
+        s.script("math.random() C_Timer.After(3, function() fired = GetTime() end)")
         s.tick(dt=1)
         s.script("_INPUT_LATENCY.Disarm()")
-        assert s.script(arm) == cold
+        s.script("_INPUT_LATENCY.Arm() math.random()")
         s.tick(dt=1)
-        s.script("assert(fired == 1) _INPUT_LATENCY.Disarm()")
+        assert s.script(press) == cold
+        s.tick(dt=1)
+        s.script("assert(fired == 2) _INPUT_LATENCY.Disarm()")
     finally:
         sim.close()
 

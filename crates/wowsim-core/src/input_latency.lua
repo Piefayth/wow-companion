@@ -80,17 +80,25 @@ end
 PanelFocus = phased("focus", PanelFocus)
 
 _INPUT_LATENCY = {}
-function _INPUT_LATENCY.Arm(options)
+-- Start the same timeline before navigation. Rewinding at the press would
+-- make auction reads made during setup appear to come from the future.
+function _INPUT_LATENCY.Arm()
 	if per_ms then
 		seed()
 		dispatch.resetTime()
+		origin = debug.instructions()
 	end
+end
+function _INPUT_LATENCY.Press(options)
 	frames = 0
 	run = { phases = {}, settle = 0, observe = options.observe, screen = screen() }
 	gc("collect")
 	gc("stop")
 	if options.profile then run.profile = { incl = {}, self = {}, api = {} } end
-	if per_ms then origin = debug.instructions() end
+	if per_ms then
+		seed()
+		origin = debug.instructions()
+	end
 end
 function _INPUT_LATENCY.Remaining()
 	assert(frames <= run.observe, "input exceeded observation interval")

@@ -383,8 +383,9 @@ For every settled pair, report increases in addon VM instructions, Lua standard 
 API calls and Lua heap growth separately for the press (including release), the sum of
 observation frames and the sum of all 60 subsequent idle frames. Also compare the single
 frame peaks for instructions, C blocks and API calls across both intervals, and the last
-visible change. Each press starts with the same RNG seed and zeroed simulation and instruction
-clocks. Pending timers keep their remaining delay and the warm session keeps its addon state.
+visible change. Each phase resets simulation time before setup. The press resets the RNG
+and instruction clock while preserving the timestamps created during setup. Pending timers
+keep their remaining delay and the warm session keeps its addon state.
 
 The simulator loader marks its own code. Generated Lua, including secure snippets,
 `loadstring` and macro `/run` bodies, counts as addon work. Clang instruments executed
