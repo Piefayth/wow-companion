@@ -117,7 +117,13 @@ unsafe extern "C-unwind" fn record_nondet(l: *mut lua_State) -> c_int {
 }
 
 // Only wc-dev coverage supplies a collector. The workbench can load alternate
-// trees, so only substitute bytecode for identical files in this checkout.
+// trees, so only substitute bytecode for identical files in the checkout coverage names.
+/// The checkout whose addon/ the coverage chunks were compiled from and whose tools/cover.lua
+/// collects (`WC_COVERAGE_SOURCE`, set by wc-dev coverage): never the one this exe was built in.
+fn coverage_source() -> Result<PathBuf> {
+    env::var_os("WC_COVERAGE_SOURCE").map(PathBuf::from).ok_or_else(|| Error("missing coverage source".into()))
+}
+
 fn setup_coverage(sim: &mut Simulator) -> Result<()> {
     let Some(dir) = env::var_os("WC_COVERAGE") else {
         return Ok(());
@@ -139,7 +145,7 @@ fn setup_coverage(sim: &mut Simulator) -> Result<()> {
         *(&raw mut (*host).coverage_file) = out;
         *(&raw mut (*host).coverage_chunks) = Some(base);
     }
-    let cover = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/cover.lua"))?;
+    let cover = fs::read(coverage_source()?.join("tools/cover.lua"))?;
     let l = sim.raw_state();
     unsafe {
         let top = ffi::lua_gettop(l);
@@ -236,7 +242,7 @@ unsafe fn load_files(
             let mut bytes = fs::read(&path).map_err(|e| Error(format!("{rel}: {e}")))?;
             let mut covered = false;
             if let Some(chunks) = coverage {
-                let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
+                let source = coverage_source()?.join("addon");
                 if fs::read(source.join(&rel)).is_ok_and(|original| original == bytes) {
                     bytes = fs::read(chunks.join(&rel))?;
                     covered = true;

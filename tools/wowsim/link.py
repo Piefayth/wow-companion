@@ -66,22 +66,13 @@ SLOT_TO_CONV: Dict[str, int] = {
 
 
 def find_companion_exe(explicit: Optional[Path] = None) -> Path:
-    """Locate the compiled `wow-companion.exe` binary."""
-    if explicit is not None:
-        p = Path(explicit)
-        if not p.is_file():
-            raise FileNotFoundError(f"wow-companion binary not found at {p}")
-        return p
-    for rel in (
-        "target/debug/wow-companion.exe",
-        "target/release/wow-companion.exe",
-        "target/debug/wow-companion",
-        "target/release/wow-companion",
-    ):
-        cand = LINK_LUA.parents[2] / rel
-        if cand.is_file():
-            return cand
-    raise FileNotFoundError("wow-companion binary not built; run wc-dev cargo build --bin wow-companion --no-default-features")
+    if explicit is None:
+        import game
+        return Path(game.companion())
+    path = Path(explicit)
+    if not path.is_file():
+        raise FileNotFoundError(f"wow-companion binary not found at {path}")
+    return path
 
 
 def conv_index(slot: str) -> int:

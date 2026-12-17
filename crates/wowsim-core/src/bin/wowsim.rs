@@ -352,9 +352,9 @@ fn main() -> Result<()> {
     }
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
-    let root = env::var_os("WOWSIM_ADDONS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"));
+    // Always named: a built-in default would be the checkout this exe was built in, which a
+    // copy of the exe run for another tree (wc-dev plant's overlay) would load instead.
+    let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?);
     let extra: Vec<PathBuf> = env::var_os("WOWSIM_EXTRA_ADDONS")
         .map(|v| {
             env::split_paths(&v)

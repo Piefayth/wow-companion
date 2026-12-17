@@ -17,6 +17,11 @@ every sample set in §3.2:
 Run normally to assert against tools/compendium_characterization_golden.json.
 Pass --record only when deliberately updating golden expectations for a
 planned migration step (Steps 2-7).
+
+That it catches each disagreement's fix, naming the changed answer, is proved by
+`wc-dev plant tools/plants/compendium_characterization/lua -- python -I
+tools/guard.py tools/test_compendium_characterization.py` (the Rust suite's own plants
+are beside them, in rust/).
 """
 from __future__ import annotations
 
@@ -1840,8 +1845,17 @@ def main() -> None:
     t0 = time.perf_counter()
     fixture = run_fixture_suite()
     t1 = time.perf_counter()
-    packs, _, gc_diffs = work_budget.compare_to_base(
-        "compendium_nearest", run_real_packs_suite, lambda result: result[1], fixture=work_fixture())
+    expected = None if record else json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+    try:
+        packs, _, gc_diffs = work_budget.compare_to_base(
+            "compendium_nearest", run_real_packs_suite, lambda result: result[1], fixture=work_fixture())
+    except AssertionError as regression:
+        # A change both wrong and costlier is named by what it got wrong in the fixture too.
+        diffs = [] if record else _diff(expected["fixture"], fixture, "$.fixture")
+        if not diffs:
+            raise
+        raise AssertionError(f"Compendium characterization diverged ({len(diffs)} diffs):\n"
+                             + "\n".join(diffs[:40]) + f"\n{regression}") from None
     assert not gc_diffs, "Agent queries diverged after GC:\n" + "\n".join(gc_diffs[:20])
     t2 = time.perf_counter()
 
@@ -1856,8 +1870,6 @@ def main() -> None:
         GOLDEN_PATH.write_text(json.dumps(actual, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(f"Recorded golden to {GOLDEN_PATH} ({GOLDEN_PATH.stat().st_size:,} bytes)")
     else:
-        assert GOLDEN_PATH.is_file(), f"Missing golden file {GOLDEN_PATH}; run with --record first"
-        expected = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
         diffs = _diff(expected, actual)
         assert not diffs, (
             f"Compendium characterization diverged ({len(diffs)} diffs):\n"

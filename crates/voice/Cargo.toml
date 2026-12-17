@@ -23,11 +23,10 @@ sherpa-onnx = { version = "2.0.1", default-features = false, features = ["shared
 # profile's folder; build.rs copies them beside the test binaries in deps/
 sherpa-onnx-sys = { version = "2.0.1", default-features = false, features = ["shared"] }
 
-# For a local NVIDIA build, set CMAKE_CUDA_ARCHITECTURES to the GPU's compute
-# capability (e.g. 89 for 8.9). whisper-rs-sys forwards it as a CMake definition.
-# Vulkan needs the Vulkan SDK. With neither feature Whisper runs on the CPU.
+# For a local NVIDIA build (`--features cuda`), set CMAKE_CUDA_ARCHITECTURES to the
+# GPU's compute capability (e.g. 89 for 8.9). whisper-rs-sys forwards it as a CMake
+# definition. Vulkan needs the Vulkan SDK. With neither feature Whisper runs on the CPU.
 [features]
-default = ["cuda"]
 cuda = ["whisper-rs/cuda"]
 vulkan = ["whisper-rs/vulkan"]
 

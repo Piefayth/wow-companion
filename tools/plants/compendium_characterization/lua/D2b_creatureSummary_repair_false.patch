@@ -1,0 +1,18 @@
+D2b_creatureSummary_repair_false: Disagreement 2 (design.md §1.2): Provide.lua creatureSummary 'B.Fact or B.Claimed' overrides Harvest repair=false
+Provide.lua creatureSummary nil-aware repair check so compendium.thing('npc', 54).services omits Repair
+
+Expect: K3_harvest_repair_false_vs_eglink.compendium_thing_services
+
+diff --git a/addon/Harvest_Checklist/Provide.lua b/addon/Harvest_Checklist/Provide.lua
+index 9ba7e81..34af1ce 100644
+--- a/addon/Harvest_Checklist/Provide.lua
++++ b/addon/Harvest_Checklist/Provide.lua
+@@ -369,7 +369,7 @@ local function creatureSummary(id)
+ 	for _, w in ipairs(B.Services(e)) do
+ 		svcs[#svcs + 1] = Fmt.serviceName(w) or w
+ 	end
+-	if B.Fact(e, "repair") or B.Claimed(e, "repair") then svcs[#svcs + 1] = "Repair" end
++	local rep = B.Fact(e, "repair"); if rep or (rep == nil and B.Claimed(e, "repair")) then svcs[#svcs + 1] = "Repair" end
+ 	local c = e.claims
+ 	local dt = c and c.drops
+ 	local encounters, encKills, instPlace, encSpots = {}, 0, nil, {}

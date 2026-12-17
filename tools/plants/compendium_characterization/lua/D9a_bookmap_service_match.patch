@@ -1,0 +1,19 @@
+D9a_bookmap_service_match: Disagreement 9A (design.md §1.2): BookMap.drawMapPlace matches subject by keyOf(e) ignoring service
+BookMap.lua drawMapPlace preserves service identity when matching subject against stops
+
+Expect: K8_map_selection_and_guide_service.drawMapPlace_chosen_key: 'pick:vendor:npc:228' != 'pick:repair:npc:228'
+Expect: K8_map_selection_and_guide_service.drawMapPlace_chosen_service: 'vendor' != 'repair'
+
+diff --git a/addon/WowCompanion_Compendium/BookMap.lua b/addon/WowCompanion_Compendium/BookMap.lua
+index 8065f62..985ea3e 100644
+--- a/addon/WowCompanion_Compendium/BookMap.lua
++++ b/addon/WowCompanion_Compendium/BookMap.lua
+@@ -1035,7 +1035,7 @@ function Map.drawMapPlace(ent)
+ 	if subject and (subject.e or subject.travel) then
+ 		local found
+ 		for _, it in ipairs(stops) do
+-			if (subject.travel and subject.key == it.key) or (subject.e and it.e and keyOf(it.e) == keyOf(subject.e)) then found = it break end
++			if (subject.travel and subject.key == it.key) or (subject.e and it.e and keyOf(it.e) == keyOf(subject.e) and (not subject.service or it.service == subject.service)) then found = it break end
+ 		end
+ 		if not found then stops[#stops + 1] = subject; found = subject end
+ 		if not ent.cursor then ent.cursor = found.key end

@@ -194,7 +194,8 @@ def _companion_exe():
     if exe and os.path.isfile(exe):
         return exe
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    folder = os.path.join(root, "target", "debug") if os.path.exists(os.path.join(root, ".git")) else root
+    # the player's companion (`wc-dev companion`): conversations run from the checkout that holds it
+    folder = os.path.join(root, "target", "companion") if os.path.exists(os.path.join(root, ".git")) else root
     candidate = os.path.join(folder, "wow-companion.exe")
     return candidate if os.path.isfile(candidate) else None
 

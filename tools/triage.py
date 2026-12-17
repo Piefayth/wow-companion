@@ -25,6 +25,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import game
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 LUA51_CONST_LIMIT = 262_143
@@ -257,7 +259,7 @@ def inspect_saved_diagnostics(sv_dir: Path | None) -> dict:
 
 
 def query_live(exe: Path | None = None, seconds: int = 6) -> dict:
-    exe = exe or (ROOT / "target" / "debug" / "wow-companion.exe")
+    exe = exe or Path(game.companion())
     if not exe.is_file():
         return {"ok": False, "error": f"binary not found: {exe}"}
     try:

@@ -1,0 +1,18 @@
+D4_riding_tooltip_posting: Disagreement 4 (design.md §1.2): tooltip arrival never updates FX.personal.services['riding']
+BookIndex.lua FX.markNpcChanged re-projects personal NPC into FX.personal.services['riding']
+
+Expect: K5_riding_tooltip_stale_posting.after_in_forService_riding: False != True
+Expect: K5_riding_tooltip_stale_posting.after_in_personal_services: False != True
+
+diff --git a/addon/Harvest_Checklist/BookIndex.lua b/addon/Harvest_Checklist/BookIndex.lua
+index 78507af..c543aac 100644
+--- a/addon/Harvest_Checklist/BookIndex.lua
++++ b/addon/Harvest_Checklist/BookIndex.lua
+@@ -473,6 +473,7 @@ end
+ function FX.searchable(e) return B.KindOf(e) ~= nil end
+ function FX.markNpcChanged(e)
+ 	FX.recount(e)
++	if e.personal then FX.ans[e] = nil; FX.project(e) end
+ 	if FX.searchable(e) or FX.ans[e] ~= nil then
+ 		FX.mark(e)
+ 		FX.built = false
