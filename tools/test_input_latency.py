@@ -82,15 +82,13 @@ def test_every_input(addon):
 def test_checkout_paths(addon):
     cases = ("tab.r1.settings-chat", "list.down.counter-sell", "mouse.row.counter-front")
     before = {sid: il.scenario(sid, addon) for sid in cases}
-    other = addon.parent / "another checkout with a longer name"
-    other.mkdir()
-    moved = addon.rename(other / "addon")
-    # Move the executable too. Registry keys include addresses in its image.
-    binary = Path(shutil.copy(native.executable(), other))
-    with patch.object(native, "executable", return_value=binary):
-        for sid in cases:
-            assert il.scenario(sid, moved) == before[sid], sid
-    moved.rename(addon)
+    with tempfile.TemporaryDirectory(dir=work_budget.CACHE, prefix="another checkout ") as tmp:
+        other = shutil.copytree(addon, Path(tmp) / "addon", copy_function=shutil.copyfile)
+        # Move the executable too. Registry keys include addresses in its image.
+        binary = Path(shutil.copy(native.executable(), tmp))
+        with patch.object(native, "executable", return_value=binary):
+            for sid in cases:
+                assert il.scenario(sid, other) == before[sid], sid
 
 
 def test_phase_clocks_and_random_stream(addon):
@@ -357,9 +355,9 @@ if __name__ == "__main__":
     test_full_bag_sell_and_broad_home_search()
     test_fixed_intervals()
     test_screen_review()
-    with work_budget.working_addon() as addon:
-        test_phase_clocks_and_random_stream(addon)
-        test_checkout_paths(addon)
-        test_a_planted_slowdown_fails_the_gate(addon)
-        test_planted_regressions(addon)
-        test_every_input(addon)
+    addon = work_budget.extract(work_budget.working_tree())
+    test_phase_clocks_and_random_stream(addon)
+    test_checkout_paths(addon)
+    test_a_planted_slowdown_fails_the_gate(addon)
+    test_planted_regressions(addon)
+    test_every_input(addon)

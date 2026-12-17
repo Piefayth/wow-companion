@@ -363,9 +363,10 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
 **No input gets slower unseen**. `wc-dev verify` runs `tools/test_input_latency.py` on the
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
 probe measure the working addon and the addon at the merge base with the shared branch
-(its first parent when on that branch). Native and Lupa checks stage tracked working files
-and non-ignored additions, including edits and excluding deletions. Only base results are
-cached in `target/work-budget/`. The checksum binds them to the Git addon tree, harness,
+(its first parent when on that branch). A temporary Git index snapshots tracked working
+files and non-ignored additions, including edits and excluding deletions. Native and Lupa
+checks share read-only extractions keyed by Git tree in `target/work-budget/`.
+Only base measurements are cached. The checksum binds them to the Git addon tree, harness,
 fixtures and runtime files, including Python's loaded modules. Coverage bypasses this cache.
 
 The fingerprint covers the entire solved scene using the renderer's visibility and draw

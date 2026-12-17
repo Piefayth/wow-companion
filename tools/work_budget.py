@@ -4,10 +4,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from typing import Any, Mapping
@@ -59,8 +59,8 @@ def install_clock(lua: Any, poll=None, interval=0) -> None:
     """, _clock_module(), INSTR_PER_MS, poll, interval)
 
 
-def git(*args: str) -> str:
-    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+def git(*args: str, **kwargs) -> str:
+    return subprocess.check_output(["git", *args], cwd=ROOT, **kwargs).decode().strip()
 
 
 def base() -> str:
@@ -89,18 +89,6 @@ def assert_no_regression(
         raise AssertionError("deterministic work regression:\n" + "\n".join(regressions))
 
 
-@contextmanager
-def extract(tree):
-    CACHE.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
-        archive = Path(tmp) / "addon.tar"
-        git("archive", "--format=tar", "--output=" + str(archive), tree)
-        addon = Path(tmp) / "addon"
-        addon.mkdir()
-        subprocess.run(["tar", "-xf", archive, "-C", addon], check=True)
-        yield addon
-
-
 def working_files():
     names = subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "addon"],
@@ -113,24 +101,43 @@ def working_files():
             yield path
 
 
-@contextmanager
-def working_addon():
-    """Readers only. These hard links share the checkout's live file contents."""
+def working_tree() -> str:
+    """Use the real index only to enumerate names. Hash every working file afresh."""
+    names = b"".join(os.fsencode(p.relative_to(ROOT).as_posix()) + b"\0" for p in working_files())
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
-        for path in working_files():
-            dest = Path(tmp) / path.relative_to(ROOT)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.hardlink_to(path)
-        yield Path(tmp) / "addon"
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
+        git("--literal-pathspecs", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
+            input=names, env=env)
+        return git("write-tree", "--prefix=addon/", env=env)
+
+
+def extract(tree: str) -> Path:
+    """Publish a complete read-only addon for all readers of this Git tree."""
+    addon = CACHE / tree
+    with guard.locked(addon):
+        if addon.is_dir():
+            return addon
+        with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+            archive = Path(tmp) / "addon.tar"
+            git("archive", "--format=tar", "--output=" + str(archive), tree)
+            stage = Path(tmp) / "addon"
+            stage.mkdir()
+            subprocess.run(["tar", "-xf", archive, "-C", stage], check=True)
+            for path in stage.rglob("*"):
+                if path.is_symlink():
+                    raise ValueError(f"addon must contain regular files: {path}")
+                if path.is_file():
+                    path.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+            stage.rename(addon)
+    return addon
 
 
 def reference(name, commit, measure, files, fixture=None):
     tree = git("rev-parse", commit + ":addon")
     # Coverage substitutes checkout-specific bytecode on both sides.
     if "WC_COVERAGE" in os.environ:
-        with extract(tree) as addon:
-            return measure(addon)
+        return measure(extract(tree))
     key = hashlib.sha256(json.dumps([name, tree, INSTR_PER_MS, fixture], sort_keys=True).encode())
     for path in sorted({Path(__file__), *files}):
         key.update(path.as_posix().encode() + b"\0")
@@ -143,9 +150,8 @@ def reference(name, commit, measure, files, fixture=None):
 
     with guard.produce(path) as stage:
         if stage:
-            with extract(tree) as addon:
-                result = measure(addon)
-                stage.write(json.dumps([checksum(result), result], sort_keys=True).encode())
+            result = measure(extract(tree))
+            stage.write(json.dumps([checksum(result), result], sort_keys=True).encode())
     digest, result = json.loads(path.read_bytes())
     if digest != checksum(result):
         raise ValueError(f"damaged work measurement: {path}")
@@ -173,9 +179,8 @@ def lupa_inputs():
 
 def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_inputs):
     """Run one procedure with today's harness and fixtures. Return its head result."""
-    with working_addon() as addon:
-        head = measure(addon)
-        current = metrics(head)
+    head = measure(extract(working_tree()))
+    current = metrics(head)
     harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
     before = reference(name, base(), lambda addon: metrics(measure(addon)),
                        [*harness, *inputs()], fixture)

@@ -6,8 +6,8 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
     python -I tools/guard.py tools/input_latency.py --saves [ID...]  on a copy of this PC's saves
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
 
-tools/test_input_latency.py runs these scenarios against Git-visible working files and a Git
-archive of the base addon with the same simulator, fixtures and probe. Report every cost
+tools/test_input_latency.py runs these scenarios against Git trees of the working and
+base addons with the same simulator, fixtures and probe. Report every cost
 increase. A different settled screen requires a branch test and external review.
 
 Each scenario boots a fresh native process. Open the screen with Navigate, let WoWSim settle
@@ -35,7 +35,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-from work_budget import INSTR_PER_MS, working_addon  # noqa: E402
+from work_budget import INSTR_PER_MS, extract, working_tree  # noqa: E402
 from wowsim.native import Session  # noqa: E402
 
 # Frozen scenario windows at WoWSim's 60 Hz. 6ad33332 recorded 120 observation
@@ -399,5 +399,4 @@ def main(argv, addons):
 
 
 if __name__ == "__main__":
-    with working_addon() as addons:
-        main(sys.argv[1:], addons)
+    main(sys.argv[1:], extract(working_tree()))
