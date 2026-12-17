@@ -1,6 +1,6 @@
 //! Process identity for mailbox admission and change detection.
 
-use std::{fs, path::Path, sync::Mutex, time::UNIX_EPOCH};
+use std::{fs, path::Path, sync::Mutex};
 
 use wow_companion_settings::platform::Process;
 
@@ -100,15 +100,6 @@ pub(crate) fn clients(addons: &Path) -> usize {
     let ids = Process::matching("Wow.exe");
     observe(&GAME, ids.as_deref().ok(), |p| verify(addons, p));
     wow_companion_settings::platform::windowed_count(&ids.unwrap_or_default())
-}
-
-pub(crate) fn modified_millis(path: &Path) -> Option<u128> {
-    fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|since| since.as_millis())
 }
 
 

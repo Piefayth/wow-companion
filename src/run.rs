@@ -114,6 +114,8 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
         watch(addons, lifetime);
         Ok(())
     };
+    // the voice loop is this thread: the companion cannot go on without it
+    let _essential = crash::Essential;
     voice::listen(options, take_over, voice_events::start(companion.clone(), agents, crate::audit::note)?)?;
     if let Some(reason) = early {
         lifecycle::exited(reason);

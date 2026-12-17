@@ -43,8 +43,10 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     if agents {
         if let Err(err) = crate::stream::start(&addons, crate::turn::draft::poll_panels) { eprintln!("stream unavailable: {err}"); }
     }
+    // the channel's threads are essential: one that died would leave nothing
+    // reaching the game and a handover waiting on it forever
     crate::channel::COURIER.start(&addons, writer, authorized, |name, work| {
-        thread::Builder::new().name(name.into()).spawn(work)
+        thread::Builder::new().name(name.into()).spawn(move || { let _essential = crash::Essential; work() })
             .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
     })?;
     if !agents { crate::channel::release("usage"); }

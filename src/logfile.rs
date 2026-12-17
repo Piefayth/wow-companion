@@ -77,9 +77,8 @@ pub(crate) fn append(name: &str, text: &str) {
     LogFile::open(dir.join(name)).write(format!("{} {text}\n", stamp()).as_bytes());
 }
 
-/// What failed without a crash (an agent run, a tool's tick, a commit, an extension that would
-/// not start): `failures.log`, never crash.log, whose growth the next start says
-/// in game as a crash.
+/// What failed without a panic (an agent run, a tool's tick, a commit, an extension that would
+/// not start, the watcher giving up): `failures.log`; crash.log holds panics only.
 pub(crate) fn failed(text: &str) {
     append(FAILURES, text);
 }
