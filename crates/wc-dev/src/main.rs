@@ -17,6 +17,7 @@ mod job;
 mod lexer;
 mod lua;
 mod memo;
+mod plant;
 mod python;
 mod queue;
 mod rules;
@@ -114,13 +115,15 @@ enum Command {
     Run(contain::Run),
     /// Queue a contained command machine-wide via Global\ mutexes (up to 5 parallel jobs, 900 s default timeout; outermost only).
     Queue(contain::Run),
-    /// Run Cargo with compile caching under the shared jobserver and crash timeout.
+    /// Run Cargo with compile caching under the shared jobserver and crash timeout. A test run goes on past failing targets.
     Cargo {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Plan or run verification suites.
     Verify(verify::Options),
+    /// Prove a test catches a fault: run it on an overlay of this checkout with the patch applied (exit 0 when it fails). The checkout is never written.
+    Plant(plant::Plant),
     /// On-demand addon line and behaviour coverage. Never part of verification.
     Coverage {
         #[command(subcommand)]
@@ -300,6 +303,7 @@ fn run() -> Result<bool> {
         }
         Command::Cargo { args } => contain::run(&mut contain::cargo(&args), contain::DEFAULT_TIMEOUT)?,
         Command::Verify(options) => return verify::run(options),
+        Command::Plant(plant) => return plant::run(plant),
         Command::AddonScan(s) => return scan::run(s),
         Command::Coverage { action } => return coverage::execute(action),
         other => return check(other),

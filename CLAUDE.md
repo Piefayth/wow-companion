@@ -318,6 +318,10 @@ literal paths, lexical aliases, the private addon table, published tables, liter
 unresolved bind arguments separately. It cannot infer arbitrary runtime keys,
 metatable behavior, callback arguments or dynamically executed code.
 Use `wc-dev impact --json <paths>` or `wc-dev impact --git` to select tests.
+`wc-dev plant <fault.patch> -- <test command>` proves a test catches a fault: it runs the test on
+an overlay of the checkout (`target/plant/`) with the patch applied, reusing the checkout's
+built artifacts the patch leaves untouched, hashes the checkout before and after, and exits 0
+only when the test failed. `wc-dev cargo test` goes on past failing targets and lists them all.
 Passing paths to `lint` adds impact to the full check. Derived data in `target/wc-dev` is keyed by
 the executable and input contents, including when the verifier runs with `--strict`.
 **`wc-dev verify all --strict`** runs the full CI and release gate.

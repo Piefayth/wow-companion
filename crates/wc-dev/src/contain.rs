@@ -134,16 +134,27 @@ pub(crate) fn timeout_millis(timeout: u32) -> u32 {
     timeout.saturating_mul(1000).min(u32::MAX - 1)
 }
 
-pub fn cargo(args: &[String]) -> Command {
+/// Every Cargo run of wc-dev. A test run goes on past a failing target, so one run lists
+/// every failure: each target's failing tests, then the targets that failed.
+fn cargo_command(args: &[String]) -> Command {
     let mut cmd = Command::new("cargo");
-    cmd.args(args);
+    match args.split_first() {
+        Some((test, rest)) if test == "test" && !rest.iter().any(|a| a == "--no-fail-fast") => {
+            cmd.arg(test).arg("--no-fail-fast").args(rest)
+        }
+        _ => cmd.args(args),
+    };
+    cmd
+}
+
+pub fn cargo(args: &[String]) -> Command {
+    let mut cmd = cargo_command(args);
     apply_compile_cache(&mut cmd, |k| std::env::var_os(k));
     cmd
 }
 
 pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Command {
-    let mut cmd = Command::new("cargo");
-    cmd.args(args);
+    let mut cmd = cargo_command(args);
     cmd.env_clear().envs(env);
     apply_compile_cache(&mut cmd, |k| env.get(k).map(OsString::from));
     cmd
@@ -330,6 +341,15 @@ fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: u32) -
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn a_test_run_goes_on_past_failing_targets() {
+        let args = |cmd: Command| cmd.get_args().map(|a| a.to_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let words = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        assert_eq!(args(cargo(&words("test --workspace -- --ignored"))), words("test --no-fail-fast --workspace -- --ignored"));
+        assert_eq!(args(cargo(&words("test --no-fail-fast -p x"))), words("test --no-fail-fast -p x"));
+        assert_eq!(args(cargo(&words("build --release"))), words("build --release"));
+    }
 
     #[test]
     fn timeout_millis_never_returns_infinite() {

@@ -91,6 +91,23 @@ pub const COMPANION_BINARY: &[&str] = &[
     "test_wowsim_thirdparty.py",
 ];
 
+/// A Rust artifact the Python harnesses take as built from `var` instead of building it
+/// (tools/wowsim/native.py, tools/work_budget.py): set by `coverage` and `plant`.
+pub struct Prebuilt {
+    pub var: &'static str,
+    pub path: &'static str,
+}
+
+pub const WOWSIM: Prebuilt = Prebuilt {
+    var: "WC_WOWSIM_EXE",
+    path: "crates/wowsim-core/target/release/wowsim.exe",
+};
+pub const WORK_CLOCK: Prebuilt = Prebuilt {
+    var: "WC_WORK_CLOCK",
+    path: "crates/wc-dev/target/release/examples/work_clock.dll",
+};
+pub const PREBUILT: [Prebuilt; 2] = [WOWSIM, WORK_CLOCK];
+
 const SEEDS: &[(&str, &[&str])] = &[
     (
         "test_book.py test_chart.py test_checklist.py test_market_price.py test_nav.py test_purchase.py test_reads.py",
