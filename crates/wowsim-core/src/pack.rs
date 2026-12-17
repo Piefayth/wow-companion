@@ -7,6 +7,13 @@ use std::{
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+pub const FONTS: [(u32, &str); 4] = [
+    (615960, "FRIZQT__.TTF"),
+    (615958, "ARIALN.TTF"),
+    (615962, "MORPHEUS.TTF"),
+    (615961, "skurri.ttf"),
+];
+
 fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
     let Some(addon) = dir.file_name().map(|n| n.to_string_lossy()) else {
         return Ok(());
@@ -32,8 +39,8 @@ fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets
         crate::record::file(&path);
         Ok(ab_glyph::FontArc::try_from_vec(fs::read(path)?)?)
     };
-    let mut fonts = Fonts::new(font("FRIZQT__.TTF")?);
-    for name in ["ARIALN.TTF", "MORPHEUS.TTF", "skurri.ttf"] {
+    let mut fonts = Fonts::new(font(FONTS[0].1)?);
+    for &(_, name) in &FONTS[1..] {
         fonts.add(&format!("Fonts\\{name}"), font(name)?)
     }
 
@@ -46,6 +53,9 @@ fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets
         )
     }
     let mut art = Assets::default();
+    let atlases = cache.join("atlases.json");
+    crate::record::file(&atlases);
+    art.load_atlases(&fs::read(atlases)?)?;
     for dir in ["textures", "atlases"] {
         let dir_path = cache.join(dir);
         crate::record::dir(&dir_path);
@@ -73,11 +83,8 @@ pub fn load_headless(maps: BTreeMap<u32, crate::tree::Map>) -> Result<Simulator>
     Ok(sim)
 }
 
-pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Simulator> {
-    let cache = std::env::var_os("WC_UI_CACHE")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into());
-    let (fonts, mut art) = assets(root, extra, &cache)?;
+pub fn load(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<Simulator> {
+    let (fonts, mut art) = assets(root, extra, cache)?;
     let native_json = cache.join("native.json");
     crate::record::file(&native_json);
     let data: Value = serde_json::from_slice(&fs::read(native_json)?)?;
@@ -107,12 +114,14 @@ pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Simulator> {
             },
         );
     }
-    assemble(
+    let mut sim = assemble(
         tree,
         art,
         data["items"].as_array().ok_or("missing item data")?,
         &data["art"],
-    )
+    )?;
+    sim.exec_host(data["fonts"].as_str().ok_or("missing font globals")?, "@Blizzard_Fonts_Shared")?;
+    Ok(sim)
 }
 
 /// The simulator a `wowsim` session runs: the host, the art pack's map answers, a silent print.

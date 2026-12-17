@@ -6,40 +6,25 @@ import os
 import subprocess
 import tempfile
 import weakref
-from functools import cache
 from pathlib import Path
 
 from PIL import Image
-import guard
+from wowsim.blizzard_data import executable
+from wowsim.pack_assets import pack
 
 ROOT = Path(__file__).resolve().parents[2]
-CRATE = ROOT / "crates" / "wowsim-core"
-PACK = Path(os.environ.get("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache")) / "native.json"
-
-
-@cache
-def executable():
-    pre = os.environ.get("WC_WOWSIM_EXE")
-    if pre:
-        binary = Path(pre)
-    else:
-        binary = CRATE / "target" / "release" / ("wowsim.exe" if os.name == "nt" else "wowsim")
-        guard.build_release(CRATE)
-    if not PACK.exists():
-        from wowsim.pack_assets import AssetStore, pack
-
-        pack(AssetStore())
-    return binary
 
 
 def work_inputs():
     """The executable contains the simulator, probe, Lua VM and rich fixtures."""
     yield executable()
-    yield PACK
-    yield PACK.parent / "maps.tsv"
-    yield from (PACK.parent / "fonts").glob("*")
-    yield from (PACK.parent / "atlases").glob("*.png")
-    yield from (PACK.parent / "textures").glob("*.png")
+    directory = pack()
+    yield directory / "native.json"
+    yield directory / "atlases.json"
+    yield directory / "maps.tsv"
+    yield from (directory / "fonts").glob("*")
+    yield from (directory / "atlases").glob("*.png")
+    yield from (directory / "textures").glob("*.png")
     symbols = Path(r"C:\Windows\Fonts\seguisym.ttf")
     if symbols.is_file():
         yield symbols
@@ -53,7 +38,7 @@ class Session:
         else:
             env.pop("WOWSIM_EXTRA_ADDONS", None)
         self.process = subprocess.Popen(
-            [executable(), "stdio"],
+            [executable(), "stdio", pack()],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             env=env,
@@ -69,7 +54,7 @@ class Session:
 
     @staticmethod
     def map_art():
-        return json.loads(PACK.read_bytes())["art"]
+        return json.loads((pack() / "native.json").read_bytes())["art"]
 
     def call(self, op, **data):
         stream = self.process.stdin

@@ -1,40 +1,68 @@
-"""Cached real Forever 1.60.1 Blizzard data loaders for WoWSim:
-  1. `Enum.*` (+ `Enum.*Meta`) and `Constants.*` auto-extracted from
-     `docs/wow-ui-source/Interface/AddOns/Blizzard_APIDocumentationGenerated/*.lua`.
-  2. `GlobalStrings` auto-extracted read-only from local Forever 1.60.1 CASC
-     `GlobalStrings.db2` (WDC5, FDID 1394440), with clean offline fallback.
-
-Both layers cache JSON + Lua 5.1 bytecode (`.luac`) into `WC_UI_CACHE`
-(default `S:\\wc-think\\offline-ui-goal\\cache`) plus in-process memory so
-fresh VM startup pays <15 ms total and never opens CASC on warm runs.
-"""
+"""Blizzard UI documentation, client strings and atlas metadata for WoWSim."""
 from __future__ import annotations
 
 import hashlib
 import json
 import os
 import re
-import struct
+import subprocess
 import sys
-import tempfile
+import xml.etree.ElementTree as ET
+from functools import cache
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from lupa import lua51
 
 _TOOLS_DIR = Path(__file__).resolve().parents[1]
-_NAV_DIR = _TOOLS_DIR / "nav"
-for _p in (str(_TOOLS_DIR), str(_NAV_DIR)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
 
 import game  # noqa: E402
+import guard  # noqa: E402
 import luagame  # noqa: E402
 
-# Verified Forever 1.60.1 WDC5 DB2 FileDataID and table hash for GlobalStrings.db2
-_DB2_GLOBAL_STRINGS_FDID = 1394440
-_DB2_GLOBAL_STRINGS_THASH = 0xBF0BC27A
-_WDC5_PRODUCT = "wowf"
+UI_CACHE = _TOOLS_DIR.parent / "target" / "wowsim"
+CRATE = _TOOLS_DIR.parent / "crates" / "wowsim-core"
+
+
+@cache
+def executable():
+    prebuilt = os.environ.get("WC_WOWSIM_EXE")
+    if prebuilt:
+        return Path(prebuilt)
+    guard.build_release(CRATE)
+    return CRATE / "target" / "release" / ("wowsim.exe" if os.name == "nt" else "wowsim")
+
+
+@cache
+def client_data():
+    path, version = json.loads(subprocess.check_output([
+        executable(), "extract", Path(game.need()).parent, UI_CACHE,
+    ]))
+    return Path(path), version
+
+
+@cache
+def atlases():
+    directory, _ = client_data()
+    return json.loads((directory / "atlases.json").read_bytes())
+
+
+@cache
+def font_xml():
+    from wowsim.boot import parse_toc
+
+    if not game.UI_SOURCE:
+        raise RuntimeError(game.UI_SOURCE_MISSING)
+    spec = parse_toc(Path(game.UI_SOURCE) / "Interface/AddOns/Blizzard_Fonts_Shared")
+    return tuple(ET.parse(path).getroot() for path in spec.files if path.suffix == ".xml")
+
+
+@cache
+def font_globals():
+    return "\n".join(node.text for root in font_xml() for node in root.findall("{*}Script") if node.text)
+
 
 # Globals owned by luagame_ui.lua's deterministic test harness that GlobalStrings must not overwrite
 _HARNESS_RESERVED_GLOBALS = frozenset({
@@ -50,60 +78,13 @@ def _load_engine_data() -> Dict[str, Any]:
         return json.loads(_ENGINE_DATA_JSON.read_text(encoding="utf-8"))
     return {"ui_colors": [], "quality_colors": [[1, 1, 1, 1, 1]], "extra_enums": {}, "extra_constants": {}}
 
-# Offline fallback if neither local CASC nor disk cache is available (e.g. bare CI)
-_FALLBACK_GLOBAL_STRINGS: Dict[str, str] = {
-    "ITEM_LEVEL": "Item Level %d",
-    "ITEM_LEVEL_ALT": "Item Level %d (%d)",
-    "ITEM_MIN_LEVEL": "Requires Level %d",
-    "ITEM_PET_KNOWN": "Collected (%d/%d)",
-    "TOOLTIP_UNIT_LEVEL": "Level %s",
-    "TOOLTIP_UNIT_LEVEL_CLASS": "Level %s %s",
-    "TOOLTIP_UNIT_LEVEL_RACE_CLASS": "Level %s %s %s",
-    "LEVEL_GAINED": "Level %d",
-    "MOUSE_LABEL": "Mouse",
-    "UNKNOWN": "Unknown",
-    "AVAILABLE": "Available",
-    "OKAY": "Okay",
-    "CANCEL": "Cancel",
-    "YES": "Yes",
-    "NO": "No",
-    "ACCEPT": "Accept",
-    "DECLINE": "Decline",
-    "FACTION_HORDE": "Horde",
-    "FACTION_ALLIANCE": "Alliance",
-    "FACTION_STANDING_LABEL1": "Hated",
-    "FACTION_STANDING_LABEL2": "Hostile",
-    "FACTION_STANDING_LABEL3": "Unfriendly",
-    "FACTION_STANDING_LABEL4": "Neutral",
-    "FACTION_STANDING_LABEL5": "Friendly",
-    "FACTION_STANDING_LABEL6": "Honored",
-    "FACTION_STANDING_LABEL7": "Revered",
-    "FACTION_STANDING_LABEL8": "Exalted",
-    "AUCTION_DURATION_ONE": "2 Hours",
-    "AUCTION_DURATION_TWO": "8 Hours",
-    "AUCTION_DURATION_THREE": "24 Hours",
-    "INSTANCE_RESET_SUCCESS": "%s has been reset.",
-}
-
 _ENUM_BC_MEM: Dict[str, bytes] = {}
-_GS_DICT_MEM: Dict[str, Dict[str, str]] = {}
 _UICOLOR_BC_MEM: Optional[bytes] = None
 _DOC_FP_CACHE: Dict[str, str] = {}
-_BUILD_KEY_CACHE: Dict[str, Optional[Tuple[Path, str]]] = {}
 
 
 def get_cache_dir(cache_dir: Optional[str | Path] = None) -> Path:
-    """Resolve writable cache directory (WC_UI_CACHE, S:\\wc-think\\offline-ui-goal\\cache, or temp)."""
-    if cache_dir is not None:
-        p = Path(cache_dir)
-    else:
-        env = os.environ.get("WC_UI_CACHE")
-        if env:
-            p = Path(env)
-        elif Path(r"S:\wc-think").is_dir():
-            p = Path(r"S:\wc-think\offline-ui-goal\cache")
-        else:
-            p = Path(tempfile.gettempdir()) / "wowsim_cache"
+    p = Path(cache_dir) if cache_dir is not None else UI_CACHE
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -137,10 +118,6 @@ def _lua_literal(v: Any) -> str:
         return _lua_quote(v)
     return "nil"
 
-
-# ---------------------------------------------------------------------------
-# 1. Auto-extracted Enum.* & Constants.* from Blizzard_APIDocumentationGenerated
-# ---------------------------------------------------------------------------
 
 def _doc_dir_fingerprint(doc_dir: Path) -> str:
     key = str(doc_dir)
@@ -396,62 +373,24 @@ def _build_enum_lua_source(data: Dict[str, Any]) -> bytes:
     return "\n".join(lines).encode("utf-8")
 
 
-def load_enums_and_constants(
-    ui_source: Optional[str] = None,
-    cache_dir: Optional[str | Path] = None,
-) -> Dict[str, Any]:
-    """Load Forever 1.60.1 Enum & Constants dict from cache or Blizzard_APIDocumentationGenerated."""
-    cdir = get_cache_dir(cache_dir)
-    src = ui_source or game.UI_SOURCE
-    if src:
-        doc_dir = Path(src) / "Interface" / "AddOns" / "Blizzard_APIDocumentationGenerated"
-        if doc_dir.is_dir():
-            fp = _doc_dir_fingerprint(doc_dir)
-            json_path = cdir / f"blizzard_enums-{fp}.json"
-            if json_path.is_file():
-                return json.loads(json_path.read_text(encoding="utf-8"))
-            data = extract_enums_and_constants(src)
-            _atomic_write_bytes(json_path, json.dumps(data, separators=(",", ":")).encode("utf-8"))
-            return data
-
-    # Offline fallback: reuse any cached blizzard_enums-*.json if available
-    cached_jsons = sorted(cdir.glob("blizzard_enums-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if cached_jsons:
-        return json.loads(cached_jsons[0].read_text(encoding="utf-8"))
-    eng = _load_engine_data()
-    return {
-        "files_loaded": 0,
-        "files_total": 0,
-        "enums": dict(eng.get("extra_enums", {})),
-        "constants": dict(eng.get("extra_constants", {})),
-        "le_globals": dict(eng.get("le_globals", {})),
-    }
-
-
 def enum_chunk(
     ui_source: Optional[str] = None,
     cache_dir: Optional[str | Path] = None,
 ) -> bytes:
-    cdir = get_cache_dir(cache_dir)
     src = ui_source or game.UI_SOURCE
-    fp = "fallback"
-    doc_dir: Optional[Path] = None
-    if src:
-        cand = Path(src) / "Interface" / "AddOns" / "Blizzard_APIDocumentationGenerated"
-        if cand.is_dir():
-            doc_dir = cand
-            fp = _doc_dir_fingerprint(cand)
-
+    if not src:
+        raise FileNotFoundError(game.UI_SOURCE_MISSING)
+    cdir = get_cache_dir(cache_dir)
+    fp = _doc_dir_fingerprint(Path(src) / "Interface/AddOns/Blizzard_APIDocumentationGenerated")
     mem_key = f"{cdir}|{fp}"
     chunk = _ENUM_BC_MEM.get(mem_key)
     if chunk is None:
         path = cdir / f"blizzard_enums-{fp}.luac"
         chunk = path.read_bytes() if path.is_file() else b""
         if not chunk.startswith(luagame.BYTECODE_HEADER):
-            data = load_enums_and_constants(ui_source=src, cache_dir=cdir)
+            data = extract_enums_and_constants(src)
             chunk = luagame.bytecode(_build_enum_lua_source(data), "@blizzard_enums.lua")
-            if doc_dir is not None:
-                _atomic_write_bytes(path, chunk)
+            _atomic_write_bytes(path, chunk)
         _ENUM_BC_MEM[mem_key] = chunk
     return chunk
 
@@ -460,165 +399,16 @@ def install_enums_and_constants(lua: Any, ui_source=None, cache_dir=None) -> Non
     lua.execute(enum_chunk(ui_source, cache_dir))
 
 
-# ---------------------------------------------------------------------------
-# 2. Cached CASC GlobalStrings.db2 loader (WDC5, FDID 1394440)
-# ---------------------------------------------------------------------------
-
-def _read_forever_build_key(wow_root: Optional[Path] = None) -> Optional[Tuple[Path, str]]:
-    """Read `.build.info` once per process without opening CASC archives."""
-    ckey = str(wow_root) if wow_root is not None else "<default>"
-    if ckey in _BUILD_KEY_CACHE:
-        return _BUILD_KEY_CACHE[ckey]
-    if wow_root is None:
-        cl = game.client()
-        if not cl:
-            _BUILD_KEY_CACHE[ckey] = None
-            return None
-        wow_root = Path(cl).parent
-    build_info = wow_root / ".build.info"
-    if not build_info.is_file():
-        _BUILD_KEY_CACHE[ckey] = None
-        return None
-    with build_info.open(encoding="utf-8") as fh:
-        lines = fh.read().splitlines()
-    if len(lines) < 2:
-        _BUILD_KEY_CACHE[ckey] = None
-        return None
-    cols = [c.split("!")[0] for c in lines[0].split("|")]
-    for line in lines[1:]:
-        row = dict(zip(cols, line.split("|")))
-        if row.get("Product") == _WDC5_PRODUCT:
-            bk = row.get("Build Key")
-            if bk:
-                res = (wow_root, bk)
-                _BUILD_KEY_CACHE[ckey] = res
-                return res
-    _BUILD_KEY_CACHE[ckey] = None
-    return None
-
-
-def _read_cstr(blob: bytes, pos: int) -> str:
-    if pos < 0 or pos >= len(blob):
-        return ""
-    end = blob.find(b"\x00", pos)
-    if end == -1:
-        return ""
-    return blob[pos:end].decode("utf-8", "replace")
-
-
-def extract_global_strings_from_casc(wow_root: Optional[Path] = None) -> Dict[str, str]:
-    """Read-only WDC5 extraction of all in-game GlobalStrings (flags & 1) from Forever 1.60.1 CASC."""
-    import numpy as np
-    import casc
-
-    info = _read_forever_build_key(wow_root)
-    if info is None:
-        raise FileNotFoundError("WoW Forever installation (.build.info) not found")
-    root_dir, _ = info
-
-    storage = casc.Storage(str(root_dir))
-    try:
-        idx = int(np.searchsorted(storage.fdids, _DB2_GLOBAL_STRINGS_FDID))
-        if idx >= len(storage.fdids) or int(storage.fdids[idx]) != _DB2_GLOBAL_STRINGS_FDID:
-            raise FileNotFoundError(f"GlobalStrings.db2 (FDID {_DB2_GLOBAL_STRINGS_FDID}) missing from CASC")
-        # GlobalStrings.db2 includes an encrypted 1-record section so raw BLTE MD5 differs from ckey;
-        # read directly by ckey and skip any encrypted (tact != 0) section cleanly.
-        raw = storage.by_ckey(storage.fckeys[idx].tobytes())
-        if not raw:
-            raise FileNotFoundError("GlobalStrings.db2 content key not present locally")
-    finally:
-        for fh in storage.files.values():
-            try:
-                fh.close()
-            except OSError:
-                pass
-        storage.files.clear()
-
-    if raw[:4] != b"WDC5" or struct.unpack_from("<I", raw, 152)[0] != _DB2_GLOBAL_STRINGS_THASH:
-        raise ValueError("GlobalStrings.db2 WDC5 header or table hash mismatch")
-
-    rec_cnt, _field_cnt, rec_sz, _str_sz = struct.unpack_from("<4I", raw, 136)
-    tot_fcnt, _bp_off, _lookup_cnt, fsi_sz, _common_sz, pallet_sz, sec_cnt = struct.unpack_from("<7I", raw, 176)
-
-    pallet_off = 204 + sec_cnt * 40 + tot_fcnt * 4 + fsi_sz
-    pallet_vals = struct.unpack_from(f"<{pallet_sz // 4}I", raw, pallet_off) if pallet_sz >= 4 else ()
-
-    # Concatenate all section string tables in section order so WDC5 cross-section offsets match
-    sec_headers = [struct.unpack_from("<Q8I", raw, 204 + si * 40) for si in range(sec_cnt)]
-    str_chunks = []
-    for sh in sec_headers:
-        tact, f_off, n_recs, s_sz = sh[0], sh[1], sh[2], sh[3]
-        if tact == 0:
-            sb = f_off + n_recs * rec_sz
-            str_chunks.append(raw[sb:sb + s_sz])
-        else:
-            str_chunks.append(b"\x00" * s_sz)
-    str_blob = b"".join(str_chunks)
-    total_rec_bytes = rec_cnt * rec_sz
-
-    gs: Dict[str, str] = {}
-    global_rec = 0
-    for sh in sec_headers:
-        tact, f_off, n_recs = sh[0], sh[1], sh[2]
-        if tact != 0:
-            global_rec += n_recs
-            continue
-        for r in range(n_recs):
-            ro = f_off + r * rec_sz
-            o0, o1, p_idx = struct.unpack_from("<3I", raw, ro)
-            fl = pallet_vals[p_idx & 7] if (p_idx & 7) < len(pallet_vals) else 1
-            if fl & 1:
-                gidx = global_rec + r
-                k = _read_cstr(str_blob, (gidx * rec_sz + o0) - total_rec_bytes)
-                if k and k not in _HARNESS_RESERVED_GLOBALS:
-                    v = _read_cstr(str_blob, (gidx * rec_sz + 4 + o1) - total_rec_bytes)
-                    gs[k] = v
-        global_rec += n_recs
-    return gs
-
-
-def load_global_strings(
-    cache_dir: Optional[str | Path] = None,
-    wow_root: Optional[Path] = None,
-) -> Dict[str, str]:
-    """Load Forever 1.60.1 GlobalStrings from memory/disk cache, local CASC, or offline fallback."""
-    cdir = get_cache_dir(cache_dir)
-    info = _read_forever_build_key(wow_root)
-    bk = info[1] if info is not None else "fallback"
-    mem_key = f"{cdir}|{bk}"
-    mem = _GS_DICT_MEM.get(mem_key)
-    if mem is not None:
-        return mem
-
-    gs: Optional[Dict[str, str]] = None
-    if info is not None:
-        root_dir, bk = info
-        json_path = cdir / f"global_strings-{bk}.json"
-        if json_path.is_file():
-            gs = json.loads(json_path.read_text(encoding="utf-8"))
-        else:
-            try:
-                gs = extract_global_strings_from_casc(root_dir)
-                _atomic_write_bytes(json_path, json.dumps(gs, separators=(",", ":")).encode("utf-8"))
-            except Exception:
-                gs = None
-
-    if gs is None:
-        cached_jsons = sorted(cdir.glob("global_strings-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-        if cached_jsons:
-            gs = json.loads(cached_jsons[0].read_text(encoding="utf-8"))
-        else:
-            gs = dict(_FALLBACK_GLOBAL_STRINGS)
-
-    for k in _HARNESS_RESERVED_GLOBALS:
-        gs.pop(k, None)
-    _GS_DICT_MEM[mem_key] = gs
-    return gs
+@cache
+def load_global_strings() -> Dict[str, str]:
+    directory, _ = client_data()
+    strings = json.loads((directory / "global_strings.json").read_bytes())
+    for key in _HARNESS_RESERVED_GLOBALS:
+        strings.pop(key, None)
+    return strings
 
 
 class _LazyGlobalStrings:
-    """Zero-instruction C-level Lupa userdata `__index` backing `_G` with Forever 1.60.1 GlobalStrings."""
-
     __slots__ = ("_gs", "_owned")
 
     def __init__(self, gs: Dict[str, str]) -> None:
@@ -631,18 +421,13 @@ class _LazyGlobalStrings:
         return None
 
 
-def install_global_strings(
-    lua: Any,
-    cache_dir: Optional[str | Path] = None,
-    wow_root: Optional[Path] = None,
-) -> None:
-    """Expose all Forever 1.60.1 GlobalStrings lazily on `_G` (<0.1 ms VM init, 0 Lua instructions/read).
+def install_global_strings(lua: Any) -> None:
+    """Expose client strings lazily on _G.
 
     Tracks globals explicitly assigned or cleared by Lua code (`_owned`) so writing
     `X = val; X = nil` never resurrects a GlobalString, matching real WoW `_G` semantics.
     """
-    gs = load_global_strings(cache_dir=cache_dir, wow_root=wow_root)
-    proxy = _LazyGlobalStrings(gs)
+    proxy = _LazyGlobalStrings(load_global_strings())
     lua.eval(r"""function(proxy, mark_owned)
         local mt = getmetatable(_G) or {}
         local prev_new = mt.__newindex
@@ -655,10 +440,6 @@ def install_global_strings(
         setmetatable(_G, mt)
     end""")(proxy, proxy._owned.add)
 
-
-# ---------------------------------------------------------------------------
-# 3. Real Forever 1.60.1 C_UIColor & C_ColorOverrides (feeds Blizzard Color.lua & ColorManager.lua)
-# ---------------------------------------------------------------------------
 
 def _build_uicolor_lua_source(data: Dict[str, Any]) -> bytes:
     lines = ["local UI_COLORS = {"]

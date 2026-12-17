@@ -331,28 +331,29 @@ unsafe extern "C-unwind" fn get_atlas_info(l: *mut lua_State) -> c_int {
     unsafe {
         ffi::callback(l, |l| {
             let k = ffi::arg_string(l, 1)?;
-            let dims = (*(&raw const (*host_ptr(l)).assets))
-                .get(&k)
-                .map(|p| (p.width(), p.height()));
-            let Some((w, h)) = dims else {
+            let Some(atlas) = (*(&raw const (*host_ptr(l)).assets)).atlas(&k) else {
                 ffi::lua_pushnil(l);
                 return Ok(1);
             };
-            ffi::lua_createtable(l, 0, 7);
-            ffi::lua_pushnumber(l, w as f64);
-            ffi::lua_setfield(l, -2, c"width".as_ptr());
-            ffi::lua_pushnumber(l, h as f64);
-            ffi::lua_setfield(l, -2, c"height".as_ptr());
-            ffi::push_str(l, &k);
-            ffi::lua_setfield(l, -2, c"file".as_ptr());
-            for (key, val) in [
-                (c"leftTexCoord", 0.0),
-                (c"rightTexCoord", 1.0),
-                (c"topTexCoord", 0.0),
-                (c"bottomTexCoord", 1.0),
+            ffi::lua_createtable(l, 0, 9);
+            for (field, value) in [
+                (c"file", atlas.file as f64),
+                (c"width", atlas.width.into()),
+                (c"height", atlas.height.into()),
+                (c"leftTexCoord", atlas.left_tex_coord.into()),
+                (c"rightTexCoord", atlas.right_tex_coord.into()),
+                (c"topTexCoord", atlas.top_tex_coord.into()),
+                (c"bottomTexCoord", atlas.bottom_tex_coord.into()),
             ] {
-                ffi::lua_pushnumber(l, val);
-                ffi::lua_setfield(l, -2, key.as_ptr());
+                ffi::lua_pushnumber(l, value);
+                ffi::lua_setfield(l, -2, field.as_ptr());
+            }
+            for (field, value) in [
+                (c"tilesHorizontally", atlas.tiles_horizontally),
+                (c"tilesVertically", atlas.tiles_vertically),
+            ] {
+                ffi::lua_pushboolean(l, value.into());
+                ffi::lua_setfield(l, -2, field.as_ptr());
             }
             Ok(1)
         })

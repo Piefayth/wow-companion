@@ -60,6 +60,14 @@ pub fn game_root_dir() -> Result<PathBuf> {
         .context("client folder has no parent directory")
 }
 
+pub fn installed_build() -> Result<wc_casc::Build> {
+    wc_casc::Build::read(&game_root_dir()?)
+}
+
+pub fn storage() -> Result<wc_casc::Storage> {
+    installed_build()?.open(&nav_home_dir())
+}
+
 /// Find the checkout root holding `addon/` and `crates/`.
 pub fn checkout_root() -> Result<PathBuf> {
     if let Ok(p) = std::env::var("WC_CHECKOUT") {

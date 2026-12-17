@@ -2,9 +2,9 @@
 use std::{collections::HashMap, io::Cursor};
 use tiny_skia::{ColorU8, Pixmap};
 
-fn blp(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
-    if bytes.len() < 88 || bytes[8] != 2 {
-        return Err("expected block compressed BLP2".into());
+pub fn blp(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    if bytes.len() < 88 || !bytes.starts_with(b"BLP2") {
+        return Err("expected BLP2".into());
     }
     let num = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
     let (w, h) = (num(12), num(16));
@@ -12,6 +12,16 @@ fn blp(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         .get(num(20)..)
         .and_then(|v| v.get(..num(84)))
         .ok_or("truncated BLP")?;
+    if bytes[8] == 3 && w.checked_mul(h).and_then(|n| n.checked_mul(4)) == Some(data.len()) {
+        let mut rgba = data.to_vec();
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        return Ok((w as u32, h as u32, rgba));
+    }
+    if bytes[8] != 2 {
+        return Err(format!("unsupported BLP encoding {}", bytes[8]));
+    }
     let stride = if bytes[10] == 0 { 8 } else { 16 };
     let cols = w.div_ceil(4);
     if cols
@@ -45,16 +55,46 @@ fn blp(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     }
     Ok((w as u32, h as u32, rgba))
 }
+#[cfg(feature = "lua")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Atlas {
+    pub file: u32,
+    pub width: f32,
+    pub height: f32,
+    pub left_tex_coord: f32,
+    pub right_tex_coord: f32,
+    pub top_tex_coord: f32,
+    pub bottom_tex_coord: f32,
+    pub tiles_horizontally: bool,
+    pub tiles_vertically: bool,
+}
+
 #[derive(Default)]
-pub struct Assets(HashMap<String, std::rc::Rc<Image>>);
+pub struct Assets {
+    images: HashMap<String, std::rc::Rc<Image>>,
+    #[cfg(feature = "lua")]
+    atlases: HashMap<String, Atlas>,
+}
 struct Image {
     decoded: std::cell::OnceCell<Option<Pixmap>>,
     path: std::path::PathBuf,
 }
 impl Assets {
+    #[cfg(feature = "lua")]
+    pub fn load_atlases(&mut self, bytes: &[u8]) -> serde_json::Result<()> {
+        self.atlases = serde_json::from_slice(bytes)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "lua")]
+    pub fn atlas(&self, name: &str) -> Option<Atlas> {
+        self.atlases.get(&name.to_ascii_lowercase()).copied()
+    }
+
     pub fn decode(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         let decoded = Self::parse(bytes)?;
-        self.0.insert(
+        self.images.insert(
             name.to_ascii_lowercase(),
             std::rc::Rc::new(Image {
                 decoded: Some(decoded).into(),
@@ -64,7 +104,7 @@ impl Assets {
         Ok(())
     }
     pub fn file(&mut self, name: &str, path: std::path::PathBuf) {
-        self.0.insert(
+        self.images.insert(
             name.to_ascii_lowercase(),
             std::rc::Rc::new(Image {
                 decoded: Default::default(),
@@ -73,8 +113,8 @@ impl Assets {
         );
     }
     pub fn alias(&mut self, alias: &str, source: &str) {
-        if let Some(asset) = self.0.get(source) {
-            self.0.insert(alias.to_ascii_lowercase(), asset.clone());
+        if let Some(asset) = self.images.get(source) {
+            self.images.insert(alias.to_ascii_lowercase(), asset.clone());
         }
     }
     fn parse(bytes: &[u8]) -> Result<Pixmap, String> {
@@ -161,7 +201,7 @@ impl Assets {
         Ok(image)
     }
     pub fn get(&self, name: &str) -> Option<&Pixmap> {
-        let asset = self.0.get(&name.to_ascii_lowercase())?;
+        let asset = self.images.get(&name.to_ascii_lowercase())?;
         asset
             .decoded
             .get_or_init(|| {

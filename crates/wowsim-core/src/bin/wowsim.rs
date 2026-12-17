@@ -1,5 +1,6 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
 mod archive;
+mod extract;
 use serde_json::{Value as V, json};
 use std::{
     collections::BTreeMap,
@@ -352,6 +353,12 @@ fn main() -> Result<()> {
     }
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
+    if command == "extract" {
+        return extract::run(args).map_err(Into::into);
+    }
+    if command == "images" {
+        return extract::images(args).map_err(Into::into);
+    }
     // Always named: a built-in default would be the checkout this exe was built in, which a
     // copy of the exe run for another tree (wc-dev plant's overlay) would load instead.
     let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?);
@@ -368,7 +375,8 @@ fn main() -> Result<()> {
     if command == "host-apis" {
         return host_apis();
     }
-    let mut sim = pack::load(&root, &extra)?;
+    let cache = args.next().ok_or("expected the WoWSim pack directory")?;
+    let mut sim = pack::load(&root, &extra, Path::new(&cache))?;
     sim.exec_host(include_str!("../session.lua"), "@session.lua")?;
     let art = sim.assets_rc();
     let mut session = Session {

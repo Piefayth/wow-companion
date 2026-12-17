@@ -171,7 +171,7 @@ local function wrap(mode)
     return mode
 end
 function M:SetTexture(v,x,y) self._atlas=nil return texture(self,v,false,wrap(x),wrap(y)) end
-function M:SetAtlas(v) self._atlas=v return texture(self,v,true) end
+function M:SetAtlas(v,useSize) self._atlas=v return texture(self,v,true,useSize) end
 function M:GetAtlas() return self._atlas end
 function M:SetGradient(dir,a,b) self:GradientRaw(dir=="VERTICAL",{a:GetRGBA()},{b:GetRGBA()}) end
 for k,last in pairs({SetStartPoint=false,SetEndPoint=true}) do

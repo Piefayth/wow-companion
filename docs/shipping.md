@@ -2250,7 +2250,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (278)
+## Source (282)
 
 - Cargo.lock
 - Cargo.toml
@@ -2283,6 +2283,8 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/voice/src/targets.rs
 - crates/voice/src/transcribe.rs
 - crates/voice/src/worker.rs
+- crates/wc-casc/Cargo.toml
+- crates/wc-casc/src/lib.rs
 - crates/wc-dev/CLAUDE.md
 - crates/wc-dev/Cargo.lock
 - crates/wc-dev/Cargo.toml
@@ -2315,9 +2317,11 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/orch/guard_hook.rs
 - crates/wc-dev/src/orch/install.rs
 - crates/wc-dev/src/orch/merge_queue.rs
+- crates/wc-dev/src/orch/metrics.rs
 - crates/wc-dev/src/orch/panel.rs
 - crates/wc-dev/src/orch/pool.rs
 - crates/wc-dev/src/orch/serve.rs
+- crates/wc-dev/src/orch/stack.rs
 - crates/wc-dev/src/orch/state.rs
 - crates/wc-dev/src/orch/worker.rs
 - crates/wc-dev/src/plant.rs
@@ -2359,7 +2363,6 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-nav/recast/Source/RecastRegion.cpp
 - crates/wc-nav/src/bake.rs
 - crates/wc-nav/src/bound.rs
-- crates/wc-nav/src/casc.rs
 - crates/wc-nav/src/cost.rs
 - crates/wc-nav/src/env.rs
 - crates/wc-nav/src/fieldlap.rs
@@ -2401,6 +2404,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/bin/archive/mod.rs
 - crates/wowsim-core/src/bin/archive/same.lua
 - crates/wowsim-core/src/bin/archive/verify.lua
+- crates/wowsim-core/src/bin/extract/mod.rs
 - crates/wowsim-core/src/bin/wowsim.rs
 - crates/wowsim-core/src/blocks.h
 - crates/wowsim-core/src/boot.rs

@@ -1020,19 +1020,26 @@ unsafe extern "C-unwind" fn texture_raw(l: *mut lua_State) -> c_int {
             let i = arg_node(l, 1)?;
             let v = ffi::opt_string(l, 2)?;
             let atlas = ffi::arg_bool(l, 3);
-            let x = ffi::opt_string(l, 4)?;
-            let y = ffi::opt_string(l, 5)?;
+            let use_size = atlas && ffi::arg_bool(l, 4);
+            let tile = if atlas {
+                [false; 2]
+            } else {
+                [ffi::opt_string(l, 4)?, ffi::opt_string(l, 5)?].map(|s| s.as_deref() == Some("REPEAT"))
+            };
             let size = v
                 .as_ref()
                 .filter(|_| atlas)
-                .and_then(|k| (*(&raw const (*host_ptr(l)).assets)).get(k))
-                .map_or([0.; 2], |p| [p.width() as f32, p.height() as f32]);
+                .and_then(|k| (*(&raw const (*host_ptr(l)).assets)).atlas(k))
+                .map(|a| [a.width, a.height]);
             with_tree_mut(l, |t| {
-                t.set(i, |s| &mut s.atlas_size, size);
+                if let Some(size) = size.filter(|_| use_size) {
+                    t.set(i, |s| &mut s.size, size);
+                }
+                t.set(i, |s| &mut s.atlas_size, size.unwrap_or_default());
                 let p = t.paint(i);
                 p.texture = v;
                 p.solid = None;
-                p.tile = [x, y].map(|s| s.as_deref() == Some("REPEAT"));
+                p.tile = tile;
             });
             ffi::lua_pushboolean(l, 1);
             Ok(1)

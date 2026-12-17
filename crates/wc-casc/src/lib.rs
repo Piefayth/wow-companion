@@ -2,7 +2,6 @@
 //!
 //! Reads `.build.info` beside the game's folders (product `wowf`, Forever), the build config,
 //! the sixteen local index files (`Data/data/*.idx`), the encoding file, and the root file.
-//! Caches the parsed encoding + root tables in `%LOCALAPPDATA%\wow-companion\nav\casc-all-roots-<build_key>.bin`.
 use anyhow::{Context, Result, bail, ensure};
 use flate2::read::ZlibDecoder;
 use md5::{Digest as Md5Digest, Md5};
@@ -13,10 +12,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use crate::env;
-
-pub const PRODUCT: &str = "wowf";
-pub const ENUS: u32 = 0x2;
+const PRODUCT: &str = "wowf";
+const ENUS: u32 = 0x2;
 
 #[derive(Clone, Copy, Debug)]
 struct IndexPlace {
@@ -48,92 +45,142 @@ thread_local! {
     static ARCHIVE_FILES: RefCell<HashMap<(PathBuf, u32), File>> = RefCell::new(HashMap::new());
 }
 
-/// Decompress a BLTE container's content.
-pub fn blte(data: &[u8]) -> Result<Vec<u8>> {
+enum Content {
+    Complete(Vec<u8>),
+    Sectioned(Vec<u8>),
+}
+
+impl Content {
+    fn complete(self) -> Result<Vec<u8>> {
+        match self {
+            Self::Complete(bytes) => Ok(bytes),
+            Self::Sectioned(_) => bail!("encrypted BLTE chunks"),
+        }
+    }
+}
+
+fn blte(data: &[u8]) -> Result<Content> {
     ensure!(data.len() >= 8 && &data[..4] == b"BLTE", "not BLTE");
     let header = u32::from_be_bytes(data[4..8].try_into().unwrap()) as usize;
     if header == 0 {
-        return blte_block(&data[8..], None);
+        return blte_block(&data[8..], 0).map(Content::Complete);
     }
     ensure!(data.len() >= 12, "truncated BLTE header");
     let count = u32::from_be_bytes([0, data[9], data[10], data[11]]) as usize;
     let mut out = Vec::new();
     let mut at = header;
-    let mut table = 12usize;
-    for _ in 0..count {
-        ensure!(table + 8 <= data.len(), "truncated BLTE chunk table");
-        let comp = u32::from_be_bytes(data[table..table + 4].try_into().unwrap()) as usize;
-        let size = u32::from_be_bytes(data[table + 4..table + 8].try_into().unwrap()) as usize;
-        table += 24;
+    ensure!(
+        header == 12 + 24 * count && header <= data.len(),
+        "invalid BLTE header"
+    );
+    let mut encrypted = false;
+    for entry in data[12..header].chunks_exact(24) {
+        let comp = u32::from_be_bytes(entry[..4].try_into().unwrap()) as usize;
+        let size = u32::from_be_bytes(entry[4..8].try_into().unwrap()) as usize;
         ensure!(at + comp <= data.len(), "truncated BLTE chunk data");
-        let chunk = blte_block(&data[at..at + comp], Some(size))?;
-        out.extend_from_slice(&chunk);
+        let chunk = &data[at..at + comp];
+        if chunk.first() == Some(&b'E') {
+            encrypted = true;
+            out.resize(out.len() + size, 0);
+        } else {
+            let decoded = blte_block(chunk, size)?;
+            ensure!(decoded.len() == size, "wrong decoded BLTE chunk size");
+            out.extend_from_slice(&decoded);
+        }
         at += comp;
     }
-    Ok(out)
+    if !encrypted {
+        return Ok(Content::Complete(out));
+    }
+    // The CKey covers plaintext, including locked sections. Verify the encoded
+    // chunks here and the header against the EKey in by_ekey.
+    at = header;
+    for entry in data[12..header].chunks_exact(24) {
+        let size = u32::from_be_bytes(entry[..4].try_into().unwrap()) as usize;
+        ensure!(
+            Md5::digest(&data[at..at + size])[..] == entry[8..],
+            "invalid BLTE chunk hash"
+        );
+        at += size;
+    }
+    Ok(Content::Sectioned(out))
 }
 
-fn blte_block(b: &[u8], size: Option<usize>) -> Result<Vec<u8>> {
+fn blte_block(b: &[u8], size: usize) -> Result<Vec<u8>> {
     ensure!(!b.is_empty(), "empty BLTE block");
     match b[0] {
         b'N' => Ok(b[1..].to_vec()),
         b'Z' => {
             let mut dec = ZlibDecoder::new(&b[1..]);
-            let mut out = Vec::with_capacity(size.unwrap_or(0));
+            let mut out = Vec::with_capacity(size);
             dec.read_to_end(&mut out).context("BLTE zlib decompress")?;
             Ok(out)
         }
-        b'F' => blte(&b[1..]),
-        b'E' => Ok(vec![0u8; size.unwrap_or(0)]),
+        b'F' => blte(&b[1..])?.complete(),
         mode => bail!("BLTE block mode 0x{mode:02x}"),
     }
 }
 
 pub struct Storage {
-    pub data_dir: PathBuf,
+    data_dir: PathBuf,
     pub version: String,
-    pub build_key: String,
     pub input_key: [u8; 32],
     index: Vec<IndexEntry>,
     encoding: Vec<EncodingEntry>,
     roots: Vec<RootEntry>,
 }
 
-impl Storage {
-    pub fn open(root: Option<&Path>) -> Result<Self> {
-        let root_buf = match root {
-            Some(p) => p.to_path_buf(),
-            None => env::game_root_dir()?,
-        };
-        let data_dir = root_buf.join("Data");
-        let build_info_path = root_buf.join(".build.info");
+pub struct Build {
+    data_dir: PathBuf,
+    pub version: String,
+    pub key: String,
+}
+
+impl Build {
+    pub fn read(root: &Path) -> Result<Self> {
+        let build_info_path = root.join(".build.info");
         let build_info = std::fs::read_to_string(&build_info_path)
             .with_context(|| format!("read {}", build_info_path.display()))?;
-        let mut lines = build_info.lines();
+        let mut lines = build_info.trim_start_matches('\u{feff}').lines();
         let header_line = lines.next().context("empty .build.info")?;
         let cols: Vec<&str> = header_line
             .split('|')
             .map(|c| c.split('!').next().unwrap_or(""))
             .collect();
-        let prod_col = cols.iter().position(|&c| c == "Product").context("Product column")?;
-        let ver_col = cols.iter().position(|&c| c == "Version").context("Version column")?;
-        let key_col = cols.iter().position(|&c| c == "Build Key").context("Build Key column")?;
+        let column = |name| {
+            cols.iter()
+                .position(|&c| c == name)
+                .with_context(|| format!("missing {name} column"))
+        };
+        let product = column("Product")?;
+        let active = column("Active")?;
+        let version = column("Version")?;
+        let key = column("Build Key")?;
+        let mut builds = lines
+            .map(|line| line.split('|').collect::<Vec<_>>())
+            .filter(|row| row.get(product) == Some(&PRODUCT) && row.get(active) == Some(&"1"));
+        let row = builds.next().context("no active Forever build in .build.info")?;
+        ensure!(builds.next().is_none(), "multiple active Forever builds");
+        let key = *row.get(key).context("missing build key")?;
+        parse_hex16(key)?;
+        let version = *row.get(version).context("missing version")?;
+        ensure!(
+            !version.is_empty() && version.split('.').all(|n| n.parse::<u32>().is_ok()),
+            "invalid client version"
+        );
+        Ok(Self {
+            data_dir: root.join("Data"),
+            version: version.into(),
+            key: key.into(),
+        })
+    }
 
-        let (version, build_key) = lines
-            .find_map(|line| {
-                let vals: Vec<&str> = line.split('|').collect();
-                if vals.get(prod_col).copied() == Some(PRODUCT) {
-                    Some((
-                        vals.get(ver_col)?.to_string(),
-                        vals.get(key_col)?.to_string(),
-                    ))
-                } else {
-                    None
-                }
-            })
-            .with_context(|| format!("product {PRODUCT} not found in .build.info"))?;
-
-        ensure!(build_key.len() >= 4, "invalid build key: {build_key}");
+    pub fn open(self, cache_dir: &Path) -> Result<Storage> {
+        let Self {
+            data_dir,
+            version,
+            key: build_key,
+        } = self;
         let cfg_path = data_dir
             .join("config")
             .join(&build_key[0..2])
@@ -144,10 +191,7 @@ impl Storage {
         let mut config: HashMap<String, Vec<String>> = HashMap::new();
         for line in cfg_text.lines() {
             if let Some((name, value)) = line.split_once(" = ") {
-                config.insert(
-                    name.to_string(),
-                    value.split(' ').map(str::to_string).collect(),
-                );
+                config.insert(name.to_string(), value.split(' ').map(str::to_string).collect());
             }
         }
 
@@ -159,17 +203,15 @@ impl Storage {
         }
         let input_key: [u8; 32] = identity.finalize().into();
 
-        let mut storage = Self {
+        let mut storage = Storage {
             data_dir,
             version,
-            build_key: build_key.clone(),
             input_key,
             index,
             encoding: Vec::new(),
             roots: Vec::new(),
         };
 
-        let cache_dir = env::nav_home_dir();
         let cache_path = cache_dir.join(format!("casc-all-roots-{build_key}.bin"));
         if let Ok((enc, roots)) = load_cache(&cache_path) {
             storage.encoding = enc;
@@ -192,10 +234,12 @@ impl Storage {
 
         Ok(storage)
     }
+}
 
+impl Storage {
     /// Construct an in-memory Storage for unit testing variant disambiguation.
     #[cfg(test)]
-    pub(crate) fn from_test_roots(roots: Vec<(i64, [u8; 16])>) -> Self {
+    fn from_test_roots(roots: Vec<(i64, [u8; 16])>) -> Self {
         let mut entries: Vec<RootEntry> = roots
             .into_iter()
             .map(|(fdid, ckey)| RootEntry { fdid, ckey })
@@ -204,7 +248,6 @@ impl Storage {
         Self {
             data_dir: PathBuf::new(),
             version: String::new(),
-            build_key: String::new(),
             input_key: [0u8; 32],
             index: Vec::new(),
             encoding: Vec::new(),
@@ -212,7 +255,7 @@ impl Storage {
         }
     }
 
-    pub fn by_ekey(&self, ekey: &[u8; 16]) -> Result<Option<Vec<u8>>> {
+    fn by_ekey(&self, ekey: &[u8; 16]) -> Result<Option<Content>> {
         let prefix: [u8; 9] = ekey[..9].try_into().unwrap();
         let idx = self.index.partition_point(|e| e.key < prefix);
         if idx >= self.index.len() || self.index[idx].key != prefix {
@@ -229,11 +272,8 @@ impl Storage {
             let file = match map.get_mut(&key) {
                 Some(f) => f,
                 None => {
-                    let p = data_dir
-                        .join("data")
-                        .join(format!("data.{:03}", place.archive));
-                    let f = File::open(&p)
-                        .with_context(|| format!("open CASC archive {}", p.display()))?;
+                    let p = data_dir.join("data").join(format!("data.{:03}", place.archive));
+                    let f = File::open(&p).with_context(|| format!("open CASC archive {}", p.display()))?;
                     map.entry(key).or_insert(f)
                 }
             };
@@ -241,10 +281,18 @@ impl Storage {
             file.read_exact(&mut raw)?;
             Ok(())
         })?;
-        Ok(Some(blte(&raw)?))
+        let content = blte(&raw)?;
+        if matches!(content, Content::Sectioned(_)) {
+            let header = u32::from_be_bytes(raw[4..8].try_into().unwrap()) as usize;
+            ensure!(
+                &Md5::digest(&raw[..header])[..] == ekey,
+                "invalid BLTE header hash"
+            );
+        }
+        Ok(Some(content))
     }
 
-    pub fn by_ckey(&self, ckey: &[u8; 16]) -> Result<Option<Vec<u8>>> {
+    fn by_ckey(&self, ckey: &[u8; 16]) -> Result<Option<Content>> {
         let idx = self.encoding.partition_point(|e| e.ckey < *ckey);
         if idx >= self.encoding.len() || self.encoding[idx].ckey != *ckey {
             return Ok(None);
@@ -255,7 +303,8 @@ impl Storage {
     fn parse_encoding(&self, ekey: &[u8; 16]) -> Result<Vec<EncodingEntry>> {
         let b = self
             .by_ekey(ekey)?
-            .context("encoding file missing from local CASC")?;
+            .context("encoding file missing from local CASC")?
+            .complete()?;
         ensure!(b.len() >= 22 && &b[..2] == b"EN", "invalid encoding file");
         let ck = b[3] as usize;
         let ek = b[4] as usize;
@@ -290,15 +339,12 @@ impl Storage {
     fn parse_root(&self, ckey: &[u8; 16]) -> Result<Vec<RootEntry>> {
         let b = self
             .by_ckey(ckey)?
-            .context("root file missing from local CASC")?;
+            .context("root file missing from local CASC")?
+            .complete()?;
         ensure!(b.len() >= 12 && &b[..4] == b"TSFM", "invalid root file");
         let first = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
         let second = u32::from_le_bytes(b[8..12].try_into().unwrap());
-        let (mut at, version) = if first < 100 {
-            (first, second)
-        } else {
-            (12, 0)
-        };
+        let (mut at, version) = if first < 100 { (first, second) } else { (12, 0) };
         let mut entries = Vec::new();
         while at < b.len() {
             let (n, content, locale) = if version >= 2 {
@@ -330,15 +376,11 @@ impl Storage {
                 entries.reserve(n);
                 let mut fdid = -1i64;
                 for k in 0..n {
-                    let d = i32::from_le_bytes(
-                        b[delta_off + k * 4..delta_off + k * 4 + 4]
-                            .try_into()
-                            .unwrap(),
-                    ) as i64;
+                    let d =
+                        i32::from_le_bytes(b[delta_off + k * 4..delta_off + k * 4 + 4].try_into().unwrap())
+                            as i64;
                     fdid += d + 1;
-                    let ckey: [u8; 16] = b[key_off + k * 16..key_off + k * 16 + 16]
-                        .try_into()
-                        .unwrap();
+                    let ckey: [u8; 16] = b[key_off + k * 16..key_off + k * 16 + 16].try_into().unwrap();
                     entries.push(RootEntry { fdid, ckey });
                 }
             }
@@ -347,9 +389,9 @@ impl Storage {
         Ok(entries)
     }
 
-    pub fn read_with<F>(&self, fdid: i64, mut lookup: F) -> Result<Option<Vec<u8>>>
+    fn read_with<F>(&self, fdid: i64, mut lookup: F) -> Result<Option<Content>>
     where
-        F: FnMut(&[u8; 16]) -> Result<Option<Vec<u8>>>,
+        F: FnMut(&[u8; 16]) -> Result<Option<Content>>,
     {
         let i = self.roots.partition_point(|e| e.fdid < fdid);
         if i >= self.roots.len() || self.roots[i].fdid != fdid {
@@ -364,11 +406,10 @@ impl Storage {
             }
             j += 1;
         }
-        let mut value: Option<Vec<u8>> = None;
+        let mut value = None;
         for k in keys {
             if let Some(data) = lookup(&k)? {
-                let md5: [u8; 16] = Md5::digest(&data).into();
-                if value.is_some() || md5 != k {
+                if value.is_some() || matches!(&data, Content::Complete(b) if Md5::digest(b)[..] != k) {
                     bail!("ambiguous or corrupt local content for {fdid}");
                 }
                 value = Some(data);
@@ -377,16 +418,24 @@ impl Storage {
         Ok(value)
     }
 
-    /// Only one installed content identity can prove the geometry of this FileDataID.
-    pub fn read(&self, fdid: u32) -> Result<Option<Vec<u8>>> {
-        self.read_with(fdid as i64, |k| self.by_ckey(k))
+    /// For section-aware readers only. Locked chunks retain their original length.
+    pub fn sections(&self, fdid: u32) -> Result<Vec<u8>> {
+        match self.read_with(fdid.into(), |k| self.by_ckey(k))? {
+            Some(Content::Complete(bytes) | Content::Sectioned(bytes)) => Ok(bytes),
+            None => bail!("missing local FileDataID {fdid}"),
+        }
     }
 
-    /// A missing geometry file is not an empty obstacle.
+    pub fn read(&self, fdid: u32) -> Result<Option<Vec<u8>>> {
+        self.read_with(fdid.into(), |k| self.by_ckey(k))?
+            .map(Content::complete)
+            .transpose()
+    }
+
     pub fn require(&self, fdid: u32) -> Result<Vec<u8>> {
         match self.read(fdid)? {
             Some(b) if !b.is_empty() => Ok(b),
-            _ => bail!("missing local client geometry: FileDataID {fdid}"),
+            _ => bail!("missing local client data: FileDataID {fdid}"),
         }
     }
 }
@@ -394,8 +443,8 @@ impl Storage {
 fn load_index(data_dir: &Path) -> Result<Vec<IndexEntry>> {
     let folder = data_dir.join("data");
     let mut newest: BTreeMap<String, (u32, String)> = BTreeMap::new();
-    for entry in std::fs::read_dir(&folder)
-        .with_context(|| format!("read CASC data dir {}", folder.display()))?
+    for entry in
+        std::fs::read_dir(&folder).with_context(|| format!("read CASC data dir {}", folder.display()))?
     {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -413,8 +462,7 @@ fn load_index(data_dir: &Path) -> Result<Vec<IndexEntry>> {
     }
     let mut entries = Vec::new();
     for (_, name) in newest.values() {
-        let b = std::fs::read(folder.join(name))
-            .with_context(|| format!("read index {name}"))?;
+        let b = std::fs::read(folder.join(name)).with_context(|| format!("read index {name}"))?;
         ensure!(b.len() >= 16, "truncated idx {name}");
         let head = u32::from_le_bytes(b[0..4].try_into().unwrap()) as usize;
         let (size_len, offset_len, key_len, offset_bits) = (b[12], b[13], b[14], b[15]);
@@ -433,10 +481,8 @@ fn load_index(data_dir: &Path) -> Result<Vec<IndexEntry>> {
             let e = &b[off + i * 18..off + (i + 1) * 18];
             let key: [u8; 9] = e[0..9].try_into().unwrap();
             let high = e[9] as u64;
-            let low = ((e[10] as u64) << 24)
-                | ((e[11] as u64) << 16)
-                | ((e[12] as u64) << 8)
-                | (e[13] as u64);
+            let low =
+                ((e[10] as u64) << 24) | ((e[11] as u64) << 16) | ((e[12] as u64) << 8) | (e[13] as u64);
             let where_ = (high << 32) | low;
             let size = u32::from_le_bytes(e[14..18].try_into().unwrap());
             entries.push(IndexEntry {
@@ -487,7 +533,7 @@ fn save_cache(path: &Path, enc: &[EncodingEntry], roots: &[RootEntry]) -> Result
     }
     let tmp = path.with_extension(format!("bin.part.{}", std::process::id()));
     {
-        let mut f = File::create(&tmp)?;
+        let mut f = std::io::BufWriter::new(File::create(&tmp)?);
         f.write_all(CACHE_MAGIC)?;
         f.write_all(&(enc.len() as u32).to_le_bytes())?;
         f.write_all(&(roots.len() as u32).to_le_bytes())?;
@@ -499,13 +545,18 @@ fn save_cache(path: &Path, enc: &[EncodingEntry], roots: &[RootEntry]) -> Result
             f.write_all(&r.fdid.to_le_bytes())?;
             f.write_all(&r.ckey)?;
         }
+        f.flush()?;
     }
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
 
 fn parse_hex16(s: &str) -> Result<[u8; 16]> {
-    ensure!(s.len() == 32, "expected 32 hex chars, got {}", s.len());
+    ensure!(
+        s.len() == 32 && s.is_ascii(),
+        "expected 32 hex chars, got {}",
+        s.len()
+    );
     let mut out = [0u8; 16];
     for i in 0..16 {
         out[i] = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16)?;
@@ -513,8 +564,7 @@ fn parse_hex16(s: &str) -> Result<[u8; 16]> {
     Ok(out)
 }
 
-/// Iterator over a WoW chunked file's `(reversed_4byte_tag, data_slice)` in order,
-/// matching `casc.chunks(b)` where tags are reversed (`MVER`, `MCNK`, etc.).
+/// WoW chunks in file order, with tags in readable order (MVER, MCNK, ...).
 pub struct Chunks<'a> {
     data: &'a [u8],
     at: usize,
@@ -559,15 +609,16 @@ mod tests {
                 HashMap::from([(x, b"corrupt".to_vec())]),
             ];
             for data in cases {
-                assert!(s.read_with(6, |k| Ok(data.get(k).cloned())).unwrap().is_none());
-                assert!(s.read_with(8, |k| Ok(data.get(k).cloned())).unwrap().is_none());
-                let res = s.read_with(7, |k| Ok(data.get(k).cloned()));
+                let read = |id| s.read_with(id, |k| Ok(data.get(k).cloned().map(Content::Complete)));
+                assert!(read(6).unwrap().is_none());
+                assert!(read(8).unwrap().is_none());
+                let res = read(7);
                 if data.is_empty() {
                     assert!(res.unwrap().is_none());
                 } else if data.len() > 1 || data.get(&x).is_some_and(|v| v == b"corrupt") {
                     assert!(res.is_err());
                 } else {
-                    let v = res.unwrap().unwrap();
+                    let v = res.unwrap().unwrap().complete().unwrap();
                     assert!(v == b"a" || v == b"b");
                 }
             }

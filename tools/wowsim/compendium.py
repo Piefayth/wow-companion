@@ -426,7 +426,6 @@ C_TooltipInfo.GetHyperlink = function(link)
 	if TIPS == "bare" then return {} end
 	return { lines = { { leftText = "Creature " .. id, type = 2 }, { leftText = id % 4 == 0 and ("Title " .. id) or "Level 5", type = 0 } } }
 end
-C_Texture.GetAtlasInfo = function() return { width = 32, height = 32 } end
 C_GamePad.GetActiveDeviceID = function() return 0 end
 C_GamePad.GetDeviceMappedState = function() return STICKS and { sticks = STICKS } end
 C_GamePad.StickIndexToConfigName = function(i) return i == 0 and "Movement" or "Camera" end

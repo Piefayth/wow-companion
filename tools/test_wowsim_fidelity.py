@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -409,7 +410,7 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
         with (
             patch.object(blizzard_data, "extract_enums_and_constants", side_effect=AssertionError("cold enum extract")),
             patch.object(luagame, "bytecode", side_effect=AssertionError("cold enum compile")),
-            patch.object(blizzard_data, "extract_global_strings_from_casc", side_effect=AssertionError("cold CASC extract")),
+            patch.object(blizzard_data, "client_data", side_effect=AssertionError("cold client data load")),
         ):
             install_enums_and_constants(lua)
             install_global_strings(lua)
@@ -440,11 +441,20 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
         ]:
             self.assertEqual(lua.eval(key), expected, f"GlobalString {key} mismatch")
 
-        # Verify offline fallback works cleanly when both CASC and cache dir are absent
+        self.assertEqual(lua.eval("ICON_TAG_RAID_TARGET_STAR1"), "rt1")
+
+        # A previous build must never mask a failed extraction.
         with tempfile.TemporaryDirectory(prefix="wc-gs-offline-") as td:
-            fb = load_global_strings(cache_dir=Path(td), wow_root=Path(td) / "nonexistent")
-            self.assertEqual(fb["ITEM_LEVEL"], "Item Level %d")
-            self.assertEqual(fb["UNKNOWN"], "Unknown")
+            cache = Path(td)
+            (cache / "global_strings-old.json").write_text('{"ITEM_LEVEL":"stale"}')
+            with (
+                patch.object(blizzard_data, "UI_CACHE", cache),
+                patch.object(blizzard_data.game, "need", return_value=cache / "_forever_"),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                load_global_strings.cache_clear()
+                blizzard_data.client_data.cache_clear()
+                load_global_strings()
 
     def test_blizzard_shared_core_boots_real_lua(self) -> None:
         from unittest.mock import patch
@@ -459,7 +469,7 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
         with (
             patch.object(luagame, "bytecode", side_effect=AssertionError("cold shared compile")),
             patch.object(blizzard_data, "extract_enums_and_constants", side_effect=AssertionError("cold enum extract")),
-            patch.object(blizzard_data, "extract_global_strings_from_casc", side_effect=AssertionError("cold CASC extract")),
+            patch.object(blizzard_data, "client_data", side_effect=AssertionError("cold client data load")),
         ):
             lua = spawn_base_vm()
         self.assertEqual(lua.eval("#SIM_LUA_ERRORS"), 0)

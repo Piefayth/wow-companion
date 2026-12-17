@@ -1,29 +1,17 @@
-"""Read-only CASC + Blizzard UI source asset, font, texture, atlas, and map-tile loader.
-
-Extracts and caches WoW TrueType fonts, ManifestInterfaceData path->FDID mappings,
-UiTextureAtlas/UiTextureAtlasMember tables, BLP textures, and Blizzard FontObject XML
-definitions strictly into S:\\wc-think\\offline-ui-goal\\cache (or WC_UI_CACHE).
-Item metadata comes from the Rust item census (wow-companion items).
-"""
-
+"""Prepare the native WoWSim pack from the installed client's extracted assets."""
 from __future__ import annotations
 
 from pathlib import Path
 import csv
-from dataclasses import dataclass, asdict, replace
-from io import BytesIO
+from dataclasses import dataclass
 import json
 import os
-import pickle
 import re
-import struct
 import subprocess
 import sys
-import tempfile
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
 
-import numpy as np
 from PIL import Image
 
 _TOOLS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -33,14 +21,24 @@ if _TOOLS_DIR not in sys.path:
 import game  # noqa: E402
 import guard  # noqa: E402
 
-MAP_BUILD = "1.60.1.71346"
-DEFAULT_CACHE_DIR = os.environ.get("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache")
-WORKTREE_ROOT = os.path.dirname(_TOOLS_DIR)
+from wowsim.blizzard_data import atlases, client_data, executable, font_globals, font_xml  # noqa: E402
 
-# Verified local Forever client (1.60.1.71346) WDC5 DB2 FileDataIDs and table hashes
-_DB2_UI_TEXTURE_ATLAS = (897470, 0x894D3B63)
-_DB2_UI_TEXTURE_ATLAS_MEMBER = (897532, 0xB5307A56)
-_DB2_MANIFEST_INTERFACE_DATA = (1375801, 0xFEBBA57C)
+
+BLIZZARD_TEXTURES = [
+    r"Interface\Tooltips\UI-Tooltip-Background",
+    r"Interface\DialogFrame\UI-DialogBox-Background-Dark",
+    r"Interface\DialogFrame\UI-DialogBox-Border",
+    r"Interface\MoneyFrame\UI-GoldIcon",
+    r"Interface\MoneyFrame\UI-SilverIcon",
+    r"Interface\MoneyFrame\UI-CopperIcon",
+    r"Interface\Icons\UI_Chat",
+    r"Interface\Icons\INV_Misc_QuestionMark",
+    r"Interface\Buttons\CheckButtonHilight",
+    r"Interface\Common\spacer",
+    r"Interface\Minimap\MinimapArrow",
+    r"Interface\Minimap\UI-Minimap-Background",
+    r"Interface\Minimap\MiniMap-TrackingBorder",
+]
 
 # Standard Blizzard GlobalColor definitions (matching Forever 1.60.1 GlobalColor.db2 / SharedColorConstants)
 NAMED_COLORS: Dict[str, Tuple[float, float, float, float]] = {
@@ -83,100 +81,6 @@ NAMED_COLORS: Dict[str, Tuple[float, float, float, float]] = {
     "QUEST_OBJECTIVE_FONT_COLOR": (0.8, 0.8, 0.8, 1.0),
 }
 
-# Standard WoW roman TTF font paths inside CASC
-CORE_WOW_FONTS = [
-    r"Fonts\FRIZQT__.TTF",
-    r"Fonts\ARIALN.TTF",
-    r"Fonts\MORPHEUS.TTF",
-    r"Fonts\skurri.ttf",
-]
-
-
-def _rot(x: int, k: int) -> int:
-    return ((x << k) | (x >> (32 - k))) & 0xFFFFFFFF
-
-
-def _jenkins_hashlittle2(data: bytes) -> Tuple[int, int]:
-    """Jenkins lookup3 hashlittle2 used by WoW CASC TSFM root namehashes."""
-    length = len(data)
-    a = b = c = (0xDEADBEEF + length) & 0xFFFFFFFF
-    offset = 0
-    while length > 12:
-        k0, k1, k2 = struct.unpack_from("<3I", data, offset)
-        a = (a + k0) & 0xFFFFFFFF
-        b = (b + k1) & 0xFFFFFFFF
-        c = (c + k2) & 0xFFFFFFFF
-        a = (a - c) & 0xFFFFFFFF
-        a ^= _rot(c, 4)
-        c = (c + b) & 0xFFFFFFFF
-        b = (b - a) & 0xFFFFFFFF
-        b ^= _rot(a, 6)
-        a = (a + c) & 0xFFFFFFFF
-        c = (c - b) & 0xFFFFFFFF
-        c ^= _rot(b, 8)
-        b = (b + a) & 0xFFFFFFFF
-        a = (a - c) & 0xFFFFFFFF
-        a ^= _rot(c, 16)
-        c = (c + b) & 0xFFFFFFFF
-        b = (b - a) & 0xFFFFFFFF
-        b ^= _rot(a, 19)
-        a = (a + c) & 0xFFFFFFFF
-        c = (c - b) & 0xFFFFFFFF
-        c ^= _rot(b, 4)
-        b = (b + a) & 0xFFFFFFFF
-        length -= 12
-        offset += 12
-    tail = data[offset:] + b"\x00" * (12 - length)
-    if length > 0:
-        k0, k1, k2 = struct.unpack("<3I", tail)
-        a = (a + k0) & 0xFFFFFFFF
-        b = (b + k1) & 0xFFFFFFFF
-        c = (c + k2) & 0xFFFFFFFF
-        c ^= b
-        c = (c - _rot(b, 14)) & 0xFFFFFFFF
-        a ^= c
-        a = (a - _rot(c, 11)) & 0xFFFFFFFF
-        b ^= a
-        b = (b - _rot(a, 25)) & 0xFFFFFFFF
-        c ^= b
-        c = (c - _rot(b, 16)) & 0xFFFFFFFF
-        a ^= c
-        a = (a - _rot(c, 4)) & 0xFFFFFFFF
-        b ^= a
-        b = (b - _rot(a, 14)) & 0xFFFFFFFF
-        c ^= b
-        c = (c - _rot(b, 24)) & 0xFFFFFFFF
-    return b, c
-
-
-def wow_namehash(path: str) -> int:
-    """Compute the 64-bit CASC TSFM namehash for an uppercase backslash WoW path."""
-    b, c = _jenkins_hashlittle2(path.upper().replace("/", "\\").encode("ascii"))
-    return (c << 32) | b
-
-
-def _decode_blp(raw: bytes) -> Image.Image:
-    """Decode WoW BLP2 bytes to RGBA Image, including encoding=3 (raw BGRA) unsupported by Pillow 9.5."""
-    if len(raw) >= 156 and raw[:4] == b"BLP2":
-        color_encoding = raw[8]
-        if color_encoding == 3:
-            w, h = struct.unpack_from("<II", raw, 12)
-            mip0_off = struct.unpack_from("<I", raw, 20)[0]
-            mip0_len = struct.unpack_from("<I", raw, 84)[0]
-            need = w * h * 4
-            if w > 0 and h > 0 and mip0_off + need <= len(raw) and (mip0_len == 0 or mip0_len >= need):
-                buf = raw[mip0_off : mip0_off + need]
-                return Image.frombuffer("RGBA", (w, h), buf, "raw", "BGRA", 0, 1).copy()
-    return Image.open(BytesIO(raw)).convert("RGBA")
-
-
-def _read_cstr(blob: bytes, pos: int) -> str:
-    end = blob.find(b"\x00", pos)
-    if end == -1:
-        return ""
-    return blob[pos:end].decode("utf-8", "replace")
-
-
 @dataclass
 class FontSpec:
     name: str
@@ -191,36 +95,10 @@ class FontSpec:
     justify_v: str = "MIDDLE"
 
 
-@dataclass
-class AtlasInfo:
-    name: str
-    file_data_id: int
-    sheet_width: int
-    sheet_height: int
-    left: int
-    right: int
-    top: int
-    bottom: int
-    width: int
-    height: int
-    override_width: int
-    override_height: int
-    left_uv: float
-    right_uv: float
-    top_uv: float
-    bottom_uv: float
-    tiles_h: bool
-    tiles_v: bool
-    element_id: int = 0
-    slice_margins: Optional[Tuple[int, int, int, int]] = None  # left, top, right, bottom
-
-
-def _parse_color_elem(
-    elem: ET.Element, named_colors: Dict[str, Tuple[float, float, float, float]]
-) -> Tuple[float, float, float, float]:
+def _parse_color_elem(elem: ET.Element) -> Tuple[float, float, float, float]:
     cname = elem.attrib.get("color")
-    if cname and cname in named_colors:
-        c = named_colors[cname]
+    if cname and cname in NAMED_COLORS:
+        c = NAMED_COLORS[cname]
         a = float(elem.attrib.get("a", c[3]))
         return (c[0], c[1], c[2], a)
     r = float(elem.attrib.get("r", 1.0))
@@ -234,25 +112,7 @@ def _strip_ns(tag: str) -> str:
     return tag.split("}", 1)[-1] if "}" in tag else tag
 
 
-def _parse_font_xml_dir(
-    ui_source: str, named_colors: Dict[str, Tuple[float, float, float, float]]
-) -> Dict[str, FontSpec]:
-    """Parse Blizzard_Fonts_Shared XMLs in exact .toc order resolving <FontFamily> and <Font> inheritance."""
-    base = os.path.join(ui_source, "Interface", "AddOns", "Blizzard_Fonts_Shared")
-    # Load order from Blizzard_Fonts_Shared.toc (Mainline family + Shared)
-    rel_files = [
-        os.path.join("Mainline", "Fonts.xml"),
-        os.path.join("Shared", "Fonts.xml"),
-        os.path.join("Shared", "GlueFonts.xml"),
-        os.path.join("Shared", "GameFonts.xml"),
-        os.path.join("Mainline", "GameFonts.xml"),
-        os.path.join("Shared", "FontStyles.xml"),
-        os.path.join("Mainline", "FontStyles.xml"),
-        os.path.join("Mainline", "GlueFontStyles.xml"),
-        os.path.join("Shared", "GlueFontStyles.xml"),
-        os.path.join("Mainline", "GameFontStyles.xml"),
-        os.path.join("Shared", "GameFontStyles.xml"),
-    ]
+def _font_objects() -> Dict[str, FontSpec]:
     raw_defs: Dict[str, Dict[str, Any]] = {}
 
     def apply_font_node(node: ET.Element, target: Dict[str, Any]) -> None:
@@ -279,7 +139,7 @@ def _parse_font_xml_dir(
         for child in node:
             ctag = _strip_ns(child.tag)
             if ctag == "Color":
-                target["color"] = _parse_color_elem(child, named_colors)
+                target["color"] = _parse_color_elem(child)
             elif ctag == "FontHeight":
                 for sub in child:
                     if _strip_ns(sub.tag) == "AbsValue" and "val" in sub.attrib:
@@ -296,19 +156,11 @@ def _parse_font_xml_dir(
                                 sx = float(dim.attrib.get("x", sx))
                                 sy = float(dim.attrib.get("y", sy))
                     elif stag == "Color":
-                        sc = _parse_color_elem(sub, named_colors)
+                        sc = _parse_color_elem(sub)
                 target["shadow_offset"] = (sx, sy)
                 target["shadow_color"] = sc
 
-    for rf in rel_files:
-        full = os.path.join(base, rf)
-        if not os.path.isfile(full):
-            continue
-        try:
-            tree = ET.parse(full)
-        except ET.ParseError:
-            continue
-        root = tree.getroot()
+    for root in font_xml():
         for elem in root:
             tag = _strip_ns(elem.tag)
             name = elem.attrib.get("name")
@@ -379,16 +231,6 @@ def _parse_font_xml_dir(
     for n in raw_defs:
         resolve(n)
 
-    # Also ensure ChatFontNormal and any aliases exist cleanly
-    if "ChatFontNormal" not in resolved:
-        resolved["ChatFontNormal"] = FontSpec(
-            name="ChatFontNormal",
-            font=r"Fonts\ARIALN.TTF",
-            height=14.0,
-            color=(1.0, 1.0, 1.0, 1.0),
-            shadow_offset=(1.0, -1.0),
-            shadow_color=(0.0, 0.0, 0.0, 1.0),
-        )
     return resolved
 
 
@@ -446,286 +288,23 @@ def _parse_gamepad_atlases(ui_source: str) -> Dict[str, Dict[str, str]]:
     return out
 
 
-def _read_build_info() -> Tuple[Path, str, str]:
-    """Read Forever (product wowf) client root, version, and build key from `.build.info`."""
-    cl = game.client()
-    if not cl:
-        raise FileNotFoundError("WoW Forever installation not found")
-    wow_root = Path(cl).parent
-    build_info = wow_root / ".build.info"
-    lines = build_info.read_text(encoding="utf-8").splitlines()
-    cols = [c.split("!")[0] for c in lines[0].split("|")]
-    for line in lines[1:]:
-        row = dict(zip(cols, line.split("|")))
-        if row.get("Product") == "wowf":
-            return wow_root, row["Version"], row["Build Key"]
-    raise RuntimeError(f"Product wowf not found in {build_info}")
-
-
-def _wc_nav_exe(worktree_root: str) -> Path:
-    name = "wc-nav.exe" if os.name == "nt" else "wc-nav"
-    for root in (Path(worktree_root), Path(game.CHECKOUT)):
-        cand = root / "crates" / "wc-nav" / "target" / "release" / name
-        if cand.is_file():
-            return cand
-    crate = Path(worktree_root) / "crates" / "wc-nav"
-    guard.build_release(crate)
-    return crate / "target" / "release" / name
-
-
 class AssetStore:
-    """Unified read-only offline WoW asset store (fonts, textures, atlases, colors, map tiles)."""
-
-    def __init__(self, cache_dir: Optional[str] = None, worktree_root: Optional[str] = None):
-        self.cache_dir = os.path.abspath(cache_dir or DEFAULT_CACHE_DIR)
-        self.worktree_root = os.path.abspath(worktree_root or WORKTREE_ROOT)
-        os.makedirs(self.cache_dir, exist_ok=True)
-        self.fonts_dir = os.path.join(self.cache_dir, "fonts")
-        self.atlases_cache_dir = os.path.join(self.cache_dir, "atlases")
-        os.makedirs(self.fonts_dir, exist_ok=True)
-        os.makedirs(self.atlases_cache_dir, exist_ok=True)
-
-        self._wc_nav: Optional[Path] = None
-        self.build_key: str = ""
-        self.client_version: str = ""
-
-        self.named_colors: Dict[str, Tuple[float, float, float, float]] = dict(NAMED_COLORS)
-        self.fonts: Dict[str, str] = {}
-        self.font_objects: Dict[str, FontSpec] = {}
-        self.manifest: Dict[str, int] = {}
-        self.atlases: Dict[str, AtlasInfo] = {}
-        self.gamepad_atlases: Dict[str, Dict[str, str]] = {}
-        self.map_art: Dict[int, Dict[str, Any]] = {}
-
-        # In-memory decoded RGBA image caches
-        self._sheet_cache: Dict[int, Optional[Image.Image]] = {}
-        self._atlas_img_cache: Dict[str, Optional[Image.Image]] = {}
-
-        self._load_all()
-
-    def _casc_read(self, fdid: int) -> Optional[bytes]:
-        if self._wc_nav is None:
-            self._wc_nav = _wc_nav_exe(self.worktree_root)
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / f"{fdid}.bin"
-            res = subprocess.run(
-                [str(self._wc_nav), "casc", str(fdid), str(out)],
-                capture_output=True,
-                check=False,
-            )
-            if res.returncode != 0 or not out.is_file():
-                return None
-            return out.read_bytes()
-
-    def _casc_require(self, fdid: int) -> bytes:
-        raw = self._casc_read(fdid)
-        if not raw:
-            raise FileNotFoundError(f"CASC FileDataID {fdid} missing from local storage")
-        return raw
-
-    def _load_all(self) -> None:
-        _, self.client_version, self.build_key = _read_build_info()
-
-        # 1. Extract / verify cached WoW TTF fonts
-        self._ensure_fonts()
-
-        # 2. Load or build compiled FontObjects & gamepad atlases from wow-ui-source
-        self._ensure_ui_source_metadata()
-
-        # 3. Load or build ManifestInterfaceData & UiTextureAtlas indexes from CASC DB2s
-        self._ensure_db2_indexes()
-
-        # 4. Load UiMap art tile definitions from local gamedata CSVs if available
-        self._load_map_art()
-
-    def _ensure_fonts(self) -> None:
-        font_index_path = os.path.join(self.cache_dir, f"fonts-{self.build_key}.json")
-        if os.path.isfile(font_index_path):
-            cached = json.loads(open(font_index_path, encoding="utf-8").read())
-            if all(os.path.isfile(p) for p in cached.values()):
-                self.fonts = cached
-                return
-
-        extracted: Dict[str, str] = {}
-        for wow_path in CORE_WOW_FONTS:
-            fname = os.path.basename(wow_path.replace("\\", "/"))
-            out_path = os.path.join(self.fonts_dir, fname)
-            if os.path.isfile(out_path):
-                extracted[wow_path.lower().replace("/", "\\")] = out_path
-                extracted[fname.lower()] = out_path
-        if len(extracted) < len(CORE_WOW_FONTS) * 2:
-            raise FileNotFoundError(
-                f"Cached WoW TTF fonts missing in {self.fonts_dir}; expected {CORE_WOW_FONTS}"
-            )
-        self.fonts = extracted
-        with open(font_index_path, "w", encoding="utf-8") as fh:
-            json.dump(extracted, fh, indent=2, sort_keys=True)
-
-    def _ensure_ui_source_metadata(self) -> None:
-        meta_path = os.path.join(self.cache_dir, f"ui_source_meta-{self.build_key}.json")
-        if os.path.isfile(meta_path):
-            data = json.loads(open(meta_path, encoding="utf-8").read())
-            self.font_objects = {
-                k: FontSpec(
-                    name=v["name"],
-                    font=v["font"],
-                    height=v["height"],
-                    flags=v["flags"],
-                    color=tuple(v["color"]),
-                    shadow_offset=tuple(v["shadow_offset"]),
-                    shadow_color=tuple(v["shadow_color"]),
-                    spacing=v["spacing"],
-                    justify_h=v["justify_h"],
-                    justify_v=v["justify_v"],
-                )
-                for k, v in data["font_objects"].items()
-            }
-            self.gamepad_atlases = data["gamepad_atlases"]
-            return
-
+    def __init__(self):
         if not game.UI_SOURCE:
             raise RuntimeError(game.UI_SOURCE_MISSING)
-
-        self.font_objects = _parse_font_xml_dir(game.UI_SOURCE, self.named_colors)
+        directory, self.client_version = client_data()
+        self.cache_dir = directory
+        self.fonts = {path.name.lower(): path.name for path in (directory / "fonts").iterdir()}
+        self.font_objects = _font_objects()
         self.gamepad_atlases = _parse_gamepad_atlases(game.UI_SOURCE)
-        payload = {
-            "font_objects": {k: asdict(v) for k, v in self.font_objects.items()},
-            "gamepad_atlases": self.gamepad_atlases,
-        }
-        with open(meta_path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh)
+        self.manifest = json.loads((directory / "manifest.json").read_bytes())
+        self.map_art = self._load_map_art()
+        with guard.produce(directory / "native.json") as out:
+            if out:
+                out.write(_pack(self))
 
-    def _ensure_db2_indexes(self) -> None:
-        idx_path = os.path.join(self.cache_dir, f"db2_indexes_v2-{self.build_key}.pkl")
-        if os.path.isfile(idx_path):
-            with open(idx_path, "rb") as fh:
-                data = pickle.load(fh)
-            self.manifest = data["manifest"]
-            self.atlases = {k: AtlasInfo(*vals) for k, vals in data["atlases"].items()}
-            return
-
-        # 1. ManifestInterfaceData.db2
-        m_fdid, m_thash = _DB2_MANIFEST_INTERFACE_DATA
-        mb = self._casc_require(m_fdid)
-        if mb[:4] != b"WDC5" or struct.unpack_from("<I", mb, 152)[0] != m_thash:
-            raise ValueError("ManifestInterfaceData.db2 WDC5 header mismatch")
-        _, _, m_recsz, _ = struct.unpack_from("<4I", mb, 136)
-        _, m_off, m_recs, m_str_sz, _, _, _, _, _ = struct.unpack_from("<Q8I", mb, 204)
-        id_off = m_off + m_recs * m_recsz + m_str_sz
-        ids = struct.unpack_from("<%dI" % m_recs, mb, id_off)
-        manifest: Dict[str, int] = {}
-        for r in range(m_recs):
-            ro = m_off + r * m_recsz
-            o0, o1 = struct.unpack_from("<2I", mb, ro)
-            p0 = _read_cstr(mb, ro + o0)
-            p1 = _read_cstr(mb, ro + 4 + o1)
-            full = (p0 + p1).replace("/", "\\").lower()
-            fdid = int(ids[r])
-            manifest[full] = fdid
-            if full.endswith(".blp"):
-                manifest.setdefault(full[:-4], fdid)
-
-        # 2. UiTextureAtlas.db2
-        a_fdid, a_thash = _DB2_UI_TEXTURE_ATLAS
-        ab = self._casc_require(a_fdid)
-        if ab[:4] != b"WDC5" or struct.unpack_from("<I", ab, 152)[0] != a_thash:
-            raise ValueError("UiTextureAtlas.db2 WDC5 header mismatch")
-        _, _, a_recsz, _ = struct.unpack_from("<4I", ab, 136)
-        _, a_off, a_recs, _, _, _, _, _, _ = struct.unpack_from("<Q8I", ab, 204)
-        atlas_sheets: Dict[int, Tuple[int, int, int]] = {}
-        for r in range(a_recs):
-            ro = a_off + r * a_recsz
-            aid, fdid, _, aw, ah, _ = struct.unpack_from("<3I2HB", ab, ro)
-            atlas_sheets[aid] = (fdid, aw, ah)
-
-        # 3. UiTextureAtlasMember.db2
-        am_fdid, am_thash = _DB2_UI_TEXTURE_ATLAS_MEMBER
-        amb = self._casc_require(am_fdid)
-        if amb[:4] != b"WDC5" or struct.unpack_from("<I", amb, 152)[0] != am_thash:
-            raise ValueError("UiTextureAtlasMember.db2 WDC5 header mismatch")
-        _, _, am_recsz, _ = struct.unpack_from("<4I", amb, 136)
-        _, am_off, am_recs, _, _, _, _, _, _ = struct.unpack_from("<Q8I", amb, 204)
-        atlases: Dict[str, AtlasInfo] = {}
-        for r in range(am_recs):
-            ro = am_off + r * am_recsz
-            (name_off, _mid, aid, w, h, left, right, top, bottom, elem_id, ov_w, ov_h, cflags, _f13) = (
-                struct.unpack_from("<2I10H2B", amb, ro)
-            )
-            name = _read_cstr(amb, ro + name_off)
-            sheet = atlas_sheets.get(aid)
-            if not name or not sheet:
-                continue
-            s_fdid, aw, ah = sheet
-            inv_w = 1.0 / aw if aw else 0.0
-            inv_h = 1.0 / ah if ah else 0.0
-            info = AtlasInfo(
-                name=name,
-                file_data_id=s_fdid,
-                sheet_width=aw,
-                sheet_height=ah,
-                left=left,
-                right=right,
-                top=top,
-                bottom=bottom,
-                width=w or max(0, right - left),
-                height=h or max(0, bottom - top),
-                override_width=ov_w,
-                override_height=ov_h,
-                left_uv=left * inv_w,
-                right_uv=right * inv_w,
-                top_uv=top * inv_h,
-                bottom_uv=bottom * inv_h,
-                tiles_h=bool(cflags & 0x1),
-                tiles_v=bool(cflags & 0x2),
-                element_id=elem_id,
-            )
-            atlases[name.lower()] = info
-
-        self.manifest = manifest
-        self.atlases = atlases
-        packed_atlases = {
-            k: (
-                v.name,
-                v.file_data_id,
-                v.sheet_width,
-                v.sheet_height,
-                v.left,
-                v.right,
-                v.top,
-                v.bottom,
-                v.width,
-                v.height,
-                v.override_width,
-                v.override_height,
-                v.left_uv,
-                v.right_uv,
-                v.top_uv,
-                v.bottom_uv,
-                v.tiles_h,
-                v.tiles_v,
-                v.element_id,
-                v.slice_margins,
-            )
-            for k, v in atlases.items()
-        }
-        with open(idx_path, "wb") as fh:
-            pickle.dump({"manifest": manifest, "atlases": packed_atlases}, fh, protocol=pickle.HIGHEST_PROTOCOL)
-
-    def _load_map_art(self) -> None:
-        """Load UiMap art layers & tile FileDataIDs from local cached gamedata CSVs (read-only)."""
-        gd = os.path.join(game.HOME, "gamedata", MAP_BUILD)
-        if not os.path.isdir(gd):
-            return
-        needed = ("UiMapXMapArt.csv", "UiMapArt.csv", "UiMapArtStyleLayer.csv", "UiMapArtTile.csv")
-        if not all(os.path.isfile(os.path.join(gd, f)) for f in needed):
-            return
-
-        cache_path = os.path.join(self.cache_dir, f"map_art-{self.build_key}.pkl")
-        if os.path.isfile(cache_path):
-            with open(cache_path, "rb") as fh:
-                self.map_art = pickle.load(fh)
-            return
-
+    def _load_map_art(self) -> Dict[int, Dict[str, Any]]:
+        gd = os.path.join(game.HOME, "gamedata", self.client_version)
         style_layers: Dict[int, List[Dict[str, Any]]] = {}
         with open(os.path.join(gd, "UiMapArtStyleLayer.csv"), encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
@@ -780,122 +359,26 @@ class AssetStore:
                     tiles_by_layer[idx] = [fdid for _, _, fdid in raw_tiles]
                 map_art[mid] = {"art_id": aid, "layers": layers, "tiles": tiles_by_layer}
 
-        self.map_art = map_art
-        with open(cache_path, "wb") as fh:
-            pickle.dump(map_art, fh, protocol=pickle.HIGHEST_PROTOCOL)
-
-    # --- Public resolution & image loading API ---
-
-    def resolve_font_file(self, wow_font_path: str) -> Optional[str]:
-        if not wow_font_path:
-            return self.fonts.get("frizqt__.ttf")
-        norm = wow_font_path.strip().replace("/", "\\").lower()
-        if norm in self.fonts:
-            return self.fonts[norm]
-        base = os.path.basename(norm.replace("\\", "/"))
-        if base in self.fonts:
-            return self.fonts[base]
-        if os.path.isfile(wow_font_path):
-            return wow_font_path
-        return None
+        return map_art
 
     def get_font_spec(self, name: str) -> FontSpec:
         return self.font_objects[name]
-
-    def get_atlas_info(self, name: str) -> Optional[AtlasInfo]:
-        if not name:
-            return None
-        low = name.lower()
-        info = self.atlases.get(low)
-        if info is not None:
-            return info
-        # WoW 10.x+/Forever 1.60.1 HiDPI atlas resolution: "Foo" resolves to "Foo_2x" (halved logical dims) or "Foo_1x"
-        info2x = self.atlases.get(low + "_2x")
-        if info2x is not None:
-            return replace(
-                info2x,
-                width=info2x.width / 2,
-                height=info2x.height / 2,
-                override_width=info2x.override_width / 2,
-                override_height=info2x.override_height / 2,
-            )
-        return self.atlases.get(low + "_1x")
 
     def get_gamepad_atlas(self, key: str, style: str = "Shapes") -> Optional[str]:
         table = self.gamepad_atlases.get(style) or self.gamepad_atlases.get("Shapes", {})
         return table.get(key)
 
-    def load_fdid_image(self, fdid: int) -> Optional[Image.Image]:
-        if fdid in self._sheet_cache:
-            return self._sheet_cache[fdid]
-        disk_cache = os.path.join(self.cache_dir, "textures", f"{fdid}.png")
-        if os.path.isfile(disk_cache):
-            try:
-                img = Image.open(disk_cache).convert("RGBA")
-                self._sheet_cache[fdid] = img
-                return img
-            except Exception:
-                pass
-        try:
-            raw = self._casc_read(fdid)
-        except Exception:
-            raw = None
-        if not raw:
-            self._sheet_cache[fdid] = None
-            return None
-        try:
-            img = _decode_blp(raw)
-        except Exception:
-            img = None
-        self._sheet_cache[fdid] = img
-        return img
-
-    def load_atlas_image(self, name: str) -> Tuple[Optional[Image.Image], Optional[AtlasInfo]]:
-        if not name:
+    def load_atlas_image(self, name: str):
+        key = name.lower()
+        path = self.cache_dir / "atlases" / f"{key}.png"
+        if not path.is_file():
             return None, None
-        low = name.lower()
-        info = self.get_atlas_info(name)
-        if info is None:
-            return None, None
-        if low in self._atlas_img_cache:
-            return self._atlas_img_cache[low], info
-        safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", low)
-        disk_cache = os.path.join(self.atlases_cache_dir, f"{safe_name}.png")
-        if os.path.isfile(disk_cache):
-            try:
-                crop = Image.open(disk_cache).convert("RGBA")
-                self._atlas_img_cache[low] = crop
-                return crop, info
-            except Exception:
-                pass
-        sheet = self.load_fdid_image(info.file_data_id)
-        if sheet is None:
-            self._atlas_img_cache[low] = None
-            return None, info
-        # Crop exact pixel bounds (clamped to actual sheet dims)
-        sw, sh = sheet.size
-        if info.sheet_width and info.sheet_height and (sw != info.sheet_width or sh != info.sheet_height):
-            l = int(round(info.left_uv * sw))
-            r = int(round(info.right_uv * sw))
-            t = int(round(info.top_uv * sh))
-            b = int(round(info.bottom_uv * sh))
-        else:
-            l, r, t, b = info.left, info.right, info.top, info.bottom
-        l = max(0, min(sw, l))
-        r = max(l, min(sw, r))
-        t = max(0, min(sh, t))
-        b = max(t, min(sh, b))
-        crop = sheet.crop((l, t, r, b)) if (r > l and b > t) else Image.new("RGBA", (1, 1), (0, 0, 0, 0))
-        try:
-            crop.save(disk_cache, format="PNG")
-        except OSError:
-            pass
-        self._atlas_img_cache[low] = crop
-        return crop, info
+        with Image.open(path) as image:
+            return image.convert("RGBA"), atlases().get(key)
 
     def audit_companion_assets(self) -> Dict[str, Any]:
-        """Static + CASC verification of all Companion addon art, fonts, textures, atlases, and glyphs."""
-        root = Path(self.worktree_root) / "addon"
+        """Check the packed client assets and the checkout's addon art."""
+        root = Path(_TOOLS_DIR).parent / "addon"
         art_files = [
             file for name in ("WowCompanion", "WowCompanion_Window") for file in (root / name / "Art").glob("*.tga")
         ]
@@ -925,31 +408,16 @@ class AssetStore:
         fonts_missing = []
         for fn in companion_fonts:
             spec = self.font_objects.get(fn)
-            if spec and self.resolve_font_file(spec.font):
+            if spec and spec.font.replace("\\", "/").split("/")[-1].lower() in self.fonts:
                 fonts_ok += 1
             else:
                 fonts_missing.append(fn)
 
         # Blizzard textures used across Companion UI
-        blizz_textures = [
-            r"Interface\Tooltips\UI-Tooltip-Background",
-            r"Interface\DialogFrame\UI-DialogBox-Background-Dark",
-            r"Interface\DialogFrame\UI-DialogBox-Border",
-            r"Interface\MoneyFrame\UI-GoldIcon",
-            r"Interface\MoneyFrame\UI-SilverIcon",
-            r"Interface\MoneyFrame\UI-CopperIcon",
-            r"Interface\Icons\UI_Chat",
-            r"Interface\Icons\INV_Misc_QuestionMark",
-            r"Interface\Buttons\CheckButtonHilight",
-            r"Interface\Common\spacer",
-            r"Interface\Minimap\MinimapArrow",
-            r"Interface\Minimap\UI-Minimap-Background",
-            r"Interface\Minimap\MiniMap-TrackingBorder",
-        ]
         blizz_tex_ok = 0
         blizz_tex_missing = []
-        for t in blizz_textures:
-            if (fd := self.manifest.get(t.lower() + ".blp")) and self.load_fdid_image(fd) is not None:
+        for t in BLIZZARD_TEXTURES:
+            if (fd := self.manifest.get(t.lower() + ".blp")) and (self.cache_dir / "textures" / f"{fd}.png").is_file():
                 blizz_tex_ok += 1
             else:
                 blizz_tex_missing.append(t)
@@ -997,13 +465,13 @@ class AssetStore:
 
         return {
             "client_version": self.client_version,
-            "build_key": self.build_key,
-            "cache_dir": self.cache_dir,
-            "extracted_ttf_count": len({os.path.basename(p) for p in self.fonts.values()}),
-            "extracted_ttfs": sorted({os.path.basename(p) for p in self.fonts.values()}),
+            "build_key": self.cache_dir.name,
+            "cache_dir": str(self.cache_dir),
+            "extracted_ttf_count": len(self.fonts),
+            "extracted_ttfs": sorted(self.fonts.values()),
             "font_objects_total": len(self.font_objects),
             "manifest_entries": len(self.manifest),
-            "atlas_entries": len(self.atlases),
+            "atlas_entries": len(atlases()),
             "map_art_maps": len(self.map_art),
             "companion_tga_resolved": art_ok,
             "companion_tga_total": len(art_files),
@@ -1012,7 +480,7 @@ class AssetStore:
             "companion_fonts_total": len(companion_fonts),
             "companion_fonts_missing": fonts_missing,
             "blizzard_textures_resolved": blizz_tex_ok,
-            "blizzard_textures_total": len(blizz_textures),
+            "blizzard_textures_total": len(BLIZZARD_TEXTURES),
             "blizzard_textures_missing": blizz_tex_missing,
             "blizzard_atlases_resolved": atlases_ok,
             "blizzard_atlases_total": len(blizz_atlases),
@@ -1021,8 +489,8 @@ class AssetStore:
         }
 
 
-def maps() -> Any:
-    gd = os.path.join(game.HOME, "gamedata", MAP_BUILD)
+def maps(version) -> Any:
+    gd = os.path.join(game.HOME, "gamedata", version)
     uimap_csv = os.path.join(gd, "UiMap.csv")
     assign_csv = os.path.join(gd, "UiMapAssignment.csv")
     out: Dict[int, Dict[str, Any]] = {}
@@ -1053,15 +521,10 @@ def maps() -> Any:
     return out
 
 
-def pack(store: AssetStore) -> None:
-    """Publish the read-only game inputs for the native session. Addon art stays in each checkout."""
-    audit = store.audit_companion_assets()
-    if audit["total_missing"]:
-        raise RuntimeError(audit)
-    cache = Path(store.cache_dir)
+def _pack(store: AssetStore) -> bytes:
+    cache = store.cache_dir
     art = {mid: store.map_art[mid] for mid in (1454, 1451) if mid in store.map_art}
     ids = {fd for data in art.values() for layer in data["tiles"].values() for fd in layer}
-    import game
 
     items = []
     classes = {0: "Consumable", 4: "Armor", 7: "Trade Goods"}
@@ -1091,7 +554,7 @@ def pack(store: AssetStore) -> None:
         8093943, 8093956, 8093957, 8093958, 8093960, 8093961, 8093962, 8093963, 8093964, 8093965, 8093966,
         8093967
     })
-    for atlas in """
+    names = """
         ammunition auctioneer auctionhouse-icon-clock auctionhouse-nav-button
         auctionhouse-nav-button-tertiary-filterline auctionhouse-ui-loadingspinner background banker
         battlemaster chatballon checkbox-minimal checkmark-minimal checkmark-minimal-disabled circlemask class
@@ -1113,19 +576,16 @@ def pack(store: AssetStore) -> None:
         uiframe-activetab-left uiframe-activetab-right uiframe-tab-left uiframe-tab-right
         uitools-icon-chevron-right uitools-icon-close vignettekill vignetteloot voicechat-icon-mic
         waypoint-mappin-tracked waypoint-mappin-untracked
-    """.split():
-        store.load_atlas_image(atlas)
-    images = cache / "textures"
-    images.mkdir(exist_ok=True)
-    for fd in ids:
-        path = images / f"{fd}.png"
-        if not path.exists():
-            img = store.load_fdid_image(fd)
-            if img:
-                img.save(path, compress_level=1)
+    """.split()
+    ids.update(store.manifest[t.lower() + ".blp"] for t in BLIZZARD_TEXTURES)
+    subprocess.run([executable(), "images", Path(game.need()).parent, cache],
+                   input=json.dumps([sorted(ids), names]).encode(), check=True)
+    audit = store.audit_companion_assets()
+    if audit["total_missing"]:
+        raise RuntimeError(audit)
     aliases = {k.removesuffix(".blp"): v for k, v in store.manifest.items() if v in ids}
     with (cache / "maps.tsv").open("w", encoding="utf8") as f:
-        for mid, v in maps().items():
+        for mid, v in maps(store.client_version).items():
             print(
                 mid,
                 v["name"],
@@ -1135,9 +595,16 @@ def pack(store: AssetStore) -> None:
                 sep="\t",
                 file=f,
             )
-    payload = dict(art=art, aliases=aliases, items=items)
-    (cache / "native.json").write_text(json.dumps(payload), encoding="utf8")
+    payload = dict(art=art, aliases=aliases, items=items, fonts=font_globals())
+    return json.dumps(payload).encode()
+
+
+def pack() -> Path:
+    directory, _ = client_data()
+    if not (directory / "native.json").is_file():
+        AssetStore()
+    return directory
 
 
 if __name__ == "__main__":
-    pack(AssetStore())
+    print(pack())

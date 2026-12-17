@@ -8,8 +8,8 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
+use wc_casc::Storage;
 
-use crate::casc::Storage;
 use crate::gamedata;
 use crate::geometry::{self, Liquids, Models, OrderedMap, Placement, PlacementKind, TILE, Tri64, UNIT};
 
@@ -107,7 +107,7 @@ pub fn settings_hash(input_key: &[u8; 32]) -> String {
 
 impl BakeContext {
     pub fn open(checkout: &Path) -> Result<Self> {
-        let storage = Arc::new(Storage::open(None)?);
+        let storage = Arc::new(crate::env::storage()?);
         let kinds = Arc::new(Liquids::load(&storage.version)?);
         let models = Arc::new(Models::new(Arc::clone(&storage), Arc::clone(&kinds)));
         let settings_hash = compute_settings_hash(&storage.input_key);

@@ -687,7 +687,6 @@ Enum.TooltipDataLineType = { Blank = 1, SellPrice = 11, ItemName = 22, Separator
 C_InputInterfaceStyle.GetCurrentStyle = function() return MOUSE and 0 or 1 end
 C_RestrictedActions.IsAddOnRestrictionActive = function(t) return RESTRICTED[t] == true end
 InputUtil.IsGamepadUIEnabled = function() return not MOUSE end
-C_Texture.GetAtlasInfo = function() return { width = 16, height = 16 } end
 C_AddOns.IsAddOnLoaded = function() return true end
 C_Item.IsItemDataCachedByID = function() return true end
 C_Item.GetItemInfo = function() return "Rugged Leather", "|Hitem:8170|h[Rugged Leather]|h" end

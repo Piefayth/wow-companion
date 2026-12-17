@@ -143,6 +143,31 @@ class TestM1BootAndReload(unittest.TestCase):
 
 
 class TestM2WorldEventsAndUI(unittest.TestCase):
+    def test_client_atlas_size_without_a_packed_image(self):
+        from wowsim.client import spawn_base_vm
+        from wowsim.native import Session
+
+        probe = """
+            local name = "House-Drawing-Stone-BG"
+            local info = assert(C_Texture.GetAtlasInfo(name))
+            local full = assert(C_Texture.GetAtlasInfo(name .. "_2x"))
+            assert(info.width == full.width / 2 and info.height == full.height / 2)
+            assert(C_Texture.GetAtlasInfo("Missing-WoWSim-Atlas") == nil)
+            local t = UIParent:CreateTexture()
+            t:SetSize(13, 17)
+            C_Texture.GetAtlasInfo = function() error("SetAtlas requested a table") end
+            t:SetAtlas(name, false)
+            assert(t:GetWidth() == 13 and t:GetHeight() == 17)
+            t:SetAtlas(name, true)
+            assert(t:GetWidth() == info.width and t:GetHeight() == info.height)
+        """
+        spawn_base_vm().execute(probe)
+        session = Session()
+        try:
+            session.script(probe)
+        finally:
+            session.close()
+
     def test_state_mutators_fire_real_wow_events_and_async_item_cache(self) -> None:
         sim = WoWSim(addons=["WowCompanion"])
         sim.boot(initial_frames=1)
