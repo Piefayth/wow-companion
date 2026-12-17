@@ -8,12 +8,12 @@ use std::io::{self, Write};
 pub const CONVERSATIONS: usize = wow_companion_voice::Slot::COUNT;
 pub const CAPACITY: u16 = 8192;
 const PLAIN: usize = 1024;
-use crate::wire::{ACTIVE, CAPTION, DETAIL, LABEL, PANEL_CHUNK, PREVIEW, STEPS, THOUGHT, WIRE};
+use crate::wire::{ACTIVE, CAPTION, DETAIL, LABEL, PANEL_CHUNK, PREVIEW, RECORD_COUNT, STEPS, THOUGHT, WIRE};
 const HEADER: usize = 22;
-pub const CHUNK: usize = WIRE - 1 - HEADER - 7;
+pub const CHUNK: usize = WIRE - RECORD_COUNT - HEADER - 7;
 pub const FRAMES: usize = 6;
 const _: () = assert!(crate::wire::PANEL <= FRAMES * PANEL_CHUNK);
-const _: () = assert!(1 + HEADER + 13 + DETAIL + CAPTION + THOUGHT + STEPS * (5 + LABEL) <= WIRE);
+const _: () = assert!(RECORD_COUNT + HEADER + 13 + DETAIL + CAPTION + THOUGHT + STEPS * (5 + LABEL) <= WIRE);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(u8)]
@@ -156,10 +156,8 @@ impl View {
 pub(crate) fn panel_record(conv: u8, panel: &super::Panel, index: usize) -> Vec<u8> {
     let bytes = &panel.bytes;
     let data = &bytes[index * PANEL_CHUNK..((index + 1) * PANEL_CHUNK).min(bytes.len())];
-    let mut dst = vec![2, conv];
-    dst.extend(panel.rev.to_be_bytes());
-    dst.extend([index as u8, bytes.len().div_ceil(PANEL_CHUNK) as u8]);
-    dst.extend((data.len() as u16).to_be_bytes());
+    let mut dst = crate::wire::panel_header(2, conv, panel.rev, index as u8,
+        bytes.len().div_ceil(PANEL_CHUNK) as u8, data.len() as u16);
     dst.extend(data);
     dst
 }
@@ -265,6 +263,14 @@ pub fn example(conv: u8) -> View {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn full_panel_part_fills_one_uncompressed_frame() {
+        let panel = crate::stream::Panel { rev: 1, bytes: vec![0; crate::wire::PANEL] };
+        let mut batch = Batch::default();
+        assert!(batch.push(&panel_record(0, &panel, 0), 1));
+        assert_eq!(batch.0[0].len(), WIRE);
+    }
 
     #[test]
     fn short_records_split_at_the_decoder_limit_even_when_bytes_remain() {

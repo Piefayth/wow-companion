@@ -13,7 +13,21 @@ const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::C
 // Bump for incompatible changes to stream frames or records.
 pub(crate) const STREAM_VERSION: u8 = 3;
 pub(crate) const WIRE: usize = 1020;
-pub(crate) const PANEL_CHUNK: usize = WIRE - 5 * size_of::<u8>() - size_of::<u64>() - size_of::<u16>();
+pub(crate) const RECORD_COUNT: usize = size_of::<u8>();
+
+macro_rules! panel_header {
+    ($($field:ident: $ty:ty),+) => {
+        pub(crate) const PANEL_CHUNK: usize = WIRE - RECORD_COUNT $(- size_of::<$ty>())+;
+
+        pub(crate) fn panel_header($($field: $ty),+) -> Vec<u8> {
+            let mut record = Vec::with_capacity(WIRE - RECORD_COUNT);
+            $(record.extend($field.to_be_bytes());)+
+            record
+        }
+    }
+}
+panel_header!(kind: u8, destination: u8, revision: u64, index: u8, parts: u8, length: u16);
+
 // Approved panel limit, independent of record overhead.
 pub(crate) const PANEL: usize = 5_940;
 pub(crate) const PREVIEW: usize = 16 * 1024;
