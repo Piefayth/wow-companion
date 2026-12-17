@@ -23,32 +23,31 @@ for _,side in pairs(catalogue) do setmetatable(side,weak) end
 
 local empty = {}
 -- Observation postings exclude reference points. Discover those at lookup time.
-local function records(e, i)
+local function records(e, map, maps)
 	local c = e.claims
-	if not c then
-		if i < 6 then return 6, e.npc and FX.packedMap(e.npc) end
-		return nil
+	local a, b, f, g, h
+	if c then
+		local d = c.drops
+		a, b, f = c.points, c.near, c.died
+		if d then g, h = d.maps, d.cells end
 	end
-	i = i + 1
-	if i == 1 then return 1, c.points
-	elseif i == 2 then return 2, c.near
-	elseif i == 3 then return 3, c.died
-	elseif i == 4 then return 4, c.drops and c.drops.maps
-	elseif i == 5 then return 5, c.drops and c.drops.cells
-	elseif i == 6 then return 6, e.npc and FX.packedMap(e.npc) end
+	local p = e.npc and FX.packedMap(e.npc)
+	if not maps then
+		return (a and a[map] or b and b[map] or f and f[map] or g and g[map] or h and h[map] or p and p[map]) ~= nil
+	end
+	if a then for m in pairs(a) do maps[m] = 0 end end
+	if b then for m in pairs(b) do maps[m] = 0 end end
+	if f then for m in pairs(f) do maps[m] = 0 end end
+	if g then for m in pairs(g) do maps[m] = 0 end end
+	if h then for m in pairs(h) do maps[m] = 0 end end
+	if p then for m in pairs(p) do maps[m] = 0 end end
 end
 function Store.recorded(e, map)
-	for _, src in records, e, 0 do
-		if src and src[map] ~= nil then return true end
-	end
+	return records(e, map) or nil
 end
 local function membership(e)
 	local maps = {}
-	for _, src in records, e, 0 do
-		if src then
-			for map in pairs(src) do maps[map] = 0 end
-		end
-	end
+	records(e, nil, maps)
 	for map, t in pairs(e.personal and e.personal.maps or empty) do maps[map] = t end
 	e.maps = maps
 end
@@ -178,13 +177,17 @@ end
 function Store.services(kind)
 	return FX.forService(kind) or {}, Store.mapsReady()
 end
--- The thing's reported positions (Places.lua's T.Visits): its visits whoever asks to guide to it
-function Store.visits(e,map)
+local function visitsFor(e,map)
 	if not e then return end
 	local claim = e.claims or (e.npc and C.Claims.Npc or C.Claims.Object)(e.npc or e.object)
 	if not (claim and claim.points and claim.points[map]) then return end
 	local inst,top,left = R.MapOrigin(map)
-	return T.Visits(claim,map,inst,top,left,C.Map(map))
+	local m = C.Map(map)
+	return T.Visits(claim,map,inst,top,left,m), top, left, m
+end
+-- The thing's reported positions (Places.lua's T.Visits): its visits whoever asks to guide to it
+function Store.visits(e,map)
+	return (visitsFor(e,map))
 end
 Store.loading = Store.loading or { R = {} }
 local L = Store.loading
@@ -1320,10 +1323,10 @@ function Store.bestLocation(e,asker)
 end
 -- Filter by service before assigning a contact. A window must support
 -- exactly one of the selected spots. Ambiguous contacts confer no floor.
-local function owned(list, spots, map)
+local function owned(list, spots, map, top, left, m)
 	if not list then return end
-	local _,top,left = R.MapOrigin(map)
-	local m = C.Map(map)
+	if not top then _,top,left = R.MapOrigin(map) end
+	m = m or C.Map(map)
 	local out = {}
 	for _,s in ipairs(list) do
 		local w = s.window or s
@@ -1367,12 +1370,21 @@ end
 -- boundary point for a player fix, or the first occupied cell without one.
 function Store.anchors(p,map,e,service)
 	local x, y
-	if map then _, x, y = player(map) end
+	if map and R.PlayerMap() == map then x, y = Fmt.playerPlace(map) end
 	if service and e and p and p.spots[2] then p = Store.forService(e,map,p,service) end
 	local list, surfaces, visits = {}
 	if e and not p.reference and p.spots[1] then
-		surfaces = p.contacts or owned(Store.surfaces(e,map,service),p.spots,map)
-		if e.npc then visits = owned(Store.visits(e,map),p.spots,map) end
+		local v, top, left, m
+		if e.npc then
+			v, top, left, m = visitsFor(e,map)
+			if v then visits = owned(v,p.spots,map,top,left,m) end
+		end
+		if p.contacts then
+			surfaces = p.contacts
+		else
+			local s = Store.surfaces(e,map,service)
+			if s then surfaces = owned(s,p.spots,map,top,left,m) end
+		end
 	end
 	local ref = p.reference
 	for _,s in ipairs(p.spots) do

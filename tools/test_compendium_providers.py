@@ -1372,8 +1372,8 @@ def long_session_memory_bounds():
         C.Map = function() return { w = 1000, h = 1000, cols = 250, rows = 250 } end
         C.Game.PlayerFaction = function() return "Alliance" end
         C.Read()
-        for i = 1, 200 do TICK(.05, true); if S.mapsReady() then break end end
-        assert(S.mapsReady())
+        for i = 1, 200 do TICK(.05, true); if S.mapsReady() and not next(S.jobs) then break end end
+        assert(S.mapsReady() and not next(S.jobs))
 
         local function count(t)
             local n = 0

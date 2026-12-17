@@ -203,15 +203,20 @@ function Fmt.zoneName(map)
 end
 -- whether map is a continent, the world or the cosmos (no zone a thing is seen in: onZone)
 function Fmt.isWide(map) return Fmt.wide(map) == true end
+-- the player's place on map in yards (nil while the game hides it)
+function Fmt.playerPlace(map)
+	local m = map and C.Map(map)
+	if not m then return end
+	local x, y = R.PlayerPlace(map)
+	if x then return x * m.w, y * m.h end
+end
 -- the player's map and place on it in yards (nil while the game hides it)
-function Fmt.player(onMap)
+function Fmt.player()
 	local map = R.PlayerMap()
-	if not map or onMap and map ~= onMap then return map end
-	local m = C.Map(map)
-	local x, y
-	if m then x, y = R.PlayerPlace(map) end
+	if not map then return nil end
+	local x, y = Fmt.playerPlace(map)
 	if not x then return map end
-	return map, x * m.w, y * m.h
+	return map, x, y
 end
 
 Fmt.yards = S.Yards -- the one distance format of our pages
