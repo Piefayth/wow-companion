@@ -33,10 +33,6 @@ pub struct Policy {
     pub require_green_base: bool,
     #[serde(default = "default_max_ci_rounds")]
     pub max_ci_rounds: u32,
-    #[serde(default = "default_max_turns")]
-    pub default_max_turns: u32,
-    #[serde(default = "default_review_turns")]
-    pub review_max_turns: u32,
     #[serde(default = "default_true")]
     pub p0_starvation_lock: bool,
     #[serde(default = "default_true")]
@@ -50,8 +46,6 @@ impl Default for Policy {
             base_branch: default_base_branch(),
             require_green_base: true,
             max_ci_rounds: default_max_ci_rounds(),
-            default_max_turns: default_max_turns(),
-            review_max_turns: default_review_turns(),
             p0_starvation_lock: true,
             p0_backfill_disjoint: true,
         }
@@ -69,12 +63,6 @@ fn default_true() -> bool {
 }
 fn default_max_ci_rounds() -> u32 {
     2
-}
-fn default_max_turns() -> u32 {
-    35
-}
-fn default_review_turns() -> u32 {
-    12
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

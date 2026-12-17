@@ -1,5 +1,5 @@
 //! Deterministic Stripe-Minions blueprint runner for a single task in a pool slot:
-//!   SPEC -> IMPLEMENT (Astra/Claude, bounded turns) -> VERIFY (0-token wc-dev)
+//!   SPEC -> IMPLEMENT (Astra/Claude) -> VERIFY (0-token wc-dev)
 //!        -> FIX (max 2 fresh rounds) -> REVIEW (optional single-pass Opus diff-only) -> ready
 use crate::orch::{
     metrics::{self, CardMetrics, CmdTiming},
@@ -9,16 +9,14 @@ use crate::orch::{
 use anyhow::{Context, Result, bail};
 use std::{
     collections::BTreeMap,
-    fs,
-    io::{BufRead, BufReader, Write},
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
-const WORKER_TIMEOUT_SECS: u64 = 2700; // 45 min hard wall cap per worker invocation
-const FIX_MAX_TURNS: u32 = 20;
-const ASTRA_STEP_MULTIPLIER: u32 = 12; // Codex counts every shell/edit item (~420 for 35 turns; 45m wall cap bounds runaways)
+const WORKER_TIMEOUT_SECS: u64 = 2700; // 45 min hard wall fuse per worker invocation
 
 #[derive(Debug, Clone)]
 pub struct WorkerOutcome {
@@ -146,7 +144,7 @@ pub fn run_task(
 
     // Phase 1: IMPLEMENT
     let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, wc_dev_exe, &prior_commits);
-    store.append_feed(task_id, "phase", format!("IMPLEMENT ({worker_kind}, cap {} turns)", policy.default_max_turns))?;
+    store.append_feed(task_id, "phase", format!("IMPLEMENT ({worker_kind})"))?;
     set_slot(store, slot_name, task_id, &branch, "IMPLEMENT", &worker_kind, None, 0, 0, 0, "Launching worker")?;
 
     let mut total_turns: u32 = 0;
@@ -162,7 +160,9 @@ pub fn run_task(
         &worker_kind,
         &slot_dir,
         &impl_prompt,
-        policy.default_max_turns,
+        0,
+        0,
+        0,
         None,
     )?;
     m.implement_s = t_impl.elapsed().as_secs();
@@ -267,7 +267,7 @@ pub fn run_task(
                 store.append_feed(
                     task_id,
                     "phase",
-                    format!("FIX round {ci_round}/{} ({worker_kind}, cap {FIX_MAX_TURNS} turns)", policy.max_ci_rounds),
+                    format!("FIX round {ci_round}/{} ({worker_kind})", policy.max_ci_rounds),
                 )?;
                 set_slot(
                     store,
@@ -292,7 +292,9 @@ pub fn run_task(
                     &worker_kind,
                     &slot_dir,
                     &fix_prompt,
-                    FIX_MAX_TURNS,
+                    total_turns,
+                    total_tokens,
+                    ci_round,
                     None,
                 )?;
                 m.fix_s += t_fix.elapsed().as_secs();
@@ -326,7 +328,7 @@ pub fn run_task(
     }
     if task.reviewer.as_deref() == Some("opus-diff-only") {
         store.update_task(task_id, |t| t.status = "reviewing".into())?;
-        store.append_feed(task_id, "phase", format!("REVIEW (opus diff-only, cap {} turns)", policy.review_max_turns))?;
+        store.append_feed(task_id, "phase", "REVIEW (opus diff-only)")?;
         set_slot(
             store,
             slot_name,
@@ -353,7 +355,9 @@ pub fn run_task(
             "claude",
             &slot_dir,
             &review_prompt,
-            policy.review_max_turns,
+            total_turns,
+            total_tokens,
+            ci_round,
             Some("opus"),
         )?;
         m.review_s += t_rev.elapsed().as_secs();
@@ -387,7 +391,9 @@ pub fn run_task(
                     &worker_kind,
                     &slot_dir,
                     &fix_prompt,
-                    FIX_MAX_TURNS,
+                    total_turns,
+                    total_tokens,
+                    ci_round,
                     None,
                 )?;
                 m.fix_s += t_rfix.elapsed().as_secs();
@@ -656,7 +662,9 @@ fn invoke_worker(
     worker: &str,
     slot_dir: &Path,
     prompt: &str,
-    max_turns: u32,
+    base_turns: u32,
+    base_tokens: u64,
+    ci_round: u32,
     model_override: Option<&str>,
 ) -> Result<WorkerOutcome> {
     let last_msg_path = store.root.join("feeds").join(format!("{task_id}.last.txt"));
@@ -671,7 +679,20 @@ fn invoke_worker(
         .spawn()
         .with_context(|| format!("spawning {worker} worker in {}", slot_dir.display()))?;
     let pid = child.id();
-    set_slot(store, slot_name, task_id, branch, phase, worker, Some(pid), 0, 0, 0, "Worker started")?;
+    let mut last_line = "Worker started".to_string();
+    set_slot(
+        store,
+        slot_name,
+        task_id,
+        branch,
+        phase,
+        worker,
+        Some(pid),
+        base_turns,
+        base_tokens,
+        ci_round,
+        &last_line,
+    )?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(prompt.as_bytes());
@@ -680,14 +701,15 @@ fn invoke_worker(
     let stdout = child.stdout.take().expect("piped stdout");
     let reader = BufReader::new(stdout);
     let started = Instant::now();
-    let mut turns: u32 = 0;
-    let mut tokens: u64 = 0;
-    let mut codex_thread_id: Option<String> = None;
-    let mut last_tok_poll = Instant::now();
+    let mut codex_usage = CodexRolloutTracker::default();
+    let mut claude_usage = ClaudeUsageTracker::default();
+    let mut last_usage_poll = Instant::now();
     let mut last_text = String::new();
     let mut capped: Option<String> = None;
     let mut active_cmds: BTreeMap<String, (Instant, String)> = BTreeMap::new();
     let mut cmds: Vec<CmdTiming> = Vec::new();
+    let mut last_reported_turns: u32 = 0;
+    let mut last_reported_tokens: u64 = 0;
 
     for line in reader.lines() {
         let Ok(line) = line else {
@@ -706,7 +728,7 @@ fn invoke_worker(
         }
         if let Some(parsed) = parse_stream_event(worker, &line) {
             if let Some(tid) = parsed.thread_id {
-                codex_thread_id = Some(tid);
+                codex_usage.set_thread_id(tid);
             }
             if let Some((cid, ctext)) = parsed.cmd_started {
                 active_cmds.insert(cid, (Instant::now(), ctext));
@@ -720,29 +742,37 @@ fn invoke_worker(
                     exit_code,
                 });
             }
-            if parsed.is_turn {
-                turns += 1;
-            }
-            if parsed.tokens > 0 {
-                tokens = if worker == "astra" {
-                    tokens.max(parsed.tokens)
-                } else {
-                    tokens + parsed.tokens
-                };
-            } else if worker == "astra"
-                && last_tok_poll.elapsed() >= Duration::from_secs(5)
-                && let Some(tid) = codex_thread_id.as_deref()
-            {
-                last_tok_poll = Instant::now();
-                if let Some(live_tok) = read_codex_rollout_tokens(tid) {
-                    tokens = tokens.max(live_tok);
+            match parsed.usage {
+                UsageUpdate::None => {}
+                UsageUpdate::CodexTurnCompleted(tot) => {
+                    codex_usage.poll();
+                    codex_usage.record_turn_completed_floor(tot);
                 }
+                UsageUpdate::ClaudeAssistant { msg_id, tokens } => {
+                    claude_usage.record_assistant(msg_id, tokens);
+                }
+                UsageUpdate::ClaudeResult { num_turns, tokens } => {
+                    claude_usage.record_result(num_turns, tokens);
+                }
+            }
+            if worker == "astra" && last_usage_poll.elapsed() >= Duration::from_secs(2) {
+                last_usage_poll = Instant::now();
+                codex_usage.poll();
             }
             if let Some(txt) = parsed.assistant_text {
                 last_text = txt;
             }
+            let (cur_turns, cur_tokens) = if worker == "astra" {
+                (codex_usage.turns, codex_usage.tokens)
+            } else {
+                (claude_usage.turns(), claude_usage.tokens())
+            };
+            let usage_changed = cur_turns != last_reported_turns || cur_tokens != last_reported_tokens;
             if let Some(feed_msg) = parsed.feed_msg {
                 let _ = store.append_feed(task_id, parsed.kind, &feed_msg);
+                last_line = feed_msg;
+                last_reported_turns = cur_turns;
+                last_reported_tokens = cur_tokens;
                 let _ = set_slot(
                     store,
                     slot_name,
@@ -751,33 +781,40 @@ fn invoke_worker(
                     phase,
                     worker,
                     Some(pid),
-                    turns,
-                    tokens,
-                    0,
-                    &feed_msg,
+                    base_turns + cur_turns,
+                    base_tokens + cur_tokens,
+                    ci_round,
+                    &last_line,
                 );
-            }
-            let effective_cap = if worker == "astra" {
-                max_turns.saturating_mul(ASTRA_STEP_MULTIPLIER)
-            } else {
-                max_turns
-            };
-            if turns > effective_cap {
-                capped = Some(format!("step/turn cap ({effective_cap})"));
-                let _ = kill_process_tree(pid);
-                let _ = child.kill();
-                break;
+            } else if usage_changed {
+                last_reported_turns = cur_turns;
+                last_reported_tokens = cur_tokens;
+                let _ = set_slot(
+                    store,
+                    slot_name,
+                    task_id,
+                    branch,
+                    phase,
+                    worker,
+                    Some(pid),
+                    base_turns + cur_turns,
+                    base_tokens + cur_tokens,
+                    ci_round,
+                    &last_line,
+                );
             }
         }
     }
 
     let status = child.wait().context("waiting for worker process")?;
-    if worker == "astra"
-        && let Some(tid) = codex_thread_id.as_deref()
-        && let Some(final_tok) = read_codex_rollout_tokens(tid)
-    {
-        tokens = tokens.max(final_tok);
+    if worker == "astra" {
+        codex_usage.poll();
     }
+    let (turns, tokens) = if worker == "astra" {
+        (codex_usage.turns, codex_usage.tokens)
+    } else {
+        (claude_usage.turns(), claude_usage.tokens())
+    };
     let last_message = fs::read_to_string(&last_msg_path)
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -838,15 +875,137 @@ fn build_worker_command(
     }
 }
 
+enum UsageUpdate {
+    None,
+    CodexTurnCompleted(u64),
+    ClaudeAssistant { msg_id: Option<String>, tokens: u64 },
+    ClaudeResult { num_turns: Option<u32>, tokens: u64 },
+}
+
 struct ParsedEvent {
-    is_turn: bool,
-    tokens: u64,
+    usage: UsageUpdate,
     kind: &'static str,
     feed_msg: Option<String>,
     assistant_text: Option<String>,
     thread_id: Option<String>,
     cmd_started: Option<(String, String)>,
     cmd_completed: Option<(String, Option<i32>)>,
+}
+
+fn claude_usage_tokens(u: &serde_json::Value) -> u64 {
+    u.get("input_tokens").and_then(|n| n.as_u64()).unwrap_or(0)
+        + u.get("cache_creation_input_tokens").and_then(|n| n.as_u64()).unwrap_or(0)
+        + u.get("cache_read_input_tokens").and_then(|n| n.as_u64()).unwrap_or(0)
+        + u.get("output_tokens").and_then(|n| n.as_u64()).unwrap_or(0)
+}
+
+#[derive(Default)]
+struct ClaudeUsageTracker {
+    per_msg: BTreeMap<String, u64>,
+    anon_seq: u64,
+    final_turns: Option<u32>,
+    final_tokens: Option<u64>,
+}
+
+impl ClaudeUsageTracker {
+    fn record_assistant(&mut self, msg_id: Option<String>, tokens: u64) {
+        let key = msg_id.unwrap_or_else(|| {
+            self.anon_seq += 1;
+            format!("anon-{}", self.anon_seq)
+        });
+        let entry = self.per_msg.entry(key).or_insert(0);
+        *entry = (*entry).max(tokens);
+    }
+
+    fn record_result(&mut self, num_turns: Option<u32>, tokens: u64) {
+        if let Some(n) = num_turns
+            && n > 0
+        {
+            self.final_turns = Some(n);
+        }
+        if tokens > 0 {
+            self.final_tokens = Some(tokens);
+        }
+    }
+
+    fn turns(&self) -> u32 {
+        self.final_turns.unwrap_or(self.per_msg.len() as u32)
+    }
+
+    fn tokens(&self) -> u64 {
+        let streamed: u64 = self.per_msg.values().sum();
+        self.final_tokens.map(|f| f.max(streamed)).unwrap_or(streamed)
+    }
+}
+
+/// Incrementally tracks real LLM turns and cumulative tokens from Codex's rollout JSONL.
+/// Each distinct `token_count` event with increasing `total_token_usage.total_tokens` is 1 LLM turn.
+#[derive(Default)]
+struct CodexRolloutTracker {
+    thread_id: Option<String>,
+    path: Option<PathBuf>,
+    offset: u64,
+    turns: u32,
+    tokens: u64,
+}
+
+impl CodexRolloutTracker {
+    fn set_thread_id(&mut self, tid: String) {
+        self.thread_id = Some(tid);
+    }
+
+    fn poll(&mut self) {
+        if self.path.is_none() {
+            let Some(tid) = self.thread_id.as_deref() else {
+                return;
+            };
+            self.path = find_codex_rollout_path(tid);
+        }
+        if let Some(path) = self.path.clone() {
+            self.poll_path(&path);
+        }
+    }
+
+    fn poll_path(&mut self, path: &Path) {
+        let Ok(mut f) = File::open(path) else {
+            return;
+        };
+        if f.seek(SeekFrom::Start(self.offset)).is_err() {
+            return;
+        }
+        let mut buf = Vec::new();
+        if f.read_to_end(&mut buf).is_err() || buf.is_empty() {
+            return;
+        }
+        let Some(last_nl) = buf.iter().rposition(|&b| b == b'\n') else {
+            return;
+        };
+        let complete = &buf[..=last_nl];
+        self.offset += complete.len() as u64;
+        for line in String::from_utf8_lossy(complete).lines() {
+            if !line.contains("\"token_count\"") {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(line)
+                && let Some(tot) = v
+                    .pointer("/payload/info/total_token_usage/total_tokens")
+                    .and_then(|n| n.as_u64())
+                && tot > self.tokens
+            {
+                self.turns += 1;
+                self.tokens = tot;
+            }
+        }
+    }
+
+    fn record_turn_completed_floor(&mut self, total_tokens: u64) {
+        if total_tokens > self.tokens {
+            self.tokens = total_tokens;
+        }
+        if self.turns == 0 {
+            self.turns = 1;
+        }
+    }
 }
 
 fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
@@ -857,8 +1016,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
             "thread.started" => {
                 let tid = v.get("thread_id").and_then(|s| s.as_str()).map(String::from)?;
                 Some(ParsedEvent {
-                    is_turn: false,
-                    tokens: 0,
+                    usage: UsageUpdate::None,
                     kind: "info",
                     feed_msg: None,
                     assistant_text: None,
@@ -872,8 +1030,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                 let input = usage.and_then(|u| u.get("input_tokens")).and_then(|n| n.as_u64()).unwrap_or(0);
                 let output = usage.and_then(|u| u.get("output_tokens")).and_then(|n| n.as_u64()).unwrap_or(0);
                 Some(ParsedEvent {
-                    is_turn: true,
-                    tokens: input + output,
+                    usage: UsageUpdate::CodexTurnCompleted(input + output),
                     kind: "info",
                     feed_msg: None,
                     assistant_text: None,
@@ -890,8 +1047,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                     let cmd = strip_shell_wrapper(item.get("command").and_then(|s| s.as_str()).unwrap_or(""));
                     let short = truncate(cmd, 110);
                     return Some(ParsedEvent {
-                        is_turn: true,
-                        tokens: 0,
+                        usage: UsageUpdate::None,
                         kind: "tool",
                         feed_msg: Some(format!("$ {short}")),
                         assistant_text: None,
@@ -903,8 +1059,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                 if item_type == "command_execution" && ty == "item.completed" {
                     let rc = item.get("exit_code").and_then(|n| n.as_i64()).map(|n| n as i32);
                     return Some(ParsedEvent {
-                        is_turn: false,
-                        tokens: 0,
+                        usage: UsageUpdate::None,
                         kind: "tool",
                         feed_msg: None,
                         assistant_text: None,
@@ -916,8 +1071,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                 if item_type == "file_change" && ty == "item.completed" {
                     let count = item.get("changes").and_then(|c| c.as_array()).map(|a| a.len()).unwrap_or(1);
                     return Some(ParsedEvent {
-                        is_turn: true,
-                        tokens: 0,
+                        usage: UsageUpdate::None,
                         kind: "tool",
                         feed_msg: Some(format!("Edited {count} file(s)")),
                         assistant_text: None,
@@ -929,8 +1083,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                 if item_type == "agent_message" && ty == "item.completed" {
                     let text = item.get("text").and_then(|s| s.as_str()).unwrap_or("").to_string();
                     return Some(ParsedEvent {
-                        is_turn: false,
-                        tokens: 0,
+                        usage: UsageUpdate::None,
                         kind: "info",
                         feed_msg: Some(truncate(&first_line(&text), 120)),
                         assistant_text: Some(text),
@@ -948,12 +1101,12 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
             "assistant" => {
                 let mut msg = None;
                 let mut text_out = None;
+                let mut msg_id = None;
                 let mut tokens = 0u64;
                 if let Some(m) = v.get("message") {
+                    msg_id = m.get("id").and_then(|s| s.as_str()).map(String::from);
                     if let Some(u) = m.get("usage") {
-                        tokens += u.get("input_tokens").and_then(|n| n.as_u64()).unwrap_or(0);
-                        tokens += u.get("output_tokens").and_then(|n| n.as_u64()).unwrap_or(0);
-                        tokens += u.get("cache_read_input_tokens").and_then(|n| n.as_u64()).unwrap_or(0);
+                        tokens = claude_usage_tokens(u);
                     }
                     if let Some(arr) = m.get("content").and_then(|c| c.as_array()) {
                         for block in arr {
@@ -973,8 +1126,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                     }
                 }
                 Some(ParsedEvent {
-                    is_turn: true,
-                    tokens,
+                    usage: UsageUpdate::ClaudeAssistant { msg_id, tokens },
                     kind: "tool",
                     feed_msg: msg,
                     assistant_text: text_out,
@@ -985,9 +1137,10 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
             }
             "result" => {
                 let res = v.get("result").and_then(|s| s.as_str()).map(String::from);
+                let num_turns = v.get("num_turns").and_then(|n| n.as_u64()).map(|n| n as u32);
+                let tokens = v.get("usage").map(claude_usage_tokens).unwrap_or(0);
                 Some(ParsedEvent {
-                    is_turn: false,
-                    tokens: 0,
+                    usage: UsageUpdate::ClaudeResult { num_turns, tokens },
                     kind: "info",
                     feed_msg: None,
                     assistant_text: res,
@@ -1001,15 +1154,13 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
     }
 }
 
-/// Read live cumulative `total_token_usage.total_tokens` from Codex's rollout JSONL for `thread_id`.
-/// Codex writes token_count events per turn into `$USERPROFILE/.codex/sessions/YYYY/MM/DD/rollout-*-<tid>.jsonl`.
-fn read_codex_rollout_tokens(thread_id: &str) -> Option<u64> {
+fn find_codex_rollout_path(thread_id: &str) -> Option<PathBuf> {
     let home = std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".codex")))?;
     let sessions = home.join("sessions");
     let now_days = now_unix() / 86_400;
-    for day in [now_days, now_days.saturating_sub(1)] {
+    for day in [now_days + 1, now_days, now_days.saturating_sub(1)] {
         let (y, m, d) = civil_from_days(day);
         let dir = sessions.join(format!("{y:04}")).join(format!("{m:02}")).join(format!("{d:02}"));
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -1018,25 +1169,8 @@ fn read_codex_rollout_tokens(thread_id: &str) -> Option<u64> {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if name.contains(thread_id) && name.ends_with(".jsonl") {
-                return parse_rollout_tokens(&e.path());
+                return Some(e.path());
             }
-        }
-    }
-    None
-}
-
-fn parse_rollout_tokens(path: &Path) -> Option<u64> {
-    let text = fs::read_to_string(path).ok()?;
-    for line in text.lines().rev() {
-        if !line.contains("\"token_count\"") {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line)
-            && let Some(tot) = v
-                .pointer("/payload/info/total_token_usage/total_tokens")
-                .and_then(|n| n.as_u64())
-        {
-            return Some(tot);
         }
     }
     None
@@ -1424,7 +1558,10 @@ pub fn repo_root_from_exe(exe: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{autosave_wip, parse_review_verdict, parse_stream_event, validate_worker};
+    use super::{
+        ClaudeUsageTracker, CodexRolloutTracker, UsageUpdate, autosave_wip, parse_review_verdict,
+        parse_stream_event, validate_worker,
+    };
     use crate::orch::pool;
     use std::fs;
 
@@ -1463,30 +1600,86 @@ mod tests {
     }
 
     #[test]
-    fn parses_codex_and_claude_jsonl_events() {
+    fn parses_codex_and_claude_jsonl_events_accurately() {
         let ev = parse_stream_event(
             "astra",
             r#"{"type":"turn.completed","usage":{"input_tokens":1200,"output_tokens":300}}"#,
         )
         .expect("turn event");
-        assert!(ev.is_turn);
-        assert_eq!(ev.tokens, 1500);
+        assert!(matches!(ev.usage, UsageUpdate::CodexTurnCompleted(1500)));
 
+        // Shell commands and file edits are NOT LLM turns.
         let cmd = parse_stream_event(
             "astra",
             r#"{"type":"item.started","item":{"type":"command_execution","command":"wc-dev lint"}}"#,
         )
         .expect("cmd event");
+        assert!(matches!(cmd.usage, UsageUpdate::None));
         assert_eq!(cmd.feed_msg.as_deref(), Some("$ wc-dev lint"));
 
-        let cl = parse_stream_event(
+        // Claude deduplicates repeated message.id frames and includes cache_creation_input_tokens.
+        let mut ct = ClaudeUsageTracker::default();
+        for line in [
+            r#"{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":10,"cache_creation_input_tokens":500,"cache_read_input_tokens":400,"output_tokens":20},"content":[{"type":"text","text":"Checking"}]}}"#,
+            r#"{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":10,"cache_creation_input_tokens":500,"cache_read_input_tokens":400,"output_tokens":50},"content":[{"type":"tool_use","name":"Edit"}]}}"#,
+            r#"{"type":"assistant","message":{"id":"msg_2","usage":{"input_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":950,"output_tokens":45},"content":[{"type":"text","text":"Done"}]}}"#,
+        ] {
+            let ev = parse_stream_event("claude", line).expect("claude event");
+            if let UsageUpdate::ClaudeAssistant { msg_id, tokens } = ev.usage {
+                ct.record_assistant(msg_id, tokens);
+            }
+        }
+        assert_eq!(ct.turns(), 2);
+        assert_eq!(ct.tokens(), 960 + 1000);
+
+        // Final result reconciles authoritative totals.
+        let res = parse_stream_event(
             "claude",
-            r#"{"type":"assistant","message":{"usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":400},"content":[{"type":"tool_use","name":"Edit"}]}}"#,
+            r#"{"type":"result","num_turns":2,"result":"ok","usage":{"input_tokens":15,"cache_creation_input_tokens":500,"cache_read_input_tokens":1350,"output_tokens":95}}"#,
         )
-        .expect("claude event");
-        assert!(cl.is_turn);
-        assert_eq!(cl.tokens, 550);
-        assert_eq!(cl.feed_msg.as_deref(), Some("tool: Edit"));
+        .expect("result event");
+        if let UsageUpdate::ClaudeResult { num_turns, tokens } = res.usage {
+            ct.record_result(num_turns, tokens);
+        }
+        assert_eq!(ct.turns(), 2);
+        assert_eq!(ct.tokens(), 1960);
+    }
+
+    #[test]
+    fn codex_rollout_tracker_counts_real_llm_turns_incrementally() {
+        let path = std::env::temp_dir().join(format!("wc-orch-rollout-{}.jsonl", std::process::id()));
+        let _ = fs::remove_file(&path);
+        fs::write(
+            &path,
+            concat!(
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":null}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":14398}}}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":14398}}}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":31389}}}}"
+            ),
+        )
+        .unwrap();
+
+        let mut tr = CodexRolloutTracker::default();
+        tr.poll_path(&path);
+        // Line 4 lacks trailing newline (mid-write), so only the 1st distinct token_count is counted so far.
+        assert_eq!(tr.turns, 1);
+        assert_eq!(tr.tokens, 14398);
+
+        // Complete line 4 and append turn 3.
+        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        use std::io::Write;
+        writeln!(
+            f,
+            "\n{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"total_tokens\":55454}}}}}}}}"
+        )
+        .unwrap();
+        drop(f);
+
+        tr.poll_path(&path);
+        assert_eq!(tr.turns, 3);
+        assert_eq!(tr.tokens, 55454);
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
