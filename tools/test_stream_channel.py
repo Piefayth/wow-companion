@@ -948,7 +948,7 @@ class Channel(unittest.TestCase):
             end
             read(nil,1)
             read(WC.Wire.Version+1,2)
-            assert(calls==0 and #status==1 and status[1]==WC.Link.Paused() and status[1]:find("/reload") and not WC.Stream.State().armed)
+            assert(calls==0 and #status==1 and status[1]=="Companion: "..WC.Link.Paused() and status[1]:find("/reload") and not WC.Stream.State().armed)
             mail.state,mail.writes={},{}
             read(WC.Wire.Version,3)
             assert(not WC.Link.Paused() and WC.Stream.State().armed)

@@ -719,7 +719,7 @@ local function accepts(mail)
 		streaming.Unavailable()
 		streaming = nil
 	end
-	mismatch = "Messages paused. Update the companion and addons together, then /reload."
+	mismatch = WC.Wire.Paused
 	if not warned then
 		warned = true
 		say(mismatch)

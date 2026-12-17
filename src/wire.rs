@@ -12,6 +12,7 @@ const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
 // Bump for incompatible changes to Mail or stream records.
 pub(crate) const VERSION: u8 = 3;
+pub(crate) const PAUSED: &str = "Messages paused. Update the companion and addons together, then /reload.";
 pub(crate) const WIRE: usize = 1020;
 pub(crate) const RECORD_COUNT: usize = size_of::<u8>();
 

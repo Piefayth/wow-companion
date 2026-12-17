@@ -81,6 +81,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     // every conversation line until the game has saved it, and every request's
     // state (src/ledger.rs); dictation only has no conversation, so no ledger
     let problems = crate::ledger::problems();
+    let paused = problems.iter().any(|s| s == crate::wire::PAUSED);
     if !problems.is_empty() { line(false, "delivery", &problems.join(" | ")); }
     let settings = wow_companion_settings::Settings::read()?;
     if settings.get("agent") == Some(wow_companion_settings::AGENT_OFF) {
@@ -106,7 +107,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
         }
     }
 
-    if let Some(session) = session.filter(|s| s.game.is_some() && s.account.is_some()) {
+    if let Some(session) = session.filter(|s| !paused && s.game.is_some() && s.account.is_some()) {
         match crate::inbox::sent(addons, &session) {
             Some((set, used)) => {
                 let low = used + 16 >= crate::bells::SLOTS;
@@ -141,36 +142,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
         Err(err) => err.to_string(),
     });
 
-    // heartbeat: both pulse files always exist (one ringing, one the quiet bell)
-    // and the ringing one swaps every 4 s (heartbeat.rs)
-    let pulse = |at: &str| crate::bells::rung(&signals.join(at)).unwrap_or(false);
-    // sampled twice a second for 9 s: two snapshots 9 s apart are two swaps
-    // apart, and read the same as no swap at all
-    let mut swaps = 0;
-    let mut both = 0;
-    let mut neither = 0;
-    let mut last = (pulse("pulse-a.wav"), pulse("pulse-b.wav"));
-    for _ in 0..18 {
-        thread::sleep(Duration::from_millis(500));
-        let now = (pulse("pulse-a.wav"), pulse("pulse-b.wav"));
-        match now {
-            (true, true) => both += 1,
-            (false, false) => neither += 1,
-            _ => {}
-        }
-        if now != last && now.0 != now.1 {
-            swaps += 1;
-        }
-        last = now;
-    }
-    line(swaps >= 1 && both <= 2, "heartbeat", &if swaps == 0 {
-        "not swapping: the companion is down, loading, or handing over".to_string()
-    } else if both > 2 {
-        format!("both pulse bells ringing in {both} of 18 samples: the mark will flap")
-    } else {
-        format!("{swaps} swaps in 9 s: the in-game mark should be in colour{}",
-            if neither > 0 { format!(" ({neither} of 18 samples caught both quiet mid-swap)") } else { String::new() })
-    });
+    if !paused { check_heartbeat(&signals); }
 
     // speech off opens no mic: requests are typed
     let speech = wow_companion_voice::speech_of(&settings.options()).to_string();
@@ -199,6 +171,36 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
         line(false, "mic", &err.to_string());
     }
     Ok(())
+}
+
+fn check_heartbeat(signals: &Path) {
+    let pulse = |at: &str| crate::bells::rung(&signals.join(at)).unwrap_or(false);
+    // Two snapshots 9 s apart can miss two swaps. Sample throughout.
+    let mut swaps = 0;
+    let mut both = 0;
+    let mut neither = 0;
+    let mut last = (pulse("pulse-a.wav"), pulse("pulse-b.wav"));
+    for _ in 0..18 {
+        thread::sleep(Duration::from_millis(500));
+        let now = (pulse("pulse-a.wav"), pulse("pulse-b.wav"));
+        match now {
+            (true, true) => both += 1,
+            (false, false) => neither += 1,
+            _ => {}
+        }
+        if now != last && now.0 != now.1 {
+            swaps += 1;
+        }
+        last = now;
+    }
+    line(swaps >= 1 && both <= 2, "heartbeat", &if swaps == 0 {
+        "not swapping: the companion is down, loading, or handing over".to_string()
+    } else if both > 2 {
+        format!("both pulse bells ringing in {both} of 18 samples: the mark will flap")
+    } else {
+        format!("{swaps} swaps in 9 s: the in-game mark should be in colour{}",
+            if neither > 0 { format!(" ({neither} of 18 samples caught both quiet mid-swap)") } else { String::new() })
+    });
 }
 
 /// The bell names in use (bells.rs, channel.rs, heartbeat.rs, Status.lua).

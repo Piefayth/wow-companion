@@ -514,7 +514,12 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   PC has read.
 - **Reception** starts before drawing. Link takes durable lines and jobs at startup
   and newer held values at every load and slot, before dependent answers.
-  Mail exposes its payload only to a loaded Link matching the catalog version.
+  The writer waits for the running Link's catalog version on the strip, scoped
+  to the verified process, owner and UI load. Until it matches, unissued events
+  stay in inbox.json without a write number. They can cross a reload in that
+  process, with authorization checked at issue. No Mail or bells change.
+  Doctor and the tray show the pause, and the minimap pulse stops. Mail also
+  checks the loaded catalog before exposing payload at startup or in flight.
   Link checks the header before dispatch and tracks bell position even on a mismatch. At first
   login, Link displays the matching owner, session and count it has read. An unknown
   count needs a valid baseline first. Two strictly increasing counts in separate
@@ -543,11 +548,11 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
 - **The strip** in Strip.lua and `src/strip.rs` uses the same length and checksums
   for both regions. The daemon samples the first row and captures the full strip
   for queued requests. The first 32 cells carry a current fact even during a command.
-  The reader deduplicates by process and bytes. A matching read can wake the
-  writer. It cannot authorize, acknowledge or discard
-  messages. A missing or obscured frame supplies no observation. Command retries
+  The reader deduplicates by process and report. The contract remains visible
+  after the optional proof cursor retires, including for a replacement companion.
+  A missing or obscured frame supplies no observation. Command retries
   keep the same receipt key and identify each presentation. Stream recovery requests
-  a fresh snapshot without a Mail receipt. The pulse indicator is independent.
+  a fresh snapshot without a Mail receipt.
 - **Verification** uses `src/channel_harness.rs` and `tools/test_channel_replay.py`
   to replay publications, clears, rings, reads and decisions through Link.
   Keep the companion and addons on the same protocol. Takeover rejects nonempty

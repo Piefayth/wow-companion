@@ -97,7 +97,8 @@ fn catalog() -> String {
         writeln!(out, "\t-- {} ({})\n\tkinds.{} = {{cap={}, carriers={{{}}}, check={}}}",
             k.owner, k.delivery, k.name, k.cap, carriers, record(k.fields, Some(k.name), k.order)).unwrap();
     }
-    writeln!(out, "\treturn keys, kinds, slots, {DEPTH}, {}, {PANEL_CHUNK}, {}\nend", panel::DATA_DEPTH, super::VERSION).unwrap();
+    writeln!(out, "\treturn keys, kinds, slots, {DEPTH}, {}, {PANEL_CHUNK}, {}, {:?}\nend",
+        panel::DATA_DEPTH, super::VERSION, super::PAUSED).unwrap();
     out
 }
 

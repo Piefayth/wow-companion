@@ -291,7 +291,7 @@ def main():
                 "WC.Link = { Settings = function() return {} end, Binding = function(n) return n end, Mic = function() return true end, "
                 "Loads = function() return WowCompanionLinkDB.loads end, UNHEARD = 'companion not heard from', "
                 "Unheard = function() return not _up and WC.Link.UNHEARD or nil end, "
-                "TalkKey = function() end, Heartbeat = function(h) _up = h and true or false end } end "
+                "Paused = function() return PAUSED end, TalkKey = function() end, Heartbeat = function(h) _up = h and true or false end } end "
                 "WC.Pad = { State = function() return PAD end, Chord = function() return {} end }")
     for name in ("Conversations.lua", "Status.lua", "CompanionSettings.lua"):
         source = open(os.path.join(LINK, name), encoding="utf-8").read()
@@ -302,7 +302,12 @@ WC.Send = function(event, heard)
     assert(event == "COMPANION_HEARD" and (WC.Link.Unheard() == nil) == heard)
     transitions = transitions + 1
 end
-show(true) show(true) show(false) show(true) show(false)
+show(true) show(true)
+PAUSED = "Messages paused"
+show(true) show(true)
+assert(not up and transitions == 2)
+PAUSED = nil
+show(true) show(false)
 assert(transitions == 4)
 WC.Send = send
 """

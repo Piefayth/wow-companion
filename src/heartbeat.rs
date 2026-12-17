@@ -1,8 +1,8 @@
 //! A heartbeat the game can see, so the player knows whether the companion is
 //! up before they speak or type to it.
 //!
-//! Status.lua watches two alternating pulses. A frozen pair signals a
-//! stopped companion. Mail reception and its cursor are independent.
+//! Status.lua watches two alternating pulses. Leave the mark offline
+//! while Mail cannot reach the loaded Link, including older clients.
 
 use std::{
     path::{Path, PathBuf},
@@ -53,6 +53,7 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
                 continue;
             }
             beat_at = Instant::now() + EVERY;
+            if crate::ledger::delivery_paused() { continue }
             let (show, hide) = if on_a { (&a, &b) } else { (&b, &a) };
             // both bells at once is what made the mark flap: report, don't hide it
             if let Err(err) = crate::bells::ring(show).and_then(|()| crate::bells::silence(hide)) {

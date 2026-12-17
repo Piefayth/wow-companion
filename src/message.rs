@@ -38,7 +38,7 @@ pub(crate) fn text(s: &str) -> String {
     clip(s, s.len(), false).0
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Value {
     Text(String),
     Int(i128),
@@ -89,7 +89,7 @@ fn map_lua(entries: &[(String, Value)]) -> String {
 }
 
 /// A table for the game: `kind` (when it has one) and its fields, in order.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Msg {
     fields: Vec<(String, Value)>,
     /// The read the game answers it under, for the PC alone (`answered_under`).

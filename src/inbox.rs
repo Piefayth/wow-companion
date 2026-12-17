@@ -74,6 +74,10 @@ pub(crate) struct Writes {
     actions: std::collections::BTreeSet<(String, u64)>,
     /// Write n is `writes[n - 1]`.
     writes: Vec<Vec<Kept>>,
+    /// Unissued work for this owner and game process. An empty batch wakes
+    /// Link for held state that could not be published before the reload.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending: Option<Vec<Msg>>,
     /// The asks still unanswered (`Msg::answer`): the read each is answered
     /// under, and the write it rode in.
     asks: std::collections::BTreeMap<String, u32>,
@@ -112,14 +116,13 @@ impl Writes {
         self.held.values().map(|h| h.v).max().unwrap_or(0)
     }
 
-    /// Only the same session keeps live messages. A new process at the
-    /// same load inherits the write count so it cannot replay them.
+    /// Only the same load keeps issued writes. Preserve the count across
+    /// a crash so the next process cannot replay them.
     fn for_session(kept: Option<Writes>, session: &Session) -> Writes {
         let key = session.key();
         match kept {
             Some(writes) if writes.session == key => writes,
             Some(writes) if writes.session.account.is_none() || writes.session.account == key.account => {
-                // the held state outlives the session; its writes do not
                 let count = if writes.session.number == key.number { writes.writes.len() } else { 0 };
                 Writes { session: key, writes: vec![Vec::new(); count], held: writes.held, ..Writes::default() }
             }
@@ -247,6 +250,7 @@ fn kept(path: &Path) -> io::Result<Option<Writes>> {
 fn validate(path: &Path, writes: &Writes) -> io::Result<()> {
     if !(1..1 << 53).contains(&writes.session.number) || writes.held.values().any(|h| !(1..1 << 53).contains(&h.v))
         || writes.writes.len() > SLOTS as usize
+        || writes.pending.is_some() && (writes.session.account.is_none() || writes.session.game.is_none())
         || writes.asks.values().any(|n| *n == 0 || *n as usize > writes.writes.len())
         || writes.actions.iter().any(|(_, n)| *n == 0)
     {
@@ -320,9 +324,11 @@ fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: 
     let session = disk.session()?;
     let Recovery { ledger, old, backup } = prepare(&wow_companion_settings::made_dir()?, addons, &session, agents)?;
     for snapshot in [ledger.backup.as_ref(), backup.as_ref()].into_iter().flatten() { snapshot.save()?; }
-    let empty = Default::default();
-    let issued = old.as_ref().map_or(&empty, |w| &w.actions);
-    let (lines, queued) = ledger.open(agents, runs, issued, outlet)?;
+    let mut recorded = old.as_ref().map(|w| w.actions.clone()).unwrap_or_default();
+    if let Some(batch) = old.as_ref().and_then(|w| w.pending.as_ref()) {
+        recorded.extend(batch.iter().filter_map(Msg::action_receipt));
+    }
+    let (lines, queued) = ledger.open(agents, runs, &recorded, outlet)?;
     if backup.is_some() && let Some(old) = old.as_ref() { keep(old)?; }
     let mut writer = Writer::default();
     if let Completion::Repair(err) = writer.step(disk, &[], |_| true)? {
@@ -377,6 +383,7 @@ pub(crate) trait Io {
     /// The ledger's unsaved lines and its jobs.
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>);
     fn cursor_problem(&mut self, error: Option<String>);
+    fn paused(&mut self, paused: bool);
     fn note(&mut self, kind: &str, text: &str);
     /// Unix time: seconds, milliseconds.
     fn now(&self) -> (u64, u128);
@@ -451,6 +458,7 @@ impl Io for Disk<'_> {
     }
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { crate::ledger::running_mail() }
     fn cursor_problem(&mut self, error: Option<String>) { ledger::cursor_problem(error) }
+    fn paused(&mut self, paused: bool) { ledger::pause_delivery(paused) }
     fn note(&mut self, kind: &str, text: &str) { crate::audit::note(kind, "", text) }
     fn now(&self) -> (u64, u128) {
         let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -526,6 +534,7 @@ pub(crate) struct Writer {
     set: Option<u64>,
     verified: u32,
     advertised: Option<Key>,
+    compatible: Option<Key>,
     // Capture can precede the new save. No second frame is guaranteed.
     waiting: Option<Fact>,
 }
@@ -538,7 +547,7 @@ impl Writer {
     pub(crate) fn step(&mut self, io: &mut impl Io, batch: &[Pending], allow: fn(&Msg) -> bool) -> io::Result<Completion> {
         let session = io.session()?;
         let key = session.key();
-        let old = io.load()?;
+        let mut old = io.load()?;
         if let Some((last, n, v)) = &self.committed
             && old.as_ref().is_none_or(|w| w.session != *last || w.writes.len() != *n || w.revision() != *v)
         {
@@ -557,6 +566,7 @@ impl Writer {
         if changed && let Some(old) = &old {
             io.settle_ledger(&session, old.receipts(&session).collect())?;
         }
+        let pending = old.as_mut().and_then(|w| w.pending.take().map(|batch| (w.session.game == key.game, batch)));
         let mut writes = Writes::for_session(old, &session);
         let mut discarded = Vec::new();
         if self.committed.is_none() {
@@ -584,12 +594,18 @@ impl Writer {
                 }
                 continue;
             }
+            self.compatible = (fact.version == crate::wire::VERSION).then(|| key.clone());
+            if self.compatible.is_none() { continue }
             let Cursor::Proof(count_read) = fact.cursor else { continue };
             let read = count_read.unwrap_or(0);
             io.cursor_problem((read > count).then(|| format!(
                 "Link read {read} in session {}, journal has {count}. Restore the matching inbox.json or reload to start a new session.", key.number)));
             wake |= read == count;
         }
+        // A report ahead of the save already proves the previous UI has gone.
+        let paused = key.account.is_some() && key.game.is_some()
+            && (waiting.is_some() || self.compatible.as_ref() != Some(&key));
+        io.paused(paused);
         let unavailable = if key.game.is_none() { Some("game closed") }
             else if key.account.is_none() { Some("save the owner with /reload") }
             else if count == SLOTS { Some("all bells spent; reload") }
@@ -597,10 +613,17 @@ impl Writer {
         let mut accepted = Vec::new();
         let mut results = Vec::new();
         let mut alert = false;
-        for item in batch {
-            let Pending::Event(destination, msg) = item else { continue };
-            let refusal = if destination.as_ref() != Some(&key) { Some("destination changed or unknown") }
-                else if let Some(reason) = unavailable {
+        let held_back = pending.iter().flat_map(|(same, items)| items.iter().map(move |msg| (*same, msg)));
+        let incoming = batch.iter().filter_map(|item| match item {
+            Pending::Event(destination, msg) => Some((destination.as_ref() == Some(&key), msg)),
+            _ => None,
+        });
+        for (same, msg) in held_back.chain(incoming) {
+            let refusal = if !same { Some("destination changed or unknown") }
+                else if paused {
+                    writes.pending.get_or_insert_default().push(msg.clone());
+                    continue
+                } else if let Some(reason) = unavailable {
                     alert |= count == SLOTS && key.game.is_some() && !writes.alerted;
                     Some(reason)
                 } else if message::progress_job(msg).is_some() && count + PROGRESS_STOP >= SLOTS {
@@ -609,12 +632,16 @@ impl Writer {
                 else { accepted.push(msg); None };
             results.push((msg, refusal));
         }
-        let stream = io.stream(&key);
+        let resuming = matches!(pending, Some((true, _)));
+        if paused && (resuming || held != Change::None) { writes.pending.get_or_insert_default(); }
+        let stream = if paused { None } else { io.stream(&key) };
         let opening = stream.is_some() && self.advertised.as_ref() != Some(&key);
-        let append = unavailable.is_none() && (held == Change::Wake || wake || opening || !accepted.is_empty());
+        let append = !paused && unavailable.is_none()
+            && (held == Change::Wake || resuming || wake || opening || !accepted.is_empty());
         if append { writes.append(accepted, io.now().0); }
         writes.alerted |= alert;
-        if changed || append || alert || held != Change::None || !discarded.is_empty() {
+        if changed || append || alert || held != Change::None || !discarded.is_empty()
+            || pending.as_ref().map(|(_, msgs)| msgs) != writes.pending.as_ref() {
             io.keep(&writes)?;
             for key in discarded {
                 eprintln!("inbox.json: discarded invalid held panel {key}");
@@ -630,6 +657,7 @@ impl Writer {
         for (msg, why) in results {
             io.outcome(msg, why.map_or(Ok(count + 1), Err));
         }
+        if paused { return Ok(Completion::Done) }
         Ok(match self.project(io, &writes, stream.as_deref()) {
             Ok(()) => Completion::Done,
             Err(error) => Completion::Repair(error),
