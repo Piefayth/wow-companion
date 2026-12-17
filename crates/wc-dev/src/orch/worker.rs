@@ -2,9 +2,10 @@
 //!   SPEC -> IMPLEMENT (Astra/Claude) -> VERIFY (0-token wc-dev)
 //!        -> FIX (max 2 fresh rounds) -> REVIEW (optional single-pass Opus diff-only) -> ready
 use crate::orch::{
+    merge_queue,
     metrics::{self, CardMetrics, CmdTiming, SuiteCount},
     pool,
-    state::{SlotState, Store, Task, check_disk_headroom, kill_process_tree, now_unix},
+    state::{SlotState, Store, Task, VerifyPermit, check_disk_headroom, kill_process_tree, now_unix},
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -202,8 +203,13 @@ pub fn run_task(
             "VERIFY",
             &worker_kind,
             ci_round,
-            "Running wc-dev lint + verify --changed",
+            "Acquiring verify slot...",
         )?;
+        let Some(_verify_permit) = acquire_verify_permit(store, slot_name, task_id, policy.max_verify)? else {
+            m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+            return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+        };
+        slot_activity(store, slot_name, "Running wc-dev lint + verify --changed")?;
         let t_ver = Instant::now();
         let verify_res = verify_slot(
             store,
@@ -214,6 +220,7 @@ pub fn run_task(
             &policy.base_branch,
             &mut m.uncached_suites,
         )?;
+        drop(_verify_permit);
         m.verify_s += t_ver.elapsed().as_secs();
         if store.is_cancelled(task_id) {
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
@@ -390,8 +397,13 @@ pub fn run_task(
                     "VERIFY",
                     &worker_kind,
                     ci_round,
-                    "Re-running verify after review fixes",
+                    "Acquiring verify slot after review fixes...",
                 )?;
+                let Some(_verify_permit2) = acquire_verify_permit(store, slot_name, task_id, policy.max_verify)? else {
+                    m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+                    return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+                };
+                slot_activity(store, slot_name, "Re-running verify after review fixes")?;
                 let t_ver2 = Instant::now();
                 let ver2 = verify_slot(
                     store,
@@ -402,6 +414,7 @@ pub fn run_task(
                     &policy.base_branch,
                     &mut m.uncached_suites,
                 )?;
+                drop(_verify_permit2);
                 m.verify_s += t_ver2.elapsed().as_secs();
                 if store.is_cancelled(task_id) {
                     m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
@@ -1153,6 +1166,39 @@ fn civil_from_days(days: u64) -> (i64, u64, u64) {
     (y, m, d)
 }
 
+/// Acquire a file-locked verify permit so heavy `rustc`/`verify` runs stay bounded to
+/// `max_verify` (or `1` while `merge-queue` holds `.merge.lock`) even when many agent slots run.
+/// Returns `Ok(None)` if the task was cancelled while waiting.
+fn acquire_verify_permit(
+    store: &Store,
+    slot_name: &str,
+    task_id: &str,
+    max_verify: usize,
+) -> Result<Option<VerifyPermit>> {
+    let mut announced = false;
+    loop {
+        if store.is_cancelled(task_id) {
+            return Ok(None);
+        }
+        let merging = merge_queue::is_busy(store);
+        let limit = if merging { max_verify.min(1) } else { max_verify.max(1) };
+        if let Some(permit) = store.try_acquire_verify_permit(limit) {
+            return Ok(Some(permit));
+        }
+        let msg = if merging {
+            "Waiting for verify slot (merge-queue active)".to_string()
+        } else {
+            format!("Waiting for verify slot ({limit}/{limit} busy)")
+        };
+        if !announced {
+            announced = true;
+            let _ = store.append_feed(task_id, "check", &msg);
+        }
+        let _ = slot_activity(store, slot_name, &msg);
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 pub fn verify_slot(
     store: &Store,
     slot_name: &str,
@@ -1372,6 +1418,7 @@ fn slot_claim(
                 phase: "PREPARE".into(),
                 worker: Some(worker.to_string()),
                 pid: None,
+                owner_pid: Some(std::process::id()),
                 started_at: now,
                 last_activity: now,
                 turns: 0,
@@ -1460,6 +1507,7 @@ fn clear_slot(store: &Store, slot_name: &str) -> Result<()> {
                 phase: "IDLE".into(),
                 worker: None,
                 pid: None,
+                owner_pid: None,
                 started_at: 0,
                 last_activity: 0,
                 turns: 0,

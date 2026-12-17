@@ -745,6 +745,7 @@ mod tests {
                     phase: "VERIFY".into(),
                     worker: Some("astra".into()),
                     pid: None,
+                    owner_pid: None,
                     started_at: 100,
                     last_activity: 100,
                     turns: 5,
