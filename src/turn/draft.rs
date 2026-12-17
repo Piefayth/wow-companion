@@ -7,8 +7,7 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{env, fs, io::{self, Read}, path::{Path, PathBuf}};
-use crate::{message::clip, stream::PREVIEW};
-use super::panel;
+use crate::{message::clip, stream::PREVIEW, wire::panel};
 pub(crate) use Kind::*;
 
 #[derive(Clone, Copy)]

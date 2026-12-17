@@ -1,7 +1,7 @@
 //! One registry for discovery, dispatch and activity.
 use std::io::{self, BufRead, Write};
 use serde_json::{Map, Value, json};
-use crate::{compendium, turn::{draft, panel}};
+use crate::{compendium, turn::draft, wire::panel};
 
 pub(crate) const SERVER: &str = "wow_companion";
 pub(crate) use dev::SERVER as DEV_SERVER;

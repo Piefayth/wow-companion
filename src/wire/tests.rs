@@ -1,7 +1,8 @@
-use super::*;
+use super::{CATALOG, COUNT, DEPTH, Fields, KEYS, Message, Msg, PANEL, PANEL_CHUNK,
+    Page, Shape, Slot, UINT, panel, samples};
 use mlua::{Lua, LuaSerdeExt};
 use serde_json::{Value as Json, json};
-use std::{fmt::Write, path::Path};
+use std::{fmt::Write, io, path::Path};
 
 fn record(fields: Fields, tag: Option<&str>) -> String {
     let mut out = "record({".to_string();
@@ -89,7 +90,7 @@ fn catalog() -> String {
         writeln!(out, "\t-- {} ({})\n\tkinds.{} = {{cap={}, carriers={{{}}}, check={}}}",
             k.owner, k.delivery, k.name, k.cap, carriers, record(k.fields, Some(k.name))).unwrap();
     }
-    writeln!(out, "\treturn keys, kinds, slots, {DEPTH}, {}, {}\nend", panel::DATA_DEPTH, crate::stream::PANEL_CHUNK).unwrap();
+    writeln!(out, "\treturn keys, kinds, slots, {DEPTH}, {}, {}\nend", panel::DATA_DEPTH, PANEL_CHUNK).unwrap();
     out
 }
 

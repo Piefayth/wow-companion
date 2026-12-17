@@ -1,5 +1,7 @@
 //! One catalog generates typed producers, the key dictionary and Link's validators.
-use crate::{cells, message::{self, Msg, Value}, turn::panel};
+pub(crate) mod panel;
+
+use crate::{cells, message::{self, Msg, Value}};
 use std::{collections::BTreeSet, io, sync::LazyLock};
 use wow_companion_voice::Slot;
 
@@ -8,6 +10,10 @@ const COUNT: usize = u16::MAX as usize;
 const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
+// FSB2 frame payload and panel record space after the record count, kind,
+// destination, revision, index, part count and byte length.
+pub(crate) const WIRE: usize = 1020;
+pub(crate) const PANEL_CHUNK: usize = WIRE - 5 * size_of::<u8>() - size_of::<u64>() - size_of::<u16>();
 // Approved panel limit, independent of record overhead.
 pub(crate) const PANEL: usize = 5_940;
 pub(crate) const PREVIEW: usize = 16 * 1024;

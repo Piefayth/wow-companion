@@ -10,7 +10,7 @@ use crate::message::Msg;
 pub(super) fn schema() -> Value {
     serde_json::json!({
       "type": "object",
-      "$defs": &*crate::turn::panel::DEFINITIONS,
+      "$defs": &*crate::wire::panel::DEFINITIONS,
       "properties": {
         "panel": { "$ref": "#/$defs/page" },
         "say":   { "type": "string" },
@@ -79,12 +79,12 @@ pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
     let mut built = Vec::new();
     let mut issues = Vec::new();
     if !command["panel"].is_null() {
-        issues.extend(crate::turn::panel::issues(&command["panel"], "panel"));
+        issues.extend(crate::wire::panel::issues(&command["panel"], "panel"));
     }
     for (i, step) in steps.iter().enumerate() {
         match step_inbox(step)? {
             Some(msg) => built.push(msg),
-            None if step["close"] != true => issues.extend(crate::turn::panel::issues(&step["panel"], &format!("steps[{}].panel", i + 1))),
+            None if step["close"] != true => issues.extend(crate::wire::panel::issues(&step["panel"], &format!("steps[{}].panel", i + 1))),
             None => {}
         }
     }
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn a_page_the_game_cannot_show_never_replaces_the_panel() {
-        use crate::turn::{draft::{PanelStore, Source}, panel};
+        use crate::{turn::draft::{PanelStore, Source}, wire::panel};
         use serde_json::{Value, json};
         let dir = &crate::stream::fixtures().0;
         let store = PanelStore::in_dir(dir, "r2");
@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn a_panel_step_serializes_addresses_and_sections() {
         let direct = serde_json::json!({ "kind": "panel", "panel": {"to":"item:8170"} });
-        assert_eq!(crate::turn::panel::body(&direct["panel"], "panel").unwrap().lua(), r#"{ to = "item:8170" }"#);
+        assert_eq!(crate::wire::panel::body(&direct["panel"], "panel").unwrap().lua(), r#"{ to = "item:8170" }"#);
 
         let payload = serde_json::json!({
             "lead": "Rutgar's camp is the nearest.",
@@ -302,7 +302,7 @@ mod tests {
             ]
         });
         let mut page = payload;
-        let errors = crate::turn::panel::body(&page, "steps[1].panel").unwrap_err().join(", ");
+        let errors = crate::wire::panel::body(&page, "steps[1].panel").unwrap_err().join(", ");
         assert!(errors.contains("buttons[1].reply: unrecognized field") && errors.contains("buttons[1].send: unrecognized field"));
         let button = page["sections"][5]["buttons"][0].as_object_mut().unwrap();
         button.remove("reply");
@@ -345,12 +345,12 @@ mod tests {
             }
         });
         let mut page = swap["panel"].clone();
-        let errors = crate::turn::panel::body(&page, "steps[1].panel").unwrap_err().join(", ");
+        let errors = crate::wire::panel::body(&page, "steps[1].panel").unwrap_err().join(", ");
         assert!(errors.contains("sections[2].rows[5].n: required") && errors.contains("sections[4].rows[1].kind"), "{errors}");
         assert!(errors.contains("sections[3].items: expected at least one entry"), "{errors}");
         page["sections"].as_array_mut().unwrap().truncate(2);
         page["sections"][1]["rows"].as_array_mut().unwrap().pop();
-        let lua = crate::turn::panel::body(&page, "panel").unwrap().lua();
+        let lua = crate::wire::panel::body(&page, "panel").unwrap().lua();
         assert!(lua.contains(r#"current = { "equip:3", "item:11973:0:0:0:0:0:-18:0" }"#), "{lua}");
         assert!(lua.contains(r#"items = { "item:252536", "item:19325" }"#), "{lua}");
         assert!(lua.contains(r#"weights = { source = "profile", stats = { { stat = "RESISTANCE0_NAME", weight = 0.1 }"#), "{lua}");

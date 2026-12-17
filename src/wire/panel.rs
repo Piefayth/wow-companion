@@ -262,7 +262,7 @@ pub(crate) fn valid_key(s: &str) -> bool {
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-pub(super) fn parse_widget_data(v: &Value, path: &str) -> Result<serde_json::Map<String, Value>> {
+pub(crate) fn parse_widget_data(v: &Value, path: &str) -> Result<serde_json::Map<String, Value>> {
     let raw = v.as_str().ok_or_else(|| format!("{path}: expected JSON object string"))?;
     let parsed: Value = serde_json::from_str(raw)
         .map_err(|e| format!("{path}: invalid JSON: {e}"))?;

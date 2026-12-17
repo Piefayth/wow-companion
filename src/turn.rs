@@ -1,12 +1,9 @@
-//! Live turn identity, drafts (chat previews and slot panels), panel schema
-//! validation, and queued follow-up pickup. Shared by the agent runner, MCP tools,
-//! hooks, strip requests and CLI commands without pulling in engine execution.
+//! Live turn identity, chat and panel drafts, and queued follow-up pickup.
 
 use std::io;
 
 pub(crate) mod draft;
 pub(crate) mod followups;
-pub(crate) mod panel;
 
 /// Which round of a request a run is and its model ("thinking <model>", "turn <model>"):
 /// tools/journal.py records it with each prediction, so each is scored by who made it.

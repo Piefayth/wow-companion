@@ -8,13 +8,10 @@ use std::io::{self, Write};
 pub const CONVERSATIONS: usize = wow_companion_voice::Slot::COUNT;
 pub const CAPACITY: u16 = 8192;
 const PLAIN: usize = 1024;
-pub const WIRE: usize = 1020;
-use crate::wire::{ACTIVE, CAPTION, DETAIL, LABEL, PREVIEW, STEPS, THOUGHT};
+use crate::wire::{ACTIVE, CAPTION, DETAIL, LABEL, PANEL_CHUNK, PREVIEW, STEPS, THOUGHT, WIRE};
 const HEADER: usize = 22;
 pub const CHUNK: usize = WIRE - 1 - HEADER - 7;
 pub const FRAMES: usize = 6;
-// Count byte, kind and destination, revision, index and count, payload length.
-pub const PANEL_CHUNK: usize = WIRE - 1 - 2 - size_of::<u64>() - 2 - size_of::<u16>();
 const _: () = assert!(crate::wire::PANEL <= FRAMES * PANEL_CHUNK);
 const _: () = assert!(1 + HEADER + 13 + DETAIL + CAPTION + THOUGHT + STEPS * (5 + LABEL) <= WIRE);
 

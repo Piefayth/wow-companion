@@ -17,8 +17,6 @@ use std::{
 pub use wire::Tool;
 pub(crate) use wire::{CONVERSATIONS, Helper, Status, Step, View};
 pub(crate) use crate::wire::{ACTIVE, DETAIL, LABEL, PREVIEW, STEPS, THOUGHT};
-#[cfg(test)]
-pub(crate) use wire::PANEL_CHUNK;
 
 pub(crate) fn conversation(slot: &str) -> Option<u8> {
     wow_companion_voice::Slot::conversation(slot).map(wow_companion_voice::Slot::index)
@@ -115,7 +113,7 @@ impl Cell {
             2 if let Some(i) = self.chunk => {
                 let p = &self.panel;
                 if !batch.push(&wire::panel_record(self.conv, p, i), slots) { return false }
-                if (i+1)*wire::PANEL_CHUNK < p.bytes.len() {
+                if (i+1)*crate::wire::PANEL_CHUNK < p.bytes.len() {
                     self.chunk = Some(i+1);
                 } else if let Some(next) = self.next_panel.take() {
                     self.panel = next;
