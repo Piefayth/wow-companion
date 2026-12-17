@@ -12,7 +12,7 @@ whose house a tool reads unless told another.
     game.DATA        # the player's data, player/: every tool's path to it starts here (from a
                      # worktree, the main checkout's, read only: a write there is refused loudly)
     game.UI_SOURCE   # Blizzard's UI source for this build (docs/wow-ui-source), or None
-    game.companion() # the companion's exe a tool runs (`strip --send` reaches the running one through it)
+    game.companion() # the player's companion a tool runs (`strip --send` reaches the running one through it)
     game.money(31046)     # "3g10s46c": every money value a tool says, its coins named (310 is "3s10c")
     game.copper("3s10c")  # 310: money words read back, the way an agent writes them
 
@@ -80,10 +80,11 @@ UI_SOURCE_MISSING = ("Blizzard's UI source is not cloned: git clone --depth 1 -b
 
 
 def companion():
-    """Use the agent's executable, the checkout's debug build or the packaged executable."""
+    """The executable WOW_COMPANION_EXE names (verify and plant name their test build), else the
+    player's: the main checkout's player build (`wc-dev player`, target/player), or a release's."""
     exe = os.environ.get("WOW_COMPANION_EXE")
     if not exe:
-        folder = os.path.join(_ROOT, "target", "debug") if os.path.exists(os.path.join(_ROOT, ".git")) else _ROOT
+        folder = os.path.join(CHECKOUT, "target", "player") if os.path.exists(os.path.join(_ROOT, ".git")) else _ROOT
         exe = os.path.join(folder, "wow-companion.exe")
     if not os.path.isfile(exe):
         sys.exit(f"Missing companion at {exe}. Set WOW_COMPANION_EXE to the executable to run.")

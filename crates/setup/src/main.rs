@@ -1662,11 +1662,11 @@ fn tools() -> PathBuf {
     home().join("tools")
 }
 
-/// wow-companion.exe in the companion's folder: beside this window's exe in a release,
-/// the checkout's build in development (the two are built in different target folders).
+/// wow-companion.exe in the companion's folder: beside this window's exe in a release, the
+/// checkout's player build in development (`wc-dev player`, target/player).
 fn companion() -> Option<PathBuf> {
     let home = home();
-    [home.join("wow-companion.exe"), home.join("target").join("debug").join("wow-companion.exe")].into_iter().find(|exe| exe.exists())
+    [home.join("wow-companion.exe"), home.join("target").join("player").join("wow-companion.exe")].into_iter().find(|exe| exe.exists())
 }
 
 #[cfg(test)]

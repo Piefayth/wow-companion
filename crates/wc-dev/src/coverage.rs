@@ -687,12 +687,11 @@ fn prepare_lua_env(
     with_probes: bool,
     need_wowsim: bool,
 ) -> Result<LuaEnv> {
-    let mut build = contain::test_cargo(
+    let mut build = contain::cargo(
         &"build --locked --release --manifest-path crates/wc-dev/Cargo.toml --example line_hook"
             .split_whitespace()
             .map(String::from)
             .collect::<Vec<_>>(),
-        None,
     )?;
     ensure!(
         contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
@@ -701,12 +700,11 @@ fn prepare_lua_env(
     let hook = std::path::absolute("crates/wc-dev/target/release/examples/line_hook.dll")?;
     let work_clock = crate::clock::build()?;
     let wowsim = if need_wowsim {
-        let mut sim_build = contain::test_cargo(
+        let mut sim_build = contain::cargo(
             &"build --locked --release --manifest-path crates/wowsim-core/Cargo.toml --bin wowsim"
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>(),
-            None,
         )?;
         ensure!(
             contain::run(&mut sim_build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
@@ -931,12 +929,11 @@ pub fn execute(action: Action) -> Result<bool> {
         .iter()
         .any(|(id, _, _)| suites::COMPANION_BINARY.contains(&id.as_str()));
     if need_companion {
-        let mut build = contain::test_cargo(
+        let mut build = contain::cargo(
             &"build --locked --bin wow-companion"
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>(),
-            None,
         )?;
         ensure!(
             contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),

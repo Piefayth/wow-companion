@@ -39,12 +39,13 @@ webview2-com = "0.39"
 raw-window-handle = "0.6"
 
 # Whisper's backend (crates/voice/Cargo.toml): the CPU unless a build asks for a GPU. The
-# player's companion is built for settings' `engine` by `wc-dev cargo` (contain.rs's plan).
+# player's companion is built for settings' `engine` by `wc-dev player` (contain.rs).
 [features]
 cuda = ["wow-companion-voice/cuda"]
 vulkan = ["wow-companion-voice/vulkan"]
 
-# Every test build of this workspace (wc-dev's contain.rs): its own folder, target/tests, so
-# a test never writes the player's companion in target/debug or flips its features.
-[profile.tests]
+# The player's companion (`wc-dev player` alone builds it, for settings' `engine`): its own
+# folder, target/player, which every consumer of the player's companion reads and nothing else
+# writes. target/debug is a development and test folder.
+[profile.player]
 inherits = "dev"

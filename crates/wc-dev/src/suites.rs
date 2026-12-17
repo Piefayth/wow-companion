@@ -102,10 +102,11 @@ pub const WOWSIM: Prebuilt = Prebuilt {
     var: "WC_WOWSIM_EXE",
     path: "crates/wowsim-core/target/release/wowsim.exe",
 };
-/// The companion a test runs, built in the tests profile (never the player's).
+/// The companion a test runs: the checkout's development build (verify's BINARY), never the
+/// player's (`contain::PLAYER_PROFILE`).
 pub const COMPANION: Prebuilt = Prebuilt {
     var: "WOW_COMPANION_EXE",
-    path: crate::contain::TEST_COMPANION,
+    path: "target/debug/wow-companion.exe",
 };
 /// Every artifact a harness takes from a variable, with its path from the checkout root; the
 /// clock library's is clock.rs's.

@@ -139,10 +139,11 @@ Build only in a developer checkout. Read the guarded Cargo command in the checko
 `CLAUDE.md` before building. Use `wc-dev cargo` (`crates/wc-dev/target/release/wc-dev.exe`)
 for every invocation. Never invoke Cargo directly. If `wc-dev` is missing, build it with
 `./crates/wc-dev/bootstrap.ps1` or skip builds and report that limitation.
-In worktrees append `test`. In the main checkout append
-`build` or, for an authorized install from a clean commit, `run -- install <AddOns>`.
+In worktrees append `test`. In the main checkout, `wc-dev player` builds the player's companion
+(`target/player/wow-companion.exe`, for this PC's speech backend); for an authorized install from a
+clean commit, then run `target/player/wow-companion.exe install <AddOns>`.
 Reload the UI, or restart the game for new folders. To switch the running companion to the
-new build, run `target/debug/wow-companion.exe restart`. It moves within seconds, even
+new build, run `target/player/wow-companion.exe restart`. It moves within seconds, even
 while you work: you keep running, the new copy delivers your answer, and the
 conversation carries over. A player's own PC-side program goes in `player/extensions/<name>/main.py`: the watcher
 starts each with `pythonw` beside the companion and restarts it if it exits; it must exit

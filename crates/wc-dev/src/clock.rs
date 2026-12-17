@@ -23,7 +23,7 @@ pub fn library() -> Result<PathBuf> {
 /// Build the library and give its path.
 pub fn build() -> Result<PathBuf> {
     let args: Vec<String> = BUILD.split_whitespace().skip(1).map(String::from).collect();
-    let stats = contain::run(&mut contain::test_cargo(&args, None)?, contain::DEFAULT_TIMEOUT)?;
+    let stats = contain::run(&mut contain::cargo(&args)?, contain::DEFAULT_TIMEOUT)?;
     ensure!(stats.exit_code == Some(0), "work_clock build failed");
     library()
 }

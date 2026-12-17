@@ -360,7 +360,7 @@ fn cached(path: &Path) -> Option<Pass> {
 
 fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result<Command> {
     if let Some(args) = name.strip_prefix("cargo ") {
-        return contain::test_cargo(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), Some(env));
+        return contain::cargo_with_env(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), env);
     }
     let mut cmd = if name == LINT {
         let mut cmd = Command::new("crates/wc-dev/target/release/wc-dev.exe");
