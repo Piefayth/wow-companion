@@ -102,8 +102,11 @@ def extract(tree):
 
 
 def reference(name, commit, measure, files, fixture=None):
-    """Only a freshly resolved tree and the current measurement inputs select a base."""
     tree = git("rev-parse", commit + ":addon")
+    # Coverage substitutes checkout-specific bytecode on both sides.
+    if "WC_COVERAGE" in os.environ:
+        with extract(tree) as addon:
+            return measure(addon)
     key = hashlib.sha256(json.dumps([name, tree, INSTR_PER_MS, fixture], sort_keys=True).encode())
     for path in sorted({Path(__file__), *files}):
         key.update(path.as_posix().encode() + b"\0")
@@ -126,11 +129,16 @@ def reference(name, commit, measure, files, fixture=None):
 
 
 def lupa_inputs():
-    from lupa import lua51
-
     yield Path(_clock_module())
-    yield Path(lua51.__file__)
     yield Path(sys.executable)
+    if os.name == "nt":
+        import _winapi
+        yield Path(_winapi.GetModuleFileName(sys.dllhandle))
+    # Head has already run, including lazy imports of Lupa and fixture helpers.
+    for module in tuple(sys.modules.values()):
+        path = getattr(module, "__file__", None)
+        if path and Path(path).is_file():
+            yield Path(path)
     yield ROOT / "docs/api-1.60.1-signatures.txt"
     yield from (ROOT / "crates/wowsim-core/src").rglob("*.lua")
     yield from (ROOT / "src").rglob("*.lua")

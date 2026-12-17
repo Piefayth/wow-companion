@@ -52,14 +52,24 @@ def base_cache():
         with (patch.object(work_budget, "CACHE", root),
               patch.object(work_budget, "extract", return_value=nullcontext(root)),
               patch.dict(os.environ, WC_WORK_BASE="", WC_WORK_BASE_COMMIT="HEAD")):
+            os.environ.pop("WC_COVERAGE", None)
+            with patch.dict(os.environ, WC_COVERAGE=str(root)):
+                compare()
+                assert not list(root.glob("*.json"))
+            calls.clear()
             compare()
             compare()
             assert calls == [head, root, head]
+            calls.clear()
+            with patch.dict(os.environ, WC_COVERAGE=str(root)):
+                compare()
+            assert calls == [head, root]
+            calls.clear()
             stamp = fixture.stat()
             fixture.write_bytes(b"b")
             os.utime(fixture, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
             compare()
-            assert calls == [head, root, head, head, root]
+            assert calls == [head, root]
             for entry in root.glob("*.json"):
                 entry.write_bytes(entry.read_bytes().replace(b'"steps": 1', b'"steps": 2'))
             try:
@@ -72,6 +82,13 @@ def base_cache():
 
 def main():
     exact_clock()
+    from lupa import lua51
+    runtime = set(work_budget.lupa_inputs())
+    assert {Path(lua51.__file__), Path(tempfile.__file__)} <= runtime
+    if os.name == "nt":
+        import _winapi
+        import sys
+        assert Path(_winapi.GetModuleFileName(sys.dllhandle)) in runtime
     base_cache()
     lua = luagame.ui()
     lua.execute("""
