@@ -1067,13 +1067,10 @@ function UI.bindPage(p)
 		local ent = nav:Top()
 		local wasActive = UI.wait:Active()
 		local _, hasWork = updateWait(ent, false)
+		-- work done: the page drawn with it, which enqueues what its map asks next (draw's
+		-- updateWait) before the wait can end
 		if wasActive and not hasWork then
-			if UI.model and UI.model.waiting then
-				UI.listDirty = true
-			else
-				updateWait(ent, true)
-				header(ent)
-			end
+			UI.listDirty = true
 		elseif not wasActive and hasWork then
 			header(ent)
 		end
