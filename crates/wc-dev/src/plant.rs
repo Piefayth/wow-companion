@@ -8,8 +8,9 @@
 //!
 //! The source is a Git snapshot taken at the start: every working file Git does not ignore,
 //! tracked or not, added byte for byte (no line-ending conversion, no attributes) into a
-//! temporary index begun from the last plant's (`source.index`), so another process editing the
-//! checkout meanwhile changes nothing the plant runs on. `target/plant/source` holds that
+//! temporary index begun from the last plant's (`source.index`), its blobs in the plant's own
+//! object folder (`objects`, pruned to that index's), so another process editing the checkout
+//! meanwhile changes nothing the plant runs on, and the repository gains no object. `target/plant/source` holds that
 //! snapshot's files (written by `git checkout-index` the same way, each checked against its
 //! blob) and copies of the checkout's Cargo artifacts no patch touches, as they were when the
 //! plant began: one built again meanwhile stops the plant. The overlay for a set of patches,
@@ -107,6 +108,48 @@ struct Snapshot {
     index: PathBuf,
     blobs: BTreeMap<String, String>,
     bare: String,
+    store: Store,
+}
+
+/// Where a snapshot's objects go: the plant's own folder (`target/plant/objects`), reading the
+/// repository's (alternates). The checkout's bytes are blobs the repository never holds (its
+/// text is stored with LF), and none of them may pile up there unreachable.
+#[derive(Clone)]
+struct Store {
+    objects: PathBuf,
+    repository: PathBuf,
+}
+
+impl Store {
+    fn new(root: &Path, base: &Path) -> Result<Self> {
+        let common = PathBuf::from(source::git_at(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim());
+        Ok(Self { objects: base.join("objects"), repository: common.join("objects") })
+    }
+
+    /// Keep only the blobs `index` holds (the last snapshot's, which the next one begins
+    /// from); the rest are earlier versions of the checkout's files.
+    fn prune(&self, root: &Path, index: &Path) -> Result<()> {
+        if !index.exists() || !self.objects.is_dir() {
+            return Ok(());
+        }
+        let listing = git_with_index(root, index, self, &["ls-files", "-s", "-z"], None)?;
+        let kept: BTreeSet<String> = listing
+            .split(|b| *b == 0)
+            .filter_map(|e| String::from_utf8_lossy(e).split(' ').nth(1).map(String::from))
+            .collect();
+        for folder in fs::read_dir(&self.objects)? {
+            let folder = folder?.path();
+            let Some(prefix) = folder.file_name().and_then(|n| n.to_str()).filter(|n| n.len() == 2).map(String::from) else { continue };
+            for object in fs::read_dir(&folder)? {
+                let object = object?.path();
+                let name = object.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                if !kept.contains(&format!("{prefix}{name}")) {
+                    remove(&self.objects, &format!("{prefix}/{name}"))?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Times for successive writes of patched paths, each a second or more past the last.
@@ -179,13 +222,15 @@ pub fn run(plant: Plant) -> Result<bool> {
 
     let start = Instant::now();
     let kept = base.join("source.index");
-    let before = snapshot(&root, &base.join("before.index"), &kept)?;
+    let store = Store::new(&root, &base)?;
+    store.prune(&root, &kept)?;
+    let before = snapshot(&root, &base.join("before.index"), &kept, &store)?;
     fs::copy(&before.index, &kept)?;
     let refs = repository(&root)?;
     let outcome = planted(&plant, &faults, &root, &base, key, before);
     // The checkout and the repository are compared whatever happened in between.
-    let after = snapshot(&root, &base.join("after.index"), &base.join("before.index"))?;
-    let changed = source::git_at(&root, &["diff-tree", "-r", "--name-only", &outcome.0, &after.tree])?;
+    let after = snapshot(&root, &base.join("after.index"), &base.join("before.index"), &store)?;
+    let changed = String::from_utf8(raw(&root, &after, &["diff-tree", "-r", "--name-only", &outcome.0, &after.tree], None)?)?;
     if !changed.trim().is_empty() {
         println!(
             "plant: the checkout changed during the plant (by another process, or a test that wrote it by its own path; the plant ran on the snapshot taken at the start):\n  {}",
@@ -507,11 +552,14 @@ fn teed(mut cmd: Command, timeout: u32) -> Result<(Option<i32>, String)> {
     Ok((stats?.exit_code, output))
 }
 
-fn git_with_index(root: &Path, index: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
+fn git_with_index(root: &Path, index: &Path, store: &Store, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
+    fs::create_dir_all(&store.objects)?;
     let mut child = Command::new("git")
         .args(args)
         .current_dir(root)
         .env("GIT_INDEX_FILE", index)
+        .env("GIT_OBJECT_DIRECTORY", &store.objects)
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &store.repository)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -540,13 +588,13 @@ fn stamp(path: &Path) -> Result<String> {
 fn raw(root: &Path, snapshot: &Snapshot, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
     let attr = format!("--attr-source={}", snapshot.bare);
     let all: Vec<&str> = [attr.as_str(), "-c", "core.autocrlf=false"].into_iter().chain(args.iter().copied()).collect();
-    git_with_index(root, &snapshot.index, &all, input)
+    git_with_index(root, &snapshot.index, &snapshot.store, &all, input)
 }
 
 /// The checkout's source now, byte for byte: every working file Git does not ignore, added
 /// without conversion into a temporary index begun from `seed` (an index of the same kind, so
 /// `git add` hashes again only files whose stat data changed; none, a fresh one).
-fn snapshot(root: &Path, index: &Path, seed: &Path) -> Result<Snapshot> {
+fn snapshot(root: &Path, index: &Path, seed: &Path, store: &Store) -> Result<Snapshot> {
     match fs::copy(seed, index) {
         Err(e) if e.kind() == ErrorKind::NotFound => {
             if let Err(e) = fs::remove_file(index) {
@@ -557,8 +605,8 @@ fn snapshot(root: &Path, index: &Path, seed: &Path) -> Result<Snapshot> {
             other?;
         }
     }
-    let bare = String::from_utf8(git_with_index(root, index, &["mktree"], Some(b""))?)?.trim().to_owned();
-    let mut snapshot = Snapshot { tree: String::new(), index: index.to_owned(), blobs: BTreeMap::new(), bare };
+    let bare = String::from_utf8(git_with_index(root, index, store, &["mktree"], Some(b""))?)?.trim().to_owned();
+    let mut snapshot = Snapshot { tree: String::new(), index: index.to_owned(), blobs: BTreeMap::new(), bare, store: store.clone() };
     raw(root, &snapshot, &["add", "-A"], None)?;
     snapshot.tree = String::from_utf8(raw(root, &snapshot, &["write-tree"], None)?)?.trim().to_owned();
     let listing = raw(root, &snapshot, &["ls-files", "-s", "-z"], None)?;
