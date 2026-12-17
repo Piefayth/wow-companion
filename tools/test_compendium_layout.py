@@ -44,6 +44,7 @@ flayer = assert(store.entry("npc",11737))
 local habitat = { spots = { { x = 100, y = 100, r = 0 } }, areas = {} }
 c.Facts().rev["11737:1451"] = {n=1}
 store.places["11737:1451"] = habitat
+store.answers["place:npc:11737:1451"] = { facts = c.Facts(), rev = 1, value = habitat }
 local function showsHabitat(subject)
     return subject.e==flayer and subject.map==1451 and subject.placed.source=="range"
         and subject.placed.spots[1]==habitat.spots[1]

@@ -46,15 +46,20 @@ end
 -- the nav capability's world frame (the builtin's), nil without it
 local function worldNav() return WC.Has("nav", "world") and WC.Use("nav") or nil end
 
-local function candidates(e, service, requested, zone, owner)
+local function candidates(e, service, requested, zone, owner, nav, here, brief)
 	local out = {spots={}, instances={},pending=not C.Ready() or nil}
-	local nav = worldNav()
-	local here = nav and hereOf(nav)
-	for _,row in ipairs(Store.locations(e,requested,owner,zone)) do
+	if nav == nil then
+		nav = worldNav()
+		here = nav and hereOf(nav)
+	end
+	local locs, b = Store.locations(e,requested,owner,zone)
+	for _,row in ipairs(locs) do
 		local map,p = row.map,row.placed
-		local name = Fmt.zoneName(map)
-		if e.personal and e.personal.maps[map] then out.personal = out.personal or name end
-		if Store.recorded(e,map) then out.recorded = out.recorded or name end
+		local name = (p or not brief) and Fmt.zoneName(map) or nil
+		if not brief then
+			if not out.personal and e.personal and e.personal.maps[map] then out.personal = name end
+			if not out.recorded and Store.recorded(e,map) then out.recorded = name end
+		end
 		if row.pending then
 			out.incomplete = true
 			if not out.spots[1] then out.pending = true end
@@ -79,10 +84,11 @@ local function candidates(e, service, requested, zone, owner)
 			end
 		end
 	end
-	local b = C.Claims.Baseline(e)
-	for _,area in ipairs(b and b.instances or {}) do
-		out.instances[#out.instances+1] = {locationKind="instance", area=area,
-			name=Fmt.instanceName(area), source="baseline_unverified"}
+	if not brief and b and b.instances then
+		for _,area in ipairs(b.instances) do
+			out.instances[#out.instances+1] = {locationKind="instance", area=area,
+				name=Fmt.instanceName(area), source="baseline_unverified"}
+		end
 	end
 	if out.pending or out.incomplete then Store.wake() end
 	out.locationKind = out.pending and "pending" or out.spots[1] and out.spots[1].locationKind
@@ -144,11 +150,6 @@ WC.Provide("itemSource", "Compendium", itemSource, { rank = 10 })
 local NEED = { auction = "auction", bank = "bank", mailbox = "mailbox", flight = "flight", innkeeper = "inn",
 	stable = "stable", repair = "repair", class = "class" }
 local LIST = { vendor = "vendor", trainer = "trainer" }
-local function answers(e, kind, line)
-	if NEED[kind] then return FX.answers(e, FX.pick(NEED[kind])) == "yes" end
-	if not LIST[kind] or not B.Holds(e, LIST[kind]) then return false end
-	return line == nil or kind == "trainer" and FX.professionsOf(e)[line] ~= nil
-end
 
 -- a thing's words for find: its name, title, roles and zones
 local function rolesOf(e)
@@ -212,18 +213,30 @@ WC.Provide("nav", "Compendium", {
 	nearest = function(kind, line)
 		local list, pending = {}, not Store.mapsReady()
 		if pending then Store.wake(); return nil,list,true end
-		local function consider(e)
-			if not answers(e,kind,line) then return end
-			local result = candidates(e,NEED[kind] or kind)
-			pending = pending or result.pending or result.incomplete
-			for _,s in ipairs(result.spots) do
-				if s.locationKind=="spot" and (not s.surfaces or next(s.surfaces)) then
-					s.name = nameOf(e)
-					list[#list+1] = s
+		local service = NEED[kind] or kind
+		local pick = NEED[kind] and FX.pick(NEED[kind])
+		local listKind = not pick and LIST[kind]
+		local nav = worldNav()
+		local here = nav and hereOf(nav)
+		local navArg = nav or false
+		local gen = listKind and line ~= nil and C.Claims.Generation()
+		for _,e in ipairs(Store.services(service)) do
+			local ok
+			if pick then ok = FX.answers(e,pick) == "yes"
+			elseif listKind then
+				ok = B.Holds(e,listKind) and (line == nil or kind == "trainer" and FX.professionsOf(e,gen)[line] ~= nil)
+			end
+			if ok then
+				local result = candidates(e,service,nil,nil,nil,navArg,here,true)
+				pending = pending or result.pending or result.incomplete
+				for _,s in ipairs(result.spots) do
+					if s.locationKind=="spot" and (not s.surfaces or next(s.surfaces)) then
+						s.name = nameOf(e)
+						list[#list+1] = s
+					end
 				end
 			end
 		end
-		for _,e in ipairs(Store.services(NEED[kind] or kind)) do consider(e) end
 		table.sort(list,function(a,b)
 			if a.yards ~= b.yards then return (a.yards or math.huge) < (b.yards or math.huge) end
 			if a.map ~= b.map then return a.map < b.map end

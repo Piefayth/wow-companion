@@ -949,12 +949,35 @@ function FX.lessonLines(e)
 	end
 	return out
 end
-function FX.professionsOf(e)
-	if FX.trainerKind(e) ~= TRAINER.profession then return {} end
+local EMPTY_PROF = {}
+local profCache, profGen
+function FX.professionsOf(e, gen)
+	if FX.trainerKind(e) ~= TRAINER.profession then return EMPTY_PROF end
+	gen = gen or C.Claims.Generation()
+	if profGen ~= gen then profGen, profCache = gen, {} end
+	local theirs
+	if e.npc then
+		theirs = profCache[e.npc]
+		if theirs == nil then
+			local t = C.Claims.Trainer(e.npc)
+			if t and t.rows and t.rows[1] then
+				theirs = {}
+				for _, w in ipairs(t.rows) do
+					if w.skill and not theirs[w.skill] then theirs[w.skill] = "theirs" end
+				end
+				if not next(theirs) then theirs = EMPTY_PROF end
+			else
+				theirs = EMPTY_PROF
+			end
+			profCache[e.npc] = theirs
+		end
+	else
+		theirs = EMPTY_PROF
+	end
+	if not e.trainer then return theirs end
 	local out = FX.lessonLines(e)
-	local t = e.npc and C.Claims.Trainer(e.npc)
-	for _, w in ipairs(t and t.rows or {}) do
-		if w.skill and not out[w.skill] then out[w.skill] = "theirs" end
+	for skill in pairs(theirs) do
+		if not out[skill] then out[skill] = "theirs" end
 	end
 	return out
 end

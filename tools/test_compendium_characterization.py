@@ -1445,15 +1445,19 @@ def run_real_packs_suite(addon_root: Path) -> tuple[dict[str, Any], dict[str, in
                 pages = pg(),
             }
         end
+        local gcDiffs = {}
         local function sameValue(a, b, path)
-            assert(type(a) == type(b), (path or "$") .. ": type " .. type(a) .. " ~= " .. type(b))
+            if type(a) ~= type(b) then
+                gcDiffs[#gcDiffs + 1] = (path or "$") .. ": type " .. type(a) .. " ~= " .. type(b)
+                return
+            end
             if type(a) ~= "table" then
-                assert(a == b, (path or "$") .. ": " .. tostring(a) .. " ~= " .. tostring(b))
+                if a ~= b then gcDiffs[#gcDiffs + 1] = (path or "$") .. ": " .. tostring(a) .. " ~= " .. tostring(b) end
                 return
             end
             for k, v in pairs(a) do sameValue(v, b[k], (path or "$") .. "." .. tostring(k)) end
             for k, v in pairs(b) do
-                if a[k] == nil then error((path or "$") .. "." .. tostring(k) .. ": extra key after GC") end
+                if a[k] == nil then gcDiffs[#gcDiffs + 1] = (path or "$") .. "." .. tostring(k) .. ": extra key after GC" end
             end
         end
         runAgentQueries(true)
@@ -1462,7 +1466,9 @@ def run_real_packs_suite(addon_root: Path) -> tuple[dict[str, Any], dict[str, in
         collectgarbage("collect")
         local withGC = runAgentQueries(false)
         sameValue(withoutGC, withGC, "agent_queries_gc")
-        WC.Kept("Core/Pages").providers.compendium.close(pageOwner)
+        GC_DIFFS = gcDiffs
+        local close = WC.Kept("Core/Pages").providers.compendium.close
+        if close then close(pageOwner) end
         uiReader.close()
         PACKS_RESULT.agent_tools.nav_find = withoutGC.nav_find
         PACKS_RESULT.agent_tools.live_place = withoutGC.live_place
@@ -1497,7 +1503,11 @@ def run_real_packs_suite(addon_root: Path) -> tuple[dict[str, Any], dict[str, in
         end
     """)
 
-    return _round_floats(plain(lua.globals().PACKS_RESULT)), {k: int(v) for k, v in lua.globals().NEAREST_WORK.items()}
+    return (
+        _round_floats(plain(lua.globals().PACKS_RESULT)),
+        {k: int(v) for k, v in lua.globals().NEAREST_WORK.items()},
+        list(plain(lua.globals().GC_DIFFS) or []),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1825,8 +1835,9 @@ def main() -> None:
     t0 = time.perf_counter()
     fixture = run_fixture_suite()
     t1 = time.perf_counter()
-    packs, _ = work_budget.compare_to_base(
+    packs, _, gc_diffs = work_budget.compare_to_base(
         "compendium_nearest", run_real_packs_suite, lambda result: result[1], fixture=work_fixture())
+    assert not gc_diffs, "Agent queries diverged after GC:\n" + "\n".join(gc_diffs[:20])
     t2 = time.perf_counter()
 
     actual = {

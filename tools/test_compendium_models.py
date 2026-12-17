@@ -392,7 +392,9 @@ def fast_tab_caches():
         end
         S.onRecord({ kind = "unit", npc = 12345, map = MAP, x = 500, y = 500 }, 10, "me")
         local eNpc = assert(S.entry("npc", 12345))
-        S.places["12345:" .. MAP] = { spots = { { x = 500, y = 500, r = 0 } }, areas = {} }
+        local place12345 = { spots = { { x = 500, y = 500, r = 0 } }, areas = {} }
+        S.places["12345:" .. MAP] = place12345
+        S.answers["place:npc:12345:" .. MAP] = { facts = C.Facts(), rev = C.Places.EvidenceRev(C.Facts(), 12345, MAP), value = place12345 }
         local r1 = S.localRow(eNpc, MAP, 500, 500)
         assert(r1.name == "Creature 12345", r1.name)
         npcName = "Bramwell"
@@ -540,7 +542,9 @@ def fast_tab_keys():
         S.onRecord({ kind = "vendor", npc = 66002, map = MAP, x = 100, y = 100, rows = { { item = 159, price = 5 } } }, 20, "charA")
         local ePhase = assert(S.entry("npc", 66002))
         C.Facts().rev["66002:" .. MAP] = { n = 1 }
-        S.places["66002:" .. MAP] = { spots = { { x = 100, y = 100, r = 0 }, { x = 400, y = 400, r = 0 } }, areas = {} }
+        local place66002 = { spots = { { x = 100, y = 100, r = 0 }, { x = 400, y = 400, r = 0 } }, areas = {} }
+        S.places["66002:" .. MAP] = place66002
+        S.answers["place:npc:66002:" .. MAP] = { facts = C.Facts(), rev = 1, value = place66002 }
         -- Interactions on two different phases (1001 at 100,100; 1002 at 400,400)
         C.Facts().interactions[66002] = {
             { map = MAP, service = "merchant", art = 1001, source = "direct_window",
@@ -564,7 +568,9 @@ def fast_tab_keys():
         S.onRecord({ kind = "vendor", npc = 66003, map = MAP, x = 100, y = 100, rows = { { item = 159, price = 5 } } }, 30, "charA")
         local eCorr = assert(S.entry("npc", 66003))
         C.Facts().rev["66003:" .. MAP] = { n = 1 }
-        S.places["66003:" .. MAP] = { spots = { { x = 100, y = 100, r = 0 }, { x = 400, y = 400, r = 0 } }, areas = {} }
+        local place66003 = { spots = { { x = 100, y = 100, r = 0 }, { x = 400, y = 400, r = 0 } }, areas = {} }
+        S.places["66003:" .. MAP] = place66003
+        S.answers["place:npc:66003:" .. MAP] = { facts = C.Facts(), rev = 1, value = place66003 }
         local facts = C.Facts()
         facts.interactions[66003] = {
             { map = MAP, service = "merchant", art = 1002, x = 400, y = 400, enterX = 400, enterY = 400,
@@ -617,7 +623,9 @@ def fast_tab_partial_and_nil_map():
         -- Seed one narrow-map vendor so Home and Services have a measured candidate.
         S.onRecord({ kind = "vendor", npc = 67001, map = MAP, x = 100, y = 100, rows = { { item = 159, price = 5 } } }, 10, "me")
         C.Facts().rev["67001:" .. MAP] = { n = 1 }
-        S.places["67001:" .. MAP] = { spots = { { x = 100, y = 100, r = 0 } }, areas = {} }
+        local place67001 = { spots = { { x = 100, y = 100, r = 0 } }, areas = {} }
+        S.places["67001:" .. MAP] = place67001
+        S.answers["place:npc:67001:" .. MAP] = { facts = C.Facts(), rev = 1, value = place67001 }
 
         local function byKey(items, key)
             for _, it in ipairs(items) do if it.key == key then return it end end
@@ -784,7 +792,12 @@ def unified_page_wait():
         assert(w1 == placesWords and d1 == 0 and t1 == 1000 and m1, tostring(w1))
 
         -- 3. First place solves -> progress strictly increases.
-        S.places[keys[1]] = { spots = { { x = 10, y = 10, r = 0 } }, areas = {} }
+        local function publishPlace(k, x)
+            local v = { spots = { { x = x, y = 10, r = 0 } }, areas = {} }
+            S.places[k] = v
+            S.answers["place:npc:" .. k] = { facts = C.Facts(), rev = 0, value = v }
+        end
+        publishPlace(keys[1], 10)
         local w2, d2 = sample()
         assert(w2 == placesWords and d2 > d1, ("expected increase after solve 1: %d -> %d"):format(d1, d2))
 
@@ -795,7 +808,7 @@ def unified_page_wait():
             ("flipped back during interleaving model: %s (%d)"):format(tostring(w3), d3))
 
         -- 5. Place 2 solves while model is running -> progress still strictly increases.
-        S.places[keys[2]] = { spots = { { x = 20, y = 20, r = 0 } }, areas = {} }
+        publishPlace(keys[2], 20)
         local w4, d4 = sample()
         assert(w4 == placesWords and d4 > d3, ("expected increase during model: %d -> %d"):format(d3, d4))
 
@@ -808,7 +821,7 @@ def unified_page_wait():
         -- 7. Places 3..5 solve one by one; final model rebuild starts after place 5 solves.
         local prev = d5
         for i = 3, 5 do
-            S.places[keys[i]] = { spots = { { x = i * 10, y = 10, r = 0 } }, areas = {} }
+            publishPlace(keys[i], i * 10)
             if i == 5 then startModel() end
             local wi, di = sample()
             assert(wi == placesWords and di > prev,
@@ -852,7 +865,7 @@ def unified_page_wait():
         local pw0, pd0 = claimsReader.state()
         assert(pw0 == placesWords and pd0 >= cd2 and pd0 < 1000,
             ("claims -> places jump failed: %s %d vs %d"):format(tostring(pw0), pd0, cd2))
-        S.places["71099:" .. MAP] = { spots = { { x = 10, y = 10, r = 0 } }, areas = {} }
+        publishPlace("71099:" .. MAP, 10)
         assert(claimsReader.state() == nil)
         reader.close()
         claimsReader.close()

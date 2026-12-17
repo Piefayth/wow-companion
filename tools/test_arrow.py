@@ -170,6 +170,7 @@ def load_guide(lua):
     ui = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Compendium")
     lua.execute("""
         WowCompanionCompendium = {}
+        local facts = {rev={["3331:1454"]={n=1}}}
         HarvestChecklist = {
             Map = function() return { w=1000,h=1000 } end,
             Sources = {},
@@ -178,7 +179,7 @@ def load_guide(lua):
                 return 1,Maps[map].north0,Maps[map].west0
             end },
             LoadLog={}, BookIndex={install=function() end, subscribe=function() end}, Fused={Header=function() end},
-            Facts=function() return {rev={["3331:1454"]={n=1}}} end,
+            Facts=function() return facts end,
             BookFormat = { player=function()
                 return 1454, Maps[1454].west0-Player.west, Maps[1454].north0-Player.north
             end },
@@ -198,6 +199,7 @@ def load_guide(lua):
         local s=HarvestChecklist.BookStore
         GUIDE_SITE={spots={{x=454,y=556,direct=true}},areas={}}
         s.places["3331:1454"]=GUIDE_SITE
+        s.answers["place:npc:3331:1454"]={facts=HarvestChecklist.Facts(),rev=1,value=GUIDE_SITE}
         s.surfaces=function() return SURFACES end
         s.visits=function() end
     """)
