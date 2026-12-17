@@ -255,7 +255,7 @@ fn normalize_rel(path: &Path) -> String {
 }
 
 /// Resolve the transitive Cargo `path` dependency roots for `manifest` (e.g. `Cargo.toml`
-/// -> `{"", "crates/pad", "crates/voice", "crates/settings"}`). Skips `[dev-dependencies]`.
+/// returns the repo root plus `crates/pad`, `crates/voice`, and `crates/settings`). Skips `[dev-dependencies]`.
 pub fn crate_roots(manifest: &Path) -> Result<Set> {
     let mut out = Set::new();
     let mut queue = vec![manifest.to_path_buf()];
