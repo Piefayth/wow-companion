@@ -12,7 +12,7 @@ whose house a tool reads unless told another.
     game.DATA        # the player's data, player/: every tool's path to it starts here (from a
                      # worktree, the main checkout's, read only: a write there is refused loudly)
     game.UI_SOURCE   # Blizzard's UI source for this build (docs/wow-ui-source), or None
-    game.companion() # the companion's exe a tool runs (`strip --send` reaches the running one through it)
+    game.companion() # the player's companion a tool runs (`strip --send` reaches the running one through it)
     game.money(31046)     # "3g10s46c": every money value a tool says, its coins named (310 is "3s10c")
     game.copper("3s10c")  # 310: money words read back, the way an agent writes them
 
@@ -50,7 +50,8 @@ SETTINGS = os.path.join(HOME, "settings.toml")
 
 def _checkout(root):
     """The repository's main checkout: root itself, or, for a git worktree (an agent's, whose .git is
-    a file naming its git folder), the checkout it was made from."""
+    a file naming its git folder), the checkout it was made from; for a repository borrowing
+    another's objects (wc-dev plant's overlay: objects/info/alternates), that one's checkout."""
     dotgit = os.path.join(root, ".git")
     if not os.path.isfile(dotgit):
         return root
@@ -59,8 +60,11 @@ def _checkout(root):
         return root
     gitdir = os.path.normpath(os.path.join(root, text[len("gitdir:"):].strip()))
     common = os.path.join(gitdir, "commondir")
+    alternates = os.path.join(gitdir, "objects", "info", "alternates")
     if os.path.isfile(common):
         gitdir = os.path.normpath(os.path.join(gitdir, open(common, encoding="utf-8").read().strip()))
+    elif os.path.isfile(alternates):
+        gitdir = os.path.dirname(os.path.normpath(open(alternates, encoding="utf-8").readline().strip()))
     return os.path.dirname(gitdir)
 
 
@@ -76,10 +80,11 @@ UI_SOURCE_MISSING = ("Blizzard's UI source is not cloned: git clone --depth 1 -b
 
 
 def companion():
-    """Use the agent's executable, the checkout's debug build or the packaged executable."""
+    """The executable WOW_COMPANION_EXE names (verify and plant name their test build), else the
+    player's: the main checkout's player build (`wc-dev companion`, target/companion), or a release's."""
     exe = os.environ.get("WOW_COMPANION_EXE")
     if not exe:
-        folder = os.path.join(_ROOT, "target", "debug") if os.path.exists(os.path.join(_ROOT, ".git")) else _ROOT
+        folder = os.path.join(CHECKOUT, "target", "companion") if os.path.exists(os.path.join(_ROOT, ".git")) else _ROOT
         exe = os.path.join(folder, "wow-companion.exe")
     if not os.path.isfile(exe):
         sys.exit(f"Missing companion at {exe}. Set WOW_COMPANION_EXE to the executable to run.")

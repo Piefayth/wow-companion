@@ -5,10 +5,10 @@ use crate::{
     queue,
 };
 use anyhow::{Context, Result, ensure};
+use wow_companion_settings::{Engine, Settings};
 use std::{
     collections::BTreeMap,
     ffi::{OsString, c_void},
-    fs,
     mem::size_of,
     os::windows::{
         io::{AsRawHandle, RawHandle},
@@ -134,25 +134,96 @@ pub(crate) fn timeout_millis(timeout: u32) -> u32 {
     timeout.saturating_mul(1000).min(u32::MAX - 1)
 }
 
-pub fn cargo(args: &[String]) -> Command {
-    let mut cmd = Command::new("cargo");
-    cmd.args(args);
-    apply_compile_cache(&mut cmd, |k| std::env::var_os(k));
-    cmd
+/// The player's companion's Cargo profile (root Cargo.toml): its own folder, `target/companion`,
+/// which only `wc-dev companion` builds, for this PC's speech backend. Every other build (any
+/// subcommand, alias or profile) lands elsewhere, so none can replace or flip it.
+pub const COMPANION_PROFILE: &str = "companion";
+
+/// Arguments for `wc-dev cargo`, verify's and coverage's Cargo runs: a test run goes on past a
+/// failing target, so one run lists every failure; the player's profile is refused (it is
+/// `wc-dev companion`'s alone).
+fn plan(args: &[String]) -> Result<Vec<String>> {
+    let Some((sub, rest)) = args.split_first() else { return Ok(args.to_vec()) };
+    let options = &rest[..rest.iter().position(|a| a == "--").unwrap_or(rest.len())];
+    let profile = options
+        .iter()
+        .enumerate()
+        .find_map(|(i, a)| match a.strip_prefix("--profile=") {
+            Some(value) => Some(value),
+            None => (a == "--profile").then(|| options.get(i + 1).map(String::as_str)).flatten(),
+        });
+    ensure!(
+        profile != Some(COMPANION_PROFILE),
+        "the {COMPANION_PROFILE} profile is the player's companion: `wc-dev companion` builds it, for this PC's speech backend"
+    );
+    let mut all = vec![sub.clone()];
+    if sub == "test" && !options.iter().any(|a| a == "--no-fail-fast") {
+        all.push("--no-fail-fast".to_owned());
+    }
+    all.extend(rest.iter().cloned());
+    Ok(all)
 }
 
-pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Command {
+/// `wc-dev companion [cargo build options]`: the player's companion, `target/companion/wow-companion.exe`,
+/// built for this PC's speech backend (settings' `engine`, `wow_companion_settings::Engine`): its
+/// feature, and for CUDA the GPU's compute capability. Features and profiles are never chosen
+/// here: the backend's one owner is `engine`.
+pub fn companion(args: &[String]) -> Result<Command> {
+    let engine = engine()?;
+    let (args, env) = companion_plan(args, engine)?;
     let mut cmd = Command::new("cargo");
-    cmd.args(args);
-    cmd.env_clear().envs(env);
+    cmd.args(args).envs(env);
+    apply_compile_cache(&mut cmd, |k| std::env::var_os(k));
+    Ok(cmd)
+}
+
+fn companion_plan(args: &[String], engine: Engine) -> Result<(Vec<String>, Vec<(String, String)>)> {
+    let chosen = ["--features", "-F", "--no-default-features", "--all-features", "--profile", "--release", "-r", "--manifest-path"];
+    if let Some(a) = args.iter().find(|a| chosen.iter().any(|c| *a == c || a.starts_with(&format!("{c}=")))) {
+        anyhow::bail!("`wc-dev companion` builds the root workspace's companion in the {COMPANION_PROFILE} profile for settings' engine; {a} is not chosen per build");
+    }
+    let mut all: Vec<String> = ["build", "--profile", COMPANION_PROFILE, "--bin", "wow-companion"].map(String::from).into();
+    all.extend(engine.feature().map(|f| ["--features".to_owned(), f.to_owned()]).into_iter().flatten());
+    all.extend(args.iter().cloned());
+    let env = match engine {
+        Engine::Cuda { architectures } => vec![("CMAKE_CUDA_ARCHITECTURES".to_owned(), architectures)],
+        _ => Vec::new(),
+    };
+    Ok((all, env))
+}
+
+/// This PC's speech backend, which the player's companion is built for; a refusal when the
+/// settings name none, so the build never silently drops the player's GPU.
+fn engine() -> Result<Engine> {
+    let path = Settings::path().context("LOCALAPPDATA is not set")?;
+    Settings::read()?.engine().map_err(anyhow::Error::msg)?.with_context(|| {
+        format!(
+            "{}: engine is unset, so the player's companion has no speech backend to build for: the setup window records it, or set engine = \"cpu\", \"vulkan\" or \"cuda:<compute capability>\"",
+            path.display()
+        )
+    })
+}
+
+/// `wc-dev cargo`.
+pub fn cargo(args: &[String]) -> Result<Command> {
+    let mut cmd = Command::new("cargo");
+    cmd.args(plan(args)?);
+    apply_compile_cache(&mut cmd, |k| std::env::var_os(k));
+    Ok(cmd)
+}
+
+/// A Cargo run of verify, in its recorded environment.
+pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Result<Command> {
+    let mut cmd = Command::new("cargo");
+    cmd.args(plan(args)?).env_clear().envs(env);
     apply_compile_cache(&mut cmd, |k| env.get(k).map(OsString::from));
-    cmd
+    Ok(cmd)
 }
 
 fn default_cache_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
-        if let Some(common) = git_common_checkout(&cwd) {
+        if let Some(common) = cwd.ancestors().find(|dir| dir.join(".git").exists()).and_then(crate::source::checkout_of) {
             candidates.push(common);
         }
         candidates.push(cwd);
@@ -238,28 +309,6 @@ fn non_system_cache_dir(candidates: &[PathBuf], system_drive: &str) -> Option<Pa
     None
 }
 
-fn git_common_checkout(start: &Path) -> Option<PathBuf> {
-    let root = start.ancestors().find(|dir| dir.join(".git").exists())?;
-    let dot_git = root.join(".git");
-    if !dot_git.is_file() {
-        return Some(root.to_path_buf());
-    }
-    let pointer = fs::read_to_string(&dot_git).ok()?;
-    let gitdir = PathBuf::from(pointer.trim().strip_prefix("gitdir:")?.trim());
-    let gitdir = if gitdir.is_absolute() {
-        gitdir
-    } else {
-        root.join(gitdir)
-    };
-    let common = gitdir.join("commondir");
-    let git = if common.is_file() {
-        gitdir.join(fs::read_to_string(common).ok()?.trim())
-    } else {
-        gitdir
-    };
-    Some(std::path::absolute(git).ok()?.parent()?.to_path_buf())
-}
-
 pub fn run(cmd: &mut Command, timeout: u32) -> Result<Stats> {
     measure(cmd, job::EACH, Some(job::TOTAL), timeout)
 }
@@ -329,7 +378,39 @@ fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: u32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::collections::HashMap;
+
+    #[test]
+    fn no_spelling_of_a_cargo_run_builds_the_player_s_companion() {
+        let words = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        // tests go on past failing targets
+        assert_eq!(plan(&words("test --workspace -- --ignored")).unwrap(), words("test --no-fail-fast --workspace -- --ignored"));
+        assert_eq!(plan(&words("test --no-fail-fast -p x")).unwrap(), words("test --no-fail-fast -p x"));
+        // every spelling of a build is left as it is: none reaches target/companion
+        for theirs in ["build", "b", "r --bin wow-companion", "t", "run -- install", "rustc --bin wow-companion",
+            "build --profile dev", "build --profile=dev", "build --release", "build --features cuda", "check"] {
+            assert_eq!(plan(&words(theirs)).unwrap(), words(theirs), "{theirs}");
+        }
+        // only `wc-dev companion` builds the player's profile, under any subcommand or alias
+        for refused in ["build --profile companion", "b --profile=companion", "r --profile companion", "rustc --profile=companion --bin wow-companion", "t --profile companion"] {
+            assert!(plan(&words(refused)).is_err(), "{refused}");
+        }
+        assert_eq!(plan(&words("run -- --profile companion")).unwrap(), words("run -- --profile companion"), "the program's own arguments");
+    }
+
+    #[test]
+    fn the_player_s_build_is_for_this_pc_s_backend() {
+        let words = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let cuda = Engine::Cuda { architectures: "89".into() };
+        assert_eq!(companion_plan(&words("--locked"), cuda.clone()).unwrap(),
+            (words("build --profile companion --bin wow-companion --features cuda --locked"), vec![("CMAKE_CUDA_ARCHITECTURES".into(), "89".into())]));
+        assert_eq!(companion_plan(&[], Engine::Cpu).unwrap(), (words("build --profile companion --bin wow-companion"), vec![]));
+        assert_eq!(companion_plan(&[], Engine::Vulkan).unwrap().0, words("build --profile companion --bin wow-companion --features vulkan"));
+        for chosen in ["--features vulkan", "--no-default-features", "-F cuda", "--profile dev", "--release", "--manifest-path=x/Cargo.toml"] {
+            assert!(companion_plan(&words(chosen), cuda.clone()).is_err(), "{chosen}");
+        }
+    }
 
     #[test]
     fn timeout_millis_never_returns_infinite() {

@@ -5,6 +5,7 @@
     python -I tools/guard.py tools/harvest_archive.py --prune  # WoW closed, backs up Harvest.lua
 """
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -30,7 +31,7 @@ def main():
     save = Path(link).with_name("Harvest.lua")
     action = "status" if args.dry_run else "prune" if args.prune else "build"
     subprocess.run([native.executable(), "harvest-archive", action, game.HOME, game.addons(),
-                    save, build], check=True)
+                    save, build], check=True, env=dict(os.environ, WOWSIM_ADDONS=str(native.ROOT / "addon")))
 
 
 if __name__ == "__main__":

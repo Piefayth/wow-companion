@@ -6,6 +6,8 @@ import hashlib
 import json
 import re
 import os
+import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -260,24 +262,81 @@ def working_tree() -> str:
         return git("write-tree", "--prefix=addon/", env=env)
 
 
+_COPY = re.compile(r"[0-9a-f]{40}(\.stage)?")
+_HELD = {}
+
+
+def _hold(name):
+    """Keep <name>.use open for this process's life. A copy whose use file someone holds is in
+    use: Windows refuses to remove a file another handle holds open."""
+    use = str(CACHE / f"{name}.use")
+    if use not in _HELD:
+        _HELD[use] = open(use, "a")
+
+
+def release(folder):
+    """Let go of the copies this process holds in `folder`: for a test that removes a cache
+    folder of its own. Copies held elsewhere stay held."""
+    inside = os.path.normcase(os.path.abspath(folder)) + os.sep
+    for use in [u for u in _HELD if os.path.normcase(os.path.abspath(u)).startswith(inside)]:
+        _HELD.pop(use).close()
+
+
+def _remove(path):
+    for file in path.rglob("*"):
+        if file.is_file():
+            file.chmod(stat.S_IWRITE | stat.S_IREAD)
+    shutil.rmtree(path)
+
+
+def _prune(keep):
+    """Remove every copy no process holds but `keep`: copies of trees no longer measured and
+    stages a killed run left (an unheld copy kept forever filled 15 GB, 2026-12-17)."""
+    for path in CACHE.iterdir():
+        if path.name == keep or not path.is_dir() or not _COPY.fullmatch(path.name):
+            continue
+        with guard.locked(path):
+            try:
+                os.remove(f"{path}.use")
+            except FileNotFoundError:
+                pass
+            except PermissionError:
+                continue
+            if path.is_dir():
+                _remove(path)
+
+
 def extract(tree: str) -> Path:
-    """Publish a complete read-only addon for all readers of this Git tree."""
+    """The complete read-only addon of this Git tree, shared by every reader in this checkout
+    and kept while any holds it. Making a new tree's copy removes the copies nobody holds."""
     addon = CACHE / tree
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with guard.locked(addon):
+        _hold(tree)
+        if addon.is_dir():
+            return addon
+    _prune(tree)
     with guard.locked(addon):
         if addon.is_dir():
             return addon
-        with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
-            archive = Path(tmp) / "addon.tar"
-            git("archive", "--format=tar", "--output=" + str(archive), tree)
-            stage = Path(tmp) / "addon"
+        stage = CACHE / f"{tree}.stage"
+        with guard.locked(stage):
+            _hold(stage.name)
+            if stage.exists():
+                _remove(stage)
             stage.mkdir()
+            archive = stage / "addon.tar"
+            git("archive", "--format=tar", "--output=" + str(archive), tree)
             subprocess.run(["tar", "-xf", archive, "-C", stage], check=True)
+            archive.unlink()
             for path in stage.rglob("*"):
                 if path.is_symlink():
                     raise ValueError(f"addon must contain regular files: {path}")
                 if path.is_file():
                     path.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
             stage.rename(addon)
+            _HELD.pop(str(CACHE / f"{stage.name}.use")).close()
+            os.remove(f"{stage}.use")
     return addon
 
 

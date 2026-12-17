@@ -932,6 +932,8 @@ if (resume < 0) {
         assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
     }
 
+    /// Every measurement is printed (shown with `--nocapture`, or on failure) and every
+    /// broken cap is listed, so one run says all a change costs.
     #[test]
     fn first_turn_payloads() {
         let (out, own) = in_own_companion(
@@ -939,12 +941,8 @@ if (resume < 0) {
             &[("claude.cmd", ""), ("agy.cmd", "")],
         );
         std::fs::remove_dir_all(own.root).unwrap();
-        assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        print!("{}", String::from_utf8_lossy(&out.stdout));
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]
@@ -966,6 +964,8 @@ if (resume < 0) {
         let tools_bytes = serde_json::to_vec(tools["tools"].as_array().unwrap())
             .unwrap()
             .len();
+        let mut broken = Vec::new();
+        println!("engine mode     part    actual    limit    delta");
         for (name, caps) in [
             ("claude", [(22828, 81788), (4175, 63201), (24042, 83002)]),
             ("codex", [(23026, 89870), (4373, 71283), (24240, 91084)]),
@@ -1067,7 +1067,9 @@ if (resume < 0) {
                     }
                     _ => unreachable!(),
                 };
-                assert_eq!(has_dev_mcp, mode == "dev-load", "{name} {mode} dev MCP mismatch");
+                if has_dev_mcp != (mode == "dev-load") {
+                    broken.push(format!("{name} {mode}: dev MCP attached {has_dev_mcp}"));
+                }
                 assert!(schema.is_object());
                 let reply_bytes = serde_json::to_vec(&schema).unwrap().len();
                 let total_bytes = prompt_bytes + reply_bytes + tools_bytes;
@@ -1081,14 +1083,18 @@ if (resume < 0) {
                     ("tools", tools_bytes, 41254),
                     ("total", total_bytes, total_cap),
                 ] {
-                    assert!(
-                        actual > 0 && actual <= limit,
-                        "{name} {mode} {part} bytes: actual {actual}, limit {limit}, delta {:+}",
+                    let line = format!(
+                        "{name:6} {mode:8} {part:6} {actual:8} {limit:8} {:+8}",
                         actual as isize - limit as isize
                     );
+                    println!("{line}");
+                    if actual == 0 || actual > limit {
+                        broken.push(line);
+                    }
                 }
             }
         }
+        assert!(broken.is_empty(), "broken caps:\n{}", broken.join("\n"));
     }
 
     #[test]

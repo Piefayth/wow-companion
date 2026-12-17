@@ -19,31 +19,22 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import game
 from PIL import ImageFont
 
 from .client import WoWSim
 from .link import LinkBridge
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def find_companion_exe(explicit: Optional[Path] = None) -> Path:
-    """Locate the compiled `wow-companion.exe` binary."""
+    """The compiled `wow-companion.exe`: the one named, or game.companion()'s."""
     if explicit is not None:
         p = Path(explicit)
         if not p.is_file():
             raise FileNotFoundError(f"wow-companion binary not found at {p}")
         return p
-    for rel in (
-        "target/debug/wow-companion.exe",
-        "target/release/wow-companion.exe",
-        "target/debug/wow-companion",
-        "target/release/wow-companion",
-    ):
-        cand = REPO_ROOT / rel
-        if cand.is_file():
-            return cand
-    raise FileNotFoundError("wow-companion binary not built; run wc-dev cargo build --bin wow-companion --no-default-features")
+    return Path(game.companion())
 
 
 class RustLinkBridge(LinkBridge):

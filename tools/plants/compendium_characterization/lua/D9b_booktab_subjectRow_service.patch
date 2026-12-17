@@ -1,0 +1,18 @@
+D9b_booktab_subjectRow_service: Disagreement 9B (design.md §1.2): BookTab.subjectRow omits c.service on Map view
+BookTab.lua subjectRow passes c.service into P.subject
+
+Expect: K8_map_selection_and_guide_service.subjectRow_service_on_map: unexpected key 'repair'
+
+diff --git a/addon/WowCompanion_Compendium/BookTab.lua b/addon/WowCompanion_Compendium/BookTab.lua
+index ce3f2b5..c3d5f24 100644
+--- a/addon/WowCompanion_Compendium/BookTab.lua
++++ b/addon/WowCompanion_Compendium/BookTab.lua
+@@ -644,7 +644,7 @@ end
+ local function subjectRow()
+ 	if nav:Top().place.kind == "map" then
+ 		local c = Map.chosen()
+-		return c and Store.read(UI.reader,P.subject,c.e, nav:Top().place.map, c.placed)
++		return c and Store.read(UI.reader,P.subject,c.e, nav:Top().place.map, c.placed, c.service)
+ 	end
+ 	local it = WC.Mouse() and Rows.selectedItem() or Rows.padItem()
+ 	if it and it.e and it.map then return Store.read(UI.reader,P.subject,it.e, it.map, it.placed, it.service) end

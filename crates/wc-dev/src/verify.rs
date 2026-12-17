@@ -48,9 +48,9 @@ const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink_pack.py combined";
 const PROVE_RESTORE: &str = "test_input_latency.py --prove-restore";
-const BINARY: &str = "cargo build --locked --bin wow-companion --no-default-features";
+const BINARY: &str = "cargo build --locked --bin wow-companion";
 const LINT: &str = "wc-dev lint";
-const WORKSPACE: &str = "cargo test --no-default-features --workspace --locked --quiet";
+const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
 // Building the integration tests also builds the release CLI.
 macro_rules! dev_test {
     ($args:literal) => {
@@ -358,7 +358,7 @@ fn cached(path: &Path) -> Option<Pass> {
         .filter(|pass| pass.stats.exit_code == Some(0))
 }
 
-fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Command {
+fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result<Command> {
     if let Some(args) = name.strip_prefix("cargo ") {
         return contain::cargo_with_env(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), env);
     }
@@ -390,7 +390,7 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Comman
         cmd
     };
     cmd.env_clear().envs(env);
-    cmd
+    Ok(cmd)
 }
 
 pub(crate) fn passed(stats: &Stats) -> bool {
@@ -420,7 +420,7 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     if cache {
         fs::create_dir(&records)?
     }
-    let mut cmd = command(name, python, cache, env);
+    let mut cmd = command(name, python, cache, env)?;
     if cache {
         cmd.env("WC_INPUTS", std::path::absolute(&records)?);
     }

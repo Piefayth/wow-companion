@@ -9,7 +9,7 @@ use std::path::Path;
 const AREAS: &[(&str, &str, &str)] = &[
     (
         "common",
-        "agent_ergonomics api_surface game_data guard inputs load_all luagame repository_paths requirements",
+        "agent_ergonomics api_surface game_data guard inputs load_all luagame plants repository_paths requirements",
         "",
     ),
     (
@@ -90,6 +90,33 @@ pub const COMPANION_BINARY: &[&str] = &[
     "test_wowsim_fidelity.py",
     "test_wowsim_thirdparty.py",
 ];
+
+/// A Rust artifact the Python harnesses take as built from `var` instead of building it
+/// (tools/wowsim/native.py, tools/work_budget.py, tools/game.py): set by `verify`, `coverage` and `plant`.
+pub struct Prebuilt {
+    pub var: &'static str,
+    pub path: &'static str,
+}
+
+pub const WOWSIM: Prebuilt = Prebuilt {
+    var: "WC_WOWSIM_EXE",
+    path: "crates/wowsim-core/target/release/wowsim.exe",
+};
+/// The companion a test runs: the checkout's development build (verify's BINARY), never the
+/// player's (`contain::COMPANION_PROFILE`).
+pub const COMPANION: Prebuilt = Prebuilt {
+    var: "WOW_COMPANION_EXE",
+    path: "target/debug/wow-companion.exe",
+};
+/// Every artifact a harness takes from a variable, with its path from the checkout root; the
+/// clock library's is clock.rs's.
+pub fn prebuilt() -> [(&'static str, String); 3] {
+    [
+        (WOWSIM.var, WOWSIM.path.into()),
+        (crate::clock::VAR, crate::clock::relative()),
+        (COMPANION.var, COMPANION.path.into()),
+    ]
+}
 
 const SEEDS: &[(&str, &[&str])] = &[
     (
