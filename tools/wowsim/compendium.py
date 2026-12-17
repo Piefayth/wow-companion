@@ -1,6 +1,7 @@
 """Harvest, Checklist, and Compendium test runtimes on WoWSim's base VM."""
 from __future__ import annotations
 
+import json
 import os
 import random
 from pathlib import Path
@@ -49,6 +50,12 @@ def plain(v: Any) -> Any:
             return [d[i] for i in range(1, len(d) + 1)]
         return d
     return v
+
+
+def literal(v):
+    if isinstance(v, dict):
+        return "{" + ",".join(f"[{literal(k)}]={literal(x)}" for k, x in v.items()) + "}"
+    return json.dumps(v, ensure_ascii=False)
 
 
 def snapshot(value: Any) -> Any:
@@ -434,6 +441,11 @@ C_Map.GetMapRectOnMap = function() return 0.2, 0.4, 0.2, 0.4 end
 C_Map.GetWorldPosFromMapPos = function() return 0, { x = 0, y = 0 } end
 C_Map.GetAreaInfo = function(area) return area == 14 and "Durotar" or nil end
 C_AddOns.GetAddOnInfo = function(name) return name, nil, nil, false, "MISSING" end
+local listeners = {}
+local function listen(owner, message, fn)
+	listeners[message] = listeners[message] or {}
+	listeners[message][owner] = fn
+end
 WC = {
 	House = { Pays = function(c, h) return math.floor(c * (h == "Neutral" and 0.85 or 0.95)) end },
 	Saved = function(_, global) _G[global] = _G[global] or {} end,
@@ -442,7 +454,8 @@ WC = {
 	Has = function() return false end, Use = function() return {} end,
 	Provide = function(cap, _, impl) PROVIDED[cap] = impl end,
 	Safely = function(_, fn, ...) return fn(...) end,
-	Module = function() return { On = function() end } end, Send = function() end,
+	Module = function() return { On = listen } end,
+	Send = function(message, ...) for _, fn in pairs(listeners[message] or {}) do fn(...) end end,
 	MarkFocusable = function() end, RereadCursor = function() end,
 	HoldCursor = function(f) f.held = true end,
 	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end,
@@ -715,7 +728,9 @@ WC.Market = { LISTING = "([^,;]+),([^,;]+),([^,;]+)[^;]*", Home = function() ret
 	Latest = function(h) return { taken = (NOW or 0) - 2400, items = { [101] = "20,370000,3;12,220000,4", [104] = "5,5000,2" } } end,
 	Series = function(h, id) if h == "Horde" and (id == 101 or id == 104) then return reads(id) end return {} end,
 	Evidence = function(h, id) if id == 101 then return { perDay = 60 } end end,
+	Archived = function() return {} end,
 	HasItem = function(_, id) return id == 101 or id == 104 or id == 105 end,
+	ItemIDs = function(items) local ids={} for id in pairs(items) do ids[#ids+1]=id end return ids end,
 	Items = function() return { 101, 104, 105 } end }
 C_Item.GetItemCount = function(id, bank) return id == 101 and (bank and 15 or 12) or id == 104 and 1 or 0 end
 GetInventoryItemID = function(unit, slot) return unit == "player" and (slot == 1 and 101 or slot == 32 and 104) or nil end
@@ -857,6 +872,7 @@ def setup(
     closed: int = 0,
     headless: bool = False,
     before_load: str = "",
+    addon_root: Path = DEFAULT_ADDON_ROOT,
 ) -> tuple[Any, list[str]]:
     """Compendium UI runtime on WoWSim's base VM."""
     rnd = random.Random(seed)
@@ -876,13 +892,21 @@ def setup(
     lua.execute("WC.AfterCombat = WC.AfterCombat or function(fn) fn() end")
     luagame.gate(lua)
     luagame.engine(lua, "ChildFrame", "ObjectiveName")
-    load_addon_files(lua, ("WowCompanion/Background.lua",))
+    load_addon_files(lua, ("WowCompanion/Background.lua",), addon_root=addon_root)
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")
-    load_addon_files(lua, ("WowCompanion/ItemNames.lua", *STYLE_FILES, "WowCompanion/Motion.lua", "WowCompanion/LiveValue.lua"))
+    load_addon_files(
+        lua,
+        ("WowCompanion/ItemNames.lua", *STYLE_FILES, "WowCompanion/Motion.lua", "WowCompanion/LiveValue.lua"),
+        addon_root=addon_root,
+    )
     luagame.rows(lua)
     lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c + 0.5) .. "c" end')
-    load_addon_files(lua, ("WowCompanion/Nav.lua", "WowCompanion/Chart.lua", "WowCompanion/Aim.lua", "WowCompanion/Pages.lua"))
-    M = lua.execute(Path(MODEL).read_text(encoding="utf-8"), name="@Model.lua")
+    load_addon_files(
+        lua,
+        ("WowCompanion/Nav.lua", "WowCompanion/Chart.lua", "WowCompanion/Aim.lua", "WowCompanion/Pages.lua"),
+        addon_root=addon_root,
+    )
+    M = lua.execute((addon_root / "Harvest" / "Model.lua").read_text(encoding="utf-8"), name="@Model.lua")
     if plant:
         chunks, now = planted(lua, M)
         g.WEST = WEST
@@ -905,23 +929,26 @@ def setup(
     g.WCPins = lua.table()
     lua.execute(BOOK_LOOT)
     if claims:
-        load_addon_files(lua, ("WowCompanion_Items/Items.lua",))
+        load_addon_files(lua, ("WowCompanion_Items/Items.lua",), addon_root=addon_root)
         lua.execute(CLAIMS)
     for pack in ("Compendium_EGLink", "Compendium_DropTables") if packs else ():
-        with open(os.path.join(ROOT, "addon", pack, pack + ".toc"), encoding="utf-8") as toc:
+        with open(addon_root / pack / (pack + ".toc"), encoding="utf-8") as toc:
             pack_files = [f"{pack}/{line.strip()}" for line in toc if line.strip().endswith(".lua")]
-        load_addon_files(lua, pack_files)
+        load_addon_files(lua, pack_files, addon_root=addon_root)
     run = lua.eval("function(text, name) return assert(loadstring(text, '@' .. name))() end")
+    prof_dir = addon_root / "Compendium_Professions"
+    checklist_dir = addon_root / "Harvest_Checklist"
+    compendium_dir = addon_root / "WowCompanion_Compendium"
     for name in PROF_FILES:
-        run(Path(PROFESSIONS, name).read_text(encoding="utf-8"), name)
+        run((prof_dir / name).read_text(encoding="utf-8"), name)
     for name in FILES:
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
-        run(Path(ADDON, name).read_text(encoding="utf-8"), name)
+        run((checklist_dir / name).read_text(encoding="utf-8"), name)
     lua.execute("if WALK then for k, v in pairs(WALK) do HarvestChecklist.Sources[k] = v end end")
     if not headless:
         for name in UI_FILES:
-            run(Path(COMPENDIUM_UI, name).read_text(encoding="utf-8"), name)
+            run((compendium_dir / name).read_text(encoding="utf-8"), name)
         lua.execute(BUILD)
     if claims:
         for name in ("CompendiumEGLink", "CompendiumDropTables"):
@@ -935,8 +962,15 @@ def inputs(seed: int, plant: bool = False) -> list[str]:
     return [db.chunks[i + 1] for i in range(db.seq)]
 
 
-def world(seed: int, chunks: list[str], saved: Any = None, manifest: Any = None, start: bool = True) -> Any:
-    lua, _ = setup(seed, chunks=chunks, claims=True)
+def world(
+    seed: int,
+    chunks: list[str],
+    saved: Any = None,
+    manifest: Any = None,
+    start: bool = True,
+    addon_root: Path = DEFAULT_ADDON_ROOT,
+) -> Any:
+    lua, _ = setup(seed, chunks=chunks, claims=True, addon_root=addon_root)
     lua.execute(BOOT)
     g = lua.globals()
     g.HarvestDB.install = "A"

@@ -102,10 +102,14 @@ impl Process {
         imp::running(self.handle)
     }
 
-    /// How it ended: its exit code (an NTSTATUS such as 0xC0000005 when it
-    /// crashed); None while it runs or when it cannot be read.
+    /// Wait for this process to exit and return its full exit code.
+    pub fn wait(&self) -> io::Result<u32> {
+        imp::wait(self.handle, None)
+    }
+
+    /// Read the exit code without blocking. None while running or unreadable.
     pub fn exit_code(&self) -> Option<u32> {
-        imp::exit_code(self.handle)
+        imp::wait(self.handle, Some(std::time::Duration::ZERO)).ok()
     }
 
     /// When it started: an opaque, exact timestamp, equal for the same process
@@ -137,7 +141,7 @@ mod imp {
     const WAIT_TIMEOUT: u32 = 0x102;
     const WAIT_ABANDONED: u32 = 0x80;
     const TH32CS_SNAPPROCESS: u32 = 2;
-    const NO_WINDOW: u32 = 0x0800_0000;
+    pub(super) const NO_WINDOW: u32 = 0x0800_0000;
     const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
     const RUN_VALUE: &str = "WowCompanion";
 
@@ -246,13 +250,18 @@ mod imp {
         unsafe { WaitForSingleObject(handle, 0) == WAIT_TIMEOUT }
     }
 
-    pub fn exit_code(handle: isize) -> Option<u32> {
-        if running(handle) {
-            return None;
+    pub fn wait(handle: isize, timeout: Option<std::time::Duration>) -> io::Result<u32> {
+        const INFINITE: u32 = u32::MAX;
+        let millis = timeout.map_or(INFINITE, |t| t.as_millis().min(u128::from(INFINITE - 1)) as u32);
+        // SAFETY: Process holds the synchronized, queryable handle throughout both calls.
+        match unsafe { WaitForSingleObject(handle, millis) } {
+            WAIT_OBJECT_0 => {}
+            WAIT_TIMEOUT => return Err(io::ErrorKind::TimedOut.into()),
+            _ => return Err(io::Error::last_os_error()),
         }
-        let mut code = 0u32;
-        // SAFETY: a process handle opened with PROCESS_QUERY_LIMITED_INFORMATION, still open
-        (unsafe { GetExitCodeProcess(handle, &mut code) } != 0).then_some(code)
+        let mut code = 0;
+        if unsafe { GetExitCodeProcess(handle, &mut code) } == 0 { return Err(io::Error::last_os_error()) }
+        Ok(code)
     }
 
     pub fn close(handle: isize) {
@@ -418,8 +427,8 @@ mod imp {
     pub fn running(_handle: isize) -> bool {
         false
     }
-    pub fn exit_code(_handle: isize) -> Option<u32> {
-        None
+    pub fn wait(_handle: isize, _timeout: Option<std::time::Duration>) -> io::Result<u32> {
+        Err(unsupported())
     }
     pub fn close(_handle: isize) {}
     pub fn hide_window(command: &mut Command) -> &mut Command {
@@ -737,7 +746,7 @@ pub struct Contained {
 }
 
 impl Contained {
-    /// Start `command` inside a new contained tree on a hidden Win32 desktop
+    /// Start `command` in its own process group on a hidden Win32 desktop
     /// (`WowCompanionHidden`), with its stdio wired to `stdin`, `stdout`, and
     /// `stderr`. Neither the process nor any descendant it spawns (even with
     /// `CREATE_NEW_CONSOLE` or `AllocConsole`) can show a window on the user's
@@ -748,12 +757,11 @@ impl Contained {
         stdin: &std::fs::File,
         stdout: &std::fs::File,
         stderr: &std::fs::File,
-        flags: u32,
         each: u64,
         total: u64,
         publish: impl FnOnce(&Process, &Contained) -> io::Result<()>,
     ) -> io::Result<(Process, Contained)> {
-        contain::spawn_hidden(command, stdin, stdout, stderr, flags, each, total, Priority::Background, Some(publish))
+        contain::spawn_hidden(command, stdin, stdout, stderr, each, total, Priority::Background, Some(publish))
     }
 
     /// Reopen the named job only for its verified member. The port is borrowed
@@ -778,9 +786,7 @@ impl Contained {
     }
 }
 
-pub use contain::{capture, piped};
-#[cfg(windows)]
-pub use contain::capture_input;
+pub use contain::{capture, capture_input, piped};
 
 impl Drop for Contained {
     fn drop(&mut self) {
@@ -831,7 +837,6 @@ mod contain {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
         fn OpenJobObjectW(access: u32, inherit: i32, name: *const u16) -> isize;
         fn IsProcessInJob(process: isize, job: isize, result: *mut i32) -> i32;
         fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> isize;
@@ -905,6 +910,7 @@ mod contain {
     }
 
     const CREATE_SUSPENDED: u32 = 0x4;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
     const STARTF_USESHOWWINDOW: u32 = 0x0000_0001;
     const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
@@ -1063,14 +1069,21 @@ mod contain {
         Ok(unsafe { OwnedHandle::from_raw_handle(out as _) })
     }
 
+    fn start_tool(command: &Command, input: std::fs::File, priority: super::Priority, each: u64, total: u64)
+        -> io::Result<(super::Process, Contained, io::PipeReader)>
+    {
+        let (read, write) = io::pipe()?;
+        let output = std::fs::File::from(OwnedHandle::from(write));
+        let (child, job) = spawn_hidden(command, &input, &output, &output, each, total, priority,
+            None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
+        Ok((child, job, read))
+    }
+
     /// A hidden request/reply process. Dropping the job closes the whole tree.
     pub fn piped(command: &Command, priority: super::Priority, each: u64, total: u64) -> io::Result<(Contained, io::PipeWriter, io::PipeReader)> {
         let (input, send) = io::pipe()?;
-        let (receive, output) = io::pipe()?;
         let input = std::fs::File::from(OwnedHandle::from(input));
-        let output = std::fs::File::from(OwnedHandle::from(output));
-        let (_, job) = spawn_hidden(command, &input, &output, &output, 0x0800_0000, each, total, priority,
-            None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
+        let (_, job, receive) = start_tool(command, input, priority, each, total)?;
         Ok((job, send, receive))
     }
 
@@ -1079,33 +1092,54 @@ mod contain {
     }
 
     pub fn capture_input(command: &Command, timeout: std::time::Duration, limit: u64, each: u64, total: u64, bytes: Option<Vec<u8>>) -> io::Result<(u32, Vec<u8>)> {
-        use std::{fs::File, io::{Read, Write}};
+        use std::{fs::File, io::Write};
         let input = if let Some(bytes) = bytes {
             let (reader, mut writer) = io::pipe()?;
             std::thread::Builder::new().spawn(move || writer.write_all(&bytes))?;
             File::from(OwnedHandle::from(reader))
         } else { File::open("NUL")? };
-        let (mut read, write) = io::pipe()?;
-        let write = File::from(OwnedHandle::from(write));
-        let (child, job) = spawn_hidden(command, &input, &write, &write, 0x0800_0000, each, total, super::Priority::Background,
-            None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
-        drop(input);
-        drop(write);
+        let (child, job, read) = start_tool(command, input, super::Priority::Background, each, total)?;
+        finish_capture(child, job, read, timeout, limit)
+    }
+
+    fn finish_capture(child: super::Process, job: Contained, mut read: io::PipeReader, timeout: std::time::Duration, limit: u64) -> io::Result<(u32, Vec<u8>)> {
+        use std::io::Read;
         let drain = std::thread::Builder::new().spawn(move || -> io::Result<_> {
             let mut bytes = Vec::new();
             read.by_ref().take(limit).read_to_end(&mut bytes)?;
             io::copy(&mut read, &mut io::sink())?;
             Ok(bytes)
         })?;
-        // SAFETY: child owns the process handle throughout the wait.
-        let status = match unsafe { WaitForSingleObject(child.handle, timeout.as_millis().min(u32::MAX as u128 - 1) as u32) } {
-            0 => child.exit_code().ok_or_else(|| last("tool exit code")),
-            258 => Err(io::Error::new(io::ErrorKind::TimedOut, format!("Tool timed out after {}s", timeout.as_secs()))),
-            _ => Err(last("wait for tool")),
-        };
+        let status = super::imp::wait(child.handle, Some(timeout)).map_err(|err| {
+            if err.kind() == io::ErrorKind::TimedOut {
+                io::Error::new(err.kind(), format!("Tool timed out after {}s", timeout.as_secs()))
+            } else { err }
+        });
         drop(job);
         let bytes = drain.join().map_err(|_| io::Error::other("tool output reader failed"))??;
         Ok((status?, bytes))
+    }
+
+    #[test]
+    fn a_timeout_closes_the_job_even_when_a_grandchild_holds_the_pipe() {
+        use std::io::BufRead;
+        let mut command = Command::new("python");
+        command.args(["-I", "-c", r#"
+import subprocess, sys
+subprocess.check_call([sys.executable, "-I", "-c",
+    "import os, threading; print(os.getpid(), flush=True); threading.Event().wait()"])
+"#]);
+        let input = std::fs::File::open("NUL").unwrap();
+        let (child, job, mut read) = start_tool(&command, input, super::Priority::Background, 1 << 30, 1 << 30).unwrap();
+        // The grandchild itself proves it owns the writer before the wait expires.
+        let mut pid = String::new();
+        io::BufReader::new(&mut read).read_line(&mut pid).unwrap();
+        let grandchild = super::Process::open(pid.trim().parse().unwrap()).unwrap();
+        assert_ne!(child.pid, grandchild.pid);
+        assert!(child.running() && grandchild.running());
+        let err = finish_capture(child, job, read, std::time::Duration::ZERO, 0).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        grandchild.wait().unwrap();
     }
 
     pub fn spawn_hidden(
@@ -1113,7 +1147,6 @@ mod contain {
         stdin: &std::fs::File,
         stdout: &std::fs::File,
         stderr: &std::fs::File,
-        flags: u32,
         each: u64,
         total: u64,
         priority: super::Priority,
@@ -1193,6 +1226,9 @@ mod contain {
             si.lp_desktop = desktop.as_mut_ptr();
             si.attributes = list;
 
+            // Published runs can outlive the launcher and own their process group.
+            let scoped = publish.is_none();
+            let group = if scoped { 0 } else { CREATE_NEW_PROCESS_GROUP };
             let mut pi: ProcessInformation = std::mem::zeroed();
             let created = CreateProcessW(
                 app.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
@@ -1200,7 +1236,7 @@ mod contain {
                 std::ptr::null(),
                 std::ptr::null(),
                 1,
-                flags | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                super::imp::NO_WINDOW | group | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                 env.as_ptr().cast(),
                 cwd.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
                 &si,
@@ -1211,7 +1247,6 @@ mod contain {
             let mut process = super::Process { handle: pi.h_process, pid: pi.dw_process_id, started: 0 };
             let launch = (|| {
                 process.started = super::imp::creation(process.handle)?;
-                let scoped = publish.is_none();
                 if let Some(publish) = publish {
                     let mut lent = 0;
                     if DuplicateHandle(GetCurrentProcess(), port, process.handle, &mut lent, 0, 0, DUPLICATE_SAME_ACCESS) == 0 {
@@ -1309,12 +1344,15 @@ mod contain {
         Err(io::ErrorKind::Unsupported.into())
     }
 
+    pub fn capture_input(_: &Command, _: std::time::Duration, _: u64, _: u64, _: u64, _: Option<Vec<u8>>) -> io::Result<(u32, Vec<u8>)> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     pub fn spawn_hidden(
         _command: &Command,
         _stdin: &std::fs::File,
         _stdout: &std::fs::File,
         _stderr: &std::fs::File,
-        _flags: u32,
         _each: u64,
         _total: u64,
         _priority: super::Priority,
@@ -1346,37 +1384,24 @@ mod live {
         assert!(super::Process::find("NoSuchProcess.exe").is_none());
     }
 
-    #[test]
-    fn a_process_that_exited_is_seen_to_have_exited() {
-        let mut child = std::process::Command::new("python")
-            .args(["-I", "-c", "import time; time.sleep(0.3)"])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let held = super::Process::open(child.id()).expect("child is running");
-        assert!(held.running());
-        child.wait().unwrap();
-        assert!(!held.running());
-    }
-
-    /// How a process ended is read from a handle held while it ran, after its
-    /// starter let go of its own: a crash's NTSTATUS whole.
+    /// The held handle reports a crash's full NTSTATUS after the starter lets go.
     #[test]
     fn a_held_process_says_how_it_exited() {
         let mut child = std::process::Command::new("python")
-            .args(["-I", "-c", "import ctypes, time; time.sleep(0.3); ctypes.windll.kernel32.ExitProcess(0xC00000FD)"])
-            .stdout(std::process::Stdio::null())
+            .args(["-I", "-c", "import ctypes, sys; sys.stdin.read(); ctypes.windll.kernel32.ExitProcess(0xC00000FD)"])
+            .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         let held = super::Process::open(child.id()).expect("it runs");
+        assert!(held.running());
         assert_eq!(held.exit_code(), None, "it still runs");
         child.wait().unwrap();
         drop(child);
+        assert!(!held.running());
+        assert_eq!(held.wait().unwrap(), 0xC000_00FD);
         assert_eq!(held.exit_code(), Some(0xC000_00FD));
     }
 
-    /// A contained tree's process asking past its limit is refused alone, and
-    /// the refusal is counted, by the tree and by a copy that took its port back.
     #[test]
     fn a_piped_tree_runs_at_the_priority_asked() {
         use std::io::Read;
@@ -1407,13 +1432,9 @@ mod live {
         let path = std::env::temp_dir().join(format!("wc-limit-{}", std::process::id()));
         let input = std::fs::File::open("NUL").unwrap();
         let output = std::fs::File::create(&path).unwrap();
-        let (child, tree) = super::Contained::spawn_hidden(&command, &input, &output, &output, 0, 96 * MB, 128 * MB, |_, _| Ok(())).expect("contained");
+        let (child, tree) = super::Contained::spawn_hidden(&command, &input, &output, &output, 96 * MB, 128 * MB, |_, _| Ok(())).expect("contained");
         let taken = super::Contained::reclaim(&child, tree.lent());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while child.running() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert_eq!(child.exit_code(), Some(0), "the refused allocation was the process's own MemoryError");
+        assert_eq!(child.wait().unwrap(), 0, "the refused allocation was the process's own MemoryError");
         let grown: u64 = std::fs::read_to_string(&path).unwrap().trim().parse().unwrap();
         std::fs::remove_file(path).unwrap();
         assert!((40..96).contains(&grown), "it grew to {grown} MB and no further");
@@ -1459,21 +1480,13 @@ print("err-ok", file=sys.stderr)
             &stdin,
             &stdout,
             &stderr,
-            0x0800_0000 | 0x0000_0200,
             256 * MB,
             512 * MB,
             |_, _| Ok(()),
         )
         .expect("spawn_hidden");
         drop((stdin, stdout, stderr));
-        for _ in 0..100 {
-            if !proc.running() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        assert!(!proc.running(), "child should have exited");
-        assert_eq!(proc.exit_code(), Some(0));
+        assert_eq!(proc.wait().unwrap(), 0);
         let out = std::fs::read_to_string(&out_path).unwrap();
         let err = std::fs::read_to_string(&err_path).unwrap();
         assert!(out.contains("desktop=WowCompanionHidden"), "expected hidden desktop, got: {out:?}");

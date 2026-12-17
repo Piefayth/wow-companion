@@ -1,6 +1,6 @@
 //! Process identity for mailbox admission and change detection.
 
-use std::{fs, path::Path, sync::Mutex, time::UNIX_EPOCH};
+use std::{fs, path::Path, sync::Mutex};
 
 use wow_companion_settings::platform::Process;
 
@@ -57,9 +57,13 @@ pub(crate) fn latest() -> Option<Identity> {
     guard.identity
 }
 
-/// The active Forever product in the launcher's local build manifest.
 pub(crate) fn supported(addons: &Path) -> std::io::Result<bool> {
-    let Some(root) = addons.ancestors().nth(3) else { return Ok(false) };
+    Ok(version(addons)?.is_some())
+}
+
+/// Only a single active Forever product identifies the client build.
+pub(crate) fn version(addons: &Path) -> std::io::Result<Option<String>> {
+    let Some(root) = addons.ancestors().nth(3) else { return Ok(None) };
     let text = fs::read_to_string(root.join(".build.info"))?;
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     let fields: Vec<_> = lines.next().unwrap_or_default().split('|').map(|s| s.split('!').next().unwrap()).collect();
@@ -68,7 +72,7 @@ pub(crate) fn supported(addons: &Path) -> std::io::Result<bool> {
         let get = |key| row.clone().find(|(name, _)| *name == key).map(|(_, value)| value);
         (get("Product") == Some("wowf") && get("Active") == Some("1")).then(|| get("Version"))
     });
-    Ok(active.next().flatten().is_some_and(|v| !v.is_empty()) && active.next().is_none())
+    Ok(active.next().flatten().filter(|v| !v.is_empty() && active.next().is_none()).map(str::to_owned))
 }
 
 /// When the running game started, or None when it does not run.
@@ -96,15 +100,6 @@ pub(crate) fn clients(addons: &Path) -> usize {
     let ids = Process::matching("Wow.exe");
     observe(&GAME, ids.as_deref().ok(), |p| verify(addons, p));
     wow_companion_settings::platform::windowed_count(&ids.unwrap_or_default())
-}
-
-pub(crate) fn modified_millis(path: &Path) -> Option<u128> {
-    fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|since| since.as_millis())
 }
 
 

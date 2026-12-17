@@ -1,13 +1,14 @@
 """Exercise Compendium spell pages, the session observer and the native item action offline."""
 from pathlib import Path
 
-import timing
-from wowsim.compendium import ADDON, setup
+import work_budget
+from wowsim.blizzard_shared import work_fixture
+from wowsim.compendium import setup
 
 
-def main():
-    lua, _ = setup(17, plant=True, claims=True)
-    addon = Path(ADDON)
+def _run_spells_phase(addon_root: Path):
+    lua, _ = setup(17, plant=True, claims=True, addon_root=addon_root)
+    addon = addon_root / "Harvest_Checklist"
     lua.execute("""
         C = HarvestChecklist
         UI, P, FX, H = WowCompanionCompendium.BookUI, C.BookPlaces, C.BookIndex, C.SpellRecent
@@ -78,25 +79,26 @@ def main():
         oldListener=listener:GetScript("OnEvent")
     """)
     lua.execute((addon / "SpellRecent.lua").read_bytes())
-    pack = addon.parent / "Compendium_Spells"
+    pack = addon_root / "Compendium_Spells"
     for name in (pack / "Compendium_Spells.toc").read_text().splitlines():
         if name.endswith(".lua"):
             lua.execute((pack / name).read_bytes(), name=name)
-    peak = lua.execute("""
+    work_budget.install_clock(lua)
+    lua.execute("""
         assert(listener == WC.KeptFrame("HarvestChecklist/SpellRecent"))
         assert(oldListener ~= listener:GetScript("OnEvent") and H.size==4)
         CompendiumSpells.mine = {schema=1,byNpc={[4]={[133]={1,2,3}}},bySpell={[133]={{4,6}}}}
         local tile=recentEffects()
         assert(tile.right=="4" and #C.BookSpellModel.catalogue().rows==0)
-        debugprofilestop=CPU_MS
         WC.SLICE=3
-        local peak, frames = 0,0
+        local peak, total, frames = 0, 0, 0
         function measured(label,fn)
-            local start=CPU_MS()
+            local w0 = WORK_INSTRUCTIONS()
             fn()
-            local ms=CPU_MS()-start
-            peak=math.max(peak,ms)
-            frames=frames+1
+            local w = WORK_INSTRUCTIONS() - w0
+            peak = math.max(peak, w)
+            total = total + w
+            frames = frames + 1
         end
         function frame() TICK(1/60,true) end
         function settle(what)
@@ -182,9 +184,15 @@ def main():
             if query=="Fireball" then assert(find(UI.model.items,"spell:133")) end
         end
         FX.search("")
-        print(("31,176 spells, %d measured frames, %.3f ms CPU peak"):format(frames,peak))
-        return peak
+        SPELL_WORK = { peak_frame = peak, total_work = total, frames = frames }
     """)
+    metrics = {k: int(v) for k, v in lua.globals().SPELL_WORK.items()}
+    return lua, metrics
+
+
+def main():
+    lua, _ = work_budget.compare_to_base(
+        "compendium_spells", _run_spells_phase, lambda result: result[1], fixture=work_fixture())
     # HIDDEN enables a leak tracer on every frame method for the remainder of the world.
     lua.execute("""
         local n=H.size
@@ -260,7 +268,11 @@ def main():
         end
         assert(not section(11083,"Talents")[1].right:find("Tree"))
         assert(section(901,"Taught by")[1].dest)
+        -- Only a recorded player cast unlocks this recipe. It says nothing about who learned it.
+        CompendiumSpells.mine.playerCasts={[19049]="2026-12-03"}
         assert(section(19049,"Recipes")[1].dest.place.key=="recipe:19049")
+        assert(not FX.knownBy(19049) and not C.BookRecipeModel.recipeRow(19049).mark)
+        assert(C.BookRecipeModel.recipeHowSections(19049)[1].rows[1].note:find("combat log.*3 Dec"))
         local item,spell
         for i,ids in pairs(CompendiumSpells.shipped.items) do
             if not CompendiumProfessions.Recipes[ids[1]] then item,spell=i,ids[1] break end
@@ -338,7 +350,6 @@ def main():
         assert(H.plates["nameplate1"] == nil)
         print("Spell history, secrets, links, preview, provider and native mouse/pad actions passed.")
     """)
-    timing.ceiling("Spell frame CPU", peak, 3)
 
 
 if __name__ == "__main__":

@@ -76,6 +76,7 @@ fn parse(src: &str, name: &str) -> Result<Scan> {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Tools {
+    pub lua: Set,
     pub graph: Graph,
     pub tokens: Graph,
     pub mentions: Graph,
@@ -101,6 +102,8 @@ pub fn scan() -> Result<Tools> {
             .par_iter()
             .map(|(name, src)| {
                 let parsed = parse(src, name)?;
+                let lua = parsed.imports.iter().any(|(s, _)| s == "lupa" || s.starts_with("lupa."))
+                    || parsed.from.iter().any(|(_, s, _)| s == "lupa" || s.starts_with("lupa."));
                 let resolve = |module: &str| {
                     let slash = module.replace('.', "/");
                     let local = Path::new(name).parent()?.join(&slash);
@@ -156,11 +159,14 @@ pub fn scan() -> Result<Tools> {
                         violations.insert(format!("constants {name} -> {target} ({})", join(&attrs, ", ")));
                     }
                 }
-                Ok((name.clone(), imported, parsed.strings, violations))
+                Ok((name.clone(), imported, parsed.strings, violations, lua))
             })
             .collect::<Result<_>>()?;
         let mut tools = Tools::default();
-        for (name, imports, literals, violations) in results {
+        for (name, imports, literals, violations, lua) in results {
+            if lua {
+                tools.lua.insert(name.clone());
+            }
             tools.graph.insert(name.clone(), imports);
             if name != "wowsim/boot"
                 && (name.rsplit('/').next().unwrap().starts_with("test_")

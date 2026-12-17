@@ -1,5 +1,5 @@
-"""The game's combat log file, read on the PC: each creature's health and the spells it
-casts, for the agents (and the compendium to come). Addons cannot read the combat log on
+"""Read creature health, creature spells and successful player casts for the agent
+and the Compendium. Addons cannot read the combat log on
 Forever (player/research/data-harvest/fields.md); the file is written while the player has
 it on: Harvest's "Write the combat log" (Options > AddOns > Harvest) turns it on at
 every login, as /combatlog does.
@@ -20,6 +20,7 @@ Kept: %LOCALAPPDATA%\\wow-companion\\combatlog\\read.json, the offsets beside th
   files      per file: its offset, the digest of what is before it and the chain's link at
              its last whole block (BLOCK), its first line's hash, layout version, whether it
              is advanced, and the units met in it not yet dead
+  playerCasts  last UTC day of a successful player cast per spell in Forever
   creatures  per creature ID: its name, kills seen, health, and per spell: begun casts
              (SPELL_CAST_START), casts (SPELL_CAST_SUCCESS), auras it applied
              (SPELL_AURA_APPLIED), each with the creature as source
@@ -44,6 +45,8 @@ than that line, and `status` says so. Not yet checked against a real Forever fil
 none existed when this was written (2026-12-02). Tested by tools/test_combatlog.py.
 """
 from contextlib import contextmanager
+from datetime import datetime, timedelta
+from functools import cache
 import csv
 from hashlib import sha256
 import json
@@ -96,8 +99,14 @@ def number(text):
     return int(float(text))
 
 
+@cache
+def utc_day(day, hour, offset):
+    month, date, year = map(int, day.split("/"))
+    return (datetime(year, month, date, int(hour)) - timedelta(hours=int(offset))).date().isoformat()
+
+
 class Reader:
-    """Lines in, creatures out: `state` is read.json's content, `name` the file's."""
+    """Fold a file into the private index, retaining no player identities."""
 
     def __init__(self, state, name):
         self.state = state
@@ -112,7 +121,7 @@ class Reader:
 
     def line(self, text):
         """One line of the file. False when its layout is unknown: read no further."""
-        _, sep, rest = text.partition("  ")
+        stamp, sep, rest = text.partition("  ")
         if not sep:
             return True
         event = rest[:rest.find(",")]
@@ -122,7 +131,9 @@ class Reader:
             if version not in LAYOUTS:
                 return False
             self.file["version"] = version
-            self.file["advanced"] = dict(zip(head[2::2], head[3::2])).get("ADVANCED_LOG_ENABLED") == "1"
+            tags = dict(zip(head[2::2], head[3::2]))
+            self.file["advanced"] = tags.get("ADVANCED_LOG_ENABLED") == "1"
+            self.file["project"] = tags.get("PROJECT_ID")
             return True
         if event not in EVENTS:
             return True
@@ -131,6 +142,12 @@ class Reader:
         if layout is None:
             return False
         source, dest = world_actor(f, f[1]), world_actor(f, f[5])
+        if (event == "SPELL_CAST_SUCCESS" and f[1].startswith("Player-")
+                and self.file["version"] == 22 and self.file["project"] == "18"):
+            day, clock = stamp.split()
+            at = utc_day(day, clock[:2], clock[12:])  # HH:MM:SS.sss followed by the UTC offset in hours
+            casts = self.state["playerCasts"]
+            casts[f[9]] = max(at, casts.get(f[9], ""))
         if event in SPELLS and source:
             c = self.creature(source, f[2])
             s = c["spells"].setdefault(f[9], [f[10], 0, 0, 0])
@@ -188,13 +205,13 @@ def load():
     try:
         with open(STATE, encoding="utf-8") as f:
             state = json.load(f)
-            if state.get("ownership") == "npc" and state.get("block") == BLOCK:
+            if state.get("ownership") == "npc" and state.get("block") == BLOCK and "playerCasts" in state:
                 return state
     except FileNotFoundError:
         pass
-    # Reindex from source lines: totals folded before NPC ownership was checked cannot establish
-    # control, and an offset whose digest was made another way cannot be resumed.
-    return {"ownership": "npc", "block": BLOCK, "files": {}, "creatures": {}}
+    # Reindex from source lines: a cursor is useful only when the snapshot contains every fact
+    # through it and uses the same digest chain.
+    return {"ownership": "npc", "block": BLOCK, "files": {}, "creatures": {}, "playerCasts": {}}
 
 
 @contextmanager

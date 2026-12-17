@@ -241,7 +241,8 @@ class PageChromeTests(unittest.TestCase):
             for _, kind in ipairs({"map", "chart"}) do
                 page.map, page.chart = nil, nil
                 page[kind] = kind=="map" and {map=1451} or {reads={}}
-                WC.Panel.Open({title="Stable"})
+                PANEL_REV = (PANEL_REV or 0) + 1
+                WC.Link.Run({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, title="Stable"})
                 local k = WC.Kept("Panels/Panel")
                 local ui = k.ui
                 local visual = kind=="map" and ui.mapView.frame or ui.chart

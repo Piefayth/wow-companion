@@ -10,10 +10,9 @@ every sample set in §3.2:
   2. Full shipped packs (Compendium_EGLink, Compendium_DropTables,
      Compendium_Baseline, WowCompanion_Items, Compendium_Professions,
      Compendium_Spells): every sampled entity of every kind, faction census,
-     nav.nearest work budget, Search, Pages, and src/mcp/live/place.lua.
+     nav.nearest results, Search, Pages, and src/mcp/live/place.lua.
   3. Read-only copy of the player's saves (via tools/saves.py, never writing
-     to player/ or WTF/), with a content-hash-cached WoWSim checkpoint in
-     target/compendium-characterization/ so warm runs restore in ~1 ms.
+     to player/ or WTF/). Keep its checkpoint and golden outside the checkout.
 
 Run normally to assert against tools/compendium_characterization_golden.json.
 Pass --record only when deliberately updating golden expectations for a
@@ -38,6 +37,8 @@ if str(TOOLS) not in sys.path:
 
 import guard  # noqa: E402
 import saves  # noqa: E402
+import work_budget  # noqa: E402
+from wowsim.blizzard_shared import work_fixture
 from wowsim.compendium import (  # noqa: E402
     MODEL,
     OPEN,
@@ -50,7 +51,7 @@ from wowsim.compendium import (  # noqa: E402
 )
 
 GOLDEN_PATH = TOOLS / "compendium_characterization_golden.json"
-CACHE_DIR = ROOT / "target" / "compendium-characterization"
+CACHE_DIR = Path(tempfile.gettempdir()) / "compendium-characterization"
 
 # All 15 FX.PICKS + 8 extra services from design.md §3.1
 ALL_PICKS = [
@@ -117,14 +118,14 @@ def _round_floats(v: Any) -> Any:
     return v
 
 
-def _load_pack_toc(lua: Any, pack_name: str) -> None:
-    toc = ROOT / "addon" / pack_name / f"{pack_name}.toc"
+def _load_pack_toc(lua: Any, pack_name: str, addon_root: Path = ROOT / "addon") -> None:
+    toc = addon_root / pack_name / f"{pack_name}.toc"
     files = [
         f"{pack_name}/{line.strip()}"
         for line in toc.read_text(encoding="utf-8").splitlines()
         if line.strip().endswith(".lua")
     ]
-    load_addon_files(lua, files)
+    load_addon_files(lua, files, addon_root=addon_root)
 
 
 def _sha256_files(paths: list[Path]) -> str:
@@ -998,12 +999,18 @@ def run_fixture_suite() -> dict[str, Any]:
 # 2. Full Shipped Packs Suite (every sampled entity in §3.2 across all surfaces)
 # ---------------------------------------------------------------------------
 
-def run_real_packs_suite() -> dict[str, Any]:
+def _boot_real_packs(addon_root: Path) -> Any:
+    lua, _ = setup(17, chunks=[], packs=True, headless=True, addon_root=addon_root)
+    for pack in ("Compendium_Baseline", "WowCompanion_Items", "Compendium_Spells"):
+        _load_pack_toc(lua, pack, addon_root=addon_root)
+    work_budget.install_clock(lua)
+    return lua
+
+
+def run_real_packs_suite(addon_root: Path) -> tuple[dict[str, Any], dict[str, int]]:
     """Run real-pack characterization against shipped EGLink, DropTables,
     Baseline, Items, Professions, and Spells packs."""
-    lua, _ = setup(17, chunks=[], packs=True, headless=True)
-    for pack in ("Compendium_Baseline", "WowCompanion_Items", "Compendium_Spells"):
-        _load_pack_toc(lua, pack)
+    lua = _boot_real_packs(addon_root)
 
     # Load src/mcp/live/place.lua helper to test MCP live place resolution
     place_helper = (ROOT / "src" / "mcp" / "live" / "place.lua").read_text(encoding="utf-8")
@@ -1295,16 +1302,20 @@ def run_real_packs_suite() -> dict[str, Any]:
             known = zone1429.known, seen = zone1429.seen, pending = zone1429.pending,
         }
 
-        -- ===== B3: Full-pack nav.nearest + work-budget assertion (< 100ms, no Baseline scan) =====
+        -- B3: Full-pack service and trainer destinations (deterministic instruction work)
+        NEAREST_WORK = {}
         local nearestFull = {
             "vendor", "repair", "mailbox", "bank", "flight", "innkeeper",
             "auction", "stable", "class", "trainer",
         }
+        local nearestPeak, nearestTotal = 0, 0
         for _, k in ipairs(nearestFull) do
-            local t0 = os.clock()
+            local w0 = WORK_INSTRUCTIONS()
             local pt, allPts, pend = nav.nearest(k)
-            local ms = (os.clock() - t0) * 1000
-            assert(ms < 100, "nav.nearest(" .. k .. ") exceeded 100ms work budget: " .. tostring(ms))
+            local w = WORK_INSTRUCTIONS() - w0
+            NEAREST_WORK[k] = w
+            nearestPeak = math.max(nearestPeak, w)
+            nearestTotal = nearestTotal + w
             -- Ensure no baseline_unverified spot leaked into nav.nearest
             for _, sp in ipairs(allPts or {}) do
                 assert(sp.source ~= "baseline_unverified", "nav.nearest(" .. k .. ") returned baseline_unverified")
@@ -1316,15 +1327,19 @@ def run_real_packs_suite() -> dict[str, Any]:
             }
         end
         for _, line in ipairs({ 165, 356, 185 }) do
-            local t0 = os.clock()
+            local w0 = WORK_INSTRUCTIONS()
             local pt, allPts, pend = nav.nearest("trainer", line)
-            local ms = (os.clock() - t0) * 1000
-            assert(ms < 100, "nav.nearest(trainer," .. line .. ") exceeded 100ms budget: " .. tostring(ms))
+            local w = WORK_INSTRUCTIONS() - w0
+            NEAREST_WORK["trainer_" .. line] = w
+            nearestPeak = math.max(nearestPeak, w)
+            nearestTotal = nearestTotal + w
             PACKS_RESULT.nav_nearest["trainer:" .. line] = {
                 count = #(allPts or {}), pending = pend,
                 first = pt and { npc = pt.npc, map = pt.map, source = pt.source } or nil,
             }
         end
+        NEAREST_WORK.peak = nearestPeak
+        NEAREST_WORK.total = nearestTotal
 
         -- ===== B4: Targeted full-pack nav.find queries (fast because name-filtered or object) =====
         local function findIds(q)
@@ -1387,7 +1402,7 @@ def run_real_packs_suite() -> dict[str, Any]:
         end
     """)
 
-    return _round_floats(plain(lua.globals().PACKS_RESULT))
+    return _round_floats(plain(lua.globals().PACKS_RESULT)), {k: int(v) for k, v in lua.globals().NEAREST_WORK.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -1415,8 +1430,12 @@ def _ensure_cached_checkpoint(harvest_copy: Path, cache_key: str) -> Path:
     cp_path = CACHE_DIR / f"saves-cp-{cache_key}.lua"
     with guard.produce(cp_path) as stage:
         if stage is not None:
+            import harvest
+            db = saves.read(harvest_copy).variables["HarvestDB"]
+            _, full_chunks = harvest.journal_chunks(db, harvest.archive(db))
             lua, _ = setup(17, chunks=[], headless=True)
             lua.execute(harvest_copy.read_bytes(), name="@Harvest.lua")
+            lua.globals().HarvestDB.chunks = lua.table_from(full_chunks)
             lua.execute(r"""
                 local C = HarvestChecklist
                 C.Game.MapInfo = function(m) return { mapID = m, mapType = 3, name = "Zone " .. tostring(m) } end
@@ -1424,11 +1443,12 @@ def _ensure_cached_checkpoint(harvest_copy: Path, cache_key: str) -> Path:
                 C.journal.before = HarvestDB.seq
                 C.journal.liveSeq = HarvestDB.seq
                 C.Read()
-                for i = 1, 5000 do
+                for i = 1, 50000 do
                     TICK(0.05, true)
                     if C.LoadLog.read.ended then break end
                 end
-                for i = 1, 500 do
+                assert(C.LoadLog.read and C.LoadLog.read.ended, "checkpoint fold did not finish")
+                for i = 1, 5000 do
                     TICK(0.05, true)
                     if HarvestChecklistDB and HarvestChecklistDB.checkpoint then break end
                 end
@@ -1554,7 +1574,7 @@ def run_player_saves_suite(record: bool = False) -> dict[str, Any] | None:
             local npcIds = sortedKeys(S.book.npcs)
             local objIds = sortedKeys(S.book.objects)
             local questIds = sortedKeys(S.book.quests)
-            local itemIds = sortedKeys(X.personal.byItem)
+            local itemIds = sortedKeys(S.book.items)
             local npcMaps = {}
 
             for _, id in ipairs(npcIds) do
@@ -1659,7 +1679,7 @@ def run_player_saves_suite(record: bool = False) -> dict[str, Any] | None:
         assert actual["census"]["npcs"] > 0, "expected personal NPCs in player saves"
         assert len(actual["search"]) == 25, "expected 25-query search corpus"
 
-        # Content-hashed local golden for player saves (private, kept under target/, never committed)
+        # The private golden follows the exact save snapshot.
         saves_golden_path = CACHE_DIR / f"saves-golden-v1-{save_hash}.json"
         if record:
             saves_golden_path.unlink(missing_ok=True)
@@ -1672,7 +1692,8 @@ def run_player_saves_suite(record: bool = False) -> dict[str, Any] | None:
             diffs = _diff(expected, actual)
             assert not diffs, "Player saves characterization diverged:\n" + "\n".join(diffs[:25])
 
-        return actual["census"]
+        census = actual["census"]
+        return {**census, "maps": len(census["maps"])}
 
 
 # ---------------------------------------------------------------------------
@@ -1709,7 +1730,8 @@ def main() -> None:
     t0 = time.perf_counter()
     fixture = run_fixture_suite()
     t1 = time.perf_counter()
-    packs = run_real_packs_suite()
+    packs, _ = work_budget.compare_to_base(
+        "compendium_nearest", run_real_packs_suite, lambda result: result[1], fixture=work_fixture())
     t2 = time.perf_counter()
 
     actual = {

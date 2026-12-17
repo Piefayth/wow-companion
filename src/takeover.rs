@@ -41,13 +41,16 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         ledger::Outlet { retire: crate::channel::retire, changed: crate::channel::changed, post, numbered: crate::channel::numbered_to },
     ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
     if agents {
-        if let Err(err) = crate::stream::start(&addons, crate::turn::draft::poll_panels) { eprintln!("stream unavailable: {err}"); }
+        if let Err(err) = crate::stream::start(&addons) { eprintln!("stream unavailable: {err}"); }
     }
-    crate::channel::COURIER.start(&addons, writer, authorized, |name, work| {
-        thread::Builder::new().name(name.into()).spawn(work)
-            .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
-    })?;
-    if !agents { crate::channel::release("usage"); }
+    // essential: a channel thread that died would leave nothing reaching the
+    // game and a handover waiting on it forever
+    crate::channel::COURIER.start(&addons, writer, authorized, crash::essential)?;
+    if !agents { crate::channel::release("usage", crate::channel::Delivery::Wake); }
+    // after the stream and the sender, the two carriers it feeds
+    if agents && let Err(err) = crate::turn::draft::watch() {
+        post(&addons, Line::new("", "error", &format!("Panels will not reach the game: {err}")));
+    }
     if let Err(err) = ledger::apply_modules(&addons) {
         post(&addons, Line::new("", "error", &format!("Committed module files are still pending: {err}")));
     }
@@ -156,5 +159,59 @@ fn keep_saves(addons: &Path) {
             Err(err) => eprintln!("  market: {err}"),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, path::PathBuf, process::Command, sync::atomic::Ordering, thread, time::{Duration, Instant}};
+    use wow_companion_voice as voice;
+
+    /// Runs test `name` of this binary in a process of its own, ended within
+    /// `deadline`: its exit code.
+    fn alone(name: &str, marker: &PathBuf, deadline: Duration) -> Option<i32> {
+        let mut child = Command::new(env::current_exe().unwrap())
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .env("WC_TEST_MARKER", marker)
+            .spawn().unwrap();
+        let since = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() { return status.code() }
+            if since.elapsed() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{name} still ran after {deadline:?}: the process went on without its thread");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// A channel thread that panics ends the process (`crash::LOST`), so nothing
+    /// waits on a sender that is gone, and the voice loop closes its mic first;
+    /// the next start finds no clean exit and resumes.
+    #[test]
+    fn a_panic_on_a_channel_thread_closes_the_mic_and_ends_the_process() {
+        let marker = env::temp_dir().join(format!("wc-mic-closed-{}", std::process::id()));
+        let _ = fs::remove_file(&marker);
+        let code = alone("takeover::tests::channel_thread_that_panics", &marker, Duration::from_secs(30));
+        let closed = marker.exists();
+        let _ = fs::remove_file(&marker);
+        assert_eq!(code, Some(crate::crash::LOST));
+        assert!(closed, "the process ended with the voice loop's mic open");
+    }
+
+    #[test]
+    #[ignore]
+    fn channel_thread_that_panics() {
+        let marker = PathBuf::from(env::var_os("WC_TEST_MARKER").unwrap());
+        voice::listen(&[], || crate::crash::essential("sender", Box::new(|| {
+            while !voice::READY.load(Ordering::SeqCst) { thread::sleep(Duration::from_millis(10)) }
+            panic!("a broken step")
+        })), move |event| {
+            if matches!(&event, voice::Event::Log(text) if text == voice::CLOSED) { fs::write(&marker, "")?; }
+            Ok(())
+        }).unwrap();
+        // only the sender's end ends this: a sender lost without it would hang here
+        loop { thread::park() }
     }
 }

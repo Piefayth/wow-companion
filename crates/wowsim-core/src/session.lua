@@ -68,11 +68,14 @@ function Navigate(screen,arg)
         if screen~="panel" then WC.Panel.Close("") end
         show("Chat")
         if screen=="panel" then
-            WC.Panel.Open({title="Rugged Leather",lead="Silithus skinning and Horde AH snapshot",sections={
+            -- the panel as the inbox carries it (src/turn/draft.rs `carry`), a new page each
+            -- time: the message, not an addon's function, so the latency gate's base takes it too
+            PANEL_REV = (PANEL_REV or 0) + 1
+            WC.Link.Run({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, title="Rugged Leather",lead="Silithus skinning and Horde AH snapshot",sections={
                 {kind="chart",item=8170},
                 {kind="facts",label="Market",rows={{label="Lowest buyout",kind="money",copper=1435},{label="Listed now",kind="count",n=2198}}},
                 {kind="list",label="Items and spots",items={{to="item:8170",note="20 in bags"},{to="npc:11737",note="Silithus"}}}
-            }},"")
+            }})
         end
         refresh()
     elseif screen=="settings" then show("Settings")

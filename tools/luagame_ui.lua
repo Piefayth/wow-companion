@@ -8,6 +8,112 @@ function TRIGGER(f, key, ...)
 	if fn then fn(f, ...) end
 	for _, hook in ipairs(f.hooks[key] or {}) do hook(f, ...) end
 end
+-- Blizzard's SecureTemplates.lua (101-117, 450-464, 723-826): button suffix,
+-- ActionButtonUseKeyDown resolution, and SecureActionButton_OnClick macro dispatch.
+function SecureButton_GetButtonSuffix(button)
+	if button == "LeftButton" then return "1"
+	elseif button == "RightButton" then return "2"
+	elseif button == "MiddleButton" then return "3"
+	elseif button and button ~= "" then
+		local n = button:match("^Button(%d+)$")
+		return n or ("-" .. tostring(button))
+	end
+	return ""
+end
+function SecureActionButton_ShouldUseOnKeyDown(self)
+	local u = self:GetAttribute("useOnKeyDown")
+	if u == nil then
+		local get = rawget(_G, "GetCVarBool")
+		u = get and get("ActionButtonUseKeyDown") or false
+	end
+	return not not u
+end
+local function secureAttr(self, name, suffix)
+	local v = self:GetAttribute(name .. suffix)
+	if v ~= nil then return v end
+	return self:GetAttribute(name)
+end
+local function runMacroText(text, button)
+	for line in tostring(text or ""):gmatch("[^\r\n]+") do
+		line = line:match("^%s*(.-)%s*$")
+		if line ~= "" then
+			local code = line:match("^/run%s+(.+)$") or line:match("^/script%s+(.+)$")
+			if code then
+				assert(loadstring(code))()
+			else
+				local targetName, btn, edge = line:match("^/click%s+(%S+)%s*(%S*)%s*(%S*)$")
+				if targetName then
+					local target = _G[targetName]
+					if target and target.Click then
+						local clickBtn = btn ~= "" and btn or "LeftButton"
+						local suffix = SecureButton_GetButtonSuffix(clickBtn)
+						-- A macro's /click of a macro button runs nothing (docs/game-code-rules.md:52-55).
+						if secureAttr(target, "type", suffix) ~= "macro" then
+							target:Click(clickBtn, edge == "true" or edge == "1")
+						end
+					end
+				else
+					local cm = rawget(_G, "C_Macro")
+					if cm and cm.RunMacroText then cm.RunMacroText(line, button) end
+				end
+			end
+		end
+	end
+end
+function RunMacro(macro, button)
+	local info = rawget(_G, "GetMacroInfo")
+	if info then
+		local _, _, body = info(macro)
+		runMacroText(body, button)
+	end
+end
+function SecureActionButton_OnClick(self, inputButton, down, isKeyPress, isSecureAction)
+	local isSecureMousePress = not isKeyPress and isSecureAction
+	local pressAndHoldAction = self:GetAttribute("pressAndHoldAction")
+	local useOnKeyDown = not isSecureMousePress and (SecureActionButton_ShouldUseOnKeyDown(self) or pressAndHoldAction)
+	local clickAction = (down and useOnKeyDown) or (not down and not useOnKeyDown)
+	if not clickAction then return false end
+	local button = inputButton or "LeftButton"
+	local suffix = SecureButton_GetButtonSuffix(button)
+	local actionType = secureAttr(self, "type", suffix)
+	if not actionType or actionType == "" then return false end
+	if actionType == "macro" then
+		local macro = secureAttr(self, "macro", suffix)
+		if macro then
+			RunMacro(macro, button)
+		else
+			runMacroText(secureAttr(self, "macrotext", suffix), button)
+		end
+	elseif actionType == "click" then
+		local target = secureAttr(self, "clickbutton", suffix)
+		if target and target.Click then target:Click(button, false) end
+	end
+	return true
+end
+-- RegisterForClicks filters physical input. A script calling Button:Click chooses its own edge.
+function BUTTON_EVENT(b, button, down, isKeyPress)
+	local edge = down and "Down" or "Up"
+	for _, registered in ipairs(b.clicks or { "LeftButtonUp" }) do
+		if registered == button .. edge or registered == "Any" .. edge then
+			return b:Click(button, down, isKeyPress, true)
+		end
+	end
+end
+function MOUSE_EVENT(marker, event, button)
+	local surface = marker.surface
+	local b = surface and surface:IsVisible() and surface or marker
+	button = button or "LeftButton"
+	if event == "OnClick" then
+		BUTTON_EVENT(b, button, false, false)
+	elseif event == "OnMouseDown" then
+		TRIGGER(b, event, button)
+		BUTTON_EVENT(b, button, true, false)
+	elseif event == "OnMouseUp" then
+		TRIGGER(b, event, button, true)
+	else
+		TRIGGER(b, event)
+	end
+end
 function FIRE(event, ...)
 	for i = 1, #FRAMES do
 		local f = FRAMES[i]
@@ -899,9 +1005,21 @@ local methods = {
 	SetHighlightLocked = function(s, on) s.highlightLocked = not not on end,
 	LockHighlight = function(s) s.highlightLocked = true end,
 	UnlockHighlight = function(s) s.highlightLocked = false end,
-	SetScrollChild = function(s, c) s.child = c end, GetScrollChild = function(s) return s.child end, UpdateScrollChildRect = function() end,
+	SetScrollChild = function(s, c) s.child = c; s:UpdateScrollChildRect() end,
+	GetScrollChild = function(s) return s.child end,
+	UpdateScrollChildRect = function(s)
+		local c = s.child
+		if not c then return end
+		local x = math.max(0, (c.w or 0) - (s.w or 0))
+		local y = math.max(0, (c.h or 0) - (s.h or 0))
+		if x ~= (s.hrange or 0) or y ~= (s.range or 0) then
+			s.hrange, s.range = x, y
+			TRIGGER(s, "OnScrollRangeChanged", x, y)
+		end
+	end,
 	GetStatusBarTexture = function(s) s._sbTex = s._sbTex or region(s, "Texture") return s._sbTex end,
 	SetAttribute = function(s, k, v)
+		checkProtected(s, "SetAttribute")
 		s.attrs[k] = v
 		TRIGGER(s, "OnAttributeChanged", k, v)
 	end,
@@ -1461,9 +1579,12 @@ local methods = {
 	RegisterUnitEventCallback = function(s, ev, fn) s:RegisterEventCallback(ev, fn) end,
 	UnregisterEvent = function(s, ev) s.events[ev] = nil end,
 	UnregisterAllEvents = function(s) s.events = {}; s._allEvents = nil end,
-	Click = function(s, button, down)
+	Click = function(s, button, down, isKeyPress, isSecureAction)
+		if not s:IsEnabled() then return end
+		button = button or "LeftButton"
+		if down == nil then down = false end
 		TRIGGER(s, "PreClick", button, down)
-		TRIGGER(s, "OnClick", button, down)
+		TRIGGER(s, "OnClick", button, down, isKeyPress, isSecureAction)
 		TRIGGER(s, "PostClick", button, down)
 	end,
 }
@@ -1542,6 +1663,21 @@ function CreateFrame(kind, name, parent, template)
 		f.TitleContainer = region(f, "Frame")
 		f.CloseButton = region(f, "Button")
 		f.Bg = region(f, "Texture")
+	end
+	-- SecureTemplates.xml:4-18: SecureActionButtonTemplate / InsecureActionButtonTemplate OnClick dispatch.
+	if template then
+		for part in template:gmatch("[^,%s]+") do
+			if part == "SecureActionButtonTemplate" then
+				f:SetScript("OnClick", SecureActionButton_OnClick)
+			elseif part == "InsecureActionButtonTemplate" then
+				f:SetScript("OnClick", function(self, button, down, isKeyPress, isSecureAction)
+					local ic = rawget(_G, "InCombatLockdown")
+					if not (ic and ic()) then
+						SecureActionButton_OnClick(self, button, down, isKeyPress, isSecureAction)
+					end
+				end)
+			end
+		end
 	end
 	-- Blizzard's slider with steppers keeps the value (SettingsPage's slider sets it)
 	if template == "MinimalSliderWithSteppersTemplate" then

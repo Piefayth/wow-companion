@@ -7,7 +7,7 @@ draws over a zone's base art where the character has explored (MapExplorationDat
 by the art layer's tile size, as MapArt.lua does). MapArt draws all of them, whatever a character explored:
 the player, 2026-12-09, "is that why bank alt has blank maps? can we not offer full maps?".
 
-    build() -> { art: [(width, height, x, y, [files row by row])] }, and the build read (gamedata.BUILD)
+    build() -> { art: [(width, height, x, y, [files row by row])] }, and the build read (game.BUILD)
     lua(arts) -> the file's text (tools/test_map_overlays.py holds the written file to it, at the build it names)
 
 Refused rather than guessed: an overlay with a PlayerConditionID (shown to some players only) or a flag
@@ -25,24 +25,24 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import gamedata  # noqa: E402
+import game  # noqa: E402
 
 OUT = os.path.join(HERE, "..", "addon", "WowCompanion_Compendium", "MapOverlays.lua")
 KNOWN_FLAGS = 0x4
 
 
 def build():
-    drawn = {int(r["UiMapArtID"]) for r in gamedata.table("UiMapXMapArt")}
-    style = {int(r["ID"]): int(r["UiMapArtStyleID"]) for r in gamedata.table("UiMapArt")}
+    drawn = {int(r["UiMapArtID"]) for r in game.db2_table("UiMapXMapArt")}
+    style = {int(r["ID"]): int(r["UiMapArtStyleID"]) for r in game.db2_table("UiMapArt")}
     tile = {int(r["UiMapArtStyleID"]): (int(r["TileWidth"]), int(r["TileHeight"]))
-            for r in gamedata.table("UiMapArtStyleLayer") if r["LayerIndex"] == "0"}
+            for r in game.db2_table("UiMapArtStyleLayer") if r["LayerIndex"] == "0"}
     tiles = {}
-    for r in gamedata.table("WorldMapOverlayTile"):
+    for r in game.db2_table("WorldMapOverlayTile"):
         if r["LayerIndex"] != "0":
             raise ValueError("overlay %s has a tile on layer %s" % (r["WorldMapOverlayID"], r["LayerIndex"]))
         tiles.setdefault(int(r["WorldMapOverlayID"]), {})[(int(r["RowIndex"]), int(r["ColIndex"]))] = int(r["FileDataID"])
     arts = {}
-    for r in sorted(gamedata.table("WorldMapOverlay"), key=lambda r: int(r["ID"])):
+    for r in sorted(game.db2_table("WorldMapOverlay"), key=lambda r: int(r["ID"])):
         art, oid = int(r["UiMapArtID"]), int(r["ID"])
         if art not in drawn:
             continue
@@ -79,12 +79,12 @@ def lua(arts, build):
 
 def main():
     arts = build()
-    text = lua(arts, gamedata.BUILD)
+    text = lua(arts, game.BUILD)
     with open(OUT + ".part", "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     os.replace(OUT + ".part", OUT)
     print("build %s: %d arts, %d overlays, %d tiles: %.1f KB" % (
-        gamedata.BUILD, len(arts), sum(len(v) for v in arts.values()),
+        game.BUILD, len(arts), sum(len(v) for v in arts.values()),
         sum(len(o[4]) for v in arts.values() for o in v), len(text) / 1024.0))
 
 

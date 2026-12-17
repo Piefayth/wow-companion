@@ -7,8 +7,11 @@
 //! and the watcher waits for the next Wow.exe. If the companion stops without a
 //! clean exit (a crash) while the game runs, it is started again, at most 3
 //! times in 10 minutes; then the watcher gives up until the game is restarted,
-//! and says so in crash.log and on its icon. A restart's hand-over is not a
-//! stop (the next copy holds the lock throughout), and neither is a clean exit.
+//! and says so in failures.log and on its icon. Whether it stopped cleanly is
+//! lifecycle's exit record, asked of the companion the watcher launched or saw
+//! holding the lock, followed through each hand-over to the copy that record
+//! names (`lifecycle::last`). A hand-over is not a stop, and neither is a clean
+//! exit; the copy handed to stopping before it names itself the holder is.
 //!
 //! It also fetches Blizzard's auction data (src/auctions.rs) for as long as it runs,
 //! game open or not: the companion holds the mic, so it lives only while the game
@@ -22,7 +25,7 @@
 //! bin folder, as `run` does, so the build stays free to rebuild.
 
 use std::{env, fs, io, path::PathBuf, thread, time::{Duration, Instant}};
-use crate::{crash, jobs, lifecycle, logfile, tray};
+use crate::{lifecycle::{self, Instance}, logfile, tray};
 use std::sync::mpsc;
 use crate::tray::{Choice, Look};
 use wow_companion_settings::platform;
@@ -88,7 +91,7 @@ fn launch(game: &platform::Process) -> io::Result<std::process::Child> {
     let mut command = std::process::Command::new(copy);
     command.arg("run").env(wow_companion_settings::SOURCE_EXE, source)
         .env_remove("WOW_COMPANION_READY_FILE")
-        .env(lifecycle::WATCHED, format!("{}:{}", game.pid, game.started()));
+        .env(lifecycle::WATCHED, Instance::of(game).to_string());
     platform::hide_window(&mut command).spawn()
 }
 
@@ -106,8 +109,8 @@ fn say(look: Look, tip: &str, said: &mut Option<(Look, String)>) {
 /// The watcher's loop, on its own thread (the icon has the main one).
 fn watch(choices: mpsc::Receiver<Choice>) {
     let mut said = None;
-    // when we last started it, or first saw it running (unix ms)
-    let mut since: Option<u128> = None;
+    // the companion it last launched or saw holding the lock
+    let mut watched: Option<Instance> = None;
     let mut launched: Option<std::process::Child> = None;
     let mut relaunches: Vec<Instant> = Vec::new();
     let mut was_running = false;
@@ -178,8 +181,11 @@ fn watch(choices: mpsc::Receiver<Choice>) {
             relaunches.clear();
         }
         if running {
-            if !was_running {
-                since.get_or_insert_with(jobs::now_ms);
+            // the copy a hand-over named; else the holder named while its process
+            // lives (one started by hand)
+            watched = watched.map(lifecycle::last);
+            if let Some(holder) = lifecycle::holder().filter(|holder| holder.open().is_some()) {
+                watched = Some(holder);
             }
             was_running = true;
             let paused = lifecycle::pause_file().map(|path| path.exists()).unwrap_or(false);
@@ -198,15 +204,11 @@ fn watch(choices: mpsc::Receiver<Choice>) {
         if was_running {
             // it was running and is not: how did it end?
             was_running = false;
-            match lifecycle::last_exit(since.take().unwrap_or(0)) {
+            match watched.take().map(lifecycle::last).and_then(lifecycle::exit_of) {
                 Some(reason) if reason == "stopped" => quiet = true,
                 Some(_) => {}
-                None => {
-                    crash::note("watcher: the companion stopped without a clean exit");
-                    if game {
-                        relaunch(&mut relaunches, &mut gave_up);
-                    }
-                }
+                None if game => relaunch(&mut relaunches, &mut gave_up),
+                None => {}
             }
         }
         if launched.is_some() {
@@ -215,7 +217,7 @@ fn watch(choices: mpsc::Receiver<Choice>) {
             continue;
         }
         if gave_up {
-            say(Look::GaveUp, "stopped 3 times in 10 minutes; restart WoW to try again (crash.log)", &mut said);
+            say(Look::GaveUp, "stopped 3 times in 10 minutes; restart WoW to try again (failures.log)", &mut said);
         } else if !game {
             say(Look::Waiting, "waiting for WoW", &mut said);
         } else if quiet {
@@ -223,12 +225,12 @@ fn watch(choices: mpsc::Receiver<Choice>) {
         } else {
             match launch(client.as_ref().unwrap()) {
                 Ok(child) => {
+                    watched = platform::Process::open(child.id()).map(|process| Instance::of(&process));
                     launched = Some(child);
-                    since = Some(jobs::now_ms());
                     say(Look::Starting, "starting", &mut said);
                 }
                 Err(err) => {
-                    crash::note(&format!("watcher: could not start the companion: {err}"));
+                    logfile::failed(&format!("watcher: could not start the companion: {err}"));
                     relaunch(&mut relaunches, &mut gave_up);
                 }
             }
@@ -242,7 +244,7 @@ fn relaunch(relaunches: &mut Vec<Instant>, gave_up: &mut bool) {
     relaunches.retain(|at| at.elapsed() < Duration::from_secs(600));
     if relaunches.len() >= 3 {
         if !*gave_up {
-            crash::note("watcher: gave up: the companion stopped 3 times in 10 minutes; it starts again with the next game");
+            logfile::failed("watcher: gave up: the companion stopped 3 times in 10 minutes; it starts again with the next game");
         }
         *gave_up = true;
         return;

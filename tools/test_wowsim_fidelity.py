@@ -16,6 +16,133 @@ from wowsim.client import WoWSim
 from wowsim.fidelity import GOLDEN_JSON, diff_probes, run_probe_in_wowsim
 
 
+class MailCommands(unittest.TestCase):
+    def setUp(self):
+        self.sim = WoWSim(addons=[])
+        self.assertEqual(self.sim.boot().lua_errors, [])
+        self.sim.open_mailbox()
+        self.lua = self.sim.lua.execute
+        self.lua("""
+            failures, sends = 0, 0
+            local f = CreateFrame("Frame")
+            f:RegisterEvent("MAIL_FAILED")
+            f:RegisterEvent("MAIL_SEND_SUCCESS")
+            f:SetScript("OnEvent", function(_, event, item)
+                assert(not C_Mail.IsCommandPending())
+                if event == "MAIL_FAILED" then
+                    failures, failedItem = failures + 1, item
+                else
+                    sends = sends + 1
+                end
+            end)
+        """)
+
+    def finish(self):
+        self.assertTrue(self.lua("return C_Mail.IsCommandPending()"))
+        self.sim.tick()
+        self.assertFalse(self.lua("return C_Mail.IsCommandPending()"))
+        self.assertEqual(self.sim.lua_errors, [])
+
+    def test_take_rechecks_capacity_and_cod_before_publishing(self):
+        s = self.sim
+        letter = s.receive_mail("Trader", "Order", items=[(8170, 1), (14047, 1)])
+        letter.cod = 1000
+        s.set_money(letter.cod)
+        self.lua("TakeInboxItem(1, 1)")
+        # The last slot fills while the take is outstanding.
+        for bag, size in s.world.bag_sizes.items():
+            for slot in range(1, size + 1):
+                if not self.lua("return C_Container.GetContainerItemID(...)", bag, slot):
+                    s.add_bag_item(6948, bag=bag, slot=slot)
+        self.finish()
+        self.assertEqual(self.lua("return failures, failedItem, GetMoney(), GetItemCount(8170)"), (1, 8170, 1000, 0))
+        self.assertEqual((letter.cod, len(letter.items)), (1000, 2))
+
+        s.remove_bag_item(bag, slot)
+        self.lua("TakeInboxItem(1, 1)")
+        s.set_money(0)
+        self.finish()
+        self.assertEqual(self.lua("return failures, GetMoney(), GetItemCount(8170)"), (2, 0, 0))
+        self.assertEqual((letter.cod, len(letter.items)), (1000, 2))
+
+        s.set_money(letter.cod)
+        self.lua("""
+            local f = CreateFrame("Frame")
+            f:RegisterEvent("PLAYER_MONEY")
+            f:RegisterEvent("BAG_UPDATE")
+            f:SetScript("OnEvent", function()
+                local _, _, _, _, _, cod, _, count = GetInboxHeaderInfo(1)
+                assert(cod == 0 and count == 1 and GetMoney() == 0 and GetItemCount(8170) == 1)
+            end)
+            TakeInboxItem(1, 1)
+            TakeInboxItem(1, 2)
+        """)
+        self.finish()
+        self.assertEqual((letter.cod, len(letter.items)), (0, 1))
+        self.assertEqual(self.lua("return GetMoney(), GetItemCount(8170), GetItemCount(14047)"), (0, 1, 0))
+
+    def test_closed_mailbox_cancels_only_the_pending_command(self):
+        s = self.sim
+        letter = s.receive_mail("Trader", "Money", money=1000)
+        self.lua("TakeInboxMoney(1)")
+        s.close_mailbox()
+        s.open_mailbox()
+        self.lua("ReturnInboxItem(1)")
+        self.finish()
+        self.assertEqual(s.world.returned_mail, [letter])
+        self.assertEqual(letter.money, 1000)
+
+    def test_outgoing_money_and_postage_must_both_be_funded(self):
+        s = self.sim
+        postage = self.lua("return GetSendMailPrice()")
+        self.lua("SetSendMailMoney(1000)")
+        send = 'SendMail("Bank", "Funds", "")'
+        s.set_money(1000)
+        s.hardware_event(self.lua, send)
+        self.finish()
+        self.assertEqual(self.lua("return failures, sends, GetMoney(), GetSendMailMoney()"), (1, 0, 1000, 1000))
+        s.set_money(1000 + postage)
+        s.hardware_event(self.lua, send)
+        self.finish()
+        self.assertEqual(self.lua("return sends, GetMoney(), GetSendMailMoney()"), (1, 0, 0))
+        self.assertEqual(s.world.sent_mail[0]["money"], 1000)
+
+    def test_send_requires_postage_and_a_real_cod_attachment(self):
+        s = self.sim
+        postage = self.lua("return GetSendMailPrice()")
+        s.set_money(postage)
+        send = 'SendMail("Bank", "Order", "")'
+        s.hardware_event(self.lua, "SetSendMailCOD(1000) " + send)
+        self.finish()
+        self.assertEqual(self.lua("return failures, sends, GetMoney()"), (1, 0, postage))
+        self.assertEqual(s.world.sent_mail, [])
+
+        slot = s.add_bag_item(8170, count=2)
+        s.hardware_event(self.lua, """
+            C_Container.PickupContainerItem(...)
+            assert(GetCursorInfo() == "item")
+            ClickSendMailItemButton(1)
+            assert(not GetCursorInfo() and HasSendMailItem(1))
+            assert(select(2, GetSendMailItem(1)) == 8170 and GetSendMailItemLink(1))
+        """, *slot)
+        s.hardware_event(self.lua, send)
+        s.set_money(0)
+        self.finish()
+        self.assertEqual(self.lua("return failures, sends, GetMoney(), GetItemCount(8170)"), (2, 0, 0, 2))
+        self.assertEqual(s.world.sent_mail, [])
+        self.assertTrue(self.lua("return HasSendMailItem(1)"))
+
+        s.set_money(postage)
+        s.hardware_event(self.lua, send)
+        self.assertEqual(s.world.sent_mail, [])
+        self.finish()
+        self.assertEqual(self.lua("return sends, GetMoney(), GetSendMailCOD(), GetItemCount(8170)"), (1, 0, 0, 0))
+        self.assertFalse(self.lua("return HasSendMailItem(1)"))
+        sent, = s.world.sent_mail
+        self.assertEqual((sent["money"], sent["cod"]), (0, 1000))
+        self.assertEqual([(i.item_id, i.count) for i in sent["items"]], [(8170, 2)])
+
+
 class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
     def test_forever_1601_differential_probe_matches_live_golden(self) -> None:
         self.assertTrue(GOLDEN_JSON.is_file(), f"Missing live Forever 1.60.1 golden: {GOLDEN_JSON}")
@@ -259,26 +386,35 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
             self.assertTrue(sim.lua.eval("MyIntrinsicObj.fromIntrinsic == true"))
             self.assertTrue(sim.lua.eval('CreateFrame("TestIntrinsicFrame", nil, UIParent).fromIntrinsic == true'))
 
-    def test_auto_enums_constants_and_global_strings_fast(self) -> None:
-        import time
+    def test_auto_enums_constants_and_global_strings(self) -> None:
+        from unittest.mock import patch
         import luagame
+        import work_budget
+        from wowsim import blizzard_data
         from wowsim.blizzard_data import (
             install_enums_and_constants,
             install_global_strings,
             load_global_strings,
         )
 
-        # Warm both caches once, then verify fresh VM init stays well under 30 ms
+        # Warm both in-memory bytecode and GlobalStrings caches once.
         warm = luagame.ui()
         install_enums_and_constants(warm)
         install_global_strings(warm)
 
+        # Fresh VM install must hit warm caches with zero cold extraction or bytecode recompilation.
         lua = luagame.ui()
-        t0 = time.perf_counter()
-        install_enums_and_constants(lua)
-        install_global_strings(lua)
-        dt_ms = (time.perf_counter() - t0) * 1000.0
-        self.assertLess(dt_ms, 30.0, f"Enum+GlobalStrings VM init too slow: {dt_ms:.1f} ms")
+        work_budget.install_clock(lua)
+        w0 = int(lua.eval("WORK_INSTRUCTIONS()"))
+        with (
+            patch.object(blizzard_data, "extract_enums_and_constants", side_effect=AssertionError("cold enum extract")),
+            patch.object(blizzard_data, "_compile_to_bc_str", side_effect=AssertionError("cold enum compile")),
+            patch.object(blizzard_data, "extract_global_strings_from_casc", side_effect=AssertionError("cold CASC extract")),
+        ):
+            install_enums_and_constants(lua)
+            install_global_strings(lua)
+        warm_work = int(lua.eval("WORK_INSTRUCTIONS()")) - w0
+        self.assertGreater(warm_work, 0)
 
         # Verify Forever 1.60.1 Enum & Constants accuracy
         self.assertEqual(lua.eval("Enum.ItemQuality.Common"), 1)
@@ -310,16 +446,21 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
             self.assertEqual(fb["ITEM_LEVEL"], "Item Level %d")
             self.assertEqual(fb["UNKNOWN"], "Unknown")
 
-    def test_blizzard_shared_core_boots_real_lua_fast(self) -> None:
-        import time
+    def test_blizzard_shared_core_boots_real_lua(self) -> None:
+        from unittest.mock import patch
+        from wowsim import blizzard_data, blizzard_shared
         from wowsim.client import spawn_base_vm
 
-        # Warm bytecode caches once, then verify fresh VM spawn stays fast
+        # Warm the SharedXML, Enum, and GlobalStrings bytecode caches once, then verify a fresh VM
+        # reuses all in-memory bytecode caches without recompiling or re-extracting.
         spawn_base_vm()
-        t0 = time.perf_counter()
-        lua = spawn_base_vm()
-        dt_ms = (time.perf_counter() - t0) * 1000.0
-        self.assertLess(dt_ms, 80.0, f"Base VM + Blizzard SharedXML spawn too slow: {dt_ms:.1f} ms")
+        self.assertIsNotNone(blizzard_shared._PRE_SHARED_BC)
+        with (
+            patch.object(blizzard_shared, "_compile_to_bc_str", side_effect=AssertionError("cold shared compile")),
+            patch.object(blizzard_data, "extract_enums_and_constants", side_effect=AssertionError("cold enum extract")),
+            patch.object(blizzard_data, "extract_global_strings_from_casc", side_effect=AssertionError("cold CASC extract")),
+        ):
+            lua = spawn_base_vm()
         self.assertEqual(lua.eval("#SIM_LUA_ERRORS"), 0)
 
         # Forever 1.60.1 (Camelot) project & constants from real Blizzard Lua

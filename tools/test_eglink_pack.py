@@ -56,7 +56,7 @@ def main():
     graph = {str(q): {"before": parents} for q, parents in
              [(1, []), (2, [1]), (3, [2]), (4, [1, 3, 5, 95998]), (5, [])]}
     assert dict(eglink_pack.observed_before(graph))[4] == [3, 5]
-    eglink_pack.gamedata.table = lambda name, locale=None: TABLES[locale] if name == "SkillLine" else []
+    eglink_pack.game.db2_table = lambda name, locale=None: TABLES[locale] if name == "SkillLine" else []
     lines = eglink_pack.skill_lines()
     for name, want in (("Poisons", 40), ("Leatherworking", 165), ("가죽세공", 165), ("독", 40)):
         got = eglink_pack.skill_line(lines, name)
@@ -68,7 +68,7 @@ def main():
             problems.append("skill %r: a line given, want the pack stopped" % name)
         except SystemExit:
             pass
-    eglink_pack.gamedata.table = lambda name, locale=None: GAME[name]
+    eglink_pack.game.db2_table = lambda name, locale=None: GAME[name]
     maps = eglink_pack.area_maps()
     for area, want in ((100, ({10}, False)), (101, ({10}, True)), (102, ({20, 21}, False)), (103, (set(), False))):
         if maps(area) != want:

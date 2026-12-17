@@ -5,7 +5,7 @@ dungeons' entrances, written as addon/WowCompanion_Travel/TravelData.lua (read b
     python -I tools/guard.py tools/nav/travel.py          builds and writes it, and prints what it holds
     build() -> the data as Python values (tools/test_travel.py holds the written file to it)
 
-From the tables of the client's running build (gamedata.py, wago.tools):
+From the tables of the client's running build (`wow-companion items`, wago.tools):
   TaxiNodes      a node's continent, place and height, and side by the mount its masters give: the
                  gryphon's (MountCreatureID_1) Alliance's, the wind rider's (_0) Horde's, both both
                  (Stormwind is 2, Orgrimmar 23); a node no kept flight path names is left out (old,
@@ -43,7 +43,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"))
 import eglink_pack  # noqa: E402
-import gamedata  # noqa: E402
+import game  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -108,16 +108,16 @@ def routes():
 
 def build():
     nodes = {}
-    for r in gamedata.table("TaxiNodes"):
+    for r in game.db2_table("TaxiNodes"):
         nodes[int(r["ID"])] = {"c": int(r["ContinentID"]), "x": float(r["Pos_0"]), "y": float(r["Pos_1"]),
                                "z": float(r["Pos_2"]), "side": _side(r), "name": r["Name_lang"]}
     points = {}
-    for r in gamedata.table("TaxiPathNode"):
+    for r in game.db2_table("TaxiPathNode"):
         points.setdefault(int(r["PathID"]), []).append(r)
     for pid in points:
         points[pid].sort(key=lambda r: int(r["NodeIndex"]))
     flights, transports = {}, {}
-    for r in gamedata.table("TaxiPath"):
+    for r in game.db2_table("TaxiPath"):
         pid, a, b = int(r["ID"]), int(r["FromTaxiNode"]), int(r["ToTaxiNode"])
         rows = points.get(pid)
         if not rows:
@@ -161,22 +161,22 @@ def build():
     used = {a for a in flights} | {b for tos in flights.values() for b in tos}
     nodes = {i: n for i, n in nodes.items() if i in used}
     lifts = {}
-    for r in gamedata.table("TransportAnimation"):
+    for r in game.db2_table("TransportAnimation"):
         lifts.setdefault(int(r["TransportID"]), []).append((int(r["TimeIndex"]), float(r["Pos_0"]), float(r["Pos_1"]),
                                                             float(r["Pos_2"])))
     lifts = {t: {"period": max(f[0] for f in frames), "frames": sorted(frames)} for t, frames in lifts.items()}
     entrances = {}
-    for r in gamedata.table("Map"):
+    for r in game.db2_table("Map"):
         if r["InstanceType"] in ("1", "2") and r["CorpseMapID"] not in ("", "-1") and (r["Corpse_0"], r["Corpse_1"]) != ("0", "0") \
                 and not r["MapName_lang"].startswith("<unused>"):
             entrances[int(r["ID"])] = {"c": int(r["CorpseMapID"]), "x": float(r["Corpse_0"]), "y": float(r["Corpse_1"]),
                                        "name": r["MapName_lang"]}
     pois = {}
-    for r in gamedata.table("AreaPOI"):
+    for r in game.db2_table("AreaPOI"):
         if r["ContinentID"] in ("0", "1") and r["Name_lang"]:
             pois[int(r["ID"])] = {"c": int(r["ContinentID"]), "x": float(r["Pos_0"]), "y": float(r["Pos_1"]),
                                   "z": float(r["Pos_2"]), "name": r["Name_lang"]}
-    return {"build": gamedata.BUILD, "speed": round(speed, 2), "nodes": nodes, "flights": flights, "transports": transports, "lifts": lifts,
+    return {"build": game.BUILD, "speed": round(speed, 2), "nodes": nodes, "flights": flights, "transports": transports, "lifts": lifts,
             "entrances": entrances, "pois": pois}
 
 

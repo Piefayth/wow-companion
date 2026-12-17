@@ -22,6 +22,7 @@ mod install;
 mod jobs;
 mod ledger;
 mod compendium;
+mod items;
 mod mcp;
 mod inbox;
 mod message;
@@ -92,4 +93,5 @@ fn main() {
         eprintln!("error: {err}");
         crate::logfile::exit(1);
     }
+    crate::logfile::exit(0);
 }

@@ -4,7 +4,6 @@ mod job;
 fn main() -> std::io::Result<()> {
     job::join()?;
     let status = std::process::Command::new("cargo")
-        .env("CARGO_BUILD_JOBS", "2")
         .args([
             "build",
             "--manifest-path",

@@ -6,7 +6,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402
-from wowsim.client import _compile_cached  # noqa: E402
 
 ARROW = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Nav", "Arrow.lua")
 STAND_IN = r"""
@@ -132,24 +131,23 @@ def game(lua):
     lua.execute(luagame.SAVED)
 
 
-def shipped_mesh():
+def shipped_mesh(addon_root=None):
     import base64
     import zlib
     lua = luagame.runtime()
-    lua.execute("function _SIM_COMPILE(src, name) local fn, err = loadstring(src, name) return fn, err or '' end")
     game(lua)
-    addon = Path(os.path.dirname(os.path.dirname(ARROW)))
+    addon = Path(addon_root) if addon_root is not None else Path(os.path.dirname(os.path.dirname(ARROW)))
     travel = addon / "WowCompanion_Travel"
     for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
-        _compile_cached(lua, travel / name, name)()
-    _compile_cached(lua, Path(ARROW), "Arrow.lua")()
+        luagame.execute_file(lua, travel / name, name)
+    luagame.execute_file(lua, addon / "WowCompanion_Nav" / "Arrow.lua", "Arrow.lua")
     g = lua.globals()
     loaded = {"loads": 0, "inflates": 0, "ms": 0.0}
 
     def load(name):
         t = luagame.cpu_ms()
         file = "Tiles.lua" if "_" in name[len("WowCompanion_Walk"):] else "Map.lua"
-        _compile_cached(lua, addon / name / file, f"{name}/{file}")()
+        luagame.execute_file(lua, addon / name / file, f"{name}/{file}")
         loaded["loads"] += 1
         loaded["ms"] += luagame.cpu_ms() - t
 

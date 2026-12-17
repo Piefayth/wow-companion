@@ -31,7 +31,6 @@ sys.path[:0] = [str(HERE), str(TOOLS)]
 import audit_npc_guides  # noqa: E402
 import casc  # noqa: E402
 import game  # noqa: E402
-import gamedata  # noqa: E402
 import geometry  # noqa: E402
 import harness_arrow  # noqa: E402
 import luagame  # noqa: E402
@@ -202,7 +201,7 @@ def _tile_section_sizes(raw, K):
 def _local_csv_table(name, preferred_build=None):
     """Read a locally cached client DB2 CSV without touching the network."""
     import csv
-    base = Path(gamedata.HOME) / "gamedata"
+    base = Path(game.HOME) / "gamedata"
     candidates = []
     if preferred_build:
         candidates.append(base / preferred_build / f"{name}.csv")
@@ -546,7 +545,7 @@ def _compendium_npc_points(limit_per_cont=250):
     """Harvest deterministic stratified sample of real service NPC world coordinates from Compendium_EGLink."""
     ui_rows, _ = _local_csv_table("UiMapAssignment")
     regions = {}
-    for ui, rows in gamedata.by(ui_rows, "UiMapID").items():
+    for ui, rows in game.db2_by(ui_rows, "UiMapID").items():
         a = rows[0]
         whole = [float(a[k]) for k in ("UiMin_0", "UiMin_1", "UiMax_0", "UiMax_1")] == [0, 0, 1, 1]
         if len(rows) == 1 and whole and int(a["MapID"]) in (0, 1):
@@ -660,7 +659,7 @@ def feed_b(quick=False):
             import harvest as _harvest
             ui_rows, _ = _local_csv_table("UiMapAssignment")
             regs = {}
-            for ui, rows in gamedata.by(ui_rows, "UiMapID").items():
+            for ui, rows in game.db2_by(ui_rows, "UiMapID").items():
                 a = rows[0]
                 whole = [float(a[k]) for k in ("UiMin_0", "UiMin_1", "UiMax_0", "UiMax_1")] == [0, 0, 1, 1]
                 if len(rows) == 1 and whole and int(a["MapID"]) in (0, 1):

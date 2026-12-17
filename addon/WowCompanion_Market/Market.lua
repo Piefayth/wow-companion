@@ -684,7 +684,8 @@ end
 -- Lows(house, id, from): the lowest price each of every record taken at or after from (none
 --   listed left out), oldest first: a month of an item's reads without their records made.
 -- Times(house): when that house was scanned, oldest first.
--- Items(house): every item the house has history of, a list.
+-- Archived(house): the last positive listing times, independent of price history.
+-- Items(house, pace): every item in either history directory, without decoding price pages.
 -- Scans(house): the scans of it still kept (KEEP), oldest first.
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
@@ -857,16 +858,27 @@ function M.Times(h)
 	local hist = historyOf(h)
 	return hist and hist.times or {}
 end
+function M.Archived(h)
+	local seen = WowCompanionMarketAPI and WowCompanionMarketAPI.seen
+	return seen and seen[h] or {}
+end
 function M.HasItem(h, id)
 	local hist = historyOf(h)
 	return hist and (hist.mine[id] or hist.extra and hist.extra[id]) ~= nil
 end
-function M.Items(h)
+function M.Items(h, pace)
 	local hist, out = historyOf(h), {}
 	if not hist then return out end
-	for _, id in ipairs(itemIDs(hist.mine)) do out[#out + 1] = id end
-	for _, id in ipairs(itemIDs(hist.extra or {})) do
-		if not hist.mine[id] then out[#out + 1] = id end
+	local mine, extra = hist.mine, hist.extra
+	for _, id in ipairs(itemIDs(mine)) do
+		out[#out + 1] = id
+		if pace then pace() end
+	end
+	if extra then
+		for _, id in ipairs(itemIDs(extra)) do
+			if not mine[id] then out[#out + 1] = id end
+			if pace then pace() end
+		end
 	end
 	return out
 end
