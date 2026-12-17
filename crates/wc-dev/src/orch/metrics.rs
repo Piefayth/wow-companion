@@ -37,7 +37,7 @@ pub struct CardMetrics {
     #[serde(default)]
     pub repeat_failures: Vec<String>,
     #[serde(default)]
-    pub uncached_suites: Vec<String>,
+    pub uncached_suites: Vec<SuiteCount>,
 }
 
 pub fn metrics_path(orch_dir: &Path) -> std::path::PathBuf {
@@ -73,19 +73,25 @@ pub fn latest_for_task(orch_dir: &Path, task_id: &str) -> Option<CardMetrics> {
         .find(|m| m.task_id == task_id)
 }
 
-/// Extract suite names marked `uncached:` or `fallback` from `wc-dev verify` output.
-pub fn extract_uncached_suites(output: &str) -> Vec<String> {
-    let mut out = Vec::new();
+/// Extract suite names marked `uncached:` from `wc-dev verify` output and accumulate counts.
+pub fn record_uncached_suites(dst: &mut Vec<SuiteCount>, output: &str) {
     for line in output.lines() {
         let trimmed = line.trim();
         if let Some((head, _)) = trimmed.split_once(" uncached:") {
             let name = head.trim();
-            if !name.is_empty() && !out.iter().any(|x| x == name) {
-                out.push(name.to_string());
+            if name.is_empty() {
+                continue;
+            }
+            if let Some(existing) = dst.iter_mut().find(|sc| sc.suite == name) {
+                existing.count += 1;
+            } else {
+                dst.push(SuiteCount {
+                    suite: name.to_string(),
+                    count: 1,
+                });
             }
         }
     }
-    out
 }
 
 /// Summarize command timings into `(cmd_count, cmd_failed, top_5_slowest, repeat_failures)`.
@@ -178,8 +184,8 @@ pub fn summarize(entries: &[CardMetrics]) -> MetricsSummary {
         for r in &m.repeat_failures {
             s.repeat_failures.push(format!("{}: {r}", m.task_id));
         }
-        for suite in &m.uncached_suites {
-            *uncached_counts.entry(suite.clone()).or_default() += 1;
+        for sc in &m.uncached_suites {
+            *uncached_counts.entry(sc.suite.clone()).or_default() += sc.count;
         }
     }
     all_slow.sort_by(|a, b| b.secs.cmp(&a.secs));
@@ -249,7 +255,7 @@ pub fn print_report(orch_dir: &Path, json_out: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CmdTiming, extract_uncached_suites, summarize_commands};
+    use super::{CmdTiming, SuiteCount, record_uncached_suites, summarize_commands};
 
     #[test]
     fn summarizes_slowest_and_repeat_failures_and_uncached() {
@@ -265,9 +271,16 @@ mod tests {
         assert_eq!(slow[0].cmd, "verify --changed");
         assert_eq!(rep, vec!["2x failed: test_jobs.py"]);
 
-        let uncached = extract_uncached_suites(
+        let mut uncached: Vec<SuiteCount> = Vec::new();
+        record_uncached_suites(
+            &mut uncached,
             "ok test_a.py 1.0s\ntest_a.py uncached: unrecorded process\ntest_b.py uncached: external\n",
         );
-        assert_eq!(uncached, vec!["test_a.py", "test_b.py"]);
+        record_uncached_suites(&mut uncached, "test_a.py uncached: second round\n");
+        assert_eq!(uncached.len(), 2);
+        assert_eq!(uncached[0].suite, "test_a.py");
+        assert_eq!(uncached[0].count, 2);
+        assert_eq!(uncached[1].suite, "test_b.py");
+        assert_eq!(uncached[1].count, 1);
     }
 }

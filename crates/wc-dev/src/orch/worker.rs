@@ -2,7 +2,7 @@
 //!   SPEC -> IMPLEMENT (Astra/Claude) -> VERIFY (0-token wc-dev)
 //!        -> FIX (max 2 fresh rounds) -> REVIEW (optional single-pass Opus diff-only) -> ready
 use crate::orch::{
-    metrics::{self, CardMetrics, CmdTiming},
+    metrics::{self, CardMetrics, CmdTiming, SuiteCount},
     pool,
     state::{SlotState, Store, Task, check_disk_headroom, kill_process_tree, now_unix},
 };
@@ -37,7 +37,7 @@ struct MetricsAccum {
     review_s: u64,
     fix_rounds: u32,
     cmds: Vec<CmdTiming>,
-    uncached_suites: Vec<String>,
+    uncached_suites: Vec<SuiteCount>,
 }
 
 impl MetricsAccum {
@@ -1160,7 +1160,7 @@ pub fn verify_slot(
     slot_dir: &Path,
     wc_dev_exe: &Path,
     base_branch: &str,
-    uncached_out: &mut Vec<String>,
+    uncached_out: &mut Vec<SuiteCount>,
 ) -> Result<std::result::Result<(), String>> {
     let dirty = pool::git(slot_dir, &["status", "--porcelain"])?;
     if !dirty.is_empty() {
@@ -1184,18 +1184,10 @@ pub fn verify_slot(
     store.append_feed(task_id, "check", "Running wc-dev verify --changed...")?;
     match run_check(store, slot_name, task_id, wc_dev_exe, &["verify", "--changed"], slot_dir)? {
         Ok(stdout) => {
-            for s in metrics::extract_uncached_suites(&stdout) {
-                if !uncached_out.iter().any(|x| x == &s) {
-                    uncached_out.push(s);
-                }
-            }
+            metrics::record_uncached_suites(uncached_out, &stdout);
         }
         Err(err) => {
-            for s in metrics::extract_uncached_suites(&err) {
-                if !uncached_out.iter().any(|x| x == &s) {
-                    uncached_out.push(s);
-                }
-            }
+            metrics::record_uncached_suites(uncached_out, &err);
             return Ok(Err(format!("wc-dev verify --changed failed:\n{err}")));
         }
     }
