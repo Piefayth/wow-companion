@@ -456,29 +456,60 @@ impl Store {
         self.mutate_runtime(|rt| rt.paused = paused)
     }
 
-    /// Clear any slot in `runtime.json` whose worker PID is no longer alive (prevents stale
-    /// `IMPLEMENT` rows from lingering after `orch down` or a crash).
+    /// Clear any slot in `runtime.json` whose worker PID is no longer alive, and re-queue any
+    /// `in_progress`/`verifying`/`reviewing` task in `queue.toml` not owned by a live slot.
+    /// Prevents orphaned tasks from staying stranded in "In Flight" after `orch down` or a crash.
     pub fn reap_dead_slots(&self) -> Result<()> {
+        let mut live_tasks: BTreeSet<String> = BTreeSet::new();
         self.mutate_runtime(|rt| {
             for (name, slot) in rt.slots.iter_mut() {
-                if slot.task_id.is_some() && !slot.pid.is_some_and(pid_alive) {
-                    *slot = SlotState {
-                        slot: name.clone(),
-                        task_id: None,
-                        branch: None,
-                        phase: "IDLE".into(),
-                        worker: None,
-                        pid: None,
-                        started_at: 0,
-                        last_activity: 0,
-                        turns: 0,
-                        tokens: 0,
-                        ci_round: 0,
-                        last_line: "Idle".into(),
-                    };
+                if let Some(tid) = slot.task_id.as_ref() {
+                    if slot.pid.is_some_and(pid_alive) {
+                        live_tasks.insert(tid.clone());
+                    } else {
+                        *slot = SlotState {
+                            slot: name.clone(),
+                            task_id: None,
+                            branch: None,
+                            phase: "IDLE".into(),
+                            worker: None,
+                            pid: None,
+                            started_at: 0,
+                            last_activity: 0,
+                            turns: 0,
+                            tokens: 0,
+                            ci_round: 0,
+                            last_line: "Idle".into(),
+                        };
+                    }
                 }
             }
-        })
+        })?;
+        if !self.queue_path().exists() {
+            return Ok(());
+        }
+        let mut requeued: Vec<String> = Vec::new();
+        self.with_lock(|| {
+            let mut q = self.load_queue()?;
+            let mut changed = false;
+            for t in &mut q.tasks {
+                if matches!(t.status.as_str(), "in_progress" | "verifying" | "reviewing")
+                    && !live_tasks.contains(&t.id)
+                {
+                    t.status = "queued".into();
+                    requeued.push(t.id.clone());
+                    changed = true;
+                }
+            }
+            if changed {
+                self.save_queue(&q)?;
+            }
+            Ok(())
+        })?;
+        for id in requeued {
+            let _ = self.append_feed(&id, "info", "Re-queued after runner restart (branch commits preserved)");
+        }
+        Ok(())
     }
 
     pub fn snapshot(&self, repo_root: Option<&Path>, feed_tail: usize) -> Result<StatusSnapshot> {
@@ -1047,5 +1078,53 @@ mod tests {
         rt.paused = true;
         assert!(runnable_tasks(&q, &rt).is_empty());
         assert!(next_runnable(&q, &rt).is_none());
+    }
+
+    #[test]
+    fn reap_dead_slots_requeues_orphaned_in_flight_tasks() {
+        use super::{SlotState, Store};
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-reap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+        let q = QueueFile {
+            policy: Policy::default(),
+            tasks: vec![
+                mk("orphan-verifying", "P1", "verifying", &[], None),
+                mk("orphan-running", "P0", "in_progress", &[], None),
+                mk("already-done", "P0", "done", &[], None),
+            ],
+        };
+        store.save_queue(&q).unwrap();
+        let mut rt = RuntimeState::default();
+        rt.slots.insert(
+            "slot-1".into(),
+            SlotState {
+                slot: "slot-1".into(),
+                task_id: Some("orphan-verifying".into()),
+                branch: Some("orch/orphan-verifying".into()),
+                phase: "VERIFY".into(),
+                worker: Some("astra".into()),
+                pid: Some(999_999),
+                started_at: 100,
+                last_activity: 100,
+                turns: 5,
+                tokens: 0,
+                ci_round: 0,
+                last_line: "verify".into(),
+            },
+        );
+        store.save_runtime(&mut rt).unwrap();
+
+        store.reap_dead_slots().unwrap();
+
+        let q2 = store.load_queue().unwrap();
+        assert_eq!(q2.tasks[0].status, "queued");
+        assert_eq!(q2.tasks[1].status, "queued");
+        assert_eq!(q2.tasks[2].status, "done");
+        let rt2 = store.load_runtime().unwrap();
+        assert_eq!(rt2.slots["slot-1"].phase, "IDLE");
+        assert!(rt2.slots["slot-1"].task_id.is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -586,6 +586,7 @@ fn write_response(stream: &mut TcpStream, status: &str, content_type: &str, body
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()?;
+    let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
 }
 
@@ -638,6 +639,7 @@ mod tests {
         });
         let mut client = TcpStream::connect(addr).unwrap();
         client.write_all(req.as_bytes()).unwrap();
+        let _ = client.shutdown(std::net::Shutdown::Write);
         let mut resp = String::new();
         client.read_to_string(&mut resp).unwrap();
         h.join().unwrap();
