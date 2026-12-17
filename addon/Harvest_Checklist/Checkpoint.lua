@@ -118,7 +118,30 @@ local function copy(v)
 	for k,x in pairs(v) do out[k] = copy(x) end
 	return out
 end
--- (the writer's pause at every table: a page of a creature's lives is thousands of them)
+-- A value as the journal left it, for the writer to compare and write while play goes on: the copy
+-- a live edit froze (access), else one made now over the writer's frames. A live edit during that copy
+-- freezes its own copy first, which wins: the copy stops before it reads the edited table again.
+local function copied(v,pause,change)
+	if type(v)~="table" then return v,true end
+	pause()
+	if change.frozen~=nil then return nil,false end
+	local out = {}
+	for k,x in pairs(v) do
+		local c,ok = copied(x,pause,change)
+		if not ok then return nil,false end
+		out[k] = c
+	end
+	return out,true
+end
+local function settled(change,current,pause)
+	if change.frozen~=nil then return change.frozen end
+	local out,ok = copied(current,pause,change)
+	if not ok then return change.frozen end
+	change.frozen = out
+	return out
+end
+-- (the writer's pause at every table: a page of a creature's lives is thousands of them; both sides
+-- are settled, so nothing changes them meanwhile)
 local function equal(a,b,pause)
 	if a==b then return true end
 	if type(a)~="table" or type(b)~="table" then return false end
@@ -469,7 +492,7 @@ function K.Freeze(tx,source,cut,install,scope)
 					local list = byShard[b]
 					for _,entry in ipairs(list) do
 						local key,change = entry.key,entry.change
-						local val = change.frozen~=nil and change.frozen or d.values[key]
+						local val = settled(change,d.values[key],pause)
 						if not equal(val,prior[key],pause) then
 							prior[key] = val
 							changed = true
@@ -510,16 +533,13 @@ function K.Freeze(tx,source,cut,install,scope)
 				for key,change in pairs(d.dirty) do
 					pause()
 					if tx.rejected then return end
-					local function value()
-						if change.frozen~=nil then return change.frozen end
-						return d.values[key]
-					end
 					local prior,bytes
 					if old[key] then
 						prior,bytes = decodeBlock(d,key,pause,priorCut)
 						if prior==nil then return end
 					end
-					if not equal(value(),prior,pause) then
+					local val = settled(change,d.values[key],pause)
+					if not equal(val,prior,pause) then
 						if new==old then
 							new = {}
 							local n = 0
@@ -528,7 +548,7 @@ function K.Freeze(tx,source,cut,install,scope)
 								if n%256==0 then pause() end
 							end
 						end
-						new[key],bytes = K.Encode(name,key,value(),change.seq,change.line,pause)
+						new[key],bytes = K.Encode(name,key,val,change.seq,change.line,pause)
 						known[key] = new[key]
 						if not old[key] then count=count+1 end
 						stats.blocks = stats.blocks+1

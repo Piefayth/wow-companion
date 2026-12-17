@@ -661,6 +661,46 @@ def damage(chunks,saved,manifest):
         assert(bucket.a.n==1 and bucket.b.n==4 and bucket.c.n==3)
         assert(d.cache.b.bytes==math.max(1,math.floor(bytes/3)),d.cache.b.bytes)
     """)
+    # Play changes a large block while the writer, paused inside its copy or comparison, holds it: the
+    # block written is the value the journal left, never the edited one or a mix of both.
+    lua.execute("""
+        local name="x.pages"
+        local function big(tag)
+            local v={}
+            for i=1,400 do v[i]={tag=tag,i=i,rows={i,i+1,i+2}} end
+            return v
+        end
+        local function open(saved,seq)
+            local roots={x={pages={}}}
+            local head=saved and K.Decode("head",saved.cut,saved.head)
+            local tx=K.Open(roots,saved,head,function(n) error("rejected "..n) end)
+            tx.seq,tx.line=seq,1
+            return roots,tx
+        end
+        local roots,tx=open(nil,1)
+        roots.x.pages.a=big("first")
+        tx.line=nil
+        local first=K.Freeze(tx,{roots={[1]=1},bytes=0,generation="g"},1,"A")(function() end,{blocks=0})
+        roots,tx=open(first,2)
+        local changed=big("first")
+        changed[400].tag="journal" -- the journal changed the block's last row only: the comparison is long
+        roots.x.pages.a=changed
+        tx.line=nil
+        local writer=coroutine.create(K.Freeze(tx,{roots={[2]=2},bytes=0,generation="g"},2,"A"))
+        local ok,out=coroutine.resume(writer,coroutine.yield,{blocks=0})
+        for _=1,60 do ok,out=coroutine.resume(writer) assert(ok,out) end
+        assert(coroutine.status(writer)=="suspended","the writer should still be holding the block")
+        tx.live=true
+        local page=roots.x.pages.a
+        page[400].tag="first" -- play puts it back as it was before: the live table now equals the prior
+        tx.live=nil
+        repeat ok,out=coroutine.resume(writer) assert(ok,out) until coroutine.status(writer)=="dead"
+        local written=K.Decode(name,"a",out.blocks[name].a)
+        assert(#written==400,"the written block holds "..#written.." rows")
+        assert(written[400].tag=="journal","the block was kept as before the journal changed it")
+        for i=1,399 do assert(written[i].tag=="first","row "..i.." was written changed") end
+        assert(roots.x.pages.a[400].tag=="first","play's edit was lost")
+    """)
 
 
 def pressure(chunks,saved,manifest):
