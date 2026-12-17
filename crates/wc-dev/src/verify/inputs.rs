@@ -23,19 +23,14 @@ pub fn environment() -> Result<Environment> {
         .filter(|(k, _)| !k.starts_with('='))
         .map(|(k, v)| (k.to_uppercase(), v))
         .collect();
-    for key in [
-        "WOW_COMPANION_SOURCE_EXE",
-        "WOW_COMPANION_WATCH_SOURCE",
-        "WC_INPUTS",
-    ] {
+    for key in ["WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE", "WC_INPUTS"] {
         vars.remove(key);
     }
     vars.insert("WC_TEST_WORKERS".into(), "1".into());
-    // Python suites load the prepared library instead of each building it in an unrecorded process.
+    // Python checks load the prepared library instead of each building it in an unrecorded process.
     let clock = std::path::absolute(super::WORK_CLOCK_DLL)?;
     vars.insert("WC_WORK_CLOCK".into(), clock.to_string_lossy().into_owned());
-    let makeflags =
-        queue::jobserver_makeflags_with_env(|k| vars.get(&k.to_uppercase()).map(OsString::from))?;
+    let makeflags = queue::jobserver_makeflags_with_env(|k| vars.get(&k.to_uppercase()).map(OsString::from))?;
     vars.insert(queue::CARGO_MAKEFLAGS_ENV.into(), makeflags);
     Ok(vars)
 }
@@ -120,9 +115,7 @@ fn listing(dir: &str, name: Option<&str>) -> Result<String> {
             .file_name()
             .into_string()
             .map_err(|_| anyhow::anyhow!("non-Unicode path"))?;
-        if name
-            .is_none_or(|n| entry == n || entry.strip_prefix(n).is_some_and(|s| s.starts_with('.')))
-        {
+        if name.is_none_or(|n| entry == n || entry.strip_prefix(n).is_some_and(|s| s.starts_with('.'))) {
             let ty = item.file_type()?;
             let dir = ty.is_dir() || (ty.is_symlink() && item.path().is_dir());
             entries.push(format!("{entry}\0{}", u8::from(dir)));
@@ -144,11 +137,7 @@ fn current(key: &str, env: &Environment) -> Result<String> {
         }
         "R" => registry(what),
         "E" => Ok(env.get(what).map_or_else(|| "missing".to_owned(), digest)),
-        "E*" => Ok(digest(
-            env.iter()
-                .map(|(k, v)| format!("{k}\0{v}\0"))
-                .collect::<String>(),
-        )),
+        "E*" => Ok(digest(env.iter().map(|(k, v)| format!("{k}\0{v}\0")).collect::<String>())),
         _ => bail!("unknown input {key}"),
     }
 }
@@ -183,13 +172,7 @@ pub fn fingerprints(dir: &Path, processes: u32) -> Result<Inputs> {
                     );
                 }
                 "V" => bail!("{what}"),
-                _ => records.push((
-                    time,
-                    kind.to_owned(),
-                    what.to_owned(),
-                    value.to_owned(),
-                    pid,
-                )),
+                _ => records.push((time, kind.to_owned(), what.to_owned(), value.to_owned(), pid)),
             }
         }
     }
@@ -240,19 +223,17 @@ pub fn fingerprints(dir: &Path, processes: u32) -> Result<Inputs> {
         }
         let key = format!("{kind} {what}");
         ensure!(
-            out.insert(key, value.clone())
-                .is_none_or(|old| old == value),
+            out.insert(key, value.clone()).is_none_or(|old| old == value),
             "{what} changed while running"
         );
     }
-    out.par_iter_mut()
-        .try_for_each(|(key, value)| -> Result<()> {
-            if let Some(path) = key.strip_prefix("F ") {
-                ensure!(stat(path)? == *value, "{path} changed while running");
-                *value = hash(path)?;
-            }
-            Ok(())
-        })?;
+    out.par_iter_mut().try_for_each(|(key, value)| -> Result<()> {
+        if let Some(path) = key.strip_prefix("F ") {
+            ensure!(stat(path)? == *value, "{path} changed while running");
+            *value = hash(path)?;
+        }
+        Ok(())
+    })?;
     ensure!(!out.is_empty(), "no recorded inputs");
     Ok(out)
 }

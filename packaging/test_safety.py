@@ -51,29 +51,38 @@ def offline():
         """)
 
 
-def selection():
+def talk(served):
+    """Link with its talk button, Pad and Chat; `served` when the Agent holds conversations."""
     lua = link()
     lua.execute("""
         WC.KeptSecureHook = function() end
         WC.Board = { Post = function() end }
-        GetCurrentKeyBoardFocus = function() return nil end
-        ChatEdit_GetActiveWindow = function() return nil end
-        WC.ChatChannel = { Current = function() return "/p" end }
+        GetCurrentKeyBoardFocus = function() return focus end
+        ChatEdit_GetActiveWindow = function() return focus end
+        WC.ChatChannel = {Current = function() return channel or "/p" end}
         WC.Say = function() end
     """)
+    if served:
+        lua.execute("WC.Conversations.Serve()")
     lua.execute((root / "addon/WowCompanion_Link/Pad.lua").read_text(encoding="utf8"))
     lua.execute((root / "addon/WowCompanion_Link/Chat.lua").read_text(encoding="utf8"))
-    lua.execute("""
+    return lua
+
+
+def selection():
+    # Quick tap or regular agent voice hold never emits dead strip commands.
+    talk(True).execute("""
         WowCompanion_Strip = {Command = function(words) sent = words end}
-        -- Quick tap or regular agent voice hold never emits dead strip commands.
         NOW = 1
         WCTalkKey:Click("LeftButton", true)
         NOW = 2
         WCTalkKey:Click("LeftButton", false)
         assert(WC.Link.Run({kind="heard", slot="l1", job=10}))
         assert(sent == nil)
-        -- Dictation hold captures channel on release and binds it on `heard`.
-        WC.AgentsOff = true
+    """)
+    # With no Agent, a hold is dictation: it captures the channel on release and binds it on `heard`.
+    talk(False).execute("""
+        WowCompanion_Strip = {Command = function(words) sent = words end}
         NOW = 3
         WCTalkKey:Click("LeftButton", true)
         NOW = 4
@@ -81,32 +90,20 @@ def selection():
         local heard = {kind="heard", slot="say", job=12}
         assert(WC.Link.Run(heard))
         WC.Send("JOB_MESSAGE", heard)
-        WC.ChatChannel = { Current = function() return "/g" end }
+        channel = "/g"
         assert(WC.Link.Run({kind="chat", wheel=true, text="hi", job=12}))
         assert(WowCompanionLinkDB.chatWaiting[1] == "/p hi")
         assert(sent == nil)
-        WC.AgentsOff = nil
     """)
 
 
 def dictation():
-    lua = link()
-    lua.execute("""
-        WC.KeptSecureHook = function() end
-        WC.Board = { Post = function() end }
-        GetCurrentKeyBoardFocus = function() return focus end
-        ChatEdit_GetActiveWindow = function() return focus end
-        WC.ChatChannel = {Current = function() return channel end}
-        WC.Say = function() end
-    """)
-    lua.execute((root / "addon/WowCompanion_Link/Chat.lua").read_text(encoding="utf8"))
+    lua = talk(False)
     lua.execute("""
         local function bind(job)
-            WC.AgentsOff = true
             WC.Send("TALK_RELEASE", 1)
             WC.Send("TALK_ENDED")
             WC.Send("JOB_MESSAGE", { kind = "heard", slot = "say", job = job })
-            WC.AgentsOff = nil
         end
         local function answer(id)
             local ok, reason = WC.Link.Run({kind="chat", wheel=true, text="hi", job=id})

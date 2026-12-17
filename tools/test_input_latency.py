@@ -1,6 +1,7 @@
 """Compare navigation inputs. During a merge, pass --approvals FILE with the proposed commit message."""
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,83 @@ import work_budget
 from wowsim import native
 
 
+def measure_raw(sid, addons, sim=None):
+    """Run cold and warm for one scenario, returning every frame's raw phases, screen, settle, and summary."""
+    mode, screen, setup, ops, *rest = il.SCENARIOS[sid]
+    fixture = rest[0] if len(rest) >= 1 else ""
+    observe = rest[1] if len(rest) >= 2 else il.OBSERVE
+    check = rest[2] if len(rest) >= 3 else ""
+    owned = sim is None
+    if owned:
+        sim = il.Sim(addons, snapshot=False)
+    else:
+        sim.reset()
+    try:
+        if sim.rich and fixture:
+            sim.s.script(fixture)
+        result = {}
+        for phase in ("cold", "warm"):
+            sim.open(mode, screen, setup)
+            out = sim.measure(ops, observe=observe)
+            if sim.rich and check:
+                sim.s.script(check)
+            result[phase] = {
+                "summary": il.summarise(out),
+                "screen": out["screen"],
+                "settle": out["settle"],
+                "phases": [
+                    {k: p[k] for k in ("name", "ours", "blocks", "api", "bytes")}
+                    for p in out["phases"]
+                ],
+            }
+        return result
+    finally:
+        if owned:
+            sim.close()
+
+
+_PLANT_LEAKS_LUA = r"""
+    -- 1. Distort _G hash table past rehash boundaries (table layout / placed / phead / ptail).
+    for i = 1, 400 do _G["__LEAK_GROW_" .. i] = i end
+    for i = 1, 400 do _G["__LEAK_GROW_" .. i] = nil end
+    -- 2. Non-table type metatables in G(L)->mt[].
+    debug.setmetatable(0, { __index = { leak_num = true } })
+    debug.setmetatable(nil, { __index = { leak_nil = true } })
+    debug.setmetatable(true, { __index = { leak_bool = true } })
+    debug.setmetatable(function() end, { __index = { leak_fn = true } })
+    getmetatable("").leak_str = true
+    -- 3. Registry named key, integer luaL_ref slot, and live suspended coroutine.
+    local reg = debug.getregistry()
+    reg.PLANTED_REG_KEY = "leak"
+    reg[987654] = "ref_leak"
+    local co = coroutine.create(function() coroutine.yield("alive") end)
+    coroutine.resume(co)
+    reg.PLANTED_REG_CO = co
+    -- 4. math.random state, VM counter state, and allocation trace state.
+    math.randomseed(424242)
+    for i = 1, 25 do math.random() end
+    debug.counter(true)
+    debug.allocrun()
+    debug.alloctrace("leaked")
+    -- 5. GC accounting & stopped state.
+    collectgarbage("stop")
+    local junk = {}
+    for i = 1, 2000 do junk[i] = { k = "j" .. i } end
+"""
+
+_ASSERT_CLEAN_LUA = r"""
+    assert(debug.getmetatable(0) == nil, "number metatable survived restore")
+    assert(debug.getmetatable(nil) == nil, "nil metatable survived restore")
+    assert(debug.getmetatable(true) == nil, "boolean metatable survived restore")
+    assert(debug.getmetatable(function() end) == nil, "function metatable survived restore")
+    assert(getmetatable("").leak_str == nil, "string metatable entry survived restore")
+    local reg = debug.getregistry()
+    assert(reg.PLANTED_REG_KEY == nil, "named registry key survived restore")
+    assert(reg[987654] == nil, "integer registry slot survived restore")
+    assert(reg.PLANTED_REG_CO == nil, "registry coroutine survived restore")
+    local probe = { 1, 2, 3 }
+    assert(probe[1] == 1 and #debug.allocreport() == 0, "alloc trace survived restore")
+"""
 def test_every_input(addon, commit, trailers):
     print("comparing inputs to", commit, flush=True)
     _, before = il.reference(commit)
@@ -288,17 +366,26 @@ def test_input_owns_the_first_update(addon):
 def test_a_planted_slowdown_fails_the_gate(addon):
     sid = "tab.r1.compendium-counter"
     mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
-    sim = il.Sim(addon)
+    fresh = measure_raw(sid, addon)
+    sim = il.Sim(addon, snapshot=True)
     try:
+        clean_raw = measure_raw(sid, addon, sim=sim)
+        assert clean_raw == fresh, f"restored differs from fresh boot: {clean_raw['cold']['summary']} vs {fresh['cold']['summary']}"
+        clean = clean_raw["cold"]["summary"]
+        sim.reset()
+        sim.s.script(_PLANT_LEAKS_LUA, name="@PlantedLeaks.lua")
         sim.s.script("""
             local select = WowCompanionLog.SelectTab
             WowCompanionLog.SelectTab = function(...) return select(...) end
         """, name="@WowCompanion_Window/Planted.lua")
         sim.open(mode, screen, setup)
         slowed = il.summarise(sim.measure(ops))
+        sim.reset()
+        sim.s.script(_ASSERT_CLEAN_LUA, name="@AssertClean.lua")
+        after_raw = measure_raw(sid, addon, sim=sim)
     finally:
         sim.close()
-    clean = il.scenario(sid, addon)["cold"]
+    assert after_raw == fresh, f"cross-scenario leak survived reset: {after_raw['cold']['summary']} vs {fresh['cold']['summary']}"
     assert any("cold press" in v for v in il.verdicts(sid, "cold", slowed, clean))
 
 
@@ -435,10 +522,14 @@ end)
 """
 
 
-def planted(addon, *, mouse=False, paint=3, iterations=3000, **plan):
+def planted(addon, *, sim=None, mouse=False, paint=3, iterations=3000, **plan):
     sid = "mouse.row.counter-front" if mouse else "tab.r1.compendium-counter"
     mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
-    sim = il.Sim(addon)
+    owned = sim is None
+    if owned:
+        sim = il.Sim(addon)
+    else:
+        sim.reset()
     try:
         sim.open(mode, screen, setup)
         if mouse:
@@ -448,7 +539,8 @@ def planted(addon, *, mouse=False, paint=3, iterations=3000, **plan):
                      args=dict(plan, paint=paint, iterations=iterations))
         return il.summarise(sim.measure(ops))
     finally:
-        sim.close()
+        if owned:
+            sim.close()
 
 
 def test_planted_regressions(addon):
@@ -474,8 +566,25 @@ def test_planted_regressions(addon):
     for metric, location in (("press", dict(press=True)), ("after", dict(frame=4))):
         cases[metric + "_empty"] = dict(location, resume=True, iterations=0)
         cases[metric + "_full"] = dict(location, resume=True, iterations=iterations)
-    with ThreadPoolExecutor(guard.workers()) as pool:
-        results = dict(zip(cases, pool.map(lambda plan: planted(addon, **plan), cases.values())))
+    workers = guard.workers()
+    items = list(cases.items())
+    buckets = [[] for _ in range(workers)]
+    for i, item in enumerate(items):
+        buckets[i % workers].append(item)
+
+    def run_bucket(bucket):
+        if not bucket:
+            return {}
+        sim = il.Sim(addon, snapshot=True)
+        try:
+            return {name: planted(addon, sim=sim, **plan) for name, plan in bucket}
+        finally:
+            sim.close()
+
+    with ThreadPoolExecutor(workers) as pool:
+        results = {}
+        for part in pool.map(run_bucket, buckets):
+            results.update(part)
 
     def check(name, before, *required):
         failures = list(il.verdicts(name, "plant", results[name], results[before]))
@@ -513,20 +622,66 @@ def test_planted_regressions(addon):
     check("filled", "mouse", "after", "alloc", "peak")
 
 
+def test_restore_matches_fresh_boot_all_scenarios(addon):
+    """Proof: every latency scenario fresh-booted == restored in shuffled order, every frame, with planted leaks wiped."""
+    sids = list(il.SCENARIOS)
+    shuffled = list(sids)
+    random.Random(20261216).shuffle(shuffled)
+
+    with ThreadPoolExecutor(guard.workers()) as pool:
+        fresh_map = dict(zip(sids, pool.map(lambda s: measure_raw(s, addon), sids)))
+
+    sim = il.Sim(addon, snapshot=True)
+    try:
+        gc_clean = sim.s.script("return collectgarbage('count')")
+        sim.reset()
+        rand_clean = sim.s.script("return { math.random(1, 100000), math.random(1, 100000), math.random(1, 100000) }")
+        for idx, sid in enumerate(shuffled):
+            sim.reset()
+            assert sim.s.script("return collectgarbage('count')") == gc_clean, f"GC count drifted before {sid}"
+            sim.reset()
+            assert sim.s.script(
+                "return { math.random(1, 100000), math.random(1, 100000), math.random(1, 100000) }"
+            ) == rand_clean, f"math.random drifted before {sid}"
+            sim.reset()
+            sim.s.script(_ASSERT_CLEAN_LUA, name="@AssertClean.lua")
+
+            restored = measure_raw(sid, addon, sim=sim)
+            fresh = fresh_map[sid]
+            for phase in ("cold", "warm"):
+                assert restored[phase]["summary"] == fresh[phase]["summary"], (
+                    f"[{idx}] {sid} {phase} summary mismatch:\n"
+                    f"  restored={restored[phase]['summary']}\n"
+                    f"  fresh   ={fresh[phase]['summary']}"
+                )
+                assert restored[phase]["screen"] == fresh[phase]["screen"], f"[{idx}] {sid} {phase} screen mismatch"
+                assert restored[phase]["settle"] == fresh[phase]["settle"], f"[{idx}] {sid} {phase} settle mismatch"
+                assert restored[phase]["phases"] == fresh[phase]["phases"], f"[{idx}] {sid} {phase} per-frame phases mismatch"
+            sim.s.script(_PLANT_LEAKS_LUA, name="@PlantedLeaks.lua")
+    finally:
+        sim.close()
+    print(f"PROVED exact byte-for-byte parity across all {len(sids)} scenarios (shuffled order + planted leaks)", flush=True)
+
+
 if __name__ == "__main__":
     parser = work_budget.approval_parser(description=__doc__)
+    parser.add_argument("--prove-restore", action="store_true",
+                        help="prove fresh-boot vs restored byte-for-byte parity across every scenario")
     args = parser.parse_args()
-    commit, trailers = work_budget.comparison(args.approvals, args.base)
-    test_setup_only_settles_at_boundaries()
-    test_full_bag_sell_and_broad_home_search()
-    test_fixed_intervals()
-    test_screen_review()
     addon = work_budget.extract(work_budget.working_tree())
-    test_extra_archive_build_check(addon)
-    test_phase_clocks_and_random_stream(addon)
-    test_checkout_paths(addon)
-    test_input_owns_the_first_update(addon)
-    test_a_planted_slowdown_fails_the_gate(addon)
-    test_explicit_base()
-    test_planted_regressions(addon)
-    test_every_input(addon, commit, trailers)
+    if args.prove_restore:
+        test_restore_matches_fresh_boot_all_scenarios(addon)
+    else:
+        commit, trailers = work_budget.comparison(args.approvals, args.base)
+        test_setup_only_settles_at_boundaries()
+        test_full_bag_sell_and_broad_home_search()
+        test_fixed_intervals()
+        test_screen_review()
+        test_extra_archive_build_check(addon)
+        test_phase_clocks_and_random_stream(addon)
+        test_checkout_paths(addon)
+        test_input_owns_the_first_update(addon)
+        test_a_planted_slowdown_fails_the_gate(addon)
+        test_explicit_base()
+        test_planted_regressions(addon)
+        test_every_input(addon, commit, trailers)

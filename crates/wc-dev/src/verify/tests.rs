@@ -1,6 +1,6 @@
 use super::{
-    BINARY, CLI, DEV, LINT, NAV, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT,
-    TRAVEL, WORK_CLOCK, WORKSPACE, command, inputs, passed, plan, plan_from_impact,
+    BINARY, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
+    WORK_CLOCK, WORKSPACE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
 use anyhow::{Result, ensure};
@@ -33,25 +33,42 @@ fn files() -> Vec<String> {
 #[test]
 fn coverage_is_never_scheduled() -> Result<()> {
     let all = plan(&ids("all"), &files(), &Set::new(), &[])?;
-    for name in all
-        .prepare
-        .into_iter()
-        .chain(all.cargo)
-        .chain(all.checks.iter().map(String::as_str))
-    {
-        assert!(
-            !name.contains("wc-dev coverage")
-                && !name.contains("cover_lua")
-                && !name.contains("line_hook")
-        );
+    for name in all.prepare.into_iter().chain(all.cargo).chain(all.checks.iter().map(String::as_str)) {
+        assert!(!name.contains("wc-dev coverage") && !name.contains("cover_lua") && !name.contains("line_hook"));
     }
-    let cmd = command(
-        "test_luagame.py",
-        Path::new("python"),
-        true,
-        &Environment::new(),
-    );
+    let cmd = command("test_luagame.py", Path::new("python"), true, &Environment::new());
     assert!(!format!("{cmd:?}").contains("cover_lua"));
+    Ok(())
+}
+
+#[test]
+fn prove_restore_selection_follows_impact() -> Result<()> {
+    let files = files();
+    let mut affected = crate::impact::Impact::default();
+    affected.files.insert("crates/wowsim-core/src/arena.rs".into());
+    affected.tests.insert("tools/test_input_latency.py".into());
+    let p = plan_from_impact(&affected, &files, &Set::new(), &[])?;
+    assert!(p.checks.contains(&PROVE_RESTORE.into()));
+    assert!(p.prepare.contains(&BINARY));
+
+    let mut unrelated = crate::impact::Impact::default();
+    unrelated.files.insert("tools/market.py".into());
+    unrelated.tests.insert("tools/test_market_price.py".into());
+    let p_off = plan_from_impact(&unrelated, &files, &Set::new(), &[])?;
+    assert!(!p_off.checks.contains(&PROVE_RESTORE.into()));
+
+    let p_dep = plan_from_impact(&unrelated, &files, &Set::new(), &ids("test_input_latency.py"))?;
+    assert!(p_dep.checks.contains(&PROVE_RESTORE.into()));
+    assert!(p_dep.prepare.contains(&BINARY));
+
+    let p_direct = plan(&[PROVE_RESTORE.into()], &files, &Set::new(), &[])?;
+    assert_eq!(p_direct.checks, [PROVE_RESTORE]);
+    assert_eq!(p_direct.prepare, [WORK_CLOCK, BINARY]);
+
+    let cmd = command(PROVE_RESTORE, Path::new("python"), false, &Environment::new());
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args.last().map(String::as_str), Some("--prove-restore"));
+    assert!(args[args.len() - 2].ends_with("test_input_latency.py"));
     Ok(())
 }
 
@@ -77,28 +94,19 @@ fn inventory_and_ownership() -> Result<()> {
         market_scan auctions scans money_words saves errand_kinds errands_route arrow";
     assert_eq!(
         registry["mcp"],
-        mcp.split_whitespace()
-            .map(|s| format!("test_{s}.py"))
-            .collect()
+        mcp.split_whitespace().map(|s| format!("test_{s}.py")).collect()
     );
     let private = set("test_arrow_incidents.py");
     let full = plan(&ids("all"), &files, &Set::new(), &[])?;
     assert_eq!(full.excluded, private);
     assert_eq!(full.prepare, [WORK_CLOCK, DEV, BINARY, TRAVEL]);
     assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
-    let mut expected: Vec<_> = files
-        .iter()
-        .filter(|id| !private.contains(*id))
-        .cloned()
-        .collect();
+    let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
+    expected.push(PROVE_RESTORE.into());
     expected.sort();
     expected.push(LINT.into());
     assert_eq!(full.checks, expected);
-    assert!(
-        plan(&ids("all"), &files, &private, &[])?
-            .excluded
-            .is_empty()
-    );
+    assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
         ("compendium", 60),
@@ -112,10 +120,7 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(p.checks.len() + p.excluded.len(), count + 10, "{area}");
         let mut expected = &registry[area] | &registry["common"];
         expected.insert(LINT.into());
-        assert_eq!(
-            p.checks.into_iter().chain(p.excluded).collect::<Set>(),
-            expected
-        );
+        assert_eq!(p.checks.into_iter().chain(p.excluded).collect::<Set>(), expected);
         assert_eq!(
             p.prepare,
             match area {
@@ -135,10 +140,7 @@ fn inventory_and_ownership() -> Result<()> {
     let p = plan(&ids("motion"), &files, &private, &ids("test_plan.py"))?;
     assert!(p.checks.contains(&"test_plan.py".into()));
     assert_eq!(p.prepare, [WORK_CLOCK, DEV, BINARY]);
-    assert_eq!(
-        plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare,
-        [WORK_CLOCK, BINARY]
-    );
+    assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [WORK_CLOCK, BINARY]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &private, &[])?;
         assert!(p.checks.contains(&"test_bags_full.py".into()));
@@ -148,27 +150,9 @@ fn inventory_and_ownership() -> Result<()> {
     assert_eq!(p.checks, ["test_nav.py"]);
     assert_eq!(suites::seeds(&p.checks[0]), ["300", "71346"]);
     assert_eq!(TIMEOUT, 900);
-    assert!(passed(&Stats {
-        exit_code: Some(0),
-        processes: 1,
-        peak_mb: 10.0,
-        cpu_ms: 999_999.0,
-        wall_ms: 999_999.0
-    }));
-    assert!(!passed(&Stats {
-        exit_code: Some(1),
-        processes: 1,
-        peak_mb: 10.0,
-        cpu_ms: 1.0,
-        wall_ms: 1.0
-    }));
-    assert!(!passed(&Stats {
-        exit_code: None,
-        processes: 1,
-        peak_mb: 10.0,
-        cpu_ms: 1.0,
-        wall_ms: 1.0
-    }));
+    assert!(passed(&Stats { exit_code: Some(0), processes: 1, peak_mb: 10.0, cpu_ms: 999_999.0, wall_ms: 999_999.0 }));
+    assert!(!passed(&Stats { exit_code: Some(1), processes: 1, peak_mb: 10.0, cpu_ms: 1.0, wall_ms: 1.0 }));
+    assert!(!passed(&Stats { exit_code: None, processes: 1, peak_mb: 10.0, cpu_ms: 1.0, wall_ms: 1.0 }));
     Ok(())
 }
 
@@ -206,15 +190,10 @@ fn commands_and_shared_preparation() -> Result<()> {
     let py = Path::new("python");
     let empty = Environment::new();
     let lint = command(LINT, py, false, &empty);
-    assert_eq!(
-        lint.get_program(),
-        "crates/wc-dev/target/release/wc-dev.exe"
-    );
+    assert_eq!(lint.get_program(), "crates/wc-dev/target/release/wc-dev.exe");
     assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
     assert_eq!(
-        command(DEV, py, false, &empty)
-            .get_args()
-            .collect::<Vec<_>>(),
+        command(DEV, py, false, &empty).get_args().collect::<Vec<_>>(),
         [
             "test",
             "--manifest-path",
@@ -265,24 +244,21 @@ fn commands_and_shared_preparation() -> Result<()> {
             assert_eq!(result[id], State::Blocked)
         }
     }
-    // Without the measured VM's library no Python suite runs; other checks still do.
+    // Without the measured VM's library no Python check runs; Lint and Cargo still do.
     let p = Plan {
         prepare: vec![WORK_CLOCK],
-        checks: vec!["test_a.py".into(), LINT.into()],
+        checks: vec!["test_a.py".into(), PROVE_RESTORE.into(), LINT.into()],
         cargo: vec![WORKSPACE],
         excluded: Set::new(),
     };
     let calls = Mutex::new(Vec::new());
     let result = p.schedule(2, |name| {
         calls.lock().unwrap().push(name.to_owned());
-        if name == WORK_CLOCK {
-            State::Fail
-        } else {
-            State::Ok
-        }
+        if name == WORK_CLOCK { State::Fail } else { State::Ok }
     })?;
     assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, LINT, WORKSPACE]);
     assert_eq!(result["test_a.py"], State::Blocked);
+    assert_eq!(result[PROVE_RESTORE], State::Blocked);
     Ok(())
 }
 
@@ -338,17 +314,10 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     for changed_file in ["docs/history.md", "tools/panel_contract.txt"] {
         let mut doc_impact = crate::impact::Impact::default();
         doc_impact.files.insert(changed_file.into());
-        doc_impact
-            .tests
-            .insert("tools/test_repository_paths.py".into());
-        doc_impact
-            .tests
-            .insert("tools/test_agent_ergonomics.py".into());
+        doc_impact.tests.insert("tools/test_repository_paths.py".into());
+        doc_impact.tests.insert("tools/test_agent_ergonomics.py".into());
         let doc_plan = plan_from_impact(&doc_impact, &files(), &Set::new(), &[])?;
-        assert_eq!(
-            doc_plan.cargo,
-            vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]
-        );
+        assert_eq!(doc_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
         assert_eq!(
             doc_plan.checks,
             vec![
@@ -363,22 +332,11 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     let mut files_with_new = files();
     files_with_new.push("test_zz_probe.py".into());
     let mut new_suite_impact = crate::impact::Impact::default();
-    new_suite_impact
-        .files
-        .insert("tools/test_zz_probe.py".into());
-    new_suite_impact
-        .tests
-        .insert("tools/test_zz_probe.py".into());
+    new_suite_impact.files.insert("tools/test_zz_probe.py".into());
+    new_suite_impact.tests.insert("tools/test_zz_probe.py".into());
     let new_suite_plan = plan_from_impact(&new_suite_impact, &files_with_new, &Set::new(), &[])?;
-    assert!(
-        new_suite_plan
-            .checks
-            .contains(&"test_zz_probe.py".to_owned())
-    );
-    assert_eq!(
-        new_suite_plan.cargo,
-        vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]
-    );
+    assert!(new_suite_plan.checks.contains(&"test_zz_probe.py".to_owned()));
+    assert_eq!(new_suite_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
     Ok(())
 }
 
@@ -446,12 +404,7 @@ fn no_imports_of_runnable_tests() -> Result<()> {
 
 fn record(script: &Path, env: &Environment) -> Result<Inputs> {
     let folder = Scratch::new(&env::temp_dir())?;
-    let mut cmd = command(
-        script.to_str().unwrap(),
-        &which::which("python")?,
-        true,
-        env,
-    );
+    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true, env);
     cmd.current_dir(root()).env("WC_INPUTS", &folder.0);
     let stats = contain::run(&mut cmd, 10)?;
     ensure!(stats.exit_code == Some(0), "fixture failed: {stats:?}");
@@ -465,18 +418,10 @@ fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
     let py = Path::new("python");
     let envs_of = |env: &Environment| -> Result<std::collections::HashMap<String, String>> {
         let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, py, false, env));
-        assert_eq!(
-            resolutions, 1,
-            "verify cargo must resolve compile cache exactly once"
-        );
+        assert_eq!(resolutions, 1, "verify cargo must resolve compile cache exactly once");
         Ok(cmd
             .get_envs()
-            .filter_map(|(k, v)| {
-                Some((
-                    k.to_string_lossy().into_owned(),
-                    v?.to_string_lossy().into_owned(),
-                ))
-            })
+            .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
             .collect())
     };
 
@@ -484,11 +429,7 @@ fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
     with_cache.insert("PATH".into(), tmp.0.to_string_lossy().into_owned());
     with_cache.insert("SYSTEMDRIVE".into(), "Z:".into());
     let active = envs_of(&with_cache)?;
-    assert!(
-        active["RUSTC_WRAPPER"]
-            .to_ascii_lowercase()
-            .ends_with("sccache.cmd")
-    );
+    assert!(active["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("sccache.cmd"));
     assert!(active["SCCACHE_DIR"].ends_with(r":\wc-sccache"));
     assert_eq!(active["CARGO_INCREMENTAL"], "0");
 
@@ -517,8 +458,7 @@ fn verify_environment_matches_jobserver_makeflags_for_cache_reuse() -> Result<()
         .expect("verify environment must populate CARGO_MAKEFLAGS")
         .clone();
     assert!(
-        default_makeflags.starts_with("--jobserver-auth=Global\\")
-            && default_makeflags.ends_with("-jobserver"),
+        default_makeflags.starts_with("--jobserver-auth=Global\\") && default_makeflags.ends_with("-jobserver"),
         "unexpected default CARGO_MAKEFLAGS: {default_makeflags}"
     );
 
@@ -605,9 +545,9 @@ open(c+'/shared.txt').read()
             .any(|k| k.starts_with("R ") && k.ends_with("CurrentBuild"))
     );
     assert!(
-        !entries[0].keys().any(|k| k.ends_with("made.txt")
-            || k.ends_with("own.txt")
-            || k == "E WC_TEST_INPUTS_SET")
+        !entries[0]
+            .keys()
+            .any(|k| k.ends_with("made.txt") || k.ends_with("own.txt") || k == "E WC_TEST_INPUTS_SET")
     );
     let rerun = |env: &Environment| {
         entries

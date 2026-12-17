@@ -469,7 +469,6 @@ fn analyze_with(index: &Index, files: Set, ctx: &AnalysisContext<'_>) -> Impact 
         if matches!(f.as_str(), "tools/deps_known.txt" | "tools/seams_known.txt") {
             lint_deps = true;
         }
-
         let parts: Vec<_> = f.split('/').collect();
         match parts.as_slice() {
             ["addon", name, ..] => {

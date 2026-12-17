@@ -307,7 +307,7 @@ WC.Chat = { Line = chatLine }
 local release = WC.Module("ChatRelease")
 release:On("TALK_RELEASE", function(held)
 	pendingSay = held ~= nil and held >= TAP_MAX
-		and (WC.AgentsOff or (WowCompanion_PadSlot and WowCompanion_PadSlot() == WC.Conversations.DICTATION))
+		and WowCompanion_PadSlot and WowCompanion_PadSlot() == WC.Conversations.DICTATION
 end)
 release:On("TALK_ENDED", function()
 	if pendingSay then
