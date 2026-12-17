@@ -21,12 +21,13 @@ pub fn run(store: &Store, repo_root: &Path, wc_dev_exe: &Path, push: bool) -> Re
     let queue = store.load_queue()?;
     let base_branch = queue.policy.base_branch.clone();
     let lock = p0_lock_active(&queue);
+    let backfill = queue.policy.p0_backfill_disjoint;
 
     let mut ready: Vec<Task> = queue
         .tasks
         .into_iter()
         .filter(|t| t.status == "ready")
-        .filter(|t| !lock || t.is_p0())
+        .filter(|t| !lock || t.is_p0() || (backfill && t.priority == "P1"))
         .collect();
     ready.sort_by_key(|t| t.priority_rank());
     ready.truncate(MAX_BATCH);
@@ -130,13 +131,11 @@ fn land_batch(
             pool::git(repo_root, &["push", "origin", base_branch])?;
         }
 
-        let mut rt = store.load_runtime()?;
         for t in &merged_into_worktree {
             store.update_task(&t.id, |task| {
                 task.status = "done".into();
                 task.commit = Some(short.clone());
             })?;
-            rt.totals.tasks_merged += 1;
             let _ = store.append_feed(
                 &t.id,
                 "done",
@@ -147,7 +146,8 @@ fn land_batch(
             );
             report.merged.push(t.id.clone());
         }
-        store.save_runtime(&mut rt)?;
+        let merged_n = merged_into_worktree.len() as u64;
+        store.mutate_runtime(|rt| rt.totals.tasks_merged += merged_n)?;
 
         let _ = pool::release_slot(&store.pool, "merge", base_branch);
         for t in &merged_into_worktree {
@@ -197,9 +197,7 @@ fn block_culprit(store: &Store, task_id: &str, reason: &str) -> Result<()> {
         t.status = "blocked_on_decision".into();
         t.decision_prompt = Some(reason.to_string());
     })?;
-    let mut rt = store.load_runtime()?;
-    rt.totals.tasks_blocked += 1;
-    store.save_runtime(&mut rt)?;
+    store.mutate_runtime(|rt| rt.totals.tasks_blocked += 1)?;
     store.append_feed(task_id, "error", format!("Merge-queue BLOCKED: {task_id}"))?;
     Ok(())
 }

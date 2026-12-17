@@ -2,11 +2,13 @@
 //!   SPEC -> IMPLEMENT (Astra/Claude, bounded turns) -> VERIFY (0-token wc-dev)
 //!        -> FIX (max 2 fresh rounds) -> REVIEW (optional single-pass Opus diff-only) -> ready
 use crate::orch::{
+    metrics::{self, CardMetrics, CmdTiming},
     pool,
     state::{SlotState, Store, Task, check_disk_headroom, kill_pid, now_unix},
 };
 use anyhow::{Context, Result, bail};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -24,6 +26,60 @@ pub struct WorkerOutcome {
     pub exit_ok: bool,
     pub capped: Option<String>,
     pub last_message: String,
+    pub cmds: Vec<CmdTiming>,
+}
+
+struct MetricsAccum {
+    started: Instant,
+    prepare_s: u64,
+    implement_s: u64,
+    verify_s: u64,
+    fix_s: u64,
+    review_s: u64,
+    fix_rounds: u32,
+    cmds: Vec<CmdTiming>,
+    uncached_suites: Vec<String>,
+}
+
+impl MetricsAccum {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            prepare_s: 0,
+            implement_s: 0,
+            verify_s: 0,
+            fix_s: 0,
+            review_s: 0,
+            fix_rounds: 0,
+            cmds: Vec::new(),
+            uncached_suites: Vec::new(),
+        }
+    }
+
+    fn flush(&self, store: &Store, task_id: &str, worker: &str, outcome: &str, steps: u32, tokens: u64) {
+        let (cmd_count, cmd_failed, slowest_cmds, repeat_failures) = metrics::summarize_commands(&self.cmds);
+        let entry = CardMetrics {
+            ts: now_unix(),
+            task_id: task_id.to_string(),
+            worker: worker.to_string(),
+            outcome: outcome.to_string(),
+            total_s: self.started.elapsed().as_secs(),
+            prepare_s: self.prepare_s,
+            implement_s: self.implement_s,
+            verify_s: self.verify_s,
+            fix_s: self.fix_s,
+            review_s: self.review_s,
+            fix_rounds: self.fix_rounds,
+            steps,
+            tokens,
+            cmd_count,
+            cmd_failed,
+            slowest_cmds,
+            repeat_failures,
+            uncached_suites: self.uncached_suites.clone(),
+        };
+        let _ = metrics::append(&store.root, &entry);
+    }
 }
 
 pub fn run_task(
@@ -61,6 +117,8 @@ pub fn run_task(
     })?;
     set_slot(store, slot_name, task_id, &branch, "PREPARE", &worker_kind, None, 0, 0, 0, "Preparing worktree slot")?;
 
+    let mut m = MetricsAccum::new();
+    let t_prep = Instant::now();
     let has_existing_commits = pool::git_ok(
         repo_root,
         &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")],
@@ -73,6 +131,7 @@ pub fn run_task(
         &branch,
         !has_existing_commits,
     )?;
+    m.prepare_s = t_prep.elapsed().as_secs();
 
     let spec_text = load_spec(store, &task);
     let decisions = store.matching_decisions(&task)?;
@@ -85,6 +144,7 @@ pub fn run_task(
     let mut total_turns: u32 = 0;
     let mut total_tokens: u64 = 0;
 
+    let t_impl = Instant::now();
     let outcome = invoke_worker(
         store,
         slot_name,
@@ -97,6 +157,8 @@ pub fn run_task(
         policy.default_max_turns,
         None,
     )?;
+    m.implement_s = t_impl.elapsed().as_secs();
+    m.cmds.extend(outcome.cmds);
     total_turns += outcome.turns;
     total_tokens += outcome.tokens;
 
@@ -104,6 +166,7 @@ pub fn run_task(
         store.append_feed(task_id, "warn", "Worker exited non-zero; proceeding to VERIFY to inspect diff")?;
     }
     if let Some(reason) = outcome.capped {
+        m.flush(store, task_id, &worker_kind, "blocked", total_turns, total_tokens);
         return block_task(
             store,
             slot_name,
@@ -132,7 +195,10 @@ pub fn run_task(
             ci_round,
             "Running wc-dev lint + verify --changed",
         )?;
-        match verify_slot(store, task_id, &slot_dir, wc_dev_exe, &policy.base_branch)? {
+        let t_ver = Instant::now();
+        let verify_res = verify_slot(store, task_id, &slot_dir, wc_dev_exe, &policy.base_branch, &mut m.uncached_suites)?;
+        m.verify_s += t_ver.elapsed().as_secs();
+        match verify_res {
             Ok(()) => {
                 store.append_feed(task_id, "check", "VERIFY passed (lint + verify --changed + privacy)")?;
                 break;
@@ -144,6 +210,8 @@ pub fn run_task(
                     format!("VERIFY failed (round {}/{}): {}", ci_round, policy.max_ci_rounds, first_line(&failure_excerpt)),
                 )?;
                 if ci_round >= policy.max_ci_rounds {
+                    m.fix_rounds = ci_round;
+                    m.flush(store, task_id, &worker_kind, "blocked", total_turns, total_tokens);
                     return block_task(
                         store,
                         slot_name,
@@ -159,6 +227,7 @@ pub fn run_task(
                     );
                 }
                 ci_round += 1;
+                m.fix_rounds = ci_round;
                 let diff_stat = pool::git(&slot_dir, &["diff", "--stat", &format!("{}..HEAD", policy.base_branch)])
                     .unwrap_or_default();
                 let fix_prompt = build_fix_prompt(&task, &spec_text, &diff_stat, &failure_excerpt, wc_dev_exe);
@@ -180,6 +249,7 @@ pub fn run_task(
                     ci_round,
                     "Spawning fresh fix worker",
                 )?;
+                let t_fix = Instant::now();
                 let fix_out = invoke_worker(
                     store,
                     slot_name,
@@ -192,9 +262,12 @@ pub fn run_task(
                     FIX_MAX_TURNS,
                     None,
                 )?;
+                m.fix_s += t_fix.elapsed().as_secs();
+                m.cmds.extend(fix_out.cmds);
                 total_turns += fix_out.turns;
                 total_tokens += fix_out.tokens;
                 if let Some(reason) = fix_out.capped {
+                    m.flush(store, task_id, &worker_kind, "blocked", total_turns, total_tokens);
                     return block_task(
                         store,
                         slot_name,
@@ -229,6 +302,7 @@ pub fn run_task(
         let diff_text = pool::git(&slot_dir, &["diff", &format!("{}..HEAD", policy.base_branch)])
             .unwrap_or_default();
         let review_prompt = build_review_prompt(&task, &spec_text, &decisions, &diff_text);
+        let t_rev = Instant::now();
         let rev_out = invoke_worker(
             store,
             slot_name,
@@ -241,6 +315,7 @@ pub fn run_task(
             policy.review_max_turns,
             Some("opus"),
         )?;
+        m.review_s += t_rev.elapsed().as_secs();
         total_turns += rev_out.turns;
         total_tokens += rev_out.tokens;
 
@@ -257,6 +332,7 @@ pub fn run_task(
                 let items = verdict.must_fix.join("\n- ");
                 store.append_feed(task_id, "warn", format!("Review requested must_fix:\n- {items}"))?;
                 let fix_prompt = build_fix_prompt(&task, &spec_text, "", &format!("Reviewer must-fix items (strictly in spec):\n- {items}"), wc_dev_exe);
+                let t_rfix = Instant::now();
                 let fix_out = invoke_worker(
                     store,
                     slot_name,
@@ -269,9 +345,15 @@ pub fn run_task(
                     FIX_MAX_TURNS,
                     None,
                 )?;
+                m.fix_s += t_rfix.elapsed().as_secs();
+                m.cmds.extend(fix_out.cmds);
                 total_turns += fix_out.turns;
                 total_tokens += fix_out.tokens;
-                if let Err(err) = verify_slot(store, task_id, &slot_dir, wc_dev_exe, &policy.base_branch)? {
+                let t_ver2 = Instant::now();
+                let ver2 = verify_slot(store, task_id, &slot_dir, wc_dev_exe, &policy.base_branch, &mut m.uncached_suites)?;
+                m.verify_s += t_ver2.elapsed().as_secs();
+                if let Err(err) = ver2 {
+                    m.flush(store, task_id, &worker_kind, "blocked", total_turns, total_tokens);
                     return block_task(
                         store,
                         slot_name,
@@ -297,12 +379,20 @@ pub fn run_task(
         t.commit = Some(head.clone());
     })?;
     record_totals(store, total_turns, total_tokens, false)?;
+    m.flush(store, task_id, &worker_kind, "ready", total_turns, total_tokens);
     clear_slot(store, slot_name)?;
     pool::release_slot(&store.pool, slot_name, &policy.base_branch)?;
     store.append_feed(
         task_id,
         "done",
-        format!("READY for merge-queue ({branch} @ {head}, {total_turns} turns, {total_tokens} tokens)"),
+        format!(
+            "READY for merge-queue ({branch} @ {head}, {}s total: impl {}s / verify {}s / rev {}s, {total_turns} steps, {}k tok)",
+            m.started.elapsed().as_secs(),
+            m.implement_s,
+            m.verify_s,
+            m.review_s,
+            total_tokens / 1000
+        ),
     )?;
     Ok(format!("ready:{head}"))
 }
@@ -513,6 +603,8 @@ fn invoke_worker(
     let mut tokens: u64 = 0;
     let mut last_text = String::new();
     let mut capped: Option<String> = None;
+    let mut active_cmds: BTreeMap<String, (Instant, String)> = BTreeMap::new();
+    let mut cmds: Vec<CmdTiming> = Vec::new();
 
     for line in reader.lines() {
         let Ok(line) = line else {
@@ -525,6 +617,18 @@ fn invoke_worker(
             break;
         }
         if let Some(parsed) = parse_stream_event(worker, &line) {
+            if let Some((cid, ctext)) = parsed.cmd_started {
+                active_cmds.insert(cid, (Instant::now(), ctext));
+            }
+            if let Some((cid, exit_code)) = parsed.cmd_completed
+                && let Some((t0, ctext)) = active_cmds.remove(&cid)
+            {
+                cmds.push(CmdTiming {
+                    cmd: ctext,
+                    secs: t0.elapsed().as_secs(),
+                    exit_code,
+                });
+            }
             if parsed.is_turn {
                 turns += 1;
             }
@@ -574,6 +678,7 @@ fn invoke_worker(
         exit_ok: status.success(),
         capped,
         last_message,
+        cmds,
     })
 }
 
@@ -628,13 +733,14 @@ struct ParsedEvent {
     kind: &'static str,
     feed_msg: Option<String>,
     assistant_text: Option<String>,
+    cmd_started: Option<(String, String)>,
+    cmd_completed: Option<(String, Option<i32>)>,
 }
 
 fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
     let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
     if worker == "astra" {
-        // Codex exec --json events: thread.started, turn.started, item.completed, turn.completed
         match ty {
             "turn.completed" => {
                 let usage = v.get("usage");
@@ -646,19 +752,37 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                     kind: "info",
                     feed_msg: None,
                     assistant_text: None,
+                    cmd_started: None,
+                    cmd_completed: None,
                 })
             }
             "item.completed" | "item.started" => {
                 let item = v.get("item")?;
                 let item_type = item.get("type").and_then(|s| s.as_str()).unwrap_or("");
+                let item_id = item.get("id").and_then(|s| s.as_str()).unwrap_or("").to_string();
                 if item_type == "command_execution" && ty == "item.started" {
                     let cmd = strip_shell_wrapper(item.get("command").and_then(|s| s.as_str()).unwrap_or(""));
+                    let short = truncate(cmd, 110);
                     return Some(ParsedEvent {
                         is_turn: true,
                         tokens: 0,
                         kind: "tool",
-                        feed_msg: Some(format!("$ {}", truncate(cmd, 110))),
+                        feed_msg: Some(format!("$ {short}")),
                         assistant_text: None,
+                        cmd_started: (!item_id.is_empty()).then_some((item_id, short)),
+                        cmd_completed: None,
+                    });
+                }
+                if item_type == "command_execution" && ty == "item.completed" {
+                    let rc = item.get("exit_code").and_then(|n| n.as_i64()).map(|n| n as i32);
+                    return Some(ParsedEvent {
+                        is_turn: false,
+                        tokens: 0,
+                        kind: "tool",
+                        feed_msg: None,
+                        assistant_text: None,
+                        cmd_started: None,
+                        cmd_completed: (!item_id.is_empty()).then_some((item_id, rc)),
                     });
                 }
                 if item_type == "file_change" && ty == "item.completed" {
@@ -669,6 +793,8 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                         kind: "tool",
                         feed_msg: Some(format!("Edited {count} file(s)")),
                         assistant_text: None,
+                        cmd_started: None,
+                        cmd_completed: None,
                     });
                 }
                 if item_type == "agent_message" && ty == "item.completed" {
@@ -679,6 +805,8 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                         kind: "info",
                         feed_msg: Some(truncate(&first_line(&text), 120)),
                         assistant_text: Some(text),
+                        cmd_started: None,
+                        cmd_completed: None,
                     });
                 }
                 None
@@ -686,7 +814,6 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
             _ => None,
         }
     } else {
-        // Claude -p --output-format stream-json events: assistant, result
         match ty {
             "assistant" => {
                 let mut msg = None;
@@ -721,6 +848,8 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                     kind: "tool",
                     feed_msg: msg,
                     assistant_text: text_out,
+                    cmd_started: None,
+                    cmd_completed: None,
                 })
             }
             "result" => {
@@ -731,6 +860,8 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                     kind: "info",
                     feed_msg: None,
                     assistant_text: res,
+                    cmd_started: None,
+                    cmd_completed: None,
                 })
             }
             _ => None,
@@ -738,17 +869,13 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
     }
 }
 
-/// Deterministic 0-token verification in the slot:
-/// 1. Working tree must be clean and have >= 1 commit ahead of `base_branch`.
-/// 2. `wc-dev lint`
-/// 3. `wc-dev verify --changed`
-/// 4. Privacy check (`wc-dev cargo test --bin wow-companion data::tests`) if `src/` changed.
 pub fn verify_slot(
     store: &Store,
     task_id: &str,
     slot_dir: &Path,
     wc_dev_exe: &Path,
     base_branch: &str,
+    uncached_out: &mut Vec<String>,
 ) -> Result<std::result::Result<(), String>> {
     let dirty = pool::git(slot_dir, &["status", "--porcelain"])?;
     if !dirty.is_empty() {
@@ -767,8 +894,22 @@ pub fn verify_slot(
     }
 
     store.append_feed(task_id, "check", "Running wc-dev verify --changed...")?;
-    if let Err(err) = run_check(wc_dev_exe, &["verify", "--changed"], slot_dir)? {
-        return Ok(Err(format!("wc-dev verify --changed failed:\n{err}")));
+    match run_check(wc_dev_exe, &["verify", "--changed"], slot_dir)? {
+        Ok(stdout) => {
+            for s in metrics::extract_uncached_suites(&stdout) {
+                if !uncached_out.iter().any(|x| x == &s) {
+                    uncached_out.push(s);
+                }
+            }
+        }
+        Err(err) => {
+            for s in metrics::extract_uncached_suites(&err) {
+                if !uncached_out.iter().any(|x| x == &s) {
+                    uncached_out.push(s);
+                }
+            }
+            return Ok(Err(format!("wc-dev verify --changed failed:\n{err}")));
+        }
     }
 
     let changed = pool::git(slot_dir, &["diff", "--name-only", &format!("{base_branch}..HEAD")])
@@ -787,20 +928,20 @@ pub fn verify_slot(
     Ok(Ok(()))
 }
 
-fn run_check(exe: &Path, args: &[&str], cwd: &Path) -> Result<std::result::Result<(), String>> {
+fn run_check(exe: &Path, args: &[&str], cwd: &Path) -> Result<std::result::Result<String, String>> {
     let out = Command::new(exe)
         .args(args)
         .current_dir(cwd)
         .output()
         .with_context(|| format!("running {} {}", exe.display(), args.join(" ")))?;
-    if out.status.success() {
-        return Ok(Ok(()));
-    }
     let mut combined = String::new();
     combined.push_str(&String::from_utf8_lossy(&out.stdout));
     if !out.stderr.is_empty() {
         combined.push('\n');
         combined.push_str(&String::from_utf8_lossy(&out.stderr));
+    }
+    if out.status.success() {
+        return Ok(Ok(combined));
     }
     Ok(Err(combined))
 }
@@ -839,61 +980,61 @@ fn set_slot(
     ci_round: u32,
     last_line: &str,
 ) -> Result<()> {
-    let mut rt = store.load_runtime()?;
-    let started_at = rt
-        .slots
-        .get(slot_name)
-        .filter(|s| s.task_id.as_deref() == Some(task_id))
-        .map(|s| s.started_at)
-        .unwrap_or_else(now_unix);
-    rt.slots.insert(
-        slot_name.to_string(),
-        SlotState {
-            slot: slot_name.to_string(),
-            task_id: Some(task_id.to_string()),
-            branch: Some(branch.to_string()),
-            phase: phase.to_string(),
-            worker: Some(worker.to_string()),
-            pid,
-            started_at,
-            turns,
-            tokens,
-            ci_round,
-            last_line: truncate(last_line, 140),
-        },
-    );
-    store.save_runtime(&mut rt)
+    store.mutate_runtime(|rt| {
+        let started_at = rt
+            .slots
+            .get(slot_name)
+            .filter(|s| s.task_id.as_deref() == Some(task_id))
+            .map(|s| s.started_at)
+            .unwrap_or_else(now_unix);
+        rt.slots.insert(
+            slot_name.to_string(),
+            SlotState {
+                slot: slot_name.to_string(),
+                task_id: Some(task_id.to_string()),
+                branch: Some(branch.to_string()),
+                phase: phase.to_string(),
+                worker: Some(worker.to_string()),
+                pid,
+                started_at,
+                turns,
+                tokens,
+                ci_round,
+                last_line: truncate(last_line, 140),
+            },
+        );
+    })
 }
 
 fn clear_slot(store: &Store, slot_name: &str) -> Result<()> {
-    let mut rt = store.load_runtime()?;
-    rt.slots.insert(
-        slot_name.to_string(),
-        SlotState {
-            slot: slot_name.to_string(),
-            task_id: None,
-            branch: None,
-            phase: "IDLE".into(),
-            worker: None,
-            pid: None,
-            started_at: 0,
-            turns: 0,
-            tokens: 0,
-            ci_round: 0,
-            last_line: "Idle".into(),
-        },
-    );
-    store.save_runtime(&mut rt)
+    store.mutate_runtime(|rt| {
+        rt.slots.insert(
+            slot_name.to_string(),
+            SlotState {
+                slot: slot_name.to_string(),
+                task_id: None,
+                branch: None,
+                phase: "IDLE".into(),
+                worker: None,
+                pid: None,
+                started_at: 0,
+                turns: 0,
+                tokens: 0,
+                ci_round: 0,
+                last_line: "Idle".into(),
+            },
+        );
+    })
 }
 
 fn record_totals(store: &Store, turns: u32, tokens: u64, blocked: bool) -> Result<()> {
-    let mut rt = store.load_runtime()?;
-    rt.totals.total_turns += turns as u64;
-    rt.totals.total_tokens += tokens;
-    if blocked {
-        rt.totals.tasks_blocked += 1;
-    }
-    store.save_runtime(&mut rt)
+    store.mutate_runtime(|rt| {
+        rt.totals.total_turns += turns as u64;
+        rt.totals.total_tokens += tokens;
+        if blocked {
+            rt.totals.tasks_blocked += 1;
+        }
+    })
 }
 
 pub fn tail_lines(s: &str, n: usize) -> String {

@@ -39,6 +39,8 @@ pub struct Policy {
     pub review_max_turns: u32,
     #[serde(default = "default_true")]
     pub p0_starvation_lock: bool,
+    #[serde(default = "default_true")]
+    pub p0_backfill_disjoint: bool,
 }
 
 impl Default for Policy {
@@ -51,6 +53,7 @@ impl Default for Policy {
             default_max_turns: default_max_turns(),
             review_max_turns: default_review_turns(),
             p0_starvation_lock: true,
+            p0_backfill_disjoint: true,
         }
     }
 }
@@ -94,6 +97,8 @@ pub struct Task {
     pub proof: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -284,6 +289,20 @@ impl Store {
         toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
     }
 
+    pub fn with_lock<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let lock_path = self.root.join(".state.lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .with_context(|| format!("opening {}", lock_path.display()))?;
+        file.lock().with_context(|| format!("locking {}", lock_path.display()))?;
+        let res = f();
+        let _ = file.unlock();
+        res
+    }
+
     pub fn save_queue(&self, queue: &QueueFile) -> Result<()> {
         let text = toml::to_string_pretty(queue).context("serializing queue.toml")?;
         atomic_write(&self.queue_path(), text.as_bytes())
@@ -316,6 +335,14 @@ impl Store {
         runtime.updated_at = now_unix();
         let text = serde_json::to_string_pretty(runtime).context("serializing runtime.json")?;
         atomic_write(&self.runtime_path(), text.as_bytes())
+    }
+
+    pub fn mutate_runtime(&self, f: impl FnOnce(&mut RuntimeState)) -> Result<()> {
+        self.with_lock(|| {
+            let mut rt = self.load_runtime()?;
+            f(&mut rt);
+            self.save_runtime(&mut rt)
+        })
     }
 
     pub fn append_feed(&self, id: &str, kind: &str, msg: impl Into<String>) -> Result<()> {
@@ -368,47 +395,49 @@ impl Store {
     }
 
     pub fn append_decision(&self, quote: &str, rule: &str, tags: Vec<String>) -> Result<Decision> {
-        let mut file = self.load_decisions()?;
-        let next_num = file
-            .decision
-            .iter()
-            .filter_map(|d| d.id.strip_prefix('D')?.parse::<u32>().ok())
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let d = Decision {
-            id: format!("D{next_num:03}"),
-            date: today_utc(),
-            tags: if tags.is_empty() {
-                vec!["orchestration".to_string()]
-            } else {
-                tags
-            },
-            quote: quote.to_string(),
-            rule: rule.to_string(),
-        };
-        file.decision.push(d.clone());
-        self.save_decisions(&file)?;
-        Ok(d)
+        self.with_lock(|| {
+            let mut file = self.load_decisions()?;
+            let next_num = file
+                .decision
+                .iter()
+                .filter_map(|d| d.id.strip_prefix('D')?.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0)
+                + 1;
+            let d = Decision {
+                id: format!("D{next_num:03}"),
+                date: today_utc(),
+                tags: if tags.is_empty() {
+                    vec!["orchestration".to_string()]
+                } else {
+                    tags
+                },
+                quote: quote.to_string(),
+                rule: rule.to_string(),
+            };
+            file.decision.push(d.clone());
+            self.save_decisions(&file)?;
+            Ok(d)
+        })
     }
 
     pub fn update_task(&self, id: &str, f: impl FnOnce(&mut Task)) -> Result<Task> {
-        let mut q = self.load_queue()?;
-        let task = q
-            .tasks
-            .iter_mut()
-            .find(|t| t.id == id)
-            .ok_or_else(|| anyhow!("unknown task id: {id}"))?;
-        f(task);
-        let updated = task.clone();
-        self.save_queue(&q)?;
-        Ok(updated)
+        self.with_lock(|| {
+            let mut q = self.load_queue()?;
+            let task = q
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or_else(|| anyhow!("unknown task id: {id}"))?;
+            f(task);
+            let updated = task.clone();
+            self.save_queue(&q)?;
+            Ok(updated)
+        })
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<()> {
-        let mut rt = self.load_runtime()?;
-        rt.paused = paused;
-        self.save_runtime(&mut rt)
+        self.mutate_runtime(|rt| rt.paused = paused)
     }
 
     pub fn snapshot(&self, repo_root: Option<&Path>, feed_tail: usize) -> Result<StatusSnapshot> {
@@ -543,25 +572,73 @@ pub fn runnable_tasks<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Vec<&
         .filter(|t| matches!(t.status.as_str(), "done" | "merged"))
         .map(|t| t.id.as_str())
         .collect();
-    let active: BTreeSet<&str> = runtime
+    let active_ids: BTreeSet<&str> = runtime
         .slots
         .values()
         .filter(|s| s.pid.is_some_and(pid_alive))
         .filter_map(|s| s.task_id.as_deref())
+        .chain(
+            queue
+                .tasks
+                .iter()
+                .filter(|t| matches!(t.status.as_str(), "in_progress" | "verifying" | "reviewing"))
+                .map(|t| t.id.as_str()),
+        )
         .collect();
+    let occupied_lanes: BTreeSet<&str> = queue
+        .tasks
+        .iter()
+        .filter(|t| active_ids.contains(t.id.as_str()))
+        .filter_map(|t| t.lane.as_deref())
+        .collect();
+
     let lock = p0_lock_active(queue);
+    let backfill = queue.policy.p0_backfill_disjoint;
 
     let mut out: Vec<(usize, &Task)> = queue
         .tasks
         .iter()
         .enumerate()
         .filter(|(_, t)| t.status == "queued")
-        .filter(|(_, t)| !active.contains(t.id.as_str()))
-        .filter(|(_, t)| !lock || t.is_p0())
+        .filter(|(_, t)| !active_ids.contains(t.id.as_str()))
+        .filter(|(_, t)| t.lane.as_deref().is_none_or(|l| !occupied_lanes.contains(l)))
+        .filter(|(_, t)| {
+            if !lock || t.is_p0() {
+                true
+            } else {
+                // P0 always claims slots first (sorted ahead); disjoint P1 may backfill idle slots
+                // when p0_backfill_disjoint is enabled. P2 stays locked behind P0.
+                backfill && t.priority == "P1"
+            }
+        })
         .filter(|(_, t)| t.depends_on.iter().all(|dep| done.contains(dep.as_str())))
         .collect();
     out.sort_by_key(|(idx, t)| (t.priority_rank(), *idx));
     out.into_iter().map(|(_, t)| t).collect()
+}
+
+pub fn pick_launch_batch<'a>(
+    queue: &'a QueueFile,
+    runtime: &RuntimeState,
+    free_slots: usize,
+) -> Vec<&'a Task> {
+    if free_slots == 0 {
+        return Vec::new();
+    }
+    let mut picked: Vec<&Task> = Vec::new();
+    let mut used_lanes: BTreeSet<&str> = BTreeSet::new();
+    for t in runnable_tasks(queue, runtime) {
+        if picked.len() >= free_slots {
+            break;
+        }
+        if let Some(lane) = t.lane.as_deref()
+            && !used_lanes.insert(lane)
+        {
+            continue;
+        }
+        picked.push(t);
+    }
+    picked
 }
 
 pub fn next_runnable<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Option<&'a Task> {
@@ -615,10 +692,13 @@ pub fn today_utc() -> String {
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
     fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
     fs::rename(&tmp, path).with_context(|| format!("renaming {} -> {}", tmp.display(), path.display()))
 }
@@ -712,9 +792,12 @@ pub fn kill_pid(_pid: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Policy, QueueFile, RuntimeState, Task, next_runnable, p0_lock_active, runnable_tasks};
+    use super::{
+        Policy, QueueFile, RuntimeState, Task, next_runnable, p0_lock_active, pick_launch_batch,
+        runnable_tasks,
+    };
 
-    fn mk(id: &str, priority: &str, status: &str, deps: &[&str]) -> Task {
+    fn mk(id: &str, priority: &str, status: &str, deps: &[&str], lane: Option<&str>) -> Task {
         Task {
             id: id.into(),
             priority: priority.into(),
@@ -727,6 +810,7 @@ mod tests {
             deletes: None,
             proof: None,
             branch: None,
+            lane: lane.map(String::from),
             commit: None,
             tags: Vec::new(),
             notes: None,
@@ -736,14 +820,17 @@ mod tests {
     }
 
     #[test]
-    fn p0_starvation_lock_blocks_p1_and_p2_until_all_p0_done() {
+    fn p0_starvation_lock_blocks_p1_when_backfill_off_and_allows_disjoint_p1_when_on() {
         let mut q = QueueFile {
-            policy: Policy::default(),
+            policy: Policy {
+                p0_backfill_disjoint: false,
+                ..Policy::default()
+            },
             tasks: vec![
-                mk("p0-a", "P0", "queued", &[]),
-                mk("p0-b", "P0", "queued", &["p0-a"]),
-                mk("p1-a", "P1", "queued", &[]),
-                mk("p2-a", "P2", "queued", &[]),
+                mk("p0-a", "P0", "queued", &[], Some("channel")),
+                mk("p0-b", "P0", "queued", &["p0-a"], Some("channel")),
+                mk("p1-a", "P1", "queued", &[], None),
+                mk("p2-a", "P2", "queued", &[], None),
             ],
         };
         let rt = RuntimeState::default();
@@ -751,12 +838,16 @@ mod tests {
         let ids: Vec<&str> = runnable_tasks(&q, &rt).iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, vec!["p0-a"]);
 
-        // Even while p0-a is in_progress (no runnable P0 right now), P1/P2 must stay locked.
+        // Strict lock (backfill=false): P1/P2 stay blocked while p0-a is in_progress.
         q.tasks[0].status = "in_progress".into();
-        let ids: Vec<&str> = runnable_tasks(&q, &rt).iter().map(|t| t.id.as_str()).collect();
-        assert!(ids.is_empty(), "P1/P2 must not run while a P0 is incomplete");
+        assert!(runnable_tasks(&q, &rt).is_empty());
 
-        // Once all P0 tasks are done, P1 runs before P2.
+        // Backfill=true: disjoint P1 backfills idle slots while P2 stays locked behind P0.
+        q.policy.p0_backfill_disjoint = true;
+        let ids: Vec<&str> = runnable_tasks(&q, &rt).iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["p1-a"]);
+
+        // Once all P0 done, P1 runs before P2.
         q.tasks[0].status = "done".into();
         q.tasks[1].status = "done".into();
         assert!(!p0_lock_active(&q));
@@ -765,10 +856,29 @@ mod tests {
     }
 
     #[test]
+    fn lane_exclusion_prevents_concurrent_channel_collisions() {
+        let q = QueueFile {
+            policy: Policy::default(),
+            tasks: vec![
+                mk("c1", "P0", "queued", &[], Some("channel")),
+                mk("c2", "P0", "queued", &[], Some("channel")),
+                mk("stream", "P0", "queued", &[], None),
+                mk("p1", "P1", "queued", &[], None),
+            ],
+        };
+        let rt = RuntimeState::default();
+        let batch: Vec<&str> = pick_launch_batch(&q, &rt, 3)
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(batch, vec!["c1", "stream", "p1"]);
+    }
+
+    #[test]
     fn paused_runtime_returns_no_runnable_tasks() {
         let q = QueueFile {
             policy: Policy::default(),
-            tasks: vec![mk("p0-a", "P0", "queued", &[])],
+            tasks: vec![mk("p0-a", "P0", "queued", &[], None)],
         };
         let mut rt = RuntimeState::default();
         rt.paused = true;

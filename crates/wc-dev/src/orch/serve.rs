@@ -1,7 +1,10 @@
 //! Minimal zero-dependency localhost (`127.0.0.1`) HTTP + SSE server for the Kanban card board.
 //! Intended to sit behind Cloudflare Tunnel + Cloudflare Access for phone reachability, and
 //! consumed locally by `player/tools/orch_bridge.py` for WoW's Dev panel.
-use crate::orch::state::{Store, Task, kill_pid};
+use crate::orch::{
+    metrics,
+    state::{Store, Task, kill_pid},
+};
 use anyhow::{Context, Result};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -249,11 +252,13 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
             let spec = std::fs::read_to_string(store.spec_path(&id)).ok();
             let feed = store.read_feed(&id, 200);
             let decisions = store.matching_decisions(&task).unwrap_or_default();
+            let card_metrics = metrics::latest_for_task(&store.root, &id);
             let payload = serde_json::json!({
                 "task": task,
                 "spec": spec,
                 "feed": feed,
                 "decisions": decisions,
+                "metrics": card_metrics,
             });
             write_response(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&payload)?)
         }
@@ -377,65 +382,68 @@ pub fn approve_task(store: &Store, id: &str, answer: Option<&str>) -> Result<()>
 }
 
 pub fn stop_task(store: &Store, id: &str) -> Result<()> {
-    let mut rt = store.load_runtime()?;
-    for slot in rt.slots.values_mut() {
-        if slot.task_id.as_deref() == Some(id) {
-            if let Some(pid) = slot.pid {
-                let _ = kill_pid(pid);
+    store.mutate_runtime(|rt| {
+        for slot in rt.slots.values_mut() {
+            if slot.task_id.as_deref() == Some(id) {
+                if let Some(pid) = slot.pid {
+                    let _ = kill_pid(pid);
+                }
+                slot.task_id = None;
+                slot.pid = None;
+                slot.phase = "IDLE".into();
+                slot.last_line = format!("Stopped {id}");
             }
-            slot.task_id = None;
-            slot.pid = None;
-            slot.phase = "IDLE".into();
-            slot.last_line = format!("Stopped {id}");
         }
-    }
-    store.save_runtime(&mut rt)?;
+    })?;
     store.update_task(id, |t| t.status = "parked".into())?;
     store.append_feed(id, "warn", "Stopped & parked by operator")?;
     Ok(())
 }
 
 pub fn enqueue_task(store: &Store, title: &str, priority: &str, notes: Option<String>) -> Result<String> {
-    let mut q = store.load_queue()?;
-    let slug: String = title
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    let slug: String = slug
-        .split('-')
-        .filter(|s| !s.is_empty())
-        .take(4)
-        .collect::<Vec<_>>()
-        .join("-");
-    let base = if slug.is_empty() { "task".to_string() } else { slug };
-    let mut id = base.clone();
-    let mut n = 2;
-    while q.tasks.iter().any(|t| t.id == id) {
-        id = format!("{base}-{n}");
-        n += 1;
-    }
-    q.tasks.push(Task {
-        id: id.clone(),
-        priority: priority.to_string(),
-        status: "queued".into(),
-        title: title.to_string(),
-        design_ref: None,
-        depends_on: Vec::new(),
-        worker: Some("astra".into()),
-        reviewer: Some("opus-diff-only".into()),
-        deletes: None,
-        proof: None,
-        branch: None,
-        commit: None,
-        tags: Vec::new(),
-        notes,
-        decision_prompt: None,
-        decision_answer: None,
-    });
-    store.save_queue(&q)?;
-    store.append_feed(&id, "info", format!("Enqueued ({priority}): {title}"))?;
-    Ok(id)
+    store.with_lock(|| {
+        let mut q = store.load_queue()?;
+        let slug: String = title
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let slug: String = slug
+            .split('-')
+            .filter(|s| !s.is_empty())
+            .take(4)
+            .collect::<Vec<_>>()
+            .join("-");
+        let base = if slug.is_empty() { "task".to_string() } else { slug };
+        let mut id = base.clone();
+        let mut n = 2;
+        while q.tasks.iter().any(|t| t.id == id) {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        q.tasks.push(Task {
+            id: id.clone(),
+            priority: priority.to_string(),
+            status: "queued".into(),
+            title: title.to_string(),
+            design_ref: None,
+            depends_on: Vec::new(),
+            worker: Some("astra".into()),
+            reviewer: Some("opus-diff-only".into()),
+            deletes: None,
+            proof: None,
+            branch: None,
+            lane: None,
+            commit: None,
+            tags: Vec::new(),
+            notes,
+            decision_prompt: None,
+            decision_answer: None,
+        });
+        store.save_queue(&q)?;
+        store.append_feed(&id, "info", format!("Enqueued ({priority}): {title}"))?;
+        Ok(id)
+    })
 }
 
 fn write_login_redirect(stream: &mut TcpStream, token: &str, is_https: bool) -> Result<()> {

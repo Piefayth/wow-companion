@@ -2250,7 +2250,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (266)
+## Source (278)
 
 - Cargo.lock
 - Cargo.toml
@@ -2283,6 +2283,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/voice/src/targets.rs
 - crates/voice/src/transcribe.rs
 - crates/voice/src/worker.rs
+- crates/wc-dev/CLAUDE.md
 - crates/wc-dev/Cargo.lock
 - crates/wc-dev/Cargo.toml
 - crates/wc-dev/bootstrap.ps1
@@ -2309,6 +2310,16 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/lua.rs
 - crates/wc-dev/src/main.rs
 - crates/wc-dev/src/memo.rs
+- crates/wc-dev/src/orch.rs
+- crates/wc-dev/src/orch/board.html
+- crates/wc-dev/src/orch/guard_hook.rs
+- crates/wc-dev/src/orch/install.rs
+- crates/wc-dev/src/orch/merge_queue.rs
+- crates/wc-dev/src/orch/panel.rs
+- crates/wc-dev/src/orch/pool.rs
+- crates/wc-dev/src/orch/serve.rs
+- crates/wc-dev/src/orch/state.rs
+- crates/wc-dev/src/orch/worker.rs
 - crates/wc-dev/src/plant.rs
 - crates/wc-dev/src/python.rs
 - crates/wc-dev/src/queue.rs
@@ -2418,6 +2429,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/engine.rs
 - crates/wowsim-core/tests/lua.rs
 - rust-toolchain.toml
+- src/CLAUDE.md
 - src/agent.rs
 - src/agent/describe.rs
 - src/agent/engine.rs

@@ -393,6 +393,24 @@ async function openCard(id) {
   if (t.proof) {
     html += `<div class="detail-sec"><h4>Required Proof</h4><div class="detail-pre">${esc(t.proof)}</div></div>`;
   }
+  if (data.metrics) {
+    const m = data.metrics;
+    let lines = [
+      `Total: ${m.total_s}s  (prep ${m.prepare_s}s · impl ${m.implement_s}s · verify ${m.verify_s}s · fix ${m.fix_s}s · review ${m.review_s}s)`,
+      `Steps: ${m.steps} · Tokens: ${Math.round((m.tokens||0)/1000)}k · Commands: ${m.cmd_count} (${m.cmd_failed} failed) · Fix rounds: ${m.fix_rounds}`
+    ];
+    if (m.slowest_cmds && m.slowest_cmds.length) {
+      lines.push('Slowest commands:');
+      for (const c of m.slowest_cmds) lines.push(`  ${c.secs}s (rc=${c.exit_code ?? '?'}) ${c.cmd}`);
+    }
+    if (m.repeat_failures && m.repeat_failures.length) {
+      lines.push('Repeat failures: ' + m.repeat_failures.join('; '));
+    }
+    if (m.uncached_suites && m.uncached_suites.length) {
+      lines.push('Uncached verify suites: ' + m.uncached_suites.join(', '));
+    }
+    html += `<div class="detail-sec"><h4>Timings &amp; Friction</h4><div class="detail-pre">${esc(lines.join('\n'))}</div></div>`;
+  }
   if (data.spec) {
     html += `<div class="detail-sec"><h4>Spec (S:\\wc-orch\\specs\\${esc(t.id)}.md)</h4><div class="detail-pre">${esc(data.spec)}</div></div>`;
   }

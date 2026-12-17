@@ -4,14 +4,16 @@
 pub mod guard_hook;
 pub mod install;
 pub mod merge_queue;
+pub mod metrics;
 pub mod panel;
 pub mod pool;
 pub mod serve;
+pub mod stack;
 pub mod state;
 pub mod worker;
 
 use anyhow::{Result, bail};
-use std::{path::PathBuf, thread, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, thread, time::Duration};
 
 #[derive(clap::Args)]
 pub struct Orch {
@@ -117,6 +119,46 @@ pub enum Action {
     },
     /// Claude Code PreToolUse stdin guardrail (blocks sleep/poll, bare cargo, destructive player/ rm).
     GuardHook,
+    /// Print zero-token friction & slowness telemetry across completed cards.
+    Report {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Supervise the persistent stack (serve + panel-watch + cloudflared + optional worker loop) with 7-day idle reminder.
+    Up {
+        #[arg(long, default_value_t = 7420)]
+        port: u16,
+        #[arg(long, default_value = "c2")]
+        slot: String,
+        #[arg(long)]
+        with_loop: bool,
+        #[arg(long)]
+        no_push: bool,
+    },
+    /// Stop the running `wc-dev orch up` supervisor and all its children.
+    Down,
+    /// Manage the user-level Windows logon auto-start task (`WC-Orch`).
+    Startup {
+        #[command(subcommand)]
+        op: StartupOp,
+    },
+}
+
+#[derive(clap::Subcommand)]
+pub enum StartupOp {
+    /// Register `WC-Orch` logon task (with automatic 7-day idle reminder).
+    Install {
+        #[arg(long, default_value_t = 7420)]
+        port: u16,
+        #[arg(long, default_value = "c2")]
+        slot: String,
+        #[arg(long)]
+        with_loop: bool,
+    },
+    /// Unregister `WC-Orch` logon task and stop the running stack.
+    Remove,
+    /// Show whether `WC-Orch` auto-start and stack children are active.
+    Status,
 }
 
 #[derive(clap::Subcommand)]
@@ -290,9 +332,41 @@ pub fn execute(cmd: Orch) -> Result<bool> {
             }
             Ok(true)
         }
+        Action::Report { json } => {
+            metrics::print_report(&store.root, json)?;
+            Ok(true)
+        }
+        Action::Up {
+            port,
+            slot,
+            with_loop,
+            no_push,
+        } => {
+            stack::up(&store, &exe, port, &slot, with_loop, no_push)?;
+            Ok(true)
+        }
+        Action::Down => {
+            let stopped = stack::down(&store)?;
+            println!("{}", if stopped { "WC-Orch stack stopped." } else { "WC-Orch stack was not running." });
+            Ok(true)
+        }
+        Action::Startup { op } => {
+            match op {
+                StartupOp::Install {
+                    port,
+                    slot,
+                    with_loop,
+                } => stack::startup_install(&exe, port, &slot, with_loop)?,
+                StartupOp::Remove => stack::startup_remove(&store)?,
+                StartupOp::Status => stack::startup_status(&store)?,
+            }
+            Ok(true)
+        }
     }
 }
 
+/// True multi-slot coordinator (`slot-1..=max_wip`) with lane exclusion, P0-first priority +
+/// disjoint P1 backfill, and batched `merge-queue`.
 fn run_loop(
     store: &state::Store,
     repo_root: &std::path::Path,
@@ -304,40 +378,93 @@ fn run_loop(
     if q.policy.max_wip == 0 {
         bail!("policy.max_wip must be >= 1");
     }
+    let mut handles: BTreeMap<String, (String, thread::JoinHandle<()>)> = BTreeMap::new();
+    let mut merge_handle: Option<thread::JoinHandle<()>> = None;
+
     loop {
+        // Reap finished worker threads.
+        let finished_slots: Vec<String> = handles
+            .iter()
+            .filter(|(_, (_, h))| h.is_finished())
+            .map(|(s, _)| s.clone())
+            .collect();
+        for s in finished_slots {
+            if let Some((id, h)) = handles.remove(&s) {
+                let _ = h.join();
+                println!("[orch] {s} finished {id}");
+            }
+        }
+        if merge_handle.as_ref().is_some_and(|h| h.is_finished())
+            && let Some(h) = merge_handle.take()
+        {
+            let _ = h.join();
+        }
+
         let q = store.load_queue()?;
         let rt = store.load_runtime()?;
         if !rt.paused {
-            if let Some(next) = state::next_runnable(&q, &rt) {
-                let id = next.id.clone();
-                let slot = "slot-1";
-                match worker::run_task(store, repo_root, wc_dev_exe, slot, &id) {
-                    Ok(res) => println!("[orch] {id} -> {res}"),
-                    Err(e) => {
-                        eprintln!("[orch] {id} error: {e:#}");
-                        let _ = store.append_feed(&id, "error", format!("Runner error: {e:#}"));
-                        let _ = store.update_task(&id, |t| {
-                            t.status = "blocked_on_decision".into();
-                            t.decision_prompt = Some(format!("Runner error: {e:#}"));
-                        });
-                    }
-                }
-            }
-            if do_merge {
-                let q2 = store.load_queue()?;
-                if q2.tasks.iter().any(|t| t.status == "ready") {
-                    match merge_queue::run(store, repo_root, wc_dev_exe, push) {
-                        Ok(rep) => {
-                            if !rep.merged.is_empty() || !rep.blocked.is_empty() {
-                                println!(
-                                    "[orch] merge-queue: {} merged, {} blocked",
-                                    rep.merged.len(),
-                                    rep.blocked.len()
-                                );
+            let free_slots: Vec<String> = (1..=q.policy.max_wip)
+                .map(|i| format!("slot-{i}"))
+                .filter(|s| !handles.contains_key(s))
+                .collect();
+
+            if !free_slots.is_empty() {
+                let batch = state::pick_launch_batch(&q, &rt, free_slots.len());
+                for (slot_name, task) in free_slots.into_iter().zip(batch.into_iter()) {
+                    let task_id = task.id.clone();
+                    // Mark in_progress synchronously before spawning so sibling slots see it immediately.
+                    let _ = store.update_task(&task_id, |t| t.status = "in_progress".into());
+                    let dir = store.root.clone();
+                    let pool_dir = store.pool.clone();
+                    let repo = repo_root.to_path_buf();
+                    let exe = wc_dev_exe.to_path_buf();
+                    let slot_for_thread = slot_name.clone();
+                    let id_for_thread = task_id.clone();
+                    println!("[orch] launching {task_id} on {slot_name}");
+                    let h = thread::spawn(move || {
+                        let Ok(s) = state::Store::open(Some(dir), Some(pool_dir)) else {
+                            return;
+                        };
+                        match worker::run_task(&s, &repo, &exe, &slot_for_thread, &id_for_thread) {
+                            Ok(res) => println!("[orch] {id_for_thread} -> {res}"),
+                            Err(e) => {
+                                eprintln!("[orch] {id_for_thread} error: {e:#}");
+                                let _ = s.append_feed(&id_for_thread, "error", format!("Runner error: {e:#}"));
+                                let _ = s.update_task(&id_for_thread, |t| {
+                                    t.status = "blocked_on_decision".into();
+                                    t.decision_prompt = Some(format!("Runner error: {e:#}"));
+                                });
                             }
                         }
-                        Err(e) => eprintln!("[orch] merge-queue error: {e:#}"),
-                    }
+                    });
+                    handles.insert(slot_name, (task_id, h));
+                }
+            }
+
+            if do_merge && merge_handle.is_none() {
+                let q2 = store.load_queue()?;
+                if q2.tasks.iter().any(|t| t.status == "ready") {
+                    let dir = store.root.clone();
+                    let pool_dir = store.pool.clone();
+                    let repo = repo_root.to_path_buf();
+                    let exe = wc_dev_exe.to_path_buf();
+                    merge_handle = Some(thread::spawn(move || {
+                        let Ok(s) = state::Store::open(Some(dir), Some(pool_dir)) else {
+                            return;
+                        };
+                        match merge_queue::run(&s, &repo, &exe, push) {
+                            Ok(rep) => {
+                                if !rep.merged.is_empty() || !rep.blocked.is_empty() {
+                                    println!(
+                                        "[orch] merge-queue: {} merged, {} blocked",
+                                        rep.merged.len(),
+                                        rep.blocked.len()
+                                    );
+                                }
+                            }
+                            Err(e) => eprintln!("[orch] merge-queue error: {e:#}"),
+                        }
+                    }));
                 }
             }
         }

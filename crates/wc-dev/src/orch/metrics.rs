@@ -1,0 +1,203 @@
+//! Zero-token friction & slowness telemetry (`S:\wc-orch\metrics.jsonl` + `wc-dev orch report`).
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CmdTiming {
+    pub cmd: String,
+    pub secs: u64,
+    pub exit_code: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CardMetrics {
+    pub ts: u64,
+    pub task_id: String,
+    pub worker: String,
+    pub outcome: String,
+    pub total_s: u64,
+    pub prepare_s: u64,
+    pub implement_s: u64,
+    pub verify_s: u64,
+    pub fix_s: u64,
+    pub review_s: u64,
+    pub fix_rounds: u32,
+    pub steps: u32,
+    pub tokens: u64,
+    pub cmd_count: u32,
+    pub cmd_failed: u32,
+    #[serde(default)]
+    pub slowest_cmds: Vec<CmdTiming>,
+    #[serde(default)]
+    pub repeat_failures: Vec<String>,
+    #[serde(default)]
+    pub uncached_suites: Vec<String>,
+}
+
+pub fn metrics_path(orch_dir: &Path) -> std::path::PathBuf {
+    orch_dir.join("metrics.jsonl")
+}
+
+pub fn append(orch_dir: &Path, entry: &CardMetrics) -> Result<()> {
+    let path = metrics_path(orch_dir);
+    let mut line = serde_json::to_string(entry)?;
+    line.push('\n');
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    f.write_all(line.as_bytes())?;
+    Ok(())
+}
+
+pub fn load_all(orch_dir: &Path) -> Vec<CardMetrics> {
+    let Ok(text) = fs::read_to_string(metrics_path(orch_dir)) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<CardMetrics>(l).ok())
+        .collect()
+}
+
+pub fn latest_for_task(orch_dir: &Path, task_id: &str) -> Option<CardMetrics> {
+    load_all(orch_dir)
+        .into_iter()
+        .rev()
+        .find(|m| m.task_id == task_id)
+}
+
+/// Extract suite names marked `uncached:` or `fallback` from `wc-dev verify` output.
+pub fn extract_uncached_suites(output: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some((head, _)) = trimmed.split_once(" uncached:") {
+            let name = head.trim();
+            if !name.is_empty() && !out.iter().any(|x| x == name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Summarize command timings into `(cmd_count, cmd_failed, top_5_slowest, repeat_failures)`.
+pub fn summarize_commands(cmds: &[CmdTiming]) -> (u32, u32, Vec<CmdTiming>, Vec<String>) {
+    let cmd_count = cmds.len() as u32;
+    let mut cmd_failed = 0u32;
+    let mut fail_counts: BTreeMap<String, u32> = BTreeMap::new();
+    for c in cmds {
+        if c.exit_code.is_some_and(|rc| rc != 0) {
+            cmd_failed += 1;
+            *fail_counts.entry(c.cmd.clone()).or_default() += 1;
+        }
+    }
+    let mut sorted = cmds.to_vec();
+    sorted.sort_by(|a, b| b.secs.cmp(&a.secs));
+    sorted.truncate(5);
+
+    let repeat_failures: Vec<String> = fail_counts
+        .into_iter()
+        .filter(|(_, count)| *count >= 2)
+        .map(|(cmd, count)| format!("{count}x failed: {cmd}"))
+        .collect();
+    (cmd_count, cmd_failed, sorted, repeat_failures)
+}
+
+pub fn print_report(orch_dir: &Path, json_out: bool) -> Result<()> {
+    let all = load_all(orch_dir);
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&all)?);
+        return Ok(());
+    }
+    if all.is_empty() {
+        println!("No completed card metrics recorded yet ({}).", metrics_path(orch_dir).display());
+        return Ok(());
+    }
+    println!(
+        "{:<22} {:<8} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>7} {:>5}",
+        "Task", "Outcome", "Impl", "Verify", "Fix", "Rev", "Total", "Steps", "Tokens", "FailC"
+    );
+    println!("{}", "-".repeat(90));
+    let mut all_slow: Vec<(&str, &CmdTiming)> = Vec::new();
+    let mut uncached_counts: BTreeMap<String, u32> = BTreeMap::new();
+    let mut repeats: Vec<(&str, &str)> = Vec::new();
+    for m in &all {
+        println!(
+            "{:<22} {:<8} {:>5}s {:>5}s {:>5}s {:>5}s {:>5}s {:>5} {:>6}k {:>5}",
+            m.task_id,
+            m.outcome,
+            m.implement_s,
+            m.verify_s,
+            m.fix_s,
+            m.review_s,
+            m.total_s,
+            m.steps,
+            m.tokens / 1000,
+            m.cmd_failed
+        );
+        for c in &m.slowest_cmds {
+            all_slow.push((&m.task_id, c));
+        }
+        for s in &m.uncached_suites {
+            *uncached_counts.entry(s.clone()).or_default() += 1;
+        }
+        for r in &m.repeat_failures {
+            repeats.push((&m.task_id, r));
+        }
+    }
+
+    if !all_slow.is_empty() {
+        all_slow.sort_by(|a, b| b.1.secs.cmp(&a.1.secs));
+        println!("\nTop Slowest Commands:");
+        for (task, c) in all_slow.into_iter().take(10) {
+            let rc = c.exit_code.map(|x| format!("rc={x}")).unwrap_or_else(|| "rc=?".into());
+            println!("  {:>4}s  {:<18} ({rc}) {}", c.secs, task, c.cmd);
+        }
+    }
+    if !repeats.is_empty() {
+        println!("\nRepeat-Failure Friction Loops:");
+        for (task, msg) in repeats {
+            println!("  {:<18} {msg}", task);
+        }
+    }
+    if !uncached_counts.is_empty() {
+        println!("\nUncached Suites Dragging Verify:");
+        for (suite, count) in uncached_counts {
+            println!("  {count}x  {suite}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CmdTiming, extract_uncached_suites, summarize_commands};
+
+    #[test]
+    fn summarizes_slowest_and_repeat_failures_and_uncached() {
+        let cmds = vec![
+            CmdTiming { cmd: "wc-dev lint".into(), secs: 2, exit_code: Some(0) },
+            CmdTiming { cmd: "test_jobs.py".into(), secs: 15, exit_code: Some(1) },
+            CmdTiming { cmd: "test_jobs.py".into(), secs: 14, exit_code: Some(1) },
+            CmdTiming { cmd: "verify --changed".into(), secs: 88, exit_code: Some(0) },
+        ];
+        let (cnt, failed, slow, rep) = summarize_commands(&cmds);
+        assert_eq!(cnt, 4);
+        assert_eq!(failed, 2);
+        assert_eq!(slow[0].cmd, "verify --changed");
+        assert_eq!(rep, vec!["2x failed: test_jobs.py"]);
+
+        let uncached = extract_uncached_suites(
+            "ok test_a.py 1.0s\ntest_a.py uncached: unrecorded process\ntest_b.py uncached: external\n",
+        );
+        assert_eq!(uncached, vec!["test_a.py", "test_b.py"]);
+    }
+}
