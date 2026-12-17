@@ -2005,11 +2005,12 @@ end
 -- record of it in view moves its spot -> true when the aim now holding takes it. Within the current goal's reach (its
 -- radius, or the window an approach to it was planned for) nothing changes. Further, the way shown stays, steered,
 -- and a plan to the new place replaces it in one frame once it is followable (the search's adoption): never a
--- frame without the needle, never a way being worked out shown.
+-- frame without the needle, never a way being worked out shown. With no way shown there is nothing to keep: the aim
+-- starts afresh.
 local function thing(point) return point and (point.npc and "npc:" .. point.npc or point.object and "object:" .. point.object) end
 local function retarget(c, north, west, text, point)
 	local a = aim
-	local g = a and not a.corpse and a.goal
+	local g = a and a.way and not a.corpse and a.goal
 	if not (g and g.c == c and thing(point) and thing(point) == thing(g.point)) then return false end
 	if (north - g.x) ^ 2 + (west - g.y) ^ 2 <= (g.radius or 0) ^ 2 then return true end
 	for _, s in ipairs(g.surfaces or {}) do
