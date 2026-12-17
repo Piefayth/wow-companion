@@ -118,12 +118,18 @@ local function npcName(npc)
 	local c = C.Claims.Npc(npc)
 	return (e and nameOf(e)) or (C.NpcNamed(npc) and C.NpcName(npc)) or (c and c.name) or nil
 end
--- the recipes that make item id, each as Get it says it: { spell, line (its profession's words),
--- known ("you" / "another": a character of the player's knows it), teachers (trainers' NPC IDs),
--- pattern (an item teaching it), witness (someone was seen with it) }
+-- the recipes that make item id, each as Get it says it: { spell, line (its profession's words; the
+-- recipe's own name for one of no single profession: an item's use, the Salt Shaker's, or a recipe of
+-- two lines), known ("you" / "another": a character of the player's knows it), teachers (trainers'
+-- NPC IDs), pattern (an item teaching it), witness (someone was seen with it) }
+local function makerWords(spell)
+	local p = prof()
+	local line = p.ProfessionSpells and p.ProfessionSpells[spell]
+	return line and (R.SkillLineName(line) or "a profession") or p.Recipes[spell][1]
+end
 function Recipe.makeWays(id)
 	local out, p = {}, prof()
-	local making, spells = p.RecipesMaking, p.ProfessionSpells
+	local making = p.RecipesMaking
 	for _, spell in ipairs(making and making[id] or {}) do
 		local a = Recipe.recipeAnswer(spell)
 		local teachers = {}
@@ -131,7 +137,7 @@ function Recipe.makeWays(id)
 		table.sort(teachers)
 		local pattern
 		for _, item in pairs(a.patterns or {}) do pattern = pattern or item end
-		out[#out + 1] = { spell = spell, line = (spells and R.SkillLineName(spells[spell])) or "a profession",
+		out[#out + 1] = { spell = spell, line = makerWords(spell),
 			known = a.known, teachers = teachers, pattern = pattern, witness = a.witness, cast = a.cast, made = a.made }
 	end
 	return out
@@ -502,8 +508,7 @@ function Recipe.makesSection(spell)
 	else
 		-- another way to have one; this very recipe's profession is not news on its page
 		right = (Recipe.itemWayShort(id))
-		local spells = p.ProfessionSpells
-		if spells and right == R.SkillLineName(spells[spell]) then right = "" end
+		if right == makerWords(spell) then right = "" end
 	end
 	if (count or 1) > 1 then right = join("   ", ("x%g"):format(count), right) end
 	return { part = "makes", label = "Makes", right = "", rows = { itemRow(id, right) } }
