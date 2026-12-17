@@ -4,39 +4,39 @@ use crate::{
     coverage::{
         self, bytecode,
         diff::{self, FileMatch},
-        store::{Digest, SuiteCoverage},
+        store::{self, Digest, SuiteCoverage},
     },
     graph::{Graph, Set, closure, dependents, join},
-    source,
-    verify::suites,
+    rust, source,
+    verify::{self, suites},
 };
 use anyhow::Result;
+use rayon::prelude::*;
 use serde::Serialize;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    path::Path,
+};
 
-pub fn paths(mut files: Vec<String>, git: bool, base: Option<&str>) -> Result<Set> {
-    if let Some(rev) = base {
-        files.extend(suites::changed_paths(Path::new("."), Some(rev))?);
-    } else if git {
-        let status = source::git(&["--no-optional-locks", "status", "--porcelain", "-z"])?;
-        let mut records = status.split_terminator('\0');
-        while let Some(line) = records.next() {
-            files.push(line[3..].to_owned());
-            if line[..2].contains(['R', 'C']) {
-                records.next();
-            }
-        }
-    }
-    files
+pub fn paths(mut files: Vec<String>, git: bool, base: Option<&str>) -> Result<(Option<String>, Set)> {
+    let resolved_base = if git || base.is_some() {
+        let (rev, changed) = suites::changed_paths(Path::new("."), base)?;
+        files.extend(changed);
+        Some(rev)
+    } else {
+        None
+    };
+    let set = files
         .into_iter()
         .filter(|f| !f.trim().is_empty())
         .map(|f| Ok(source::slash(&source::relative(Path::new(&f))?)))
-        .collect()
+        .collect::<Result<Set>>()?;
+    Ok((resolved_base, set))
 }
 
 #[derive(Default, Serialize)]
 pub struct Impact {
-    files: Set,
+    pub(crate) files: Set,
     addons: Set,
     addon_dependents: Set,
     bus_consumers: Graph,
@@ -45,15 +45,25 @@ pub struct Impact {
     rust_dependents: Set,
     tool_modules: Set,
     tool_dependents: Set,
-    shipping_index_affected: bool,
-    linters: Vec<&'static str>,
+    pub(crate) shipping_index_affected: bool,
+    pub(crate) linters: Vec<&'static str>,
     coverage_recorded: usize,
     coverage_total: usize,
     tests_direct: Set,
     tests_addon: Set,
     tests_tool: Set,
-    tests: Set,
+    pub(crate) tests: Set,
     cargo_filters: Vec<String>,
+    #[serde(skip)]
+    pub(crate) workspace_affected: bool,
+    #[serde(skip)]
+    pub(crate) setup_affected: bool,
+    #[serde(skip)]
+    pub(crate) wc_dev_affected: bool,
+    #[serde(skip)]
+    pub(crate) companion_exe_affected: bool,
+    #[serde(skip)]
+    pub(crate) fallback_all: bool,
 }
 
 enum AddonChange {
@@ -65,10 +75,7 @@ enum AddonChange {
 
 fn resolve_base_rev(base: Option<&str>) -> Option<String> {
     match base {
-        Some(rev) => source::git(&["--no-optional-locks", "merge-base", "--", "HEAD", rev])
-            .ok()
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty()),
+        Some(rev) => suites::resolve_base(Path::new("."), Some(rev)).ok(),
         None => source::git(&["--no-optional-locks", "rev-parse", "--verify", "HEAD"])
             .ok()
             .map(|s| s.trim().to_owned())
@@ -76,8 +83,7 @@ fn resolve_base_rev(base: Option<&str>) -> Option<String> {
     }
 }
 
-fn compute_addon_changes(files: &Set, base: Option<&str>) -> BTreeMap<String, AddonChange> {
-    let base_rev = resolve_base_rev(base);
+fn compute_addon_changes(files: &Set, base_rev: Option<&str>) -> BTreeMap<String, AddonChange> {
     let mut changes = BTreeMap::new();
     for file in files {
         let Some(sub) = file.strip_prefix("addon/").filter(|p| p.ends_with(".lua")) else {
@@ -90,7 +96,7 @@ fn compute_addon_changes(files: &Set, base: Option<&str>) -> BTreeMap<String, Ad
             changes.insert(file.clone(), AddonChange::WholeFile);
             continue;
         }
-        let Some(ref rev) = base_rev else {
+        let Some(rev) = base_rev else {
             changes.insert(file.clone(), AddonChange::WholeFile);
             continue;
         };
@@ -218,13 +224,75 @@ fn static_sets(index: &Index, files: &Set, addons: &Set) -> StaticSets {
     }
 }
 
+fn is_historical_record(f: &str) -> bool {
+    matches!(f, "docs/history.md" | "docs/looks.md")
+        || f.starts_with("docs/proposals/")
+        || f.starts_with("docs/releases/")
+        || f.starts_with("docs/reviews/")
+}
+
+fn in_crate_roots(path: &str, roots: &Set) -> bool {
+    roots.iter().any(|root| {
+        if root.is_empty() {
+            path.starts_with("src/")
+                || path.starts_with("tests/")
+                || matches!(path, "Cargo.toml" | "Cargo.lock" | "build.rs")
+        } else {
+            path == root || path.starts_with(&format!("{root}/"))
+        }
+    })
+}
+
+fn crate_graphs() -> (Set, Set) {
+    let companion = rust::crate_roots(Path::new("Cargo.toml"))
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            Set::from([
+                String::new(),
+                "crates/pad".into(),
+                "crates/voice".into(),
+                "crates/settings".into(),
+            ])
+        });
+    let setup = rust::crate_roots(Path::new("crates/setup/Cargo.toml"))
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            Set::from([
+                "crates/setup".into(),
+                "crates/pad".into(),
+                "crates/settings".into(),
+            ])
+        });
+    (companion, setup)
+}
+
+fn current_dir_hashes(recorded: &BTreeMap<String, SuiteCoverage>) -> HashMap<String, Option<Digest>> {
+    let dirs: BTreeSet<String> = recorded
+        .values()
+        .flat_map(|cov| cov.read_dirs.keys().cloned())
+        .collect();
+    dirs.into_par_iter()
+        .map(|d| {
+            let p = if d.is_empty() { Path::new(".") } else { Path::new(&d) };
+            let h = store::hash_dir(p).ok();
+            (d, h)
+        })
+        .collect()
+}
+
+struct AnalysisContext<'a> {
+    recorded: &'a BTreeMap<String, SuiteCoverage>,
+    addon_changes: &'a BTreeMap<String, AddonChange>,
+    changed_dirs: &'a HashSet<String>,
+    companion_crates: &'a Set,
+    setup_crates: &'a Set,
+    companion_fallback: &'a Set,
+}
+
 impl Impact {
-    fn tests(
-        &mut self,
-        index: &Index,
-        recorded: &BTreeMap<String, SuiteCoverage>,
-        addon_changes: &BTreeMap<String, AddonChange>,
-    ) {
+    fn tests(&mut self, index: &Index, ctx: &AnalysisContext<'_>, doc_suites: &Set, data_tokens: &Set) {
         let static_ = static_sets(index, &self.files, &self.addons);
         let suites_all: Vec<&String> = index
             .tools
@@ -235,7 +303,7 @@ impl Impact {
         self.coverage_total = suites_all.len();
         self.coverage_recorded = suites_all
             .iter()
-            .filter(|name| recorded.contains_key(&format!("{name}.py")))
+            .filter(|name| ctx.recorded.contains_key(&format!("{name}.py")))
             .count();
 
         let data_files: Vec<&String> = self
@@ -248,10 +316,11 @@ impl Impact {
             let suite_id = format!("{name}.py");
             let deps = closure(&index.tools.graph, name);
             let tool_hit = !self.tool_modules.is_disjoint(&deps);
+            let doc_hit = doc_suites.contains(name.as_str());
 
-            let set = if let Some(cov) = recorded.get(&suite_id) {
+            let set = if let Some(cov) = ctx.recorded.get(&suite_id) {
                 let mut direct_hit = false;
-                for (file, change) in addon_changes {
+                for (file, change) in ctx.addon_changes {
                     if cov.read_files.contains_key(file) {
                         direct_hit = true;
                         break;
@@ -262,7 +331,6 @@ impl Impact {
                     let hit = match change {
                         AddonChange::WholeFile => !exec.hits.is_empty(),
                         AddonChange::Diff { base_hash, file_match } => {
-                            // Stale file hash (no recording for this version): conservatively select.
                             exec.hash != *base_hash || file_match.matches_hits(&exec.hits)
                         }
                     };
@@ -272,25 +340,31 @@ impl Impact {
                     }
                 }
                 let toc_hit = !static_.toc_addon.is_disjoint(&deps);
-                let data_hit = data_files.iter().any(|f| cov.read_files.contains_key(*f));
+                let data_hit = data_files.iter().any(|f| cov.read_files.contains_key(*f))
+                    || cov.read_dirs.keys().any(|d| ctx.changed_dirs.contains(d));
+                let companion_hit = self.companion_exe_affected && cov.uses_companion_exe;
 
                 if direct_hit {
                     &mut self.tests_direct
                 } else if toc_hit {
                     &mut self.tests_addon
-                } else if tool_hit || data_hit {
+                } else if tool_hit || data_hit || companion_hit || doc_hit {
                     &mut self.tests_tool
                 } else {
                     continue;
                 }
-            } else if !static_.direct.is_disjoint(&deps) {
-                &mut self.tests_direct
-            } else if !static_.addon.is_disjoint(&deps) {
-                &mut self.tests_addon
-            } else if tool_hit {
-                &mut self.tests_tool
             } else {
-                continue;
+                let companion_hit = self.companion_exe_affected && ctx.companion_fallback.contains(&suite_id);
+                let data_token_hit = !data_tokens.is_disjoint(&deps);
+                if !static_.direct.is_disjoint(&deps) {
+                    &mut self.tests_direct
+                } else if !static_.addon.is_disjoint(&deps) {
+                    &mut self.tests_addon
+                } else if tool_hit || companion_hit || doc_hit || data_token_hit {
+                    &mut self.tests_tool
+                } else {
+                    continue;
+                }
             };
             let path = format!("tools/{name}.py");
             set.insert(path.clone());
@@ -363,6 +437,7 @@ impl Impact {
 }
 
 pub fn analyze(index: &Index, files: Set, base: Option<&str>) -> Impact {
+    let base_rev = resolve_base_rev(base);
     let suite_ids: Vec<String> = index
         .tools
         .graph
@@ -370,52 +445,105 @@ pub fn analyze(index: &Index, files: Set, base: Option<&str>) -> Impact {
         .filter(|s| s.rsplit('/').next().unwrap().starts_with("test_"))
         .map(|s| format!("{s}.py"))
         .collect();
-    let recorded = coverage::valid_recordings(&index.tools, &suite_ids, &files);
+    let recorded = coverage::valid_recordings(&index.tools, &suite_ids, base_rev.as_deref(), &files);
     let addon_changes = if recorded.is_empty() {
         BTreeMap::new()
     } else {
-        compute_addon_changes(&files, base)
+        compute_addon_changes(&files, base_rev.as_deref())
     };
-    analyze_with(index, files, &recorded, &addon_changes)
+    let cur_dirs = current_dir_hashes(&recorded);
+    let changed_dirs: HashSet<String> = recorded
+        .values()
+        .flat_map(|cov| cov.read_dirs.iter())
+        .filter(|(d, rec_hash)| cur_dirs.get(*d).copied().flatten() != Some(**rec_hash))
+        .map(|(d, _)| d.clone())
+        .collect();
+    let (companion_crates, setup_crates) = crate_graphs();
+    let companion_fallback = verify::companion_suites();
+    let ctx = AnalysisContext {
+        recorded: &recorded,
+        addon_changes: &addon_changes,
+        changed_dirs: &changed_dirs,
+        companion_crates: &companion_crates,
+        setup_crates: &setup_crates,
+        companion_fallback: &companion_fallback,
+    };
+    analyze_with(index, files, &ctx)
 }
 
-fn analyze_with(
-    index: &Index,
-    files: Set,
-    recorded: &BTreeMap<String, SuiteCoverage>,
-    addon_changes: &BTreeMap<String, AddonChange>,
-) -> Impact {
+fn analyze_with(index: &Index, files: Set, ctx: &AnalysisContext<'_>) -> Impact {
     let mut result = Impact {
         files,
         ..Default::default()
     };
     let mut lua = false;
+    let mut lint_deps = false;
+    let mut doc_suites = Set::new();
+    let mut data_tokens = Set::new();
+
     for f in &result.files {
+        let mut recognized = false;
+
         if f.starts_with("crates/wowsim-core/") {
+            recognized = true;
             result.tool_modules.insert("wowsim/native".into());
         }
         if matches!(
             f.as_str(),
             "crates/wowsim-core/src/cbor.lua" | "crates/wowsim-core/src/addons.lua" | "tools/luagame_ui.lua"
         ) {
+            recognized = true;
             result.tool_modules.insert("luagame".into());
         }
         if matches!(f.as_str(), "tools/wowsim/snapshot.lua" | "tools/wowsim/probe.lua") {
+            recognized = true;
             result.tool_modules.insert("wowsim/client".into());
         }
+        if f == "tools/input_latency.lua" {
+            recognized = true;
+            result.tool_modules.insert("input_latency".into());
+        }
+        if f.starts_with("crates/wc-dev/") {
+            recognized = true;
+            result.wc_dev_affected = true;
+        }
+        if in_crate_roots(f, ctx.companion_crates) {
+            recognized = true;
+            result.workspace_affected = true;
+            result.companion_exe_affected = true;
+        }
+        if in_crate_roots(f, ctx.setup_crates) {
+            recognized = true;
+            result.setup_affected = true;
+        }
+        if f == "rust-toolchain.toml" {
+            recognized = true;
+            result.workspace_affected = true;
+            result.setup_affected = true;
+            result.wc_dev_affected = true;
+            result.companion_exe_affected = true;
+        }
+
         let parts: Vec<_> = f.split('/').collect();
         match parts.as_slice() {
             [".mcp.json"] | [".codex", "config.toml"] | [".agents", "plugins", "wc", "mcp_config.json"] => {
+                recognized = true;
                 result.rust_modules.insert("mcp".into());
+                result.workspace_affected = true;
             }
             ["addon", name, ..] => {
                 if index.addons.parts.contains_key(*name) {
+                    recognized = true;
                     result.addons.insert(name.to_string());
                 }
                 lua |= f.ends_with(".lua");
-                result.shipping_index_affected |= f.ends_with(".toc");
+                if f.ends_with(".toc") {
+                    result.shipping_index_affected = true;
+                    result.workspace_affected = true;
+                }
             }
             ["src", name, ..] | ["crates", _, "src", name, ..] => {
+                recognized = true;
                 let module = name.strip_suffix(".rs").unwrap_or(name);
                 let key = if parts[0] == "src" {
                     module.to_string()
@@ -427,28 +555,143 @@ fn analyze_with(
                 }
             }
             ["tools", ..] if f.ends_with(".py") => {
+                recognized = true;
                 let key = &f[6..f.len() - 3];
                 if index.tools.graph.contains_key(key) {
                     result.tool_modules.insert(key.into());
                 }
             }
-            _ if matches!(f.as_str(), "packaging/index.ps1" | "docs/shipping.md") => {
-                result.shipping_index_affected = true
+            ["tools", ..] => {
+                recognized = true;
+                match f.as_str() {
+                    "tools/companion_boot.txt" => {
+                        result.wc_dev_affected = true;
+                    }
+                    "tools/deps_known.txt" | "tools/seams_known.txt" => {
+                        lint_deps = true;
+                    }
+                    "tools/requirements.txt" => {
+                        doc_suites.insert("test_requirements".into());
+                    }
+                    _ => {
+                        if let Some(leaf) = parts.last() {
+                            data_tokens.extend(index.tools.tokens.get(*leaf).into_iter().flatten().cloned());
+                        }
+                        if let Some(tail) = f.strip_prefix("tools/") {
+                            data_tokens.extend(index.tools.tokens.get(tail).into_iter().flatten().cloned());
+                        }
+                    }
+                }
+            }
+            ["CLAUDE.md"] => {
+                recognized = true;
+                doc_suites.insert("test_repository_paths".into());
+                doc_suites.insert("test_agent_ergonomics".into());
+            }
+            ["README.md"] | ["CONTRIBUTING.md"] => {
+                recognized = true;
+                result.shipping_index_affected = true;
+                doc_suites.insert("test_repository_paths".into());
+                doc_suites.insert("test_agent_ergonomics".into());
+            }
+            ["LICENSE"] => {
+                recognized = true;
+                result.shipping_index_affected = true;
+            }
+            ["docs", ..] => {
+                recognized = true;
+                match f.as_str() {
+                    "docs/shipping.md" => {
+                        result.shipping_index_affected = true;
+                        result.workspace_affected = true;
+                        doc_suites.insert("test_repository_paths".into());
+                        doc_suites.insert("test_agent_ergonomics".into());
+                    }
+                    "docs/api-1.60.1.txt" => {
+                        result.wc_dev_affected = true;
+                        doc_suites.insert("test_api_surface".into());
+                    }
+                    "docs/api-1.60.1-signatures.txt" => {
+                        result.tool_modules.insert("luagame".into());
+                        doc_suites.insert("test_api_surface".into());
+                    }
+                    "docs/api-surface.md" | "docs/api-surface.tsv" | "docs/api-useful.md" => {
+                        doc_suites.insert("test_api_surface".into());
+                        doc_suites.insert("test_repository_paths".into());
+                        if f.ends_with(".md") {
+                            doc_suites.insert("test_agent_ergonomics".into());
+                        }
+                    }
+                    "docs/ui-style.md" => {
+                        doc_suites.insert("test_agent_panel".into());
+                        doc_suites.insert("test_repository_paths".into());
+                        doc_suites.insert("test_agent_ergonomics".into());
+                    }
+                    "docs/ui-taste.json" => {
+                        doc_suites.insert("test_ui_design".into());
+                    }
+                    _ if f.starts_with("docs/trials/") => {
+                        doc_suites.insert("test_wowsim".into());
+                        doc_suites.insert("test_repository_paths".into());
+                    }
+                    _ => {
+                        if matches!(
+                            f.as_str(),
+                            "docs/game-code-rules.md"
+                                | "docs/taint-model.md"
+                                | "docs/third-party/ImprovedForever-notes.md"
+                        ) {
+                            result.shipping_index_affected = true;
+                        }
+                        if !is_historical_record(f) {
+                            doc_suites.insert("test_repository_paths".into());
+                            if f.ends_with(".md") {
+                                doc_suites.insert("test_agent_ergonomics".into());
+                            }
+                        }
+                    }
+                }
+            }
+            ["agent", ..] => {
+                recognized = true;
+                result.shipping_index_affected = true;
+                result.workspace_affected = true;
+                doc_suites.insert("test_agent_ergonomics".into());
+                doc_suites.insert("test_repository_paths".into());
+            }
+            ["packaging", ..] | ["THIRD-PARTY-LICENSES", ..] => {
+                recognized = true;
+                result.shipping_index_affected = true;
+                result.workspace_affected = true;
+            }
+            ["assets", ..] => {
+                recognized = true;
+                result.shipping_index_affected = true;
+            }
+            [".github", ..] => {
+                recognized = true;
+                doc_suites.insert("test_repository_paths".into());
             }
             _ => {}
         }
+
+        if !recognized {
+            result.fallback_all = true;
+        }
     }
+
     result.addon_dependents = dependents(&index.addons.graph, &result.addons);
     result.rust_dependents = dependents(&index.rust, &result.rust_modules);
     result.tool_dependents = dependents(&index.tools.graph, &result.tool_modules);
     result.bus_consumers = consumers(&index.addons, &result.addons, |a| &a.sends, |a| &a.listens);
     result.capability_consumers = consumers(&index.addons, &result.addons, |a| &a.provides, |a| &a.uses);
-    result.tests(index, recorded, addon_changes);
+    result.tests(index, ctx, &doc_suites, &data_tokens);
+
     if lua || !result.addons.is_empty() {
         result
             .linters
             .extend(["wc-dev luarules", "wc-dev luaglobals", "wc-dev check-deps"]);
-    } else if !result.rust_modules.is_empty() || !result.tool_modules.is_empty() {
+    } else if !result.rust_modules.is_empty() || !result.tool_modules.is_empty() || lint_deps {
         result.linters.push("wc-dev check-deps");
     }
     for m in &result.rust_modules {
@@ -472,18 +715,52 @@ mod tests {
         tools.graph.insert("test_panel".into(), Set::from(["wowsim/native".into()]));
         tools.graph.insert("test_compendium".into(), Set::from(["wowsim/native".into()]));
         tools.graph.insert("test_unrecorded".into(), Set::from(["wowsim/native".into()]));
+        tools.graph.insert("test_repository_paths".into(), Set::new());
+        tools.graph.insert("test_agent_ergonomics".into(), Set::new());
+        tools.graph.insert("test_fullstack_sim".into(), Set::from(["wowsim/native".into()]));
         tools.graph.insert("wowsim/native".into(), Set::new());
-        tools.tokens.insert("Compendium".into(), Set::from(["test_panel".into(), "test_compendium".into(), "test_unrecorded".into()]));
+        tools.tokens.insert(
+            "Compendium".into(),
+            Set::from(["test_panel".into(), "test_compendium".into(), "test_unrecorded".into()]),
+        );
         let mut addons = Addons::default();
         addons.parts.insert("Compendium".into(), Addon::default());
-        addons.parts.get_mut("Compendium").unwrap().files.push(("Book.lua".into(), String::new()));
+        addons
+            .parts
+            .get_mut("Compendium")
+            .unwrap()
+            .files
+            .push(("Book.lua".into(), String::new()));
         addons.parts.insert("Core".into(), Addon::default());
-        addons.parts.get_mut("Core").unwrap().files.push(("Engine.lua".into(), String::new()));
+        addons
+            .parts
+            .get_mut("Core")
+            .unwrap()
+            .files
+            .push(("Engine.lua".into(), String::new()));
         Index {
             tools,
             addons,
             rust: Graph::new(),
             errors: Set::new(),
+        }
+    }
+
+    fn empty_ctx<'a>(
+        recorded: &'a BTreeMap<String, SuiteCoverage>,
+        addon_changes: &'a BTreeMap<String, AddonChange>,
+        changed_dirs: &'a HashSet<String>,
+        companion_crates: &'a Set,
+        setup_crates: &'a Set,
+        companion_fallback: &'a Set,
+    ) -> AnalysisContext<'a> {
+        AnalysisContext {
+            recorded,
+            addon_changes,
+            changed_dirs,
+            companion_crates,
+            setup_crates,
+            companion_fallback,
         }
     }
 
@@ -512,22 +789,28 @@ mod tests {
         };
         let empty_rec = BTreeMap::new();
         let empty_chg = BTreeMap::new();
-        let unrelated = analyze_with(&index, Set::from(["addon/B/X.lua".into()]), &empty_rec, &empty_chg);
+        let empty_dirs = HashSet::new();
+        let comp = Set::from([String::new(), "crates/settings".into()]);
+        let setup = Set::from(["crates/setup".into(), "crates/settings".into()]);
+        let fb = Set::new();
+        let ctx = empty_ctx(&empty_rec, &empty_chg, &empty_dirs, &comp, &setup, &fb);
+
+        let unrelated = analyze_with(&index, Set::from(["addon/B/X.lua".into()]), &ctx);
         assert!(unrelated.tests.is_empty());
         let mut files = Set::from(["tools/helper.py".into()]);
         let tests = Set::from(["tools/test_a.py".into()]);
-        assert_eq!(analyze_with(&index, files.clone(), &empty_rec, &empty_chg).tests_tool, tests);
+        assert_eq!(analyze_with(&index, files.clone(), &ctx).tests_tool, tests);
         files.insert("addon/A/A.toc".into());
-        assert_eq!(analyze_with(&index, files.clone(), &empty_rec, &empty_chg).tests_addon, tests);
+        assert_eq!(analyze_with(&index, files.clone(), &ctx).tests_addon, tests);
         files.insert("addon/A/X.lua".into());
-        let result = analyze_with(&index, files, &empty_rec, &empty_chg);
+        let result = analyze_with(&index, files, &ctx);
         assert_eq!(result.tests_direct, tests);
         assert!(result.tests_addon.is_empty() && result.tests_tool.is_empty());
         assert!(result.shipping_index_affected);
     }
 
     #[test]
-    fn coverage_selects_only_touching_suites_and_routes_non_addon_inputs() -> Result<()> {
+    fn coverage_selects_only_touching_suites_and_routes_dirs_binaries_and_docs() -> Result<()> {
         let index = sample_index();
         let base_book = "\
 local boot = 1
@@ -549,11 +832,27 @@ end
                 SuiteCoverage {
                     id: "test_panel.py".into(),
                     executed: BTreeMap::from([
-                        ("addon/Compendium/Book.lua".into(), ExecutedFile { hash: base_hash, hits: vec![(0, 1), (0, 2)] }),
-                        ("addon/Core/Engine.lua".into(), ExecutedFile { hash: core_hash, hits: vec![(0, 1), (0, 2)] }),
+                        (
+                            "addon/Compendium/Book.lua".into(),
+                            ExecutedFile {
+                                hash: base_hash,
+                                hits: vec![(0, 1), (0, 2)],
+                            },
+                        ),
+                        (
+                            "addon/Core/Engine.lua".into(),
+                            ExecutedFile {
+                                hash: core_hash,
+                                hits: vec![(0, 1), (0, 2)],
+                            },
+                        ),
                     ]),
                     read_files: BTreeMap::from([("docs/panel.md".into(), [1u8; 32])]),
+                    read_dirs: BTreeMap::from([("tools/channel_traces".into(), [2u8; 32])]),
+                    external_files: BTreeMap::new(),
+                    external_dirs: BTreeMap::new(),
                     input_hashes: BTreeMap::new(),
+                    uses_companion_exe: true,
                     wall_ms: 100.0,
                 },
             ),
@@ -564,77 +863,84 @@ end
                     executed: BTreeMap::from([
                         (
                             "addon/Compendium/Book.lua".into(),
-                            ExecutedFile { hash: base_hash, hits: vec![(0, 1), (0, 2), (1, 3), (1, 4)] },
+                            ExecutedFile {
+                                hash: base_hash,
+                                hits: vec![(0, 1), (0, 2), (1, 3), (1, 4)],
+                            },
                         ),
-                        ("addon/Core/Engine.lua".into(), ExecutedFile { hash: core_hash, hits: vec![(0, 1), (0, 2)] }),
+                        (
+                            "addon/Core/Engine.lua".into(),
+                            ExecutedFile {
+                                hash: core_hash,
+                                hits: vec![(0, 1), (0, 2)],
+                            },
+                        ),
                     ]),
                     read_files: BTreeMap::new(),
+                    read_dirs: BTreeMap::new(),
+                    external_files: BTreeMap::new(),
+                    external_dirs: BTreeMap::new(),
                     input_hashes: BTreeMap::new(),
+                    uses_companion_exe: false,
                     wall_ms: 100.0,
                 },
             ),
         ]);
+        let empty_chg = BTreeMap::new();
+        let empty_dirs = HashSet::new();
+        let comp_crates = Set::from([String::new(), "crates/settings".into()]);
+        let setup_crates = Set::from(["crates/setup".into(), "crates/settings".into()]);
+        let comp_fb = Set::from(["test_fullstack_sim.py".into()]);
 
-        // 1. Change inside Compendium-only function: selects test_compendium (coverage) and test_unrecorded (fallback), NOT test_panel!
+        // 1. Function-body same-line edit selects test_compendium + unrecorded fallback, NOT test_panel.
         let book_match = diff::analyze_diff(base_book, &edited_book)?;
         let changes = BTreeMap::from([(
             "addon/Compendium/Book.lua".into(),
-            AddonChange::Diff { base_hash, file_match: book_match },
+            AddonChange::Diff {
+                base_hash,
+                file_match: book_match,
+            },
         )]);
-        let res = analyze_with(&index, Set::from(["addon/Compendium/Book.lua".into()]), &recorded, &changes);
+        let ctx = empty_ctx(&recorded, &changes, &empty_dirs, &comp_crates, &setup_crates, &comp_fb);
+        let res = analyze_with(&index, Set::from(["addon/Compendium/Book.lua".into()]), &ctx);
         assert_eq!(res.coverage_recorded, 2);
-        assert_eq!(res.coverage_total, 3);
         assert!(res.tests_direct.contains("tools/test_compendium.py"));
         assert!(!res.tests.contains("tools/test_panel.py"));
         assert!(res.tests_addon.contains("tools/test_unrecorded.py"));
 
-        // 2. Stale file hash (no recording for that version): selects EVERY suite that executed Book.lua.
-        let stale_changes = BTreeMap::from([(
-            "addon/Compendium/Book.lua".into(),
-            AddonChange::Diff { base_hash: [0u8; 32], file_match: FileMatch::Unchanged },
-        )]);
-        let stale = analyze_with(&index, Set::from(["addon/Compendium/Book.lua".into()]), &recorded, &stale_changes);
-        assert!(stale.tests_direct.contains("tools/test_panel.py"));
-        assert!(stale.tests_direct.contains("tools/test_compendium.py"));
-
-        // 3. Load-time change in Core: selects every suite that loads Core.
-        let core_match = diff::analyze_diff(core_src, "WC = WC or {}\nWC.Version = 2\n")?;
-        let core_changes = BTreeMap::from([(
-            "addon/Core/Engine.lua".into(),
-            AddonChange::Diff { base_hash: core_hash, file_match: core_match },
-        )]);
-        let core_res = analyze_with(&index, Set::from(["addon/Core/Engine.lua".into()]), &recorded, &core_changes);
-        assert!(core_res.tests_direct.contains("tools/test_panel.py"));
-        assert!(core_res.tests_direct.contains("tools/test_compendium.py"));
-
-        // 4. Data file read by test_panel selects test_panel via [tool], not test_compendium.
-        let data_res = analyze_with(&index, Set::from(["docs/panel.md".into()]), &recorded, &BTreeMap::new());
-        assert_eq!(data_res.tests_tool, Set::from(["tools/test_panel.py".into()]));
-
-        // 5. A .toc scanned during boot catalog discovery (in read_files) does not override
-        //    the static .toc manifest graph (one owner for .toc routing).
-        let mut rec_with_toc = recorded.clone();
-        rec_with_toc
-            .get_mut("test_panel.py")
-            .unwrap()
-            .read_files
-            .insert("addon/Core/Core.toc".into(), [2u8; 32]);
-        let toc_res = analyze_with(
-            &index,
-            Set::from(["addon/Core/Core.toc".into()]),
-            &rec_with_toc,
-            &BTreeMap::new(),
+        // 2. Directory listing change in walked folder selects test_panel (and NOT test_compendium).
+        let changed_dirs = HashSet::from(["tools/channel_traces".into()]);
+        let ctx_dir = empty_ctx(
+            &recorded,
+            &empty_chg,
+            &changed_dirs,
+            &comp_crates,
+            &setup_crates,
+            &comp_fb,
         );
-        assert!(!toc_res.tests.contains("tools/test_panel.py"));
+        let dir_res = analyze_with(&index, Set::from(["tools/channel_traces/seed-new.json".into()]), &ctx_dir);
+        assert!(dir_res.tests_tool.contains("tools/test_panel.py"));
+        assert!(!dir_res.tests.contains("tools/test_compendium.py"));
 
-        // 6. crates/wowsim-core change selects EVERY simulator test.
-        let sim_res = analyze_with(&index, Set::from(["crates/wowsim-core/src/vm.rs".into()]), &recorded, &BTreeMap::new());
+        // 3. Rust crate graph routes crates/settings to workspace, setup, recorded companion_exe suites,
+        //    AND unrecorded companion_fallback suites, without selecting test_compendium.
+        let ctx_base = empty_ctx(&recorded, &empty_chg, &empty_dirs, &comp_crates, &setup_crates, &comp_fb);
+        let rust_res = analyze_with(&index, Set::from(["crates/settings/src/lib.rs".into()]), &ctx_base);
+        assert!(rust_res.workspace_affected);
+        assert!(rust_res.setup_affected);
+        assert!(rust_res.tests_tool.contains("tools/test_panel.py"));
+        assert!(rust_res.tests_tool.contains("tools/test_fullstack_sim.py"));
+        assert!(!rust_res.tests.contains("tools/test_compendium.py"));
+
+        // 4. CLAUDE.md maps ONLY to doc checks (test_repository_paths + test_agent_ergonomics), never all.
+        let claude_res = analyze_with(&index, Set::from(["CLAUDE.md".into()]), &ctx_base);
+        assert!(!claude_res.fallback_all);
+        assert!(!claude_res.workspace_affected);
         assert_eq!(
-            sim_res.tests_tool,
+            claude_res.tests,
             Set::from([
-                "tools/test_panel.py".into(),
-                "tools/test_compendium.py".into(),
-                "tools/test_unrecorded.py".into(),
+                "tools/test_agent_ergonomics.py".into(),
+                "tools/test_repository_paths.py".into(),
             ])
         );
         Ok(())

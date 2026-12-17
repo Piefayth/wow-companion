@@ -239,6 +239,85 @@ pub fn scan() -> Result<(Graph, Set)> {
     })
 }
 
+fn normalize_rel(path: &Path) -> String {
+    let mut parts = Vec::<String>::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                parts.pop();
+            }
+            std::path::Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+            _ => {}
+        }
+    }
+    parts.join("/")
+}
+
+/// Resolve the transitive Cargo `path` dependency roots for `manifest` (e.g. `Cargo.toml`
+/// -> `{"", "crates/pad", "crates/voice", "crates/settings"}`). Skips `[dev-dependencies]`.
+pub fn crate_roots(manifest: &Path) -> Result<Set> {
+    let mut out = Set::new();
+    let mut queue = vec![manifest.to_path_buf()];
+    while let Some(toml) = queue.pop() {
+        let dir = toml.parent().unwrap_or_else(|| Path::new(""));
+        let rel = normalize_rel(dir);
+        if !out.insert(rel) {
+            continue;
+        }
+        let Ok(text) = source::read(&toml) else {
+            continue;
+        };
+        let mut active = false;
+        for raw in text.lines() {
+            let line = raw.split('#').next().unwrap().trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(sec) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                let sec = sec.trim();
+                active = sec == "dependencies"
+                    || sec == "build-dependencies"
+                    || sec.ends_with(".dependencies")
+                    || sec.ends_with(".build-dependencies");
+                continue;
+            }
+            if !active {
+                continue;
+            }
+            if let Some(m) = re!(r#"\bpath\s*=\s*"([^"]+)""#).captures(line) {
+                let dep = dir.join(&m[1]).join("Cargo.toml");
+                queue.push(dep);
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn cargo_crate_roots_match_workspace_manifests() -> Result<()> {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let prev = std::env::current_dir()?;
+    // Parse directly from repo-relative manifests via a temporary path check.
+    let companion = crate_roots(&repo.join("Cargo.toml"))?;
+    let has = |roots: &Set, suffix: &str| {
+        roots
+            .iter()
+            .any(|r| r == suffix || r.ends_with(&format!("/{suffix}")))
+    };
+    assert!(has(&companion, "crates/pad"));
+    assert!(has(&companion, "crates/voice"));
+    assert!(has(&companion, "crates/settings"));
+    assert!(!has(&companion, "crates/setup"));
+    let setup = crate_roots(&repo.join("crates/setup/Cargo.toml"))?;
+    assert!(has(&setup, "crates/setup"));
+    assert!(has(&setup, "crates/pad"));
+    assert!(has(&setup, "crates/settings"));
+    assert!(!has(&setup, "crates/voice"));
+    let _ = prev;
+    Ok(())
+}
+
 #[test]
 fn use_tree_and_test_block() {
     let (refs, globs) = references(concat!(

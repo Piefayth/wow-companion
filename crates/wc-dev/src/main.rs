@@ -156,7 +156,7 @@ enum Command {
     Impact {
         #[arg(long)]
         git: bool,
-        /// Base git revision for diff-based selection (default: HEAD; uses merge-base with HEAD).
+        /// Base git revision for diff-based selection (default: merge-base with probe-windows-findings for --git).
         #[arg(long)]
         base: Option<String>,
         #[arg(long)]
@@ -302,6 +302,30 @@ fn run() -> Result<bool> {
     std::process::exit(stats.exit_code.unwrap_or(124))
 }
 
+pub(crate) fn load_index() -> Result<Index> {
+    let dummy = Command::Impact {
+        git: false,
+        base: None,
+        json: false,
+        paths: Vec::new(),
+    };
+    let mut rust = None;
+    let mut tools = None;
+    let (_, graph) = rayon::scope(|pool| {
+        pool.spawn(|_| rust = Some(rust::scan()));
+        pool.spawn(|_| tools = Some(python::scan()));
+        check_lua(&dummy, true)
+    })?;
+    let CheckedAddons { addons, .. } = graph.expect("indexed addons");
+    let (rust, errors) = rust.unwrap()?;
+    Ok(Index {
+        addons,
+        rust,
+        errors,
+        tools: tools.unwrap()?,
+    })
+}
+
 fn check(cmd: Command) -> Result<bool> {
     let indexed = cmd.dependencies() || matches!(cmd, Command::Impact { .. });
     let mut changed = None;
@@ -339,11 +363,9 @@ fn check(cmd: Command) -> Result<bool> {
             )?;
         }
         if let Some(paths) = changed {
-            let base = match &cmd {
-                Command::Impact { base, .. } => base.as_deref(),
-                _ => None,
-            };
-            impact::analyze(&index, paths?, base).print(matches!(cmd, Command::Impact { json: true, .. }))?;
+            let (resolved_base, set) = paths?;
+            impact::analyze(&index, set, resolved_base.as_deref())
+                .print(matches!(cmd, Command::Impact { json: true, .. }))?;
         }
     }
     Ok(ok)

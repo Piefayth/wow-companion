@@ -93,11 +93,52 @@ const PREPARE: &[(&str, &str)] = &[
     (CLI, DEV),
 ];
 
+/// Every Python suite that depends on the compiled `wow-companion.exe` binary (one owner: `PREPARE`).
+pub(crate) fn companion_suites() -> Set {
+    PREPARE
+        .iter()
+        .filter(|&&(name, prep)| prep == BINARY && name.ends_with(".py"))
+        .map(|&(name, _)| name.to_owned())
+        .collect()
+}
+
 struct Plan {
     prepare: Vec<&'static str>,
     checks: Vec<String>,
     cargo: Vec<&'static str>,
     excluded: Set,
+}
+
+fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'static str>> {
+    let mut needed_preps: Vec<&'static str> = Vec::new();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(id, prep) in PREPARE {
+            let wanted = checks.iter().any(|s| s == id)
+                || cargo.contains(&id)
+                || needed_preps.contains(&id);
+            if wanted && !needed_preps.contains(&prep) {
+                needed_preps.push(prep);
+                changed = true;
+            }
+        }
+    }
+    let mut prepare: Vec<&'static str> = Vec::new();
+    while prepare.len() < needed_preps.len() {
+        let next = needed_preps.iter().copied().find(|&p| {
+            !prepare.contains(&p)
+                && PREPARE
+                    .iter()
+                    .filter(|&&(consumer, _)| consumer == p)
+                    .all(|&(_, prereq)| !needed_preps.contains(&prereq) || prepare.contains(&prereq))
+        });
+        let Some(p) = next else {
+            anyhow::bail!("cyclic preparation dependencies");
+        };
+        prepare.push(p);
+    }
+    Ok(prepare)
 }
 
 fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
@@ -162,34 +203,64 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     if area {
         checks.push(LINT.into());
     }
-    let mut needed_preps: Vec<&'static str> = Vec::new();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &(id, prep) in PREPARE {
-            let wanted = checks.iter().any(|s| s == id)
-                || cargo.contains(&id)
-                || needed_preps.contains(&id);
-            if wanted && !needed_preps.contains(&prep) {
-                needed_preps.push(prep);
-                changed = true;
-            }
+    let prepare = resolve_prepare(&checks, &cargo)?;
+    Ok(Plan {
+        prepare,
+        checks,
+        cargo,
+        excluded,
+    })
+}
+
+fn plan_from_impact(
+    impact: &crate::impact::Impact,
+    files: &[String],
+    private: &Set,
+    dependents: &[String],
+) -> Result<Plan> {
+    if impact.fallback_all {
+        return plan(&["all".into()], files, private, dependents);
+    }
+    let _ = suites::registry(files)?;
+    let mut selected = Set::new();
+    for path in &impact.tests {
+        let id = path.strip_prefix("tools/").unwrap_or(path);
+        if files.iter().any(|p| p == id) {
+            selected.insert(id.to_owned());
         }
     }
-    let mut prepare: Vec<&'static str> = Vec::new();
-    while prepare.len() < needed_preps.len() {
-        let next = needed_preps.iter().copied().find(|&p| {
-            !prepare.contains(&p)
-                && PREPARE
-                    .iter()
-                    .filter(|&&(consumer, _)| consumer == p)
-                    .all(|&(_, prereq)| !needed_preps.contains(&prereq) || prepare.contains(&prereq))
-        });
-        let Some(p) = next else {
-            anyhow::bail!("cyclic preparation dependencies");
-        };
-        prepare.push(p);
+    for id in dependents {
+        if files.contains(id) {
+            selected.insert(id.clone());
+        }
     }
+    let mut excluded = Set::new();
+    for (id, _) in suites::PRIVATE {
+        if !private.contains(id) && selected.remove(id) {
+            excluded.insert(id.into());
+        }
+    }
+    let mut checks = Vec::from_iter(selected);
+    if !impact.linters.is_empty() || impact.wc_dev_affected {
+        checks.push(LINT.into());
+    }
+    let mut cargo = Vec::new();
+    if impact.workspace_affected {
+        cargo.push(WORKSPACE);
+    }
+    if impact.wc_dev_affected {
+        cargo.push(TESTS);
+    }
+    if impact.shipping_index_affected || impact.wc_dev_affected {
+        cargo.push(SHIPPING);
+    }
+    if impact.wc_dev_affected {
+        cargo.push(CLI);
+    }
+    if impact.setup_affected {
+        cargo.push(SETUP);
+    }
+    let prepare = resolve_prepare(&checks, &cargo)?;
     Ok(Plan {
         prepare,
         checks,
@@ -438,40 +509,48 @@ pub fn run(opts: Options) -> Result<bool> {
         .map(|(id, _)| id.to_string())
         .collect();
     let env = inputs::environment();
-    let mut areas = opts.areas.clone();
-    let mut dependents = Vec::new();
-    let mut reason = "requested".to_owned();
-    if opts.changed {
-        let base = opts.base.clone().or_else(|| {
-            env.get("GITHUB_BASE_REF")
-                .filter(|s| !s.is_empty())
-                .map(|s| format!("origin/{s}"))
-        });
-        match suites::changed_paths(Path::new("."), base.as_deref()) {
-            Ok(paths) => {
-                reason = format!("{} changed paths", paths.len());
-                areas = suites::changed(&paths, &suites::registry(&files)?)
-                    .into_iter()
-                    .collect();
+    let (summary, plan) = if opts.changed {
+        match suites::changed_paths(Path::new("."), opts.base.as_deref()) {
+            Ok((base_rev, paths)) => {
+                if paths.is_empty() {
+                    println!("0 changed paths (base {base_rev}): nothing to run");
+                    return Ok(true);
+                }
+                let index = crate::load_index()?;
+                let impact = crate::impact::analyze(&index, paths.clone(), Some(&base_rev));
+                let dependents = if impact.fallback_all {
+                    Vec::new()
+                } else {
+                    let python = which::which("python")?;
+                    files
+                        .par_iter()
+                        .filter(|id| {
+                            cached(&cache_path(id, &python)).is_some_and(|p| !inputs::unchanged(&p.inputs, &env))
+                        })
+                        .cloned()
+                        .collect()
+                };
+                (
+                    format!("{} changed paths (base {:.8})", paths.len(), base_rev),
+                    plan_from_impact(&impact, &files, &private, &dependents)?,
+                )
             }
-            Err(e) => {
-                areas = vec!["all".into()];
-                reason = format!("invalid comparison base ({e})");
-            }
+            Err(e) => (
+                format!("invalid comparison base ({e}): all"),
+                plan(&["all".into()], &files, &private, &[])?,
+            ),
         }
-        if !areas.is_empty() && areas != ["all"] {
-            let python = which::which("python")?;
-            dependents = files
-                .par_iter()
-                .filter(|id| cached(&cache_path(id, &python)).is_some_and(|p| !inputs::unchanged(&p.inputs, &env)))
-                .cloned()
-                .collect();
-        }
-    }
-    let plan = plan(&areas, &files, &private, &dependents)?;
+    } else {
+        (
+            format!(
+                "requested: {}",
+                join(&opts.areas.iter().cloned().collect(), ", ")
+            ),
+            plan(&opts.areas, &files, &private, &[])?,
+        )
+    };
     println!(
-        "{reason}: {}, {} discovered, {} eligible, {} excluded",
-        join(&areas.into_iter().collect(), ", "),
+        "{summary}, {} discovered, {} eligible, {} excluded",
         files.len(),
         plan.prepare.len() + plan.checks.len() + plan.cargo.len(),
         plan.excluded.len()

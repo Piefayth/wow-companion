@@ -1007,7 +1007,7 @@ def main():
     # the client's encoding stands in as Lua (luagame.ENCODING); the client does it in C, so every clock
     # here (each call's, each frame's, the slices' deadline) leaves its time out, said apart instead
     lua.execute(luagame.ENCODING)
-    lua.execute("local raw = CPU_MS CPU_MS = function() return raw() - ENCODING_MS end debugprofilestop = CPU_MS")
+    lua.execute("TRACK_ENCODING_MS = true local raw = CPU_MS CPU_MS = function() return raw() - ENCODING_MS end debugprofilestop = CPU_MS")
     run = g.RUN
     # a chunk and its error: (fn, None) or (None, error)
     compile_ = lua.eval("function(text, name) local f, e = loadstring(text, name) return { f or false, e or false } end")

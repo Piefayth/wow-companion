@@ -356,7 +356,15 @@ def addon_loader(lua, specs, files, event):
 
 ENCODING = Path(ROOT, "crates/wowsim-core/src/cbor.lua").read_text(encoding="utf8") + r"""
 ENCODING_MS = 0
-local function timed(fn) return function(...) local t = CPU_MS() local a = fn(...) ENCODING_MS = ENCODING_MS + CPU_MS() - t return a end end
+local function timed(fn)
+	return function(...)
+		if not TRACK_ENCODING_MS then return fn(...) end
+		local t = CPU_MS()
+		local a = fn(...)
+		ENCODING_MS = ENCODING_MS + CPU_MS() - t
+		return a
+	end
+end
 C_EncodingUtil = {
 	SerializeCBOR = timed(serialize),
 	DeserializeCBOR = timed(decode),

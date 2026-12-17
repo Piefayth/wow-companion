@@ -1,6 +1,6 @@
 use super::{
     BINARY, CLI, DEV, LINT, Plan, SETUP, SHIPPING, Scratch, State, TESTS, TIMEOUT, TRAVEL, WORKSPACE, command, inputs,
-    plan, suites,
+    plan, plan_from_impact, suites,
 };
 use crate::{contain, graph::Set, source};
 use anyhow::{Result, ensure};
@@ -212,31 +212,7 @@ fn commands_and_shared_preparation() -> Result<()> {
 }
 
 #[test]
-fn changed_paths_and_areas() -> Result<()> {
-    let registry = suites::registry(&files())?;
-    for (path, want) in [
-        (r"tools\nav\test_terrain.py", "nav compendium"),
-        (r"tools/test_nav.py", "motion nav compendium"),
-        (r"tools/test_arrow.py", "nav mcp"),
-        (r"crates/wc-dev/src/verify.rs", "all"),
-        (r"tools/places_pack.py", "compendium nav market mcp"),
-        (r"src/mcp/live/tests.rs", "agent mcp nav market"),
-        (r"addon/WowCompanion/Row.lua", "motion compendium agent market"),
-        (r"addon/WowCompanion/Row.lua.bak", "all"),
-        (r"addon/WowCompanion_Errands/X.lua", "market mcp motion nav"),
-        (r"tools/wowsim/market.py", "market mcp motion"),
-        (r"tools/wowsim/compendium.py", "compendium"),
-        (r"tools/wowsim/window.py", "agent mcp motion"),
-        (r"src/items.rs", "agent mcp market compendium nav motion"),
-        (r"src/items/cache.rs", "agent mcp market compendium nav motion"),
-        (r"tools/naval/x.py", "all"),
-    ] {
-        assert_eq!(
-            suites::changed(&Set::from([path.into()]), &registry),
-            set(want),
-            "{path}"
-        )
-    }
+fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result<()> {
     let tmp = Scratch::new(&env::temp_dir())?;
     let git = |args: &[&str]| source::git_at(&tmp.0, args);
     git(&["init", "-q"])?;
@@ -254,17 +230,47 @@ fn changed_paths_and_areas() -> Result<()> {
         "-qm",
         "base",
     ])?;
+    // Create the shared base branch and commit a feature change on top.
+    git(&["branch", suites::SHARED_BASE])?;
+    git(&["checkout", "-qb", "feature"])?;
+    fs::write(tmp.0.join("CLAUDE.md"), "# docs\n")?;
+    git(&["add", "CLAUDE.md"])?;
+    git(&[
+        "-c",
+        "user.name=tests",
+        "-c",
+        "user.email=tests@example.org",
+        "commit",
+        "-qm",
+        "feature commit",
+    ])?;
+    // Even with a clean working tree, default base is merge-base with probe-windows-findings.
+    let (_base, committed_paths) = suites::changed_paths(&tmp.0, None)?;
+    assert_eq!(committed_paths, set("CLAUDE.md"));
+
+    // Explicit --base HEAD sees only working-tree / index edits.
     git(&["mv", "tools/preview.py", "tools/harness_arrow.py"])?;
     fs::remove_file(tools.join("market.py"))?;
     fs::write(tools.join("spells_pack.py"), "")?;
-    let paths = suites::changed_paths(&tmp.0, Some("HEAD"))?;
+    let (_head, paths) = suites::changed_paths(&tmp.0, Some("HEAD"))?;
     assert_eq!(
         paths,
         set("tools/preview.py tools/market.py tools/harness_arrow.py tools/spells_pack.py")
     );
+
+    // plan_from_impact maps CLAUDE.md ONLY to doc checks (no cargo, no lint, never all).
+    let mut doc_impact = crate::impact::Impact::default();
+    doc_impact.tests.insert("tools/test_repository_paths.py".into());
+    doc_impact.tests.insert("tools/test_agent_ergonomics.py".into());
+    let doc_plan = plan_from_impact(&doc_impact, &files(), &Set::new(), &[])?;
+    assert!(doc_plan.prepare.is_empty());
+    assert!(doc_plan.cargo.is_empty());
     assert_eq!(
-        suites::changed(&paths, &registry),
-        set("agent mcp nav market compendium")
+        doc_plan.checks,
+        vec![
+            "test_agent_ergonomics.py".to_owned(),
+            "test_repository_paths.py".to_owned(),
+        ]
     );
     Ok(())
 }

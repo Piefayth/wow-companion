@@ -2,82 +2,82 @@
 //!
 //! # Soundness argument
 //!
-//! Our test suites are deterministic (fixed PRNG seeds in `verify::suites::SEEDS`,
-//! instruction/simulated clocks rather than wall-clock branching). When a suite runs
-//! under `WC_COVERAGE`, the Lua 5.1 VM's `LUA_HOOKLINE` fires on every executed
+//! Coverage selection applies ONLY to suites whose recorded execution is deterministic
+//! (fixed PRNG seeds in `verify::suites::SEEDS`, deterministic simulated clocks, and no
+//! volatile/unobserved operations) AND whose every executed file, read file, listed
+//! directory, out-of-repo input, and static input hash equals the base tree.
+//!
+//! Suites that call non-deterministic host clocks during execution (`luagame.cpu_ms` /
+//! `CPU_MS`, `os.clock`, or `wowsim-core`'s wall-clock `debugprofilestop` — e.g.
+//! `tools/wowsim/client.py:203` and `tools/wowsim/compendium.py:165` while deterministic
+//! instruction clocks are not yet merged) are detected at recording time and are NOT
+//! recorded; they fall back to static selection so recording-vs-normal clock drift can
+//! never hide a failing branch.
+//!
+//! For recorded deterministic suites, `LUA_HOOKLINE` fires on every executed
 //! `(prototype_index, source_line)` of every unmodified addon `.lua` chunk loaded
 //! (including top-level load-time code in prototype 0). Therefore, holding all
-//! non-addon inputs fixed, a suite whose execution never reaches any semantically
-//! altered instruction in a changed addon file produces the identical execution trace
-//! and outcome.
+//! non-addon inputs fixed against the base tree, a suite whose execution never reaches
+//! any semantically altered instruction or shifted line number in a changed addon file
+//! produces the identical execution trace and outcome.
 //!
 //! # Inputs that break pure Lua line-coverage equivalence (and how each is routed)
 //!
 //! 1. **Test suites and Python harnesses (`tools/**/*.py`)**: routed via the Python AST
 //!    import graph (`python::Tools.graph` transitive closure).
-//! 2. **The simulator itself (`crates/wowsim-core/**`, `tools/wowsim/snapshot.lua`,
+//! 2. **The native simulator (`crates/wowsim-core/**`, `tools/wowsim/snapshot.lua`,
 //!    `tools/wowsim/probe.lua`, `tools/luagame_ui.lua`)**: routed via the tool graph
-//!    (`wowsim/native`, `wowsim/client`, `luagame`) so any `crates/wowsim-core` change
-//!    selects every simulator test.
-//! 3. **Data files, docs, fixtures, and `.toc` manifests**: non-addon data files read
-//!    by a test are recorded per suite via `WC_INPUTS` (`SuiteCoverage.read_files`);
-//!    `.toc` manifests are owned solely by the static addon/manifest dependency graph
-//!    (boot catalog discovery reads every `.toc` in `addon/` without booting unrelated
-//!    addons, and `.toc` changes can add new files a suite did not load at recording).
-//! 4. **Addon `.lua` files read as raw text or modified before compilation** (e.g.
-//!    regex checks across `addon/*/*.lua`, function slicing, source concatenation):
-//!    detected by exact `opened > matched` accounting in `tools/cover_lua.py` and
-//!    stored in `SuiteCoverage.read_files`, so any change selects that suite.
-//! 5. **Generated addon files and data packs (`addons::generated`)**: line-level diffing
-//!    is skipped (table literals and data lookups can change on key absence/presence);
-//!    routed at whole-file granularity to every suite that executed or read the file.
-//! 6. **Missing or stale recordings** (no cache entry for a suite, or the base file's
-//!    content hash differs from `ExecutedFile.hash`): unrecorded suites fall back to
-//!    the static addon/tool graph; stale file hashes conservatively select every suite
-//!    that executed that file at recording time.
-//! 7. **Lua 5.1 compilation errors** (syntax error, >200 locals, >60 upvalues): if the
-//!    modified file fails to compile under Lua 5.1, every suite that loaded the file is
-//!    selected (`FileMatch::WholeFile`).
+//!    (`wowsim/native`, `wowsim/client`, `luagame`), and `wowsim-core` reports its own
+//!    filesystem reads (`.toc`, `.lua`, `.tga`, `.ttf`, cache data) and directory walks
+//!    to the coverage recorder.
+//! 3. **Compiled Rust binaries (`target/.../wow-companion.exe`)**: routed via the Cargo
+//!    crate dependency graph (`src/**`, `Cargo.toml`, `Cargo.lock`, path dependencies)
+//!    to every suite that drives `wow-companion.exe`.
+//! 4. **Data files, docs, textures, fixtures, directory walks, and `.toc` manifests**:
+//!    non-addon files and directories read by a suite are recorded per suite in
+//!    `SuiteCoverage.{read_files, read_dirs, external_files, external_dirs}`; `.toc`
+//!    manifests are owned solely by the static addon/manifest dependency graph.
+//! 5. **Addon `.lua` files read as raw text or modified before compilation**: detected by
+//!    exact `opened > matched` accounting in `tools/cover_lua.py` (and non-substituted
+//!    loads in `wowsim-core`) and stored in `SuiteCoverage.read_files`.
+//! 6. **Generated addon files and data packs (`addons::generated`)**: routed at whole-file
+//!    granularity to every suite that executed or read the file.
+//! 7. **Base-tree mismatch, missing recordings, or non-deterministic suites**: if ANY
+//!    recorded file, directory, external input, or static input hash differs from the base
+//!    tree, that suite's recording is discarded for this query and it falls back to static
+//!    selection.
+//! 8. **Lua 5.1 compilation errors**: if the modified file fails to compile under Lua 5.1,
+//!    every suite that loaded the file is selected (`FileMatch::WholeFile`).
 //!
 //! # Lua 5.1 diff rule (derived from Lua 5.1 grammar and bytecode semantics)
 //!
 //! - Every Lua 5.1 chunk compiles into a tree of function prototypes `P_0, P_1, ..., P_k`
 //!   (`P_0` is the load-time main chunk; each `P_i` with `i >= 1` has compiler-emitted
-//!   `start..=end` and exact `parent`). An uncalled prototype's body never executes
-//!   (upvalue boxing in Lua 5.1 is semantically transparent to Lua code, excluding
-//!   `debug.getupvalue` introspection).
-//! - Comments and whitespace outside string literals produce zero Lua 5.1 tokens: if
-//!   the new file compiles cleanly and has the identical Lua 5.1 token sequence, no Lua
-//!   execution changes (`FileMatch::Unchanged`).
+//!   `start..=end` and exact `parent`).
+//! - **Same-line comment/whitespace edits** produce identical `(token.s, token.line)`
+//!   sequences and identical prototype `(start, end, lines)` metadata: zero instructions
+//!   and zero line numbers change (`FileMatch::Unchanged`).
+//! - **Line-number shifts** (any hunk with `old_end - old_start != new_end - new_start`,
+//!   including comment/blank-only insertions or deletions): Lua's `error()`, `debugstack()`
+//!   (e.g. `Background.lua:229,249`), and `debug.getinfo()` expose line numbers. Therefore,
+//!   from the earliest line-shifting hunk `shift_from`, every executable `(proto, line)`
+//!   with `line >= shift_from` and every nested prototype `P_i` (`i >= 1`) with
+//!   `end >= shift_from` is targeted — never silently skipped.
 //! - Edit hunks `(old [a, b), new [c, d))` come from an exact minimum-edit Myers diff.
-//!   Hunks intersecting zero non-comment tokens in both old and new versions are ignored.
-//! - **Purely added lines (`a == b`)**: inserted at the gap between old line `a - 1`
-//!   and old line `a`. Neighbour lines alone are NOT sound in Lua 5.1 (e.g. inserting
-//!   `elseif`/`else` before `end` intercepts a jump from an earlier executed `if` even
-//!   when neither immediate neighbour executed; inserting `local` shadows outer bindings
-//!   across the enclosing block; inserting into an empty function body has no interior
-//!   lines). Therefore, a pure addition selects every suite that executed ANY line of
-//!   the innermost prototype `P_enc` strictly enclosing the gap (`start <= a - 1` and
-//!   `a <= end`, or `P_0` if none). If the added lines compile at a shallower prototype
-//!   nesting depth in the new file (e.g. closing `P_enc` with `end` and emitting outer
-//!   code), selection widens up `P_enc`'s parent chain to that shallower depth.
+//! - **Purely added lines (`a == b`)**: select every suite that executed ANY line of
+//!   the innermost prototype `P_enc` strictly enclosing gap `(a - 1, a)`, widened up
+//!   `P_enc`'s parent chain if the added lines compile at a shallower depth in the new file
+//!   (plus line-shift targets at and after `a`).
 //! - **Modified or removed lines (`a < b`)**:
 //!   - If ALL of: (i) `old` has at least one token; (ii) neither `old` nor `new` tokens
-//!     contain any Lua 5.1 control-flow, scope, or short-circuit keyword (`and`, `break`,
-//!     `do`, `else`, `elseif`, `end`, `for`, `function`, `if`, `in`, `local`, `or`,
-//!     `repeat`, `return`, `then`, `until`, `while`); (iii) no token crosses the hunk's
-//!     line boundaries; (iv) `( )`, `{ }`, `[ ]` are balanced in both `old` and `new`;
-//!     and (v) every token-bearing old line `L` is strictly inside the same prototype `P`
-//!     (not on any nested prototype boundary) and `L` is in `P`'s executable line table:
-//!     then the edit cannot alter any CFG edge, lexical binding, or bytecode outside
-//!     `[a, b)`, so only suites that executed `(P, L)` for some token-bearing `L` are
-//!     selected.
-//!   - Otherwise (control-flow/scope/short-circuit keyword, non-executable line such as
-//!     a multi-line string/table/uninitialized `local`, prototype boundary `start`/`end`,
-//!     unbalanced delimiters, or code replacing a blank/comment line): select every suite
-//!     that executed ANY line of each enclosing prototype covering `[a, b)` (both `P_i`
-//!     and `parent(P_i)` on a prototype boundary `start`/`end`), widened to any shallower
-//!     compiled depth in the new file.
+//!     contain any Lua 5.1 control-flow, scope, or short-circuit keyword; (iii) no token
+//!     crosses the hunk's line boundaries; (iv) `( )`, `{ }`, `[ ]` are balanced in both
+//!     `old` and `new`; and (v) every token-bearing old line `L` is strictly inside the
+//!     same prototype `P` and in `P`'s executable line table: target `(P, L)` for each
+//!     token-bearing `L` (plus line-shift targets if line count changed).
+//!   - Otherwise: target every enclosing prototype covering `[a, b)` (both `P_i` and
+//!     `parent(P_i)` on prototype boundaries), widened to any shallower compiled depth in
+//!     the new file (plus line-shift targets if line count changed).
 
 use super::bytecode::{self, Function};
 use crate::lexer::{self, Token};
@@ -275,6 +275,7 @@ pub(crate) fn analyze_diff(base_src: &str, new_src: &str) -> Result<FileMatch> {
     let Ok(new_protos) = bytecode::prototypes(new_src) else {
         return Ok(FileMatch::WholeFile);
     };
+    let base_protos = bytecode::prototypes(base_src)?;
     let base_code = lexer::lex(base_src);
     let new_code = lexer::lex(new_src);
     if base_code.tokens.len() == new_code.tokens.len()
@@ -282,12 +283,15 @@ pub(crate) fn analyze_diff(base_src: &str, new_src: &str) -> Result<FileMatch> {
             .tokens
             .iter()
             .zip(&new_code.tokens)
-            .all(|(a, b)| a.s == b.s)
+            .all(|(a, b)| a.s == b.s && a.line == b.line)
+        && base_protos.len() == new_protos.len()
+        && base_protos.iter().zip(&new_protos).all(|(a, b)| {
+            a.start == b.start && a.end == b.end && a.lines.keys().eq(b.lines.keys())
+        })
     {
         return Ok(FileMatch::Unchanged);
     }
 
-    let base_protos = bytecode::prototypes(base_src)?;
     let base_depths = proto_depths(&base_protos);
     let new_depths = proto_depths(&new_protos);
     let base_tokens = span_tokens(&base_code.tokens);
@@ -299,8 +303,12 @@ pub(crate) fn analyze_diff(base_src: &str, new_src: &str) -> Result<FileMatch> {
 
     let mut target_lines = BTreeSet::new();
     let mut target_protos = BTreeSet::new();
+    let mut first_shift: Option<u32> = None;
 
     for hunk in hunks {
+        if (hunk.old_end - hunk.old_start) != (hunk.new_end - hunk.new_start) {
+            first_shift = Some(first_shift.map_or(hunk.old_start, |prev| prev.min(hunk.old_start)));
+        }
         let old_toks: Vec<SpanToken<'_>> = base_tokens
             .iter()
             .copied()
@@ -381,6 +389,21 @@ pub(crate) fn analyze_diff(base_src: &str, new_src: &str) -> Result<FileMatch> {
                     let min_d = new_min_d.map_or(base_depths[enc], |d| d.min(base_depths[enc]));
                     widen_to_depth(&base_protos, &base_depths, enc, min_d, &mut target_protos);
                 }
+            }
+        }
+    }
+
+    // Any line-count change shifts line numbers at and after `first_shift` (`error()`,
+    // `debugstack()`, `debug.getinfo()`): never silently skip shifted lines.
+    if let Some(shift_from) = first_shift {
+        for (p, func) in base_protos.iter().enumerate() {
+            for &line in func.lines.keys() {
+                if line >= shift_from {
+                    target_lines.insert((p as u32, line));
+                }
+            }
+            if p > 0 && func.end >= shift_from {
+                target_protos.insert(p as u32);
             }
         }
     }
@@ -621,10 +644,25 @@ mod tests {
     }
 
     #[test]
-    fn lua51_comment_only_edit_is_unchanged() -> Result<()> {
-        let base = "local x = 1\nlocal function f()\n\treturn x\nend\n";
-        let edited = "-- header\nlocal x = 1 -- inline\nlocal function f()\n\t-- body note\n\treturn x\nend\n";
-        assert_eq!(analyze_diff(base, edited)?, FileMatch::Unchanged);
+    fn lua51_same_line_comment_unchanged_but_line_shift_selects_shifted_lines() -> Result<()> {
+        let base = "local x = 1\nlocal function f()\n\treturn debugstack(2, 1, 0)\nend\n";
+        // Same-line comment and trailing blank line at EOF shift zero line numbers.
+        let same_line = "local x = 1 -- inline\nlocal function f()\n\treturn debugstack(2, 1, 0) -- note\nend\n\n";
+        assert_eq!(analyze_diff(base, same_line)?, FileMatch::Unchanged);
+
+        // Inserting a comment/blank line at top shifts every subsequent line number.
+        let shifted_top = "-- header\n\nlocal x = 1\nlocal function f()\n\treturn debugstack(2, 1, 0)\nend\n";
+        let m_top = analyze_diff(base, shifted_top)?;
+        assert!(m_top.matches_hits(&[(0, 1)]));
+        assert!(m_top.matches_hits(&[(1, 3)]));
+
+        // Inserting a blank line before line 3 shifts line 3 (and proto 1's end line 4)
+        // without shifting line 1.
+        let shifted_mid = "local x = 1\nlocal function f()\n\n\treturn debugstack(2, 1, 0)\nend\n";
+        let m_mid = analyze_diff(base, shifted_mid)?;
+        assert!(!m_mid.matches_hits(&[(0, 1)]));
+        assert!(m_mid.matches_hits(&[(0, 4)]));
+        assert!(m_mid.matches_hits(&[(1, 3)]));
         Ok(())
     }
 
@@ -669,7 +707,7 @@ end
     }
 
     #[test]
-    fn lua51_added_elseif_widens_to_enclosing_function_not_uncalled_or_top_level() -> Result<()> {
+    fn lua51_added_elseif_widens_to_enclosing_function_and_shifted_lines() -> Result<()> {
         let base = "\
 local function f(x)
 \tif x == 1 then
@@ -678,7 +716,28 @@ local function f(x)
 \treturn 'b'
 end
 ";
-        let edited = "\
+        // Same-line elseif adds no line shift: targets only proto 1, NOT proto 0.
+        let same_line = "\
+local function f(x)
+\tif x == 1 then
+\t\treturn 'a'
+\telseif x == 2 then return 'c' end
+\treturn 'b'
+end
+";
+        let m_same = analyze_diff(base, same_line)?;
+        assert_eq!(
+            m_same,
+            FileMatch::Targets {
+                lines: BTreeSet::new(),
+                protos: BTreeSet::from([1]),
+            }
+        );
+        assert!(!m_same.matches_hits(&[(0, 1), (0, 6)]));
+        assert!(m_same.matches_hits(&[(0, 1), (1, 2), (1, 5)]));
+
+        // Multi-line elseif shifts lines >= 4 (including proto 0's `end` line 6 -> 8).
+        let multi_line = "\
 local function f(x)
 \tif x == 1 then
 \t\treturn 'a'
@@ -688,17 +747,10 @@ local function f(x)
 \treturn 'b'
 end
 ";
-        let m = analyze_diff(base, edited)?;
-        assert_eq!(
-            m,
-            FileMatch::Targets {
-                lines: BTreeSet::new(),
-                protos: BTreeSet::from([1]),
-            }
-        );
-        // Suite that merely loaded the file (proto 0) is NOT selected; suite that called f(2) (proto 1) IS.
-        assert!(!m.matches_hits(&[(0, 1), (0, 6)]));
-        assert!(m.matches_hits(&[(0, 1), (1, 2), (1, 5)]));
+        let m_multi = analyze_diff(base, multi_line)?;
+        assert!(m_multi.matches_hits(&[(1, 2), (1, 5)]));
+        assert!(m_multi.matches_hits(&[(0, 6)]));
+        assert!(!m_multi.matches_hits(&[(0, 1)]));
         Ok(())
     }
 
@@ -788,7 +840,9 @@ end
         let removed_local = base.replace("\tlocal x\n", "");
         let m2 = analyze_diff(base, &removed_local)?;
         assert!(m2.matches_hits(&[(1, 3), (1, 7)]));
+        // Removing a line inside f() shifts line 8 (proto 0 closure) so (0, 8) matches while (0, 1) does not.
         assert!(!m2.matches_hits(&[(0, 1)]));
+        assert!(m2.matches_hits(&[(0, 8)]));
         Ok(())
     }
 }

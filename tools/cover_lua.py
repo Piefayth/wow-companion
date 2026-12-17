@@ -27,6 +27,40 @@ def observe_storyboard(module):
     module._capture_one = observe
 
 
+def _audit_spawns(traces):
+    seen = set()
+
+    def audit_spawn(event, args):
+        if event != "subprocess.Popen":
+            return
+        executable = args[0] if args else None
+        if not executable:
+            return
+        try:
+            exe = os.fsdecode(os.fspath(executable))
+        except TypeError:
+            return
+        if not exe:
+            return
+        key = os.path.normcase(exe)
+        if key not in seen:
+            seen.add(key)
+            with (traces / f"{os.getpid()}.spawns").open("a", encoding="utf-8") as f:
+                f.write(exe + "\n")
+
+    sys.addaudithook(audit_spawn)
+
+
+def start_non_lua():
+    traces = Path(os.environ["WC_COVERAGE"])
+    _audit_spawns(traces)
+    inputs.instrument_children(
+        f"import os,sys; sys.path.insert(0,{str(HERE)!r}); import cover_lua,inputs; "
+        f"(inputs.record(os.environ['WC_INPUTS'], start=True) if os.environ.get('WC_INPUTS') else None); "
+        f"cover_lua.start_non_lua(); inputs.launch()"
+    )
+
+
 def start():
     sys.path.append(guard.packages())
     from lupa import lua51
@@ -39,6 +73,54 @@ def start():
     library = ctypes.CDLL(hook)
     observe = (HERE / "cover.lua").read_bytes()
     cells_handle = [None]
+    nondet_seen = set()
+
+    def mark_nondet(reason):
+        reason = str(reason)
+        if reason not in nondet_seen:
+            nondet_seen.add(reason)
+            with (traces / f"{os.getpid()}.nondet").open("a", encoding="utf-8") as f:
+                f.write(reason + "\n")
+
+    def patch_luagame(mod):
+        if getattr(mod, "_wc_cov_clock_wrapped", False):
+            return
+        orig = getattr(mod, "cpu_ms", None)
+        if orig is None:
+            return
+
+        def wrapped_cpu_ms():
+            mark_nondet("luagame.cpu_ms")
+            return orig()
+
+        mod.cpu_ms = wrapped_cpu_ms
+        mod._wc_cov_clock_wrapped = True
+
+    if "luagame" in sys.modules:
+        patch_luagame(sys.modules["luagame"])
+
+    class _ClockPatch:
+        def find_spec(self, name, path, target=None):
+            if name != "luagame":
+                return None
+            for finder in sys.meta_path:
+                if finder is self or not hasattr(finder, "find_spec"):
+                    continue
+                spec = finder.find_spec(name, path, target)
+                if spec is not None and spec.loader is not None:
+                    orig_exec = spec.loader.exec_module
+
+                    def exec_module(module):
+                        orig_exec(module)
+                        patch_luagame(module)
+
+                    spec.loader.exec_module = exec_module
+                    return spec
+            return None
+
+    sys.meta_path.insert(0, _ClockPatch())
+    _audit_spawns(traces)
+
     addon_dir = os.path.normcase(os.path.abspath(str(REPO / "addon"))) + os.sep
     opened = Counter()
     matched = Counter()
@@ -131,7 +213,14 @@ def start():
             if use_probes and "wowsim.storyboard" in sys.modules:
                 observe_storyboard(sys.modules["wowsim.storyboard"])
             self.library = library
-            super().execute(observe, os.fsencode(hook), chunk, emit if use_probes else None, name="@cover.lua")
+            super().execute(
+                observe,
+                os.fsencode(hook),
+                chunk,
+                emit if use_probes else None,
+                mark_nondet,
+                name="@cover.lua",
+            )
             if getattr(base, "_recorded", False):
                 base.__init__(self, *args, **kwargs)
 

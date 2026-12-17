@@ -254,6 +254,22 @@ fn repository_impact() {
     assert!(has(&backups["rust_modules"], "backups"));
     assert!(has(&backups["cargo_filters"], "backups::"));
     assert!(has(&backups["linters"], "wc-dev check-deps"));
+    assert!(has(&backups["tests"], "tools/test_fullstack_sim.py"));
+    assert!(has(&backups["tests"], "tools/test_items.py"));
+
+    let settings_crate = analyze(&["crates/settings/src/lib.rs"]);
+    assert!(has(&settings_crate["tests"], "tools/test_fullstack_sim.py"));
+
+    let art = analyze(&["addon/WowCompanion/Art/Slate-6.tga"]);
+    assert!(has(&art["tests"], "tools/test_fullstack_sim.py"));
+    assert!(has(&art["tests"], "tools/test_wowsim_browse.py"));
+
+    let claude_doc = analyze(&["CLAUDE.md"]);
+    assert_eq!(
+        claude_doc["tests"],
+        json!(["tools/test_agent_ergonomics.py", "tools/test_repository_paths.py"])
+    );
+    assert_eq!(claude_doc["shipping_index_affected"], false);
 }
 
 fn queue_cmd(ns: &str) -> Command {
