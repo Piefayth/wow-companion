@@ -74,5 +74,5 @@ function WC.WireCatalog(record, optional, list, either, one, str, number, boolea
 	kinds.stream = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("stream"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),})}
 	-- game Lua (Once)
 	kinds.video = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("video"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),["text"]=str(65535,true),})}
-	return keys, kinds, slots, 33, 16, 1005, 3, "Messages paused. Update the companion and addons together, then /reload."
+	return keys, kinds, slots, 33, 16, 1005, 3
 end

@@ -60,6 +60,11 @@ class ReplayBridge(LinkBridge):
         self.false_ring = False
         self.due = None
 
+    def observe(self, text):
+        kind, owner, session, count = text.split(" ")
+        assert kind == "read"
+        self.fact = [owner, int(session), None if count == "?" else int(count)]
+
     def _run_mail(self) -> None:
         g = self.sim.lua.globals()
         g.WowCompanion_Mail = None

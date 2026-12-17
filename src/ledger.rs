@@ -488,14 +488,6 @@ pub(crate) fn mailbox_problem(error: Option<String>) {
     problem("mailbox", error);
 }
 
-pub(crate) fn pause_delivery(paused: bool) {
-    problem("contract", paused.then(|| crate::wire::PAUSED.to_owned()));
-}
-
-pub(crate) fn delivery_paused() -> bool {
-    PROBLEMS.lock().unwrap_or_else(|p| p.into_inner()).contains_key("contract")
-}
-
 /// Report a newly observed problem once, after releasing the store lock.
 fn say(addons: &Path, news: Vec<String>) {
     let Some(outlet) = outlet() else { return };
@@ -655,13 +647,13 @@ pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64
 }
 
 impl Recovery {
-    pub fn open(self, agents: bool, runs: &[(u64, String, u32)], recorded: &BTreeSet<(String, u64)>, outlet: Outlet) -> io::Result<(Vec<Line>, Vec<String>)> {
+    pub fn open(self, agents: bool, runs: &[(u64, String, u32)], issued: &BTreeSet<(String, u64)>, outlet: Outlet) -> io::Result<(Vec<Line>, Vec<String>)> {
         let Self { path: ledger_path, mut book, backup } = self;
         if !agents {
             if backup.is_some() { persist(&ledger_path, &book)?; }
             return Ok((Vec::new(), Vec::new()));
         }
-        for id in book.actions.difference(recorded).cloned().collect::<Vec<_>>() {
+        for id in book.actions.difference(issued).cloned().collect::<Vec<_>>() {
             book.outcome(&id, Some("expired before the companion recorded its delivery"));
         }
         let recovered = book.recover(runs);

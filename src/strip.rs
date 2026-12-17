@@ -494,21 +494,32 @@ fn command_receipt(text: &str, command: &mut impl FnMut(&str, &str) -> io::Resul
     })
 }
 
+fn fact(bytes: &[u8]) -> Option<Fact> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut fields = text.split(' ');
+    match (fields.next()?, fields.next()?, fields.next()?, fields.next()?, fields.next()) {
+        ("read", owner, session, count, None) => Some(Fact {
+            owner: owner.into(), session: session.parse().ok()?,
+            count: if count == "?" { None } else { Some(count.parse().ok()?) },
+        }),
+        _ => None,
+    }
+}
+
 /// Only validated frames replace observations. Occlusion cannot retire a
 /// fact, acknowledge a receipt or change the delivery destination.
 pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<Option<u64>>) -> ! {
     let mut seen = None;
     let mut current = None;
     loop {
-        let game = crate::game::latest();
         if let Ok(look) = capture(CELL) {
-            if let Some(crate::game::Identity::Single { created, .. }) = game
-                && look.marked(0) && let Ok(bytes) = frame(&look, 0, FACT_CELLS)
-                && let Some(value) = Fact::parse(created, &bytes)
-                && current.as_ref() != Some(&value)
-            {
-                channel::observe(value.clone());
-                current = Some(value);
+            // An unsaved relaunch can display identical proof bytes.
+            if look.marked(0) && let Ok(bytes) = frame(&look, 0, FACT_CELLS) {
+                let sample = (crate::game::started(), bytes);
+                if current.as_ref() != Some(&sample) && let Some(value) = fact(&sample.1) {
+                    channel::observe(value);
+                    current = Some(sample);
+                }
             }
             if look.magic_shows() && let Ok(shot) = capture(FULL_HEIGHT)
                 && let Ok(payload) = decode(&shot) && seen.as_ref() != Some(&payload)
@@ -645,16 +656,15 @@ mod tests {
     #[test]
     fn command_and_fact_survive_damage_to_the_other_frame() {
         let command = b"WCCMD 17943 2 ask l2 hello";
-        let cursor = format!("link Player-1 9007199254740991 {} 510", crate::wire::VERSION);
+        let cursor = b"read Player-1 9007199254740991 510";
         let mut shot = drawn(command, CELL, [0; 3]);
-        let source = drawn(cursor.as_bytes(), CELL, [0; 3]);
+        let source = drawn(cursor, CELL, [0; 3]);
         let span = FACT_CELLS * CELL * 4;
         for (row, src) in shot.pixels.chunks_mut(COLS * CELL * 4).zip(source.pixels.chunks(COLS * CELL * 4)) {
             row[..span].copy_from_slice(&src[span..2*span]);
         }
-        let read = |s: &Shot| Fact::parse(1, &frame(s, 0, FACT_CELLS).ok()?);
-        let expected = Some(Fact { game: 1, owner: "Player-1".into(), session: (1 << 53) - 1,
-            version: crate::wire::VERSION, cursor: crate::session::Cursor::Proof(Some(510)) });
+        let read = |s: &Shot| fact(&frame(s, 0, FACT_CELLS).ok()?);
+        let expected = Some(Fact { owner: "Player-1".into(), session: (1 << 53) - 1, count: Some(510) });
         assert_eq!(read(&shot), expected);
         assert_eq!(decode(&shot).unwrap(), command);
         let pixel = ((CELL - 1 - CELL/2) * COLS * CELL + 5 * CELL + CELL/2)*4;

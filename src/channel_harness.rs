@@ -2,7 +2,7 @@
 //! whole snapshots, actual bell changes and read opportunities for Link replay.
 
 use super::{deliver_batch, Delivery, Pending};
-use crate::session::{Cursor, Fact};
+use crate::session::Fact;
 use crate::bells::{SETS, SLOTS};
 use crate::inbox::{self, Io as InboxIo, Writes};
 use crate::message::{Line, Msg};
@@ -125,8 +125,6 @@ struct World {
     /// Each held key's revision and value as the mail last carried them.
     mail_held: BTreeMap<String, (u64, String)>,
     cursor_problem: Option<String>,
-    report: Option<Fact>,
-    pauses: Vec<bool>,
     writer: inbox::Writer,
     read: Option<u32>,
     set: u64,
@@ -189,9 +187,8 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
         Step::Quiet => serde_json::json!({ "quiet": true }),
         Step::Slot { slot, set, due, read, false_ring, admitted, status, panel } =>
             serde_json::json!({ "slot": slot, "set": set, "due": due, "read": read, "falseRing": false_ring, "admitted": admitted, "status": status, "panel": panel }),
-        Step::Observed(Fact { owner, session, cursor: Cursor::Proof(count), .. }, delayed) =>
+        Step::Observed(Fact { owner, session, count }, delayed) =>
             serde_json::json!({ "observed": [owner, session, count], "delayed": delayed }),
-        Step::Observed(..) => unreachable!(),
         Step::Outcome(id, n) => serde_json::json!({ "outcome": id, "write": n }),
         Step::Ring(set, n) => serde_json::json!({ "ring": [set, n] }),
         Step::Game(what, lines, status, panel) => serde_json::json!({ "game": what, "startup": lines, "status": status, "panel": panel }),
@@ -265,7 +262,6 @@ impl World {
         let mut batch = std::mem::take(&mut self.retry);
         batch.extend(items);
         if batch.is_empty() { return }
-        if let Some(report) = self.report.take() { batch.push(Pending::Observed(report)); }
         let mut writer = std::mem::take(&mut self.writer);
         self.retry = deliver_batch(&mut writer, self, batch, |_| true).0;
         self.writer = writer;
@@ -399,7 +395,6 @@ impl World {
                     self.game = Some(self.next_process);
                 }
                 if matches!(ev, Ev::Close) { self.game = None; }
-                self.report = self.loaded(crate::wire::VERSION);
                 self.slots = 0;
                 self.stale = false;
                 self.set = self.poll_set();
@@ -429,7 +424,6 @@ impl World {
             }
             Ev::Restart => {
                 self.writer = inbox::Writer::default();
-                self.report = self.loaded(crate::wire::VERSION);
                 self.send(vec![Pending::Refresh]);
                 if self.retry.is_empty() {
                     self.revision = self.inbox.as_ref().map_or(0, Writes::revision);
@@ -458,15 +452,11 @@ impl World {
         field(&mail, "bell")?.try_into().ok()
     }
 
-    fn loaded(&self, version: u8) -> Option<Fact> {
-        let text = format!("link {} {} {version}", self.owner.as_ref()?, self.session_now().number());
-        Fact::parse(self.game?, text.as_bytes())
-    }
-
     fn cursor(&self) -> Option<Fact> {
+        self.game?;
         let remaining = self.needed + u32::from(self.read.is_none());
         if self.needed == 0 || self.slots + remaining > SLOTS || self.read.unwrap_or(0) + remaining > SLOTS { return None }
-        Some(Fact { cursor: Cursor::Proof(self.read), ..self.loaded(crate::wire::VERSION)? })
+        Some(Fact { owner: self.owner.clone()?, session: self.session_now().number(), count: self.read })
     }
 
     fn poll_set(&self) -> u64 {
@@ -631,9 +621,6 @@ impl InboxIo for World {
     fn settle_ledger(&mut self, _: &Session, _: Vec<(&(String, u64), Option<&'static str>)>) -> io::Result<()> { Ok(()) }
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { (self.lines.iter().map(|l| l.msg(false)).collect(), Vec::new()) }
     fn cursor_problem(&mut self, error: Option<String>) { self.cursor_problem = error; }
-    fn paused(&mut self, paused: bool) {
-        if self.pauses.last().copied().unwrap_or_default() != paused { self.pauses.push(paused); }
-    }
     fn note(&mut self, _: &str, _: &str) {}
     fn now(&self) -> (u64, u128) { (self.clock, self.clock as u128 * 1000) }
     /// The world moves only by its events, never under a retry's wait.
@@ -855,128 +842,10 @@ fn a_closed_game_s_events_are_set_aside_and_its_values_kept() {
 }
 
 #[test]
-fn only_the_loaded_contract_can_release_unissued_mail() {
-    use Ev::*;
-    let version = crate::wire::VERSION;
-    for reported in [None, Some(version - 1), Some(version + 1)] {
-        let mut w = World::default();
-        for e in [Open, Reload] { w.apply(&e, &mut 0); }
-        let load = w.session_now();
-        w.report = reported.and_then(|v| w.loaded(v));
-        let before = w.trace.len();
-        for e in [Settle, Now(1), Line(2, true), Status(3), Panel(4, Write::Page), Settle] {
-            w.apply(&e, &mut 0);
-        }
-        assert_eq!(w.journal_position().1, 0);
-        assert_eq!(w.pauses, [true]);
-        assert_eq!(w.outstanding, [1, 2]);
-        assert!(w.trace[before..].iter().all(|step| matches!(step, Step::Sent { .. })));
-        let journal = serde_json::to_vec(&w.inbox).unwrap();
-        w.inbox = serde_json::from_slice(&journal).unwrap();
-        w.writer = inbox::Writer::default();
-        w.apply(&Settle, &mut 0);
-        w.apply(&Reload, &mut 0);
-        let matching = w.report.take().unwrap();
-        w.send(vec![
-            Pending::Observed(Fact { session: load.number(), ..matching.clone() }),
-            Pending::Observed(Fact { owner: "Player-another".into(), ..matching.clone() }),
-            Pending::Observed(Fact { game: w.next_process + 1, ..matching.clone() }),
-        ]);
-        assert!(w.mail.is_empty() && w.rung.is_empty() && w.withheld.is_empty());
-        assert_eq!(w.pauses, [true]);
-        let lua = mlua::Lua::new();
-        let globals = lua.globals();
-        globals.set("owner", OWNER).unwrap();
-        globals.set("loads", w.loads).unwrap();
-        globals.set("slots", SLOTS).unwrap();
-        lua.load(r#"
-            local function noop() end
-            WC = {Saved=noop, AfterCombat=noop, Problem=error, Say=error, Send=noop,
-                  Perf={Call=function(_, fn, ...) return pcall(fn, ...) end}}
-            WowCompanionLinkDB = {mailOwner=owner, loads=loads}
-            SlashCmdList, frames = {}, {}
-            function CreateFrame()
-                local f = {RegisterEvent=noop, UnregisterEvent=noop, SetScript=function(self,k,v) self[k]=v end}
-                frames[#frames+1] = f
-                return f
-            end
-            GetTime = os.clock
-            time = os.time
-            C_AddOns = {GetNumAddOns=function() return slots end,
-                GetAddOnInfo=function(i) return "WowCompanion_S"..i end,
-                LoadAddOn=function() loadMail() return true end}
-            function PlaySoundFile(path) return true,path end
-            C_Sound = {IsPlaying=function(path) return path:sub(-#bell)==bell end}
-            StopSound = noop
-        "#).exec().unwrap();
-        lua.load(include_str!("../addon/WowCompanion_Link/Catalog.lua")).exec().unwrap();
-        lua.load(include_str!("../addon/WowCompanion_Link/Wire.lua")).exec().unwrap();
-        lua.load(include_str!("../addon/WowCompanion_Link/Link.lua")).exec().unwrap();
-        let strip: String = lua.load(r#"
-            received = {}
-            for _,kind in ipairs({"notice","log","macro","status","panel"}) do
-                WC.Link.Handle(kind,function(m) table.insert(received, m.text or m.body.title) end)
-            end
-            WC.Link.SetStrip({Fact=function(text) report=text end})
-            frames[2]:OnEvent("ADDON_LOADED","WowCompanion_Link")
-            frames[2]:OnEvent("PLAYER_ENTERING_WORLD",false,true)
-            return report
-        "#).eval().unwrap();
-        let fact = Fact::parse(w.game.unwrap(), strip.as_bytes()).unwrap();
-        assert_eq!(fact, matching);
-        w.send(vec![Pending::Observed(fact)]);
-        w.poll(false);
-        w.apply(&Settle, &mut 0);
-        assert_eq!(w.pauses, [true, false]);
-        assert_eq!(w.slots, 1);
-        assert_eq!(w.published(), Some(1));
-        assert_eq!(w.mail_value, Some(3));
-        assert_eq!(w.mail_panel, Some((1, Some(4))));
-        assert!(w.outstanding.is_empty() && w.withheld.is_empty());
-        assert!(w.violations.is_empty(), "{:?}", w.violations);
-        let &(set, n) = w.rung.first().unwrap();
-        globals.set("bell", crate::bells::bell_name(set, n)).unwrap();
-        globals.set("loadMail", lua.load(w.mail_text()).into_function().unwrap()).unwrap();
-        lua.load(r#"
-            frames[1]:OnUpdate(1)
-            frames[1]:OnUpdate(1)
-            assert(table.concat(received,",")=="p4,s3,m1,m2,a2", table.concat(received,","))
-        "#).exec().unwrap();
-    }
-}
-
-#[test]
-fn a_panel_held_during_a_pause_reaches_the_reload_without_another_event() {
-    use Ev::*;
-    let mut w = World::default();
-    for e in [Open, Reload] { w.apply(&e, &mut 0); }
-    let legacy = format!("read {OWNER} {} 0", w.session_now().number());
-    w.report = Fact::parse(w.game.unwrap(), legacy.as_bytes());
-    w.apply(&Panel(1, Write::Page), &mut 0);
-    assert!(w.mail.is_empty() && w.rung.is_empty());
-    for e in [Reload, Settle, Settle] { w.apply(&e, &mut 0); }
-    assert_eq!(w.pauses, [true, false]);
-    assert_eq!(w.slots, 1);
-    assert_eq!(w.panel_applied, 1);
-}
-
-#[test]
-fn unissued_actions_cannot_cross_a_game_restart() {
-    use Ev::*;
-    let mut w = World::default();
-    for e in [Open, Reload] { w.apply(&e, &mut 0); }
-    w.report = None;
-    for e in [Line(8, true), Crash, Settle, Seen] { w.apply(&e, &mut 0); }
-    assert_eq!(w.withheld, [1]);
-    assert!(!w.mail_text().contains("andThen"));
-}
-
-#[test]
 fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
     let mut w = World::default();
     w.apply(&Ev::Open, &mut 0);
-    let read = |count| Pending::Observed(Fact { game: 1, owner: OWNER.into(), session: 2,
-        version: crate::wire::VERSION, cursor: Cursor::Proof(Some(count)) });
+    let read = |count| Pending::Observed(Fact { owner: OWNER.into(), session: 2, count: Some(count) });
     w.send(vec![read(0)]);
     w.apply(&Ev::Reload, &mut 0);
     w.apply(&Ev::Settle, &mut 0);
@@ -993,8 +862,7 @@ fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
 fn a_foreign_or_late_read_cannot_replace_a_future_loads_fact() {
     let mut w = World::default();
     for e in [Ev::Open, Ev::Reload, Ev::Settle] { w.apply(&e, &mut 0); }
-    let read = |owner: &str, session| Pending::Observed(Fact { game: 1, owner: owner.into(), session,
-        version: crate::wire::VERSION, cursor: Cursor::Proof(Some(0)) });
+    let read = |owner: &str, session| Pending::Observed(Fact { owner: owner.into(), session, count: Some(0) });
     w.send(vec![read(OWNER, 3), read(OWNER, 1), read("Player-other", 4)]);
     assert_eq!(w.published(), Some(0));
     w.apply(&Ev::Reload, &mut 0);

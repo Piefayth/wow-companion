@@ -887,8 +887,7 @@ class Channel(unittest.TestCase):
                 C_AddOns={GetNumAddOns=function() return SLOTS end,GetAddOnInfo=function() return "WowCompanion_S001" end}
                 link:OnEvent("PLAYER_ENTERING_WORLD",true,false)
             """)
-            report = f"link Player-1 1 {g.WC.Wire.Version}"
-            self.assertEqual(g.shown, (report + (" " + expected if expected else "")).encode())
+            self.assertEqual(g.shown, ("read Player-1 1 " + expected).encode() if expected else None)
             if expected is None:
                 self.assertEqual(g.asked, 1)
             lua.execute(b"""
@@ -904,7 +903,7 @@ class Channel(unittest.TestCase):
             local poll, link=frames[2],frames[3]
             WowCompanionLinkDB.mailOwner="Player-1"
             link:OnEvent("ADDON_LOADED","WowCompanion_Link")
-            WC.Link.SetStrip({Fact=function(value) shown=value end})
+            WC.Link.SetStrip({Fact=function(value) assert(not value) end})
             local got=0
             WC.Link.Handle("notice",function() got=got+1 end)
             local mail={v=WC.Wire.Version,owner="Player-1",set=0,session=1,bell=1,writes={{n=1,messages={{kind="notice"}}}}}
@@ -912,7 +911,6 @@ class Channel(unittest.TestCase):
             C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
                 LoadAddOn=function() WowCompanion_Mail=mail return true end}
             link:OnEvent("PLAYER_ENTERING_WORLD",false,true)
-            assert(shown=="link Player-1 1 "..WC.Wire.Version)
             t=t+.11 poll:OnUpdate(.11)
             t=t+.03 poll:OnUpdate(.03)
             assert(got==1 and WC.Link.Slots()==1)
@@ -948,10 +946,10 @@ class Channel(unittest.TestCase):
             end
             read(nil,1)
             read(WC.Wire.Version+1,2)
-            assert(calls==0 and #status==1 and status[1]=="Companion: "..WC.Link.Paused() and status[1]:find("/reload") and not WC.Stream.State().armed)
+            assert(calls==0 and #status==1 and status[1]:find("/reload") and not WC.Stream.State().armed)
             mail.state,mail.writes={},{}
             read(WC.Wire.Version,3)
-            assert(not WC.Link.Paused() and WC.Stream.State().armed)
+            assert(WC.Stream.State().armed)
             read(nil,4)
             frames[1]:OnEvent("PLAYER_REGEN_ENABLED")
             assert(not WC.Stream.State().armed and WC.Stream.State().reason=="unavailable" and #status==1)
