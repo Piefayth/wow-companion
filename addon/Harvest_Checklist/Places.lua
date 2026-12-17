@@ -254,8 +254,9 @@ local function life(f, scope, n, npc, rec, t)
 		l = lifeIn(f, fetch(f.lives, pageName(npc, i)), npc, i)
 		if not l then return nil, false end
 	else
+		-- the page first (its read may pause), then the life in it, and only then the index names it:
+		-- a reader meanwhile finds the lives the index names, never a place it names and lacks
 		i = index.n + 1
-		index.n, index.at[key] = i, i
 		local name = pageName(npc, i)
 		local page = fetch(f.lives, name)
 		if not page then
@@ -264,6 +265,7 @@ local function life(f, scope, n, npc, rec, t)
 		end
 		l = { id = f.guids[id] or id, npc = npc, map = rec.map, bounds = {}, has = {}, events = {} }
 		page[(i - 1) % LIFE_PAGE + 1] = l
+		index.n, index.at[key] = i, i
 	end
 	-- Plate runs delimit visits. A window outside an open run is its own visit.
 	if rec.edge == "in" or ((rec.kind == "edge" or rec.sample) and (not l.visit or l.visitSk ~= now.sk)) then

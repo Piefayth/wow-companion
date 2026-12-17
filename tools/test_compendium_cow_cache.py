@@ -701,6 +701,46 @@ def damage(chunks,saved,manifest):
         for i=1,399 do assert(written[i].tag=="first","row "..i.." was written changed") end
         assert(roots.x.pages.a[400].tag=="first","play's edit was lost")
     """)
+    # The journal's read folds a new life whose page is still to be read, and pauses in that read: a
+    # reader meanwhile finds every life the creature's index names, and nothing rejects the checkpoint.
+    lua.execute("""
+        local T=C.Places
+        local function open(saved)
+            local roots={places=T.Facts()}
+            local head=saved and K.Decode("head",saved.cut,saved.head)
+            local tx=K.Open(roots,saved,head,function(n) error("rejected "..n) end)
+            return roots.places,tx
+        end
+        local session={kind="session",schema=17,time=1,start="login",nameplateShowFriendlyNpcs="1",nameplateShowEnemies="1",
+            nameplateShowEnemyMinus="1",nameplateShowAll="1",nameplateShowOffscreen="1",nameplateMaxDistance="45"}
+        local function edge(life)
+            return {kind="edge",edge="near",npc=9,life=life,near=15,dead=false,loading=false,tap=false,combat=false,
+                target=false,threat=-1,mine=false,map=7,x=500+life,y=500,ms=life,speed=0}
+        end
+        local f,tx=open(nil)
+        tx.seq,tx.line=1,1
+        T.Add(f,session,1,"s",45)
+        for life=1,3 do tx.line=life+1 T.Add(f,edge(life),1+life,"s",45) end
+        tx.line=nil
+        assert(T.LifeCount(f,9)==3)
+        local saved=K.Freeze(tx,{roots={[1]=1},bytes=0,generation="g"},1,"A")(function() end,{blocks=0})
+        local g,later=open(saved)
+        later.seq=2
+        local paused=0
+        local fold=coroutine.create(function()
+            K.Slice(function() paused=paused+1 coroutine.yield() end)
+            later.line=1
+            T.Add(g,edge(4),10,"s",45)
+            later.line=nil
+        end)
+        assert(coroutine.resume(fold))
+        assert(coroutine.status(fold)=="suspended" and paused>0,"the fold never paused in the page's read")
+        local n=T.LifeCount(g,9)
+        for i=1,n do assert(T.LifeAt(g,9,i),"life "..i.." of "..n.." named and lacking") end
+        assert(not later.rejected,"a reader during the fold's pause rejected the checkpoint")
+        repeat assert(coroutine.resume(fold)) until coroutine.status(fold)=="dead"
+        assert(T.LifeCount(g,9)==4 and T.LifeAt(g,9,4) and not later.rejected)
+    """)
 
 
 def pressure(chunks,saved,manifest):
