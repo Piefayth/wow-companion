@@ -32,7 +32,7 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 /// Apply the ledger's committed module edits together and publish their one generated file.
-pub fn apply(addons: &Path, edits: &std::collections::BTreeMap<String, Option<String>>) -> io::Result<()> {
+pub fn apply(addons: &Path, edits: &std::collections::BTreeMap<String, Option<String>>, rev: u64) -> io::Result<()> {
     if edits.is_empty() { return Ok(()); }
     let dir = dir();
     fs::create_dir_all(&dir)?;
@@ -47,13 +47,13 @@ pub fn apply(addons: &Path, edits: &std::collections::BTreeMap<String, Option<St
             },
         }
     }
-    regenerate(Some(addons))
+    regenerate(Some(addons), rev)
 }
 
 /// Rebuild Modules.lua from `player/modules/`, in the companion's folder and, given the AddOns
 /// folder, in the installed addon.
-pub fn regenerate(addons: Option<&Path>) -> io::Result<()> {
-    let lua = render(&read_all(&dir())?);
+pub fn regenerate(addons: Option<&Path>, rev: u64) -> io::Result<()> {
+    let lua = render(&read_all(&dir())?, rev);
     wow_companion_settings::replace_file(&generated_in_repo(), lua.as_bytes())?;
     if let Some(addons) = addons {
         let installed = addons.join(crate::context::AGENT);
@@ -85,10 +85,10 @@ fn read_all(dir: &Path) -> io::Result<Vec<(String, String)>> {
 
 /// The Lua the addon loads: a table of name to code, each in a long bracket of a
 /// level its code never closes.
-fn render(modules: &[(String, String)]) -> String {
-    let mut lua = String::from(
+fn render(modules: &[(String, String)], rev: u64) -> String {
+    let mut lua = format!(
         "-- Generated from player/modules/*.lua by the companion (src/modules.rs). Edit those, not this.\n\
-         WowCompanion_DiskModules = {\n",
+         WowCompanion_DiskModules = {{ rev = {rev}, code = {{\n",
     );
     for (name, code) in modules {
         let level = (0..).find(|n| !code.contains(&format!("]{}]", "=".repeat(*n)))).unwrap_or(0);
@@ -97,7 +97,7 @@ fn render(modules: &[(String, String)]) -> String {
         // code's first line stays its first line
         lua.push_str(&format!("\t[\"{name}\"] = [{eq}[\n{code}]{eq}],\n"));
     }
-    lua.push_str("}\n");
+    lua.push_str("} }\n");
     lua
 }
 
@@ -119,7 +119,8 @@ mod tests {
         let lua = render(&[
             ("Plain".to_string(), "print('hi')\n".to_string()),
             ("Tricky".to_string(), "local s = [[x]] .. [=[y]=]\n".to_string()),
-        ]);
+        ], 42);
+        assert!(lua.contains("rev = 42"));
         assert!(lua.contains("[\"Plain\"] = [[\nprint('hi')\n]],"), "{lua}");
         assert!(lua.contains("[\"Tricky\"] = [==[\nlocal s = [[x]] .. [=[y]=]\n]==],"), "{lua}");
     }

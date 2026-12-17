@@ -75,14 +75,13 @@ function S.EngineLabel(slot)
 	return agent and (agent.label or agent.cli) or "Claude"
 end
 
--- Every module to run, name -> { code }: player/modules/<Name>.lua on the PC,
--- reaching the game as Modules.lua (WowCompanion_DiskModules, reread at every /reload).
+-- Modules.lua loads after the agent files and before PLAYER_LOGIN.
 function S.Modules()
-	local all = {}
-	for name, code in pairs(type(WowCompanion_DiskModules) == "table" and WowCompanion_DiskModules or {}) do
-		if type(code) == "string" then all[name] = { code = code } end
-	end
-	return all
+	return WowCompanion_DiskModules and WowCompanion_DiskModules.code or {}
+end
+
+function S.ModuleRevision()
+	return WowCompanion_DiskModules and WowCompanion_DiskModules.rev or 0
 end
 
 function S.ViewSlot()

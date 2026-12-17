@@ -919,7 +919,7 @@ class Channel(unittest.TestCase):
             C_AddOns={GetNumAddOns=function() return 512 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
                 LoadAddOn=function() return false,"failed" end}
             local asked=0
-            WC.Link.Handle("reload",function() asked=asked+1 end)
+            function WC.Link.PromptReload() asked=asked+1 end
             WC.Link.Heartbeat(true)
             local ok,err=pcall(link.OnEvent,link,"PLAYER_ENTERING_WORLD",true,false)
             assert(poll.OnUpdate, "painting prevented poll installation: "..tostring(err))
@@ -938,7 +938,7 @@ class Channel(unittest.TestCase):
             lua.execute(b"""
                 WC.Link.SetStrip({Fact=function(v) shown=v end})
                 asked=0
-                WC.Link.Handle("reload",function() asked=asked+1 end)
+                function WC.Link.PromptReload() asked=asked+1 end
                 poll,link=frames[2],frames[3]
                 link:OnEvent("ADDON_LOADED","WowCompanion_Link")
                 WowCompanionLinkDB.mailOwner="Player-1"

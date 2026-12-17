@@ -93,19 +93,16 @@ fn command_submission_keeps_the_original_key_without_a_screen_reader() {
     }
 }
 
-/// The only copy of a committed reply with live steps goes to the sender.
-pub(crate) fn deliver(addons: &Path, reply: Line) {
+/// Publish committed files before their live steps can run.
+pub(crate) fn deliver(addons: &Path, mut reply: crate::message::Reply) {
     if let Err(err) = crate::ledger::apply_modules(addons) {
-        let why = format!("was withheld because committed module files are pending ({err})");
-        if reply.steps.is_some() {
-            crate::ledger::withheld(&reply.slot, reply.n, &why);
-        } else {
-            post(addons, Line::new(&reply.slot, "error", &format!("Committed module files are pending: {err}")));
+        let line = &reply.line;
+        post(addons, Line::new(&line.slot, "error", &format!("Committed module files are pending: {err}")));
+        if reply.act.take().is_some() {
+            crate::ledger::withheld(&line.slot, line.n, "was withheld because committed module files are pending");
         }
-        crate::channel::numbered(reply.steps(None));
-        return;
     }
-    crate::channel::numbered(reply);
+    crate::channel::reply(reply);
 }
 
 /// The agent's answer to `spoken`, sent nowhere. `keep`, a folder: the run's
@@ -134,7 +131,7 @@ pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Res
     }
     let answer = answer?.ok_or_else(|| io::Error::other("the run was left"))?;
     let seconds = started.elapsed().as_secs_f32();
-    let lua = answer.inbox.as_ref().map(Msg::lua);
+    let lua = answer.steps.preview()?;
     println!("({seconds:.1}s) say: {}", answer.say);
     println!("would send: {}", lua.as_deref().unwrap_or("nothing"));
     if let Some((tokens, window)) = session.usage() {

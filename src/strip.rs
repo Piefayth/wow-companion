@@ -61,11 +61,6 @@ pub(crate) fn read() -> Result<Vec<u8>, String> {
     Err(why)
 }
 
-/// What a read's strip opens with: `WCREQ <id>`, a newline, then its text.
-fn request_prefix(id: &str) -> String {
-    format!("WCREQ {id}\n")
-}
-
 /// The id and text of a read's strip, if `payload` is one.
 fn read_in(payload: &[u8]) -> Option<(&str, &[u8])> {
     let rest = payload.strip_prefix(b"WCREQ ")?;
@@ -202,20 +197,6 @@ fn file_read(dir: &Path, id: &str, text: &[u8]) -> io::Result<bool> {
     Ok(true)
 }
 
-/// `lua`, with `WowCompanion_Strip` bound to a stand-in whose Send opens every
-/// text with read `id`'s prefix. The binding is a local, so it holds for code
-/// the Lua leaves to run later (a timer, a callback) as much as for its first
-/// run, and the global is never changed, so no one else's Send is tagged.
-fn tagged(lua: &str, id: &str) -> String {
-    let prefix = request_prefix(id).replace('\n', "\\n");
-    format!(
-        "local __wcreq_strip = WowCompanion_Strip\n\
-         if not (__wcreq_strip and __wcreq_strip.Send) then error(\"the data strip is not loaded (WowCompanion_Link)\", 0) end\n\
-         local WowCompanion_Strip = setmetatable({{ Send = function(text, seconds) return __wcreq_strip.Send(\"{prefix}\" .. tostring(text or \"\"), seconds) end }}, {{ __index = __wcreq_strip }})\n\
-         return (function(...)\n{lua}\nend)(...)"
-    )
-}
-
 /// Watch for read `id`, then write its text (or "STRIP FAILED: why") to `out`;
 /// with `then` the named conversation is asked to carry
 /// on once the result is in: the agent reminds itself.
@@ -253,7 +234,7 @@ const CHAT_LUA: &str = "if not WCChatText then error(\"the chat reader is not lo
 const CHAT_SECONDS: f64 = 8.0;
 
 pub(crate) fn send(code: String, owner: Option<(u64,u32)>) -> io::Result<Vec<u8>> {
-    ask(Ask::Lua(code, owner), 10.0)
+    ask(Ask::Lua(code), 10.0, owner)
 }
 
 /// The game's auction reads go one at a
@@ -261,29 +242,12 @@ pub(crate) fn send(code: String, owner: Option<(u64,u32)>) -> io::Result<Vec<u8>
 /// batches), after waiting at most 10 s for the house to take any.
 pub(crate) fn look(items: Vec<u32>) -> io::Result<Vec<u8>> {
     let seconds = 15.0 + 10.0 * items.len() as f64;
-    ask(Ask::Look(items), seconds)
+    ask(Ask::Look(items), seconds, None)
 }
 
-/// What an ask puts through the channel: Lua that draws a strip (`strip --send`,
-/// `--chat`), items for Market's own reads of the auction house (`strip --look`:
-/// its `look` message, so the house's query is sent by the addon's file, never by
-/// agent code, whose queries the house left unanswered, holding its throttle until
-/// the game was quit, 2026-12-05), or addon files run again as the addons' own
-/// code (`dev-load`: each its path under AddOns and its text).
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum Ask {
-    Lua(String, Option<(u64, u32)>),
-    Look(Vec<u32>),
-    Edit { previous: String, build: String, action: Edit, files: Vec<(String, String, String)> },
-    Lease { owner: String, release: bool },
-}
-
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum Edit {
-    Preview { id: String, seconds: u32 },
-    Load(String),
-    Restore(String),
-}
+use crate::wire::Ask;
+#[cfg(test)]
+use crate::wire::Edit;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Request {
@@ -294,58 +258,18 @@ struct Request {
     what: Ask,
 }
 
-impl Ask {
-    pub(crate) fn message(&self, slot: &str, id: &str, due: u64) -> crate::message::Msg {
-        let msg = match self {
-            Ask::Lua(lua, owner) => {
-                let mut msg = crate::message::Msg::new("lua");
-                if !slot.is_empty() {
-                    msg = msg.text("slot", slot);
-                }
-                if let Some((lead, attempt)) = owner {
-                    msg = msg.launch(*lead, *attempt).int("due", due);
-                }
-                msg.text("code", &tagged(lua, id))
-            }
-            Ask::Look(items) => crate::message::Msg::new("look")
-                .ints("items", items.iter().map(|&item| i128::from(item)).collect())
-                .text("key", id),
-            Ask::Lease { owner, release } => crate::message::Msg::new("dev_load").text("owner", owner)
-                .flag("release", *release).text("key", id).int("due", due),
-            Ask::Edit { previous, build, files, action } => {
-                let msg = Msg::new("dev_load").text("previous", previous).text("build", build);
-                let msg = match action {
-                    Edit::Preview { id, seconds } => msg.text("preview", id).int("lease", *seconds),
-                    Edit::Load(holder) => msg.text("holder", holder).text("preview", id),
-                    Edit::Restore(holder) => msg.text("holder", holder).flag("restore", true),
-                };
-                let changes = files.iter().map(|(path, text, back)| crate::message::Msg::table()
-                    .text("path", path).text("text", text).text("installed", back)).collect();
-                msg.list("changes", changes).text("key", id).int("due", due)
-            }
-        };
-        msg.answered_under(id)
-    }
-}
-
-/// `strip --send <lua> [seconds]`, `strip --chat` and `strip --look`, from any
-/// process: the running companion puts the ask through its own channel (a second
-/// process sending would race it) and reads the strip it draws. Returns the strip's
-/// text, or exactly why not. An agent's ask names its conversation (the
-/// companion gives each agent `WOW_COMPANION_SLOT`), so what the game says about
-/// the run lands in that conversation, not the one in view.
-pub(crate) fn ask(what: Ask, seconds: f64) -> io::Result<Vec<u8>> {
+/// Submit a question to the companion's serial strip reader.
+pub(crate) fn ask(what: Ask, seconds: f64, owner: Option<(u64, u32)>) -> io::Result<Vec<u8>> {
     if !crate::lifecycle::serves_here() {
         return Err(io::Error::other(if crate::game::running() { "Companion is not running" } else { "Game is not running" }));
     }
     let slot = std::env::var(wow_companion_settings::AGENT_SLOT);
     let launch = match &what {
-        Ask::Lua(_, launch) => *launch,
         Ask::Edit { .. } | Ask::Lease { .. } if slot.is_ok() || std::env::var_os(crate::turn::draft::LAUNCH).is_some() => {
             let (_, _, lead, attempt) = crate::turn::live_turn()?;
             Some((lead, attempt))
         }
-        _ => None,
+        _ => owner,
     };
     let timeout = Duration::try_from_secs_f64(seconds + 60.0).map_err(io::Error::other)?;
     let deadline = Instant::now().checked_add(timeout).ok_or_else(|| io::Error::other("invalid strip deadline"))?;
@@ -451,23 +375,20 @@ fn serve_one(Request { slot, launch, expires, seconds, what }: Request) -> Resul
         .ok_or("invalid strip timeout")?.min(expires);
     let seconds = end.duration_since(now).map_err(|_| "strip request expired")?.as_secs_f64();
     let due = end.duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
-    let mut msg = what.message(&slot, &id, due);
-    if let Some((lead, attempt)) = launch && msg.kind() == Some("dev_load") {
-        msg = msg.text("slot", &slot).launch(lead, attempt);
-    }
+    let msg = crate::wire::ask(what, &id, due, launch.map(|(lead, attempt)| (slot.as_str(), lead, attempt)))
+        .map_err(|err| err.to_string())?;
     channel::send(&msg);
-    waiter.wait(seconds).map_err(|why| match msg.kind() {
-        Some("dev_load") => format!("no answer in {seconds:.0} s ({why}): WowCompanion_Link answers it from a load that has it (a reload since its install); past that moment the game runs none of it"),
+    waiter.wait(seconds).map_err(|why| match msg.has("dev_load") {
+        true => format!("no answer in {seconds:.0} s ({why}): WowCompanion_Link answers it from a load that has it (a reload since its install); past that moment the game runs none of it"),
         _ => "Timed out waiting for game".into(),
     })
 }
 
 /// Check permission when admitting the message to the journal.
 pub(crate) fn authorized(msg: &Msg) -> bool {
-    if msg.kind() != Some("dev_load") { return true }
-    let Some(slot) = msg.slot() else { return true }; // developer terminal
-    let current = crate::ledger::leader(slot).is_some_and(|(lead, attempt)|
-        msg.int_of("lead") == Some(lead.into()) && msg.int_of("attempt") == Some(attempt.into()));
+    if msg.kind() != Some("ask") || !msg.has("dev_load") { return true }
+    let Some((slot, lead, attempt)) = msg.launch_of() else { return true };
+    let current = crate::ledger::leader(slot) == Some((lead, attempt));
     if current && wow_companion_settings::Settings::read().is_ok_and(|file| crate::settings_page::dev_load(&file, slot)) {
         return true;
     }
@@ -567,11 +488,11 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
             Ok(payload) => print(&payload),
             Err(why) => Err(io::Error::other(format!("strip: {why}"))),
         },
-        [flag] if flag == "--chat" => print(&ask(Ask::Lua(CHAT_LUA.into(), None), CHAT_SECONDS)?),
+        [flag] if flag == "--chat" => print(&ask(Ask::Lua(CHAT_LUA.into()), CHAT_SECONDS, None)?),
         [flag, lua] if flag == "--send" => print(&send(lua.clone(), None)?),
         [flag, lua, seconds] if flag == "--send" => {
             let seconds: f64 = seconds.parse().map_err(|_| io::Error::other("--send <lua> [seconds]"))?;
-            print(&ask(Ask::Lua(lua.clone(), None), seconds)?)
+            print(&ask(Ask::Lua(lua.clone()), seconds, None)?)
         }
         [flag, items @ ..] if flag == "--look" && !items.is_empty() => {
             let items: Vec<u32> = items
@@ -758,24 +679,25 @@ mod tests {
     /// code's house queries held the house's throttle, 2026-12-05).
     #[test]
     fn an_ask_crosses_as_a_file_and_a_look_reaches_the_game_as_items() {
-        for ask in [Ask::Lua("a\nb".into(), None), Ask::Look(vec![2672, 13760]), Ask::Look(vec![])] {
+        for ask in [Ask::Lua("a\nb".into()), Ask::Look(vec![2672, 13760]), Ask::Look(vec![])] {
             assert_eq!(serde_json::from_slice::<Ask>(&serde_json::to_vec(&ask).unwrap()).unwrap(), ask);
         }
         assert!(serde_json::from_str::<Ask>(r#"{"Look":[2672,"bat"]}"#).is_err());
-        let look = Ask::Look(vec![2672, 13760]).message("l2", "42", 10).lua();
-        assert_eq!(look, "{ kind = \"look\", items = { 2672, 13760 }, key = \"42\" }");
-        let lua = Ask::Lua("x()".into(), None).message("l2", "42", 10).lua();
-        assert!(lua.contains("kind = \"lua\", slot = \"l2\", code = ") && lua.contains("WCREQ 42"), "{lua}");
-        let owned = Ask::Lua("send(42)".into(), Some((42, 3)));
-        let msg = owned.message("l1", "8", 10);
-        assert_eq!((msg.int_of("lead"), msg.int_of("attempt")), (Some(42),Some(3)));
-        assert!(crate::message::due(&msg).is_some());
+        let look = crate::wire::ask(Ask::Look(vec![2672, 13760]), "42", 10, None).unwrap();
+        assert_eq!(look.lua(), r#"{ kind = "ask", key = "42", look = { 2672, 13760 } }"#);
+        let lua = crate::wire::ask(Ask::Lua("x()".into()), "42", 10, None).unwrap();
+        assert_eq!(lua.lua(), r#"{ kind = "ask", key = "42", lua = "x()" }"#);
+        let owned = Ask::Lua("send(42)".into());
+        let msg = crate::wire::ask(owned, "8", 10, Some(("l1", 42, 3))).unwrap();
+        assert_eq!(msg.launch_of(), Some(("l1", 42, 3)));
+        assert_eq!(msg.answer(), Some("8"));
+        assert_eq!(crate::message::due(&msg), Some(10));
         let edit = Ask::Edit { previous: "old".into(), build: "stamp".into(), action: Edit::Load("mine".into()),
             files: vec![("Core/Style.lua".into(), "changed".into(), "installed".into())] };
-        let load = edit.message("", "42", 30);
-        assert_eq!(load.kind(), Some("dev_load"));
+        let load = crate::wire::ask(edit, "42", 30, None).unwrap();
+        assert_eq!(load.kind(), Some("ask"));
         assert_eq!(load.int_of("due"), Some(30));
-        assert!(load.has("holder") && load.has("changes") && load.has("previous"));
+        assert!(load.lua().contains(r#"dev_load = { previous = "old", build = "stamp", holder = "mine""#));
     }
 
     #[test]
@@ -784,31 +706,16 @@ mod tests {
             files: vec![("Core/Style.lua".into(), "changed".into(), "installed".into())] };
         let parsed: Ask = serde_json::from_slice(&serde_json::to_vec(&ask).unwrap()).unwrap();
         assert_eq!(parsed, ask);
-        let msg = parsed.message("", "read", 30);
-        assert_eq!(msg.kind(), Some("dev_load"));
-        assert!(msg.has("changes") && !msg.has("files"), "an older Link must run nothing");
+        let msg = crate::wire::ask(parsed, "read", 30, None).unwrap();
+        assert_eq!(msg.kind(), Some("ask"));
+        assert!(msg.has("dev_load"));
         assert!(msg.lua().contains(r#"previous = "old", build = "stamp", preview = "next", lease = 120, changes = { { path = "Core/Style.lua", text = "changed", installed = "installed" } }"#));
         for release in [false, true] {
             let lease = Ask::Lease { owner: "next".into(), release };
             let parsed: Ask = serde_json::from_slice(&serde_json::to_vec(&lease).unwrap()).unwrap();
             assert_eq!(parsed, lease);
-            assert!(parsed.message("", "read", 30).lua().contains(&format!(r#"owner = "next", release = {release}"#)));
+            assert!(crate::wire::ask(parsed, "read", 30, None).unwrap().lua().contains(&format!(r#"owner = "next", release = {release}"#)));
         }
-    }
-
-    #[test]
-    fn a_reads_lua_sees_a_strip_that_tags_its_sends_and_the_global_is_untouched() {
-        let lua = "C_Timer.After(1, function() WowCompanion_Strip.Send(\"later\", 8) end)";
-        let wrapped = tagged(lua, "42");
-        // the read's Lua runs unchanged inside, below a local of the global's name
-        // whose Send opens with the id: closures it leaves behind keep that local
-        let (before, after) = wrapped.split_once(&format!("\n{lua}\n")).expect("the Lua inside, on its own lines");
-        let binding = before.lines().find(|line| line.starts_with("local WowCompanion_Strip = ")).expect("the stand-in");
-        assert!(binding.contains("__wcreq_strip.Send(\"WCREQ 42\\n\" .. tostring(text or \"\"), seconds)"), "{binding}");
-        assert!(binding.contains("__index = __wcreq_strip"), "the rest of the strip shows through");
-        assert!(before.ends_with("return (function(...)") && after == "end)(...)", "its results come back");
-        assert!(!wrapped.contains(".Send ="), "no Send is ever replaced");
-        assert!(!wrapped.contains("WCREQ 42\n"), "the newline is a Lua escape, not a line break in a string");
     }
 
     /// A read's text reaches only the waiter registered for its id: never one that

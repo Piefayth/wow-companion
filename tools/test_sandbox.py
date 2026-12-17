@@ -210,22 +210,23 @@ def main():
     lua.execute(r"""
     local job = {slot="r1",state="running",lead=7,attempt=1}
     WC.Jobs = {Model=function() return {Job=function() return job end} end}
-    local msg = {lead=7,attempt=1,due=10,slot="r1",code='local tag="WCREQ 77\\n" CHECK=... RAN=(RAN or 0)+1'}
+    local owner = {lead=7,attempt=1,slot="r1"}
+    local msg = {kind="ask",key="77",["for"]=owner,due=10,lua='CHECK=... RAN=(RAN or 0)+1 WowCompanion_Strip.Send("ok")'}
     local result
-    WowCompanion_Strip = {Send=function(s) result=s end}
+    local function answer(s) result=s end
     local function denied(why)
         result=nil
-        dispatch(msg)
-        assert(result=="WCREQ 77\n"..why and not RAN)
+        WC.Link.lua(msg, answer)
+        assert(result==why and not RAN)
     end
     local combat=false
     InCombatLockdown=function() return combat end
     combat=true
     denied("Blocked in combat")
     combat=false
-    msg.attempt=2
+    owner.attempt=2
     denied("Launch expired")
-    msg.attempt=1
+    owner.attempt=1
     msg.due=0
     denied("Timed out waiting for game")
     msg.due=10
@@ -233,8 +234,8 @@ def main():
     WC.Sandbox.Queue(function(done) release=done end)
     denied("Agent queue busy")
     release()
-    dispatch(msg)
-    assert(RAN==1 and CHECK()==nil)
+    WC.Link.lua(msg, answer)
+    assert(result=="ok" and RAN==1 and CHECK()==nil)
     job.cancel=true
     assert(CHECK()=="Launch expired")
     """)

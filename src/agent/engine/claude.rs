@@ -281,8 +281,8 @@ console.log(JSON.stringify(result));
             next.model = "changed".into();
             let delivered = std::cell::Cell::new(0);
             execution::begin(&dir, &mut next, |reply| {
-                assert_eq!(reply.text, "original");
-                assert_eq!(reply.job, Some(id));
+                assert_eq!(reply.line.text, "original");
+                assert_eq!(reply.line.job, Some(id));
                 assert_eq!(ledger::state(slot, id), Some(State::Answered));
                 assert!(reopen().is_empty(), "after commit the surviving stream has no work");
                 delivered.set(delivered.get() + 1);

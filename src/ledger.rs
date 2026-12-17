@@ -16,7 +16,8 @@ use crate::{context::AGENT, session::{self, Key, Mailbox}, jobs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use wow_companion_voice::Slot;
-use crate::message::{Line, Msg, State};
+use crate::message::{Line, Msg, Reply, State};
+use crate::wire::Steps;
 use crate::savedvars::{self, Lua};
 
 /// Main's accepted request to look after the save changes. Before the first
@@ -80,6 +81,8 @@ pub(crate) struct Book {
     words: BTreeMap<u64, (jobs::Sender, String)>,
     leaders: BTreeMap<String, Launch>,
     withdrawn: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    module_rev: u64,
     /// Accepted module revisions still to be written to the player's files.
     modules: BTreeMap<String, Option<String>>,
     /// An accepted reset must finish on its recorded engine before this slot runs again.
@@ -128,17 +131,24 @@ impl Book {
         Ok(())
     }
 
-    /// Give `line` the next number in its conversation and keep it (its steps
-    /// are never kept: they run live or not at all).
+    pub(crate) fn module_rev(&self) -> u64 { self.module_rev }
+
     pub(crate) fn number(&mut self, mut line: Line) -> Line {
         let next = self.next.entry(line.slot.clone()).or_insert(1);
         line.n = *next;
         *next += 1;
-        if line.steps.is_some() { self.actions.insert((line.slot.clone(), line.n)); }
-        let mut kept = line.clone();
-        kept.steps = None;
-        self.lines.push(kept);
+        self.lines.push(line.clone());
         line
+    }
+
+    pub(crate) fn reply(&mut self, line: Line, steps: Steps) -> io::Result<Reply> {
+        if steps.live() { self.actions.insert((line.slot.clone(), line.n)); }
+        let act = steps.act(&line, |name, code| {
+            self.modules.insert(name, code);
+            self.module_rev += 1;
+            self.module_rev
+        })?;
+        Ok(Reply { line, act })
     }
 
     fn outcome(&mut self, id: &(String, u64), why: Option<&str>) -> Option<Line> {
@@ -360,12 +370,11 @@ impl Book {
         self.lines.len()
     }
 
-    /// What the inbox carries for the ledger: every unconfirmed line, without
-    /// its steps, and every job's state.
+    /// Every unconfirmed line and the current state of each job.
     pub(crate) fn mail(&self) -> (Vec<Msg>, Vec<Msg>) {
         let claims: BTreeMap<_, _> = self.claims.iter().map(|(key, &id)| (id, key.as_str())).collect();
         (
-            self.lines.iter().map(|line| line.msg(false)).collect(),
+            self.lines.iter().map(Line::msg).collect(),
             self.jobs.iter().map(|(id, slot, state)| {
                 let launch = self.leaders.get(slot).filter(|_| *state == State::Running).map(|l| (l.lead, l.attempt));
                 crate::wire::job(*id, slot, *state, launch, claims.get(id).copied())
@@ -611,12 +620,14 @@ fn validate(path: &Path, book: &Book) -> io::Result<()> {
         || book.claims.iter().any(|(key, id)| !valid_claim(key) || !book.words.contains_key(id))
         || book.leaders.iter().any(|(slot, l)| l.attempt == 0 || l.sent > 16 || book.state(l.lead, slot) != Some(State::Running))
         || book.jobs.iter().any(|(id, slot, state)| *state == State::Running && (!book.words.contains_key(id) || !book.leaders.contains_key(slot)))
-        || book.next.values().any(|n| *n == 0 || *n == u64::MAX)
+        || book.module_rev > crate::wire::UINT
+        || book.next.values().any(|n| *n == 0 || *n > crate::wire::UINT + 1)
         || book.lines.iter().any(|line| !numbered(&line.slot, line.n) || !lines.insert((&line.slot, line.n)))
         || book.actions.iter().any(|(slot, n)| !numbered(slot, *n))
     {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: inconsistent job or line numbers", path.display())));
     }
+    for line in &book.lines { line.try_msg()?; }
     Ok(())
 }
 
@@ -692,6 +703,11 @@ impl Store {
     fn commit(&mut self, next: Book) -> io::Result<()> {
         if next == self.book { return Ok(()) }
         if next.account.is_none() { return Err(io::Error::other("save Link with /reload before recording requests")); }
+        // A committed line must be deliverable even if its live write is lost.
+        for line in next.lines.iter().rev() {
+            if self.book.next.get(&line.slot).is_some_and(|n| line.n < *n) { break }
+            line.try_msg()?;
+        }
         if let Some(path) = &self.ledger { persist(path, &next)?; }
         let previous = std::mem::replace(&mut self.book, next);
         (self.outlet.changed)();
@@ -717,9 +733,9 @@ impl Store {
         Ok(effect)
     }
 
-    fn accept(&mut self, line: Line, (lead, attempt): (u64, u32), edits: &[(String, Option<String>)],
+    fn accept(&mut self, line: Line, (lead, attempt): (u64, u32), steps: Steps,
         look: Option<Option<u128>>, reset: Option<&str>, ids: &[u64], cursor: Option<(&str, crate::conversation::Conversation)>,
-    ) -> io::Result<Option<Line>> {
+    ) -> io::Result<Option<Reply>> {
         if self.book.leader(&line.slot) != Some((lead, attempt)) { return Ok(None) }
         let mut next = self.book.clone();
         if !ids.is_empty() { next.join(&line.slot, lead, attempt, ids); }
@@ -727,18 +743,15 @@ impl Store {
             next.cursors.insert(line.slot.clone(), (engine.to_owned(), state));
         }
         let Some(numbered) = next.finish(line, lead, State::Answered) else { return Ok(None) };
-        for (name, code) in edits {
-            if !crate::modules::valid_name(name) { return Err(io::Error::other(format!("{name:?} is not a module name"))); }
-            next.modules.insert(name.clone(), code.clone());
-        }
         if let Some(engine) = reset {
             next.reset(&numbered.slot, engine);
         }
         if numbered.slot.is_empty() && !next.resets.contains_key("") && !next.jobs.iter().any(|(_, slot, state)| slot.is_empty() && *state == State::Queued) {
             next.look = look.map(|since| Look { since, reply: numbered.n });
         }
+        let reply = next.reply(numbered, steps)?;
         self.commit(next)?;
-        Ok(Some(numbered))
+        Ok(Some(reply))
     }
 
     fn resume_look(&mut self, began: u128, words: &str) -> io::Result<Option<(u64, Line)>> {
@@ -886,20 +899,20 @@ pub(crate) struct Completion<'a> {
     pub attempt: u32,
     pub engine: &'a str,
     pub line: Line,
-    pub edits: &'a [(String, Option<String>)],
+    pub steps: Steps,
     pub look: bool,
     pub fresh: bool,
     pub ids: &'a [u64],
     pub cursor: crate::conversation::Conversation,
 }
 
-pub(crate) fn accept(c: Completion<'_>, can_commit: impl FnOnce() -> io::Result<bool>) -> io::Result<Option<Line>> {
+pub(crate) fn accept(c: Completion<'_>, can_commit: impl FnOnce() -> io::Result<bool>) -> io::Result<Option<Reply>> {
     let look = c.look.then(|| crate::session::current().map(|s| s.began));
     let accepted = with_store(|store| {
         if !can_commit()? {
             return Ok(None);
         }
-        store.accept(c.line, (c.job, c.attempt), c.edits, look, c.fresh.then_some(c.engine), c.ids, (!c.fresh).then_some((c.engine, c.cursor)))
+        store.accept(c.line, (c.job, c.attempt), c.steps, look, c.fresh.then_some(c.engine), c.ids, (!c.fresh).then_some((c.engine, c.cursor)))
     })?;
     if accepted.is_some() && let Err(err) = apply_cursor(c.slot) {
         eprintln!("accepted conversation cursor still pending: {err}");
@@ -908,8 +921,8 @@ pub(crate) fn accept(c: Completion<'_>, can_commit: impl FnOnce() -> io::Result<
 }
 
 #[cfg(test)]
-pub(crate) fn accept_fixture(line: Line, lead: u64, ids: &[u64]) -> io::Result<Option<Line>> {
-    with_store(|store| store.accept(line, (lead, 1), &[], None, None, ids, None))
+pub(crate) fn accept_fixture(line: Line, lead: u64, ids: &[u64]) -> io::Result<Option<Reply>> {
+    with_store(|store| store.accept(line, (lead, 1), Steps::default(), None, None, ids, None))
 }
 
 pub(crate) fn reset(slot: &str, engine: &str) -> io::Result<()> {
@@ -974,7 +987,7 @@ pub(crate) fn apply_modules(addons: &Path) -> io::Result<()> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     let Some(store) = guard.as_mut() else { return Ok(()) };
     if store.book.modules.is_empty() { return Ok(()) }
-    crate::modules::apply(addons, &store.book.modules)?;
+    crate::modules::apply(addons, &store.book.modules, store.book.module_rev)?;
     let mut next = store.book.clone();
     next.modules.clear();
     store.commit(next)
@@ -1189,6 +1202,9 @@ mod tests {
         assert_eq!(store.book, bound());
         fs::create_dir(&root).unwrap();
         assert!(store.request("say", jobs::Sender::Player, "hello", Submission::Claim("17943")).is_err());
+        let oversized = "x".repeat(u16::MAX as usize + 1);
+        assert!(store.request("l2", jobs::Sender::Player, &oversized, Submission::Claim("17943")).is_err());
+        assert_eq!(store.book, bound());
         let (job, Some(line)) = request(&mut store).unwrap() else { panic!() };
         assert_eq!(line.job, Some(job));
         assert_eq!(store.book.mail().1, [crate::wire::job(job, "l2", State::Queued, None, Some("17943"))]);
@@ -1215,7 +1231,7 @@ mod tests {
         store.change(|b| b.cancel("l2", job)).unwrap();
         assert_eq!(RETIRED.load(SeqCst), job);
         store.book = load(store.ledger.as_ref().unwrap()).unwrap().unwrap();
-        assert!(store.accept(Line::new("l2", "claude", "late"), (job, 1), &[], None, None, &[], None).unwrap().is_none());
+        assert!(store.accept(Line::new("l2", "claude", "late"), (job, 1), Steps::default(), None, None, &[], None).unwrap().is_none());
         assert_eq!(store.book.state(job, "l2"), Some(State::Cancelled));
         assert_eq!(store.book.lines.len(), 1);
         fs::remove_dir_all(root).unwrap();
@@ -1345,16 +1361,16 @@ mod tests {
         assert!(book.recover(&[(lead, slot.into(), 2)]).is_empty());
         assert!(matches!(book.begin(slot).unwrap(), Some(Work::Resume(1))));
         assert_eq!(book.leaders[slot].attempt, 2);
-        let reply = book.finish(Line::new(slot, "claude", "done").steps(Some(Msg::new("press"))), lead, State::Answered).unwrap();
+        let reply = book.finish(Line::new(slot, "claude", "done"), lead, State::Answered).unwrap();
         for id in [1, 3] { assert_eq!(book.state(id, slot), Some(State::Answered)); }
-        assert!(reply.msg(true).has("andThen"));
+        assert_eq!(reply.job, Some(lead));
         let mut after: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
         assert!(after.recover(&[(lead, slot.into(), 2)]).is_empty());
         after.cancel(slot, lead);
         assert_eq!(after.state(lead, slot), Some(State::Answered));
         assert!(after.finish(Line::new(slot, "error", "late"), lead, State::Failed).is_none());
         assert_eq!(after.lines.iter().filter(|l| l.who == "claude").count(), 1);
-        assert!(!after.mail().0.iter().any(|line| line.has("andThen")));
+        assert!(after.mail().0.iter().all(|line| line.kind() == Some("line")));
         assert!(matches!(after.begin(slot).unwrap(), Some(Work::Launch { lead: 2, .. })));
         assert!(!after.interrupt(slot, 1));
     }
@@ -1472,23 +1488,36 @@ mod tests {
         let mut store = Store { ledger: Some(root.join("ledger.json")), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let answer = || Line::new("l2", "claude", "installed");
-        let edit = [("Example".into(), Some("return 1".into()))];
+        let edit = || {
+            let mut steps = Steps::default();
+            steps.push(&serde_json::json!({"kind":"module","name":"Example","code":"return 1"})).unwrap();
+            steps
+        };
         let state = |s| vec![(42, "l2".into(), s)];
         store.book.jobs = state(State::Cancelled);
-        assert!(store.accept(answer(), (42, 1), &edit, None, Some("claude"), &[], None).unwrap().is_none());
+        assert!(store.accept(answer(), (42, 1), edit(), None, Some("claude"), &[], None).unwrap().is_none());
         store.book.jobs = state(State::Running);
         store.book.leaders.insert("l2".into(), Launch::first(42));
         let before = store.book.clone();
-        assert!(store.accept(answer(), (42, 1), &edit, None, Some("claude"), &[], None).is_err());
+        assert!(store.accept(answer(), (42, 1), edit(), None, Some("claude"), &[], None).is_err());
         assert_eq!(store.book, before);
         fs::create_dir(&root).unwrap();
-        let reply = store.accept(answer(), (42, 1), &edit, None, Some("claude"), &[], None).unwrap().unwrap();
+        let reply = store.accept(answer(), (42, 1), edit(), None, Some("claude"), &[], None).unwrap().unwrap();
         let book = load(store.ledger.as_ref().unwrap()).unwrap().unwrap();
         assert_eq!(book.jobs, state(State::Answered));
-        assert_eq!(book.lines, vec![reply]);
+        assert_eq!(book.lines, vec![reply.line]);
+        assert_eq!(book.module_rev(), 1);
+        assert!(reply.act.unwrap().lua().contains("rev = 1"));
+        assert!(book.actions.is_empty());
         assert!(book.resets["l2"].contains("claude"));
         assert_eq!(book.modules["Example"].as_deref(), Some("return 1"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    fn reload() -> Steps {
+        let mut steps = Steps::default();
+        steps.reload();
+        steps
     }
 
     #[test]
@@ -1497,15 +1526,15 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut store = Store { ledger: Some(root.join("ledger.json")), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
-        let answer = || Line::new("", "claude", "Reload to see the result").steps(Some(Msg::new("reload")));
+        let answer = || Line::new("", "claude", "Reload to see the result");
         let state = |state| vec![(1, String::new(), state)];
         let wait = Some(Look { since: Some(10), reply: 1 });
         store.book.jobs = state(State::Cancelled);
-        assert!(store.accept(answer(), (1, 1), &[], Some(Some(10)), None, &[], None).unwrap().is_none());
+        assert!(store.accept(answer(), (1, 1), reload(), Some(Some(10)), None, &[], None).unwrap().is_none());
         assert!(store.book.look.is_none());
         store.book.jobs = state(State::Running);
         store.book.leaders.insert(String::new(), Launch::first(1));
-        store.accept(answer(), (1, 1), &[], Some(Some(10)), None, &[], None).unwrap().unwrap();
+        store.accept(answer(), (1, 1), reload(), Some(Some(10)), None, &[], None).unwrap().unwrap();
         let reopen = |path: &Path| load(path).unwrap().unwrap();
         let waiting = reopen(store.ledger.as_ref().unwrap());
         assert_eq!(waiting.look, wait);
@@ -1534,11 +1563,12 @@ mod tests {
     #[test]
     fn promised_actions_survive_restart_without_replaying_and_get_one_outcome() {
         let mut book = Book::default();
-        let line = book.number(Line::new("l1", "claude", "Ready").steps(Some(Msg::new("reload"))));
-        let id = (line.slot, line.n);
+        let line = book.number(Line::new("l1", "claude", "Ready"));
+        let reply = book.reply(line.clone(), reload()).unwrap();
+        let id = reply.act.unwrap().action_receipt().unwrap();
         let mut saved = serde_json::from_slice::<Book>(&serde_json::to_vec(&book).unwrap()).unwrap();
         assert!(saved.actions.contains(&id));
-        assert!(saved.mail().0.iter().all(|msg| !msg.has("andThen")));
+        assert_eq!(saved.mail().0, [line.msg()]);
         assert!(saved.outcome(&id, Some("expired before delivery")).unwrap().text.contains("reply 1"));
         assert!(saved.outcome(&id, Some("expired before delivery")).is_none());
         assert!(book.outcome(&id, None).is_none());
@@ -1570,14 +1600,14 @@ mod tests {
     }
 
     #[test]
-    fn every_unconfirmed_line_is_in_the_mail_without_its_steps() {
+    fn every_unconfirmed_line_is_identical_on_both_carriers() {
         let mut book = Book::default();
-        let sent = book.number(Line::new("l1", "claude", "Done \"it\"\nC:\\x").steps(Some(Msg::new("reload"))));
-        assert!(sent.steps.is_some(), "the live line keeps its steps");
+        let sent = book.number(Line::new("l1", "claude", "Done \"it\"\nC:\\x"));
+        assert_eq!(book.mail().0, [sent.msg()]);
         book.number(Line::new("", "you", "second"));
         let lines: Vec<String> = book.mail().0.iter().map(Msg::lua).collect();
-        assert_eq!(lines[0], r#"{ kind = "log", slot = "l1", n = 1, who = "claude", text = "Done \"it\"\nC:\\x" }"#);
-        assert_eq!(lines[1], r#"{ kind = "log", slot = "", n = 1, who = "you", text = "second" }"#);
+        assert_eq!(lines[0], r#"{ kind = "line", slot = "l1", n = 1, who = "claude", text = "Done \"it\"\nC:\\x" }"#);
+        assert_eq!(lines[1], r#"{ kind = "line", slot = "", n = 1, who = "you", text = "second" }"#);
         book.confirm(&held(&[("l1", 1), ("", 1)], &[]));
         assert!(book.mail().0.is_empty(), "confirmed lines leave the mail");
     }

@@ -468,7 +468,7 @@ mod tests {
         let (answer, said) = read_fixture(&[INIT, READS, empty, real], false);
         let answer = answer.unwrap().unwrap();
         assert_eq!(answer.spoken.say, "Done.");
-        assert!(answer.spoken.inbox.is_some() && !answer.spoken.out_of_steps);
+        assert!(answer.spoken.steps.live() && !answer.spoken.out_of_steps);
         assert_eq!(answer.thread, "s1");
         assert_eq!(answer.context, Some((100, 200000)));
         assert_eq!(said, ["Reading StanceBar.lua"]);

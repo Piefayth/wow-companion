@@ -4,7 +4,7 @@ use std::io;
 
 use serde_json::Value;
 
-use crate::{message::Msg, turn::draft::{PanelStore, Source}};
+use crate::{wire::Steps, turn::draft::{PanelStore, Source}};
 
 /// The response contract shared by all three engines.
 pub(super) fn schema() -> Value {
@@ -22,17 +22,15 @@ pub(super) fn schema() -> Value {
           "items": {
             "type": "object",
             "properties": {
-              "kind":  { "type": "string", "enum": ["chat", "send", "macro", "reload", "bar", "lua", "module", "panel"] },
+              "kind":  { "type": "string", "enum": ["chat", "macro", "reload", "bar", "lua", "module", "panel"] },
               "text":  { "type": "string" },
               "name":  { "type": "string" },
               "body":  { "type": "string" },
-              "label": { "type": "string" },
               "slot":  { "type": "integer" },
               "what":  { "type": "string", "enum": ["spell", "macro", "item", "empty"] },
               "holds": { "type": "string" },
               "code":  { "type": "string" },
               "remove": { "type": "boolean" },
-              "title": { "type": "string" },
               "close": { "type": "boolean" },
               "panel": { "$ref": "#/$defs/page" }
             },
@@ -50,17 +48,13 @@ pub(super) fn schema() -> Value {
 pub struct Spoken {
     /// the line to show in the companion window
     pub say: String,
-    /// the steps to deliver, or None when nothing should change in game
-    pub inbox: Option<Msg>,
+    pub steps: Steps,
     /// the agent wants to see its steps' results: call it again after the reload
     pub look: bool,
     /// the player asked to start this conversation over: after this answer it
     /// begins anew
     pub fresh: bool,
     pub followups: Option<String>,
-    /// `module` steps, stored in modules/ before sending: name, and code or None
-    /// to remove (src/modules.rs)
-    pub modules: Vec<(String, Option<String>)>,
     /// the request ran out of steps before answering: nothing to deliver, the
     /// conversation can be told to carry on
     pub out_of_steps: bool,
@@ -75,7 +69,7 @@ pub(super) fn spoken<'a>(command: &'a Value, target: Option<(PanelStore, Source)
         None => &[],
         Some(other) => return Err(io::Error::other(format!("steps isn't a list: {other}"))),
     };
-    let mut built = Vec::new();
+    let mut built = Steps::default();
     let mut issues = Vec::new();
     let address = target.as_ref().map(|(store, source)| store.replacement_address(*source));
     let mut admit = |body: Option<&'a Value>, path: &str| {
@@ -89,12 +83,11 @@ pub(super) fn spoken<'a>(command: &'a Value, target: Option<(PanelStore, Source)
     };
     let mut replacement = None;
     for (i, step) in steps.iter().enumerate() {
-        match step_inbox(step)? {
-            Some(msg) => built.push(msg),
-            None => {
-                let body = (step["close"] != true).then_some(&step["panel"]);
-                replacement = admit(body, &format!("steps[{}].panel", i + 1));
-            }
+        if step["kind"] == "panel" {
+            let body = (step["close"] != true).then_some(&step["panel"]);
+            replacement = admit(body, &format!("steps[{}].panel", i + 1));
+        } else {
+            built.push(step)?;
         }
     }
     if !command["panel"].is_null() {
@@ -104,76 +97,12 @@ pub(super) fn spoken<'a>(command: &'a Value, target: Option<(PanelStore, Source)
         && let Err(err) = store.replace(source, page.cloned()) {
         issues.push(format!("Could not save the answer's panel: {err}"));
     }
-    if !issues.is_empty() {
-        built.insert(0, Msg::new("panel_issues").texts("issues", issues));
-    }
-    let modules = steps
-        .iter()
-        .filter(|step| step.get("kind").and_then(Value::as_str) == Some("module"))
-        .filter_map(|step| {
-            let name = step.get("name").and_then(Value::as_str)?.to_string();
-            let removed = step.get("remove").and_then(Value::as_bool) == Some(true);
-            let code = if removed { None } else { step.get("code").and_then(Value::as_str).map(str::to_string) };
-            Some((name, code))
-        })
-        .collect();
+    built.issues(issues);
     let look = command.get("look").and_then(Value::as_bool) == Some(true);
     let fresh = command.get("fresh").and_then(Value::as_bool) == Some(true);
-    // looking needs a reload, and a reload is the player's press (the panel's Reload UI)
-    if look {
-        built.push(Msg::new("reload"));
-    }
-    // several steps still ride in one message: one bell, applied in order
-    let inbox = match built.len() {
-        0 => None,
-        1 => built.pop(),
-        _ => Some(Msg::new("batch").list("steps", built)),
-    };
+    if look { built.reload(); }
     let followups = command["followups"].as_str().map(str::to_owned);
-    Ok(Spoken { followups, say, inbox, look, fresh, modules, out_of_steps: false })
-}
-
-/// A step's message; none for a panel step.
-fn step_inbox(command: &Value) -> io::Result<Option<Msg>> {
-    Ok(Some(match field(command, "kind")? {
-        "chat" => crate::message::chat_line(field(command, "text")?),
-        "send" => {
-            let send = Msg::new("send").text("text", field(command, "text")?);
-            match command.get("label").and_then(Value::as_str) {
-                Some(label) => send.text("label", label),
-                None => send,
-            }
-        }
-        "macro" => Msg::new("macro").text("name", field(command, "name")?).text("body", field(command, "body")?),
-        "reload" => Msg::new("reload"),
-        "lua" => Msg::new("lua").text("code", field(command, "code")?),
-        "module" => {
-            let module = Msg::new("module").text("name", field(command, "name")?);
-            if command.get("remove").and_then(Value::as_bool) == Some(true) {
-                module.flag("remove", true)
-            } else {
-                module.text("code", field(command, "code")?)
-            }
-        }
-        "bar" => {
-            let slot = command
-                .get("slot")
-                .and_then(Value::as_u64)
-                .filter(|slot| (1..=1024).contains(slot))
-                .ok_or_else(|| io::Error::other(format!("no usable slot in {command}")))?;
-            let what = field(command, "what")?;
-            let name = if what == "empty" { "" } else { field(command, "name")? };
-            // what the agent believes the slot holds; the addon refuses a slot holding
-            // anything else (Steps.lua), and one without it
-            let bar = Msg::new("bar").int("slot", slot).text("what", what).text("name", name);
-            match command.get("holds").and_then(Value::as_str) {
-                Some(holds) => bar.text("holds", holds),
-                None => bar,
-            }
-        }
-        "panel" => return Ok(None),
-        other => return Err(io::Error::other(format!("unknown kind {other:?}"))),
-    }))
+    Ok(Spoken { followups, say, steps: built, look, fresh, out_of_steps: false })
 }
 
 fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
@@ -186,7 +115,7 @@ fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn panel_precedes_say_and_is_no_message_of_the_batch() {
+    fn panel_precedes_say_and_is_separate_from_actions() {
         use serde_json::json;
         let schema = super::schema();
         let props = &schema["properties"];
@@ -194,14 +123,14 @@ mod tests {
         assert_eq!(props["panel"], json!({"$ref":"#/$defs/page"}));
         assert_eq!(schema["required"], json!(["say","steps"]));
         let mut answer = json!({"panel":{"to":"item:1"},"say":"hi","steps":[]});
-        let inbox = |a: &serde_json::Value| super::spoken(a, None).unwrap().inbox;
+        let inbox = |a: &serde_json::Value| super::spoken(a, None).unwrap().steps.preview().unwrap();
         assert!(inbox(&answer).is_none());
         answer["steps"] = json!([{"kind":"panel","panel":{"to":"item:2"}}]);
         assert!(inbox(&answer).is_none());
         answer["steps"] = json!([{"kind":"panel","close":true}]);
         assert!(inbox(&answer).is_none());
         answer["panel"] = json!({"sections":[{"kind":"bogus"}]});
-        assert!(inbox(&answer).unwrap().lua().contains(r#"kind = "panel_issues""#));
+        assert!(inbox(&answer).unwrap().contains(r#"kind = "issues""#));
         let shared_bytes = serde_json::to_vec(&schema).unwrap().len();
         assert!(shared_bytes <= 17_820, "shared schema bytes: {shared_bytes}");
     }
@@ -235,8 +164,8 @@ mod tests {
             assert!(panel::body(&broken, "panel").is_err());
             assert!(store.replace(turn, Some(broken.clone())).is_err());
             assert_eq!(store.latest().unwrap().body, page);
-            let issues = super::spoken(&json!({"say":"ok","panel":broken,"steps":[]}), None).unwrap().inbox.unwrap();
-            assert!(issues.lua().contains("panel_issues"), "{}", issues.lua());
+            let issues = super::spoken(&json!({"say":"ok","panel":broken,"steps":[]}), None).unwrap().steps.preview().unwrap().unwrap();
+            assert!(issues.contains("issues"), "{}", issues);
         }
         store.replace(turn, None).unwrap();
         assert_eq!(store.latest().unwrap().body, Value::Null);
@@ -251,7 +180,7 @@ mod tests {
         let command = serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap();
         let answer = super::spoken(&command, None).unwrap();
         println!("SCHEMA {}", super::schema());
-        println!("INBOX {}", answer.inbox.map_or_else(|| "nil".into(), |msg| msg.lua()));
+        println!("INBOX {}", answer.steps.preview().unwrap().unwrap_or_else(|| "nil".into()));
     }
 
     /// A bar step carries what the agent believes the slot holds to the addon, which
@@ -259,10 +188,15 @@ mod tests {
     #[test]
     fn a_bar_step_carries_what_the_slot_holds() {
         let step = serde_json::json!({ "kind": "bar", "slot": 25, "what": "spell", "name": "Wrath", "holds": "macro Forms" });
-        let lua = super::step_inbox(&step).unwrap().unwrap().lua();
+        let render = |step: &serde_json::Value| {
+            let mut steps = super::Steps::default();
+            steps.push(step).unwrap();
+            steps.preview().unwrap().unwrap()
+        };
+        let lua = render(&step);
         assert!(lua.contains("macro Forms") && lua.contains("Wrath"), "{lua}");
         let bare = serde_json::json!({ "kind": "bar", "slot": 25, "what": "empty" });
-        assert!(!super::step_inbox(&bare).unwrap().unwrap().has("holds"));
+        assert!(!render(&bare).contains("holds"));
     }
 
     #[test]
@@ -275,8 +209,8 @@ mod tests {
             {"kind":"panel","panel":{"sections":[{"kind":"unrecognized"}]}}
         ]}), None).unwrap();
         assert_eq!(answer.say, "Still here");
-        let lua = answer.inbox.unwrap().lua();
-        for expected in ["First", "panel_issues", "steps[2].panel.views[1].sections[1].kind",
+        let lua = answer.steps.preview().unwrap().unwrap();
+        for expected in ["First", "issues", "steps[2].panel.views[1].sections[1].kind",
                          "steps[2].panel.views[1].sections[3].item", "steps[3].panel.sections[1].kind"] {
             assert!(lua.contains(expected), "{lua}");
         }
@@ -287,9 +221,9 @@ mod tests {
     #[test]
     fn a_look_asks_for_the_reload() {
         let look = super::spoken(&serde_json::json!({ "say": "x", "steps": [], "look": true }), None).unwrap();
-        assert_eq!(look.inbox.unwrap().lua(), r#"{ kind = "reload" }"#);
+        assert_eq!(look.steps.preview().unwrap().unwrap(), r#"{ { kind = "reload" } }"#);
         let plain = super::spoken(&serde_json::json!({ "say": "x", "steps": [] }), None).unwrap();
-        assert!(plain.inbox.is_none());
+        assert!(plain.steps.preview().unwrap().is_none());
         assert!(super::spoken(&serde_json::json!({ "say": "x", "steps": [{ "kind": "press", "label": "Go", "macro": "/go" }] }), None).is_err());
     }
 

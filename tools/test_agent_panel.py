@@ -203,7 +203,7 @@ local final=grow(4)
 assert(label(1)==first and first:GetAlpha()==1 and label(4):GetAlpha()<1)
 assert(K.built.items[1].name=="Open")
 -- An older revision, from either carrier, is one already shown.
-WC.Link.Run({kind="panel",slot="",rev=PANEL_REV-1,page=PANEL_PAGE[""],job=0,writer=0})
+LINK_HANDLERS.panel({kind="panel",slot="",rev=PANEL_REV-1,page=PANEL_PAGE[""],job=0,writer=0})
 assert(P.Frame():IsShown())
 PANEL(final)
 assert(P.HistoryCount()==baseHist+1 and not P.IsLive() and K.built.items[1].name=="Open")
@@ -371,19 +371,19 @@ P.Freeze("", cancelled)
 PANEL_STREAM("", {title="After cancel",sections={counts[2]}})
 local taken, takenPage = PANEL_REV, PANEL_PAGE[""]
 assert(P.Title()=="Before cancel" and WowCompanionPanelsDB.panels[""].rev==taken)
-WC.Link.Run({kind="panel",slot="",rev=taken,page=takenPage,job=cancelled,writer=cancelled,body={title="After cancel",sections={counts[2]}}})
+LINK_HANDLERS.panel({kind="panel",slot="",rev=taken,page=takenPage,job=cancelled,writer=cancelled,body={title="After cancel",sections={counts[2]}}})
 assert(P.Title()=="Before cancel", "a replay of a revision taken while frozen stays unshown")
 -- Mail can carry a newer revision from the same frozen writer.
 PANEL_REV = PANEL_REV + 1
-WC.Link.Run({kind="panel",slot="",rev=PANEL_REV,page=takenPage,job=cancelled,writer=cancelled,body={title="Held after cancel",sections={counts[3]}}})
+LINK_HANDLERS.panel({kind="panel",slot="",rev=PANEL_REV,page=takenPage,job=cancelled,writer=cancelled,body={title="Held after cancel",sections={counts[3]}}})
 assert(P.Title()=="Before cancel" and WowCompanionPanelsDB.panels[""].rev==PANEL_REV, "the cancelled turn's held revision shows")
 PANEL_REV = PANEL_REV + 1
-WC.Link.Run({ kind = "panel", slot = "", rev = PANEL_REV, page = takenPage, job = cancelled, writer = 0, body = {title="Idle patch",sections={counts[2]}} })
+LINK_HANDLERS.panel({ kind = "panel", slot = "", rev = PANEL_REV, page = takenPage, job = cancelled, writer = 0, body = {title="Idle patch",sections={counts[2]}} })
 assert(P.Title()=="Idle patch", "an idle patch to the cancelled job's page shows during the freeze")
 PANEL_STREAM("", {title="Late on its page",sections={counts[1]}})
 assert(P.Title()=="Idle patch", "the cancelled turn's late revision on its page stays unshown")
 PANEL_REV = PANEL_REV + 1
-WC.Link.Run({ kind = "panel", slot = "", rev = PANEL_REV, page = PANEL_REV, job = 0, writer = 0, body = {title="Idle draft",sections={counts[3]}} })
+LINK_HANDLERS.panel({ kind = "panel", slot = "", rev = PANEL_REV, page = PANEL_REV, job = 0, writer = 0, body = {title="Idle draft",sections={counts[3]}} })
 assert(P.Title()=="Idle draft", "an idle draft made during a freeze shows")
 PANEL_STREAM("", {title="Late from the cancelled turn",sections={counts[1]}})
 assert(P.Title()=="Idle draft", "the cancelled turn's late page stays unshown")
@@ -497,7 +497,7 @@ assert(WC.Panel.Title() == "Rugged Leather", "resolved title should be Rugged Le
 
 local K = WC.Kept("Panels/Panel")
 assert(WC.Panel.SetRunCaption == nil, "panel header no longer displays recent run captions")
-WC.Link.Run({ kind = "panel_issues", issues = { "steps[1].panel.sections[2].kind: required" } })
+WC.Panel.Issues({ "steps[1].panel.sections[2].kind: required" })
 assert(WC.Panel.Title() == "Rugged Leather" and LAST_RECORD[2]:find("sections[2]", 1, true))
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11", "bag_count excludes equipped copy in slot 16")
 assert(WC.LiveValue.Read({ kind = "bank_count", id = 8170 }).value == "Not recorded")
@@ -1004,7 +1004,7 @@ assert(not WC.Panel.IsOpen(), "Main stays closed while l1 has its own open panel
 
 -- A reload asked for (a look's, a `reload` step's) is the panel's Reload UI action: with no panel
 -- open it is a panel of its own, and cross on it arms /reload via pad.crossDown/crossUp
-WC.Link.Run({ kind = "reload" })
+WC.Link.PromptReload()
 assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Reload", "a reload opens a panel when none is open")
 FOCUS_PANEL()
 assert(WC.Panel.Chosen().name == "Reload UI" and #K.built.items == 1)
@@ -1014,8 +1014,8 @@ assert(pad.crossDown() == "armed")
 up = pad.crossUp()
 assert(up and up.macro == "/reload", "the reload action arms /reload")
 -- on top of the agent's own panel, which stays under it
-WC.Link.Run({ kind = "reload", slot = "l1" })
 VIEW_SLOT = "l1"
+WC.Link.PromptReload()
 WC.Panel.OnConversation("l1")
 FOCUS_PANEL()
 assert(WC.Panel.Title() == "Posts" and K.built.items[1].name == "Reload UI" and #K.built.items > 1,

@@ -148,8 +148,8 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   A page is live while its job runs (the game asks its own jobs, `P.SetRunning`, and redraws
   as they change). The game shows a revision only when it is newer than the one it saved
   (`WowCompanionPanelsDB.panels[slot].rev`), whichever carrier brings it; a panel the player
-  closes stays closed while its turn writes that page. The
-  answer batch carries no panel, only `panel_issues`. A cancel of the running turn freezes
+  closes stays closed while its turn writes that page. The `issues` step reports
+  refused pages. A cancel of the running turn freezes
   what that turn sends at the press: its chat, and every panel revision the cancelled job
   wrote (the revision's writer; `P.Freeze`, saved), taken unshown; any other revision (an
   idle draft, even on the cancelled job's page, a later job's page) shows as ever. An answer the PC finished after the press
@@ -196,8 +196,8 @@ For conversations listed in `player_rules` in `settings.toml`, `src/agent.rs` al
 or `character-<slot>.txt` in the companion's folder). After a reload the prompt tells the agent
 what changed and where to read each section. Claude Code compacts at 20% of its window or
 earlier in the background while idle. The agent's answer is optional `panel`, `say` and
-`steps`, the shapes the addon dispatches (chat, macro, reload, bar, lua, module, panel…), sent
-as one batch; what the player presses is the panel's (its actions, a reload's Reload UI). Requests run off the voice loop. **The voice loop
+`steps`. The transcript `line` and its optional `act` share a write. Only the line
+appears in the saved transcript. Requests run off the voice loop. **The voice loop
 must never wait on anything a request can hold**. The pad publishes events to the clip
 worker over an unbounded channel. File writes, model loading, clip gathering, session
 lookups and ledger admission all run off the pad thread.
