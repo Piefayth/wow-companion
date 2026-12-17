@@ -2,6 +2,7 @@
 //! One private directory per test file, inherited by all its Python and native children.
 pub(crate) mod bytecode;
 pub(crate) mod diff;
+mod observe;
 mod probes;
 mod report;
 pub(crate) mod store;
@@ -106,7 +107,12 @@ fn select_tests(requested: Vec<String>, player: &Path, tools: &python::Tools, in
     Ok(files)
 }
 
-const OBSERVER_FILES: &[&str] = &["tools/cover.lua", "tools/cover_lua.py", "tools/inputs.py"];
+const OBSERVER_FILES: &[&str] = &[
+    "tools/cover.lua",
+    "tools/cover_lua.py",
+    "tools/inputs.py",
+    "crates/wc-dev/examples/work_clock.rs",
+];
 
 fn is_wowsim_core_input(rel: &str) -> bool {
     if matches!(
@@ -384,24 +390,81 @@ impl SharedInputs {
     }
 }
 
-/// Load all version-matched suite recordings whose EVERY executed file, read file,
+#[derive(Default)]
+pub(crate) struct ValidatedRecordings {
+    pub valid: BTreeMap<String, store::SuiteCoverage>,
+    /// Suite ID (`test_foo.py`) -> exact reason why its recording was not usable.
+    pub rejected: BTreeMap<String, String>,
+}
+
+/// Load all suite recordings and verify that every executed file, read file,
 /// walked directory, out-of-repo input, and static input hash equals the base tree.
-/// Any suite failing any check is dropped so `impact` falls back to static selection.
+/// Every suite that is missing, static-only, version-mismatched, corrupt, or stale
+/// is reported in `rejected` with its exact reason so `impact` over-selects it and reports why.
 pub(crate) fn valid_recordings(
     tools: &python::Tools,
     suite_ids: &[String],
     base_rev: Option<&str>,
     changed_files: &graph::Set,
-) -> BTreeMap<String, store::SuiteCoverage> {
-    let loaded = store::load_all(suite_ids);
+) -> ValidatedRecordings {
+    let statuses = store::load_all(suite_ids);
+    let mut loaded = BTreeMap::new();
+    let mut rejected = BTreeMap::new();
+    for (id, status) in statuses {
+        match status {
+            store::LoadStatus::Loaded(store::StoredSuite::Recorded(rec)) => {
+                loaded.insert(id, rec);
+            }
+            store::LoadStatus::Loaded(store::StoredSuite::StaticOnly { reasons, .. }) => {
+                rejected.insert(id, format!("static_only: {}", reasons.join(", ")));
+            }
+            store::LoadStatus::Missing => {
+                rejected.insert(id, "missing".into());
+            }
+            store::LoadStatus::VersionMismatch => {
+                rejected.insert(id, "version_mismatch".into());
+            }
+            store::LoadStatus::Corrupt => {
+                rejected.insert(id, "corrupt".into());
+            }
+        }
+    }
     if loaded.is_empty() {
-        return loaded;
+        return ValidatedRecordings {
+            valid: BTreeMap::new(),
+            rejected,
+        };
     }
     let base = BaseTree::load(base_rev, changed_files);
     let Ok(shared) = SharedInputs::compute_at_base(tools, &base) else {
-        return BTreeMap::new();
+        for id in loaded.into_keys() {
+            rejected.insert(id, "base_inputs_unavailable".into());
+        }
+        return ValidatedRecordings {
+            valid: BTreeMap::new(),
+            rejected,
+        };
     };
-    validate_loaded(loaded, tools, &shared, &base)
+    let mut out = validate_loaded(loaded, tools, &shared, &base);
+    out.rejected.extend(rejected);
+    out
+}
+
+fn diff_input_maps(
+    recorded: &BTreeMap<String, store::Digest>,
+    expected: &BTreeMap<String, store::Digest>,
+) -> Option<String> {
+    for (k, v) in expected {
+        if recorded.get(k) != Some(v) {
+            return Some(k.clone());
+        }
+    }
+    for k in recorded.keys() {
+        if !expected.contains_key(k) {
+            return Some(k.clone());
+        }
+    }
+    None
 }
 
 fn validate_loaded(
@@ -409,7 +472,7 @@ fn validate_loaded(
     tools: &python::Tools,
     shared: &SharedInputs,
     base: &BaseTree<'_>,
-) -> BTreeMap<String, store::SuiteCoverage> {
+) -> ValidatedRecordings {
     // Deduplicate paths across all loaded suites so each file/dir is hashed once.
     let mut exec_paths = BTreeSet::<String>::new();
     let mut read_file_paths = BTreeSet::<String>::new();
@@ -460,48 +523,60 @@ fn validate_loaded(
         })
         .collect();
 
-    loaded
-        .into_iter()
-        .filter(|(id, rec)| {
-            let Some(expected_inputs) = shared.for_suite(id, tools) else {
-                return false;
-            };
-            if rec.input_hashes != expected_inputs {
-                return false;
-            }
-            if !rec
-                .executed
-                .iter()
-                .all(|(p, f)| exec_hashes.get(p).copied().flatten() == Some(f.hash))
-            {
-                return false;
-            }
-            if !rec
-                .read_files
-                .iter()
-                .all(|(p, h)| read_file_hashes.get(p).copied().flatten() == Some(*h))
-            {
-                return false;
-            }
-            if !rec
-                .read_dirs
-                .iter()
-                .all(|(d, h)| read_dir_hashes.get(d).copied().flatten() == Some(*h))
-            {
-                return false;
-            }
-            if !rec
-                .external_files
-                .iter()
-                .all(|(p, h)| ext_file_hashes.get(p).copied().flatten() == Some(*h))
-            {
-                return false;
-            }
-            rec.external_dirs
-                .iter()
-                .all(|(d, h)| ext_dir_hashes.get(d).copied().flatten() == Some(*h))
-        })
-        .collect()
+    let mut valid = BTreeMap::new();
+    let mut rejected = BTreeMap::new();
+    for (id, rec) in loaded {
+        let Some(expected_inputs) = shared.for_suite(&id, tools) else {
+            rejected.insert(id, "base_inputs_unavailable".into());
+            continue;
+        };
+        if let Some(key) = diff_input_maps(&rec.input_hashes, &expected_inputs) {
+            rejected.insert(id, format!("input_changed: {key}"));
+            continue;
+        }
+        if let Some((p, _)) = rec
+            .executed
+            .iter()
+            .find(|(p, f)| exec_hashes.get(*p).copied().flatten() != Some(f.hash))
+        {
+            rejected.insert(id, format!("executed_changed: {p}"));
+            continue;
+        }
+        if let Some((p, _)) = rec
+            .read_files
+            .iter()
+            .find(|(p, h)| read_file_hashes.get(*p).copied().flatten() != Some(**h))
+        {
+            rejected.insert(id, format!("read_file_changed: {p}"));
+            continue;
+        }
+        if let Some((d, _)) = rec
+            .read_dirs
+            .iter()
+            .find(|(d, h)| read_dir_hashes.get(*d).copied().flatten() != Some(**h))
+        {
+            rejected.insert(id, format!("read_dir_changed: {d}"));
+            continue;
+        }
+        if let Some((p, _)) = rec
+            .external_files
+            .iter()
+            .find(|(p, h)| ext_file_hashes.get(*p).copied().flatten() != Some(**h))
+        {
+            rejected.insert(id, format!("external_file_changed: {p}"));
+            continue;
+        }
+        if let Some((d, _)) = rec
+            .external_dirs
+            .iter()
+            .find(|(d, h)| ext_dir_hashes.get(*d).copied().flatten() != Some(**h))
+        {
+            rejected.insert(id, format!("external_dir_changed: {d}"));
+            continue;
+        }
+        valid.insert(id, rec);
+    }
+    ValidatedRecordings { valid, rejected }
 }
 
 fn parse_hits(dir: &Path, prepared: &bytecode::Prepared) -> Result<BTreeMap<String, store::ExecutedFile>> {
@@ -540,268 +615,47 @@ fn parse_hits(dir: &Path, prepared: &bytecode::Prepared) -> Result<BTreeMap<Stri
     Ok(executed)
 }
 
-struct Observations {
-    nondet_reasons: BTreeSet<String>,
-    read_files: BTreeMap<String, store::Digest>,
-    read_dirs: BTreeMap<String, store::Digest>,
-    external_files: BTreeMap<String, store::Digest>,
-    external_dirs: BTreeMap<String, store::Digest>,
-    uses_companion_exe: bool,
+struct LuaEnv {
+    hook: PathBuf,
+    work_clock: PathBuf,
+    wowsim: Option<PathBuf>,
+    prepared: bytecode::Prepared,
 }
 
-fn is_companion_exe(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("wow-companion.exe") || n.eq_ignore_ascii_case("wow-companion"))
-}
-
-fn is_out_of_repo_rel(rel: &str) -> bool {
-    rel == "docs/wow-ui-source"
-        || rel.starts_with("docs/wow-ui-source/")
-        || rel == "player"
-        || rel.starts_with("player/")
-}
-
-#[allow(clippy::too_many_arguments)]
-fn collect_observations(
-    repo_root: &Path,
-    work_root: &Path,
-    trace_dir: &Path,
-    inputs_dir: &Path,
-    executed: &BTreeMap<String, store::ExecutedFile>,
-    input_hashes: &BTreeMap<String, store::Digest>,
-) -> Result<Observations> {
-    let mut nondet_reasons = BTreeSet::<String>::new();
-    let mut opaque_canon = HashSet::<PathBuf>::new();
-    let mut opaque_rel_lower = HashSet::<String>::new();
-    let mut native_files = BTreeSet::<PathBuf>::new();
-    let mut native_dirs = BTreeSet::<PathBuf>::new();
-    let mut uses_companion_exe = false;
-
-    for entry in fs::read_dir(trace_dir)? {
-        let path = entry?.path();
-        match path.extension().and_then(|e| e.to_str()) {
-            Some("nondet") => {
-                for line in fs::read_to_string(&path)?.lines() {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        nondet_reasons.insert(trimmed.to_owned());
-                    }
-                }
-            }
-            Some("spawns") => {
-                for line in fs::read_to_string(&path)?.lines() {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() && is_companion_exe(Path::new(trimmed)) {
-                        uses_companion_exe = true;
-                    }
-                }
-            }
-            Some("opaque") => {
-                for line in fs::read_to_string(&path)?.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    let p = Path::new(trimmed);
-                    if p.is_absolute() {
-                        if let Ok(c) = fs::canonicalize(p) {
-                            opaque_canon.insert(c);
-                        }
-                    } else {
-                        opaque_rel_lower.insert(trimmed.to_ascii_lowercase());
-                    }
-                }
-            }
-            Some("reads") => {
-                for row in fs::read_to_string(&path)?.lines() {
-                    let Some((kind, what)) = row.split_once('\t') else {
-                        continue;
-                    };
-                    match kind {
-                        "F" => {
-                            native_files.insert(PathBuf::from(what));
-                        }
-                        "D" => {
-                            native_dirs.insert(PathBuf::from(what));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let mut records = Vec::<(u64, char, String)>::new();
-    if inputs_dir.is_dir() {
-        for entry in fs::read_dir(inputs_dir)? {
-            let path = entry?.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("txt") {
-                continue;
-            }
-            for row in fs::read_to_string(&path)?.lines() {
-                let mut fields = row.splitn(4, '\t');
-                let Some(kind) = fields.next() else { continue };
-                let Some(time) = fields.next().and_then(|s| s.parse::<u64>().ok()) else {
-                    continue;
-                };
-                let Some(what) = fields.next() else { continue };
-                match kind {
-                    "V" => {
-                        nondet_reasons.insert(format!("volatile:{what}"));
-                    }
-                    "W" => records.push((time, 'W', what.to_owned())),
-                    "F" => records.push((time, 'F', what.to_owned())),
-                    "D" => records.push((time, 'D', what.to_owned())),
-                    "S" => {
-                        if is_companion_exe(Path::new(what)) {
-                            uses_companion_exe = true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    records.sort_unstable();
-
-    let mut written = HashMap::<String, u64>::new();
-    let mut file_candidates = BTreeSet::<PathBuf>::new();
-    let mut dir_candidates = BTreeSet::<PathBuf>::new();
-    for (time, kind, what) in records {
-        if kind == 'W' {
-            written.entry(what).or_insert(time);
-            continue;
-        }
-        let p = Path::new(&what);
-        if p.ancestors()
-            .any(|a| a.to_str().is_some_and(|s| written.get(s).is_some_and(|&t| t < time)))
-        {
-            continue;
-        }
-        match kind {
-            'F' => {
-                file_candidates.insert(p.to_path_buf());
-            }
-            'D' => {
-                dir_candidates.insert(p.to_path_buf());
-            }
-            _ => {}
-        }
-    }
-    file_candidates.extend(native_files);
-    dir_candidates.extend(native_dirs);
-    for op in &opaque_rel_lower {
-        file_candidates.insert(repo_root.join(op));
-    }
-    for op in &opaque_canon {
-        file_candidates.insert(op.clone());
-    }
-
-    let work_canon = fs::canonicalize(work_root).unwrap_or_else(|_| work_root.to_path_buf());
-    let temp_canon = fs::canonicalize(env::temp_dir()).ok();
-    let skip_observer_path = |canon: &Path| -> bool {
-        canon.starts_with(&work_canon)
-            || temp_canon.as_ref().is_some_and(|t| canon.starts_with(t))
-    };
-
-    let mut read_files = BTreeMap::new();
-    let mut external_files = BTreeMap::new();
-    for raw in file_candidates {
-        let Ok(canon) = fs::canonicalize(&raw) else { continue };
-        if !canon.is_file() || skip_observer_path(&canon) {
-            continue;
-        }
-        if is_companion_exe(&canon) {
-            uses_companion_exe = true;
-            continue;
-        }
-        if let Ok(rel_path) = canon.strip_prefix(repo_root) {
-            let rel = source::slash(rel_path);
-            if !is_out_of_repo_rel(&rel) {
-                if rel.starts_with("target/")
-                    || rel.starts_with(".git/")
-                    || rel.starts_with("crates/wc-dev/target/")
-                    || rel.starts_with("crates/wowsim-core/target/")
-                    || matches!(
-                        rel.as_str(),
-                        "tools/cover_lua.py" | "tools/cover.lua" | "tools/inputs.py" | "tools/guard.py"
-                    )
-                    || input_hashes.contains_key(&rel)
-                {
-                    continue;
-                }
-                if rel.starts_with("addon/") && rel.ends_with(".lua") {
-                    let is_opaque = opaque_rel_lower.contains(&rel.to_ascii_lowercase())
-                        || opaque_canon.contains(&canon);
-                    if executed.contains_key(&rel) && !is_opaque {
-                        continue;
-                    }
-                }
-                if let Ok(digest) = store::hash_raw_file(&canon) {
-                    read_files.insert(rel, digest);
-                }
-                continue;
-            }
-        }
-        if let Ok(digest) = store::hash_raw_file(&canon) {
-            external_files.insert(canon.to_string_lossy().into_owned(), digest);
-        }
-    }
-
-    let mut read_dirs = BTreeMap::new();
-    let mut external_dirs = BTreeMap::new();
-    for raw in dir_candidates {
-        let Ok(canon) = fs::canonicalize(&raw) else { continue };
-        if !canon.is_dir() || skip_observer_path(&canon) {
-            continue;
-        }
-        if let Ok(rel_path) = canon.strip_prefix(repo_root) {
-            let rel = source::slash(rel_path);
-            if !is_out_of_repo_rel(&rel) {
-                if rel == "target"
-                    || rel.starts_with("target/")
-                    || rel == ".git"
-                    || rel.starts_with(".git/")
-                    || rel.starts_with("crates/wc-dev/target")
-                    || rel.starts_with("crates/wowsim-core/target")
-                {
-                    continue;
-                }
-                if let Ok(digest) = store::hash_dir(&canon) {
-                    read_dirs.insert(rel, digest);
-                }
-                continue;
-            }
-        }
-        if let Ok(digest) = store::hash_dir(&canon) {
-            external_dirs.insert(canon.to_string_lossy().into_owned(), digest);
-        }
-    }
-
-    Ok(Observations {
-        nondet_reasons,
-        read_files,
-        read_dirs,
-        external_files,
-        external_dirs,
-        uses_companion_exe,
-    })
-}
-
-fn prepare_lua_env(root: &Path, player: &Path, python: &Path, with_probes: bool) -> Result<(PathBuf, bytecode::Prepared)> {
+fn prepare_lua_env(
+    root: &Path,
+    player: &Path,
+    python: &Path,
+    with_probes: bool,
+    need_wowsim: bool,
+) -> Result<LuaEnv> {
     let mut build = contain::cargo(
-        &"build --locked --release --manifest-path crates/wc-dev/Cargo.toml --example line_hook"
+        &"build --locked --release --manifest-path crates/wc-dev/Cargo.toml --example line_hook --example work_clock"
             .split_whitespace()
             .map(String::from)
             .collect::<Vec<_>>(),
     );
     ensure!(
         contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
-        "line hook build failed"
+        "line_hook / work_clock build failed"
     );
     let hook = std::path::absolute("crates/wc-dev/target/release/examples/line_hook.dll")?;
+    let work_clock = std::path::absolute("crates/wc-dev/target/release/examples/work_clock.dll")?;
+    let wowsim = if need_wowsim {
+        let mut sim_build = contain::cargo(
+            &"build --locked --release --manifest-path crates/wowsim-core/Cargo.toml --bin wowsim"
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+        );
+        ensure!(
+            contain::run(&mut sim_build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
+            "wowsim build failed"
+        );
+        Some(std::path::absolute("crates/wowsim-core/target/release/wowsim.exe")?)
+    } else {
+        None
+    };
     let mut fixtures = Command::new(python);
     fixtures
         .args([
@@ -816,7 +670,12 @@ fn prepare_lua_env(root: &Path, player: &Path, python: &Path, with_probes: bool)
         "forced yield fixture failed"
     );
     let prepared = bytecode::prepare(root, player, with_probes)?;
-    Ok((hook, prepared))
+    Ok(LuaEnv {
+        hook,
+        work_clock,
+        wowsim,
+        prepared,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -827,7 +686,7 @@ fn run_suite(
     traces: &Path,
     root: &Path,
     python: &Path,
-    lua_env: Option<&(PathBuf, bytecode::Prepared)>,
+    lua_env: Option<&LuaEnv>,
     repo_root: &Path,
     input_hashes: BTreeMap<String, store::Digest>,
 ) -> Result<bool> {
@@ -841,7 +700,7 @@ fn run_suite(
     let log = fs::File::create(dir.join("output.txt"))?;
     let mut cmd = Command::new(python);
     if lua_driving {
-        let (hook, prepared) = lua_env.expect("prepared Lua coverage env");
+        let env = lua_env.expect("prepared Lua coverage env");
         cmd.args([
             "-I",
             "-c",
@@ -849,9 +708,13 @@ fn run_suite(
         ])
         .env("WC_COVERAGE", &dir)
         .env("WC_COVERAGE_ROOT", root)
-        .env("WC_COVERAGE_HOOK", hook)
-        .env("WC_COVERAGE_SIZE", prepared.size.to_string())
-        .env("WC_COVERAGE_PROBES", if with_probes { "1" } else { "0" });
+        .env("WC_COVERAGE_HOOK", &env.hook)
+        .env("WC_COVERAGE_SIZE", env.prepared.size.to_string())
+        .env("WC_COVERAGE_PROBES", if with_probes { "1" } else { "0" })
+        .env("WC_WORK_CLOCK", &env.work_clock);
+        if let Some(sim) = &env.wowsim {
+            cmd.env("WC_WOWSIM_EXE", sim);
+        }
     } else {
         cmd.args([
             "-I",
@@ -875,15 +738,28 @@ fn run_suite(
     let mut status_note = String::new();
     if ok && id != "load_all.py" {
         let executed = if lua_driving {
-            parse_hits(&dir, &lua_env.unwrap().1)?
+            parse_hits(&dir, &lua_env.unwrap().prepared)?
         } else {
             BTreeMap::new()
         };
-        let obs = collect_observations(repo_root, root, &dir, &inputs_dir, &executed, &input_hashes)?;
-        if !obs.nondet_reasons.is_empty() {
-            store::remove_local(id);
-            let reasons: Vec<_> = obs.nondet_reasons.into_iter().collect();
+        let obs = observe::collect(
+            repo_root,
+            root,
+            &dir,
+            &inputs_dir,
+            python,
+            stats.processes,
+            &executed,
+            &input_hashes,
+        )?;
+        if !obs.reject_reasons.is_empty() {
+            let reasons: Vec<_> = obs.reject_reasons.into_iter().collect();
             status_note = format!(" [static: {}]", reasons.join(", "));
+            store::save(&store::StoredSuite::StaticOnly {
+                id: id.to_owned(),
+                reasons,
+                input_hashes,
+            })?;
         } else {
             let record = store::SuiteCoverage {
                 id: id.to_owned(),
@@ -896,7 +772,7 @@ fn run_suite(
                 uses_companion_exe: obs.uses_companion_exe,
                 wall_ms: stats.wall_ms,
             };
-            store::save(&record)?;
+            store::save(&store::StoredSuite::Recorded(record))?;
         }
     }
     println!(
@@ -982,8 +858,11 @@ pub fn execute(action: Action) -> Result<bool> {
 
     let python = which::which("python")?;
     let need_lua = work.iter().any(|(_, lua, _)| *lua);
+    let need_wowsim = work
+        .iter()
+        .any(|(id, _, _)| graph::closure(&tools.graph, id.trim_end_matches(".py")).contains("wowsim/native"));
     let lua_env = if need_lua {
-        Some(prepare_lua_env(&work_root, &player, &python, !record_only)?)
+        Some(prepare_lua_env(&work_root, &player, &python, !record_only, need_wowsim)?)
     } else {
         None
     };
@@ -1070,6 +949,7 @@ mod tests {
                 ("tools/cover.lua".into(), [2u8; 32]),
                 ("tools/cover_lua.py".into(), [3u8; 32]),
                 ("tools/inputs.py".into(), [4u8; 32]),
+                ("crates/wc-dev/examples/work_clock.rs".into(), [7u8; 32]),
             ],
             wowsim_core: Some([5u8; 32]),
             addon_tocs: Some([6u8; 32]),
@@ -1114,7 +994,12 @@ mod tests {
             base_raw: HashMap::from([(eng_key.clone(), Some(engine_v0.as_bytes().to_vec()))]),
         };
         let loaded = BTreeMap::from([("test_boot.py".into(), rec_c0.clone())]);
-        assert!(validate_loaded(loaded, &tools, &shared, &base_c1).is_empty());
+        let res1 = validate_loaded(loaded, &tools, &shared, &base_c1);
+        assert!(res1.valid.is_empty());
+        assert_eq!(
+            res1.rejected.get("test_boot.py").map(String::as_str),
+            Some(format!("executed_changed: {win_key}").as_str())
+        );
 
         // Case 2: Both Window.lua and Engine.lua are in `changed_files` (base = C0 where both are v0).
         // Recording IS valid against C0 (and Window.lua's C0->working diff selects test_boot).
@@ -1128,7 +1013,9 @@ mod tests {
             ]),
         };
         let loaded2 = BTreeMap::from([("test_boot.py".into(), rec_c0)]);
-        assert!(validate_loaded(loaded2, &tools, &shared, &base_c0).contains_key("test_boot.py"));
+        let res2 = validate_loaded(loaded2, &tools, &shared, &base_c0);
+        assert!(res2.valid.contains_key("test_boot.py"));
+        assert!(res2.rejected.is_empty());
 
         fs::remove_dir_all(&dir)?;
         Ok(())

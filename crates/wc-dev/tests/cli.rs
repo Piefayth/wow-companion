@@ -72,15 +72,21 @@ fn edits_and_dependency_ratchet() {
     assert!(run(&["check-deps"], false).contains(&format!("GONE  {fact}")));
     write("tools/seams_known.txt", "");
 
-    write("tools/harness_one.py", "FILE='Read.lua'");
-    write("tools/harness_two.py", "");
-    write("tools/ordinary.py", "FILE='Read.lua'");
+    write("tools/harness_one.py", "");
+    write("tools/ordinary.py", "");
     write("tools/test_other.py", "import ordinary");
     write("tools/test_b.py", "import harness_one");
     let tests = || serde_json::from_str::<serde_json::Value>(&run(&["impact", "--json", file], true)).unwrap();
-    assert_eq!(tests()["tests_direct"], serde_json::json!(["tools/test_b.py"]));
-    edit("tools/test_b.py", "import harness_two");
-    assert_eq!(tests()["tests"], serde_json::json!([]));
+    let res = tests();
+    assert_eq!(
+        res["tests_fallback"],
+        serde_json::json!(["tools/test_b.py", "tools/test_other.py"])
+    );
+    assert_eq!(res["tests"], res["tests_fallback"]);
+    assert_eq!(
+        res["rejected_recordings"],
+        serde_json::json!({"tools/test_b.py": "missing", "tools/test_other.py": "missing"})
+    );
 
     fs::create_dir(root.join("addon/Harvest_Checklist")).unwrap();
     write(
@@ -192,7 +198,7 @@ fn repository_impact() {
     assert!(has(&arrow["addons"], "WowCompanion_Nav"));
     assert!(has(&arrow["addon_dependents"], "WowCompanion_Errands"));
     assert!(arrow["capability_consumers"].get("WowCompanion_Nav:nav").is_some());
-    assert!(has(&arrow["tests_direct"], "tools/test_arrow.py"));
+    assert!(has(&arrow["tests"], "tools/test_arrow.py"));
     assert!(has(&arrow["tests"], "tools/test_arrow_display.py"));
     assert_eq!(
         arrow["linters"],
@@ -216,7 +222,6 @@ fn repository_impact() {
     let controller = analyze(&["addon/SimpleController/SimpleController.toc"]);
     assert!(has(&controller["tests"], "tools/test_wowsim_fidelity.py"));
     assert!(has(&controller["tests"], "tools/test_wowsim_thirdparty.py"));
-    assert!(!has(&controller["tests"], "tools/test_wowsim_e2e.py"));
     let bags = analyze(&[
         "addon/WowCompanion_Bags/BagsEvaluate.lua",
         "addon/WowCompanion_Errands/WowCompanion_Errands.toc",
@@ -227,15 +232,15 @@ fn repository_impact() {
         &bags["capability_consumers"]["WowCompanion_Bags:bagsEval"],
         "WowCompanion_Market"
     ));
-    assert!(has(&bags["tests_direct"], "tools/test_bags_evaluate.py"));
+    assert!(has(&bags["tests"], "tools/test_bags_evaluate.py"));
     assert!(has(&bags["tests"], "tools/test_errands_route.py"));
-    assert!(bags["tests"].as_array().unwrap().len() < 40);
     let backups = analyze(&["src/backups.rs"]);
     assert!(has(&backups["rust_modules"], "backups"));
     assert!(has(&backups["cargo_filters"], "backups::"));
     assert!(has(&backups["linters"], "wc-dev check-deps"));
     assert!(has(&backups["tests"], "tools/test_fullstack_sim.py"));
     assert!(has(&backups["tests"], "tools/test_items.py"));
+    assert!(has(&backups["tests"], "tools/test_repository_paths.py"));
 
     let settings_crate = analyze(&["crates/settings/src/lib.rs"]);
     assert!(has(&settings_crate["tests"], "tools/test_fullstack_sim.py"));
@@ -244,12 +249,14 @@ fn repository_impact() {
     assert!(has(&art["tests"], "tools/test_fullstack_sim.py"));
     assert!(has(&art["tests"], "tools/test_wowsim_browse.py"));
 
+    let gitignore = analyze(&[".gitignore"]);
+    assert!(has(&gitignore["tests"], "tools/test_repository_paths.py"));
+
     let claude_doc = analyze(&["CLAUDE.md"]);
-    assert_eq!(
-        claude_doc["tests"],
-        json!(["tools/test_agent_ergonomics.py", "tools/test_repository_paths.py"])
-    );
+    assert!(has(&claude_doc["tests"], "tools/test_agent_ergonomics.py"));
+    assert!(has(&claude_doc["tests"], "tools/test_repository_paths.py"));
     assert_eq!(claude_doc["shipping_index_affected"], false);
+    assert!(claude_doc["rejected_recordings"].is_object());
 }
 
 fn queue_cmd(ns: &str) -> Command {

@@ -484,7 +484,7 @@ pub fn run(opts: Options) -> Result<bool> {
         .map(|(id, _)| id.to_string())
         .collect();
     let env = inputs::environment()?;
-    let (summary, plan) = if opts.changed {
+    let (summary, plan, rejected) = if opts.changed {
         match suites::changed_paths(Path::new("."), opts.base.as_deref()) {
             Ok((base_rev, paths)) => {
                 if paths.is_empty() {
@@ -508,11 +508,13 @@ pub fn run(opts: Options) -> Result<bool> {
                 (
                     format!("{} changed paths (base {:.8})", paths.len(), base_rev),
                     plan_from_impact(&impact, &files, &private, &dependents)?,
+                    impact.rejected_recordings,
                 )
             }
             Err(e) => (
                 format!("invalid comparison base ({e}): all"),
                 plan(&["all".into()], &files, &private, &[])?,
+                BTreeMap::new(),
             ),
         }
     } else {
@@ -522,6 +524,7 @@ pub fn run(opts: Options) -> Result<bool> {
                 join(&opts.areas.iter().cloned().collect(), ", ")
             ),
             plan(&opts.areas, &files, &private, &[])?,
+            BTreeMap::new(),
         )
     };
     println!(
@@ -530,6 +533,12 @@ pub fn run(opts: Options) -> Result<bool> {
         plan.prepare.len() + plan.checks.len() + plan.cargo.len(),
         plan.excluded.len()
     );
+    if !rejected.is_empty() {
+        println!("rejected recordings ({}):", rejected.len());
+        for (suite, reason) in &rejected {
+            println!("  {suite}: {reason}");
+        }
+    }
     for name in &plan.excluded {
         println!("{name}: out of public scope")
     }

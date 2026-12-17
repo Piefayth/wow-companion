@@ -27,26 +27,58 @@ def observe_storyboard(module):
     module._capture_one = observe
 
 
-def _audit_spawns(traces):
-    seen = set()
+def _spawn_executable(event, args):
+    if event == "subprocess.Popen":
+        executable = args[0] if len(args) > 0 else None
+        cmd = args[1] if len(args) > 1 else None
+        if executable:
+            try:
+                return os.fsdecode(os.fspath(executable))
+            except TypeError:
+                return None
+        if isinstance(cmd, (list, tuple)) and cmd:
+            try:
+                return os.fsdecode(os.fspath(cmd[0]))
+            except TypeError:
+                return None
+        if isinstance(cmd, (str, bytes)):
+            text = os.fsdecode(cmd).lstrip()
+            if not text:
+                return None
+            if text[0] == '"':
+                end = text.find('"', 1)
+                return text[1:end] if end > 1 else text[1:]
+            return text.split(None, 1)[0]
+        return None
+    if event == "os.system":
+        cmd = args[0] if args else ""
+        return f"os.system:{os.fsdecode(cmd)}"
+    if event == "os.spawn":
+        target = args[1] if len(args) > 1 else None
+        if target:
+            try:
+                return os.fsdecode(os.fspath(target))
+            except TypeError:
+                return None
+    if event == "os.startfile":
+        target = args[0] if args else None
+        if target:
+            try:
+                return os.fsdecode(os.fspath(target))
+            except TypeError:
+                return None
+    return None
 
+
+def _audit_spawns(traces):
     def audit_spawn(event, args):
-        if event != "subprocess.Popen":
+        if event not in ("subprocess.Popen", "os.system", "os.spawn", "os.startfile"):
             return
-        executable = args[0] if args else None
-        if not executable:
-            return
-        try:
-            exe = os.fsdecode(os.fspath(executable))
-        except TypeError:
-            return
+        exe = _spawn_executable(event, args)
         if not exe:
             return
-        key = os.path.normcase(exe)
-        if key not in seen:
-            seen.add(key)
-            with (traces / f"{os.getpid()}.spawns").open("a", encoding="utf-8") as f:
-                f.write(exe + "\n")
+        with (traces / f"{os.getpid()}.spawns").open("a", encoding="utf-8") as f:
+            f.write(exe + "\n")
 
     sys.addaudithook(audit_spawn)
 
