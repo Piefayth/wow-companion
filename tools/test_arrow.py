@@ -176,9 +176,10 @@ def load_guide(lua):
             Map = function() return { w=1000,h=1000 } end,
             Sources = {},
             Book = { Facts=function() return {} end, Apart=function() return {} end, RecordKinds=function() return {} end },
-            Game = { UnitNpc=function() return 3331 end, MapOrigin=function(map)
+            Game = { UnitNpc=function() return 3331 end, PlayerMap=function() end, MapOrigin=function(map)
                 return 1,Maps[map].north0,Maps[map].west0
             end },
+            Claims = { Npc=function() end, Object=function() end },
             LoadLog={}, BookIndex={install=function() end, subscribe=function() end}, Fused={Header=function() end},
             Facts=function() return facts end,
             BookFormat = { player=function()

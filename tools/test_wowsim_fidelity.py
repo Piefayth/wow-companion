@@ -408,7 +408,7 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
         w0 = int(lua.eval("WORK_INSTRUCTIONS()"))
         with (
             patch.object(blizzard_data, "extract_enums_and_constants", side_effect=AssertionError("cold enum extract")),
-            patch.object(blizzard_data, "_compile_to_bc_str", side_effect=AssertionError("cold enum compile")),
+            patch.object(luagame, "bytecode", side_effect=AssertionError("cold enum compile")),
             patch.object(blizzard_data, "extract_global_strings_from_casc", side_effect=AssertionError("cold CASC extract")),
         ):
             install_enums_and_constants(lua)
@@ -448,6 +448,7 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
 
     def test_blizzard_shared_core_boots_real_lua(self) -> None:
         from unittest.mock import patch
+        import luagame
         from wowsim import blizzard_data, blizzard_shared
         from wowsim.client import spawn_base_vm
 
@@ -456,7 +457,7 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
         spawn_base_vm()
         self.assertIsNotNone(blizzard_shared._PRE_SHARED_BC)
         with (
-            patch.object(blizzard_shared, "_compile_to_bc_str", side_effect=AssertionError("cold shared compile")),
+            patch.object(luagame, "bytecode", side_effect=AssertionError("cold shared compile")),
             patch.object(blizzard_data, "extract_enums_and_constants", side_effect=AssertionError("cold enum extract")),
             patch.object(blizzard_data, "extract_global_strings_from_casc", side_effect=AssertionError("cold CASC extract")),
         ):

@@ -631,9 +631,11 @@ local function onlyLive(self,row,...)
 end
 WC.Jobs.Refresh,t.Place,t.Markdown=forbidden,onlyLive,forbidden
 COMBAT=true
+detailsCombat(true)
 draft(10,2,"combat")
 assert(live.body.fs:GetText()=="combat")
 COMBAT=false
+detailsCombat(false)
 local body="# Heading\n\n- **Bold** and `code` |T\n"..("A longer paragraph here.\n\n"):rep(80)
 draft(10,3,body)
 WC.Send("STREAM_VIEW",{kind=2,slot="",lead=0,attempt=0,revision=1,spec={title="First"}})
@@ -749,9 +751,11 @@ WC.Send("STREAM_VIEW",{kind=2,slot="",lead=0,attempt=0,revision=3,spec={title="T
 local held=t.live
 offset=t.scroll:GetVerticalScrollRange()-4
 COMBAT=true
+detailsCombat(true)
 deliver(final(11,8))
 assert(#WowCompanionAgentDB.log==8 and t.live==held)
 COMBAT=false
+detailsCombat(false)
 AFTER()
 assert(not t.live and held.head.released and #WowCompanionAgentDB.log==8)
 assert(t.edit and t.ink.clips and not held.head.cancel)
