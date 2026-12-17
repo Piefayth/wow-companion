@@ -177,7 +177,11 @@ pub fn build_panel_payload(st: &StatusSnapshot) -> Value {
             .take(6)
             .map(|it| {
                 let t = &it.task;
-                let tag = if it.runnable { "next" } else { t.status.as_str() };
+                let tag = if t.status == "queued" && it.held_by.is_none() {
+                    "ready"
+                } else {
+                    it.held_by.as_deref().unwrap_or(t.status.as_str())
+                };
                 json!({"id": t.id, "cells": [t.id, t.priority, clip(&t.title, 55), tag]})
             })
             .collect();

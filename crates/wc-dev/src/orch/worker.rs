@@ -115,7 +115,7 @@ pub fn run_task(
         t.status = "in_progress".into();
         t.branch = Some(branch.clone());
     })?;
-    set_slot(store, slot_name, task_id, &branch, "PREPARE", &worker_kind, None, 0, 0, 0, "Preparing worktree slot")?;
+    slot_claim(store, slot_name, task_id, &branch, &worker_kind, "Preparing worktree slot")?;
 
     let mut m = MetricsAccum::new();
     let t_prep = Instant::now();
@@ -145,7 +145,7 @@ pub fn run_task(
     // Phase 1: IMPLEMENT
     let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, wc_dev_exe, &prior_commits);
     store.append_feed(task_id, "phase", format!("IMPLEMENT ({worker_kind})"))?;
-    set_slot(store, slot_name, task_id, &branch, "IMPLEMENT", &worker_kind, None, 0, 0, 0, "Launching worker")?;
+    slot_phase(store, slot_name, "IMPLEMENT", &worker_kind, 0, "Launching worker")?;
 
     let mut total_turns: u32 = 0;
     let mut total_tokens: u64 = 0;
@@ -155,12 +155,9 @@ pub fn run_task(
         store,
         slot_name,
         task_id,
-        &branch,
-        "IMPLEMENT",
         &worker_kind,
         &slot_dir,
         &impl_prompt,
-        0,
         0,
         0,
         None,
@@ -198,16 +195,11 @@ pub fn run_task(
             return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
         }
         store.update_task(task_id, |t| t.status = "verifying".into())?;
-        set_slot(
+        slot_phase(
             store,
             slot_name,
-            task_id,
-            &branch,
             "VERIFY",
             &worker_kind,
-            None,
-            total_turns,
-            total_tokens,
             ci_round,
             "Running wc-dev lint + verify --changed",
         )?;
@@ -216,11 +208,6 @@ pub fn run_task(
             store,
             slot_name,
             task_id,
-            &branch,
-            &worker_kind,
-            total_turns,
-            total_tokens,
-            ci_round,
             &slot_dir,
             wc_dev_exe,
             &policy.base_branch,
@@ -269,16 +256,11 @@ pub fn run_task(
                     "phase",
                     format!("FIX round {ci_round}/{} ({worker_kind})", policy.max_ci_rounds),
                 )?;
-                set_slot(
+                slot_phase(
                     store,
                     slot_name,
-                    task_id,
-                    &branch,
                     &format!("FIX-{ci_round}"),
                     &worker_kind,
-                    None,
-                    total_turns,
-                    total_tokens,
                     ci_round,
                     "Spawning fresh fix worker",
                 )?;
@@ -287,14 +269,11 @@ pub fn run_task(
                     store,
                     slot_name,
                     task_id,
-                    &branch,
-                    &format!("FIX-{ci_round}"),
                     &worker_kind,
                     &slot_dir,
                     &fix_prompt,
                     total_turns,
                     total_tokens,
-                    ci_round,
                     None,
                 )?;
                 m.fix_s += t_fix.elapsed().as_secs();
@@ -329,16 +308,11 @@ pub fn run_task(
     if task.reviewer.as_deref() == Some("opus-diff-only") {
         store.update_task(task_id, |t| t.status = "reviewing".into())?;
         store.append_feed(task_id, "phase", "REVIEW (opus diff-only)")?;
-        set_slot(
+        slot_phase(
             store,
             slot_name,
-            task_id,
-            &branch,
             "REVIEW",
             "opus",
-            None,
-            total_turns,
-            total_tokens,
             ci_round,
             "Single-pass Opus diff review",
         )?;
@@ -350,14 +324,11 @@ pub fn run_task(
             store,
             slot_name,
             task_id,
-            &branch,
-            "REVIEW",
             "claude",
             &slot_dir,
             &review_prompt,
             total_turns,
             total_tokens,
-            ci_round,
             Some("opus"),
         )?;
         m.review_s += t_rev.elapsed().as_secs();
@@ -381,19 +352,24 @@ pub fn run_task(
                 let items = verdict.must_fix.join("\n- ");
                 store.append_feed(task_id, "warn", format!("Review requested must_fix:\n- {items}"))?;
                 let fix_prompt = build_fix_prompt(&task, &spec_text, "", &format!("Reviewer must-fix items (strictly in spec):\n- {items}"), wc_dev_exe);
+                slot_phase(
+                    store,
+                    slot_name,
+                    "REVIEW-FIX",
+                    &worker_kind,
+                    ci_round,
+                    "Fixing review must-fix items",
+                )?;
                 let t_rfix = Instant::now();
                 let fix_out = invoke_worker(
                     store,
                     slot_name,
                     task_id,
-                    &branch,
-                    "REVIEW-FIX",
                     &worker_kind,
                     &slot_dir,
                     &fix_prompt,
                     total_turns,
                     total_tokens,
-                    ci_round,
                     None,
                 )?;
                 m.fix_s += t_rfix.elapsed().as_secs();
@@ -404,16 +380,19 @@ pub fn run_task(
                     m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
                     return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
                 }
+                slot_phase(
+                    store,
+                    slot_name,
+                    "VERIFY",
+                    &worker_kind,
+                    ci_round,
+                    "Re-running verify after review fixes",
+                )?;
                 let t_ver2 = Instant::now();
                 let ver2 = verify_slot(
                     store,
                     slot_name,
                     task_id,
-                    &branch,
-                    &worker_kind,
-                    total_turns,
-                    total_tokens,
-                    ci_round,
                     &slot_dir,
                     wc_dev_exe,
                     &policy.base_branch,
@@ -657,14 +636,11 @@ fn invoke_worker(
     store: &Store,
     slot_name: &str,
     task_id: &str,
-    branch: &str,
-    phase: &str,
     worker: &str,
     slot_dir: &Path,
     prompt: &str,
     base_turns: u32,
     base_tokens: u64,
-    ci_round: u32,
     model_override: Option<&str>,
 ) -> Result<WorkerOutcome> {
     let last_msg_path = store.root.join("feeds").join(format!("{task_id}.last.txt"));
@@ -680,19 +656,7 @@ fn invoke_worker(
         .with_context(|| format!("spawning {worker} worker in {}", slot_dir.display()))?;
     let pid = child.id();
     let mut last_line = "Worker started".to_string();
-    set_slot(
-        store,
-        slot_name,
-        task_id,
-        branch,
-        phase,
-        worker,
-        Some(pid),
-        base_turns,
-        base_tokens,
-        ci_round,
-        &last_line,
-    )?;
+    slot_pid(store, slot_name, pid, &last_line)?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(prompt.as_bytes());
@@ -773,33 +737,21 @@ fn invoke_worker(
                 last_line = feed_msg;
                 last_reported_turns = cur_turns;
                 last_reported_tokens = cur_tokens;
-                let _ = set_slot(
+                let _ = slot_progress(
                     store,
                     slot_name,
-                    task_id,
-                    branch,
-                    phase,
-                    worker,
-                    Some(pid),
                     base_turns + cur_turns,
                     base_tokens + cur_tokens,
-                    ci_round,
                     &last_line,
                 );
             } else if usage_changed {
                 last_reported_turns = cur_turns;
                 last_reported_tokens = cur_tokens;
-                let _ = set_slot(
+                let _ = slot_progress(
                     store,
                     slot_name,
-                    task_id,
-                    branch,
-                    phase,
-                    worker,
-                    Some(pid),
                     base_turns + cur_turns,
                     base_tokens + cur_tokens,
-                    ci_round,
                     &last_line,
                 );
             }
@@ -1190,16 +1142,10 @@ fn civil_from_days(days: u64) -> (i64, u64, u64) {
     (y, m, d)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn verify_slot(
     store: &Store,
     slot_name: &str,
     task_id: &str,
-    branch: &str,
-    worker: &str,
-    turns: u32,
-    tokens: u64,
-    ci_round: u32,
     slot_dir: &Path,
     wc_dev_exe: &Path,
     base_branch: &str,
@@ -1217,7 +1163,7 @@ pub fn verify_slot(
     }
 
     store.append_feed(task_id, "check", "Running wc-dev lint...")?;
-    if let Err(err) = run_check(store, slot_name, task_id, branch, worker, turns, tokens, ci_round, wc_dev_exe, &["lint"], slot_dir)? {
+    if let Err(err) = run_check(store, slot_name, task_id, wc_dev_exe, &["lint"], slot_dir)? {
         return Ok(Err(format!("wc-dev lint failed:\n{err}")));
     }
     if store.is_cancelled(task_id) {
@@ -1225,7 +1171,7 @@ pub fn verify_slot(
     }
 
     store.append_feed(task_id, "check", "Running wc-dev verify --changed...")?;
-    match run_check(store, slot_name, task_id, branch, worker, turns, tokens, ci_round, wc_dev_exe, &["verify", "--changed"], slot_dir)? {
+    match run_check(store, slot_name, task_id, wc_dev_exe, &["verify", "--changed"], slot_dir)? {
         Ok(stdout) => {
             for s in metrics::extract_uncached_suites(&stdout) {
                 if !uncached_out.iter().any(|x| x == &s) {
@@ -1254,11 +1200,6 @@ pub fn verify_slot(
             store,
             slot_name,
             task_id,
-            branch,
-            worker,
-            turns,
-            tokens,
-            ci_round,
             wc_dev_exe,
             &["cargo", "test", "--bin", "wow-companion", "data::tests"],
             slot_dir,
@@ -1270,16 +1211,10 @@ pub fn verify_slot(
     Ok(Ok(()))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_check(
     store: &Store,
     slot_name: &str,
     task_id: &str,
-    branch: &str,
-    worker: &str,
-    turns: u32,
-    tokens: u64,
-    ci_round: u32,
     exe: &Path,
     args: &[&str],
     cwd: &Path,
@@ -1293,19 +1228,7 @@ fn run_check(
         .spawn()
         .with_context(|| format!("spawning {} {}", exe.display(), args.join(" ")))?;
     let pid = child.id();
-    let _ = set_slot(
-        store,
-        slot_name,
-        task_id,
-        branch,
-        "VERIFY",
-        worker,
-        Some(pid),
-        turns,
-        tokens,
-        ci_round,
-        &format!("Running {}", args.join(" ")),
-    );
+    let _ = slot_pid(store, slot_name, pid, &format!("Running {}", args.join(" ")));
 
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
@@ -1337,19 +1260,7 @@ fn run_check(
             let kind = if trimmed.starts_with("FAIL ") { "error" } else { "check" };
             let short = truncate(trimmed, 120);
             let _ = store.append_feed(task_id, kind, &short);
-            let _ = set_slot(
-                store,
-                slot_name,
-                task_id,
-                branch,
-                "VERIFY",
-                worker,
-                Some(pid),
-                turns,
-                tokens,
-                ci_round,
-                &short,
-            );
+            let _ = slot_activity(store, slot_name, &short);
         }
     }
 
@@ -1438,45 +1349,100 @@ fn block_task(
     Ok(format!("blocked:{task_id}"))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn set_slot(
+/// Claim a slot for a task at `PREPARE`, initializing all fields once.
+fn slot_claim(
     store: &Store,
     slot_name: &str,
     task_id: &str,
     branch: &str,
-    phase: &str,
     worker: &str,
-    pid: Option<u32>,
-    turns: u32,
-    tokens: u64,
-    ci_round: u32,
     last_line: &str,
 ) -> Result<()> {
     let now = now_unix();
     store.mutate_runtime(|rt| {
-        let started_at = rt
-            .slots
-            .get(slot_name)
-            .filter(|s| s.task_id.as_deref() == Some(task_id))
-            .map(|s| s.started_at)
-            .unwrap_or(now);
         rt.slots.insert(
             slot_name.to_string(),
             SlotState {
                 slot: slot_name.to_string(),
                 task_id: Some(task_id.to_string()),
                 branch: Some(branch.to_string()),
-                phase: phase.to_string(),
+                phase: "PREPARE".into(),
                 worker: Some(worker.to_string()),
-                pid,
-                started_at,
+                pid: None,
+                started_at: now,
                 last_activity: now,
-                turns,
-                tokens,
-                ci_round,
+                turns: 0,
+                tokens: 0,
+                ci_round: 0,
                 last_line: truncate(last_line, 140),
             },
         );
+    })
+}
+
+/// Transition a claimed slot to a new pipeline phase without touching `task_id`, `branch`,
+/// `started_at`, `turns`, or `tokens`.
+fn slot_phase(
+    store: &Store,
+    slot_name: &str,
+    phase: &str,
+    worker: &str,
+    ci_round: u32,
+    last_line: &str,
+) -> Result<()> {
+    let now = now_unix();
+    store.mutate_runtime(|rt| {
+        if let Some(s) = rt.slots.get_mut(slot_name) {
+            s.phase = phase.to_string();
+            s.worker = Some(worker.to_string());
+            s.pid = None;
+            s.ci_round = ci_round;
+            s.last_activity = now;
+            s.last_line = truncate(last_line, 140);
+        }
+    })
+}
+
+/// Record the live child PID spawned for the current phase without overwriting `phase`,
+/// `ci_round`, `turns`, or `tokens`.
+fn slot_pid(store: &Store, slot_name: &str, pid: u32, last_line: &str) -> Result<()> {
+    let now = now_unix();
+    store.mutate_runtime(|rt| {
+        if let Some(s) = rt.slots.get_mut(slot_name) {
+            s.pid = Some(pid);
+            s.last_activity = now;
+            s.last_line = truncate(last_line, 140);
+        }
+    })
+}
+
+/// Update live turn/token progress and feed line without overwriting `phase`, `pid`, or `ci_round`.
+fn slot_progress(
+    store: &Store,
+    slot_name: &str,
+    turns: u32,
+    tokens: u64,
+    last_line: &str,
+) -> Result<()> {
+    let now = now_unix();
+    store.mutate_runtime(|rt| {
+        if let Some(s) = rt.slots.get_mut(slot_name) {
+            s.turns = turns;
+            s.tokens = tokens;
+            s.last_activity = now;
+            s.last_line = truncate(last_line, 140);
+        }
+    })
+}
+
+/// Bump `last_activity` and `last_line` during non-LLM checks without touching any other field.
+fn slot_activity(store: &Store, slot_name: &str, last_line: &str) -> Result<()> {
+    let now = now_unix();
+    store.mutate_runtime(|rt| {
+        if let Some(s) = rt.slots.get_mut(slot_name) {
+            s.last_activity = now;
+            s.last_line = truncate(last_line, 140);
+        }
     })
 }
 

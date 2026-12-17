@@ -227,7 +227,6 @@ pub struct SlotSnapshot {
 pub struct TaskSnapshot {
     pub task: Task,
     pub column: String,
-    pub runnable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_by: Option<String>,
     pub has_spec: bool,
@@ -519,10 +518,6 @@ impl Store {
         let now = now_unix();
 
         let p0_lock_active = p0_lock_active(&queue);
-        let runnable_ids: BTreeSet<String> = runnable_tasks(&queue, &runtime)
-            .into_iter()
-            .map(|t| t.id.clone())
-            .collect();
         let next_runnable = next_runnable(&queue, &runtime).map(|t| t.id.clone());
 
         let slots: Vec<SlotSnapshot> = runtime
@@ -562,14 +557,12 @@ impl Store {
             .iter()
             .map(|t| {
                 let column = kanban_column(&t.status).to_string();
-                let runnable = runnable_ids.contains(&t.id);
                 let held_by = held_reason(&queue, &runtime, t);
                 let has_spec = self.spec_path(&t.id).exists();
                 let feed = self.read_feed(&t.id, feed_tail);
                 TaskSnapshot {
                     task: t.clone(),
                     column,
-                    runnable,
                     held_by,
                     has_spec,
                     feed,

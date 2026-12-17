@@ -533,7 +533,7 @@ fn print_status(s: &state::StatusSnapshot) {
         println!("\n{} ({}):", label, items.len());
         for item in items {
             let t = &item.task;
-            let mark = if item.runnable { "*" } else { " " };
+            let mark = if t.status == "queued" && item.held_by.is_none() { "*" } else { " " };
             println!(
                 " {mark} [{:<6}] {:<24} {:<18} {}",
                 t.priority, t.id, t.status, t.title

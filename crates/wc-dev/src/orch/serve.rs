@@ -388,28 +388,20 @@ fn serve_sse(stream: &mut TcpStream, ctx: &ServerCtx) -> Result<()> {
     )?;
     stream.flush()?;
 
+    // Fixture mode is a static snapshot: emit one state event and close so headless browsers settle immediately.
+    if let Some(fix) = &ctx.fixture {
+        let bytes = std::fs::read(fix).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes).replace(['\r', '\n'], " ");
+        let payload = format!("retry: 60000\ndata: {text}\n\n");
+        let _ = stream.write_all(payload.as_bytes());
+        let _ = stream.flush();
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        return Ok(());
+    }
+
     let mut last_fp: u64 = 0;
     let mut ticks: u32 = 0;
     loop {
-        if let Some(fix) = &ctx.fixture {
-            let bytes = std::fs::read(fix).unwrap_or_default();
-            let fp = u64::from_le_bytes(blake3::hash(&bytes).as_bytes()[..8].try_into().unwrap());
-            if fp != last_fp || ticks == 0 {
-                last_fp = fp;
-                let text = String::from_utf8_lossy(&bytes).replace(['\r', '\n'], " ");
-                let payload = format!("data: {text}\n\n");
-                if stream.write_all(payload.as_bytes()).is_err() || stream.flush().is_err() {
-                    break;
-                }
-            } else if ticks.is_multiple_of(20) {
-                if stream.write_all(b": keepalive\n\n").is_err() || stream.flush().is_err() {
-                    break;
-                }
-            }
-            ticks = ticks.wrapping_add(1);
-            thread::sleep(Duration::from_millis(500));
-            continue;
-        }
         let store = ctx.store()?;
         let fp = store.fingerprint();
         let has_active = store
@@ -670,6 +662,11 @@ mod tests {
         let card = http_get(Arc::clone(&ctx), "GET /api/card/t1 HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assert!(card.starts_with("HTTP/1.1 200 OK"), "{card}");
         assert!(card.contains("\"title\":\"Demo\""));
+
+        let sse = http_get(Arc::clone(&ctx), "GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(sse.starts_with("HTTP/1.1 200 OK"), "{sse}");
+        assert!(sse.contains("retry: 60000\ndata: "));
+        assert!(sse.contains("\"held_by\":\"paused\""));
 
         let _ = fs::remove_dir_all(&base);
         Ok(())
