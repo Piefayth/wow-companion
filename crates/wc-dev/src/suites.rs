@@ -9,7 +9,7 @@ use std::path::Path;
 const AREAS: &[(&str, &str, &str)] = &[
     (
         "common",
-        "agent_ergonomics api_surface game_data guard inputs load_all luagame repository_paths requirements",
+        "agent_ergonomics api_surface game_data guard inputs load_all luagame plants repository_paths requirements",
         "",
     ),
     (

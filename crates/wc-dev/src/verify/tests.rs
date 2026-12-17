@@ -75,12 +75,12 @@ fn prove_restore_selection_follows_impact() -> Result<()> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 152);
+    assert_eq!(files.len(), 153);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
         set(
-            "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_repository_paths.py test_requirements.py"
+            "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_plants.py test_repository_paths.py test_requirements.py"
         )
     );
     assert!(set("test_arrow.py test_plan.py").is_subset(&registry["nav"]));

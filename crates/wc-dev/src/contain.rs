@@ -9,7 +9,6 @@ use wow_companion_settings::{Engine, Settings};
 use std::{
     collections::BTreeMap,
     ffi::{OsString, c_void},
-    fs,
     mem::size_of,
     os::windows::{
         io::{AsRawHandle, RawHandle},
@@ -233,7 +232,7 @@ pub fn test_cargo(args: &[String], env: Option<&BTreeMap<String, String>>) -> Re
 fn default_cache_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
-        if let Some(common) = git_common_checkout(&cwd) {
+        if let Some(common) = cwd.ancestors().find(|dir| dir.join(".git").exists()).and_then(crate::source::checkout_of) {
             candidates.push(common);
         }
         candidates.push(cwd);
@@ -319,28 +318,6 @@ fn non_system_cache_dir(candidates: &[PathBuf], system_drive: &str) -> Option<Pa
     None
 }
 
-fn git_common_checkout(start: &Path) -> Option<PathBuf> {
-    let root = start.ancestors().find(|dir| dir.join(".git").exists())?;
-    let dot_git = root.join(".git");
-    if !dot_git.is_file() {
-        return Some(root.to_path_buf());
-    }
-    let pointer = fs::read_to_string(&dot_git).ok()?;
-    let gitdir = PathBuf::from(pointer.trim().strip_prefix("gitdir:")?.trim());
-    let gitdir = if gitdir.is_absolute() {
-        gitdir
-    } else {
-        root.join(gitdir)
-    };
-    let common = gitdir.join("commondir");
-    let git = if common.is_file() {
-        gitdir.join(fs::read_to_string(common).ok()?.trim())
-    } else {
-        gitdir
-    };
-    Some(std::path::absolute(git).ok()?.parent()?.to_path_buf())
-}
-
 pub fn run(cmd: &mut Command, timeout: u32) -> Result<Stats> {
     measure(cmd, job::EACH, Some(job::TOTAL), timeout)
 }
@@ -410,6 +387,7 @@ fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: u32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::collections::HashMap;
 
     #[test]

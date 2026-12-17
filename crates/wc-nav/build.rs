@@ -15,6 +15,9 @@ fn main() {
     entries.sort();
     cpp_files.extend(entries);
 
+    // The folders too: their listing is an input, so a file added to either rebuilds.
+    println!("cargo:rerun-if-changed={}", recast_src.display());
+    println!("cargo:rerun-if-changed={}", recast_inc.display());
     for f in &cpp_files {
         println!("cargo:rerun-if-changed={}", f.display());
     }

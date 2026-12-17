@@ -50,7 +50,8 @@ SETTINGS = os.path.join(HOME, "settings.toml")
 
 def _checkout(root):
     """The repository's main checkout: root itself, or, for a git worktree (an agent's, whose .git is
-    a file naming its git folder), the checkout it was made from."""
+    a file naming its git folder), the checkout it was made from; for a repository borrowing
+    another's objects (wc-dev plant's overlay: objects/info/alternates), that one's checkout."""
     dotgit = os.path.join(root, ".git")
     if not os.path.isfile(dotgit):
         return root
@@ -59,8 +60,11 @@ def _checkout(root):
         return root
     gitdir = os.path.normpath(os.path.join(root, text[len("gitdir:"):].strip()))
     common = os.path.join(gitdir, "commondir")
+    alternates = os.path.join(gitdir, "objects", "info", "alternates")
     if os.path.isfile(common):
         gitdir = os.path.normpath(os.path.join(gitdir, open(common, encoding="utf-8").read().strip()))
+    elif os.path.isfile(alternates):
+        gitdir = os.path.dirname(os.path.normpath(open(alternates, encoding="utf-8").readline().strip()))
     return os.path.dirname(gitdir)
 
 

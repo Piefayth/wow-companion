@@ -1,20 +1,28 @@
-//! `wc-dev plant <patch>... -- <test>`: prove a test catches faults. The test first runs on an
-//! overlay of this checkout without any fault (a test that already fails proves nothing), then
-//! once with each patch applied, in the same overlay. The checkout's source (every file Git
-//! tracks or would track) is hashed before and after: the checkout is never written.
+//! `wc-dev plant <patch>... -- <test>`: prove a test catches faults. Every patch must apply;
+//! the test then runs on an overlay of this checkout without any fault (a test that already
+//! fails proves nothing), and once with each patch applied, each run on clean source.
 //!
 //! A patch is `git diff` output. Lines before its first `diff --git` are notes, which `git
 //! apply` skips; each note line `Expect: <text>` is text the failing test must print, so a
 //! patch counts as caught only when the test fails for the reason it names.
 //!
-//! `target/plant/source` holds copies of the checkout's source and of its current Cargo
-//! artifacts that no patch touches. The overlay for a set of patches, `target/plant/<hash of
-//! the patches>`, hard-links those copies, holds every patched path as its own copy, and has
-//! its own Git directory (`<hash>.git`: the checkout's HEAD and index, the repository's
-//! objects). Nothing under `target/plant` links into the checkout, so no write of a test can
-//! reach it, and no folder link exists there for a recursive delete to follow. Each run
-//! rebuilds the overlay's source and keeps what Git ignores in it (its builds, caches and
-//! bytecode), so the next plant of the same patches reuses its Rust build.
+//! The source is a Git snapshot taken at the start: the checkout's index with its working files
+//! added (a temporary index; tracked and untracked files Git does not ignore), so another
+//! process editing the checkout meanwhile changes nothing the plant runs on.
+//! `target/plant/source` holds that snapshot's files (written by `git checkout-index`) and copies
+//! of the checkout's current Cargo artifacts no patch touches. The overlay for a set of patches,
+//! `target/plant/<hash of the patches>`, hard-links those files and holds every patched path as
+//! its own copy. Nothing under `target/plant` links into the checkout, and no folder link exists
+//! there for a recursive delete to follow. Before every run the source is made clean again: a
+//! source file a test wrote (its length or time changed) is written again from its blob, an
+//! overlay path that is no longer the source's file is linked again, and a file a test made
+//! that Git would track is removed. What Git ignores in the overlay (its builds, caches and
+//! bytecode) is kept, so the next plant of the same patches reuses its Rust build.
+//!
+//! The overlay is its own repository (`<hash>.git`): the checkout's HEAD, index and config
+//! over a copy of the repository's refs, borrowing its objects (`objects/info/alternates`,
+//! which the tools follow to the main checkout, as a worktree's `commondir`). A commit, ref,
+//! config or worktree made in the overlay stays there.
 //!
 //! Every write of a patched path (the clean copy, a patch, its undoing) stamps the files with a
 //! time past the previous write's by a second or more: Cargo rebuilds what changed since its
@@ -22,21 +30,28 @@
 //! taken for a different text.
 //!
 //! An artifact is reused when its dep-info (the `.d` file Cargo writes beside it) names no
-//! patched file, no listed input is newer than it, and no patch changes Cargo configuration
-//! (which dep-info never lists). A reused artifact's folder's DLLs come with it, as the loader
-//! finds them there. The Python harnesses take reused artifacts through the variables in
-//! `suites::PREBUILT` instead of running Cargo; everything else the test builds, it builds in
-//! the overlay.
+//! patched file and no input newer than it, no patch changes Cargo configuration (which
+//! dep-info never lists), no patched path is under what its profile's build scripts watch
+//! (`rerun-if-changed`), and every variable its profile's crates read at compile time
+//! (`env!`/`option_env!`, rustc's `env-dep`) has the value it has here. In the root workspace only
+//! the tests profile's artifacts are reused (contain.rs): its others are built for running,
+//! the player's companion among them. A reused artifact's folder's DLLs come with it, as the
+//! loader finds them there. The test takes reused artifacts through the variables in
+//! `suites::PREBUILT`; everything else the test builds, it builds in the overlay.
+//!
+//! The checkout's snapshot and the repository's refs, config and worktree list are compared
+//! after the run. A change there is reported, never taken for the plant's: the plant writes
+//! neither, and another process may have.
 use crate::{contain, source, suites};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{ErrorKind, Read, Write},
-    os::windows::fs::OpenOptionsExt,
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -64,21 +79,29 @@ const CARGO_CONFIG: [&str; 5] = ["Cargo.toml", "Cargo.lock", "rust-toolchain", "
 /// A patch's note line naming text the test must print when it fails.
 const EXPECT: &str = "Expect: ";
 
-type Hashes = BTreeMap<String, blake3::Hash>;
-
-/// What the mirror holds for one path: the content it copied and the copy's own state, so a
-/// write through an overlay's link (which changes the copy's length or time) is seen.
-#[derive(serde::Serialize, serde::Deserialize, PartialEq)]
+/// What the source folder holds for one path: where it came from (a blob, or a checkout
+/// artifact's length and time) and the copy's own length and time, so a write through an
+/// overlay's link is seen.
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 struct Copy {
-    hash: String,
+    from: String,
     len: u64,
     modified: SystemTime,
 }
 
 struct Fault {
     patch: PathBuf,
+    name: String,
     expect: Vec<String>,
     paths: BTreeSet<String>,
+}
+
+/// The checkout's source as Git sees it at one moment: a tree, the temporary index that
+/// holds it, and each path's blob.
+struct Snapshot {
+    tree: String,
+    index: PathBuf,
+    blobs: BTreeMap<String, String>,
 }
 
 /// Times for successive writes of patched paths, each a second or more past the last.
@@ -94,6 +117,18 @@ impl Stamp {
         }
         Ok(())
     }
+}
+
+/// The overlay and what it is made from.
+struct Overlay {
+    root: PathBuf,
+    tree: PathBuf,
+    mirror: PathBuf,
+    manifest: PathBuf,
+    placed: PathBuf,
+    snapshot: Snapshot,
+    artifacts: BTreeSet<String>,
+    patched: BTreeSet<String>,
 }
 
 pub fn run(plant: Plant) -> Result<bool> {
@@ -118,7 +153,8 @@ pub fn run(plant: Plant) -> Result<bool> {
             .take_while(|l| !l.starts_with("diff --git"))
             .filter_map(|l| l.strip_prefix(EXPECT).map(String::from))
             .collect();
-        faults.push(Fault { paths: patched(&patch)?, patch, expect });
+        let name = patch.file_stem().unwrap().to_string_lossy().into_owned();
+        faults.push(Fault { paths: patched(&patch)?, patch, name, expect });
     }
     let key = &all.finalize().to_hex()[..16];
     let base = root.join("target").join("plant");
@@ -130,82 +166,249 @@ pub fn run(plant: Plant) -> Result<bool> {
         .open(base.join("lock"))
         .context("another plant runs in this checkout")?;
 
-    let before = hashes(&root)?;
-    let patched: BTreeSet<String> = faults.iter().flat_map(|f| f.paths.iter().cloned()).collect();
-    let (artifacts, refused) = artifacts(&root, &patched)?;
-    for line in &refused {
-        println!("plant: built in the overlay, not reused: {line}");
+    let start = Instant::now();
+    let own = PathBuf::from(source::git_at(&root, &["rev-parse", "--absolute-git-dir"])?.trim());
+    let before = snapshot(&root, &base.join("before.index"), &own.join("index"))?;
+    let refs = repository(&root)?;
+    let outcome = planted(&plant, &faults, &root, &base, key, before);
+    // The checkout and the repository are compared whatever happened in between.
+    let after = snapshot(&root, &base.join("after.index"), &base.join("before.index"))?;
+    let changed = source::git_at(&root, &["diff-tree", "-r", "--name-only", &outcome.0, &after.tree])?;
+    if !changed.trim().is_empty() {
+        println!(
+            "plant: the checkout changed during the plant (by another process, or a test that wrote it by its own path; the plant ran on the snapshot taken at the start):\n  {}",
+            changed.trim().replace('\n', "\n  ")
+        );
     }
-    let mut wanted: BTreeMap<String, Option<blake3::Hash>> =
-        before.iter().map(|(p, h)| (p.clone(), Some(*h))).collect();
-    wanted.extend(artifacts.iter().map(|p| (p.clone(), None)));
-    let mirror = base.join("source");
-    sync(&root, &mirror, &base.join("source.json"), &wanted)?;
+    if repository(&root)? != refs {
+        println!("plant: the repository's refs, config or worktrees changed during the plant (the overlay's repository holds its own)");
+    }
+    let (lines, caught) = outcome.1?;
+    for line in &lines {
+        println!("plant: {line}");
+    }
+    println!(
+        "plant: {caught}/{} caught in {:.1} min{}",
+        faults.len(),
+        start.elapsed().as_secs_f64() / 60.,
+        if changed.trim().is_empty() { format!("; checkout unchanged (tree {})", after.tree) } else { String::new() }
+    );
+    Ok(caught == faults.len())
+}
 
-    let tree = base.join(key);
-    let git = base.join(format!("{key}.git"));
-    let placed_list = base.join(format!("{key}.placed"));
-    clear(&tree, &placed_list)?;
-    let placed: BTreeSet<_> = wanted.keys().chain(&patched).cloned().collect();
-    fs::write(&placed_list, placed.iter().cloned().collect::<Vec<_>>().join("\n"))?;
-    let mut stamp = Stamp(SystemTime::UNIX_EPOCH);
-    // Put a path as the checkout has it: absent when only a patch makes it.
-    let clean = |path: &String| -> Result<()> {
-        if let Err(e) = fs::remove_file(tree.join(path)) {
-            ensure!(e.kind() == ErrorKind::NotFound, "{path}: {e}");
+/// Build the overlay and run the test in it: the snapshot's tree, and each patch's verdict or
+/// why there is none.
+fn planted(
+    plant: &Plant,
+    faults: &[Fault],
+    root: &Path,
+    base: &Path,
+    key: &str,
+    snapshot: Snapshot,
+) -> (String, Result<(Vec<String>, usize)>) {
+    let tree = snapshot.tree.clone();
+    let run = || -> Result<(Vec<String>, usize)> {
+        let patched: BTreeSet<String> = faults.iter().flat_map(|f| f.paths.iter().cloned()).collect();
+        let (artifacts, refused) = artifacts(root, &patched)?;
+        for line in &refused {
+            println!("plant: built in the overlay, not reused: {line}");
         }
-        if wanted.contains_key(path) {
-            let to = tree.join(path);
-            fs::create_dir_all(to.parent().unwrap())?;
-            if patched.contains(path) {
-                fs::copy(mirror.join(path), &to)?;
-            } else {
-                fs::hard_link(mirror.join(path), &to).with_context(|| to.display().to_string())?;
+        let overlay = Overlay {
+            root: root.to_owned(),
+            tree: base.join(key),
+            mirror: base.join("source"),
+            manifest: base.join("source.json"),
+            placed: base.join(format!("{key}.placed")),
+            snapshot,
+            artifacts,
+            patched,
+        };
+        overlay.build(&base.join(format!("{key}.git")))?;
+        println!(
+            "plant: {} patches over {} paths, {} artifacts reused, overlay {}",
+            faults.len(),
+            overlay.patched.len(),
+            overlay.artifacts.len(),
+            overlay.tree.display()
+        );
+        overlay.verdicts(plant, faults)
+    };
+    (tree, run())
+}
+
+impl Overlay {
+    fn build(&self, git: &Path) -> Result<()> {
+        fs::create_dir_all(&self.tree)?;
+        gitdir(&self.root, &self.tree, git)?;
+        let mut stale: BTreeSet<String> =
+            fs::read_to_string(&self.placed).unwrap_or_default().lines().map(String::from).collect();
+        stale.retain(|p| !self.wanted(p));
+        stale.par_iter().try_for_each(|path| remove(&self.tree, path))?;
+        let placed: BTreeSet<_> = self.snapshot.blobs.keys().chain(&self.artifacts).chain(&self.patched).cloned().collect();
+        fs::write(&self.placed, placed.into_iter().collect::<Vec<_>>().join("\n"))?;
+        Ok(())
+    }
+
+    /// Clean source for the next run: the source folder as the snapshot, every unpatched path
+    /// its file, every patched path the snapshot's own copy, newly stamped.
+    fn reset(&self, stamp: &mut Stamp) -> Result<()> {
+        self.mirror()?;
+        self.link()?;
+        self.patched.par_iter().try_for_each(|p| self.clean(p))?;
+        stamp.write(self.patched.iter().map(|p| self.tree.join(p)))
+    }
+
+    fn wanted(&self, path: &str) -> bool {
+        self.snapshot.blobs.contains_key(path) || self.artifacts.contains(path)
+    }
+
+    /// Make the source folder hold the snapshot and the reused artifacts, and nothing else.
+    /// Run before every test run too: it writes again a file a test wrote through its link.
+    fn mirror(&self) -> Result<()> {
+        let mut copies: BTreeMap<String, Copy> =
+            fs::read(&self.manifest).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        for gone in copies.keys().filter(|p| !self.wanted(p)).cloned().collect::<Vec<_>>() {
+            remove(&self.mirror, &gone)?;
+            copies.remove(&gone);
+        }
+        let artifact = |path: &str| -> Result<String> {
+            let meta = fs::metadata(self.root.join(path))?;
+            Ok(format!("artifact {} {:?}", meta.len(), meta.modified()?))
+        };
+        let current = |path: &String, from: &str| {
+            copies.get(path).is_some_and(|c| c.from == from && state(&self.mirror.join(path), from).ok().as_ref() == Some(c))
+        };
+        let blobs: Vec<&String> = self.snapshot.blobs.iter().filter(|(p, b)| !current(p, b)).map(|(p, _)| p).collect();
+        if !blobs.is_empty() {
+            let mut prefix = source::slash(&self.mirror);
+            prefix.push('/');
+            let mut names = Vec::new();
+            for path in &blobs {
+                names.extend_from_slice(path.as_bytes());
+                names.push(0);
+            }
+            git_with_index(&self.root, &self.snapshot.index, &["checkout-index", "-f", "-z", "--stdin", &format!("--prefix={prefix}")], Some(&names))?;
+        }
+        let mut fresh = blobs
+            .into_par_iter()
+            .map(|p| Ok((p.clone(), state(&self.mirror.join(p), &self.snapshot.blobs[p])?)))
+            .collect::<Result<Vec<_>>>()?;
+        for path in &self.artifacts {
+            let from = artifact(path)?;
+            if !current(path, &from) {
+                let to = self.mirror.join(path);
+                fs::create_dir_all(to.parent().unwrap())?;
+                let stage = to.with_file_name(format!("{}.plant-copy", to.file_name().unwrap().to_string_lossy()));
+                fs::copy(self.root.join(path), &stage).with_context(|| path.to_owned())?;
+                fs::rename(&stage, &to)?;
+                fresh.push((path.clone(), state(&to, &from)?));
             }
         }
+        copies.extend(fresh);
+        fs::write(&self.manifest, serde_json::to_vec(&copies)?)?;
         Ok(())
-    };
-    placed.par_iter().try_for_each(clean)?;
-    stamp.write(patched.iter().map(|p| tree.join(p)))?;
-    gitdir(&root, &tree, &git)?;
-    println!(
-        "plant: {} patches over {} paths, {} artifacts reused, overlay {}",
-        faults.len(),
-        patched.len(),
-        artifacts.len(),
-        tree.display()
-    );
+    }
 
-    let test = |label: &str| -> Result<(Option<i32>, String, f64)> {
+    /// Every unpatched path of the overlay is the source folder's file; a file a test made
+    /// that Git would track is gone.
+    fn link(&self) -> Result<()> {
+        self.made()?.par_iter().filter(|p| !self.wanted(p)).try_for_each(|p| remove(&self.tree, p))?;
+        self.snapshot
+            .blobs
+            .keys()
+            .chain(&self.artifacts)
+            .filter(|p| !self.patched.contains(*p))
+            .collect::<Vec<_>>()
+            .into_par_iter()
+            .try_for_each(|path| -> Result<()> {
+                let (from, to) = (self.mirror.join(path), self.tree.join(path));
+                if file_id(&to).ok().is_some_and(|id| file_id(&from).ok() == Some(id)) {
+                    return Ok(());
+                }
+                if let Err(e) = fs::remove_file(&to) {
+                    ensure!(e.kind() == ErrorKind::NotFound, "{path}: {e}");
+                }
+                fs::create_dir_all(to.parent().unwrap())?;
+                fs::hard_link(&from, &to).with_context(|| to.display().to_string())
+            })
+    }
+
+    /// Put a patched path as the snapshot has it: the overlay's own copy, or absent when only
+    /// a patch makes it.
+    fn clean(&self, path: &String) -> Result<()> {
+        if !self.wanted(path) {
+            // The file alone, never the folders it leaves: links are made beside it meanwhile.
+            if let Err(e) = fs::remove_file(self.tree.join(path)) {
+                ensure!(e.kind() == ErrorKind::NotFound, "{path}: {e}");
+            }
+            return Ok(());
+        }
+        let to = self.tree.join(path);
+        if let Err(e) = fs::remove_file(&to) {
+            ensure!(e.kind() == ErrorKind::NotFound, "{path}: {e}");
+        }
+        fs::create_dir_all(to.parent().unwrap())?;
+        fs::copy(self.mirror.join(path), &to)?;
+        Ok(())
+    }
+
+    /// Files a test made in the overlay that Git would track.
+    fn made(&self) -> Result<Vec<String>> {
+        let out = source::git_bytes_at(&self.tree, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+        Ok(out.split(|b| *b == 0).filter(|n| !n.is_empty()).map(|n| String::from_utf8_lossy(n).into_owned()).collect())
+    }
+
+    fn test(&self, plant: &Plant, label: &str) -> Result<(Option<i32>, String, f64)> {
         println!("plant: {label}");
         let start = Instant::now();
         let mut cmd = Command::new(&plant.test[0]);
-        cmd.args(&plant.test[1..]).current_dir(&tree);
+        cmd.args(&plant.test[1..]).current_dir(&self.tree);
         for prebuilt in suites::PREBUILT {
-            if artifacts.contains(prebuilt.path) {
-                cmd.env(prebuilt.var, tree.join(prebuilt.path));
+            if self.artifacts.contains(prebuilt.path) {
+                cmd.env(prebuilt.var, self.tree.join(prebuilt.path));
             }
         }
         let (code, output) = teed(cmd, plant.timeout)?;
         Ok((code, output, start.elapsed().as_secs_f64()))
-    };
-    let start = Instant::now();
-    let mut lines = Vec::new();
-    let (code, _, secs) = test("the test without a fault")?;
-    let mut caught = 0;
-    if code != Some(0) {
-        lines.push(match code {
-            Some(code) => format!("test fails without the plant (exit {code}, {secs:.1} s): it proves nothing"),
-            None => format!("test runs past {} s without the plant", plant.timeout),
-        });
-    } else {
-        for fault in &faults {
-            let name = fault.patch.file_stem().unwrap().to_string_lossy();
-            let applied = Command::new("git").arg("apply").arg(&fault.patch).current_dir(&tree).status()?;
+    }
+
+    fn verdicts(&self, plant: &Plant, faults: &[Fault]) -> Result<(Vec<String>, usize)> {
+        let mut stamp = Stamp(SystemTime::UNIX_EPOCH);
+        self.reset(&mut stamp)?;
+        let refused: Vec<String> = faults
+            .iter()
+            .filter_map(|fault| {
+                let out = Command::new("git").args(["apply", "--check"]).arg(&fault.patch).current_dir(&self.tree).output();
+                match out {
+                    Ok(out) if out.status.success() => None,
+                    Ok(out) => Some(format!("{} does not apply: {}", fault.name, String::from_utf8_lossy(&out.stderr).trim())),
+                    Err(e) => Some(format!("{}: {e}", fault.name)),
+                }
+            })
+            .collect();
+        if !refused.is_empty() {
+            return Ok((refused, 0));
+        }
+        let (code, _, secs) = self.test(plant, "the test without a fault")?;
+        if code != Some(0) {
+            return Ok((
+                vec![match code {
+                    Some(code) => format!("test fails without the plant (exit {code}, {secs:.1} s): it proves nothing"),
+                    None => format!("test runs past {} s without the plant", plant.timeout),
+                }],
+                0,
+            ));
+        }
+        let mut lines = Vec::new();
+        let mut caught = 0;
+        for fault in faults {
+            self.reset(&mut stamp)?;
+            let applied = Command::new("git").arg("apply").arg(&fault.patch).current_dir(&self.tree).status()?;
             ensure!(applied.success(), "git apply {} failed in the overlay", fault.patch.display());
-            stamp.write(fault.paths.iter().map(|p| tree.join(p)))?;
-            let (code, output, secs) = test(&format!("the test with {name}"))?;
+            stamp.write(fault.paths.iter().map(|p| self.tree.join(p)))?;
+            let (code, output, secs) = self.test(plant, &format!("the test with {}", fault.name))?;
             let missing: Vec<_> = fault.expect.iter().filter(|e| !output.contains(e.as_str())).collect();
+            let name = &fault.name;
             lines.push(match code {
                 Some(0) => format!("NOT CAUGHT {name}: the test passed ({secs:.1} s)"),
                 None => format!("inconclusive {name}: the test ran past {} s", plant.timeout),
@@ -217,41 +420,21 @@ pub fn run(plant: Plant) -> Result<bool> {
                     format!("caught {name}: the test failed (exit {code}, {secs:.1} s)")
                 }
             });
-            for path in &fault.paths {
-                match wanted.contains_key(path) {
-                    true => clean(path)?,
-                    false => remove(&tree, path)?,
-                }
-            }
-            stamp.write(fault.paths.iter().map(|p| tree.join(p)))?;
         }
+        Ok((lines, caught))
     }
+}
 
-    let after = hashes(&root)?;
-    let changed: Vec<_> = before
-        .keys()
-        .chain(after.keys())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter(|p| before.get(*p) != after.get(*p))
-        .collect();
-    if !changed.is_empty() {
-        bail!(
-            "the checkout's source changed during the plant (nothing under target/plant links into it):\n  {}",
-            changed.into_iter().cloned().collect::<Vec<_>>().join("\n  ")
-        );
+/// The volume and file index: the same for every hard link of one file.
+fn file_id(path: &Path) -> std::io::Result<(u32, u64)> {
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    let file = fs::File::open(path)?;
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is open for the call; `info` is the structure the call fills.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    for line in &lines {
-        println!("plant: {line}");
-    }
-    println!(
-        "plant: {caught}/{} caught in {:.1} min; checkout unchanged, {} files hashed before and after ({})",
-        faults.len(),
-        start.elapsed().as_secs_f64() / 60.,
-        after.len(),
-        digest(&after)
-    );
-    Ok(caught == faults.len())
+    Ok((info.dwVolumeSerialNumber, (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)))
 }
 
 /// Run `cmd` contained, its output shown as it comes and returned.
@@ -272,30 +455,53 @@ fn teed(mut cmd: Command, timeout: u32) -> Result<(Option<i32>, String)> {
     Ok((stats?.exit_code, output))
 }
 
-/// The checkout's source: what Git tracks and what it would track, as it is on disk.
-fn hashes(root: &Path) -> Result<Hashes> {
-    let names = source::git_bytes_at(root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
-    let names: BTreeSet<_> = names
-        .split(|b| *b == 0)
-        .filter(|n| !n.is_empty())
-        .map(|n| String::from_utf8_lossy(n).into_owned())
-        .collect();
-    names
-        .into_par_iter()
-        .filter_map(|name| match fs::read(root.join(&name)) {
-            Ok(bytes) => Some(Ok((name, blake3::hash(&bytes)))),
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::IsADirectory) => None,
-            Err(e) => Some(Err(anyhow::Error::from(e).context(name))),
-        })
-        .collect()
+fn git_with_index(root: &Path, index: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
+    let mut child = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_INDEX_FILE", index)
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(input) = input {
+        child.stdin.take().unwrap().write_all(input)?;
+    }
+    let out = child.wait_with_output()?;
+    ensure!(out.status.success(), "git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr));
+    Ok(out.stdout)
 }
 
-fn digest(hashes: &Hashes) -> blake3::Hash {
-    let mut all = blake3::Hasher::new();
-    for (path, hash) in hashes {
-        all.update(path.as_bytes()).update(&[0]).update(hash.as_bytes());
+/// The checkout's source as Git sees it now: `seed` (an index) with every working file added
+/// into a temporary index, which `git add` refreshes by the files' stat data and hashes anew
+/// where that changed.
+fn snapshot(root: &Path, index: &Path, seed: &Path) -> Result<Snapshot> {
+    if seed != index {
+        fs::copy(seed, index)?;
     }
-    all.finalize()
+    git_with_index(root, index, &["add", "-A"], None)?;
+    let tree = String::from_utf8(git_with_index(root, index, &["write-tree"], None)?)?.trim().to_owned();
+    let listing = git_with_index(root, index, &["ls-files", "-s", "-z"], None)?;
+    let mut blobs = BTreeMap::new();
+    for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        let entry = String::from_utf8_lossy(entry);
+        let (meta, path) = entry.split_once('\t').context("malformed git ls-files -s")?;
+        let mut fields = meta.split(' ');
+        let (mode, blob) = (fields.next().unwrap_or_default(), fields.next().unwrap_or_default());
+        ensure!(mode == "100644" || mode == "100755", "plant overlays regular files only: {path} is mode {mode}");
+        blobs.insert(path.to_owned(), blob.to_owned());
+    }
+    Ok(Snapshot { tree, index: index.to_owned(), blobs })
+}
+
+/// The repository's refs, config and worktree list: what an overlay's Git could have written.
+fn repository(root: &Path) -> Result<blake3::Hash> {
+    let common = PathBuf::from(source::git_at(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim());
+    let mut all = blake3::Hasher::new();
+    all.update(&source::git_bytes_at(root, &["for-each-ref", "--format=%(objectname) %(refname)"])?);
+    all.update(&fs::read(common.join("config"))?);
+    all.update(&source::git_bytes_at(root, &["worktree", "list", "--porcelain"])?);
+    Ok(all.finalize())
 }
 
 /// Every path the patch reads or writes (`git apply --numstat -z`: a rename names both).
@@ -318,16 +524,89 @@ fn parse_numstat(out: &str) -> Result<BTreeSet<String>> {
     Ok(paths)
 }
 
+/// Why no artifact of one profile folder may be reused, or None: a patched path its build
+/// scripts watch, or a compile-time variable whose value here differs from its build's.
+fn profile_refusal(root: &Path, workspace: &Path, packages: &[PathBuf], profile: &Path, patched: &BTreeSet<String>) -> Result<Option<String>> {
+    let name = profile.file_name().unwrap().to_string_lossy();
+    // Variables build scripts set for their crates (`rustc-env`): not the environment's.
+    let mut scripted = BTreeSet::new();
+    for script in fs::read_dir(profile.join("build")).into_iter().flatten() {
+        let Ok(text) = fs::read_to_string(script?.path().join("output")) else { continue };
+        scripted.extend(
+            text.lines()
+                .filter_map(|l| l.strip_prefix("cargo:rustc-env=").or_else(|| l.strip_prefix("cargo::rustc-env=")))
+                .filter_map(|kv| kv.split_once('=').map(|(k, _)| k.to_owned())),
+        );
+        for watched in text.lines().filter_map(|l| l.strip_prefix("cargo:rerun-if-changed=").or_else(|| l.strip_prefix("cargo::rerun-if-changed="))) {
+            let watched = Path::new(watched);
+            let inputs: Vec<String> = if watched.is_absolute() {
+                relative(root, watched).into_iter().collect()
+            } else {
+                packages.iter().filter_map(|p| relative(root, &p.join(watched))).collect()
+            };
+            if let Some(p) = patched.iter().find(|p| inputs.iter().any(|i| *p == i || p.starts_with(&format!("{i}/")))) {
+                return Ok(Some(format!("{}: a build script watches {p}", relative(root, workspace).unwrap_or_default())));
+            }
+        }
+    }
+    for dir in [profile.join("deps"), profile.join("examples")] {
+        for info in fs::read_dir(&dir).into_iter().flatten() {
+            let info = info?.path();
+            if info.extension().is_none_or(|e| e != "d") {
+                continue;
+            }
+            for dep in fs::read_to_string(&info)?.lines().filter_map(|l| l.strip_prefix("# env-dep:")) {
+                let (var, value) = dep.split_once('=').map_or((dep, None), |(k, v)| (k, Some(unescape(v))));
+                let value = value.as_deref();
+                // Cargo sets these for each crate, build scripts the scripted; the rest come
+                // from the environment.
+                if var.starts_with("CARGO") || var == "OUT_DIR" || scripted.contains(var) {
+                    continue;
+                }
+                if std::env::var(var).ok().as_deref() != value {
+                    return Ok(Some(format!("{name}: built with {var} = {value:?}, here {:?}", std::env::var(var).ok())));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// An `env-dep` value as rustc writes it: a backslash and a newline escaped by a backslash.
+fn unescape(value: &str) -> String {
+    let mut out = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match (c, c == '\\') {
+            (_, true) => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some(other) => out.push(other),
+                None => out.push('\\'),
+            },
+            (c, false) => out.push(c),
+        }
+    }
+    out
+}
+
 /// The checkout's Cargo artifacts the overlay can take as built: each with the DLLs beside it.
 /// Returns them, and why each other artifact is not taken.
 fn artifacts(root: &Path, patched: &BTreeSet<String>) -> Result<(BTreeSet<String>, Vec<String>)> {
     let configured = patched.iter().find(|p| CARGO_CONFIG.iter().any(|c| p.rsplit('/').next() == Some(c)));
     let manifests = source::git_at(root, &["ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"])?;
-    let mut infos = Vec::new();
-    for manifest in manifests.split('\0').filter(|m| !m.is_empty()) {
-        let target = root.join(manifest).parent().unwrap().join("target");
-        for profile in fs::read_dir(&target).into_iter().flatten() {
+    let packages: Vec<PathBuf> =
+        manifests.split('\0').filter(|m| !m.is_empty()).map(|m| root.join(m).parent().unwrap().to_owned()).collect();
+    let mut taken = BTreeSet::new();
+    let mut refused = Vec::new();
+    let mut folders = BTreeSet::new();
+    for workspace in packages.iter().filter(|p| p.join("target").is_dir()) {
+        let members: Vec<PathBuf> = packages.iter().filter(|p| p.starts_with(workspace)).cloned().collect();
+        for profile in fs::read_dir(workspace.join("target"))? {
             let profile = profile?.path();
+            if workspace == root && profile.file_name().is_none_or(|n| n != contain::TESTS_PROFILE) {
+                continue;
+            }
+            let mut infos = Vec::new();
             for dir in [profile.clone(), profile.join("examples")] {
                 for entry in fs::read_dir(&dir).into_iter().flatten() {
                     let path = entry?.path();
@@ -336,33 +615,38 @@ fn artifacts(root: &Path, patched: &BTreeSet<String>) -> Result<(BTreeSet<String
                     }
                 }
             }
-        }
-    }
-    let mut taken = BTreeSet::new();
-    let mut refused = Vec::new();
-    let mut folders = BTreeSet::new();
-    for info in infos {
-        let (targets, inputs) = parse_dep_info(&fs::read_to_string(&info)?)?;
-        for artifact in targets {
-            let Some(rel) = relative(root, &artifact) else { continue };
-            let Ok(built) = fs::metadata(&artifact).and_then(|m| m.modified()) else { continue };
-            let mut why = configured.map(|c| format!("{rel}: the patch changes {c}"));
-            for input in &inputs {
-                if why.is_some() {
-                    break;
-                }
-                let Some(input_rel) = relative(root, input) else { continue };
-                if patched.contains(&input_rel) {
-                    why = Some(format!("{rel}: the patch changes {input_rel}"));
-                } else if fs::metadata(input).and_then(|m| m.modified()).map_or(true, |t| t > built) {
-                    why = Some(format!("{rel}: older than {input_rel}"));
-                }
+            if infos.is_empty() {
+                continue;
             }
-            match why {
-                Some(why) => refused.push(why),
-                None => {
-                    folders.insert(artifact.parent().unwrap().to_owned());
-                    taken.insert(rel);
+            let shared = match configured {
+                Some(c) => Some(format!("the patch changes {c}")),
+                None => profile_refusal(root, workspace, &members, &profile, patched)?,
+            };
+            for info in infos {
+                let (targets, inputs) = parse_dep_info(&fs::read_to_string(&info)?)?;
+                // An example's dep-info names itself among its targets.
+                for artifact in targets.into_iter().filter(|t| t.extension().is_none_or(|e| e != "d")) {
+                    let Some(rel) = relative(root, &artifact) else { continue };
+                    let Ok(built) = fs::metadata(&artifact).and_then(|m| m.modified()) else { continue };
+                    let mut why = shared.clone().map(|s| format!("{rel}: {s}"));
+                    for input in &inputs {
+                        if why.is_some() {
+                            break;
+                        }
+                        let Some(input_rel) = relative(root, input) else { continue };
+                        if patched.contains(&input_rel) {
+                            why = Some(format!("{rel}: the patch changes {input_rel}"));
+                        } else if fs::metadata(input).and_then(|m| m.modified()).map_or(true, |t| t > built) {
+                            why = Some(format!("{rel}: older than {input_rel}"));
+                        }
+                    }
+                    match why {
+                        Some(why) => refused.push(why),
+                        None => {
+                            folders.insert(artifact.parent().unwrap().to_owned());
+                            taken.insert(rel);
+                        }
+                    }
                 }
             }
         }
@@ -409,62 +693,13 @@ fn relative(root: &Path, path: &Path) -> Option<String> {
     path[..root.len()].eq_ignore_ascii_case(&root).then(|| tail.replace('\\', "/"))
 }
 
-/// Make the mirror hold `wanted` (with the content hash the checkout had, or None for an
-/// artifact, hashed as copied) and nothing else.
-fn sync(root: &Path, mirror: &Path, list: &Path, wanted: &BTreeMap<String, Option<blake3::Hash>>) -> Result<()> {
-    let mut copies: BTreeMap<String, Copy> = fs::read(list)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    for gone in copies.keys().filter(|p| !wanted.contains_key(*p)).cloned().collect::<Vec<_>>() {
-        remove(mirror, &gone)?;
-        copies.remove(&gone);
-    }
-    let fresh: Vec<(String, Copy)> = wanted
-        .par_iter()
-        .filter_map(|(path, hash)| {
-            let to = mirror.join(path);
-            let current = |hash: &str| copies.get(path).is_some_and(|c| c.hash == hash && state(&to, hash).ok().as_ref() == Some(c));
-            match hash {
-                Some(h) if current(&h.to_hex()) => None,
-                None if copies.get(path).is_some_and(|c| {
-                    fs::read(root.join(path)).is_ok_and(|b| blake3::hash(&b).to_hex().as_str() == c.hash)
-                        && state(&to, &c.hash).ok().as_ref() == Some(c)
-                }) =>
-                {
-                    None
-                }
-                _ => Some(copy(root, mirror, path, *hash).map(|c| (path.clone(), c))),
-            }
-        })
-        .collect::<Result<_>>()?;
-    copies.extend(fresh);
-    fs::write(list, serde_json::to_vec(&copies)?)?;
-    Ok(())
-}
-
-fn state(path: &Path, hash: &str) -> Result<Copy> {
+fn state(path: &Path, from: &str) -> Result<Copy> {
     let meta = fs::metadata(path)?;
     Ok(Copy {
-        hash: hash.into(),
+        from: from.into(),
         len: meta.len(),
         modified: meta.modified()?,
     })
-}
-
-/// Copy one file into the mirror under a fresh name, so overlays' links keep the old copy.
-fn copy(root: &Path, mirror: &Path, path: &str, expected: Option<blake3::Hash>) -> Result<Copy> {
-    let to = mirror.join(path);
-    fs::create_dir_all(to.parent().unwrap())?;
-    let stage = to.with_file_name(format!("{}.plant-copy", to.file_name().unwrap().to_string_lossy()));
-    fs::copy(root.join(path), &stage).with_context(|| path.to_owned())?;
-    let hash = blake3::hash(&fs::read(&stage)?);
-    if expected.is_some_and(|e| e != hash) {
-        fs::remove_file(&stage)?;
-        bail!("{path} changed while the plant read it");
-    }
-    fs::rename(&stage, &to)?;
-    state(&to, &hash.to_hex())
 }
 
 /// Remove one file below `dir` and the folders it leaves empty. Never recursive.
@@ -482,38 +717,43 @@ fn remove(dir: &Path, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Remove the overlay's source from its last run (the files it placed and any file a test
-/// made that Git would track), keeping what Git ignores.
-fn clear(tree: &Path, placed_list: &Path) -> Result<()> {
-    let mut stale: BTreeSet<String> = fs::read_to_string(placed_list)
-        .unwrap_or_default()
-        .lines()
-        .map(String::from)
-        .collect();
-    if tree.join(".git").is_file() {
-        let made = source::git_bytes_at(tree, &["ls-files", "-z", "--others", "--exclude-standard"])?;
-        stale.extend(
-            made.split(|b| *b == 0)
-                .filter(|n| !n.is_empty())
-                .map(|n| String::from_utf8_lossy(n).into_owned()),
-        );
+/// The overlay's own repository: the checkout's HEAD, index and config over a copy of the
+/// repository's refs, its objects borrowed (`objects/info/alternates`). Refs, config and
+/// worktrees written there stay there; each build starts it again from the repository.
+fn gitdir(root: &Path, tree: &Path, git: &Path) -> Result<()> {
+    let own = PathBuf::from(source::git_at(root, &["rev-parse", "--absolute-git-dir"])?.trim());
+    let common = PathBuf::from(source::git_at(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim());
+    if git.exists() {
+        unlink_tree(git)?;
     }
-    stale.par_iter().try_for_each(|path| remove(tree, path))?;
-    fs::create_dir_all(tree)?;
+    for dir in ["refs/heads", "refs/tags", "objects/info"] {
+        fs::create_dir_all(git.join(dir))?;
+    }
+    fs::write(git.join("objects/info/alternates"), format!("{}\n", source::slash(&common.join("objects"))))?;
+    fs::copy(own.join("HEAD"), git.join("HEAD"))?;
+    fs::copy(own.join("index"), git.join("index"))?;
+    fs::copy(common.join("config"), git.join("config"))?;
+    let refs = source::git_at(root, &["for-each-ref", "--format=%(objectname) %(refname)"])?;
+    fs::write(git.join("packed-refs"), format!("# pack-refs with: sorted\n{refs}"))?;
+    fs::write(tree.join(".git"), format!("gitdir: {}\n", source::slash(git)))?;
     Ok(())
 }
 
-/// The overlay's own Git directory: the checkout's HEAD and index over the repository's
-/// objects and refs, not registered as a worktree.
-fn gitdir(root: &Path, tree: &Path, git: &Path) -> Result<()> {
-    let own = PathBuf::from(source::git_at(root, &["rev-parse", "--absolute-git-dir"])?.trim());
-    let common = source::git_at(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-    fs::create_dir_all(git)?;
-    fs::write(git.join("commondir"), common.trim())?;
-    for file in ["HEAD", "index"] {
-        fs::copy(own.join(file), git.join(file))?;
+/// Delete a folder of ours: every link in it (a symlink or junction) is removed as a link,
+/// never followed.
+fn unlink_tree(dir: &Path) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let kind = fs::symlink_metadata(&path)?.file_type();
+        if kind.is_symlink() {
+            fs::remove_dir(&path).or_else(|_| fs::remove_file(&path))?;
+        } else if kind.is_dir() {
+            unlink_tree(&path)?;
+        } else {
+            fs::remove_file(&path)?;
+        }
     }
-    fs::write(tree.join(".git"), format!("gitdir: {}\n", source::slash(git)))?;
+    fs::remove_dir(dir)?;
     Ok(())
 }
 
@@ -534,9 +774,33 @@ mod tests {
         assert_eq!(targets, [PathBuf::from("S:\\a b\\x.exe")]);
         assert_eq!(relative(Path::new("s:\\A"), &inputs[0]).as_deref(), Some("src/m.rs"));
         assert_eq!(relative(Path::new("S:\\a"), Path::new("S:\\ab\\x")), None);
+        assert_eq!(unescape(r"\\lib.rs\nx"), "\\lib.rs\nx");
         assert_eq!(
             inputs,
             ["S:\\a\\src/m.rs", "C:\\Users\\x\\.cargo\\r\\lib.rs", "S:\\a\\b c.lua"].map(PathBuf::from)
         );
+    }
+
+    #[test]
+    fn a_profile_is_refused_for_a_watched_path_or_a_changed_variable() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("wc-dev-plant-profile-{}", std::process::id()));
+        let workspace = root.join("crates/nav");
+        let profile = workspace.join("target/release");
+        fs::create_dir_all(profile.join("build/nav-1"))?;
+        fs::create_dir_all(profile.join("deps"))?;
+        let source = workspace.join("recast/Source");
+        fs::write(profile.join("build/nav-1/output"), format!("cargo:rerun-if-changed={}\ncargo:rerun-if-changed=build.rs\n", source.display()))?;
+        let check = |paths: &[&str]| {
+            profile_refusal(&root, &workspace, std::slice::from_ref(&workspace), &profile, &paths.iter().map(|p| p.to_string()).collect())
+        };
+        assert!(check(&["crates/nav/recast/Source/New.cpp"])?.is_some(), "a file added under a watched folder");
+        assert!(check(&["crates/nav/build.rs"])?.is_some(), "a watched path relative to its package");
+        assert_eq!(check(&["crates/nav/src/lib.rs", "crates/nav/recast/SourceX/a.cpp"])?, None);
+        fs::write(profile.join("deps/nav-2.d"), "x.rlib: src/lib.rs\n\n# env-dep:WC_PLANT_UNSET_VARIABLE=1.0\n# env-dep:CARGO_PKG_NAME=nav\n")?;
+        assert!(check(&[])?.is_some_and(|w| w.contains("WC_PLANT_UNSET_VARIABLE")));
+        fs::write(profile.join("deps/nav-2.d"), "x.rlib: src/lib.rs\n\n# env-dep:WC_PLANT_UNSET_VARIABLE\n")?;
+        assert_eq!(check(&[])?, None, "unset at its build and here");
+        unlink_tree(&root)?;
+        Ok(())
     }
 }
