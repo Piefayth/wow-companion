@@ -363,7 +363,8 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
 probe measure the working addon and the addon at the merge base with `probe-windows-findings`.
 On that branch, on `main` and at detached HEAD, the base is the first parent.
-`WC_WORK_BASE_COMMIT` selects an explicit comparison commit.
+`WC_WORK_BASE_COMMIT` selects an explicit comparison commit. During a pending merge
+the input gate always uses the current HEAD, the future first parent.
 
 CI and release fetch two generations and set `WC_WORK_BASE_COMMIT=HEAD^1`. For a PR
 merge this is the target tip. A release tags a tested `main` commit and repeats its
@@ -380,21 +381,22 @@ fixtures and runtime files, including Python's loaded modules. Coverage bypasses
 The fingerprint covers the entire solved scene using the renderer's visibility and draw
 order, including masks and line endpoints. A change at or beyond the observation limit on
 either side fails the gate. A different settled screen requires a branch test proving the
-new screen correct. The gate prints both screens and costs and a JSON review record.
-After checking the test and each increase, the orchestrator appends that JSON to
-`input-latency.jsonl` on the separate orphan branch `reviews/input-latency` and
-publishes the review commit to origin. Each line records
-`[scenario, phase, base fingerprint, head fingerprint, {metric: [before, after], ...}]`.
-The same record applies after merge against the first parent. A different increase or a
-different screen pair requires fresh review. Matching screens never use these records.
+new screen correct. The orchestrator reviews that test and every increased cost at
+merge time. The player has no approval step.
 
-Reserve `reviews/*` on origin for the orchestrator alone, including branch creation,
-updates and deletion. Require trusted review of gate and workflow changes. Both test
-jobs fetch that namespace from the base repository with read-only access. Local
-reviewers refresh it with `git fetch --prune origin`. The gate reads only
-`refs/remotes/origin/reviews/input-latency:input-latency.jsonl`. Until that branch
-exists there are no approvals. A file in the candidate, its parents or a fork cannot
-supply a review.
+1. Start the merge with `git merge --no-ff --no-commit <branch>`. Run
+   `python -I tools/guard.py tools/test_input_latency.py` to see both screens,
+   their costs and one `Input-Latency-Approve: <json>` line per changed scenario and phase.
+2. Paste the reviewed lines verbatim as the final block of the merge message,
+   separated from the body by a blank line. Each JSON array contains the scenario,
+   phase, base and head fingerprints, and every increased metric with its old and new values.
+3. Run `python -I tools/guard.py tools/test_input_latency.py --approvals <file>`
+   with that message. Once it passes, use the same file for `git commit -F <file>`.
+
+After commit the gate accepts only trailers on HEAD itself when HEAD is a merge
+and the compared base is its first parent. Candidate commits and earlier merges
+supply no approvals. A different screen pair or any change to the increases needs
+fresh review. Matching screens never use approvals.
 
 For every settled pair, report increases in addon VM instructions, Lua standard library C basic blocks,
 API calls and Lua heap growth separately for the press (including release), the sum of
