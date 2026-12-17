@@ -610,4 +610,33 @@ mod tests {
                 .contains("DEP_CIRCULAR")
         );
     }
+
+    #[test]
+    fn a_managed_load_runs_files_then_save_then_addon_loaded() -> Result<()> {
+        let root = env::temp_dir().join(format!("wowsim-manage-{}", std::process::id()));
+        let dir = root.join("Saver");
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("Saver.toc"), "## SavedVariables: SaverDB\nSaver.lua\n")?;
+        fs::write(
+            dir.join("Saver.lua"),
+            r#"SEEN = {file = SaverDB, save = false}
+            SaverDB = "file"
+            local f = CreateFrame("Frame")
+            f:RegisterEvent("ADDON_LOADED")
+            f:SetScript("OnEvent", function(_, _, name) SEEN.event, SEEN.loaded = SaverDB, name end)"#,
+        )?;
+        let mut sim = crate::pack::load_headless(BTreeMap::new())?;
+        let managed = sim.manage_addons(
+            &root,
+            &[],
+            BTreeMap::from([("Saver".into(), b"SaverDB = {n = 1}".to_vec())]),
+        );
+        let loaded = managed.and_then(|()| sim.load_addon("Saver"));
+        fs::remove_dir_all(&root)?;
+        loaded?;
+        sim.exec(
+            r#"assert(SEEN.file == nil and SEEN.loaded == "Saver")
+            assert(SEEN.event == SaverDB and SaverDB.n == 1)"#,
+        )
+    }
 }
