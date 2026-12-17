@@ -153,8 +153,16 @@ fn land_batch(
                 let _ = pool::git_ok(&merge_dir, &["merge", "--abort"]);
                 if batch.len() == 1 {
                     let merge_s = t_merge.elapsed().as_secs();
-                    block_culprit(store, &t.id, &format!("Merge conflict on {br} -> {base_branch}:\n{err}"), merge_s)?;
-                    report.blocked.push(t.id.clone());
+                    let escalated = handle_culprit(
+                        store,
+                        &t.id,
+                        base_branch,
+                        &format!("Merge conflict on {br} -> {base_branch}:\n{err}"),
+                        merge_s,
+                    )?;
+                    if escalated {
+                        report.blocked.push(t.id.clone());
+                    }
                     let _ = pool::release_slot(&store.pool, "merge", base_branch);
                     return Ok(());
                 }
@@ -311,6 +319,8 @@ fn land_batch(
                 task.status = "done".into();
                 task.commit = Some(short.clone());
                 task.merged_at = Some(merged_ts);
+                task.merge_retries = 0;
+                task.merge_feedback = None;
             })?;
             let _ = metrics::record_merge_outcome(&store.root, &t.id, "merged", merge_s);
             let _ = store.append_feed(
@@ -357,13 +367,16 @@ fn land_batch(
     if batch.len() == 1 {
         let t = &batch[0];
         let merge_s = t_merge.elapsed().as_secs();
-        block_culprit(
+        let escalated = handle_culprit(
             store,
             &t.id,
+            base_branch,
             &format!("Merge-queue `wc-dev {verify_label}` failed:\n{}", extract_failure_summary(&err_text)),
             merge_s,
         )?;
-        report.blocked.push(t.id.clone());
+        if escalated {
+            report.blocked.push(t.id.clone());
+        }
         return Ok(());
     }
 
@@ -410,14 +423,53 @@ fn extract_failure_summary(output: &str) -> String {
     }
 }
 
-fn block_culprit(store: &Store, task_id: &str, reason: &str, merge_s: u64) -> Result<()> {
-    store.update_task(task_id, |t| {
-        t.status = "blocked_on_decision".into();
-        t.decision_prompt = Some(reason.to_string());
-    })?;
-    let _ = metrics::record_merge_outcome(&store.root, task_id, "merge_blocked", merge_s);
-    store.append_feed(task_id, "error", format!("Merge-queue BLOCKED: {task_id}"))?;
-    Ok(())
+/// Auto-requeue mechanical merge conflicts / post-merge verify failures for a worker to resolve
+/// against the latest `base_branch` up to `policy.max_ci_rounds` times. Only escalates to
+/// `blocked_on_decision` (human Decide column) after bounded autonomous retries are exhausted.
+/// Returns `true` if escalated to human decision, `false` if auto-requeued.
+fn handle_culprit(
+    store: &Store,
+    task_id: &str,
+    base_branch: &str,
+    reason: &str,
+    merge_s: u64,
+) -> Result<bool> {
+    let q = store.load_queue()?;
+    let max_retries = q.policy.max_ci_rounds.max(1);
+    let current = q
+        .tasks
+        .iter()
+        .find(|t| t.id == task_id)
+        .map(|t| t.merge_retries)
+        .unwrap_or(0);
+    if current < max_retries {
+        let attempt = current + 1;
+        store.update_task(task_id, |t| {
+            t.status = "queued".into();
+            t.merge_retries = attempt;
+            t.merge_feedback = Some(reason.to_string());
+            t.decision_prompt = None;
+        })?;
+        let _ = metrics::record_merge_outcome(&store.root, task_id, "merge_retry", merge_s);
+        store.append_feed(
+            task_id,
+            "warn",
+            format!(
+                "Merge-queue conflict/failure with {base_branch} — auto-requeued for worker resolution ({attempt}/{max_retries})"
+            ),
+        )?;
+        Ok(false)
+    } else {
+        store.update_task(task_id, |t| {
+            t.status = "blocked_on_decision".into();
+            t.decision_prompt = Some(format!(
+                "Merge-queue failed after {max_retries} autonomous resolution attempt(s):\n{reason}"
+            ));
+        })?;
+        let _ = metrics::record_merge_outcome(&store.root, task_id, "merge_blocked", merge_s);
+        store.append_feed(task_id, "error", format!("Merge-queue BLOCKED: {task_id}"))?;
+        Ok(true)
+    }
 }
 
 fn run_merge_verify(
@@ -527,4 +579,65 @@ fn rebuild_wc_dev(dir: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::handle_culprit;
+    use crate::orch::state::{Policy, QueueFile, Store, Task};
+    use std::fs;
+
+    #[test]
+    fn merge_conflict_auto_requeues_until_retries_exhausted() {
+        let dir = std::env::temp_dir().join(format!("wc-orch-remerge-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+        let q = QueueFile {
+            policy: Policy {
+                max_ci_rounds: 2,
+                ..Policy::default()
+            },
+            tasks: vec![Task {
+                id: "card-x".into(),
+                priority: "P0".into(),
+                status: "merging".into(),
+                title: "Conflict test".into(),
+                design_ref: None,
+                depends_on: vec![],
+                worker: None,
+                reviewer: None,
+                deletes: None,
+                proof: None,
+                branch: None,
+                lane: None,
+                commit: None,
+                started_at: None,
+                merged_at: None,
+                tags: vec![],
+                notes: None,
+                decision_prompt: None,
+                decision_answer: None,
+                merge_retries: 0,
+                merge_feedback: None,
+            }],
+        };
+        store.save_queue(&q).unwrap();
+
+        assert!(!handle_culprit(&store, "card-x", "main", "CONFLICT a.rs", 2).unwrap());
+        let t1 = &store.load_queue().unwrap().tasks[0];
+        assert_eq!(t1.status, "queued");
+        assert_eq!(t1.merge_retries, 1);
+        assert!(t1.merge_feedback.as_deref().unwrap().contains("CONFLICT a.rs"));
+
+        assert!(!handle_culprit(&store, "card-x", "main", "CONFLICT a.rs again", 3).unwrap());
+        let t2 = &store.load_queue().unwrap().tasks[0];
+        assert_eq!(t2.status, "queued");
+        assert_eq!(t2.merge_retries, 2);
+
+        assert!(handle_culprit(&store, "card-x", "main", "CONFLICT a.rs third", 4).unwrap());
+        let t3 = &store.load_queue().unwrap().tasks[0];
+        assert_eq!(t3.status, "blocked_on_decision");
+        assert!(t3.decision_prompt.as_deref().unwrap().contains("2 autonomous resolution"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

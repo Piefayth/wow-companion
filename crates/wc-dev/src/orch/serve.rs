@@ -507,6 +507,8 @@ pub fn approve_task(store: &Store, id: &str, answer: Option<&str>) -> Result<()>
     store.update_task(id, |t| {
         t.status = "queued".into();
         t.decision_prompt = None;
+        t.merge_retries = 0;
+        t.merge_feedback = None;
         if let Some(ans) = answer {
             t.decision_answer = Some(ans.to_string());
         }
@@ -602,6 +604,8 @@ pub fn enqueue_task(store: &Store, title: &str, priority: &str, notes: Option<St
             notes,
             decision_prompt: None,
             decision_answer: None,
+            merge_retries: 0,
+            merge_feedback: None,
         });
         store.save_queue(&q)?;
         store.append_feed(&id, "info", format!("Enqueued ({priority}): {title}"))?;

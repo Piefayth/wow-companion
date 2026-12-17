@@ -109,6 +109,14 @@ pub struct Task {
     pub decision_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_answer: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub merge_retries: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_feedback: Option<String>,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 impl Task {
@@ -1158,6 +1166,8 @@ mod tests {
             notes: None,
             decision_prompt: None,
             decision_answer: None,
+            merge_retries: 0,
+            merge_feedback: None,
         }
     }
 
