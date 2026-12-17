@@ -881,8 +881,9 @@ local function heightAt(A, p, px, pz)
 end
 
 -- The polygons of A holding (px, pz), into out, and each one's floor into fl (polygons meeting at the point, joined
--- across an edge it lies on, are one floor; the floors numbered from 1) -> how many, how many floors
-local function holdingAt(A, px, pz, out, fl)
+-- across an edge it lies on, are one floor; the floors numbered from 1) -> how many, how many floors. out and fl are
+-- the caller's own; pace (a job's) is asked after each polygon's test and each first neighbour reading.
+local function holdingAt(A, px, pz, out, fl, pace)
 	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
 	local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
 	local list = A.loc[bx * LSUB + bz + 1]
@@ -890,10 +891,12 @@ local function holdingAt(A, px, pz, out, fl)
 	for i = 1, list and #list or 0 do
 		local p = list[i]
 		if holds(A, p, px, pz) then m = m + 1 out[m], fl[m] = p, m end
+		if pace then pace() end
 	end
 	for i = 1, m do
 		local p = out[i]
 		neighbours(A, p)
+		if pace then pace() end
 		local e = (p - 1) * NVP
 		for j = 1, A.pn[p] do
 			local q = A.nb[e + j]
@@ -915,11 +918,12 @@ end
 
 -- Of the polygons of A holding (px, pz) (holdingAt's out, fl, m), the floor nearest height z (yards; the point's
 -- distance to a polygon over which it is is Detour's, dtNavMeshQuery::findNearestPoly's: the height between, less a
--- climb, at least 0) -> the floor, its distance (yards), whether another floor is as near
-local function nearestFloor(A, px, pz, out, fl, m, z)
+-- climb, at least 0) -> the floor, its distance (yards), whether another floor is as near; pace after each height
+local function nearestFloor(A, px, pz, out, fl, m, z, pace)
 	local best, bf, tie
 	for i = 1, m do
 		local h = heightAt(A, out[i], px, pz)
+		if pace then pace() end
 		local d = h and max(0, abs(h * CH - z) - CLIMB * CH)
 		if not d then
 		elseif not best or d < best then best, bf, tie = d, fl[i], false
@@ -935,19 +939,18 @@ end
 
 -- The floor of A's polygons holding (px, pz) a place stands on: the one nearest height z (nearestFloor), or with no
 -- height the only one; its polygons first in out -> how many, its distance (yards; 0 with no height); or nil and why
--- ("floors": two as near, or with no height two holding the point, all of them left in out; "nowhere": none holds it)
-local FL, ON = {}, {}
-local function floorOf(A, px, pz, z, out)
-	local m, floors = holdingAt(A, px, pz, out, FL)
+-- ("floors": two as near, or with no height two holding the point, all of them left in out; "nowhere": none holds it).
+-- out and fl are the caller's own scratch; pace as holdingAt's.
+local function floorOf(A, px, pz, z, out, fl, pace)
+	local m, floors = holdingAt(A, px, pz, out, fl, pace)
 	if m == 0 then return nil, "nowhere" end
 	local f, d, tie = 1, 0, floors > 1
-	if z then f, d, tie = nearestFloor(A, px, pz, out, FL, m, z) end
+	if z then f, d, tie = nearestFloor(A, px, pz, out, fl, m, z, pace) end
 	if tie then return nil, "floors" end
 	local n = 0
 	for i = 1, m do
-		if FL[i] == f then n = n + 1 ON[n] = out[i] end
+		if fl[i] == f then n = n + 1 out[n] = out[i] end
 	end
-	for i = 1, n do out[i] = ON[i] end
 	return n, d
 end
 
@@ -983,7 +986,7 @@ local function failedTile(A) return A == "fail" and "unreadable" or A == false a
 -- one holding the point, until a ring lies further than the nearest found -> its polygon, ADT key, x, y; or nil and
 -- why ("nowhere": no polygon on the map; "unread"/"unreadable": an ADT it must read)
 local BUCKET = LSTEP * CS -- yards a locate bucket
-local function nearestAny(get, x, y)
+local function nearestAny(get, x, y, pace)
 	local gi, gj = floor(x / BUCKET), floor(y / BUCKET)
 	local edge = 32 * LSUB -- buckets from the map's middle to its edge
 	local tiles, best, bq, bk, bx, by = {}, nil, nil, nil, nil, nil
@@ -1002,6 +1005,7 @@ local function nearestAny(get, x, y)
 			local sx, sz, dd = nearestOn(B, q, px, pz)
 			if not best or dd * CS < best then best, bq, bk, bx, by = dd * CS, q, B.key, B.x0 + sz * CS, B.y0 + sx * CS end
 		end
+		if pace then pace() end
 		return true
 	end
 	for ring = 0, 2 * edge do
@@ -1025,12 +1029,13 @@ end
 -- the floor nearest it. Else T.Locate's one rule, Detour's dtNavMeshQuery::findNearestPoly: of the polygons within
 -- REACH, the nearest; one the point is over at its distance there (nearestFloor's: the floor nearest the height),
 -- any other (within RISE of the height, given one) at the distance to its nearest point (with no height, the polygons
--- holding the point are nearest, and the others only when none holds it, by their nearest points). A destination (not allowEdge) stands only on a polygon
--- holding it.
-local function standing(get, point, out, allowEdge, candBuf)
+-- holding the point are nearest, and the others only when none holds it, by their nearest points). A destination (not
+-- allowEdge) stands only on a polygon holding it. cand and fl are the caller's scratch (a new one each when not given);
+-- pace (a job's) is asked after each unit: a polygon's test, a first height read, a locate bucket.
+local function standing(get, point, out, allowEdge, cand, fl, pace)
 	local x, y, z = point.x, point.y, point.z
 	local a, p = point.a, point.p
-	local cand = candBuf or {}
+	cand, fl = cand or {}, fl or {}
 	if a or p then
 		if not (a and p and point.dataset and point.dataset == T.Dataset(point.c)) then return nil, "stale surface" end
 		local A = get(a)
@@ -1046,7 +1051,7 @@ local function standing(get, point, out, allowEdge, candBuf)
 		end
 		if not A.pn[p] then return nil, "invalid surface" end
 		if point.contacts then
-			local n = floorOf(A, px, pz, z, cand)
+			local n = floorOf(A, px, pz, z, cand, fl, pace)
 			if n ~= #point.contacts then return nil, "stale surface" end
 			for i = 1, n do
 				if cand[i] ~= point.contacts[i] then return nil, "invalid surface" end
@@ -1075,7 +1080,7 @@ local function standing(get, point, out, allowEdge, candBuf)
 	local n, d
 	local px, pz = A and (y - A.y0) / CS, A and (x - A.x0) / CS
 	if A then
-		n, d = floorOf(A, px, pz, z, cand)
+		n, d = floorOf(A, px, pz, z, cand, fl, pace)
 		if not n and d == "floors" then return nil, "floors", A, cand end
 	end
 	if A and allowEdge and (z or not n) then
@@ -1110,6 +1115,7 @@ local function standing(get, point, out, allowEdge, candBuf)
 										best, bq, bk, bx, by = dist, q, B.key, B.x0 + sz * CS, B.y0 + sx * CS
 									end
 								end
+								if pace then pace() end
 							end
 						end
 					end
@@ -1123,7 +1129,7 @@ local function standing(get, point, out, allowEdge, candBuf)
 	end
 	-- (further than REACH from every polygon: off the mesh, at the map's walkable point nearest, any distance away)
 	if not n and allowEdge then
-		local q, k, qx, qy = nearestAny(get, x, y)
+		local q, k, qx, qy = nearestAny(get, x, y, pace)
 		if not q then return nil, k end
 		out[1], out[2], out[3], out[4] = q, k, qx, qy
 		return 1
@@ -1234,7 +1240,8 @@ end
 
 local locC, locD
 local function locGet(key) return adt(locC, locD, key, nil, true) end
-local locOut, locPt, locCand = {}, {}, {}
+-- the synchronous locate's scratch (T.Locate, T.Load, T.InPassage: none yields, so one at a time is ever in it)
+local locOut, locPt, locCand, locFL = {}, {}, {}, {}
 
 function T.Locate(c, x, y, z, was)
 	local d = T.Maps[c]
@@ -1274,7 +1281,7 @@ function T.Locate(c, x, y, z, was)
 	end
 	locC, locD = c, d
 	locPt.x, locPt.y, locPt.z = x, y, z
-	local m, why = standing(locGet, locPt, locOut, true, locCand)
+	local m, why = standing(locGet, locPt, locOut, true, locCand, locFL)
 	if not m then return nil, why end
 	-- (the polygon holds the point (holds' one rule), or its point nearest within REACH is the place's point, the yards
 	-- between its gap)
@@ -1296,7 +1303,6 @@ end
 -- one unit toward reading what T.Locate reads at world point x, y of map c (the ADT under it, those within REACH of
 -- it, and off the mesh those nearestAny's rings reach), each kept in hold while the caller keeps hold (other readers'
 -- reads never push it out): true once T.Locate there says something other than "unread"; false to ask again
-local loadOut, loadPt, loadCand = {}, {}, {}
 function T.Load(c, x, y, hold)
 	local d = T.WalkMaps(c)
 	if d == true then return false end
@@ -1316,8 +1322,8 @@ function T.Load(c, x, y, hold)
 			end
 		end
 	end
-	loadPt.x, loadPt.y = x, y
-	local _, why = standing(function(k) return adt(c, d, k, hold) end, loadPt, loadOut, true, loadCand)
+	locPt.x, locPt.y, locPt.z = x, y, nil
+	local _, why = standing(function(k) return adt(c, d, k, hold) end, locPt, locOut, true, locCand, locFL)
 	return why ~= "unread"
 end
 
@@ -1441,13 +1447,12 @@ function T.Reach(inst, points)
 		local d = T.WalkMaps(inst)
 		while d == true do J.pace() d = T.WalkMaps(inst) end
 		if not d then return nil end
-		local hold = {}
-		local cand = {}
+		local hold, cand, fl = {}, {}, {}
 		for _, p in ipairs(points) do
 			local A = need(J, inst, d, select(1, T.TileAt(p.x, p.y)) or -1, hold, true)
 			if A == nil then return nil end
 			if A then
-				local m = floorOf(A, (p.y - A.y0) / CS, (p.x - A.x0) / CS, p.z, cand)
+				local m = floorOf(A, (p.y - A.y0) / CS, (p.x - A.x0) / CS, p.z, cand, fl, J.pace)
 				local one
 				for i = 1, m or 0 do
 					local c = A.pc[cand[i]]
@@ -2381,7 +2386,7 @@ local function stepWalk(W, to, walk, J, boundOnly, limit, chain, via)
 		local contact = contacts(J, inst, d, hold, true)
 		if not W.fromComps then
 			local out = {}
-			local m, why = standing(contact, W.from, out, transit(W.from))
+			local m, why = standing(contact, W.from, out, transit(W.from), nil, nil, J.pace)
 			if not m then
 				W.fromFail = why == "nowhere" and T.NO_FOOTING or why
 				walk.reason = W.fromFail
@@ -2392,7 +2397,7 @@ local function stepWalk(W, to, walk, J, boundOnly, limit, chain, via)
 			W.fromStands, W.fromComps = { m = m, out = out }, fromComps
 		end
 		local gout = {}
-		local gm, gwhy = standing(contact, to, gout, transit(to))
+		local gm, gwhy = standing(contact, to, gout, transit(to), nil, nil, J.pace)
 		if not gm then
 			walk.reason = gwhy == "nowhere" and T.NO_FOOTING or gwhy
 			return
@@ -3025,7 +3030,7 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 	if not at or not at.a or not at.p or at.c ~= a.c or at.dataset ~= T.Dataset(a.c) then return false end
 	local A, p = polyAt(at.c, at.a*65536+at.p)
 	if not A or not A.db then return false end
-	local n = floorOf(A, (at.y - A.y0) / CS, (at.x - A.x0) / CS, floorZ, locCand)
+	local n = floorOf(A, (at.y - A.y0) / CS, (at.x - A.x0) / CS, floorZ, locCand, locFL)
 	for i = 1, n or 0 do if locCand[i] == p then return true,floorZ,t end end
 	return false,floorZ,t
 end
@@ -3270,8 +3275,7 @@ T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf, heightAt = hei
 -- component -> them, how many floors they are. A floor is a storey (the bake's, each polygon's: crates/wc-nav's
 -- mesh::storeys): no two polygons of a storey stand over each other, so over a point each storey is one floor, and the
 -- decks (T.Approach) are counted by the same key.
-local PIN_OUT, PIN_FL = {}, {}
-local function pinFloors(places, src, surface, d, A, pin)
+local function pinFloors(places, src, surface, d, A, pin, pace)
 	local extra = {}
 	if places[1].c == pin.c then for c in pairs(src) do extra[c] = true end end
 	for i = 3, #places do
@@ -3282,10 +3286,11 @@ local function pinFloors(places, src, surface, d, A, pin)
 		end
 	end
 	local px, pz = (pin.y - A.y0) / CS, (pin.x - A.x0) / CS
-	local m = holdingAt(A, px, pz, PIN_OUT, PIN_FL)
+	local held = {}
+	local m = holdingAt(A, px, pz, held, {}, pace)
 	local floors, seen, n = {}, {}, 0
 	for i = 1, m do
-		local p = PIN_OUT[i]
+		local p = held[i]
 		if extra[A.pc[p]] or byte(d.fixed, A.pc[p] + 1) == 2 then
 			floors[#floors + 1] = p
 			if not seen[A.ps[p]] then seen[A.ps[p]], n = true, n + 1 end
@@ -3380,7 +3385,7 @@ local function approachContact(J, d, hold, pin)
 	if (pin.x-w.x)^2 + (pin.y-w.y)^2 > w.span^2 then return false end
 	local get = contacts(J, c, d, hold)
 	local src, dest = {}, {}
-	if standing(get, pin, src, false) ~= 1 then return false end
+	if standing(get, pin, src, false, nil, nil, J.pace) ~= 1 then return false end
 	if w.node then
 		local node = T.Data.nodes[w.node]
 		if not node or node.c ~= c or node.x ~= pin.x or node.y ~= pin.y or node.z ~= pin.z then return false end
@@ -3392,13 +3397,14 @@ local function approachContact(J, d, hold, pin)
 	local tile = get((T.TileAt(w.x, w.y)))
 	if type(tile) ~= "table" then return false end
 	local px, pz = (w.y - tile.y0) / CS, (w.x - tile.x0) / CS
-	local m = holdingAt(tile, px, pz, dest, FL)
+	local fl = {}
+	local m = holdingAt(tile, px, pz, dest, fl, J.pace)
 	local candidates, reached, n = {}, {}, 0
 	for i = 1, m do
 		local h = heightAt(tile, dest[i], px, pz)
 		if h and abs(h * CH - pin.z) - CLIMB * CH <= w.span then
 			candidates[#candidates + 1] = dest[i]
-			if not reached[FL[i]] then n, reached[FL[i]] = n + 1, true end
+			if not reached[fl[i]] then n, reached[fl[i]] = n + 1, true end
 		end
 	end
 	if n == 0 then return false end
@@ -3443,7 +3449,7 @@ function T.Approach(places, flights, memo, policy)
 			local packed = packedComps(d, p)
 			if packed then return packed, d end
 			local out = {}
-			local m, why, tile, candidates = standing(contacts(J, p.c, d, hold, true), p, out, transit(p))
+			local m, why, tile, candidates = standing(contacts(J, p.c, d, hold, true), p, out, transit(p), nil, nil, J.pace)
 			local set = {}
 			for i = 0, (m or 0) - 1 do
 				local A = hold[p.c * 4096 + out[4 * i + 2]]
@@ -3478,7 +3484,7 @@ function T.Approach(places, flights, memo, policy)
 		local mapPin = (pin.visits or pin.locationKind) and not (pin.z or pin.a or pin.interaction or pin.window)
 		local stacked
 		if issue == "floors" and not (pin.z or pin.interaction or pin.a) then
-			local floors, n = pinFloors(places, src, surface, d, tile, pin)
+			local floors, n = pinFloors(places, src, surface, d, tile, pin, J.pace)
 			if not floors[1] then
 				if mapPin then issue = "nowhere" end
 			elseif n == 1 or pin.locationKind == "pin" and not pin.visits then
@@ -3505,12 +3511,12 @@ function T.Approach(places, flights, memo, policy)
 			-- every deck point may be on, into the set; nil when the map would not read
 			local function decksOf(point)
 				local out = {}
-				local m, why, A = standing(contacts(J, point.c, d, hold, true), point, out, false)
+				local m, why, A = standing(contacts(J, point.c, d, hold, true), point, out, false, nil, nil, J.pace)
 				if m then
 					A = hold[point.c * 4096 + out[2]]
 					add(deck(point, A, out[1]), A, out[1])
 				elseif why == "floors" then
-					for _, p in ipairs((pinFloors(places, src, surface, d, A, point))) do add(deck(point, A, p), A, p) end
+					for _, p in ipairs((pinFloors(places, src, surface, d, A, point, J.pace))) do add(deck(point, A, p), A, p) end
 				elseif why == "unreadable" then
 					return nil
 				end
