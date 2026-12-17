@@ -9,12 +9,12 @@
 <style>
   :root {
     --bg: #0f1217; --surface: #171c24; --card: #1d2430; --border: #2a3342;
-    --text: #e6ecf5; --muted: #8b98ad; --green: #3ddc97; --amber: #f5b942;
+    --text: #e6ecf5; --muted: #8b98ad; --faint: #5f6d82; --green: #3ddc97; --amber: #f5b942;
     --red: #f26464; --blue: #5aa9ff; --purple: #b388ff;
     --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
     --tap: 32px;
   }
-  @media (pointer: coarse) { :root { --tap: 42px; } }
+  @media (pointer: coarse) { :root { --tap: 44px; } }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
   body {
@@ -27,44 +27,62 @@
     position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border);
     padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
   }
+  body.paused header { border-bottom-color: var(--amber); }
   .bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
   .brand { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); flex: none; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); flex: none; }
   .dot.paused { background: var(--amber); }
   .dot.offline { background: var(--red); }
-  .meta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 4px; font-size: 11.5px; color: var(--muted); }
-  .meta span { white-space: nowrap; }
-  .pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .run-state { font-size: 12px; font-weight: 600; color: var(--green); }
+  body.paused .run-state { color: var(--amber); }
+  body.offline .run-state { color: var(--red); }
+  .controls { display: flex; gap: 6px; flex: none; }
+  .meta { display: flex; gap: 10px; align-items: center; margin-top: 6px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .meta span { flex: none; }
+  .meta-link {
+    flex: none; min-height: 0; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    color: #9accff; background: #142030; border-color: #2f4c73;
+  }
+  @media (pointer: coarse) { .meta-link { padding: 6px 10px; margin: -4px 0; } }
+  .meta #headBadge { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .banner {
+    margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 13px;
+    background: #2f2410; border: 1px solid #6b5220; color: #ffe0a3;
+  }
+
+  .pill { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 11px; font-weight: 700; white-space: nowrap; }
   .pill.p0 { border-color: var(--red); color: #ff9a9a; }
   .pill.p1 { border-color: var(--amber); color: #ffd782; }
   .pill.p2 { border-color: var(--blue); color: #9accff; }
-  .pill.lock { border-color: var(--purple); color: var(--purple); }
-  .pill.paused { border-color: var(--amber); color: var(--amber); }
-  .controls { display: flex; gap: 6px; flex: none; }
+  .pill.lock { border-color: var(--purple); color: var(--purple); font-weight: 600; }
 
   button {
     cursor: pointer; border: 1px solid var(--border); background: var(--card); color: var(--text);
-    min-height: var(--tap); padding: 0 12px; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 600;
+    min-height: var(--tap); padding: 0 14px; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 600;
     touch-action: manipulation;
   }
-  button:hover { border-color: var(--blue); }
+  @media (hover: hover) { button:hover { border-color: var(--blue); } }
   button:disabled { opacity: .5; cursor: progress; }
   button.primary { background: #1e3a5f; border-color: var(--blue); }
   button.ok { background: #163b2d; border-color: var(--green); color: #b8f7dc; }
-  button.danger { background: #3f1d22; border-color: var(--red); color: #ffb3b3; }
-  input, select {
+  button.danger { background: none; border-color: #7a3640; color: #ffb3b3; }
+  button.add { min-width: var(--tap); padding: 0; font-size: 20px; line-height: 1; }
+  input, select, textarea {
     background: var(--bg); color: var(--text); border: 1px solid var(--border);
     border-radius: 8px; min-height: var(--tap); padding: 0 10px; font: inherit; font-size: 13px; min-width: 0;
   }
+  textarea { padding: 8px 10px; resize: vertical; width: 100%; display: block; }
   /* iOS zooms into any focused field under 16px. */
-  @media (pointer: coarse) { input, select { font-size: 16px; } }
+  @media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
 
   .add-bar {
     display: none; background: var(--surface); border-bottom: 1px solid var(--border);
     padding: 10px 12px; gap: 8px; flex-wrap: wrap; align-items: center;
   }
   .add-bar.open { display: flex; }
-  .add-bar input { flex: 1 1 220px; }
+  .add-bar input, .add-bar textarea { flex: 1 1 100%; }
+  .add-bar .grow { flex: 1; }
+  body.adding-decision #addPriority { display: none; }
 
   .tabs { display: none; }
   .board {
@@ -82,15 +100,16 @@
 
   /* Phone: one column at a time behind a sticky tab strip. */
   @media (max-width: 680px) {
-    .tabs {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px;
-    }
+    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; }
     .tab {
-      min-height: 40px; padding: 0 4px; font-size: 12px; color: var(--muted); background: var(--bg);
+      min-height: 44px; padding: 0 4px; font-size: 12px; color: var(--muted); background: var(--bg);
       display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1px; line-height: 1.1;
     }
     .tab b { font-size: 15px; color: var(--text); }
     .tab[aria-selected=true] { background: var(--card); border-color: currentColor; }
+    /* An empty Decide tab is quiet; a waiting decision is the loudest thing on the bar. */
+    .tab.blocked.has { background: #3a1a20; border-color: var(--red); }
+    .tab.blocked:not(.has) { color: var(--faint); }
     .board { display: block; padding: 10px 8px; }
     .col { background: none; border: 0; padding: 0; }
     .col-head { display: none; }
@@ -102,48 +121,74 @@
 
   .card {
     background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-    padding: 10px; margin-bottom: 9px; cursor: pointer; transition: border-color .12s; min-width: 0;
+    padding: 10px 12px; margin-bottom: 8px; cursor: pointer; min-width: 0;
   }
-  .card:hover { border-color: #465570; }
+  @media (hover: hover) { .card:hover { border-color: #465570; } }
   .card:last-child { margin-bottom: 0; }
-  .card.active { border-color: var(--blue); }
   .card.blocked { border-color: var(--red); }
-  .card-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 5px; }
-  .card-id { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-  .card-title { font-weight: 600; font-size: 14px; margin-bottom: 4px; overflow-wrap: anywhere; }
-  .card-sub { font-size: 12px; color: var(--muted); margin-bottom: 4px; overflow-wrap: anywhere; }
+  .card.compact { padding: 8px 12px; margin-bottom: 6px; }
+  .card-top { display: flex; gap: 6px; align-items: center; min-width: 0; margin-bottom: 4px; }
+  .card-id { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .card-top .tag { margin-left: auto; flex: none; }
+  .card-title { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+  .compact .card-title { font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card-sub { font-size: 12px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+  .card-sub .fact { white-space: nowrap; }
+  .tag { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
+  .tag.next { color: var(--green); }
+  .tag.ready { color: #8af0c4; }
+  .tag.parked { color: var(--amber); }
+  .tag.alert { color: #ff9a9a; }
+  .tag.commit { font-family: var(--mono); font-weight: 400; text-transform: none; letter-spacing: 0; }
+  .waiting { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .waiting code { font-family: var(--mono); font-size: 11px; color: #ffb3b3; }
+
+  /* IMPLEMENT -> VERIFY -> FIX -> REVIEW, the worker's fixed pipeline. */
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin: 8px 0 2px; }
+  .step { font-size: 11px; font-weight: 600; color: var(--faint); min-width: 0; overflow: hidden; white-space: nowrap; }
+  .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: #2a3342; margin-bottom: 3px; }
+  .step.done { color: var(--muted); }
+  .step.done::before { background: #2f4c73; }
+  .step.now { color: var(--blue); }
+  .step.now::before { background: var(--blue); }
+  .step.skip::before { background: none; border: 1px dashed #2a3342; height: 2px; }
+
+  .latest {
+    margin-top: 6px; font-size: 12.5px; color: #c8d3e4; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .latest .feed-ts { font-family: var(--mono); font-size: 11px; }
+
   .rels { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 5px 0; font-size: 11.5px; color: var(--muted); }
   .rel-chip {
-    display: inline-flex; align-items: center; gap: 3px; min-height: 24px; padding: 0 8px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 3px; min-height: 28px; padding: 0 9px; border-radius: 999px;
     border: 1px solid var(--border); background: #141922; color: var(--text);
     font-family: var(--mono); font-size: 11px; font-weight: 400; max-width: 100%; overflow-wrap: anywhere;
   }
-  @media (pointer: coarse) { .rel-chip { min-height: 30px; } }
+  @media (pointer: coarse) { .rel-chip { min-height: 36px; } }
   .rel-chip.blocker { border-color: #7a3640; color: #ffb3b3; background: #26161a; }
   .rel-chip.done { border-color: #265442; color: #7ee3b6; background: #13261f; opacity: .8; }
   .rel-chip.unblocks { border-color: #2f4c73; color: #9accff; background: #142030; }
-  .rel-chip.lock { border-color: var(--purple); color: var(--purple); background: #201830; cursor: default; }
   .prompt-box {
     background: #2a181c; border: 1px solid #5c2a32; border-radius: 8px; padding: 8px 10px;
-    font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; color: #ffd4d4;
+    font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 6px; color: #ffd4d4;
   }
   .feed {
     background: #10141b; border: 1px solid #222a36; border-radius: 6px; padding: 6px 8px;
-    font-family: var(--mono); font-size: 11px; margin-top: 6px;
+    font-family: var(--mono); font-size: 11px;
   }
-  .feed-line { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px 0; color: #c8d3e4; }
-  /* On a card the feed is a glance: one line per event, newest few only. */
-  .card .feed-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  @media (max-width: 680px) { .card .feed-line:nth-last-child(n+4) { display: none; } }
+  .feed-line { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 0; color: #c8d3e4; }
+  /* Tool calls are the worker's keystrokes: one line each, the prose around them is the story. */
+  .feed-line.tool { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--faint); }
   .feed-line.phase { color: var(--blue); font-weight: 600; }
   .feed-line.check { color: var(--green); }
   .feed-line.warn { color: var(--amber); }
   .feed-line.error { color: var(--red); }
   .feed-line.done { color: var(--green); font-weight: 700; }
-  .feed-ts { color: #5f6d82; margin-right: 5px; }
-  .card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .card-actions input { flex: 1 1 100%; }
-  .card-actions button { flex: 1 1 0; max-width: 220px; }
+  .feed-ts { color: var(--faint); margin-right: 5px; }
+  .decide { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .decide button.ok { flex: 2 1 0; }
+  .decide button:not(.ok) { flex: 1 1 0; }
   .empty { color: var(--muted); font-size: 13px; padding: 10px 2px; font-style: italic; }
 
   dialog {
@@ -154,23 +199,60 @@
   dialog::backdrop { background: rgba(0, 0, 0, .65); }
   .dlg-head {
     position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--border);
-    display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 12px 14px;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 10px 12px 10px 14px;
   }
-  .dlg-head strong { overflow-wrap: anywhere; }
-  #logBody { padding: 4px 14px 14px; }
+  .dlg-head strong { overflow-wrap: anywhere; font-size: 15px; padding-top: 4px; }
+  #logBody { padding: 10px 14px 18px; }
   @media (max-width: 680px) {
     dialog {
       width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0;
       padding-bottom: env(safe-area-inset-bottom);
     }
-    .dlg-head { padding-top: calc(12px + env(safe-area-inset-top)); }
+    .dlg-head { padding-top: calc(10px + env(safe-area-inset-top)); }
   }
-  .detail-sec { margin-top: 12px; }
-  .detail-sec h4 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin-top: 8px; font-size: 12.5px; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; }
+  .detail-sec { margin-top: 16px; }
+  .detail-sec h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
   .detail-pre {
     background: #10141b; border: 1px solid #222a36; border-radius: 6px; padding: 8px 10px;
     font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
   }
+  .detail-sec h5 { margin: 12px 0 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
+  .pbar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px; background: #10141b; }
+  .pbar span { min-width: 3px; }
+  .plegend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .plegend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+  .plegend b { color: var(--text); font-weight: 600; }
+  .ph-prepare_s { background: #5f6d82; }
+  .ph-implement_s { background: var(--blue); }
+  .ph-verify_s { background: var(--green); }
+  .ph-fix_s { background: var(--amber); }
+  .ph-review_s { background: var(--purple); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; margin-top: 10px; }
+  .stats div { background: #10141b; border: 1px solid #222a36; border-radius: 6px; padding: 6px 8px; font-size: 11px; color: var(--muted); }
+  .stats b { display: block; font-size: 15px; color: var(--text); }
+  .stats .bad b { color: var(--red); }
+  .cmds { background: #10141b; border: 1px solid #222a36; border-radius: 6px; }
+  .cmd { display: flex; gap: 8px; align-items: baseline; padding: 5px 8px; border-top: 1px solid #1a212c; }
+  .cmd:first-child { border-top: 0; }
+  .cmd .secs { flex: none; width: 5.5ch; text-align: right; font-family: var(--mono); font-size: 11px; color: var(--amber); }
+  .cmd code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11px; color: #c8d3e4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cmd.open code { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .h4-meta { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 4px; }
+  .rc { flex: none; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .cmd-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+  .cmd-main code { width: 100%; }
+  .cmd-task {
+    min-height: 0; padding: 0; border: 0; background: none; font-family: var(--mono); font-size: 10.5px;
+    font-weight: 400; color: #9accff;
+  }
+  .rc.bad { color: var(--red); }
+  .repeat { font-family: var(--mono); font-size: 11px; color: #ffd782; background: #10141b; border-left: 3px solid var(--amber); border-radius: 4px; padding: 5px 8px; margin-top: 4px; overflow-wrap: anywhere; }
+  /* Destructive actions live only here, fenced off from scrolling and card taps. */
+  .stop-zone { margin-top: 20px; padding-top: 12px; border-top: 1px solid #3a2228; display: flex; gap: 10px; align-items: center; }
+  .stop-zone p { margin: 0; font-size: 12px; color: var(--muted); flex: 1; }
 
   #toast {
     position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
@@ -186,18 +268,19 @@
     <div class="brand">
       <span id="connDot" class="dot"></span>
       <span>WC Orch</span>
-      <span id="pausedBadge" class="pill paused" hidden>Paused</span>
-      <span id="lockBadge" class="pill lock" hidden>P0 lock</span>
+      <span id="runState" class="run-state">Running</span>
     </div>
     <div class="controls">
       <button id="pauseBtn" onclick="togglePause(this)">Pause</button>
-      <button class="primary" onclick="toggleAdd()">+ Add</button>
+      <button class="primary add" aria-label="Add card or decision" onclick="toggleAdd()">+</button>
     </div>
   </div>
+  <div id="pausedBanner" class="banner" hidden></div>
   <div class="meta">
+    <span id="lockBadge" class="pill lock" hidden title="P0 cards claim slots first; only disjoint P1 cards may backfill, P2 waits">P0 lock</span>
+    <span id="diskBadge"></span>
+    <button id="totalsText" class="meta-link" onclick="openRuns()"></button>
     <span id="headBadge">…</span>
-    <span id="diskBadge">S: --</span>
-    <span id="totalsText"></span>
   </div>
   <nav class="tabs" role="tablist">
     <button class="tab blocked" role="tab" data-col="blocked" onclick="selectTab('blocked')"><b id="tab-blocked">0</b>Decide</button>
@@ -208,23 +291,24 @@
 </header>
 
 <div id="addBar" class="add-bar">
-  <select id="addKind">
-    <option value="task">New Card</option>
-    <option value="decision">Record Decision</option>
+  <select id="addKind" class="grow" onchange="onAddKind()">
+    <option value="task">New card</option>
+    <option value="decision">Record decision</option>
   </select>
   <select id="addPriority">
     <option value="P0">P0</option>
     <option value="P1" selected>P1</option>
     <option value="P2">P2</option>
   </select>
-  <input id="addTitle" placeholder="Card title (or human decision rule)..." enterkeyhint="next" />
-  <input id="addNotes" placeholder="Optional notes / verbatim quote..." enterkeyhint="send" />
-  <button class="ok" onclick="submitAdd(this)">Add</button>
+  <input id="addTitle" placeholder="Card title" enterkeyhint="next" />
+  <textarea id="addNotes" rows="2" placeholder="Notes (optional)"></textarea>
+  <button class="grow" onclick="toggleAdd()">Cancel</button>
+  <button class="ok grow" onclick="submitAdd(this)">Add</button>
 </div>
 
 <main class="board">
   <section class="col blocked">
-    <div class="col-head"><span>Blocked / Decisions</span><span id="cnt-blocked" class="cnt">0</span></div>
+    <div class="col-head"><span>Decide</span><span id="cnt-blocked" class="cnt">0</span></div>
     <div id="col-blocked"></div>
   </section>
   <section class="col in_flight">
@@ -243,7 +327,7 @@
 
 <dialog id="logModal" onclick="if (event.target === this) this.close()">
   <div class="dlg-head">
-    <strong id="logTitle">Card Details</strong>
+    <strong id="logTitle">Card</strong>
     <button onclick="document.getElementById('logModal').close()">Close</button>
   </div>
   <div id="logBody"></div>
@@ -252,6 +336,9 @@
 
 <script>
 const COLUMNS = ['blocked', 'in_flight', 'queued', 'merged'];
+// The worker's pipeline (worker.rs): PREPARE and IMPLEMENT, VERIFY, FIX-<n>, REVIEW.
+const STEPS = ['Implement', 'Verify', 'Fix', 'Review'];
+const BLOCKED_TAG = { blocked_on_decision: 'Decide', spec_needed: 'Needs spec', failed: 'Failed' };
 let STATE = null;
 // Set once the player picks a tab; until then the phone opens on whatever needs them.
 let pickedTab = null;
@@ -261,15 +348,17 @@ function esc(s) {
 }
 function fmtTs(ts) {
   if (!ts) return '';
-  return new Date(ts * 1000).toTimeString().slice(0, 8);
+  return new Date(ts * 1000).toTimeString().slice(0, 5);
 }
 function fmtDur(secs) {
   if (!secs) return '0s';
-  const m = Math.floor(secs / 60), s = secs % 60;
-  return m ? `${m}m${String(s).padStart(2,'0')}s` : `${s}s`;
+  const h = Math.floor(secs / 3600), m = Math.floor(secs % 3600 / 60), s = secs % 60;
+  if (h) return `${h}h${String(m).padStart(2, '0')}m`;
+  return m ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`;
 }
 function fmtTokens(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (!n) return '0';
   return Math.round(n / 1000) + 'k';
 }
 function priClass(p) {
@@ -299,36 +388,102 @@ function buildGraph(st) {
   }
   return { byId, dependents };
 }
-
 function isDoneStatus(st) { return st === 'done' || st === 'merged'; }
-function isP0(pri) { return pri === 'P0' || pri === 'P0-PRE'; }
+// Why a queued card is not launching, as the server words it (`held_by`): "deps: a, b",
+// "lane: <lane> (<holder>)", "p0_lock", "slots_full (3/3)", "paused".
+const HELD_LABEL = { deps: 'Waits on', lane: 'Lane busy:' };
+function heldHtml(held) {
+  const at = held.indexOf(': ');
+  if (at < 0) return esc(held.replace(/_/g, ' '));
+  const key = held.slice(0, at);
+  return `${esc(HELD_LABEL[key] || key)} <code>${esc(held.slice(at + 2))}</code>`;
+}
+function slotFacts(slot) {
+  const facts = [slot.slot, fmtDur(slot.elapsed_secs), `${slot.turns} turns`];
+  if (slot.tokens) facts.push(`${fmtTokens(slot.tokens)} tok`);
+  facts.push(`last output ${fmtDur(slot.idle_secs)} ago`);
+  return facts;
+}
+function openUnblocks(t, graph) {
+  return (graph.dependents[t.id] || []).filter(u => !isDoneStatus(graph.byId[u]?.task.status));
+}
+// The newest thing the worker said, not the newest command it typed.
+function latestWord(feed) {
+  for (let i = feed.length - 1; i >= 0; i--) if (feed[i].kind !== 'tool') return feed[i];
+  return null;
+}
+function feedLine(ev) {
+  return `<div class="feed-line ${esc(ev.kind)}"><span class="feed-ts">${fmtTs(ev.ts)}</span>${esc(ev.msg)}</div>`;
+}
 
-function renderRelsHtml(t, graph, st, showResolved) {
-  const deps = t.depends_on || [];
-  const openDeps = deps.filter(d => !graph.byId[d] || !isDoneStatus(graph.byId[d].task.status));
-  const shownDeps = showResolved ? deps : openDeps;
-  const unblocks = (graph.dependents[t.id] || []).filter(u => !isDoneStatus(graph.byId[u]?.task.status));
-  const p0Held = st.p0_lock_active && !isP0(t.priority) && !isDoneStatus(t.status);
-
+function renderRelsHtml(t, graph) {
   let html = '';
-  if (shownDeps.length || p0Held) {
-    const chips = [];
-    if (p0Held) chips.push(`<span class="rel-chip lock" title="P1/P2 cannot launch while any P0 card is incomplete">P0 lock</span>`);
-    for (const d of shownDeps) {
+  const deps = t.depends_on || [];
+  if (deps.length) {
+    const chips = deps.map(d => {
       const done = graph.byId[d] && isDoneStatus(graph.byId[d].task.status);
-      const cls = done ? 'rel-chip done' : 'rel-chip blocker';
-      const icon = done ? '✓' : '⛔';
-      chips.push(`<button type="button" class="${cls}" onclick="openCard('${esc(d)}')">${icon} ${esc(d)}</button>`);
-    }
-    html += `<div class="rels"><span>Blocked by:</span>${chips.join('')}</div>`;
+      return `<button type="button" class="rel-chip ${done ? 'done' : 'blocker'}" onclick="openCard('${esc(d)}')">${done ? '✓' : '⛔'} ${esc(d)}</button>`;
+    });
+    html += `<div class="rels"><span>Needs:</span>${chips.join('')}</div>`;
   }
+  const unblocks = openUnblocks(t, graph);
   if (unblocks.length && !isDoneStatus(t.status)) {
-    const chips = unblocks.map(u =>
-      `<button type="button" class="rel-chip unblocks" onclick="openCard('${esc(u)}')">→ ${esc(u)}</button>`
-    );
+    const chips = unblocks.map(u => `<button type="button" class="rel-chip unblocks" onclick="openCard('${esc(u)}')">→ ${esc(u)}</button>`);
     html += `<div class="rels"><span>Unblocks:</span>${chips.join('')}</div>`;
   }
   return html;
+}
+
+function stepsHtml(phase, ciRound, maxRounds) {
+  const p = String(phase || '').toUpperCase();
+  const now = p.startsWith('FIX') ? 2 : p === 'VERIFY' ? 1 : p === 'REVIEW' ? 3 : 0;
+  return `<div class="steps">${STEPS.map((name, i) => {
+    let cls = i < now ? 'done' : i === now ? 'now' : '';
+    // Review after a clean verify never visited Fix.
+    if (i === 2 && now === 3 && !ciRound) cls = 'skip';
+    const label = i === 2 && ciRound ? `Fix ${ciRound}/${maxRounds}` : name;
+    return `<span class="step ${cls}">${label}</span>`;
+  }).join('')}</div>`;
+}
+
+// Where the time went and what fought back, for one card's last run (metrics.rs CardMetrics)
+// or every run (MetricsSummary, the same fields; its commands also name their card).
+const PHASES = [['prepare_s', 'Prepare'], ['implement_s', 'Implement'], ['verify_s', 'Verify'], ['fix_s', 'Fix'], ['review_s', 'Review']];
+function metricsHtml(m, title, meta) {
+  const spent = PHASES.filter(([k]) => m[k] > 0);
+  const total = spent.reduce((n, [k]) => n + m[k], 0);
+  let html = `<div class="detail-sec"><h4>${title} <span class="h4-meta">${esc(meta)}</span></h4>`;
+  if (total) {
+    html += `<div class="pbar">${spent.map(([k]) => `<span class="ph-${k}" style="flex:${m[k]}"></span>`).join('')}</div>`;
+    html += `<div class="plegend">${spent.map(([k, name]) => `<span><i class="ph-${k}"></i>${name} <b>${fmtDur(m[k])}</b></span>`).join('')}</div>`;
+  }
+  const stats = [['Steps', m.steps], ['Tokens', fmtTokens(m.tokens || 0)], ['Commands', m.cmd_count], ['Failed', m.cmd_failed]];
+  if (m.fix_rounds) stats.push(['Fix rounds', m.fix_rounds]);
+  html += `<div class="stats">${stats.map(([k, v]) => `<div class="${k === 'Failed' && v ? 'bad' : ''}"><b>${esc(v)}</b>${k}</div>`).join('')}</div>`;
+  if (m.slowest_cmds && m.slowest_cmds.length) {
+    html += `<h5>Slowest commands</h5><div class="cmds">${m.slowest_cmds.map(c => {
+      const rc = c.exit_code == null ? '<span class="rc">?</span>' : c.exit_code ? `<span class="rc bad">rc ${c.exit_code}</span>` : '';
+      const card = c.task_id ? `<button type="button" class="cmd-task" onclick="event.stopPropagation(); openCard('${esc(c.task_id)}')">${esc(c.task_id)}</button>` : '';
+      return `<div class="cmd" onclick="this.classList.toggle('open')"><span class="secs">${fmtDur(c.secs)}</span><span class="cmd-main">${card}<code title="${esc(c.cmd)}">${esc(c.cmd)}</code></span>${rc}</div>`;
+    }).join('')}</div>`;
+  }
+  if (m.repeat_failures && m.repeat_failures.length) {
+    html += `<h5>Failed more than once</h5>${m.repeat_failures.map(f => `<div class="repeat">${esc(f)}</div>`).join('')}`;
+  }
+  if (m.uncached_suites && m.uncached_suites.length) {
+    html += `<h5>Verify suites that missed the cache</h5><div class="rels">${m.uncached_suites.map(u => u.suite
+      ? `<span class="rel-chip">${esc(u.suite)}${u.count > 1 ? ` ×${u.count}` : ''}</span>`
+      : `<span class="rel-chip">${esc(u)}</span>`).join('')}</div>`;
+  }
+  return html + '</div>';
+}
+
+function decideHtml(id) {
+  return `<div class="decide">
+    <textarea rows="2" placeholder="Your decision or instruction (optional)" enterkeyhint="done"></textarea>
+    <button class="ok" onclick="approveTask('${id}', this)">Approve &amp; queue</button>
+    <button onclick="postAction('/api/park/${id}', null, this)">Park</button>
+  </div>`;
 }
 
 function selectTab(col) {
@@ -345,33 +500,37 @@ function applyTab() {
 function render(st) {
   STATE = st;
   const graph = buildGraph(st);
-  document.getElementById('connDot').className = 'dot' + (st.paused ? ' paused' : '');
-  document.getElementById('pausedBadge').hidden = !st.paused;
-  document.getElementById('lockBadge').hidden = !st.p0_lock_active;
-  document.getElementById('pauseBtn').textContent = st.paused ? 'Resume' : 'Pause';
-  document.getElementById('headBadge').textContent = `${st.base_branch} @ ${st.head_commit || '?'}`;
-  document.getElementById('diskBadge').textContent = st.free_gb != null ? `S: ${st.free_gb.toFixed(1)} GB free` : 'S: --';
-  document.getElementById('totalsText').textContent =
-    `${st.totals.tasks_merged} merged · ${st.totals.total_turns} turns · ${fmtTokens(st.totals.total_tokens || 0)} tok`;
-
   const slotByTask = {};
-  for (const s of (st.slots || [])) {
-    if (s.task_id) slotByTask[s.task_id] = s;
-  }
-
+  for (const s of (st.slots || [])) if (s.task_id) slotByTask[s.task_id] = s;
   const cols = { blocked: [], in_flight: [], queued: [], merged: [] };
-  for (const item of (st.tasks || [])) {
-    (cols[item.column] || cols.queued).push(item);
-  }
-  cols.merged.reverse();
+  for (const item of (st.tasks || [])) (cols[item.column] || cols.queued).push(item);
+  // Newest merge first; cards merged before merged_at existed keep reverse queue order, last.
+  cols.merged.reverse().sort((a, b) => (b.task.merged_at || 0) - (a.task.merged_at || 0));
+
+  document.body.classList.toggle('paused', st.paused);
+  document.body.classList.remove('offline');
+  document.getElementById('connDot').className = 'dot' + (st.paused ? ' paused' : '');
+  document.getElementById('runState').textContent = st.paused ? 'Paused' : 'Running';
+  const pauseBtn = document.getElementById('pauseBtn');
+  pauseBtn.textContent = st.paused ? 'Resume' : 'Pause';
+  pauseBtn.className = st.paused ? 'ok' : '';
+  const banner = document.getElementById('pausedBanner');
+  banner.hidden = !st.paused;
+  const flying = cols.in_flight.length;
+  banner.textContent = `Paused: nothing new launches.${flying ? ` ${flying} in flight keep running.` : ''}`;
+  document.getElementById('lockBadge').hidden = !st.p0_lock_active;
+  document.getElementById('headBadge').textContent = `${st.base_branch} @ ${st.head_commit || '?'}`;
+  document.getElementById('diskBadge').textContent = st.free_gb != null ? `${st.free_gb.toFixed(0)} GB free` : '';
+  document.getElementById('totalsText').textContent = `${fmtTokens(st.totals.total_tokens || 0)} tok`;
 
   for (const key of COLUMNS) {
     document.getElementById('cnt-' + key).textContent = cols[key].length;
     document.getElementById('tab-' + key).textContent = cols[key].length;
     const items = cols[key].map(item => ({ id: item.task.id, html: renderCard(item, slotByTask[item.task.id], graph, st) }));
-    if (!items.length) items.push({ id: '', html: '<div class="empty">None</div>' });
+    if (!items.length) items.push({ id: '', html: `<div class="empty">${key === 'blocked' ? 'Nothing needs you' : 'None'}</div>` });
     patchColumn(document.getElementById('col-' + key), items);
   }
+  document.querySelector('.tab.blocked').classList.toggle('has', cols.blocked.length > 0);
   applyTab();
 }
 
@@ -390,8 +549,8 @@ function patchColumn(host, items) {
       fresh.dataset.key = id;
       fresh.renderedHtml = html;
       if (el) {
-        const typed = el.querySelector('input');
-        const into = fresh.querySelector('input');
+        const typed = el.querySelector('textarea');
+        const into = fresh.querySelector('textarea');
         if (typed && into) {
           into.value = typed.value;
           if (document.activeElement === typed) queueMicrotask(() => into.focus());
@@ -409,68 +568,48 @@ function patchColumn(host, items) {
 
 function renderCard(item, slot, graph, st) {
   const t = item.task;
-  const isBlocked = item.column === 'blocked';
-  const isActive = item.column === 'in_flight';
-  const cls = 'card' + (isBlocked ? ' blocked' : isActive ? ' active' : '');
-
-  const sub = [];
-  if (slot) {
-    sub.push(`${esc(slot.slot)} · ${esc(slot.phase)} · ${fmtDur(slot.elapsed_secs)} · ${slot.turns}t`);
-  } else if (t.status === 'parked') {
-    sub.push('parked');
-  } else if (item.runnable) {
-    sub.push('runnable next');
-  }
-  if (t.worker) sub.push(esc(t.worker));
-  if (t.branch) sub.push(esc(t.branch) + (t.commit ? ` @${esc(t.commit)}` : ''));
-
-  const relsHtml = renderRelsHtml(t, graph, st, false);
-
-  let promptHtml = '';
-  if (isBlocked) {
-    const why = t.decision_prompt || t.notes || 'Tap card for details & spec.';
-    promptHtml = `<div class="prompt-box">${esc(why)}</div>`;
-  }
-
-  let feedHtml = '';
-  const feed = item.feed || [];
-  if (feed.length) {
-    const lines = feed.slice(-6).map(ev =>
-      `<div class="feed-line ${esc(ev.kind)}"><span class="feed-ts">${fmtTs(ev.ts)}</span>${esc(ev.msg)}</div>`
-    ).join('');
-    feedHtml = `<div class="feed">${lines}</div>`;
-  } else if (slot && slot.last_line) {
-    feedHtml = `<div class="feed"><div class="feed-line">${esc(slot.last_line)}</div></div>`;
-  }
-
   const id = esc(t.id);
-  const actions = [];
-  if (isBlocked) {
-    actions.push(`<input id="ans-${id}" placeholder="Decision / instruction (optional)..." enterkeyhint="done" />`);
-    actions.push(`<button class="ok" onclick="approveTask('${id}', this)">Approve &amp; Queue</button>`);
-    actions.push(`<button onclick="postAction('/api/park/${id}', null, this)">Park</button>`);
-  } else if (isActive) {
-    actions.push(`<button class="danger" onclick="stopTask('${id}', this)">Stop</button>`);
-  } else if (item.column === 'queued') {
-    if (t.status === 'parked') {
-      actions.push(`<button class="primary" onclick="postAction('/api/requeue/${id}', null, this)">Unpark</button>`);
-    } else {
-      actions.push(`<button onclick="postAction('/api/park/${id}', null, this)">Park</button>`);
-    }
+  const top = tag => `<div class="card-top"><span class="pill ${priClass(t.priority)}">${esc(t.priority)}</span><span class="card-id">${id}</span>${tag}</div>`;
+  const open = `onclick="onCardClick(event, '${id}')"`;
+
+  if (item.column === 'blocked') {
+    return `<article class="card blocked" ${open}>
+      ${top(`<span class="tag alert">${esc(BLOCKED_TAG[t.status] || t.status)}</span>`)}
+      <div class="card-title">${esc(t.title)}</div>
+      <div class="prompt-box">${esc(t.decision_prompt || t.notes || 'No question recorded; open the card for its spec.')}</div>
+      ${decideHtml(id)}
+    </article>`;
   }
 
-  return `<article class="${cls}" onclick="onCardClick(event, '${id}')">
-    <div class="card-top">
-      <span class="pill ${priClass(t.priority)}">${esc(t.priority)}</span>
-      <span class="pill">${esc(t.status)}</span>
-      <span class="card-id">${id}</span>
-    </div>
+  if (item.column === 'in_flight') {
+    const word = latestWord(item.feed || []);
+    const said = word ? `<span class="feed-ts">${fmtTs(word.ts)}</span>${esc(word.msg)}` : slot ? esc(slot.last_line) : '';
+    const unblocks = openUnblocks(t, graph).length;
+    const facts = slot ? slotFacts(slot).map(esc) : [esc(t.status === 'ready' ? 'waiting for merge-queue' : t.status)];
+    if (unblocks) facts.push(`unblocks ${unblocks}`);
+    const tag = !slot ? `<span class="tag ready">${esc(t.status)}</span>`
+      : slot.alive ? '' : '<span class="tag alert">Not running</span>';
+    return `<article class="card" ${open}>
+      ${top(tag)}
+      <div class="card-title">${esc(t.title)}</div>
+      ${slot ? stepsHtml(slot.phase, slot.ci_round, st.policy.max_ci_rounds) : ''}
+      <div class="card-sub">${facts.map(f => `<span class="fact">${f}</span>`).join(' · ')}</div>
+      ${said ? `<div class="latest">${said}</div>` : ''}
+    </article>`;
+  }
+
+  if (item.column === 'queued') {
+    let tag = '';
+    if (t.status === 'parked') tag = '<span class="tag parked">Parked</span>';
+    else if (t.id === st.next_runnable) tag = '<span class="tag next">Next up</span>';
+    else if (!item.held_by) tag = '<span class="tag ready">Ready</span>';
+    const waiting = item.held_by && item.held_by !== 'parked' ? `<div class="waiting">${heldHtml(item.held_by)}</div>` : '';
+    return `<article class="card compact" ${open}>${top(tag)}<div class="card-title">${esc(t.title)}</div>${waiting}</article>`;
+  }
+
+  return `<article class="card compact" ${open}>
+    ${top(t.commit ? `<span class="tag commit">@${esc(t.commit)}</span>` : '')}
     <div class="card-title">${esc(t.title)}</div>
-    ${sub.length ? `<div class="card-sub">${sub.join(' · ')}</div>` : ''}
-    ${relsHtml}
-    ${promptHtml}
-    ${feedHtml}
-    ${actions.length ? `<div class="card-actions">${actions.join('')}</div>` : ''}
   </article>`;
 }
 
@@ -479,76 +618,77 @@ function onCardClick(ev, id) {
   openCard(id);
 }
 
-async function openCard(id) {
-  const res = await fetch('/api/card/' + encodeURIComponent(id));
-  if (!res.ok) { toast(`Could not load ${id} (${res.status})`); return; }
-  const data = await res.json();
-  const t = data.task;
-  document.getElementById('logTitle').textContent = `[${t.priority}] ${t.id} — ${t.title}`;
-  let html = '';
-  const meta = [];
-  meta.push(`status: ${esc(t.status)}`);
-  if (t.worker) meta.push(`worker: ${esc(t.worker)}`);
-  if (t.reviewer) meta.push(`reviewer: ${esc(t.reviewer)}`);
-  if (t.branch) meta.push(`branch: ${esc(t.branch)}`);
-  if (t.commit) meta.push(`commit: ${esc(t.commit)}`);
-  if (t.depends_on && t.depends_on.length) meta.push(`depends_on: ${esc(t.depends_on.join(', '))}`);
-  html += `<div class="card-sub" style="margin-top:10px">${meta.join(' · ')}</div>`;
-  if (STATE) {
-    const rels = renderRelsHtml(t, buildGraph(STATE), STATE, true);
-    if (rels) html += `<div class="detail-sec"><h4>Relationships</h4>${rels}</div>`;
-  }
-
-  if (t.decision_prompt) {
-    html += `<div class="detail-sec"><h4>Decision Needed</h4><div class="prompt-box">${esc(t.decision_prompt)}</div></div>`;
-  }
-  if (t.decision_answer) {
-    html += `<div class="detail-sec"><h4>Your Answer</h4><div class="detail-pre">${esc(t.decision_answer)}</div></div>`;
-  }
-  if (t.notes) {
-    html += `<div class="detail-sec"><h4>Notes</h4><div class="detail-pre">${esc(t.notes)}</div></div>`;
-  }
-  if (t.deletes) {
-    html += `<div class="detail-sec"><h4>Must Delete</h4><div class="detail-pre">${esc(t.deletes)}</div></div>`;
-  }
-  if (t.proof) {
-    html += `<div class="detail-sec"><h4>Required Proof</h4><div class="detail-pre">${esc(t.proof)}</div></div>`;
-  }
-  if (data.metrics) {
-    const m = data.metrics;
-    const lines = [
-      `Total: ${m.total_s}s  (prep ${m.prepare_s}s · impl ${m.implement_s}s · verify ${m.verify_s}s · fix ${m.fix_s}s · review ${m.review_s}s)`,
-      `Steps: ${m.steps} · Tokens: ${fmtTokens(m.tokens || 0)} · Commands: ${m.cmd_count} (${m.cmd_failed} failed) · Fix rounds: ${m.fix_rounds}`
-    ];
-    if (m.slowest_cmds && m.slowest_cmds.length) {
-      lines.push('Slowest commands:');
-      for (const c of m.slowest_cmds) lines.push(`  ${c.secs}s (rc=${c.exit_code ?? '?'}) ${c.cmd}`);
-    }
-    if (m.repeat_failures && m.repeat_failures.length) {
-      lines.push('Repeat failures: ' + m.repeat_failures.join('; '));
-    }
-    if (m.uncached_suites && m.uncached_suites.length) {
-      lines.push('Uncached verify suites: ' + m.uncached_suites.join(', '));
-    }
-    html += `<div class="detail-sec"><h4>Timings &amp; Friction</h4><div class="detail-pre">${esc(lines.join('\n'))}</div></div>`;
-  }
-  const events = data.feed || [];
-  const feedHtml = events.slice().reverse().map(ev =>
-    `<div class="feed-line ${esc(ev.kind)}"><span class="feed-ts">${fmtTs(ev.ts)}</span>${esc(ev.msg)}</div>`
-  ).join('') || '<div class="empty">No feed events yet</div>';
-  html += `<div class="detail-sec"><h4>Live Feed (${events.length}, newest first)</h4><div class="feed">${feedHtml}</div></div>`;
-  if (data.spec) {
-    html += `<div class="detail-sec"><h4>Spec (S:\\wc-orch\\specs\\${esc(t.id)}.md)</h4><div class="detail-pre">${esc(data.spec)}</div></div>`;
-  }
-
+function showSheet(title, html) {
+  document.getElementById('logTitle').textContent = title;
   document.getElementById('logBody').innerHTML = html;
   const modal = document.getElementById('logModal');
   if (!modal.open) modal.showModal();
   modal.scrollTop = 0;
 }
 
+async function openRuns() {
+  const res = await fetch('/api/metrics');
+  if (res.status === 401) { location.reload(); return; }
+  if (!res.ok) { toast(`Could not load run metrics (${res.status})`); return; }
+  const m = await res.json();
+  const outcomes = Object.entries(m.outcomes || {}).map(([k, n]) => `${n} ${k}`).join(', ');
+  const meta = `${m.runs} runs${outcomes ? ` · ${outcomes}` : ''} · ${fmtDur(m.total_s)}`;
+  showSheet('All runs', m.runs ? metricsHtml(m, 'Totals', meta) : '<div class="empty">No finished runs yet</div>');
+}
+
+async function openCard(id) {
+  const res = await fetch('/api/card/' + encodeURIComponent(id));
+  if (!res.ok) { toast(`Could not load ${id} (${res.status})`); return; }
+  const data = await res.json();
+  const t = data.task;
+  const item = STATE && STATE.tasks.find(i => i.task.id === t.id);
+  const slot = STATE && (STATE.slots || []).find(s => s.task_id === t.id);
+  const graph = STATE ? buildGraph(STATE) : { byId: {}, dependents: {} };
+  const eid = esc(t.id);
+
+  let html = `<div class="card-top"><span class="pill ${priClass(t.priority)}">${esc(t.priority)}</span><span class="pill">${esc(t.status)}</span><span class="card-id">${eid}</span></div>`;
+  if (slot) html += stepsHtml(slot.phase, slot.ci_round, STATE.policy.max_ci_rounds);
+
+  const facts = [];
+  if (slot) facts.push(['slot', slotFacts(slot).join(' · ')]);
+  if (item && item.held_by) facts.push(['held', item.held_by]);
+  if (t.worker) facts.push(['worker', t.worker]);
+  if (t.reviewer) facts.push(['reviewer', t.reviewer]);
+  if (t.branch) facts.push(['branch', t.branch]);
+  if (t.commit) facts.push(['commit', t.commit]);
+  if (facts.length) html += `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+
+  if (item && item.column === 'blocked') {
+    html += `<div class="detail-sec"><h4>Decision needed</h4><div class="prompt-box">${esc(t.decision_prompt || 'No question recorded.')}</div>${decideHtml(eid)}</div>`;
+  } else if (item && item.column === 'queued') {
+    html += `<div class="decide">${t.status === 'parked'
+      ? `<button class="primary" onclick="postAction('/api/requeue/${eid}', null, this)">Unpark</button>`
+      : `<button onclick="postAction('/api/park/${eid}', null, this)">Park</button>`}</div>`;
+  }
+
+  const rels = renderRelsHtml(t, graph);
+  if (rels) html += `<div class="detail-sec"><h4>Relationships</h4>${rels}</div>`;
+  if (t.decision_answer) html += `<div class="detail-sec"><h4>Your answer</h4><div class="detail-pre">${esc(t.decision_answer)}</div></div>`;
+  if (t.notes) html += `<div class="detail-sec"><h4>Notes</h4><div class="detail-pre">${esc(t.notes)}</div></div>`;
+  if (t.deletes) html += `<div class="detail-sec"><h4>Must delete</h4><div class="detail-pre">${esc(t.deletes)}</div></div>`;
+  if (t.proof) html += `<div class="detail-sec"><h4>Required proof</h4><div class="detail-pre">${esc(t.proof)}</div></div>`;
+  if (data.metrics) {
+    const m = data.metrics;
+    html += metricsHtml(m, 'Last run', `${m.outcome} · ${fmtTs(m.ts)} · ${fmtDur(m.total_s)}`);
+  }
+  const events = data.feed || [];
+  const feedHtml = events.slice().reverse().map(feedLine).join('') || '<div class="empty">No feed events yet</div>';
+  html += `<div class="detail-sec"><h4>Feed (${events.length}, newest first)</h4><div class="feed">${feedHtml}</div></div>`;
+  if (data.spec) html += `<div class="detail-sec"><h4>Spec</h4><div class="detail-pre">${esc(data.spec)}</div></div>`;
+  if (item && item.column === 'in_flight') {
+    html += `<div class="stop-zone"><p>Kills the worker and everything it started, saves its uncommitted work to the branch, and parks the card.</p><button class="danger" onclick="stopTask('${eid}', this)">Stop…</button></div>`;
+  }
+  showSheet(t.title, html);
+}
+
 // Every action names the button that sent it: the button stays disabled until the
-// server answers, and a refusal is shown rather than silently dropped.
+// server answers, and a refusal is shown rather than silently dropped. A card's sheet
+// closes once its action lands, since the card has moved.
 async function postAction(url, body, btn) {
   if (btn) btn.disabled = true;
   try {
@@ -559,6 +699,7 @@ async function postAction(url, body, btn) {
     });
     if (res.status === 401) { location.reload(); return false; }
     if (!res.ok) { toast(`${url} failed: ${res.status} ${(await res.text()).slice(0, 160)}`); return false; }
+    if (btn && btn.closest('dialog')) btn.closest('dialog').close();
     await refresh();
     return true;
   } catch (e) {
@@ -573,13 +714,18 @@ async function togglePause(btn) {
   await postAction(STATE.paused ? '/api/resume' : '/api/pause', null, btn);
 }
 async function stopTask(id, btn) {
-  if (!confirm(`Stop ${id}? The worker is killed mid-run.`)) return;
+  if (!confirm(`Stop ${id}?\n\nThe worker and everything it started are killed; its uncommitted work is saved to the branch and the card is parked.`)) return;
   await postAction('/api/stop/' + encodeURIComponent(id), null, btn);
 }
 async function approveTask(id, btn) {
-  const el = document.getElementById('ans-' + id);
-  const answer = el ? el.value.trim() : '';
+  const answer = btn.closest('.decide').querySelector('textarea').value.trim();
   await postAction('/api/approve/' + encodeURIComponent(id), { answer }, btn);
+}
+function onAddKind() {
+  const decision = document.getElementById('addKind').value === 'decision';
+  document.body.classList.toggle('adding-decision', decision);
+  document.getElementById('addTitle').placeholder = decision ? 'The rule, in a line' : 'Card title';
+  document.getElementById('addNotes').placeholder = decision ? 'Verbatim quote (optional)' : 'Notes (optional)';
 }
 function toggleAdd() {
   const bar = document.getElementById('addBar');
@@ -613,13 +759,21 @@ function connectSSE() {
   };
   es.onerror = () => {
     document.getElementById('connDot').className = 'dot offline';
+    document.body.classList.add('offline');
+    document.getElementById('runState').textContent = 'Offline';
     es.close();
     setTimeout(connectSSE, 2000);
   };
 }
 // A phone suspends the stream in the background; catch up the moment the board is seen again.
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-refresh();
+// A link can name the tab and card to open: #tab=queued&open=msg-step-5.
+const LINK = new URLSearchParams(location.hash.slice(1));
+if (LINK.get('tab')) pickedTab = LINK.get('tab');
+refresh().then(() => {
+  if (LINK.has('runs')) openRuns();
+  else if (LINK.get('open')) openCard(LINK.get('open'));
+});
 connectSSE();
 </script>
 </body>
