@@ -33,8 +33,9 @@ item, with base stats, reader caveats, whether it is owned, its lowest buyout in
 scan (`on_house` or `max_buyout` for listed items only), its availability evidence and its
 Compendium sources by tier (drops with their counts, vendors, quests, crafts), sorted by a
 field you name, keeping verified usable items apart from class-compatible candidates with
-unverified requirements. Its stats are the item's own; conditional equip effects stay
-effects. The census holds only items the client has seen or probed. Base tables omit enchants, random suffixes and bonus-list variants and
+unverified requirements. Its stats are the item's own and its ungated equip spells'; an
+equip spell gated by an area, form or aura state stays an effect. The census holds only
+items the client has seen or probed, test items among them: no client fact marks those. Base tables omit enchants, random suffixes and bonus-list variants and
 note caster-weapon/set hotfix limits; live links and the panel's `compare`
 section (`items`, with `current` for a swap) are authoritative for exact
 worn/variant stats, tooltip effects, resistances, weapon damage/speed and set
