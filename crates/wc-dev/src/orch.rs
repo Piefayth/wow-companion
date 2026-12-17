@@ -403,15 +403,22 @@ fn run_loop(
         let q = store.load_queue()?;
         let rt = store.load_runtime()?;
         if !rt.paused {
-            let free_slots: Vec<String> = (1..=q.policy.max_wip)
-                .map(|i| format!("slot-{i}"))
-                .filter(|s| !handles.contains_key(s))
-                .filter(|s| {
-                    rt.slots.get(s).is_none_or(|st| {
-                        st.task_id.is_none() || (st.phase == "IDLE" && !st.pid.is_some_and(state::pid_alive))
+            // Do not launch new heavy worker slots while merge-queue is running `wc-dev verify all`
+            // (avoids 4-way contention on the 2-token Cargo jobserver & 5-slot wc-dev queue).
+            let merging = merge_handle.is_some() || merge_queue::is_busy(store);
+            let free_slots: Vec<String> = if merging {
+                Vec::new()
+            } else {
+                (1..=q.policy.max_wip)
+                    .map(|i| format!("slot-{i}"))
+                    .filter(|s| !handles.contains_key(s))
+                    .filter(|s| {
+                        rt.slots.get(s).is_none_or(|st| {
+                            st.task_id.is_none() || (st.phase == "IDLE" && !st.pid.is_some_and(state::pid_alive))
+                        })
                     })
-                })
-                .collect();
+                    .collect()
+            };
 
             if !free_slots.is_empty() {
                 let batch = state::pick_launch_batch(&q, &rt, free_slots.len());

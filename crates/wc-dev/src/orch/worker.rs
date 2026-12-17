@@ -16,8 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const WORKER_TIMEOUT_SECS: u64 = 1800; // 30 min hard wall cap per worker invocation
+const WORKER_TIMEOUT_SECS: u64 = 2700; // 45 min hard wall cap per worker invocation
 const FIX_MAX_TURNS: u32 = 20;
+const ASTRA_STEP_MULTIPLIER: u32 = 6; // Codex counts every shell/edit item as a step (~210 for 35 turns)
 
 #[derive(Debug, Clone)]
 pub struct WorkerOutcome {
@@ -136,8 +137,14 @@ pub fn run_task(
     let spec_text = load_spec(store, &task);
     let decisions = store.matching_decisions(&task)?;
 
+    let prior_commits = pool::git(
+        &slot_dir,
+        &["log", "--oneline", &format!("{}..HEAD", policy.base_branch)],
+    )
+    .unwrap_or_default();
+
     // Phase 1: IMPLEMENT
-    let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, wc_dev_exe);
+    let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, wc_dev_exe, &prior_commits);
     store.append_feed(task_id, "phase", format!("IMPLEMENT ({worker_kind}, cap {} turns)", policy.default_max_turns))?;
     set_slot(store, slot_name, task_id, &branch, "IMPLEMENT", &worker_kind, None, 0, 0, 0, "Launching worker")?;
 
@@ -447,12 +454,21 @@ fn build_implement_prompt(
     spec: &str,
     decisions: &[crate::orch::state::Decision],
     wc_dev: &Path,
+    prior_commits: &str,
 ) -> String {
     let answer = task
         .decision_answer
         .as_deref()
         .map(|a| format!("\n## Human Decision Answer\n{a}\n"))
         .unwrap_or_default();
+    let prior = if prior_commits.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n## Existing Commits on This Branch (continue from here, do not redo completed work)\n```\n{}\n```\n",
+            prior_commits.trim()
+        )
+    };
     format!(
         "You are an autonomous implementation worker in an isolated git worktree.\n\
          Task ID: `{id}`\n\
@@ -462,6 +478,7 @@ fn build_implement_prompt(
          {spec}\n\
          {decisions}\
          {answer}\
+         {prior}\
          ## Rules (strict)\n\
          1. Removing obsolete code is top priority — never keep backwards-compatibility shims or old versions.\n\
          2. Stay strictly inside the task spec; do not touch `player/` or unrelated subsystems.\n\
@@ -474,6 +491,7 @@ fn build_implement_prompt(
         spec = spec.trim(),
         decisions = format_decisions(decisions),
         answer = answer,
+        prior = prior,
         wc_dev = wc_dev.display(),
     )
 }
@@ -653,7 +671,7 @@ fn invoke_worker(
                 );
             }
             let effective_cap = if worker == "astra" {
-                max_turns.saturating_mul(3)
+                max_turns.saturating_mul(ASTRA_STEP_MULTIPLIER)
             } else {
                 max_turns
             };
@@ -946,6 +964,22 @@ fn run_check(exe: &Path, args: &[&str], cwd: &Path) -> Result<std::result::Resul
     Ok(Err(combined))
 }
 
+/// Auto-commit any uncommitted edits onto the task branch before releasing a slot on a
+/// block/cap/timeout so zero agent work is ever lost by `git reset --hard`.
+pub fn autosave_wip(slot_dir: &Path, task_id: &str) -> Option<String> {
+    if !slot_dir.join(".git").exists() {
+        return None;
+    }
+    let dirty = pool::git(slot_dir, &["status", "--porcelain"]).ok()?;
+    if dirty.is_empty() {
+        return None;
+    }
+    let _ = pool::git(slot_dir, &["add", "-A"]);
+    let msg = format!("WIP: autosaved {task_id} before slot release");
+    pool::git(slot_dir, &["commit", "-m", &msg]).ok()?;
+    pool::git(slot_dir, &["rev-parse", "--short", "HEAD"]).ok()
+}
+
 fn block_task(
     store: &Store,
     slot_name: &str,
@@ -955,14 +989,23 @@ fn block_task(
     turns: u32,
     tokens: u64,
 ) -> Result<String> {
+    let slot_dir = pool::slot_dir(&store.pool, slot_name);
+    let saved_sha = autosave_wip(&slot_dir, task_id);
+    let full_reason = match &saved_sha {
+        Some(sha) => format!("{reason}\n\n(Autosaved uncommitted WIP as commit {sha} so retry resumes cleanly.)"),
+        None => reason.to_string(),
+    };
     store.update_task(task_id, |t| {
         t.status = "blocked_on_decision".into();
-        t.decision_prompt = Some(reason.to_string());
+        t.decision_prompt = Some(full_reason.clone());
+        if let Some(sha) = &saved_sha {
+            t.commit = Some(sha.clone());
+        }
     })?;
     record_totals(store, turns, tokens, true)?;
     clear_slot(store, slot_name)?;
     let _ = pool::release_slot(&store.pool, slot_name, base_branch);
-    store.append_feed(task_id, "error", format!("BLOCKED: {}", first_line(reason)))?;
+    store.append_feed(task_id, "error", format!("BLOCKED: {}", first_line(&full_reason)))?;
     Ok(format!("blocked:{task_id}"))
 }
 
@@ -1086,7 +1129,34 @@ pub fn repo_root_from_exe(exe: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_review_verdict, parse_stream_event, validate_worker};
+    use super::{autosave_wip, parse_review_verdict, parse_stream_event, validate_worker};
+    use crate::orch::pool;
+    use std::fs;
+
+    #[test]
+    fn autosave_wip_commits_dirty_files_before_reset() {
+        let dir = std::env::temp_dir().join(format!("wc-orch-wip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        pool::git(&dir, &["init"]).unwrap();
+        pool::git(&dir, &["config", "user.email", "test@example.com"]).unwrap();
+        pool::git(&dir, &["config", "user.name", "Test"]).unwrap();
+        fs::write(dir.join("a.txt"), "base\n").unwrap();
+        pool::git(&dir, &["add", "-A"]).unwrap();
+        pool::git(&dir, &["commit", "-m", "init"]).unwrap();
+
+        // Clean repo returns None.
+        assert!(autosave_wip(&dir, "t1").is_none());
+
+        // Dirty file gets autosaved as a commit.
+        fs::write(dir.join("b.txt"), "unsaved work\n").unwrap();
+        let sha = autosave_wip(&dir, "t1").expect("autosaved commit sha");
+        assert!(!sha.is_empty());
+        assert!(pool::git(&dir, &["status", "--porcelain"]).unwrap().is_empty());
+        let log = pool::git(&dir, &["log", "-1", "--pretty=%s"]).unwrap();
+        assert!(log.contains("WIP: autosaved t1"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn d003_rejects_neon_and_accepts_astra_and_claude() {

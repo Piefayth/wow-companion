@@ -17,6 +17,21 @@ pub struct MergeReport {
     pub blocked: Vec<String>,
 }
 
+/// Returns true if another process currently holds `S:\wc-orch\.merge.lock` (e.g. `verify all` in flight).
+pub fn is_busy(store: &Store) -> bool {
+    let lock_path = store.root.join(".merge.lock");
+    let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&lock_path) else {
+        return false;
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = file.unlock();
+            false
+        }
+        Err(_) => true,
+    }
+}
+
 pub fn run(store: &Store, repo_root: &Path, wc_dev_exe: &Path, push: bool) -> Result<MergeReport> {
     // Exclusive cross-process lock so two merge-queue callers can never collide in S:\wc-pool\merge.
     let lock_path = store.root.join(".merge.lock");
