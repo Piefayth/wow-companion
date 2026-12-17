@@ -339,6 +339,7 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
                     "feed": item.get("feed").cloned().unwrap_or_else(|| serde_json::json!([])),
                     "decisions": v.get("decisions").cloned().unwrap_or_else(|| serde_json::json!([])),
                     "metrics": item.get("metrics").cloned().unwrap_or(serde_json::Value::Null),
+                    "cycles": item.get("cycles").cloned().unwrap_or(serde_json::Value::Null),
                 });
                 return write_response(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&payload)?);
             }
@@ -349,12 +350,14 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
             };
             let spec = std::fs::read_to_string(store.spec_path(&id)).ok();
             let feed = store.read_feed(&id, 200);
+            let cycles = store.read_cycles(&id);
             let decisions = store.matching_decisions(&task).unwrap_or_default();
             let card_metrics = metrics::latest_for_task(&store.root, &id);
             let payload = serde_json::json!({
                 "task": task,
                 "spec": spec,
                 "feed": feed,
+                "cycles": cycles,
                 "decisions": decisions,
                 "metrics": card_metrics,
             });
