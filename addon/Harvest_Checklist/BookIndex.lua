@@ -16,9 +16,9 @@ function FX.root() return FX.personal end
 function FX.hasPersonalItem(id) return C.Checkpoint.Has(C.Journal("book").items, id) end
 function FX.pinItem(id, delta) C.Checkpoint.Pin(C.Journal("book").items, id, delta) end
 function FX.personalQuests() return FX.personal.byQuest end
--- The spellbook can answer before the next journal record.
+-- Which of the player's characters know a recipe ("you", "another", nil): their records alone (a
+-- profession window's list, a recipe learned), the same records that witness it (FX.witnessOf)
 function FX.knownBy(spell)
-	if R.SpellKnown(spell) then return "you" end
 	local other
 	for who, known in C.Checkpoint.Each(C.Journal("book").recipes or {}) do
 		C.Checkpoint.Pace()
@@ -34,17 +34,50 @@ function FX.trainers(spell)
 	local personal = C.Journal("book").trainerSpells
 	return shared and shared[spell], personal and personal[spell]
 end
+-- A spell's witness words, nil when no record witnesses it: a character's recipe list ("Known by a
+-- player"), a craft or a player's cast ("Cast by a player"), a trainer's list, ours or other players'
+-- ("Trainer offered"), the strongest.
+function FX.witnessOf(spell)
+	local book = C.Journal("book")
+	for _, known in C.Checkpoint.Each(book.recipes or {}) do
+		C.Checkpoint.Pace()
+		if known[spell] then return "Known by a player" end
+	end
+	if C.Spells.PlayerCast(spell) or book.crafts ~= nil and C.Checkpoint.Has(book.crafts, spell) then return "Cast by a player" end
+	local shared, personal = FX.trainers(spell)
+	if shared or personal then return "Trainer offered" end
+end
+-- Every witnessed spell, { [spell] = FX.witnessOf's words }: the records' spells, each judged by
+-- FX.witnessOf; kept against the records' version (the book, its recipe revision, the packs)
+function FX.witnessed()
+	local book, p, casts, rev = C.Journal("book"), Src.Professions(), C.Spells.PlayerCasts(), B.RecipeRev()
+	local w = FX.witnessCache
+	if w and w.book == book and w.pack == p and w.casts == casts and w.rev == rev then return w.set end
+	local set, K = {}, C.Checkpoint
+	local function judge(spell)
+		if set[spell] == nil then set[spell] = FX.witnessOf(spell) end
+	end
+	for spell in pairs(p.RecipeTrainers or {}) do judge(spell) end
+	if book.trainerSpells then
+		for spell in K.Keys(book.trainerSpells) do judge(spell) end
+	end
+	if book.crafts then
+		for spell in K.Keys(book.crafts) do judge(spell) end
+	end
+	for spell in pairs(casts) do judge(spell) end
+	for _, known in K.Each(book.recipes or {}) do
+		for spell in pairs(known) do judge(spell) end
+	end
+	FX.witnessCache = { book = book, pack = p, casts = casts, rev = rev, set = set }
+	return set
+end
 function FX.recipeWitness(spell)
 	local book = C.Journal("book")
-	local shared, personal = FX.trainers(spell)
-	local known = FX.knownBy(spell)
-	local made = book.crafts and book.crafts[spell]
-	local cast = C.Spells.PlayerCast(spell)
-	local witness = known and "Known by a player" or (cast or made) and "Cast by a player" or (shared or personal) and "Trainer offered"
-	return witness, known, made ~= nil, cast
+	local made = book.crafts ~= nil and C.Checkpoint.Has(book.crafts, spell)
+	return FX.witnessOf(spell), FX.knownBy(spell), made, C.Spells.PlayerCast(spell)
 end
 function FX.spellSeen(id)
-	return C.Spells.Observed(id) or FX.recipeWitness(id) ~= nil
+	return C.Spells.Observed(id) or FX.witnessOf(id) ~= nil
 end
 function FX.questSeen(id)
 	return C.Journal("book").quests[id] or C.Claims.QuestSeen(id)
@@ -52,7 +85,7 @@ end
 
 function FX.indexSpell(id)
 	local key = "spell:" .. id
-	if C.Spells.Observed(id) or C.Spells.Has(id) and FX.recipeWitness(id) then
+	if C.Spells.Observed(id) or C.Spells.Has(id) and FX.witnessOf(id) then
 		C.Find.Set(FX.ix,key,{name={C.Spells.Name(id) or R.SpellName(id) or ("Spell #" .. id)}})
 	else
 		C.Find.Remove(FX.ix,key)
@@ -60,16 +93,29 @@ function FX.indexSpell(id)
 end
 -- Resolve only the requested posting. Personal pages retain observation
 -- order. Wide-map projections and live edits join the same address set.
+-- A map's or quest's list holds that page's entries and goes with them when no page holds it (the
+-- tiered loading's release). A service's list is asked from anywhere (nearest, errands, the picks), one
+-- per service, and is never dropped by the collector, so what a nearest costs never turns on when the
+-- collector last ran: a revision drops one (a projection's invalidate), FX.resetPostings all, and so do
+-- the claims' generation and the journal becoming read (projections before then move no revision).
 local POSTINGS = 64
 local relations = {"byMap","byQuest","services"}
 local postings = {
 	byMap = setmetatable({},{__mode="v"}),
 	byQuest = setmetatable({},{__mode="v"}),
-	services = setmetatable({},{__mode="v"}),
+	services = {},
 }
+local servicesAt = {}
 function FX.forMap(id) return postings.byMap[id] or FX.posting("byMap",id,C.Checkpoint.Pace) end
 function FX.forQuest(id) return postings.byQuest[id] or FX.posting("byQuest",id,C.Checkpoint.Pace) end
-function FX.forService(kind) return postings.services[kind] or FX.posting("services",kind,C.Checkpoint.Pace) end
+function FX.forService(kind)
+	local pack, ready = C.Claims.Generation(), C.Ready()
+	if pack ~= servicesAt.pack or ready ~= servicesAt.ready then
+		wipe(postings.services)
+		servicesAt.pack, servicesAt.ready = pack, ready
+	end
+	return postings.services[kind] or FX.posting("services",kind,C.Checkpoint.Pace)
+end
 function FX.cachedPosting(name,id)
 	local t = postings[name]
 	if not t then return nil end
@@ -85,9 +131,9 @@ function FX.resetPostings()
 	end
 end
 function FX.spellRev() return FX.spellRevision end
+function FX.mapRevision(id) return FX.revisions.byMap[id] or FX.revisions.byMap end
 local function invalidate(name,id)
-	local rev = FX.revisions[name]
-	rev[id] = (rev[id] or 0)+1
+	FX.revisions[name][id] = {}
 	postings[name][id] = nil
 end
 local lookup
@@ -526,18 +572,23 @@ local function runPendingSync(pace)
 		end
 	end
 	if FX.pendingSpells then
+		-- only the spells whose witness changed since the index was built: those it held, those it holds now
 		FX.pendingSpells = nil
-		for spell, r in pairs(C.Sources.Professions().Recipes or {}) do
-			FX.indexSpell(spell)
-			local key = "recipe:" .. spell
-			local have = ix.entries[key] ~= nil
-			local witnessed = FX.recipeWitness(spell) ~= nil
-			if witnessed and not have and r[1] then
-				C.Find.Set(ix, key, { name = { r[1] } })
-			elseif not witnessed and have then
-				C.Find.Remove(ix, key)
+		local recipes, was, now = C.Sources.Professions().Recipes or {}, FX.indexedWitnesses or {}, FX.witnessed()
+		FX.indexedWitnesses = now
+		for _, from in ipairs({ was, now }) do
+			for spell in pairs(from) do
+				if (was[spell] == nil) ~= (now[spell] == nil) then
+					FX.indexSpell(spell)
+					local r = recipes[spell]
+					if now[spell] and r and r[1] then
+						C.Find.Set(ix, "recipe:" .. spell, { name = { r[1] } })
+					elseif not now[spell] then
+						C.Find.Remove(ix, "recipe:" .. spell)
+					end
+				end
+				pace()
 			end
-			pace()
 		end
 	end
 	return true
@@ -564,15 +615,16 @@ function FX.work(spent, pace, claimsDone)
 				end
 				marketItems(ix, pace, ids)
 				local total = 0
-				local recipes = C.Sources.Professions().Recipes or {}
+				local witnessed = FX.witnessed()
+				FX.indexedWitnesses = witnessed
 				for _ in pairs(ids) do total = total + 1 end
-				for _ in pairs(recipes) do total = total + 1 end
+				for _ in pairs(witnessed) do total = total + 1 end
 				for _,kind in ipairs({"npc","object"}) do
 					for _ in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do total = total + 1 end
 				end
 				FX.namesTotal = total
 				local function step() FX.namesAt = (FX.namesAt or 0) + 1 end
-				C.Find.Catalogue(ids, recipes, Src.ItemNames(), pace, FX.recipeWitness, ix, step, liveName)
+				C.Find.Catalogue(ids, C.Sources.Professions().Recipes or {}, Src.ItemNames(), pace, witnessed, ix, step, liveName)
 				for _,kind in ipairs({"npc","object"}) do
 					for id in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do
 						local e = lookup(kind,id)
@@ -785,6 +837,9 @@ FX.PICKS = {
 	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food" },
 }
 FX.DEFAULT_PICKS = { "vendor", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
+local picks = {}
+for _, p in ipairs(FX.PICKS) do picks[p.key] = p end
+function FX.pick(k) return picks[k] end
 function FX.HomePicks()
 	local saved = HarvestChecklistDB and HarvestChecklistDB.homePicks
 	local keys = (type(saved) == "table" and #saved == #FX.DEFAULT_PICKS) and saved or FX.DEFAULT_PICKS
@@ -859,6 +914,13 @@ function FX.answers(e, p)
 end
 -- QuestieDB Forever npcFlags. Missing bits give no evidence against a service.
 local FLAGS = {vendor=4, flight=8, trainer=16, inn=128, bank=256, auction=4096, stable=8192, repair=16384}
+function FX.serviceMask(wanted)
+	local mask = 0
+	for _, p in ipairs(wanted) do
+		mask = bit.bor(mask, p.riding and FLAGS.trainer or FLAGS[p.key] or 0)
+	end
+	return mask
+end
 function FX.serviceHints(e,b)
 	local out = {}
 	if not (b and b.npcFlags) then return out end
@@ -876,17 +938,23 @@ function FX.serviceHints(e,b)
 	end
 	return out
 end
--- Keep an inverted index for nearest-service lookups. Recheck candidates on read.
+-- Only riding can be identified from a title alone. All other answers
+-- require a vendor, a trainer, or evidence of an offered window.
 FX.ans = FX.ans or setmetatable({},{__mode="k"})
-function FX.answersOf(e)
+function FX.clearAnswers() wipe(FX.ans) end
+function FX.answersOf(e, wanted)
 	local a = FX.ans[e]
 	if a then return a end
 	a = {}
-	for _,p in ipairs(FX.PICKS) do
-		local answer = FX.answers(e,p)
-		if answer~="no" then a[p.key]=answer end
+	local evidence = e.vendor or e.trainer ~= nil or next(e.windows) or e.gossip and next(e.gossip)
+		or e.claims and next(e.claims.windows)
+	for _,p in ipairs(wanted or FX.PICKS) do
+		if evidence or p.riding then
+			local answer = FX.answers(e,p)
+			if answer~="no" then a[p.key]=answer end
+		end
 	end
-	FX.ans[e] = a
+	if not wanted or wanted == FX.PICKS then FX.ans[e] = a end
 	return a
 end
 -- What verifies need p on an unverified NPC ("Open its shop", "Talk to it").
@@ -912,12 +980,6 @@ function FX.why(e, hit)
 	return words
 end
 
--- the quick pick of key k (FX.PICKS')
-function FX.pick(k)
-	for _, p in ipairs(FX.PICKS) do
-		if p.key == k then return p end
-	end
-end
 -- A trainer's kind (C_Trainer.GetTrainerType: 2 a profession trainer's): ours as a record said it,
 -- else others'; nil when neither says
 function FX.trainerKind(e)
@@ -939,12 +1001,35 @@ function FX.lessonLines(e)
 	end
 	return out
 end
-function FX.professionsOf(e)
-	if FX.trainerKind(e) ~= TRAINER.profession then return {} end
+local EMPTY_PROF = {}
+local profCache, profGen
+function FX.professionsOf(e, gen)
+	if FX.trainerKind(e) ~= TRAINER.profession then return EMPTY_PROF end
+	gen = gen or C.Claims.Generation()
+	if profGen ~= gen then profGen, profCache = gen, {} end
+	local theirs
+	if e.npc then
+		theirs = profCache[e.npc]
+		if theirs == nil then
+			local t = C.Claims.Trainer(e.npc)
+			if t and t.rows and t.rows[1] then
+				theirs = {}
+				for _, w in ipairs(t.rows) do
+					if w.skill and not theirs[w.skill] then theirs[w.skill] = "theirs" end
+				end
+				if not next(theirs) then theirs = EMPTY_PROF end
+			else
+				theirs = EMPTY_PROF
+			end
+			profCache[e.npc] = theirs
+		end
+	else
+		theirs = EMPTY_PROF
+	end
+	if not e.trainer then return theirs end
 	local out = FX.lessonLines(e)
-	local t = e.npc and C.Claims.Trainer(e.npc)
-	for _, w in ipairs(t and t.rows or {}) do
-		if w.skill and not out[w.skill] then out[w.skill] = "theirs" end
+	for skill in pairs(theirs) do
+		if not out[skill] then out[skill] = "theirs" end
 	end
 	return out
 end

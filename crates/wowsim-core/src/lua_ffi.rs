@@ -43,6 +43,22 @@ pub const LUA_TTHREAD: c_int = 8;
 
 pub const LUA_OK: c_int = 0;
 pub const LUA_GCCOLLECT: c_int = 2;
+pub const LUA_IDSIZE: usize = 60;
+
+#[repr(C)]
+pub struct lua_Debug {
+    pub event: c_int,
+    pub name: *const c_char,
+    pub namewhat: *const c_char,
+    pub what: *const c_char,
+    pub source: *const c_char,
+    pub currentline: c_int,
+    pub nups: c_int,
+    pub linedefined: c_int,
+    pub lastlinedefined: c_int,
+    pub short_src: [c_char; LUA_IDSIZE],
+    pub i_ci: c_int,
+}
 
 #[derive(Debug, Clone)]
 pub struct Error(pub String);
@@ -121,6 +137,8 @@ unsafe extern "C-unwind" {
     pub fn lua_error(l: *mut lua_State) -> !;
     pub fn lua_next(l: *mut lua_State, idx: c_int) -> c_int;
     pub fn lua_gc(l: *mut lua_State, what: c_int, data: c_int) -> c_int;
+    pub fn lua_getstack(l: *mut lua_State, level: c_int, ar: *mut lua_Debug) -> c_int;
+    pub fn lua_getinfo(l: *mut lua_State, what: *const c_char, ar: *mut lua_Debug) -> c_int;
 
     pub fn luaL_loadbuffer(
         l: *mut lua_State,
@@ -144,6 +162,7 @@ unsafe extern "C-unwind" {
     ) -> *mut c_void;
     fn wowsim_lua_rethrow(e: *mut c_void) -> !;
     pub fn wowsim_host(l: *mut lua_State) -> c_int;
+    pub fn wowsim_alloc_set_armed(l: *mut lua_State, armed: c_int);
 }
 
 static TRACEBACK_KEY: u8 = 0;

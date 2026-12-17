@@ -154,7 +154,12 @@ fn main() {
     edit(
         "lstate.h",
         "lua_CFunction panic;",
-        "lua_CFunction panic;\n  unsigned int rng_state;",
+        "lua_CFunction panic;\n  unsigned int rng_state;\n  struct { int armed, what; } alloc_trace;",
+    );
+    edit(
+        "lstate.h",
+        "#define G(L)\t(L->l_G)",
+        "#define G(L)\t(L->l_G)\nstruct WowsimAllocScope {\n  global_State *g;\n  int prev;\n  WowsimAllocScope(lua_State *L, int what) : g(G(L)), prev(g->alloc_trace.what) { g->alloc_trace.what = what; }\n  ~WowsimAllocScope() { g->alloc_trace.what = prev; }\n};",
     );
     edit(
         "lstate.cpp",
@@ -207,7 +212,7 @@ int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {
     edit(
         "lstate.cpp",
         "g->panic = NULL;",
-        "g->panic = NULL;\n  g->rng_state = 1u;",
+        "g->panic = NULL;\n  g->rng_state = 1u;\n  g->alloc_trace.armed = g->alloc_trace.what = 0;",
     );
     edit(
         "lgc.cpp",
@@ -459,6 +464,53 @@ static int math_random (lua_State *L) {",
              lua_pushfstring(L, \"%s: %s\", luaL_typename(L, 1), id); }
          else lua_pushfstring(L, \"%s: %p\"",
     );
+    // The allocation trace (src/alloc.rs): each heap change with the stack making it, read before
+    // the allocator runs, while the old block and the CallInfo chain it may hold are still whole.
+    // The armed flag and VM resize tag (1: thread stack, 2: call records, 3: string table,
+    // 4: table array/hash parts; 0: object) live inside global_State (in the VM arena) so there
+    // are no C globals and snapshot/restore restores them byte-for-byte. WowsimAllocScope restores
+    // alloc_trace.what even across C++ OOM exceptions.
+    edit(
+        "lmem.cpp",
+        "#include \"lstate.h\"",
+        "#include \"lstate.h\"\nextern \"C\" void wowsim_alloc_trace (lua_State *L, void *ud, long long delta, int what);\nextern \"C\" void wowsim_alloc_set_armed (lua_State *L, int armed) { G(L)->alloc_trace.armed = armed; }",
+    );
+    edit(
+        "lmem.cpp",
+        "  block = (*g->frealloc)(g->ud, block, osize, nsize);",
+        "  if (g->alloc_trace.armed) wowsim_alloc_trace(L, g->ud, (long long)nsize - (long long)osize, g->alloc_trace.what);\n  block = (*g->frealloc)(g->ud, block, osize, nsize);",
+    );
+    for (file, old, what) in [
+        (
+            "ldo.cpp",
+            "  luaM_reallocvector(L, L->stack, L->stacksize, realsize, TValue);",
+            1,
+        ),
+        (
+            "ldo.cpp",
+            "  luaM_reallocvector(L, L->base_ci, L->size_ci, newsize, CallInfo);",
+            2,
+        ),
+        (
+            "lstring.cpp",
+            "    luaS_resize(L, tb->size*2);  /* too crowded */",
+            3,
+        ),
+        ("ltable.cpp", "  resize(L, t, nasize, nsize);", 4),
+        // rehash's resize as the placement-order edit above rewrote it
+        (
+            "ltable.cpp",
+            "    resize(L, t, nasize > t->sizearray ? nasize : t->sizearray, nh > h ? nh : h);",
+            4,
+        ),
+    ] {
+        edit(
+            file,
+            old,
+            // one block: lstring.cpp's resize is the body of an unbraced if
+            &format!("  {{ WowsimAllocScope _alloc_scope(L, {what});\n{old}\n  }}"),
+        );
+    }
     edit(
         "ldblib.cpp",
         "static const luaL_Reg dblib[] = {",

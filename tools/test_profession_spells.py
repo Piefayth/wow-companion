@@ -15,6 +15,8 @@ skill line, from the client's tables) is the lesson's spell's own line. Held to:
      Kit 225, Turtle Scale Breastplate 185, Wicked Leather Gauntlets 235); Season of Discovery's copy
      of Turtle Scale Breastplate in its own group (2597), ordered last; Light Armor Kit, learned with
      the profession, 1; every recipe in a group of its profession's
+  4. every craft tools/recipes.py's crafts() knows (an item's use and a recipe on two lines too) that
+     makes an item in RecipesMaking, where the client's tables can be read here
 """
 import os
 import re
@@ -102,6 +104,14 @@ def main():
     if stray:
         problems.append("grouped spells that are no recipe, or in no group named: %s" % stray[:10])
     print("catalog: %d of %d recipes grouped, %d with the skill they need" % (len(group), len(recipes), len(skill)))
+    # 4: every craft the client's tables hold that makes an item is among that item's makers
+    if client is not None:
+        import recipes as client_recipes
+        making = {i: {int(s) for s in v.strip("{}").split(",")} for i, v in block("RecipesMaking").items()}
+        lost = sorted((int(i), int(spell)) for spell, c in client_recipes.crafts().items()
+                      for i, _ in c["makes"] if int(spell) not in making.get(int(i), ()))
+        if lost:
+            problems.append("crafts missing from RecipesMaking (item, spell): %s" % lost[:10])
     for p in problems:
         print("FAIL", p)
     print("profession spells: %d problems" % len(problems))

@@ -9,7 +9,7 @@ use crate::{
     tree::Tree,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     ffi::c_void,
     fs::File,
     path::PathBuf,
@@ -32,12 +32,21 @@ pub(crate) struct Addon {
     pub toc: Toc,
 }
 
+#[derive(Default, Clone)]
+pub(crate) struct AllocTrace {
+    pub run: u32,
+    pub label: Option<String>,
+    /// (run, label, stack) -> (net bytes, allocator calls)
+    pub sites: HashMap<(u32, String, String), (i64, u64)>,
+}
+
 pub(crate) struct Host {
     pub arena: Arena,
     pub tree: Tree,
     pub assets: Rc<Assets>,
     pub start: Instant,
     pub addons: BTreeMap<String, Addon>,
+    pub alloc_trace: AllocTrace,
     /// Append-only coverage evidence state (only populated when `WC_COVERAGE` is set;
     /// external to the VM and intentionally not rewound on restore).
     pub coverage_chunks: Option<PathBuf>,

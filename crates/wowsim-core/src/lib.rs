@@ -1,6 +1,8 @@
 //! Portable scene, text and software renderer. Only the lua feature embeds a native VM.
 //! Supply fonts and images as bytes. All positions are bottom-left UI coordinates.
 #[cfg(feature = "lua")]
+mod alloc;
+#[cfg(feature = "lua")]
 mod api;
 #[cfg(feature = "lua")]
 pub mod arena;

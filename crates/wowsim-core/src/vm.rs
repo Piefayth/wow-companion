@@ -4,7 +4,7 @@ use crate::{
     api,
     arena::{Arena, ArenaSnapshot},
     assets::Assets,
-    host::{Addon, Host, arena_alloc, host_ptr},
+    host::{Addon, AllocTrace, Host, arena_alloc, host_ptr},
     lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
     tree::{NodeId, Tree, TreeSnapshot},
 };
@@ -23,6 +23,7 @@ pub struct Snapshot {
     arena: ArenaSnapshot,
     tree: TreeSnapshot,
     addons: BTreeMap<String, Addon>,
+    alloc_trace: AllocTrace,
 }
 
 impl Snapshot {
@@ -129,7 +130,6 @@ pub struct Simulator {
     /// projecting disjoint fields via `host_ptr(l)` never alias a live `Box` reference.
     host: *mut Host,
 }
-
 impl Drop for Simulator {
     fn drop(&mut self) {
         // Close the Lua state before freeing `self.host` (which releases the arena).
@@ -387,6 +387,7 @@ impl Simulator {
             assets: Rc::new(assets),
             start: Instant::now(),
             addons: BTreeMap::new(),
+            alloc_trace: AllocTrace::default(),
             coverage_chunks: None,
             coverage_file: None,
         }));
@@ -405,6 +406,7 @@ impl Simulator {
                 open_lib(l, c"debug", ffi::luaopen_debug)?;
                 open_lib(l, c"os", ffi::luaopen_os)?;
                 ffi::init_traceback(l);
+                crate::alloc::install(l);
 
                 // Expose only os.date; remove os, dofile, loadfile, loadlib.
                 ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"os".as_ptr());
@@ -553,6 +555,7 @@ impl Simulator {
                 arena: (*(&raw const (*self.host).arena)).snapshot(),
                 tree: (*(&raw const (*self.host).tree)).snapshot(),
                 addons: (*(&raw const (*self.host).addons)).clone(),
+                alloc_trace: (*(&raw const (*self.host).alloc_trace)).clone(),
             }
         }
     }
@@ -563,6 +566,7 @@ impl Simulator {
             (*(&raw mut (*self.host).arena)).restore(&snap.arena);
             (*(&raw mut (*self.host).tree)).restore(&snap.tree);
             *(&raw mut (*self.host).addons) = snap.addons.clone();
+            *(&raw mut (*self.host).alloc_trace) = snap.alloc_trace.clone();
         }
     }
 
@@ -989,5 +993,106 @@ mod tests {
         for churn in [1, 3, 70, 200] {
             assert_eq!(refill(churn), none, "after {churn} keys put in and out");
         }
+    }
+
+    #[test]
+    fn alloc_trace_matches_measured_bytes_and_tags_vm_resizes() {
+        let mut sim = fresh_sim();
+        let out = sim
+            .eval_json(
+                r#"
+                local function deep(n)
+                    local a, b, c, d, e, f, g, h = n, n, n, n, n, n, n, n
+                    if n > 0 then return a + deep(n - 1) end
+                    return b + c + d + e + f + g + h
+                end
+                collectgarbage("collect")
+                collectgarbage("stop")
+                debug.allocrun()
+                debug.alloctrace("work")
+                local before = collectgarbage("count")
+                deep(80)
+                local t = {}
+                for i = 1, 200 do t["k" .. i] = { i } end
+                local measured = (collectgarbage("count") - before) * 1024
+                debug.alloctrace()
+                collectgarbage("restart")
+                return { measured = measured, sites = debug.allocreport() }
+                "#,
+                "@alloc_test",
+                &JsonValue::Null,
+            )
+            .unwrap();
+        let measured = out["measured"].as_f64().unwrap() as i64;
+        let sites = out["sites"].as_array().unwrap();
+        let traced: i64 = sites.iter().map(|s| s["bytes"].as_i64().unwrap()).sum();
+        assert_eq!(traced, measured);
+        let stacks: Vec<&str> = sites
+            .iter()
+            .map(|s| s["stack"].as_str().unwrap())
+            .collect();
+        for tag in [
+            "[thread stack] < ",
+            "[call records] < ",
+            "[string table] < ",
+            "[table resize] < ",
+        ] {
+            assert!(
+                stacks.iter().any(|s| s.starts_with(tag)),
+                "missing resize tag {tag} in {stacks:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn alloc_trace_isolated_per_simulator_and_restored_by_snapshot() {
+        let mut a = fresh_sim();
+        let mut b = fresh_sim();
+
+        // Clean snapshot of `a` before any tracing.
+        let clean = a.snapshot();
+
+        // Arm `a` while `b` remains unarmed; allocations in `b` must not show up in `a` or `b`.
+        a.exec("debug.allocrun() debug.alloctrace('only_a') local x = {1,2,3}")
+            .unwrap();
+        b.exec("local y = {}; for i = 1, 50 do y[i] = 'b' .. i end")
+            .unwrap();
+        assert_eq!(
+            b.eval_json("return #debug.allocreport()", "@b", &JsonValue::Null)
+                .unwrap(),
+            json!(0)
+        );
+
+        // Snapshot `a` while armed with recorded sites.
+        let armed = a.snapshot();
+        a.exec("local more = {4,5,6} debug.alloctrace() local _ = debug.allocreport()")
+            .unwrap();
+
+        // Restoring `clean` must disarm `global_State::alloc_trace` and wipe `Host::alloc_trace`.
+        a.restore(&clean);
+        a.exec("local after_clean = {7,8,9}").unwrap();
+        assert_eq!(
+            a.eval_json("return #debug.allocreport()", "@clean", &JsonValue::Null)
+                .unwrap(),
+            json!(0)
+        );
+
+        // Restoring `armed` must re-arm `global_State::alloc_trace` and restore prior sites.
+        a.restore(&armed);
+        let sites = a
+            .eval_json(
+                "local extra = {10,11,12} return debug.allocreport()",
+                "@armed",
+                &JsonValue::Null,
+            )
+            .unwrap();
+        let sites = sites.as_array().unwrap();
+        assert!(!sites.is_empty());
+        assert!(sites.iter().all(|s| s["label"] == "only_a" && s["run"] == 1));
+        assert!(
+            sites
+                .iter()
+                .any(|s| s["stack"].as_str().unwrap().contains("armed"))
+        );
     }
 }
