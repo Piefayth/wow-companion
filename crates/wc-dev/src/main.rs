@@ -11,6 +11,7 @@ mod bindings;
 mod clock;
 mod contain;
 mod coverage;
+mod fresh;
 mod globals;
 mod graph;
 mod impact;
@@ -290,6 +291,10 @@ fn run() -> Result<bool> {
     use clap::Parser;
     let cmd = Command::parse();
     job::join()?;
+    // a verdict is the rules this binary was built with: never from sources it no longer matches
+    if !matches!(cmd, Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::WorkClock) {
+        fresh::check()?;
+    }
     let stats = match cmd {
         Command::Run(run) => {
             let stats = run.execute()?;
