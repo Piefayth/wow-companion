@@ -141,7 +141,7 @@ mod imp {
     const WAIT_TIMEOUT: u32 = 0x102;
     const WAIT_ABANDONED: u32 = 0x80;
     const TH32CS_SNAPPROCESS: u32 = 2;
-    const NO_WINDOW: u32 = 0x0800_0000;
+    pub(super) const NO_WINDOW: u32 = 0x0800_0000;
     const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
     const RUN_VALUE: &str = "WowCompanion";
 
@@ -1069,14 +1069,21 @@ mod contain {
         Ok(unsafe { OwnedHandle::from_raw_handle(out as _) })
     }
 
+    fn start_tool(command: &Command, input: std::fs::File, priority: super::Priority, each: u64, total: u64)
+        -> io::Result<(super::Process, Contained, io::PipeReader)>
+    {
+        let (read, write) = io::pipe()?;
+        let output = std::fs::File::from(OwnedHandle::from(write));
+        let (child, job) = spawn_hidden(command, &input, &output, &output, super::imp::NO_WINDOW, each, total, priority,
+            None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
+        Ok((child, job, read))
+    }
+
     /// A hidden request/reply process. Dropping the job closes the whole tree.
     pub fn piped(command: &Command, priority: super::Priority, each: u64, total: u64) -> io::Result<(Contained, io::PipeWriter, io::PipeReader)> {
         let (input, send) = io::pipe()?;
-        let (receive, output) = io::pipe()?;
         let input = std::fs::File::from(OwnedHandle::from(input));
-        let output = std::fs::File::from(OwnedHandle::from(output));
-        let (_, job) = spawn_hidden(command, &input, &output, &output, 0x0800_0000, each, total, priority,
-            None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
+        let (_, job, receive) = start_tool(command, input, priority, each, total)?;
         Ok((job, send, receive))
     }
 
@@ -1085,18 +1092,18 @@ mod contain {
     }
 
     pub fn capture_input(command: &Command, timeout: std::time::Duration, limit: u64, each: u64, total: u64, bytes: Option<Vec<u8>>) -> io::Result<(u32, Vec<u8>)> {
-        use std::{fs::File, io::{Read, Write}};
+        use std::{fs::File, io::Write};
         let input = if let Some(bytes) = bytes {
             let (reader, mut writer) = io::pipe()?;
             std::thread::Builder::new().spawn(move || writer.write_all(&bytes))?;
             File::from(OwnedHandle::from(reader))
         } else { File::open("NUL")? };
-        let (mut read, write) = io::pipe()?;
-        let write = File::from(OwnedHandle::from(write));
-        let (child, job) = spawn_hidden(command, &input, &write, &write, 0x0800_0000, each, total, super::Priority::Background,
-            None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
-        drop(input);
-        drop(write);
+        let (child, job, read) = start_tool(command, input, super::Priority::Background, each, total)?;
+        finish_capture(child, job, read, timeout, limit)
+    }
+
+    fn finish_capture(child: super::Process, job: Contained, mut read: io::PipeReader, timeout: std::time::Duration, limit: u64) -> io::Result<(u32, Vec<u8>)> {
+        use std::io::Read;
         let drain = std::thread::Builder::new().spawn(move || -> io::Result<_> {
             let mut bytes = Vec::new();
             read.by_ref().take(limit).read_to_end(&mut bytes)?;
@@ -1111,6 +1118,28 @@ mod contain {
         drop(job);
         let bytes = drain.join().map_err(|_| io::Error::other("tool output reader failed"))??;
         Ok((status?, bytes))
+    }
+
+    #[test]
+    fn a_timeout_closes_the_job_even_when_a_grandchild_holds_the_pipe() {
+        use std::io::BufRead;
+        let mut command = Command::new("python");
+        command.args(["-I", "-c", r#"
+import subprocess, sys
+subprocess.check_call([sys.executable, "-I", "-c",
+    "import os, threading; print(os.getpid(), flush=True); threading.Event().wait()"])
+"#]);
+        let input = std::fs::File::open("NUL").unwrap();
+        let (child, job, mut read) = start_tool(&command, input, super::Priority::Background, 1 << 30, 1 << 30).unwrap();
+        // The grandchild itself proves it owns the writer before the wait expires.
+        let mut pid = String::new();
+        io::BufReader::new(&mut read).read_line(&mut pid).unwrap();
+        let grandchild = super::Process::open(pid.trim().parse().unwrap()).unwrap();
+        assert_ne!(child.pid, grandchild.pid);
+        assert!(child.running() && grandchild.running());
+        let err = finish_capture(child, job, read, std::time::Duration::ZERO, 0).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        grandchild.wait().unwrap();
     }
 
     pub fn spawn_hidden(
