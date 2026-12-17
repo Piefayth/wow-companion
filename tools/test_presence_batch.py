@@ -117,17 +117,18 @@ def main():
     w, _ = window.setup(71309, plant=True, claims=True)
     w.execute("""local c,p=HarvestChecklist,CompendiumProfessions;local b=c.BookStore.book
         local s=987654;p.Recipes[s]={"Test",{},{}}
-        local spellKnown=c.Game.SpellKnown
-        c.Game.SpellKnown=function(id) return id==s end
         local model=c.BookRecipeModel
-        local row=model.recipeRow(s)
+        -- a recipe this character learned (Harvest's learned line): known and witnessed by the same
+        -- record, so its page never says nobody was seen with it
+        local l=987655;p.Recipes[l]={"Learned",{},{}}
+        c.Book.Add(b,{kind="learned",spell=l},999,c.BookFormat.me())
+        local row=model.recipeRow(l)
         assert(row.mark and row.right=="you know this")
-        -- the spellbook's live answer marks it, a record witnesses it (below)
-        assert(model.recipeAnswer(s).known=="you" and not model.recipeAnswer(s).witness)
-        assert(model.learnItSection(s).rows[1].key=="learn:you")
-        assert(c.BookItemModel.recipePeek(s).facts[2].text=="You know this")
-        assert(model.recipeHowSections(s)[1].rows[1].note=="One of your characters knows it.")
-        c.Game.SpellKnown=spellKnown
+        assert(model.recipeAnswer(l).known=="you" and model.recipeAnswer(l).witness=="Known by a player")
+        assert(model.learnItSection(l).rows[1].key=="learn:you")
+        assert(c.BookItemModel.recipePeek(l).facts[2].text=="You know this" and not c.BookItemModel.recipePeek(l).presence)
+        assert(not model.recipeHead(l).rows[2])
+        assert(model.recipeHowSections(l)[1].rows[1].note=="One of your characters knows it.")
         p.RecipePatterns[s]={1};p.RecipeNotices[s]={"test date"}
         assert(not c.BookRecipeModel.recipeAnswer(s).witness and not next(c.BookRecipeModel.recipeAnswer(s).listedBy))
         c.Book.Add(b,{kind="trainer",npc=22,map=7,rows={{spell=s}}},1000,"test")

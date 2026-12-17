@@ -16,9 +16,9 @@ function FX.root() return FX.personal end
 function FX.hasPersonalItem(id) return C.Checkpoint.Has(C.Journal("book").items, id) end
 function FX.pinItem(id, delta) C.Checkpoint.Pin(C.Journal("book").items, id, delta) end
 function FX.personalQuests() return FX.personal.byQuest end
--- The spellbook can answer before the next journal record.
+-- Which of the player's characters know a recipe ("you", "another", nil): their records alone (a
+-- profession window's list, a recipe learned), the same records that witness it (FX.witnessOf)
 function FX.knownBy(spell)
-	if R.SpellKnown(spell) then return "you" end
 	local other
 	for who, known in C.Checkpoint.Each(C.Journal("book").recipes or {}) do
 		C.Checkpoint.Pace()
@@ -36,8 +36,7 @@ function FX.trainers(spell)
 end
 -- A spell's witness words, nil when no record witnesses it: a character's recipe list ("Known by a
 -- player"), a craft or a player's cast ("Cast by a player"), a trainer's list, ours or other players'
--- ("Trainer offered"), the strongest. Only records witness: the spellbook's live answer marks what
--- this character knows (FX.knownBy), and listing what it knows would ask the game of every recipe.
+-- ("Trainer offered"), the strongest.
 function FX.witnessOf(spell)
 	local book = C.Journal("book")
 	for _, known in C.Checkpoint.Each(book.recipes or {}) do

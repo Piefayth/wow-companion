@@ -1212,7 +1212,7 @@ function Store.onRecord(rec, time, character)
 		FX.mark(e)
 		Store.wake()
 	end
-	local spells = rec.kind=="trainer" or rec.kind=="recipes" or rec.kind=="craft"
+	local spells = rec.kind=="trainer" or rec.kind=="recipes" or rec.kind=="craft" or rec.kind=="learned"
 	if spells then FX.syncSpells() end
 	if spells or changed and next(changed) then
 		if changed then FX.indexItems(changed) end
