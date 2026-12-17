@@ -8,7 +8,7 @@
     python -I tools/guard.py tools/harvest.py path       the ground walked, per map
     python -I tools/guard.py tools/harvest.py compare    its kills beside WowCompanion_Loot's kill log, and its
                                           creature rates beside Loot's tallies
-                                          (tools/farm.py) for the same creatures
+                                          (wow-companion farm) for the same creatures
     python -I tools/guard.py tools/harvest.py vendors [id]   what each vendor opened sells (id: an npc or an item)
     python -I tools/guard.py tools/harvest.py stock [id]     each limited item's stock at every visit, and what that
                                           bounds its restock to (id: an npc or an item)
@@ -40,7 +40,7 @@
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
 chunk kept there, and the companion's copy (src/harvest.rs) of each chunk
 tools/harvest_archive.py pruned from it, each verified against the save's manifest.
-tools/plan.py and tools/recipes.py read it too. A vendor's or trainer's
+The profession planner and tools/recipes.py read it too. A vendor's or trainer's
 price is kept by the NPC's reaction to whoever read it, the highest seen being the least
 discounted, never the newest. `measure` and `respawns` read the layer stretches (layered): cut
 at each layer move, instance and group change. `respawns` goes by place: a GUID names a life,

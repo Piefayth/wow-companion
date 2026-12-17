@@ -146,7 +146,8 @@ pub(crate) struct VendorOffer {
     pub(crate) stack: Option<i64>,
     pub(crate) stock: Option<i64>,
     pub(crate) has_items: bool,
-    pub(crate) has_currencies: bool,
+    pub(crate) currencies: BTreeMap<i64, i64>,
+    prices: HashMap<Option<i64>, i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -155,57 +156,204 @@ pub(crate) struct TrainerOffer {
     pub(crate) state: Option<String>,
 }
 
+#[derive(Default)]
 pub(crate) struct HarvestLists {
     pub(crate) vendors: Vec<(i64, BTreeMap<i64, VendorOffer>)>,
     pub(crate) trainers: BTreeMap<i64, BTreeMap<i64, TrainerOffer>>,
+    reactions: HashMap<String, HashMap<i64, i64>>,
+    handins: BTreeMap<i64, (i64, BTreeMap<i64, i64>)>,
+}
+
+impl HarvestLists {
+    pub(crate) fn price(&self, who: &str, npc: i64, offer: &VendorOffer) -> Option<i64> {
+        let reaction = self.reactions.get(who).and_then(|r| r.get(&npc)).copied();
+        offer.prices.get(&reaction).copied().or(offer.price)
+    }
+
+    pub(crate) fn reward(&self, item: i64, currency: i64) -> Option<i64> {
+        let (count, rewards) = self.handins.get(&item)?;
+        let amount = *rewards.get(&currency)?;
+        (*count > 0 && amount > 0 && amount % count == 0).then(|| amount / count)
+    }
 }
 
 /// Vendors (in journal encounter order) and trainers `{npc -> {spell -> TrainerOffer}}`
 /// from the player's Harvest journal (save + archived chunks, matching `harvest.py:vendors`/`trainers`).
 pub(crate) fn vendors_and_trainers() -> io::Result<HarvestLists> {
-    let Some(save_path) = newest_save("Harvest")? else {
-        return Ok(HarvestLists { vendors: Vec::new(), trainers: BTreeMap::new() });
-    };
-    let base = crate::items::gamedata::home_dir()?;
-    vendors_and_trainers_from(&save_path, &base.join("harvest"))
+    let chunks = journal()?;
+    Ok(parse_vendors_and_trainers(&chunks.iter().map(String::as_str).collect::<Vec<_>>()))
 }
 
-pub(crate) fn vendors_and_trainers_from(
-    save_path: &Path,
-    archive_root: &Path,
-) -> io::Result<HarvestLists> {
-    let text = crate::savedvars::read(save_path)?;
-    let Some(db) = crate::savedvars::global(&text, "HarvestDB") else {
-        return Ok(HarvestLists { vendors: Vec::new(), trainers: BTreeMap::new() });
+fn journal() -> io::Result<Vec<String>> {
+    let Some(path) = newest_save("Harvest")? else {
+        return Ok(vec![]);
     };
+    let archive = crate::items::gamedata::home_dir()?.join("harvest");
+    read_chunks(&crate::savedvars::read(&path)?, &archive)
+}
+
+fn digest(data: &[u8], root: u64) -> u64 {
+    data.iter().fold(root, |n, &b| (n * 65599 + u64::from(b)) % 4_294_967_291)
+}
+
+fn read_chunks(text: &str, archive_root: &Path) -> io::Result<Vec<String>> {
+    let invalid = || io::Error::other("invalid Harvest journal generation");
+    let db = crate::savedvars::global(text, "HarvestDB").ok_or_else(invalid)?;
     let install = db.text_of("install");
+    let manifest = db.get("manifest").ok_or_else(invalid)?;
+    let seq = db.get("seq").and_then(Lua::number).ok_or_else(invalid)? as u64;
+    let roots: BTreeMap<_, _> = numbered(manifest.get("roots"))
+        .into_iter()
+        .map(|(k, v)| (k as u64, v.number()))
+        .collect();
+    if install.is_empty()
+        || !install.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        || manifest.text_of("install") != install
+        || manifest.text_of("generation").is_empty()
+        || manifest.get("cut").and_then(Lua::number) != Some(seq as f64)
+        || roots.len() as u64 != seq
+    {
+        return Err(invalid());
+    }
     let mut chunks: BTreeMap<u64, String> = BTreeMap::new();
     for (n, val) in numbered(db.get("chunks")) {
         if matches!(val, Lua::Text(_) | Lua::Bytes(_)) {
             chunks.insert(n as u64, val.text());
         }
     }
-    if !install.is_empty() {
-        let dir = archive_root.join(&install);
-        if let Ok(entries) = fs::read_dir(&dir) {
-            for entry in entries {
-                let path = entry?.path();
-                if path.extension().is_some_and(|e| e == "txt")
-                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-                    && let Ok(n) = stem.parse::<u64>()
-                    && stem == n.to_string()
-                    && !chunks.contains_key(&n)
+    let dir = archive_root.join(&install);
+    if dir.try_exists()? {
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == "txt")
+                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                && let Ok(n) = stem.parse::<u64>()
+            {
+                let data = fs::read_to_string(&path)?;
+                if stem != n.to_string() || n > seq || chunks.get(&n).is_some_and(|v| v != &data) {
+                    return Err(io::Error::other(format!("archive conflict at chunk {stem}")));
+                }
+                chunks.insert(n, data);
+            }
+        }
+    }
+    if chunks.keys().any(|&n| n > seq) {
+        return Err(invalid());
+    }
+    if let Some(text) = chunks.get(&0) {
+        if text.is_empty() {
+            return Err(invalid());
+        }
+        for (i, line) in text.lines().enumerate() {
+            if i == 0 || line.split(' ').nth(1) == Some("session") {
+                if line.split(' ').nth(1) != Some("session")
+                    || !line.split(' ').any(|w| w == "start=carried")
+                    || line
+                        .split(' ')
+                        .filter_map(|s| s.strip_prefix("install="))
+                        .any(|v| v != install)
                 {
-                    let raw = fs::read(&path)?;
-                    chunks.insert(n, String::from_utf8_lossy(&raw).into_owned());
+                    return Err(invalid());
                 }
             }
         }
     }
-    // Live open chunk if present (harvest.py includes `db.get("open")`? No, harvest.py reads `journal_chunks` only:
-    // closed chunks 0..=seq in `chunks`, matching `tools/harvest.py` (`read()`).
-    let texts: Vec<&str> = chunks.values().map(String::as_str).collect();
-    Ok(parse_vendors_and_trainers(&texts))
+    let (mut size, mut root) = (0, 1);
+    for n in 1..=seq {
+        let text = chunks
+            .get(&n)
+            .ok_or_else(|| io::Error::other(format!("missing Harvest chunk {n}")))?;
+        let mut lines = text.split('\n');
+        let head = lines.next().ok_or_else(invalid)?;
+        let field = |prefix: &str| head.split(' ').find_map(|v| v.strip_prefix(prefix));
+        if !head.starts_with("0 session ")
+            || field("install=") != Some(&install)
+            || field("time=").and_then(parse_opt_int).is_none()
+            || !matches!(field("schema=").unwrap_or("1").parse::<u32>(), Ok(1..=33))
+            || lines.next_back().and_then(|l| l.split(' ').nth(1)) != Some("count")
+            || lines.any(|l| matches!(l.split(' ').nth(1), Some("session" | "count")))
+        {
+            return Err(invalid());
+        }
+        size += text.len();
+        root = digest(format!("{n}:{}:{};", text.len(), digest(text.as_bytes(), 1)).as_bytes(), root);
+        if roots.get(&n) != Some(&Some(root as f64)) {
+            return Err(io::Error::other(format!("Harvest digest mismatch at chunk {n}")));
+        }
+    }
+    if manifest.get("bytes").and_then(Lua::number) != Some(size as f64)
+        || seq > 0 && manifest.get("root").and_then(Lua::number) != Some(root as f64)
+    {
+        return Err(invalid());
+    }
+    Ok(chunks.into_values().collect())
+}
+
+pub(crate) fn item_observations(mut add: impl FnMut(u32, i64, &str, &str)) -> io::Result<usize> {
+    let chunks = journal()?;
+    for chunk in &chunks {
+        let mut time = 0;
+        let mut schema = 1;
+        for line in chunk.lines() {
+            let mut parts = line.split(' ');
+            let dt = parts.next().and_then(parse_opt_int).unwrap_or_default();
+            let Some(kind) = parts.next() else { continue };
+            if kind == "session" {
+                schema = 1;
+                for word in parts {
+                    match word.split_once('=') {
+                        Some(("time", t)) => time = t.parse().map_err(io::Error::other)?,
+                        Some(("schema", s)) => schema = s.parse().map_err(io::Error::other)?,
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            if !matches!(kind, "container" | "loot" | "made" | "variant" | "vendor" | "handin") {
+                continue;
+            }
+            let fields = parts.collect::<Vec<_>>();
+            let get = |i: usize| fields.get(i).copied().unwrap_or_default();
+            let mut item = |raw: &str, key: &str, why: &str| {
+                if let Ok(id) = raw.parse() {
+                    add(id, time + dt, key, why)
+                }
+            };
+            match kind {
+                "container" | "loot" => {
+                    if kind == "container" {
+                        item(get(0), "opened", "Container opened")
+                    }
+                    for row in get(if kind == "container" { 2 } else { 8 }).split(',') {
+                        if let Some((id, _)) = row.split_once(':') {
+                            item(id, "loot", "Recorded in loot")
+                        }
+                    }
+                }
+                "variant" => item(get(2), kind, "Loot variant seen"),
+                "made" => item(get(0), kind, "Crafted"),
+                "vendor" => {
+                    let index = vendor_cols(schema).iter().position(|&s| s == "rows").unwrap();
+                    for row in get(index).split(',') {
+                        if let Some((id, _)) = row.split_once('/') {
+                            item(id, kind, &format!("Listed by vendor {}", get(0)))
+                        }
+                    }
+                }
+                "handin" => {
+                    for i in [4, 5] {
+                        for row in get(i).split(',') {
+                            if let Some((id, _)) = row.split_once(':') {
+                                item(id, "quest", &format!("Reward offered by quest {}", get(0)))
+                            }
+                        }
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+    Ok(chunks.len())
 }
 
 /// Column indices for the subset of Harvest journal lines needed by `vendors()` and `trainers()`,
@@ -248,21 +396,25 @@ fn parse_opt_bool(word: &str) -> Option<bool> {
     }
 }
 
-fn non_empty_table(word: &str, schema: u32) -> bool {
-    !(word == "." || (word == "-" && schema < 12) || word == "-")
+fn quantities(word: &str, separator: char, pair: char) -> BTreeMap<i64, i64> {
+    word.split(separator)
+        .filter_map(|s| {
+            let (id, amount) = s.split_once(pair)?;
+            Some((id.parse().ok()?, amount.parse().ok()?))
+        })
+        .collect()
 }
 
 pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
     let mut v_out: BTreeMap<i64, BTreeMap<i64, VendorOffer>> = BTreeMap::new();
     let mut v_order: Vec<i64> = Vec::new();
     let mut t_out: BTreeMap<i64, BTreeMap<i64, TrainerOffer>> = BTreeMap::new();
-    // (npc, ident, trainer_type) -> {reaction -> money}
+    let mut lists = HarvestLists::default();
     let mut v_by: HashMap<(i64, i64), HashMap<Option<i64>, i64>> = HashMap::new();
-    let mut t_by: HashMap<(i64, String, Option<String>), HashMap<Option<i64>, i64>> = HashMap::new();
-
     let mut react: HashMap<i64, i64> = HashMap::new();
 
     for text in chunks {
+        let mut who = "";
         let mut schema: u32 = 1;
         for line in text.split('\n') {
             if line.is_empty() {
@@ -275,13 +427,22 @@ pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
                 "session" => {
                     react.clear();
                     schema = 1;
+                    who = "";
                     for word in parts {
-                        if let Some((k, v)) = word.split_once('=')
-                            && k == "schema"
-                            && let Ok(s) = v.parse::<u32>()
-                        {
-                            schema = s;
+                        match word.split_once('=') {
+                            Some(("schema", v)) => schema = v.parse().unwrap_or(1),
+                            Some(("character", v)) => who = v,
+                            _ => {}
                         }
+                    }
+                }
+                "handin" => {
+                    let items = quantities(parts.nth(2).unwrap_or(""), ',', ':');
+                    if items.len() == 1 {
+                        let (&item, &n) = items.first_key_value().unwrap();
+                        lists
+                            .handins
+                            .insert(item, (n, quantities(parts.next().unwrap_or(""), ',', ':')));
                     }
                 }
                 "unit" => {
@@ -292,15 +453,20 @@ pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
                         words.get(4).and_then(|w| parse_opt_int(w)),
                     ) {
                         react.insert(npc, r);
+                        lists.reactions.entry(who.into()).or_default().insert(npc, r);
                     }
                 }
                 "vendor" => {
                     let cols = vendor_cols(schema);
                     let words: Vec<&str> = parts.collect();
-                    let get = |name: &str| -> Option<&str> {
-                        cols.iter().position(|&c| c == name).and_then(|i| words.get(i).copied())
+                    let get =
+                        |name: &str| -> Option<&str> { cols.iter().position(|&c| c == name).and_then(|i| words.get(i).copied()) };
+                    let Some(npc) = get("npc").and_then(parse_opt_int) else {
+                        continue;
                     };
-                    let Some(npc) = get("npc").and_then(parse_opt_int) else { continue };
+                    if let Some(r) = get("reaction").and_then(parse_opt_int) {
+                        lists.reactions.entry(who.into()).or_default().insert(npc, r);
+                    }
                     let Some(rows_word) = get("rows") else { continue };
                     if rows_word == "-" && schema >= 12 {
                         continue;
@@ -308,23 +474,39 @@ pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
                     let reaction = get("reaction").and_then(parse_opt_int).or_else(|| react.get(&npc).copied());
                     let hid = get("hid").and_then(parse_opt_int).unwrap_or(0);
                     let whole = hid == 0;
-                    let mut rows_map = if whole { BTreeMap::new() } else { v_out.remove(&npc).unwrap_or_default() };
+                    let mut rows_map = if whole {
+                        BTreeMap::new()
+                    } else {
+                        v_out.remove(&npc).unwrap_or_default()
+                    };
                     if rows_word != "." && rows_word != "-" {
                         for row_s in rows_word.split(',') {
                             // ROWS.vendor = item, price, stack, stock, usable, items, currencies, purchasable, queststart
                             let f: Vec<&str> = row_s.split('/').collect();
-                            let Some(item) = f.first().and_then(|w| parse_opt_int(w)) else { continue };
+                            let Some(item) = f.first().and_then(|w| parse_opt_int(w)) else {
+                                continue;
+                            };
                             let price = f.get(1).and_then(|w| parse_opt_int(w));
                             let stack = f.get(2).and_then(|w| parse_opt_int(w));
                             let stock = f.get(3).and_then(|w| parse_opt_int(w));
-                            let has_items = f.get(5).is_some_and(|w| non_empty_table(w, schema));
-                            let has_currencies = f.get(6).is_some_and(|w| non_empty_table(w, schema));
+                            let has_items = f.get(5).is_some_and(|w| !matches!(*w, "." | "-"));
+                            let currencies = quantities(f.get(6).copied().unwrap_or(""), '+', '*');
                             let seen = v_by.entry((npc, item)).or_default();
                             if let Some(p) = price {
                                 seen.insert(reaction, p);
                             }
                             let max_price = seen.values().copied().max();
-                            rows_map.insert(item, VendorOffer { price: max_price, stack, stock, has_items, has_currencies });
+                            rows_map.insert(
+                                item,
+                                VendorOffer {
+                                    price: max_price,
+                                    stack,
+                                    stock,
+                                    has_items,
+                                    currencies,
+                                    prices: seen.clone(),
+                                },
+                            );
                         }
                     }
                     if !v_out.contains_key(&npc) && !v_order.contains(&npc) {
@@ -335,37 +517,33 @@ pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
                 "trainer" => {
                     let cols = trainer_cols(schema);
                     let words: Vec<&str> = parts.collect();
-                    let get = |name: &str| -> Option<&str> {
-                        cols.iter().position(|&c| c == name).and_then(|i| words.get(i).copied())
+                    let get =
+                        |name: &str| -> Option<&str> { cols.iter().position(|&c| c == name).and_then(|i| words.get(i).copied()) };
+                    let Some(npc) = get("npc").and_then(parse_opt_int) else {
+                        continue;
                     };
-                    let Some(npc) = get("npc").and_then(parse_opt_int) else { continue };
+                    if let Some(r) = get("reaction").and_then(parse_opt_int) {
+                        lists.reactions.entry(who.into()).or_default().insert(npc, r);
+                    }
                     let Some(rows_word) = get("rows") else { continue };
                     if rows_word == "-" && schema >= 12 {
                         continue;
                     }
-                    let reaction = get("reaction").and_then(parse_opt_int).or_else(|| react.get(&npc).copied());
                     let hid = get("hid").and_then(parse_opt_int).unwrap_or(0);
                     let filtered = get("filtered").and_then(parse_opt_bool);
-                    let ttype = get("type").filter(|&w| w != "-").map(str::to_owned);
                     let whole = hid == 0 && filtered == Some(false);
-                    let mut rows_map = if whole { BTreeMap::new() } else { t_out.remove(&npc).unwrap_or_default() };
+                    let mut rows_map = if whole {
+                        BTreeMap::new()
+                    } else {
+                        t_out.remove(&npc).unwrap_or_default()
+                    };
                     if rows_word != "." && rows_word != "-" {
                         for row_s in rows_word.split(',') {
                             // ROWS.trainer = spell, cost, level, rank, state, item
                             let f: Vec<&str> = row_s.split('/').collect();
                             let spell = f.first().and_then(|w| parse_opt_int(w));
-                            let cost = f.get(1).and_then(|w| parse_opt_int(w));
                             let rank = f.get(3).and_then(|w| parse_opt_int(w));
                             let state = f.get(4).filter(|&&w| w != "-").map(|&w| w.to_owned());
-                            let item = f.get(5).and_then(|w| parse_opt_int(w));
-                            let ident = match spell {
-                                Some(s) => s.to_string(),
-                                None => format!("item:{}", item.map(|i| i.to_string()).unwrap_or_else(|| "None".into())),
-                            };
-                            let seen = t_by.entry((npc, ident, ttype.clone())).or_default();
-                            if let Some(c) = cost {
-                                seen.insert(reaction, c);
-                            }
                             if let Some(spell_id) = spell {
                                 rows_map.insert(spell_id, TrainerOffer { rank, state });
                             }
@@ -385,11 +563,32 @@ pub(crate) fn parse_vendors_and_trainers(chunks: &[&str]) -> HarvestLists {
         .into_iter()
         .filter_map(|npc| v_out.remove(&npc).map(|rows| (npc, rows)))
         .collect();
-    HarvestLists { vendors, trainers: t_out }
+    HarvestLists {
+        vendors,
+        trainers: t_out,
+        ..lists
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn verified_chunks_reject_corrupt_evidence() {
+        let archive = std::env::temp_dir().join(format!("wc-harvest-verify-{}", std::process::id()));
+        let chunk = "0 session install=test schema=33 time=100\n1 count";
+        let size = chunk.len();
+        let hash = super::digest(chunk.as_bytes(), 1);
+        let root = super::digest(format!("1:{size}:{hash};").as_bytes(), 1);
+        let save = format!(r#"HarvestDB = {{
+            ["install"]="test", ["seq"]=1, ["chunks"]={{ {chunk:?} }},
+            ["manifest"]={{ ["install"]="test", ["generation"]="a", ["cut"]=1, ["bytes"]={size},
+                           ["roots"]={{ {root} }}, ["root"]={root} }},
+        }}"#);
+        assert_eq!(super::read_chunks(&save, &archive).unwrap(), [chunk]);
+        let error = super::read_chunks(&save.replace("time=100", "time=101"), &archive).unwrap_err();
+        assert!(error.to_string().contains("digest mismatch"), "{error}");
+    }
+
     /// Synthetic SavedVariables fixture that always runs (including CI without a local game):
     /// copies list and keyed chunks including incomplete UTF-8, skips on repeat,
     /// and rejects an invalid install id.

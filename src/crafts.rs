@@ -130,6 +130,7 @@ pub(crate) struct Craft {
     pub(crate) name: String,
     pub(crate) skill: Option<String>,
     pub(crate) learn: Option<i64>,
+    pub(crate) minimum: i64,
     pub(crate) yellow: Option<i64>,
     pub(crate) grey: Option<i64>,
     pub(crate) acquire: Option<String>,
@@ -311,6 +312,7 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
             name,
             skill,
             learn,
+            minimum: 0,
             yellow,
             grey,
             acquire,
@@ -329,6 +331,7 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
     if !sla_rows.is_empty() {
         let sla_spell = col_index(&sla_h, "Spell")?;
         let sla_line = col_index(&sla_h, "SkillLine")?;
+        let minimum = sla_h.iter().position(|h| h == "MinSkillLineRank");
         let sla_low = col_index(&sla_h, "TrivialSkillLineRankLow")?;
         let sla_high = col_index(&sla_h, "TrivialSkillLineRankHigh")?;
         let sla_acq = col_index(&sla_h, "AcquireMethod")?;
@@ -343,7 +346,9 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
                 let yellow = get_col(r, Some(sla_low)).parse::<i64>().ok();
                 let grey = get_col(r, Some(sla_high)).parse::<i64>().ok();
                 let acq = Some(get_col(r, Some(sla_acq)).to_owned());
-                out.push(make_craft(spell, Some(sname.to_owned()), yellow, grey, acq, None));
+                let mut craft = make_craft(spell, Some(sname.to_owned()), yellow, grey, acq, None);
+                craft.minimum = get_col(r, minimum).parse().unwrap_or_default();
+                out.push(craft);
             }
         }
     }
@@ -398,7 +403,7 @@ pub(crate) fn vendor_shops(lists: &HarvestLists) -> HashMap<String, Vec<VendorSh
         for (&item, r) in rows {
             if r.stock == Some(-1)
                 && !r.has_items
-                && !r.has_currencies
+                && r.currencies.is_empty()
                 && let (Some(price), Some(stack)) = (r.price, r.stack)
                 && price > 0
                 && stack > 0
@@ -1124,6 +1129,7 @@ mod tests {
     #[test]
     fn row_of_computes_cost_margin_demand_cooldown_and_money_scale_invariance() {
         let hide = Craft {
+            minimum: 0,
             spell: "19047".into(),
             name: "Cured Rugged Hide".into(),
             skill: Some("Leatherworking".into()),
@@ -1139,6 +1145,7 @@ mod tests {
             taught: vec![],
         };
         let moon = Craft {
+            minimum: 0,
             spell: "18560".into(),
             name: "Mooncloth".into(),
             skill: Some("Tailoring".into()),
@@ -1214,6 +1221,7 @@ mod tests {
                 },
             )]);
             let cr = Craft {
+                minimum: 0,
                 spell: "1".into(),
                 name: "Make".into(),
                 skill: Some("Cooking".into()),

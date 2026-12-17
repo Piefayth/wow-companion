@@ -46,10 +46,25 @@ fn annotations(tool: &Value, expected: [bool; 4]) -> Result<(), &'static str> {
 }
 
 #[test]
+fn auctions_cli_without_a_configured_client() {
+    let root = std::env::temp_dir().join(format!("wc-auctions-cli-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    for (action, expected) in [("status", "client: none"), ("last", "no client set")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
+            .env("LOCALAPPDATA", &root)
+            .env_remove(wow_companion_settings::TOOL)
+            .args(["auctions", action])
+            .output().unwrap();
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(expected), "{out:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_python_tool_our_rust_runs_cannot_run_the_companion() {
-    let out = Command::new(env!("CARGO_BIN_EXE_wow-companion")).env(wow_companion_settings::TOOL, "farm.py").output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_wow-companion")).env(wow_companion_settings::TOOL, "recipes.py").output().unwrap();
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("tools/farm.py was run by our Rust"), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("tools/recipes.py was run by our Rust"), "{out:?}");
 }
 
 #[test]
@@ -310,10 +325,6 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
-    for name in ["guard","game","journal","scans","saves","scan_math","auction_catalogue"] {
-        let path = format!("tools/{name}.py");
-        fs::copy(&path,root.join(&path)).unwrap();
-    }
     fs::write(root.join("wow-companion/character.txt"), "faction: Horde").unwrap();
     fs::write(root.join("wow-companion/market/5000.lua"),
         r#"WowCompanionMarketDB = { ["scans"] = { { ["id"] = "Horde@5000", ["taken"] = 5000, ["bands"] = {}, ["items"] = { [42] = "1,500,1" } } } }"#).unwrap();
@@ -380,10 +391,6 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
         fs::create_dir_all(folder).unwrap();
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
-    for name in ["guard","game","journal","scans","saves","scan_math","auction_catalogue"] {
-        let path = format!("tools/{name}.py");
-        fs::copy(&path, root.join(&path)).unwrap();
-    }
     fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
     for name in ["Item", "ItemSparse"] { fs::write(dbd.join(format!("{name}.dbd")), "").unwrap(); }
     // Deliberately OMIT SpellReagents.csv, SpellEffect.csv, SkillLineAbility.csv to prove
@@ -459,10 +466,7 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
     let doc: Value = serde_json::from_slice(&fs::read(&jpath).unwrap()).unwrap();
     assert_eq!(doc["predictions"]["P1"]["item"], 11815, "predict must store resolved item ID: {doc}");
 
-    // 4a. Settle P1 ALONE (with its stored numeric item ID 11815) while:
-    //  - ItemSparse.csv no longer names "Hand of Justice" (so Python ignoring `p["item"]` fails), AND
-    //  - a corrupt matching-build DBCache.bin is configured (so Rust ignoring `p["item"]` and calling
-    //    `prepare_python_snapshot()` fails immediately!).
+    // Stored IDs settle even if the item census becomes unreadable.
     let client = root.join("client/_forever_");
     let addons = client.join("Interface/AddOns");
     let adb = client.join("Cache/ADB/enUS");
@@ -491,8 +495,7 @@ fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard
     let mut after_p1: Value = serde_json::from_slice(&fs::read(&jpath).unwrap()).unwrap();
     assert_eq!(after_p1["predictions"]["P1"]["outcome"], true);
 
-    // 4b. Remove corrupt DBCache.bin/settings.toml, restore ItemSparse.csv, and inject legacy
-    // persisted named prediction P99 WITHOUT `"item"` to verify `resolve` attaches the snapshot.
+    // A claim without a stored ID needs a name lookup.
     fs::remove_file(local.join("settings.toml")).unwrap();
     fs::write(tables.join("ItemSparse.csv"), "ID,Display_lang\n11815,Hand of Justice\n6948,Hearthstone\n").unwrap();
     after_p1["predictions"]["P99"] = json!({

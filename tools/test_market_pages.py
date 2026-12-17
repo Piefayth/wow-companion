@@ -1,10 +1,9 @@
-"""Cross-language market page fidelity and Lua source/constant counts."""
+"""In-game market page fidelity and Lua source/constant counts."""
 from pathlib import Path
 import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-import auction_catalogue as cat
 from wowsim.market import load_scan, scan_world
 
 
@@ -29,9 +28,6 @@ def main():
     rows = [(i, f"1,{i*913},3,15:2;10,{i*513},4") for i in range(10001, 14001)]
     rows.append((20000, ";".join(["3,300,2"] * 7000)))
     raw = "items={" + ",".join(f'[{k}]="{v}"' for k, v in rows) + "}"
-    packed = "items={" + cat.pages(rows) + "}"
-    old, new = constants(lua, raw), constants(lua, packed)
-    assert len(packed) < len(raw) and new < old
     lua.execute(raw)
     lua.execute("""
         original = items
@@ -55,7 +51,12 @@ def main():
         verify()
     """)
     store = lua.globals().db.scans[1]["items"]
-    assert "".join(cat.decode(v) for v in store.pages.values()) == "".join(f"{k}\t{v}\n" for k, v in rows)
+    assert "".join(lua.globals().DECODE(v) for v in store.pages.values()) == "".join(f"{k}\t{v}\n" for k, v in rows)
+    def blocks(values):
+        return "{" + ",".join(f'"{v}"' for v in values.values()) + "}"
+    packed = "items={pages=" + blocks(store.pages) + ",directory=" + blocks(store.directory) + "}"
+    old, new = constants(lua, raw), constants(lua, packed)
+    assert len(packed) < len(raw) and new < old
     lua.execute(packed)
     lua.execute("""
         db.scans[1].items=items

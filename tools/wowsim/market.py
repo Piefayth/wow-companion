@@ -336,10 +336,11 @@ end
 
 
 def codec(lua: Any) -> None:
-    import auction_catalogue
+    import base64
+    import zlib
 
-    lua.globals().ENCODE = lambda text, _: auction_catalogue.encode(text)
-    lua.globals().DECODE = auction_catalogue.decode
+    lua.globals().ENCODE = lambda text, _: base64.b64encode(zlib.compress(text.encode("ascii"), 4)).decode("ascii")
+    lua.globals().DECODE = lambda text, *_: zlib.decompress(base64.b64decode(text, validate=True)).decode("ascii")
     lua.execute(
         "Enum = Enum or {} Enum.CompressionMethod = { Zlib = 1 } "
         "C_EncodingUtil = { EncodeBase64 = function(v) return v end, DecodeBase64 = function(v) return v end, "

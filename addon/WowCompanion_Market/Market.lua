@@ -754,11 +754,6 @@ function M.Latest(h, own)
 	return best
 end
 M.CatalogueView = historyOf
-function M.CatalogueWriter()
-	return CATALOGUE_ROW, function(item)
-		return table.concat({item.id, item.up, item.low and ("%.17g"):format(item.low) or ""}, "\t")
-	end
-end
 -- A local scan never inherits a snapshot's stock.
 function M.CatalogueSeed(h, scan)
 	local a = api(h)

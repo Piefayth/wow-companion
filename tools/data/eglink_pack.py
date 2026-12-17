@@ -2,7 +2,6 @@
 
     python -I tools/guard.py tools/data/eglink_pack.py          fetch (cached), reduce, write the addon's data files
     python -I tools/guard.py tools/data/eglink_pack.py stats    what the reduction holds, written nowhere
-    python -I tools/guard.py tools/data/eglink_pack.py combined every build combined, cached once a commit (combined())
 
 Every build of the live product is read, oldest first (eglink.py, pinned commit), and combined as
 EG Link itself combines contributions (its DATASETS.md): facts take the newest build's value, counts
@@ -462,13 +461,9 @@ class Pack:
         d = eglink.dataset(b, "loot")
         if d:
             for key, v in (d.get("sources") or {}).items():
-                l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0,
-                                                 "copper": 0, "copperWindows": 0})
+                l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0})
                 l["windows"] += v.get("windows", 0)
                 l.setdefault("maps", set()).update(p["uiMap"] for p in v.get("positions") or [] if p.get("uiMap"))
-                # coin, which the addon's records leave out: tools/farm.py's worth of a corpse
-                l["copper"] += v.get("copper", 0)
-                l["copperWindows"] += v.get("copperWindows", 0)
                 for it, iv in (v.get("items") or {}).items():
                     # drops, units, the drops whose units went uncounted (a slot several sources shared), and
                     # whether EG Link flagged it a quest item (its chance is its quest's own)
@@ -489,8 +484,7 @@ class Pack:
                         got[2] += iv.get("shared", 0)
                 l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
             for key, v in (d.get("kills") or {}).items():
-                l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0,
-                                                 "copper": 0, "copperWindows": 0})
+                l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0})
                 l["deaths"] += v.get("deaths", 0)
                 l["empty"] += v.get("empty", 0)
                 l["unknown"] += v.get("unknown", 0)
@@ -971,9 +965,6 @@ def write(pack):
 
 
 def main(argv):
-    if argv[:1] == ["combined"]:
-        combined()
-        return
     pack = Pack()
     for b in eglink.builds():
         pack.add(b)
@@ -992,32 +983,5 @@ def main(argv):
     print("total %.0f KB in %s" % (total / 1024, OUT))
 
 
-COMBINED_FORM = 7  # what combined() keeps: a change makes a new cache
-
-
-def combined():
-    """Every build of the live product combined (a Pack with each build added, as the Compendium's pack
-    combines them), for the tools that read EG Link's records whole (farm.py, nav/travel.py): cached once
-    a pinned commit in the data folder (fetch.py's)."""
-    import guard
-    import pickle
-    folder = os.path.join(game.HOME, "data", "eglink")
-    cache = os.path.join(folder, "combined-%s-%d.pkl" % (eglink.COMMIT[:12], COMBINED_FORM))
-    with guard.produce(cache) as stage:
-        if stage is None:
-            with open(cache, "rb") as f:
-                return pickle.load(f)
-        print("combining EG Link's builds (once a commit)...", file=sys.stderr)
-        pack = Pack()
-        for b in eglink.builds():
-            pack.add(b)
-        pickle.dump(pack, stage)
-        return pack
-
-
 if __name__ == "__main__":
-    # run as the module the tools import (eglink_pack), so the Pack combined() pickles here is
-    # eglink_pack.Pack: one pickled as __main__.Pack could not be read back by any other tool (CI's
-    # test_travel, 2026-12-09: "Can't get attribute 'Pack' on <module '__main__'>")
-    import eglink_pack
-    eglink_pack.main(sys.argv[1:])
+    main(sys.argv[1:])

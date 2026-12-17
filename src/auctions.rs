@@ -95,12 +95,14 @@ struct Ctm {
 
 #[cfg(windows)]
 unsafe extern "C" {
+    fn _gmtime64_s(tm: *mut Ctm, time: *const i64) -> i32;
     fn _localtime64_s(tm: *mut Ctm, time: *const i64) -> i32;
     fn _mktime64(tm: *mut Ctm) -> i64;
 }
 
 #[cfg(unix)]
 unsafe extern "C" {
+    fn gmtime_r(time: *const i64, tm: *mut Ctm) -> *mut Ctm;
     fn localtime_r(time: *const i64, tm: *mut Ctm) -> *mut Ctm;
     fn mktime(tm: *mut Ctm) -> i64;
 }
@@ -116,6 +118,15 @@ fn local_tm(secs: i64) -> Ctm {
         let _ = localtime_r(&secs, &mut tm);
     }
     tm
+}
+
+pub(crate) fn utc_day(secs:i64)->String{
+    let mut tm=Ctm::default();
+    #[cfg(windows)]
+    unsafe { _gmtime64_s(&mut tm,&secs); }
+    #[cfg(unix)]
+    unsafe { gmtime_r(&secs,&mut tm); }
+    format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
 }
 
 pub(crate) fn local_ymd(secs: i64) -> String {
@@ -143,7 +154,9 @@ pub(crate) fn local_min(secs: i64) -> String {
     format!("{:02}", tm.tm_min)
 }
 
-fn mktime_ymd(ymd: &str) -> Option<i64> {
+pub(crate) fn local_timestamp(input: &str) -> Option<i64> {
+    let (ymd, clock) = input.split_once(' ').unwrap_or((input, "00:00:00"));
+    let mut time = clock.split(':');
     let mut parts = ymd.split('-');
     let year: i32 = parts.next()?.parse().ok()?;
     let mon: i32 = parts.next()?.parse().ok()?;
@@ -152,6 +165,9 @@ fn mktime_ymd(ymd: &str) -> Option<i64> {
         tm_year: year - 1900,
         tm_mon: mon - 1,
         tm_mday: mday,
+        tm_hour: time.next()?.parse().ok()?,
+        tm_min: time.next()?.parse().ok()?,
+        tm_sec: time.next()?.parse().ok()?,
         tm_isdst: -1,
         ..Default::default()
     };
@@ -255,7 +271,7 @@ fn encode_zlib_b64(raw: &str) -> io::Result<String> {
     Ok(encode_base64(&compressed))
 }
 
-/// One whole item per line, with a separately compressed directory per page (matching `auction_catalogue.py:pages`).
+/// One whole item per line, with a separately compressed directory per page.
 pub(crate) fn encode_pages(rows: impl IntoIterator<Item = (u32, String)>) -> io::Result<String> {
     let mut data: Vec<String> = Vec::new();
     let mut directory: Vec<String> = Vec::new();
@@ -988,6 +1004,51 @@ fn hist_backfill(base: &Path, house: u32) -> io::Result<usize> {
     Ok(pending.len())
 }
 
+// A low witnesses the current snapshot. Stock belongs to its predecessor, if still known.
+fn history_listings(path: &Path, first: i64, previous: Option<i64>, mut record: impl FnMut(u32, i64)) -> io::Result<usize> {
+    let mut total = 0;
+    for line in fs::read_to_string(path)?.lines() {
+        let cols: Vec<_> = line.split('\t').collect();
+        let [id, low, _, _, stock, _] = cols.as_slice() else {
+            return Err(io::Error::other("invalid auction history"));
+        };
+        let item = id.parse().map_err(io::Error::other)?;
+        if low.parse::<u64>().map_err(io::Error::other)? > 0 {
+            total += 1;
+            record(item, first);
+        } else if stock.parse::<u64>().map_err(io::Error::other)? > 0
+            && let Some(at) = previous
+        {
+            record(item, at);
+        }
+    }
+    Ok(total)
+}
+
+pub(crate) fn witnesses(base: &Path, mut add: impl FnMut(u32, i64, &str)) -> io::Result<(usize, usize)> {
+    let games = market::game_listings(base, &mut BTreeSet::new(), |_, id, at| add(id, at, "Auction listing"))?;
+    let mut histories = 0;
+    let dir = api_dir(base).join("hist");
+    if dir.try_exists()? {
+        for entry in fs::read_dir(dir)? {
+            let Ok(house) = entry?.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            let why = format!("Auction listing (house {house})");
+            let previous = predecessors(base, house);
+            for (first, path) in hist_since(base, house, 0) {
+                history_listings(&path, first, previous.get(&first).copied(), |id, at| add(id, at, &why))?;
+                histories += 1;
+            }
+        }
+    }
+    Ok((games, histories))
+}
+
+fn predecessors(base: &Path, house: u32) -> HashMap<i64, i64> {
+    snaps(base, house).windows(2).map(|w| (w[1].0, w[0].0)).collect()
+}
+
 fn market_reads(
     base: &Path,
     cfg: &BlizzardConfig,
@@ -1029,41 +1090,19 @@ fn market_reads(
             *entry = at;
         }
     };
-    for (faction, item, at) in market::game_listings(base, &mut batches)? {
-        record(&faction, item, at);
-    }
+    market::game_listings(base, &mut batches, &mut record)?;
     let mut counts: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for (house, faction) in cfg.houses()? {
         let known = state["counts"][faction].as_object();
         let mut kept: BTreeMap<String, usize> = BTreeMap::new();
-        let snapshots = snaps(base, house);
-        let previous: HashMap<i64, i64> = snapshots.windows(2).map(|w| (w[1].0, w[0].0)).collect();
+        let previous = predecessors(base, house);
         for (first, path) in hist_since(base, house, 0) {
             let key = first.to_string();
             if let Some(n) = known.and_then(|o| o.get(&key)).and_then(Value::as_u64) {
                 kept.insert(key, n as usize);
                 continue;
             }
-            let mut total = 0usize;
-            if let Ok(text) = fs::read_to_string(&path) {
-                for line in text.lines() {
-                    let cols: Vec<&str> = line.split('\t').collect();
-                    if cols.len() < 6 {
-                        continue;
-                    }
-                    let (Ok(item), Ok(low), Ok(st)) = (cols[0].parse::<u32>(), cols[1].parse::<u64>(), cols[4].parse::<u64>()) else {
-                        continue;
-                    };
-                    if low > 0 {
-                        total += 1;
-                        record(faction, item, first);
-                    } else if st > 0
-                        && let Some(&prev) = previous.get(&first)
-                    {
-                        record(faction, item, prev);
-                    }
-                }
-            }
+            let total = history_listings(&path, first, previous.get(&first).copied(), |item,at| record(faction,item,at))?;
             kept.insert(key, total);
         }
         counts.insert(faction.to_owned(), kept);
@@ -1561,7 +1600,19 @@ fn build_catalogue_lua(
     Ok(if out.is_empty() { String::new() } else { out.join("\n") + "\n" })
 }
 
-pub(crate) fn sales_lua(base: &Path, cfg: &BlizzardConfig, now: Option<i64>) -> io::Result<Option<(PathBuf, usize)>> {
+pub(crate) const SALES: &str = "Sales.lua";
+
+// The TOC needs a file even before the first fetch. Never replace a concurrent publication.
+pub(crate) fn install(addons: &Path) -> io::Result<()> {
+    let path = addons.join("WowCompanion_Market").join(SALES);
+    match fs::File::create_new(&path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && path.is_file() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn sales_lua(base: &Path, cfg: &BlizzardConfig, now: Option<i64>) -> io::Result<Option<(PathBuf, usize)>> {
     let now = now.unwrap_or_else(now_secs);
     let Some(addons) = crate::items::gamedata::addons_dir() else {
         return Ok(None);
@@ -1570,12 +1621,12 @@ pub(crate) fn sales_lua(base: &Path, cfg: &BlizzardConfig, now: Option<i64>) -> 
     if !market_dir.is_dir() {
         return Ok(None);
     }
-    let path = market_dir.join("Sales.lua");
+    let path = market_dir.join(SALES);
     let (summary, count) = demand_lua(base, cfg, now)?;
     let saved_history = load_saved_market_history();
     let (api, payloads) = api_lua_with_payload(base, cfg, now, &saved_history)?;
     let cat = build_catalogue_lua(&payloads, &saved_history, &addons)?;
-    write_atomic(&path, &(summary + &api + &cat))?;
+    wow_companion_settings::replace_file(&path, (summary + &api + &cat).as_bytes())?;
     Ok(Some((path, count)))
 }
 
@@ -1680,7 +1731,7 @@ pub(crate) fn prune(base: &Path, now: Option<f64>) -> usize {
                 for file in files.flatten() {
                     let name = file.file_name().to_string_lossy().into_owned();
                     if name.len() >= 10
-                        && let Some(day) = mktime_ymd(&name[..10])
+                        && let Some(day) = local_timestamp(&name[..10])
                         && now - day as f64 > ((KEEP_DAYS - 1) * 86400) as f64
                         && !discard(&file.path())
                     {
@@ -2319,6 +2370,68 @@ mod tests {
         assert_eq!(kept_117, vec![keep_b, keep_a]);
         assert!(snaps(&tmp, 111).is_empty());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn catalogue_round_trips_through_the_market_reader() -> mlua::Result<()> {
+        let addon = std::env::temp_dir().join(format!("wc-catalogue-{}", std::process::id()));
+        for file in ["WowCompanion_Market/Stats.lua", "WowCompanion_Market/Market.lua", "WowCompanion_Counter/AuctionBuy.lua"] {
+            fs::create_dir_all(addon.join(file).parent().unwrap()).unwrap();
+            fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("addon").join(file), addon.join(file)).unwrap();
+        }
+        let mut payload = ApiHousePayload {
+            faction: "Horde".into(),
+            scan_items: BTreeMap::from([(2318, "5,600,0".into()), (4234, "12,4200,0".into())]),
+            hist_times: vec![],
+            hist_items: BTreeMap::new(),
+        };
+        let build = |p: &ApiHousePayload, dir: &Path| build_catalogue_lua(std::slice::from_ref(p), &HashMap::new(), dir).unwrap();
+        assert!(build(&payload, &addon.join("absent")).is_empty());
+        let lua = mlua::Lua::new();
+        lua.globals().set("decode", lua.create_function(|_, s: String| market::decode_market_page(&s).map_err(mlua::Error::external))?)?;
+        lua.load(r#"
+            local function noop() end
+            WC={House={},Saved=noop,KeptEvents=noop,Kept=function() return {} end}
+            Enum={CompressionMethod={Zlib=1}}
+            C_EncodingUtil={DecodeBase64=function(v) return v end,DecompressString=decode}
+            WowCompanionMarketDB={history={Horde={times={100,200},items={
+                [2318]="100,701,,0,0,0;200,702,701:2,3,4,100"}}}}
+            a={at=300,scan={taken=300,items={[2318]="5,600,0",[4234]="12,4200,0"}}}
+            WowCompanionMarketAPI={houses={Horde=a}}
+        "#).exec()?;
+        lua.load(build(&payload, &addon)).exec()?;
+        for file in ["Stats.lua", "Market.lua"] {
+            lua.load(addon.join("WowCompanion_Market").join(file)).exec()?;
+        }
+        lua.load(r#"
+            local M=WC.Market
+            local seed=assert(M.CatalogueSeed("Horde", a.scan))
+            assert(not M.CatalogueSeed("Horde", {taken=300,items=a.scan.items}))
+            local n=0 for _ in pairs(seed.orders) do n=n+1 end
+            assert(n==6 and #seed.blocks==1 and seed.orders.cheap[1]==2318)
+            assert(decode(seed.blocks[1])=="2318\t5\t120\n4234\t12\t350")
+            local rows=M.CatalogueBlock("Horde",seed.blocks[1])
+            local view=M.CatalogueView("Horde")
+            local warm=view.evidence[2318]
+            assert(rows[1].verified and rows[1].normal==701 and M.Evidence("Horde",2318)==warm)
+            view.evidence[2318]=nil
+            local fresh=M.Evidence("Horde",2318)
+            for _,k in ipairs({"days","normal","sold","gone","perDay"}) do assert(warm[k]==fresh[k]) end
+            seed.format="stale"
+            assert(not M.CatalogueSeed("Horde",a.scan))
+        "#).exec()?;
+        payload.scan_items = (10000..14500).map(|i| (i, format!("1,{i},0"))).collect();
+        lua.load(build(&payload, &addon)).exec()?;
+        lua.load(r#"
+            local n=0
+            assert(#a.catalogue.blocks>1)
+            for _,block in ipairs(a.catalogue.blocks) do
+                for _ in decode(block):gmatch("[^\n]+") do n=n+1 end
+            end
+            assert(n==4500)
+        "#).exec()?;
+        fs::remove_dir_all(addon).unwrap();
+        Ok(())
     }
 
     #[test]

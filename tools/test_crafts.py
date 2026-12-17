@@ -1,5 +1,5 @@
 """recipes.py's craft reads (how many a craft makes, its cooldown, an item used up), the
-Compendium pack's recipe indexes built from them (make_profession_spells.py) and scan_math.purchase
+Compendium pack's recipe indexes built from them (make_profession_spells.py)
 (craft pricing itself lives in src/crafts.rs with unit tests):
     python -I tools/guard.py tools/test_crafts.py"""
 import os
@@ -8,7 +8,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import recipes  # noqa: E402
-import scan_math  # noqa: E402
 
 
 def reagents(spell, *pairs):
@@ -101,16 +100,7 @@ def check_pack():
     assert ix["LineRecipes"] == {165: [19047, 18560], 197: [18560]}, ix["LineRecipes"]
 
 
-def check_purchase():
-    assert scan_math.purchase(5, [(10, 1), (60, 4)], [(100, 4, "shop")]) == (110, [("house", 1, 10), ("shop", 4, 100)], 0)
-    assert scan_math.purchase(5, [(10, 1), (60, 2)], []) == (130, [("house", 3, 130)], 2)
-    assert scan_math.purchase(6, [(1, 1), (100, 5)], [(10, 5, "shop", 5)]) == (
-        11, [("house", 1, 1), ("shop", 5, 10)], 0)
-    assert scan_math.purchase(6, [], [(10, 5, "shop", 5)]) == (10, [("shop", 5, 10)], 1)
-
-
 if __name__ == "__main__":
     check_gamedata()
     check_pack()
-    check_purchase()
     print("crafts: all checks pass")

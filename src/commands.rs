@@ -67,9 +67,13 @@ const COMMANDS: &[Command] = &[
     command("auctions", "fetch | tick | gone <id|name>... [--house H] [--hours N] | status | last | test", "Blizzard Auction House snapshots, demand and departures", |a| {
         Some(crate::auctions::command(a))
     }),
+    command("availability", "", "publish item availability from observations and definitions", |args| args.is_empty().then(crate::availability::bake)),
     command("market", "sales [house] [n] | gaps [n] | dips [house] | board [house] [--stdout] | history <id|name>... [--house H]", "offline auction house scans, board, dips, gaps and item history", |a| {
         Some(crate::market_report::command(a))
     }),
+    command("plan", "PROFESSION TARGET [CRAFT ...] [--errands FILE] [--plan NAME] [--after PLAN]", "live profession plan and errands", |a| Some(crate::plan::command(a))),
+    command("farm", "[LEVEL] [--zone TEXT] [--character NAME] [--band N] [--top N] [--sort per_kill|corpses] | mob NAME_OR_ID | sources [ITEM] [--days N]", "rank solo kills and trace auction items to sources", |a| Some(crate::farm::command(a))),
+    command("journal", "ACTION [SUBJECT] [--of NAME] [options]", "research beliefs, questions, predictions and scores", |a| Some(crate::journal::command(a))),
     command("crafts", "[house] [--skill NAME] [--rank LO-HI] [--min-demand N] [--known] [--sort COLUMN] [--stdout]", "every client craft priced at an auction house with demand and margins", |a| {
         Some(crate::crafts::command(a))
     }),

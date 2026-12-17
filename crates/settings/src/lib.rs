@@ -348,8 +348,8 @@ mod tests {
 
     #[test]
     fn tool_marks_the_command_with_its_script_name() {
-        let command = tool("farm.py", &["50"]);
-        assert!(command.get_envs().any(|(key, value)| key == "WOW_COMPANION_TOOL" && value == Some("farm.py".as_ref())));
+        let command = tool("recipes.py", &["item", "50"]);
+        assert!(command.get_envs().any(|(key, value)| key == "WOW_COMPANION_TOOL" && value == Some("recipes.py".as_ref())));
     }
 
     /// The companion's files are found from where its exe sits, a release's folder or

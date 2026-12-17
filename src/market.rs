@@ -1,8 +1,7 @@
 //! The auction house scans the Market addon saves (addon/WowCompanion_Market),
 //! kept for good. The game keeps only the last two scans per house, enough for
-//! one comparison. Publish complete batches under numeric filenames, as
-//! tools/scans.py reads them. Blizzard's snapshots are kept beside them (src/auctions.rs
-//! fetches; `keep_snap` writes, `load_snap` reads). `research_scans` is the one reader of
+//! one comparison. The archive holds numeric batch filenames alongside Blizzard's snapshots
+//! (src/auctions.rs fetches, `keep_snap` writes, `load_snap` reads). `research_scans` is the one reader of
 //! both, `newest` a house's last; below src/auctions.rs, src/market_report.rs and
 //! src/crafts.rs, with the money and house words they share.
 
@@ -408,26 +407,6 @@ fn archived(path: &Path) -> io::Result<Vec<ScanView>> {
     Ok(out)
 }
 
-/// Fold immutable archived `market/*.lua` batches not yet in `batches`, yielding `(house, item_id, taken)`.
-pub(crate) fn game_listings(base: &Path, batches: &mut BTreeSet<String>) -> io::Result<Vec<(String, u32, i64)>> {
-    let mut out = Vec::new();
-    for path in batch_files(base)? {
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue };
-        if batches.contains(&name) {
-            continue;
-        }
-        for view in archived(&path)? {
-            for (&item, rows) in &view.data()?.items {
-                if rows.iter().any(|&(n, _, _)| n > 0) {
-                    out.push((view.house.clone(), item, view.taken));
-                }
-            }
-        }
-        batches.insert(name);
-    }
-    Ok(out)
-}
-
 /// The archived batches, `market/<n>.lua`, in order.
 fn batch_files(base: &Path) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(base.join("market")) {
@@ -708,13 +687,25 @@ impl ScanView {
     }
 }
 
-/// Every scan taken by `until` (Market's archived batches saved since `since`, Blizzard's kept
-/// snapshots first fetched since then), oldest first, keeping the later of a house's two within
-/// 60 seconds. A scan archived twice must agree with itself, or this refuses.
-pub(crate) fn research_scans(base: &Path, since: i64, until: Option<i64>) -> io::Result<Vec<ScanView>> {
+fn game_scans(
+    base: &Path,
+    since: i64,
+    until: Option<i64>,
+    batches: &mut BTreeSet<String>,
+) -> io::Result<HashMap<String, ScanView>> {
     let mut found: HashMap<String, ScanView> = HashMap::new();
     for path in batch_files(base)? {
-        if path.file_stem().and_then(|s| s.to_str()?.parse::<i64>().ok()).is_some_and(|n| n < since) {
+        if path
+            .file_stem()
+            .and_then(|s| s.to_str()?.parse::<i64>().ok())
+            .is_some_and(|n| n < since)
+        {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !batches.insert(name.to_owned()) {
             continue;
         }
         for view in archived(&path)? {
@@ -730,6 +721,31 @@ pub(crate) fn research_scans(base: &Path, since: i64, until: Option<i64>) -> io:
             }
         }
     }
+    Ok(found)
+}
+
+/// Availability needs every distinct listing, including bid-only items and closely spaced scans.
+pub(crate) fn game_listings(
+    base: &Path,
+    batches: &mut BTreeSet<String>,
+    mut record: impl FnMut(&str, u32, i64),
+) -> io::Result<usize> {
+    let scans = game_scans(base, 0, None, batches)?;
+    let count = scans.len();
+    for view in scans.into_values() {
+        for (&item, rows) in &view.data()?.items {
+            if rows.iter().any(|&(n, _, _)| n > 0) {
+                record(&view.house, item, view.taken);
+            }
+        }
+    }
+    Ok(count)
+}
+
+/// Game batches saved since 'since' and snapshots first fetched since then, taken by 'until'.
+/// Research keeps the later of any two observations of the same house within 60 seconds.
+pub(crate) fn research_scans(base: &Path, since: i64, until: Option<i64>) -> io::Result<Vec<ScanView>> {
+    let mut found = game_scans(base, since, until, &mut BTreeSet::new())?;
     for (faction, house) in houses(base)? {
         for (first, path) in snaps(base, house) {
             if first < since || until.is_some_and(|u| first > u) {
@@ -1167,10 +1183,25 @@ mod tests {
         fs::write(tmp.join("market").join(format!("{t0}.lua")), lua).unwrap();
         let scans = super::research_scans(&tmp, 0, None).unwrap();
         assert_eq!(scans.len(), 1);
+        assert!(scans[0].decoded.get().is_none());
         let d = scans[0].data().unwrap();
         assert_eq!(d.items[&100], vec![(10, 1000, 4), (13, 1300, 3)]);
         assert_eq!(d.versions[&(200, "".into())], vec![(1, 800, 3)]);
         assert_eq!(d.versions[&(200, "1:2".into())], vec![(1, 900, 4)]);
+
+        fs::create_dir_all(tmp.join("api")).unwrap();
+        fs::write(tmp.join("api/houses.json"), r#"{"Horde":114}"#).unwrap();
+        let rows = [super::SnapRow { id: 1, item: 100, bonuses: String::new(), units: 5, each: 200, band: "LONG".into() }];
+        for first in [t0 - 30, t0 + 3600] {
+            super::keep_snap(&tmp, 114, first, first - 900, &rows).unwrap();
+        }
+        let mixed = super::research_scans(&tmp, 0, None).unwrap();
+        assert_eq!(mixed.iter().map(|s| s.taken).collect::<Vec<_>>(), [t0, t0 + 3600]);
+        assert_eq!(mixed[1].bands[&2], 6300);
+        assert_eq!(mixed[1].data().unwrap().items[&100], [(5, 1000, 3)]);
+        let replay = super::research_scans(&tmp, 0, Some(t0 - 1)).unwrap();
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].taken, t0 - 30);
         let _ = fs::remove_dir_all(&tmp);
     }
 }
