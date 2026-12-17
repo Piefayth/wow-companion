@@ -146,8 +146,9 @@ function F.Catalogue(ids, recipes, names, pace, witnessed, ix, onStep, liveName)
 	local function put(key, name)
 		F.Set(ix, key, {name={name}})
 	end
-	for spell,r in pairs(recipes) do
-		if witnessed and witnessed(spell) then
+	for spell in pairs(witnessed or {}) do
+		local r = recipes[spell]
+		if r then
 			put("recipe:"..spell,r[1])
 			if HarvestChecklist.Spells.Has(spell) then
 				put("spell:"..spell,HarvestChecklist.Spells.Name(spell))

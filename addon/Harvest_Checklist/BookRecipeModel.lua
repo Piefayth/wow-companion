@@ -63,7 +63,7 @@ end
 function Recipe.usedInRows(id)
 	local p, rows = prof(), {}
 	for _, spell in ipairs(p.RecipesUsing and p.RecipesUsing[id] or {}) do
-		if FX.recipeWitness(spell) then
+		if FX.witnessOf(spell) then
 			local takes, n = p.Recipes[spell][3], 0
 			for i = 1, #takes, 2 do
 				if takes[i] == id then n = n + takes[i + 1] end
@@ -526,7 +526,7 @@ function Recipe.recipeHead(spell)
 	local _, group = Recipe.recipeGroupOf(spell)
 	local r = prof().Recipes and prof().Recipes[spell]
 	local rows = { { key = "head:recipe", kind = "fact", name = r and r[1] or ("Recipe " .. spell), right = "", icon = Recipe.recipeIcon(spell), link = { spell = spell } } }
-	if C.Ready() and not FX.recipeWitness(spell) then rows[2] = { key = "head:nobody", note = Recipe.NOBODY } end
+	if C.Ready() and not FX.witnessOf(spell) then rows[2] = { key = "head:nobody", note = Recipe.NOBODY } end
 	return { label = group[1], right = "skill " .. Recipe.skillWords(spell), head = true, rows = rows }
 end
 function Recipe.recipeSections(spell)
@@ -551,7 +551,7 @@ function Recipe.teachesSection(id)
 	local p = prof()
 	local recipes, profSpells = p.Recipes, p.ProfessionSpells
 	for _, spell in ipairs(spells) do
-		if recipes and recipes[spell] and FX.recipeWitness(spell) then rows[#rows + 1] = Recipe.recipeRow(spell, profSpells and R.SkillLineName(profSpells[spell]) or "") end
+		if recipes and recipes[spell] and FX.witnessOf(spell) then rows[#rows + 1] = Recipe.recipeRow(spell, profSpells and R.SkillLineName(profSpells[spell]) or "") end
 	end
 	for _, spell in ipairs(spells) do
 		local said = Recipe.noticeWords(spell)

@@ -34,17 +34,40 @@ function FX.trainers(spell)
 	local personal = C.Journal("book").trainerSpells
 	return shared and shared[spell], personal and personal[spell]
 end
+-- Every spell a record witnesses, { [spell] = its words }: a character's recipe list ("Known by a
+-- player"), a craft or a player's cast ("Cast by a player"), a trainer's list, ours or other players'
+-- ("Trainer offered"), the strongest kept. Only records witness: the spellbook's live answer marks
+-- what this character knows (FX.knownBy), and enumerating it would ask the game of every recipe.
+-- Derived from the records and kept against their version (the book, its recipe revision, the
+-- packs), never written elsewhere.
+function FX.witnessed()
+	local book, p, casts, rev = C.Journal("book"), Src.Professions(), C.Spells.PlayerCasts(), B.RecipeRev()
+	local w = FX.witnessCache
+	if w and w.book == book and w.pack == p and w.casts == casts and w.rev == rev then return w.set end
+	local set, K = {}, C.Checkpoint
+	for spell in pairs(p.RecipeTrainers or {}) do set[spell] = "Trainer offered" end
+	if book.trainerSpells then
+		for spell in K.Keys(book.trainerSpells) do set[spell] = "Trainer offered" end
+	end
+	if book.crafts then
+		for spell in K.Keys(book.crafts) do set[spell] = "Cast by a player" end
+	end
+	for spell in pairs(casts) do set[spell] = "Cast by a player" end
+	for _, known in K.Each(book.recipes or {}) do
+		for spell in pairs(known) do set[spell] = "Known by a player" end
+	end
+	FX.witnessCache = { book = book, pack = p, casts = casts, rev = rev, set = set }
+	return set
+end
+-- a spell's witness words (FX.witnessed), nil when no record witnesses it
+function FX.witnessOf(spell) return FX.witnessed()[spell] end
 function FX.recipeWitness(spell)
 	local book = C.Journal("book")
-	local shared, personal = FX.trainers(spell)
-	local known = FX.knownBy(spell)
 	local made = book.crafts ~= nil and C.Checkpoint.Has(book.crafts, spell)
-	local cast = C.Spells.PlayerCast(spell)
-	local witness = known and "Known by a player" or (cast or made) and "Cast by a player" or (shared or personal) and "Trainer offered"
-	return witness, known, made, cast
+	return FX.witnessOf(spell), FX.knownBy(spell), made, C.Spells.PlayerCast(spell)
 end
 function FX.spellSeen(id)
-	return C.Spells.Observed(id) or FX.recipeWitness(id) ~= nil
+	return C.Spells.Observed(id) or FX.witnessOf(id) ~= nil
 end
 function FX.questSeen(id)
 	return C.Journal("book").quests[id] or C.Claims.QuestSeen(id)
@@ -52,7 +75,7 @@ end
 
 function FX.indexSpell(id)
 	local key = "spell:" .. id
-	if C.Spells.Observed(id) or C.Spells.Has(id) and FX.recipeWitness(id) then
+	if C.Spells.Observed(id) or C.Spells.Has(id) and FX.witnessOf(id) then
 		C.Find.Set(FX.ix,key,{name={C.Spells.Name(id) or R.SpellName(id) or ("Spell #" .. id)}})
 	else
 		C.Find.Remove(FX.ix,key)
@@ -526,18 +549,23 @@ local function runPendingSync(pace)
 		end
 	end
 	if FX.pendingSpells then
+		-- only the spells whose witness changed since the index was built: those it held, those it holds now
 		FX.pendingSpells = nil
-		for spell, r in pairs(C.Sources.Professions().Recipes or {}) do
-			FX.indexSpell(spell)
-			local key = "recipe:" .. spell
-			local have = ix.entries[key] ~= nil
-			local witnessed = FX.recipeWitness(spell) ~= nil
-			if witnessed and not have and r[1] then
-				C.Find.Set(ix, key, { name = { r[1] } })
-			elseif not witnessed and have then
-				C.Find.Remove(ix, key)
+		local recipes, was, now = C.Sources.Professions().Recipes or {}, FX.indexedWitnesses or {}, FX.witnessed()
+		FX.indexedWitnesses = now
+		for _, from in ipairs({ was, now }) do
+			for spell in pairs(from) do
+				if (was[spell] == nil) ~= (now[spell] == nil) then
+					FX.indexSpell(spell)
+					local r = recipes[spell]
+					if now[spell] and r and r[1] then
+						C.Find.Set(ix, "recipe:" .. spell, { name = { r[1] } })
+					elseif not now[spell] then
+						C.Find.Remove(ix, "recipe:" .. spell)
+					end
+				end
+				pace()
 			end
-			pace()
 		end
 	end
 	return true
@@ -564,15 +592,16 @@ function FX.work(spent, pace, claimsDone)
 				end
 				marketItems(ix, pace, ids)
 				local total = 0
-				local recipes = C.Sources.Professions().Recipes or {}
+				local witnessed = FX.witnessed()
+				FX.indexedWitnesses = witnessed
 				for _ in pairs(ids) do total = total + 1 end
-				for _ in pairs(recipes) do total = total + 1 end
+				for _ in pairs(witnessed) do total = total + 1 end
 				for _,kind in ipairs({"npc","object"}) do
 					for _ in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do total = total + 1 end
 				end
 				FX.namesTotal = total
 				local function step() FX.namesAt = (FX.namesAt or 0) + 1 end
-				C.Find.Catalogue(ids, recipes, Src.ItemNames(), pace, FX.recipeWitness, ix, step, liveName)
+				C.Find.Catalogue(ids, C.Sources.Professions().Recipes or {}, Src.ItemNames(), pace, witnessed, ix, step, liveName)
 				for _,kind in ipairs({"npc","object"}) do
 					for id in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do
 						local e = lookup(kind,id)

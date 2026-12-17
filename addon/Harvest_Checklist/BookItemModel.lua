@@ -594,7 +594,7 @@ function Item.recipePeek(spell)
 	local _, group = Recipe.recipeGroupOf(spell)
 	local out = { icon = Recipe.recipeIcon(spell), name = r[1], sub = ("%s · skill %s"):format(group[1], Recipe.skillWords(spell)),
 		facts = {}, materials = {} }
-	if C.Ready() and not FX.recipeWitness(spell) then out.presence = Recipe.NOBODY end
+	if C.Ready() and not FX.witnessOf(spell) then out.presence = Recipe.NOBODY end
 	local facts, label = out.facts, nil
 	local function fact(kind, text, cost, quiet)
 		facts[#facts + 1] = { label = kind ~= label and kind or nil, text = text, cost = cost, quiet = quiet }
@@ -940,7 +940,7 @@ function Item.professionCatalog(ent, line, name)
 	local runs, order, n, more = {}, {}, 0, 0
 	local lineRecipes = Src.Professions().LineRecipes
 	for _, spell in ipairs(lineRecipes and lineRecipes[line] or {}) do
-		local witnessed = FX.recipeWitness(spell) ~= nil
+		local witnessed = FX.witnessOf(spell) ~= nil
 		local hit = q == "" or Item.recipeMatch(spell, q)
 		local gid, group = Recipe.recipeGroupOf(spell)
 		-- Season of Discovery's copies under All recipes alone, unless one was seen made or taught

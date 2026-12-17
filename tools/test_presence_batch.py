@@ -122,7 +122,8 @@ def main():
         local model=c.BookRecipeModel
         local row=model.recipeRow(s)
         assert(row.mark and row.right=="you know this")
-        assert(model.recipeAnswer(s).witness=="Known by a player")
+        -- the spellbook's live answer marks it, a record witnesses it (below)
+        assert(model.recipeAnswer(s).known=="you" and not model.recipeAnswer(s).witness)
         assert(model.learnItSection(s).rows[1].key=="learn:you")
         assert(c.BookItemModel.recipePeek(s).facts[2].text=="You know this")
         assert(model.recipeHowSections(s)[1].rows[1].note=="One of your characters knows it.")
