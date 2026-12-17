@@ -1118,35 +1118,31 @@ local function selectMaps(e,requested,zone,asker,rows)
 	local best
 	local ref = C.Claims.Baseline(e)
 	local points = ref and ref.points or {}
-	if not rows then
-		local only, more
-		local function note(map)
+	local function eachMap(fn)
+		local function visit(map)
 			if zone and not zoneName(map):lower():find(zone:lower(),1,true) then return end
-			if only then more = true else only = map end
+			fn(map)
 		end
 		if requested then
-			if e.maps[requested] or points[requested] then note(requested) end
+			if e.maps[requested] or points[requested] then visit(requested) end
 		else
-			for map in pairs(e.maps) do note(map) end
-			for map in pairs(points) do if not e.maps[map] then note(map) end end
+			for map in pairs(e.maps) do visit(map) end
+			for map in pairs(points) do if not e.maps[map] then visit(map) end end
 		end
+	end
+	if not rows then
+		local only, more
+		eachMap(function(map) if only then more = true else only = map end end)
 		if not only then return nil end
 		if not more then return {map=only,t=e.maps[only] or 0,wide=Fmt.isWide(only),here=only==here} end
 	end
-	local function consider(map)
-		if zone and not zoneName(map):lower():find(zone:lower(),1,true) then return end
+	eachMap(function(map)
 		local p,pending = resolvePlace(e,map,asker)
 		local row = {map=map,placed=p,pending=pending,rank=p and p.rank or pending and 0 or 6,
 			t=e.maps[map] or 0,wide=Fmt.isWide(map),here=map==here}
 		if rows then rows[#rows+1] = row
 		elseif not best or earlier(row,best) then best = row end
-	end
-	if requested then
-		if e.maps[requested] or points[requested] then consider(requested) end
-	else
-		for map in pairs(e.maps) do consider(map) end
-		for map in pairs(points) do if not e.maps[map] then consider(map) end end
-	end
+	end)
 	if rows then table.sort(rows,earlier) return rows end
 	return best
 end
