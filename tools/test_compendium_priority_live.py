@@ -318,7 +318,9 @@ def live():
         g.Shape,g.Outline=shape,outline
         local slot="fused:"..id..":"..map
         local key=id..":"..map
-        s.places[key]={spots={{x=dims.w/2,y=dims.h/2,direct=true}},areas={}}
+        local pinPlace={spots={{x=dims.w/2,y=dims.h/2,direct=true}},areas={}}
+        s.places[key]=pinPlace
+        s.answers["place:npc:"..key]={facts=f,rev=t.EvidenceRev(f,id,map),value=pinPlace}
         unit.x=502
         write(n+1)
         local after=t.LiveEvidence(f,map,dims,id,nil,nil,visits)

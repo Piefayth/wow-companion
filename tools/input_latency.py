@@ -3,12 +3,18 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
 
     python -I tools/guard.py tools/input_latency.py [ID...]          today's numbers, cold and warm
     python -I tools/guard.py tools/input_latency.py --profile ID     the functions an input runs
+    python -I tools/guard.py tools/input_latency.py --alloc ID       every allocation of the press and the
+                                                                       observed frames, by its Lua stack
     python -I tools/guard.py tools/input_latency.py --saves [ID...]  on a copy of this PC's saves
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
+    python -I tools/guard.py tools/input_latency.py --base COMMIT [ID...]
+                                                                     every increase and changed screen
+                                                                       against COMMIT's addon tree
 
 tools/test_input_latency.py runs these scenarios against Git trees of the working and
 base addons with the same simulator, fixtures and probe. Every increase requires a recorded
 reason at merge. A different settled screen also requires a branch test and orchestrator review.
+Base measurements are cached by content (work_budget.reference), shared by this tool and the gate.
 
 Each scenario boots a fresh native process. Open the screen with Navigate, let WoWSim settle
 after navigation, explicit WAIT boundaries and setup, then press a WCWin* binding button, type,
@@ -24,18 +30,23 @@ Bytes measure Lua heap growth with collection stopped, including simulator Lua.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 import statistics
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+import guard  # noqa: E402
+import work_budget  # noqa: E402
 from work_budget import INSTR_PER_MS, extract, working_tree  # noqa: E402
+from wowsim import native  # noqa: E402
 from wowsim.native import Session  # noqa: E402
 
 # Frozen scenario windows at WoWSim's 60 Hz. 6ad33332 recorded 120 observation
@@ -145,6 +156,9 @@ SCENARIOS = {
     "list.down.settings": ("controller", "settings", [], [pad("DOWN")]),
     "list.hold.compendium-zone": ("controller", "compendium:zone", [], [pad("DOWN", 0.5)]),
     "open.compendium-home": ("controller", "compendium:home", [pad("DOWN")], [pad("CROSS")]),
+    "open.compendium-services": ("controller", "compendium:browse", [], [pad("CROSS")]),
+    "open.compendium-city": ("controller", "compendium:browse",
+                             [pad("DOWN"), pad("DOWN"), pad("DOWN"), pad("CROSS")], [pad("CROSS")]),
     "open.compendium-zone": ("controller", "compendium:zone", [pad("DOWN")], [pad("CROSS")]),
     "open.counter-front": ("controller", "counter:front", [pad("DOWN")], [pad("CROSS")]),
     "open.errands-front": ("controller", "errands:front", [pad("DOWN")], [pad("CROSS")]),
@@ -293,9 +307,9 @@ class Sim:
         # what the boot or the setup said is not the input's
         self.s.script("Diagnostics(true)")
 
-    def measure(self, ops, profile=False, observe=OBSERVE):
+    def measure(self, ops, profile=False, observe=OBSERVE, alloc=False):
         """Frames run by the input itself count toward the fixed observation interval."""
-        self.s.script("_INPUT_LATENCY.Press(...)", args=dict(observe=observe, profile=profile))
+        self.s.script("_INPUT_LATENCY.Press(...)", args=dict(observe=observe, profile=profile, alloc=alloc))
         for op in ops:
             self.run(op)
         remaining = self.s.script("return _INPUT_LATENCY.Remaining()")
@@ -306,18 +320,21 @@ class Sim:
             raise RuntimeError("the input raised: %s" % json.dumps(problems)[:2000])
         return out
 
-    def replay(self, mode, screen, setup, ops, fixture="", observe=OBSERVE, check="", *, profile):
+    def replay(self, mode, screen, setup, ops, fixture="", observe=OBSERVE, check="", *, profile, alloc=False):
         if self.rich and fixture:
             self.s.script(fixture)
         result = {}
         for phase in ("cold", "warm"):
             self.open(mode, screen, setup)
-            out = self.measure(ops, profile=profile and phase == "warm", observe=observe)
+            out = self.measure(ops, profile=profile and phase == "warm", observe=observe, alloc=alloc)
             if self.rich and check:
                 self.s.script(check)
             result[phase] = summarise(out)
             if "profile" in out:
                 result["profile"] = out["profile"]
+        if alloc:
+            # read once, after both runs: reading creates Lua objects the warm run must not see
+            result["alloc"] = self.s.script("return debug.allocreport()")
         return result
 
 
@@ -353,13 +370,64 @@ def summarise(out):
     }
 
 
-def scenario(sid, addons, saves=(), counting=True, profile=False, extra=(), build=None):
-    """Cold then warm for one scenario, each a summary; with profile, the warm input's functions."""
+def scenario(sid, addons, saves=(), counting=True, profile=False, extra=(), build=None, alloc=False):
+    """Cold then warm for one scenario, each a summary; with profile, the warm input's functions;
+    with alloc, every allocation site of both runs."""
     sim = Sim(addons, saves, counting, extra=extra, build=build)
     try:
-        return sim.replay(*SCENARIOS[sid], profile=profile)
+        return sim.replay(*SCENARIOS[sid], profile=profile, alloc=alloc)
     finally:
         sim.close()
+
+
+def measure(addons, ids=tuple(SCENARIOS), saves=(), extra=(), build=None):
+    """Cold and warm summaries of the given scenarios on one addon tree, in the bounded worker pool."""
+    with ThreadPoolExecutor(guard.workers()) as pool:
+        runs = pool.map(lambda sid: scenario(sid, addons, saves, extra=extra, build=build), ids)
+        return dict(zip(ids, runs))
+
+
+def reference(commit, ids=tuple(SCENARIOS), saves=(), extra=(), build=None):
+    """The scenarios measured on a commit's addon tree, keyed by everything the measurement reads."""
+    def digest(p):
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+
+    # The saves are copies in a fresh folder, so their names and bytes key them, never their path.
+    data = {p.name: digest(p) for p in saves}
+    data.update({f"{Path(folder).name}/{p.relative_to(folder).as_posix()}": digest(p)
+                 for folder in extra for p in Path(folder).rglob("*") if p.is_file()})
+    fixture = {"ids": list(ids), "build": build, "data": data}
+    return work_budget.reference(
+        "input_latency", commit, lambda addons: measure(addons, ids, saves, extra, build),
+        [Path(__file__), Path(native.__file__), *native.work_inputs()], fixture)
+
+
+def verdicts(sid, phase, head, before, trailers=()):
+    if head["observe"] != before["observe"]:
+        raise ValueError(f"{sid} {phase} observation intervals differ")
+    if head["unsettled"] or before["unsettled"]:
+        yield (f"unsettled: {sid} {phase} last change at frame {before['settle']} -> {head['settle']} "
+               f"(limit {head['observe']} frames)")
+        return
+    increases = {m: [before[m], head[m]] for m in METRICS if head[m] > before[m]}
+    changed = head["screen"] != before["screen"]
+    if not (changed or increases):
+        return
+    request = work_budget.review(sid, phase, before["screen"], head["screen"], increases, trailers)
+    if changed and request:
+        def describe(row):
+            return f"screen={row['screen']} " + " ".join(f"{m}={row[m]}" for m in METRICS)
+
+        yield (f"behaviour change: {sid} {phase} requires a branch test and orchestrator review\n"
+               f"  base {describe(before)}\n  head {describe(head)}")
+    for metric, (old, new) in increases.items():
+        line = f"slower: {sid} {phase} {metric} {old} -> {new}"
+        if request:
+            yield line
+        else:
+            print(line)
+    if request:
+        yield request
 
 
 def installed_archive():
@@ -410,34 +478,52 @@ def show_profile(sid, prof, top=30):
     print("  calls into the API:", ", ".join("%s %d" % kv for kv in sorted(prof["api"].items(), key=lambda kv: -kv[1])[:20]))
 
 
+def show_alloc(sid, sites, r):
+    """Every allocation site of the press and the observed frames, by run, net bytes first; with the
+    measured totals, which the sites of each sum to."""
+    for run, phase in ((1, "cold"), (2, "warm")):
+        for label, metric in (("press", "press_alloc"), ("observe", "alloc")):
+            mine = [s for s in sites if s["run"] == run and s["label"] == label and s["bytes"]]
+            print("\n%s, %s %s: traced %d bytes, measured %d" % (sid, phase, label, sum(s["bytes"] for s in mine), r[phase][metric]))
+            for s in mine:
+                print("  %9d %6d  %s" % (s["bytes"], s["calls"], s["stack"]))
+
+
 def main(argv, addons):
     parser = argparse.ArgumentParser()
     parser.add_argument("--saves", action="store_true")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--time", action="store_true")
     group.add_argument("--profile", action="store_true")
+    group.add_argument("--alloc", action="store_true")
+    work_budget.base_option(parser)
     parser.add_argument("ids", nargs="*")
     args = parser.parse_args(argv)
-    ids = args.ids or SCENARIOS
+    ids = tuple(args.ids or SCENARIOS)
     unknown = set(ids) - SCENARIOS.keys()
     if unknown:
         parser.error("unknown scenario %s; known: %s" % (sorted(unknown), " ".join(SCENARIOS)))
+    if args.base and args.time:
+        parser.error("--time measures wall time, which no base measurement records")
     saves, extra, build = (), (), None
     if args.saves:
         archive, build = installed_archive()
         extra = (archive,)
         folder, saves = copy_saves(addons)
     try:
+        if args.base:
+            base = work_budget.commit(args.base)
+            _, before = reference(base, ids, saves, extra, build)
         if args.time:
             for sid in ids:
                 ms = [scenario(sid, addons, saves, counting=False, extra=extra, build=build)["warm"]["ms"] for _ in range(5)]
                 print("%-32s warm press %.2f ms median of 5 (%.2f..%.2f)" % (sid, statistics.median(ms), min(ms), max(ms)))
             return
         print(HEAD)
-        failed = []
+        failed, changes = [], []
         for sid in ids:
             try:
-                r = scenario(sid, addons, saves, profile=args.profile, extra=extra, build=build)
+                r = scenario(sid, addons, saves, profile=args.profile, extra=extra, build=build, alloc=args.alloc)
             except RuntimeError as e:
                 failed.append(sid)
                 print("%-32s failed: %s" % (sid, str(e).splitlines()[0][:300]), flush=True)
@@ -445,6 +531,13 @@ def main(argv, addons):
             rows(sid, r)
             if args.profile:
                 show_profile(sid, r["profile"])
+            if args.alloc:
+                show_alloc(sid, r["alloc"], r)
+            if args.base:
+                changes += [v for phase in ("cold", "warm") for v in verdicts(sid, phase, r[phase], before[sid][phase])]
+        if args.base:
+            print("\ncompared to %s:" % base)
+            print("\n".join(changes) if changes else "no increase and no changed screen")
         if failed:
             sys.exit("%d inputs failed: %s" % (len(failed), " ".join(failed)))
     except ValueError as e:

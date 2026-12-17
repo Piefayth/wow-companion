@@ -352,23 +352,6 @@ function R.SpellName(id) return str((ask(C_Spell and C_Spell.GetSpellName, id)))
 function R.StandingName(n) return str(_G["FACTION_STANDING_LABEL" .. n]) end
 -- a skill line's name as the game shows it ("Leatherworking"), nil when unknown
 function R.SkillLineName(line) return str((ask(C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName, line))) end
--- a recipe as the game's own schematic gives it: { name, makes (item ID), takes = { [itemID] = how
--- many } }, nil when the game gives none (C_TradeSkillUI.GetRecipeSchematic, the reagents its
--- window lists)
-function R.Recipe(spell)
-	local s = tab((ask(C_TradeSkillUI and C_TradeSkillUI.GetRecipeSchematic, spell, false)))
-	if not s then return nil end
-	local out = { name = str(s.name), makes = num(s.outputItemID), takes = {} }
-	for _, slot in ipairs(tab(s.reagentSlotSchematics) or {}) do
-		slot = tab(slot)
-		local need = slot and num(slot.quantityRequired)
-		for _, r in ipairs(slot and tab(slot.reagents) or {}) do
-			local id = tab(r) and num(r.itemID)
-			if id then out.takes[id] = need or 1 end
-		end
-	end
-	return out
-end
 function R.SpellIcon(id)
 	local icon = known((ask(C_Spell and C_Spell.GetSpellTexture, id)))
 	return num(icon) or str(icon)

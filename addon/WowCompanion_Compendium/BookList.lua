@@ -165,11 +165,11 @@ end
 function Rows.viewH() return math.max(1, st.scroll:GetHeight() or 1) end
 function Rows.most() return math.max(0, st.total - Rows.viewH()) end
 
--- While a result is pending, grow the pool one button per frame up to
--- the number of single-line rows the viewport can show.
+-- While a result is pending, grow the pool one button per frame up to the most single-line rows
+-- the viewport can show at any scroll: paint takes every row touching it, a part one at each edge.
 function Rows.reserve()
 	local i = #st.rowPool + 1
-	if i <= math.ceil(Rows.viewH() / ROW_H) then makeRow(i):Hide() end
+	if i <= math.floor(Rows.viewH() / ROW_H) + 2 then makeRow(i):Hide() end
 end
 
 -- the row button of stop i, while it is painted
@@ -206,11 +206,12 @@ local function paintRow(b, it, s, lit)
 	local fightOff = Row.Cant(it)
 	local at = st.wordsAt
 	b.words = at and Rows.words(it, at.map, at.x, at.y)
+	local wordsRight
 	if b.words and it.where then
 		if s.group.mode > 1 and s.group.under == it.where then b.under = b.words
 		else b.colFs[it.where]:SetText(b.words) end
-	elseif b.words then it.right = b.words end
-	local name, right = it.name or "", fightOff or b.under or it.right or ""
+	elseif b.words then wordsRight = b.words end
+	local name, right = it.name or "", fightOff or b.under or wordsRight or it.right or ""
 	local factKV = isFact and right ~= ""
 	local dim = (it.quiet or Row.IsDim(it)) and "dim" or factKV and "factLabel" or unseen and "unseen" or "plain"
 	if b.shownName ~= name then b.shownName = name b.name:SetText(name) end
@@ -674,7 +675,7 @@ local function paintItem(it, s, nh, nr)
 		b.form, b.lead, b.at = form, lead, nil
 		local tile, box = it.tile and true or false, it.kind == "field" and true or false
 		local art = tile and tileArt(b) or b.art
-		for _, t in ipairs(art and art.all or {}) do t:SetShown(tile) end
+		if art then for _, t in ipairs(art.all) do t:SetShown(tile) end end
 		if box and not b.field then b.field = S.Field(b) end
 		if b.field then b.field:SetShown(box) end
 		b.icon:ClearAllPoints()
@@ -764,7 +765,7 @@ local function paintItem(it, s, nh, nr)
 		b.right:SetPoint("TOPRIGHT", -(lay.numsBelow and TAIL or (W - LEAD - lay.nameRoom)), underY)
 		b.under = lay.under
 	else
-		setCols(b, {}, nil, "TOPRIGHT", 0)
+		if b.colFs then S.HideUnused(b.colFs, 0) end
 		b.under = nil
 	end
 	if not it.tile then
@@ -795,7 +796,7 @@ end
 local function destination(it)
 	if not it then return end
 	local p = it.dest and it.dest.place
-	if p and (p.kind=="thing" or p.kind=="list") then return p end
+	if p then return p.kind=="thing" and p or nil end
 	if it.spell then return C.BookPlaces.spell(it.spell) end
 	if it.result then return C.BookPlaces.thing(it.key) end
 	if it.e then return C.BookPlaces.thing(C.BookFormat.keyOf(it.e)) end
@@ -822,19 +823,17 @@ function Rows.paint()
 	Rows.layTo(hi + 1, hi + h)
 	local slots, items = st.slots, st.items
 	wipe(st.painted)
-	st.fade:SetShown(st.vscroll < Rows.most() - 1)
-	-- the runs' containers in and near the view (the run still being laid as far as it is laid: past
-	-- the view's height below it)
+	st.fade:SetShown(hi < st.total - 1)
+	-- The open run follows the completed ones.
 	local boxes = 0
 	local open = st.rowsLaid and st.rowsLaid.run
-	for _, run in ipairs(open and { open } or {}) do run.h = st.rowsLaid.y - run.top end
-	for _, list in ipairs({ st.runs or {}, open and { open } or {} }) do
-		for _, run in ipairs(list) do
-			if run.top <= hi and run.top + run.h >= lo then
-				boxes = boxes + 1
-				st.boxes[boxes] = st.boxes[boxes] or S.Container(st.content)
-				st.boxes[boxes]:Set(0, -(run.top - st.vscroll), st.content:GetWidth(), run.h)
-			end
+	if open then open.h = st.rowsLaid.y - open.top end
+	for i = 1, #st.runs + (open and 1 or 0) do
+		local run = st.runs[i] or open
+		if run.top <= hi and run.top + run.h >= lo then
+			boxes = boxes + 1
+			st.boxes[boxes] = st.boxes[boxes] or S.Container(st.content)
+			st.boxes[boxes]:Set(0, lo - run.top, st.rowsLaid.W, run.h)
 		end
 	end
 	S.HideUnused(st.boxes, boxes)
@@ -859,6 +858,7 @@ function Rows.paint()
 		end
 	end
 	viewport(first,last)
+	st.first, st.last, st.paintedTop, st.paintedHeight, st.mouse = first, last, lo, h, WC.Mouse()
 	for i = nr + 1, st.rowPool.used or 0 do
 		st.rowPool[i]:Hide()
 		st.rowPool[i].stop, st.rowPool[i].entry = nil, nil
@@ -1062,16 +1062,24 @@ function Rows.layRows(specs)
 end
 
 function Rows.show(specs, ent)
+	local moved = st.wordsAt
 	st.wordsAt = nil
 	st.lastSpecs = specs
 	local k = Rows.kept[specs]
 	if k and k.W == st.content:GetWidth() and k.fonts == fonts() and k.combat == WC.InCombat() and k.here == ent.place.id then
 		k.reader = nil
-		st.items = k.items
-		useLay(k)
-		Rows.layTo(st.vscroll + Rows.viewH() + 1)
-		st.vscroll = math.min(st.vscroll, Rows.most())
-		Rows.paint()
+		if k == st.rowsLaid and st.items == k.items and not moved and st.mouse == WC.Mouse()
+			and st.paintedTop == st.vscroll and st.paintedHeight == Rows.viewH() then
+			viewport(st.first,st.last)
+			host.onAttachSearch()
+			Rows.rowTip(Rows.pointerRow())
+		else
+			st.items = k.items
+			useLay(k)
+			Rows.layTo(st.vscroll + Rows.viewH() + 1)
+			st.vscroll = math.min(st.vscroll, Rows.most())
+			Rows.paint()
+		end
 	else
 		Rows.layRows(specs)
 	end
@@ -1239,7 +1247,6 @@ function Rows.scrollFrame() return st.scroll end
 function Rows.contentFrame() return st.content end
 function Rows.tipRow() return st.tipRow end
 function Rows.wordsMoved(map, x, y)
-	st.wordsAt = { map = map, x = x, y = y }
 	for _, b in ipairs(st.rowPool) do
 		local it = b:IsVisible() and b.entry
 		if it then
@@ -1300,7 +1307,8 @@ function Rows.move(dx, dy)
 		if s.col == cur.col + dx then Rows.choose(s.stop); return true end
 	end
 end
-function Rows.retext()
+function Rows.retext(map, x, y)
+	if map and x then st.wordsAt = { map = map, x = x, y = y } end
 	for _, b in ipairs(st.rowPool) do
 		if b:IsVisible() and b.entry then paintRow(b, b.entry, st.slots[b.entry.index], b.isLit) end
 	end

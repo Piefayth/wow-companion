@@ -368,11 +368,12 @@ Companion window's navigation scenarios, cold and warm. The same native WoWSim, 
 probe measure the working addon and the addon at the merge base with `probe-windows-findings`.
 On that branch, on `main` and at detached HEAD, the base is the first parent.
 All deterministic work suites using `tools/work_budget.py` share this comparison base and approval rule.
-`WC_WORK_BASE_COMMIT` selects an explicit comparison commit. During a pending merge
-all suites use the current HEAD, the future first parent.
+During a pending merge all suites use the current HEAD, the future first parent. `--base COMMIT`
+on any of them, and on `tools/input_latency.py`, measures against that commit instead; approvals
+count only against the first parent.
 
-CI and release fetch two generations and set `WC_WORK_BASE_COMMIT=HEAD^1`. For a PR
-merge this is the target tip. A release tags a tested `main` commit and repeats its
+CI and release fetch two generations and check out a detached merge, `main` or a tag, so the
+base is `HEAD^1`. For a PR merge this is the target tip. A release tags a tested `main` commit and repeats its
 integration check. Older releases can lack today's screens and fixtures. This checks
 only the tip of a multi-commit push. A notes-only tip compares identical addon trees,
 so run the gate on each integration before tagging.
