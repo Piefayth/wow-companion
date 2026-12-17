@@ -169,6 +169,21 @@ fn aggregate_from_pairs(mut pairs: Vec<(String, store::Digest)>) -> store::Diges
     *hasher.finalize().as_bytes()
 }
 
+pub(crate) fn path_eq(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+pub(crate) fn path_under_dir(file: &str, dir: &str) -> bool {
+    if dir.is_empty() {
+        return !file.is_empty();
+    }
+    file.len() > dir.len() && file.as_bytes()[dir.len()] == b'/' && path_eq(&file[..dir.len()], dir)
+}
+
 /// Exact view of the base tree (base version for every path in `changed_files`, disk for
 /// unchanged files) so recordings are accepted ONLY when every input matches the base tree.
 struct BaseTree<'a> {
@@ -198,20 +213,52 @@ impl<'a> BaseTree<'a> {
         }
     }
 
-    fn raw_hash(&self, rel: &str) -> Option<store::Digest> {
-        if self.changed.contains(rel) {
+    fn changed_raw(&self, rel: &str) -> Option<&Option<Vec<u8>>> {
+        if let Some(entry) = self.base_raw.get(rel) {
+            return Some(entry);
+        }
+        if cfg!(windows) {
             self.base_raw
-                .get(rel)
-                .and_then(|o| o.as_ref())
-                .map(|bytes| *blake3::hash(bytes).as_bytes())
+                .iter()
+                .find(|(k, _)| path_eq(k, rel))
+                .map(|(_, v)| v)
+        } else {
+            None
+        }
+    }
+
+    fn raw_hash(&self, rel: &str) -> Option<store::Digest> {
+        if let Some(entry) = self.changed_raw(rel) {
+            entry.as_ref().map(|bytes| *blake3::hash(bytes).as_bytes())
         } else {
             store::hash_raw_file(Path::new(rel)).ok()
         }
     }
 
+    fn observe_path(&self, rel: &str) -> Option<store::ObservedPath> {
+        if rel.is_empty() {
+            return Some(store::ObservedPath::Dir);
+        }
+        if let Some(entry) = self.changed_raw(rel) {
+            return Some(match entry {
+                Some(bytes) => store::ObservedPath::File(*blake3::hash(bytes).as_bytes()),
+                None if self.tree_dir_exists(rel) => store::ObservedPath::Dir,
+                None => store::ObservedPath::Absent,
+            });
+        }
+        if self.changed.iter().any(|f| path_under_dir(f, rel)) {
+            return Some(if self.tree_dir_exists(rel) {
+                store::ObservedPath::Dir
+            } else {
+                store::ObservedPath::Absent
+            });
+        }
+        store::observe_path(Path::new(rel)).ok()
+    }
+
     fn lua_hash(&self, rel: &str) -> Option<store::Digest> {
-        if self.changed.contains(rel) {
-            self.base_raw.get(rel).and_then(|o| o.as_ref()).map(|bytes| {
+        if let Some(entry) = self.changed_raw(rel) {
+            entry.as_ref().map(|bytes| {
                 let text = String::from_utf8(bytes.clone())
                     .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
                 bytecode::source_hash(&source::normalize(text))
@@ -238,7 +285,7 @@ impl<'a> BaseTree<'a> {
         let relevant: Vec<&String> = self
             .changed
             .iter()
-            .filter(|f| prefix.is_empty() || f.starts_with(&prefix))
+            .filter(|f| path_under_dir(f, rel_dir))
             .collect();
         let disk_path = if rel_dir.is_empty() {
             Path::new(".")
@@ -262,15 +309,22 @@ impl<'a> BaseTree<'a> {
                     let sub_rel = format!("{prefix}{sub}");
                     if self.tree_dir_exists(&sub_rel) {
                         entries.insert(sub.to_owned(), true);
-                    } else if entries.get(sub) == Some(&true) {
-                        entries.remove(sub);
+                    } else {
+                        entries.retain(|k, is_dir| !(*is_dir && path_eq(k, sub)));
                     }
                 }
             } else if self.base_raw.get(f.as_str()).is_some_and(Option::is_some) {
                 entries.insert(rest.to_owned(), false);
             } else {
-                entries.remove(rest);
+                entries.retain(|k, _| !path_eq(k, rest));
             }
+        }
+        if entries.is_empty()
+            && !rel_dir.is_empty()
+            && ((self.base_rev.is_some() && !self.tree_dir_exists(rel_dir))
+                || (self.base_rev.is_none() && !disk_path.is_dir()))
+        {
+            return Some(store::missing_dir_digest());
         }
         let pairs: Vec<(String, bool)> = entries.into_iter().collect();
         Some(store::hash_dir_entries(&pairs))
@@ -497,11 +551,11 @@ fn validate_loaded(
             (p, h)
         })
         .collect();
-    let read_file_hashes: HashMap<String, Option<store::Digest>> = read_file_paths
+    let read_file_states: HashMap<String, Option<store::ObservedPath>> = read_file_paths
         .into_par_iter()
         .map(|p| {
-            let h = base.raw_hash(&p);
-            (p, h)
+            let s = base.observe_path(&p);
+            (p, s)
         })
         .collect();
     let read_dir_hashes: HashMap<String, Option<store::Digest>> = read_dir_paths
@@ -511,11 +565,11 @@ fn validate_loaded(
             (d, h)
         })
         .collect();
-    let ext_file_hashes: HashMap<String, Option<store::Digest>> = ext_file_paths
+    let ext_file_states: HashMap<String, Option<store::ObservedPath>> = ext_file_paths
         .into_par_iter()
         .map(|p| {
-            let h = store::hash_raw_file(Path::new(&p)).ok();
-            (p, h)
+            let s = store::observe_path(Path::new(&p)).ok();
+            (p, s)
         })
         .collect();
     let ext_dir_hashes: HashMap<String, Option<store::Digest>> = ext_dir_paths
@@ -548,7 +602,7 @@ fn validate_loaded(
         if let Some((p, _)) = rec
             .read_files
             .iter()
-            .find(|(p, h)| read_file_hashes.get(*p).copied().flatten() != Some(**h))
+            .find(|(p, state)| read_file_states.get(*p).copied().flatten() != Some(**state))
         {
             rejected.insert(id, format!("read_file_changed: {p}"));
             continue;
@@ -564,7 +618,7 @@ fn validate_loaded(
         if let Some((p, _)) = rec
             .external_files
             .iter()
-            .find(|(p, h)| ext_file_hashes.get(*p).copied().flatten() != Some(**h))
+            .find(|(p, state)| ext_file_states.get(*p).copied().flatten() != Some(**state))
         {
             rejected.insert(id, format!("external_file_changed: {p}"));
             continue;
@@ -1019,6 +1073,53 @@ mod tests {
         let res2 = validate_loaded(loaded2, &tools, &shared, &base_c0);
         assert!(res2.valid.contains_key("test_boot.py"));
         assert!(res2.rejected.is_empty());
+
+        // Case 3: Absent paths validated against the base tree.
+        let flag_path = dir.join("zz_flag.md");
+        let flag_key = flag_path.to_string_lossy().into_owned();
+        let rec_absent = store::SuiteCoverage {
+            id: "test_boot.py".into(),
+            executed: BTreeMap::new(),
+            read_files: BTreeMap::from([(flag_key.clone(), store::ObservedPath::Absent)]),
+            read_dirs: BTreeMap::new(),
+            external_files: BTreeMap::new(),
+            external_dirs: BTreeMap::new(),
+            input_hashes: shared.for_suite("test_boot.py", &tools).unwrap(),
+            uses_companion_exe: false,
+            wall_ms: 5.0,
+        };
+        // Flag created in working tree, absent in base -> recording is valid (and impact selects it).
+        fs::write(&flag_path, "created\n")?;
+        let changed_flag = graph::Set::from([flag_key.clone()]);
+        let base_absent = BaseTree {
+            base_rev: None,
+            changed: &changed_flag,
+            base_raw: HashMap::from([(flag_key.clone(), None)]),
+        };
+        let res3 = validate_loaded(
+            BTreeMap::from([("test_boot.py".into(), rec_absent.clone())]),
+            &tools,
+            &shared,
+            &base_absent,
+        );
+        assert!(res3.valid.contains_key("test_boot.py"), "{:?}", res3.rejected);
+        // Flag existed in base (committed after recording) -> recording MUST be rejected!
+        let base_present = BaseTree {
+            base_rev: None,
+            changed: &changed_flag,
+            base_raw: HashMap::from([(flag_key.clone(), Some(b"present in base\n".to_vec()))]),
+        };
+        let res4 = validate_loaded(
+            BTreeMap::from([("test_boot.py".into(), rec_absent)]),
+            &tools,
+            &shared,
+            &base_present,
+        );
+        assert!(res4.valid.is_empty());
+        assert_eq!(
+            res4.rejected.get("test_boot.py").map(String::as_str),
+            Some(format!("read_file_changed: {flag_key}").as_str())
+        );
 
         fs::remove_dir_all(&dir)?;
         Ok(())

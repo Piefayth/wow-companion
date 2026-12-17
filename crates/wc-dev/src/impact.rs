@@ -14,7 +14,7 @@ use crate::{
     coverage::{
         self, bytecode,
         diff::{self, FileMatch},
-        store::{self, Digest, SuiteCoverage},
+        store::{self, Digest, ObservedPath, SuiteCoverage},
     },
     graph::{Graph, Set, closure, dependents, join},
     rust, source, suites,
@@ -205,6 +205,27 @@ fn current_dir_hashes(recorded: &BTreeMap<String, SuiteCoverage>) -> HashMap<Str
         .collect()
 }
 
+fn observed_path_hit(path: &str, state: ObservedPath, changed: &Set) -> bool {
+    match state {
+        ObservedPath::File(_) => changed.iter().any(|f| coverage::path_eq(f, path)),
+        ObservedPath::Absent => changed
+            .iter()
+            .any(|f| coverage::path_eq(f, path) || coverage::path_under_dir(f, path)),
+        ObservedPath::Dir => {
+            changed.iter().any(|f| coverage::path_eq(f, path))
+                || (!path.is_empty() && !Path::new(path).is_dir())
+        }
+    }
+}
+
+fn dir_hit(dir: &str, recorded: Digest, changed_dirs: &HashSet<String>, changed_files: &Set) -> bool {
+    changed_dirs.contains(dir)
+        || (recorded == store::missing_dir_digest()
+            && changed_files
+                .iter()
+                .any(|f| coverage::path_eq(f, dir) || coverage::path_under_dir(f, dir)))
+}
+
 struct AnalysisContext<'a> {
     recorded: &'a BTreeMap<String, SuiteCoverage>,
     rejected: &'a BTreeMap<String, String>,
@@ -244,17 +265,6 @@ impl Impact {
             return;
         }
 
-        let toc_files: Vec<&String> = self
-            .files
-            .iter()
-            .filter(|f| f.starts_with("addon/") && f.ends_with(".toc"))
-            .collect();
-        let other_files: Vec<&String> = self
-            .files
-            .iter()
-            .filter(|f| !(f.starts_with("addon/") && (f.ends_with(".lua") || f.ends_with(".toc"))))
-            .collect();
-
         for name in suites_all {
             let suite_id = format!("{name}.py");
             let path = format!("tools/{suite_id}");
@@ -263,10 +273,6 @@ impl Impact {
                 let deps = closure(&index.tools.graph, name);
                 let mut direct_hit = false;
                 for (file, change) in ctx.addon_changes {
-                    if cov.read_files.contains_key(file) {
-                        direct_hit = true;
-                        break;
-                    }
                     let Some(exec) = cov.executed.get(file) else {
                         continue;
                     };
@@ -281,18 +287,26 @@ impl Impact {
                         break;
                     }
                 }
-                let addon_hit = toc_files.iter().any(|f| cov.read_files.contains_key(*f))
-                    || cov
-                        .read_dirs
-                        .keys()
-                        .any(|d| (d == "addon" || d.starts_with("addon/")) && ctx.changed_dirs.contains(d));
-                let tool_hit = !self.tool_modules.is_disjoint(&deps)
-                    || other_files.iter().any(|f| cov.read_files.contains_key(*f))
-                    || cov
-                        .read_dirs
-                        .keys()
-                        .any(|d| d != "addon" && !d.starts_with("addon/") && ctx.changed_dirs.contains(d))
+                let mut addon_hit = cov.read_dirs.iter().any(|(d, h)| {
+                    (d == "addon" || d.starts_with("addon/")) && dir_hit(d, *h, ctx.changed_dirs, &self.files)
+                });
+                let mut tool_hit = !self.tool_modules.is_disjoint(&deps)
+                    || cov.read_dirs.iter().any(|(d, h)| {
+                        d != "addon" && !d.starts_with("addon/") && dir_hit(d, *h, ctx.changed_dirs, &self.files)
+                    })
                     || (self.companion_exe_affected && cov.uses_companion_exe);
+                for (obs_path, &state) in &cov.read_files {
+                    if !observed_path_hit(obs_path, state, &self.files) {
+                        continue;
+                    }
+                    if obs_path.starts_with("addon/") && obs_path.ends_with(".lua") {
+                        direct_hit = true;
+                    } else if obs_path == "addon" || obs_path.starts_with("addon/") {
+                        addon_hit = true;
+                    } else {
+                        tool_hit = true;
+                    }
+                }
 
                 if direct_hit {
                     &mut self.tests_direct
@@ -681,8 +695,10 @@ end
                         ),
                     ]),
                     read_files: BTreeMap::from([
-                        ("docs/panel.md".into(), [1u8; 32]),
-                        ("addon/Compendium/Compendium.toc".into(), [3u8; 32]),
+                        ("docs/panel.md".into(), ObservedPath::File([1u8; 32])),
+                        ("docs/zz_flag_stat.md".into(), ObservedPath::Absent),
+                        ("docs/zz_flag_open.md".into(), ObservedPath::Absent),
+                        ("addon/Compendium/Compendium.toc".into(), ObservedPath::File([3u8; 32])),
                     ]),
                     read_dirs: BTreeMap::from([("tools/channel_traces".into(), [2u8; 32])]),
                     external_files: BTreeMap::new(),
@@ -813,6 +829,13 @@ end
         let toc_res = analyze_with(&index, Set::from(["addon/Compendium/Compendium.toc".into()]), &ctx_base);
         assert!(toc_res.tests_addon.contains("tools/test_panel.py"));
         assert!(!toc_res.tests.contains("tools/test_compendium.py"));
+
+        // 5. Creating an absent stat'd or opened path selects recorded test_panel, excludes test_compendium.
+        for created in ["docs/zz_flag_stat.md", "docs/zz_flag_open.md", "docs/zz_flag_stat.md/child.txt"] {
+            let res = analyze_with(&index, Set::from([created.into()]), &ctx_base);
+            assert!(res.tests_tool.contains("tools/test_panel.py"), "{created}");
+            assert!(!res.tests.contains("tools/test_compendium.py"), "{created}");
+        }
         Ok(())
     }
 }

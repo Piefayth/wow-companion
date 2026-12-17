@@ -14,9 +14,9 @@ use std::{
 
 pub(crate) struct Observations {
     pub reject_reasons: BTreeSet<String>,
-    pub read_files: BTreeMap<String, store::Digest>,
+    pub read_files: BTreeMap<String, store::ObservedPath>,
     pub read_dirs: BTreeMap<String, store::Digest>,
-    pub external_files: BTreeMap<String, store::Digest>,
+    pub external_files: BTreeMap<String, store::ObservedPath>,
     pub external_dirs: BTreeMap<String, store::Digest>,
     pub uses_companion_exe: bool,
 }
@@ -68,9 +68,13 @@ pub(crate) fn is_out_of_repo_rel(rel: &str) -> bool {
 }
 
 fn is_skipped_repo_file(rel: &str, input_hashes: &BTreeMap<String, store::Digest>) -> bool {
-    rel.starts_with("target/")
+    rel == "target"
+        || rel.starts_with("target/")
+        || rel == ".git"
         || rel.starts_with(".git/")
+        || rel == "crates/wc-dev/target"
         || rel.starts_with("crates/wc-dev/target/")
+        || rel == "crates/wowsim-core/target"
         || rel.starts_with("crates/wowsim-core/target/")
         || matches!(
             rel,
@@ -84,8 +88,36 @@ fn is_skipped_repo_dir(rel: &str) -> bool {
         || rel.starts_with("target/")
         || rel == ".git"
         || rel.starts_with(".git/")
-        || rel.starts_with("crates/wc-dev/target")
-        || rel.starts_with("crates/wowsim-core/target")
+        || rel == "crates/wc-dev/target"
+        || rel.starts_with("crates/wc-dev/target/")
+        || rel == "crates/wowsim-core/target"
+        || rel.starts_with("crates/wowsim-core/target/")
+}
+
+/// Resolve an existing or absent path to its canonical form by canonicalizing the deepest
+/// existing ancestor and re-attaching any absent trailing components.
+fn resolve_path(path: &Path) -> Option<PathBuf> {
+    if let Ok(c) = fs::canonicalize(path) {
+        return Some(c);
+    }
+    let abs = std::path::absolute(path).ok()?;
+    let mut missing_tail = Vec::new();
+    let mut cur = abs.as_path();
+    while fs::symlink_metadata(cur).is_err() {
+        let Some(name) = cur.file_name() else {
+            return Some(abs);
+        };
+        missing_tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            return Some(abs);
+        };
+        cur = parent;
+    }
+    let mut resolved = fs::canonicalize(cur).ok()?;
+    for comp in missing_tail.into_iter().rev() {
+        resolved.push(comp);
+    }
+    Some(resolved)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -209,11 +241,7 @@ pub(crate) fn collect(
                     "W" => records.push((time, 'W', what.to_owned())),
                     "F" => records.push((time, 'F', what.to_owned())),
                     "D" => records.push((time, 'D', what.to_owned())),
-                    "S" => {
-                        if is_companion_exe(Path::new(what)) {
-                            uses_companion_exe = true;
-                        }
-                    }
+                    "S" => records.push((time, 'S', what.to_owned())),
                     _ => {}
                 }
             }
@@ -229,6 +257,7 @@ pub(crate) fn collect(
 
     let mut written = HashMap::<String, u64>::new();
     let mut file_candidates = BTreeSet::<PathBuf>::new();
+    let mut stat_candidates = BTreeSet::<PathBuf>::new();
     let mut dir_candidates = BTreeSet::<PathBuf>::new();
     for (time, kind, what) in records {
         if kind == 'W' {
@@ -244,6 +273,9 @@ pub(crate) fn collect(
         match kind {
             'F' => {
                 file_candidates.insert(p.to_path_buf());
+            }
+            'S' => {
+                stat_candidates.insert(p.to_path_buf());
             }
             'D' => {
                 dir_candidates.insert(p.to_path_buf());
@@ -269,60 +301,64 @@ pub(crate) fn collect(
 
     let mut read_files = BTreeMap::new();
     let mut external_files = BTreeMap::new();
-    for raw in file_candidates {
-        let Ok(canon) = fs::canonicalize(&raw) else { continue };
-        if !canon.is_file() || skip_observer_path(&canon) {
+    for (raw, is_stat) in file_candidates
+        .into_iter()
+        .map(|p| (p, false))
+        .chain(stat_candidates.into_iter().map(|p| (p, true)))
+    {
+        let Some(resolved) = resolve_path(&raw) else { continue };
+        if skip_observer_path(&resolved) {
             continue;
         }
-        if is_companion_exe(&canon) {
+        if is_companion_exe(&resolved) {
             uses_companion_exe = true;
             continue;
         }
-        if let Ok(rel_path) = canon.strip_prefix(repo_root) {
+        if let Ok(rel_path) = resolved.strip_prefix(repo_root) {
             let rel = source::slash(rel_path);
             if !is_out_of_repo_rel(&rel) {
                 if is_skipped_repo_file(&rel, input_hashes) {
                     continue;
                 }
-                if rel.starts_with("addon/") && rel.ends_with(".lua") {
+                if !is_stat && rel.starts_with("addon/") && rel.ends_with(".lua") {
                     let is_opaque = opaque_rel_lower.contains(&rel.to_ascii_lowercase())
-                        || opaque_canon.contains(&canon);
+                        || opaque_canon.contains(&resolved);
                     if executed.contains_key(&rel) && !is_opaque {
                         continue;
                     }
                 }
-                if let Ok(digest) = store::hash_raw_file(&canon) {
-                    read_files.insert(rel, digest);
+                if let Ok(state) = store::observe_path(&resolved) {
+                    read_files.insert(rel, state);
                 }
                 continue;
             }
         }
-        if let Ok(digest) = store::hash_raw_file(&canon) {
-            external_files.insert(canon.to_string_lossy().into_owned(), digest);
+        if let Ok(state) = store::observe_path(&resolved) {
+            external_files.insert(resolved.to_string_lossy().into_owned(), state);
         }
     }
 
     let mut read_dirs = BTreeMap::new();
     let mut external_dirs = BTreeMap::new();
     for raw in dir_candidates {
-        let Ok(canon) = fs::canonicalize(&raw) else { continue };
-        if !canon.is_dir() || skip_observer_path(&canon) {
+        let Some(resolved) = resolve_path(&raw) else { continue };
+        if skip_observer_path(&resolved) || (resolved.exists() && !resolved.is_dir()) {
             continue;
         }
-        if let Ok(rel_path) = canon.strip_prefix(repo_root) {
+        if let Ok(rel_path) = resolved.strip_prefix(repo_root) {
             let rel = source::slash(rel_path);
             if !is_out_of_repo_rel(&rel) {
                 if is_skipped_repo_dir(&rel) {
                     continue;
                 }
-                if let Ok(digest) = store::hash_dir(&canon) {
+                if let Ok(digest) = store::hash_dir(&resolved) {
                     read_dirs.insert(rel, digest);
                 }
                 continue;
             }
         }
-        if let Ok(digest) = store::hash_dir(&canon) {
-            external_dirs.insert(canon.to_string_lossy().into_owned(), digest);
+        if let Ok(digest) = store::hash_dir(&resolved) {
+            external_dirs.insert(resolved.to_string_lossy().into_owned(), digest);
         }
     }
 
@@ -348,7 +384,7 @@ mod tests {
     /// Whenever any observer rule (skip lists, out-of-repo classification, spawn/process accounting,
     /// written-then-read filtering, bytecode prototype/line tagging, or `StoredSuite` serialization)
     /// changes, this test MUST fail until `store::RECORDING_VERSION` is bumped and this digest updated.
-    const OBSERVER_CONTRACT_DIGEST: &str = "9e2bc21a4c7c7ab2beb24968f127d123e86d8b01b97a359448901ddc59fb8d12";
+    const OBSERVER_CONTRACT_DIGEST: &str = "725be032ccc3aa54e11542b9e5568db20a585e180db674e795405e1a666c31b5";
 
     #[test]
     fn observer_behaviour_contract_matches_recording_version() -> Result<()> {
@@ -495,17 +531,29 @@ mod tests {
         let mut h = blake3::Hasher::new();
         h.update(&RECORDING_VERSION.to_le_bytes());
         h.update(&store::version_key());
+        let hash_obs = |h: &mut blake3::Hasher, obs: store::ObservedPath| match obs {
+            store::ObservedPath::File(d) => {
+                h.update(b"F");
+                h.update(&d);
+            }
+            store::ObservedPath::Dir => {
+                h.update(b"D");
+            }
+            store::ObservedPath::Absent => {
+                h.update(b"A");
+            }
+        };
         for (k, v) in &clean.read_files {
             h.update(b"RF");
             h.update(k.as_bytes());
-            h.update(v);
+            hash_obs(&mut h, *v);
         }
         for (k, v) in &clean.read_dirs {
             h.update(b"RD");
             h.update(k.as_bytes());
             h.update(v);
         }
-        let mut ext_files_norm: Vec<(String, store::Digest)> = clean
+        let mut ext_files_norm: Vec<(String, store::ObservedPath)> = clean
             .external_files
             .iter()
             .map(|(k, v)| {
@@ -520,11 +568,11 @@ mod tests {
                 (rel, *v)
             })
             .collect();
-        ext_files_norm.sort_unstable();
+        ext_files_norm.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         for (rel, v) in ext_files_norm {
             h.update(b"EF");
             h.update(rel.as_bytes());
-            h.update(&v);
+            hash_obs(&mut h, v);
         }
         let mut ext_dirs_norm: Vec<(String, store::Digest)> = clean
             .external_dirs
@@ -563,7 +611,7 @@ mod tests {
             executed,
             read_files: clean.read_files,
             read_dirs: clean.read_dirs,
-            external_files: BTreeMap::from([("<ext>".into(), [1u8; 32])]),
+            external_files: BTreeMap::from([("<ext>".into(), store::ObservedPath::File([1u8; 32]))]),
             external_dirs: BTreeMap::from([("<extdir>".into(), [2u8; 32])]),
             input_hashes: input_hashes.clone(),
             uses_companion_exe: true,

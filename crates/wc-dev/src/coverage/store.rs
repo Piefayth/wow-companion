@@ -27,7 +27,7 @@ const MISSING_DIR_TAG: &[u8] = b"wc-dev-missing-dir\0";
 /// Bump this whenever serialization, bytecode line tagging, or `observe.rs`
 /// classification/spawn rules change (enforced by `observe::tests::observer_behaviour_contract_matches_recording_version`).
 /// Non-behavioural edits (imports, comments, formatting) do not discard cached recordings.
-pub(crate) const RECORDING_VERSION: u32 = 3;
+pub(crate) const RECORDING_VERSION: u32 = 4;
 
 static VERSION_KEY: LazyLock<Digest> = LazyLock::new(|| {
     let mut hasher = blake3::Hasher::new();
@@ -48,22 +48,32 @@ pub(crate) struct ExecutedFile {
     pub hits: Vec<(u32, u32)>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ObservedPath {
+    /// Existing file -> BLAKE3 of its raw bytes.
+    File(Digest),
+    /// Existing directory (existence/type observed via stat; listing only via `read_dirs`).
+    Dir,
+    /// Path did not exist at recording time (observed via stat or failed open).
+    Absent,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub(crate) struct SuiteCoverage {
     /// Suite ID relative to `tools/` (e.g. `test_agent_panel.py`).
     pub id: String,
     /// Executed addon Lua files (`addon/*/*.lua`) -> recording hash + executed `(proto, line)` pairs.
     pub executed: BTreeMap<String, ExecutedFile>,
-    /// Repo-relative files opened for reading outside pure covered Lua execution
-    /// (data files, docs, textures, fonts, TOCs, raw-text or mutated addon `.lua` reads) -> raw bytes BLAKE3.
-    pub read_files: BTreeMap<String, Digest>,
+    /// Repo-relative paths opened or stat'd outside pure covered Lua execution
+    /// (existing files, stat'd directories, and absent paths).
+    pub read_files: BTreeMap<String, ObservedPath>,
     /// Repo-relative directories listed/walked (`os.listdir`, `os.scandir`, `wowsim-core` `read_dir`)
-    /// -> BLAKE3 digest of sorted `(entry_name, is_dir)` pairs.
+    /// -> BLAKE3 digest of sorted `(entry_name, is_dir)` pairs (or `missing_dir_digest()` when absent).
     pub read_dirs: BTreeMap<String, Digest>,
-    /// Out-of-repo files read (e.g. `docs/wow-ui-source`, `player/`, offline UI cache, system fonts)
-    /// keyed by canonical path -> raw bytes BLAKE3.
-    pub external_files: BTreeMap<String, Digest>,
-    /// Out-of-repo directories listed/walked keyed by canonical path -> listing BLAKE3.
+    /// Out-of-repo paths opened or stat'd (e.g. `docs/wow-ui-source`, `player/`, offline UI cache,
+    /// system fonts, or absent external probes) keyed by resolved path.
+    pub external_files: BTreeMap<String, ObservedPath>,
+    /// Out-of-repo directories listed/walked keyed by resolved path -> listing BLAKE3.
     pub external_dirs: BTreeMap<String, Digest>,
     /// Static suite inputs hashed for staleness detection (transitive Python imports,
     /// observer scripts, simulator sources/TOCs when applicable) -> raw bytes BLAKE3.
@@ -233,6 +243,19 @@ pub(crate) fn hash_raw_file(path: &Path) -> Result<Digest> {
     Ok(*hasher.finalize().as_bytes())
 }
 
+pub(crate) fn observe_path(path: &Path) -> Result<ObservedPath> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(ObservedPath::Dir),
+        Ok(_) => Ok(ObservedPath::File(hash_raw_file(path)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ObservedPath::Absent),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub(crate) fn missing_dir_digest() -> Digest {
+    *blake3::hash(MISSING_DIR_TAG).as_bytes()
+}
+
 pub(crate) fn hash_dir_entries(entries: &[(String, bool)]) -> Digest {
     let mut sorted = entries.to_vec();
     sorted.sort_unstable();
@@ -264,11 +287,11 @@ pub(crate) fn read_dir_entries(path: &Path) -> Result<Option<Vec<(String, bool)>
 pub(crate) fn hash_dir(path: &Path) -> Result<Digest> {
     match read_dir_entries(path)? {
         Some(entries) => Ok(hash_dir_entries(&entries)),
-        None => Ok(*blake3::hash(MISSING_DIR_TAG).as_bytes()),
+        None => Ok(missing_dir_digest()),
     }
 }
 
-/// True iff every static input, executed Lua file, read file, listed directory, and
+/// True iff every static input, executed Lua file, observed path, listed directory, and
 /// out-of-repo input matches what is on disk right now.
 pub(crate) fn is_fresh(entry: &StoredSuite, current_inputs: &BTreeMap<String, Digest>) -> bool {
     match entry {
@@ -287,7 +310,10 @@ pub(crate) fn is_fresh(entry: &StoredSuite, current_inputs: &BTreeMap<String, Di
                 .read_files
                 .par_iter()
                 .chain(record.external_files.par_iter())
-                .all(|(path, hash)| hash_raw_file(Path::new(path)).is_ok_and(|now| now == *hash));
+                .all(|(path, state)| {
+                    let p = if path.is_empty() { Path::new(".") } else { Path::new(path) };
+                    observe_path(p).is_ok_and(|now| now == *state)
+                });
             if !files_ok {
                 return false;
             }
@@ -322,9 +348,13 @@ mod tests {
                     hits: vec![(0, 1), (1, 5)],
                 },
             )]),
-            read_files: BTreeMap::from([("docs/guide.md".into(), [3u8; 32])]),
+            read_files: BTreeMap::from([
+                ("docs/guide.md".into(), ObservedPath::File([3u8; 32])),
+                ("docs/absent.md".into(), ObservedPath::Absent),
+                ("docs".into(), ObservedPath::Dir),
+            ]),
             read_dirs: BTreeMap::from([("tools/channel_traces".into(), [4u8; 32])]),
-            external_files: BTreeMap::from([(r"C:\ext\file.lua".into(), [5u8; 32])]),
+            external_files: BTreeMap::from([(r"C:\ext\file.lua".into(), ObservedPath::File([5u8; 32]))]),
             external_dirs: BTreeMap::from([(r"C:\ext".into(), [6u8; 32])]),
             input_hashes: BTreeMap::from([("tools/test_sample.py".into(), [9u8; 32])]),
             uses_companion_exe: false,
@@ -356,6 +386,7 @@ mod tests {
         fs::create_dir_all(&ext_dir)?;
         let lua_path = dir.join("X.lua");
         let data_path = dir.join("data.txt");
+        let absent_path = dir.join("absent.flag");
         let ext_file = ext_dir.join("outside.lua");
         fs::write(&lua_path, "local x = 1\n")?;
         fs::write(&data_path, "v1")?;
@@ -364,6 +395,7 @@ mod tests {
 
         let lua_key = lua_path.to_string_lossy().into_owned();
         let data_key = data_path.to_string_lossy().into_owned();
+        let absent_key = absent_path.to_string_lossy().into_owned();
         let walked_key = walked.to_string_lossy().into_owned();
         let ext_file_key = ext_file.to_string_lossy().into_owned();
         let ext_dir_key = ext_dir.to_string_lossy().into_owned();
@@ -377,9 +409,13 @@ mod tests {
                     hits: vec![(0, 1)],
                 },
             )]),
-            read_files: BTreeMap::from([(data_key.clone(), hash_raw_file(&data_path)?)]),
+            read_files: BTreeMap::from([
+                (data_key.clone(), observe_path(&data_path)?),
+                (absent_key.clone(), observe_path(&absent_path)?),
+                (walked_key.clone(), observe_path(&walked)?),
+            ]),
             read_dirs: BTreeMap::from([(walked_key.clone(), hash_dir(&walked)?)]),
-            external_files: BTreeMap::from([(ext_file_key.clone(), hash_raw_file(&ext_file)?)]),
+            external_files: BTreeMap::from([(ext_file_key.clone(), observe_path(&ext_file)?)]),
             external_dirs: BTreeMap::from([(ext_dir_key.clone(), hash_dir(&ext_dir)?)]),
             input_hashes: inputs.clone(),
             uses_companion_exe: false,
@@ -389,6 +425,11 @@ mod tests {
 
         let inputs2 = BTreeMap::from([("tools/test_a.py".into(), [2u8; 32])]);
         assert!(!is_fresh(&entry, &inputs2));
+
+        fs::write(&absent_path, "now present")?;
+        assert!(!is_fresh(&entry, &inputs));
+        fs::remove_file(&absent_path)?;
+        assert!(is_fresh(&entry, &inputs));
 
         fs::write(&data_path, "v2")?;
         assert!(!is_fresh(&entry, &inputs));
