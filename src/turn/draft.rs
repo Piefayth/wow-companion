@@ -187,7 +187,7 @@ pub(crate) struct Snapshot {
 impl Snapshot {
     pub(crate) fn encode(&self, slot: &str) -> io::Result<(crate::message::Msg, Vec<u8>)> {
         if self.rev == 0 {
-            return crate::wire::panel_bound(Some((slot, self.job(), self.writer())), &self.body)
+            return crate::wire::panel_bound(Some((slot, self.job(), self.writer())), (!self.body.is_null()).then_some(&self.body), "panel")
         }
         crate::wire::panel(slot, self.rev, self.page, self.job(), self.writer(), &self.body)
     }
@@ -327,6 +327,12 @@ impl PanelStore {
             }
             Ok(page)
         })
+    }
+
+    /// A replacement belongs to its writer, even before the file has a revision.
+    pub(crate) fn replacement_address(&self, source: Source) -> (&str, u64, u64) {
+        let job = match source { Source::Turn { job, .. } => job, Source::Idle => 0 };
+        (self.slot, job, job)
     }
 
     /// A whole page, or none (the panel closed).

@@ -92,10 +92,10 @@ impl Page {
         let item = serde_json::from_slice(&self.raw)?;
         if !matches!(key, "sections" | "views") {
             self.value[key] = item;
-            return crate::wire::panel_bound(None, &self.value).map(|_| self.value.clone())
+            return crate::wire::panel_bound(None, Some(&self.value), "panel").map(|_| self.value.clone())
         }
         panel::items(&mut self.value, key)?.push(item);
-        let result = crate::wire::panel_bound(None, &self.value);
+        let result = crate::wire::panel_bound(None, Some(&self.value), "panel");
         if result.is_err() {
             let list = panel::items(&mut self.value, key)?;
             list.pop();

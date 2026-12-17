@@ -485,12 +485,12 @@ impl Message {
 
 /// Before numbering, reserve both counters. A streamed prefix also lacks
 /// a destination, page owner and writer, so reserve their widest values.
-pub(crate) fn panel_bound(address: Option<(&str, u64, u64)>, body: &serde_json::Value)
+pub(crate) fn panel_bound(address: Option<(&str, u64, u64)>, body: Option<&serde_json::Value>, path: &str)
     -> io::Result<(Msg, Vec<u8>)>
 {
     static WIDEST: LazyLock<Slot> = LazyLock::new(|| Slot::conversations().max_by_key(|s| s.key().len()).unwrap());
     let (slot, job, writer) = address.unwrap_or_else(|| (WIDEST.key(), UINT, UINT));
-    panel(slot, UINT, UINT, job, writer, body)
+    encode_panel(slot, UINT, UINT, job, writer, body.map(|v| panel::body(v, path)))
 }
 
 pub(crate) fn panel(slot: &str, rev: u64, page: u64, job: u64, writer: u64, body: &serde_json::Value)

@@ -480,10 +480,6 @@ fn validate<I: Input>(page: &Value, path: &str) -> std::result::Result<Lua, Vec<
     }
 }
 
-pub(crate) fn issues(page: &Value, path: &str) -> Vec<String> {
-    body(page, path).err().unwrap_or_default()
-}
-
 pub(crate) const DEPTH: usize = 32;
 pub(crate) const DATA_DEPTH: usize = 16;
 pub(crate) const INPUT_LIMIT: usize = 64 * 1024;
@@ -511,14 +507,14 @@ fn incomplete_or_conflicting_targets_cannot_replace_a_draft() {
 
 #[test]
 fn malformed_controls_never_reach_history() {
-    let msg = issues(&json!({"sections":[
+    let msg = body(&json!({"sections":[
         {"kind":"actions","buttons":[{"label":"Nothing"},{"label":"Both","macro":"/x","to":"item:1"},
             {"label":"Blank","macro":" "},{"label":"Valid","macro":"/target Friend"}]},
         {"kind":"compare"}, {"kind":"compare","items":[]},
         {"kind":"compare","items":["a"],"current":["a","b"]},
         {"kind":"compare","items":["a",false],"current":["a","b"]},
         {"kind":"compare","items":["a"],"metrics":["level","invented"]}
-    ]}), "panel").join(", ");
+    ]}), "panel").unwrap_err().join(", ");
     assert!(!msg.contains("buttons[4]"), "{msg}");
     for field in ["buttons[1]", "buttons[2]", "buttons[3]", "sections[2]", "sections[3]", "sections[4]", "sections[5]", "sections[6]"] {
         assert!(msg.contains(field), "{msg}");
@@ -861,7 +857,7 @@ fn astra_weight_on_all_15_section_kinds_and_button_schema_cleanup() {
     ] {
         assert!(body(&bad, "panel").is_err(), "expected error for {bad}");
     }
-    let errors = issues(&json!({"sections":[{"kind":"text","body":"Hi","style":"plaque"}]}), "panel");
+    let errors = body(&json!({"sections":[{"kind":"text","body":"Hi","style":"plaque"}]}), "panel").unwrap_err();
     assert!(errors.iter().any(|e| e.contains("sections[1].style: unrecognized field")));
 
     let edit_bytes = serde_json::to_vec(&edit_schema()).unwrap().len();

@@ -4,7 +4,7 @@ use std::io;
 
 use serde_json::Value;
 
-use crate::message::Msg;
+use crate::{message::Msg, turn::draft::{PanelStore, Source}};
 
 /// The response contract shared by all three engines.
 pub(super) fn schema() -> Value {
@@ -66,10 +66,9 @@ pub struct Spoken {
     pub out_of_steps: bool,
 }
 
-/// The answer's batch. Its panel is not in it: the panel is the slot's one
-/// value, written to its file at the answer's end (engine.rs `final_panel`);
-/// what keeps a page from showing travels as `panel_issues`.
-pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
+/// Only the top-level page or the last panel step can replace the draft.
+/// Report every refused page alongside the answer's other steps.
+pub(super) fn spoken<'a>(command: &'a Value, target: Option<(PanelStore, Source)>) -> io::Result<Spoken> {
     let say = field(command, "say")?.to_string();
     let steps = match command.get("steps") {
         Some(Value::Array(steps)) => steps.as_slice(),
@@ -78,15 +77,32 @@ pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
     };
     let mut built = Vec::new();
     let mut issues = Vec::new();
-    if !command["panel"].is_null() {
-        issues.extend(crate::wire::panel::issues(&command["panel"], "panel"));
-    }
+    let address = target.as_ref().map(|(store, source)| store.replacement_address(*source));
+    let mut admit = |body: Option<&'a Value>, path: &str| {
+        match crate::wire::panel_bound(address, body, path) {
+            Ok(_) => Some(body),
+            Err(err) => {
+                issues.push(err.to_string());
+                None
+            }
+        }
+    };
+    let mut replacement = None;
     for (i, step) in steps.iter().enumerate() {
         match step_inbox(step)? {
             Some(msg) => built.push(msg),
-            None if step["close"] != true => issues.extend(crate::wire::panel::issues(&step["panel"], &format!("steps[{}].panel", i + 1))),
-            None => {}
+            None => {
+                let body = (step["close"] != true).then_some(&step["panel"]);
+                replacement = admit(body, &format!("steps[{}].panel", i + 1));
+            }
         }
+    }
+    if !command["panel"].is_null() {
+        replacement = admit(Some(&command["panel"]), "panel");
+    }
+    if let (Some((store, source)), Some(page)) = (target, replacement)
+        && let Err(err) = store.replace(source, page.cloned()) {
+        issues.push(format!("Could not save the answer's panel: {err}"));
     }
     if !issues.is_empty() {
         built.insert(0, Msg::new("panel_issues").texts("issues", issues));
@@ -117,7 +133,6 @@ pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
     Ok(Spoken { followups, say, inbox, look, fresh, modules, out_of_steps: false })
 }
 
-/// One step as the message the addon's dispatch accepts.
 /// A step's message; none for a panel step.
 fn step_inbox(command: &Value) -> io::Result<Option<Msg>> {
     Ok(Some(match field(command, "kind")? {
@@ -156,7 +171,6 @@ fn step_inbox(command: &Value) -> io::Result<Option<Msg>> {
                 None => bar,
             }
         }
-        // the panel's value is the slot's (engine.rs `final_panel`), never a message
         "panel" => return Ok(None),
         other => return Err(io::Error::other(format!("unknown kind {other:?}"))),
     }))
@@ -179,9 +193,8 @@ mod tests {
         assert_eq!(props.as_object().unwrap().keys().collect::<Vec<_>>(), ["followups", "fresh", "look", "panel", "say", "steps"]);
         assert_eq!(props["panel"], json!({"$ref":"#/$defs/page"}));
         assert_eq!(schema["required"], json!(["say","steps"]));
-        // the panel is the slot's value, written at the answer's end (engine.rs)
         let mut answer = json!({"panel":{"to":"item:1"},"say":"hi","steps":[]});
-        let inbox = |a: &serde_json::Value| super::spoken(a).unwrap().inbox;
+        let inbox = |a: &serde_json::Value| super::spoken(a, None).unwrap().inbox;
         assert!(inbox(&answer).is_none());
         answer["steps"] = json!([{"kind":"panel","panel":{"to":"item:2"}}]);
         assert!(inbox(&answer).is_none());
@@ -222,7 +235,7 @@ mod tests {
             assert!(panel::body(&broken, "panel").is_err());
             assert!(store.replace(turn, Some(broken.clone())).is_err());
             assert_eq!(store.latest().unwrap().body, page);
-            let issues = super::spoken(&json!({"say":"ok","panel":broken,"steps":[]})).unwrap().inbox.unwrap();
+            let issues = super::spoken(&json!({"say":"ok","panel":broken,"steps":[]}), None).unwrap().inbox.unwrap();
             assert!(issues.lua().contains("panel_issues"), "{}", issues.lua());
         }
         store.replace(turn, None).unwrap();
@@ -236,7 +249,7 @@ mod tests {
         let path = std::env::var_os("WC_PANEL_ANSWER").expect("set WC_PANEL_ANSWER to an answer.json");
         let raw = std::fs::read_to_string(path).unwrap();
         let command = serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap();
-        let answer = super::spoken(&command).unwrap();
+        let answer = super::spoken(&command, None).unwrap();
         println!("SCHEMA {}", super::schema());
         println!("INBOX {}", answer.inbox.map_or_else(|| "nil".into(), |msg| msg.lua()));
     }
@@ -260,7 +273,7 @@ mod tests {
                 {"type":"map","map":1451}, {"kind":"map","map":1451}, {"kind":"chart","item":"bad"}
             ]}]}},
             {"kind":"panel","panel":{"sections":[{"kind":"unrecognized"}]}}
-        ]})).unwrap();
+        ]}), None).unwrap();
         assert_eq!(answer.say, "Still here");
         let lua = answer.inbox.unwrap().lua();
         for expected in ["First", "panel_issues", "steps[2].panel.views[1].sections[1].kind",
@@ -273,11 +286,11 @@ mod tests {
     /// answer without one sends nothing for its steps.
     #[test]
     fn a_look_asks_for_the_reload() {
-        let look = super::spoken(&serde_json::json!({ "say": "x", "steps": [], "look": true })).unwrap();
+        let look = super::spoken(&serde_json::json!({ "say": "x", "steps": [], "look": true }), None).unwrap();
         assert_eq!(look.inbox.unwrap().lua(), r#"{ kind = "reload" }"#);
-        let plain = super::spoken(&serde_json::json!({ "say": "x", "steps": [] })).unwrap();
+        let plain = super::spoken(&serde_json::json!({ "say": "x", "steps": [] }), None).unwrap();
         assert!(plain.inbox.is_none());
-        assert!(super::spoken(&serde_json::json!({ "say": "x", "steps": [{ "kind": "press", "label": "Go", "macro": "/go" }] })).is_err());
+        assert!(super::spoken(&serde_json::json!({ "say": "x", "steps": [{ "kind": "press", "label": "Go", "macro": "/go" }] }), None).is_err());
     }
 
     #[test]
