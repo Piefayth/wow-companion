@@ -12,12 +12,19 @@ local function validPack(p)
 		and type(p.entries) == "table" and type(p.maps) == "table" and p or nil
 end
 
+local lastSrc, lastMine, lastShipped, cachedMine, cachedShipped
 local function packs()
 	local src = C.Sources.Places()
 	if not src then return end
-	local mine = validPack(src.mine)
+	local rm, rs = src.mine, src.shipped
+	if src == lastSrc and rm == lastMine and rs == lastShipped then
+		return cachedMine, cachedShipped
+	end
+	local mine = validPack(rm)
 	if mine and type(mine.journal) ~= "table" then mine = nil end
-	return mine, validPack(src.shipped)
+	local shipped = validPack(rs)
+	lastSrc, lastMine, lastShipped, cachedMine, cachedShipped = src, rm, rs, mine, shipped
+	return mine, shipped
 end
 
 -- Keep both pack identities with the map index. Build from keys alone.
