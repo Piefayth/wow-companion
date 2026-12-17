@@ -349,9 +349,9 @@ fn cached(path: &Path) -> Option<Pass> {
         .filter(|pass| pass.stats.exit_code == Some(0))
 }
 
-fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Command {
+fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result<Command> {
     if let Some(args) = name.strip_prefix("cargo ") {
-        return contain::cargo_with_env(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), env);
+        return contain::test_cargo(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), Some(env));
     }
     let mut cmd = if name == LINT {
         let mut cmd = Command::new("crates/wc-dev/target/release/wc-dev.exe");
@@ -381,7 +381,7 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Comman
         cmd
     };
     cmd.env_clear().envs(env);
-    cmd
+    Ok(cmd)
 }
 
 pub(crate) fn passed(stats: &Stats) -> bool {
@@ -411,7 +411,7 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     if cache {
         fs::create_dir(&records)?
     }
-    let mut cmd = command(name, python, cache, env);
+    let mut cmd = command(name, python, cache, env)?;
     if cache {
         cmd.env("WC_INPUTS", std::path::absolute(&records)?);
     }

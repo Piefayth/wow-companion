@@ -687,12 +687,13 @@ fn prepare_lua_env(
     with_probes: bool,
     need_wowsim: bool,
 ) -> Result<LuaEnv> {
-    let mut build = contain::cargo(
+    let mut build = contain::test_cargo(
         &"build --locked --release --manifest-path crates/wc-dev/Cargo.toml --example line_hook --example work_clock"
             .split_whitespace()
             .map(String::from)
             .collect::<Vec<_>>(),
-    );
+        None,
+    )?;
     ensure!(
         contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
         "line_hook / work_clock build failed"
@@ -700,12 +701,13 @@ fn prepare_lua_env(
     let hook = std::path::absolute("crates/wc-dev/target/release/examples/line_hook.dll")?;
     let work_clock = std::path::absolute(suites::WORK_CLOCK.path)?;
     let wowsim = if need_wowsim {
-        let mut sim_build = contain::cargo(
+        let mut sim_build = contain::test_cargo(
             &"build --locked --release --manifest-path crates/wowsim-core/Cargo.toml --bin wowsim"
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>(),
-        );
+            None,
+        )?;
         ensure!(
             contain::run(&mut sim_build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
             "wowsim build failed"
@@ -783,6 +785,7 @@ fn run_suite(
     }
     cmd.arg(Path::new("tools").join(id))
         .args(suites::seeds(id))
+        .env(suites::COMPANION.var, std::path::absolute(suites::COMPANION.path)?)
         .env("WC_INPUTS", &inputs_dir)
         .env("WC_TEST_WORKERS", "1")
         .stdout(log.try_clone()?)
@@ -927,12 +930,13 @@ pub fn execute(action: Action) -> Result<bool> {
         .iter()
         .any(|(id, _, _)| suites::COMPANION_BINARY.contains(&id.as_str()));
     if need_companion {
-        let mut build = contain::cargo(
+        let mut build = contain::test_cargo(
             &"build --locked --bin wow-companion"
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>(),
-        );
+            None,
+        )?;
         ensure!(
             contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
             "wow-companion build failed"

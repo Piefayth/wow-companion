@@ -38,9 +38,13 @@ wry = { version = "0.57", default-features = false, features = ["os-webview"] }
 webview2-com = "0.39"
 raw-window-handle = "0.6"
 
-# Whisper's backend (crates/voice/Cargo.toml): the CPU unless a build asks for a GPU,
-# `--features cuda` (with CMAKE_CUDA_ARCHITECTURES set) or `--features vulkan`. Tests
-# never ask, so nothing an agent runs to test needs CUDA.
+# Whisper's backend (crates/voice/Cargo.toml): the CPU unless a build asks for a GPU. The
+# player's companion is built for settings' `engine` by `wc-dev cargo` (contain.rs's plan).
 [features]
 cuda = ["wow-companion-voice/cuda"]
 vulkan = ["wow-companion-voice/vulkan"]
+
+# Every test build of this workspace (wc-dev's contain.rs): its own folder, target/tests, so
+# a test never writes the player's companion in target/debug or flips its features.
+[profile.tests]
+inherits = "dev"

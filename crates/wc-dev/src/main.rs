@@ -301,7 +301,7 @@ fn run() -> Result<bool> {
             eprintln!("{}", serde_json::to_string(&stats)?);
             stats
         }
-        Command::Cargo { args } => contain::run(&mut contain::cargo(&args), contain::DEFAULT_TIMEOUT)?,
+        Command::Cargo { args } => contain::run(&mut contain::cargo(&args)?, contain::DEFAULT_TIMEOUT)?,
         Command::Verify(options) => return verify::run(options),
         Command::Plant(plant) => return plant::run(plant),
         Command::AddonScan(s) => return scan::run(s),

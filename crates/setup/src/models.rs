@@ -110,6 +110,22 @@ pub fn video_memory() -> Option<u64> {
     String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| line.trim().parse::<u64>().ok()).max()
 }
 
+/// The speech backend this PC's graphics card takes: CUDA with its compute capability when
+/// NVIDIA's driver reports one (`nvidia-smi`), else Vulkan.
+pub fn gpu_engine() -> wow_companion_settings::Engine {
+    use std::os::windows::process::CommandExt;
+    let capability = Command::new("nvidia-smi")
+        .args(["--query-gpu=compute_cap", "--format=csv,noheader"])
+        .creation_flags(crate::NO_WINDOW)
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8_lossy(&out.stdout).lines().next().map(|l| l.trim().replace('.', "")));
+    capability
+        .and_then(|c| wow_companion_settings::Engine::parse(&format!("cuda:{c}")))
+        .unwrap_or(wow_companion_settings::Engine::Vulkan)
+}
+
 /// Stable across release folders. Discovery is read-only.
 pub fn folder() -> Option<PathBuf> {
     Some(wow_companion_settings::dir()?.join("models"))

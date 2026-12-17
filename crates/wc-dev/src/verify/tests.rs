@@ -36,7 +36,7 @@ fn coverage_is_never_scheduled() -> Result<()> {
     for name in all.prepare.into_iter().chain(all.cargo).chain(all.checks.iter().map(String::as_str)) {
         assert!(!name.contains("wc-dev coverage") && !name.contains("cover_lua") && !name.contains("line_hook"));
     }
-    let cmd = command("test_luagame.py", Path::new("python"), true, &Environment::new());
+    let cmd = command("test_luagame.py", Path::new("python"), true, &Environment::new()).unwrap();
     assert!(!format!("{cmd:?}").contains("cover_lua"));
     Ok(())
 }
@@ -65,7 +65,7 @@ fn prove_restore_selection_follows_impact() -> Result<()> {
     assert_eq!(p_direct.checks, [PROVE_RESTORE]);
     assert_eq!(p_direct.prepare, [BINARY]);
 
-    let cmd = command(PROVE_RESTORE, Path::new("python"), false, &Environment::new());
+    let cmd = command(PROVE_RESTORE, Path::new("python"), false, &Environment::new()).unwrap();
     let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     assert_eq!(args.last().map(String::as_str), Some("--prove-restore"));
     assert!(args[args.len() - 2].ends_with("test_input_latency.py"));
@@ -189,11 +189,11 @@ fn invalid_selections() {
 fn commands_and_shared_preparation() -> Result<()> {
     let py = Path::new("python");
     let empty = Environment::new();
-    let lint = command(LINT, py, false, &empty);
+    let lint = command(LINT, py, false, &empty)?;
     assert_eq!(lint.get_program(), "crates/wc-dev/target/release/wc-dev.exe");
     assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
     assert_eq!(
-        command(DEV, py, false, &empty).get_args().collect::<Vec<_>>(),
+        command(DEV, py, false, &empty)?.get_args().collect::<Vec<_>>(),
         [
             "test",
             "--no-fail-fast",
@@ -390,7 +390,7 @@ fn no_imports_of_runnable_tests() -> Result<()> {
 
 fn record(script: &Path, env: &Environment) -> Result<Inputs> {
     let folder = Scratch::new(&env::temp_dir())?;
-    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true, env);
+    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true, env)?;
     cmd.current_dir(root()).env("WC_INPUTS", &folder.0);
     let stats = contain::run(&mut cmd, 10)?;
     ensure!(stats.exit_code == Some(0), "fixture failed: {stats:?}");
@@ -403,7 +403,7 @@ fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
     fs::write(tmp.0.join("sccache.cmd"), "@echo off\r\n")?;
     let py = Path::new("python");
     let envs_of = |env: &Environment| -> Result<std::collections::HashMap<String, String>> {
-        let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, py, false, env));
+        let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, py, false, env).unwrap());
         assert_eq!(resolutions, 1, "verify cargo must resolve compile cache exactly once");
         Ok(cmd
             .get_envs()

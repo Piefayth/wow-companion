@@ -246,6 +246,10 @@ impl Setup {
         if setup.model.is_empty() {
             setup.model = setup.models.first().cloned().unwrap_or_default();
         }
+        // the speech backend is recorded once, from the card found (settings::Engine)
+        if setup.engine.is_empty() {
+            setup.engine = models::gpu_engine().value();
+        }
         setup.other_model = !setup.model.is_empty() && !setup.models.contains(&setup.model);
         // a first run takes the controller there is; after that the file says,
         // and no pad there is a keyboard and mouse
@@ -718,7 +722,7 @@ impl Setup {
             if self.engine == "cpu" {
                 ui.label(RichText::new("CPU").small().strong());
                 if ui.small_button("Use the graphics card").clicked() {
-                    self.engine.clear();
+                    self.engine = models::gpu_engine().value();
                 }
             } else {
                 ui.label(RichText::new("graphics card").small().strong());
