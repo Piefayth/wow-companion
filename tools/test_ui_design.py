@@ -24,10 +24,18 @@ from ui_design.invariants import (  # noqa: E402
 )
 from ui_design.packet import build_design_packet, build_review_pack  # noqa: E402
 from ui_design.taste import DEFAULT_LEDGER_PATH, load_taste_ledger, record_verdict  # noqa: E402
-from wowsim.native import design_session  # noqa: E402
+from wowsim.native import populated_session  # noqa: E402
 
 
 class UIDesignHarnessTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._sim = populated_session("medium")
+        cls._sim.snapshot("populated")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._sim.close()
     def test_style_purity_catches_raw_textures_and_fonts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             bad = Path(td) / "BadPage.lua"
@@ -83,8 +91,8 @@ class UIDesignHarnessTests(unittest.TestCase):
             self.assertEqual(len(updated.data["critic_misses"]), 2)
 
     def test_live_invariants_crawl_and_dual_press_hold_detection(self) -> None:
-        sim = design_session("medium")
-        sim.settle()
+        sim = self._sim
+        sim.restore("populated")
         sim.script('FIRE("AUCTION_HOUSE_SHOW"); AddBagItem(2318,10)')
         sim.tick(0.05, frames=4)
 
@@ -121,6 +129,15 @@ class UIDesignHarnessTests(unittest.TestCase):
         self.assertTrue(
             any(v.rule == "input.no_press_and_hold" for v in viols_bad),
             f"Expected input.no_press_and_hold violation, got: {viols_bad}",
+        )
+        # Prove snapshot restore completely wipes the injected dual press+hold row
+        sim.restore("populated")
+        sim.goto("counter:front")
+        sim.tick(0.05, frames=4)
+        viols_restored, _ = check_screen_invariants(sim, "counter:front", "populated")
+        self.assertFalse(
+            any(v.rule == "input.no_press_and_hold" for v in viols_restored),
+            f"Planted dual press+hold leaked across restore: {viols_restored}",
         )
 
     def test_promoted_filmstrip_invariants_catch_compendium_defect_classes(self) -> None:
@@ -181,22 +198,26 @@ class UIDesignHarnessTests(unittest.TestCase):
     def test_packet_and_review_pack_generation(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "run1"
+            self._sim.restore("populated")
             packet = build_design_packet(
                 ["counter:front"],
                 out,
                 goal_text="Verify packet + diff pipeline",
                 include_gold_siblings=False,
                 states=("populated",),
+                sim=self._sim,
             )
             self.assertTrue(Path(packet["brief_path"]).is_file())
             self.assertTrue(Path(packet["before_manifest"]["sheet_path"]).is_file())
 
+            self._sim.restore("populated")
             review = build_review_pack(
                 Path(packet["before_dir"]),
                 ["counter:front"],
                 out,
                 design_id="smoke-check",
                 states=("populated",),
+                sim=self._sim,
             )
             self.assertTrue(review["mechanical_passed"], f"Review failed: {review['errors']}")
             self.assertTrue(Path(review["diff_sheet_path"]).is_file())

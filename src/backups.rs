@@ -171,7 +171,7 @@ pub(crate) fn reset_suspected(before: &str, now: &str) -> Option<String> {
 fn link_owner(bytes: &[u8]) -> io::Result<String> {
     let globals = savedvars::globals(&savedvars::source(bytes)).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Link save"))?;
     match globals.as_slice() {
-        [(name, db)] if name == "WowCompanionLinkDB" => session::link(db).map(|link| link.id),
+        [(name, db)] if name == "WowCompanionLinkDB" => session::link(db).and_then(|link| link.id),
         _ => None,
     }.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Link save needs valid loads and mailOwner"))
 }
