@@ -647,7 +647,7 @@ fn parse_stream_event(worker: &str, line: &str) -> Option<ParsedEvent> {
                 let item = v.get("item")?;
                 let item_type = item.get("type").and_then(|s| s.as_str()).unwrap_or("");
                 if item_type == "command_execution" && ty == "item.started" {
-                    let cmd = item.get("command").and_then(|s| s.as_str()).unwrap_or("");
+                    let cmd = strip_shell_wrapper(item.get("command").and_then(|s| s.as_str()).unwrap_or(""));
                     return Some(ParsedEvent {
                         is_turn: false,
                         tokens: 0,
@@ -906,6 +906,15 @@ fn first_line(s: &str) -> String {
         .unwrap_or("")
         .trim()
         .to_string()
+}
+
+fn strip_shell_wrapper(cmd: &str) -> &str {
+    for marker in ["-Command '", "-Command \"", "-Command "] {
+        if let Some((_, rest)) = cmd.split_once(marker) {
+            return rest.trim_end_matches(['\'', '"']).trim();
+        }
+    }
+    cmd.trim()
 }
 
 fn truncate(s: &str, max: usize) -> String {

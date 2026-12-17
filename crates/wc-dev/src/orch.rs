@@ -1,8 +1,10 @@
 //! Deterministic orchestration control plane (`wc-dev orch`).
 //! Owns status, reusable worktree pool, bounded worker blueprint runner, speculative
 //! batch merge-queue, localhost Kanban live-feed server, and closed-game bundle install.
+pub mod guard_hook;
 pub mod install;
 pub mod merge_queue;
+pub mod panel;
 pub mod pool;
 pub mod serve;
 pub mod state;
@@ -101,6 +103,20 @@ pub enum Action {
         #[arg(long)]
         allow_live: bool,
     },
+    /// Push live Kanban cards once to a WoW Companion panel (default slot `c2`, Orch tab).
+    PanelPush {
+        #[arg(long, default_value = "c2")]
+        slot: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Watch `S:\wc-orch\` and live-push Kanban updates to a WoW Companion panel (0 tokens).
+    PanelWatch {
+        #[arg(long, default_value = "c2")]
+        slot: String,
+    },
+    /// Claude Code PreToolUse stdin guardrail (blocks sleep/poll, bare cargo, destructive player/ rm).
+    GuardHook,
 }
 
 #[derive(clap::Subcommand)]
@@ -257,6 +273,21 @@ pub fn execute(cmd: Orch) -> Result<bool> {
         }
         Action::Install { allow_live } => {
             install::run(&repo_root, &exe, allow_live)?;
+            Ok(true)
+        }
+        Action::PanelPush { slot, dry_run } => {
+            panel::push_once(&store, &repo_root, &slot, dry_run)?;
+            Ok(true)
+        }
+        Action::PanelWatch { slot } => {
+            panel::watch(&store, &repo_root, &slot)?;
+            Ok(true)
+        }
+        Action::GuardHook => {
+            let code = guard_hook::run()?;
+            if code != 0 {
+                std::process::exit(code);
+            }
             Ok(true)
         }
     }
