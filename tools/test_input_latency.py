@@ -47,7 +47,8 @@ def test_every_input():
     commit = work_budget.base()
     print("comparing inputs to", commit, flush=True)
     before = reference(commit)
-    head = measure(native.ROOT / "addon")
+    with work_budget.working_addon() as addon:
+        head = measure(addon)
     failed = [v for sid in il.SCENARIOS for phase in ("cold", "warm")
               for v in verdicts(sid, phase, head[sid][phase], before[sid][phase])]
     assert not failed, "\n".join(failed)
@@ -138,9 +139,14 @@ def test_fixed_intervals():
 
 
 def test_a_planted_slowdown_fails_the_gate():
+    with work_budget.working_addon() as addon:
+        check_slowdown(addon)
+
+
+def check_slowdown(addon):
     sid = "tab.r1.compendium-counter"
     mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
-    sim = il.Sim()
+    sim = il.Sim(addon)
     try:
         sim.s.script("""
             local select = WowCompanionLog.SelectTab
@@ -150,7 +156,7 @@ def test_a_planted_slowdown_fails_the_gate():
         slowed = il.summarise(sim.measure(ops))
     finally:
         sim.close()
-    clean = il.scenario(sid)["cold"]
+    clean = il.scenario(sid, addon)["cold"]
     assert any("cold press" in v for v in verdicts(sid, "cold", slowed, clean))
 
 
@@ -193,10 +199,10 @@ end)
 """
 
 
-def planted(*, mouse=False, paint=3, iterations=3000, **plan):
+def planted(addon, *, mouse=False, paint=3, iterations=3000, **plan):
     sid = "mouse.row.counter-front" if mouse else "tab.r1.compendium-counter"
     mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
-    sim = il.Sim()
+    sim = il.Sim(addon)
     try:
         sim.open(mode, screen, setup)
         if mouse:
@@ -232,8 +238,8 @@ def test_planted_regressions():
     for metric, location in (("press", dict(press=True)), ("after", dict(frame=4))):
         cases[metric + "_empty"] = dict(location, resume=True, iterations=0)
         cases[metric + "_full"] = dict(location, resume=True, iterations=iterations)
-    with ThreadPoolExecutor(guard.workers()) as pool:
-        results = dict(zip(cases, pool.map(lambda plan: planted(**plan), cases.values())))
+    with work_budget.working_addon() as addon, ThreadPoolExecutor(guard.workers()) as pool:
+        results = dict(zip(cases, pool.map(lambda plan: planted(addon, **plan), cases.values())))
 
     def check(name, before, *required):
         failures = list(verdicts(name, "plant", results[name], results[before]))

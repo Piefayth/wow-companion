@@ -1,5 +1,6 @@
 """UI runtime isolation and the opt-in VM instruction clock."""
 import os
+import subprocess
 import tempfile
 from contextlib import nullcontext
 from pathlib import Path
@@ -33,6 +34,28 @@ def exact_clock():
     assert other.eval("math.random()") == first
 
 
+def working_files():
+    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp:
+        repo = Path(tmp)
+        folder = repo / "addon" / "Example"
+        folder.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        tracked = folder / "tracked.lua"
+        deleted = folder / "deleted.lua"
+        tracked.write_bytes(b"original")
+        deleted.touch()
+        subprocess.run(["git", "add", "addon"], cwd=repo, check=True)
+        deleted.unlink()
+        tracked.write_bytes(b"edited")
+        (repo / ".gitignore").write_bytes(b"Modules.lua\ntracked.lua\n")
+        (folder / "Modules.lua").write_bytes(b"private")
+        (folder / "new file.lua").write_bytes(b"new")
+        with patch.object(work_budget, "ROOT", repo), work_budget.working_addon() as addon:
+            assert {p.name: p.read_bytes() for p in addon.rglob("*.lua")} == {
+                "tracked.lua": b"edited", "new file.lua": b"new"}
+
+
 def base_cache():
     work_budget.CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp:
@@ -50,8 +73,9 @@ def base_cache():
 
         head = work_budget.ROOT / "addon"
         with (patch.object(work_budget, "CACHE", root),
+              patch.object(work_budget, "working_addon", return_value=nullcontext(head)),
               patch.object(work_budget, "extract", return_value=nullcontext(root)),
-              patch.dict(os.environ, WC_WORK_BASE="", WC_WORK_BASE_COMMIT="HEAD")):
+              patch.dict(os.environ, WC_WORK_BASE_COMMIT="HEAD")):
             os.environ.pop("WC_COVERAGE", None)
             with patch.dict(os.environ, WC_COVERAGE=str(root)):
                 compare()
@@ -89,6 +113,7 @@ def main():
         import _winapi
         import sys
         assert Path(_winapi.GetModuleFileName(sys.dllhandle)) in runtime
+    working_files()
     base_cache()
     lua = luagame.ui()
     lua.execute("""

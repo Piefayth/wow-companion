@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -101,6 +102,30 @@ def extract(tree):
         yield addon
 
 
+def working_files():
+    names = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "addon"],
+        cwd=ROOT)
+    for name in names.split(b"\0"):
+        path = ROOT / os.fsdecode(name)
+        if path.is_symlink():
+            raise ValueError(f"addon must contain regular files: {path}")
+        if path.is_file():
+            yield path
+
+
+@contextmanager
+def working_addon():
+    """Stage only Git inputs, including edits, deletions and new public files."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+        for path in working_files():
+            dest = Path(tmp) / path.relative_to(ROOT)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, dest)
+        yield Path(tmp) / "addon"
+
+
 def reference(name, commit, measure, files, fixture=None):
     tree = git("rev-parse", commit + ":addon")
     # Coverage substitutes checkout-specific bytecode on both sides.
@@ -144,19 +169,16 @@ def lupa_inputs():
     yield from (ROOT / "src").rglob("*.lua")
     # Both sides use checkout helpers extracted from addon sources (luagame,
     # market and the Compendium fixture builders), including uncommitted edits.
-    yield from (ROOT / "addon").rglob("*.lua")
+    yield from (p for p in working_files() if p.suffix == ".lua")
 
 
 def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_inputs):
     """Run one procedure with today's harness and fixtures. Return its head result."""
-    head = measure(ROOT / "addon")
-    current = metrics(head)
-    override = os.environ.get("WC_WORK_BASE")
-    if override:
-        before = metrics(measure(Path(override) / "addon"))
-    else:
-        harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
-        before = reference(name, base(), lambda addon: metrics(measure(addon)),
-                           [*harness, *inputs()], fixture)
+    with working_addon() as addon:
+        head = measure(addon)
+        current = metrics(head)
+    harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
+    before = reference(name, base(), lambda addon: metrics(measure(addon)),
+                       [*harness, *inputs()], fixture)
     assert_no_regression(name, current, before)
     return head

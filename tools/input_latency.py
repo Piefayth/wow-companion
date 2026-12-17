@@ -36,8 +36,8 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-from work_budget import INSTR_PER_MS  # noqa: E402
-from wowsim.native import ROOT, Session  # noqa: E402
+from work_budget import INSTR_PER_MS, working_addon  # noqa: E402
+from wowsim.native import Session  # noqa: E402
 
 # Frozen scenario windows at WoWSim's 60 Hz. 6ad33332 recorded 120 observation
 # and 60 reference frames. The extended window from 33516b54 covers the cold
@@ -216,7 +216,7 @@ end
 class Sim:
     """One fresh simulator for one scenario: the probe in before anything boots."""
 
-    def __init__(self, saves=(), counting=True, addons=ROOT / "addon"):
+    def __init__(self, addons, saves=(), counting=True):
         self.s = Session(addons)
         self.s.call("probe", per_ms=INSTR_PER_MS if counting else False)
         self.rich = not saves
@@ -321,20 +321,20 @@ def summarise(out):
     }
 
 
-def scenario(sid, saves=(), counting=True, profile=False, addons=ROOT / "addon"):
+def scenario(sid, addons, saves=(), counting=True, profile=False):
     """Cold then warm for one scenario, each a summary; with profile, the warm input's functions."""
-    sim = Sim(saves, counting, addons)
+    sim = Sim(addons, saves, counting)
     try:
         return sim.replay(*SCENARIOS[sid], profile=profile)
     finally:
         sim.close()
 
 
-def copy_saves():
+def copy_saves(addons):
     """This PC's saves of the addons the simulator loads, copied (read only) to a temporary folder."""
     import game
     from wowsim.boot import discover_companion_addons
-    specs = discover_companion_addons(TOOLS.parent / "addon")
+    specs = discover_companion_addons(addons)
     out = Path(tempfile.mkdtemp(prefix="input_latency_saves_"))
     for directory in sorted((Path(game.need()) / "WTF" / "Account").glob("*/SavedVariables")):
         found = [p for p in directory.glob("*.lua") if p.stem in specs]
@@ -363,7 +363,7 @@ def show_profile(sid, prof, top=30):
     print("  calls into the API:", ", ".join("%s %d" % kv for kv in sorted(prof["api"].items(), key=lambda kv: -kv[1])[:20]))
 
 
-def main(argv):
+def main(argv, addons):
     parser = argparse.ArgumentParser()
     parser.add_argument("--saves", action="store_true")
     group = parser.add_mutually_exclusive_group()
@@ -377,18 +377,18 @@ def main(argv):
         parser.error("unknown scenario %s; known: %s" % (sorted(unknown), " ".join(SCENARIOS)))
     saves = ()
     if args.saves:
-        folder, saves = copy_saves()
+        folder, saves = copy_saves(addons)
     try:
         if args.time:
             for sid in ids:
-                ms = [scenario(sid, saves, counting=False)["warm"]["ms"] for _ in range(5)]
+                ms = [scenario(sid, addons, saves, counting=False)["warm"]["ms"] for _ in range(5)]
                 print("%-32s warm press %.2f ms median of 5 (%.2f..%.2f)" % (sid, statistics.median(ms), min(ms), max(ms)))
             return
         print(HEAD)
         failed = []
         for sid in ids:
             try:
-                r = scenario(sid, saves, profile=args.profile)
+                r = scenario(sid, addons, saves, profile=args.profile)
             except RuntimeError as e:
                 failed.append(sid)
                 print("%-32s failed: %s" % (sid, str(e).splitlines()[0][:300]), flush=True)
@@ -404,4 +404,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    with working_addon() as addons:
+        main(sys.argv[1:], addons)
