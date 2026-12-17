@@ -287,8 +287,8 @@ local AWAY = "At the auction house"
 local selling = K.selling or { id = "selling", title = "Sell", empty = "Nothing to sell",
 	icon = function() return SELLING_ICON end, closed = function() return not open() end,
 	hidden = X.StopInspecting }
--- Stock reads run off input: Sell's draw schedules one in the background, and
--- each answer asks the next. The selection's own read goes first; its answer resumes them.
+-- Stock reads run off input: Sell's draw, with no read out, schedules one in the background,
+-- and each answer asks the next. The selection's own read goes first; its answer resumes them.
 -- Neither the runner nor an answer is agent code: the read model's refusal is the only check.
 local sellPlan, stockPending = {}, false
 local checkStock
@@ -410,7 +410,7 @@ function resolveStock(row, chosen)
 	if row.asking then standing(row, chosen) end
 end
 function selling.panel(t, item)
-	if stockPending then WC.Background(checkStock) end
+	if stockPending and not T().Looking() then WC.Background(checkStock) end
 	if not (item and item.e) then
 		X.StopInspecting()
 		return t:Lines({})
