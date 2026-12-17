@@ -61,7 +61,7 @@ local function candidates(e, service, requested, zone, owner)
 		end
 		if p then
 			local m = C.Map(map)
-			if p.moved and not Store.tiersFor(e,map,p,owner or Store.reader() or "provider") then
+			if p.moved and not Store.tiersFor(e,map,p,owner or Store.reader()) then
 				out.incomplete = true
 				if not out.spots[1] and not p.spots[1] then out.pending = true end
 			end
@@ -544,7 +544,7 @@ local function thingMap(kind, id, requested, service)
 		C.Read()
 	end
 	if not e then return result end
-	local owner = Store.reader() or "provider"
+	local owner = Store.reader()
 	local map = requested or Store.lastMap(e, owner)
 	local m = map and C.Map(map)
 	if not m then return result end

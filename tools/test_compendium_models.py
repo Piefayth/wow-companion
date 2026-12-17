@@ -990,8 +990,8 @@ def per_subject_claim_retry_version():
         S.solve()
         local pA1, pendA1 = S.placeOf(eA, M1, "testA")
         assert(pA1 and not pendA1, "subject A did not settle")
-        local recA = S.projections["claim:object:99201:" .. M1]
-        assert(recA, "subject A projection missing")
+        local recA = S.answers["claim:object:99201:" .. M1]
+        assert(recA, "subject A answer missing")
 
         -- Subject B: queued in-flight multi-window claim job on M1 (not yet published)
         local claimB = { windows = {}, offers = {}, takes = {}, points = { [M1] = { { x = 300, y = 300 }, { x = 400, y = 400 } } } }
@@ -1037,7 +1037,7 @@ def per_subject_claim_retry_version():
         local pA2, pendA2 = S.placeOf(eA, M1, "testA")
         assert(pA2 == pA1 and not pendA2 and not S.jobs["place:claim:object:99201:" .. M1],
             "unrelated subject A was staled by subject C retry")
-        assert(S.projections["claim:object:99201:" .. M1] == recA, "subject A projection was replaced")
+        assert(S.answers["claim:object:99201:" .. M1] == recA, "subject A answer was replaced")
 
         -- Subject B's already-queued job must publish (not be discarded)
         S.sliceEnd = math.huge

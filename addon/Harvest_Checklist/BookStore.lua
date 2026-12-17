@@ -6,12 +6,14 @@ local keyOf, me, nameOf, zoneName = Fmt.keyOf, Fmt.me, Fmt.nameOf, Fmt.zoneName
 local player = Fmt.player
 local Store = C.BookStore or {
 	solves = 0, frameNo = 0, sliceEnd = 0,
-	places = {}, projections = {}, stale = {}, owners = {}, jobs = {},
+	answers = {}, places = {}, projections = {}, stale = {}, owners = {}, jobs = {},
 	zoneAt = {}, subjectOf = {}, claimRev = {},
 }
 C.BookStore = Store
+Store.answers = Store.answers or {}
+Store.places = Store.places or {}
+Store.projections = Store.projections or {}
 Store.claimRev = Store.claimRev or {}
-Store.claimRetryRev = nil
 
 Store.book = Store.book or B.Facts()
 Store.catalogue = Store.catalogue or { npcs = {}, objects = {} }
@@ -222,9 +224,59 @@ local function visible(test)
 	end
 end
 
--- New and stale requests both wait for a result at the current evidence revision.
-Store.projections = Store.projections or {}
-local places, projections, stale = setmetatable(Store.places,weak), setmetatable(Store.projections,weak), Store.stale -- npc:map / kind:entity:map -> prepared answer (false: none); dirty answers
+-- Answers live in a strong compact table (numbers, no polygons); drawing geometry stays weak-cached.
+local EMPTY_LIST = {}
+local answers = Store.answers -- kind:entity:map -> { version fields, value = compact answer or false }
+local places, projections, stale = setmetatable(Store.places,weak), setmetatable(Store.projections,weak), Store.stale -- weak geometry: npc:map / kind:entity:map; dirty places
+
+local function compactSpots(spots)
+	if not (spots and spots[1]) then return EMPTY_LIST end
+	local out = {}
+	for i = 1, #spots do
+		local s = spots[i]
+		out[i] = { x = s.x, y = s.y, r = s.r, direct = s.direct, source = s.source, support = s.support or (s.windows and #s.windows) }
+	end
+	return out
+end
+local function shapeAnchor(shape)
+	if not shape then return nil end
+	local x, y = B.Ground(shape)
+	return { x = x, y = y }
+end
+local function compactPlace(p)
+	if not p then return false end
+	local apart = B.Apart(p)
+	local areas = EMPTY_LIST
+	if apart[1] then
+		areas = {}
+		for i = 1, #apart do
+			local a = apart[i]
+			areas[i] = a.shape and shapeAnchor(a.shape) or { x = a.x, y = a.y }
+		end
+	end
+	return {
+		spots = compactSpots(p.spots),
+		areas = areas,
+		hasAreas = p.areas and p.areas[1] ~= nil or nil,
+		moved = p.moved,
+		measured_motion = p.measured_motion,
+		conflict = p.conflict,
+		atOnce = p.atOnce,
+		last = p.last,
+		revision = p.revision,
+		tiers = p.tiers,
+		tierTag = p.tierTag,
+		sure = shapeAnchor(p.sure),
+		weak = shapeAnchor(p.weak),
+	}
+end
+local function savePlaceAnswer(key, p)
+	local id, map = key:match("^(%d+):(%d+)$")
+	if not id then return end
+	local facts = C.Facts()
+	local rev = p and p.revision or T.EvidenceRev(facts, tonumber(id), tonumber(map))
+	answers["place:npc:" .. key] = { facts = facts, rev = rev, value = compactPlace(p) }
+end
 
 local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1}
 Store.checkpoint = KEPT
@@ -290,6 +342,7 @@ local function store(q, p)
 	if #p.spots == 0 and #p.areas == 0 and not p.moved and not p.measured_motion then p = false end
 	Store.solves = Store.solves + 1
 	places[q.key] = p
+	savePlaceAnswer(q.key, p)
 	if q.map and q.map == Store.warmedMap and p then Store.retainProduct("zone", q.key, p) end
 	Store.keep(q.key,"base")
 	Store.dirty("place", keyOf(q.e))
@@ -318,9 +371,13 @@ local function retire(j)
 	for name in pairs(j.askers) do owners[name].keys[j.key] = nil end
 end
 local function attach(name,j,tier)
-	local o = owner(name)
-	o.keys[j.key], j.askers[name] = tier, tier and o.epoch
-	local best
+	if name == nil then
+		if tier and (not j.demand or tier < j.demand) then j.demand = tier end
+	else
+		local o = owner(name)
+		o.keys[j.key], j.askers[name] = tier, tier and o.epoch
+	end
+	local best = j.demand
 	for who in pairs(j.askers) do
 		local rank = owners[who].keys[j.key]
 		if not best or rank < best then best = rank end
@@ -411,8 +468,10 @@ local function advance(stop,j)
 	if j.place then
 		local subject = j.key:sub(7)
 		local product = places[subject] or projections[subject]
-		for name, epoch in pairs(j.askers) do
-			if owners[name] and owners[name].epoch == epoch then Store.retainProduct(name,subject,product) end
+		if product then
+			for name, epoch in pairs(j.askers) do
+				if owners[name] and owners[name].epoch == epoch then Store.retainProduct(name,subject,product) end
+			end
 		end
 		if j.askers.zone then
 			local w = jobs.warm
@@ -440,7 +499,7 @@ function Store.want(asker,slot,tier,make,id,id2,valid)
 			stats.cancelled = stats.cancelled+1
 		end
 		j = {key=slot,step=advance,co=coroutine.create(make),id=id,id2=id2,valid=valid,
-			askers=j and j.askers or {}}
+			askers=j and j.askers or {},demand=j and j.demand or nil}
 		jobs[slot] = j
 	end
 	attach(asker,j,tier)
@@ -573,14 +632,24 @@ function Store.focus(p)
 	Store.follow("focus",0,p and {p} or {})
 end
 function Store.retainProduct(asker,key,value)
-	if not asker or not value then return end
+	if not asker or asker == "saved" or not value then return end
 	local o = owner(asker)
 	o.products = o.products or {}
 	o.products[key] = value
 end
 local claimRev = Store.claimRev
-local function claimToken(e)
-	return e.rawClaim or e.claims
+local claimIds, nextClaimId = setmetatable({}, { __mode = "k" }), 0
+local function claimTag(e)
+	if e.rawClaim then return 0 end
+	local c = e.claims
+	if not c then return 0 end
+	local id = claimIds[c]
+	if not id then
+		nextClaimId = nextClaimId + 1
+		id = nextClaimId
+		claimIds[c] = id
+	end
+	return id
 end
 local function claimVersion(e)
 	return claimRev[keyOf(e)] or 0
@@ -592,11 +661,11 @@ local function enqueue(e,map,key,asker,kind)
 	local j = Store.want(asker,slot,tier,function()
 		local m = C.Map(map)
 		if not m then return end
-		local claimed,n,cRev = claimToken(e),e.positionRev,claimVersion(e)
+		local gen,n,cRev,tag = C.Claims.Generation(),e.positionRev,claimVersion(e),claimTag(e)
 		if kind == "claim" or kind == "habitat" then
 			local publish = atOnce[kind].make(e,map,m,pace)
 			return function()
-				if claimed == claimToken(e) and n == e.positionRev and cRev == claimVersion(e) then publish() end
+				if gen == C.Claims.Generation() and n == e.positionRev and cRev == claimVersion(e) and tag == claimTag(e) then publish() end
 				Store.dirty("place",keyOf(e))
 			end
 		end
@@ -621,7 +690,7 @@ local function enqueue(e,map,key,asker,kind)
 	end,e,facts,function() return facts == C.Facts() and not C.JournalRejected() end)
 	j.place = true
 	j.live = j.live or C.Ready() and tier==0 and stale[key] or nil
-	owner(asker).lastPlace = slot
+	if asker then owner(asker).lastPlace = slot end
 	return j
 end
 local function heatOf(hk)
@@ -756,7 +825,6 @@ do
 		if pause and (kind == "npc" and C.Claims.Npc or C.Claims.Object)(id) ~= raw then return end
 		if previous and subscriptions[previous.entry] ~= previous then return end
 		local existing = (kind == "npc" and catalogue.npcs or catalogue.objects)[id]
-		local prevRaw = existing and existing.rawClaim
 		local e = join(kind, id, view)
 		e.rawClaim = raw
 		local old = subscriptions[e]
@@ -782,7 +850,7 @@ do
 		elseif sub and not old then C.LoadLog.pendingClaimZones = C.LoadLog.pendingClaimZones + 1; Store.claimsMarked=false end
 		subscriptions[e] = sub
 		if previous or deps or view~=raw then FX.projectMaps(e) end
-		if previous or prevRaw == raw then
+		if previous or (existing and existing.rawClaim ~= raw) then
 			local k = keyOf(e)
 			claimRev[k] = (claimRev[k] or 0) + 1
 		end
@@ -892,7 +960,7 @@ local function makeWindows(e, map, m, pace)
 	local points = windows(e,map)
 	if not points then return end
 	local opened = e.points and e.points[map]
-	return {spots=B.ObjectSpots(yards(m,points), T.WINDOW, pace), areas={},
+	return {spots=B.ObjectSpots(yards(m,points), T.WINDOW, pace), areas=EMPTY_LIST,
 		claimed=not (opened or e.approached and e.approached[map]), failed=e.failed and e.failed[map],
 		rank=opened and 1 or 2, source=opened and "direct_window" or "eg_window"}
 end
@@ -914,84 +982,134 @@ local function makeHabitat(e, map, m, pace)
 	end
 	local shape = #shapes>0 and G.Union(shapes, pace)
 	if shape then
-		G.Fill(shape,pace)
 		local source = approached and "approach" or near and "eg_near" or died and "eg_died" or "drop_cells"
-		return {spots={}, areas={{shape=shape}}, rank=4, source=source, claimed=not approached,
-			observations=true, apart=shape, drawn=shape, failed=e.failed and e.failed[map]}
+		local claimed, failed = not approached, e.failed and e.failed[map]
+		local geom = {spots=EMPTY_LIST, areas={{shape=shape}}, rank=4, source=source, claimed=claimed,
+			observations=true, apart=shape, drawn=shape, failed=failed}
+		local ans = {spots=EMPTY_LIST, areas={shapeAnchor(shape)}, rank=4, source=source, claimed=claimed,
+			observations=true, failed=failed}
+		return ans, geom
 	end
 end
-local function projection(kind, build)
-	local function keyFor(e,map) return kind .. ":" .. keyOf(e) .. ":" .. map end
-	local function make(e,map,m,pace)
-		local place = build(e,map,m,pace)
-		local facts,claim,rev,cRev = C.Facts(),claimToken(e),e.positionRev,claimVersion(e)
-		local key = keyFor(e,map)
-		return function()
-			local rec = {facts=facts, claim=claim, rev=rev, claimRev=cRev, place=place or false}
-			projections[key] = rec
-			if map == Store.warmedMap then Store.retainProduct("zone",key,rec) end
-			return rec
-		end
-	end
-	local function have(e,map)
-		local kept = projections[keyFor(e,map)]
-		if kept then
-			local fresh = kept.facts == C.Facts() and kept.claim == claimToken(e)
-				and kept.rev == e.positionRev and kept.claimRev == claimVersion(e)
-			return kept.place, not fresh, kept
-		end
-		local pts = build == makeWindows and windows(e,map)
-		-- Only an isolated point is an immediate answer. Mixed evidence
-		-- publishes through the same job as a multi-window claim.
-		if pts and #pts==1 and not observations(e,map) then
-			local rec = make(e,map,C.Map(map))()
-			return rec.place, false, rec
-		end
-	end
-	return {make=make, have=have}
+local function freshClaim(rec, e)
+	return rec.facts == C.Facts() and rec.gen == C.Claims.Generation()
+		and rec.rev == e.positionRev and rec.claimRev == claimVersion(e) and rec.tag == claimTag(e)
 end
 atOnce = {
 	packed = {
-		have = function(e,map)
-			local a = projections["packed:" .. keyOf(e) .. ":" .. map]
+		have = function(e, map, wantGeom)
+			local key = "packed:" .. keyOf(e) .. ":" .. map
+			local a = wantGeom and projections[key] or answers[key]
 			if not a then return nil end
-			local fresh = a.facts == C.Facts() and a.pack == C.Fused.Lookup(e.npc,map) and a.rev == T.EvidenceRev(C.Facts(),e.npc,map)
-			return a.place, not fresh, a
+			local fresh = a.facts == C.Facts() and a.pack == C.Fused.Lookup(e.npc, map) and a.rev == T.EvidenceRev(C.Facts(), e.npc, map)
+			return wantGeom and a.place or a.value, not fresh, wantGeom and a or nil
 		end,
-		make = function(e,map,m,paced)
-			local pack = C.Fused.Lookup(e.npc,map)
+		make = function(e, map, m, paced)
+			local pack = C.Fused.Lookup(e.npc, map)
 			local facts = C.Facts()
-			local shape = C.Fused.Ground(e.npc,map,facts,m,paced)
-			local p = shape and {spots={}, areas={{shape=shape}}, rank=4, source="fused", packed=true} or false
+			local shape = C.Fused.Ground(e.npc, map, facts, m, paced)
+			local geom = shape and { spots = EMPTY_LIST, areas = { { shape = shape } }, rank = 4, source = "fused", packed = true } or false
+			local ans = shape and { spots = EMPTY_LIST, areas = { shapeAnchor(shape) }, rank = 4, source = "fused", packed = true } or false
 			local key = "packed:" .. keyOf(e) .. ":" .. map
 			return function(rev)
-				local rec = {pack=pack, facts=facts, rev=rev, place=p}
+				answers[key] = { pack = pack, facts = facts, rev = rev, value = ans }
+				local rec = { pack = pack, facts = facts, rev = rev, place = geom }
 				projections[key] = rec
-				if map == Store.warmedMap then Store.retainProduct("zone",key,rec) end
+				if map == Store.warmedMap then Store.retainProduct("zone", key, rec) end
 				return rec
 			end
 		end,
 	},
-	claim = projection("claim", makeWindows),
-	habitat = projection("habitat", makeHabitat),
+	claim = {
+		have = function(e, map)
+			local key = "claim:" .. keyOf(e) .. ":" .. map
+			local kept = answers[key]
+			if kept then return kept.value, not freshClaim(kept, e) end
+			local pts = windows(e, map)
+			-- Only an isolated point is an immediate answer. Mixed evidence
+			-- publishes through the same job as a multi-window claim.
+			if pts and #pts == 1 and not observations(e, map) then
+				local rec = atOnce.claim.make(e, map, C.Map(map))()
+				return rec.value, false
+			end
+		end,
+		make = function(e, map, m, pace)
+			local place = makeWindows(e, map, m, pace)
+			local facts, gen, rev, cRev, tag = C.Facts(), C.Claims.Generation(), e.positionRev, claimVersion(e), claimTag(e)
+			local key = "claim:" .. keyOf(e) .. ":" .. map
+			return function()
+				local rec = { facts = facts, gen = gen, rev = rev, claimRev = cRev, tag = tag, value = place or false }
+				answers[key] = rec
+				return rec
+			end
+		end,
+	},
+	habitat = {
+		have = function(e, map, wantGeom)
+			local key = "habitat:" .. keyOf(e) .. ":" .. map
+			local kept = wantGeom and projections[key] or answers[key]
+			if kept then return wantGeom and kept.place or kept.value, not freshClaim(kept, e), wantGeom and kept or nil end
+		end,
+		make = function(e, map, m, pace)
+			local ans, geom = makeHabitat(e, map, m, pace)
+			local facts, gen, rev, cRev, tag = C.Facts(), C.Claims.Generation(), e.positionRev, claimVersion(e), claimTag(e)
+			local key = "habitat:" .. keyOf(e) .. ":" .. map
+			return function()
+				answers[key] = { facts = facts, gen = gen, rev = rev, claimRev = cRev, tag = tag, value = ans or false }
+				local rec = { facts = facts, gen = gen, rev = rev, claimRev = cRev, tag = tag, place = geom or false }
+				projections[key] = rec
+				if map == Store.warmedMap then Store.retainProduct("zone", key, rec) end
+				return rec
+			end
+		end,
+	},
 }
-local function request(e,map,key,asker,kind)
-	if not asker then return end
+local function request(e,map,key,asker,kind,queue)
+	if not queue and not asker then return end
 	if type(asker)=="table" and asker.awaited then asker.awaited[key] = true end
 	return enqueue(e,map,key,asker,kind)
 end
-local function made(kind, e, map, asker)
+local function made(kind, e, map, asker, wantGeom, queue)
 	local key = kind .. ":" .. keyOf(e) .. ":" .. map
-	local got, isStale, rec = atOnce[kind].have(e, map)
-	if got ~= nil then
-		if rec then
-			Store.retainProduct(asker, key, rec)
-			if map == Store.warmedMap then Store.retainProduct("zone", key, rec) end
+	if kind == "claim" then
+		local got, isStale = atOnce.claim.have(e, map)
+		if got ~= nil then
+			if isStale then request(e,map,key,asker,kind,queue) end
+			return got or nil, nil, isStale or nil
 		end
-		if isStale then request(e,map,key,asker,kind) end
+		request(e,map,key,asker,kind,queue)
+		return nil, true
+	end
+	if wantGeom then
+		local got, isStale, rec = atOnce[kind].have(e, map, true)
+		if got ~= nil then
+			if rec then
+				Store.retainProduct(asker, key, rec)
+				if map == Store.warmedMap then Store.retainProduct("zone", key, rec) end
+			end
+			if isStale then request(e,map,key,asker,kind,queue) end
+			return got or nil, nil, isStale or nil
+		end
+		request(e,map,key,asker,kind,queue)
+		return nil, true
+	end
+	if map == Store.warmedMap then
+		local got, isStale, rec = atOnce[kind].have(e, map, true)
+		if got ~= nil then
+			if rec then
+				Store.retainProduct("zone", key, rec)
+				Store.retainProduct(asker, key, rec)
+			end
+			if isStale then request(e,map,key,asker,kind,queue) end
+			return got or nil, nil, isStale or nil
+		end
+	end
+	local got, isStale = atOnce[kind].have(e, map, false)
+	if got ~= nil then
+		if isStale then request(e,map,key,asker,kind,queue) end
 		return got or nil, nil, isStale or nil
 	end
-	request(e,map,key,asker,kind)
+	request(e,map,key,asker,kind,queue)
 	return nil, true
 end
 -- A list can show distance to a reference without adding it to e.maps.
@@ -1011,35 +1129,56 @@ end
 
 -- Resolve only after the personal solve has published; keep prior solved places
 -- visible while a stale background refresh runs (stale-while-revalidate).
-local function resolvePlace(e,map,asker)
+local function resolvePlace(e,map,asker,wantGeom,queue)
 	local m = map and C.Map(map)
 	if not m then
 		local b = C.Claims.Baseline(e)
 		local c = e.claims or {}
 		if b and b.points[map] and not (T.HasLiveEvidence(C.Facts(),map,e.npc) or c.points and c.points[map]
 			or e.points and e.points[map] or C.Fused.Lookup(e.npc,map)) then
-			return {spots={},areas={},reference=true,rank=5,source="baseline_unverified"}
+			return {spots=EMPTY_LIST,areas=EMPTY_LIST,reference=true,rank=5,source="baseline_unverified"}
 		end
 		return
 	end
 	local live, staleResult
 	if e.npc and T.EvidenceRev(C.Facts(),e.npc,map) > 0 then
 		local key = e.npc .. ":" .. map
-		live = places[key]
-		Store.retainProduct(asker,key,live)
-		if map == Store.warmedMap and live then Store.retainProduct("zone",key,live) end
-		if live == nil then
-			request(e,map,key,asker)
+		local facts = C.Facts()
+		local rev = T.EvidenceRev(facts, e.npc, map)
+		local ansRec = answers["place:npc:" .. key]
+		local hasAns = ansRec ~= nil and ansRec.facts == facts
+		local geom = places[key]
+		if wantGeom then
+			if geom == nil then
+				request(e,map,key,asker,nil,queue)
+				return nil,true
+			end
+			Store.retainProduct(asker,key,geom)
+			if map == Store.warmedMap and geom then Store.retainProduct("zone",key,geom) end
+			live = geom
+			if stale[key] then request(e,map,key,asker,nil,queue); staleResult = true end
+		elseif map == Store.warmedMap and geom ~= nil then
+			if geom then Store.retainProduct("zone",key,geom) end
+			Store.retainProduct(asker,key,geom)
+			live = geom
+			if stale[key] or (hasAns and ansRec.rev ~= rev) then request(e,map,key,asker,nil,queue); staleResult = true end
+		elseif hasAns then
+			live = ansRec.value
+			if stale[key] or ansRec.rev ~= rev then request(e,map,key,asker,nil,queue); staleResult = true end
+		elseif geom ~= nil then
+			live = geom
+			if stale[key] then request(e,map,key,asker,nil,queue); staleResult = true end
+		else
+			request(e,map,key,asker,nil,queue)
 			return nil,true
 		end
-		if stale[key] then request(e,map,key,asker); staleResult = true end
 	end
 	local header = e.npc and C.Fused.Header(e.npc,map)
 	local movement = header and header.meta.motion
 	local patrol = movement=="speed" or movement=="displacement"
 	local motion = live and live.moved or patrol
 	local function pins(list,rank,source,other)
-		return {spots=list, areas={}, rank=rank, source=source, claimed=other,
+		return {spots=list, areas=EMPTY_LIST, rank=rank, source=source, claimed=other,
 			conflict=live and live.conflict or header and header.meta.conflict,
 			measured_motion=live and live.measured_motion or patrol or movement=="tick"}
 	end
@@ -1058,11 +1197,11 @@ local function resolvePlace(e,map,asker)
 	if still and header.meta.origin == "station" then return packed(1), staleResult end
 	local claim, pending, cStale
 	if not motion and windows(e,map) then
-		claim,pending,cStale = made("claim",e,map,asker)
+		claim,pending,cStale = made("claim",e,map,asker,wantGeom,queue)
 		return claim, pending or cStale or staleResult
 	end
 	if observations(e,map) then
-		claim,pending,cStale = made("habitat",e,map,asker)
+		claim,pending,cStale = made("habitat",e,map,asker,wantGeom,queue)
 		if pending then return nil,true end
 		if cStale then staleResult = true end
 	end
@@ -1073,19 +1212,22 @@ local function resolvePlace(e,map,asker)
 		return live, staleResult
 	end
 	if header then
-		local ground, waiting, pStale = made("packed",e,map,asker)
+		local ground, waiting, pStale = made("packed",e,map,asker,wantGeom,queue)
 		if waiting then return nil,true end
 		if pStale then staleResult = true end
 		if ground then
-			ground.measured_motion = motion or movement=="tick" or live and live.measured_motion
-			ground.conflict = header.meta.conflict or live and live.conflict
 			-- New packs can identify a simultaneous stationary sibling independently.
 			if patrol and header.stationary and header.pins[1] then
 				local sibling = packed(3)
 				sibling.areas, sibling.packed = ground.areas, true
 				return sibling, staleResult
 			end
-			return ground, staleResult
+			return {
+				spots = ground.spots, areas = ground.areas, rank = ground.rank,
+				source = ground.source, packed = true,
+				measured_motion = motion or movement=="tick" or live and live.measured_motion,
+				conflict = header.meta.conflict or live and live.conflict,
+			}, staleResult
 		end
 	end
 	if live and (live.moved or live.areas[1]) then
@@ -1099,9 +1241,14 @@ local function resolvePlace(e,map,asker)
 end
 
 function Store.placeOf(e,map,asker)
-	return resolvePlace(e,map,asker or current or "provider")
+	return resolvePlace(e,map,asker or current,false,true)
 end
-Store.peekPlace = resolvePlace
+function Store.geometryOf(e,map,asker)
+	return resolvePlace(e,map,asker or current,true,true)
+end
+function Store.peekPlace(e,map)
+	return resolvePlace(e,map,nil,false,false)
+end
 
 local function earlier(a,b)
 	if (a.rank==6) ~= (b.rank==6) then return b.rank==6 end
@@ -1111,50 +1258,78 @@ local function earlier(a,b)
 	if a.t ~= b.t then return a.t > b.t end
 	return a.map < b.map
 end
+local function zoneMatches(map, zoneLower)
+	return not zoneLower or zoneName(map):lower():find(zoneLower, 1, true) ~= nil
+end
+local function singleCandidateMap(e, requested, points, zoneLower)
+	if requested then
+		if (e.maps[requested] or points[requested]) and zoneMatches(requested, zoneLower) then return requested, false end
+		return nil, false
+	end
+	local only
+	for map in pairs(e.maps) do
+		if zoneMatches(map, zoneLower) then
+			if only then return only, true end
+			only = map
+		end
+	end
+	for map in pairs(points) do
+		if not e.maps[map] and zoneMatches(map, zoneLower) then
+			if only then return only, true end
+			only = map
+		end
+	end
+	return only, false
+end
+local function considerMap(e, map, here, asker, rows, best, queue)
+	local p, pending = resolvePlace(e, map, asker, false, queue)
+	local row = { map = map, placed = p, pending = pending, rank = p and p.rank or pending and 0 or 6,
+		t = e.maps[map] or 0, wide = Fmt.isWide(map), here = map == here }
+	if rows then
+		rows[#rows + 1] = row
+		return best
+	end
+	if not best or earlier(row, best) then return row end
+	return best
+end
 -- Filter before resolution. A pending map ranks first within its priority
--- class until its evidence settles. Whoever asks retains every map compared.
-local function selectMaps(e,requested,zone,asker,rows)
+-- class until its evidence settles.
+local function selectMaps(e,requested,zone,asker,rows,queue)
 	local here = player()
-	local best
 	local ref = C.Claims.Baseline(e)
-	local points = ref and ref.points or {}
-	local function eachMap(fn)
-		local function visit(map)
-			if zone and not zoneName(map):lower():find(zone:lower(),1,true) then return end
-			fn(map)
-		end
-		if requested then
-			if e.maps[requested] or points[requested] then visit(requested) end
-		else
-			for map in pairs(e.maps) do visit(map) end
-			for map in pairs(points) do if not e.maps[map] then visit(map) end end
-		end
-	end
+	local points = ref and ref.points or empty
+	local zoneLower = zone and zone:lower() or nil
 	if not rows then
-		local only, more
-		eachMap(function(map) if only then more = true else only = map end end)
+		local only, more = singleCandidateMap(e, requested, points, zoneLower)
 		if not only then return nil end
-		if not more then return {map=only,t=e.maps[only] or 0,wide=Fmt.isWide(only),here=only==here} end
+		if not more then return { map = only, t = e.maps[only] or 0, wide = Fmt.isWide(only), here = only == here } end
 	end
-	eachMap(function(map)
-		local p,pending = resolvePlace(e,map,asker)
-		local row = {map=map,placed=p,pending=pending,rank=p and p.rank or pending and 0 or 6,
-			t=e.maps[map] or 0,wide=Fmt.isWide(map),here=map==here}
-		if rows then rows[#rows+1] = row
-		elseif not best or earlier(row,best) then best = row end
-	end)
-	if rows then table.sort(rows,earlier) return rows end
+	local best
+	if requested then
+		if (e.maps[requested] or points[requested]) and zoneMatches(requested, zoneLower) then
+			best = considerMap(e, requested, here, asker, rows, best, queue)
+		end
+	else
+		for map in pairs(e.maps) do
+			if zoneMatches(map, zoneLower) then best = considerMap(e, map, here, asker, rows, best, queue) end
+		end
+		for map in pairs(points) do
+			if not e.maps[map] and zoneMatches(map, zoneLower) then best = considerMap(e, map, here, asker, rows, best, queue) end
+		end
+	end
+	if rows then table.sort(rows,earlier); return rows end
 	return best
 end
 function Store.locations(e,requested,asker,zone)
-	return selectMaps(e,requested,zone,asker or current or "provider",{})
+	return selectMaps(e,requested,zone,asker or current,{},true)
 end
 function Store.lastMap(e,asker)
-	local row = selectMaps(e,nil,nil,asker or current or "provider")
+	local row = selectMaps(e,nil,nil,asker or current,nil,true)
 	return row and row.map
 end
 function Store.bestLocation(e,asker)
-	return selectMaps(e,nil,nil,asker or current)
+	local who = asker or current
+	return selectMaps(e,nil,nil,who,nil,who ~= nil)
 end
 -- Filter by service before assigning a contact. A window must support
 -- exactly one of the selected spots. Ambiguous contacts confer no floor.
@@ -1208,17 +1383,22 @@ function Store.anchors(p,map,e,service)
 	end
 	local function add(spot,shape,rank)
 		local a,b,d
-		if shape then a,b,d = B.Ground(shape,x,y)
+		if shape then
+			if shape.rows then a,b,d = B.Ground(shape,x,y)
+			else
+				a,b = shape.x,shape.y
+				if x then d = math.sqrt((a-x)^2+(b-y)^2) end
+			end
 		else
 			a,b = spot.x,spot.y
 			if x then d = math.max(0,math.sqrt((a-x)^2+(b-y)^2)-(spot.r or 0)) end
 		end
-		list[#list+1] = {x=a,y=b,yards=d,spot=spot,shape=shape,rank=rank,
+		list[#list+1] = {x=a,y=b,yards=d,spot=spot,shape=shape and shape.rows and shape or nil,rank=rank,
 			kind=p.reference and "reference" or spot and "spot" or "area", r=spot and spot.r or 0,
 			surfaces=surfaces and surfaces[spot], visits=visits and visits[spot]}
 	end
 	for _,s in ipairs(p.spots) do add(s,nil,1) end
-	for _,a in ipairs(B.Apart(p)) do add(nil,a.shape,2) end
+	for _,a in ipairs(B.Apart(p)) do add(nil,a.shape or a,2) end
 	if p.sure then add(nil,p.sure,2) end
 	if p.weak then add(nil,p.weak,p.sure and 3 or 2) end
 	table.sort(list,function(a,b)
@@ -1385,7 +1565,13 @@ L.reader("index", { words = "Building the search",
 -- whether the place of a key asked (placeOf's) is found: a creature's solved, or one made at once
 local function found(k)
 	if places[k] ~= nil then return not stale[k] end
-	if projections[k] == nil then return false end
+	local ansPlace = answers["place:npc:" .. k]
+	if ansPlace ~= nil then
+		if stale[k] or ansPlace.facts ~= C.Facts() then return false end
+		local id, map = k:match("^(%d+):(%d+)$")
+		return id ~= nil and ansPlace.rev == T.EvidenceRev(C.Facts(), tonumber(id), tonumber(map))
+	end
+	if answers[k] == nil and projections[k] == nil then return false end
 	local kind, side, id, map = k:match("^(%a+):(%a+):(%d+):(%d+)$")
 	if not (kind and atOnce[kind]) then return false end
 	local e = Store.entry(side, tonumber(id))
@@ -1562,6 +1748,7 @@ local function resetBook()
 			membership(e)
 		end
 	end
+	wipe(answers)
 	wipe(places)
 	wipe(projections)
 	wipe(stale)
@@ -1662,6 +1849,8 @@ function KEPT.read(e,map,key)
 	end
 	if p~=nil and (not p or p.revision==T.EvidenceRev(C.Facts(),e.npc,map)) then
 		places[key],stale[key] = p,nil
+		savePlaceAnswer(key, p)
+		if map == Store.warmedMap and p then Store.retainProduct("zone", key, p) end
 		return p
 	end
 end
@@ -1716,10 +1905,14 @@ local function admitsWindow(p,event,map)
 end
 T.OnPlaceDirty(function(id, map, event, life)
 	local key = id .. ":" .. map
+	local ans = answers["place:npc:" .. key]
 	stats.changes = stats.changes+1
-	if not life and not stale[key] and admitsWindow(places[key],event,map) then return end
+	if not life and not stale[key] and admitsWindow(places[key] or (ans and ans.value),event,map) then
+		if ans then ans.rev = T.EvidenceRev(C.Facts(), id, map) end
+		return
+	end
 	if Store.during and Store.warmedMap==map then Store.during.rows["npc:"..id] = nil end
-	if places[key] ~= nil then
+	if places[key] ~= nil or ans ~= nil then
 		stale[key] = true
 	end
 	Store.dirty("evidence", id, map)
@@ -1740,6 +1933,9 @@ local function claimState()
 		wipe(retry.subscriptions)
 		C.LoadLog.pendingClaimZones = 0
 		for _,side in pairs(catalogue) do wipe(side) end
+		for k in pairs(answers) do
+			if not k:match("^place:") then answers[k] = nil end
+		end
 		wipe(projections)
 		wipe(claimRev)
 		for _, o in pairs(owners) do
@@ -1793,6 +1989,8 @@ function Store.entry(kind, id, pause)
 		e = Store.applyClaim(kind, id, claim, nil, pause)
 	elseif e and e.rawClaim then
 		e.rawClaim, e.claims = nil, nil
+		local k = keyOf(e)
+		claimRev[k] = (claimRev[k] or 0) + 1
 		if e.unseen and not FX.packedMap(e.npc) then
 			e.maps = {}
 			local set = kind == "npc" and catalogue.npcs or catalogue.objects
@@ -2129,16 +2327,29 @@ function Store.tiersFor(e, map, placed, asker)
 		end
 		local t = m and T.Tiers(f, map, m, e.npc, movers, pace, function(done, total) job.parts = { done, total + 2 } end)
 		for k, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
-			if s then G.Fill(s, pace) end
+			if s and places[key] == placed then G.Fill(s, pace) end
 			if job.parts then job.parts[1] = job.parts[2] - 2 + k end
 		end
 		return function()
-			put(placed, t)
-			placed.tiers,placed.tierTag = t ~= nil,tag
-			Store.keep(key,"tiers")
+			local live = places[key]
+			if live and live.revision == placed.revision then
+				put(live, t)
+				live.tiers, live.tierTag = t ~= nil, tag
+				Store.keep(key, "tiers")
+			end
+			local rec = answers["place:npc:" .. key]
+			local ans = rec and rec.facts == f and rec.value
+			if ans and ans.revision == placed.revision then
+				ans.tiers, ans.tierTag = t ~= nil, tag
+				ans.sure, ans.weak = shapeAnchor(t and t.sure), shapeAnchor(t and t.weak)
+				ans.placeAt = nil
+			end
 			Store.dirty("place",keyOf(e))
 		end
-	end, placed, tag, function() return f==C.Facts() and places[key]==placed and tag==version(key,"tiers",placed) end)
+	end, placed, tag, function()
+		local rec = answers["place:npc:" .. key]
+		return f==C.Facts() and (places[key]==placed or (rec and rec.value==placed)) and tag==version(key,"tiers",placed)
+	end)
 	-- known as it is asked, so the bar counts them from the start (made known only as it ran, the bar
 	-- stood at three quarters through all of it, 2026-12-10)
 	local job = Store.jobs[slot]
@@ -2254,7 +2465,7 @@ do
 		if not (map and d and d.warmed) then return end
 		for _, e in ipairs(FX.forMap(map) or {}) do
 			if e.maps[map] then
-				local p, pending = resolvePlace(e, map)
+				local p, pending = resolvePlace(e, map, nil, false, false)
 				if p and not pending then fn(e, p) end
 			end
 		end
@@ -2279,8 +2490,8 @@ do
 		local key = keyOf(e)
 		local row = d and d.rows[key]
 		if not row or row.e~=e or row.claim~=e.claims or row.rev~=e.positionRev then
-			local p,pending = resolvePlace(e,map,current or "provider")
-			if pending and d then resolvePlace(e,map,"zone") end
+			local p,pending = resolvePlace(e,map,current,false,true)
+			if pending and d then resolvePlace(e,map,"zone",true,true) end
 			if d and not pending then
 				row = cacheRow(d, e, map, p, x, y)
 			else
@@ -2299,7 +2510,7 @@ do
 		local o, waited = owner("zone"), {}
 		while Store.during == d and Store.warmedMap == map and C.Ready() and Store.mapsReady() do
 			o.lastPlace = nil
-			local p, pending = resolvePlace(e, map, "zone")
+			local p, pending = resolvePlace(e, map, "zone", true, true)
 			if not pending then
 				cacheRow(d, e, map, p)
 				return

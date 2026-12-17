@@ -4,7 +4,7 @@ local C = HarvestChecklist
 
 local B, T, G, R = C.Book, C.Places, C.Grid, C.Game
 local Store, Fmt = C.BookStore, C.BookFormat
-local keyOf, placeOf, nameOf, player = Fmt.keyOf, Store.placeOf, Fmt.nameOf, Fmt.player
+local keyOf, nameOf, player = Fmt.keyOf, Fmt.nameOf, Fmt.player
 
 -- The guide (square, "Guide me"): the one aim (WC.Aim) at a thing's places, one owner of where the
 -- arrow points for the Compendium. Only Nav can verify arrival at a spot.
@@ -65,7 +65,7 @@ end
 -- how far the player at px, py is from guide place p: a spot's or a cell's circle's edge, an area's
 -- shape's nearest point (0 inside), and that point
 local function apart(p, px, py)
-	if p.kind == "area" then return G.ShapeNear(p.shape, px, py) end
+	if p.kind == "area" and p.shape then return G.ShapeNear(p.shape, px, py) end
 	return math.max(0, math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2) - p.r), p.x, p.y
 end
 local function aim(g, x, y, label)
@@ -84,7 +84,7 @@ local function point(g, i, px, py)
 	local m = C.Map(g.map)
 	if not (p and m) then return end
 	local x, y = p.x, p.y
-	if p.kind == "area" then
+	if p.kind == "area" and p.shape then
 		if px and G.InShape(p.shape, px, py) then g.waiting=nil; return WC.Aim.Hold("compendium", g.key) end
 		x,y = B.Ground(p.shape,px,py)
 	end
@@ -104,7 +104,7 @@ end
 -- looked at, the square aimed at; the last made stands meanwhile (nil before the first).
 function GD.crown(g, p, px, py)
 	local function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
-	local occ = g.npc and p.kind == "area" and T.OccupancyKept(C.Facts(), g.map, g.npc)
+	local occ = g.npc and p.kind == "area" and p.shape and T.OccupancyKept(C.Facts(), g.map, g.npc)
 	if not occ then return nil end
 	local S = occ.step
 	local pi, pj = math.floor(px / S), math.floor(py / S)
@@ -192,7 +192,7 @@ function GD.step(inView)
 		if not g.waiting() then return GD.detach() end
 	elseif not WC.Aim.Holds("compendium",g.key) then return GD.detach() end
 	if g.e then
-		local placed,pending = placeOf(g.e,g.map,"guide")
+		local placed,pending = Store.geometryOf(g.e,g.map,"guide")
 		if pending then g.target=nil; Store.wake(); return end
 		if not placed then return GD.stop() end
 		if g.rev ~= T.EvidenceRev(C.Facts(),g.npc,g.map) or g.claims ~= g.e.claims or g.points ~= g.e.positionRev then
@@ -223,7 +223,7 @@ function GD.step(inView)
 				if p.unknown then
 					if here and (px - p.x) ^ 2 + (py - p.y) ^ 2 <= (G.REACH / 2) ^ 2 then g.reached[i] = true end
 				elseif C.Whole(g.map)[p.cell] then g.reached[i] = true end
-			elseif here and p.kind == "area" then
+			elseif here and p.kind == "area" and p.shape then
 				if G.InShape(p.shape, px, py) then
 					g.insides[i] = true
 				elseif g.insides[i] then
@@ -312,7 +312,10 @@ end
 GD.frame:SetScript("OnEvent", function(_, _, unit) GD.plate(unit) end)
 -- a guide to sub ({ e, map, placed, name }) or to ground ({ key, map, cell, x, y, name })
 function GD.start(sub)
-	local placed = sub.placed or sub.e and placeOf(sub.e, sub.map,"guide")
+	local placed = sub.placed
+	if sub.e and (not placed or (placed.areas and placed.areas[1] and not placed.areas[1].shape) or (placed.moved and placed.drawn == nil)) then
+		placed = Store.geometryOf(sub.e, sub.map, "guide") or placed
+	end
 	local places
 	if sub.cell then
 		places = { { kind = "ground", x = sub.x, y = sub.y, r = 0, cell = sub.cell } }

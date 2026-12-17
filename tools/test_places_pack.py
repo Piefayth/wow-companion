@@ -654,7 +654,8 @@ for _,id in ipairs({6466,2215,2230,3347,10377}) do
     S.runAllJobs()
     local a=PROVIDED.itemSource.npc(id).spawns[1]
     assert(a and a.locationKind=="area" and a.precision=="search",id)
-    assert(C.Grid.InShape(ground.sure or ground.weak,a.x*10,a.y*10))
+    local geom=S.places[id..":"..map]
+    assert(geom and C.Grid.InShape(geom.sure or geom.weak,a.x*10,a.y*10))
 end
 for _,id in ipairs({16093,10717,3407,5606}) do
     entries[id..":1454"]=ENTRY("222,333",55,83)

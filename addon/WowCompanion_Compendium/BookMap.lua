@@ -832,14 +832,18 @@ local function boxOf(sub, pmap, px, py)
 	end
 	if pmap == map and px then take(px, py, 10) end
 	local function shaped(p)
-		local b = G.ShapeBox(p.shape)
-		take(b[1], b[2], 0)
-		take(b[3], b[4], 0)
+		if p.shape then
+			local b = G.ShapeBox(p.shape)
+			take(b[1], b[2], 0)
+			take(b[3], b[4], 0)
+		elseif p.x and p.y then
+			take(p.x, p.y, 10)
+		end
 	end
 	if placed then
 		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
 		for _, p in ipairs(B.Apart(placed)) do shaped(p) end
-		if placed.weak then shaped({ shape = placed.weak }) end
+		if placed.weak then shaped(placed.weak.rows and { shape = placed.weak } or placed.weak) end
 	end
 	if not x0 then return nil end
 	return { x0, y0, x1, y1 }

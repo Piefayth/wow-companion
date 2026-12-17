@@ -997,11 +997,15 @@ function B.Apart(placed, pace)
 	local G = HarvestChecklist.Grid
 	local out = {}
 	for _, a in ipairs(areas) do
-		local reaches = false
-		for _, s in ipairs(spots) do
-			if G.ShapeNear(a.shape, s.x, s.y) <= (s.r or 0) then reaches = true break end
+		if a.shape then
+			local reaches = false
+			for _, s in ipairs(spots) do
+				if G.ShapeNear(a.shape, s.x, s.y) <= (s.r or 0) then reaches = true break end
+			end
+			if not reaches then out[#out + 1] = a end
+		else
+			out[#out + 1] = a
 		end
-		if not reaches then out[#out + 1] = a end
 		if pace then pace() end
 	end
 	placed.areasApart = out
@@ -1051,8 +1055,10 @@ function B.Place(placed, x, y)
 				local a
 				if k == "spot" then
 					a = math.max(0, math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2) - (p.r or 0))
-				else
+				elseif p.shape then
 					a = G.ShapeNear(p.shape, x, y)
+				else
+					a = math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2)
 				end
 				if not near or a < near or (a == near and RANK[k] < RANK[kind]) then kind, near, best = k, a, p end
 			elseif not kind or RANK[k] < RANK[kind] then
@@ -1066,10 +1072,10 @@ function B.Place(placed, x, y)
 		return kind, near
 	end
 	local moves = placed.sure or placed.weak
-	take(moves and { { shape = moves } }, "roams") -- where it moves: Sure, else Weakly, once made
+	take(moves and { moves.rows and { shape = moves } or moves }, "roams") -- where it moves: Sure, else Weakly, once made
 	if not kind and placed.moved then kind = "roams" end -- it moves, its tiers not made: no distance
 	take(B.Apart(placed), "area")
-	if kind == "area" and x then far = G.ShapeFar(best.shape, x, y) end
+	if kind == "area" and x then far = best.shape and G.ShapeFar(best.shape, x, y) or near end
 	placed.placeAt = { x = x, y = y, kind = kind, near = near, far = far }
 	if kind == "area" then return kind, near, far end
 	return kind, near
@@ -1089,7 +1095,7 @@ end
 -- chain no one spot holds is several objects, each spot taken in turn: from the point with the most
 -- others still unplaced within two reaches (ties to the west, then the north: never the points' order),
 -- joined by its unplaced neighbours nearest first while their circle stays within reach. Every point is
--- within reach of its spot. Keep the window radius and contributing points for contact ownership. pace, when given, called after each
+-- within reach of its spot. Keep the window radius and support count. pace, when given, called after each
 -- group and each circle asked.
 function B.ObjectSpots(points, reach, pace)
 	local G = HarvestChecklist.Grid
@@ -1122,7 +1128,7 @@ function B.ObjectSpots(points, reach, pace)
 			end
 			local x, y, r = circle(group)
 			if r <= reach then
-				spots[#spots + 1] = { x=x, y=y, r=reach, windows=group }
+				spots[#spots + 1] = { x=x, y=y, r=reach, support=#group }
 			else
 				local near = {}
 				for _, g in ipairs(group) do
@@ -1167,7 +1173,7 @@ function B.ObjectSpots(points, reach, pace)
 					for _, g in ipairs(cluster) do left[g] = nil end
 					count = count - #cluster
 					x, y = circle(cluster)
-					spots[#spots + 1] = { x=x, y=y, r=reach, windows=cluster }
+					spots[#spots + 1] = { x=x, y=y, r=reach, support=#cluster }
 				end
 			end
 		end
