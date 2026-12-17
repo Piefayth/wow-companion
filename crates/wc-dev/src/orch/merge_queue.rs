@@ -245,22 +245,6 @@ fn land_batch(
         if push {
             pool::git(repo_root, &["push", "origin", base_branch])?;
         }
-        // Keep shared impact coverage recordings warm whenever a merge touches a shared observer
-        // or addon TOC input so future `verify --changed` runs stay narrow.
-        let invalidates_cov = touched.lines().any(|l| {
-            l == "tools/guard.py"
-                || l == "crates/wc-dev/examples/line_hook.rs"
-                || (l.starts_with("addon/") && l.ends_with(".toc"))
-        });
-        if invalidates_cov {
-            let _ = Command::new(wc_dev_exe)
-                .args(["coverage", "record", "--jobs", "4"])
-                .current_dir(repo_root)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
 
         let merged_ts = now_unix();
         for t in &merged_into_worktree {
@@ -294,6 +278,20 @@ fn land_batch(
             if br != base_branch {
                 let _ = pool::git_ok(repo_root, &["branch", "-d", &br]);
             }
+        }
+        // Incrementally refresh any base coverage recordings invalidated by this merge (fresh
+        // suites are skipped in milliseconds), keeping subsequent `verify --changed` runs narrow.
+        let non_orch_changed = touched
+            .lines()
+            .any(|l| !l.trim().is_empty() && !l.starts_with("crates/wc-dev/src/orch"));
+        if non_orch_changed {
+            let _ = Command::new(wc_dev_exe)
+                .args(["coverage", "record", "--jobs", "4"])
+                .current_dir(repo_root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
         return Ok(());
     }

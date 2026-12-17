@@ -209,6 +209,13 @@ pub fn run_task(
             return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
         };
         slot_activity(store, slot_name, "Running wc-dev lint + verify --changed")?;
+        if pool::sync_with_base(&slot_dir, &policy.base_branch).unwrap_or(false) {
+            let _ = store.append_feed(
+                task_id,
+                "info",
+                format!("Synced branch with latest {} before VERIFY", policy.base_branch),
+            );
+        }
         let t_ver = Instant::now();
         let verify_res = verify_slot(
             store,
