@@ -81,10 +81,10 @@ UI_SOURCE_MISSING = ("Blizzard's UI source is not cloned: git clone --depth 1 -b
 
 def companion():
     """The executable WOW_COMPANION_EXE names (verify and plant name their test build), else the
-    player's: the main checkout's player build (`wc-dev player`, target/player), or a release's."""
+    player's: the main checkout's player build (`wc-dev companion`, target/companion), or a release's."""
     exe = os.environ.get("WOW_COMPANION_EXE")
     if not exe:
-        folder = os.path.join(CHECKOUT, "target", "player") if os.path.exists(os.path.join(_ROOT, ".git")) else _ROOT
+        folder = os.path.join(CHECKOUT, "target", "companion") if os.path.exists(os.path.join(_ROOT, ".git")) else _ROOT
         exe = os.path.join(folder, "wow-companion.exe")
     if not os.path.isfile(exe):
         sys.exit(f"Missing companion at {exe}. Set WOW_COMPANION_EXE to the executable to run.")

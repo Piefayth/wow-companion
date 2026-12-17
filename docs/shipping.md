@@ -2250,7 +2250,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (263)
+## Source (259)
 
 - Cargo.lock
 - Cargo.toml
@@ -2294,8 +2294,6 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/clock.rs
 - crates/wc-dev/src/contain.rs
 - crates/wc-dev/src/coverage.rs
-- crates/wc-dev/src/coverage.rs
-- crates/wc-dev/src/coverage.rs
 - crates/wc-dev/src/coverage/bytecode.rs
 - crates/wc-dev/src/coverage/diff.rs
 - crates/wc-dev/src/coverage/observe.rs
@@ -2321,8 +2319,6 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/suites.rs
 - crates/wc-dev/src/ui.rs
 - crates/wc-dev/src/verify.rs
-- crates/wc-dev/src/verify/inputs.rs
-- crates/wc-dev/src/verify/inputs.rs
 - crates/wc-dev/src/verify/inputs.rs
 - crates/wc-dev/src/verify/tests.rs
 - crates/wc-dev/tests/cli.rs

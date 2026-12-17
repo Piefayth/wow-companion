@@ -39,7 +39,7 @@
 //! dep-info never lists), no patched path is under what its profile's build scripts watch
 //! (`rerun-if-changed`), and every variable its profile's crates read at compile time
 //! (`env!`/`option_env!`, rustc's `env-dep`) has the value it has here. The root workspace's
-//! player profile (contain.rs) is never reused: it is the player's companion, built for this PC's
+//! companion profile (contain.rs) is never reused: it is the player's companion, built for this PC's
 //! speech backend. A reused artifact's folder's DLLs come with it, as the
 //! loader finds them there. The test takes reused artifacts through the variables in
 //! `suites::prebuilt()`; everything else the test builds, it builds in the overlay.
@@ -730,7 +730,7 @@ fn artifacts(root: &Path, patched: &BTreeSet<String>) -> Result<(BTreeSet<String
         let members: Vec<PathBuf> = packages.iter().filter(|p| p.starts_with(workspace)).cloned().collect();
         for profile in fs::read_dir(workspace.join("target"))? {
             let profile = profile?.path();
-            if workspace == root && profile.file_name().is_some_and(|n| n == contain::PLAYER_PROFILE) {
+            if workspace == root && profile.file_name().is_some_and(|n| n == contain::COMPANION_PROFILE) {
                 continue;
             }
             let mut infos = Vec::new();

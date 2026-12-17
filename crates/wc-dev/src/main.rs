@@ -121,8 +121,8 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Build the player's companion, target/player/wow-companion.exe, for this PC's speech backend (settings' engine). Takes Cargo build options other than features and profiles.
-    Player {
+    /// Build the player's companion, target/companion/wow-companion.exe, for this PC's speech backend (settings' engine). Takes Cargo build options other than features and profiles.
+    Companion {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -310,7 +310,7 @@ fn run() -> Result<bool> {
             stats
         }
         Command::Cargo { args } => contain::run(&mut contain::cargo(&args)?, contain::DEFAULT_TIMEOUT)?,
-        Command::Player { args } => contain::run(&mut contain::player(&args)?, contain::DEFAULT_TIMEOUT)?,
+        Command::Companion { args } => contain::run(&mut contain::companion(&args)?, contain::DEFAULT_TIMEOUT)?,
         Command::Verify(options) => return verify::run(options),
         Command::Plant(plant) => return plant::run(plant),
         Command::AddonScan(s) => return scan::run(s),

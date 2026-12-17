@@ -103,7 +103,7 @@ pub const WOWSIM: Prebuilt = Prebuilt {
     path: "crates/wowsim-core/target/release/wowsim.exe",
 };
 /// The companion a test runs: the checkout's development build (verify's BINARY), never the
-/// player's (`contain::PLAYER_PROFILE`).
+/// player's (`contain::COMPANION_PROFILE`).
 pub const COMPANION: Prebuilt = Prebuilt {
     var: "WOW_COMPANION_EXE",
     path: "target/debug/wow-companion.exe",
