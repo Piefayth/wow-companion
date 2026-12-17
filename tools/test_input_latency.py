@@ -424,6 +424,22 @@ def test_explicit_base():
         assert int(new) - int(old) == 2 * (after - before), line
 
 
+def test_saved_problems_are_the_past(addon):
+    """A save's Problems list (kept through reloads) is not this session's: a run on the player's saves
+    once reported three of 2026-12-13/14 as its own errors."""
+    with tempfile.TemporaryDirectory() as tmp:
+        save = Path(tmp) / "WowCompanion.lua"
+        save.write_text('WowCompanionDB = { problems = { { at = 1, text = "a problem of an earlier session" } } }\n',
+                        encoding="utf-8")
+        sim = il.Sim(addon, saves=[save])
+        try:
+            assert sim.s.wc_problems == [], sim.s.wc_problems
+            sim.s.script('WC.Problem("a problem of this session")')
+            assert sim.s.wc_problems == ["a problem of this session"], sim.s.wc_problems
+        finally:
+            sim.close()
+
+
 def test_extra_archive_build_check(addon):
     from unittest.mock import patch
     import game
@@ -677,6 +693,7 @@ if __name__ == "__main__":
         test_full_bag_sell_and_broad_home_search()
         test_fixed_intervals()
         test_screen_review()
+        test_saved_problems_are_the_past(addon)
         test_extra_archive_build_check(addon)
         test_phase_clocks_and_random_stream(addon)
         test_checkout_paths(addon)

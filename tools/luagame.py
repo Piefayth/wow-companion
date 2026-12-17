@@ -398,14 +398,21 @@ SAVE_LITERAL = function(v) local out = {} literal(v, out) return table.concat(ou
 """
 
 
-# The game's debugstack(start, top, bottom), as it prints a stack (measured 2026-12-06 from agent code:
+# The game's debugstack([thread,] start, top, bottom) (a thread's stack from its level 0), as it prints a stack (measured 2026-12-06 from agent code:
 # "[=code]:6: in function 'inner'", "[C]: in function 'pcall'", "[tail call]: ?"): a line a level from
 # the caller's `start`, a chunk by its name, the first `top` and last `bottom` lines.
 DEBUGSTACK = r"""
-function debugstack(start, top, bottom)
-	local lines, level = {}, (start or 1) + 1
+function debugstack(co, start, top, bottom)
+	local level
+	if type(co) == "thread" then
+		level = start or 0
+	else
+		co, start, top, bottom, level = nil, co, start, top, (co or 1) + 1
+	end
+	local lines = {}
 	while true do
-		local info = debug.getinfo(level, "Sl")
+		local info
+		if co then info = debug.getinfo(co, level, "Sl") else info = debug.getinfo(level, "Sl") end
 		if not info then break end
 		if info.what == "C" then lines[#lines + 1] = "[C]: ?"
 		elseif info.what == "tail" then lines[#lines + 1] = "[tail call]: ?"

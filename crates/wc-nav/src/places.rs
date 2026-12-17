@@ -202,7 +202,7 @@ pub fn lua_runtime() -> Result<Lua> {
 pub fn walker(checkout: &Path, addon_root: Option<&Path>) -> Result<Lua> {
     let lua = lua_runtime()?;
     // (no runner: no slice of Background's, each caller its own deadline)
-    lua.load("WC = {} function WC.Slice() end function WC.Saved(_, g) _G[g] = _G[g] or {} end").exec()?;
+    lua.load("WC = {} function WC.Slice() end function WC.Saved(_, g) _G[g] = _G[g] or {} end function WC.Stacked(_, e) return e end").exec()?;
     let tdir = checkout.join("addon").join("WowCompanion_Travel");
     for name in ["TravelData", "Travel", "Walk"] {
         let p = tdir.join(format!("{name}.lua"));
