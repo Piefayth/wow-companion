@@ -1,5 +1,5 @@
-//! Plan from the complete suite inventory. Prepare shared inputs once, run independent
-//! checks in parallel, then give each Cargo invocation the machine alone.
+//! Prepare shared inputs once, run independent checks in parallel, then run Cargo suites
+//! in sequence. All steps share the machine-wide Cargo jobserver.
 mod inputs;
 pub(crate) mod suites;
 #[cfg(test)]
@@ -51,8 +51,7 @@ const TRAVEL: &str = "data/eglink_pack.py combined";
 const BINARY: &str = "cargo build --locked --bin wow-companion --no-default-features";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test --no-default-features --workspace --locked --quiet";
-// Building the integration tests also builds the release CLI. Charge each ported
-// suite for its own CPU time, excluding compilation.
+// Building the integration tests also builds the release CLI.
 macro_rules! dev_test {
     ($args:literal) => {
         concat!(
@@ -304,7 +303,7 @@ fn cached(path: &Path) -> Option<Pass> {
         .filter(|pass| pass.stats.exit_code == Some(0))
 }
 
-fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result<Command> {
+fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Command {
     if let Some(args) = name.strip_prefix("cargo ") {
         return contain::cargo_with_env(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), env);
     }
@@ -332,7 +331,7 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result
         cmd
     };
     cmd.env_clear().envs(env);
-    Ok(cmd)
+    cmd
 }
 
 pub(crate) fn passed(stats: &Stats) -> bool {
@@ -362,12 +361,12 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     if cache {
         fs::create_dir(&records)?
     }
-    let mut cmd = command(name, python, cache, env)?;
+    let mut cmd = command(name, python, cache, env);
     if cache {
         cmd.env("WC_INPUTS", std::path::absolute(&records)?);
     }
     cmd.stdout(output.try_clone()?).stderr(output);
-    let stats = contain::run(&mut cmd, Some(TIMEOUT))?;
+    let stats = contain::run(&mut cmd, TIMEOUT)?;
     let ok = passed(&stats);
     let state = if ok { "ok" } else { "FAIL" };
     println!(
@@ -426,7 +425,7 @@ pub fn run(opts: Options) -> Result<bool> {
         .filter(|(_, file)| player.join("addons/WowCompanion_Preferences").join(file).is_file())
         .map(|(id, _)| id.to_string())
         .collect();
-    let env = inputs::environment();
+    let env = inputs::environment()?;
     let mut areas = opts.areas.clone();
     let mut dependents = Vec::new();
     let mut reason = "requested".to_owned();

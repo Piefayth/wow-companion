@@ -74,9 +74,9 @@ pub fn execute(action: Action) -> Result<bool> {
             .split_whitespace()
             .map(String::from)
             .collect::<Vec<_>>(),
-    )?;
+    );
     ensure!(
-        contain::run(&mut build, None)?.exit_code == Some(0),
+        contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
         "line hook build failed"
     );
     let hook = std::path::absolute("crates/wc-dev/target/release/examples/line_hook.dll")?;
@@ -91,7 +91,7 @@ pub fn execute(action: Action) -> Result<bool> {
         ])
         .arg(root.join("forced.json"));
     ensure!(
-        contain::run(&mut fixtures, None)?.exit_code == Some(0),
+        contain::run(&mut fixtures, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
         "forced yield fixture failed"
     );
     let size = bytecode::prepare(&root, &player)?;
@@ -112,7 +112,7 @@ pub fn execute(action: Action) -> Result<bool> {
         if id == "load_all.py" {
             cmd.args(["--repo", "--open"]);
         }
-        let stats = contain::run(&mut cmd, Some(900))?;
+        let stats = contain::run(&mut cmd, contain::DEFAULT_TIMEOUT)?;
         fs::write(dir.join("stats.json"), serde_json::to_vec(&stats)?)?;
         let ok = stats.exit_code == Some(0);
         passed &= ok;

@@ -1,6 +1,10 @@
 //! Start suspended, assign the whole tree before user code runs, then measure that job alone.
-use crate::job::{self, check};
-use anyhow::{Context, Result, bail, ensure};
+//! Every launched process tree inherits CARGO_MAKEFLAGS pointing to the shared Global\ jobserver semaphore.
+use crate::{
+    job::{self, check},
+    queue,
+};
+use anyhow::{Context, Result, ensure};
 use std::{
     collections::BTreeMap,
     ffi::{OsString, c_void},
@@ -57,11 +61,16 @@ pub struct Run {
     mem_gb: usize,
     #[arg(long, value_parser = gib)]
     total_gb: Option<usize>,
-    #[arg(long, value_name = "SECONDS")]
-    timeout: Option<u32>,
+    #[arg(
+        long,
+        default_value_t = DEFAULT_TIMEOUT,
+        value_parser = clap::value_parser!(u32).range(1..),
+        value_name = "SECONDS"
+    )]
+    timeout: u32,
     #[arg(long, value_name = "DIR")]
     cwd: Option<PathBuf>,
-    #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    #[arg(required = true, trailing_var_arg = true)]
     program: Vec<String>,
 }
 
@@ -85,47 +94,59 @@ impl Run {
         Ok(())
     }
 
-    pub fn set_default_timeout(&mut self, seconds: u32) {
-        self.timeout.get_or_insert(seconds);
+    #[cfg(test)]
+    pub(crate) fn timeout(&self) -> u32 {
+        self.timeout
     }
 
-    pub fn execute(self) -> Result<Stats> {
-        self.execute_with_env(&[])
-    }
-
-    pub fn execute_with_env(self, extra_env: &[(&str, &str)]) -> Result<Stats> {
-        self.validate()?;
-        let mut command = if std::path::Path::new(&self.program[0])
-            .file_stem()
-            .is_some_and(|s| s.eq_ignore_ascii_case("cargo"))
-        {
-            cargo_program(&self.program[0], &self.program[1..])?
-        } else {
-            let mut cmd = Command::new(&self.program[0]);
-            cmd.args(&self.program[1..]);
-            cmd
-        };
+    fn build_command(&self) -> Command {
+        let mut command = Command::new(&self.program[0]);
+        command.args(&self.program[1..]);
         if let Some(dir) = &self.cwd {
             command.current_dir(dir);
         }
-        for &(k, v) in extra_env {
-            command.env(k, v);
-        }
+        command
+    }
+
+    pub fn execute(self) -> Result<Stats> {
+        self.validate()?;
+        let mut command = self.build_command();
+        measure(&mut command, self.mem_gb, self.total_gb, self.timeout)
+    }
+
+    pub fn execute_queued(self) -> Result<Stats> {
+        self.validate()?;
+        let mut command = self.build_command();
+        let slot = queue::enter_queue()?;
+        command.env(queue::QUEUE_HELD_ENV, slot.namespace());
         measure(&mut command, self.mem_gb, self.total_gb, self.timeout)
     }
 }
 
-pub fn cargo(args: &[String]) -> Result<Command> {
-    let mut cmd = cargo_program("cargo", args)?;
-    apply_compile_cache(&mut cmd, |k| std::env::var_os(k));
-    Ok(cmd)
+fn cmd_env(cmd: &Command, key: &str) -> Option<OsString> {
+    if let Some((_, value)) = cmd.get_envs().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
+        return value.map(OsString::from);
+    }
+    std::env::var_os(key)
 }
 
-pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Result<Command> {
-    let mut cmd = cargo_program("cargo", args)?;
+pub(crate) fn timeout_millis(timeout: u32) -> u32 {
+    timeout.saturating_mul(1000).min(u32::MAX - 1)
+}
+
+pub fn cargo(args: &[String]) -> Command {
+    let mut cmd = Command::new("cargo");
+    cmd.args(args);
+    apply_compile_cache(&mut cmd, |k| std::env::var_os(k));
+    cmd
+}
+
+pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Command {
+    let mut cmd = Command::new("cargo");
+    cmd.args(args);
     cmd.env_clear().envs(env);
     apply_compile_cache(&mut cmd, |k| env.get(k).map(OsString::from));
-    Ok(cmd)
+    cmd
 }
 
 fn default_cache_candidates() -> Vec<PathBuf> {
@@ -239,93 +260,14 @@ fn git_common_checkout(start: &Path) -> Option<PathBuf> {
     Some(std::path::absolute(git).ok()?.parent()?.to_path_buf())
 }
 
-const CARGO_JOBS: &str = "2";
-const CARGO_BUILD_SUBCOMMANDS: &[&str] = &[
-    "build", "b", "test", "t", "check", "c", "clippy", "bench", "run", "r", "rustc", "doc", "d", "rustdoc",
-    "install", "fix", "package", "publish",
-];
-
-/// Locate the Cargo subcommand using Cargo's top-level CLI grammar (`cargo --help`:
-/// optional `+toolchain`, `--color`/`--config`/`--explain`, `-C`/`-Z`, and `-Zscript`).
-/// Returns `Ok(Some(insert_at))` to insert `-j 2` immediately after a known build subcommand,
-/// `Ok(None)` when no subcommand is present (e.g. `--version`, `--help`, `--list`, `--explain`),
-/// or `Err` on unknown subcommands, aliases, `-Zscript`, or top-level `--` (fail closed).
-fn cargo_jobs_insertion(args: &[String]) -> Result<Option<usize>> {
-    let mut i = usize::from(args.first().is_some_and(|a| a.starts_with('+')));
-    let sub_idx = loop {
-        let Some(arg) = args.get(i) else {
-            return Ok(None);
-        };
-        if arg == "--" {
-            bail!(
-                "refusing `--` before a Cargo subcommand (known subcommands: {})",
-                CARGO_BUILD_SUBCOMMANDS.join(", ")
-            );
-        }
-        if let Some(long) = arg.strip_prefix("--") {
-            if !long.contains('=') && matches!(long, "color" | "config" | "explain") {
-                i += 2;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        if let Some(shorts) = arg.strip_prefix('-').filter(|s| !s.is_empty()) {
-            let mut consumed_next = false;
-            for (off, ch) in shorts.char_indices() {
-                if matches!(ch, 'C' | 'Z') {
-                    let rest = &shorts[off + ch.len_utf8()..];
-                    let val = if rest.is_empty() {
-                        consumed_next = true;
-                        args.get(i + 1).map(String::as_str)
-                    } else {
-                        Some(rest.strip_prefix('=').unwrap_or(rest))
-                    };
-                    if ch == 'Z' && val == Some("script") {
-                        bail!(
-                            "refusing Cargo `-Zscript` (compiles without a subcommand for -j {CARGO_JOBS}; known subcommands: {})",
-                            CARGO_BUILD_SUBCOMMANDS.join(", ")
-                        );
-                    }
-                    break;
-                }
-            }
-            i += 1 + usize::from(consumed_next);
-            continue;
-        }
-        break i;
-    };
-
-    let sub = args[sub_idx].as_str();
-    ensure!(
-        CARGO_BUILD_SUBCOMMANDS.contains(&sub),
-        "refusing unknown Cargo subcommand or alias `{sub}` (known subcommands: {})",
-        CARGO_BUILD_SUBCOMMANDS.join(", ")
-    );
-    Ok(Some(sub_idx + 1))
-}
-
-fn cargo_program(program: &str, args: &[String]) -> Result<Command> {
-    let mut command = Command::new(program);
-    match cargo_jobs_insertion(args)? {
-        Some(pos) => {
-            command.args(&args[..pos]);
-            command.args(["-j", CARGO_JOBS]);
-            command.args(&args[pos..]);
-        }
-        None => {
-            command.args(args);
-        }
-    }
-    Ok(command)
-}
-
-pub fn run(cmd: &mut Command, timeout: Option<u32>) -> Result<Stats> {
+pub fn run(cmd: &mut Command, timeout: u32) -> Result<Stats> {
     measure(cmd, job::EACH, Some(job::TOTAL), timeout)
 }
 
-fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: Option<u32>) -> Result<Stats> {
+fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: u32) -> Result<Stats> {
     const SUSPENDED: u32 = 4;
+    let _jobserver = queue::open_jobserver_with_env(|k| cmd_env(cmd, k))?;
+    cmd.env(queue::CARGO_MAKEFLAGS_ENV, _jobserver.makeflags());
     let start = Instant::now();
     let owned = job::create(each, total)?;
     let job = owned.as_raw_handle();
@@ -344,7 +286,7 @@ fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: Option
         }
         let status = NtResumeProcess(process);
         ensure!(status >= 0, "resume process: NTSTATUS {status:#x}");
-        let millis = timeout.map_or(u32::MAX, |s| s.saturating_mul(1000).min(u32::MAX - 1));
+        let millis = timeout_millis(timeout);
         let timed_out = match WaitForSingleObject(process, millis) {
             0 => false,
             258 => true,
@@ -390,98 +332,10 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn cargo_program_always_inserts_jobs_and_fails_closed() {
-        let argv = |input: &[&str]| -> Vec<String> {
-            let args: Vec<String> = input.iter().map(|s| (*s).into()).collect();
-            let cmd = cargo_program("cargo", &args).unwrap();
-            cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect()
-        };
-        let reject = |input: &[&str]| {
-            let args: Vec<String> = input.iter().map(|s| (*s).into()).collect();
-            let err = cargo_program("cargo", &args).unwrap_err().to_string();
-            assert!(err.contains("known subcommands:"), "{input:?}: {err}");
-            for sub in CARGO_BUILD_SUBCOMMANDS {
-                assert!(err.contains(sub), "{input:?}: missing {sub} in {err}");
-            }
-        };
-
-        // Always inserts `-j 2` immediately after a known build subcommand; any user `-j`/`--jobs`
-        // passes through so Cargo itself refuses the duplicate.
-        assert_eq!(
-            argv(&["check", "--config", "build.jobs=1"]),
-            vec!["check", "-j", "2", "--config", "build.jobs=1"]
-        );
-        assert_eq!(
-            argv(&["--config", "build.jobs=1", "check"]),
-            vec!["--config", "build.jobs=1", "check", "-j", "2"]
-        );
-        assert_eq!(
-            argv(&["check", "-j", "2"]),
-            vec!["check", "-j", "2", "-j", "2"]
-        );
-        assert_eq!(
-            argv(&["check", "-vj2"]),
-            vec!["check", "-j", "2", "-vj2"]
-        );
-        assert_eq!(
-            argv(&["--config", "build.jobs=1", "run", "--offline", "hello"]),
-            vec!["--config", "build.jobs=1", "run", "-j", "2", "--offline", "hello"]
-        );
-        assert_eq!(
-            argv(&["--config", "build.jobs=1", "run", "--offline", "--", "hello"]),
-            vec!["--config", "build.jobs=1", "run", "-j", "2", "--offline", "--", "hello"]
-        );
-        assert_eq!(
-            argv(&["run", "--offline", "--bin", "app", "hello", "-j", "8"]),
-            vec!["run", "-j", "2", "--offline", "--bin", "app", "hello", "-j", "8"]
-        );
-        // Top-level `+toolchain`, `-vC`, `--color`, `-Z` (non-script), and `--explain`.
-        assert_eq!(
-            argv(&[
-                "+nightly",
-                "-vC",
-                "crates/wc-dev",
-                "--color",
-                "never",
-                "-Z",
-                "unstable-options",
-                "test",
-                "--",
-                "--nocapture",
-            ]),
-            vec![
-                "+nightly",
-                "-vC",
-                "crates/wc-dev",
-                "--color",
-                "never",
-                "-Z",
-                "unstable-options",
-                "test",
-                "-j",
-                "2",
-                "--",
-                "--nocapture",
-            ]
-        );
-        assert_eq!(argv(&["--version"]), vec!["--version"]);
-        assert_eq!(argv(&["--explain", "build"]), vec!["--explain", "build"]);
-
-        // Fails closed on unknown subcommands, aliases, `-Zscript`, and top-level `--`.
-        for refused in [
-            &["bogus"][..],
-            &["bx"],
-            &["b8"],
-            &["--config", "build.jobs=8", "bx"],
-            &["metadata"],
-            &["-Zscript", "build"],
-            &["-Z", "script", "foo.rs"],
-            &["-Z=script", "foo.rs"],
-            &["+nightly", "-vZscript", "foo.rs"],
-            &["--", "build"],
-        ] {
-            reject(refused);
-        }
+    fn timeout_millis_never_returns_infinite() {
+        assert_eq!(timeout_millis(1), 1_000);
+        assert_eq!(timeout_millis(DEFAULT_TIMEOUT), DEFAULT_TIMEOUT * 1000);
+        assert_eq!(timeout_millis(u32::MAX), u32::MAX - 1);
     }
 
     #[test]
