@@ -36,8 +36,7 @@ with its sections; read the whole file, not its first lines.
 ## Tools: what answers which question
 
 Use the companion's MCP tools first. Each carries Forever corrections. Check the limits in its answer.
-- `take_screenshot` returns a PNG path to open with your image viewer; the file is removed
-  when your turn ends. Use it only for our
+- `take_screenshot` returns a PNG path to open with your image viewer. Use it only for our
   addon UI or when the player explicitly asks you to look. Looking never becomes acting.
   Use `crop:"window"` for the Companion frame. Retry when visible out of combat if needed.
   The default captures the full WoW client. Use it only when that scope is appropriate.
