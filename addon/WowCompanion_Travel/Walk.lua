@@ -3136,12 +3136,11 @@ function T.Steer(walk, at, x, y)
 		local c = CORNERS[1]
 		nx, ny = c and c[1] or fx, c and c[2] or fy
 	end
-	-- (Detour's dtPathCorridor::optimizePathVisibility, DetourPathCorridor.cpp: not within 0.01 of the corner; the ray
-	-- overshoots it by 0.01, to pathOptimizationRange at most; the shortcut taken when the ray crossed more than one
-	-- polygon and went more than 0.99 of its way)
+	-- (Detour's dtPathCorridor::optimizePathVisibility, DetourPathCorridor.cpp: not within 0.01 of the corner; the
+	-- shortcut taken when the ray crossed more than one polygon and went more than 0.99 of its way)
 	local dist = sqrt((nx - sx) ^ 2 + (ny - sy) ^ 2)
 	if dist >= 0.01 then
-		local s = RANGE / min(dist + 0.01, RANGE)
+		local s = RANGE / dist
 		clear(RAY)
 		local clearLine, t = T.Sight(C.inst, at, sx, sy, sx + (nx - sx) * s, sy + (ny - sy) * s, RAY)
 		if (clearLine or t > 0.99) and #RAY > 1 then
