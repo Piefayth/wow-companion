@@ -190,15 +190,6 @@ fn queue() -> MutexGuard<'static, Option<Queue>> {
     QUEUE.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// A test's view of the stream: its queue (made, with no worker, when there is
-/// none) and the panel revision conversation `conv` would publish next.
-#[cfg(test)]
-pub(crate) fn panel_due(conv: u8) -> u64 {
-    let mut q = queue();
-    let cell = &q.get_or_insert_with(Queue::default).cells[conv as usize];
-    cell.next_panel.as_ref().map_or(cell.panel.rev, |next| next.rev)
-}
-
 fn joined(session: u64) {
     if let Some(q) = queue().as_mut() {
         if q.session != Some(session) {
