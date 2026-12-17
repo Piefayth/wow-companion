@@ -106,7 +106,7 @@ The PC side:
 - `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
 - `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
 - `src/voice_events.rs`: the clip worker pairs releases and results in order and submits gathered speech
-- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/market_gear.rs` lists slot-matched auction gear beside equipped items. `src/mcp/python.rs` maps typed player requests to guarded scripts.
+- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/gear.rs` finds usable gear by what it is, beside equipped items, with prices and sources. `src/mcp/python.rs` maps typed player requests to guarded scripts.
 - `src/compendium.rs` reads the bundled records and searches their names in process
 - `src/items.rs` owns Forever item facts (DB2 tables, CASC WDC5, DBCache hotfixes, ItemProbe, Availability.lua, `wow-companion items`)
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it

@@ -59,7 +59,7 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
     let (mut child, mut request) = rpc(cmd);
     let list = request("tools/list", json!({}));
     let bytes = serde_json::to_vec(&list).unwrap().len();
-    assert!(bytes <= 41_051, "tools/list bytes: actual {bytes}, limit 41051, delta {:+}", bytes as isize - 41_051);
+    assert!(bytes <= 41_264, "tools/list bytes: actual {bytes}, limit 41264, delta {:+}", bytes as isize - 41_264);
     let tools = list["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 18);
     let shot = tools.iter().find(|t| t["name"] == "take_screenshot").unwrap();
@@ -73,7 +73,7 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         let name = tool["name"].as_str().unwrap();
         let expected = match name {
             "compendium_lookup" | "compendium_search" | "item_info" | "recipe_lookup" |
-            "creature_combat" | "market_query" | "market_gear" | "economy_plan" => [true, false, true, false],
+            "creature_combat" | "market_query" | "gear_find" | "economy_plan" => [true, false, true, false],
             "harvest_query" | "game_read" => [true, false, true, true],
             "panel_draft" | "chat_draft" | "journal_query" | "pickup_followups" => [false, true, false, false],
             "nav_tool" | "errand_tool" => [false, true, false, true],
@@ -143,14 +143,16 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         ("market_query",json!({"mode":"gone","item":"--hours"})),
         ("market_query",json!({"mode":"board","house":"../file"})),
         ("market_query",json!({"mode":"board","top":0})),
-        ("market_gear",json!({"house":"bogus"})),
-        ("market_gear",json!({"slots":[]})),
-        ("market_gear",json!({"slots":["bogus"]})),
-        ("market_gear",json!({"armor_type":"mithril"})),
-        ("market_gear",json!({"min_quality":7})),
-        ("market_gear",json!({"limit":0})),
-        ("market_gear",json!({"offset":-1})),
-        ("market_gear",json!({"unknown":1})),
+        ("gear_find",json!({})),
+        ("gear_find",json!({"types":["head"],"house":"bogus"})),
+        ("gear_find",json!({"types":[]})),
+        ("gear_find",json!({"types":["bogus"]})),
+        ("gear_find",json!({"types":["head"],"subtypes":["Mithril"]})),
+        ("gear_find",json!({"types":["head"],"min_quality":7})),
+        ("gear_find",json!({"types":["head"],"limit":0})),
+        ("gear_find",json!({"types":["head"],"offset":-1})),
+        ("gear_find",json!({"types":["head"],"sourced":"yes"})),
+        ("gear_find",json!({"types":["head"],"unknown":1})),
         // Live profession reads invoke the companion from a shell script.
         ("economy_plan",json!({"mode":"leveling_plan","skill":164,"target":200})),
         ("economy_plan",json!({"mode":"crafts","known":true})),
@@ -167,7 +169,8 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         ("nav_tool",json!({"action":"wat"}),"find, aim, pin, clear"),
         ("errand_tool",json!({"action":"add","text":"x","done":{"bought":{"item":1,"count":0}}}),"add.done.bought.count"),
         ("market_query",json!({"mode":"now"}),"board, dips, gaps, history, gone"),
-        ("market_gear",json!({"sort":"score"}),"ilvl or price"),
+        ("gear_find",json!({"types":["head"],"sort":"score"}),"ilvl, level, price, dps, armor or a stat"),
+        ("gear_find",json!({"types":["head"],"stats":["Charisma"]}),"stats: unknown"),
         ("economy_plan",json!({"mode":"farm","extra":0}),"level, zone, character, band, top, sort"),
     ] {
         let r = request("tools/call",json!({"name":name,"arguments":args}));
@@ -223,12 +226,15 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
     for folder in [&tables, &dbd, &local.join("combatlog"), &local.join("market")] {
         fs::create_dir_all(folder).unwrap();
     }
-    fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
+    fs::write(local.join("character.txt"),
+        "client 1.2.3 build 456\n== character ==\nname: Fixture\nlevel: 60\nclass: Druid (11)\nfaction: Horde\n").unwrap();
     for name in ["Item", "ItemSparse"] { fs::write(dbd.join(format!("{name}.dbd")), "").unwrap(); }
-    for name in ["Item","ItemXItemEffect","ItemEffect","SpellCategories","SpellCategory","SpellCooldowns","SpellReagents"] {
+    for name in ["ItemXItemEffect","ItemEffect","SpellCategories","SpellCategory","SpellCooldowns","SpellReagents"] {
         fs::write(tables.join(format!("{name}.csv")), "ID\n").unwrap();
     }
-    fs::write(tables.join("ItemSparse.csv"), "ID,Display_lang\n11815,Hand of Justice\n6948,Hearthstone\n").unwrap();
+    fs::write(tables.join("ItemSparse.csv"),
+        "ID,Display_lang,InventoryType,RequiredLevel,ItemLevel,OverallQualityID\n11815,Hand of Justice,12,53,58,3\n6948,Hearthstone,0,0,1,1\n").unwrap();
+    fs::write(tables.join("Item.csv"), "ID,ClassID,SubclassID\n11815,4,0\n6948,15,0\n").unwrap();
     fs::write(tables.join("SpellName.csv"), "ID,Name_lang\n123,Test Craft\n").unwrap();
     fs::write(tables.join("SkillLineAbility.csv"),
         "SkillLine,Spell,TrivialSkillLineRankLow,TrivialSkillLineRankHigh,AcquireMethod\n164,123,25,50,1\n").unwrap();
@@ -259,6 +265,7 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
         ("harvest_query",json!({"action":"quest","query":"Seal of Ascension"}),"Quest 4742"),
         ("creature_combat",json!({"query":"Test Critter"}),"3 kills seen"),
         ("market_query",json!({"mode":"board","house":"hORDE","items":[11815],"top":1}),"Hand of Justice"),
+        ("gear_find",json!({"types":["trinket"],"on_house":true}),"AH 5s (1 up) | census: shipped-unasked"),
         ("economy_plan",json!({"mode":"crafts","house":"hOrDe","skill":164,"rank":"1-50"}),"123 Test Craft"),
         ("journal_query",json!({"action":"show","of":"mcp_test_empty"}),"Beliefs:"),
     ] {

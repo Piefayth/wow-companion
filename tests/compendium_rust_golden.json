@@ -51,6 +51,13 @@
         "forever_crowd": {
           "npcDrops": [
             {
+              "counts": [
+                {
+                  "drops": 3,
+                  "key": "npc:9033|group",
+                  "windows": 5
+                }
+              ],
               "id": 9033,
               "kind": "npc",
               "name": "General Angerforge",
@@ -168,24 +175,62 @@
         "forever_crowd": {
           "npcDrops": [
             {
+              "counts": [
+                {
+                  "drops": 19,
+                  "key": "npc:3119|quest",
+                  "windows": 30
+                },
+                {
+                  "drops": 2,
+                  "key": "npc:3119|quest|group",
+                  "windows": 3
+                }
+              ],
               "id": 3119,
               "kind": "npc",
               "name": "Kolkar Drudge",
               "name_tier": "forever_crowd"
             },
             {
+              "counts": [
+                {
+                  "drops": 9,
+                  "key": "npc:3120|quest",
+                  "windows": 18
+                },
+                {
+                  "drops": 2,
+                  "key": "npc:3120|quest|group",
+                  "windows": 2
+                }
+              ],
               "id": 3120,
               "kind": "npc",
               "name": "Kolkar Outrunner",
               "name_tier": "forever_crowd"
             },
             {
+              "counts": [
+                {
+                  "drops": 16,
+                  "key": "npc:3128|quest",
+                  "windows": 95
+                }
+              ],
               "id": 3128,
               "kind": "npc",
               "name": "Kul Tiras Sailor",
               "name_tier": "forever_crowd"
             },
             {
+              "counts": [
+                {
+                  "drops": 8,
+                  "key": "npc:3129|quest",
+                  "windows": 60
+                }
+              ],
               "id": 3129,
               "kind": "npc",
               "name": "Kul Tiras Marine",
@@ -202,6 +247,40 @@
       "5966": {
         "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
         "forever_client": {
+          "crafts": [
+            {
+              "line": 165,
+              "name": "Guardian Gloves",
+              "skill": 165,
+              "spell": 7156,
+              "trainers": [
+                {
+                  "id": 3007,
+                  "kind": "npc",
+                  "name": "Una",
+                  "name_tier": "forever_crowd"
+                },
+                {
+                  "id": 4212,
+                  "kind": "npc",
+                  "name": "Telonis",
+                  "name_tier": "forever_crowd"
+                },
+                {
+                  "id": 11097,
+                  "kind": "npc",
+                  "name": "Drakk Stonehand",
+                  "name_tier": "baseline_unverified"
+                },
+                {
+                  "id": 11098,
+                  "kind": "npc",
+                  "name": "Hahrana Ironhide",
+                  "name_tier": "forever_crowd"
+                }
+              ]
+            }
+          ],
           "icon": 132939,
           "quality": 2,
           "requiredLevel": 33

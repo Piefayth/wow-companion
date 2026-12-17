@@ -184,9 +184,14 @@ fn bonus_stat_label(stat_id: i64) -> String {
     BONUS_STATS.iter().find(|&&(id, _)| id == stat_id).map_or_else(|| format!("Stat {stat_id}"), |&(_, label)| label.to_owned())
 }
 
+/// Every stat label the reader gives.
+pub(crate) fn stat_labels() -> impl Iterator<Item = &'static str> {
+    BONUS_STATS.iter().map(|&(_, label)| label)
+}
+
 /// The stat label `name` names, ignoring case.
 pub(crate) fn stat_label(name: &str) -> Option<&'static str> {
-    BONUS_STATS.iter().map(|&(_, label)| label).find(|label| label.eq_ignore_ascii_case(name.trim()))
+    stat_labels().find(|label| label.eq_ignore_ascii_case(name.trim()))
 }
 
 fn is_resistance_stat(stat_id: i64) -> bool {

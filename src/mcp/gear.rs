@@ -278,31 +278,30 @@ struct Query {
 }
 
 pub(super) fn definition() -> (&'static str, Value) {
-    let names = |list: Vec<&str>| json!({"type":"array","minItems":1,"items":{"type":"string","enum":list}});
-    let subtype_names: Vec<_> = subtypes().map(|(name, _)| name).collect();
+    let names = |about: &str| json!({"type":"array","minItems":1,"items":{"type":"string"},"description":about});
     let int = |minimum: u64| json!({"type":"integer","minimum":minimum});
     (
-        "Find equippable items the character can use by what they are, grouped by the slot they fill beside the equipped item: stats, owned, lowest buyout in the newest scan and Compendium sources by tier. Facts only.",
+        "Usable gear by what it is, per slot beside the worn item: stats, owned, lowest buyout, Compendium sources by tier. Facts only.",
         json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["types"],
             "properties": {
-                "types": names(TYPES.iter().map(|(name, _)| *name).collect()),
-                "subtypes": names(subtype_names),
-                "stats": {"type":"array","minItems":1,"items":{"type":"string"},"description":"Items with any of these, e.g. Healing Power, Spell Power, Intellect"},
+                "types": {"type":"array","minItems":1,"items":{"enum":TYPES.iter().map(|(name, _)| *name).collect::<Vec<_>>()}},
+                "subtypes": names("e.g. Leather, Dagger, 1H Mace"),
+                "stats": names("Any of, e.g. Healing Power, Spell Power"),
                 "min_level": int(0),
-                "max_level": {"type":"integer","minimum":0,"description":"Required level bounds; max defaults to the character's level"},
+                "max_level": {"type":"integer","minimum":0,"description":"Required level; default the character's"},
                 "min_ilvl": int(1),
-                "min_quality": {"type":"integer","minimum":0,"maximum":6,"description":"Enum.ItemQuality: 2 Uncommon, 3 Rare, 4 Epic"},
-                "on_house": {"type":"boolean","description":"Only items listed in the newest scan"},
-                "max_buyout": {"type":"integer","minimum":1,"description":"Copper; only listed items"},
-                "sourced": {"type":"boolean","description":"Only items with a Compendium source, availability evidence or a listing"},
+                "min_quality": {"type":"integer","minimum":0,"maximum":6,"description":"3 Rare, 4 Epic"},
+                "on_house": {"type":"boolean","description":"Listed in the newest scan"},
+                "max_buyout": {"type":"integer","minimum":1,"description":"Copper, listed only"},
+                "sourced": {"type":"boolean","description":"Has a source, evidence or listing"},
                 "house": {"type":"string","description":super::HOUSE},
-                "sort": {"type":"string","description":"ilvl (default), level, price, dps, armor or a stat; highest first, price lowest"},
-                "limit": {"type":"integer","minimum":1,"maximum":MAX_LIMIT,"default":DEFAULT_LIMIT},
+                "sort": {"type":"string","description":"ilvl, level, price, dps, armor or a stat"},
+                "limit": {"type":"integer","minimum":1,"maximum":MAX_LIMIT},
                 "offset": int(0),
-                "conversation": {"type":"string","minLength":1,"description":"Whose character export (default this conversation's)"}
+                "conversation": {"type":"string","minLength":1,"description":"Whose export"}
             }
         }),
     )
@@ -316,11 +315,13 @@ fn number(args: &mut Map<String, Value>, key: &str, minimum: u64, maximum: u64) 
     }
 }
 
-fn named<T>(args: &mut Map<String, Value>, key: &str, find: impl Fn(&str) -> Option<T>) -> io::Result<Vec<T>> {
+/// `valid` names every accepted value for the refusal.
+fn named<T>(args: &mut Map<String, Value>, key: &str, find: impl Fn(&str) -> Option<T>, valid: impl Iterator<Item = &'static str>) -> io::Result<Vec<T>> {
+    let valid = valid.collect::<Vec<_>>().join(", ");
     match args.remove(key) {
         None => Ok(Vec::new()),
         Some(Value::Array(list)) if !list.is_empty() => list.iter()
-            .map(|v| v.as_str().and_then(&find).ok_or_else(|| io::Error::other(format!("{key}: unknown {v}"))))
+            .map(|v| v.as_str().and_then(&find).ok_or_else(|| io::Error::other(format!("{key}: unknown {v}; expected {valid}"))))
             .collect(),
         Some(_) => Err(io::Error::other(format!("{key}: expected a non-empty array of names"))),
     }
@@ -332,15 +333,15 @@ pub(super) fn prepare(mut args: Map<String, Value>) -> io::Result<Call> {
         Some(Value::String(s)) => Some(super::house(s.trim()).ok_or_else(|| io::Error::other(format!("house: expected {}", super::HOUSE)))?),
         Some(_) => return Err(io::Error::other("house: expected string")),
     };
-    let types = named(&mut args, "types", |s| TYPES.iter().find(|(name, _)| *name == s).map(|&(_, t)| t))?;
+    let types = named(&mut args, "types", |s| TYPES.iter().find(|(name, _)| *name == s).map(|&(_, t)| t), TYPES.iter().map(|(name, _)| *name))?;
     if types.is_empty() {
         return Err(io::Error::other("types: required"));
     }
     let subtypes = named(&mut args, "subtypes", |s| {
-        let found: Vec<_> = subtypes().filter(|(name, _)| *name == s).map(|(_, sub)| sub).collect();
+        let found: Vec<_> = subtypes().filter(|(name, _)| name.eq_ignore_ascii_case(s)).map(|(_, sub)| sub).collect();
         (!found.is_empty()).then_some(found)
-    })?.concat();
-    let stats = named(&mut args, "stats", items::stat_label)?;
+    }, subtypes().map(|(name, _)| name))?.concat();
+    let stats = named(&mut args, "stats", items::stat_label, items::stat_labels())?;
     let min_level = number(&mut args, "min_level", 0, u32::MAX.into())?;
     let max_level = number(&mut args, "max_level", 0, u32::MAX.into())?;
     let min_ilvl = number(&mut args, "min_ilvl", 1, u32::MAX.into())?;
