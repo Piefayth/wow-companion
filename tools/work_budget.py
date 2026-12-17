@@ -42,13 +42,30 @@ def _clock_module():
 # suite bypasses the base cache and is not judged; the others are measured and shown, not judged.
 TRACE = os.environ.get("WC_WORK_TRACE")
 _traced: list[Any] | None = None
+# The hook's own work is never counted (Lua 5.1 runs no hook inside a hook), so the clock and every
+# pace it sets run as untraced. Each call of the work clock (a read) starts an epoch: a line's count
+# when its epoch began is kept, so its count at the last read is known without copying at every read.
 LINE_COUNTER = r"""
-local counts, getinfo = {}, debug.getinfo
-WORK_TRACE = counts
-return function()
+local counts, snap, seen, getinfo = {}, {}, {}, debug.getinfo
+local state = { epoch = 0 }
+WORK_TRACE = { counts = counts, snap = snap, seen = seen, state = state }
+return function(event)
+    if event == "call" then
+        if state.clock and getinfo(2, "f").func == state.clock then
+            if state.epoch == 0 then
+                local first = {}
+                for k, v in pairs(counts) do first[k] = v end
+                state.first = first
+            end
+            state.epoch = state.epoch + 1
+        end
+        return
+    end
     local i = getinfo(2, "Sl")
     if i then
         local k = i.source .. "|" .. i.linedefined .. "|" .. (i.currentline or 0)
+        local e = state.epoch
+        if seen[k] ~= e then snap[k], seen[k] = counts[k] or 0, e end
         counts[k] = (counts[k] or 0) + 1
     end
 end
@@ -57,16 +74,17 @@ end
 
 def install_clock(lua: Any, poll=None, interval=0) -> None:
     traced = _traced is not None and poll is None
+    mask = ""
     if traced:
-        poll, interval = lua.execute(LINE_COUNTER), 1
+        poll, interval, mask = lua.execute(LINE_COUNTER), 1, "c"
         _traced.append(lua)
     lua.execute("""
-        local module, per_ms, poll, interval = ...
+        local module, per_ms, poll, interval, mask = ...
         -- Reset Lua 5.1's process-wide RNG before Harvest generates journal IDs.
         math.randomseed(1)
         local install = assert(package.loadlib(module, "install"))
         local function attach()
-            if poll then debug.sethook(poll, "", interval) end
+            if poll then debug.sethook(poll, mask, interval) end
             return install()
         end
         WORK_INSTRUCTIONS = attach()
@@ -83,20 +101,9 @@ def install_clock(lua: Any, poll=None, interval=0) -> None:
             end
         end
         function debugprofilestop() return WORK_INSTRUCTIONS() / per_ms end
-    """, _clock_module(), INSTR_PER_MS, poll, interval)
+    """, _clock_module(), INSTR_PER_MS, poll, interval, mask)
     if traced:
-        # each read of the clock marks the trace, so the window a metric spans (its first read of the
-        # clock to its last) is what the trace sets beside base's
-        lua.execute("""
-            local raw, counts, marks = WORK_INSTRUCTIONS, WORK_TRACE, {}
-            WORK_TRACE_MARKS = marks
-            WORK_INSTRUCTIONS = function()
-                local copy = {}
-                for k, v in pairs(counts) do copy[k] = v end
-                marks[#marks + 1] = copy
-                return raw()
-            end
-        """)
+        lua.execute("WORK_TRACE.state.clock = WORK_INSTRUCTIONS")
 
 
 def git(*args: str, **kwargs) -> str:
@@ -313,14 +320,15 @@ def _trace_of(measure, addon):
         result = measure(addon)
         counts: dict[str, int] = {}
         for lua in _traced:
-            marks = lua.globals().WORK_TRACE_MARKS
-            n = len(marks) if marks else 0
-            if n < 2:
-                continue  # a runtime that never read the clock measured nothing (a fixture's build)
+            t = lua.globals().WORK_TRACE
+            state = t.state
+            if state.epoch < 2:
+                continue  # a runtime that never read the clock twice measured nothing (a fixture's build)
             # from the measurement's first read of the clock to its last
-            first, last = marks[1], marks[n]
-            for k, v in last.items():
-                counts[k] = counts.get(k, 0) + int(v) - int(first[k] or 0)
+            first, last = state.first, state.epoch
+            for k, v in t.counts.items():
+                at_last = t.snap[k] if t.seen[k] == last else v
+                counts[k] = counts.get(k, 0) + int(at_last) - int(first[k] or 0)
     finally:
         _traced = None
     return result, _by_text(counts, addon)
