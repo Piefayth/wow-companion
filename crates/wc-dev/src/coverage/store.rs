@@ -23,16 +23,20 @@ const SUBDIR: &str = "target/wc-dev/coverage-suites";
 const SCHEMA_TAG: &[u8] = b"wc-dev-coverage-suite\0";
 const MISSING_DIR_TAG: &[u8] = b"wc-dev-missing-dir\0";
 
+const LINE_HOOK_SOURCE: &str = include_str!("../../examples/line_hook.rs");
+
 /// Explicit semantic version of the recording format and observer rules.
 /// Bump this whenever serialization, bytecode line tagging, or `observe.rs`
 /// classification/spawn rules change (enforced by `observe::tests::observer_behaviour_contract_matches_recording_version`).
-/// Non-behavioural edits (imports, comments, formatting) do not discard cached recordings.
+/// `line_hook.rs` is hashed directly into `VERSION_KEY` so any change to hit recording
+/// automatically invalidates cached recordings.
 pub(crate) const RECORDING_VERSION: u32 = 4;
 
 static VERSION_KEY: LazyLock<Digest> = LazyLock::new(|| {
     let mut hasher = blake3::Hasher::new();
     hasher.update(SCHEMA_TAG);
     hasher.update(&RECORDING_VERSION.to_le_bytes());
+    hasher.update(source::normalize(LINE_HOOK_SOURCE.to_owned()).as_bytes());
     *hasher.finalize().as_bytes()
 });
 

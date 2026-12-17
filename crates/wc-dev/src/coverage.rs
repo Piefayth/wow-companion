@@ -111,6 +111,7 @@ const OBSERVER_FILES: &[&str] = &[
     "tools/cover.lua",
     "tools/cover_lua.py",
     "tools/inputs.py",
+    "crates/wc-dev/examples/line_hook.rs",
     "crates/wc-dev/examples/work_clock.rs",
 ];
 
@@ -1006,6 +1007,7 @@ mod tests {
                 ("tools/cover.lua".into(), [2u8; 32]),
                 ("tools/cover_lua.py".into(), [3u8; 32]),
                 ("tools/inputs.py".into(), [4u8; 32]),
+                ("crates/wc-dev/examples/line_hook.rs".into(), [8u8; 32]),
                 ("crates/wc-dev/examples/work_clock.rs".into(), [7u8; 32]),
             ],
             wowsim_core: Some([5u8; 32]),
