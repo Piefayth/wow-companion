@@ -65,7 +65,13 @@ const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
+/// The measured Lupa VM's native half (work_clock.rs), built once for every Python suite.
+const WORK_CLOCK: &str = "cargo build --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet --example work_clock";
+const WORK_CLOCK_DLL: &str = "crates/wc-dev/target/release/examples/work_clock.dll";
+/// A consumer naming every Python suite.
+const PYTHON: &str = "*.py";
 const PREPARE: &[(&str, &str)] = &[
+    (PYTHON, WORK_CLOCK),
     (LINT, DEV),
     (NAV, TRAVEL),
     (TRAVEL, BINARY),
@@ -73,6 +79,10 @@ const PREPARE: &[(&str, &str)] = &[
     (SHIPPING, DEV),
     (CLI, DEV),
 ];
+
+fn consumes(consumer: &str, id: &str) -> bool {
+    consumer == id || (consumer == PYTHON && id.ends_with(".py"))
+}
 
 fn prepare_edges() -> impl Iterator<Item = (&'static str, &'static str)> {
     PREPARE
@@ -95,7 +105,7 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
     while changed {
         changed = false;
         for &(id, prep) in &edges {
-            let wanted = checks.iter().any(|s| s == id)
+            let wanted = checks.iter().any(|s| consumes(id, s))
                 || cargo.contains(&id)
                 || needed_preps.contains(&id);
             if wanted && !needed_preps.contains(&prep) {
@@ -111,7 +121,9 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
                 && edges
                     .iter()
                     .filter(|&&(consumer, _)| consumer == p)
-                    .all(|&(_, prereq)| !needed_preps.contains(&prereq) || prepare.contains(&prereq))
+                    .all(|&(_, prereq)| {
+                        !needed_preps.contains(&prereq) || prepare.contains(&prereq)
+                    })
         });
         let Some(p) = next else {
             anyhow::bail!("cyclic preparation dependencies");
@@ -121,11 +133,16 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
     Ok(prepare)
 }
 
-fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
+fn plan(
+    requested: &[String],
+    files: &[String],
+    private: &Set,
+    dependents: &[String],
+) -> Result<Plan> {
     let registry = suites::registry(files)?;
     for (name, _) in prepare_edges() {
         ensure!(
-            !name.ends_with(".py") || files.iter().any(|s| s == name),
+            name == PYTHON || !name.ends_with(".py") || files.iter().any(|s| s == name),
             "missing {name}"
         );
     }
@@ -245,11 +262,16 @@ enum State {
 }
 
 impl Plan {
-    fn schedule(&self, jobs: usize, one: impl Fn(&str) -> State + Sync) -> Result<BTreeMap<&str, State>> {
+    fn schedule(
+        &self,
+        jobs: usize,
+        one: impl Fn(&str) -> State + Sync,
+    ) -> Result<BTreeMap<&str, State>> {
         let mut results = BTreeMap::new();
         for &name in &self.prepare {
             if let Some((_, prereq)) = prepare_edges().find(|&(consumer, prereq)| {
-                consumer == name && matches!(results.get(prereq), Some(State::Fail | State::Blocked))
+                consumer == name
+                    && matches!(results.get(prereq), Some(State::Fail | State::Blocked))
             }) {
                 println!("blocked {name} by {prereq}");
                 results.insert(name, State::Blocked);
@@ -257,10 +279,16 @@ impl Plan {
             }
             results.insert(name, one(name));
         }
-        for (name, prep) in prepare_edges() {
-            if matches!(results.get(prep), Some(State::Fail | State::Blocked))
-                && (self.checks.iter().any(|s| s == name) || self.cargo.contains(&name))
-            {
+        for name in self
+            .checks
+            .iter()
+            .map(String::as_str)
+            .chain(self.cargo.iter().copied())
+        {
+            if let Some((_, prep)) = prepare_edges().find(|&(consumer, prep)| {
+                consumes(consumer, name)
+                    && matches!(results.get(prep), Some(State::Fail | State::Blocked))
+            }) {
                 println!("blocked {name} by {prep}");
                 results.insert(name, State::Blocked);
             }
@@ -284,7 +312,11 @@ impl Plan {
                 }));
             }
             for worker in workers {
-                results.extend(worker.join().map_err(|_| anyhow::anyhow!("worker failed"))?);
+                results.extend(
+                    worker
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("worker failed"))?,
+                );
             }
             Ok(())
         })?;
@@ -344,7 +376,13 @@ fn cached(path: &Path) -> Option<Pass> {
 
 fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Command {
     if let Some(args) = name.strip_prefix("cargo ") {
-        return contain::cargo_with_env(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), env);
+        return contain::cargo_with_env(
+            &args
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+            env,
+        );
     }
     let mut cmd = if name == LINT {
         let mut cmd = Command::new("crates/wc-dev/target/release/wc-dev.exe");
@@ -365,7 +403,8 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Comman
             let (script, mode) = TRAVEL.split_once(' ').unwrap();
             cmd.arg(Path::new("tools").join(script)).arg(mode);
         } else {
-            cmd.arg(Path::new("tools").join(name)).args(suites::seeds(name));
+            cmd.arg(Path::new("tools").join(name))
+                .args(suites::seeds(name));
         }
         cmd
     };
@@ -461,7 +500,12 @@ pub fn run(opts: Options) -> Result<bool> {
     };
     let private = suites::PRIVATE
         .iter()
-        .filter(|(_, file)| player.join("addons/WowCompanion_Preferences").join(file).is_file())
+        .filter(|(_, file)| {
+            player
+                .join("addons/WowCompanion_Preferences")
+                .join(file)
+                .is_file()
+        })
         .map(|(id, _)| id.to_string())
         .collect();
     let env = inputs::environment()?;
@@ -478,7 +522,8 @@ pub fn run(opts: Options) -> Result<bool> {
                 let dependents: Vec<String> = files
                     .par_iter()
                     .filter(|id| {
-                        cached(&cache_path(id, &python)).is_some_and(|p| !inputs::unchanged(&p.inputs, &env))
+                        cached(&cache_path(id, &python))
+                            .is_some_and(|p| !inputs::unchanged(&p.inputs, &env))
                     })
                     .cloned()
                     .collect();
@@ -547,7 +592,8 @@ pub fn run(opts: Options) -> Result<bool> {
     which::which("cargo").context("Cargo is required")?;
     let python = which::which("python")?;
     ensure!(
-        source::git_at(&ui::interface()?, &["rev-parse", "HEAD"])?.trim() == "733304ddcbc8d5253be566457fd2e95f59985d76",
+        source::git_at(&ui::interface()?, &["rev-parse", "HEAD"])?.trim()
+            == "733304ddcbc8d5253be566457fd2e95f59985d76",
         "Expected the pinned UI source revision from .github/workflows/ci.yml"
     );
     let results = plan.schedule(jobs, |id| {

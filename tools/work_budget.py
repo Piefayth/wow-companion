@@ -44,6 +44,23 @@ def _heap():
     return lib
 
 
+# tostring names a reference by its offset in the VM's heap, never its address.
+IDENTITY = """
+local module = ...
+local raw, offset, kind, meta, get, format = tostring, assert(package.loadlib(module, "offset")),
+    type, debug.getmetatable, rawget, string.format
+function tostring(...)
+    local at = offset(...)
+    if at then
+        local v = ...
+        local mt = meta(v)
+        if not (mt and get(mt, "__tostring")) then return format("%s: %.0f", kind(v), at) end
+    end
+    return raw(...)
+end
+"""
+
+
 def runtime(lupa: Any, **kw) -> Any:
     """A Lupa VM made in its own heap (work_clock.rs), so what it does never depends on
     where the process put it."""
@@ -52,9 +69,11 @@ def runtime(lupa: Any, **kw) -> Any:
         raise RuntimeError(f"work_clock could not begin a heap for {lupa.__file__}")
     try:
         lua = lupa.LuaRuntime(**kw)
-        lua.execute("assert(package.loadlib(..., 'adopt'))()", _clock_module())
+        lua.execute("assert(assert(package.loadlib(..., 'adopt'))(), 'the VM was not built in its heap')",
+                    _clock_module())
     finally:
         heap.wc_heap_end()
+    lua.execute(IDENTITY, _clock_module())
     return lua
 
 
@@ -66,9 +85,10 @@ def install_clock(lua: Any, poll=None, interval=0) -> None:
         local install = assert(package.loadlib(module, "install"))
         local function attach()
             if poll then debug.sethook(poll, "", interval) end
-            return install()
+            assert(install(), "the clock measures only a VM made in its heap (luagame.runtime)")
         end
-        WORK_INSTRUCTIONS = attach()
+        attach()
+        WORK_INSTRUCTIONS = assert(package.loadlib(module, "read"))
         -- Lua 5.1 inherits the native hook but stores the Lua callback per thread.
         if poll then
             for _, key in ipairs({"create", "wrap"}) do

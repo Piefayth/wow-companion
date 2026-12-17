@@ -1,13 +1,20 @@
 //! The measured Lua 5.1 VM for Lupa: its instruction clock and its heap.
 //!
-//! The clock is a count hook. Threads inherit the hook and share the registry.
+//! This library carries its own copy of Lua (mlua's), which is not Lupa's: its tables' empty
+//! node and its nil object are other statics, so its collector frees Lupa's static empty node and
+//! its VM writes into it. On Lupa's state it therefore only reads and writes fields and pushes
+//! values that allocate nothing (numbers, booleans): no strings, tables, closures or userdata,
+//! nothing that may step the collector, no errors raised. Lupa's own `package.loadlib` makes
+//! the functions below Lua functions.
+//!
+//! The clock is a count hook. Threads inherit the hook; the clock lives with the VM's heap.
 //!
 //! The heap makes the VM's behaviour independent of where the process put it. Stock Lua 5.1
 //! hashes a table, function, userdata or thread key by the low 32 bits of its address, so
 //! `pairs` over such keys, and any work that stops early in that order, changed from run to
-//! run with the system heap's layout. tostring printed the address as well. Every block of a
-//! measured VM comes from its own arena reserved on a 4 GiB boundary and allocated
-//! deterministically, so a key's hash is its offset in the arena. tostring prints that offset.
+//! run with the system heap's layout. Every block of a measured VM comes from its own arena
+//! reserved on a 4 GiB boundary and allocated deterministically, so a key's hash is its offset
+//! in the arena; `offset` gives that offset to name a reference (work_budget.runtime's tostring).
 //! The arena exists before the VM: `wc_heap_begin` routes Lupa's CRT realloc/free on this
 //! thread into a new arena while `lua51.LuaRuntime()` builds the state, and `adopt` then makes
 //! the arena the state's own allocator.
@@ -25,72 +32,77 @@ struct Clock {
     previous: Option<lua_Hook>,
 }
 
+/// The adopted VM's arena, or none.
+/// SAFETY: l is a live state; lua_getallocf only reads its global state.
+unsafe fn arena_of(l: *mut lua_State) -> Option<&'static mut Arena> {
+    let mut ud = null_mut();
+    let f = unsafe { lua_getallocf(l, &mut ud) };
+    (f as usize == arena_alloc as *const () as usize).then(|| unsafe { &mut *ud.cast::<Arena>() })
+}
+
 unsafe extern "C-unwind" fn count(l: *mut lua_State, event: *mut lua_Debug) {
-    // SAFETY: install roots one Clock per VM under this module's private key.
+    // SAFETY: install set this hook only on an adopted VM with a clock.
     unsafe {
-        lua_pushlightuserdata(l, count as *mut _);
-        lua_rawget(l, LUA_REGISTRYINDEX);
-        let clock = lua_touserdata(l, -1).cast::<Clock>();
-        lua_pop(l, 1);
+        let clock = arena_of(l)
+            .and_then(|a| a.clock.as_mut())
+            .unwrap_unchecked();
         if (*event).event == LUA_HOOKCOUNT {
-            (*clock).ticks += 1;
-            let period = (*clock).period;
-            if period == 0 || (*clock).ticks % period != 0 {
+            clock.ticks += 1;
+            if clock.period == 0 || clock.ticks % clock.period != 0 {
                 return;
             }
         }
-        if let Some(hook) = (*clock).previous {
+        if let Some(hook) = clock.previous {
             hook(l, event);
         }
     }
 }
 
-unsafe extern "C-unwind" fn read(l: *mut lua_State) -> i32 {
+/// The instructions run so far (WORK_INSTRUCTIONS).
+///
+/// # Safety
+/// package.loadlib entry, called on a VM whose clock is installed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn read(l: *mut lua_State) -> c_int {
     unsafe {
-        let clock = lua_touserdata(l, lua_upvalueindex(1)).cast::<Clock>();
-        lua_pushnumber(l, (*clock).ticks as f64);
+        let ticks = arena_of(l)
+            .and_then(|a| a.clock.as_ref())
+            .map_or(-1.0, |c| c.ticks as f64);
+        lua_pushnumber(l, ticks);
     }
     1
 }
 
+/// Count this thread's instructions; the first call keeps the hook already set as the clock's
+/// previous. Returns false on a VM not made in its heap (luagame.runtime).
+///
 /// # Safety
-/// Entry point for package.loadlib in the tools' Lua 5.1 runtime.
+/// package.loadlib entry.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn install(l: *mut lua_State) -> i32 {
+pub unsafe extern "C-unwind" fn install(l: *mut lua_State) -> c_int {
     unsafe {
-        let mut ud = null_mut();
-        if lua_getallocf(l, &mut ud) as usize != arena_alloc as *const () as usize {
-            return luaL_error(
-                l,
-                c"the clock measures only a VM made in its heap (luagame.runtime)".as_ptr(),
-            );
-        }
-        lua_pushlightuserdata(l, count as *mut _);
-        lua_rawget(l, LUA_REGISTRYINDEX);
-        if lua_isnil(l, -1) != 0 {
-            lua_pop(l, 1);
-            let clock = lua_newuserdata(l, size_of::<Clock>()).cast::<Clock>();
-            clock.write(Clock {
-                ticks: 0,
-                period: lua_gethookcount(l) as u64,
-                previous: lua_gethook(l),
-            });
-            lua_pushlightuserdata(l, count as *mut _);
-            lua_pushvalue(l, -2);
-            lua_rawset(l, LUA_REGISTRYINDEX);
-        }
+        let Some(arena) = arena_of(l) else {
+            lua_pushboolean(l, 0);
+            return 1;
+        };
+        arena.clock.get_or_insert_with(|| Clock {
+            ticks: 0,
+            period: lua_gethookcount(l) as u64,
+            previous: lua_gethook(l),
+        });
         lua_sethook(l, Some(count), lua_gethookmask(l) | LUA_MASKCOUNT, 1);
-        lua_pushcclosure(l, read, 1);
+        lua_pushboolean(l, 1);
     }
     1
 }
 
 const GIB: usize = 1 << 30;
-/// Address space per arena; only what is used is committed.
-const RESERVE: usize = 64 * GIB;
+/// Address space per arena, past any process limit tools/guard.py sets; only what is used is committed.
+const RESERVE: usize = 8 * GIB;
 /// The arena's base has zero low 32 bits, which are all Lua 5.1 hashes of an address.
 const BOUNDARY: usize = 4 * GIB;
-const COMMIT: usize = 16 << 20;
+/// Commit step: a test may hold hundreds of small VMs.
+const COMMIT: usize = 1 << 20;
 /// Each block's class, before its 16-byte aligned payload.
 const HEADER: usize = 16;
 const CLASSES: usize = 16 + (36 - 8) * 4;
@@ -134,6 +146,7 @@ struct Arena {
     committed: usize,
     live: usize,
     free: [*mut u8; CLASSES],
+    clock: Option<Clock>,
 }
 
 impl Arena {
@@ -152,6 +165,7 @@ impl Arena {
             committed: 0,
             live: 0,
             free: [null_mut(); CLASSES],
+            clock: None,
         }))
     }
 
@@ -205,12 +219,15 @@ impl Arena {
 
     unsafe fn realloc(&mut self, p: *mut c_void, n: usize) -> *mut c_void {
         unsafe {
+            // Lua frees a block it never made (an empty array) as a null of size 0.
+            if n == 0 {
+                if !p.is_null() {
+                    self.release(p);
+                }
+                return null_mut();
+            }
             if p.is_null() {
                 return self.alloc(n);
-            }
-            if n == 0 {
-                self.release(p);
-                return null_mut();
             }
             let old = *p.cast::<u8>().sub(HEADER).cast::<usize>();
             if class(n) == old {
@@ -368,55 +385,40 @@ pub unsafe extern "C" fn wc_heap_begin(module: *const u16) -> c_int {
     0
 }
 
-/// tostring with a reference's identity as its offset in the VM's arena.
-unsafe extern "C-unwind" fn identity(l: *mut lua_State) -> c_int {
+/// A table's, function's, userdata's or thread's offset in its VM's arena; nil for any other value.
+///
+/// # Safety
+/// package.loadlib entry, called on an adopted VM.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn offset(l: *mut lua_State) -> c_int {
     unsafe {
-        luaL_checkany(l, 1);
-        if luaL_callmeta(l, 1, c"__tostring".as_ptr()) != 0 {
-            return 1;
+        match (arena_of(l), lua_type(l, 1)) {
+            (Some(arena), LUA_TTABLE | LUA_TFUNCTION | LUA_TUSERDATA | LUA_TTHREAD) => {
+                let at = (lua_topointer(l, 1) as usize).wrapping_sub(arena.base as usize);
+                lua_pushnumber(l, at as f64);
+            }
+            _ => lua_pushnil(l),
         }
-        let kind = lua_type(l, 1);
-        if matches!(
-            kind,
-            LUA_TTABLE | LUA_TFUNCTION | LUA_TUSERDATA | LUA_TTHREAD
-        ) {
-            let mut ud = null_mut();
-            lua_getallocf(l, &mut ud);
-            let base = (*ud.cast::<Arena>()).base as usize;
-            let at = (lua_topointer(l, 1) as usize).wrapping_sub(base);
-            lua_pushfstring(
-                l,
-                c"%s: %p".as_ptr(),
-                lua_typename(l, kind),
-                at as *const c_void,
-            );
-            return 1;
-        }
-        lua_pushvalue(l, lua_upvalueindex(1));
-        lua_pushvalue(l, 1);
-        lua_call(l, 1, 1);
     }
     1
 }
 
+/// Make the arena wc_heap_begin made on this thread the VM's allocator. False when the VM was
+/// not built in it.
+///
 /// # Safety
-/// package.loadlib entry, called once by the VM wc_heap_begin's arena was made for.
+/// package.loadlib entry, called once by the VM made after wc_heap_begin.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn adopt(l: *mut lua_State) -> c_int {
     let arena = BUILDING.replace(null_mut());
     unsafe {
-        if arena.is_null() || !(*arena).owns(l.cast()) {
-            return luaL_error(
-                l,
-                c"this VM was not made in a heap begun on this thread".as_ptr(),
-            );
+        let built = !arena.is_null() && (*arena).owns(l.cast());
+        if built {
+            lua_setallocf(l, arena_alloc, arena.cast());
         }
-        lua_setallocf(l, arena_alloc, arena.cast());
-        lua_getglobal(l, c"tostring".as_ptr());
-        lua_pushcclosure(l, identity, 1);
-        lua_setglobal(l, c"tostring".as_ptr());
+        lua_pushboolean(l, built as c_int);
     }
-    0
+    1
 }
 
 /// After a VM is made, adopted or not: this thread's allocations go to the CRT again.
