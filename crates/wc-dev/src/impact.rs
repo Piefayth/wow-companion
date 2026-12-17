@@ -442,7 +442,9 @@ fn analyze_with(index: &Index, files: Set, ctx: &AnalysisContext<'_>) -> Impact 
     let mut lint_deps = false;
 
     for f in &result.files {
-        if f.starts_with("crates/wowsim-core/") {
+        // Only wowsim-core library/binary sources invalidate Python wowsim suites; Rust
+        // integration tests under `crates/wowsim-core/tests/` do not change the wowsim binary.
+        if crate::coverage::is_wowsim_core_input(f) {
             result.tool_modules.insert("wowsim/native".into());
         }
         if matches!(
