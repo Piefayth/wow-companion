@@ -41,8 +41,7 @@ fn newer_input(info: &str, built: SystemTime) -> Option<String> {
     })
 }
 
-/// Orchestration UI/supervisor files (`src/orch/*`, `src/orch.rs`) never change repo check
-/// verdicts (`lint`, `verify`, `impact`, `coverage`), so editing them must not mark `wc-dev` stale.
+/// Changes to the orchestration module do not affect repository checks.
 fn is_orch_input(path: &str) -> bool {
     let norm = path.replace('\\', "/");
     norm.ends_with("/src/orch.rs") || norm.contains("/src/orch/")

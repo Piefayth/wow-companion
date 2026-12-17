@@ -355,8 +355,7 @@ struct CargoPass {
     when: SystemTime,
 }
 
-/// Hash of `crates/wc-dev` sources excluding `src/orch*` so editing orchestration UI/control-plane
-/// code does not invalidate cached test passes. Falls back to `memo::binary()`.
+/// Exclude the orchestration module so changes to it preserve cached test passes.
 fn engine_digest() -> Option<[u8; 32]> {
     static DIGEST: LazyLock<Option<[u8; 32]>> = LazyLock::new(|| {
         let src = Path::new("crates/wc-dev/src");
