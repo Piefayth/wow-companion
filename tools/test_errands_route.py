@@ -737,6 +737,7 @@ def ownership():
     local mine = WowCompanionErrandsDB[name .. "-" .. realm]
     mine.routes = { Legacy = { at = 1, total = 6, stops = { "1454 57.5,53.9 Old stop" },
         legs = { { text = "Old stop", where = "Voggah Deathgrip", seconds = 6 } } } }
+    for _, m in ipairs(MODULES) do if m.name == "ErrandsRoutes" then m:Enable() end end
     assert(#E.List() >= 1 and not E.RouteRecord("Legacy") and next(mine.routes) == nil)
     E.SaveRoute("Priced", { at = 1, legs = { { text = "Stop", seconds = 60 } }, sequence = {}, stops = {}, total = 60 })
     assert(E.RouteText("Priced"):find("Stop", 1, true))

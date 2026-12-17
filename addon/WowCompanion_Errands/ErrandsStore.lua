@@ -32,26 +32,26 @@ function E.Routed(plan)
 end
 -- A route record is the solver's answer (Route.lua: at, legs, sequence, stops, total), kept so a
 -- reload need not solve again. ROUTE_FORMAT names that shape: a record of another is the answer of
--- a solver that no longer exists, dropped when met, so the plan is solved again.
+-- a solver that no longer exists, dropped from every character's routes as the save is met, so the
+-- plan is solved again.
 local ROUTE_FORMAT = 2
-local current
-local function routes()
-	local s = store()
-	s.routes = s.routes or {}
-	if current ~= s.routes then
-		current = s.routes
-		for plan, route in pairs(current) do
-			if type(route) ~= "table" or route.format ~= ROUTE_FORMAT then current[plan] = nil end
+local saved = WC.Module("ErrandsRoutes")
+function saved:Enable()
+	for _, s in pairs(WowCompanionErrandsDB) do
+		for plan, route in pairs(type(s) == "table" and s.routes or {}) do
+			if type(route) ~= "table" or route.format ~= ROUTE_FORMAT then s.routes[plan] = nil end
 		end
 	end
-	return current
 end
 function E.SaveRoute(plan, route)
 	if route then route.format = ROUTE_FORMAT end
-	routes()[plan] = route
+	local s = store()
+	s.routes = s.routes or {}
+	s.routes[plan] = route
 end
 function E.RouteRecord(plan)
-	return routes()[plan]
+	local routes = store().routes
+	return routes and routes[plan]
 end
 function E.InvalidatePlan(plan, everyone)
 	if not plan then return end
@@ -91,7 +91,7 @@ function E.MinutesText(seconds) return ("%d min"):format(math.max(1, math.floor(
 -- Completed history precedes the open itinerary. Authored ordinals never change.
 local function stepOrder()
 	local positions = {}
-	for _, route in pairs(routes()) do
+	for _, route in pairs(store().routes or {}) do
 		for i, id in ipairs(route.sequence) do positions[id] = i end
 	end
 	return function(a, b)
