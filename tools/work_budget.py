@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import os
 import re
 import shutil
@@ -168,21 +167,15 @@ def _default_base() -> str:
     return git("merge-base", "HEAD", "refs/heads/" + SHARED)
 
 
-def base_option(parser):
-    parser.add_argument("--base", metavar="COMMIT",
-                        help=f"compare to this commit instead of the merge base with {SHARED}")
-
-
-def approval_parser(**kwargs):
-    """CLI parser for suites supporting optional on-demand --base COMMIT profiling."""
+def profile_parser(**kwargs):
     parser = argparse.ArgumentParser(allow_abbrev=False, **kwargs)
-    base_option(parser)
+    parser.add_argument("--base", metavar="COMMIT", help="compare measurements to this commit")
     return parser
 
 
 def suite_args():
     """Leave suite options and unittest selectors to the test runner."""
-    args, rest = approval_parser(add_help=False).parse_known_args()
+    args, rest = profile_parser(add_help=False).parse_known_args()
     return args, [sys.argv[0], *rest]
 
 

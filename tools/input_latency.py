@@ -6,6 +6,8 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
     python -I tools/guard.py tools/input_latency.py --alloc ID       every allocation of the press and the
                                                                        observed frames, by its Lua stack
     python -I tools/guard.py tools/input_latency.py --saves [ID...]  on a copy of this PC's saves
+    python -I tools/guard.py tools/input_latency.py --saves --slice 3000
+                                                                     check the first 3000 frames from boot
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
     python -I tools/guard.py tools/input_latency.py --startup [--saves] [--profile]
                                                                      from boot until the Compendium's
@@ -28,10 +30,8 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
                                                                      every increase and changed screen
                                                                        against COMMIT's addon tree
 
-tools/test_input_latency.py runs these scenarios against Git trees of the working and
-base addons with the same simulator, fixtures and probe. Every increase requires a recorded
-reason at merge. A different settled screen also requires a branch test and orchestrator review.
-Base measurements are cached by content (work_budget.reference), shared by this tool and the gate.
+tools/test_input_latency.py checks settling and the 60 Hz frame budget. Optional --base
+comparisons share cached measurements with this tool.
 
 Each worker boots one native process, snapshots the VM right after boot and restores that
 snapshot before each scenario. Open the screen with Navigate, let WoWSim settle
@@ -47,7 +47,6 @@ Bytes measure Lua heap growth with collection stopped, including simulator Lua.
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import re
@@ -869,7 +868,7 @@ def show_startup(out, top=40):
 
 
 def main(argv, addons):
-    parser = argparse.ArgumentParser()
+    parser = work_budget.profile_parser()
     parser.add_argument("--saves", action="store_true")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--time", action="store_true")
@@ -887,18 +886,10 @@ def main(argv, addons):
     parser.add_argument("--archive", metavar="DIR", type=Path, help="with --saves: this Harvest_Archive folder for the installed one")
     parser.add_argument("--journal-through", metavar="SEQ", type=int, help="with --saves: the journal as it was when chunk SEQ closed")
     parser.add_argument("--eval", metavar="LUA", help="with --startup: a chunk run once the milestones landed, its result printed")
-    work_budget.base_option(parser)
     parser.add_argument("ids", nargs="*")
     args = parser.parse_args(argv)
-    if args.slice is not None:
-        if not args.saves:
-            parser.error("--slice measures the saves' startup: give --saves")
-        archive, build = installed_archive()
-        folder, saves = copy_saves(addons)
-        try:
-            return check_slice(addons, saves, (args.archive or archive,), build, args.slice)
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
+    if args.slice is not None and (not args.saves or args.slice < 1):
+        parser.error("--slice requires --saves and a positive frame count")
     ids = tuple(args.ids or SCENARIOS)
     unknown = set(ids) - SCENARIOS.keys()
     if unknown:
@@ -924,6 +915,8 @@ def main(argv, addons):
             journal_through(addons, saves, args.journal_through)
     sim = None
     try:
+        if args.slice is not None:
+            return check_slice(addons, saves, extra, build, args.slice)
         if args.base:
             base = work_budget.commit(args.base)
             _, before = reference(base, ids, saves, extra, build)
@@ -969,7 +962,7 @@ def main(argv, addons):
     finally:
         if sim is not None:
             sim.close()
-        if saves:
+        if args.saves:
             shutil.rmtree(folder, ignore_errors=True)
 
 

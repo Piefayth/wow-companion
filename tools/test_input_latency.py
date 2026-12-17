@@ -251,7 +251,7 @@ def test_input_owns_the_first_update(addon):
         sim.close()
 
 
-def test_a_planted_slowdown_fails_the_gate(addon):
+def test_profile_detects_planted_slowdown(addon):
     sid = "tab.r1.compendium-counter"
     mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
     fresh = measure_raw(sid, addon)
@@ -349,8 +349,7 @@ def test_extra_archive_build_check(addon):
             assert il.installed_archive() == (archive, "1.60.1.71427")
 
 
-# Matched hooks from the gate review. Install after setup so OnUpdate 1 belongs
-# to the input. The coroutine has already yielded once before counting starts.
+# Install after setup so the first OnUpdate belongs to the input.
 PLANT = """
 local plan = ...
 local function sum()
@@ -533,7 +532,7 @@ def test_restore_matches_fresh_boot_all_scenarios(addon):
 
 
 if __name__ == "__main__":
-    parser = work_budget.approval_parser(description=__doc__)
+    parser = work_budget.profile_parser(description=__doc__)
     parser.add_argument("--prove-restore", action="store_true",
                         help="prove fresh-boot vs restored byte-for-byte parity across every scenario")
     args = parser.parse_args()
@@ -552,6 +551,6 @@ if __name__ == "__main__":
         test_phase_clocks_and_random_stream(addon)
         test_checkout_paths(addon)
         test_input_owns_the_first_update(addon)
-        test_a_planted_slowdown_fails_the_gate(addon)
+        test_profile_detects_planted_slowdown(addon)
         test_planted_regressions(addon)
         test_every_input(addon, base)
