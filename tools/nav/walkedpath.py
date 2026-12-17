@@ -9,13 +9,13 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import gamedata  # noqa: E402
+import game  # noqa: E402
 import harvest  # noqa: E402
 
 
 def points(map_id):
     regions = {}
-    for ui, rows in gamedata.by(gamedata.table("UiMapAssignment"), "UiMapID").items():
+    for ui, rows in game.db2_by(game.db2_table("UiMapAssignment"), "UiMapID").items():
         a = rows[0]
         whole = [float(a[k]) for k in ("UiMin_0", "UiMin_1", "UiMax_0", "UiMax_1")] == [0, 0, 1, 1]
         if len(rows) == 1 and whole and int(a["MapID"]) == map_id:

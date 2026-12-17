@@ -63,6 +63,7 @@ impl Record {
 struct Book {
     rows: HashMap<&'static str, HashMap<Id, Record>>,
     instances: HashMap<Id, String>,
+    quests_asking: HashMap<Id, Vec<(Id, u32)>>,
     source: String,
     index: [Names; 3],
 }
@@ -256,7 +257,20 @@ impl Book {
                         "questText" => book.record(kind, id).text = row,
                         "questObj" => book.record(kind, id).objectives = row,
                         _ if baseline => book.record(kind, id).reference = row,
-                        _ => book.record(kind, id).crowd = row,
+                        _ => {
+                            if kind == "quest" {
+                                for obj in field(&row, 6).split(';') {
+                                    if let Some(rest) = obj.strip_prefix("item,") {
+                                        let mut parts = rest.split(',');
+                                        if let Some(item_id) = parts.next().and_then(|s| s.parse::<Id>().ok()) {
+                                            let amt = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(1);
+                                            book.quests_asking.entry(item_id).or_default().push((id, amt));
+                                        }
+                                    }
+                                }
+                            }
+                            book.record(kind, id).crowd = row;
+                        }
                     }
                 }
             }
@@ -287,6 +301,9 @@ impl Book {
             index.rows.push((index.text.len(), kind, id));
             index.text.push_str(&name);
             index.text.push('\n');
+        }
+        for asks in book.quests_asking.values_mut() {
+            asks.sort_by_key(|&(q, _)| q);
         }
         Ok(book)
     }
@@ -720,4 +737,30 @@ pub(crate) fn search(args: Fields) -> io::Result<impl FnOnce() -> io::Result<Str
         return Err(io::Error::other("Expected a query and a limit from 1 to 40"));
     }
     Ok(move || Ok(book()?.search(&query, kind.as_deref(), limit).to_string()))
+}
+
+/// Quests EG Link recorded asking for `item_id` (`(quest_id, title, amount)`) and rewarding it (`(quest_id, title)`).
+pub(crate) fn eglink_item_quests(item_id: u32) -> io::Result<(Vec<(u32, String, u32)>, Vec<(u32, String)>)> {
+    let book = book()?;
+    let quest_title = |q: u32| -> String {
+        book.rows
+            .get("quest")
+            .and_then(|m| m.get(&q))
+            .map(|r| field(&r.crowd, 0))
+            .filter(|t| !t.is_empty())
+            .unwrap_or("(title unknown)")
+            .to_owned()
+    };
+    let asking = book
+        .quests_asking
+        .get(&item_id)
+        .map(|list| list.iter().map(|&(q, amt)| (q, quest_title(q), amt)).collect())
+        .unwrap_or_default();
+    let giving = book
+        .rows
+        .get("item")
+        .and_then(|m| m.get(&item_id))
+        .map(|r| ids(field(&r.crowd, 2)).map(|q| (q, quest_title(q))).collect())
+        .unwrap_or_default();
+    Ok((asking, giving))
 }

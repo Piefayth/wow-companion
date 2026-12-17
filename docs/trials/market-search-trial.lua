@@ -61,16 +61,7 @@ function M:Disable()
 	WC.Panel.UnregisterWidget("market_search_trial")
 end
 
-function WCMarketSearchTrialOpen()
-	WC.Panel.Open({
-		title = "Market Search Trial",
-		sections = { { id = "trial", kind = "widget", name = "market_search_trial",
-			fallback = "This trial module is no longer loaded." } },
-	})
-end
-
+-- The widget shows on a panel page the agent drafts (market-search.md); a panel is the PC's to write.
 function WCMarketSearchTrialFollowup()
-	if busy then return end
-	WCMarketSearchTrialOpen()
 	run({ 2318, 4306 }) -- Light Leather, Silk Cloth
 end

@@ -25,14 +25,13 @@ if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
 import game  # noqa: E402
+import luagame  # noqa: E402
 from wowsim.blizzard_data import (  # noqa: E402
     _atomic_write_bytes,
-    _bc_str_to_bytes,
-    _bytes_to_bc_str,
-    _compile_to_bc_str,
-    _lua_bc_header,
+    enum_chunk,
     get_cache_dir,
     install_ui_colors,
+    load_global_strings,
 )
 
 # Exact dependency-ordered Forever 1.60.1 pure-Lua core files from Blizzard's .toc manifests.
@@ -351,11 +350,13 @@ if not LocalizedClassList then
 end
 """
 
-_PRE_SHARED_BC: Optional[str] = None
+_PRE_SHARED_BC: Optional[bytes] = None
 _SHARED_FP_CACHE: Dict[str, str] = {}
-_SHARED_BC_MEM: Dict[str, List[Tuple[str, str, str]]] = {}  # key -> [(addon_name, rel, bc_str)]
+_SHARED_BC_MEM: Dict[str, List[Tuple[str, str, bytes]]] = {}  # key -> [(addon_name, rel, chunk)]
 _SHARED_XML_CACHE: Dict[str, Tuple[Dict[str, Any], Dict[str, Tuple[str, Any]]]] = {}
-_BUNDLE_MAGIC = b"WCSB1"
+_BUNDLE_HEADER = b"WCSB1" + luagame.BYTECODE_HEADER
+_COUNT = struct.Struct("<I")
+_LENGTHS = struct.Struct("<HHI")
 
 # Blizzard virtual templates, parsed once per process.
 SHARED_VIRTUAL_XML_FILES: Tuple[str, ...] = (
@@ -443,78 +444,83 @@ def _shared_fingerprint(addons_dir: Path) -> str:
     return fp
 
 
-def _encode_bundle(hdr: bytes, chunks: List[Tuple[str, str, str]]) -> bytes:
-    parts = [_BUNDLE_MAGIC, hdr, struct.pack("<I", len(chunks))]
-    for addon_name, rel, bc_str in chunks:
+def _encode_bundle(chunks: List[Tuple[str, str, bytes]]) -> bytes:
+    parts = [_BUNDLE_HEADER, _COUNT.pack(len(chunks))]
+    for addon_name, rel, chunk in chunks:
         ab = addon_name.encode("utf-8")
         rb = rel.encode("utf-8")
-        bb = _bc_str_to_bytes(bc_str)
-        parts.append(struct.pack("<HHI", len(ab), len(rb), len(bb)))
-        parts.append(ab)
-        parts.append(rb)
-        parts.append(bb)
+        parts.extend((_LENGTHS.pack(len(ab), len(rb), len(chunk)), ab, rb, chunk))
     return b"".join(parts)
 
 
-def _decode_bundle(raw: bytes, expected_hdr: bytes) -> Optional[List[Tuple[str, str, str]]]:
-    if len(raw) < len(_BUNDLE_MAGIC) + 16 or not raw.startswith(_BUNDLE_MAGIC):
+def _decode_bundle(raw: bytes) -> Optional[List[Tuple[str, str, bytes]]]:
+    off = len(_BUNDLE_HEADER)
+    if not raw.startswith(_BUNDLE_HEADER) or off + _COUNT.size > len(raw):
         return None
-    off = len(_BUNDLE_MAGIC)
-    if raw[off:off + 12] != expected_hdr:
-        return None
-    off += 12
-    (count,) = struct.unpack_from("<I", raw, off)
-    off += 4
-    out: List[Tuple[str, str, str]] = []
+    (count,) = _COUNT.unpack_from(raw, off)
+    off += _COUNT.size
+    out = []
     for _ in range(count):
-        if off + 8 > len(raw):
+        if off + _LENGTHS.size > len(raw):
             return None
-        alen, rlen, blen = struct.unpack_from("<HHI", raw, off)
-        off += 8
+        alen, rlen, blen = _LENGTHS.unpack_from(raw, off)
+        off += _LENGTHS.size
+        if off + alen + rlen + blen > len(raw):
+            return None
         addon_name = raw[off:off + alen].decode("utf-8")
         off += alen
         rel = raw[off:off + rlen].decode("utf-8")
         off += rlen
-        bc_str = _bytes_to_bc_str(raw[off:off + blen])
+        chunk = raw[off:off + blen]
         off += blen
-        out.append((addon_name, rel, bc_str))
-    return out
+        out.append((addon_name, rel, chunk))
+    return out if off == len(raw) else None
 
 
 def _get_compiled_chunks(
-    lua: Any,
     addons_dir: Path,
     cache_dir: Path,
-) -> List[Tuple[str, str, str]]:
+) -> List[Tuple[str, str, bytes]]:
     fp = _shared_fingerprint(addons_dir)
     mem_key = f"{cache_dir}|{fp}"
     mem = _SHARED_BC_MEM.get(mem_key)
     if mem is not None:
         return mem
 
-    hdr = _lua_bc_header(lua)
     bundle_path = cache_dir / f"blizzard_shared-{fp}.luac_bundle"
     if bundle_path.is_file():
-        decoded = _decode_bundle(bundle_path.read_bytes(), hdr)
+        decoded = _decode_bundle(bundle_path.read_bytes())
         if decoded is not None:
             _SHARED_BC_MEM[mem_key] = decoded
             return decoded
 
-    chunks: List[Tuple[str, str, str]] = []
+    chunks: List[Tuple[str, str, bytes]] = []
     for rel in SHARED_CORE_FILES:
         p = addons_dir / rel
         if not p.is_file():
             continue
-        src = p.read_bytes()
-        if src.startswith(b"\xef\xbb\xbf"):
-            src = src[3:]
-        bc_str = _compile_to_bc_str(lua, src, f"@{rel}")
+        src = p.read_bytes().removeprefix(b"\xef\xbb\xbf")
+        chunk = luagame.bytecode(src, f"@{rel}")
         addon_name = rel.split("/", 1)[0]
-        chunks.append((addon_name, rel, bc_str))
+        chunks.append((addon_name, rel, chunk))
 
-    _atomic_write_bytes(bundle_path, _encode_bundle(hdr, chunks))
+    _atomic_write_bytes(bundle_path, _encode_bundle(chunks))
     _SHARED_BC_MEM[mem_key] = chunks
     return chunks
+
+
+def work_fixture():
+    """Fingerprint the same compiled fixtures that the simulator actually executes."""
+    key = hashlib.sha256(enum_chunk())
+    if game.UI_SOURCE:
+        addons = Path(game.UI_SOURCE) / "Interface/AddOns"
+        if addons.is_dir():
+            key.update(_encode_bundle(_get_compiled_chunks(addons, get_cache_dir())))
+            for rel in SHARED_VIRTUAL_XML_FILES:
+                path = addons / rel
+                if path.is_file():
+                    key.update(rel.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return key.hexdigest(), load_global_strings(), sorted(luagame.known()), sorted(luagame.widget())
 
 
 def boot_blizzard_shared(
@@ -527,8 +533,8 @@ def boot_blizzard_shared(
     global _PRE_SHARED_BC
     install_ui_colors(lua)
     if _PRE_SHARED_BC is None:
-        _PRE_SHARED_BC = _compile_to_bc_str(lua, _PRE_SHARED_ENGINE_LUA.encode("utf-8"), "@sim_pre_shared.lua")
-    lua.eval("function(b) return assert(loadstring(b, '@sim_pre_shared.lua')) end")(_PRE_SHARED_BC)()
+        _PRE_SHARED_BC = luagame.bytecode(_PRE_SHARED_ENGINE_LUA, "@sim_pre_shared.lua")
+    lua.execute(_PRE_SHARED_BC)
 
     src = ui_source or game.UI_SOURCE
     if not src:
@@ -538,7 +544,7 @@ def boot_blizzard_shared(
         return 0
 
     cdir = get_cache_dir(cache_dir)
-    chunks = _get_compiled_chunks(lua, addons_dir, cdir)
+    chunks = _get_compiled_chunks(addons_dir, cdir)
 
     exec_one = lua.execute(r"""
         local ns_by_addon = {}
@@ -549,8 +555,8 @@ def boot_blizzard_shared(
             fn(addon, ns)
         end
     """)
-    for addon_name, _rel, bc_str in chunks:
-        exec_one(addon_name, bc_str)
+    for addon_name, _rel, chunk in chunks:
+        exec_one(addon_name, chunk)
     # In Forever 1.60.1, SetBackdrop only exists on frames inheriting BackdropTemplateMixin (not bare Frames).
     lua.execute(r"""
         if BackdropTemplateMixin and REGION_METHODS then

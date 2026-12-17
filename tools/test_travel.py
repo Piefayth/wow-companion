@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "nav"))
 import luagame  # noqa: E402  (contained)
-import gamedata  # noqa: E402
+import game  # noqa: E402
 import travel  # noqa: E402
 
 NAV = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Travel")
@@ -51,9 +51,9 @@ def check(what, ok):
 def tracks():
     """Every path's whole points, from the client's tables: {(from, to): [(x, y, z), ...]}."""
     pts, ends = {}, {}
-    for r in gamedata.table("TaxiPath"):
+    for r in game.db2_table("TaxiPath"):
         ends[r["ID"]] = (int(r["FromTaxiNode"]), int(r["ToTaxiNode"]))
-    for r in gamedata.table("TaxiPathNode"):
+    for r in game.db2_table("TaxiPathNode"):
         pts.setdefault(r["PathID"], []).append((int(r["NodeIndex"]), (float(r["Loc_0"]), float(r["Loc_1"]), float(r["Loc_2"]))))
     return {ends[p]: [q for _, q in sorted(v)] for p, v in pts.items() if p in ends}
 
@@ -68,7 +68,7 @@ def joined(paths, k):
 def main():
     written = open(os.path.join(NAV, "TravelData.lua"), encoding="utf-8").read()
     # made from the build it names, whatever this machine's game (none on the release's: wago's newest)
-    gamedata.BUILD = re.search(r'^build = "([^"]+)"', written, re.M).group(1)
+    game.BUILD = re.search(r'^build = "([^"]+)"', written, re.M).group(1)
     data = travel.build()
     made = travel.lua(data)
     if written != made:

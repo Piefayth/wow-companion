@@ -22,11 +22,10 @@ another, whatever its gold.
 ## The tools (Market's Trade.lua, `WC.Trade`)
 
 **Money is coins, each named** (3s10c, 6g20s46c, 75c) in every text of ours and every tool's
-output: the record, a Look, the notices, `market.py`, `auctions.py`, `journal.py`'s floors. A number with no coin on it is never money. The numbers our Lua and the
+output: the record, a Look, the notices, `market_query`, `market_gear` and `journal_query`. A number with no coin on it is never money. The numbers our Lua and the
 presses take and give are copper (a press's `limit` and `each`, a Look's
 rows' `each`, the record's fields, a scan's `buyout`), and a file's column of copper ends in
-`_copper`. `WC.Trade.Coins(copper)` says copper in coins in a `lua` step, `game.money(copper)`
-in Python (tools/game.py).
+`_copper`. `WC.Trade.Coins(copper)` says copper in coins in a `lua` step.
 
 - **Your journal:** `journal_query` with `show` or `evidence`, and its write actions:
   `belief`, `retire`, `question`, `close`, `defer`, `predict`, `brief`. `resolve` scores
@@ -47,14 +46,13 @@ in Python (tools/game.py).
 - **The house board** uses `market_query`. For example,
   `{"mode":"board","items":[13760,13932],"top":10}` selects IDs before taking rows.
   Without filters the first 50 rows appear. Versions of gear can occupy separate rows.
-  For analysis of the full TSV use `python -I tools/guard.py tools/market.py board [house]`.
   Money columns end in `_copper`. Each row gives the floor now and over 48 h and 7 days, units listed, buyers a
   day and their copper a day at the floor, days of
   buyers listed, the second price level, and from Blizzard's data (below) the last 24 h's
   units a day by side, `filled_day`, `cheap_day`, `dear_day`, `alone_day`, and the mean and
-  median price of filled and cheap (`bc_mean_copper`, `bc_median_copper`). Read it with your own code.
+  median price of filled and cheap (`bc_mean_copper`, `bc_median_copper`).
 - **What left, hour by hour:** `market_query` with `gone`, `item`, optional `house` and
-  `hours` (the house defaults to the faction played: tools/game.py), from Blizzard's own auction data, fetched
+  `hours` (the house defaults to the faction played), from Blizzard's own auction data, fetched
   by the companion every few minutes without the game (since 2026-12-01; Blizzard's terms
   keep it 30 days). Each auction has its own ID there: one gone while its time-left band
   still had time is `early` (bought, or cancelled), split by side: `filled`, units bought
@@ -65,17 +63,16 @@ in Python (tools/game.py).
   an item that is not a commodity is picked by its buyer, so it proves nothing there);
   `alone`, gone with none of the item staying to compare; `late` may have run out. By price, units and
   auctions, on all three houses. The scans' buyers above are guessed
-  from listings without IDs; these are not. The raw store and its rules:
-  `tools/auctions.py`'s docstring.
+  from listings without IDs; these are not.
 - **Dips under the median:** `market_query` with `dips`, from the
   archived scans: every item passing the dip rule (its floor well under its 48 h
-  median, with enough units a day leaving at the floor; the numbers are in
-  `market.py`), with everything listed under its line (units, cost, and in days of
+  median, with enough units a day leaving at the floor), with everything listed under its line (units, cost, and in days of
   buyers), its gain at the median after the cut, and
   how much more is listed between the line and the median. It needs the newest scan
-  young and 12 h of scan pairs under 12 h apart. The archive itself (`market.py`'s
-  `scans()`, `levels()`, `buyers()`) is there for any question of yours the tools do not
-  ask.
+  young and 12 h of scan pairs under 12 h apart.
+- **Scan refresh and custom analysis:** `market_query` and `market_gear` read existing scans;
+  checking auction fetch status, triggering a fresh fetch, and running custom cross-item
+  analysis over raw scans have no player MCP tool yet.
 - **The scans include Blizzard's snapshots** (ids `api:<house>@<time>`), about hourly,
   for the 48 h before each house's newest: every tool above reads them beside the game's
   scans. Each is the house at some moment between the fetch before it and its own
@@ -151,7 +148,7 @@ right, an errand with a `due` window (agent/errands.md) puts it on their tracker
 character (`everyone=true`).
 1. What was scored and what the record shows against what you expected: update the
    journal from it (a belief's probabilities, with why; a question closed or deferred).
-2. Then the work your questions call for, with any tool or the archive itself. What is
+2. Then the work your questions call for with the MCP tools. What is
    held: hold, repost (a cancel and a post: count the lost deposit), mark down. A new buy
    says why: the edge after the cut and the deposit, its days of buyers, how much of the
    gold it puts to work (gold held idle earns nothing).

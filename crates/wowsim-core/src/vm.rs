@@ -6,6 +6,16 @@ use crate::{
 use mlua::{Function, IntoLuaMulti, Lua, LuaOptions, LuaSerdeExt, Result, StdLib, Table};
 use std::time::Instant;
 
+/// Mark simulator code at its loading boundary, before it creates closures.
+pub fn host(lua: &Lua, name: &str, source: &str) -> Result<Function> {
+    unsafe extern "C-unwind" {
+        fn wowsim_host(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
+    }
+    // SAFETY: count.h defines a lua_CFunction in the same VM as mlua.
+    let mark = unsafe { lua.create_c_function(wowsim_host)? };
+    mark.call(lua.load(source).set_name(name).into_function()?)
+}
+
 pub struct Simulator {
     pub lua: Lua,
 }
@@ -49,10 +59,6 @@ impl Simulator {
         g.set(
             "debugprofilestop",
             lua.create_function(move |_, ()| Ok(start.elapsed().as_secs_f64() * 1000.))?,
-        )?;
-        g.set(
-            "GetTime",
-            lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.time))?,
         )?;
         g.set(
             "InCombatLockdown",
@@ -103,10 +109,9 @@ impl Simulator {
         g.set("bit", bit)?;
         install_encoding(&lua)?;
         let methods = api::install(&lua)?;
-        let dispatch: Table = lua
-            .load(include_str!("widgets.lua"))
-            .set_name("@widgets.lua")
-            .call(methods)?;
+        let secure = host(&lua, "@secure.lua", include_str!("secure.lua"))?;
+        let dispatch: Table =
+            host(&lua, "@widgets.lua", include_str!("widgets.lua"))?.call((methods, secure))?;
         g.set("FIRE", dispatch.get::<Function>("event")?)?;
         g.set("TRIGGER", dispatch.get::<Function>("trigger")?)?;
         g.set(
@@ -122,15 +127,10 @@ impl Simulator {
             })?,
         )?;
         lua.set_named_registry_value("dispatch", dispatch)?;
-        lua.load(include_str!("world.lua"))
-            .set_name("@world.lua")
-            .call::<()>(maps)?;
-        lua.load(include_str!("inventory.lua"))
-            .set_name("@inventory.lua")
+        host(&lua, "@world.lua", include_str!("world.lua"))?.call::<()>(maps)?;
+        host(&lua, "@inventory.lua", include_str!("inventory.lua"))?
             .call::<()>(lua.to_value(items)?)?;
-        lua.load(include_str!("menu.lua"))
-            .set_name("@menu.lua")
-            .exec()?;
+        host(&lua, "@menu.lua", include_str!("menu.lua"))?.call::<()>(())?;
         g.get::<Table>("C_Texture")?.set(
             "GetAtlasInfo",
             lua.create_function(|l, k: String| {
@@ -165,7 +165,6 @@ impl Simulator {
         self.dispatch("event", (event, args))
     }
     pub fn tick(&self, dt: f64) -> Result<()> {
-        self.lua.app_data_mut::<Tree>().unwrap().world.time += dt;
         self.dispatch("tick", dt)?;
         self.lua.app_data_mut::<Tree>().unwrap().solve();
         Ok(())
@@ -227,13 +226,15 @@ fn install_encoding(l: &Lua) -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use flate2::{Compression, read::*};
     use std::io::Read;
-    let api: Table = l
-        .load(concat!(
+    let api: Table = host(
+        l,
+        "@cbor.lua",
+        concat!(
             include_str!("cbor.lua"),
             "\nreturn {SerializeCBOR=serialize,DeserializeCBOR=decode}"
-        ))
-        .set_name("@cbor.lua")
-        .eval()?;
+        ),
+    )?
+    .call(())?;
     api.set(
         "EncodeBase64",
         l.create_function(|_, v: mlua::String| Ok(STANDARD.encode(v.as_bytes())))?,

@@ -74,7 +74,8 @@ do
 		end
 		-- Hardware-event trap on SecureActionButton:Click() for protected action types
 		local origClick = m.Click
-		m.Click = function(s, btn, down)
+		m.Click = function(s, btn, down, ...)
+			if s and not s:IsEnabled() then return end
 			if s and s.isProtected and s.attrs then
 				local atype = tostring(s.attrs.type or s.attrs.type1 or ""):lower()
 				if atype == "macro" or atype == "spell" or atype == "item" or atype == "action"
@@ -85,10 +86,10 @@ do
 				end
 			end
 			if type(origClick) == "function" then
-				return origClick(s, btn, down)
+				return origClick(s, btn, down, ...)
 			end
 			local fn = s and s.scripts and s.scripts.OnClick
-			if fn then fn(s, btn or "LeftButton", down) end
+			if fn then fn(s, btn or "LeftButton", down, ...) end
 		end
 	end
 end

@@ -15,7 +15,7 @@ What it reads, every time (nothing remembered):
     the names of the vendors below (the game's, else other players' records: itemSource.npcName)
   - Harvest's journal (tools/harvest.py): every vendor opened and what it sells for gold or
     Merchant's Favor, and the Favor each Sealed crate's hand-in gives
-  - the game's tables (tools/gamedata.py): colour ranks, reagents, products, the patterns
+  - the game's tables (`wow-companion items`): colour ranks, reagents, products, the patterns
     that teach a craft and the skill they need, vendor sell prices
   - the newest scan of the house played (tools/market.py): every buy is the order book walked for its count
 
@@ -41,10 +41,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crafts  # noqa: E402
-import gamedata as gd  # noqa: E402
 import game  # noqa: E402
 import harvest  # noqa: E402
-import itemdb  # noqa: E402
 import market  # noqa: E402
 import recipes  # noqa: E402
 
@@ -57,15 +55,15 @@ TIERS = ("Apprentice", "Journeyman", "Expert", "Artisan", "Elite")
 class Data:
     def __init__(self, line):
         self.line = line
-        self.spell_name = gd.spell_names()
+        self.spell_name = game.spell_names()
         self.recipes = {}
-        for r in gd.table("SkillLineAbility"):
+        for r in game.db2_table("SkillLineAbility"):
             if r["SkillLine"] == line:
                 self.recipes[r["Spell"]] = {"spell": r["Spell"], "name": self.spell_name.get(r["Spell"], "?"),
                                             "yellow": int(r["TrivialSkillLineRankLow"]),
                                             "grey": int(r["TrivialSkillLineRankHigh"]),
                                             "learn": int(r["MinSkillLineRank"]), "reagents": {}, "makes": None}
-        for r in gd.table("SpellReagents"):
+        for r in game.db2_table("SpellReagents"):
             rec = self.recipes.get(r["SpellID"])
             if rec:
                 for i in range(8):
@@ -78,20 +76,20 @@ class Data:
             if len(outputs) == 1:
                 rec["makes"], rec["yield"] = outputs[0]
         self.patterns = {}  # spell -> [pattern item]
-        for item, e in itemdb.effects():
+        for item, e in game.item_effects():
             if item is not None and e["TriggerType"] == "6" and e["SpellID"] in self.recipes:
                 self.patterns.setdefault(e["SpellID"], []).append(str(item))
 
     def name(self, item):
-        return itemdb.name(item) or "item " + item
+        return game.item_name(item) or "item " + item
 
     def sells(self, item):
-        it = itemdb.get(item)
+        it = game.item(item)
         return it.sell if it else None
 
     def need(self, item):
         """The skill rank the item needs (0: none); None when no source says."""
-        it = itemdb.get(item)
+        it = game.item(item)
         return it.skill_rank if it else None
 
     def find(self, what):
@@ -306,7 +304,7 @@ def main(argv):
     for g in goals:
         every_item.update(data.patterns.get(g, []))
         every_item.add(data.recipes[g]["makes"] or "0")
-    crate_ids = [c for c in WAYLAID if itemdb.name(c)]
+    crate_ids = [c for c in WAYLAID if game.item_name(c)]
     every_item.update(str(c) for c in crate_ids)
     every_item.update(str(c) for c in SEALED)
     st = read_state(data, list(data.recipes), sorted(every_item - {"0"}), crate_ids)
@@ -354,7 +352,7 @@ def main(argv):
     if short:
         best = None
         for c in crate_ids:
-            r = itemdb.get(c)
+            r = game.item(c)
             tier = next((t for t in TIERS if t in r.name), None)
             colour = r.quality
             sealed = tier and 248765 + 5 * (colour - 1) + TIERS.index(tier)
@@ -364,7 +362,7 @@ def main(argv):
             count = -(-short // int(per))
             remaining = max(0, count - st["held"].get(str(sealed), 0))
             for n, what in st["bundles"].get(c, []) if remaining else [(0, "")]:
-                matches = list(itemdb.named(what)) if remaining else [c]
+                matches = list(game.items_named(what)) if remaining else [c]
                 if len(matches) != 1:
                     continue
                 item = str(matches[0])

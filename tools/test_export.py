@@ -45,7 +45,7 @@ WC = {
 	ItemName = function(id) return (C_Item.GetItemInfo(id)) end,
 }
 function GetProfessions() return nil, 2 end
-function GetProfessionInfo(index) assert(index == 2) return "Mining", nil, 42, 75 end
+function GetProfessionInfo(index) assert(index == 2) return "Mining", nil, 42, 75, nil, nil, 186 end
 function GetBuildInfo() return "1.60.1", "99" end
 function HasAction(slot) return SLOTS[slot] ~= nil end
 function GetActionInfo(slot) local s = SLOTS[slot] if s then return s[1], s[2], s[3] end end
@@ -55,7 +55,7 @@ function GetMacroIndexByName() return 0 end
 function GetNumMacros() return 2, 0 end
 function UnitName() return "Tester" end
 function UnitLevel() return 10 end
-function UnitClass() return "Druid" end
+function UnitClass() return "Druid", "DRUID", 11 end
 function UnitRace() return "Tauren" end
 function UnitFactionGroup() return "Horde" end
 function UnitGUID() return "Player-1" end
@@ -76,7 +76,7 @@ C_Container = {
 C_Item = { GetItemInfoInstant = function(id) return id end, GetItemInfo = function(id) return "item" .. id end }
 C_Spell = { GetSpellInfo = function(id) return { name = "spell" .. id } end }
 C_QuestLog = { GetNumQuestLogEntries = function() return 0 end }
-C_SpellBook = { GetNumSpellBookSkillLines = function() return 0 end }
+C_SpellBook = { GetNumSpellBookSkillLines = function() return 0 end, IsSpellKnown = function(id) return id == 674 and false or false end }
 Enum = { SpellBookSpellBank = { Player = 0 } }
 """
 
@@ -99,7 +99,9 @@ def main():
     lua.execute("WC.Export.Context()")
     export = lua.eval("WowCompanionAgentDB.context")
     want("the export failed nowhere", lua.eval("WowCompanionAgentDB.exportFailures"), None)
-    assert "Mining 42/75" in lua.eval('WowCompanion_ExportText("skills")')
+    assert "class: Druid (11)" in lua.eval('WowCompanion_ExportText("character")')
+    assert "dual wield: no" in lua.eval('WowCompanion_ExportText("character")')
+    assert "Mining (186) 42/75" in lua.eval('WowCompanion_ExportText("skills")')
     told = lua.eval('WowCompanion_ExportText("bars")')
     if not told.startswith('no section "bars"; the sections: '):
         fails.append(f"an unknown section is not told the sections: {told!r}")
@@ -162,6 +164,26 @@ def main():
         fails.append("agent/*.md never names WowCompanion_ExportText(\"<section>\"): the agents cannot learn of it")
     for name in sorted(named - set(names)):
         fails.append(f'agent/*.md names WowCompanion_ExportText("{name}"), which is no section')
+
+    # A failed primary read falls back to C_SkillInfo. Only a complete fallback clears the warning.
+    lua.execute("""
+        function GetProfessionInfo() error("unavailable") end
+        mining = { name = "Mining", skillLineID = 186, rank = 42, maxRank = 75 }
+        C_SkillInfo = {
+            GetNumSkillLines = function() return 1 end,
+            GetSkillLineInfo = function() return mining end,
+        }
+    """)
+    skills = lua.eval('WowCompanion_ExportText("skills")')
+    assert "Mining (186) 42/75" in skills and "-- incomplete:" not in skills
+    for field, row in (("rank", "Mining (186) nil/75"), ("maxRank", "Mining (186) 42/nil"),
+                       ("skillLineID", "Mining 42/75")):
+        mining = lua.globals().mining
+        saved = mining[field]
+        mining[field] = None
+        skills = lua.eval('WowCompanion_ExportText("skills")')
+        assert row in skills and "-- incomplete: some skills were not read" in skills, skills
+        mining[field] = saved
 
     # equipped variant links (enchants/suffixes/bonus IDs) are preserved, bare links stay compact
     lua.execute(r'''

@@ -851,9 +851,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let _ = fs::remove_dir_all(&own.root);
     }
 
-    /// Real `agy.exe --version` and `agy.exe usage --json` run cleanly on the
-    /// hidden Win32 desktop (`WowCompanionHidden`) with stdout captured and zero
-    /// visible windows on the user's desktop.
+    /// Capture both real agy commands on the hidden desktop through process exit.
     #[cfg(windows)]
     #[test]
     fn agy_runs_on_hidden_desktop_without_windows() {
@@ -882,21 +880,13 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 &stdin,
                 &stdout,
                 &stderr,
-                0x0800_0000 | 0x0000_0200,
                 2 * GB,
                 4 * GB,
                 |_, _| Ok(()),
             )
             .expect("spawn_hidden agy");
             drop((stdin, stdout, stderr));
-            for _ in 0..300 {
-                if !proc.running() {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            assert!(!proc.running(), "agy {name} timed out");
-            assert_eq!(proc.exit_code(), Some(0), "agy {name} stderr: {}", fs::read_to_string(&err_path).unwrap_or_default());
+            assert_eq!(proc.wait().unwrap(), 0, "agy {name} stderr: {}", fs::read_to_string(&err_path).unwrap_or_default());
             let out = fs::read_to_string(&out_path).unwrap();
             assert!(out.contains(expect), "agy {name} unexpected stdout: {out:?}");
         }
@@ -906,7 +896,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     /// Two real rounds of agy as the companion starts them, its hooks this checkout's built
     /// exe: one that answers after a command, and the same with a step limit of one, which
     /// ends out of steps. Costs agy quota, so run by hand: `WC_AGY_EXE=<target\debug\
-    /// wow-companion.exe> wc-dev cargo test -j 2 --no-default-features -p
+    /// wow-companion.exe> wc-dev cargo test --no-default-features -p
     /// wow-companion agy_for_real -- --ignored --nocapture`; each stream is kept in the
     /// temp folder it prints.
     #[test]

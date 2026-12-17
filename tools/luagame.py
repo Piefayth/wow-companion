@@ -415,11 +415,39 @@ end
 """
 
 
+# Compile only. No addon runs here, and binary chunks never pass through a text codec.
+_compiler = lua51.LuaRuntime(encoding=None)
+
+
+def bytecode(source, name):
+    return _compiler.globals().string.dump(_compiler.compile(_raw(source), name=name))
+
+
+# Lua 5.1 lundump.h defines LUAC_HEADERSIZE as 12 bytes.
+BYTECODE_HEADER = bytecode(b"", "@header")[:12]
+_FILES = {}
+
+
+def execute_file(lua, path, rel, *args):
+    """Only the source and its compiled bytes survive across VMs."""
+    source = path.read_bytes().removeprefix(b"\xef\xbb\xbf")
+    cached = _FILES.get(path)
+    if cached is None or cached[:2] != (rel, source):
+        cached = _FILES[path] = (rel, source, bytecode(source, "@" + rel))
+    return lua.execute(cached[2], *args)
+
+
+_UI_BC = None
+
+
 def ui(**kw):
     """A fresh client runtime with the pinned widget vocabulary and deterministic frames."""
+    global _UI_BC
     lua = runtime(**kw)
     strict(lua)
-    lua.execute(Path(HERE, "luagame_ui.lua").read_bytes(), name="@luagame_ui.lua")
+    if _UI_BC is None:
+        _UI_BC = bytecode(Path(HERE, "luagame_ui.lua").read_bytes(), "@luagame_ui.lua")
+    lua.execute(_UI_BC)
     return lua
 
 
@@ -602,17 +630,20 @@ def known():
 
 # Known(name) in Lua; a stand-in's __index answers an unknown name with an error naming it
 STRICT = """
-local KNOWN, WIDGET = ...
-function Known(name) return KNOWN[name] == true end
-function Widget(name) return WIDGET[name] == true end
+local hasKnown, hasWidget = ...
+function Known(name) return hasKnown(name) end
+function Widget(name) return hasWidget(name) end
 function Unknown(name) error("no frame of the game has a method " .. tostring(name), 3) end
 """
+
+_STRICT_BC = None
 
 
 def strict(lua):
     """Define Known, Widget and Unknown in `lua`: Known, a method some frame of the game has (its
     widgets' and Blizzard's mixins'); Widget, one its bare widgets have (what a stand-in for a
     frame made with no template answers)."""
-    table = lua.table_from({name: True for name in known()})
-    bare = lua.table_from({name: True for name in widget()})
-    lua.execute("return function(...) " + STRICT + " end")(table, bare)
+    global _STRICT_BC
+    if _STRICT_BC is None:
+        _STRICT_BC = bytecode(STRICT, "@strict.lua")
+    lua.execute(_STRICT_BC, known().__contains__, widget().__contains__)

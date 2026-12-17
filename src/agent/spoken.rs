@@ -66,27 +66,30 @@ pub struct Spoken {
     pub out_of_steps: bool,
 }
 
-/// Explicit panel steps own the commit. Only a complete page or a close can
-/// replace the launch's draft.
-pub(super) fn spoken(command: &Value, draft: Option<Msg>) -> io::Result<Spoken> {
+/// The answer's batch. Its panel is not in it: the panel is the slot's one
+/// value, written to its file at the answer's end (engine.rs `final_panel`);
+/// what keeps a page from showing travels as `panel_issues`.
+pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
     let say = field(command, "say")?.to_string();
     let steps = match command.get("steps") {
         Some(Value::Array(steps)) => steps.as_slice(),
         None => &[],
         Some(other) => return Err(io::Error::other(format!("steps isn't a list: {other}"))),
     };
-    let mut built = steps.iter().enumerate().map(|(i, step)| step_inbox(step, i + 1)).collect::<io::Result<Vec<Msg>>>()?;
-    if !built.iter().any(|msg| msg.kind() == Some("panel")) {
-        if !command["panel"].is_null() {
-            built.insert(0, crate::turn::panel::inbox(&command["panel"], "panel"));
-        } else if let Some(page) = &draft {
-            built.insert(0, page.clone());
+    let mut built = Vec::new();
+    let mut issues = Vec::new();
+    if !command["panel"].is_null() {
+        issues.extend(crate::turn::panel::issues(&command["panel"], "panel"));
+    }
+    for (i, step) in steps.iter().enumerate() {
+        match step_inbox(step)? {
+            Some(msg) => built.push(msg),
+            None if step["close"] != true => issues.extend(crate::turn::panel::issues(&step["panel"], &format!("steps[{}].panel", i + 1))),
+            None => {}
         }
     }
-    if let Some(page) = draft {
-        for msg in &mut built {
-            if msg.kind() == Some("panel") && msg.has("issues") { *msg = page.clone(); }
-        }
+    if !issues.is_empty() {
+        built.insert(0, Msg::new("panel_issues").texts("issues", issues));
     }
     let modules = steps
         .iter()
@@ -115,8 +118,9 @@ pub(super) fn spoken(command: &Value, draft: Option<Msg>) -> io::Result<Spoken> 
 }
 
 /// One step as the message the addon's dispatch accepts.
-fn step_inbox(command: &Value, index: usize) -> io::Result<Msg> {
-    Ok(match field(command, "kind")? {
+/// A step's message; none for a panel step.
+fn step_inbox(command: &Value) -> io::Result<Option<Msg>> {
+    Ok(Some(match field(command, "kind")? {
         "chat" => crate::message::chat_line(field(command, "text")?),
         "send" => {
             let send = Msg::new("send").text("text", field(command, "text")?);
@@ -152,10 +156,10 @@ fn step_inbox(command: &Value, index: usize) -> io::Result<Msg> {
                 None => bar,
             }
         }
-        "panel" if command["close"] == true => Msg::new("panel").flag("close", true),
-        "panel" => crate::turn::panel::inbox(&command["panel"], &format!("steps[{index}].panel")),
+        // the panel's value is the slot's (engine.rs `final_panel`), never a message
+        "panel" => return Ok(None),
         other => return Err(io::Error::other(format!("unknown kind {other:?}"))),
-    })
+    }))
 }
 
 fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
@@ -168,21 +172,23 @@ fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn panel_precedes_say_and_explicit_steps_own_the_commit() {
+    fn panel_precedes_say_and_is_no_message_of_the_batch() {
         use serde_json::json;
         let schema = super::schema();
         let props = &schema["properties"];
         assert_eq!(props.as_object().unwrap().keys().collect::<Vec<_>>(), ["followups", "fresh", "look", "panel", "say", "steps"]);
         assert_eq!(props["panel"], json!({"$ref":"#/$defs/page"}));
         assert_eq!(schema["required"], json!(["say","steps"]));
+        // the panel is the slot's value, written at the answer's end (engine.rs)
         let mut answer = json!({"panel":{"to":"item:1"},"say":"hi","steps":[]});
-        let lua = |a: &serde_json::Value| super::spoken(a, None).unwrap().inbox.unwrap().lua();
-        assert_eq!(lua(&answer), r#"{ kind = "panel", to = "item:1" }"#);
+        let inbox = |a: &serde_json::Value| super::spoken(a).unwrap().inbox;
+        assert!(inbox(&answer).is_none());
         answer["steps"] = json!([{"kind":"panel","panel":{"to":"item:2"}}]);
-        assert_eq!(lua(&answer), r#"{ kind = "panel", to = "item:2" }"#);
+        assert!(inbox(&answer).is_none());
         answer["steps"] = json!([{"kind":"panel","close":true}]);
-        assert_eq!(lua(&answer), r#"{ kind = "panel", close = true }"#);
-        assert!(super::spoken(&json!({"say":"hi","panel":null}), None).unwrap().inbox.is_none());
+        assert!(inbox(&answer).is_none());
+        answer["panel"] = json!({"sections":[{"kind":"bogus"}]});
+        assert!(inbox(&answer).unwrap().lua().contains(r#"kind = "panel_issues""#));
         let shared_bytes = serde_json::to_vec(&schema).unwrap().len();
         assert!(shared_bytes <= 17_820, "shared schema bytes: {shared_bytes}");
     }
@@ -190,41 +196,37 @@ mod tests {
     #[test]
     fn panel_contract() {
         use serde_json::json;
-        let answer = super::spoken(&json!({"say":"", "steps":[{"kind":"panel", "panel":{"sections":[
+        // the page as the game's panel handler takes it (src/turn/draft.rs `carry`)
+        let page = json!({"sections":[
             {"kind":"compare","items":["npc:11735"],"metrics":["level"]},
             {"kind":"actions","buttons":[{"label":"Look","to":"item:8170"}]}
-        ]}}]}), None).unwrap();
-        assert_eq!(answer.inbox.unwrap().lua(), include_str!("../../tools/panel_contract.txt").trim());
+        ]});
+        assert_eq!(crate::turn::panel::inbox(&page, "panel").lua(), include_str!("../../tools/panel_contract.txt").trim());
     }
 
     #[test]
-    fn only_a_complete_final_page_or_close_supersedes_slot_panel_updates() {
-        use crate::turn::{draft::PanelStore, panel};
+    fn a_page_the_game_cannot_show_never_replaces_the_panel() {
+        use crate::turn::{draft::{PanelStore, Source}, panel};
         use serde_json::{Value, json};
         let dir = &crate::stream::fixtures().0;
         let store = PanelStore::in_dir(dir, "r2");
-        let start = store.revision();
+        let turn = Source::Turn { job: 7, attempt: 1, at: None };
         let page = json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"bag_count","id":12336,"need":1}]}]});
-        store.replace(Some(page.clone())).unwrap();
-        let finish = |answer: Value| super::spoken(&answer, store.final_since(start)).unwrap().inbox;
-        let expected = Some(panel::inbox(&page, "panel"));
+        store.replace(turn, Some(page.clone())).unwrap();
         for broken in [
-            Value::Null,
             json!({"sections":page["sections"],"views":[{"label":"Map","to":"item:1"}]}),
             json!({"views":[{"label":"Map","to":"item:1","sections":page["sections"]}]}),
             json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"countdown","target":0}]}]}),
             json!({"sections":[{"kind":"live","values":[{"kind":"bag_count","id":0}]}]}),
         ] {
             assert!(panel::draft(&broken).is_err());
-            assert_eq!(finish(json!({"say":"ok","panel":broken,"steps":[]})), expected);
-            assert_eq!(finish(json!({"say":"ok","steps":[{"kind":"panel","panel":broken}]})), expected);
+            assert!(store.replace(turn, Some(broken.clone())).is_err());
+            assert_eq!(store.latest().unwrap().body, page);
+            let issues = super::spoken(&json!({"say":"ok","panel":broken,"steps":[]})).unwrap().inbox.unwrap();
+            assert!(issues.lua().contains("panel_issues"), "{}", issues.lua());
         }
-        assert_eq!(finish(json!({"say":"ok"})), expected);
-        assert!(finish(json!({"say":"ok","steps":[{"kind":"panel","close":true}]})).unwrap().has("close"));
-        let replacement = json!({"to":"quest:4743"});
-        assert_eq!(finish(json!({"say":"ok","panel":replacement})), Some(panel::inbox(&replacement, "panel")));
-        store.replace(None).unwrap();
-        assert_eq!(finish(json!({"say":"ok","steps":[]})), None);
+        store.replace(turn, None).unwrap();
+        assert_eq!(store.latest().unwrap().body, Value::Null);
     }
 
     /// Replay an actual agent answer through the same serializer that feeds the addon.
@@ -234,7 +236,7 @@ mod tests {
         let path = std::env::var_os("WC_PANEL_ANSWER").expect("set WC_PANEL_ANSWER to an answer.json");
         let raw = std::fs::read_to_string(path).unwrap();
         let command = serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap();
-        let answer = super::spoken(&command, None).unwrap();
+        let answer = super::spoken(&command).unwrap();
         println!("SCHEMA {}", super::schema());
         println!("INBOX {}", answer.inbox.map_or_else(|| "nil".into(), |msg| msg.lua()));
     }
@@ -244,10 +246,10 @@ mod tests {
     #[test]
     fn a_bar_step_carries_what_the_slot_holds() {
         let step = serde_json::json!({ "kind": "bar", "slot": 25, "what": "spell", "name": "Wrath", "holds": "macro Forms" });
-        let lua = super::step_inbox(&step, 1).unwrap().lua();
+        let lua = super::step_inbox(&step).unwrap().unwrap().lua();
         assert!(lua.contains("macro Forms") && lua.contains("Wrath"), "{lua}");
         let bare = serde_json::json!({ "kind": "bar", "slot": 25, "what": "empty" });
-        assert!(!super::step_inbox(&bare, 1).unwrap().has("holds"));
+        assert!(!super::step_inbox(&bare).unwrap().unwrap().has("holds"));
     }
 
     #[test]
@@ -258,10 +260,10 @@ mod tests {
                 {"type":"map","map":1451}, {"kind":"map","map":1451}, {"kind":"chart","item":"bad"}
             ]}]}},
             {"kind":"panel","panel":{"sections":[{"kind":"unrecognized"}]}}
-        ]}), None).unwrap();
+        ]})).unwrap();
         assert_eq!(answer.say, "Still here");
         let lua = answer.inbox.unwrap().lua();
-        for expected in ["First", "map = 1451", "steps[2].panel.views[1].sections[1].kind",
+        for expected in ["First", "panel_issues", "steps[2].panel.views[1].sections[1].kind",
                          "steps[2].panel.views[1].sections[3].item", "steps[3].panel.sections[1].kind"] {
             assert!(lua.contains(expected), "{lua}");
         }
@@ -271,17 +273,17 @@ mod tests {
     /// answer without one sends nothing for its steps.
     #[test]
     fn a_look_asks_for_the_reload() {
-        let look = super::spoken(&serde_json::json!({ "say": "x", "steps": [], "look": true }), None).unwrap();
+        let look = super::spoken(&serde_json::json!({ "say": "x", "steps": [], "look": true })).unwrap();
         assert_eq!(look.inbox.unwrap().lua(), r#"{ kind = "reload" }"#);
-        let plain = super::spoken(&serde_json::json!({ "say": "x", "steps": [] }), None).unwrap();
+        let plain = super::spoken(&serde_json::json!({ "say": "x", "steps": [] })).unwrap();
         assert!(plain.inbox.is_none());
-        assert!(super::spoken(&serde_json::json!({ "say": "x", "steps": [{ "kind": "press", "label": "Go", "macro": "/go" }] }), None).is_err());
+        assert!(super::spoken(&serde_json::json!({ "say": "x", "steps": [{ "kind": "press", "label": "Go", "macro": "/go" }] })).is_err());
     }
 
     #[test]
     fn a_panel_step_serializes_addresses_sections_views_and_close() {
         let direct = serde_json::json!({ "kind": "panel", "panel": {"to":"item:8170"} });
-        assert_eq!(super::step_inbox(&direct, 1).unwrap().lua(), r#"{ kind = "panel", to = "item:8170" }"#);
+        assert_eq!(crate::turn::panel::inbox(&direct["panel"], "panel").lua(), r#"{ kind = "panel", to = "item:8170" }"#);
 
         let payload = serde_json::json!({
             "lead": "Rutgar's camp is the nearest.",
@@ -300,14 +302,11 @@ mod tests {
             ]
         });
         let step = serde_json::json!({ "kind": "panel", "panel": payload });
-        let lua = super::step_inbox(&step, 1).unwrap().lua();
+        let lua = crate::turn::panel::inbox(&step["panel"], "steps[1].panel").lua();
         assert!(lua.contains(r#"kind = "panel""#) && lua.contains(r#"to = "npc:11735""#) && lua.contains("51.5") && lua.contains(r#"to = "zone:1451""#), "{lua}");
         assert!(lua.contains("buttons[1].reply: unrecognized field") && !lua.contains("reply =") && !lua.contains("send ="), "{lua}");
         assert!(lua.contains(r#"target = "npc:9136""#), "{lua}");
         assert!(lua.contains(r#"lead = "Rutgar's camp is the nearest.""#), "the answer's lead reaches the panel: {lua}");
-
-        let close = serde_json::json!({ "kind": "panel", "close": true });
-        assert_eq!(super::step_inbox(&close, 1).unwrap().lua(), r#"{ kind = "panel", close = true }"#);
     }
 
     #[test]
@@ -341,7 +340,7 @@ mod tests {
                 ]
             }
         });
-        let lua = super::step_inbox(&swap, 1).unwrap().lua();
+        let lua = crate::turn::panel::inbox(&swap["panel"], "steps[1].panel").lua();
         assert!(lua.contains(r#"current = { "equip:3", "item:11973:0:0:0:0:0:-18:0" }"#), "{lua}");
         assert!(lua.contains(r#"items = { "item:252536", "item:19325" }"#), "{lua}");
         assert!(lua.contains(r#"weights = { source = "profile", stats = { { stat = "RESISTANCE0_NAME", weight = 0.1 }"#), "{lua}");

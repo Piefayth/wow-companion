@@ -8,6 +8,14 @@ edition = "2024"
 rust-version = "1.85"
 publish = false
 
+[[example]]
+name = "line_hook"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "work_clock"
+crate-type = ["cdylib"]
+
 [dependencies]
 anyhow = "1"
 blake3 = "1"
