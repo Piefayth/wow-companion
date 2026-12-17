@@ -180,14 +180,34 @@ fn http_json(port: u16, method: &str, path: &str) -> Result<serde_json::Value> {
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     )?;
     s.flush()?;
-    let mut raw = Vec::new();
-    s.read_to_end(&mut raw)?;
-    let body = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|i| &raw[i + 4..])
-        .unwrap_or(&raw);
-    serde_json::from_slice(body).with_context(|| format!("parsing DevTools JSON from {path}"))
+    // Chromium's DevTools HTTP server keeps HTTP/1.1 connections alive despite Connection: close,
+    // so read headers then exact Content-Length bytes instead of waiting for EOF.
+    let mut hdr = Vec::new();
+    let mut b = [0u8; 1];
+    while !hdr.ends_with(b"\r\n\r\n") {
+        s.read_exact(&mut b)?;
+        hdr.push(b[0]);
+        if hdr.len() > 16_384 {
+            bail!("DevTools HTTP header too large for {path}");
+        }
+    }
+    let hdr_str = String::from_utf8_lossy(&hdr);
+    let content_len: Option<usize> = hdr_str.lines().find_map(|line| {
+        let (k, v) = line.split_once(':')?;
+        k.eq_ignore_ascii_case("content-length")
+            .then(|| v.trim().parse::<usize>().ok())
+            .flatten()
+    });
+    let body = if let Some(n) = content_len {
+        let mut buf = vec![0u8; n];
+        s.read_exact(&mut buf)?;
+        buf
+    } else {
+        let mut buf = Vec::new();
+        let _ = s.read_to_end(&mut buf);
+        buf
+    };
+    serde_json::from_slice(&body).with_context(|| format!("parsing DevTools JSON from {path}"))
 }
 
 fn open_cdp_target(port: u16) -> Result<String> {
