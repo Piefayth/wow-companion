@@ -128,7 +128,8 @@ def locked(path):
                     msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
                     break
                 except OSError as error:
-                    if error.errno != errno.EACCES:
+                    # The CRT reports EDEADLK when LK_LOCK exhausts its retries.
+                    if error.errno not in (errno.EACCES, errno.EDEADLK):
                         raise
         else:
             import fcntl
