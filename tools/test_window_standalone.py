@@ -343,7 +343,8 @@ class StandaloneWindowTests(unittest.TestCase):
             local win = assert(WC.Window.Show(), "Window.Show failed")
             assert(win:IsShown())
 
-            local out = WC.Panel.Open({
+            -- the panel held in the inbox, as the companion carries it (src/turn/draft.rs `carry`)
+            local ok, out = WC.Link.Run({ kind = "panel", slot = "", rev = 1, page = 1,
                 title = "Standalone Panel",
                 lead = "Rendered with zero WowCompanion_Agent",
                 sections = {
@@ -353,7 +354,7 @@ class StandaloneWindowTests(unittest.TestCase):
                     } },
                 },
             })
-            assert(out == "panel opened: Standalone Panel", "Unexpected Open result: " .. tostring(out))
+            assert(ok and out == "panel", "Unexpected result: " .. tostring(out))
             assert(WC.Panel.IsOpen(""), "Panel must be open on default slot")
             assert(WC.Panel.Title("") == "Standalone Panel")
             assert(WowCompanionPanelsDB.panels and WowCompanionPanelsDB.panels[""] and WowCompanionPanelsDB.panels[""].open == true)
@@ -372,8 +373,7 @@ class StandaloneWindowTests(unittest.TestCase):
             assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Standalone Panel")
 
             -- Validation issues broadcast via PANEL_ISSUE bus without WC.Sandbox
-            WC.Link.Run({ kind = "panel", title = "With Issue", issues = { "bad section" },
-                sections = { { kind = "facts", rows = { { label = "Ok", kind = "count", n = 1 } } } } })
+            WC.Link.Run({ kind = "panel_issues", issues = { "bad section" } })
             assert(#issues == 1 and issues[1] == "bad section", "PANEL_ISSUE must emit without Sandbox")
         """)
         sim.tick(frames=4)
@@ -386,7 +386,8 @@ class StandaloneWindowTests(unittest.TestCase):
         self.assertIn("WowCompanion_Panels", sim.loaded_addons)
         sim.lua.execute(r"""
             assert(WC.Panel.IsOpen(""), "Standalone panel must persist across /reload")
-            assert(WC.Panel.Title("") == "With Issue", "Persisted title mismatch: " .. tostring(WC.Panel.Title("")))
+            -- a page with issues never replaces the panel (src/agent/spoken.rs panel_issues)
+            assert(WC.Panel.Title("") == "Standalone Panel", "Persisted title mismatch: " .. tostring(WC.Panel.Title("")))
         """)
         self._assert_clean(sim)
 

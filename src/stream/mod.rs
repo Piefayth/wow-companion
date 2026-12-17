@@ -10,7 +10,7 @@ use crate::{
 use std::{
     fs, io,
     path::Path,
-    sync::{Condvar, Mutex},
+    sync::{Condvar, Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
 };
@@ -26,7 +26,6 @@ use wire::Batch;
 const SPACING: Duration = Duration::from_millis(650);
 // A missed check, two 150 ms confirmations, the idle gaps, and frame delays at 8 FPS.
 const COOLDOWN: Duration = Duration::from_millis(1250);
-const PANEL_POLL: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 struct Cell {
@@ -34,9 +33,8 @@ struct Cell {
     latest: View,
     activity: bool,
     chat: Option<usize>,
-    panel_rev: u32,
-    panel: (u32, Vec<u8>),
-    next_panel: Option<(u32, Vec<u8>)>,
+    panel: Panel,
+    next_panel: Option<Panel>,
     repeat_panel: bool,
     repeat_chat: bool,
     chunk: Option<usize>,
@@ -53,7 +51,7 @@ impl Cell {
         if self.chat.is_some_and(|at| at > 0) { self.repeat_chat = true; }
         else if self.activity { self.chat = Some(0); }
         if self.chunk.is_some_and(|at| at > 0) { self.repeat_panel = true; }
-        else if self.panel.0 > 0 { self.chunk = Some(0); }
+        else if self.panel.rev > 0 { self.chunk = Some(0); }
     }
 
     fn accept(&mut self, v: &View) -> bool {
@@ -86,16 +84,10 @@ impl Cell {
         self.latest = v;
     }
 
-    fn seed_panel(&mut self, bytes: Vec<u8>) {
-        if bytes.len() > PANEL || bytes.is_empty() { return }
-        self.panel_rev = self.panel_rev.saturating_add(1).max(1);
-        self.panel = (self.panel_rev, bytes);
-    }
-
-    fn set_panel(&mut self, bytes: Vec<u8>) {
-        if bytes.len() > PANEL { return }
-        self.panel_rev = self.panel_rev.saturating_add(1).max(1);
-        let edit = (self.panel_rev, bytes);
+    // A revision no newer than one this cell holds is already on its way.
+    fn set_panel(&mut self, edit: Panel) {
+        let newest = self.next_panel.as_ref().map_or(self.panel.rev, |next| next.rev);
+        if edit.bytes.len() > PANEL || edit.rev <= newest { return }
         if self.chunk.is_some_and(|i| i > 0) {
             self.next_panel = Some(edit);
         } else {
@@ -118,9 +110,9 @@ impl Cell {
                     else { std::mem::take(&mut self.repeat_chat).then_some(0) };
             }
             2 if let Some(i) = self.chunk => {
-                let (revision, bytes) = &self.panel;
-                if !batch.push(&wire::panel_record(self.conv, *revision, bytes, i), slots) { return false }
-                if (i+1)*wire::CHUNK < bytes.len() {
+                let p = &self.panel;
+                if !batch.push(&wire::panel_record(self.conv, p, i), slots) { return false }
+                if (i+1)*wire::PANEL_CHUNK < p.bytes.len() {
                     self.chunk = Some(i+1);
                 } else if let Some(next) = self.next_panel.take() {
                     self.panel = next;
@@ -191,8 +183,24 @@ static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
 static MOVED: Condvar = Condvar::new();
 static WORKER: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
 
+/// The queue, whoever panicked holding it: its callers include the channel's
+/// only writer (`panel`, a kept hold's step), which a poisoned lock must not
+/// unwind.
+fn queue() -> MutexGuard<'static, Option<Queue>> {
+    QUEUE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A test's view of the stream: its queue (made, with no worker, when there is
+/// none) and the panel revision conversation `conv` would publish next.
+#[cfg(test)]
+pub(crate) fn panel_due(conv: u8) -> u64 {
+    let mut q = queue();
+    let cell = &q.get_or_insert_with(Queue::default).cells[conv as usize];
+    cell.next_panel.as_ref().map_or(cell.panel.rev, |next| next.rev)
+}
+
 fn joined(session: u64) {
-    if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+    if let Some(q) = queue().as_mut() {
         if q.session != Some(session) {
             q.session = Some(session);
             q.snapshot();
@@ -202,25 +210,45 @@ fn joined(session: u64) {
 }
 
 pub(crate) fn snapshot() {
-    if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+    if let Some(q) = queue().as_mut() {
         q.snapshot();
         MOVED.notify_one();
     }
 }
 
-pub(crate) fn offer(view: View, panel: Option<Vec<u8>>) {
+pub(crate) fn offer(view: View) {
     if view.valid() {
-        if let Some(q) = QUEUE.lock().unwrap().as_mut() {
-            let cell = &mut q.cells[view.conv as usize];
-            if let Some(bytes) = panel { cell.set_panel(bytes) }
-            cell.offer(view);
+        if let Some(q) = queue().as_mut() {
+            q.cells[view.conv as usize].offer(view);
             MOVED.notify_one();
         }
     }
 }
 
+/// One revision of a conversation's panel, numbered by its owner, the panel
+/// file (src/turn/draft.rs `Snapshot`): `page` is the revision its page began
+/// at, `job` the job whose page it is and `writer` the job that wrote this
+/// revision (0 for none); no bytes is a closed panel.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Panel {
+    pub(crate) rev: u64,
+    pub(crate) page: u64,
+    pub(crate) job: u64,
+    pub(crate) writer: u64,
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// Stream a panel revision: the panels carrier's, run by the sender once
+/// inbox.json keeps its hold (src/turn/draft.rs `watch`).
+pub(crate) fn panel(conv: u8, panel: Panel) {
+    if let Some(q) = queue().as_mut() {
+        q.cells[conv as usize].set_panel(panel);
+        MOVED.notify_one();
+    }
+}
+
 pub(crate) fn retire(conv: u8, lead: u64, attempt: u32) {
-    if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+    if let Some(q) = queue().as_mut() {
         q.retire(conv, lead, attempt)
     }
 }
@@ -231,10 +259,8 @@ pub(crate) fn maintain(addons: &Path) {
     }
 }
 
-pub(crate) type PanelPoller = fn(&mut [u32]) -> Vec<(u8, Vec<u8>)>;
-
-pub(crate) fn start(addons: &Path, poll_panels: PanelPoller) -> io::Result<()> {
-    let mut worker = WORKER.lock().unwrap();
+pub(crate) fn start(addons: &Path) -> io::Result<()> {
+    let mut worker = WORKER.lock().unwrap_or_else(|p| p.into_inner());
     if worker.is_some() {
         return Err(io::Error::other("stream writer already started"));
     }
@@ -242,23 +268,18 @@ pub(crate) fn start(addons: &Path, poll_panels: PanelPoller) -> io::Result<()> {
     let cleanup = leftover(&bank)?;
     bank.check()?;
     inbox::advertise_stream(Some(bank.join()));
-    let mut seen_panels = vec![0u32; CONVERSATIONS];
-    let mut queue = Queue::default();
-    for (conv, bytes) in poll_panels(&mut seen_panels) {
-        queue.cells[conv as usize].seed_panel(bytes);
-    }
-    *QUEUE.lock().unwrap() = Some(queue);
+    *queue() = Some(Queue::default());
     *worker = Some(
         thread::Builder::new()
             .name("stream".into())
             .spawn(move || {
                 let _withdraw = Withdraw;
-                if let Err(err) = run(&mut bank, cleanup, seen_panels, poll_panels) {
+                if let Err(err) = run(&mut bank, cleanup) {
                     eprintln!("stream stopped: {err}")
                 }
             })
             .inspect_err(|_| {
-                *QUEUE.lock().unwrap() = None;
+                *queue() = None;
                 inbox::advertise_stream(None)
             })?,
     );
@@ -268,14 +289,14 @@ pub(crate) fn start(addons: &Path, poll_panels: PanelPoller) -> io::Result<()> {
 struct Withdraw;
 impl Drop for Withdraw {
     fn drop(&mut self) {
-        *QUEUE.lock().unwrap() = None;
+        *queue() = None;
         inbox::advertise_stream(None);
     }
 }
 
 pub(crate) fn close() {
-    let mut worker = WORKER.lock().unwrap();
-    *QUEUE.lock().unwrap() = None;
+    let mut worker = WORKER.lock().unwrap_or_else(|p| p.into_inner());
+    *queue() = None;
     MOVED.notify_one();
     if let Some(w) = worker.take() {
         if w.join().is_err() {
@@ -317,22 +338,9 @@ fn clean(bank: &mut bank::Bank, times: &mut Cleanup, now: Instant) -> io::Result
     Ok(())
 }
 
-fn run(bank: &mut bank::Bank, mut cleanup: Cleanup, mut seen_panels: Vec<u32>, poll_panels: PanelPoller) -> io::Result<()> {
-    let mut next_poll = Instant::now();
+fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
     loop {
-        let now = Instant::now();
-        if now >= next_poll {
-            let updates = poll_panels(&mut seen_panels);
-            next_poll = now + PANEL_POLL;
-            if !updates.is_empty() {
-                if let Some(q) = QUEUE.lock().unwrap().as_mut() {
-                    for (conv, bytes) in updates {
-                        q.cells[conv as usize].set_panel(bytes);
-                    }
-                }
-            }
-        }
-        let mut guard = QUEUE.lock().unwrap();
+        let mut guard = queue();
         let Some(q) = guard.as_mut() else {
             return Ok(());
         };
@@ -352,12 +360,11 @@ fn run(bank: &mut bank::Bank, mut cleanup: Cleanup, mut seen_panels: Vec<u32>, p
             .filter(|_| bank.state.next_slot <= wire::CAPACITY)
             .map(|d| cleanup[j as usize - 1].map_or(d, |t| t.max(d)));
         if !due.is_some_and(|d| d <= now) {
-            let wake = next.into_iter().chain(due).chain(std::iter::once(next_poll)).min().unwrap();
-            drop(
-                MOVED
-                    .wait_timeout(guard, wake.saturating_duration_since(now))
-                    .unwrap(),
-            );
+            // nothing due: what moves the queue (an offer, a panel) wakes it
+            match next.into_iter().chain(due).min() {
+                Some(wake) => drop(MOVED.wait_timeout(guard, wake.saturating_duration_since(now)).unwrap_or_else(|p| p.into_inner())),
+                None => drop(MOVED.wait(guard).unwrap_or_else(|p| p.into_inner())),
+            }
             continue;
         }
         let records = q.freeze(6.min((wire::CAPACITY + 1 - bank.state.next_slot) as usize));
@@ -365,7 +372,7 @@ fn run(bank: &mut bank::Bank, mut cleanup: Cleanup, mut seen_panels: Vec<u32>, p
         let s = &bank.state;
         let frames = records.frames(s.generation, s.next_seq, s.next_slot)?;
         let at = publish(bank, &frames, bank::Bank::check, inbox::advertise_stream)?;
-        if let Some(q) = QUEUE.lock().unwrap().as_mut() { q.earliest = Some(at + SPACING); }
+        if let Some(q) = queue().as_mut() { q.earliest = Some(at + SPACING); }
         cleanup[j as usize - 1] = Some(at + COOLDOWN);
     }
 }
@@ -395,14 +402,15 @@ fn publish(
 }
 
 /// Headless FSB2 font pump for full-stack offline simulation (`tools/wowsim/rust_bridge.py`).
-/// Reads JSON line ops on stdin, polls real `PanelStore` files from `LOCALAPPDATA`, encodes
+/// Reads JSON line ops on stdin, takes the daemon's pass over real panel files from `LOCALAPPDATA` (`draft::sim_carry`), encodes
 /// real `Queue`/`wire`/`ttf` frames into `dir/Bank/NNNNN.ttf`, and prints JSON emission lines.
-pub(crate) fn sim_stream(dir: &Path, poll_panels: PanelPoller) -> io::Result<()> {
+/// `carry_panels`: the daemon's pass over the panel files, streaming only
+/// (src/turn/draft.rs `sim_carry`).
+pub(crate) fn sim_stream(dir: &Path, mut carry_panels: impl FnMut(&mut dyn FnMut(u8, Panel))) -> io::Result<()> {
     use std::io::{BufRead, Write};
     let bank_dir = dir.join("Bank");
     fs::create_dir_all(&bank_dir)?;
     fs::write(dir.join("Cal.ttf"), ttf::FONT.calibration())?;
-    let mut seen_panels = vec![0u32; CONVERSATIONS];
     let mut queue = Queue::default();
     let generation: u32 = 1;
     let mut next_seq: u16 = 1;
@@ -445,9 +453,7 @@ pub(crate) fn sim_stream(dir: &Path, poll_panels: PanelPoller) -> io::Result<()>
         let req: serde_json::Value = serde_json::from_str(&line).map_err(io::Error::other)?;
         match req.get("op").and_then(|v| v.as_str()) {
             Some("poll") => {
-                for (conv, bytes) in poll_panels(&mut seen_panels) {
-                    queue.cells[conv as usize].set_panel(bytes);
-                }
+                carry_panels(&mut |conv, panel| queue.cells[conv as usize].set_panel(panel));
                 let emitted = flush(&mut queue, &mut next_seq, &mut next_slot, &mut font)?;
                 writeln!(out, "{}", serde_json::json!({ "ok": true, "emitted": emitted, "next_seq": next_seq, "next_slot": next_slot }))?;
             }
@@ -561,20 +567,39 @@ mod tests {
         }
     }
 
+    fn panel(rev: u64, bytes: Vec<u8>) -> Panel {
+        Panel { rev, page: 1, job: 7, writer: 7, bytes }
+    }
+
+    #[test]
+    fn a_panel_no_newer_than_one_held_is_already_on_its_way() {
+        let mut q = Queue::default();
+        q.cells[0].set_panel(panel(5, vec![5]));
+        q.cells[0].set_panel(panel(4, vec![4]));
+        q.cells[0].set_panel(panel(5, vec![6]));
+        assert_eq!(q.cells[0].panel, panel(5, vec![5]));
+        q.freeze(6);
+        q.cells[0].set_panel(panel(9, vec![9; PANEL]));
+        q.freeze(1);
+        q.cells[0].set_panel(panel(12, vec![12]));
+        q.cells[0].set_panel(panel(11, vec![11]));
+        assert_eq!(q.cells[0].next_panel, Some(panel(12, vec![12])));
+    }
+
     #[test]
     fn repeated_resync_and_replacement_finish_the_admitted_panel() {
         let mut q = Queue::default();
         for rev in 1..=6 {
-            q.cells[0].set_panel(vec![rev as u8; PANEL]);
+            q.cells[0].set_panel(panel(rev, vec![rev as u8; PANEL]));
             q.snapshot();
             q.snapshot();
             q.freeze(1);
             if rev < 6 {
-                assert_eq!(q.cells[0].panel.0, 1);
+                assert_eq!(q.cells[0].panel.rev, 1);
                 assert_eq!(q.cells[0].chunk, Some(rev as usize));
             }
         }
-        assert_eq!(q.cells[0].panel.0, 6);
+        assert_eq!(q.cells[0].panel.rev, 6);
         assert_eq!(q.cells[0].chunk, Some(0));
         q.freeze(6);
         assert!(!q.cells[0].dirty());
@@ -618,7 +643,7 @@ mod tests {
             let mut v = wire::example(i as u8);
             v.preview = "x".repeat(PREVIEW);
             cell.offer(v.clone());
-            cell.set_panel(vec![1; PANEL]);
+            cell.set_panel(panel(1, vec![1; PANEL]));
         }
         for i in 0..9 {
             assert_eq!(q.freeze(6).frames(1, 1+i, 1+6*i).unwrap().len(), 6);
@@ -638,12 +663,12 @@ mod tests {
         for revision in 1..=3 {
             sections.push(json!({"kind":"list","entries":[{"to":format!("item:{revision}"),"label":"x".repeat(500)}]}));
             let bytes = crate::turn::panel::draft(&json!({"title":"Growing","sections":sections})).unwrap();
-            q.cells[0].set_panel(bytes);
+            q.cells[0].set_panel(panel(revision.into(), bytes));
             frames.extend(q.freeze(6).frames(1, revision, frames.len() as u16 + 1).unwrap());
         }
         q.snapshot();
         frames.extend(q.freeze(6).frames(1, 4, frames.len() as u16 + 1).unwrap());
-        q.cells[0].set_panel(vec![]);
+        q.cells[0].set_panel(panel(4, vec![]));
         frames.extend(q.freeze(6).frames(1, 5, frames.len() as u16 + 1).unwrap());
         fs::write(dir.join("panels.bin"), frames.concat()).unwrap();
     }
@@ -657,18 +682,19 @@ mod tests {
             {"kind":"list","entries":[{"to":"item:8170","label":"a".repeat(1500)}]}
         ]})).unwrap();
         q.cells[0].offer(v.clone());
-        q.cells[0].set_panel(panel);
+        q.cells[0].set_panel(self::panel(1, panel));
         let frames = q.freeze(6).frames(1,1,1).unwrap();
         assert!(!q.cells[0].dirty());
         assert!((2..=6).contains(&frames.len()));
         fs::write(dir.join("drafts.bin"), frames.concat()).unwrap();
         q.snapshot();
         assert_eq!(q.cells[0].chunk, Some(0));
-        q.cells[0].set_panel(vec![]);
-        assert_eq!(q.cells[0].panel.0, 2);
-        assert_eq!(wire::panel_record(0, 2, &[], 0)[22], 1);
+        q.cells[0].set_panel(self::panel(2, vec![]));
+        assert_eq!(q.cells[0].panel.rev, 2);
+        let closed = wire::panel_record(0, &self::panel(2, vec![]), 0);
+        assert_eq!((&closed[10..18], &closed[18..22], closed[22]), (&7u64.to_be_bytes()[..], &1u32.to_be_bytes()[..], 1));
         // Retiring a finished job preserves the slot's live panel.
         q.retire(0, 42, 1);
-        assert_eq!(q.cells[0].panel.0, 2);
+        assert_eq!(q.cells[0].panel.rev, 2);
     }
 }

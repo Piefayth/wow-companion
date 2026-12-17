@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(text, "hi");
         assert_eq!(panels, [
             json!({"sections":[{"kind":"map","map":1}]}), json!({"to":"item:1"}), json!({"to":"item:1","title":"a}b"})
-        ].map(|v| crate::turn::panel::draft(&v).unwrap()));
+        ]);
     }
 
     #[test]
