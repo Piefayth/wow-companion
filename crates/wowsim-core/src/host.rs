@@ -30,6 +30,8 @@ pub(crate) struct Toc {
 pub(crate) struct Addon {
     pub dir: PathBuf,
     pub toc: Toc,
+    /// Its SavedVariables file, run as the game does: after its files, before its ADDON_LOADED.
+    pub saved: Option<Vec<u8>>,
 }
 
 #[derive(Default, Clone)]

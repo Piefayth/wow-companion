@@ -57,7 +57,8 @@ def check(root):
     assert (addons / "Harvest_Checklist/Checklist.lua").is_file()
     assert (addons / "WowCompanion_Compendium/BookTab.lua").is_file()
     assert (addons / "Compendium_Professions/Data.lua").is_file()
-    assert b"AgentsOff" in (addons / "WowCompanion_Agent/Modules.lua").read_bytes()
+    # agents off: the Agent and what requires it are left out
+    assert not (addons / "WowCompanion_Agent").exists()
     assert not (addons / "WowCompanion_Errands").exists()
     mail = addons / "WowCompanion_Mailbox/Mail.lua"
     assert mail.read_bytes() == b"WowCompanion_Mail = {}\n"

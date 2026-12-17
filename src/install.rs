@@ -16,13 +16,10 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let mut files = snapshot(&suite, &all)?;
     verify_release(&suite, &files)?;
     let ownership = wow_companion_settings::changes::Install::open(addons, &plan)?;
-    let modules = if agents {
+    if agents {
         modules::regenerate(None)?;
-        fs::read(suite.join(AGENT).join("Modules.lua"))?
-    } else {
-        b"WowCompanion_DiskModules = {}\nWC.AgentsOff = true\n".to_vec()
-    };
-    files.insert(format!("{AGENT}/Modules.lua"), modules);
+        files.insert(format!("{AGENT}/Modules.lua"), fs::read(suite.join(AGENT).join("Modules.lua"))?);
+    }
     let build = build_id(&suite, &files, &names);
     let mut written = Vec::new();
     // Only the last successful operation may publish a completion stamp.
@@ -105,11 +102,11 @@ fn restart_or_reload(unseen: &Option<Vec<String>>) -> String {
     }
 }
 
-/// Group roots and their full required dependency closure. Compendium needs
-/// the local Agent window even with the PC agent disabled.
+/// Group roots and their full required dependency closure. With the agents off
+/// (a dictation install) the Agent and every root requiring it are left out.
 pub(crate) fn companion_addons(suite: &Path, agents: bool) -> io::Result<Vec<String>> {
     let mut requires = std::collections::BTreeMap::new();
-    let mut wanted = Vec::new();
+    let mut roots = Vec::new();
     for entry in fs::read_dir(suite)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() { continue }
@@ -117,25 +114,31 @@ pub(crate) fn companion_addons(suite: &Path, agents: bool) -> io::Result<Vec<Str
         let path = entry.path().join(format!("{name}.toc"));
         let toc = fs::read_to_string(&path).map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
         if !toc.lines().any(|l| l.starts_with("## Interface:")) { return Err(io::Error::other(format!("invalid {}", path.display()))) }
-        if toc_values(&toc, "Group").iter().any(|g| g == ADDON) && (agents || name != "WowCompanion_Errands") {
-            wanted.push(name.clone());
+        if toc_values(&toc, "Group").iter().any(|g| g == ADDON) {
+            roots.push(name.clone());
         }
         let mut deps = toc_values(&toc, "Dependencies");
         deps.extend(toc_values(&toc, "RequiredDeps"));
         requires.insert(name, deps);
     }
-    let mut at = 0;
-    while at < wanted.len() {
-        for dep in &requires[&wanted[at]] {
-            if !requires.contains_key(dep) { return Err(io::Error::other(format!("{} requires missing {dep}", wanted[at]))) }
-            if !wanted.contains(dep) { wanted.push(dep.clone()); }
+    let mut wanted = Vec::new();
+    for root in roots {
+        let mut closure = vec![root];
+        let mut at = 0;
+        while at < closure.len() {
+            for dep in &requires[&closure[at]] {
+                if !requires.contains_key(dep) { return Err(io::Error::other(format!("{} requires missing {dep}", closure[at]))) }
+                if !closure.contains(dep) { closure.push(dep.clone()); }
+            }
+            at += 1;
         }
-        at += 1;
-    }
-    for required in [ADDON, AGENT, LINK, inbox::MAILBOX, "Harvest_Checklist", "WowCompanion_Market"] {
-        if !wanted.iter().any(|name| name == required) { return Err(io::Error::other(format!("missing {required}"))) }
+        if agents || !closure.iter().any(|name| name == AGENT) { wanted.extend(closure); }
     }
     wanted.sort();
+    wanted.dedup();
+    for required in [ADDON, LINK, inbox::MAILBOX, "Harvest_Checklist", "WowCompanion_Market"].into_iter().chain(agents.then_some(AGENT)) {
+        if !wanted.iter().any(|name| name == required) { return Err(io::Error::other(format!("missing {required}"))) }
+    }
     Ok(wanted)
 }
 
@@ -446,8 +449,9 @@ mod tests {
         let left_out: Vec<&String> = all.iter().filter(|name| !dictation.contains(name)).collect();
         // the walking maps need Travel alone, so dictation keeps them with the arrow
         assert!(dictation.iter().any(|name| name == "WowCompanion_Walk1"), "the walking maps are the companion's");
-        assert_eq!(left_out, ["WowCompanion_Errands"]);
-        for name in ["Harvest_Checklist", AGENT, LINK, ADDON, "Harvest"] {
+        // the Agent and what requires it (Errands, by its .toc)
+        assert_eq!(left_out, [AGENT, "WowCompanion_Errands"]);
+        for name in ["Harvest_Checklist", LINK, ADDON, "Harvest", "WowCompanion_Panels", "WowCompanion_Compendium"] {
             assert!(dictation.iter().any(|n| n == name));
         }
         snapshot(&suite, &all).unwrap();
