@@ -125,7 +125,7 @@ const COMMANDS: &[Command] = &[
             let mut seen = crate::turn::draft::Seen::default();
             Some(crate::stream::sim_stream(Path::new(dir),
                 |stream| crate::turn::draft::sim_carry(&mut seen, stream),
-                |text, snapshot| crate::strip::command_receipt(text, snapshot, &mut |_, _| Err(io::Error::other("unexpected command")))))
+                |text, snapshot| crate::strip::command_receipt(text, snapshot, |_, _| Ok(crate::wire::Response::Read)).is_some()))
         },
         _ => None,
     }),

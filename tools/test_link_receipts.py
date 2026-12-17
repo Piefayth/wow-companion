@@ -38,7 +38,7 @@ WC.Send=function(...)
 end
 """ + "WC.ChatTab = { PublishSlots = function() end }\n"] + [(agent / f"{name}.lua").read_text(encoding="utf-8")
         for name in ("JobsModel", "Jobs", "Steps", "Agent")])
-for name in ("Catalog", "Wire"):
+for name in ("Catalog", "Wire", "Strip"):
     lua.execute((addon / f"WowCompanion_Link/{name}.lua").read_text(encoding="utf-8"))
 lua.execute(r"""
 local audit = function() end
@@ -151,11 +151,28 @@ assert(#t.rows==0 and #errors==3)
 WowCompanion_SetConversation("frz")
 local heard, clock = HEARD, 0
 HEARD, GetTime = true, function() return clock end
+local call=WC.Perf.Call
+WC.Perf.Call=function(name,fn,...)
+    if name=="Link strip draw" then DRAWN[#DRAWN+1]=(...) return true end
+    return call(name,fn,...)
+end
 model:Mail({{kind="job",job=60,state="running",slot="frz",lead=60,attempt=1}})
 WC.Jobs.CancelPress(true)
 clock = clock + 1
 WC.Jobs.CancelPress(false)
 assert(FROZEN.frz==60, "the cancel froze the panel")
+local cancel=assert(DRAWN[1]:match("^WCCMD (%d+) 1 cancel frz 60$"))
+dispatch({kind="receipt",key=cancel},"Mail.write","receipt")
+model:Mail({{kind="job",job=60,state="cancelled",slot="frz"},
+            {kind="job",job=61,state="queued",slot="frz"}})
+DRAWN={}
+model:SendNow(61)
+local key=assert(DRAWN[1]:match("^WCCMD (%d+) 1 now frz 61$"))
+dispatch({kind="receipt",key=key},"Mail.write","receipt")
+clock=clock+5
+model:Tick()
+assert(#DRAWN==1 and model:Job(61).sending,"a received Send now stays pending without retries")
+
 HEARD = heard
 """)
 
@@ -222,14 +239,14 @@ C_Timer = { NewTimer=function(_,fn) timeout=fn return {Cancel=noop} end,
 actual = {feedback="beep"}
 WC = {Link={Handle=function(k,h) handlers[k]=h end, Unheard=noop, Settings=function() return actual end,
     Loads=function() return WowCompanionLinkDB and WowCompanionLinkDB.loads or 0 end,
-    SetStrip=function(api) WC.Link._strip=api end,
-    StripReceipt=function(inbox) if WC.Link._strip then WC.Link._strip.Receipt(inbox) end end},
+    SetStrip=noop},
     Perf={Call=function(_,fn,...) return pcall(fn,...) end}, Kept=function() return {} end,
     Module=function() return {On=function(_,k,f)
         local prev=events[k]
         events[k]=function(...) if prev then prev(...) end f(...) end
     end} end,
-    SettingsPage={Add=function(r) rows[r.key]=r end}, Say=noop, Problem=noop, Send=noop,
+    SettingsPage={Add=function(r) rows[r.key]=r end}, Say=function(text) said=text end, Problem=noop,
+    Send=function(event,...) if events[event] then events[event](...) end end,
     Style={FONT={},BRONZE={},DIM={},CLEAR=1}, Transcript={PAD_X=1}, ChildFrame=CreateFrame,
     Conversations={Wire=function(s) return s end,Label=function(s) return s end,list={}}}
 """)
@@ -246,17 +263,24 @@ local function report(_,err) error(err) end
 local function project(claim, job, slot)
     snapshot({jobs={{kind="job",state="queued",slot=slot,claim=claim,job=job}}})
 end
+local function receipt(key, refused, field, answer)
+    local msg = {kind="receipt",key=key,refused=refused,field=field,answer=answer}
+    assert(WC.Wire.Check(msg,"Mail.write"))
+    handlers.receipt(msg)
+end
+assert(not WC.Wire.Check({kind="receipt"},"Mail.write"))
 local command, key = WC.Strip.Command
 function WC.Strip.Command(...) key=command(...) return key end
 local b=editor("l1")
 b:SetText("question")
 b:OnEnterPressed()
 local first=key
-handlers.read({kind="read",key=key})
+receipt(key)
 assert(b:GetText()=="question")
 b:OnEnterPressed()
 assert(key==first)
-handlers.notice({rejected=key,text="refused"})
+receipt(key,"refused")
+assert(said:find("refused"))
 assert(b:GetText()=="question")
 b:OnEnterPressed()
 assert(key==first)
@@ -280,29 +304,48 @@ b:SetText("replacement")
 project(key,33,"l1")
 assert(b:GetText()=="replacement")
 local compact=command("compact main")
-handlers.notice({rejected=compact,text="failed"})
+receipt(compact,"failed")
 local confirmed = 0
 assert(command("compact main",function(ok,entry)
     assert(ok and entry.job==34 and entry.slot=="")
     confirmed=confirmed+1
 end)==compact)
 project(compact,34,"")
-handlers.read({kind="read",key=compact})
+receipt(compact)
 project(compact,34,"")
 assert(confirmed==1)
+local received=0
+WC.Strip.Send("WCREQ 17\\ndone")
+local fresh=command("fresh main",function(ok) assert(ok) received=received+1 end)
+handlers.notice({text="still working"})
+receipt(first)
+receipt(fresh)
+assert(received==0)
+receipt("17")
+receipt(fresh)
+receipt(fresh)
+assert(received==1)
+local created
+WC.Module("test"):On("COMPANION_ANSWER",function(answer) created=answer.created end)
+WC.Conversations.Edit("new","c1")
+receipt(key,nil,nil,{created="c1"})
+assert(created=="c1")
+WC.Conversations.Edit("archive","c1")
+receipt(key,"busy","tab_archive")
+assert(said=="busy")
 local row=rows.feedback
 row.set("rumble")
 local old=key
-handlers.read({kind="read",key=key})
+receipt(key,nil,nil,{})
 confirm()
 assert(row.get()=="rumble" and row.text():find("unconfirmed"))
 row.set("both")
-events.COMPANION_ANSWER({submission=old,set={key="feedback",error="late"}})
+receipt(old,"late","feedback")
 assert(row.get()=="both" and row.text():find("Applying"))
-events.COMPANION_ANSWER({submission=key,set={key="feedback",error="refused"}})
+receipt(key,"refused","feedback")
 assert(row.get()=="both" and row.text():find("refused") and row.text():find("beep"))
-handlers.read({kind="read",key=key})
 row.set("both")
+receipt(key,nil,nil,{})
 events.COMPANION_HEARD(false)
 assert(row.get()=="both" and row.text():find("Disconnected"))
 actual.feedback="both"
@@ -311,13 +354,11 @@ assert(not row.text():find("Disconnected"))
 -- an edit that changes nothing: its answer ends "Applying" at once, since the held
 -- status, already showing the value, will not be sent again (review 2026-12-16, #6)
 row.set("rumble")
-handlers.read({kind="read",key=key})
-events.COMPANION_ANSWER({submission=key,set={key="feedback",error="refused"}})
+receipt(key,"refused","feedback")
 assert(row.text():find("refused"))
 row.set("both")
 assert(row.text():find("Applying"))
-handlers.read({kind="read",key=key})
-events.COMPANION_ANSWER({submission=key})
+receipt(key,nil,nil,{})
 assert(not row.text():find("Applying") and not row.text():find("unconfirmed") and row.get()=="both")
 """)
 print("Link receipts, retries, draft revisions and settings application passed")

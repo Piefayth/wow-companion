@@ -2,7 +2,7 @@
 //! regions can be sampled independently in the same capture.
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{cells::{CELL, COLS, FACT_CELLS, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel, message::Msg, session::Fact};
+use crate::{cells::{CELL, COLS, FACT_CELLS, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel, message::Msg, session::Fact, wire::Response};
 use wow_companion_settings::platform;
 
 fn number(cell: [u8; 3]) -> usize {
@@ -65,7 +65,8 @@ pub(crate) fn read() -> Result<Vec<u8>, String> {
 fn read_in(payload: &[u8]) -> Option<(&str, &[u8])> {
     let rest = payload.strip_prefix(b"WCREQ ")?;
     let end = rest.iter().position(|&byte| byte == b'\n')?;
-    Some((std::str::from_utf8(&rest[..end]).ok()?, &rest[end + 1..]))
+    let key = std::str::from_utf8(&rest[..end]).ok()?;
+    fileable(key).then_some((key, &rest[end + 1..]))
 }
 
 /// Every presentation changes the frame. Its receipt and ledger claim
@@ -398,8 +399,10 @@ pub(crate) fn authorized(msg: &Msg) -> bool {
     false
 }
 
-/// A read retires the strip. Only the ledger claim confirms a request.
-pub(crate) fn command_receipt(text: &str, snapshot: impl FnOnce(), command: &mut impl FnMut(&str, &str) -> io::Result<()>) -> Option<Msg> {
+/// A receipt retires the strip. Only a ledger claim confirms a request.
+pub(crate) fn command_receipt(
+    text: &str, snapshot: impl FnOnce(), command: impl FnOnce(&str, &str) -> io::Result<Response>,
+) -> Option<(&str, Response)> {
     let (nonce, body) = command_in(text)?;
     crate::audit::note("cmd", "", text);
     // A fresh font snapshot is its own receipt. Never spend Mail on it.
@@ -407,10 +410,10 @@ pub(crate) fn command_receipt(text: &str, snapshot: impl FnOnce(), command: &mut
         snapshot();
         return None;
     }
-    Some(match command(nonce, &body.replace('\n', " ")) {
-        Ok(()) => crate::message::read(nonce),
-        Err(err) => Msg::new("notice").text("rejected", nonce).text("text", &format!("Command not accepted: {err}. Try again.")),
-    })
+    let response = command(nonce, &body.replace('\n', " ")).unwrap_or_else(|err| Response::Refused {
+        field: None, why: format!("Command not accepted: {err}. Try again."),
+    });
+    Some((nonce, response))
 }
 
 fn fact(bytes: &[u8]) -> Option<Fact> {
@@ -427,7 +430,7 @@ fn fact(bytes: &[u8]) -> Option<Fact> {
 
 /// Only validated frames replace observations. Occlusion cannot retire a
 /// fact, acknowledge a receipt or change the delivery destination.
-pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<()>) -> ! {
+pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<Response>) -> ! {
     let mut seen = None;
     let mut current = None;
     loop {
@@ -443,17 +446,18 @@ pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<()>) -> ! 
             if look.magic_shows() && let Ok(shot) = capture(FULL_HEIGHT)
                 && let Ok(payload) = decode(&shot) && seen.as_ref() != Some(&payload)
             {
-                if let Some((id, text)) = read_in(&payload) {
+                let receipt = if let Some((id, text)) = read_in(&payload) {
                     match reads_dir().and_then(|dir| file_read(&dir, id, text)) {
                         Ok(true) => {}
                         Ok(false) => println!("strip read {id}: nobody waits for it"),
                         Err(err) => eprintln!("strip read {id}: {err}"),
                     }
-                    channel::send(&crate::message::read(id));
-                } else if let Ok(text) = std::str::from_utf8(&payload)
-                    && let Some(receipt) = command_receipt(text, crate::stream::snapshot, &mut command)
-                {
-                    channel::send(&receipt);
+                    Some((id, Response::Read))
+                } else {
+                    std::str::from_utf8(&payload).ok().and_then(|text| command_receipt(text, crate::stream::snapshot, &mut command))
+                };
+                if let Some((key, response)) = receipt {
+                    channel::answer(key, response, crate::settings_page::current);
                 }
                 seen = Some(payload);
             }
@@ -601,13 +605,15 @@ mod tests {
         let bytes = decode(&drawn(b"WCCMD 17943 1 ask l2 hello", FULL_HEIGHT, [0; 3])).unwrap();
         let text = std::str::from_utf8(&bytes).unwrap();
         assert_eq!(command_in(text), Some(("17943", "ask l2 hello")));
-        let rejected = command_receipt(text, || unreachable!(), &mut |_, _| Err(io::Error::other("disk full"))).unwrap();
-        assert!(crate::message::read_of(&rejected).is_none());
+        let (key, response) = command_receipt(text, || unreachable!(), |_, _| Err(io::Error::other("disk full"))).unwrap();
+        let rejected = response.receipt(key);
+        assert_eq!(rejected.receipt_key(), Some("17943"));
+        assert!(rejected.has("refused"));
         assert!(rejected.lua().contains("disk full"));
-        let read = command_receipt(text, || unreachable!(), &mut |_, _| Ok(())).unwrap();
-        assert_eq!(read, crate::message::read("17943"));
+        let (key, response) = command_receipt(text, || unreachable!(), |_, _| Ok(Response::Read)).unwrap();
+        assert_eq!(response.receipt(key), Response::Read.receipt("17943"));
         let mut repaired = false;
-        assert!(command_receipt("WCCMD 2 1 stream", || repaired = true, &mut |_, _| unreachable!()).is_none());
+        assert!(command_receipt("WCCMD 2 1 stream", || repaired = true, |_, _| unreachable!()).is_none());
         assert!(repaired);
     }
 
@@ -665,6 +671,7 @@ mod tests {
         // an agent's own id, and an empty answer, are reads too
         assert_eq!(read_in(b"WCREQ frostsabre1\n"), Some(("frostsabre1", &b""[..])));
         assert_eq!(read_in(b"WCREQ 9"), None);
+        assert_eq!(read_in(b"WCREQ \n"), None);
         assert_eq!(read_in(b"[General] hi"), None);
         assert_eq!(command_in("WCCMD 17943 2 stop l1"), Some(("17943", "stop l1")));
         assert_eq!(command_in("WCCMDX"), None);

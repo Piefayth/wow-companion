@@ -1,8 +1,8 @@
 //! Request entry points and live delivery of committed replies.
 
 use std::{fs, io, path::Path, time::Instant};
-use crate::{agent, channel::{post, send}, context::agent_context, typed::conversation, jobs, agent::execution};
-use crate::message::{Line, Msg};
+use crate::{agent, channel::post, context::agent_context, typed::conversation, jobs, agent::execution};
+use crate::{message::Line, wire::{Response, Setting}};
 
 /// A reload turns a pending look into a durable queued request. Takeover can
 /// dispatch it whether the previous copy left before or after this transaction.
@@ -18,36 +18,28 @@ pub(crate) fn watch_for_looks(begin: impl Fn(u64)) {
     }
 }
 
-fn cancel_request(slot: &str, req: u64, now: bool) -> io::Result<()> {
-    if !now {
-        execution::cancel(slot, req)?;
-    } else if execution::interrupt(slot, req)? {
-        send(&Msg::new("ack").text("verb", "now").text("slot", slot).int("job", req));
-    }
-    Ok(())
-}
-
 fn command(
     nonce: &str,
     line: &str,
     begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<()>,
-) -> io::Result<()> {
-    // the settings page's answer (src/settings_page.rs), if a command has one,
-    // after the status it depends on (a new tab listed before `created` names it)
-    let page = |key: &str, answer: Option<Msg>| {
-        if let Some(answer) = answer {
-            let (status, rev) = crate::settings_page::current();
-            crate::channel::answer(answer.text("submission", key), vec![("status", status, rev, crate::channel::Delivery::Wake)]);
-        }
-    };
+) -> io::Result<Response> {
+    let page = |field: &str, result: Result<Setting, String>| Ok(match result {
+        Ok(setting) => Response::Changed(setting),
+        Err(why) => Response::Refused { field: Some(field.into()), why },
+    });
     let words: Vec<&str> = line.split_whitespace().collect();
     let target = |slot: &str| conversation(slot).ok_or_else(|| io::Error::other(format!("no conversation {slot:?}")));
     let value = || line.splitn(3, ' ').nth(2).unwrap_or_default();
     match words.as_slice() {
         [verb @ ("cancel" | "now"), slot, req, ..] => {
-            cancel_request(if *slot == "say" { "say" } else { target(slot)? },
-                req.parse().map_err(io::Error::other)?, *verb == "now")?;
+            let slot = if *slot == "say" { "say" } else { target(slot)? };
+            let req = req.parse().map_err(io::Error::other)?;
+            if *verb == "now" {
+                execution::interrupt(slot, req)?;
+            } else {
+                execution::cancel(slot, req)?;
+            }
         }
         ["fresh", slot] => {
             let slot = target(slot)?;
@@ -68,11 +60,11 @@ fn command(
         ["video", words @ ..] => {
             let _ = crate::video::send(&words.join(" "));
         }
-        ["bind", key, id, what] => page(nonce, crate::settings_page::bind(key, id, what)),
-        ["set", key, ..] => page(nonce, crate::settings_page::set(key, value())),
+        ["bind", key, id, what] => return page(key, crate::settings_page::bind(key, id, what)),
+        ["set", key, ..] => return page(key, crate::settings_page::set(key, value())),
         _ => return Err(io::Error::other("invalid command")),
     }
-    Ok(())
+    Ok(Response::Read)
 }
 
 pub(crate) fn watch_commands(
@@ -90,6 +82,19 @@ fn command_submission_keeps_the_original_key_without_a_screen_reader() {
     }).unwrap();
     for empty in ["ask main", "ask main   "] {
         assert!(command("17943", empty, |_| unreachable!(), |_, _, _| unreachable!()).is_err());
+    }
+}
+
+#[test]
+fn refused_settings_name_the_row_and_the_strip_item() {
+    for (words, field) in [("set feedback invalid", "feedback"), ("bind missing 1 start", "missing")] {
+        let text = format!("WCCMD 17 1 {words}");
+        let (key, response) = crate::strip::command_receipt(&text, || unreachable!(),
+            |key, line| command(key, line, |_| unreachable!(), |_, _, _| unreachable!())).unwrap();
+        let receipt = response.receipt(key);
+        assert_eq!(receipt.receipt_key(), Some("17"));
+        assert!(receipt.has("refused") && !receipt.has("answer"));
+        assert!(receipt.lua().contains(&format!("field = {field:?}")));
     }
 }
 

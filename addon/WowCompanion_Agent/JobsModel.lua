@@ -12,8 +12,7 @@
 --   it is let go, so a cancel names the job, exactly, like any other.
 -- * Conversation lines are numbered per conversation; each is applied once,
 --   whether it came in a slot or from the mailbox at load.
--- * The window predicts only your own presses (a cancel, a send now): retried
---   until the job moves, and settled to an honest "not confirmed" if it never does.
+-- * Cancel retries until the job moves. Send now retries until its receipt.
 -- * A live state (hearing, queued, running) and its progress are the PC's truth only
 --   while a companion is there to keep them: shown live, and pressed, only while it
 --   is heard (`heard`). Unheard (a crashed PC, a closed companion, a load before its
@@ -21,7 +20,7 @@
 --   taken and no retry spent; an end still shows, being the end.
 --
 -- deps: now() ms (monotonic); wall() unix ms; heard() whether the companion is
--- heard (its heartbeat, Link's Status.lua); command(verb, slot, id);
+-- heard (its heartbeat, Link's Status.lua); command(verb, slot, id, done);
 -- audit(what, slot, detail); store (kept across
 -- reloads: its jobs); lines (kept across reloads: WowCompanionAgentDB.lines); changed().
 
@@ -212,27 +211,21 @@ function M:CancelJob(id)
 	self:changed()
 end
 
--- every queued message goes in one request, so one press sends them all
--- the PC read a Send now press: no more redraws; the press stays pending (no
--- second Send now offered) until the run it starts takes the queued messages
-function M:Acked(verb, id)
-	local job = self.jobs[id]
-	if verb ~= "now" or not job then return end
-	for _, other in pairs(self.jobs) do
-		if other.slot == job.slot and other.sending then other.sending.acked = true end
-	end
-	self:changed()
+-- One press covers the queued group. A late callback can only stop its own retries.
+local function sendNow(self, job, press)
+	self.deps.command("now", job.slot, job.id, function(ok)
+		if ok then press.received = true end
+	end)
 end
 
 function M:SendNow(id)
 	local job = self.jobs[id]
-	if not self:Heard() or not job or job.state ~= "queued" then return end
+	if not self:Heard() or not job or job.sending or job.state ~= "queued" then return end
+	local press = { tries = 1, sentAt = self.deps.now(), lead = id }
 	for _, other in pairs(self.jobs) do
-		if other.slot == job.slot and other.state == "queued" then
-			other.sending = { tries = 1, sentAt = self.deps.now(), lead = id }
-		end
+		if other.slot == job.slot and other.state == "queued" then other.sending = press end
 	end
-	self.deps.command("now", job.slot, id)
+	sendNow(self, job, press)
 	self:changed()
 end
 
@@ -255,13 +248,13 @@ function M:Tick()
 			end
 		end
 		local s = job.sending
-		if heard and s and not s.acked and job.state == "queued" and s.lead == id and now - s.sentAt >= RETRY_MS then
+		if heard and s and not s.received and s.lead == id and now - s.sentAt >= RETRY_MS then
 			if s.tries < TRIES then
 				s.tries, s.sentAt = s.tries + 1, now
-				self.deps.command("now", job.slot, id)
+				sendNow(self, job, s)
 			else
 				for _, other in pairs(self.jobs) do
-					if other.slot == job.slot then other.sending = nil end
+					if other.sending == s then other.sending = nil end
 				end
 				moved = true
 			end
