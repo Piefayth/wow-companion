@@ -34,8 +34,9 @@ end
 
 local function describe(tooltip)
 	tooltip:AddLine("WoW Companion")
-	if WC.Link.Paused() then
-		tooltip:AddLine(WC.Link.Paused(), 1, 0.4, 0.4)
+	local paused = WC.Link.Paused()
+	if paused then
+		tooltip:AddLine(paused, 1, 0.4, 0.4)
 	elseif up and not WC.Link.Mic() then
 		tooltip:AddLine("Companion running, no microphone: connect it and it is picked up.", 1, 0.82, 0)
 	elseif up and (WC.Link.Settings() or {}).speech == "none" then
@@ -156,20 +157,18 @@ local function show(isUp)
 	end
 end
 
--- the heartbeat
 local present = { false, false }
-local lastKey = nil -- which bells were present at the last check, as "a", "b", "ab" or ""
-local changedAt = nil -- GetTime() of the last change seen
+local lastA, lastB, changedAt
 
--- Any change in which bells exist is a beat. Judging by "which one" alone read
--- both-present (a slow delete) as no swap, and the mark flapped on and off.
+-- The first sample is a baseline. Either bell changing counts as a beat,
+-- including a swap caught with both bells present.
 local function decide()
-	local key = (present[1] and "a" or "") .. (present[2] and "b" or "")
-	if lastKey and key ~= lastKey then
-		changedAt = GetTime()
+	local a, b = present[1], present[2]
+	if a ~= lastA or b ~= lastB then
+		if lastA ~= nil then changedAt = GetTime() end
+		lastA, lastB = a, b
 	end
-	lastKey = key
-	show(key ~= "" and changedAt ~= nil and GetTime() - changedAt < STALE)
+	show((a or b) and changedAt ~= nil and GetTime() - changedAt < STALE)
 end
 
 local function check(index)

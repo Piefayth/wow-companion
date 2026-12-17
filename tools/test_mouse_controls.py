@@ -302,12 +302,19 @@ WC.Send = function(event, heard)
     assert(event == "COMPANION_HEARD" and (WC.Link.Unheard() == nil) == heard)
     transitions = transitions + 1
 end
-show(true) show(true)
+present[1] = true
+decide()
+assert(not up and transitions == 0)
+present[2] = true
+decide()
+assert(up and transitions == 1)
 PAUSED = "Messages paused"
-show(true) show(true)
+decide() decide()
 assert(not up and transitions == 2)
 PAUSED = nil
-show(true) show(false)
+decide()
+present[1], present[2] = false, false
+decide()
 assert(transitions == 4)
 WC.Send = send
 """
