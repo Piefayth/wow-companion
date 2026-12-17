@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
+import work_budget  # noqa: E402
 from wowsim.client import STYLE_FILES  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -151,11 +152,11 @@ def test_standin_and_window_combat_lock():
 
 def test_style_typing_convmenu_and_bags_mode():
     lua = luagame.ui()
+    work_budget.install_clock(lua)
     lua.execute(r"""
         local combat, mouse, padEnabled = false, false, false
         InCombatLockdown = function() return combat end
         GetTime = function() return 100 end
-        debugprofilestop = CPU_MS
         GetCursorPosition = function() return 0, 0 end
         GetPhysicalScreenSize = function() return 1920, 1080 end
         InputUtil = { IsGamepadUIEnabled = function() return padEnabled end }

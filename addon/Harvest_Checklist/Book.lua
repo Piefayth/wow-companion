@@ -1100,7 +1100,7 @@ end
 -- chain no one spot holds is several objects, each spot taken in turn: from the point with the most
 -- others still unplaced within two reaches (ties to the west, then the north: never the points' order),
 -- joined by its unplaced neighbours nearest first while their circle stays within reach. Every point is
--- within reach of its spot. Keep the window radius and contributing points for contact ownership. pace, when given, called after each
+-- within reach of its spot. Keep the window radius and support count. pace, when given, called after each
 -- group and each circle asked.
 function B.ObjectSpots(points, reach, pace)
 	local G = HarvestChecklist.Grid
@@ -1133,7 +1133,7 @@ function B.ObjectSpots(points, reach, pace)
 			end
 			local x, y, r = circle(group)
 			if r <= reach then
-				spots[#spots + 1] = { x=x, y=y, r=reach, windows=group }
+				spots[#spots + 1] = { x=x, y=y, r=reach, support=#group }
 			else
 				local near = {}
 				for _, g in ipairs(group) do
@@ -1178,7 +1178,7 @@ function B.ObjectSpots(points, reach, pace)
 					for _, g in ipairs(cluster) do left[g] = nil end
 					count = count - #cluster
 					x, y = circle(cluster)
-					spots[#spots + 1] = { x=x, y=y, r=reach, windows=cluster }
+					spots[#spots + 1] = { x=x, y=y, r=reach, support=#cluster }
 				end
 			end
 		end

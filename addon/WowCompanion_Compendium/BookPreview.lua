@@ -41,11 +41,20 @@ local function factLines(it, subject)
 	local pmap, px, py = player()
 	if it and it.tile then
 		if e and it.unchecked then
-			local d = B.Distance(it.placed, px, py)
-			out[#out + 1] = ("Nearest unchecked: %s%s"):format(nameOf(e), d and (", " .. yards(d)) or "")
+			local d = pmap == it.map and B.Distance(it.placed, px, py)
+			local label = it.partial and "Nearest unchecked so far" or "Nearest unchecked"
+			out[#out + 1] = ("%s: %s%s"):format(label, nameOf(e), d and (", " .. yards(d)) or "")
 			out[#out + 1] = ("? %s"):format(C.BookIndex.check(it.pick))
 		elseif e then
-			out[#out + 1] = ("Nearest: %s, %s"):format(nameOf(e), it.right)
+			local d = pmap == it.map and B.Distance(it.placed, px, py)
+			local label = it.partial and "Nearest so far" or "Nearest"
+			out[#out + 1] = ("%s: %s, %s"):format(label, nameOf(e), d and yards(d) or it.right)
+		elseif it.noMap then
+			out[#out + 1] = "No map known"
+		elseif it.noPos then
+			out[#out + 1] = "Position unavailable"
+		elseif it.partial == "failed" then
+			out[#out + 1] = "Records incomplete"
 		elseif it.right == "unchecked" then
 			out[#out + 1] = "None checked here yet"
 			out[#out + 1] = ("? %s"):format(C.BookIndex.check(it.pick))
@@ -63,6 +72,9 @@ local function factLines(it, subject)
 		if it and it.why then out[#out + 1] = it.why end
 		for _, w in ipairs(it and it.whyLines or {}) do out[#out + 1] = w end
 		return out
+	end
+	if it and it.partial then
+		out[#out + 1] = S.GREY .. (it.partial == "failed" and "Nearest so far · records incomplete|r" or "Nearest so far · records still loading|r")
 	end
 	local opts
 	placed, opts = presentation(e, map, placed)

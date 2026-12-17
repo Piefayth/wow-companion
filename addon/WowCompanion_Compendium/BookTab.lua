@@ -395,7 +395,7 @@ function UI.wordsMoved(map, x, y)
 end
 
 function UI.retext(map, x, y)
-	Rows.retext()
+	Rows.retext(map, x, y)
 	UI.drawShown()
 	UI.drawnX, UI.drawnY = x, y
 end
@@ -588,7 +588,7 @@ function UI.more(it, current)
 		end
 		if it and it.e and it.map and it.placed and WC.Aim.Can() then
 			local sub = Store.read(UI.reader,P.subject,it.e, it.map, it.placed, it.service)
-			if sub and #GD.places(sub.placed) > 0 then
+			if sub and Store.anchored(sub.placed) then
 				add("Guide me", function() GD.start(sub) end)
 			end
 		end
@@ -903,13 +903,18 @@ do
 			UI.soon()
 		end
 	end)
-	WC.KeptEvents("WowCompanionCompendium/QuestLog", "QUEST_LOG_UPDATE", function()
+	WC.KeptEvents("WowCompanionCompendium/QuestLog", {
+		"QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
+		"UNIT_QUEST_LOG_CHANGED", "QUEST_LOG_CRITERIA_UPDATE",
+	}, function(_, event, unit)
+		if event == "UNIT_QUEST_LOG_CHANGED" and unit and unit ~= "player" then return end
 		if not (UI.page and UI.page:IsVisible()) then return end
-		if nav:Top().place.set == "spells" then return end
+		local place = nav:Top().place
+		if place.set == "spells" then return end
+		if place.kind == "home" or place.kind == "thing" then return UI.soon() end
 		for _, it in ipairs(Rows.items()) do
 			if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return UI.soon() end
 		end
-		if nav:Top().place.kind == "thing" then UI.soon() end
 	end)
 end
 C.SpellRecent.OnDirty(function(id)
@@ -1053,7 +1058,12 @@ function UI.bindPage(p)
 		local wasActive = UI.wait:Active()
 		local _, hasWork = updateWait(ent, false)
 		if wasActive and not hasWork then
-			UI.listDirty = true
+			if UI.model and UI.model.waiting then
+				UI.listDirty = true
+			else
+				updateWait(ent, true)
+				header(ent)
+			end
 		elseif not wasActive and hasWork then
 			header(ent)
 		end
@@ -1092,7 +1102,7 @@ function UI.bindPage(p)
 		Store.focus(nil)
 		Store.follow("lookahead",1,{})
 		Store.asking("map",nil)
-		Store.clearDuring()
+		Map.stopWarmPins()
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.clearVisit()
 		UI.deferredQuote = nil
@@ -1107,11 +1117,9 @@ function UI.bindPage(p)
 		if not UI.reader then UI.reader = Store.mount(changed,Rows.stage,foreground) end
 		if p.host and p.host.setAnchor then p.host.setAnchor(10, Rows.paintedSelected() or UI.shift) end
 		C.Read()
-		-- a place that depends on where the player stands is sorted again as it is looked at anew
 		nav:Top().reorder = true
-		UI.lay()
-		UI.listDirty = true
 		draw()
+		Map.warmPins()
 		setCircle()
 	end)
 	-- what the Market's reads, the trades and the bags say changes while the page is open (a scan, a

@@ -96,46 +96,48 @@ function Layers.resolveFused(e, map, asker)
 	local samples = facts and facts.passCount[map]
 	local dim = source == "shipped" and not T.HasLiveEvidence(facts, map, npc) and (e.unseen or not (e.maps and e.maps[map]))
 	if rec and rec.rev == rev and (not samples or not rec.view or rec.view.cursor == samples) then
-		if asker then views[asker] = rec end
+		views[asker or false] = rec
 		return rec.view, dim, false
 	end
-	if asker then
-		local slot = "fused:" .. key
-		local j = Store.want(asker, slot, 0, function()
-			local fp = rec and rec.entry or C.Fused.Get(npc, map, pace)
-			local old = rec and rec.view
-			local prior = old or fp and Store.checkpoint.resume(key, fp, facts, samples)
-			local view = fp and C.Fused.MergeLive(fp, facts, map, C.Map(map), pace, prior)
-			local changed = not old or not view or view.paint ~= old.paint or view.outline ~= old.outline
-			if changed and view then
-				if view.shape then G.ShapeBox(view.shape) end
-				if view.outline and (not old or view.outline ~= old.outline) then
-					G.ShapeBox(view.outline)
-					G.Outline(view.outline, pace)
-				end
+	local slot = "fused:" .. key
+	local j = Store.want(asker, slot, 0, function()
+		local fp = rec and rec.entry or C.Fused.Get(npc, map, pace)
+		local old = rec and rec.view
+		local prior = old or fp and Store.checkpoint.resume(key, fp, facts, samples)
+		local view = fp and C.Fused.MergeLive(fp, facts, map, C.Map(map), pace, prior)
+		local changed = not old or not view or view.paint ~= old.paint or view.outline ~= old.outline
+		if changed and view then
+			if view.shape then G.ShapeBox(view.shape) end
+			if view.outline and (not old or view.outline ~= old.outline) then
+				G.ShapeBox(view.outline)
+				G.Outline(view.outline, pace)
 			end
-			pace()
-			local published = { pack = pack, key = key, facts = facts, rev = view and view.rev or rev, entry = fp, view = view }
-			return function(askers)
-				local nextPass = published.rev ~= T.EvidenceRev(facts, npc, map) or view and view.cursor < (facts.passCount[map] or 0)
-				local accepted = old or T.EvidenceRev(facts, npc, map) == rev
-				if accepted then
+		end
+		pace()
+		local published = { pack = pack, key = key, facts = facts, rev = view and view.rev or rev, entry = fp, view = view }
+		return function(askers)
+			local nextPass = published.rev ~= T.EvidenceRev(facts, npc, map) or view and view.cursor < (facts.passCount[map] or 0)
+			local accepted = old or T.EvidenceRev(facts, npc, map) == rev
+			if accepted then
+				if next(askers) then
 					for surface in pairs(askers) do views[surface] = published end
-					if view and (not prior or prior.cursor ~= view.cursor) then
-						Store.checkpoint.passesFor(key, fp, view, facts, map)
-					end
-					if changed then Store.countPatch() end
+				else
+					views[false] = published
 				end
-				if askers.map and mapUpdate then
-					if mapUpdate(old, view, changed, nextPass, accepted) == false then
-						return false
-					end
+				if view and (not prior or prior.cursor ~= view.cursor) then
+					Store.checkpoint.passesFor(key, fp, view, facts, map)
 				end
-				return changed and accepted
+				if changed then Store.countPatch() end
 			end
-		end, facts, pack, function() return C.Facts() == facts and C.Fused.Lookup(npc, map) == pack end)
-		j.live = rec ~= nil
-	end
+			if askers.map and mapUpdate then
+				if mapUpdate(old, view, changed, nextPass, accepted) == false then
+					return false
+				end
+			end
+			return changed and accepted
+		end
+	end, facts, pack, function() return C.Facts() == facts and C.Fused.Lookup(npc, map) == pack end)
+	j.live = rec ~= nil
 	return rec and rec.view, dim, true
 end
 
@@ -161,25 +163,33 @@ local function addPin(layers, p, e, atlas, lit, other)
 end
 Layers.addPin = addPin
 
--- The panel and Book share the same marks and layers.
+function Layers.subjectOf(sub)
+	return sub and not (sub.placed and sub.placed.reference) and sub.e and keyOf(sub.e) .. ":" .. sub.map or nil
+end
+
+-- The panel and Book share the same marks and layers. Callers own their asker's subject via Store.asking.
 function Layers.placeLayers(sub, layers, asker, heat)
 	local placed = sub.placed
-	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.waiting = {}, nil, nil, nil, nil, nil
+	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.waiting, layers.placed = {}, nil, nil, nil, nil, nil, nil
 	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
 	layers.reference = placed and placed.reference or nil
-	layers.thing = not layers.reference and sub.e and keyOf(sub.e) .. ":" .. sub.map or nil
-	if asker then Store.asking(asker, layers.thing) end
+	layers.thing = Layers.subjectOf(sub)
 	if layers.reference then
-		layers.thing = nil
 		for _, p in ipairs(placed.spots) do addPin(layers, p, nil, nil, true, true) end
 		return
 	end
 	if placed and placed.observations then
-		layers.drawn = placed.drawn
-		layers.shapes[1] = { shape = placed.drawn, fill = LOOK.area, edge = LOOK.areaEdge }
-		return
-	end
-	if Layers.usesFused(sub) then
+		if not placed.drawn and sub.e then
+			local geom, waiting = Store.geometryOf(sub.e, sub.map, asker)
+			if geom and geom.drawn then placed = geom else layers.waiting = waiting or true end
+		end
+		if placed.drawn then
+			layers.placed = placed
+			layers.drawn = placed.drawn
+			layers.shapes[1] = { shape = placed.drawn, fill = LOOK.area, edge = LOOK.areaEdge }
+		end
+	elseif Layers.usesFused(sub) then
+		layers.placed = placed
 		for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
 		local view, dim, merging = Layers.resolveFused(sub.e, sub.map, asker)
 		layers.waiting = merging or nil
@@ -189,36 +199,60 @@ function Layers.placeLayers(sub, layers, asker, heat)
 			layers.drawn = view.outline or view.shape
 		end
 		return
-	end
-	if placed and sub.e and #placed.spots > 0 and not placed.moved and #placed.areas == 0 then
+	elseif placed and sub.e and #placed.spots > 0 and not placed.moved and #placed.areas == 0 then
+		layers.placed = placed
 		for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
 		return
-	end
-	if placed then
-		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
-		layers.drawn = B.Drawn(placed)
-		local one = sub.e and Store.extentFor(sub, placed, asker)
-		layers.waiting = Store.walksUnknown(placed) or (sub.e and placed.extent == nil)
-		Store.tiersFor(sub.e, sub.map, placed, asker)
-		layers.one = one or nil
-		if placed.weak then layers.weak = placed.weak end
-		if one then
-			local f, ed = LOOK.area, LOOK.areaEdge
-			local half = placed.claimed and 0.5 or 1
-			-- the heat carries the inside when on: the fill steps back so its amber and red read
-			local fa = (f[4] or 1) * half * (heat and 1 / 3 or 1)
-			layers.shapes[#layers.shapes + 1] = { shape = one.shape, fill = { f[1], f[2], f[3], fa }, edge = { ed[1], ed[2], ed[3], (ed[4] or 1) * half } }
-		elseif not sub.e and placed.apart then
-			layers.shapes[1] = { shape = placed.apart, fill = LOOK.area, edge = LOOK.areaEdge }
+	else
+		if placed and sub.e and placed.drawn == nil then
+			local geom, waiting = Store.geometryOf(sub.e, sub.map, asker)
+			if geom then
+				placed = geom
+			else
+				if waiting then
+					layers.waiting = true
+					for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
+				end
+				return
+			end
+			if placed.reference then
+				layers.reference = true
+				for _, p in ipairs(placed.spots) do addPin(layers, p, nil, nil, true, true) end
+				return
+			end
+			if not placed.moved and #placed.areas == 0 then
+				layers.placed = placed
+				for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
+				return
+			end
 		end
+		layers.placed = placed
+		if placed then
+			if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground, or post-tiers geometry)
+			layers.drawn = B.Drawn(placed)
+			local one = sub.e and Store.extentFor(sub, placed, asker)
+			layers.waiting = Store.walksUnknown(placed) or (sub.e and placed.extent == nil)
+			Store.tiersFor(sub.e, sub.map, placed, asker)
+			layers.one = one or nil
+			if placed.weak then layers.weak = placed.weak end
+			if one then
+				local f, ed = LOOK.area, LOOK.areaEdge
+				local half = placed.claimed and 0.5 or 1
+				-- the heat carries the inside when on: the fill steps back so its amber and red read
+				local fa = (f[4] or 1) * half * (heat and 1 / 3 or 1)
+				layers.shapes[#layers.shapes + 1] = { shape = one.shape, fill = { f[1], f[2], f[3], fa }, edge = { ed[1], ed[2], ed[3], (ed[4] or 1) * half } }
+			elseif not sub.e and placed.apart then
+				layers.shapes[1] = { shape = placed.apart, fill = LOOK.area, edge = LOOK.areaEdge }
+			end
+		end
+		if placed and not sub.e then
+			for _, p in ipairs(placed.spots) do addPin(layers, p, nil, sub.atlas or ART.quest, true) end
+		end
+		if placed and sub.e then
+			for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
+		end
+		if placed and sub.e and sub.e.npc then layers.heatKey = { npc = sub.e.npc, map = sub.map } end
 	end
-	if placed and not sub.e then
-		for _, p in ipairs(placed.spots) do addPin(layers, p, nil, sub.atlas or ART.quest, true) end
-	end
-	if placed and sub.e then
-		for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
-	end
-	if placed and sub.e and sub.e.npc then layers.heatKey = { npc = sub.e.npc, map = sub.map } end
 	for i, layer in ipairs(layers.shapes) do
 		local shape = layer.shape
 		if not shape.fill then
