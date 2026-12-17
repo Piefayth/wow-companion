@@ -271,9 +271,7 @@ class Sim:
             return {
                 loaded = C_AddOns.IsAddOnLoaded("Harvest_Archive"),
                 present = type(db) == "table",
-                build = type(db) == "table" and db.build or nil,
                 format = type(db) == "table" and db.format or nil,
-                expected_build = select(2, GetBuildInfo()),
                 expected_format = HarvestChecklist and HarvestChecklist.Checkpoint and HarvestChecklist.Checkpoint.FORMAT or nil,
             }
         """)
@@ -281,11 +279,6 @@ class Sim:
             return
         if not info["loaded"] or not info["present"]:
             raise ValueError("installed Harvest_Archive did not load HarvestArchiveDB; rebuild with tools/harvest_archive.py")
-        if info["build"] != info["expected_build"]:
-            raise ValueError(
-                "installed Harvest_Archive build %r does not match client build %r; rebuild with tools/harvest_archive.py"
-                % (info["build"], info["expected_build"])
-            )
         if info["expected_format"] is not None and info["format"] != info["expected_format"]:
             raise ValueError(
                 "installed Harvest_Archive format %r does not match expected format %r; rebuild with tools/harvest_archive.py"

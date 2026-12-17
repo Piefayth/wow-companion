@@ -1,7 +1,7 @@
 -- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, manifest, live,
 -- messages (local UI errors, Windows.lua), calendarKnown (Holidays.lua) }, account wide. A chunk of plain lines (Model.lua's Line)
 -- starts with a session header and ends with its counts. It closes after 15 minutes or at
--- logout and stays unchanged. `install` is a random ID made at first run, and HarvestCharacterDB.id one
+-- logout and stays unchanged until it is dropped (H.Covered, below: the save stays bounded). `install` is a random ID made at first run, and HarvestCharacterDB.id one
 -- made at a character's first login (per character), named in every session header as
 -- `character`: the only identities anywhere (HarvestCharacterDB.held is H.Held's); the PC finds a character's by the folder
 -- its save is in. `live` is the model's memory of GUIDs across reloads, which stays on
@@ -270,6 +270,46 @@ function H.Kept()
 	return bytes
 end
 
+-- A closed chunk leaves the save once nothing needs its text: Harvest alone drops it, from two
+-- facts it is told. H.Covered: a verified Compendium checkpoint (Harvest_Checklist) holds the
+-- journal through cut, proved by the manifest's root there. H.Copied: a copier (the companion's
+-- Link, which declares itself at its load, before any checkpoint can be written) says how far the
+-- PC has taken this install's chunks (src/harvest.rs: every chunk of the save it last copied).
+-- Without a copier the checkpoint is the player's history; with one, a chunk stays until taken.
+-- The roots below the lowest root still needed go with the chunks: the checkpoint's cut is proved
+-- by its own root, and each later chunk by its own.
+local function drop()
+	local through = journal.covered
+	if not through then return end
+	if journal.copier then through = math.min(through, journal.copier.through or 0) end
+	if through == 0 then return end
+	local d = HarvestDB
+	for n in pairs(d.chunks) do
+		if n <= through then d.chunks[n] = nil end
+	end
+	-- a new table: the old one's emptied slots would stay with it
+	local roots = {}
+	for n, root in pairs(d.manifest.roots) do
+		if n >= through then roots[n] = root end
+	end
+	d.manifest.roots = roots
+end
+function H.Covered(cut, root)
+	local m = HarvestDB.manifest
+	if type(cut) ~= "number" or m.roots[cut] == nil or m.roots[cut] ~= root then return end
+	journal.covered = math.max(journal.covered or cut, cut)
+	drop()
+end
+-- install and through nil: a copier is present and has said nothing yet
+function H.Copied(install, generation, through, root)
+	journal.copier = journal.copier or {}
+	local m = HarvestDB.manifest
+	if install == HarvestDB.install and generation == m.generation and root and root == m.roots[through] then
+		journal.copier.through = math.max(through, journal.copier.through or 0)
+	end
+	drop()
+end
+
 -- Closed chunks are immutable. The verifier can advance the manifest only
 -- on this generation, in sequence, while the writer appends beyond its cut.
 function H.Chunks()
@@ -297,11 +337,14 @@ local function id()
 	return table.concat(out)
 end
 
--- Replacement/import must start a new generation even under the same install.
+-- Replacement/import must start a new generation even under the same install; what covered
+-- the old one covers nothing of it.
 function H.ReplaceChunks(chunks, seq)
 	local d = HarvestDB
 	d.chunks, d.seq = chunks, seq
 	d.manifest = {install=d.install, generation=id(), cut=0, bytes=0, roots={}}
+	journal.covered = nil
+	if journal.copier then journal.copier.through = nil end
 end
 
 local frame = H.Frame("Journal")

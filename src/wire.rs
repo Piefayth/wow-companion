@@ -12,7 +12,7 @@ const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
 // Bump for incompatible changes to Mail or stream records.
-pub(crate) const VERSION: u8 = 6;
+pub(crate) const VERSION: u8 = 7;
 
 // Approved panel limit, independent of record overhead.
 pub(crate) const PANEL: usize = 5_940;
@@ -359,6 +359,7 @@ catalog! {
         job: Id, slot: Line, state: Line, lead: Option<Id>, attempt: Option<Serial>, claim: Option<Line> }
     Status status ("settings_page", "Held Wake", "Mail.state") {
         mic: bool, config: Config }
+    Harvest harvest ("harvest", "Held Wake", "Mail.state") { install: Line, generation: Line, through: UInt, root: UInt }
     Usage usage ("usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
     Panel panel (PANEL, "turn/draft", "Held Ride", "Mail.state", "Stream") {
         slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page>; panel_revision(page <= rev) }
@@ -640,6 +641,12 @@ pub(crate) fn ask(what: Ask, key: &str, due: u64, owner: Option<(&str, u64, u32)
 
 pub(crate) fn dictation(job: u64, words: &str) -> io::Result<Msg> {
     Message::Dictation(Dictation { job: UInt(job), text: Chars(words.trim().into()) }).mail()
+}
+
+pub(crate) fn harvest(install: String, generation: String, through: u64, root: u64) -> io::Result<Msg> {
+    Message::Harvest(Harvest {
+        install: Chars(install), generation: Chars(generation), through: UInt(through), root: UInt(root),
+    }).mail()
 }
 
 pub(crate) fn job(id: u64, slot: &str, state: message::State, launch: Option<(u64, u32)>, claim: Option<&str>) -> Msg {

@@ -1,11 +1,12 @@
 -- Each directory owns one fold field, keyed like its reducer (NPC, life,
 -- map, character, ...). The manifest covers complete chunks, so absence is
 -- meaningful. A block's cursor covers the last event folded into it.
+-- Once covered chunks leave Harvest, the checkpoint owns their history across client builds.
 local C = HarvestChecklist
 local R, Src = C.Game, C.Sources
 local K = C.Checkpoint or {}
 C.Checkpoint = K
-K.FORMAT = 21
+K.FORMAT = 22
 K.BUDGET = 4 * 1024 * 1024
 -- High-cardinality directories packed into deterministic integer-keyed shards so
 -- SavedVariables never approaches Lua 5.1's 262,143 constant ceiling.
@@ -35,13 +36,14 @@ function K.UnpackDir(name, rows, cut)
 end
 
 local function validCheckpoint(cand, before, install, m, verified, pause)
-	if type(cand)=="table" and cand.format==K.FORMAT and cand.build==R.Build()
+	if type(cand)=="table" and cand.format==K.FORMAT
 		and cand.install==install and (not verified or cand.generation==m.generation)
 		and type(cand.cut)=="number" and cand.cut>0 and cand.cut<=before
 		and cand.root and m.roots[cand.cut]==cand.root and type(cand.blocks)=="table" then
 		local ok, head = pcall(K.Decode,"head",cand.cut,cand.head)
 		if ok and type(head)=="table" and head.root==cand.root and head.install==install and type(head.bytes)=="number"
 			and head.generation==cand.generation and type(head.fields)=="table" and type(head.scalars)=="table"
+			and type(head.fields.ground)=="table" and type(head.fields.ground.grids)=="number"
 			and type(head.fields.book)=="table" and type(head.fields.book.flights)=="number"
 			and type(head.fields.book.items)=="number" then
 			for scope,fields in pairs(head.fields) do
@@ -101,15 +103,21 @@ function K.Encode(name,key,value,seq,line,pause)
 	local body = seq..":"..line..":"..data
 	return Src.Digest(body,Src.Digest(name..":"..key..":"),pause)..":"..body,bytes
 end
--- A caller that knows these exact bytes are intact at this address skips the hash.
--- The body is hashed in its parts, the same sum as Encode's, without copying it whole.
-function K.Decode(name,key,blob,pause,intact)
+-- Verify the address and cursor with the payload. A reader can reuse a digest
+-- checked by the writer or the pre-drop scan without copying the whole body.
+local function payload(name,key,blob,pause,intact)
+	if type(blob)~="string" then return end
 	local digest,seq,line,data = blob:match("^(%d+):(%d+):(%d+):(.+)$")
-	assert(intact or tonumber(digest)==Src.Digest(data,Src.Digest(seq..":"..line..":",Src.Digest(name..":"..key..":")),pause),
-		"damaged "..name.." block")
+	if data and (intact or tonumber(digest)==Src.Digest(data,Src.Digest(seq..":"..line..":",Src.Digest(name..":"..key..":")),pause)) then
+		return data,tonumber(seq),tonumber(line)
+	end
+end
+function K.Decode(name,key,blob,pause,intact)
+	local data,seq,line = payload(name,key,blob,pause,intact)
+	assert(data,"damaged "..name.." block")
 	local value,bytes = R.Unpack(data)
 	assert(value~=nil,"missing "..name.." block")
-	return value,bytes,tonumber(seq),tonumber(line)
+	return value,bytes,seq,line
 end
 
 local function copy(v)
@@ -360,6 +368,44 @@ function K.Pin(t,key,delta)
 	if n==0 then trim(d.tx) end
 end
 
+-- Unread blocks inherited from an earlier session must also pass before
+-- Harvest can discard the source. A freshly written block is already known.
+function K.Verify(tx,pause)
+	for name,d in pairs(tx.dirs) do
+		local known = verified(d)
+		for key,blob in pairs(d.blocks) do
+			if known[key]~=blob then
+				local data,seq,line = payload(name,key,blob,pause)
+				if not data or seq>tx.cut or line<1 then
+					tx.rejected = true
+					tx.reject(name)
+					return false
+				end
+				known[key] = blob
+			end
+			pause()
+		end
+	end
+	return true
+end
+
+-- Empty directory t inside the fold: reducer state that has ended (Places.lua's UI sessions).
+-- Every key goes, and its blocks with the next checkpoint. A live edit never changes what this
+-- session's checkpoint keeps, so a live directory waits for the next read's fold. A plain table (facts
+-- folded outside a checkpoint) is emptied.
+function K.Retire(t)
+	local d = getmetatable(t)
+	if not d then
+		for k in pairs(t) do t[k] = nil end
+		return
+	end
+	if not d.tx.line then return end
+	for _,n in pairs(d.cache) do unlink(d.tx,n) end
+	for _,n in pairs(d.shardCache) do unlink(d.tx,n) end
+	d.blocks,d.count,d.values,d.dirty,d.added,d.live,d.pins = {},0,{},{},{},{},{}
+	intact[d],d.weak = nil,setmetatable({},{__mode="v"})
+end
+
 -- Only reducer accesses join the transaction. At publication the writer
 -- inherits the dirty values. A live edit detaches just its own pending
 -- value, leaving all runtime references (including catalogue rows) valid.
@@ -466,7 +512,7 @@ function K.Freeze(tx,source,cut,install,scope)
 	local dirs = {}
 	for name,d in pairs(tx.dirs) do dirs[name]=d end
 	return function(pause,stats)
-		local out = {format=K.FORMAT,build=R.Build(),install=install,generation=head.generation,
+		local out = {format=K.FORMAT,install=install,generation=head.generation,
 			cut=cut,root=head.root,blocks={}}
 		local priorCut = tx.cut
 		tx.cut = cut

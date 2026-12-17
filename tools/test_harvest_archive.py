@@ -1,4 +1,4 @@
-"""A pruned journal rebuilt offline must match an independent, complete cold fold.
+"""A journal whose save has dropped its copied chunks, rebuilt offline, must match an independent, complete cold fold.
 
 Pass the characterization suite's private saves-cp file and generated Archive.lua
 to also compare a real journal snapshot. Report only aggregate counts.
@@ -149,6 +149,22 @@ def main():
             pruned = harvest.Journal()
             pruned.refresh()
             assert list(pruned.chunks.values()) == all_chunks and pruned.copied_through == cut
+
+        # The game drops each chunk the checkpoint covers once copied, and the manifest's roots before the
+        # first still needed (Journal.lua's H.Covered): the copies and the kept roots still prove the journal.
+        trimmed = dict(m, roots={n: r for n, r in m["roots"].items() if n >= cut})
+        sv_path.write_text("HarvestDB = " + literal(dict(install=INSTALL, seq=len(all_chunks), on=True,
+                                                          chunks={cut+1: all_chunks[-1]}, manifest=trimmed)))
+        assert f"cut={cut}," in run("build")
+        with patch.object(harvest.saves.game, "client", return_value=tmp), \
+                patch.object(harvest, "store", return_value=str(archive)):
+            dropped = harvest.Journal()
+            dropped.refresh()
+            assert list(dropped.chunks.values()) == all_chunks and dropped.copied_through == cut
+        first.unlink()
+        assert "missing chunk 1" in run("build", False)
+        first.write_bytes(chunks[0].encode())
+        sv_path.write_text(save)
 
         # The archive alone and the checkpoint after replaying a live suffix
         # must each preserve the entire fold, including every item field.

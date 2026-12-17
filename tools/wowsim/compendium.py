@@ -177,6 +177,7 @@ C_Map = { GetMapWorldSize = function() return 600, 600 end, GetMapInfo = functio
 local takers = {}
 Harvest.On = function(fn) takers[#takers + 1] = fn end
 Harvest.Chunks = function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install end
+Harvest.Covered = function(cut, root) HARVEST_COVERED = {cut, root} end
 Harvest.CharacterID = function() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end
 local headTime
 function LIVE(rec, written)
@@ -512,6 +513,7 @@ Harvest = {
 		return fn(rec, written ~= false, Harvest.Model.Line(rec, rec.kind == "session" and 0 or GetServerTime() - (headTime or GetServerTime())))
 	end end,
 	Chunks = function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install, HarvestDB and HarvestDB.manifest end,
+	Covered = function(cut, root) HARVEST_COVERED = {cut, root} end,
 	CharacterID = function() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end,
 }
 CURSOR = nil

@@ -293,7 +293,7 @@ def test_saved_problems_are_the_past(addon):
             sim.close()
 
 
-def test_extra_archive_build_check(addon):
+def test_extra_archive_format_check(addon):
     from unittest.mock import patch
     import game
 
@@ -305,35 +305,23 @@ def test_extra_archive_build_check(addon):
             "## Interface: 16001\n## Group: WowCompanion\nArchive.lua\n",
             encoding="utf-8",
         )
-        (archive / "Archive.lua").write_text(
-            'HarvestArchiveDB = { format = 21, build = "71427" }\n',
-            encoding="utf-8",
-        )
-        sim = il.Sim(addon, extra=(archive,), build="1.60.1.71427")
-        try:
-            got = sim.s.script("local v, b = GetBuildInfo() return { v, b, HarvestArchiveDB.build }")
-            assert got == ["1.60.1", "71427", "71427"], got
-            assert not (native.ROOT / "addon" / "Harvest_Archive").exists()
-        finally:
-            sim.close()
+        (archive / "Archive.lua").write_text("HarvestArchiveDB = { format = 22 }\n", encoding="utf-8")
+        for build in ("1.60.1.71427", "1.60.1.99999"):
+            sim = il.Sim(addon, extra=(archive,), build=build)
+            try:
+                got = sim.s.script("local v, b = GetBuildInfo() return { v, b, HarvestArchiveDB.format }")
+                assert got == build.rsplit(".", 1) + [22], got
+                assert not (native.ROOT / "addon" / "Harvest_Archive").exists()
+            finally:
+                sim.close()
 
-        try:
-            il.Sim(addon, extra=(archive,), build="1.60.1.99999")
-            raise AssertionError("expected build mismatch failure")
-        except ValueError as e:
-            msg = str(e)
-            assert "71427" in msg and "99999" in msg, msg
-
-        (archive / "Archive.lua").write_text(
-            'HarvestArchiveDB = { format = 20, build = "71427" }\n',
-            encoding="utf-8",
-        )
+        (archive / "Archive.lua").write_text("HarvestArchiveDB = { format = 21 }\n", encoding="utf-8")
         try:
             il.Sim(addon, extra=(archive,), build="1.60.1.71427")
             raise AssertionError("expected format mismatch failure")
         except ValueError as e:
             msg = str(e)
-            assert "20" in msg and "21" in msg, msg
+            assert "21" in msg and "22" in msg, msg
 
         empty_addons = root / "EmptyAddOns"
         empty_addons.mkdir()
@@ -548,7 +536,7 @@ if __name__ == "__main__":
         test_fixed_intervals()
         test_combat_stream()
         test_saved_problems_are_the_past(addon)
-        test_extra_archive_build_check(addon)
+        test_extra_archive_format_check(addon)
         test_phase_clocks_and_random_stream(addon)
         test_checkout_paths(addon)
         test_input_owns_the_first_update(addon)

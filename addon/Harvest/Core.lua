@@ -17,9 +17,9 @@
 -- result. Unknown ownership cannot establish a sighting or a kill.
 --
 -- On the PC: the companion, where it runs, copies each closed chunk off the save as it lands
--- (%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt, src/harvest.rs). tools/harvest_archive.py
--- --prune deletes from the save the chunks it folded into Harvest_Archive, once the save reads back,
--- with those copies, as the same journal; the manifest (Journal.lua) stays whole and proves each copy.
+-- (%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt, src/harvest.rs), and Harvest drops a chunk
+-- from the save once copied and covered by the Compendium's checkpoint (Journal.lua's H.Covered;
+-- with no companion, once covered); the manifest's roots from the first still needed prove each copy.
 -- tools/harvest.py reads the journal, the save's chunks and those copies (rates with intervals, the measurements, the path, what
 -- vendors, trainers, hand-ins and givers showed; `check`, the lines no game could write, listed and
 -- never dropped), and tools/plan.py and src/items.rs read it through that.

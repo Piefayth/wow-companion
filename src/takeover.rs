@@ -150,8 +150,15 @@ fn keep_saves(addons: &Path) {
             }
         }
         match harvest::keep(account) {
-            Ok(0) => {}
-            Ok(n) => println!("  harvest: copied {n} chunk{}", if n == 1 { "" } else { "s" }),
+            Ok(Some(copied)) => {
+                let n = copied.new;
+                if n > 0 { println!("  harvest: copied {n} chunk{}", if n == 1 { "" } else { "s" }) }
+                match copied.message() {
+                    Ok(msg) => crate::channel::hold("harvest", msg, crate::channel::revision(), crate::channel::Delivery::Wake),
+                    Err(err) => eprintln!("  harvest: {err}"),
+                }
+            }
+            Ok(None) => {}
             Err(err) => eprintln!("  harvest: {err}"),
         }
         harvest::upload_pending();

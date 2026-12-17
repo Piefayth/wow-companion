@@ -130,6 +130,21 @@ def writer():
             assert(m.roots[i]==d.manifest.roots[i])
         end
         assert(m.bytes==d.manifest.bytes and m.root==d.manifest.root)
+        -- H.Covered drops what a checkpoint covers; with a copier declared, only what it has taken
+        local roots=d.manifest.roots
+        h.Covered(1,roots[2])
+        assert(d.chunks[1],"a root other than the cut's covers nothing")
+        h.Covered(1,roots[1])
+        assert(not d.chunks[1] and d.chunks[2] and roots[1] and roots[2],"no copier: covered is dropped")
+        h.Copied()
+        h.Covered(2,roots[2])
+        assert(d.chunks[2],"a declared copier has taken nothing yet")
+        h.Copied("another install",d.manifest.generation,2,roots[2])
+        h.Copied(d.install,"old",2,roots[2])
+        h.Copied(d.install,d.manifest.generation,2,roots[1])
+        assert(d.chunks[2],"another install's copies prove nothing")
+        h.Copied(d.install,d.manifest.generation,2,roots[2])
+        assert(not d.chunks[2] and not d.manifest.roots[1] and d.manifest.roots[2]==d.manifest.root,"taken and covered: dropped, its root kept")
         local first=d.manifest
         d.seq,d.chunks[2]=1,nil
         fire(nil,"ADDON_LOADED","Harvest")
@@ -396,7 +411,7 @@ def failures(chunks,saved,manifest):
     for broken in ("db.format=14", "db.format=15", "db.format=17", "db.format=18", "db.format=20", "db.head='broken'", "db.blocks['places.rev']=nil",
                    "local h=K.Decode('head',db.cut,db.head) h.fields.book.flights=nil "
                    "db.head=K.Encode('head',db.cut,h,db.cut,0)",
-                   "db.root=db.root+1", "db.cut=db.cut+1", "db.install='other'", "db.build='old'",
+                   "db.root=db.root+1", "db.cut=db.cut+1", "db.install='other'", "db.format=21",
                    "HarvestDB.manifest.generation='replacement'"):
         lua = world(SEED,chunks,saved,manifest,start=False)
         lua.execute("local db=HarvestChecklistDB.checkpoint; "+broken+"""
@@ -413,9 +428,10 @@ def failures(chunks,saved,manifest):
         local rows=HarvestChecklistDB.checkpoint.blocks["book.npcs"]
         rows[7]=rows[7]:sub(1,-2).."!"
         C.Read()
-        untilDone(C.Ready)
-        assert(not S.book.npcs[7] and not C.Ready())
-        untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
+        -- found by the verify before Harvest is told the checkpoint covers its chunks (Checkpoint.lua's K.Verify)
+        local first=C.LoadLog.read
+        untilDone(function() return C.LoadLog.read~=first and C.Ready() and C.LoadLog.read.ended end)
+        assert(not first.ended and first.phases["checkpoint verify"])
         assert(C.LoadLog.checkpointError and not C.LoadLog.read.restored and S.book.npcs[7])
         compare(HarvestChecklistDB.checkpoint)
     """)
@@ -427,11 +443,14 @@ def failures(chunks,saved,manifest):
         assert(type(b)=="number", "places.stretches must use integer shard keys")
         rows[b]=rows[b]:sub(1,-2).."!"
         C.Read()
+        local first=C.LoadLog.read
         untilDone(C.Ready)
-        local anyKey=K.Keys(C.Facts().stretches)()
-        assert(not anyKey or not C.Facts().stretches[anyKey] or not C.Ready())
+        if C.LoadLog.read==first then
+            local anyKey=K.Keys(C.Facts().stretches)()
+            assert(not anyKey or not C.Facts().stretches[anyKey] or not C.Ready())
+        end
         untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
-        assert(C.LoadLog.checkpointError and not C.LoadLog.read.restored)
+        assert(first.restored and C.LoadLog.checkpointError=="Rejected places.stretches" and not C.LoadLog.read.restored)
         compare(HarvestChecklistDB.checkpoint)
     """)
     lua = world(SEED,chunks,saved,manifest)
@@ -511,8 +530,10 @@ DAMAGES={
     end,
 }
 function rejected(name,read)
+    local first=C.LoadLog.read
     untilDone(C.Ready)
-    assert(read()==nil and not C.Ready(),"damaged "..name.." accepted")
+    if C.LoadLog.read==first then assert(read()==nil and not C.Ready(),"damaged "..name.." accepted") end
+    assert(first.restored)
     untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
     assert(C.LoadLog.checkpointError=="Rejected "..name and not C.LoadLog.read.restored)
 end
@@ -529,9 +550,9 @@ def damage(chunks,saved,manifest):
             HarvestArchiveDB=copy(ORIGINAL)
             DAMAGES[...](HarvestArchiveDB.blocks["book.npcs"],7,"book.npcs")
             C.Read()
-            untilDone(C.Ready)
-            assert(C.LoadLog.read.restoredFrom=="archive")
+            local first=C.LoadLog.read
             rejected("book.npcs",function() return S.book.npcs[7] end)
+            assert(first.restoredFrom=="archive")
             compare(ORIGINAL)
         """,kind)
     # An archive that failed selection grants a save block equal to it nothing.
@@ -540,7 +561,7 @@ def damage(chunks,saved,manifest):
         local cp=HarvestChecklistDB.checkpoint
         DAMAGES.swapped(cp.blocks["book.npcs"],7)
         HarvestArchiveDB=copy(cp)
-        HarvestArchiveDB.build="old"
+        HarvestArchiveDB.format=21
         C.Read()
         rejected("book.npcs",function() return S.book.npcs[7] end)
     """)
@@ -871,6 +892,7 @@ def scale(chunks):
                 assert(#WowCompanionCompendium.BookList.items() > 0 and WowCompanionCompendium.BookNav:Top().place.id == place.id and not C.LoadLog.jobError)
             end
             TICK = step
+            print("Peak Compendium frame", peak)
             return {
                 scale_frames = elapsed,
                 scale_detail_frames = n,

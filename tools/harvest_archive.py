@@ -2,7 +2,9 @@
 
     python -I tools/guard.py tools/harvest_archive.py
     python -I tools/guard.py tools/harvest_archive.py --dry-run
-    python -I tools/guard.py tools/harvest_archive.py --prune  # WoW closed, backs up Harvest.lua
+
+The save stays bounded in game: Harvest drops each chunk once the companion has copied it and the
+Compendium's checkpoint covers it (addon/Harvest/Journal.lua's H.Covered).
 """
 import argparse
 import os
@@ -18,9 +20,7 @@ from wowsim import native
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="Verify journal coverage without writing")
-    mode.add_argument("--prune", action="store_true", help="Back up and prune the archived chunks after compiling")
+    parser.add_argument("--dry-run", action="store_true", help="Verify journal coverage without writing")
     args = parser.parse_args()
     # Use the same account as the companion's journal copier (Account::latest).
     link, build = saves.newest("WowCompanion_Link"), game.db2_build()
@@ -29,7 +29,7 @@ def main():
     game.db2_table("UiMap")
     game.db2_table("UiMapAssignment")
     save = Path(link).with_name("Harvest.lua")
-    action = "status" if args.dry_run else "prune" if args.prune else "build"
+    action = "status" if args.dry_run else "build"
     subprocess.run([native.executable(), "harvest-archive", action, game.HOME, game.addons(),
                     save, build], check=True, env=dict(os.environ, WOWSIM_ADDONS=str(native.ROOT / "addon")))
 

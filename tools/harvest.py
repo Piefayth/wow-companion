@@ -239,14 +239,17 @@ def verified_prefix(db, chunks, through=None):
     """The journal's identity through chunk `through` (all of it by default). `chunks` is the whole journal
     (journal_chunks': the save's, and the archive's copy of each chunk pruned from the save), every link
     verified against the save's manifest wherever its bytes came from. A filename alone cannot recover a
-    missing chunk."""
+    missing chunk. The manifest keeps the roots from the first one still needed on (Harvest drops the
+    rest with the chunks a checkpoint covers: Journal.lua's H.Covered); the chain through them proves the
+    chunks before."""
     install, seq = db.get("install"), db.get("seq")
     m = db.get("manifest") or {}
     generation = m.get("generation")
     roots = numbered(m.get("roots") or {})
     if (not isinstance(install, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", install)
             or not isinstance(generation, str) or not generation or m.get("install") != install
-            or type(seq) is not int or seq < 0 or m.get("cut") != seq or len(roots) != seq):
+            or type(seq) is not int or seq < 0 or m.get("cut") != seq
+            or (seq and seq not in roots) or sorted(roots) != list(range(min(roots, default=seq+1), seq+1))):
         raise ValueError("incomplete journal generation or sequence")
     missing = sorted(set(range(1, seq+1)) - set(chunks))
     if missing:
@@ -264,7 +267,7 @@ def verified_prefix(db, chunks, through=None):
         raw = text.encode()
         size += len(raw)
         root = digest(f"{n}:{len(raw)}:{digest(raw)};".encode(), root)
-        if roots.get(n) != root:
+        if n in roots and roots[n] != root:
             raise ValueError(f"journal digest mismatch at chunk {n}")
         strong.update(f"{n}:{len(raw)}:".encode())
         strong.update(raw)

@@ -10,6 +10,7 @@ state.facts = state.facts or T.Facts()
 -- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
 function C.Facts() return state.facts end
 C.Kept("places", state, "facts", T.Facts)
+T.Retirer(C.Checkpoint.Retire)
 if not state.listening then
 	state.listening = true
 	C.OnRecord(function(rec, time, _, reach, scope) T.Add(state.facts, rec, time, scope, reach) end, T.RecordKinds(), true)

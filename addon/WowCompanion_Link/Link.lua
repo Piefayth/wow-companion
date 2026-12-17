@@ -11,6 +11,8 @@
 -- install stamped, its commit and a hash of the installed files (install::build_id), never
 -- in the repository. The Simple Controller suite never ships with the companion: what of
 -- ours uses it takes it as an optional integration (OptionalDeps), present only when loaded.
+-- Harvest (optional) is told the companion copies its journal: Link declares the copier at its
+-- load, before any chunk could drop, and hands on the PC's held `harvest` (how far it has taken).
 -- Also here: the talk button (WoW's binding of it written from the companion's settings.talk,
 -- below) and /wc (WC.Link.Slash). Saved: WowCompanionLinkDB.
 -- dev-load: never (the channel, never changed in the live game: CLAUDE.md, Changing the channel)
@@ -230,6 +232,14 @@ end
 function handlers.answer(inbox)
 	WC.Send("COMPANION_ANSWER", inbox)
 	return "answer"
+end
+
+-- How far the PC has copied this account's journal (src/harvest.rs): Harvest keeps every chunk
+-- until then (Journal.lua's H.Copied).
+function handlers.harvest(inbox)
+	if not Harvest then return "harvest: not loaded" end
+	Harvest.Copied(inbox.install, inbox.generation, inbox.through, inbox.root)
+	return "harvest: copied through " .. tostring(inbox.through)
 end
 
 -- A refusal releases its command immediately. The PC supplies the reason.
@@ -646,7 +656,7 @@ local function dispatch(inbox, carrier, label, check, size)
 		assert(WC.Wire.Check(inbox, carrier, check, size))
 		return function() deliver(inbox, label, carrier) end
 	end
-	if (inbox.kind == "line" or inbox.kind == "act" or inbox.kind == "ask"
+	if (inbox.kind == "harvest" or inbox.kind == "line" or inbox.kind == "act" or inbox.kind == "ask"
 		or inbox.kind == "job" or inbox.kind == "dictation" or inbox.kind == "panel" or inbox.kind == "activity" or inbox.kind == "draft")
 		and not WC.Wire.Check(inbox, carrier) then
 		report(label, "invalid " .. inbox.kind)
@@ -888,6 +898,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- loads of this save, counted here only: 1 after a higher count means the
 		-- save was lost and the addon loaded empty (read by src/backups.rs)
 		db.loads = (db.loads or 0) + 1
+		if Harvest then Harvest.Copied() end
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		local initial, reload = ...
 		local db = WowCompanionLinkDB

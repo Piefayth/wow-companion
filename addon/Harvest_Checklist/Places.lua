@@ -59,7 +59,7 @@ function T.Facts()
 	return {
 		interactions = {}, -- NPC -> window fixes and separately qualified approaches
 		lives = {},    -- npc:page -> { life, ... }: a creature's lives in the order they began, LIFE_PAGE a
-		               -- page; a life { id, npc, map, bounds = { bound, ... }, has (bound's, the ones held),
+		               -- page; a life { id, npc, map, bounds = { bound, ... },
 		               -- events (bound's), first, last }: one creature's life (Harvest's Edges.lua), the bounds
 		               -- its edges and windows set on one map and the server's times of its first and last; id
 		               -- its GUID where a life line named one, else scope:number (scope the UI session its
@@ -70,6 +70,7 @@ function T.Facts()
 		               -- (a unit line not by its plate, read under trusted settings; a vendor's or trainer's list; a
 		               -- window before schema 13; a vignette the creature's own place, lo and hi 0)
 		rungs = {},    -- scope -> { [spell] = { min, max } }: the spell ranges its edges read (Harvest's rungs)
+		               -- (guids, rungs and scopes hold the current UI session's only: retire, below)
 		scopes = {},   -- scope -> { schema, trust, rounded (its places in whole thousandths), stretch, k (its path points so far), open = { [life:map] =
 		               -- its run's index in the life's runs of this stretch }, ring (its latest plate edges, for bursts), lastMap and
 		               -- lastI (its last path point: its map and index in the map's paths), pending }
@@ -100,9 +101,35 @@ local function scopeOf(f, scope)
 	return sc
 end
 
+-- A bound's place as one number (thousandths to three decimals), whether a window's and whether
+-- rounded (a bound's text made at every bound was most of the creatures' share of the journal's read,
+-- 2026-12-05)
+local function placeKey(x, y, direct, rd)
+	local q = math.floor(x * 1000 + 0.5) * 4194304 + math.floor(y * 1000 + 0.5)
+	if direct then q = -q - 1 end
+	if rd then q = q + 8796093022208 end
+	return q
+end
+-- The distances a list of bounds holds at each place (placeKey -> { lo, hi, lo, hi, ... }): an index
+-- of the list made from it when first asked and never kept beside it (the list is its one owner)
+local held = setmetatable({}, { __mode = "k" })
+local function heldOf(l)
+	local has = held[l]
+	if not has then
+		has = {}
+		for _, b in ipairs(l) do
+			local q = placeKey(b.x, b.y, b.direct, b.rd)
+			local at = has[q] or {}
+			has[q] = at
+			at[#at + 1], at[#at + 2] = b.lo, b.hi
+		end
+		held[l] = has
+	end
+	return has
+end
 -- The current observation collects all range bounds on this record before position deduplication.
 local now = {}
-local function bound(l, has, rec, lo, hi, rd, ev, direct)
+local function bound(l, rec, lo, hi, rd, ev, direct)
 	local e = now.event
 	if not e then
 		e = { seq = now.seq, t = now.t, visit = now.visit, ms = rec.ms, sk = now.sk, x = rec.x, y = rec.y,
@@ -111,12 +138,7 @@ local function bound(l, has, rec, lo, hi, rd, ev, direct)
 	else
 		e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
 	end
-	-- the place as one number (thousandths to three decimals), then its distances (a
-	-- bound's text made at every bound was most of the creatures' share of the journal's read,
-	-- 2026-12-05)
-	local q = math.floor(rec.x * 1000 + 0.5) * 4194304 + math.floor(rec.y * 1000 + 0.5)
-	if direct then q = -q - 1 end
-	if rd then q = q + 8796093022208 end
+	local has, q = heldOf(l), placeKey(rec.x, rec.y, direct, rd)
 	local at = has[q]
 	if not at then
 		at = {}
@@ -185,10 +207,10 @@ local function sight(f, npc, rec, lo, hi, scope)
 	if not (npc and rec.map and rec.x and rec.y) then return false end
 	local maps = f.sights[npc] or {}
 	f.sights[npc] = maps
-	local s = maps[rec.map] or { has = {}, events = {} }
+	local s = maps[rec.map] or { events = {} }
 	maps[rec.map] = s
 	if now.t and (not s.last or now.t > s.last) then s.last = now.t end
-	bound(s, s.has, rec, lo, hi, roundedIn(f, scope), s.events, rec.kind ~= "unit" and rec.kind ~= "soft" or nil)
+	bound(s, rec, lo, hi, roundedIn(f, scope), s.events, rec.kind ~= "unit" and rec.kind ~= "soft" or nil)
 	-- An immutable run start lets any reader count equal events up to
 	-- its own cursor. A session boundary can cross the packed frontier.
 	local b,previous = now.event,s.events[#s.events-1]
@@ -263,7 +285,7 @@ local function life(f, scope, n, npc, rec, t)
 			page = {}
 			f.lives[name] = page
 		end
-		l = { id = f.guids[id] or id, npc = npc, map = rec.map, bounds = {}, has = {}, events = {} }
+		l = { id = f.guids[id] or id, npc = npc, map = rec.map, bounds = {}, events = {} }
 		page[(i - 1) % LIFE_PAGE + 1] = l
 		index.n, index.at[key] = i, i
 	end
@@ -379,7 +401,7 @@ local edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi, edgeSaw
 local function addEdge(lo, hi)
 	if not (edgeRec.x and edgeRec.y) then return end
 	edgeSaw = true
-	edgeChanged = bound(edgeLife.bounds, edgeLife.has, edgeRec, lo, hi, edgeRd, edgeLife.events) or edgeChanged
+	edgeChanged = bound(edgeLife.bounds, edgeRec, lo, hi, edgeRd, edgeLife.events) or edgeChanged
 	if lo > edgeLo then edgeLo = lo end
 	if hi < edgeHi then edgeHi = hi end
 end
@@ -563,7 +585,7 @@ byKind.unit = function(f, rec, time, scope, reach)
 	if rec.life then
 		local l = life(f, scope, rec.life, rec.npc, rec, time)
 		if not l then return false end
-		nearBounds(rec.near, function(lo, hi) bound(l.bounds, l.has, rec, lo, hi, sc.rounded, l.events) end)
+		nearBounds(rec.near, function(lo, hi) bound(l.bounds, rec, lo, hi, sc.rounded, l.events) end)
 		if now.event then observed(f,l.npc,rec.map,now.event.hi < math.huge) end
 		return true
 	end
@@ -695,7 +717,7 @@ byKind.dialog = function(f, rec, time, scope, reach)
 				a.fixes, a.opened = nil, time
 			end
 		end
-		bound(l.bounds, l.has, rec, 0, T.WINDOW, roundedIn(f, scope), l.events, true)
+		bound(l.bounds, rec, 0, T.WINDOW, roundedIn(f, scope), l.events, true)
 		observed(f,l.npc,rec.map,true,now.visit==#l.events)
 		return true
 	end
@@ -747,6 +769,18 @@ local function sample(f, rec, scope)
 	end
 end
 
+-- A UI session's own state (scopes: its stretch, open runs and plate ring; rungs; guids: its lives'
+-- GUIDs) ends with it: a later session's records never name an earlier one's. So a new session
+-- leaves the facts none of the earlier ones' (their keeper empties its own tables, T.Retirer: the
+-- checkpoint's directories, Creatures.lua; plain tables here).
+local SESSION = { "scopes", "rungs", "guids" }
+function T.Retirer(fn) T.retirer = fn end
+local function retire(f)
+	for _, name in ipairs(SESSION) do
+		local t = f[name]
+		if T.retirer then T.retirer(t) else for k in pairs(t) do t[k] = nil end end
+	end
+end
 byKind.session = function(f, rec, time, scope, reach)
 	local gap = f.seq and rec.seq and rec.seq ~= f.seq+1
 	f.install, f.seq = rec.install, rec.seq
@@ -757,6 +791,7 @@ byKind.session = function(f, rec, time, scope, reach)
 	end
 	if not scope then return false end
 	local had = f.scopes[scope]
+	if not had then retire(f) end
 	local sc = scopeOf(f, scope)
 	local schema, trust = tonumber(rec.schema) or 0, trusted(rec)
 	local changed = not had or sc.schema ~= schema or sc.trust ~= trust or not sc.sk

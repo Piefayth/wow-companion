@@ -2,11 +2,12 @@
 //! in `HarvestDB.chunks` is closed and never changed, so each one not copied yet is
 //! written to `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt` (beside, then
 //! renamed over, and read back to check), using the save reader's text representation.
-//! This is the copies' one writer. The companion never edits the save:
-//! `tools/harvest_archive.py --prune` takes copied chunks out of it offline with the game
-//! closed, and tools/harvest.py then reads these copies in place of the pruned chunks. With
-//! sharing enabled in `harvest.toml`, `tools/harvest_upload.py` sends unsent copies' bytes for
-//! the selected install.
+//! This is the copies' one writer. The companion never edits the save: after a copy it holds
+//! `harvest` for the game (install, and `through`, the save's last chunk: every chunk the save
+//! held is copied), and Harvest drops a chunk only once copied and covered by the Compendium's
+//! checkpoint (Journal.lua's H.Copied, H.Covered); tools/harvest.py reads these copies in place
+//! of dropped chunks. With sharing enabled in `harvest.toml`, `tools/harvest_upload.py` sends
+//! unsent copies' bytes for the selected install.
 
 use crate::savedvars::Lua;
 use std::{
@@ -44,32 +45,67 @@ pub(crate) fn upload_pending() {
     });
 }
 
-/// Copy the save's chunks not copied yet; gives how many it copied. Cheap otherwise:
-/// called when a save lands.
-pub(crate) fn keep(account: &crate::context::Account) -> Result<usize, String> {
-    let Some(save) = account.save("Harvest").map_err(|e| e.to_string())? else { return Ok(0) };
+/// What one copy did: the save's install, its last chunk's number (every chunk the save held is
+/// copied through it), and how many chunks were new.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Copied {
+    install: String,
+    generation: String,
+    through: u64,
+    root: u64,
+    pub(crate) new: usize,
+}
+
+/// Copy the save's chunks not copied yet. Cheap otherwise: called when a save lands.
+pub(crate) fn keep(account: &crate::context::Account) -> Result<Option<Copied>, String> {
+    let Some(save) = account.save("Harvest").map_err(|e| e.to_string())? else { return Ok(None) };
     let base = wow_companion_settings::dir().ok_or("LOCALAPPDATA is not set")?;
     copy(&save, &base.join("harvest"))
 }
 
+/// The game's `harvest`: how far this install's journal is copied.
+impl Copied {
+    pub(crate) fn message(self) -> std::io::Result<crate::message::Msg> {
+        crate::wire::harvest(self.install, self.generation, self.through, self.root)
+    }
+}
+
 /// The chunks of the save at `save` not in `store\<install>` yet, copied there.
-fn copy(save: &Path, store: &Path) -> Result<usize, String> {
+fn copy(save: &Path, store: &Path) -> Result<Option<Copied>, String> {
     let text = crate::savedvars::read(save).map_err(|e| e.to_string())?;
-    let Some(db) = crate::savedvars::global(&text, "HarvestDB") else { return Ok(0) };
+    let Some(db) = crate::savedvars::global(&text, "HarvestDB") else { return Ok(None) };
     let install = db.text_of("install");
     if install.is_empty() || !install.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(format!("no install id to file the chunks under ({install})"));
     }
+    let integer = |value: Option<&Lua>| value.and_then(Lua::number)
+        .filter(|n| n.fract() == 0.0 && (0.0..=crate::wire::UINT as f64).contains(n))
+        .map(|n| n as u64);
+    let through = integer(db.get("seq")).ok_or("invalid journal sequence")?;
+    if through == 0 { return Ok(None) }
+    let manifest = db.get("manifest").ok_or("missing journal manifest")?;
+    let generation = manifest.text_of("generation");
+    if generation.is_empty() || !generation.chars().all(|c| c.is_ascii_alphanumeric())
+        || manifest.text_of("install") != install || integer(manifest.get("cut")) != Some(through)
+    {
+        return Err("incomplete journal manifest".into());
+    }
+    let root = integer(manifest.get("root")).ok_or("invalid journal root")?;
     let dir = store.join(&install);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut copied = 0;
     for (n, chunk) in numbered(db.get("chunks")) {
-        if !matches!(chunk, Lua::Text(_) | Lua::Bytes(_)) { continue }
+        if !matches!(chunk, Lua::Text(_) | Lua::Bytes(_)) {
+            return Err(format!("chunk {n} is not text"));
+        }
         let path = dir.join(format!("{}.txt", n as u64));
-        if path.exists() {
+        let chunk = chunk.text();
+        if path.try_exists().map_err(|e| e.to_string())? {
+            if fs::read_to_string(&path).map_err(|e| e.to_string())? != chunk {
+                return Err(format!("{}: conflicting copy", path.display()));
+            }
             continue;
         }
-        let chunk = chunk.text();
         let part = path.with_extension("part");
         fs::write(&part, &chunk).map_err(|e| format!("{}: {e}", part.display()))?;
         if fs::read_to_string(&part).map_err(|e| e.to_string())? != chunk {
@@ -78,7 +114,7 @@ fn copy(save: &Path, store: &Path) -> Result<usize, String> {
         fs::rename(&part, &path).map_err(|e| format!("{}: {e}", path.display()))?;
         copied += 1;
     }
-    Ok(copied)
+    Ok(Some(Copied { install, generation, through, root, new: copied }))
 }
 
 /// A table's entries by number: `[n] = value`, and a bare entry (the game writes a
@@ -116,6 +152,8 @@ mod tests {
         let store = base.join("store");
         let lua = r#"HarvestDB = {
     ["install"] = "abc123",
+    ["seq"] = 7,
+    ["manifest"] = { ["install"] = "abc123", ["generation"] = "g1", ["cut"] = 7, ["root"] = 123 },
     ["chunks"] = {
         "line1\nline2",
         [5] = "chunk five\twith tabs",
@@ -124,15 +162,19 @@ mod tests {
 }
 "#;
         std::fs::write(&save, lua).unwrap();
-        assert_eq!(super::copy(&save, &store), Ok(3));
-        assert_eq!(super::copy(&save, &store), Ok(0));
+        let copied = |new| Ok(Some(super::Copied { install: "abc123".into(), generation: "g1".into(), through: 7, root: 123, new }));
+        assert_eq!(super::copy(&save, &store), copied(3));
+        assert_eq!(super::copy(&save, &store), copied(0));
         assert_eq!(std::fs::read_to_string(store.join("abc123").join("1.txt")).unwrap(), "line1\nline2");
         assert_eq!(std::fs::read_to_string(store.join("abc123").join("5.txt")).unwrap(), "chunk five\twith tabs");
 
         assert_eq!(std::fs::read_to_string(store.join("abc123/7.txt")).unwrap(), r"cut\226");
 
+        std::fs::write(store.join("abc123/7.txt"), "conflict").unwrap();
+        assert!(super::copy(&save, &store).unwrap_err().contains("conflicting copy"));
+
         let bad = base.join("Bad.lua");
-        std::fs::write(&bad, "HarvestDB = { [\"install\"] = \"../escape\", [\"chunks\"] = { \"x\" } }\n").unwrap();
+        std::fs::write(&bad, "HarvestDB = { [\"install\"] = \"../escape\", [\"seq\"] = 1, [\"chunks\"] = { \"x\" } }\n").unwrap();
         assert!(super::copy(&bad, &store).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -148,9 +190,8 @@ mod tests {
         let second = super::copy(&save, &tmp);
         let db = crate::savedvars::global(&crate::savedvars::read(&save).unwrap(), "HarvestDB").unwrap();
         let chunks = super::numbered(db.get("chunks"));
-        assert!(!chunks.is_empty());
-        assert_eq!(first, Ok(chunks.len()));
-        assert_eq!(second, Ok(0));
+        assert_eq!(first.map(|c| c.map(|c| c.new)), Ok(Some(chunks.len())));
+        assert_eq!(second.map(|c| c.map(|c| c.new)), Ok(Some(0)));
         let dir = tmp.join(db.text_of("install"));
         for (n, chunk) in chunks {
             let n = n as u64;
