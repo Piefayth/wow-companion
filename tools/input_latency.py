@@ -50,7 +50,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import shutil
 import statistics
 import sys
@@ -648,9 +647,10 @@ def journal_through(addons, saves, through, journal="Harvest.lua"):
         s.close()
 
 
-def logout(sim, saves, out, journal="Harvest.lua"):
-    """Run until the Compendium's work is done, log out, and write each save but the journal's into
-    out as the game would: the next login reads an unchanged journal."""
+def logout(sim, addons, saves, out, journal="Harvest.lua"):
+    """Run until the Compendium's work is done, log out, and write each addon's save (its .toc's
+    SavedVariables, load-on-demand ones too) but the journal's into out as the game would: the next
+    login reads an unchanged journal."""
     frames = 0
     while not sim.s.script(KEEPING):
         if frames >= STARTUP_LIMIT:
@@ -658,14 +658,18 @@ def logout(sim, saves, out, journal="Harvest.lua"):
         sim.s.tick(frames=60)
         frames += 60
     sim.s.script("FIRE('PLAYER_LOGOUT')")
+    from wowsim.boot import discover_companion_addons
     out.mkdir(parents=True, exist_ok=True)
     for path in saves:
         if path.name == journal:
             shutil.copyfile(path, out / path.name)
+    present = "local names = ... local out = {} for _, n in ipairs(names) do if _G[n] ~= nil then out[#out + 1] = n end end return out"
+    for name, spec in discover_companion_addons(addons, include_lod=True).items():
+        if name + ".lua" == journal or not spec.saved_variables:
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        names = list(dict.fromkeys(re.findall(r"^([A-Za-z_][A-Za-z0-9_]*) = ", text, re.M)))
-        (out / path.name).write_text(sim.s.script(SAVE_WRITER, args=names), encoding="utf-8")
+        names = sim.s.script(present, args=list(spec.saved_variables)) or []
+        if names:
+            (out / (name + ".lua")).write_text(sim.s.script(SAVE_WRITER, args=list(names)), encoding="utf-8")
     print("saves after %d more frames written to %s" % (frames, out))
 
 
@@ -801,7 +805,7 @@ def main(argv, addons):
             if args.eval:
                 print(json.dumps(sim.s.script(args.eval), indent=1, sort_keys=True))
             if args.logout:
-                logout(sim, saves, args.logout)
+                logout(sim, addons, saves, args.logout)
             return
         sim = Sim(addons, saves, counting=not args.time, extra=extra, build=build, snapshot=True)
         if args.time:
