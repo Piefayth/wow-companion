@@ -16,6 +16,15 @@ pub(crate) fn restart_request() -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join("restart.request"))
 }
 
+/// A request an older release left (takeover, after migrating v0.6.4's records):
+/// it names no build of this one, so it would only spend a handover attempt.
+pub(crate) fn forget_request() -> io::Result<()> {
+    match fs::remove_file(restart_request()?) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 pub(crate) fn request_restart() -> io::Result<()> {
     fs::write(restart_request()?, "")?;
     println!("asked the companion to restart onto the newest build once it is idle");

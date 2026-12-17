@@ -310,13 +310,13 @@ pub(crate) fn preflight(local: &Path, addons: &Path, agents: bool) -> io::Result
 /// Re-read under exclusive ownership. Both original files must be recoverable
 /// before either replacement. A mixed pair after a crash follows the same path.
 pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String, u32)], outlet: ledger::Outlet)
-    -> io::Result<(Vec<crate::message::Line>, Vec<String>, Writer)>
+    -> io::Result<Opened>
 {
     open(&mut Disk::new(addons), agents, runs, outlet)
 }
 
 fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: ledger::Outlet)
-    -> io::Result<(Vec<crate::message::Line>, Vec<String>, Writer)>
+    -> io::Result<Opened>
 {
     let addons = disk.addons;
     let session = disk.session()?;
@@ -325,13 +325,13 @@ fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: 
     let empty = Default::default();
     let issued = old.as_ref().map_or(&empty, |w| &w.actions);
     let (lines, queued) = ledger.open(agents, runs, issued, outlet)?;
-    if backup.is_some() {
+    let upgraded = backup.is_some();
+    if upgraded {
         // v0.6.4's inbox leaves with what only it explains: its rung bells (a
-        // leftover sound spends a slot of the first load), its restart request
-        // and its Mail. The inbox goes last, so a crash before it leaves the
-        // old inbox to migrate again.
+        // leftover sound spends a slot of the first load) and its Mail. The
+        // inbox goes last, so a crash before it leaves the old inbox to migrate
+        // again.
         for set in 0..bells::SETS { disk.empty(set, 0)?; }
-        if let Err(err) = fs::remove_file(crate::restart::restart_request()?) && err.kind() != io::ErrorKind::NotFound { return Err(err) }
         disk.write_mail(EMPTY)?;
         fs::remove_file(state()?)?;
     }
@@ -339,7 +339,17 @@ fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: 
     if let Completion::Repair(err) = writer.step(disk, &[], |_| true)? {
         ledger::mailbox_problem(Some(err.to_string()));
     }
-    Ok((lines, queued, writer))
+    Ok(Opened { lines, queued, writer, upgraded })
+}
+
+/// What recovery hands takeover: the recovered lines and queued slots, the
+/// writer, and whether it migrated v0.6.4's records (takeover then clears what
+/// else of v0.6.4's only it can, its restart request).
+pub(crate) struct Opened {
+    pub(crate) lines: Vec<crate::message::Line>,
+    pub(crate) queued: Vec<String>,
+    pub(crate) writer: Writer,
+    pub(crate) upgraded: bool,
 }
 
 fn keep(writes: &Writes) -> io::Result<()> {
@@ -778,15 +788,14 @@ mod tests {
         assert!(crate::runs::inventory(&local).unwrap().is_empty(), "v0.6.4's run is none this version follows");
         assert!(!run.exists() && local.join("runs/failed/41/run.json").is_file());
 
-        // v0.6.4 rang its first bell and left a restart request
+        // v0.6.4 rang its first bell
         bells::ring(&signals.join(bells::bell_name(0, 1))).unwrap();
-        fs::write(crate::restart::restart_request().unwrap(), "").unwrap();
 
         // the first start after the upgrade: Link has saved no owner yet
-        let (lines, queued, _) = start().unwrap();
-        assert!(lines.is_empty() && queued.is_empty());
+        let opened = start().unwrap();
+        assert!(opened.lines.is_empty() && opened.queued.is_empty());
+        assert!(opened.upgraded, "takeover is told, to clear v0.6.4's restart request");
         assert!(!bells::rung(&signals.join(bells::bell_name(0, 1))).unwrap(), "v0.6.4's rung bell is emptied");
-        assert!(!crate::restart::restart_request().unwrap().exists(), "v0.6.4's restart request goes");
         for (file, text) in [(&ledger, LEDGER), (&inbox, INBOX)] {
             assert_eq!(fs::read(file.with_extension("json.bak")).unwrap(), text.as_bytes());
         }
@@ -805,7 +814,7 @@ mod tests {
         assert_eq!(json(&ledger)["account"]["id"], "Player-A");
         assert_eq!(json(&ledger)["next"][""], 6);
         let after = json(&ledger);
-        start().unwrap();
+        assert!(!start().unwrap().upgraded, "migrated once");
         assert_eq!(json(&ledger), after);
         println!("recovered twice");
     }
