@@ -13,8 +13,6 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import struct
-import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -48,21 +46,9 @@ function Style.Name() return "new " .. Style.GOLD[1] end
 function Style.Remember(v) Style.remembered = v end
 """
 
-FSB2_HEADER = struct.Struct(">4sBIHHHHH")
-FSB2_ACTIVITY_PREFIX = struct.Struct(">BBQIIIBBBHHHBBBB")
 FSB2_RAMP = bytes(range(256)) + bytes.fromhex("29058c73")
 FSB2_CAPACITY = 8192
 SLOT_COUNT = 512
-
-SLOT_TO_CONV: Dict[str, int] = {
-    "": 0,
-    "main": 0,
-    "l1": 1,
-    "l2": 2,
-    "r1": 3,
-    "r2": 4,
-    "quick": 5,
-}
 
 
 def find_companion_exe(explicit: Optional[Path] = None) -> Path:
@@ -73,90 +59,6 @@ def find_companion_exe(explicit: Optional[Path] = None) -> Path:
     if not path.is_file():
         raise FileNotFoundError(f"wow-companion binary not found at {path}")
     return path
-
-
-def conv_index(slot: str) -> int:
-    if slot in SLOT_TO_CONV:
-        return SLOT_TO_CONV[slot]
-    m = re.fullmatch(r"c(\d+)", slot)
-    if m:
-        return int(m.group(1)) + 5
-    raise ValueError(f"Unknown conversation slot: {slot!r}")
-
-
-def _crc32_bytes(data: bytes) -> bytes:
-    return struct.pack(">I", zlib.crc32(data) & 0xFFFFFFFF)
-
-
-def encode_activity_record(
-    slot: str,
-    lead: int,
-    attempt: int = 1,
-    round_: int = 0,
-    revision: int = 1,
-    phase: int = 4,
-    tool: int = 0,
-    tool_event: int = 0,
-    detail: str = "",
-    caption: str = "",
-    thought: str = "",
-) -> bytes:
-    """Encode a kind=0 activity record."""
-    conv = conv_index(slot)
-    db = detail.encode("utf-8")
-    cb = caption.encode("utf-8")
-    tb = thought.encode("utf-8")
-    prefix = FSB2_ACTIVITY_PREFIX.pack(
-        0, conv, lead, attempt, round_, revision,
-        phase, tool, tool_event,
-        0, 0, 0,
-        len(db), len(cb), len(tb), 0,
-    )
-    return prefix + db + cb + tb
-
-
-def encode_chat_record(
-    slot: str,
-    text: str,
-    lead: int,
-    attempt: int = 1,
-    round_: int = 0,
-    revision: int = 1,
-    offset: int = 0,
-    total: Optional[int] = None,
-    omitted: bool = False,
-) -> bytes:
-    """Encode a kind=1 streaming chat record."""
-    conv = conv_index(slot)
-    tb = text.encode("utf-8")
-    tot = len(tb) if total is None else total
-    return struct.pack(
-        ">BBQIIIBHHH",
-        1, conv, lead, attempt, round_, revision,
-        1 if omitted else 0, offset, tot, len(tb),
-    ) + tb
-
-
-def encode_fsb2_packet(
-    records: Sequence[bytes],
-    generation: int,
-    seq: int,
-    slot: int,
-    end_slot: Optional[int] = None,
-    compress: bool = False,
-) -> bytes:
-    """Wrap one or more FSB2 records into a verified FSB2 frame with CRC32."""
-    end = slot if end_slot is None else end_slot
-    if not (1 <= len(records) <= 18):
-        raise ValueError(f"FSB2 packet expects 1..18 records, got {len(records)}")
-    raw = bytes([0x80 + len(records)]) + b"".join(records)
-    body = zlib.compress(raw) if compress else raw
-    if len(body) >= len(raw):
-        compress = False
-        body = raw
-    flags = (2 if end > slot else 0) + (1 if compress else 0)
-    head = FSB2_HEADER.pack(b"FSB2", flags, generation, seq, slot, end, len(raw), len(body))
-    return head + body + _crc32_bytes(head + body)
 
 
 def decode_strip_cells(cells: Dict[int, Tuple[int, int, int]]) -> str:
@@ -330,6 +232,7 @@ class LinkBridge:
         # FSB2 Stream state
         self.stream_generation: int = 1
         self.wire_version: int | None = None
+        self.jobs: Sequence[Dict[str, Any]] = ()
         self.stream_next_slot: int = 1
         self.stream_next_seq: int = 1
         self.stream_bank: Dict[int, bytes] = {}
@@ -408,7 +311,7 @@ class LinkBridge:
     def _publish(self, mail: Dict[str, Any]) -> None:
         if self.wire_version is None:
             self.wire_version = self.sim.lua.globals().WC.Wire.Version
-        mail.update(v=self.wire_version, owner=self._current_owner(), set=0)
+        mail.update(v=self.wire_version, owner=self._current_owner(), set=0, jobs=self.jobs)
         if "stream" in mail:
             mail["stream"]["v"] = self.wire_version
         self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)
@@ -627,16 +530,6 @@ class LinkBridge:
         st = self.sim.lua.eval("WC and WC.Stream and WC.Stream.State and WC.Stream.State() or {}")
         return {str(k): st[k] for k in st}
 
-    def stage_fsb2_records(self, record_list: Sequence[bytes], compress: bool = False) -> Tuple[int, int]:
-        """Stage one or more FSB2 records into Bank/<slot>.ttf and ring the `s-<nn>.wav` bell."""
-        start_slot = self.stream_next_slot
-        seq = self.stream_next_seq
-        end_slot = start_slot + len(record_list) - 1
-        return self._stage_frames([
-            encode_fsb2_packet([rec], self.stream_generation, seq, start_slot + i, end_slot, compress)
-            for i, rec in enumerate(record_list)
-        ])
-
     def _stage_frames(self, frames: Sequence[bytes]) -> Tuple[int, int]:
         start_slot, seq = self.stream_next_slot, self.stream_next_seq
         for frame in frames:
@@ -673,7 +566,7 @@ class LinkBridge:
         writer: int = 0,
         pump: bool = True,
     ) -> int:
-        """Stream a real FSB2 `kind = 2` panel revision, numbered as the panel file numbers it;
+        """Stream a real FSB2 panel revision, numbered as the panel file numbers it;
         a new page unless `page` names one."""
         if revision is None:
             revision = self._panel_revisions.get(slot, 0) + 1
@@ -695,42 +588,9 @@ class LinkBridge:
         """The page of the slot's last streamed revision: pass it to grow that page."""
         return self._panel_pages[slot]
 
-    def stream_activity(
-        self,
-        slot: str,
-        lead: int,
-        caption: str = "Working",
-        detail: str = "",
-        revision: int = 1,
-        pump: bool = True,
-    ) -> None:
-        """Stream a real FSB2 `kind = 0` activity update."""
-        rec = encode_activity_record(slot=slot, lead=lead, caption=caption, detail=detail, revision=revision)
-        if pump:
-            self.ensure_stream_armed()
-        self.stage_fsb2_records([rec])
-        if pump:
-            self.pump_stream()
-
-    def stream_chat(
-        self,
-        slot: str,
-        text: str,
-        lead: int,
-        revision: int = 1,
-        pump: bool = True,
-    ) -> None:
-        """Stream a real FSB2 `kind = 1` chat text chunk."""
-        rec = encode_chat_record(slot=slot, text=text, lead=lead, revision=revision)
-        if pump:
-            self.ensure_stream_armed()
-        self.stage_fsb2_records([rec])
-        if pump:
-            self.pump_stream()
-
-    def ack_strip(self, key: str, pump: bool = True) -> None:
-        """Send a real `kind = "read"` Mail receipt to retire a displayed `WowCompanionStrip` payload."""
-        self.send_mail([{"kind": "read", "key": key}], pump=pump)
+    def receipt(self, key: str, pump: bool = True) -> None:
+        """Retire the displayed strip item through Mail."""
+        self.send_mail([{"kind": "receipt", "key": key}], pump=pump)
 
     def dev_load(
         self,
@@ -740,14 +600,11 @@ class LinkBridge:
         preview: Optional[str] = "sim-edit-1",
         lease: Optional[int] = None,
     ) -> str:
-        """Deliver a real `kind = "dev_load"` message via Mail bells and return the Strip reply."""
+        """Deliver an ask for a live edit via Mail bells and return the Strip reply."""
         self.pop_strips()
         previous = str(self.sim.lua.eval("WC.Link.PreviewOwner()"))
         now = int(self.sim.lua.eval("time()"))
         msg: Dict[str, Any] = {
-            "kind": "dev_load",
-            "key": key,
-            "due": now + 60,
             "build": self.build,
             "previous": previous,
             "preview": preview or f"{previous}-next",
@@ -757,11 +614,11 @@ class LinkBridge:
             msg["holder"] = holder
         if lease is not None:
             msg["lease"] = lease
-        self.send_mail([msg], pump=True)
+        self.send_mail([{"kind": "ask", "key": key, "due": now + 60, "dev_load": msg}], pump=True)
         replies = self.pop_strips()
         reply = replies[-1] if replies else ""
         if reply:
-            self.ack_strip(key, pump=True)
+            self.receipt(key, pump=True)
         return reply
 
     def dev_restore(
@@ -775,9 +632,6 @@ class LinkBridge:
         previous = str(self.sim.lua.eval("WC.Link.PreviewOwner()"))
         now = int(self.sim.lua.eval("time()"))
         msg: Dict[str, Any] = {
-            "kind": "dev_load",
-            "key": key,
-            "due": now + 60,
             "build": self.build,
             "previous": previous,
         }
@@ -787,9 +641,9 @@ class LinkBridge:
         else:
             msg["holder"] = holder
             msg["restore"] = True
-        self.send_mail([msg], pump=True)
+        self.send_mail([{"kind": "ask", "key": key, "due": now + 60, "dev_load": msg}], pump=True)
         replies = self.pop_strips()
         reply = replies[-1] if replies else ""
         if reply:
-            self.ack_strip(key, pump=True)
+            self.receipt(key, pump=True)
         return reply

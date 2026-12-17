@@ -124,20 +124,21 @@ class Game:
         agent = (Path(LINK).parents[1] / "WowCompanion_Agent/Agent.lua").read_text(encoding="utf-8")
         self.lua.execute(re.search(r"(?s)local function windowOpen\(\).*?function WC.Link.PreviewWindow\(\).*?\nend", agent)[0])
         block = re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", Path(LINK).read_text(encoding="utf-8"))
-        self.lua.execute(block[1] + "\nreceive = devLoad; WC.Link.PreviewOwner = previewOwner")
+        self.lua.execute("local handlers={}\n" + block[1] + "\nreceive = handlers.ask; WC.Link.PreviewOwner = previewOwner")
         self.g = self.lua.globals()
 
     def load(self, owner, previous, lease=120, build="stamp", text=NEW_STYLE, installed=STYLE):
         files = [dict(path="WowCompanion/Style.lua", text='branchOnly=function() end\nWC.Companion.extra=branchOnly\n' + text, installed=installed)]
-        msg = self.lua.table_from(dict(preview=owner, previous=previous, lease=lease, build=build,
-                                       changes=files, key="k", due=2000), recursive=True)
+        msg = self.lua.table_from(dict(kind="ask", key="k", due=2000, dev_load=dict(
+            preview=owner, previous=previous, lease=lease, build=build, changes=files)), recursive=True)
         return self.g.receive(msg)
 
     def command(self, command, *args):
         assert command == "dev-load"
         if args[0] in ("--renew", "--release"):
             op, owner = args
-            msg = self.lua.table_from(dict(owner=owner, release=op == "--release", key="k", due=2000))
+            msg = self.lua.table_from(dict(kind="ask", key="k", due=2000, dev_load=dict(
+                owner=owner, release=op == "--release")), recursive=True)
             return 0, self.g.receive(msg)
         tree, flag, owner, previous, seconds = args
         assert tree == preview.ROOT and flag == "--preview"

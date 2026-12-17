@@ -311,15 +311,15 @@ class TestMarketSearch(unittest.TestCase):
         docs = TOOLS.parent / "docs/trials"
         sim.lua.globals().TRIAL = (docs / "market-search-trial.lua").read_text(encoding="utf-8")
         sim.lua.execute("""
-            assert(WC.Link.Run({kind="module", name="market_search_trial", code=TRIAL}))
+            assert(WC.Link.Dispatch({kind="act", slot="", of=1, steps={{kind="module", name="market_search_trial", rev=1, code=TRIAL}}}, "Mail.write", "act"))
             local runs = WC.Sandbox.Runs()
             assert(runs[#runs].outcome=="ran", runs[#runs].outcome)
         """)
         sim.tick()
         sim.security.start_draw_tracking()
         sim.lua.execute("""
-            WC.Link.Run({kind="panel",slot="",rev=1,page=1, job=0, writer=0, body={title="Market Search Trial",
-                sections={{id="trial",kind="widget",name="market_search_trial"}}}})
+            WC.Link.Dispatch({kind="panel",slot="",rev=1,page=1, job=0, writer=0, body={title="Market Search Trial",
+                sections={{id="trial",kind="widget",name="market_search_trial"}}}}, "Mail.state", "panel")
             local slot = WC.Kept("Panels/Panel").ui.widgetHosts.trial
             assert(slot.created, tostring(slot.state))
             local state = slot.state
@@ -367,7 +367,7 @@ class TestMarketSearch(unittest.TestCase):
         sim = self.sim
         sim.lua.execute("""
             local prices = {{kind="price",id=2589},{kind="price",id=2318},{kind="price",id=2589}}
-            WC.Link.Run({kind="panel",slot="",rev=1,page=1, job=0, writer=0, body={title="Prices",sections={{kind="live",values=prices}}}})
+            WC.Link.Dispatch({kind="panel",slot="",rev=1,page=1, job=0, writer=0, body={title="Prices",sections={{kind="live",values=prices}}}}, "Mail.state", "panel")
             WC.Panel.Draw()
             assert(not WC.Market.Searching(2318), "drew a backlog")
             WC.Panel.Close()
@@ -375,9 +375,9 @@ class TestMarketSearch(unittest.TestCase):
         sim.tick()
         self.assertEqual(self.pending(), [])
         sim.lua.execute("""
-            WC.Link.Run({kind="panel",slot="",rev=2,page=2, job=0, writer=0, body={title="Prices",sections={{kind="live",values={
+            WC.Link.Dispatch({kind="panel",slot="",rev=2,page=2, job=0, writer=0, body={title="Prices",sections={{kind="live",values={
                 {kind="price",id=2589},{kind="price",id=2318}
-            }}}}})
+            }}}}}, "Mail.state", "panel")
         """)
         sim.tick()
         self.assertEqual(self.pending(), [2589])
@@ -497,7 +497,7 @@ class TestM3SecurityAndTaint(unittest.TestCase):
                 assert(not ok, "direct C_AuctionHouse.SendSearchQuery must stay refused")
                 return "ok"
             ]]
-            assert(WC.Link.Run({ kind = "lua", code = code }))
+            assert(WC.Link.Dispatch({kind="act", slot="", of=1, steps={{kind="lua", code=code}}}, "Mail.write", "act"))
             local runs = WC.Sandbox.Runs()
             assert(runs[#runs].outcome == "ran, returned ok", runs[#runs].outcome)
             assert(WowCompanionAgentDB.probeLog and WowCompanionAgentDB.probeLog[1] == "ok")

@@ -214,7 +214,7 @@ fn read_stream(
             (super::spoken(&answer, panel)?, thread, context)
         }
         Ended::OutOfSteps { thread, context } => (
-            Spoken { followups: None, say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
+            Spoken { followups: None, say: String::new(), steps: Default::default(), look: false, fresh: false, out_of_steps: true },
             thread, context,
         ),
     };
@@ -535,7 +535,7 @@ mod tests {
         assert!(panels[2..].iter().all(|(page, _)| *page == two));
         assert_eq!(chat, "Ready");
         assert_eq!(reply.say, chat);
-        assert!(reply.inbox.is_none(), "the panel is the slot's value, not a message");
+        assert!(reply.steps.preview().unwrap().is_none(), "the panel is the slot's value, not a message");
     }
 
     #[test]
@@ -569,37 +569,39 @@ mod tests {
                 |_| Ok(Followed::Ended(Default::default())),
                 |_, _| Ok(Ended::Answered { thread: "t".into(), answer, context: None }), |_| {}).unwrap().unwrap()
         };
-        assert_eq!(finish(0, room).spoken.inbox.unwrap().kind(), Some("chat"));
+        assert_eq!(finish(0, room).spoken.steps.preview().unwrap().unwrap(), r#"{ { kind = "chat", text = "Hello" } }"#);
         let before = store().latest().unwrap();
         assert_eq!(before.body, page(room));
         let answer = finish(1, room + 1);
         assert_eq!(answer.thread, "t");
         assert_eq!(before, store().latest().unwrap());
-        let reply = Line::new("l1", "claude", &answer.spoken.say).steps(answer.spoken.inbox).msg(true);
+        let mut book = crate::ledger::Book::default();
+        let line = book.number(Line::new("l1", "claude", &answer.spoken.say));
+        let reply = book.reply(line, answer.spoken.steps).unwrap();
 
         let lua = mlua::Lua::new();
         lua.load(r#"
             local function noop() end
             function CreateFrame() return {RegisterEvent=noop, SetScript=noop} end
             time, date = os.time, os.date
-            local handlers, events, db = {}, {}, {runs={}}
+            local events, db = {}, {runs={}}
+            handlers = {}
             WC = {Style={PANEL_PAD=0}, Chords={}, Row={}, Saved=noop, Kept=function() return {} end,
                 RowOwner=noop, RowCross=noop, ChildFrame=CreateFrame, Problem=error,
-                Link={Handle=function(k,f) handlers[k]=f end, Current=function() return "l1" end,
-                    Run=function(step) return pcall(handlers[step.kind],step) end},
+                Link={Handle=function(k,f) handlers[k]=f end, Question=noop, Current=function() return "l1" end},
                 AgentStore={Get=function(k) return db[k] end, Table=function(k) return db[k] end},
                 Module=function() return {On=function(_,k,f) events[k]=f end} end,
                 Send=function(k,...) if events[k] then events[k](...) end end}
-            WC.Link.Handle("chat",function(step) delivered=step.text end)
+            WC.Chat = {Line=function(text) delivered=text end}
         "#).exec().unwrap();
         for file in ["WowCompanion_Panels/Panel", "WowCompanion_Agent/Sandbox", "WowCompanion_Agent/Steps", "WowCompanion_Agent/Export"] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("addon/{file}.lua"));
             lua.load(path.as_path()).exec().unwrap();
         }
-        lua.load(format!("reply = {}", reply.lua())).exec().unwrap();
+        lua.load(format!("reply = {}; act = {}", reply.line.msg().lua(), reply.act.unwrap().lua())).exec().unwrap();
         let export: String = lua.load(r#"
             assert(reply.text == "Ready")
-            assert(WC.Link.Run(reply.andThen))
+            handlers.act(act)
             assert(delivered == "Hello")
             return WowCompanion_ExportText("steps run")
         "#).eval().unwrap();
@@ -814,7 +816,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let submit = |words| ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, words).unwrap();
         let lead = submit("start");
         ledger::begin("r1").unwrap().unwrap();
-        let edit = crate::message::dev_load(&[], "test", 30).text("slot", "r1").launch(lead, 1);
+        let edit = crate::wire::ask(crate::wire::Ask::Lease { owner: "test".into(), release: false }, "test", 30, Some(("r1", lead, 1))).unwrap();
         let settings = wow_companion_settings::made_dir().unwrap().join("settings.toml");
         std::fs::write(&settings, "dev_load_r1 = \"on\"\n").unwrap();
         assert!(crate::strip::authorized(&edit));
@@ -840,7 +842,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(outputs.iter().filter(|text| text.contains("change one") && text.contains("change two")).count(), 1);
         assert!(!String::from_utf8(tool().wait_with_output().unwrap().stdout).unwrap().contains("RECEIVED"));
         let late = submit("too late");
-        for id in [first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Queued); }
+        for id in [first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Queued); }
         let receipt = outputs.iter().find_map(|text| text.split_once("set \"followups\" to \""))
             .and_then(|(_, rest)| rest.split('"').next()).unwrap();
         assert_eq!(receipt, format!("{lead}:1:{ticket}"));
@@ -850,10 +852,10 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let ids = followups::acknowledged(lead, 1, Some(receipt)).unwrap();
         assert_eq!(ids, [first, ticket]);
         ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, &ids).unwrap().unwrap();
-        for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Answered); }
-        assert_eq!(ledger::state("r1", late)[0].2, State::Queued);
+        for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Answered); }
+        assert_eq!(ledger::state("r1", late).unwrap(), State::Queued);
         assert!(!crate::strip::authorized(&edit));
-        assert!(matches!(ledger::begin("r1").unwrap(), Some(ledger::Work::Launch { jobs, .. }) if jobs == [late]));
+        assert!(matches!(ledger::begin("r1").unwrap(), Some(ledger::Work::Launch { lead, .. }) if lead == late));
         println!("joined once");
     }
 
@@ -937,8 +939,9 @@ if (resume < 0) {
             let &[(lead, State::Running), (ticket, State::Queued)] = jobs.as_slice() else { panic!("{jobs:?}") };
             let delivered = std::cell::Cell::new(0);
             execution::begin(&wow_companion_settings::made_dir().unwrap(), &mut session, |reply| {
-                assert_eq!(reply.text, "combined");
-                assert_eq!(reply.ended, [lead, ticket].map(|id| (id, slot.into(), State::Answered)));
+                assert_eq!(reply.line.text, "combined");
+                assert_eq!(reply.line.job, Some(lead));
+                for id in [lead, ticket] { assert_eq!(ledger::state(slot, id), Some(State::Answered)); }
                 delivered.set(delivered.get() + 1);
             }).unwrap();
             assert_eq!(delivered.get(), 1);
@@ -969,8 +972,8 @@ if (resume < 0) {
         std::fs::remove_dir(&file).unwrap();
         assert_eq!(super::selected("").unwrap(), super::DEFAULT.name());
         std::fs::write(&file, saved).unwrap();
-        let refusal = crate::settings_page::set("feedback", "invalid").unwrap();
-        assert!(refusal.has("set") && refusal.lua().contains("feedback cannot be"));
+        let refusal = crate::settings_page::set("feedback", "invalid").err().unwrap();
+        assert!(refusal.contains("feedback cannot be"));
         assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
     }
 

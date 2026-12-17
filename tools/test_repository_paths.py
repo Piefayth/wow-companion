@@ -42,15 +42,20 @@ def missing_paths(paths):
 
 
 def check_index():
-    text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    section = re.search(r"^## Parts\n(.*?)(?=^## )", text, re.M | re.S)
-    assert section, "CLAUDE.md has no Parts section"
+    text = (ROOT / "docs/architecture.md").read_text(encoding="utf-8")
+    section = re.search(r"^## Parts\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    assert section, "docs/architecture.md has no Parts section"
     heads = {h.rstrip("/") for h in re.findall(r"^- `([^`]+)`", section[1], re.M)}
     patterns = ("addon/*/", "crates/*/", "src/*.rs", "src/agent/engine/*.rs")
-    parts = {p.relative_to(ROOT).as_posix() for pattern in patterns for p in ROOT.glob(pattern)}
+    parts = {
+        p.relative_to(ROOT).as_posix()
+        for pattern in patterns
+        for p in ROOT.glob(pattern)
+        if not pattern.endswith("/") or p.is_dir()
+    }
     families = tuple(h[:-1] for h in heads if h.endswith("*"))
     missing = {p for p in parts - heads if not p.startswith(families)}
-    assert not missing, f"Missing from CLAUDE.md Parts: {sorted(missing)}"
+    assert not missing, f"Missing from docs/architecture.md Parts: {sorted(missing)}"
     return len(parts)
 
 

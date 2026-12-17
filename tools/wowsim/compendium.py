@@ -1020,8 +1020,8 @@ Store.prepare = function(p) PREPARE_CALLS = PREPARE_CALLS + 1 return prepare(p) 
 function RESOLVE(e, map)
 	Store.sliceEnd = math.huge
 	for i = 1, 8 do
-		local p, pending = Store.placeOf(e, map)
-		if not pending then return p end
+		local p, pending, stale = Store.placeOf(e, map)
+		if not (pending or stale) then return p end
 		Store.solve()
 		Store.resolve()
 	end

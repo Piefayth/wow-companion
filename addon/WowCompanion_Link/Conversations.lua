@@ -45,8 +45,8 @@ if WC.Link and WC.Link.OnStatus then WC.Link.OnStatus(C.Apply) end
 
 function C.Edit(action, slot, arg)
 	local text = "set tab_" .. action .. " " .. C.Wire(slot)
-	WowCompanion_Strip.Command(text .. (arg and " " .. arg or ""), function(read)
-		if not read then WC.Say(WC.Link.Unheard() or "The companion did not read the conversation change.") end
+	WowCompanion_Strip.Command(text .. (arg and " " .. arg or ""), function(read, receipt)
+		if not read then WC.Say(receipt and receipt.refused or WC.Link.Unheard() or "The companion did not read the conversation change.") end
 	end)
 end
 
@@ -124,26 +124,17 @@ end
 function WC.Conversations.SetAgent(slot, cli, model, effort)
 	local value = cli .. " " .. (model == "" and "-" or model)
 	if effort then value = value .. " " .. (effort == "" and "-" or effort) end
-	WowCompanion_Strip.Command("set agent_cli_" .. WC.Conversations.Wire(slot) .. " " .. value, function(read)
-		if not read then WC.Say(WC.Link.Unheard() or "The companion did not read the model change.") end
+	WowCompanion_Strip.Command("set agent_cli_" .. WC.Conversations.Wire(slot) .. " " .. value, function(read, receipt)
+		if not read then WC.Say(receipt and receipt.refused or WC.Link.Unheard() or "The companion did not read the model change.") end
 	end)
 end
 
--- `name` for `slot`, through the companion; "" gives back the default. Its next
--- status carries it (COMPANION_STATUS on the bus), or why not (said here), as
--- does a command it never read.
+-- An empty name restores the default.
 function WC.Conversations.Rename(slot, name)
 	WowCompanion_Strip.Command(("set name_%s %s"):format(WC.Conversations.Wire(slot), strtrim(tostring(name or ""))),
-		function(read)
+		function(read, receipt)
 			if read then return end
 			WC.Say(("%s: not renamed, %s"):format(WC.Conversations.Label(slot),
-				WC.Link.Unheard() or "the companion did not read it"))
+				receipt and receipt.refused or WC.Link.Unheard() or "the companion did not read it"))
 		end)
 end
-
-WC.Module("Conversations"):On("COMPANION_ANSWER", function(inbox)
-	local refused = type(inbox.set) == "table" and inbox.set
-	if refused and (tostring(refused.key):find("^name_") or tostring(refused.key):find("^agent_") or tostring(refused.key):find("^tab_")) then
-		WC.Say(tostring(refused.error))
-	end
-end)

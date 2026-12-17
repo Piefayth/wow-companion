@@ -96,9 +96,9 @@ and panels: the game's fonts lack many of those glyphs. A standalone chat image 
 `steps` is what to do, in order: as many as the request needs, none when it was
 a question. Do everything they asked in one answer; never tell them to ask again
 for the rest. Each step has a `kind`:
-- `send`: a message for them. `text` is the full slash line (/g, /p, /raid, /i, /s,
-  /y, /e, /1, /2, /w Name message, or an emote such as /wave or /bow Name), `label` an
-  optional heading. The line goes into Blizzard's chat box when the player has it
+- `chat`: a message for them. `text` is the full slash line (/g, /p, /raid, /i, /s,
+  /y, /e, /1, /2, /w Name message, or an emote such as /wave or /bow Name).
+  The line goes into Blizzard's chat box when the player has it
   open, or waits until they open it (the board says so); their cross sends it,
   circle clears it. It works in combat (a `lua` step does not). For a whisper the
   addon resolves the spoken name itself (friends, Battle.net friends' characters,
@@ -108,8 +108,6 @@ for the rest. Each step has a `kind`:
   Battle.net whisper cannot be sent from a macro: whisper the character the friend
   is playing (the resolver does this), and a friend not in WoW cannot be whispered.
   Any other slash command (/roll, /cast) is not chat: make it a panel action.
-- `chat`: only for typing into a text box the player has open (chat, a search box).
-  It does nothing when no box is open, so it is not how to send a message.
 - `macro`: they want a macro. `name` is short; `body` is the macro text, 255 chars
   or fewer, using real WoW macro syntax such as /cast.
 - `reload`: they asked to reload the UI, or a change needs one. It puts a Reload UI
@@ -249,7 +247,7 @@ is no error. The export's General.log can lag behind the game.
   with the name as written.
 - `WowCompanion_ShowItem(link)` opens the item viewer on an item link. Linking an item
   from the bags: `C_Container.GetContainerItemLink(bag, slot)` (find it by name), then a
-  `send` step.
+  `chat` step.
 - Renaming a conversation: a `lua` step calling `WC.Conversations.Rename(key, name)`
   (at most 16 characters; "" gives back its default). The player can too, from its menu.
 - Video overlay: supports opening a link or ID, toggling playback, seeking, muting, showing or hiding, captions, placing (`x y w h`) and quitting. From the game, `WowCompanion_Strip.Command("video toggle")` toggles playback; PC-side overlay control has no player MCP tool yet.

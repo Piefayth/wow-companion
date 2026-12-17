@@ -339,7 +339,7 @@ local function draw()
 		and not WC.Mouse() and (queryChanged or not ent.cursor or ent.cursor == "home:find") then
 		ent.cursor, ent.row = nil, 2
 	end
-	ent.order, ent.query, ent.shownRows, ent.reorder = model.order, model.query, model.shownRows, nil
+	ent.order, ent.query, ent.reorder = model.order, model.query, nil
 	ent.place.items = nil
 	UI.model = model
 	UI.listDirty,UI.heated = false,false
@@ -426,6 +426,13 @@ local function browse(place, options)
 	local ent = nav:Top()
 	if not ent.filter then ent.filter = place.filter or filters[place.id] end
 end
+-- The list's one reorder (orderRows' header): entered again, popped back to or shown again, every
+-- view's held order is taken anew.
+local function retake(ent)
+	ent.reorder = true
+	if not ent.positions then return end
+	for _, view in pairs(ent.positions) do view.order = nil end
+end
 function UI.push(place, across)
 	nav:Top().scroll = Rows.scroll()
 	local depth = nav:Depth()
@@ -433,7 +440,7 @@ function UI.push(place, across)
 	browse(place, across and { across = true, path = P.pathOf(place) } or nil)
 	Editor.done(true)
 	Rows.setRestoreScroll(nav:Depth() <= depth and nav:Top().scroll or 0)
-	if nav:Depth() <= depth then nav:Top().reorder = true end
+	if nav:Depth() <= depth then retake(nav:Top()) end
 	UI.slide(nav:Depth() > depth and 1 or -1)
 	draw()
 end
@@ -452,20 +459,22 @@ function UI.popTo(i)
 	if i >= nav:Depth() then return end
 	Editor.done(true)
 	local ent = nav:PopTo(i)
-	ent.reorder = true
+	retake(ent)
 	Rows.setRestoreScroll(ent.scroll)
 	UI.slide(-1)
 	draw()
 end
--- a List's filter (its chips): the rows change at once, no slide; the order taken anew
+-- a List's filter (its chips): the rows change at once, no slide. A filter is not a reorder: each
+-- view keeps its held order with its place, so a view gone back to shows its rows where they were,
+-- late rows after them (orderRows' header).
 function UI.setFilter(key)
 	local ent = nav:Top()
 	if ent.filter == key or (not ent.filter and key == "all") then return end
 	filters[ent.place.id] = key
 	ent.positions = ent.positions or {}
-	ent.positions[ent.filter or "all"] = { cursor = ent.cursor, row = ent.row, scroll = Rows.scroll() }
+	ent.positions[ent.filter or "all"] = { cursor = ent.cursor, row = ent.row, scroll = Rows.scroll(), order = ent.order }
 	local old = ent.positions[key] or {}
-	ent.filter, ent.order, ent.cursor, ent.row, ent.shownRows = key, nil, old.cursor, old.row or 1, nil
+	ent.filter, ent.order, ent.cursor, ent.row = key, old.order, old.cursor, old.row or 1
 	Rows.resetScroll(old.scroll or 0)
 	draw()
 end
@@ -1119,7 +1128,7 @@ function UI.bindPage(p)
 		if not UI.reader then UI.reader = Store.mount(changed,Rows.stage,foreground) end
 		if p.host and p.host.setAnchor then p.host.setAnchor(10, Rows.paintedSelected() or UI.shift) end
 		C.Read()
-		nav:Top().reorder = true
+		retake(nav:Top())
 		draw()
 		Map.warmPins()
 		setCircle()

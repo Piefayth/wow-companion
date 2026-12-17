@@ -65,6 +65,14 @@ class BrowseBase(BookInputs):
 
 
 class Browse(BrowseBase):
+    # These cases hold the cursor through menus, tabs and visits on lists whose order is final: a
+    # list opened before the current zone's places are found keeps its late rows under Added since
+    # until its one reorder (shown again, popped back to; orderRows' header), which moves them.
+    # Cold lists are ZoneFilter's and test_compendium_layout's.
+    def setUp(self):
+        super().setUp()
+        self.wait_for("HarvestChecklist.BookStore.during.warmed")
+
     def test_home(self):
         self.step("Down", "home:here")
         self.step("Up", "home:find")
@@ -96,7 +104,7 @@ class Browse(BrowseBase):
             ('P.list("browse",nil,"Browse")', "browse:services", "browse:dungeons", "list:services:"),
             ('P.thing("npc:15174")', "zone:1451", "ref:Starts:quest:8307", "list:zone:1451"),
             ('P.list("pick","inn","Innkeeper")', "npc:15174", "npc:12777", "thing:npc:15174"),
-            ('P.spell(2329)', "learn:npc:1386", "learn:npc:3184", "thing:npc:1386"),
+            ('P.spell(2329)', "learn:npc:1386", "learn:npc:2132", "thing:npc:1386"),
         ):
             with self.subTest(place=place):
                 self.lua('WC.Companion.Open("compendium", ' + place + ')')

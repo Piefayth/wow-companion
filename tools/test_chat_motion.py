@@ -24,7 +24,7 @@ local coverage=watchViewport(t)
 local function frame(dt)
     stepMotion(dt)
 end
-local info={steps={}, round=1, total_steps=6, active_helpers=0, active_tools=0, phase=2, tool_event=2}
+local info={steps={}, round=1, total=6, helpers=0, active=0, phase=2, event=2}
 for n=1,6 do info.steps[n]={label="Step "..n, status=2, secs=n} end
 local live=t:AddLive("Agent","Working")
 local function draft(text) t:SetLive(live,"Working","Agent",text,false,info,info) end
@@ -133,7 +133,7 @@ end
 for _,n in ipairs({0,1,3,6}) do
     local steps={}
     for j=1,n do steps[j]=info.steps[j] end
-    local v={steps=steps,round=1,total_steps=n,active_helpers=0,active_tools=0,phase=2,tool_event=2}
+    local v={steps=steps,round=1,total=n,helpers=0,active=0,phase=2,event=2}
     t:SetLive(live,"Working","Agent",live.text,false,v,v)
     open=base+30+math.max(1,n)*(live.line.fixed+7)-7
     for _,room in ipairs({-90,35,200}) do
@@ -158,7 +158,7 @@ sweep(false,1/60,revise)
 -- Folding must carry those lines down with the headline instead.
 t:ToggleDetails(live)
 frame(.32)
-local update={steps=info.steps,round=1,total_steps=7,active_helpers=0,active_tools=0,phase=2,tool_event=2}
+local update={steps=info.steps,round=1,total=7,helpers=0,active=0,phase=2,event=2}
 t:SetLive(live,"Working","Agent",live.text,false,update,update)
 frame(.02)
 local offset=live.drawer.track.point[5]

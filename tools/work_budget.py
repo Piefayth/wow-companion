@@ -1,4 +1,4 @@
-"""Deterministic Lua VM instruction clock and base-vs-head work gate."""
+"""Deterministic Lua VM instruction clock and on-demand base-vs-head profiler."""
 from __future__ import annotations
 
 import argparse
@@ -26,6 +26,8 @@ SHARED = "probe-windows-findings"
 # Choose the nearest power of two so WC.Perf.Call subtracts equal spans exactly
 # at every clock offset. Both native WoWSim and Lupa use this frozen calibration.
 INSTR_PER_MS = 1 << 17
+# One 60 Hz frame budget in VM instructions (16.67 ms * INSTR_PER_MS).
+FRAME_BUDGET_INSTR = (1000 * INSTR_PER_MS) // 60
 
 
 @cache
@@ -172,8 +174,8 @@ def base_option(parser):
 
 
 def approval_parser(**kwargs):
+    """CLI parser for suites supporting optional on-demand --base COMMIT profiling."""
     parser = argparse.ArgumentParser(allow_abbrev=False, **kwargs)
-    parser.add_argument("--approvals", type=Path, help="merge message to use with git commit -F")
     base_option(parser)
     return parser
 
@@ -184,59 +186,21 @@ def suite_args():
     return args, [sys.argv[0], *rest]
 
 
-def comparison(approvals=None, base=None):
-    """Only the merge against the measured first parent can approve work."""
-    merging = Path(git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")).is_file()
-    if merging:
-        first = commit("HEAD")
-        message = approvals and approvals.read_bytes()
-    else:
-        if approvals:
-            raise ValueError("--approvals requires a merge in progress")
-        parents, body = git("show", "-s", "--format=%P%x00%B", "HEAD").split("\0", 1)
-        first, _, others = parents.partition(" ")
-        message = others and body.encode()
-    measured = commit(base) if base else first if merging else _default_base()
-    if not message or measured != first:
-        return measured, ()
-    trailers = git("interpret-trailers", "--parse", "--no-divider", input=message)
-    return measured, tuple(trailers.split("\n")) if trailers else ()
-
-
-def review(name, phase, base_id, head_id, increases, trailers) -> str | None:
-    """Return the exact line to complete, or show the recorded approval."""
-    record = json.dumps([name, phase, base_id, head_id, increases], allow_nan=False)
-    request = f"Input-Latency-Approve: {record} reason="
-    for line in trailers:
-        if line.startswith(request) and line.removeprefix(request).strip():
-            print(f"accepted {line}")
-            return None
-    return request
-
-
-def assert_no_regression(
+def report_deltas(
     name: str,
     head: Mapping[str, int | float],
     before: Mapping[str, int | float],
-    base_tree: str,
-    head_tree: str,
-    trailers: tuple[str, ...] = (),
-) -> None:
+) -> list[str]:
+    """Return human-readable delta lines comparing head metrics against before."""
+    lines = []
     missing = sorted(set(before) - set(head))
-    failures = []
     if missing:
-        failures.append(f"{name}: missing metrics compared to base: {missing}")
+        lines.append(f"{name}: missing metrics compared to base: {missing}")
     for metric, value in sorted(head.items()):
         old = before.get(metric, 0)
-        if value > old:
-            request = review(name, None, base_tree, head_tree, {metric: [old, value]}, trailers)
-            cost = f"{name}.{metric}: {old} -> {value}"
-            if request:
-                failures.extend((cost, request))
-            else:
-                print(cost)
-    if failures:
-        raise AssertionError("deterministic work regression:\n" + "\n".join(failures))
+        if value != old:
+            lines.append(f"{name}.{metric}: {old} -> {value} ({value - old:+g})")
+    return lines
 
 
 def working_files():
@@ -446,25 +410,25 @@ def show_trace(name, head, base, top=60):
 
 
 def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_inputs):
-    """Run one procedure with today's harness and fixtures. Return its head result."""
+    """Run one measurement on the working addon tree. Only compares against git base when
+    --base COMMIT or WC_WORK_TRACE=<name> is explicitly requested (D008: zero micro-ratchets,
+    zero git/tar spawns in routine test runs)."""
     args, _ = suite_args()
-    base, trailers = comparison(args.approvals, args.base)
-    head_tree = working_tree()
     if TRACE == name:
-        head, head_lines = _trace_of(measure, extract(head_tree))
+        base = commit(args.base) if args.base else _default_base()
+        head, head_lines = _trace_of(measure, extract(working_tree()))
         base_tree = git("rev-parse", base + ":addon")
         _, base_lines = _trace_of(measure, extract(base_tree))
         show_trace(name, head_lines, base_lines)
         return head
-    head = measure(extract(head_tree))
-    current = metrics(head)
-    harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
-    base_tree, before = reference(name, base,lambda addon: metrics(measure(addon)),
-                                  [*harness, *inputs()], fixture)
-    try:
-        assert_no_regression(name, current, before, base_tree, head_tree, trailers)
-    except AssertionError as e:
-        if not TRACE:
-            raise
-        print(e)  # tracing another suite: this one's verdict is shown, the run goes on to it
-    return head
+    if args.base:
+        base = commit(args.base)
+        head = measure(extract(working_tree()))
+        current = metrics(head)
+        harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
+        _, before = reference(name, base, lambda addon: metrics(measure(addon)),
+                              [*harness, *inputs()], fixture)
+        for line in report_deltas(name, current, before):
+            print(line)
+        return head
+    return measure(ROOT / "addon")

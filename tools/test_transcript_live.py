@@ -134,14 +134,14 @@ WC.Companion.built = function() return window end
 WC.Companion.compacting = function() return false end
 WC.Companion.engineLabel = function() return "Claude" end
 HEARD = true
-WC.Jobs.Apply({kind="progress",slot="",job=99,state="hearing"})
+WC.Jobs.Mail({{kind="job",slot="",job=99,state="hearing"}})
 WC.Jobs.Refresh()
 assert(t.pending>0 and t.extra==0)
 stepMotion(.05)
 assert(t.extra>0 and t.extra<t.pending and not t.empty:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.scroller:VisualHeight() and t.seam.point[5]==-t.scroller:VisualHeight())
 stepMotion(.15)
 assert(t.extra==t.pending)
-WC.Jobs.Apply({kind="stopped",slot="",job=99,state="cancelled"})
+WC.Jobs.Mail({{kind="job",slot="",job=99,state="cancelled"}})
 WC.Jobs.Refresh()
 stepMotion(.2)
 assert(t.extra==0 and t.empty:IsShown() and not t.seam:IsShown() and t.inlay:IsShown())
@@ -160,7 +160,10 @@ local function look(when)
 	said[#said + 1] = ("%s: %s, cancel %s"):format(when, live and live.line.fs:GetText() or "no line",
 		not x and "none" or x:IsEnabled() and "on" or "greyed")
 end
-WC.Jobs.Apply({ kind = "progress", slot = "", job = JOB, state = "running", text = "reading the bags", since = 30 })
+WC.Jobs.Mail({{kind="job",slot="",job=JOB,state="running",lead=JOB,attempt=1}})
+WC.Jobs.Model():Progress({slot="",job=JOB,lead=JOB,attempt=1,round=0,revision=1,text="reading the bags"})
+local began = time()
+time = function() return began+30 end
 look("unheard")
 HEARD = true
 WC.Jobs.Refresh()
@@ -169,7 +172,7 @@ HEARD = false
 WC.Jobs.Refresh()
 look("unheard")
 local live = t.live
-WC.Jobs.Apply({ kind = "stopped", slot = "", job = JOB, state = "failed" })
+WC.Jobs.Mail({{kind="job",slot="",job=JOB,state="failed"}})
 said[#said + 1] = "ended unheard: " .. live.line.fs:GetText()
 -- a command only the companion reads is drawn only while it is heard (Strip.lua)
 local function command()
@@ -197,9 +200,7 @@ HEARTBEAT_WANT = "\n".join([
 
 REJOIN = r"""
 local id = time()*1000
-local job = {slot="", state="running", lead=id, attempt=1, since=id-30000, text="thinking",
-    reply={round=0,revision=4,text="Already visible"},
-    details={round=0,revision=3,total_steps=1,steps={{status=1,secs=0,tool=1,label="Reading"}}}}
+local job = {slot="", state="running", lead=id, attempt=1, since=id-30000, text="thinking"}
 WowCompanionAgentDB.jobModel = {jobs={[id]=job}}
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
@@ -211,18 +212,14 @@ WC.Companion.built = WC.Companion.window
 WC.Companion.compacting = function() return false end
 WC.Jobs.Refresh()
 local live = t.live
-assert(live.body.fs:GetText()=="Already visible" and not live.view)
+assert(live.body.fs:GetText()=="" and not live.view and not live.toggle)
 assert(live.line.fs:GetText():find(WC.Link.UNHEARD) and not live.head.cancel:IsEnabled())
-live.toggle:Click("LeftButton")
-assert(live.drawer.times[1]:GetText():find("Last seen"))
 HEARD=true
-WC.Jobs.Mail({{slot="",job=id,state="running",lead=id,attempt=1}})
-assert(t.live==live and live.body.fs:GetText()=="Already visible" and not live.view)
-WC.Jobs.Preview({kind=1,slot="",lead=id,attempt=1,round=0,revision=5,offset=0,total=7,text="new"})
-assert(live.body.fs:GetText()=="Already visible")
-WC.Jobs.Preview({kind=1,slot="",lead=id,attempt=1,round=0,revision=5,offset=3,total=7,text=" text"})
+WC.Jobs.Mail({{kind="job",slot="",job=id,state="running",lead=id,attempt=1}})
+assert(t.live==live and live.body.fs:GetText()=="" and not live.view)
+WC.Jobs.Preview({kind="draft",slot="",lead=id,attempt=1,round=0,revision=5,text="new text",omitted=false})
 assert(live.body.fs:GetText()=="new text")
-WC.Jobs.Mail({{slot="",job=id,state="running",lead=id,attempt=2}})
+WC.Jobs.Mail({{kind="job",slot="",job=id,state="running",lead=id,attempt=2}})
 assert(live.body.fs:GetText()=="" and not live.toggle and not live.drawer)
 local saved=WowCompanionAgentDB.jobModel.jobs[id]
 assert(not saved.reply and not saved.details)
@@ -245,7 +242,7 @@ WC.CombatOff = function(e) return e.noCombat and COMBAT and "Fight" or nil end
 WC.FocusArt = { Sync = function() end }
 HEARD = true
 local function start(id)
-    WC.Jobs.Apply({kind="progress",state="running",slot="",job=id,lead=id,attempt=1,started=true,text="thinking"})
+    WC.Jobs.Mail({{kind="job",state="running",slot="",job=id,lead=id,attempt=1}})
     return t.live
 end
 WC.Mouse = function() return true end
@@ -280,9 +277,9 @@ local function activity(steps, event, text, thought, count)
     n=n+1
     local active=0
     for _,s in ipairs(steps) do if s.status==1 then active=active+1 end end
-    WC.Jobs.Preview({kind=0,slot="",lead=10,attempt=1,round=0,revision=n,phase=event==0 and 1 or 2,
-        tool=event==0 and 0 or 1,tool_event=event,caption=event==0 and "Thinking" or text,detail=text,
-        steps=steps,total_steps=count or #steps,active_tools=active,active_helpers=0,thought=thought or ""})
+    WC.Jobs.Preview({kind="activity",slot="",lead=10,attempt=1,round=0,revision=n,phase=event==0 and 1 or 2,
+        tool=event==0 and 0 or 1,event=event,caption=event==0 and "Thinking" or text,detail=text,
+        steps=steps,total=count or #steps,active=active,helpers=0,thought=thought or ""})
     assert(line.fs:GetAlpha()==1 and not t.fades.active[line.fs], "command blink: "..line.fs:GetAlpha())
 end
 local function step(status,label,secs) return {status=status,tool=1,label=label,secs=secs or 0} end
@@ -321,9 +318,9 @@ activity({a,c,b},3,c.label)
 collapsed()
 assert(line.fs:GetText():find("|A:common-icon-redx:12:12|a",1,true))
 n=n+1
-WC.Jobs.Preview({kind=0,slot="",lead=10,attempt=1,round=0,revision=n,phase=3,
-    tool=6,tool_event=3,caption="Scout",detail="Review",total_steps=3,active_tools=1,active_helpers=1,
-    steps={{tool=6,id=1,status=1,label="Scout",child="Reading |TBookMap.lua",secs=7},c,b}})
+WC.Jobs.Preview({kind="activity",slot="",lead=10,attempt=1,round=0,revision=n,phase=3,
+    tool=6,event=3,caption="Scout",detail="Review",total=3,active=1,helpers=1,
+    steps={{tool=6,helper={id=1,child="Reading |TBookMap.lua"},status=1,label="Scout",secs=7},c,b}})
 collapsed()
 assert(head.fs:GetText():find("1 helper working") and line.fs:GetText():find("Scout · Reading ||TBookMap.lua",1,true))
 assert(line.fs:GetText():find("common-icon-forwardarrow",1,true))
@@ -332,7 +329,7 @@ collapsed()
 assert(line.fs:GetText():find("Planning"))
 local function draft(text)
     n=n+1
-    WC.Jobs.Preview({kind=1,slot="",lead=10,attempt=1,round=0,revision=n,offset=0,total=#text,text=text})
+    WC.Jobs.Preview({kind="draft",slot="",lead=10,attempt=1,round=0,revision=n,omitted=false,text=text})
     assert(body.fs:GetText()==text and line.y>body.bottom)
 end
 draft("draft")
@@ -369,7 +366,7 @@ WC.Jobs.Preview(nil)
 assert(body.fs:GetText()=="draft" and live.drawer==f and not live.view)
 assert(f.times[1]:GetText():find("Last seen"))
 local saved=WowCompanionAgentDB.jobModel.jobs[10]
-assert(saved.reply.text=="draft" and saved.details.total_steps==3 and not saved.details.caption)
+assert(not saved.reply and not saved.details)
 activity({a,c,b},0,"Planning |H","Planning |H")
 assert(f.times[1]:GetText():find("Live"))
 draft("draft extended")
@@ -445,11 +442,11 @@ assert(t.ledger and -f.track.point[5]<=2*travel, "a burst ran past the two buffe
 stepMotion(0.2)
 local function helpers(active, first, second)
     n=n+1
-    WC.Jobs.Preview({kind=0,slot="",lead=10,attempt=1,round=0,revision=n,phase=active>0 and 3 or 2,
-        tool=6,tool_event=second,caption="Helper",detail="Helper",total_steps=32,
-        active_tools=active,active_helpers=active,thought="",steps={
-            {tool=6,id=2,status=first,label="Scout |H",child="Reading Map.lua |T",secs=7},
-            {tool=6,id=1,status=second,label="Scout",secs=3},same,same,same,same,c,b}})
+    WC.Jobs.Preview({kind="activity",slot="",lead=10,attempt=1,round=0,revision=n,phase=active>0 and 3 or 2,
+        tool=6,event=second,caption="Helper",detail="Helper",total=32,
+        active=active,helpers=active,thought="",steps={
+            {tool=6,helper={id=2,child="Reading Map.lua |T"},status=first,label="Scout |H",secs=7},
+            {tool=6,helper={id=1,child=""},status=second,label="Scout",secs=3},same,same,same,same,c,b}})
     assert(t.height==cap and body.y==y and live.drawer==f and line.fixed==fixed)
 end
 helpers(2,1,1)
@@ -482,23 +479,23 @@ local function released()
     for _,part in ipairs(f.lines) do assert(not part:IsVisible()) end
     assert(#t.ink.drawers==1 and #t.ink.toggles==1 and #t.pool.cancel==1)
 end
-WC.Jobs.Apply({kind="stopped",slot="",job=10,state="failed"})
+WC.Jobs.Mail({{kind="job",slot="",job=10,state="failed"}})
 released()
 assert(not WowCompanionAgentDB.jobModel.jobs[10].details)
 assert(not t.live and line.fs:GetText():find("failed") and body.released and not body.fs:IsVisible())
 t:Clear()
 assert(#t.rows==0 and line.released and body.released and head.released)
 live=start(11)
-WC.Jobs.Preview({kind=0,slot="",lead=11,attempt=1,round=0,revision=1,phase=1,tool_event=0,
-    caption="Thinking",detail="Next",steps={},total_steps=0,active_tools=0,active_helpers=0,thought="Next"})
+WC.Jobs.Preview({kind="activity",slot="",lead=11,attempt=1,round=0,revision=1,phase=1,event=0,
+    caption="Thinking",detail="Next",steps={},total=0,active=0,helpers=0,thought="Next"})
 assert(live.toggle==toggle and not live.drawer and live.head.cancel==x)
 toggle:Click("LeftButton")
 assert(live.drawer==f and not f.lines[2]:IsVisible())
-WC.Jobs.Preview({kind=1,slot="",lead=11,attempt=1,round=1,revision=1,offset=0,total=3,text="new"})
+WC.Jobs.Preview({kind="draft",slot="",lead=11,attempt=1,round=1,revision=1,omitted=false,text="new"})
 assert(live.toggle==toggle and live.drawer==f and f:IsVisible() and live.body.fs:GetText()=="new")
 assert(not f.thought:GetText():find("Next"))
-WC.Jobs.Preview({kind=0,slot="",lead=11,attempt=1,round=1,revision=1,phase=1,tool_event=0,
-    caption="Thinking",detail="Again",steps={},total_steps=0,active_tools=0,active_helpers=0,thought="Again"})
+WC.Jobs.Preview({kind="activity",slot="",lead=11,attempt=1,round=1,revision=1,phase=1,event=0,
+    caption="Thinking",detail="Again",steps={},total=0,active=0,helpers=0,thought="Again"})
 assert(live.drawer==f and f.thought:GetText():find("Again"))
 WC.Jobs.Invalidate("")
 WC.Jobs.PaintPreview("")
@@ -601,18 +598,25 @@ local function deliver(e)
     return LOG(e)
 end
 local function start(id,lead)
-    WC.Send("JOB_MESSAGE",{kind="progress",started=true,state="running",job=id,lead=lead or id,attempt=1,slot="",text="thinking"})
+    WC.Send("JOBS",{{kind="job",state="running",job=id,lead=lead or id,attempt=1,slot=""}})
 end
 local function draft(id,n,text)
-    WC.Send("STREAM_VIEW",{kind=0,slot="",lead=id,attempt=1,round=0,revision=n,
-        phase=4,caption="Writing",detail="",tool=0,tool_event=0,active_tools=2,active_helpers=1,total_steps=2,
-        thought="",steps={{tool=6,status=1,secs=0,label="Helper"},{tool=1,status=1,secs=1,label="Reading"}}})
-    WC.Send("STREAM_VIEW",{kind=1,slot="",lead=id,attempt=1,round=0,revision=n,offset=0,total=#text,text=text})
+    STREAM({kind="activity",slot="",lead=id,attempt=1,round=0,revision=n,
+        phase=4,caption="Writing",detail="",tool=0,event=0,active=2,helpers=1,total=2,
+        thought="",steps={{tool=6,helper={id=1,child=""},status=1,secs=0,label="Helper"},{tool=1,status=1,secs=1,label="Reading"}}})
+    STREAM({kind="draft",slot="",lead=id,attempt=1,round=0,revision=n,omitted=false,text=text})
 end
-local function final(id,n)
-    return {kind="log",job=id,state="answered",list={{job=id,state="answered"}},who="claude",text="**Final**",n=n}
+local function final(id,n,joined)
+    local jobs={{kind="job",slot="",job=id,state="answered"}}
+    if joined then jobs[2]={kind="job",slot="",job=joined,state="answered"} end
+    WC.Send("JOBS",jobs)
+    return {kind="line",job=id,who="claude",text="**Final**",n=n}
 end
-deliver({who="you",text="first",job=10,state="queued",n=1})
+local function queued(id,n,text)
+    WC.Send("JOBS",{{kind="job",slot="",job=id,state="queued"}})
+    deliver({who="you",text=text,job=id,n=n})
+end
+queued(10,1,"first")
 start(10)
 local live=t.live
 local height = t.height
@@ -636,7 +640,7 @@ COMBAT=false
 detailsCombat(false)
 local body="# Heading\n\n- **Bold** and `code` |T\n"..("A longer paragraph here.\n\n"):rep(80)
 draft(10,3,body)
-WC.Send("STREAM_VIEW",{kind="panel",slot="",job=0,writer=0,rev=1,page=1,body={title="First",to="item:1"}})
+STREAM({kind="panel",slot="",job=0,writer=0,rev=1,page=1,body={title="First",to="item:1"}})
 assert(t.live==live)
 local rendered=live.body.fs:GetText()
 for _,word in ipairs({"|cffffd100Heading","•","|cfff4ecdcBold","|cff9ad5ffcode","||T"}) do
@@ -656,9 +660,9 @@ assert(offset==t.scroll:GetVerticalScrollRange() and live.body.fs:GetAlpha()==1)
 assert(not t.motion:IsActive() and not t.content:GetScript("OnUpdate"))
 assert(live.head.fs:GetText():find("2 active") and live.head.fs:GetText():find("1 helper"))
 assert(live.head.fs:GetText():find("2 steps") and live.line.fs:GetText():find("Writing"))
-WC.Send("STREAM_VIEW",{kind=0,slot="",lead=10,attempt=1,round=0,revision=4,phase=2,
-    caption="Reading Stream.lua",detail="Reading Stream.lua |T",tool=1,tool_event=1,active_tools=1,active_helpers=0,
-    total_steps=2,thought="",steps={{tool=1,status=1,secs=2,label="Reading Stream.lua |T"},
+STREAM({kind="activity",slot="",lead=10,attempt=1,round=0,revision=4,phase=2,
+    caption="Reading Stream.lua",detail="Reading Stream.lua |T",tool=1,event=1,active=1,helpers=0,
+    total=2,thought="",steps={{tool=1,status=1,secs=2,label="Reading Stream.lua |T"},
         {tool=2,status=2,secs=1,label="Searching"}}})
 assert(live.line.fs:GetText():find("Reading Stream.lua ||T",1,true) and live.body.fs:GetText()==rendered)
 frame(0.03)
@@ -669,7 +673,7 @@ fs.SetAlphaGradient=function(self,edge,width) self.edge=edge; self.width=width e
 fs.ClearAlphaGradient=function(self) self.edge=nil end
 for i=5,99 do
     local more="é|🚀\n"
-    WC.Send("STREAM_VIEW",{kind=1,slot="",lead=10,attempt=1,round=0,revision=i,offset=#body,total=#body+#more,text=more})
+    STREAM({kind="draft",slot="",lead=10,attempt=1,round=0,revision=i,omitted=false,text=body..more})
     body=body..more
     local edge=fs.edge
     assert(edge and edge>0, "the already visible prefix must stay bright")
@@ -687,7 +691,7 @@ assert(opened and offset==fixed)
 frame(0.32)
 local priorHeight=t.height
 assert(offset==fixed and t.scroller.gap:Settled())
-WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
+STREAM({kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
 assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.body.fs:GetText():find("Heading") and not CAPTION)
 assert(live.drawer==opened and t.height==priorHeight and offset==fixed)
 assert(opened.times[1]:GetText():find("Last seen"))
@@ -697,7 +701,7 @@ assert(not fs.edge and fs:GetAlpha()<1, "replacement inherited the append mask")
 live.toggle:Click("LeftButton")
 local inset, toggle = live.drawer, live.toggle
 assert(inset:IsVisible())
-for id=11,15 do deliver({who="you",text="later",job=id,state="queued",n=id-9}) end
+for id=11,15 do queued(id,id-9,"later") end
 local stable
 for _,row in ipairs(t.rows) do if row.job==11 then stable=row end end
 frame(0.2)
@@ -716,7 +720,7 @@ assert(stable.y==priorY and t.height==priorH and inset:IsVisible())
 offset=stable.y+3
 draft(10,102,("More text "):rep(200))
 assert(offset==stable.y+3)
-WC.Send("STREAM_VIEW",{kind="panel",slot="",job=0,writer=0,rev=2,page=2,body={title="Second",to="item:1"}})
+STREAM({kind="panel",slot="",job=0,writer=0,rev=2,page=2,body={title="Second",to="item:1"}})
 assert(t.live==live)
 -- Pickup leaves the player header plain without disturbing the next queued message.
 local function queueIcons(id)
@@ -732,19 +736,19 @@ assert(picked.status:find("queued") and queueIcons(15)==2)
 start(15,10)
 assert(not picked.status and picked.fs:GetText()==picked.base and queueIcons(15)==0)
 assert(stable.status:find("queued") and queueIcons(11)==2 and t.live==live)
-local answer=final(10,7)
-answer.list[2]={job=15,state="answered"}
-assert(LOG(answer)~=WC.Link.HELD)
+local answer=final(10,7,15)
+deliver(answer)
 assert(not t.live and live.head.released and live.body.released and not t.batching and not CAPTION)
 assert(not toggle:IsVisible() and not inset:IsVisible())
 assert(WC.Jobs.Model():Ended(10) and WC.Jobs.Model():Ended(15))
 assert(not t.batching and not t.live and offset==stable.y+3 and stable.job==11)
-assert(not next(WC.Jobs.Model().drafts))
+assert(not WC.Jobs.Model():Job(10).reply)
 assert(#WowCompanionAgentDB.log==7 and WowCompanionAgentDB.log[7].text=="**Final**")
-assert(deliver(answer)==WC.Link.HELD and #WowCompanionAgentDB.log==7)
+deliver(answer)
+assert(#WowCompanionAgentDB.log==7)
 start(11)
 draft(11,1,"never commit")
-WC.Send("STREAM_VIEW",{kind="panel",slot="",job=0,writer=0,rev=3,page=3,body={title="Temporary",to="item:1"}})
+STREAM({kind="panel",slot="",job=0,writer=0,rev=3,page=3,body={title="Temporary",to="item:1"}})
 local held=t.live
 offset=t.scroll:GetVerticalScrollRange()-4
 COMBAT=true
@@ -773,7 +777,7 @@ frame(0.03)
 assert(offset==manual)
 frame(0.2)
 local entry=t.live
-for id=16,18 do deliver({who="you",text="later",job=id,state="queued",n=id-7}) end
+for id=16,18 do queued(id,id-7,"later") end
 frame(.18)
 assert(entry.line.y+2<t.scroll:GetVerticalScrollRange(), "reading position must be reachable")
 offset=entry.line.y+2
@@ -859,9 +863,9 @@ offset=t.scroll:GetVerticalScrollRange()
 draft(19,2,("Wrapping reply "):rep(100))
 frame(0.04)
 local running=t.live
-WC.Send("STREAM_VIEW",{kind=0,slot="",lead=19,attempt=1,round=0,revision=3,
-    phase=7,caption="Finishing",detail="",tool=0,tool_event=0,active_tools=0,active_helpers=0,total_steps=2,
-    thought="",steps={{tool=6,status=2,secs=2,label="Helper"},{tool=1,status=2,secs=1,label="Reading"}}})
+STREAM({kind="activity",slot="",lead=19,attempt=1,round=0,revision=3,
+    phase=7,caption="Finishing",detail="",tool=0,event=0,active=0,helpers=0,total=2,
+    thought="",steps={{tool=6,helper={id=1,child=""},status=2,secs=2,label="Helper"},{tool=1,status=2,secs=1,label="Reading"}}})
 assert(running.line.fs:GetText():find("Finishing") and running.drawer:IsVisible())
 local prev,before,drawer,toggle=offset,t.height,running.drawer,running.toggle
 assert(t.edit)
@@ -955,10 +959,10 @@ draft(23,1,"Working")
 frame(.4)
 for i,delay in ipairs({.3,.04,0}) do
     local job=23+i
-    WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=job,state="hearing"})
+    WC.Send("JOBS",{{kind="job",slot="",job=job,state="hearing"}})
     frame(delay)
     if i==3 then offset=t.scroll:GetVerticalScrollRange()-18 end
-    deliver({who="you",text=("A follow-up "):rep(16),job=job,state="queued",n=17+i})
+    queued(job,17+i,("A follow-up "):rep(16))
     for n=1,24 do frame(1/60) end
     assert(offset==t.scroll:GetVerticalScrollRange(),
         ("follow-up %d left %.2f clipped"):format(i,t.scroll:GetVerticalScrollRange()-offset))

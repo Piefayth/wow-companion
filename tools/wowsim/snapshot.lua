@@ -12,7 +12,13 @@ local function literal(x)
     local t=type(x)
     if t=="table" then return ref(x) end
     if t=="string" then return string.format("%q",x) end
-    if t=="boolean" or t=="number" then return tostring(x) end
+    if t=="number" then
+        if x~=x then return "0/0" end
+        if x==math.huge then return "1/0" end
+        if x==-math.huge then return "-1/0" end
+        return tostring(x)
+    end
+    if t=="boolean" then return tostring(x) end
     return "nil"
 end
 local function emit(code) pending[#pending+1]=code end
@@ -58,7 +64,7 @@ for key in ([[
     SetFrameLevel SetFrameStrata SetPoint ClearAllPoints SetAllPoints SetShown
     SetScrollChild SetHorizontalScroll SetVerticalScroll SetClipsChildren
     SetTextColor SetSpacing SetTextScale SetMaxLines SetWordWrap SetNonSpaceWrap
-    SetShadowColor SetShadowOffset SetJustifyH SetJustifyV SetFont SetDrawLayer
+    SetShadowColor SetShadowOffset SetJustifyH SetJustifyV SetDrawLayer
     SetColorTexture SetVertexColor SetVertexOffset SetTexture SetAtlas SetTexCoord
     SetHorizTile SetVertTile SetBlendMode SetThickness SetStartPoint SetEndPoint
     SetDesaturated SetDesaturation AddMaskTexture RemoveMaskTexture
@@ -73,9 +79,15 @@ end)
 wrap("SetText",function(f)
     if f.kind=="FontString" or f.kind=="EditBox" then emit(call(f,"SetText",tostring(f.text or ""))) end
 end)
+wrap("SetFont",function(f,path,size,flags)
+    if path then emit(call(f,"SetFont",path,size,flags)) end
+end)
 wrap("SetFontObject",function(f,font)
     if type(font)=="string" then emit(call(f,"SetFontObject",font))
-    elseif font and font.GetFont then emit(call(f,"SetFont",font:GetFont())) end
+    elseif font and font.GetFont then
+        local path, size, flags = font:GetFont()
+        if path then emit(call(f,"SetFont",path,size,flags)) end
+    end
 end)
 wrap("SetStatusBarTexture",function(f) emit(call(f,"SetStatusBarTexture",f._sbTex)) end)
 for key in ([[

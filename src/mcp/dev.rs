@@ -228,9 +228,14 @@ fn execute(target: DevTool, args: Vec<String>) -> io::Result<String> {
             let root = settings::home();
             // Cargo checks all build inputs. Keep the cold build's five-minute
             // allowance separate from the existing 30-second impact deadline.
-            let mut build = Command::new("cargo");
-            build.current_dir(&root).args(["build", "--manifest-path", "crates/wc-dev/Cargo.toml",
-                "--release", "--locked", "-j", "2", "--target-dir", "crates/wc-dev/target"]);
+            let mut build = Command::new("powershell");
+            build.current_dir(&root).args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "crates/wc-dev/bootstrap.ps1",
+            ]);
             wc_dev(&build, 300)?;
             let mut command = Command::new(root.join("crates/wc-dev/target/release/wc-dev.exe"));
             command.arg("impact").args(args).current_dir(root);

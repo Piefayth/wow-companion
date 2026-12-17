@@ -314,9 +314,6 @@ WC.Conversations = {
 BUS.PANEL_ISSUE = { function(issue) LAST_RECORD = { "panel", issue } end }
 WC.Link = {
 	Handle = function(kind, fn) LINK_HANDLERS[kind] = fn end,
-	Run = function(step)
-		if step.kind and LINK_HANDLERS[step.kind] then return LINK_HANDLERS[step.kind](step) end
-	end,
 	Current = function() return VIEW_SLOT end,
 }
 WC.Window = { AddTab = function() end, Get = function() return WINDOW end, Built = function() return WINDOW end, RIM = 6, RULE_FOOT = 37, FOOT = 32, FOOT_TOP = 41, FOOT_MID = 22, FOOT_PAD = 12 }
@@ -575,10 +572,10 @@ local function revision(slot, body, ends)
     return {kind="panel", slot=slot, rev=rev, page=page, job=job, writer=job, body=body}
 end
 function PANEL(body, slot)
-    return WC.Link.Run(revision(slot or "", body, true))
+    return LINK_HANDLERS.panel(revision(slot or "", body, true))
 end
 function PANEL_STREAM(slot, body)
-    WC.Send("STREAM_VIEW", revision(slot, body, false))
+    return LINK_HANDLERS.panel(revision(slot, body, false))
 end
 -- a new turn: its first write starts a page
 function PANEL_NEW(slot)
@@ -1174,7 +1171,7 @@ def combat_engine(locked: bool) -> Any:
 
 def combat_window(locked: bool) -> Any:
     lua = combat_engine(locked)
-    load_addon_files(lua, ("WowCompanion_Link/Link.lua",))
+    load_addon_files(lua, ("WowCompanion_Link/Catalog.lua", "WowCompanion_Link/Wire.lua", "WowCompanion_Link/Link.lua"))
     lua.execute(POST_LINK_STUBS)
     return lua
 
@@ -1215,10 +1212,12 @@ WC.Tap = {}
 WC.Conversations.list = { "" }
 WC.Conversations.Label = function() return "Main" end
 WC.Link.Slash = function() end
-WC.Link.HELD = "held"
 WC.Link.Current = function() return "" end
 WC.Link.SetUnread = function() end
-WC.Link.Handle = function(kind, fn) if kind == "log" then LOG = fn end end
+local handlers = {}
+WC.Link.Handle = function(kind, fn) handlers[kind] = fn end
+function LOG(msg) return handlers.line(msg) end
+function STREAM(msg) if handlers[msg.kind] then handlers[msg.kind](msg) end end
 WC.PanelShown = function() return true end
 WC.Board = { toastBoard = function() end, SetPoster = function() end }
 WC.Clip = function(s) return s end

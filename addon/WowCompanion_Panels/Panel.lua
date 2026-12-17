@@ -2138,19 +2138,17 @@ WC.Link.Handle("panel", function(inbox)
 	apply(inbox)
 	return "panel"
 end)
--- what kept an answer's page from showing (src/agent/spoken.rs)
-WC.Link.Handle("panel_issues", function(inbox)
-	for _, issue in ipairs(inbox.issues or {}) do WC.Send("PANEL_ISSUE", issue) end
-	return "panel declined"
-end)
--- `{ kind = "reload" }`: ReloadUI is protected, so a reload is the player's press of the panel's
--- Reload UI action (K.reload), the agent's own panel kept under it
-WC.Link.Handle("reload", function(inbox)
-	local slot = inbox and inbox.slot or WC.Link.Current() or currentSlot()
+
+function P.Issues(list)
+	for _, issue in ipairs(list) do WC.Send("PANEL_ISSUE", issue) end
+end
+
+-- The player's press of Reload UI keeps the agent's own page underneath.
+function WC.Link.PromptReload()
+	local slot = WC.Link.Current() or currentSlot()
 	K.reload[slot] = true
 	present(slot)
-	return "reload in the panel"
-end)
+end
 
 -- Live value refresh ticker + game events (only while panel is visible on Chat tab).
 if not K.events then
@@ -2176,9 +2174,6 @@ K.events:SetScript("OnUpdate", function(_, dt)
 end)
 
 local mod = WC.Module("AgentPanel")
-mod:On("STREAM_VIEW", function(view)
-	if view and view.kind == "panel" then apply(view) end
-end)
 -- a page's job ending (or starting) with no revision of its own: its live state redrawn
 mod:On("JOBS_CHANGED", function()
 	if K.drawnLive ~= nil and K.drawnLive ~= P.IsLive() then present(currentSlot(), true) end

@@ -78,7 +78,7 @@ class Stability(unittest.TestCase):
                     collectgarbage("collect")
                 end
             end
-            assert(inn.located[map].rev == 2)
+            assert(S.answers["claim:npc:999999:" .. map].rev == 2)
         """)
 
     def test_compendium(self):
@@ -227,8 +227,8 @@ class Stability(unittest.TestCase):
                 end
             })
             PANEL_REV = (PANEL_REV or 0) + 1
-            WC.Link.Run({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, job=0, writer=0, body={ title="Walking",sections={{id="here",kind="widget",name="position"},
-                {kind="list",entries={{to="item:8170"},{to="npc:15174"}}}}}})
+            WC.Link.Dispatch({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, job=0, writer=0, body={ title="Walking",sections={{id="here",kind="widget",name="position"},
+                {kind="list",entries={{to="item:8170"},{to="npc:15174"}}}}}}, "Mail.state", "panel")
             local panel = WC.Kept("Panels/Panel")
             assert(panel.ui.panel:IsVisible() and panel.built.hasLive)
             Minimap:SetSize(160,160)
@@ -385,7 +385,7 @@ class Stability(unittest.TestCase):
                 layout=function() error("not constructed") end,
             })
             PANEL_REV = (PANEL_REV or 0) + 1
-            WC.Link.Run({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, job=0, writer=0, body={ title="Test",sections={{kind="widget",name="fault",id="w"}}}})
+            WC.Link.Dispatch({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, job=0, writer=0, body={ title="Test",sections={{kind="widget",name="fault",id="w"}}}}, "Mail.state", "panel")
             assert(k.ui.widgetHosts.w.fallbackLines)
             local frames = #FRAMES
             for i=1,10 do TICK(.5,true) end

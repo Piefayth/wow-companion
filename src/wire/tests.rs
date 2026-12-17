@@ -1,4 +1,4 @@
-use super::{CATALOG, COUNT, DEPTH, Fields, KEYS, Message, Msg, PANEL, PANEL_CHUNK,
+use super::{CATALOG, COUNT, DEPTH, Fields, KEYS, Message, Msg, PANEL,
     Page, Shape, Slot, UINT, panel, samples};
 use mlua::{Lua, LuaSerdeExt};
 use serde_json::{Value as Json, json};
@@ -24,6 +24,20 @@ fn record(fields: Fields, tag: Option<&str>, order: Option<(&str, &str, &str)>) 
         if exclusive.is_empty() { out.push_str(",nil") }
         write!(out, ",function(t) return t.{low} {op} t.{high} end").unwrap()
     }
+    if tag == Some("activity") {
+        write!(out, r#",nil,function(t)
+        if (t.tool == 0) ~= (t.event == 0) or t.active > t.total or #t.steps ~= math.min({}, t.total)
+            or t.event > 0 and (#t.detail == 0 or #t.detail > {})
+            or t.event == 1 and t.active == 0 or t.event > 1 and t.active == t.total then return false end
+        local helpers = 0
+        for i, step in ipairs(t.steps) do
+            if #step.label == 0 or (step.status == 1) ~= (i <= t.active)
+                or (step.tool == {}) ~= (step.helper ~= nil) then return false end
+            if step.helper and step.status == 1 then helpers = helpers+1 end
+        end
+        return t.helpers >= helpers and t.helpers <= helpers + math.max(0, t.active-#t.steps)
+    end"#, super::STEPS, super::LABEL, super::preview::Tool::Helper as u8).unwrap()
+    }
     out + ")"
 }
 
@@ -31,6 +45,7 @@ fn validator(shape: Shape) -> String {
     match shape {
         Shape::Conversation => "conversation".into(),
         Shape::Line(n) => format!("str({n},true)"),
+        Shape::Source(n) => format!("str({n},nil)"),
         Shape::Text(n) => format!("str({n},false)"),
         Shape::UInt(min, max) => format!("number({min},{max})"),
         Shape::Bool => "boolean".into(),
@@ -97,7 +112,7 @@ fn catalog() -> String {
         writeln!(out, "\t-- {} ({})\n\tkinds.{} = {{cap={}, carriers={{{}}}, check={}}}",
             k.owner, k.delivery, k.name, k.cap, carriers, record(k.fields, Some(k.name), k.order)).unwrap();
     }
-    writeln!(out, "\treturn keys, kinds, slots, {DEPTH}, {}, {PANEL_CHUNK}, {}\nend", panel::DATA_DEPTH, super::VERSION).unwrap();
+    writeln!(out, "\treturn keys, kinds, {DEPTH}, {}, {}\nend", panel::DATA_DEPTH, super::VERSION).unwrap();
     out
 }
 
@@ -187,7 +202,26 @@ fn every_kind_round_trips_in_lua51() {
     let lua = lua();
     let mut rng = Fuzz(1);
     for _ in 0..256 {
-        for msg in samples(&mut rng) {
+        for mut msg in samples(&mut rng) {
+            if let Message::Activity(a) = &mut msg {
+                a.total.0 = a.steps.0.len() as u64;
+                a.active.0 %= a.total.0 + 1;
+                a.helpers.0 = 0;
+                for (i, step) in a.steps.0.iter_mut().enumerate() {
+                    let running = i < a.active.0 as usize;
+                    step.status.0 = if running { 1 } else { 2 + rng.next()%2 };
+                    if step.tool.0 == super::preview::Tool::Helper as u64 {
+                        step.helper = Some(<super::Helper as super::Field>::sample(&mut rng));
+                        a.helpers.0 += running as u64;
+                    } else { step.helper = None }
+                    step.label.0.push('x');
+                }
+                if a.tool.0 == 0 || a.total.0 == 0 { a.tool.0 = 0; a.event.0 = 0; }
+                else {
+                    a.detail.0.push('x');
+                    a.event.0 = if a.active.0 > 0 { 1 } else { 2 + rng.next()%2 };
+                }
+            }
             round_trip(&lua, msg.encode().unwrap());
         }
     }

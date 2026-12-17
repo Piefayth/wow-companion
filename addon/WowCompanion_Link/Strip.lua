@@ -126,7 +126,7 @@ do
 		return #text
 	end
 
-	-- One retry identity per conversation and verb. A late ledger line can
+	-- One retry identity per conversation and verb. A late claim can
 	-- still confirm the current draft after the strip has timed out.
 	local pending, serial = {}, 0
 	function WowCompanion_Strip.Command(words, done)
@@ -139,7 +139,7 @@ do
 		local request = pending[thread]
 		if not request or request.words ~= words then
 			serial = serial + 1
-			request = { thread = thread, words = words, slot = slot == "main" and "" or slot,
+			request = { thread = thread, words = words,
 				key = ("%d%06d%06d"):format(time(), WC.Link.Loads and WC.Link.Loads() or 0, serial) }
 			if thread then pending[thread] = request end
 		elseif request.sending then
@@ -161,7 +161,7 @@ do
 	end
 
 	function WowCompanion_Strip.Receipt(inbox)
-		local key = tostring(inbox.rejected or inbox.submission or inbox.key)
+		local key = inbox.claim or inbox.key
 		local visible = showing and showing.key == key
 		local request = visible and showing.request
 		if not visible then
@@ -170,14 +170,10 @@ do
 			end
 		end
 		local thread = request and request.thread
-		local ok = not inbox.rejected
+		local ok = not inbox.refused
 		if thread then
-			ok = tonumber(inbox.job) ~= nil and (inbox.accepted == true or
-				(inbox.kind == "log" and tonumber(inbox.n) ~= nil))
-			if ok then
-				if pending[thread] == request then pending[thread] = nil end
-				if inbox.kind == "read" then inbox.slot = request.slot end
-			end
+			ok = inbox.claim == request.key
+			if ok and pending[thread] == request then pending[thread] = nil end
 		end
 		if visible then
 			local done = showing.done
@@ -191,9 +187,11 @@ do
 			if request.done then request.done(true, inbox) end
 		end
 	end
-	WC.Link.Handle("read", function(inbox)
+	WC.Link.Handle("receipt", function(inbox)
 		WowCompanion_Strip.Receipt(inbox)
-		return "read: " .. tostring(inbox.key)
+		if inbox.answer then WC.Send("COMPANION_ANSWER", inbox.answer) end
+		if inbox.refused and not inbox.field then WC.Say("|cffff7777" .. inbox.refused .. "|r") end
+		return "receipt: " .. inbox.key
 	end)
 	if WC.Link.SetStrip then WC.Link.SetStrip(WowCompanion_Strip) end
 end

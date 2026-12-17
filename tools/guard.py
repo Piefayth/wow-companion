@@ -159,11 +159,23 @@ def produce(path):
 
 
 def wc_dev(*args, **kw):
-    """Run this checkout's wc-dev from the checkout root."""
+    """Run wc-dev from this checkout root, falling back to the main checkout's binary in linked worktrees."""
     from pathlib import Path
     import subprocess
     root = Path(__file__).resolve().parents[1]
-    dev = root / "crates/wc-dev/target/release" / ("wc-dev.exe" if os.name == "nt" else "wc-dev")
+    name = "wc-dev.exe" if os.name == "nt" else "wc-dev"
+    dev = root / "crates/wc-dev/target/release" / name
+    if not dev.is_file():
+        dotgit = root / ".git"
+        if dotgit.is_file():
+            line = dotgit.read_text(encoding="utf-8", errors="ignore").strip()
+            if line.startswith("gitdir:"):
+                gdir = (root / line.split(":", 1)[1].strip()).resolve()
+                # <main>/.git/worktrees/<name> -> <main>
+                if gdir.parent.name == "worktrees" and gdir.parent.parent.name == ".git":
+                    main_dev = gdir.parent.parent.parent / "crates/wc-dev/target/release" / name
+                    if main_dev.is_file():
+                        dev = main_dev
     return subprocess.run([dev, *args], cwd=root, check=True, **kw)
 
 

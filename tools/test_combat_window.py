@@ -561,7 +561,7 @@ LEAVE_COMBAT()
 -- combat hold-cancel across L2/R2, WCTalkKey toggling both, L1/R1 Chat <-> Compendium in combat, Alt-Z)
 START_FOCUS(win)
 win.SelectTab("Chat")
-WC.Link.Run({kind="panel", slot="", rev=1, page=1, job=0, writer=0, body={
+WC.Link.Dispatch({kind="panel", slot="", rev=1, page=1, job=0, writer=0, body={
 	title = "Three Rows",
 	sections = {
 		{ kind = "list", label = "Items", entries = {
@@ -570,7 +570,7 @@ WC.Link.Run({kind="panel", slot="", rev=1, page=1, job=0, writer=0, body={
 			{ label = "Third row", to = "item:4306" },
 		} },
 	},
-}})
+}}, "Mail.state", "panel")
 do
 	local layouts, draws = 0, 0
 	local layout, build = WC.Window.LayoutRoom, WC.PanelBuild.Build
@@ -712,7 +712,7 @@ assert(PRESS_KEY("PAD2", true) and not win:IsShown() and not pRoot:IsShown()
 -- Reopen with an open panel: let the native dialog show callbacks choose focus. Forcing START_FOCUS(win)
 -- here would hide a takeover by the restored side panel.
 WC.ShowPanel(win)
-WC.Link.Run({kind="panel", slot="", rev=2, page=2, job=0, writer=0, body={ title = "Restored", sections = { { kind = "facts", rows = { { kind = "count", label = "R", n = 1 } } } } }})
+WC.Link.Dispatch({kind="panel", slot="", rev=2, page=2, job=0, writer=0, body={ title = "Restored", sections = { { kind = "facts", rows = { { kind = "count", label = "R", n = 1 } } } } }}, "Mail.state", "panel")
 assert(pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win)
 assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
 WC.HidePanel(win)
@@ -736,7 +736,7 @@ assert(not pRoot:IsShown() and not WC.Panel.IsOpen())
 -- Passive arrival when world/gameplay owns focus (isUIFocused == false) must NEVER steal focus!
 END_FOCUS(win)
 GamepadMode.FrameControlsManager.shownFrames = { win }
-WC.Link.Run({kind="panel", slot="", rev=3, page=3, job=0, writer=0, body={ title = "Quiet Arrival", sections = { { kind = "facts", rows = { { kind = "count", label = "N", n = 1 } } } } }})
+WC.Link.Dispatch({kind="panel", slot="", rev=3, page=3, job=0, writer=0, body={ title = "Quiet Arrival", sections = { { kind = "facts", rows = { { kind = "count", label = "N", n = 1 } } } } }}, "Mail.state", "panel")
 assert(WC.Panel.IsOpen() and not pRoot:IsShown() and not GamepadMode.FrameControlsManager.isUIFocused,
 	"New panel while world has focus must NOT show or steal UI focus from gameplay")
 -- Focusing Log then shows Panel beside it while keeping Log focused!
@@ -1039,7 +1039,7 @@ local function errandsLink()
 	error("missing panel link to Errands")
 end
 win.SelectTab("Chat")
-WC.Link.Run({kind="panel", slot="", rev=4, page=4, job=0, writer=0, body={ title = "Tab test", sections = { { kind = "list", entries = { { text = "Open" } } } } }})
+WC.Link.Dispatch({kind="panel", slot="", rev=4, page=4, job=0, writer=0, body={ title = "Tab test", sections = { { kind = "list", entries = { { text = "Open" } } } } }}, "Mail.state", "panel")
 local panel = assert(WowCompanionPanel)
 local function expect(name, input)
 	assert(win:GetAttribute("tab") == name, input .. " expected " .. name .. ", got " .. tostring(win:GetAttribute("tab")))
@@ -1447,15 +1447,18 @@ def check_replays(lua):
         """)
 
     lua.execute("""
-        WC.Link.Handle = function(kind, fn) if kind=="macro" then macro=fn end end
+        WC.Link.Handle = function(kind, fn) if kind=="act" then act=fn end end
+        WC.Sandbox = {Busy=function() return false end, Record=function(_, outcome) recorded=outcome end}
+        WC.Problem = function(text) problem=text end
         function GetMacroIndexByName(name) return name=="Taken" and 7 or 0 end
         function CreateMacro(name) assert(name=="New") return 9 end
         EditMacro = error
     """)
     lua.execute(source("WowCompanion_Agent/Steps.lua"))
     lua.execute("""
-        assert(macro({name="Taken"}):match("^refused: .*already exists at 7"))
-        assert(macro({name="New"})=="created macro New at 9")
+        act({steps={{kind="macro",name="Taken",body="/wave"},{kind="macro",name="New",body="/wave"}}})
+        assert(problem:match("^macro step refused: .*already exists at 7"))
+        assert(recorded=="created macro New at 9")
     """)
 
     lua.execute("""

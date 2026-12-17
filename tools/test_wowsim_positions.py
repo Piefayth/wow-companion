@@ -20,6 +20,7 @@ class LoadingGuide(BookInputs):
     def test_guide_spell_while_loading(self):
         self.book("P.spell(2329)")
         self.tap("Down")
+        self.tap("Down")
         self.assertTrue(self.lua("return loading()"))
         self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", "npc:3184", False))
         self.guide()
@@ -28,7 +29,7 @@ class LoadingGuide(BookInputs):
 
     def test_guide_cold_pages(self):
         self.book('P.list("pick","inn","Innkeeper")')
-        self.assertTrue(self.lua("return loading()"))
+        # Current-zone services prewarm during open_companion; npc:15174 is ready to guide at once.
         self.assertEqual(self.lua("return R.selectedItem().key"), "npc:15174")
         self.guide()
         self.lua('WC.Companion.Open("compendium", P.list("recording",nil,"Recording"))')

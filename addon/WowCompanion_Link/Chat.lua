@@ -1,9 +1,5 @@
--- WowCompanion_Link: lines for other players. Dictation and the agents' `send`
--- steps go into Blizzard's chat box, and only there (WC.Chat; the messages
--- `chat` and `send`). Whispers are addressed by the name the player knows.
--- A line goes into the chat box the player opened, or waits for the next one;
--- nothing opens it. With SimpleController_Keyboard loaded: whisper lookup, and
--- dictation into another focused text box (the auction search's onto the keyboard).
+-- Chat steps wait for Blizzard's chat box. Dictation can also fill a focused
+-- text box when SimpleController_Keyboard knows it is writable.
 
 if SimpleControllerKeyboard then
 	-- Whispers by the name the player knows someone by, with Simple Controller:
@@ -119,7 +115,7 @@ if SimpleControllerKeyboard then
 end
 
 -- Lines for other players go into Blizzard's chat box, and only there. A line
--- (dictated, an agent's `send` step, an agent's WowCompanion_ChatLine) goes into
+-- (dictation, a `chat` step or WowCompanion_ChatLine) goes into
 -- the box the player has open. With none open it waits, and goes into the box
 -- the next time they open one, oldest first, one at a time: the next goes in
 -- when that one was sent or cleared and the box is opened again, so cross always
@@ -248,32 +244,15 @@ K.undeliverable:SetScript("OnEvent", function()
 	WC.Problem("Battle.net could not deliver that whisper: they are offline, or appearing offline")
 end)
 
--- the agent's `send` step: a chat line for the player to send from the chat box.
--- Not agent code, so it goes in a fight, where a lua step waits for its end.
-WC.Link.Handle("send", function(inbox) return chatLine(inbox.text or "") end)
-
--- Dictation (L1+R1, `wheel`) goes where the cursor is: with Simple Controller: Keyboard
--- loaded, a text box other than chat with the keyboard focus (a mail recipient, any
--- search field) gets the words as said, appended, no channel, when the keyboard's rule
--- says addon text may go there; otherwise the chat box on the chosen channel. The
--- auction search is never written to (the keyboard says why): the words go onto the
--- keyboard, one press from Search. An agent's chat step (a whole line) goes only to the chat box. A chat line goes
--- into the chat box the player opened, or waits for the next one (chatLine).
--- Never opens one itself: when we called ChatFrame_OpenChat, the gamepad focus
--- restore on close came back blocked and the A and B buttons died.
--- When a release was seen by the game, remember which channel it picked so
--- out-of-order transcriptions keep their own channel; when an already-open
--- EditBox swallowed the talk binding, fall back to the current channel instead
--- of dropping the player's words.
+-- A release chooses the channel. Its hearing event names the clip, so even
+-- out-of-order transcriptions use the channel chosen for their own words.
 local contexts, pendingSay, lastDictation = {}, false, nil
 local TAP_MAX = 0.35
 
-WC.Link.Handle("chat", function(inbox)
-	local text = (inbox.text or ""):gsub("^%s+", "")
-	if not inbox.wheel then return chatLine(text) end
-	local context = inbox.job and contexts[inbox.job]
-	if inbox.job then contexts[inbox.job] = nil end
-	local channel = (context and context.channel) or WC.ChatChannel.Current()
+WC.Link.Handle("dictation", function(inbox)
+	local text = inbox.text
+	local channel = contexts[inbox.job] or WC.ChatChannel.Current()
+	contexts[inbox.job] = nil
 	local line = channel .. " " .. text
 	local focused = GetCurrentKeyBoardFocus()
 	if SimpleControllerKeyboard and focused and focused ~= activeEditBox() and focused.IsObjectType and focused:IsObjectType("EditBox")
@@ -312,13 +291,17 @@ end)
 release:On("TALK_ENDED", function()
 	if pendingSay then
 		pendingSay = false
-		lastDictation = { channel = WC.ChatChannel.Current() }
+		lastDictation = WC.ChatChannel.Current()
 	end
 end)
-release:On("JOB_MESSAGE", function(inbox)
-	if inbox.kind == "heard" and inbox.slot == WC.Conversations.DICTATION and lastDictation then
-		if inbox.job then contexts[inbox.job] = lastDictation end
-		lastDictation = nil
+release:On("JOBS", function(entries)
+	for _, entry in ipairs(entries) do
+		if entry.slot == WC.Conversations.DICTATION then
+			if entry.state == "hearing" and lastDictation then
+				contexts[entry.job], lastDictation = lastDictation, nil
+			elseif entry.state == "failed" or entry.state == "cancelled" then
+				contexts[entry.job] = nil
+			end
+		end
 	end
-	if inbox.job and (inbox.state == "failed" or inbox.state == "cancelled") then contexts[inbox.job] = nil end
 end)

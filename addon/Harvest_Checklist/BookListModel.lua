@@ -18,17 +18,19 @@ local NEAR = 100        -- Nearby's first heading: within this many yards
 -- A list of things placed (a zone, Nearby, the To-do lists, a service pick, Professions) shows at
 -- once the rows whose order is settled, their places known (heldRank, placedRows); a row known later
 -- goes after every row shown, under LATER (orderRows' late), so nothing shown ever moves. Its one
--- reorder is the next time it is entered or popped back to (ent.reorder), never while it is looked
--- at (ui-style.md: nothing moves when the value comes). Only a search ("Matches so far") is taken
--- before it is whole and put right once, the cursor staying on its thing (settled).
--- ent's order is taken anew when it has none, when the list was popped back to (ent.reorder), or
--- when it was taken unsettled and now is settled; never from an empty list. groupOf(item) -> the
+-- reorder is the next time it is entered, popped back to or shown again (ent.reorder, BookTab's
+-- retake), never while it is looked at (ui-style.md: nothing moves when the value comes); a filter
+-- view gone back to keeps its order. Only a search ("Matches so far") is taken before it is whole
+-- and put right once, the cursor staying on its thing (settled).
+-- ent's order (one per filter view, "all" when none) is taken anew when it has none, when it is
+-- reordered (ent.reorder), or when it was taken unsettled and now is settled; never from an empty
+-- list. groupOf(item) -> the
 -- item's heading's key, fixed when the order is taken; a row new to a held order goes under
 -- late(o, item, groupOf) when given, else under its own. Returns the order; the items are put in
 -- it, each under its group.
 local function orderRows(ent, items, before, groupOf, settled, late)
 	local o = ent and ent.order
-	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= ent.filter then
+	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= (ent.filter or "all") then
 		if before then table.sort(items, before) end
 		o = { group = {}, rank = {}, n = #items, held = #items, settled = settled }
 		for i, it in ipairs(items) do
@@ -36,7 +38,7 @@ local function orderRows(ent, items, before, groupOf, settled, late)
 			o.rank[it.key], o.group[it.key] = i, groupOf(it)
 		end
 		if not ent or #items == 0 then return o end
-		o.sig = ent.filter
+		o.sig = ent.filter or "all"
 		ent.order, ent.reorder = o, nil
 	else
 		local fresh = {}
@@ -89,7 +91,7 @@ end
 -- settled (its place known), then goes under LATER
 local function heldRank(ent)
 	local o = ent and ent.order
-	return o and not ent.reorder and o.sig == ent.filter and o.rank or nil
+	return o and not ent.reorder and o.sig == (ent.filter or "all") and o.rank or nil
 end
 local LATER = { key = "later", name = "Added since" }
 local function toLater() return LATER.key end
@@ -1217,7 +1219,6 @@ local function model(ent)
 	for _, it in ipairs(items) do
 		if not (it.heading or it.note) then rows = rows + 1 end
 	end
-	if rows > 0 then ent.shownRows = true end
 	if #items == 0 and not waiting and not claimsPending then
 		items[1] = { key = "empty", note = set == "todo" and "No quests to take or turn in here."
 			or chips and "Nothing in this view. Choose another filter." or "Nothing recorded here yet." }
@@ -1252,9 +1253,9 @@ end
 function List.of(ent, links, prevItems)
 	if ent.place.kind == "home" then return List.homeItems(ent, false, prevItems) end
 	local state = { place = ent.place, filter = ent.filter, source = ent.source, find = ent.find, links = links,
-		order = ent.order, reorder = ent.reorder, shownRows = ent.shownRows }
+		order = ent.order, reorder = ent.reorder }
 	local result = model(state)
-	result.order, result.shownRows = state.order, state.shownRows
+	result.order = state.order
 	return result
 end
 
@@ -1265,7 +1266,7 @@ local function snapshot(ent,links)
 	for k,v in pairs(ent.place) do place[k]=v end
 	local mine, shipped = C.Fused.Packs()
 	return {place=place,address=ent.address,part=ent.part,filter=ent.filter,find=ent.find,source=ent.source,
-		map=R.PlayerMap(),order=ent.order,reorder=ent.reorder,shownRows=ent.shownRows,query=ent.query,after=ent.after,
+		map=R.PlayerMap(),order=ent.order,reorder=ent.reorder,query=ent.query,after=ent.after,
 		links=links and {quote=links.quote,buy=links.buy,sell=links.sell},
 		tx=C.JournalTx(),root=FX.root(),pack=C.Claims.Generation(),mine=mine,shipped=shipped,
 		home=place.kind=="home" and (ent.find or FX.want)}

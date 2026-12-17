@@ -1111,6 +1111,7 @@ function GetCorpseRecoveryDelay() return 0 end
 function GetReleaseTimeRemaining() return 0 end
 function GetNumBindings() return 0 end
 function GetActionInfo() return nil end
+function GetActionTexture() return nil end
 function GetActionBarPage() return 1 end
 NUM_ACTIONBAR_BUTTONS = NUM_ACTIONBAR_BUTTONS or 12
 NUM_PET_ACTION_SLOTS = NUM_PET_ACTION_SLOTS or 10
@@ -2617,11 +2618,37 @@ class WoWSim:
         self._renderer = None
 
     # ---- Python callbacks exposed to Lua as SIM_PY ----
+    _atlas_store: Any = None
+
+    @classmethod
+    def _get_atlas_store(cls) -> Any:
+        if cls._atlas_store is None:
+            from wowsim.pack_assets import AssetStore
+            cls._atlas_store = AssetStore()
+        return cls._atlas_store
+
     def _py_api(self) -> Dict[str, Any]:
         def get_atlas_info(name: str) -> Any:
+            if not name:
+                return None
             if self._renderer:
                 info = self._renderer.script("return C_Texture.GetAtlasInfo(...)", args=name)
-                return self.lua.table_from(info) if info else None
+                if info:
+                    return self.lua.table_from(info)
+                atlas = self._get_atlas_store().get_atlas_info(str(name))
+                if atlas is not None:
+                    return self.lua.table_from({
+                        "width": atlas.override_width or atlas.width,
+                        "height": atlas.override_height or atlas.height,
+                        "file": atlas.file_data_id,
+                        "leftTexCoord": atlas.left_uv,
+                        "rightTexCoord": atlas.right_uv,
+                        "topTexCoord": atlas.top_uv,
+                        "bottomTexCoord": atlas.bottom_uv,
+                        "tilesHorizontally": atlas.tiles_h,
+                        "tilesVertically": atlas.tiles_v,
+                    })
+                return None
             return self.lua.table_from({
                 "width": 32, "height": 32, "file": 0,
                 "leftTexCoord": 0.0, "rightTexCoord": 1.0,
@@ -2859,6 +2886,9 @@ class WoWSim:
         if "WowCompanion_Link" in self.loaded_addons:
             self.link.startup_mail()
         g.SIM_LOGGED_IN = True
+        if self.blizzard_ui and self.world is not None:
+            for chat_type, (r, gr, b) in self.world.chat_colors.items():
+                self.fire_event("UPDATE_CHAT_COLOR", chat_type, r, gr, b)
         self.fire_event("VARIABLES_LOADED")
         self.fire_event("PLAYER_LOGIN")
         self.fire_event("PLAYER_ENTERING_WORLD", not is_reload, is_reload)

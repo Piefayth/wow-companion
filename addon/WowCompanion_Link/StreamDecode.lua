@@ -16,100 +16,71 @@ for i = 0, 1045 do
 end
 
 local Wire = WC.Wire
-local reader, validate = Wire.Reader, Wire.Text
+local reader = Wire.Reader
 
--- Only a complete revision can enter the panel handler.
-local function chunk(e, conv, slot, rev, uint, take, check)
-	local idx, chunks, n = uint(1), uint(1), uint(2)
-	assert(rev > 0 and idx < chunks and chunks <= Wire.PanelChunks)
-	assert(n > 0 and n <= Wire.PanelChunk and (idx+1 == chunks or n == Wire.PanelChunk))
-	local part = e.panels[conv]
-	if idx == 0 then
-		part = { rev = rev, count = chunks }
-		e.panels[conv] = part
+local function apply(bytes, old, check)
+	local uint, take, finished = reader(bytes)
+	local parts, size = {}, 0
+	while not finished() do
+		check()
+		local op, n = uint(1), uint(2)
+		assert(n > 0 and size+n <= 65535)
+		if op == 0 then
+			parts[#parts+1] = take(n)
+		elseif op == 1 then
+			assert(old and size+n <= #old)
+			parts[#parts+1] = old:sub(size+1, size+n)
+		else
+			assert(op == 2)
+			parts[#parts+1] = take(1):rep(n)
+		end
+		size = size+n
 	end
-	local bytes = take(n)
-	if not part or rev ~= part.rev or part.count ~= chunks or idx ~= #part then
-		e.panels[conv] = nil
-		return {gap = true}
-	end
-	part[idx+1] = bytes
-	if #part < chunks then return end
-	e.panels[conv] = nil
-	local payload = table.concat(part)
-	local msg = Wire.Value(payload, check)
-	assert(msg.kind == "panel" and msg.slot == slot and msg.rev == rev and Wire.Check(msg, "Stream", check, #payload))
-	return msg
+	return table.concat(parts)
 end
 
-local function records(body, e, check)
-	local uint, take, finished = reader(body)
-	local count, views = uint(1)-0x80, {}
-	assert(count >= 1 and count <= 18)
-	e.seen, e.panels = e.seen or {}, e.panels or {}
-	for i = 1, count do
-		check()
-		local kind, conv, high = uint(1), uint(1), uint(4)
-		assert(kind <= 2 and high <= 0x1fffff)
-		local lead = high*4294967296 + uint(4)
-		local slot = assert(Wire.Slot(conv))
-		local v
-		if kind == 2 then
-			v = chunk(e, conv, slot, lead, uint, take, check)
-		else
-			local attempt, round, revision = uint(4), uint(4), uint(4)
-			assert(revision > 0 and lead > 0 and attempt > 0)
-			v = { kind = kind, slot = slot, lead = lead, attempt = attempt, round = round, revision = revision }
-		end
-		if kind == 0 then
-			assert(not e.seen[conv])
-			e.seen[conv] = true
-			v.phase, v.tool, v.tool_event = uint(1), uint(1), uint(1)
-			v.active_tools, v.active_helpers, v.total_steps = uint(2), uint(2), uint(2)
-			assert(v.phase <= 8 and v.tool <= 7 and v.tool_event <= 3)
-			assert((v.tool == 0) == (v.tool_event == 0) and v.active_tools <= math.min(256, v.total_steps))
-			local a, b, c, n = uint(1), uint(1), uint(1), uint(1)
-			assert(a <= 160 and b <= 112 and c <= 140 and n == math.min(8, v.total_steps))
-			if v.tool_event > 0 then
-				assert(a > 0 and a <= 64)
-				if v.tool_event == 1 then assert(v.active_tools > 0)
-				else assert(v.total_steps > v.active_tools) end
+-- A watch owns one completed value per stream key. Parts can interleave
+-- across frames and bells. A missing prefix or base requests a snapshot.
+local function assembler()
+	local latest, complete, partial = {}, {}, {}
+	return function(body, slot, check)
+		local uint, take, finished = reader(body)
+		local deliveries, pos = {}, slot*1024
+		while not finished() do
+			check()
+			local id, base, at, total, n = uint(4), uint(4), uint(2), uint(2), uint(2)
+			assert(id > base and n > 0 and at+n <= total)
+			local bytes = take(n)
+			if at == 0 then
+				assert(id == pos)
+				partial[id] = { base = base, total = total, at = 0 }
+			else
+				assert(id < pos)
 			end
-			v.detail = validate(take(a), check, true)
-			v.caption = validate(take(b), check, true)
-			v.thought = validate(take(c), check, true)
-			v.steps = {}
-			local helpers = 0
-			for j = 1, n do
-				local tool, status, secs, len = uint(1), uint(1), uint(2), uint(1)
-				assert(tool >= 1 and tool <= 7 and status >= 1 and status <= 3 and len >= 1 and len <= 64)
-				assert((status == 1) == (j <= v.active_tools))
-				if status == 1 and tool == 6 then helpers = helpers+1 end
-				local label = validate(take(len), check, true)
-				local step = { tool = tool, status = status, secs = secs, label = label }
-				if tool == 6 then
-					local id, role = label:match("^#([1-9]%d*) (.+)$")
-					if id then
-						step.id = tonumber(id)
-						assert(step.id <= 4294967295)
-						local split = role:find(" · ", 1, true)
-						step.label = split and role:sub(1, split - 1) or role
-						if split then step.child = role:sub(split + #" · ") end
-					end
+			pos = pos+14+n
+			local p = partial[id]
+			if not p or base > 0 and not complete[base] then
+				partial[id] = nil
+				deliveries[#deliveries+1] = false
+			else
+				assert(p.at == at and p.total == total and p.base == base)
+				p[#p+1], p.at = bytes, at+n
+				if p.at == total then
+					partial[id] = nil
+					local payload = apply(table.concat(p), complete[base], check)
+					local msg = Wire.Value(payload, check)
+					local send = WC.Link.Dispatch(msg, "Stream", "stream", check, #payload)
+					local key = msg.kind .. "/" .. (msg.slot or "")
+					local previous = latest[key]
+					assert(base == 0 or previous == base)
+					if previous then complete[previous] = nil end
+					latest[key], complete[id] = id, payload
+					deliveries[#deliveries+1] = send
 				end
-				v.steps[j] = step
 			end
-			assert(v.active_helpers >= helpers and v.active_helpers <= helpers + math.max(0, v.active_tools-n))
-		elseif kind == 1 then
-			local flags, offset, total, n = uint(1), uint(2), uint(2), uint(2)
-			assert(flags <= 1 and total <= 16384 and offset+n <= total and (n > 0 or total == 0))
-			v.offset, v.total, v.omitted = offset, total, flags == 1
-			v.text = validate(take(n), check)
 		end
-		views[#views+1] = v
+		return deliveries
 	end
-	assert(finished())
-	return views
 end
 
 local function decode(e, meter, check)
@@ -146,7 +117,7 @@ local function decode(e, meter, check)
 	local flags, gen, seq, slot, last = uint(1), uint(4), uint(2), uint(2), uint(2)
 	local plain, n = uint(2), uint(2)
 	assert(flags < 4 and gen == e.generation and seq == e.seq and slot == e.slot)
-	assert(slot <= last and last <= math.min(slot+5, e.capacity) and (not e.last or e.last == last))
+	assert(slot <= last and last <= e.capacity and (not e.last or e.last == last))
 	assert((flags >= 2) == (slot < last) and plain >= 1 and plain <= 1024 and n >= 1 and n <= 1020)
 	assert(n <= plain and (flags%2 == 1) == (n < plain))
 	local body = read(n, true)
@@ -154,7 +125,8 @@ local function decode(e, meter, check)
 	assert(checksum(4) == bit.bnot(sum)%4294967296)
 	e.last = last
 	if n < plain then body = WC.Inflate.Decode(body, plain, check) end
-	return records(body, e, check)
+	e.records = e.records or assembler()
+	return e.records(body, slot, check)
 end
 
 function D.Start(expected, meter, font)

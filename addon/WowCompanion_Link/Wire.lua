@@ -30,11 +30,6 @@ local function text(s, check, single)
 	return true
 end
 
-function W.Text(s, check, single)
-	assert(text(s, check, single))
-	return s
-end
-
 function W.Reader(s)
 	local pos = 1
 	local function take(n)
@@ -58,7 +53,7 @@ local function number(lo, hi)
 end
 local function str(max, single, nonblank)
 	return function(s, check)
-		return type(s) == "string" and #s <= max and (not nonblank or s:find("%S")) and text(s, check, single)
+		return type(s) == "string" and #s <= max and (not nonblank or s:find("%S")) and (single == nil or text(s, check, single))
 	end
 end
 local function one(...)
@@ -122,12 +117,8 @@ local function widget(v, check, depth, level)
 	return #v == 0 or #v == n
 end
 local function data(v, check, depth) return widget(v, check, depth, 0) end
-local slots
-keys, kinds, slots, depthLimit, dataLimit, W.PanelChunk, W.Version = WC.WireCatalog(
+keys, kinds, depthLimit, dataLimit, W.Version = WC.WireCatalog(
 	record, optional, list, either, one, str, number, boolean, finite, positive, key, data)
-
-function W.Slot(conv) return slots[conv+1] end
-W.PanelChunks = math.ceil(kinds.panel.cap / W.PanelChunk)
 
 function W.Check(msg, carrier, check, size)
 	local kind = type(msg) == "table" and kinds[msg.kind]

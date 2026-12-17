@@ -24,6 +24,14 @@ pub(crate) const SLOT_XML: &str =
     "<Ui xmlns=\"http://www.blizzard.com/wow/ui/\">\n\t<Script file=\"..\\WowCompanion_Mailbox\\Mail.lua\"></Script>\n</Ui>\n";
 
 impl Pending {
+    fn reply(key: Option<Key>, reply: message::Reply) -> Self {
+        let line = reply.line.msg();
+        match reply.act {
+            Some(act) => Self::Reply(key, line, act),
+            None => Self::Event(key, line),
+        }
+    }
+
     fn progress_of(&self) -> Option<u64> {
         if let Self::Event(_, msg) = self { message::progress_job(msg)?.try_into().ok() } else { None }
     }
@@ -129,9 +137,13 @@ pub(crate) fn post(_: &Path, line: Line) {
 
 fn number(line: Line) -> Msg {
     match crate::ledger::number(line) {
-        Ok(line) => line.msg(true),
+        Ok(line) => line.msg(),
         Err(line) => Msg::new("notice").text("text", &line.text),
     }
+}
+
+pub(crate) fn reply(reply: message::Reply) {
+    enqueue(Pending::reply(session::destination(), reply));
 }
 
 pub(crate) fn numbered(line: Line) {
@@ -139,7 +151,7 @@ pub(crate) fn numbered(line: Line) {
 }
 
 pub(crate) fn numbered_to(key: Option<Key>, line: Line) {
-    enqueue(Pending::Event(key, line.msg(true)));
+    enqueue(Pending::Event(key, line.msg()));
 }
 
 pub(crate) fn send(msg: &Msg) {
@@ -191,15 +203,15 @@ pub(crate) fn changed() {
     enqueue(Pending::Refresh);
 }
 
-/// The answer to one of the game's commands, after the state it depends on:
-/// the held values first, in the same batch, so the game applies them before
-/// the answer and the two never disagree.
-pub(crate) fn answer(msg: Msg, state: Vec<(&str, Msg, u64, Delivery)>) {
+/// Apply the held settings snapshot before its receipt, in one batch.
+pub(crate) fn answer(key: &str, response: crate::wire::Response, current: impl FnOnce() -> (Msg, u64)) {
     let destination = session::destination();
+    let status = matches!(response, crate::wire::Response::Changed(_)).then(current);
+    let msg = response.receipt(key);
     let mut queue = queue();
     if queue.closed { return }
-    for (key, value, rev, delivery) in state {
-        queue.waiting.push(Pending::Hold(key.to_string(), Some(value), rev, delivery, None));
+    if let Some((value, rev)) = status {
+        queue.waiting.push(Pending::Hold("status".into(), Some(value), rev, Delivery::Wake, None));
     }
     queue.waiting.push(Pending::Event(destination, msg));
     CHANNEL.moved.notify_all();
@@ -249,13 +261,16 @@ fn dispatch(message: Out) {
     let msg = match message {
         Out::Line(line) => number(line),
         Out::Now(msg) => msg,
-        Out::Dictation { job, words } => {
-            let slot = voice::Slot::DICTATION.key();
-            match crate::ledger::dictate(job) {
-                Ok(true) => message::dictated(&words).int("job", job).text("slot", slot).text("state", "answered"),
+        Out::Clip { job, slot, result } => {
+            let state = if result.is_ok() { message::State::Answered } else { message::State::Failed };
+            match crate::ledger::finish_clip(job, slot, state) {
                 Ok(false) => return,
-                Err(err) => Msg::new("notice").int("job", job).text("slot", slot).text("state", "failed")
-                    .text("text", &format!("Dictation was withheld because its job could not be saved ({err}).")),
+                Err(err) => Msg::new("notice").text("text", &format!("Cannot save speech: {err}")),
+                Ok(true) => match result {
+                    Ok(msg) => msg,
+                    Err(why) if slot == voice::Slot::DICTATION.key() => Msg::new("notice").text("text", &why),
+                    Err(why) => number(Line::new(slot, "error", &why).job(job)),
+                },
             }
         }
     };
@@ -502,7 +517,7 @@ mod tests {
                 if name == "courier" { assert!(worker.set(work).is_ok()); }
                 Ok(())
             }).unwrap();
-            mailbox.deliver(Out::Now(Msg::new("heard"))).unwrap();
+            mailbox.deliver(Out::Now(crate::wire::job(2, "", State::Hearing, None, None))).unwrap();
             assert_eq!(queued(), 1);
             drop(mailbox);
             let courier = std::thread::spawn(worker.into_inner().unwrap());
@@ -523,21 +538,18 @@ mod tests {
     fn a_batch_keeps_only_the_newest_progress_per_request_and_everything_else() {
         let batch = vec![
             progress(1, "reading a"),
-            Pending::Event(None, Line::new("l1", "you", "hi").job(2, State::Running).msg(true)),
+            Pending::Event(None, crate::ledger::Book::default().number(Line::new("l1", "you", "hi").job(2)).msg()),
             progress(2, "thinking"),
             progress(1, "reading b"),
-            Pending::Event(None, Msg::new("progress").flag("started", true).text("text", "thinking").int("job", 3)),
-            Pending::Event(None, Msg::new("progress").flag("started", true).text("text", "thinking").int("job", 3)),
             progress(2, "writing"),
-            Pending::Event(None, Msg::new("stopped").text("slot", "")),
+            Pending::Event(None, crate::wire::job(3, "", State::Hearing, None, None)),
         ];
         let kept: Vec<String> = supersede(batch).iter().map(|item| match item { Pending::Event(_, m) => m.lua(), _ => unreachable!() }).collect();
-        assert_eq!(kept.len(), 6, "{kept:#?}");
+        assert_eq!(kept.len(), 4, "{kept:#?}");
         assert!(kept[0].contains("who = \"you\""), "a line stays, in its place: {kept:#?}");
         assert!(kept[1].contains("reading b"), "job 1's newest only: {kept:#?}");
-        assert!(kept[2].contains("started = true") && kept[3].contains("started = true"), "a started one is never superseded");
-        assert!(kept[4].contains("writing"), "job 2's newest only: {kept:#?}");
-        assert!(kept[5].contains("stopped"));
+        assert!(kept[2].contains("writing"), "job 2's newest only: {kept:#?}");
+        assert!(kept[3].contains("hearing"));
         assert!(!kept.iter().any(|lua| lua.contains("reading a") || lua.contains("\"thinking\", job = 2")));
     }
 }

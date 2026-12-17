@@ -63,7 +63,6 @@ class RowPosition:
         self.assertEqual(after[3], before[3])
         self.before, self.after = before[2], after[2]
 
-    @unittest.expectedFailure
     def test_selected_row_stays_put(self):
         self.assertEqual(self.after, self.before)
 

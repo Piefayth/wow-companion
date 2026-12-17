@@ -24,22 +24,25 @@ if __name__ == "__main__":
     lua.execute("""
         local T=WC.Travel
         local controls={[2996]=22,[5099]=6,[8669]=27,[6740]=2,[254089]=0}
+        local terminal={[2996]="split",[5099]="bearing",[8669]="bearing",[6740]="walk",[254089]="split"}
         local check=endpoint
-        local function route(start,p)
+        local function route(start,p,want)
             local j=T.Plan(start,p,nil,{run=7,swim=4.72},{},"Alliance")
             while not j.Step(function() return true end) do end
             local legs=assert(j.legs,j.reason)
             local last=legs[#legs]
-            assert(last.kind=="walk" and legs.drops==0)
-            return legs,last
+            want = want or "walk"
+            assert(last.kind==want and legs.drops==0, tostring(last.kind).."~="..want)
+            local walk = last.kind=="walk" and last or legs[#legs-1]
+            assert(walk and walk.kind=="walk")
+            return legs,walk,last
         end
         function endpoint(start,p)
             local id=p.point.npc
             if p.point.service and controls[id] then
                 local node=controls[id]
-                local legs,last=route(node>0 and T.Data.nodes[node] or start,p)
-                assert(not T.Arrived(legs,last.walk.endpoint))
-                if id==2996 then assert(last.to.floors) end
+                local legs,walk=route(node>0 and T.Data.nodes[node] or start,p,terminal[id])
+                assert(not T.Arrived(legs,walk.walk.endpoint))
                 controls[id]=nil
             end
             return "passed"

@@ -7,7 +7,7 @@ mod tests;
 use crate::{
     contain::{self, Stats},
     graph::{Set, join},
-    memo, source, suites, ui,
+    memo, rust, source, suites, ui,
 };
 use anyhow::{Context, Result, ensure};
 use inputs::{Environment, Inputs};
@@ -18,7 +18,7 @@ use std::{
     num::NonZeroUsize,
     path::{Path, PathBuf},
     process::{self, Command},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{LazyLock, atomic::{AtomicUsize, Ordering}},
     time::{Instant, SystemTime},
 };
 
@@ -63,6 +63,7 @@ const SHIPPING: &str = dev!("test", "--test shipping");
 const CLI: &str = dev!("test", "--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
+const WOWSIM_CORE: &str = "cargo test --manifest-path crates/wowsim-core/Cargo.toml --locked --quiet";
 /// The measured Lupa VM's library, built once for every Python check.
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
@@ -175,6 +176,7 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
         }
         if seen.contains("all") {
             cargo.push(SETUP);
+            cargo.push(WOWSIM_CORE);
         }
     }
     let mut extra = Set::new();
@@ -234,10 +236,8 @@ fn plan_from_impact(
     let mut checks = Vec::from_iter(selected);
     let mut cargo = Vec::new();
     if !impact.files.is_empty() {
-        // Lint and all Cargo suites have no per-file coverage recording: apply the same
-        // soundness fallback rule as unrecorded Python suites and select them on every change.
         checks.push(LINT.into());
-        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
+        cargo.extend(affected_cargo_suites(&impact.files));
     }
     let prepare = resolve_prepare(&checks, &cargo)?;
     Ok(Plan {
@@ -246,6 +246,75 @@ fn plan_from_impact(
         cargo,
         excluded,
     })
+}
+
+/// Select only the Cargo test suites whose static inputs overlap `changed` paths, so editing an
+/// unrelated area never pays for unrelated crates (e.g. `wc-nav` takes ~6 min, `setup` GUI, etc.).
+fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
+    let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
+    let mut cargo = Vec::new();
+
+    if any(|p| {
+        p.starts_with("src/")
+            || p.starts_with("tests/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/voice/")
+            || p.starts_with("crates/settings/")
+            || p.starts_with("addon/")
+            || p.starts_with("packaging/")
+            || p.starts_with("tools/")
+            || matches!(
+                p,
+                "Cargo.toml"
+                    | "Cargo.lock"
+                    | "docs/shipping.md"
+                    | ".mcp.json"
+                    | ".codex/config.toml"
+                    | ".agents/plugins/wc/mcp_config.json"
+            )
+    }) {
+        cargo.push(WORKSPACE);
+    }
+    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/settings/")) {
+        cargo.push(TESTS);
+    }
+    if any(|p| {
+        p.starts_with("packaging/")
+            || p.starts_with("addon/")
+            || p.starts_with("src/")
+            || p.starts_with("crates/settings/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/voice/")
+            || p == "crates/wc-dev/tests/shipping.rs"
+    }) {
+        cargo.push(SHIPPING);
+    }
+    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/settings/")) {
+        cargo.push(CLI);
+    }
+    if any(|p| {
+        p.starts_with("crates/wc-nav/")
+            || p.starts_with("addon/WowCompanion_Nav/")
+            || p.starts_with("addon/WowCompanion_Travel/")
+            || p.starts_with("addon/WowCompanion_Walk")
+            || matches!(
+                p,
+                "addon/WowCompanion/Background.lua" | "addon/WowCompanion/Startup.lua"
+            )
+    }) {
+        cargo.push(NAV);
+    }
+    if any(|p| {
+        p.starts_with("crates/setup/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/settings/")
+    }) {
+        cargo.push(SETUP);
+    }
+    if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {
+        cargo.push(WOWSIM_CORE);
+    }
+    cargo
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -344,8 +413,132 @@ struct Pass {
     when: SystemTime,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CargoPass {
+    digest: [u8; 32],
+    stats: Stats,
+    when: SystemTime,
+}
+
+/// Exclude the orchestration module so its edits preserve cached test passes.
+fn engine_digest() -> Option<[u8; 32]> {
+    static DIGEST: LazyLock<Option<[u8; 32]>> = LazyLock::new(|| {
+        let src = Path::new("crates/wc-dev/src");
+        if !src.is_dir() {
+            return memo::binary();
+        }
+        let mut files = source::files(src, "rs").ok()?;
+        files.retain(|p| {
+            let norm = source::slash(p);
+            !norm.ends_with("/orch.rs") && !norm.contains("/orch/")
+        });
+        for extra in ["crates/wc-dev/Cargo.toml", "crates/wc-dev/Cargo.lock"] {
+            let p = PathBuf::from(extra);
+            if p.is_file() {
+                files.push(p);
+            }
+        }
+        files.sort();
+        let mut h = blake3::Hasher::new();
+        for p in files {
+            h.update(source::slash(&p).as_bytes());
+            h.update(&[0]);
+            if let Ok(bytes) = fs::read(&p) {
+                h.update(&bytes);
+            }
+            h.update(&[0]);
+        }
+        Some(h.finalize().into())
+    });
+    *DIGEST
+}
+
+fn rustc_version() -> &'static str {
+    static VER: LazyLock<String> = LazyLock::new(|| {
+        Command::new("rustc")
+            .arg("-V")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    });
+    &VER
+}
+
+/// Deterministic content digest for cacheable `cargo test` commands (workspace, wc-nav, setup, wc-dev).
+/// Returns `None` for build-only prepare steps or unrecognized Cargo invocations.
+fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
+    if !name.starts_with("cargo test ") || name.contains("--no-run") {
+        return None;
+    }
+    let tokens: Vec<&str> = name.split_whitespace().collect();
+    let manifest = tokens
+        .windows(2)
+        .find(|w| w[0] == "--manifest-path")
+        .map(|w| PathBuf::from(w[1]))
+        .unwrap_or_else(|| PathBuf::from("Cargo.toml"));
+    let roots = rust::crate_roots(&manifest).ok()?;
+    let included = rust::crate_included_files(&roots).ok()?;
+
+    let mut files: Vec<PathBuf> = Vec::new();
+    for root in &roots {
+        let base = if root.is_empty() { PathBuf::from(".") } else { PathBuf::from(root) };
+        for sub in ["src", "tests", "examples"] {
+            let dir = base.join(sub);
+            if dir.is_dir()
+                && let Ok(found) = source::files(&dir, "rs")
+            {
+                files.extend(found);
+            }
+        }
+        for top in ["Cargo.toml", "Cargo.lock", "build.rs"] {
+            let f = base.join(top);
+            if f.is_file() {
+                files.push(f);
+            }
+        }
+    }
+    for inc in included {
+        let p = PathBuf::from(inc);
+        if p.is_file() {
+            files.push(p);
+        }
+    }
+    if manifest == Path::new("Cargo.toml") {
+        for f in ["Cargo.lock", ".mcp.json", ".codex/config.toml", ".agents/plugins/wc/mcp_config.json", "docs/shipping.md"] {
+            let p = PathBuf::from(f);
+            if p.is_file() {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+
+    let mut h = blake3::Hasher::new();
+    h.update(name.as_bytes());
+    h.update(&[0]);
+    h.update(rustc_version().as_bytes());
+    h.update(&[0]);
+    for p in files {
+        h.update(source::slash(&p).as_bytes());
+        h.update(&[0]);
+        let Ok(bytes) = fs::read(&p) else {
+            return None;
+        };
+        h.update(&bytes);
+        h.update(&[0]);
+    }
+    Some(h.finalize().into())
+}
+
+fn cargo_cache_path(name: &str) -> PathBuf {
+    let key = bincode::serialize(&("cargo-v1", engine_digest(), name)).unwrap();
+    Path::new(CACHE).join(format!("cargo-{}.json", blake3::hash(&key)))
+}
+
 fn cache_path(id: &str, python: &Path) -> PathBuf {
-    let key = bincode::serialize(&(memo::binary(), id, suites::seeds(id), python)).unwrap();
+    let key = bincode::serialize(&(engine_digest(), id, suites::seeds(id), python)).unwrap();
     Path::new(CACHE).join(format!("{}.json", blake3::hash(&key)))
 }
 fn cached(path: &Path) -> Option<Pass> {
@@ -394,6 +587,31 @@ pub(crate) fn passed(stats: &Stats) -> bool {
 }
 
 fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result<State> {
+    let cargo_digest = if !opts.no_cache {
+        cargo_suite_digest(name)
+    } else {
+        None
+    };
+    if let Some(digest) = cargo_digest
+        && !opts.strict
+    {
+        let cpath = cargo_cache_path(name);
+        if let Ok(bytes) = fs::read(&cpath)
+            && let Ok(pass) = serde_json::from_slice::<CargoPass>(&bytes)
+            && pass.stats.exit_code == Some(0)
+            && pass.digest == digest
+        {
+            println!(
+                "same {name} passed {:.0}s ago ({:.2}s wall, {:.2}s CPU, {:.0} MB peak)",
+                pass.when.elapsed().unwrap_or_default().as_secs_f64(),
+                pass.stats.wall_ms / 1000.,
+                pass.stats.cpu_ms / 1000.,
+                pass.stats.peak_mb
+            );
+            return Ok(State::Same);
+        }
+    }
+
     let recorded = name.ends_with(".py") || name == PROVE_RESTORE;
     let cache = recorded && !opts.no_cache;
     let path = cache_path(name, python);
@@ -436,6 +654,20 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     }
     if !ok {
         println!("{}", String::from_utf8_lossy(&fs::read(log)?).trim_end());
+    }
+    if let Some(digest) = cargo_digest {
+        let cpath = cargo_cache_path(name);
+        if ok {
+            let pass = CargoPass {
+                digest,
+                stats,
+                when: SystemTime::now(),
+            };
+            scratch.publish(&cpath, &serde_json::to_vec(&pass)?)?;
+            return Ok(State::Ok);
+        }
+        let _ = fs::remove_file(cpath);
+        return Ok(State::Fail);
     }
     if cache {
         if ok {

@@ -17,7 +17,7 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     verify_release(&suite, &files)?;
     let ownership = wow_companion_settings::changes::Install::open(addons, &plan)?;
     if agents {
-        modules::regenerate(None)?;
+        modules::regenerate(None, crate::ledger::on_disk()?.module_rev())?;
         files.insert(format!("{AGENT}/Modules.lua"), fs::read(suite.join(AGENT).join("Modules.lua"))?);
     }
     let build = build_id(&suite, &files, &names);

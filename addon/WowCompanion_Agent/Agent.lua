@@ -239,45 +239,23 @@ local function setConversation(slot)
 	replayLog()
 end
 
--- What the helper is allowed to ask for. A dispatch table rather than loadstring on
--- whatever arrives: the rule is configuration only, and this is where that rule lives.
-local handlers = {}
+local handle = WC.Link.Handle
 
--- Steps may queue behind an earlier action. Leave a live panel in place
--- until its replacement actually runs.
-local function commitsPanel(step)
-	if not step then return false end
-	if step.kind == "panel" then return true end
-	if step.kind == "batch" then
-		for _, child in ipairs(step.steps or {}) do
-			if child.kind == "panel" then return true end
-		end
-	end
-	return false
-end
-
-function handlers.log(inbox)
-	local model = assert(WC.Jobs.Model())
-	local commit = model:Prepare(inbox)
-	if not commit then
-		if inbox.submission then WC.Strip.Receipt(inbox) end
-		return WC.Link.HELD
-	end
-	local prior = model:Job(tonumber(inbox.job))
+local function receiveLine(inbox)
+	local commit = WC.Jobs.Model():Prepare(inbox)
+	if not commit then return end
 	local who = inbox.who or "claude"
 	local turn = {
 		slot = inbox.slot or "", who = who, text = inbox.text or "", job = inbox.job,
-		news = who == "claude" or who == "error" and prior and prior.state == "running",
-		promoting = commitsPanel(inbox.andThen),
+		news = who == "claude" or who == "error" and inbox.job ~= nil,
 	}
 	store.SetLog(history(turn))
 	commit(turn)
-	if inbox.submission then WC.Strip.Receipt(inbox) end
 end
-
+handle("line", receiveLine)
 
 local function remember(who, text)
-	handlers.log({ kind = "log", slot = replySlot() or store.ViewSlot(), who = who, text = text })
+	receiveLine({ slot = replySlot() or store.ViewSlot(), who = who, text = text })
 end
 
 local function windowOpen()
@@ -292,11 +270,7 @@ function WC.Link.PreviewWindow()
 	return logFrame()
 end
 
--- What the agent is doing right now, on the work line: "reading StanceBar.lua".
--- Not logged; the reply is what stays. Its job keeps it (JOB_MESSAGE).
-function handlers.progress()
-	return "progress"
-end
+handle("progress", function(inbox) WC.Jobs.Model():Progress(inbox) end)
 
 -- Empty one conversation's saved and visible transcript lines (used by Start over / `fresh`).
 local function clearConversation(slot)
@@ -316,7 +290,7 @@ end
 -- none), a compaction starting (compacting, no size), or its size after an
 -- answer or a compaction (tokens of window; a missing window keeps the last
 -- one known)
-function handlers.context(inbox)
+handle("context", function(inbox)
 	local slot = inbox.slot or ""
 	local was = contextSet()[slot] or {}
 	if inbox.fresh then
@@ -332,24 +306,13 @@ function handlers.context(inbox)
 	end
 	paintConversations()
 	return "context"
-end
+end)
 
 local function usage(inbox)
 	K.quotas, K.quotaAt = {}, tonumber(inbox.at) or 0
 	for _, row in ipairs(inbox.rows or {}) do K.quotas[row.slot] = row end
 	paintConversations()
 	return "usage"
-end
-
--- The PC read a press (Send now): the window stops drawing it again.
-function handlers.ack(inbox)
-	if WC.Jobs and WC.Jobs.Model() then WC.Jobs.Model():Acked(inbox.verb, inbox.job) end
-	return "ack"
-end
-
--- The PC's answer to a cancel: the states of the jobs it touched (JOB_MESSAGE).
-function handlers.stopped()
-	return "stopped"
 end
 
 local function loadModules(...) return WC.Sandbox.loadModules(...) end
@@ -460,12 +423,10 @@ bus:On("TALK_UP", function()
 	talking.slot, talking.on, talking.latch = nil, nil, nil
 	renderPending()
 end)
-bus:On("STREAM_VIEW", function(view) WC.Jobs.Preview(view) end)
-bus:On("JOB_MESSAGE", function(inbox)
-	if inbox.kind ~= "log" then WC.Jobs.Apply(inbox) end
-end)
--- A clip that never ran lights no tab. The accepted turn carries its
--- pre-transition decision, even though the board now sees the terminal job.
+bus:On("STREAM_PAUSED", WC.Jobs.Preview)
+handle("activity", WC.Jobs.Preview)
+handle("draft", WC.Jobs.Preview)
+bus:On("JOBS", WC.Jobs.Mail)
 bus:On("JOBS_CHANGED", function(turn)
 	if turn then
 		local win = WC.WindowStore.Built()
@@ -480,7 +441,6 @@ bus:On("JOBS_CHANGED", function(turn)
 	renderPending()
 end)
 bus:On("AGENT_REMEMBER", remember)
-bus:On("MAILBOX_JOBS", function(jobs) if WC.Jobs then WC.Safely("jobs Mail", WC.Jobs.Mail, jobs) end end)
 -- Directory updates are immediate. A requested selection waits for a legal
 -- publication of the matching secure order, and is reconciled by slot ID.
 local function reconcile()
@@ -500,8 +460,7 @@ local function reconcile()
 		renderPending()
 	end
 end
--- the held status (the conversations) and an answer naming the tab it made
--- (`created`, `restored`): the status is applied first, so the tab is listed
+-- A receipt can select a tab after its roster has been applied.
 local function follow(inbox)
 	if inbox.created or inbox.restored then
 		K.requested, K.created = inbox.created or inbox.restored, inbox.created
@@ -522,8 +481,7 @@ end
 bus:On("COMPANION_STATUS", follow)
 bus:On("COMPANION_ANSWER", follow)
 WC.Board.SetPoster(function(slot, text, opts) return WowCompanion_Recent(slot, text, opts) end)
-WC.Link.Handle("usage", usage, function() usage({}) end)
-for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
+handle("usage", usage, function() usage({}) end)
 WC.Conversations.Serve()
 
 -- /wc's agent commands (WowCompanion_Link owns /wc)
