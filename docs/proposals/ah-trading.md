@@ -151,9 +151,8 @@ controller keyboard.
    have, which check the scans' inferred sales), the score. It replaces the
    three records above: Market subtracts the player's own trades since a scan from
    it and `AuctionLength` reads sold and expired per length from it.
-6. **The agent's eyes: `python -I tools/guard.py tools/market.py dips [house]`**, the backtest's
-   dip rule and its sales measure (the cheapest-first test, units that provably
-   left) moved from the scratchpad into the tool. The agent runs it after the
+6. **`wow-companion market dips [house]`** applies the backtest’s dip rule and
+   counts units that provably left using the cheapest-first test. The agent runs it after the
    visit's reload and offers the buys as presses, each with its limit.
 7. **The agent's playbook: `agent/trading.md`**, the report's rules as the agent
    follows them, read only on a trading request (one line in `rules.md` points to

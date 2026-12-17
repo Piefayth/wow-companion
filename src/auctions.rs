@@ -18,28 +18,30 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use base64::prelude::*;
+use sha2::{Digest, Sha256};
 use flate2::{
     Compression,
     read::GzDecoder,
     write::ZlibEncoder,
 };
 use serde_json::Value;
-use wow_companion_settings::{Settings, blizzard::{self, FACTIONS}};
+use wow_companion_settings::{Settings, replace_file, blizzard::{self, FACTIONS}};
 
 use crate::market::{
-    self, MED_H, SnapRow, api_dir, band_num, encode_base64, keep_snap, least_band, load_snap, py_float_str,
+    self, MED_H, SnapRow, api_dir, band_num, keep_snap, least_band, load_snap, py_float_str,
     py_round, py_round_1, snaps,
 };
 use crate::savedvars::Lua;
 
 const TICK: Duration = Duration::from_secs(300);
-pub(crate) const KEEP_DAYS: i64 = 30;
-pub(crate) const FETCH_EVERY: i64 = 900;
-pub(crate) const HIST_DAYS: i64 = 2;
-pub(crate) const SIDES: [&str; 4] = ["filled", "cheap", "dear", "alone"];
+const KEEP_DAYS: i64 = 30;
+const FETCH_EVERY: i64 = 900;
+const HIST_DAYS: i64 = 2;
+const SIDES: [&str; 4] = ["filled", "cheap", "dear", "alone"];
 pub(crate) const DEMAND_COLUMNS: [&str; 6] = [
     "filled_day",
     "cheap_day",
@@ -50,24 +52,24 @@ pub(crate) const DEMAND_COLUMNS: [&str; 6] = [
 ];
 
 #[derive(Clone, Debug)]
-pub(crate) struct BlizzardConfig {
-    pub(crate) client_id: String,
-    pub(crate) client_secret: String,
-    pub(crate) region: String,
-    pub(crate) ruleset: String,
+struct BlizzardConfig {
+    client_id: String,
+    client_secret: String,
+    region: String,
+    ruleset: String,
 }
 
 impl BlizzardConfig {
     /// The ruleset's houses (`blizzard::RULESETS`), each fetch recording them in api/houses.json
     /// for every reader of the kept data (`market::houses`).
-    pub(crate) fn houses(&self) -> io::Result<[(u32, &'static str); 3]> {
+    fn houses(&self) -> io::Result<[(u32, &'static str); 3]> {
         blizzard::houses(&self.ruleset)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("unknown ruleset {}", self.ruleset)))
     }
 }
 
 /// blizzard.toml's client, none until every key is set.
-pub(crate) fn load_config(base: &Path) -> Option<BlizzardConfig> {
+fn load_config(base: &Path) -> Option<BlizzardConfig> {
     let text = fs::read_to_string(base.join("blizzard.toml")).ok()?;
     let cfg = Settings::parse(&text).ok()?;
     let [client_id, client_secret, region, ruleset] = blizzard::KEYS.map(|key| cfg.get(key).unwrap_or_default().to_owned());
@@ -77,55 +79,21 @@ pub(crate) fn load_config(base: &Path) -> Option<BlizzardConfig> {
     Some(BlizzardConfig { client_id, client_secret, region, ruleset })
 }
 
-// --- OS localtime matching Python's time.localtime / time.mktime on Windows & Unix --------------
-
-#[repr(C)]
-#[derive(Default)]
-struct Ctm {
-    tm_sec: i32,
-    tm_min: i32,
-    tm_hour: i32,
-    tm_mday: i32,
-    tm_mon: i32,
-    tm_year: i32,
-    tm_wday: i32,
-    tm_yday: i32,
-    tm_isdst: i32,
-}
-
-#[cfg(windows)]
-unsafe extern "C" {
-    fn _gmtime64_s(tm: *mut Ctm, time: *const i64) -> i32;
-    fn _localtime64_s(tm: *mut Ctm, time: *const i64) -> i32;
-    fn _mktime64(tm: *mut Ctm) -> i64;
-}
-
-#[cfg(unix)]
-unsafe extern "C" {
-    fn gmtime_r(time: *const i64, tm: *mut Ctm) -> *mut Ctm;
-    fn localtime_r(time: *const i64, tm: *mut Ctm) -> *mut Ctm;
-    fn mktime(tm: *mut Ctm) -> i64;
-}
-
-fn local_tm(secs: i64) -> Ctm {
-    let mut tm = Ctm::default();
+fn local_tm(secs: i64) -> libc::tm {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     #[cfg(windows)]
-    unsafe {
-        let _ = _localtime64_s(&mut tm, &secs);
-    }
+    unsafe { libc::localtime_s(&mut tm, &secs); }
     #[cfg(unix)]
-    unsafe {
-        let _ = localtime_r(&secs, &mut tm);
-    }
+    unsafe { libc::localtime_r(&secs, &mut tm); }
     tm
 }
 
-pub(crate) fn utc_day(secs:i64)->String{
-    let mut tm=Ctm::default();
+pub(crate) fn utc_day(secs: i64) -> String {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     #[cfg(windows)]
-    unsafe { _gmtime64_s(&mut tm,&secs); }
+    unsafe { libc::gmtime_s(&mut tm, &secs); }
     #[cfg(unix)]
-    unsafe { gmtime_r(&secs,&mut tm); }
+    unsafe { libc::gmtime_r(&secs, &mut tm); }
     format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
 }
 
@@ -149,7 +117,7 @@ pub(crate) fn local_d_hm(secs: i64) -> String {
     format!("{:02} {:02}:{:02}", tm.tm_mday, tm.tm_hour, tm.tm_min)
 }
 
-pub(crate) fn local_min(secs: i64) -> String {
+fn local_min(secs: i64) -> String {
     let tm = local_tm(secs);
     format!("{:02}", tm.tm_min)
 }
@@ -161,20 +129,22 @@ pub(crate) fn local_timestamp(input: &str) -> Option<i64> {
     let year: i32 = parts.next()?.parse().ok()?;
     let mon: i32 = parts.next()?.parse().ok()?;
     let mday: i32 = parts.next()?.parse().ok()?;
-    let mut tm = Ctm {
-        tm_year: year - 1900,
-        tm_mon: mon - 1,
-        tm_mday: mday,
-        tm_hour: time.next()?.parse().ok()?,
-        tm_min: time.next()?.parse().ok()?,
-        tm_sec: time.next()?.parse().ok()?,
-        tm_isdst: -1,
-        ..Default::default()
-    };
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    tm.tm_year = year.checked_sub(1900)?;
+    tm.tm_mon = mon.checked_sub(1)?;
+    tm.tm_mday = mday;
+    tm.tm_hour = time.next()?.parse().ok()?;
+    tm.tm_min = time.next()?.parse().ok()?;
+    tm.tm_sec = time.next()?.parse().ok()?;
+    tm.tm_isdst = -1;
+    #[cfg(windows)]
+    unsafe extern "C" {
+        fn _mktime64(tm: *mut libc::tm) -> i64;
+    }
     #[cfg(windows)]
     let t = unsafe { _mktime64(&mut tm) };
     #[cfg(unix)]
-    let t = unsafe { mktime(&mut tm) };
+    let t = unsafe { libc::mktime(&mut tm) };
     (t >= 0).then_some(t)
 }
 
@@ -189,90 +159,15 @@ fn now_secs() -> i64 {
     now_secs_f64() as i64
 }
 
-// --- FIPS 180-4 SHA-256 (zero external crate dependencies) --------------------------------------
-
-fn sha256_hex(data: &[u8]) -> String {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-    ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-    ];
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut buf = Vec::with_capacity((data.len() + 9 + 63) & !63);
-    buf.extend_from_slice(data);
-    buf.push(0x80);
-    while (buf.len() % 64) != 56 {
-        buf.push(0);
-    }
-    buf.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in buf.chunks_exact(64) {
-        let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        for (slot, delta) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
-            *slot = slot.wrapping_add(delta);
-        }
-    }
-    let mut out = String::with_capacity(64);
-    for word in h {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{word:08x}");
-    }
-    out
-}
-
-fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut part = path.as_os_str().to_owned();
-    part.push(".part");
-    let part = PathBuf::from(part);
-    fs::write(&part, text.as_bytes())?;
-    fs::rename(&part, path)
-}
-
 fn encode_zlib_b64(raw: &str) -> io::Result<String> {
     let mut z = ZlibEncoder::new(Vec::new(), Compression::new(4));
     z.write_all(raw.as_bytes())?;
     let compressed = z.finish()?;
-    Ok(encode_base64(&compressed))
+    Ok(BASE64_STANDARD.encode(compressed))
 }
 
 /// One whole item per line, with a separately compressed directory per page.
-pub(crate) fn encode_pages(rows: impl IntoIterator<Item = (u32, String)>) -> io::Result<String> {
+fn encode_pages(rows: &BTreeMap<u32, String>) -> io::Result<String> {
     let mut data: Vec<String> = Vec::new();
     let mut directory: Vec<String> = Vec::new();
     let mut ids: Vec<String> = Vec::new();
@@ -372,7 +267,8 @@ fn curl_request(url: &str, headers: &[String], post_body: Option<&str>, timeout_
 fn fetch_token(base: &Path, cfg: &BlizzardConfig) -> Result<String, HttpError> {
     let dir = api_dir(base);
     let path = dir.join("token.json");
-    let client_hash = sha256_hex(format!("{}:{}", cfg.client_id, cfg.client_secret).as_bytes());
+    let client = format!("{}:{}", cfg.client_id, cfg.client_secret);
+    let client_hash = format!("{:x}", Sha256::digest(&client));
     if let Ok(text) = fs::read_to_string(&path)
         && let Ok(val) = serde_json::from_str::<Value>(&text)
         && val["client"].as_str() == Some(client_hash.as_str())
@@ -381,7 +277,7 @@ fn fetch_token(base: &Path, cfg: &BlizzardConfig) -> Result<String, HttpError> {
     {
         return Ok(tok.to_owned());
     }
-    let basic = encode_base64(format!("{}:{}", cfg.client_id, cfg.client_secret).as_bytes());
+    let basic = BASE64_STANDARD.encode(client);
     let headers = vec![
         format!("Authorization: Basic {basic}"),
         "Content-Type: application/x-www-form-urlencoded".into(),
@@ -404,7 +300,7 @@ fn fetch_token(base: &Path, cfg: &BlizzardConfig) -> Result<String, HttpError> {
         "expires": now_secs_f64() + expires_in,
     });
     let _ = fs::create_dir_all(&dir);
-    let _ = write_atomic(&path, &doc.to_string());
+    let _ = replace_file(&path, &doc.to_string());
     Ok(access_token)
 }
 
@@ -430,17 +326,15 @@ fn api_get(base: &Path, cfg: &BlizzardConfig, path: &str, namespace: &str) -> Re
 
 // --- Departures ---------------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Departure {
-    pub(crate) kind: String,
-    pub(crate) relisted: bool,
-    pub(crate) cheapest: Option<u64>,
-    pub(crate) cheapest_known: bool,
-    pub(crate) commodity: Option<bool>,
-    pub(crate) row: SnapRow,
+struct Departure<'a> {
+    kind: &'static str,
+    relisted: bool,
+    cheapest: Option<u64>,
+    row: &'a SnapRow,
+    units: u64,
 }
 
-pub(crate) fn rows_of_json(data: &Value) -> Vec<SnapRow> {
+fn rows_of_json(data: &Value) -> Vec<SnapRow> {
     let mut out = Vec::new();
     let Some(auctions) = data.get("auctions").and_then(Value::as_array) else {
         return out;
@@ -491,33 +385,17 @@ fn fetch_snapshot(base: &Path, cfg: &BlizzardConfig, house: u32) -> Result<(Vec<
     Ok((rows, commodities))
 }
 
-pub(crate) fn digest(rows: &[SnapRow], commodities: &BTreeSet<u32>) -> String {
-    let mut sorted = rows.to_vec();
-    sorted.sort();
-    let mut payload = String::from("[[");
-    for (i, r) in sorted.iter().enumerate() {
-        if i > 0 {
-            payload.push(',');
-        }
-        let bon = serde_json::to_string(&r.bonuses).unwrap();
-        let band = serde_json::to_string(&r.band).unwrap();
-        use std::fmt::Write as _;
-        let _ = write!(payload, "[{},{},{bon},{},{},{band}]", r.id, r.item, r.units, r.each);
-    }
-    payload.push_str("],[");
-    for (i, c) in commodities.iter().enumerate() {
-        if i > 0 {
-            payload.push(',');
-        }
-        use std::fmt::Write as _;
-        let _ = write!(payload, "{c}");
-    }
-    payload.push_str("]]");
-    sha256_hex(payload.as_bytes())
+fn digest(rows: &[SnapRow], commodities: &BTreeSet<u32>) -> String {
+    let mut sorted: Vec<_> = rows.iter()
+        .map(|r| (r.id, r.item, &r.bonuses, r.units, r.each, &r.band))
+        .collect();
+    sorted.sort_unstable();
+    let mut hash = Sha256::new();
+    serde_json::to_writer(&mut hash, &(sorted, commodities)).unwrap();
+    format!("{:x}", hash.finalize())
 }
 
-
-pub(crate) fn derive(a_rows: &[SnapRow], b_rows: &[SnapRow], span: Option<i64>, commodities: &BTreeSet<u32>) -> Vec<Departure> {
+fn derive<'a>(a_rows: &'a [SnapRow], b_rows: &[SnapRow], span: Option<i64>) -> Vec<Departure<'a>> {
     let b_units: HashMap<u64, u64> = b_rows.iter().map(|r| (r.id, r.units)).collect();
     let a_ids: HashSet<u64> = a_rows.iter().map(|r| r.id).collect();
     let mut fresh: HashMap<(u32, &str, u64, u64), usize> = HashMap::new();
@@ -538,18 +416,14 @@ pub(crate) fn derive(a_rows: &[SnapRow], b_rows: &[SnapRow], span: Option<i64>, 
     let mut out = Vec::new();
     for r in a_rows {
         let low = cheapest.get(&r.item).copied();
-        let commodity = Some(commodities.contains(&r.item));
-        if let Some(&bu) = b_units.get(&r.id) {
-            if bu < r.units {
-                let mut lost = r.clone();
-                lost.units = r.units - bu;
+        if let Some(&remaining) = b_units.get(&r.id) {
+            if remaining < r.units {
                 out.push(Departure {
-                    kind: "filled".into(),
+                    kind: "filled",
                     relisted: false,
                     cheapest: low,
-                    cheapest_known: true,
-                    commodity,
-                    row: lost,
+                    row: r,
+                    units: r.units - remaining,
                 });
             }
             continue;
@@ -568,24 +442,20 @@ pub(crate) fn derive(a_rows: &[SnapRow], b_rows: &[SnapRow], span: Option<i64>, 
         } else {
             false
         };
-        out.push(Departure {
-            kind: kind.into(),
-            relisted,
-            cheapest: low,
-            cheapest_known: true,
-            commodity,
-            row: r.clone(),
-        });
+        out.push(Departure { kind, relisted, cheapest: low, row: r, units: r.units });
     }
     out
 }
 
 #[cfg(test)]
-pub(crate) fn side(dep: &Departure) -> Option<&'static str> {
-    side_raw(&dep.kind, dep.row.each, dep.cheapest, dep.cheapest_known)
+fn side(dep: &Departure) -> Option<&'static str> {
+    side_raw(dep.kind, dep.row.each, dep.cheapest, true)
 }
 
-fn record_left(base: &Path, house: u32, a_first: i64, b_first: i64, span: Option<i64>, left: &[Departure]) -> io::Result<()> {
+fn record_left(
+    base: &Path, house: u32, a_first: i64, b_first: i64, span: Option<i64>,
+    left: &[Departure], commodities: &BTreeSet<u32>,
+) -> io::Result<()> {
     let day = local_ymd(b_first);
     let dir = api_dir(base).join("left").join(house.to_string());
     fs::create_dir_all(&dir)?;
@@ -596,7 +466,7 @@ fn record_left(base: &Path, house: u32, a_first: i64, b_first: i64, span: Option
     let span_s = span.map(|s| s.to_string()).unwrap_or_else(|| "None".into());
     for d in left {
         let low_s = d.cheapest.map(|c| c.to_string()).unwrap_or_default();
-        let comm = if d.commodity == Some(true) { 1 } else { 0 };
+        let comm = u8::from(commodities.contains(&d.row.item));
         writeln!(
             f,
             "{a_first}\t{b_first}\t{span_s}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{low_s}\t{comm}",
@@ -605,7 +475,7 @@ fn record_left(base: &Path, house: u32, a_first: i64, b_first: i64, span: Option
             d.row.id,
             d.row.item,
             d.row.bonuses,
-            d.row.units,
+            d.units,
             d.row.each,
             d.row.band,
         )?;
@@ -613,7 +483,7 @@ fn record_left(base: &Path, house: u32, a_first: i64, b_first: i64, span: Option
     Ok(())
 }
 
-pub(crate) fn fetched(base: &Path, house: u32) -> Vec<(i64, String, usize)> {
+fn fetched(base: &Path, house: u32) -> Vec<(i64, String, usize)> {
     let path = api_dir(base).join(format!("fetches-{house}.log"));
     let Ok(text) = fs::read_to_string(path) else {
         return Vec::new();
@@ -731,7 +601,7 @@ pub(crate) struct DemandCell {
 }
 
 impl DemandCell {
-    pub(crate) fn side_units(&self, side: &str) -> u64 {
+    fn side_units(&self, side: &str) -> u64 {
         match side {
             "filled" => self.filled,
             "cheap" => self.cheap,
@@ -856,7 +726,7 @@ pub(crate) fn demand_row(cell: Option<&DemandCell>, covered: f64) -> DemandRow {
     }
 }
 
-pub(crate) fn demand_lua(base: &Path, cfg: &BlizzardConfig, now: i64) -> io::Result<(String, usize)> {
+fn demand_lua(base: &Path, cfg: &BlizzardConfig, now: i64) -> io::Result<(String, usize)> {
     let mut out = vec![
         "-- written by wow-companion auctions from Blizzard's auction data; never edited by hand".to_owned(),
         format!("WowCompanionMarketDemand = {{ at = {now},"),
@@ -894,7 +764,7 @@ fn hist_path(base: &Path, house: u32, first: i64) -> PathBuf {
     api_dir(base).join("hist").join(house.to_string()).join(format!("{first}.tsv"))
 }
 
-pub(crate) fn hist_since(base: &Path, house: u32, since: i64) -> Vec<(i64, PathBuf)> {
+fn hist_since(base: &Path, house: u32, since: i64) -> Vec<(i64, PathBuf)> {
     let dir = api_dir(base).join("hist").join(house.to_string());
     let Ok(entries) = fs::read_dir(&dir) else {
         return Vec::new();
@@ -915,7 +785,7 @@ pub(crate) fn hist_since(base: &Path, house: u32, since: i64) -> Vec<(i64, PathB
     out
 }
 
-pub(crate) fn hist_record(
+fn hist_record(
     base: &Path,
     house: u32,
     first: i64,
@@ -944,7 +814,7 @@ pub(crate) fn hist_record(
     }
     for d in left {
         if d.kind == "early" && !d.relisted && d.row.each > 0 {
-            *gone.entry(d.row.item).or_default().entry(d.row.each).or_insert(0) += d.row.units;
+            *gone.entry(d.row.item).or_default().entry(d.row.each).or_insert(0) += d.units;
         }
     }
     let all_items: BTreeSet<u32> = low.keys().chain(eligible.keys()).copied().collect();
@@ -961,47 +831,25 @@ pub(crate) fn hist_record(
         use std::fmt::Write as _;
         let _ = writeln!(text, "{item}\t{l}\t{pairs}\t{el}\t{st}\t{gap}");
     }
-    write_atomic(&hist_path(base, house, first), &text)
+    let path = hist_path(base, house, first);
+    fs::create_dir_all(path.parent().unwrap())?;
+    replace_file(path, text)
 }
 
-fn hist_backfill(base: &Path, house: u32) -> io::Result<usize> {
+/// A missing history row must use the same auction IDs and relisting rules as a live fetch.
+fn hist_backfill(base: &Path, house: u32) -> io::Result<()> {
     let kept = snaps(base, house);
-    let pending: Vec<_> = kept
-        .windows(2)
-        .filter(|w| !hist_path(base, house, w[1].0).exists())
-        .collect();
-    if pending.is_empty() {
-        return Ok(0);
-    }
-    let want_b: HashSet<i64> = pending.iter().map(|w| w[1].0).collect();
-    let mut by_pair: HashMap<i64, Vec<Departure>> = HashMap::new();
-    for_each_departure(base, house, pending[0][1].0, None, |rec| {
-        if want_b.contains(&rec.b) {
-            by_pair.entry(rec.b).or_default().push(Departure {
-                kind: rec.kind.to_owned(),
-                relisted: false,
-                cheapest: rec.cheapest,
-                cheapest_known: rec.cheapest_known,
-                commodity: rec.commodity,
-                row: SnapRow {
-                    id: 0,
-                    item: rec.item,
-                    bonuses: String::new(),
-                    units: rec.units,
-                    each: rec.each,
-                    band: String::new(),
-                },
-            });
+    for pair in kept.windows(2) {
+        let (first, path) = &pair[1];
+        if hist_path(base, house, *first).try_exists()? {
+            continue;
         }
-    });
-    for w in &pending {
-        let (a_before, a_rows) = load_snap(&w[0].1)?;
-        let (_, b_rows) = load_snap(&w[1].1)?;
-        let span = if a_before > 0 { Some(w[1].0 - a_before) } else { None };
-        let deps = by_pair.get(&w[1].0).map(Vec::as_slice).unwrap_or(&[]);
-        hist_record(base, house, w[1].0, &a_rows, &b_rows, span, deps)?;
+        let (before, a) = load_snap(&pair[0].1)?;
+        let (_, b) = load_snap(path)?;
+        let span = (before > 0).then(|| first - before);
+        hist_record(base, house, *first, &a, &b, span, &derive(&a, &b, span))?;
     }
-    Ok(pending.len())
+    Ok(())
 }
 
 // A low witnesses the current snapshot. Stock belongs to its predecessor, if still known.
@@ -1112,7 +960,7 @@ fn market_reads(
         "seen": seen,
         "counts": counts,
     });
-    write_atomic(cache, &doc.to_string())?;
+    replace_file(cache, &doc.to_string())?;
     Ok((counts, seen))
 }
 
@@ -1130,7 +978,7 @@ fn sighting_lua(seen: &BTreeMap<String, BTreeMap<String, i64>>) -> String {
     format!("{{ {} }}", parts.join(", "))
 }
 
-/// Decoded house history from `WowCompanionMarketDB.history` (save file) for `api_lua` and `catalogue`.
+/// The game's own history in `WowCompanionMarketDB.history`.
 #[derive(Default)]
 struct SavedHouseHistory {
     times: Vec<i64>,
@@ -1193,7 +1041,7 @@ fn load_saved_market_history() -> HashMap<String, SavedHouseHistory> {
     out
 }
 
-/// Per-house API snapshot + history payload prepared for `api_lua` and `catalogue`.
+/// The snapshot and history used by both the scan and its catalogue.
 struct ApiHousePayload {
     faction: String,
     scan_items: BTreeMap<u32, String>,
@@ -1237,23 +1085,13 @@ fn api_lua_with_payload(
         }
         let (first, ref path) = kept[kept.len() - 1];
         let (before, rows) = load_snap(path)?;
-        let lag = if before > 0 { Some(first - before) } else { None };
-        let bands = ["SHORT", "MEDIUM", "LONG", "VERY_LONG"]
-            .iter()
-            .map(|&b| {
-                let v = match lag {
-                    Some(l) => (least_band(b) - l).max(0),
-                    None => 0,
-                };
-                format!("[{}] = {v}", band_num(b) - 1)
-            })
-            .collect::<Vec<_>>()
+        let bands = market::snapshot_bands(first, before)
+            .map(|(n, least)| format!("[{n}] = {least}"))
             .join(", ");
-        let gear: HashSet<u32> = rows.iter().filter(|r| !r.bonuses.is_empty()).map(|r| r.item).collect();
         let mut items: BTreeMap<u32, Vec<String>> = BTreeMap::new();
         for r in &rows {
             let mut row = format!("{},{},{}", r.units, r.units * r.each, band_num(&r.band));
-            if gear.contains(&r.item) && !r.bonuses.is_empty() {
+            if !r.bonuses.is_empty() {
                 row.push(',');
                 row.push_str(&r.bonuses);
             }
@@ -1264,7 +1102,7 @@ fn api_lua_with_payload(
             "{faction} = {{ scan = {{ id = \"api:{house}@{first}\", house = \"{faction}\", taken = {first}, n = {}, versions = 1, api = true, bands = {{ {bands} }}, items = {{",
             rows.len()
         ));
-        out.push(encode_pages(scan_items.iter().map(|(&id, s)| (id, s.clone())))?);
+        out.push(encode_pages(&scan_items)?);
         out.push("} },".into());
         let since = (now - HIST_DAYS * 86400).max(newest.get(faction).copied().unwrap_or(0) + 1);
         let recs = hist_since(base, house, since);
@@ -1293,7 +1131,7 @@ fn api_lua_with_payload(
         let hist_times: Vec<i64> = recs.iter().map(|(t, _)| *t).collect();
         let times_str: Vec<String> = hist_times.iter().map(ToString::to_string).collect();
         out.push(format!("history = {{ times = {{ {} }}, items = {{", times_str.join(", ")));
-        out.push(encode_pages(hist_items.iter().map(|(&id, s)| (id, s.clone())))?);
+        out.push(encode_pages(&hist_items)?);
         out.push("} } },".into());
         payloads.push(ApiHousePayload {
             faction: faction.to_owned(),
@@ -1612,22 +1450,19 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     }
 }
 
-fn sales_lua(base: &Path, cfg: &BlizzardConfig, now: Option<i64>) -> io::Result<Option<(PathBuf, usize)>> {
-    let now = now.unwrap_or_else(now_secs);
-    let Some(addons) = crate::items::gamedata::addons_dir() else {
-        return Ok(None);
-    };
-    let market_dir = addons.join("WowCompanion_Market");
-    if !market_dir.is_dir() {
-        return Ok(None);
-    }
-    let path = market_dir.join(SALES);
+fn publish_sales(
+    base: &Path,
+    cfg: &BlizzardConfig,
+    addons: &Path,
+    now: i64,
+    saved_history: &HashMap<String, SavedHouseHistory>,
+) -> io::Result<(PathBuf, usize)> {
+    let path = addons.join("WowCompanion_Market").join(SALES);
     let (summary, count) = demand_lua(base, cfg, now)?;
-    let saved_history = load_saved_market_history();
-    let (api, payloads) = api_lua_with_payload(base, cfg, now, &saved_history)?;
-    let cat = build_catalogue_lua(&payloads, &saved_history, &addons)?;
-    wow_companion_settings::replace_file(&path, (summary + &api + &cat).as_bytes())?;
-    Ok(Some((path, count)))
+    let (api, payloads) = api_lua_with_payload(base, cfg, now, saved_history)?;
+    let cat = build_catalogue_lua(&payloads, saved_history, addons)?;
+    replace_file(&path, summary + &api + &cat)?;
+    Ok((path, count))
 }
 
 // --- Fetch, prune, tick -------------------------------------------------------------------------
@@ -1660,9 +1495,9 @@ fn fetch_house(base: &Path, cfg: &BlizzardConfig, house: u32) -> Result<String, 
     let (a_first, ref a_path) = kept[kept.len() - 1];
     let (a_before, a_rows) = load_snap(a_path).map_err(|e| e.to_string())?;
     let span = if a_before > 0 { Some(asked - a_before) } else { None };
-    let left = derive(&a_rows, &rows, span, &commodities);
+    let left = derive(&a_rows, &rows, span);
     hist_record(base, house, asked, &a_rows, &rows, span, &left).map_err(|e| e.to_string())?;
-    record_left(base, house, a_first, asked, span, &left).map_err(|e| e.to_string())?;
+    record_left(base, house, a_first, asked, span, &left, &commodities).map_err(|e| e.to_string())?;
     keep_snap(base, house, asked, before, &rows).map_err(|e| e.to_string())?;
     log().map_err(|e| e.to_string())?;
     let early = left.iter().filter(|d| d.kind == "early").count();
@@ -1693,7 +1528,7 @@ fn discard(path: &Path) -> bool {
     }
 }
 
-pub(crate) fn prune(base: &Path, now: Option<f64>) -> usize {
+fn prune(base: &Path, now: Option<f64>) -> usize {
     let now = now.unwrap_or_else(now_secs_f64);
     let mut held = 0usize;
     let dir = api_dir(base);
@@ -1730,8 +1565,7 @@ pub(crate) fn prune(base: &Path, now: Option<f64>) -> usize {
             if let Ok(files) = fs::read_dir(&hdir) {
                 for file in files.flatten() {
                     let name = file.file_name().to_string_lossy().into_owned();
-                    if name.len() >= 10
-                        && let Some(day) = local_timestamp(&name[..10])
+                    if let Some(day) = name.strip_suffix(".tsv").and_then(local_timestamp)
                         && now - day as f64 > ((KEEP_DAYS - 1) * 86400) as f64
                         && !discard(&file.path())
                     {
@@ -1760,7 +1594,7 @@ pub(crate) fn prune(base: &Path, now: Option<f64>) -> usize {
                             .is_some_and(|t| now - t as f64 <= (KEEP_DAYS * 86400) as f64)
                     })
                     .collect();
-                if live.len() != rows.len() && write_atomic(&path, &live.concat()).is_err() {
+                if live.len() != rows.len() && replace_file(&path, &live.concat()).is_err() {
                     held += 1;
                 }
             }
@@ -1769,93 +1603,34 @@ pub(crate) fn prune(base: &Path, now: Option<f64>) -> usize {
     held
 }
 
-pub(crate) fn fetch_all(base: &Path) -> io::Result<(bool, String)> {
+fn tick_at(base: &Path) -> io::Result<(bool, String)> {
     let Some(cfg) = load_config(base) else {
-        return Ok((
-            false,
-            format!(
-                "no client in {}: client_id and client_secret\n",
-                base.join("blizzard.toml").display()
-            ),
-        ));
+        return Ok((true, String::new()));
     };
-    let dir = api_dir(base);
-    fs::create_dir_all(&dir)?;
-    let houses_map: BTreeMap<&str, u32> = cfg.houses()?.into_iter().map(|(h, f)| (f, h)).collect();
-    write_atomic(&dir.join("houses.json"), &serde_json::to_string(&houses_map).unwrap())?;
-    let mut out = String::new();
-    let mut failed = 0usize;
-    for (house, faction) in cfg.houses()? {
-        match fetch_house(base, &cfg, house) {
-            Ok(msg) => {
-                out.push_str(&format!("{faction} {msg}\n"));
-            }
-            Err(e) => {
-                out.push_str(&format!("{faction} {house}: {e}\n"));
-                failed += 1;
-            }
-        }
-    }
-    prune(base, None);
-    Ok((failed == 0, out))
+    let cutoff = now_secs() - FETCH_EVERY;
+    refresh(base, &cfg, |house| fetched(base, house).last().is_none_or(|last| last.0 <= cutoff))
 }
 
-pub(crate) fn tick_at(base: &Path) -> io::Result<(bool, String)> {
-    let Some(cfg) = load_config(base) else {
-        return Ok((true, String::new()));
-    };
+/// Both manual and scheduled fetches commit to the same snapshot history and publish it together.
+fn refresh(base: &Path, cfg: &BlizzardConfig, selected: impl Fn(u32) -> bool) -> io::Result<(bool, String)> {
     let dir = api_dir(base);
     fs::create_dir_all(&dir)?;
-    let lock = dir.join("tick.lock");
-    let created = fs::OpenOptions::new().write(true).create_new(true).open(&lock);
-    let _guard = match created {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            let age = fs::metadata(&lock)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|m| SystemTime::now().duration_since(m).ok())
-                .map(|d| d.as_secs_f64())
-                .unwrap_or(0.0);
-            if age < 1800.0 {
-                return Ok((true, String::new()));
-            }
-            let _ = fs::remove_file(&lock);
-            fs::OpenOptions::new().write(true).create_new(true).open(&lock)?
-        }
-        Err(e) => return Err(e),
-    };
-    struct Unlock(PathBuf);
-    impl Drop for Unlock {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
-        }
-    }
-    let _unlock = Unlock(lock);
-
-    let now = now_secs_f64();
-    let mut due = HashSet::new();
-    for (house, _) in cfg.houses()? {
-        let hist = fetched(base, house);
-        if hist.last().is_none_or(|last| now - last.0 as f64 >= (FETCH_EVERY - 30) as f64) {
-            due.insert(house);
-        }
-    }
-    if due.is_empty() {
+    let _lock = wow_companion_settings::lock_file_until(&dir.join("tick.lock"), Some(Instant::now()))?;
+    let houses = cfg.houses()?;
+    let mut due = houses.into_iter().filter(|&(house, _)| selected(house)).peekable();
+    if due.peek().is_none() {
         return Ok((true, String::new()));
     }
-    let houses_map: BTreeMap<&str, u32> = cfg.houses()?.into_iter().map(|(h, f)| (f, h)).collect();
-    let _ = write_atomic(&dir.join("houses.json"), &serde_json::to_string(&houses_map).unwrap());
+    let by_faction: BTreeMap<_, _> = houses.into_iter().map(|(h, f)| (f, h)).collect();
+    replace_file(dir.join("houses.json"), serde_json::to_vec(&by_faction)?)?;
     let mut out = String::new();
-    let mut failed = 0usize;
-    for (house, faction) in cfg.houses()? {
-        if due.contains(&house) {
-            match fetch_house(base, &cfg, house) {
-                Ok(said) => out.push_str(&format!("{faction} {said}\n")),
-                Err(e) => {
-                    out.push_str(&format!("{faction} {house}: {e}\n"));
-                    failed += 1;
-                }
+    let mut ok = true;
+    for (house, faction) in due {
+        match fetch_house(base, cfg, house) {
+            Ok(msg) => out.push_str(&format!("{faction} {msg}\n")),
+            Err(e) => {
+                out.push_str(&format!("{faction} {house}: {e}\n"));
+                ok = false;
             }
         }
     }
@@ -1865,10 +1640,13 @@ pub(crate) fn tick_at(base: &Path) -> io::Result<(bool, String)> {
             "prune: {held} expired files still open elsewhere, left for the next tick\n"
         ));
     }
-    if let Some((path, count)) = sales_lua(base, &cfg, None)? {
+    if let Some(addons) = crate::items::gamedata::addons_dir()
+        && addons.join("WowCompanion_Market").is_dir()
+    {
+        let (path, count) = publish_sales(base, cfg, &addons, now_secs(), &load_saved_market_history())?;
         out.push_str(&format!("tooltips: {count} items in {}\n", path.display()));
     }
-    Ok((failed == 0, out))
+    Ok((ok, out))
 }
 
 // --- Read-only reports: gone, status, last, test ------------------------------------------------
@@ -1881,7 +1659,7 @@ const LABELS: &[(Option<&str>, &str)] = &[
     (None, "late, no buyout, or recorded before the split"),
 ];
 
-pub(crate) fn gone_text(
+fn gone_text(
     base: &Path,
     wanted: &[String],
     house: Option<&str>,
@@ -2006,7 +1784,7 @@ pub(crate) fn gone_text(
     Ok(out)
 }
 
-pub(crate) fn status_text(base: &Path) -> io::Result<String> {
+fn status_text(base: &Path) -> io::Result<String> {
     let Some(cfg) = load_config(base) else {
         return Ok("client: none (the setup window's Auction data)\n".into());
     };
@@ -2046,7 +1824,7 @@ pub(crate) fn status_text(base: &Path) -> io::Result<String> {
     Ok(out)
 }
 
-pub(crate) fn last_text(base: &Path, now: Option<f64>) -> String {
+fn last_text(base: &Path, now: Option<f64>) -> String {
     let Some(cfg) = load_config(base) else {
         return "no client set (the setup window's Auction data)".into();
     };
@@ -2078,7 +1856,7 @@ fn comma_int(n: u64) -> String {
     out
 }
 
-pub(crate) fn test_connection(base: &Path) -> io::Result<(bool, String)> {
+fn test_connection(base: &Path) -> io::Result<(bool, String)> {
     let Some(cfg) = load_config(base) else {
         return Ok((
             false,
@@ -2159,7 +1937,7 @@ pub fn last() -> String {
 
 // --- CLI dispatch (`wow-companion auctions ...`) ------------------------------------------------
 
-pub(crate) fn run_gone_args(base: &Path, args: &[String]) -> io::Result<String> {
+fn run_gone_args(base: &Path, args: &[String]) -> io::Result<String> {
     let mut wanted = Vec::new();
     let mut house: Option<String> = None;
     let mut hours: f64 = 24.0;
@@ -2188,27 +1966,20 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
     let base = crate::items::gamedata::home_dir()?;
     let now_override = market::as_of_env();
     match args.first().map(String::as_str) {
-        Some("fetch") => {
-            let (ok, text) = fetch_all(&base)?;
+        Some(action @ ("fetch" | "tick" | "test")) => {
+            let (ok, text) = match action {
+                "fetch" => {
+                    let cfg = load_config(&base).ok_or_else(|| {
+                        io::Error::other(format!("no client in {}", base.join("blizzard.toml").display()))
+                    })?;
+                    refresh(&base, &cfg, |_| true)?
+                }
+                "tick" => tick_at(&base)?,
+                _ => test_connection(&base)?,
+            };
             print!("{text}");
             if !ok {
-                return Err(io::Error::other("auction fetch failed"));
-            }
-            Ok(())
-        }
-        Some("test") => {
-            let (ok, text) = test_connection(&base)?;
-            print!("{text}");
-            if !ok {
-                return Err(io::Error::other("auction test failed"));
-            }
-            Ok(())
-        }
-        Some("tick") => {
-            let (ok, text) = tick_at(&base)?;
-            print!("{text}");
-            if !ok {
-                return Err(io::Error::other("auction tick failed"));
+                return Err(io::Error::other(format!("auction {action} failed")));
             }
             Ok(())
         }
@@ -2253,10 +2024,10 @@ mod tests {
             row(9, 100, "", 2, 550, "LONG"),
         ];
         let comm = BTreeSet::from([100u32]);
-        let deps = derive(&a, &b, Some(3600), &comm);
+        let deps = derive(&a, &b, Some(3600));
         assert_eq!(deps.len(), 6);
         assert_eq!(deps[0].kind, "filled");
-        assert_eq!(deps[0].row.units, 4);
+        assert_eq!(deps[0].units, 4);
         assert_eq!(side(&deps[0]), Some("filled"));
         assert_eq!(deps[1].kind, "early");
         assert_eq!(side(&deps[1]), Some("cheap"));
@@ -2265,7 +2036,24 @@ mod tests {
         assert_eq!(side(&deps[3]), None);
         assert!(deps[4].relisted);
         assert_eq!(side(&deps[5]), Some("alone"));
-        assert_eq!(deps[5].commodity, Some(false));
+        let tmp = std::env::temp_dir().join(format!("wc-relisted-{}", std::process::id()));
+        let now = 1_800_000_000;
+        keep_snap(&tmp, 114, now - 3000, now - 3600, &a).unwrap();
+        keep_snap(&tmp, 114, now, now - 300, &b).unwrap();
+        record_left(&tmp, 114, now - 3000, now, Some(3600), &deps, &comm).unwrap();
+        let mut by_item = BTreeMap::new();
+        for_each_departure(&tmp, 114, now - 3000, None, |d| {
+            by_item.insert(d.item, d.commodity);
+        });
+        assert_eq!(by_item, BTreeMap::from([(100, Some(true)), (200, Some(false))]));
+        hist_record(&tmp, 114, now, &a, &b, Some(3600), &deps).unwrap();
+        let path = hist_path(&tmp, 114, now);
+        let live = fs::read_to_string(&path).unwrap();
+        assert_eq!(live.lines().next().unwrap().split('\t').nth(2), Some("500:5 700:5"));
+        fs::remove_file(&path).unwrap();
+        hist_backfill(&tmp, 114).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), live);
+        fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
@@ -2274,7 +2062,8 @@ mod tests {
         let r2 = vec![row(1, 10, "", 1, 100, "LONG"), row(2, 10, "", 1, 100, "LONG")];
         let c = BTreeSet::from([10u32]);
         assert_eq!(digest(&r1, &c), digest(&r2, &c));
-        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        let wire = br#"[[[1,10,"",1,100,"LONG"],[2,10,"",1,100,"LONG"]],[10]]"#;
+        assert_eq!(digest(&r1, &c), format!("{:x}", Sha256::digest(wire)));
     }
 
     #[test]
@@ -2294,9 +2083,9 @@ mod tests {
         let b = vec![row(1, 7, "", 3, 100, "VERY_LONG"), row(5, 8, "", 1, 400, "VERY_LONG")];
         let now = 1_800_000_000i64;
         let comm = BTreeSet::from([7u32, 9u32]);
-        record_left(&tmp, 114, now - 3600, now - 60, Some(3600), &derive(&a, &b, Some(3600), &comm)).unwrap();
+        record_left(&tmp, 114, now - 3600, now - 60, Some(3600), &derive(&a, &b, Some(3600)), &comm).unwrap();
         // Long span (>= 7200s): excluded from demand pair coverage, fills still count for clearing.
-        record_left(&tmp, 114, now - 20000, now - 10000, Some(9000), &derive(&a, &b, Some(9000), &comm)).unwrap();
+        record_left(&tmp, 114, now - 20000, now - 10000, Some(9000), &derive(&a, &b, Some(9000)), &comm).unwrap();
         // Pre-split 11-column line (no cheapest column): ignored by side()
         let day_path = api_dir(&tmp).join("left").join("114").join(format!("{}.tsv", local_ymd(now - 60)));
         let mut f = fs::OpenOptions::new().append(true).open(&day_path).unwrap();
@@ -2333,17 +2122,15 @@ mod tests {
         let bands = ["SHORT", "MEDIUM", "LONG", "VERY_LONG"];
         let lags = [None, Some(0), Some(60), Some(900), Some(1800), Some(7000), Some(50000)];
         let gaps = [60, 1799, 1800, 3600, 6300, 7200, 9000, 42300, 43200, 90000];
-        let comm = BTreeSet::from([1u32]);
         for &lag in &lags {
             for &gap in &gaps {
                 for &band in &bands {
-                    let shifted = match lag {
-                        Some(l) => (least_band(band) - l).max(0),
-                        None => 0,
-                    };
+                    let first = 100_000;
+                    let before = lag.map_or(0, |l| first - l);
+                    let shifted = market::snapshot_bands(first, before)[usize::from(band_num(band) - 1)].1;
                     let scans_rule = shifted > gap;
                     let span = lag.map(|l| gap + l);
-                    let derive_rule = derive(&[row(1, 1, "", 1, 1, band)], &[], span, &comm)[0].kind == "early";
+                    let derive_rule = derive(&[row(1, 1, "", 1, 1, band)], &[], span)[0].kind == "early";
                     assert_eq!(scans_rule, derive_rule, "lag={lag:?} gap={gap} band={band}");
                 }
             }
@@ -2435,7 +2222,26 @@ mod tests {
     }
 
     #[test]
-    fn api_lua_writes_reads_and_history_counts() {
+    fn manual_and_scheduled_fetches_share_the_archive_lock() {
+        let tmp = std::env::temp_dir().join(format!("wc-auctions-lock-{}", std::process::id()));
+        let dir = api_dir(&tmp);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(tmp.join("blizzard.toml"), "client_id = \"id\"\nclient_secret = \"sec\"\nregion = \"us\"\nruleset = \"2\"\n").unwrap();
+        let cfg = load_config(&tmp).unwrap();
+        let lock = wow_companion_settings::lock_file(&dir.join("tick.lock")).unwrap();
+        assert_eq!(refresh(&tmp, &cfg, |_| true).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(tick_at(&tmp).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        drop(lock);
+        for (house, _) in cfg.houses().unwrap() {
+            fs::write(dir.join(format!("fetches-{house}.log")), format!("{}\thash\t1\n", now_secs())).unwrap();
+        }
+        assert_eq!(tick_at(&tmp).unwrap(), (true, String::new()));
+        assert!(!dir.join("houses.json").exists());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn sales_publishes_demand_scans_history_and_catalogue_together() {
         let tmp = std::env::temp_dir().join(format!("wc-auctions-api-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
@@ -2458,11 +2264,29 @@ mod tests {
             keep_snap(&tmp, 114, first, before, &rows).unwrap();
         }
         let now = t0 + 4 * 3600 + 600;
-        let (lua, payloads) = api_lua_with_payload(&tmp, &cfg, now, &HashMap::new()).unwrap();
-        assert_eq!(payloads.len(), 1);
-        assert_eq!(payloads[0].faction, "Horde");
-        assert!(lua.contains("WowCompanionMarketAPI = { at = "));
-        assert_eq!(lua.matches("] = 2").count(), 4);
+        let addons = tmp.join("AddOns");
+        for file in ["WowCompanion_Market/Stats.lua", "WowCompanion_Market/Market.lua", "WowCompanion_Counter/AuctionBuy.lua"] {
+            fs::create_dir_all(addons.join(file).parent().unwrap()).unwrap();
+            fs::write(addons.join(file), "").unwrap();
+        }
+        install(&addons).unwrap();
+        let (path, _) = publish_sales(&tmp, &cfg, &addons, now, &HashMap::new()).unwrap();
+        let published = fs::read_to_string(&path).unwrap();
+        let lua = mlua::Lua::new();
+        lua.load(&published).exec().unwrap();
+        lua.globals().set("now", now).unwrap();
+        lua.load(r#"
+            assert(WowCompanionMarketDemand.at == now and WowCompanionMarketAPI.at == now)
+            local houses = WowCompanionMarketAPI.houses
+            local h = houses.Horde
+            assert(h and not houses.Alliance and not houses.Neutral)
+            assert(h.scan.taken == now - 600 and h.scan.bands[2] == 6300)
+            assert(#h.history.times == 4 and #h.catalogue.blocks == 1)
+            for _,t in ipairs(h.history.times) do assert(h.reads[t] == 2) end
+        "#).exec().unwrap();
+        fs::write(&snaps(&tmp, 114).last().unwrap().1, b"invalid").unwrap();
+        assert!(publish_sales(&tmp, &cfg, &addons, now + 1, &HashMap::new()).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), published);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

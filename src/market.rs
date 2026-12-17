@@ -6,6 +6,7 @@
 //! src/crafts.rs, with the money and house words they share.
 
 use crate::savedvars::{self, Lua};
+use base64::prelude::*;
 use flate2::read::{GzDecoder, ZlibDecoder};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -497,6 +498,14 @@ fn scans(text: &str) -> Option<Vec<(String, &str)>> {
 /// Blizzard's time-left bands: their number in a scan's rows and the least time each promises.
 const BANDS: [(&str, u8, i64); 4] = [("SHORT", 1, 0), ("MEDIUM", 2, 1800), ("LONG", 3, 7200), ("VERY_LONG", 4, 43200)];
 
+/// Time remaining at first sight, allowing for the snapshot's entire possible age.
+pub(crate) fn snapshot_bands(first: i64, before: i64) -> [(i64, i64); 4] {
+    BANDS.map(|(_, n, least)| {
+        let remaining = if before > 0 { (least - (first - before)).max(0) } else { 0 };
+        (i64::from(n) - 1, remaining)
+    })
+}
+
 pub(crate) fn band_num(band: &str) -> u8 {
     BANDS.iter().find(|(name, _, _)| *name == band).map_or(0, |(_, n, _)| *n)
 }
@@ -752,11 +761,7 @@ pub(crate) fn research_scans(base: &Path, since: i64, until: Option<i64>) -> io:
                 continue;
             }
             let before = load_snap_before(&path)?;
-            // what a band promised, less the time the auction may already have been listed
-            let bands = BANDS
-                .iter()
-                .map(|&(_, n, least)| (n as i64 - 1, if before > 0 { (least - (first - before)).max(0) } else { 0 }))
-                .collect();
+            let bands = snapshot_bands(first, before).into();
             let id = format!("api:{house}@{first}");
             found.insert(
                 id.clone(),
@@ -888,56 +893,8 @@ pub(crate) fn newest(base: &Path, house: &str, as_of: Option<u64>) -> io::Result
     Ok(scan)
 }
 
-fn decode_base64(input: &str) -> io::Result<Vec<u8>> {
-    let val = |b: u8| -> Option<u8> {
-        match b {
-            b'A'..=b'Z' => Some(b - b'A'),
-            b'a'..=b'z' => Some(b - b'a' + 26),
-            b'0'..=b'9' => Some(b - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    };
-    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if bytes.len() % 4 != 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid base64 length"));
-    }
-    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
-    for chunk in bytes.chunks_exact(4) {
-        let a = val(chunk[0]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad base64 char"))?;
-        let b = val(chunk[1]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad base64 char"))?;
-        out.push((a << 2) | (b >> 4));
-        if chunk[2] != b'=' {
-            let c = val(chunk[2]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad base64 char"))?;
-            out.push((b << 4) | (c >> 2));
-            if chunk[3] != b'=' {
-                let d = val(chunk[3]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad base64 char"))?;
-                out.push((c << 6) | d);
-            }
-        }
-    }
-    Ok(out)
-}
-
-pub(crate) fn encode_base64(raw: &[u8]) -> String {
-    const ALPH: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(raw.len().div_ceil(3) * 4);
-    for c in raw.chunks(3) {
-        let b0 = c[0] as u32;
-        let b1 = if c.len() > 1 { c[1] as u32 } else { 0 };
-        let b2 = if c.len() > 2 { c[2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(ALPH[((n >> 18) & 63) as usize] as char);
-        out.push(ALPH[((n >> 12) & 63) as usize] as char);
-        out.push(if c.len() > 1 { ALPH[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if c.len() > 2 { ALPH[(n & 63) as usize] as char } else { '=' });
-    }
-    out
-}
-
 pub(crate) fn decode_market_page(encoded: &str) -> io::Result<String> {
-    let compressed = decode_base64(encoded)?;
+    let compressed = BASE64_STANDARD.decode(encoded).map_err(|e| invalid(format!("invalid market page: {e}")))?;
     let mut decoder = ZlibDecoder::new(&compressed[..]);
     let mut out = String::new();
     decoder.read_to_string(&mut out)?;
@@ -974,20 +931,8 @@ mod tests {
     fn encode_b64_zlib(s: &str) -> String {
         let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
         z.write_all(s.as_bytes()).unwrap();
-        let raw = z.finish().unwrap();
-        const ALPH: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::new();
-        for c in raw.chunks(3) {
-            let b0 = c[0] as u32;
-            let b1 = if c.len() > 1 { c[1] as u32 } else { 0 };
-            let b2 = if c.len() > 2 { c[2] as u32 } else { 0 };
-            let n = (b0 << 16) | (b1 << 8) | b2;
-            out.push(ALPH[((n >> 18) & 63) as usize] as char);
-            out.push(ALPH[((n >> 12) & 63) as usize] as char);
-            out.push(if c.len() > 1 { ALPH[((n >> 6) & 63) as usize] as char } else { '=' });
-            out.push(if c.len() > 2 { ALPH[(n & 63) as usize] as char } else { '=' });
-        }
-        out
+        use base64::prelude::*;
+        BASE64_STANDARD.encode(z.finish().unwrap())
     }
 
     #[test]
@@ -1169,16 +1114,10 @@ mod tests {
         let t0 = 1_796_000_000i64;
         let rows_str = "100\t10,1000,4;13,1300,3\n200\t1,800,3;1,900,4,1:2";
         let keys_str = "100,200";
-        let enc = |s: &str| {
-            use flate2::{Compression, write::ZlibEncoder};
-            let mut e = ZlibEncoder::new(Vec::new(), Compression::default());
-            e.write_all(s.as_bytes()).unwrap();
-            super::encode_base64(&e.finish().unwrap())
-        };
         let lua = format!(
             "WowCompanionMarketDB = {{\n[\"scans\"] = {{\n{{\n[\"id\"] = \"Horde@{t0}\",\n[\"house\"] = \"Horde\",\n[\"n\"] = 4,\n[\"versions\"] = 1,\n[\"bands\"] = {{ 1800, 7200, 43200, [0] = 0 }},\n[\"items\"] = {{ [\"pages\"] = {{ \"{}\" }}, [\"directory\"] = {{ \"{}\" }} }},\n[\"taken\"] = {t0},\n}},\n}},\n}}\n",
-            enc(rows_str),
-            enc(keys_str),
+            encode_b64_zlib(rows_str),
+            encode_b64_zlib(keys_str),
         );
         fs::write(tmp.join("market").join(format!("{t0}.lua")), lua).unwrap();
         let scans = super::research_scans(&tmp, 0, None).unwrap();
