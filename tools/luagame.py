@@ -29,6 +29,7 @@ from pathlib import Path
 
 import game  # noqa: E402 (Blizzard's UI source, found from a worktree too; and the tools' packages)
 from lupa import lua51
+import work_budget
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -333,7 +334,7 @@ end })
 def runtime(**kw):
     kw.setdefault("unpack_returned_tuples", True)
     kw.setdefault("encoding", "lua_bytes")
-    lua = lua51.LuaRuntime(**kw)
+    lua = work_budget.runtime(lua51, **kw)
     lua.execute(CLIENT)
     lua.execute(KEPT)
     g = lua.globals()

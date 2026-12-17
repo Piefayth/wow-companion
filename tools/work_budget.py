@@ -36,6 +36,28 @@ def _clock_module():
     return str(crate / "target" / "release" / "examples" / name)
 
 
+@cache
+def _heap():
+    import ctypes
+    lib = ctypes.CDLL(_clock_module())
+    lib.wc_heap_begin.argtypes = [ctypes.c_wchar_p]
+    return lib
+
+
+def runtime(lupa: Any, **kw) -> Any:
+    """A Lupa VM made in its own heap (work_clock.rs), so what it does never depends on
+    where the process put it."""
+    heap = _heap()
+    if heap.wc_heap_begin(lupa.__file__):
+        raise RuntimeError(f"work_clock could not begin a heap for {lupa.__file__}")
+    try:
+        lua = lupa.LuaRuntime(**kw)
+        lua.execute("assert(package.loadlib(..., 'adopt'))()", _clock_module())
+    finally:
+        heap.wc_heap_end()
+    return lua
+
+
 def install_clock(lua: Any, poll=None, interval=0) -> None:
     lua.execute("""
         local module, per_ms, poll, interval = ...

@@ -1014,7 +1014,7 @@ def reload(args, addons, who, account=None, chardir=None):
             api[m.group(1)] = True
         known.add(m.group(2) or m.group(1))
     known |= luagame.known()
-    lapi = lua.table_from({k: (True if v is True else lua.table_from({f: True for f in v})) for k, v in api.items()})
+    lapi = lua.table_from({k: (True if v is True else lua.table_from({f: True for f in sorted(v)})) for k, v in api.items()})
     g.PLAYER, g.REALM = player, realm
     g.MAP, g.PX, g.PY = 1454, 0.793, 0.310
     g.UIMAPS = client_maps(lua) if account else lua.table()
@@ -1025,7 +1025,7 @@ def reload(args, addons, who, account=None, chardir=None):
     g.WATCHDOG, g.HEAPLIMIT = WATCHDOG, HEAP_LIMIT_MB * 1024
     g.FAULTS = page_faults()
     g.HUNG, g.FIRSTERR, g.GREW, g.WORK, g.BGMS = (lua.table() for _ in range(5))
-    lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in known}),
+    lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in sorted(known)}),
                                                             lua.table_from(blizzard_globals()))
     install_driver(lua)
     lua.execute(luagame.ENCODING)

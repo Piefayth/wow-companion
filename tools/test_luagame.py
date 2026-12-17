@@ -1,4 +1,5 @@
-"""UI runtime isolation and the opt-in VM instruction clock."""
+"""UI runtime isolation, the opt-in VM instruction clock, and a measured VM that behaves the same
+wherever its process put it."""
 import os
 import subprocess
 import sys
@@ -32,6 +33,47 @@ def exact_clock():
     other = luagame.runtime()
     work_budget.install_clock(other)
     assert other.eval("math.random()") == first
+
+
+# Reference keys and their tostring names: Lua 5.1 hashes both from the object's address, so the
+# order pairs visits them, and the work a loop that stops early does, follow the VM's heap.
+PLACED = """
+    local keys, byRef, byName = {}, {}, {}
+    for i = 1, 400 do keys[i] = {} end
+    for i = 1, 400 do byRef[keys[i]] = i; byName[tostring(keys[i])] = i end
+    local function until200(set)
+        local n = 0
+        for _, v in pairs(set) do n = n + 1 if v == 200 then return n end end
+    end
+    local t = WORK_INSTRUCTIONS()
+    local a, b = until200(byRef), until200(byName)
+    return a .. " " .. b .. " " .. (WORK_INSTRUCTIONS() - t) .. " " .. tostring(keys[1])
+"""
+
+
+def placed(padding):
+    """The probe in a fresh VM after padding bytes of unrelated heap."""
+    clutter = [bytearray(padding)]
+    lua = luagame.runtime()
+    work_budget.install_clock(lua)
+    del clutter
+    return lua.execute(PLACED)
+
+
+def anywhere():
+    """The same VM work in processes whose heaps, string hashes and paths differ gives the same
+    answers and instruction counts, as does a second VM in one process."""
+    import guard
+    answers = set()
+    for seed, padding, cwd in (("1", 17, work_budget.ROOT), ("2", 1 << 20, work_budget.CACHE)):
+        cwd.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        out = subprocess.run([*guard.child(), __file__, "--placed", str(padding)], cwd=cwd, env=env,
+                             check=True, capture_output=True, text=True).stdout
+        answers.add(out.strip())
+    answers.add(placed(3))
+    answers.add(placed(5 << 20))
+    assert len(answers) == 1, answers
 
 
 def working_files():
@@ -124,6 +166,7 @@ def base_cache():
 
 def main():
     exact_clock()
+    anywhere()
     from lupa import lua51
     runtime = set(work_budget.lupa_inputs())
     assert {Path(lua51.__file__), Path(tempfile.__file__)} <= runtime
@@ -269,4 +312,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--placed"]:
+        print(placed(int(sys.argv[2])))
+    else:
+        main()
