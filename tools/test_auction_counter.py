@@ -190,7 +190,7 @@ tool:Draw()
 pad.move(0, 1) -- down to Sell
 out.selling_prompt = prompt("PAD1")
 pad.crossDown()
-assert(not LOOKING and not PRESS_KIND(), "opening Sell sent a query or offered a stale post in the press")
+out.sell_open_quiet = not LOOKING and not PRESS_KIND()
 local function settleSell()
 	for _ = 1, 3 do
 		RUN_TIMERS(0)
@@ -227,7 +227,7 @@ do
 	local old, said = tool.Lines
 	tool.Lines = function(self, lines) said = lines; return old(self, lines) end
 	tool.chosen = "sell:2318"; tool:Draw()
-	assert(not LOOKING and not PRESS_KIND(), "moving the selection sent a query or offered a stale post in the press")
+	out.sell_move_quiet = not LOOKING and not PRESS_KIND()
 	RUN_TIMERS(0)
 	assert(LOOKING == 2318)
 	tool.chosen = "sell:4234"; tool:Draw()
@@ -3647,6 +3647,8 @@ def main():
     want("Buy's headings on screen", o["front_labels_shown"], "THE HOUSE")
     want("the cursor held on the page's one stop", o["held"], True)
     want("cross on Sell names it", o["selling_prompt"], "Sell")
+    want("opening Sell sends no query and offers no stale post in the press", o["sell_open_quiet"], True)
+    want("moving the selection sends no query and offers no stale post in the press", o["sell_move_quiet"], True)
     want("the trail in Sell", o["trail"], "Counter  >  Sell")
     want("circle in Sell names the Counter", o["back"], "Counter")
     want("Sell's rows", o["sell_rows"], "sell:4234,sell:2318,sell:3820,sell:9")
