@@ -27,7 +27,7 @@ if __name__ == "__main__":
         assert(at)
         s.a,s.p,s.dataset=at.a,at.p,at.dataset
         local path=run(s,p)
-        assert(path=="walk/lift/walk/passage/walk",path)
+        assert(path=="walk/lift/walk",path)
     end
     -- Dec 13 plan traces (rounded world coordinates). A direct NPC guide
     -- has no service filter, but must use the same measured flight contact.
@@ -39,26 +39,30 @@ if __name__ == "__main__":
             assert(path==expected,path)
         end
     end
-    check({c=1,x=-1556.6,y=145.3,z=-7.9},"walk/lift/walk/passage/walk")
-    check({c=1,x=-1276.9,y=99.3,z=128.7},"walk/passage/walk")
-    check({c=1,x=-1253.3,y=111,z=128.8},"walk/passage/walk")
+    -- (the inner spiral is walked on the maps baked 2026-12-16, where the bake splits a watershed region over itself:
+    -- its surveyed passage is no longer the way)
+    check({c=1,x=-1556.6,y=145.3,z=-7.9},"walk/lift/walk")
+    check({c=1,x=-1276.9,y=99.3,z=128.7},"walk")
+    check({c=1,x=-1253.3,y=111,z=128.8},"walk")
     for _,id in ipairs({4171,47296}) do
         local path=run(T.Data.transfers[id].stops[1],p)
-        assert(path=="walk/passage/walk",path)
+        assert(path=="walk",path)
     end
     local s=T.Data.transfers[4171].stops[1]
-    for _,b in ipairs({{8357,46.9,59},{8356,46.85416666569341,58.32187500493464},{2996,47.4,58.3}}) do
+    for _,b in ipairs({{8357,46.9,59,"lower or upper"},{8356,46.85416666569341,58.32187500493464,"lowest or middle or highest"},
+        {2996,47.4,58.3,"lower or upper"}}) do
         local g=goal(b[1],1456,b[2],b[3],"bank")
         local j=T.Plan(s,g,nil,{run=14,swim=4.72},{},"Horde")
         while not j.Step(function() return true end) do end
         do
-            -- Both bank decks are reachable: over every banker's visits the floor at 128.25 and, on the maps baked
-            -- 2026-12-16, a surface at 139.3 to 143.7 of the same component, walked to from the lift without a drop
-            -- (29 s; the one at 148 over 8356's and 2996's is a component no walk reaches, never a deck). Neither the
-            -- centre nor a visit (no height) identifies one: the walk to both decks is shared up to where they part,
-            -- which names the decks and is never an arrival.
+            -- The bank's decks are reachable: over every banker's visits the floor at 128.25 and, on the maps baked
+            -- 2026-12-16, of the same component walked to from the lift without a drop, the surface at 139.3 to 141
+            -- and, for 8356, the one at 143.5 to 143.7 at other visits, a storey of its own (its region
+            -- shares heightfield columns with the 140's: Recast's stacking); the one at 148 over 8356's and 2996's is a
+            -- component no walk reaches, never a deck. Neither the centre nor a visit (no height) identifies one: the
+            -- walk to the decks is shared up to where they part, which names the decks and is never an arrival.
             local split=assert(j.legs,j.reason)[#j.legs]
-            local words=T.UNKNOWN_FLOOR..": lower or upper"
+            local words=T.UNKNOWN_FLOOR..": "..b[4]
             assert(#j.legs==2 and j.legs[1].kind=="walk" and split.kind=="split" and split.name==words,split.name)
             local e=j.legs[1].walk.endpoint
             assert(split.to.x==e.x and split.to.y==e.y and not T.Arrived(j.legs,e))
@@ -83,4 +87,4 @@ if __name__ == "__main__":
     assert(not T.InPassage(nil,b.x+2,b.y,link,b.z,.1,true))
     assert(not T.InPassage(nil,(a.x+b.x)/2,(a.y+b.y)/2,link))
     """)
-    print("Tal and both upper landings passed. The bank's three bankers each over two reachable floors, steered to where its decks part.")
+    print("Tal and both upper landings passed. The bank's three bankers over their reachable decks, steered to where they part.")

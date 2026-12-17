@@ -262,7 +262,11 @@ def test_m3_n84_parity_and_orgrimmar_hull():
                 assert(entry[4] == comp, ("place %s parity mismatch: packed=%s runtime=%s"):format(pid, tostring(entry[4]), tostring(comp)))
             end
         end
-        assert(T.Maps[0].places["n84"][4] == 348, "n84 must resolve to EK main comp 348")
+        -- (the Eastern Kingdoms' main component: the one most of its places stand on)
+        local count, main = {}, nil
+        for _, entry in pairs(T.Maps[0].places) do count[entry[4]] = (count[entry[4]] or 0) + 1 end
+        for comp, n in pairs(count) do if not main or n > count[main] then main = comp end end
+        assert(T.Maps[0].places["n84"][4] == main, "n84 must resolve to the Eastern Kingdoms' main component")
 
         -- 2. Orgrimmar Valley of Strength warped 6-gon over Cleft of Shadow: each measured point stands exactly on the
         -- plaza, a floor within a climb of its height (the Cleft lies under it), one component; heights off every floor
@@ -822,7 +826,7 @@ def test_m9_stability_transports_lifts_ghost_and_reload():
         local swBalc, swWhy = T.Locate(0, -8859.15, 533.33, 106.66, nil, 0.1)
         assert(swBalc, "M9 Stormwind balcony blocked by rejectedGround: " .. tostring(swWhy))
 
-        -- 3. Ironforge Great Forge off-mesh wasComp continuity (p6113 stays comp 348, does not jump to p6114)
+        -- 3. Ironforge Great Forge off-mesh wasComp continuity (stays on its component)
         while not T.Load(0, -4827.40, -1156.06, hold) do end
         local ifPrev = T.Locate(0, -4827.19, -1156.18, 502.25)
         assert(ifPrev, "IF prev setup")

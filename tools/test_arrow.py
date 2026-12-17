@@ -571,44 +571,15 @@ def floors():
         callback(6,.01)
         assert(not WC.Arrow.Display().z and not WC.Aim.Arrived("test",3331))
         WC.Aim.Release()
-        local function cross(src,dst,goal,fresh)
-            Player.speed=7
-            local z=src.z
-            Harvest.Height=function(done) done(z,.01) return true end
-            local function step(f)
-                Player.north,Player.west=src.x+(dst.x-src.x)*f,src.y+(dst.y-src.y)*f
-                local u=src.z<=dst.z and f or 1-f
-                z=math.min(src.z,dst.z)+math.abs(dst.z-src.z)*math.max(0,(u-.44)/.56)
-                if fresh then Harvest.HeightSample={c=1,x=Player.north,y=Player.west,z=z,ze=.01} end
-                frame()
-            end
-            step(0)
-            WC.Aim.Set("test",3332,{{map=1454,x=45.4,y=55.6,surfaces={goal}}},"Road")
-            -- Two frames per step at running speed; a fresh reading on
-            -- every step must not discard a still-valid crossing.
-            -- A cold tile must finish before the planner can start.
-            step(0)
-            for i=0,36 do
-                step(i/44)
-                local c,n,w=WC.Arrow.At()
-                assert(c==1 and n==dst.x and w==dst.y,table.concat({i,tostring(n),tostring(w),(select(2,WC.Arrow.Display()))}," "))
-            end
-            for i=37,44 do step(i/44) end
-            Player.speed=0
-            frame()
-            local reached=WC.Arrow.Display()
-            assert(reached.way and not reached.way.passage and reached.way.legs.surface==goal)
-            WC.Aim.Release()
-        end
-        -- (Orgrimmar's arch is walked on the maps baked 2026-12-16: the trainer past it is reached by a walk,
-        -- crates/wc-nav/tests/service_approach.rs; Thunder Bluff's doorway to the inner spiral still needs its passage)
+        -- (Orgrimmar's arch and, since the bake splits a watershed region over itself, Thunder Bluff's inner spiral are
+        -- walked on the maps baked 2026-12-16: from the spiral's foot the way to its flight master is a walk, its
+        -- surveyed passage unused; the passages still crossed are narrow_passage_handoff's)
         local spiral
         for _,link in ipairs(T.Data.passages) do if link.stops[1].x==-1196.25 then spiral=link end end
-        for _,fresh in ipairs({true,false}) do
-            local low,high=unpack(spiral.stops)
-            cross(low,high,T.Data.nodes[22],fresh)
-            cross(high,low,low,fresh)
-        end
+        local foot=spiral.stops[1]
+        local j=T.Plan({c=foot.c,x=foot.x,y=foot.y,z=foot.z},{c=1,x=T.Data.nodes[22].x,y=T.Data.nodes[22].y,z=T.Data.nodes[22].z},nil,{run=7,swim=4.72},{},"Horde")
+        while not j.Step(function() return true end) do end
+        assert(j.legs and #j.legs==1 and j.legs[1].kind=="walk",tostring(j.reason or j.legs and #j.legs))
         local old = T.Maps[1]
         local replacement = {}
         for k,v in pairs(old) do if k ~= "dataset" then replacement[k] = v end end
@@ -2313,7 +2284,7 @@ def stationary():
         local T=WC.Travel
         local j=T.Plan({c=1,x=300,y=-4700},T.Data.nodes[80],nil,{run=7,swim=4.72},{},"Horde")
         while not j.Step(function() return true end) do end
-        assert(j.legs.drops==0 and math.abs(j.legs.seconds-245.6356)<.001)
+        assert(j.legs.drops==0 and math.abs(j.legs.seconds-246.4125)<.001)
     """)
     print("ok   Cold/warm, busy/measured, cast-only starts, cross-continent landing and drop-free node 80")
 

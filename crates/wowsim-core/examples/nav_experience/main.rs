@@ -50,8 +50,11 @@ fn game(input: &Value) -> Result<Lua> {
             l.create_string(bytes)
         })?,
     )?;
-    l.load(input["strict"].as_str().unwrap())
-        .call::<()>((l.create_table()?, l.to_value(&input["widget"])?))?;
+    // (luagame's STRICT takes a predicate for each name set: none known, the bare widgets' methods)
+    let has: (mlua::Function, mlua::Function) = l
+        .load("local k, w = ... return function(n) return k[n] == true end, function(n) return w[n] == true end")
+        .call((l.create_table()?, l.to_value(&input["widget"])?))?;
+    l.load(input["strict"].as_str().unwrap()).call::<()>(has)?;
     l.load(input["harness"].as_str().unwrap()).exec()?;
     for name in [
         "Travel/TravelData",
