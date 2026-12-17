@@ -24,9 +24,10 @@ def main():
         lua.execute(Path(path).read_text(encoding="utf-8"))
     load(combat.LINK, "Pad")
     load(combat.AGENT, "Agent")
-    lua.execute("CHECK_PARENTED = true")
     assert lua.execute(combat.COLD_LOCKDOWN_STARTUP_ASSERT) == "ok"
     lua.execute(TEST)
+    refused = lua.eval("table.concat(SIM_REFUSED, '\\n')")
+    assert not refused, refused
     print("Dynamic conversation rail, settings, controller management and voice targeting passed")
 
 

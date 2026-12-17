@@ -316,7 +316,7 @@ class TestMarketSearch(unittest.TestCase):
             assert(runs[#runs].outcome=="ran", runs[#runs].outcome)
         """)
         sim.tick()
-        sim.security.start_draw_tracking()
+        sim.start_draw_tracking()
         sim.lua.execute("""
             WC.Link.Run({kind="panel",slot="",rev=1,page=1,title="Market Search Trial",
                 sections={{id="trial",kind="widget",name="market_search_trial"}}})
@@ -327,7 +327,7 @@ class TestMarketSearch(unittest.TestCase):
             TRIGGER(state.btn,"OnClick")
             TRIGGER(state.btn,"OnClick")
         """)
-        self.assertEqual(sim.security.stop_draw_tracking(), [])
+        self.assertEqual(sim.stop_draw_tracking(), [])
         self.assertEqual(self.pending(), [])
         sim.tick()
         self.assertEqual(self.pending(), [2589])
@@ -389,7 +389,7 @@ class TestMarketSearch(unittest.TestCase):
 
 class TestM3SecurityAndTaint(unittest.TestCase):
     def test_combat_lockdown_traps_and_state_driver(self) -> None:
-        sim = WoWSim(addons=["WowCompanion"], enable_security=True)
+        sim = WoWSim(addons=["WowCompanion"])
         sim.boot(initial_frames=1)
         sim.lua.execute(r"""
             secBtn = CreateFrame("Button", "M3SecBtn", UIParent, "SecureActionButtonTemplate")
@@ -398,15 +398,19 @@ class TestM3SecurityAndTaint(unittest.TestCase):
             secBtn:SetAttribute("macrotext", "/wave")
             drvFrame = CreateFrame("Frame", "M3DrvFrame", UIParent)
             RegisterStateDriver(drvFrame, "visibility", "[combat] hide; show")
+            BLOCKED = {}
+            local listen = CreateFrame("Frame")
+            listen:RegisterEvent("ADDON_ACTION_BLOCKED")
+            listen:SetScript("OnEvent", function(_, _, addon, what) BLOCKED[#BLOCKED + 1] = what end)
         """)
         self.assertTrue(sim.lua.eval("drvFrame:IsShown()"))
 
-        # Enter combat: state driver hides drvFrame legally under SECURE_EXEC
+        # Enter combat: the state driver hides drvFrame as Blizzard's secure code
         sim.enter_combat()
         self.assertFalse(sim.lua.eval("drvFrame:IsShown()"))
-        self.assertEqual(sim.security.combat_violations, [])
+        self.assertEqual(sim.combat_violations, [])
 
-        # Every protected mutation during combat MUST raise ADDON_ACTION_BLOCKED
+        # Every protected change in a fight does nothing and fires ADDON_ACTION_BLOCKED, as in the game
         for stmt in (
             "secBtn:Show()",
             "secBtn:Hide()",
@@ -417,10 +421,16 @@ class TestM3SecurityAndTaint(unittest.TestCase):
             'secBtn:SetAttribute("macrotext", "/dance")',
             "secBtn:Disable()",
         ):
-            with self.assertRaisesRegex(Exception, "ADDON_ACTION_BLOCKED"):
-                sim.lua.execute(stmt)
+            before = len(sim.combat_violations)
+            sim.lua.execute(stmt)
+            self.assertEqual(len(sim.combat_violations), before + 1, stmt)
+            self.assertIn("ADDON_ACTION_BLOCKED", sim.combat_violations[-1])
+        self.assertEqual(sim.lua.eval("#BLOCKED"), 8)
+        self.assertEqual(sim.lua.eval("secBtn:GetWidth()"), 40)
+        self.assertEqual(sim.lua.eval('secBtn:GetAttribute("macrotext")'), "/wave")
+        self.assertTrue(sim.lua.eval("secBtn:IsEnabled()"))
 
-        # Leave combat: state driver restores drvFrame and mutations succeed again
+        # Leave combat: the driver restores drvFrame and the changes are taken again
         sim.leave_combat()
         self.assertTrue(sim.lua.eval("drvFrame:IsShown()"))
         sim.lua.execute('secBtn:SetSize(60, 30) secBtn:SetAttribute("macrotext", "/cheer")')
@@ -428,7 +438,7 @@ class TestM3SecurityAndTaint(unittest.TestCase):
 
     def test_measured_combat_cases(self) -> None:
         """The cases crates/wowsim-core/tests/lua.rs runs on the native client, on this one."""
-        sim = WoWSim(addons=["WowCompanion"], enable_security=True)
+        sim = WoWSim(addons=["WowCompanion"])
         sim.boot(initial_frames=1)
         cases = TOOLS.parent / "crates/wowsim-core/tests/security_cases.lua"
         sim.lua.execute(cases.read_text(encoding="utf-8"), name="@security_cases.lua")
@@ -438,59 +448,42 @@ class TestM3SecurityAndTaint(unittest.TestCase):
         sim.leave_combat()
         sim.lua.execute("cases(false)")
 
-    def test_hardware_event_traps_positive_and_negative(self) -> None:
-        sim = WoWSim(addons=["WowCompanion"], enable_security=True, enforce_hardware_events=True)
+    def test_a_lua_click_never_runs_the_macro(self) -> None:
+        """M 2026-11-14: a Lua Click runs PostClick but never the macro; the player's press runs it."""
+        sim = WoWSim(addons=["WowCompanion"])
         sim.boot(initial_frames=1)
-        sim.add_bag_item(8170, count=5)
-        sim.open_ah()
-        sim.seed_ah_listings([AuctionListing(1, 8170, 5, 100, 200)])
-        sim.open_vendor([MerchantEntry(14047, 100, 1)])
         sim.lua.execute(r"""
             hwBtn = CreateFrame("Button", "M3HwBtn", UIParent, "SecureActionButtonTemplate")
             hwBtn:SetAttribute("type", "macro")
-            hwBtn:SetAttribute("macrotext", "/say hi")
-            HW_CLICKED = 0
-            hwBtn:SetScript("OnClick", function() HW_CLICKED = HW_CLICKED + 1 end)
+            hwBtn:SetAttribute("useOnKeyDown", false)
+            hwBtn:SetAttribute("macrotext", "/run HW_RAN = (HW_RAN or 0) + 1")
+            HW_POST = 0
+            hwBtn:SetScript("PostClick", function() HW_POST = HW_POST + 1 end)
         """)
-
-        # Outside hardware event: every protected action MUST fail loudly
-        for stmt in (
-            "ReloadUI()",
-            'PlaceAuctionBid("list", 1, 200)',
-            "StartAuction(100, 200, 3, 1, 1)",
-            "CancelAuction(1)",
-            'SendMail("Alt", "Hi", "Body")',
-            "BuyMerchantItem(1, 1)",
-            "C_Container.UseContainerItem(0, 2)",
-            "hwBtn:Click()",
-        ):
-            with self.assertRaisesRegex(Exception, "ADDON_ACTION_FORBIDDEN"):
-                sim.lua.execute(stmt)
-
-        # Inside hardware event: protected actions succeed cleanly
+        sim.lua.execute("hwBtn:Click()")
+        self.assertEqual(sim.lua.eval("HW_POST"), 1)
+        self.assertIsNone(sim.lua.eval("HW_RAN"))
+        self.assertEqual(sim.combat_violations, ["press: M3HwBtn macro"])
         sim.hardware_event(sim.lua.execute, "hwBtn:Click()")
-        self.assertEqual(sim.lua.eval("HW_CLICKED"), 1)
-        sim.hardware_event(sim.lua.execute, "BuyMerchantItem(1, 1)")
-        self.assertEqual(sim.lua.eval("GetItemCount(14047)"), 1)
+        self.assertEqual(sim.lua.eval("HW_RAN"), 1)
+        self.assertEqual(sim.lua.eval("HW_POST"), 2)
 
-    def test_taint_audit_and_draw_loop_frame_leak_sentinel(self) -> None:
-        from wowsim.security import run_security_audit
-
-        res = run_security_audit(WoWSim())
-        self.assertTrue(res["combat_trap_enforced"])
-        self.assertEqual(res["combat_violations"], 0)
-        self.assertTrue(res["hw_event_trap_enforced"])
-        self.assertEqual(res["hw_event_violations"], 0)
-        self.assertTrue(res["taint_positive_control"], "TaintAudit positive control MUST detect C_Sound.probe = 1")
-        self.assertEqual(res["taint_writes"], 0, f"Blizzard-root taint writes: {res['taint_hits']}")
-        self.assertEqual(res["draw_loop_parented_frames"], 0, f"Parented frames in draw loop: {res['draw_loop_frames_sample']}")
+    def test_draw_loop_frame_leak_sentinel(self) -> None:
+        # The taint audit runs on the native client (crates/wowsim-core/tests/lua.rs), whose
+        # widgets keep their state off the Lua tables the audit walks.
+        sim = WoWSim()
+        sim.boot()
+        sim.open_companion(tab="Compendium")
+        sim.start_draw_tracking()
+        sim.tick(1.0 / 60.0, frames=10)
+        self.assertEqual(sim.stop_draw_tracking(), [])
 
         # Positive control for draw-loop frame-leak sentinel
-        sim = WoWSim(addons=["WowCompanion"], enable_security=True)
+        sim = WoWSim(addons=["WowCompanion"])
         sim.boot(initial_frames=1)
-        sim.security.start_draw_tracking()
+        sim.start_draw_tracking()
         sim.lua.execute('CreateFrame("Frame", "BadLeak", UIParent)')
-        leaks = sim.security.stop_draw_tracking()
+        leaks = sim.stop_draw_tracking()
         self.assertEqual(len(leaks), 1)
         self.assertEqual(leaks[0]["name"], "BadLeak")
 

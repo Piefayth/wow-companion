@@ -75,21 +75,7 @@ def collect_metrics(milestone: str, include_scenarios: bool = False) -> Dict[str
         "harness_lines_delta": harness["total_lines"] - BASELINE_HARNESS_LINES,
     }
 
-    # Optional M3/M4 security, taint, and E2E scenario metrics when modules are present
-    try:
-        from wowsim.security import run_security_audit  # type: ignore
-
-        sec = run_security_audit(WoWSim())
-        snap["combat_trap_enforced"] = sec["combat_trap_enforced"]
-        snap["combat_violations"] = sec["combat_violations"]
-        snap["hw_event_trap_enforced"] = sec["hw_event_trap_enforced"]
-        snap["hw_event_violations"] = sec["hw_event_violations"]
-        snap["taint_positive_control"] = sec["taint_positive_control"]
-        snap["taint_writes"] = sec["taint_writes"]
-        snap["draw_loop_parented_frames"] = sec["draw_loop_parented_frames"]
-    except ImportError:
-        pass
-
+    # E2E scenario metrics when requested
     if include_scenarios:
         try:
             from wowsim.scenarios import run_all_scenarios  # type: ignore
@@ -142,31 +128,6 @@ def write_markdown(out_dir: Path, snap: Dict[str, Any]) -> Path:
         f"{snap.get('cold_boot_instructions', 0):,} / {snap.get('reload_instructions', 0):,} instr ({snap['cold_boot_ms']:.1f} / {snap['reload_ms']:.1f} ms diag), dups={snap.get('cold_duplicate_files', 0)}/{snap.get('reload_duplicate_files', 0)}",
         snap.get("cold_duplicate_files", 0) == 0 and snap.get("reload_duplicate_files", 0) == 0,
     )
-    if "combat_trap_enforced" in snap:
-        row(
-            "Combat lockdown protected-frame traps (pos + neg)",
-            "100% enforced, 0 violations",
-            f"enforced={snap['combat_trap_enforced']}, violations={snap['combat_violations']}",
-            bool(snap["combat_trap_enforced"]) and snap["combat_violations"] == 0,
-        )
-        row(
-            "Hardware-event protected-action traps (pos + neg)",
-            "100% enforced, 0 violations",
-            f"enforced={snap['hw_event_trap_enforced']}, violations={snap['hw_event_violations']}",
-            bool(snap["hw_event_trap_enforced"]) and snap["hw_event_violations"] == 0,
-        )
-        row(
-            "Offline `TaintAudit.lua` Blizzard-root writes",
-            "0 (pos control verified)",
-            f"{snap['taint_writes']} writes (pos_control={snap['taint_positive_control']})",
-            bool(snap["taint_positive_control"]) and snap["taint_writes"] == 0,
-        )
-        row(
-            "Parented frames created inside draw loops",
-            "0",
-            str(snap["draw_loop_parented_frames"]),
-            snap["draw_loop_parented_frames"] == 0,
-        )
     if "e2e_scenarios_total" in snap:
         row(
             "End-to-end interactive scenarios passing",

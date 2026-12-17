@@ -656,8 +656,8 @@ REAL_WINDOW_HARNESS = r"""
 NOW, CPU_TIME, LOCKDOWN, MOUSE, SECURE_EXEC = 1000.0, 100.0, START_LOCKDOWN == true, false, false
 local COMBAT_RESTRICTION = Enum.AddOnRestrictionType.Combat
 RESTRICTED = LOCKDOWN and { [COMBAT_RESTRICTION] = true } or {}
-BINDINGS, DRIVERS, MENU_UTIL_CALLS, ANCHOR_CALLS, IGNORED_FRAMES, FOCUSABLE_FRAMES = {}, {}, 0, {}, {}, {}
-STOP_MOVING_CALLS, STOP_MOVING_IN_COMBAT, PARENTED_IN_COMBAT = 0, 0, 0
+BINDINGS, MENU_UTIL_CALLS, ANCHOR_CALLS, IGNORED_FRAMES, FOCUSABLE_FRAMES = {}, 0, {}, {}, {}
+STOP_MOVING_CALLS, STOP_MOVING_IN_COMBAT = 0, 0
 function GetTime() return NOW end
 function time() return math.floor(NOW) end
 function debugprofilestop() return CPU_TIME end
@@ -744,12 +744,17 @@ function TOTAL_BINDINGS()
 	for _, map in pairs(BINDINGS) do for _ in pairs(map) do n = n + 1 end end
 	return n
 end
+-- the player's key: a hardware event while its bound button runs
 function PRESS_KEY(key, down)
 	local btnName = EFFECTIVE_BUTTON(key)
 	if not btnName then return false end
 	local b = _G[btnName]
 	assert(b, "bound button missing: " .. tostring(btnName))
-	b:Click("LeftButton", down)
+	local was = SIM_IN_HARDWARE_EVENT
+	SIM_IN_HARDWARE_EVENT = true
+	local ok, err = pcall(b.Click, b, "LeftButton", down)
+	SIM_IN_HARDWARE_EVENT = was
+	if not ok then error(err, 0) end
 	return true
 end
 
@@ -808,13 +813,6 @@ function SecureHandlerWrapScript(frame, handler, header, snippet)
 	frame.wrapped = frame.wrapped or {}
 	frame.wrapped[handler] = { header = header, snippet = snippet }
 end
-function RegisterStateDriver(frame, state, expr)
-	if LOCKDOWN and not SECURE_EXEC then error("RegisterStateDriver in combat", 2) end
-	DRIVERS[#DRIVERS + 1] = { frame = frame, state = state, expr = expr }
-	if state == "visibility" and expr == "[combat] show; hide" then
-		local prev = SECURE_EXEC SECURE_EXEC = true frame:SetShown(LOCKDOWN) SECURE_EXEC = prev
-	end
-end
 function OnVisibility(f, showing)
 	if not showing and f.wrapped and f.wrapped.OnHide then runSnippet(f, f.wrapped.OnHide.snippet) end
 	local key = showing and "_onshow" or "_onhide"
@@ -836,7 +834,7 @@ local function secureClick(s, btn, down)
 		})
 	end
 	if s.scripts.PreClick then s.scripts.PreClick(s, btn or "LeftButton", down) end
-	if s.attrs.type == "macro" then
+	if s.attrs.type == "macro" and SIM_PRESS(s) then
 		local onDown = s.attrs.useOnKeyDown ~= false
 		local text = s.attrs.macrotext
 		if text and text ~= "" and down == onDown then
@@ -873,15 +871,7 @@ local function underBuiltWindow(p)
 end
 CHECK_LATE_TAB_PARENTED = false
 function BeforeFrame(kind, name, parent, template)
-	if LOCKDOWN and not SECURE_EXEC then
-		if template and template:find("Secure") then
-			error("Protected CreateFrame(" .. tostring(name or template) .. ") during combat lockdown", 2)
-		end
-		if parent ~= nil and CHECK_PARENTED then
-			PARENTED_IN_COMBAT = PARENTED_IN_COMBAT + 1
-			error("Parented CreateFrame(" .. tostring(name or kind) .. ") during combat lockdown!", 2)
-		end
-	elseif CHECK_LATE_TAB_PARENTED and parent ~= nil and underBuiltWindow(parent) and not (template and template:find("Secure")) then
+	if CHECK_LATE_TAB_PARENTED and parent ~= nil and underBuiltWindow(parent) and not (template and template:find("Secure")) then
 		error("Parented CreateFrame(" .. tostring(name or kind) .. ") under built window (must use WC.ChildFrame)!", 2)
 	end
 	if template and parent == nil then
@@ -896,6 +886,14 @@ function BeforeFrame(kind, name, parent, template)
 end
 function FrameCreated(f, template)
 	f.Click = secureClick
+	-- SecureHandlerStateTemplate runs `_onstate-<state>` as a state driver sets `state-<state>`
+	if template and template:find("SecureHandlerStateTemplate", 1, true) then
+		f:HookScript("OnAttributeChanged", function(self, name, value)
+			local state = type(name) == "string" and name:match("^state%-(.+)")
+			local body = state and self.attrs["_onstate-" .. state]
+			if body then runSnippet(self, body, { newstate = value, stateid = state }) end
+		end)
+	end
 	if template and (template:find("FocusFramesInterfaceTemplate") or template:find("ButtonFrameTemplate")) then
 		f.FrameGlow = CreateFrame("Frame", nil, f)
 		f.FrameGlow.GlowTexture = f.FrameGlow:CreateTexture()
@@ -992,9 +990,8 @@ SMART_NAV_INPUT_DIRECTION = { Up = 1, Down = 2, Left = 3, Right = 4 }
 SmartNavigation = {
 	currentButton = nil,
 	Pointer = CreateFrame("Frame", nil, UIParent),
-	UpdateParent = function() if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end end,
+	UpdateParent = function() end,
 	SetTargetButtonForFrame = function(_, _, btn)
-		if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("SmartNavigation:SetTargetButtonForFrame called under combat restriction", 2) end
 		if btn then SmartNavigation.currentButton = btn end
 	end,
 	SelectButton = function() end, ClearActiveFrames = function() end, UpdateCursorColor = function() end,
@@ -1008,11 +1005,9 @@ function SmartNavigation_MarkFrameIgnored(f)
 	IGNORED_FRAMES[f] = true
 end
 function SmartNavigation_AddIgnoreInputNavigationOverride()
-	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("HoldCursor under combat restriction", 2) end
 end
 function SmartNavigation_MarkScrollFrameMaintainPreviousButtonOnScroll() end
 function SmartNavigation_SetCustomCursorAnchorPointForFrame(f, anchor)
-	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("SetCursorAnchor under combat restriction", 2) end
 	ANCHOR_CALLS[#ANCHOR_CALLS + 1] = { frame = f, x = anchor.offsetX or anchor.x, to = anchor.relativeTo or anchor.rel }
 end
 
@@ -1043,26 +1038,17 @@ end
 function ENTER_COMBAT_LATE(withDriver)
 	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = true, true
 	FIRE("PLAYER_REGEN_DISABLED")
-	if withDriver then SET_COMBAT_DRIVER(true) end
-end
-function SET_COMBAT_DRIVER(on)
-	for _, d in ipairs(DRIVERS) do
-		if d.state == "fight" and d.frame.attrs["_onstate-fight"] then
-			runSnippet(d.frame, d.frame.attrs["_onstate-fight"], { newstate = on and "combat" or "free" })
-		elseif d.state == "visibility" and d.expr == "[combat] show; hide" then
-			local prev = SECURE_EXEC SECURE_EXEC = true d.frame:SetShown(on) SECURE_EXEC = prev
-		end
-	end
+	if withDriver then SIM_SECURITY.combat() end
 end
 function ENTER_COMBAT()
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Activating)
 	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = true, true
 	FIRE("PLAYER_REGEN_DISABLED")
-	SET_COMBAT_DRIVER(true)
+	SIM_SECURITY.combat()
 end
 function LEAVE_COMBAT()
 	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = false, false
-	SET_COMBAT_DRIVER(false)
+	SIM_SECURITY.combat()
 	FIRE("PLAYER_REGEN_ENABLED")
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 end

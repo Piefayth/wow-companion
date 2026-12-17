@@ -461,19 +461,31 @@ def ui(**kw):
     return lua
 
 
-SECURITY = Path(ROOT, "crates/wowsim-core/src/security.lua").read_text(encoding="utf-8")
+@cache
+def _security():
+    """security.lua and docs/api-surface.tsv's rows in the tiers it reads (protected, nocombat)."""
+    rows = []
+    for line in Path(ROOT, "docs/api-surface.tsv").read_text(encoding="utf-8").splitlines()[1:]:
+        cols = line.split("\t")
+        if len(cols) > 7 and cols[1] in ("protected", "nocombat"):
+            rows.append({"name": cols[0], "tier": cols[1], "conditions": cols[3], "ours": cols[7]})
+    return Path(ROOT, "crates/wowsim-core/src/security.lua").read_text(encoding="utf-8"), rows
 
 
 def security(lua):
-    """The one combat and taint model every simulated client runs, over this widget engine:
-    SIM_SECURITY.guard() wraps the Blizzard stand-ins a harness defines, arm() snapshots."""
-    model = lua.globals().loadstring(SECURITY, "@security.lua")
+    """The one combat and taint model every simulated client runs (crates/wowsim-core/src/security.lua),
+    over this widget engine: SIM_SECURITY.guard() wraps the Blizzard stand-ins a harness defines,
+    arm() takes the taint snapshot, combat() runs the state drivers as a fight starts or ends."""
+    source, rows = _security()
+    model = lua.globals().loadstring(source, "@security.lua")
     explicit = lua.eval("""function()
         local out = {}
         for i = 1, #FRAMES do if FRAMES[i].isProtected then out[#out + 1] = FRAMES[i] end end
         return out
     end""")
-    lua.globals().SIM_SECURITY = model(lua.eval("getmetatable(UIParent).__index"), explicit)
+    protect = lua.eval("function(f) f.isProtected = true end")
+    api = lua.table_from([lua.table_from(row) for row in rows])
+    lua.globals().SIM_SECURITY = model(lua.eval("getmetatable(UIParent).__index"), explicit, protect, api)
 
 
 @cache

@@ -78,6 +78,7 @@ function SecureActionButton_OnClick(self, inputButton, down, isKeyPress, isSecur
 	local actionType = secureAttr(self, "type", suffix)
 	if not actionType or actionType == "" then return false end
 	if actionType == "macro" then
+		if not SIM_PRESS(self) then return false end
 		local macro = secureAttr(self, "macro", suffix)
 		if macro then
 			RunMacro(macro, button)
@@ -91,11 +92,17 @@ function SecureActionButton_OnClick(self, inputButton, down, isKeyPress, isSecur
 	return true
 end
 -- RegisterForClicks filters physical input. A script calling Button:Click chooses its own edge.
+-- The player's own press: a hardware event while it runs.
 function BUTTON_EVENT(b, button, down, isKeyPress)
 	local edge = down and "Down" or "Up"
 	for _, registered in ipairs(b.clicks or { "LeftButtonUp" }) do
 		if registered == button .. edge or registered == "Any" .. edge then
-			return b:Click(button, down, isKeyPress, true)
+			local was = SIM_IN_HARDWARE_EVENT
+			SIM_IN_HARDWARE_EVENT = true
+			local ok, result = pcall(b.Click, b, button, down, isKeyPress, true)
+			SIM_IN_HARDWARE_EVENT = was
+			if not ok then error(result, 0) end
+			return result
 		end
 	end
 end
@@ -160,13 +167,15 @@ local function watch(f, key, fn)
 	while at > 1 and ORDER[UPDATERS[at - 1]] > n do at = at - 1 end
 	table.insert(UPDATERS, at, f)
 end
--- the engine's fight: LOCKDOWN, read by the combat model (crates/wowsim-core/src/security.lua)
+-- the engine's fight (LOCKDOWN) and the player's own press (SIM_IN_HARDWARE_EVENT), read by the
+-- combat model (crates/wowsim-core/src/security.lua)
 function InCombatLockdown() return LOCKDOWN == true end
+function IsHardwareEvent() return SIM_IN_HARDWARE_EVENT == true end
 local Region = {}
 local function region(parent, kind, name, template)
 	local r = setmetatable({
 		parent = parent, _parent = parent, kind = kind, name = name, template = template,
-		isProtected = template and template:find("Secure") ~= nil or false,
+		isProtected = template ~= nil and SIM_PROTECTED_TEMPLATE(template),
 		w = 400, h = 300, left = 0, top = 300, text = "", shown = true, alpha = 1,
 		enabled = true, strata = "MEDIUM",
 		scripts = {}, hooks = {}, events = {}, attrs = {}, points = {}, children = {},

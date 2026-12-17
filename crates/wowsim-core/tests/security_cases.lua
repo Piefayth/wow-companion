@@ -1,6 +1,9 @@
--- The measured combat cases (docs/taint-model.md, docs/game-code-rules.md) every simulated client
--- runs (tests/lua.rs, tools/test_wowsim.py): set up out of a fight, then `cases(fight)` before,
--- in and after one. Each refused case has an accepted control beside it.
+-- The measured combat cases (crates/wowsim-core/src/security.lua, each rule's source beside it)
+-- every simulated client runs (tests/lua.rs, tools/test_wowsim.py): set up out of a fight, then
+-- `cases(fight)` before, in and after one. As in the game a refusal is no Lua error: the call
+-- does nothing (or, for SmartNavigation's hook, the hide still happens), a protected call fires
+-- ADDON_ACTION_BLOCKED, and SmartNavigation's wrapped calls fire nothing. Each refused case has
+-- an accepted control beside it.
 guard = CreateFrame("Frame", "Guard", UIParent, "SecureHandlerStateTemplate")
 holder = CreateFrame("Frame", "Holder", UIParent)
 CreateFrame("Frame", nil, holder, "SecureHandlerStateTemplate")
@@ -14,26 +17,40 @@ RegisterStateDriver(driven, "visibility", "[combat] show; hide")
 assert(guard:IsProtected() and holder:IsProtected() and target:IsProtected(), "protection spreads")
 assert(select(2, holder:IsProtected()) == false and select(2, guard:IsProtected()) == true)
 assert(not plain:IsProtected() and not driven:IsShown())
-local function refused(fn, ...)
-	local ok, err = pcall(fn, ...)
-	return not ok and tostring(err)
+EVENTS = 0
+local listen = CreateFrame("Frame")
+listen:RegisterEvent("ADDON_ACTION_BLOCKED")
+listen:SetScript("OnEvent", function() EVENTS = EVENTS + 1 end)
+-- what the call left in SIM_REFUSED and how many ADDON_ACTION_BLOCKED it fired
+local function refusal(fn, ...)
+	local seen, events = #SIM_REFUSED, EVENTS
+	fn(...)
+	assert(#SIM_REFUSED <= seen + 1)
+	return SIM_REFUSED[seen + 1], EVENTS - events
 end
 function cases(fight)
-	local blocked = fight and "ADDON_ACTION_BLOCKED" or nil
-	local failed = fight and "Interface action failed" or nil
-	local function check(want, err, name)
-		assert((want == nil and not err) or (want and err and err:find(want, 1, true)), name .. ": " .. tostring(err))
+	local function check(want, name, fn, ...)
+		local got, events = refusal(fn, ...)
+		local kind = want and fight and want or nil
+		assert(kind == nil and got == nil or got and got:find(kind, 1, true) == 1, name .. ": " .. tostring(got))
+		assert(events == (kind == "ADDON_ACTION_BLOCKED" and 1 or 0), name .. ": " .. events .. " events")
 	end
-	check(blocked, refused(guard.Hide, guard), "protected Hide")
-	check(blocked, refused(holder.Hide, holder), "parent of protected")
-	check(blocked, refused(target.SetPoint, target, "CENTER"), "anchor target of protected")
-	check(nil, refused(plain.Hide, plain), "plain Hide")
-	check(blocked, refused(SetOverrideBindingClick, plain, true, "A", "Plain"), "SetOverrideBindingClick")
-	check(blocked, refused(ClearOverrideBindings, plain), "ClearOverrideBindings")
-	check(failed, refused(CreateFrame, "Frame", nil, managed), "CreateFrame under a managed window")
-	check(nil, refused(CreateFrame, "Frame", nil, plain), "CreateFrame under a plain frame")
+	local blocked, failed = "ADDON_ACTION_BLOCKED", "Interface action failed"
+	check(blocked, "protected Hide", guard.Hide, guard)
+	assert(guard:IsShown() == fight, "a refused Hide changes nothing")
+	if not fight then guard:Show() end
+	check(blocked, "parent of protected", holder.Hide, holder)
+	check(blocked, "anchor target of protected", target.SetPoint, target, "CENTER")
+	check(nil, "plain Hide", plain.Hide, plain)
+	plain:Show()
+	check(blocked, "SetOverrideBindingClick", SetOverrideBindingClick, plain, true, "A", "Plain")
+	check(blocked, "ClearOverrideBindings", ClearOverrideBindings, plain)
+	check(failed, "CreateFrame under a managed window", CreateFrame, "Frame", nil, managed)
+	check(nil, "CreateFrame under a plain frame", CreateFrame, "Frame", nil, plain)
 	local controls = GamepadMode.FrameControlsManager
-	check(failed, refused(controls.FrameHidden, controls, plain), "FrameHidden")
-	check(failed, refused(HideUIPanel, plain), "HideUIPanel")
+	check(failed, "FrameHidden", controls.FrameHidden, controls, plain)
+	check(failed, "hiding a managed window", managed.Hide, managed)
+	assert(not managed:IsShown(), "the managed window still hides")
+	managed:Show()
 	assert(driven:IsShown() == fight, "a state driver shows its window in a fight")
 end

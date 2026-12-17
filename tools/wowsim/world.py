@@ -508,10 +508,6 @@ class WorldState:
                 return idef.item_id
         return None
 
-    def _check_hw(self, action: str) -> None:
-        if self._sim is not None and self._sim.security is not None:
-            self._sim.security.check_hardware_event(action)
-
     def _fire(self, event: str, *args: Any) -> None:
         if self._sim is not None and self._sim.lua is not None:
             self._sim.fire_event(event, *args)
@@ -585,7 +581,6 @@ class WorldState:
             })
 
         def use_bag_item(b: int, s: int) -> None:
-            self._check_hw("UseContainerItem")
             b, s = int(b), int(s)
             bs = self.bags.get(b, {}).get(s)
             if bs is None:
@@ -634,7 +629,6 @@ class WorldState:
             )
 
         def ah_place_bid(list_type: str, idx: int, bid: int) -> None:
-            self._check_hw("PlaceAuctionBid")
             bid = int(bid)
             lst = ah_list(list_type)
             i = int(idx) - 1
@@ -682,7 +676,6 @@ class WorldState:
             )
 
         def ah_start_auction(min_bid: int, buyout: int, run_time: int, stack_size: int = 1, num_stacks: int = 1) -> None:
-            self._check_hw("StartAuction")
             if self.ah_sell_slot is None:
                 return
             b, s = self.ah_sell_slot
@@ -718,7 +711,6 @@ class WorldState:
             self._fire("AUCTION_ITEM_LIST_UPDATE")
 
         def ah_cancel_auction(idx: int) -> None:
-            self._check_hw("CancelAuction")
             owned = [a for a in self.ah_listings if a.is_owner]
             i = int(idx) - 1
             if not (0 <= i < len(owned)):
@@ -1087,7 +1079,6 @@ class WorldState:
             # SetSendMailMoney was measured callable by addons (WowCompanion_Market/Mail.lua).
             amount = max(0, int(copper))
             if cod:
-                self._check_hw("SetSendMailCOD")
                 self.send_mail_cod = amount
                 if amount:
                     self.send_mail_money = 0
@@ -1122,7 +1113,6 @@ class WorldState:
             return item.name, item.item_id, item.icon, stack.count, item.quality
 
         def mail_send(target: str, subject: str, body: str = "") -> None:
-            self._check_hw("SendMail")
             money, cod = self.send_mail_money, self.send_mail_cod
             attachments = self._send_slots.copy()
             items = [MailItem(stack.item_id, stack.count) for _, _, stack in attachments.values()]
@@ -1155,7 +1145,6 @@ class WorldState:
             mail_command(send)
 
         def merchant_buy(idx: int, qty: int = 1) -> None:
-            self._check_hw("BuyMerchantItem")
             i = int(idx) - 1
             if not (0 <= i < len(self.merchant_items)):
                 return

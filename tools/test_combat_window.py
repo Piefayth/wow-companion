@@ -159,10 +159,8 @@ for _, child in ipairs({ win:GetChildren() }) do
 end
 -- Single always-shown WCWindowMouseClose (no [combat] visibility driver!)
 assert(win.mouseClose and win.mouseClose:IsShown(), "WCWindowMouseClose must be shown out of combat too")
-for _, d in ipairs(DRIVERS) do
-	assert(d.frame ~= win.mouseClose, "WCWindowMouseClose must not need a [combat] visibility state driver")
-	assert(d.frame ~= _G.WCWinCross, "WCWinCross must not carry a redundant [combat] state driver")
-end
+assert(not SIM_SECURITY.driven(win.mouseClose), "WCWindowMouseClose must not need a [combat] visibility state driver")
+assert(not SIM_SECURITY.driven(_G.WCWinCross), "WCWinCross must not carry a redundant [combat] state driver")
 
 -- ============================================================================
 -- 2. SINGLE BINDING OWNER (w) + WCWindowState ON w.FrameGlow + /wc mousepreview (F1)
@@ -475,7 +473,7 @@ LOCKDOWN = false
 RESTRICTED[Enum.AddOnRestrictionType.Combat] = false
 FIRE("PLAYER_REGEN_ENABLED")
 FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
-SET_COMBAT_DRIVER(false)
+SIM_SECURITY.combat()
 for _ = 1, 4 do tickWindowKeys(0.05) end
 assert(COUNT_BINDINGS(win) == 11 and EFFECTIVE_BUTTON("PAD1") == "WCWinCross" and EFFECTIVE_BUTTON("PAD2") == "WCWinBack")
 WC.ConvMenu.Close()
@@ -520,10 +518,10 @@ assert(win:GetAttribute("tab") == "Chat")
 assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == win, "Counter -> Chat resets win.cursorAnchor to win")
 
 -- Late AddTab under lockdown defers and materializes parentless after regen
-PARENTED_IN_COMBAT = 0
+local refusedBefore = #SIM_REFUSED
 local lateRan = false
 WC.Window.AddTab("LateTab", function() lateRan = true end, { combat = true })
-assert(PARENTED_IN_COMBAT == 0 and not lateRan)
+assert(#SIM_REFUSED == refusedBefore and not lateRan)
 CHECK_LATE_TAB_PARENTED = true
 LEAVE_COMBAT()
 CHECK_LATE_TAB_PARENTED = false
@@ -1523,6 +1521,12 @@ def check_replays(lua):
     lua.execute('FIRE("PLAYER_REGEN_DISABLED"); assert(COUNT_BINDINGS(SimpleControllerChatWatcher)==0)')
 
 
+def no_refusals(lua):
+    """Nothing the game would refuse happened (crates/wowsim-core/src/security.lua's SIM_REFUSED)."""
+    refused = lua.eval("table.concat(SIM_REFUSED, '\\n')")
+    assert not refused, refused
+
+
 def main():
     bg_src = open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read()
     assert "COMBAT_SLICE" not in bg_src, "Background.lua must not keep heuristic COMBAT_SLICE constant"
@@ -1531,8 +1535,8 @@ def main():
     lua = combat_window(False)
     for path in CORE_AND_AGENT_FILES:
         lua.execute(open(path, encoding="utf-8").read())
-    lua.execute("CHECK_PARENTED = true")
     assert lua.execute(TEST_SUITE) == "ok"
+    no_refusals(lua)
     # Simulate live dev-load re-run of Rows.lua, SettingsPage.lua, Transcript.lua, WindowKeys.lua
     for path in (
         os.path.join(ROOT, "addon", "WowCompanion_Settings", "Rows.lua"),
@@ -1543,6 +1547,7 @@ def main():
     ):
         lua.execute(open(path, encoding="utf-8").read())
     assert lua.execute(DEV_LOAD_RERUN_ASSERT) == "ok"
+    no_refusals(lua)
     check_replays(lua)
 
     lua = combat_window(False)
@@ -1552,6 +1557,7 @@ def main():
     with open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsPages.lua"), encoding="utf-8") as f:
         lua.execute(f.read())
     assert lua.execute(COMBAT_TAB_OWNER) == "ok"
+    no_refusals(lua)
 
     # Part 2: Cold startup directly under LOCKDOWN = true + Combat restriction outlasting regen
     lua_cold = combat_window(True)
@@ -1559,9 +1565,9 @@ def main():
     cold_files = list(CORE_AND_AGENT_FILES) + [os.path.join(AGENT, "Agent.lua")]
     for path in cold_files:
         lua_cold.execute(open(path, encoding="utf-8").read())
-    lua_cold.execute("CHECK_PARENTED = true")
     assert lua_cold.execute(COLD_LOCKDOWN_STARTUP_ASSERT) == "ok"
     assert lua_cold.execute(MODEL_PICKER) == "ok"
+    no_refusals(lua_cold)
 
     # Part 3: Cold Checklist.lua journal read in combat + BookMap overlapping pin chooser in combat
     lua2 = world(71346, ["s\t100\tlogin\tc1\t1\t1\t1\t1\t41\n",

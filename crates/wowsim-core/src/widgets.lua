@@ -275,7 +275,6 @@ end
 function M:IsEnabled() return not self._disabled end
 function M:Enable() self:SetEnabled(true) end
 function M:Disable() self:SetEnabled(false) end
-local protectedActions={macro=true,spell=true,item=true,action=true,target=true,focus=true,cancelaura=true}
 local buttons={LeftButton="1",RightButton="2",MiddleButton="3"}
 local function attribute(f,button,name)
     return f:GetAttribute(name..(buttons[button] or button)) or f:GetAttribute(name)
@@ -285,9 +284,8 @@ function M:Click(button,down)
     button=button or "LeftButton"
     trigger(self,"PreClick",button,down)
     local action=tostring(attribute(self,button,"type") or ""):lower()
-    if self:IsProtected() and protectedActions[action] and not IsHardwareEvent() then
-        error("ADDON_ACTION_FORBIDDEN: SecureActionButton:"..action)
-    end
+    -- its macro runs only in the player's press (security.lua's SIM_PRESS)
+    if action=="macro" and not SIM_PRESS(self) then action="" end
     local fires=not not down==(self:GetAttribute("useOnKeyDown")==true)
     if fires and action=="macro" then
         for line in (attribute(self,button,"macrotext") or ""):gmatch("[^\r\n]+") do
@@ -301,65 +299,10 @@ function M:Click(button,down)
     trigger(self,"OnClick",button,down)
     trigger(self,"PostClick",button,down)
 end
-local drivers={}
-local protect=take("Protect")
-local setAttribute,setShown=M.SetAttribute,M.SetShown
-local function conditional(expr)
-    local combat=InCombatLockdown()
-    for part in expr:gmatch("[^;]+") do
-        local groups,value=part:match("^%s*(%[.*%])%s*(.-)%s*$")
-        if not groups then return strtrim(part) end
-        for group in groups:gmatch("%[(.-)%]") do
-            local match=true
-            for token in group:gmatch("[^,]+") do
-                local k=strtrim(token):lower()
-                if k=="combat" and not combat or k=="nocombat" and combat
-                    or k=="exists" or k=="harm" or k=="help" then
-                    match=false
-                    break
-                end
-            end
-            if match then return value end
-        end
-    end
-end
-local function update(f,state,expr)
-    local value=conditional(expr)
-    value=tonumber(value) or value
-    if state=="visibility" then
-        if value=="show" or value=="hide" then setShown(f,value=="show") end
-    elseif f:GetAttribute("state-"..state)~=value then
-        setAttribute(f,"state-"..state,value)
-    end
-end
-function RegisterStateDriver(f,state,expr)
-    if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: RegisterStateDriver") end
-    protect(f)
-    drivers[f]=drivers[f] or {}
-    drivers[f][state]=expr
-    update(f,state,expr)
-end
-function UnregisterStateDriver(f,state)
-    if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: UnregisterStateDriver") end
-    if not state then drivers[f]=nil elseif drivers[f] then drivers[f][state]=nil end
-end
-local function combat()
-    for f,states in pairs(drivers) do
-        for state,expr in pairs(states) do update(f,state,expr) end
-    end
-end
 attach,dispatch=secureHandlers(M)
-local function protected(template)
-    for name in (template or ""):gmatch("[^,%s]+") do
-        if name:match("^SecureActionButton") or name:match("^SecureHandler") or name=="SecureFrameTemplate" then
-            return true
-        end
-    end
-    return false
-end
 local function create(kind,name,parent,template)
     parent=resolve(parent)
-    local f=new(kind,name,parent,protected(template))
+    local f=new(kind,name,parent,template~=nil and SIM_PROTECTED_TEMPLATE(template))
     serial=serial+1
     order[f]=serial
     if name then _G[name]=f end
@@ -607,4 +550,4 @@ local function keyboard(key,text)
     end
 end
 
-return {combat=combat,tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard}
+return {tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard}

@@ -18,7 +18,7 @@ class TestBags(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.sim.lua_errors, [])
         self.assertEqual(self.sim.wc_problems, [])
-        self.assertEqual(self.sim.security.combat_violations, [])
+        self.assertEqual(self.sim.combat_violations, [])
 
     def test_layout(self):
         world = self.sim.world

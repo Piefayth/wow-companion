@@ -40,7 +40,6 @@ from wowsim.world import (  # noqa: E402
     WorldState,
 )
 from wowsim.link import LinkBridge  # noqa: E402
-from wowsim.security import SecurityEnforcer, TaintReport  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ADDON_ROOT = REPO_ROOT / "addon"
@@ -205,12 +204,6 @@ function GetServerTime() return math.floor(1765728000 + GetTime()) end
 function GetTimePreciseSec() return GetTime() end
 function time(t) if t then return os.time(t) end return GetServerTime() end
 date = os.date
-function issecurevariable(tbl, key)
-	if SIM_PY and SIM_PY.is_secure_var then
-		return SIM_PY.is_secure_var(tbl, key)
-	end
-	return true, nil
-end
 function IsLoggedIn() return SIM_LOGGED_IN == true end
 function IsWindowFocused() return true end
 function GetPhysicalScreenSize() return UIParent._pw or 1280, UIParent._ph or 800 end
@@ -228,7 +221,6 @@ function IsControlKeyDown() return false end
 function IsAltKeyDown() return false end
 function IsKeyDown() return false end
 function IsModifiedClick() return false end
-function issecure() return SECURE_EXEC == true end
 function UnitClassBase(u)
 	local _, file = UnitClass(u)
 	return file
@@ -324,7 +316,6 @@ function PlaySoundFile() return true, -1 end
 function StopSound() end
 C_UI = {
 	Reload = function()
-		if SIM_PY and SIM_PY.check_hw_event then SIM_PY.check_hw_event("ReloadUI") end
 		SIM_RELOAD_REQUESTED = true
 	end,
 	GetUIParent = function() return UIParent end,
@@ -368,21 +359,6 @@ function securecall(fn, ...)
 end
 function securecallfunction(fn, ...)
 	if type(fn) == "function" then return fn(...) end
-end
-function RegisterStateDriver(frame, state, values)
-	if SIM_PY and SIM_PY.register_state_driver then
-		SIM_PY.register_state_driver(frame, state, values)
-	end
-end
-function UnregisterStateDriver(frame, state)
-	if SIM_PY and SIM_PY.unregister_state_driver then
-		SIM_PY.unregister_state_driver(frame, state)
-	end
-end
-function RegisterAttributeDriver(frame, attr, values)
-	if SIM_PY and SIM_PY.register_state_driver then
-		SIM_PY.register_state_driver(frame, attr, values)
-	end
 end
 function SecureHandlerSetFrameRef(frame, label, ref)
 	frame._frameRefs = frame._frameRefs or {}
@@ -2569,8 +2545,6 @@ class WoWSim:
         hidpi: bool = False,
         enable_ui: bool = False,
         blizzard_ui: bool = False,
-        enable_security: bool = True,
-        enforce_hardware_events: bool = True,
         world: Optional[WorldState] = None,
         link: Optional[LinkBridge] = None,
     ) -> None:
@@ -2585,7 +2559,6 @@ class WoWSim:
         self._ui_enabled = bool(enable_ui)
         self.blizzard_ui = bool(blizzard_ui)
         self._include_user_modules = bool(include_user_modules)
-        self.in_hardware_event: bool = False
 
         self.all_specs: Dict[str, AddonSpec] = discover_all_addons(self.addon_root)
         self._roots = list(addons) if addons is not None else [
@@ -2607,12 +2580,9 @@ class WoWSim:
         self.last_boot: Optional[BootReport] = None
         self.reload_count: int = 0
 
-        # Authoritative game world, PC <-> Game link bridge, security sentinel & optional native renderer
+        # Authoritative game world, PC <-> Game link bridge & optional native renderer
         self.world: WorldState = world if world is not None else WorldState(player_name=character, realm=realm)
         self.link: LinkBridge = link if link is not None else LinkBridge()
-        self.security: Optional[SecurityEnforcer] = (
-            SecurityEnforcer(enforce_hardware_events=enforce_hardware_events) if enable_security else None
-        )
         self._renderer = None
 
     # ---- Python callbacks exposed to Lua as SIM_PY ----
@@ -2679,13 +2649,7 @@ class WoWSim:
             "apply_xml_intrinsic": apply_xml_intrinsic,
             "get_xml_template_info": get_xml_template_info,
             "list_xml_templates": list_xml_templates,
-            "register_state_driver": None,
-            "unregister_state_driver": None,
-            "check_hw_event": None,
-            "is_secure_var": None,
         }
-        if self.security is not None:
-            api.update(self.security.py_callbacks())
         return api
 
     def _spawn_vm(self):
@@ -2725,8 +2689,10 @@ class WoWSim:
             g.UIParent.SetScale(g.UIParent, self.ui_scale)
         if self.link is not None:
             self.link.bind(self)
-        if self.security is not None:
-            self.security.bind(self)
+        # the one combat and taint model (crates/wowsim-core/src/security.lua), over this
+        # client's Blizzard stand-ins, its snapshot taken before the first addon
+        g.SIM_SECURITY.guard()
+        g.SIM_SECURITY.arm()
         return plan
 
     def _execute_lua_file(self, path: Path, addon_name: str, addon_ns: Any) -> None:
@@ -3126,15 +3092,13 @@ class WoWSim:
     def enter_combat(self) -> None:
         self.world.in_combat = True
         self.lua.globals().LOCKDOWN = True
-        if self.security is not None:
-            self.security.evaluate_state_drivers()
+        self.lua.globals().SIM_SECURITY.combat()
         self.fire_event("PLAYER_REGEN_DISABLED")
 
     def leave_combat(self) -> None:
         self.world.in_combat = False
         self.lua.globals().LOCKDOWN = False
-        if self.security is not None:
-            self.security.evaluate_state_drivers()
+        self.lua.globals().SIM_SECURITY.combat()
         self.fire_event("PLAYER_REGEN_ENABLED")
 
     def die(self) -> None:
@@ -3221,15 +3185,26 @@ class WoWSim:
     def audit_layout(self):
         return self._scene().audit_layout()
 
+    @property
+    def combat_violations(self) -> List[str]:
+        """What the game would have refused this session (security.lua's SIM_REFUSED)."""
+        t = self.lua.globals().SIM_REFUSED
+        return [str(t[i]) for i in range(1, len(t) + 1)]
+
+    def start_draw_tracking(self) -> None:
+        self.lua.execute("SIM_DRAW_FRAMES = {} SIM_TRACKING_DRAW = true")
+
+    def stop_draw_tracking(self) -> List[Dict[str, Any]]:
+        self.lua.execute("SIM_TRACKING_DRAW = false")
+        t = self.lua.globals().SIM_DRAW_FRAMES
+        return [{"kind": str(t[i].kind), "name": t[i].name, "source": str(t[i].source)} for i in range(1, len(t) + 1)]
+
     def hardware_event(self, fn: Any, *args: Any, **kw: Any) -> Any:
         """Run a callable inside a simulated WoW hardware event (click/key/pad)."""
-        prev = self.in_hardware_event
-        self.in_hardware_event = True
-        if self.lua is not None:
-            self.lua.globals().SIM_IN_HARDWARE_EVENT = True
+        g = self.lua.globals()
+        prev = g.SIM_IN_HARDWARE_EVENT
+        g.SIM_IN_HARDWARE_EVENT = True
         try:
             return fn(*args, **kw)
         finally:
-            self.in_hardware_event = prev
-            if self.lua is not None:
-                self.lua.globals().SIM_IN_HARDWARE_EVENT = prev
+            g.SIM_IN_HARDWARE_EVENT = prev

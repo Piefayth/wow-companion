@@ -137,22 +137,24 @@ impl Simulator {
                 Ok((w, h))
             })?,
         )?;
-        lua.set_named_registry_value("dispatch", dispatch)?;
-        host(&lua, "@world.lua", include_str!("world.lua"))?.call::<()>(maps)?;
-        host(&lua, "@inventory.lua", include_str!("inventory.lua"))?
-            .call::<()>(lua.to_value(items)?)?;
-        host(&lua, "@menu.lua", include_str!("menu.lua"))?.call::<()>(())?;
-        // The one combat and taint model, over every Blizzard stand-in; boot arms it before the
-        // first addon (boot.rs).
+        // The one combat and taint model (security.lua): over the widgets at once, over the
+        // Blizzard stand-ins once they exist (`guard`); boot arms it before the first addon.
+        let protect: Function = methods.get("Protect")?;
+        methods.raw_remove("Protect")?;
         let explicit = lua.create_function(|l, ()| {
             let t = l.app_data_ref::<Tree>().unwrap();
             Ok(t.nodes.iter().filter(|(_, n)| n.protected).map(|(id, _)| id).collect::<Vec<_>>())
         })?;
         let model: Table = host(&lua, "@security.lua", include_str!("security.lua"))?
-            .call((methods, explicit))?;
+            .call((methods, explicit, protect, api_rows(&lua)?))?;
+        dispatch.set("secure", model.get::<Function>("arm")?)?;
+        dispatch.set("combat", model.get::<Function>("combat")?)?;
+        lua.set_named_registry_value("dispatch", dispatch)?;
+        host(&lua, "@world.lua", include_str!("world.lua"))?.call::<()>(maps)?;
+        host(&lua, "@inventory.lua", include_str!("inventory.lua"))?
+            .call::<()>(lua.to_value(items)?)?;
+        host(&lua, "@menu.lua", include_str!("menu.lua"))?.call::<()>(())?;
         model.get::<Function>("guard")?.call::<()>(())?;
-        lua.named_registry_value::<Table>("dispatch")?
-            .set("secure", model.get::<Function>("arm")?)?;
         g.get::<Table>("C_Texture")?.set(
             "GetAtlasInfo",
             lua.create_function(|l, k: String| {
@@ -298,6 +300,23 @@ fn install_encoding(l: &Lua) -> Result<()> {
         )?;
     }
     l.globals().set("C_EncodingUtil", api)
+}
+
+/// docs/api-surface.tsv's rows in the tiers security.lua reads: protected and nocombat.
+fn api_rows(lua: &Lua) -> Result<Table> {
+    let rows = lua.create_table()?;
+    for line in include_str!("../../../docs/api-surface.tsv").lines().skip(1) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() > 7 && (cols[1] == "protected" || cols[1] == "nocombat") {
+            let row = lua.create_table()?;
+            row.set("name", cols[0])?;
+            row.set("tier", cols[1])?;
+            row.set("conditions", cols[3])?;
+            row.set("ours", cols[7])?;
+            rows.push(row)?;
+        }
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]

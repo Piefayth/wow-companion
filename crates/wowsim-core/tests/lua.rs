@@ -126,25 +126,26 @@ fn combat_and_hardware_boundaries() -> mlua::Result<()> {
             r#"
  local f=CreateFrame("Button","Secure",UIParent,"SecureActionButtonTemplate")
  f:SetSize(100,50) f:SetPoint("CENTER")
- f:SetAttribute("type","macro")
- f:SetScript("OnClick",function() assert(IsHardwareEvent()) clicked=true end)
+ f:SetAttribute("type","macro") f:SetAttribute("macrotext","/run ran=(ran or 0)+1")
+ f:SetScript("PostClick",function() posts=(posts or 0)+1 clicked=IsHardwareEvent() end)
  RegisterStateDriver(f,"fight","[combat,harm] hostile; [help][combat] combat; free")
- local ok,why=pcall(f.Click,f)
- assert(not ok and why:find("ADDON_ACTION_FORBIDDEN"))
+ f:Click()
+ assert(posts==1 and not ran and SIM_REFUSED[#SIM_REFUSED]=="press: Secure macro")
  assert(not CreateFrame("Frame",nil,nil,"NotSecureFrameTemplate"):IsProtected())
  "#,
         )
         .exec()?;
     sim.combat(true)?;
     sim.lua.load(r#"assert(Secure:GetAttribute("state-fight")=="combat")
- assert(not pcall(UnregisterStateDriver,Secure,"fight"))
- for _,fn in ipairs({Secure.Hide,Secure.ClearAllPoints,Secure.SetWidth,Secure.SetParent,Secure.Disable}) do
-    local ok,err=pcall(fn,Secure,1)
-    assert(not ok and err:find("ADDON_ACTION_BLOCKED"))
- end"#).exec()?;
+ for _,fn in ipairs({UnregisterStateDriver,Secure.Hide,Secure.ClearAllPoints,Secure.SetWidth,Secure.SetParent,Secure.Disable}) do
+    local before=#SIM_REFUSED
+    fn(Secure,1)
+    assert(#SIM_REFUSED==before+1 and SIM_REFUSED[#SIM_REFUSED]:find("^ADDON_ACTION_BLOCKED"))
+ end
+ assert(Secure:IsShown() and Secure:IsEnabled())"#).exec()?;
     sim.click(640., 400., "LeftButton")?;
     sim.combat(false)?;
-    sim.lua.load(r#"assert(clicked and not IsHardwareEvent() and Secure:GetAttribute("state-fight")=="free")
+    sim.lua.load(r#"assert(clicked and ran==1 and posts==2 and not IsHardwareEvent() and Secure:GetAttribute("state-fight")=="free")
  Secure:Hide()"#).exec()
 }
 #[test]
@@ -218,7 +219,7 @@ fn companion_pages_and_real_taint_audit() -> mlua::Result<()> {
     let (after, hits) = audit()?;
     assert_eq!(after, before + 2, "{hits:?}");
     for path in ["C_Sound.probe", "GamepadMode.FrameControlsManager.probe"] {
-        assert!(hits.iter().any(|h| h.ends_with(&format!("	{path}"))), "{path}: {hits:?}");
+        assert!(hits.iter().any(|h| h.ends_with(&format!("\t{path}"))), "{path}: {hits:?}");
     }
     Ok(())
 }
@@ -236,6 +237,81 @@ fn measured_combat_cases() -> mlua::Result<()> {
     sim.lua.load("cases(true)").exec()?;
     sim.combat(false)?;
     sim.lua.load("cases(false)").exec()
+}
+
+/// security.lua's protected templates are exactly those Blizzard's XML marks protected="true",
+/// directly or through what they inherit (docs/wow-ui-source, the pinned revision).
+#[test]
+fn protected_templates_follow_blizzards_xml() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let common = std::process::Command::new("git")
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .current_dir(&here)
+        .output()
+        .unwrap();
+    let main = std::path::PathBuf::from(String::from_utf8(common.stdout).unwrap().trim()).join("..");
+    let ui = [here, main]
+        .map(|r| r.join("docs/wow-ui-source/Interface"))
+        .into_iter()
+        .find(|p| p.is_dir())
+        .expect("Blizzard's UI source is not cloned (docs/wow-ui-source in the main checkout)");
+    fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+        let at = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+        tag[at..].split('"').next()
+    }
+    let mut templates: BTreeMap<String, (Vec<String>, bool)> = BTreeMap::new();
+    // the game's UI only: an addon whose TOC says `## AllowLoad: Glue` is the login screen's
+    let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(ui.join("AddOns"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|addon| {
+            !std::fs::read_dir(addon).unwrap().any(|f| {
+                let f = f.unwrap().path();
+                f.extension().is_some_and(|e| e == "toc")
+                    && String::from_utf8_lossy(&std::fs::read(&f).unwrap())
+                        .lines()
+                        .any(|l| l.trim().eq_ignore_ascii_case("## AllowLoad: Glue"))
+            })
+        })
+        .collect();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "xml") {
+                let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+                for tag in text.split('<').skip(1).map(|t| t.split('>').next().unwrap_or("")) {
+                    let tag = tag.replace(['\n', '\r', '\t'], " ");
+                    if attr(&tag, "virtual") != Some("true") {
+                        continue;
+                    }
+                    let Some(name) = attr(&tag, "name") else { continue };
+                    let parents = attr(&tag, "inherits")
+                        .map(|i| i.split(',').map(|p| p.trim().to_string()).collect())
+                        .unwrap_or_default();
+                    templates.insert(name.to_string(), (parents, attr(&tag, "protected") == Some("true")));
+                }
+            }
+        }
+    }
+    fn protected(name: &str, all: &BTreeMap<String, (Vec<String>, bool)>, depth: u32) -> bool {
+        depth < 64
+            && all.get(name).is_some_and(|(parents, own)| {
+                *own || parents.iter().any(|p| protected(p, all, depth + 1))
+            })
+    }
+    let derived: BTreeSet<&str> = templates
+        .keys()
+        .filter(|n| protected(n, &templates, 0))
+        .map(String::as_str)
+        .collect();
+    let model = include_str!("../src/security.lua");
+    let list = model.split("local PROTECTED_TEMPLATES = {}").nth(1).unwrap();
+    let list = &list[list.find("[[").unwrap() + 2..list.find("]]").unwrap()];
+    let listed: BTreeSet<&str> = list.split_whitespace().collect();
+    assert_eq!(listed, derived);
 }
 
 /// The audit's queue keeps every table it took: once its head was taken, Lua 5.1's `#queue`
