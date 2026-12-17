@@ -478,7 +478,7 @@ fn counter_tracks_coroutines_across_setup_measured_and_unmeasured_resumes() -> m
     let chunk = r#"
         local function make_worker()
             return coroutine.create(function(n, calls)
-                while n ~= nil do
+                while true do
                     local s = 0
                     for i = 1, n do s = s + i end
                     for _ = 1, calls do GetTime() end
@@ -487,79 +487,70 @@ fn counter_tracks_coroutines_across_setup_measured_and_unmeasured_resumes() -> m
             end)
         end
 
-        -- 1. Pre-existing coroutine created while disarmed (setup phase).
-        debug.counter()
-        local pre = make_worker()
-        local ok, setup_sum = coroutine.resume(pre, 1000, 3)
-        assert(ok and setup_sum == 500500)
-        -- Disarmed resume must not leak into the next armed window.
-        local function measure(co, n, calls)
-            local c0 = debug.instructions()
-            debug.counter(true)
-            local ok2, sum = coroutine.resume(co, n, calls)
-            local ours, api = debug.counter()
-            local dc = debug.instructions() - c0
-            assert(ok2, tostring(sum))
-            return sum, dc, ours, api
+        local function resume(co, n, calls)
+            local ok, sum = coroutine.resume(co, n, calls)
+            assert(ok and sum == n * (n + 1) / 2)
         end
 
-        local s0, dc0, ours0, api0 = measure(pre, 0, 0)
-        local s1, dc1, ours1, api1 = measure(pre, 10000, 5)
-        assert(s0 == 0 and s1 == 50005000)
-        -- For-loop adds 2 instructions per iteration on both VM clock and addon counter.
-        assert(dc1 - dc0 > 20000, "clock delta too small: " .. (dc1 - dc0))
-        assert(ours1 - ours0 == dc1 - dc0, "pre-existing coroutine missed addon work: ours=" .. (ours1 - ours0) .. " clock=" .. (dc1 - dc0))
-        assert(api1 - api0 == 5, "pre-existing coroutine missed API calls: " .. (api1 - api0))
+        local function measure(co, n, calls, profile)
+            local before = debug.instructions()
+            debug.counter(true, profile)
+            resume(co, n, calls)
+            local ours, api = debug.counter()
+            assert(api == calls)
+            return ours, debug.instructions() - before
+        end
 
-        -- Unmeasured resume on the same pre-existing coroutine after disarming.
-        local ok3, unmeasured_sum = coroutine.resume(pre, 5000, 7)
-        assert(ok3 and unmeasured_sum == 12502500)
-        -- Next armed empty window must not carry over disarmed work.
-        debug.counter(true)
-        local leak_ours, leak_api = debug.counter()
-        assert(leak_ours < 10 and leak_api == 0, "disarmed pre-existing coroutine leaked: " .. leak_ours .. "," .. leak_api)
+        debug.counter()
+        local pre = make_worker()
+        resume(pre, 1000, 3)
+        local empty, clock = measure(pre, 0, 0)
+        local n, calls = 10000, 5
+        local loop, loop_clock = measure(pre, n, 0)
+        -- Each sum iteration executes ADD and FORLOOP.
+        assert(loop - empty == 2 * n and loop_clock - clock == loop - empty)
+        local full, full_clock = measure(pre, n, calls)
+        -- GETGLOBAL, CALL and FORLOOP belong to the addon. Only the VM clock
+        -- also includes the simulator's Lua implementation of GetTime.
+        assert(full - loop == 3 * calls and full_clock - loop_clock > full - loop)
 
-        -- 2. Coroutine created while armed, resumed armed, then resumed disarmed, then armed again.
-        debug.counter(true)
-        local born_armed = make_worker()
-        local ok4, sum4 = coroutine.resume(born_armed, 2000, 2)
-        local armed_ours, armed_api = debug.counter()
-        assert(ok4 and sum4 == 2001000)
-        assert(armed_ours > 4000 and armed_api == 2, "armed-born coroutine counts: " .. armed_ours .. "," .. armed_api)
+        local function disarmed(co)
+            resume(co, n, calls)
+            local ours, api = debug.counter()
+            assert(ours == 0 and api == 0)
+        end
+        disarmed(pre)
+        assert(measure(pre, 0, 0) == empty)
 
-        -- Now disarmed: resuming the armed-born coroutine must not charge ours/api.
-        local ok5, sum5 = coroutine.resume(born_armed, 10000, 9)
-        assert(ok5 and sum5 == 50005000)
-        local stale_ours, stale_api = debug.counter()
-        assert(stale_ours == 0 and stale_api == 0, "armed-born coroutine charged while disarmed: " .. stale_ours .. "," .. stale_api)
+        local function create_measured(steps)
+            debug.counter(true)
+            local co = make_worker()
+            resume(co, steps, calls)
+            local ours, api = debug.counter()
+            assert(api == calls)
+            return ours, co
+        end
+        local first, born_armed = create_measured(n)
+        assert(first - create_measured(0) == loop - empty)
+        disarmed(born_armed)
+        local again, again_clock = measure(born_armed, n, calls)
+        assert(again == full and again_clock == full_clock)
 
-        -- Re-arming counts the next resume on the same coroutine again.
-        local s2, dc2, ours2, api2 = measure(born_armed, 3000, 4)
-        assert(s2 == 4501500)
-        assert(ours2 > 6000 and api2 == 4, "re-armed coroutine counts: " .. ours2 .. "," .. api2)
-
-        -- 3. Profiling callback fires on pre-existing coroutine without counting itself.
-        local samples, api_names = 0, 0
-        debug.counter(true, function(v)
+        local samples, names = 0, 0
+        local profiled, profile_clock = measure(pre, n, calls, function(v)
             if type(v) == "number" then samples = samples + v
-            else api_names = api_names + 1 end
+            else names = names + 1 end
         end)
-        local ok6, sum6 = coroutine.resume(pre, 500, 2)
-        local prof_ours, prof_api = debug.counter()
-        assert(ok6 and sum6 == 125250)
-        assert(prof_ours > 1000 and samples >= 1000 and prof_api == 2 and api_names == 2,
-            "profile on pre-existing coroutine: " .. table.concat({prof_ours, samples, prof_api, api_names}, ","))
+        assert(samples > 0 and names == calls)
+        assert(profiled == full and profile_clock == full_clock)
 
-        -- 4. debug.counter(false) pauses the VM instruction clock across quiet probe work.
         debug.counter(false)
         local paused = debug.instructions()
-        local ok7, sum7 = coroutine.resume(pre, 1000, 0)
-        assert(ok7 and sum7 == 500500)
-        assert(debug.instructions() == paused, "clock advanced while paused")
+        resume(pre, n, calls)
+        assert(debug.instructions() == paused)
         debug.counter()
-        local ok8, sum8 = coroutine.resume(pre, 100, 0)
-        assert(ok8 and sum8 == 5050)
-        assert(debug.instructions() > paused, "clock did not resume")
+        resume(pre, n, calls)
+        assert(debug.instructions() > paused)
     "#;
     sim.lua.load(chunk).set_name("@Review/Body.lua").exec()
 }
