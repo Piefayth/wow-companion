@@ -45,6 +45,7 @@ local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, ha
 local paint = {key="Compendium paint",combat=true}
 function paint.step()
 	paint.frame = WC.WorkStats.frames
+	if not WC.MayPaint() then return false end
 	if UI.page and UI.page:IsVisible() then
 		if UI.listDirty then UI:Draw()
 		elseif UI.heated then
@@ -1068,11 +1069,13 @@ function UI.bindPage(p)
 			header(ent)
 		end
 		if UI.listDirty then
+			if paint.tier ~= nil then return end
 			UI.since = 0
 			draw()
 			return
 		end
 		if UI.heated then
+			if paint.tier ~= nil then return end
 			UI.heated = false
 			UI.drawShown()
 		end
