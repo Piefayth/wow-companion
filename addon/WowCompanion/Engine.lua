@@ -944,7 +944,8 @@ do
 		files[addon].shrink = shrink or files[addon].shrink
 		for _, g in ipairs(files[addon].globals) do if g == global then return end end
 		table.insert(files[addon].globals, global)
-		if select(2, C_AddOns.IsAddOnLoaded(addon)) then
+		local _, finished = C_AddOns.IsAddOnLoaded(addon)
+		if finished then
 			_G[global] = _G[global] or {}
 		else
 			saved[addon] = saved[addon] or {}

@@ -641,9 +641,10 @@ function Store.follow(name,tier,list)
 	end
 	for slot in pairs(o.keys) do if not o.wanted[slot] then attach(name,jobs[slot],nil) end end
 end
+-- the places last visited, newest first (made at load: a press never grows Store's own table)
+Store.mru = Store.mru or {}
 function Store.visit(p)
-	local mru = Store.mru or {}
-	Store.mru = mru
+	local mru = Store.mru
 	for i,v in ipairs(mru) do if address(v)==address(p) then table.remove(mru,i) break end end
 	table.insert(mru,1,{key=address(p)})
 	mru[17] = nil

@@ -10,6 +10,8 @@ WC.First: a page's draw at the start of the next frame, once however often asked
 it takes counted against the frame's slice (a slice and a whole shelf's draw stacked: 7.7 to 9 ms);
 a page asked to draw every frame, each draw longer than the slice, never stops the jobs: the two take
 turns, the jobs a whole slice every other frame and the draws the frames between.
+The open page's work (its draws, then ready[0]) runs first in every update: background work (urgent,
+ordinary, ready[1..3]) starts only after it, urgent and ordinary keeping a floor of the slice.
 """
 import os
 import sys
@@ -222,6 +224,40 @@ WC.Schedule(probe, 2)
 assert(RUNNER.shown and WC.Scheduled(probe, 2))
 frame()
 assert(not WC.Scheduled(probe) and not RUNNER.shown)
+-- The open page's work is never held behind background work: in every update with no input its
+-- draw runs first, then its ready[0] work, before urgent, ordinary or ready[1..3] work starts; urgent
+-- and ordinary still get their floor each update; ready[1..3] (the zone's prewarm) waits for the page.
+local seen, pageLeft, bgDone = {}, 30, false
+local function mark(key) seen[#seen + 1] = key end
+local page = {key="page", step=function() mark("page"); pageLeft = pageLeft - 1; return pageLeft <= 0 end}
+local warm = {key="warm", step=function() mark("warm"); return true end}
+local function urgentJob(stop) mark("urgent"); CLOCK = stop; return bgDone end
+local function ordinaryJob(stop) mark("ordinary"); CLOCK = stop; return bgDone end
+WC.Background(ordinaryJob)
+WC.Background(urgentJob, nil, true)
+WC.Schedule(warm, 3)
+WC.Schedule(page, 0)
+local updates, warmAt = 0
+while pageLeft > 0 do
+	seen = {}
+	WC.First(function() mark("draw") end)
+	frame()
+	updates = updates + 1
+	local order = table.concat(seen, ",")
+	assert(updates < 50, "the page's work never finished")
+	assert(seen[1] == "draw" and seen[2] == "page", order)
+	for _, k in ipairs(seen) do if k == "warm" then warmAt = updates end end
+	assert(order:find("urgent") and order:find("ordinary"), "background got no floor: " .. order)
+	assert(not warmAt or pageLeft <= 0, "ready[3] ran while the page had work: " .. order)
+end
+assert(updates > 1)
+seen = {}
+frame()
+for _, k in ipairs(seen) do if k == "warm" then warmAt = updates + 1 end end
+assert(warmAt, "ready[3] never ran after the page finished")
+bgDone = true
+for _ = 1, 3 do frame() end
+assert(not RUNNER.shown)
 return out
 """
 

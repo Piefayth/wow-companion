@@ -46,9 +46,14 @@ function WC.KeptFrame(name, parent)
 	return frame
 end
 function WC.KeptEvents(name, events, onEvent)
-	local frame = (events or onEvent) and WC.KeptFrame(name) or WC.Kept("Frames")[name]
-	if not frame then return end
-	if frame.UnregisterAllEvents then frame:UnregisterAllEvents() end
+	local frame = WC.Kept("Frames")[name]
+	if frame then
+		if frame.UnregisterAllEvents then frame:UnregisterAllEvents() end
+	elseif events or onEvent then
+		frame = WC.KeptFrame(name) -- a new frame has no events to drop
+	else
+		return
+	end
 	if type(events) == "string" then
 		pcall(frame.RegisterEvent, frame, events)
 	elseif type(events) == "table" then

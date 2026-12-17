@@ -1,6 +1,7 @@
--- Input yields background tiers (jobs, urgent, ready[1..3]) for at most one update at a time
--- (alternating with background turns during continuous input); foreground draws
--- (K.first, ready[0]) still run immediately. All queues share the remaining frames.
+-- Foreground (the page's draws, K.first, then its work, ready[0]) runs first in every update.
+-- Background (urgent, ready[1..3], jobs) takes the rest: urgent keeps a floor while foreground waits,
+-- the ordinary jobs the slice's last part, and the whole of the update after draws overran one.
+-- Input yields background for at most one update at a time (alternating during continuous input).
 WC.SLICE = 3
 local FRAME_MS, MIN_SLICE = 1000 / 60, 0.5 -- 60 Hz target and minimum job turn
 -- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
@@ -13,7 +14,7 @@ K.combat = K.combat or {}
 K.first, K.firstSet = K.first or {}, K.firstSet or {}
 K.ready = K.ready or {[0]={},{},{},{}}
 K.deferred = K.deferred or {}
--- K.jobsFirst: the draws ran first last time both wanted the frame: the jobs' turn now
+-- K.overran: the draws used the last update's whole slice while background waited: this one is background's
 -- While a measured job is queued, count each runner frame once (K.watched, K.counts). Missed turns are
 -- named by the last callback's registration site, not charged the time between frames.
 K.names = K.names or setmetatable({}, { __mode = "k" })
@@ -299,13 +300,9 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 		product = ready0.head or ready1.head or ready2.head or ready3.head
 	end
 	-- Leave the final turn for ordinary jobs and the page's own OnUpdate.
-	local workStop = (ordinary or product) and stop - math.min(MIN_SLICE, slice / 4) or stop
-	local draws = bg and #first > 0
-	if draws and (ordinary or #urgent > 0) then
-		draws = not K.jobsFirst
-		K.jobsFirst = not K.jobsFirst
-	end
-	if draws then
+	local floor = math.min(MIN_SLICE, slice / 4)
+	local workStop = (ordinary or product) and stop - floor or stop
+	if #first > 0 and not K.overran then
 		for _ = 1, #first do
 			if debugprofilestop() >= stop then break end
 			local fn = table.remove(first, 1)
@@ -316,9 +313,14 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 			else ok, err = pcall(fn) end
 			if not ok then problem(fn, err) end
 		end
+		K.overran = debugprofilestop() >= stop or nil
+	else
+		K.overran = nil
 	end
-	local hi, hlast = serve(urgent, product and workStop - 0.2 or workStop, target, fight)
-	if product or ready0.head or ready1.head or ready2.head or ready3.head then
+	if ready0.head then dispatch(#urgent > 0 and workStop - floor or workStop, 0, fight) end
+	local later = ready1.head or ready2.head or ready3.head
+	local hi, hlast = serve(urgent, later and workStop - 0.2 or workStop, target, fight)
+	if later or ready0.head then
 		dispatch(workStop, 3, fight)
 	elseif deferred.head then
 		restoreDeferred()
