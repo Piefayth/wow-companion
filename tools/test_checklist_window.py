@@ -2736,7 +2736,7 @@ if theirMade ~= "made:o:n=1,made:o:units=5" then problem("item 159 made by anoth
 -- both characters crafted on MAP: one place, every character's points in it
 local where = section("item:159", "Where crafted")
 local points = 0
-for _, spot in ipairs(where and #where.rows == 1 and where.rows[1].placed and where.rows[1].placed.spots or {}) do points = points + #spot.windows end
+for _, spot in ipairs(where and #where.rows == 1 and where.rows[1].placed and where.rows[1].placed.spots or {}) do points = points + spot.support end
 if points ~= 3 then problem("item 159's Where crafted: %d rows, %d points (want one row, 3 points)", where and #where.rows or 0, points) end
 pack.RecipesMaking[159], pack.Recipes[3001] = making159, recipe3001
 -- one Used in, each recipe saying how many it takes (Boiled Clams: one water)
@@ -3497,7 +3497,7 @@ def startup_page():
 
 
 def hidden_loading():
-    """The hidden tab publishes membership without solving the current zone."""
+    """The hidden tab runs claims and prewarms the current zone's places without building the search-names catalogue."""
     lua = startup_page()
     return lua.execute("""
         local c = HarvestChecklist
@@ -3505,8 +3505,8 @@ def hidden_loading():
         local solves = c.BookStore.solves
         for i = 1, 6000 do
             startupFrame(1/60)
-            if c.BookStore.known() and c.BookIndex.built then
-                return c.BookStore.solves == solves and not c.BookIndex.namesJob
+            if c.BookStore.known() and c.BookIndex.built and c.BookStore.during and c.BookStore.during.warmed then
+                return c.BookStore.solves > solves and not c.BookIndex.namesJob
             end
         end
         return false
@@ -3633,7 +3633,7 @@ def main():
     rnd = random.Random(seed)
     problems, kinds, texts = secret_first(), set(), 0
     if not hidden_loading():
-        problems.append("hidden tab: membership never published or speculative work ran")
+        problems.append("hidden tab: claims or current zone prewarm did not finish, or search names ran early")
     idle_page()
     if not cold_search():
         problems.append("cold search: typing before the index loaded did not return the recorded item")

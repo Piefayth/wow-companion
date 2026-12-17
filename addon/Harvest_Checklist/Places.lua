@@ -165,6 +165,13 @@ function T.EvidenceRev(f, npc, map)
 	local r = f and npc and map and f.rev[npc .. ":" .. map]
 	return r and r.n or 0
 end
+local function bumpRev(f, id, map)
+	if not (f and id and map) then return end
+	local key = id .. ":" .. map
+	local r = f.rev[key] or { n = 0 }
+	f.rev[key] = r
+	r.n = r.n + 1
+end
 -- One facts tree belongs to one installation. Only numbered observations can be packed.
 local function unpacked(seq, through)
 	return not through or not seq or seq > through
@@ -362,6 +369,7 @@ local function remember(f, rec, fields)
 	fields.map, fields.service = rec.map, rec.what
 	fields.source = fields.fixes and "approach" or "direct_window"
 	list[#list+1] = fields
+	bumpRev(f, id, rec.map)
 	return #list
 end
 -- The flight map names both the NPC and the current node. Keep that identity,
@@ -625,7 +633,10 @@ byKind.dialog = function(f, rec, time, scope, reach)
 			and not l.moving and rec.what then
 			if a.visit then
 				local v = f.interactions[rec.id][a.visit]
-				if v.x == rec.x and v.y == rec.y then v.services[rec.what] = true end
+				if v.x == rec.x and v.y == rec.y and not v.services[rec.what] then
+					v.services[rec.what] = true
+					bumpRev(f, rec.id, rec.map)
+				end
 			elseif a.fixes then
 				a.visit = remember(f, rec, {art=sc.art, fixes=a.fixes, life=key, x=rec.x, y=rec.y,
 					enterX=a.enterX, enterY=a.enterY, services={}})
@@ -758,6 +769,7 @@ byKind.at = function(f, rec, time, scope, reach)
 			-- same tick and exact position corroborate it, never a later pass.
 			if v and time and time == a.opened and v.x == rec.x and v.y == rec.y and v.art == rec.art then
 				v.fixes = {fix}
+				bumpRev(f, a.npc, a.map)
 			else
 				a.fixes = a.fixes or {}
 				a.fixes[#a.fixes+1] = fix

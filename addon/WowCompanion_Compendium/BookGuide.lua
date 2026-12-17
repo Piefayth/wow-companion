@@ -4,7 +4,7 @@ local C = HarvestChecklist
 
 local B, T, G, R = C.Book, C.Places, C.Grid, C.Game
 local Store, Fmt = C.BookStore, C.BookFormat
-local keyOf, placeOf, nameOf, player = Fmt.keyOf, Store.placeOf, Fmt.nameOf, Fmt.player
+local keyOf, nameOf, player = Fmt.keyOf, Fmt.nameOf, Fmt.player
 
 -- The guide (square, "Guide me"): the one aim (WC.Aim) at a thing's places, one owner of where the
 -- arrow points for the Compendium. Only Nav can verify arrival at a spot.
@@ -192,7 +192,7 @@ function GD.step(inView)
 		if not g.waiting() then return GD.detach() end
 	elseif not WC.Aim.Holds("compendium",g.key) then return GD.detach() end
 	if g.e then
-		local placed,pending = placeOf(g.e,g.map,"guide")
+		local placed,pending = Store.geometryOf(g.e,g.map,"guide")
 		if pending then g.target=nil; Store.wake(); return end
 		if not placed then return GD.stop() end
 		if g.rev ~= T.EvidenceRev(C.Facts(),g.npc,g.map) or g.claims ~= g.e.claims or g.points ~= g.e.positionRev then
@@ -312,7 +312,10 @@ end
 GD.frame:SetScript("OnEvent", function(_, _, unit) GD.plate(unit) end)
 -- a guide to sub ({ e, map, placed, name }) or to ground ({ key, map, cell, x, y, name })
 function GD.start(sub)
-	local placed = sub.placed or sub.e and placeOf(sub.e, sub.map,"guide")
+	local placed = sub.placed
+	if sub.e and (not placed or (placed.moved or placed.areas[1]) and placed.drawn == nil) then
+		placed = Store.geometryOf(sub.e, sub.map, "guide") or placed
+	end
 	local places
 	if sub.cell then
 		places = { { kind = "ground", x = sub.x, y = sub.y, r = 0, cell = sub.cell } }
@@ -345,7 +348,7 @@ function GD.intent()
 end
 function GD.label()
 	local key, held, r, g = GD.intent()
-	if key and WC.Aim.Can() and (held or g or r.placed and (r.placed.moved or #GD.places(r.placed) > 0)) then
+	if key and WC.Aim.Can() and (held or g or r.placed and (r.placed.moved or Store.anchored(r.placed))) then
 		return held and "Stop guiding" or "Guide me", key, held
 	end
 end

@@ -217,8 +217,8 @@ function M.list(ent)
 		end
 		items = q.items
 		if not items then
-			if not Store.reuse(reader or "provider", q.slot, Store.RANK.spells, q) then
-				local job = Store.want(reader or "provider",q.slot,Store.RANK.spells,function() return build(c,q) end,q,nil,
+			if not Store.reuse(reader, q.slot, Store.RANK.spells, q) then
+				local job = Store.want(reader,q.slot,Store.RANK.spells,function() return build(c,q) end,q,nil,
 					function() return c==M.catalogue() and q.live==c.live end)
 				job.label = q.slot
 				job.onError = function(err)

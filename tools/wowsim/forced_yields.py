@@ -187,6 +187,15 @@ class ForcedYields(unittest.TestCase):
         """)
         sim.move_to(1451, .518, .391, zone="Silithus")
         run("""
+            -- Prewarm path under forced yields: zone change + Services/zone warmer + park/resume.
+            S.wake()
+            untilDone(function() return S.warmedMap == 1451 and S.during and S.during.warmed end)
+            local M = WowCompanionCompendium.BookMap
+            if M and M.pinWarm and M.pinWarm.specs then
+                untilDone(function() return M.pinWarm.idx > #M.pinWarm.specs end)
+            end
+        """)
+        run("""
             function UnitPosition() return -6863.2,725,45.66211,1 end
             function GetUnitSpeed() return 0,7,0,4.72 end
             Harvest.Height = function(cb) cb(45.66211,.1) return true end
@@ -367,3 +376,7 @@ class ForcedYields(unittest.TestCase):
         self.assertEqual(len(sim.wc_problems), 1, sim.wc_problems)
         self.assertIn("Compendium calculation failed", sim.wc_problems[0])
         self.assertIn("injected model failure", sim.wc_problems[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

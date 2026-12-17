@@ -159,9 +159,11 @@ def shipped():
         local refresh = c.BookListModel.prepare(homeEnt, nil, reader)
         assert(not refresh.loading and refresh.items == ready.items, "Home refresh flickered back to pending placeholder")
         reader.close()
+        collectgarbage("collect")
         local reopenedReader = s.mount()
         local reopened = c.BookListModel.prepare(homeEnt, nil, reopenedReader)
         assert(not reopened.loading and reopened.items == ready.items, "Reopening Home flickered back to pending placeholder")
+        assert(reopened == ready and not s.pending("model:" .. tostring(reopenedReader)), "Unchanged Home scheduled another build")
         -- Regression: once a Home tile distance has settled, neither stale re-solves
         -- nor Lua GC after leaving/returning to Home may ever unload it back to pending.
         local tileBefore
@@ -185,6 +187,18 @@ def shipped():
                 "Settled Home tile unloaded back to pending after stale+GC: " .. tostring(tileAfter and tileAfter.right))
         end
         reopenedReader.close()
+        local function refreshNeeded(message)
+            local nextReader = s.mount()
+            c.BookListModel.prepare(homeEnt, nil, nextReader)
+            assert(s.pending("model:" .. tostring(nextReader)), message)
+            nextReader.close()
+        end
+        local original = x.HomePicks()[1].key
+        x.SetHomePick(1, "food")
+        refreshNeeded("Changed Home services reused the old model")
+        x.SetHomePick(1, original)
+        c.Book.TouchGen()
+        refreshNeeded("Replaced book reused the old model")
         -- Regression: missing/rejected life block in places.lives must never crash Places.lua:1257 or Occupancy.
         local fakeFacts = c.Places.Facts()
         fakeFacts.livesOf[77777] = { "missing-life:1411" }
