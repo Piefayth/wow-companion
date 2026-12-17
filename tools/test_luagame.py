@@ -27,6 +27,10 @@ def exact_clock():
     for prefix in range(1024):
         assert span(prefix, 300) == base
         assert span(prefix, 500) == base + 400  # ADD and FORLOOP per iteration
+    first = lua.eval("math.random()")
+    other = luagame.runtime()
+    work_budget.install_clock(other)
+    assert other.eval("math.random()") == first
 
 
 def base_cache():

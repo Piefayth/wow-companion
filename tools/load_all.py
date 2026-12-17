@@ -55,8 +55,6 @@ OURS = re.compile(r"^(WowCompanion|Harvest|SimpleController|Compendium_)")
 
 STAND_IN = r"""
 local API, KNOWN, BLIZZARD = ...
--- Reset Lua 5.1's process-wide RNG before Harvest generates journal IDs.
-math.randomseed(1)
 GAMETIME, FRAMES, EVENTS, TIMERS, HOOKS, UPDATERS, MADE = 0, {}, {}, {}, {}, {}, {}
 BORN, HOOKED = 0, 0
 -- Keep registration order. Sorting frame keys would charge an address-dependent

@@ -35,6 +35,8 @@ def _clock_module():
 def install_clock(lua: Any, poll=None, interval=0) -> None:
     lua.execute("""
         local module, per_ms, poll, interval = ...
+        -- Reset Lua 5.1's process-wide RNG before Harvest generates journal IDs.
+        math.randomseed(1)
         local install = assert(package.loadlib(module, "install"))
         local function attach()
             if poll then debug.sethook(poll, "", interval) end
