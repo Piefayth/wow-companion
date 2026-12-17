@@ -367,13 +367,6 @@ end
 -- and when the job running now was given its turn, for a job's own account of what it got; nothing outside the
 -- runner's frame
 function WC.Slice() if K.stats.active then return K.lastStart, K.slice, K.turnAt end end
--- Whether this frame's slice still holds a full reserve turn before workStop for a non-yielding paint.
-function WC.MayPaint()
-	if not K.stats.active or not K.turnAt then return true end
-	local r = K.slice * 0.25
-	if r > MIN_SLICE then r = MIN_SLICE end
-	return K.turnAt - K.lastStart <= K.slice - 2 * r
-end
 -- Ordinary WC callbacks change queues only between frames. Combat is opt-in.
 function WC.Background(job, frameCounts, direction, combat)
 	local q = direction and urgent or jobs
