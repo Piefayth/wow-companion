@@ -219,7 +219,7 @@ fn generated_requests_run_in_the_game_sandbox() {
     let mut child = Command::new("python").args(["-I","-c",r#"
 import sys,json
 sys.path.insert(0,"tools")
-from wowsim.security import sandbox_runtime as sandbox
+from wowsim.sandbox import sandbox_runtime as sandbox
 lua=sandbox()
 lua.execute(r"""
 WC.Jobs={Model=function() return {Job=function() return {slot='',state='running',lead=1,attempt=1} end} end}

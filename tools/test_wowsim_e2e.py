@@ -17,7 +17,7 @@ class TestWoWSimE2E(unittest.TestCase):
         res = run_scenario(name)
         self.assertEqual(res["lua_errors"], [], f"{name} Lua errors: {res['lua_errors']}")
         self.assertEqual(res["wc_problems"], [], f"{name} WC.Problem: {res['wc_problems']}")
-        self.assertEqual(res["taint_writes"], 0, f"{name} taint writes: {res['taint_details']}")
+        self.assertEqual(res["refused"], [], f"{name}: what the game would refuse")
         self.assertEqual(res["draw_loop_frames"], 0, f"{name} draw-loop parented frames")
         self.assertTrue(res["ok"], f"{name} failed assertions: {res['details']}")
 
