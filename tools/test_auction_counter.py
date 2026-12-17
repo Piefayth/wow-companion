@@ -32,10 +32,11 @@ from wowsim.blizzard_shared import work_fixture
 from wowsim.market import CORE, ROOT, load_counter as load  # noqa: E402
 
 WALK = r"""
--- a selection's read and the next stock read are sent off input, by the background runner
+-- a selection's read and the next stock read are sent off input, by the background runner's next
+-- turn (an update right after input yields the background: then the one after it)
 function RUN_SELECTION()
-	local runner = WC.Kept("Background").runner
-	runner.scripts.OnUpdate(runner, 0.016)
+	local K = WC.Kept("Background")
+	repeat K.runner.scripts.OnUpdate(K.runner, 0.016) until not K.yielded
 end
 -- cross held on the chosen row for seconds, then let go: via pad.crossDown/crossUp
 local function CROSS_DOWN()
