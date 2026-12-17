@@ -326,8 +326,12 @@ fn open(disk: &mut Disk<'_>, agents: bool, runs: &[(u64, String, u32)], outlet: 
     let issued = old.as_ref().map_or(&empty, |w| &w.actions);
     let (lines, queued) = ledger.open(agents, runs, issued, outlet)?;
     if backup.is_some() {
-        // v0.6.4's inbox and its Mail leave together, the Mail first: a crash
-        // between them leaves the old inbox to migrate again.
+        // v0.6.4's inbox leaves with what only it explains: its rung bells (a
+        // leftover sound spends a slot of the first load), its restart request
+        // and its Mail. The inbox goes last, so a crash before it leaves the
+        // old inbox to migrate again.
+        for set in 0..bells::SETS { disk.empty(set, 0)?; }
+        if let Err(err) = fs::remove_file(crate::restart::restart_request()?) && err.kind() != io::ErrorKind::NotFound { return Err(err) }
         disk.write_mail(EMPTY)?;
         fs::remove_file(state()?)?;
     }
@@ -774,9 +778,15 @@ mod tests {
         assert!(crate::runs::inventory(&local).unwrap().is_empty(), "v0.6.4's run is none this version follows");
         assert!(!run.exists() && local.join("runs/failed/41/run.json").is_file());
 
+        // v0.6.4 rang its first bell and left a restart request
+        bells::ring(&signals.join(bells::bell_name(0, 1))).unwrap();
+        fs::write(crate::restart::restart_request().unwrap(), "").unwrap();
+
         // the first start after the upgrade: Link has saved no owner yet
         let (lines, queued, _) = start().unwrap();
         assert!(lines.is_empty() && queued.is_empty());
+        assert!(!bells::rung(&signals.join(bells::bell_name(0, 1))).unwrap(), "v0.6.4's rung bell is emptied");
+        assert!(!crate::restart::restart_request().unwrap().exists(), "v0.6.4's restart request goes");
         for (file, text) in [(&ledger, LEDGER), (&inbox, INBOX)] {
             assert_eq!(fs::read(file.with_extension("json.bak")).unwrap(), text.as_bytes());
         }

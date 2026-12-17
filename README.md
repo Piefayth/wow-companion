@@ -34,20 +34,16 @@ install writes.
 
 1. Let all requests finish and check that the replies are in chat. Exit WoW normally
    so it saves them. Quit the old companion from its tray icon or run `wow-companion stop`.
-2. Once stopped, remove `%LOCALAPPDATA%\wow-companionestart.request` if present.
-   In the Forever game folder, in `Interface\AddOns\WowCompanion_Link\Signals`, remove
-   the bell files `g0-001.wav` through `g0-512.wav` if present. Setup recreates missing
-   bells empty. A leftover sound can use up a message slot before the companion starts.
-3. Unzip the new release. In its `wow-companion-setup.exe`, choose **Save and install**
+2. Unzip the new release. In its `wow-companion-setup.exe`, choose **Save and install**
    and wait for success.
    If you moved to a new folder and use **Start with Windows**, turn it off
    and back on in the new Setup. Check that the path shown points to the new folder.
-4. Choose **Start now** (or run `wow-companion start`) to start the watcher, then
+3. Choose **Start now** (or run `wow-companion start`) to start the watcher, then
    launch WoW. The watcher starts the companion as the game opens.
 
 From v0.6.4 the companion keeps that release's records as `.json.bak` beside the new
-ones and starts with its mailbox empty; the game asks for one `/reload` to bind it to
-your account.
+ones and starts with its mailbox, bells and restart request cleared; the game asks for
+one `/reload` to bind it to your account.
 
 ## Settings
 

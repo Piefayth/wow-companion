@@ -549,10 +549,9 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
 - **Verification** uses `src/channel_harness.rs` and `tools/test_channel_replay.py`
   to replay publications, clears, rings, reads and decisions through Link.
   Keep the companion and addons on the same protocol. Takeover rejects nonempty
-  Mail without the publication header or ahead of the journal. For the first
-  upgrade follow **Update** in README.md. Stop after a clean game exit, remove
-  the old Mail.lua and set 0 bells, then install. Refresh Start with Windows
-  if the folder changed. Start the watcher and then launch WoW.
+  Mail without the publication header or ahead of the journal; v0.6.4's records
+  (unversioned) are migrated at takeover, its Mail, bells and restart request
+  cleared (`inbox::open`). To upgrade follow **Update** in README.md.
 - **SavedVariables** supply character, bars, chords, macros, spellbook, reach, steps
   run, addon errors and channel counts. A pending `look` resumes after the requested reload.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up

@@ -241,7 +241,7 @@ pub(crate) fn start(dir: PathBuf, owner: RunOwner, job: u64, slot: &str, round: 
 /// A directory without run.json is an unpublished launch. A failed read
 /// cannot prove absence and must abort recovery before any job is retired.
 /// v0.6.4's runs are none this version follows (its ledger's jobs are dropped
-/// with it): each leaves whole for `runsailed\`, said in failures.log.
+/// with it): each leaves whole for `runs\failed\`, said in failures.log.
 pub(crate) fn inventory(local: &std::path::Path) -> io::Result<Vec<Run>> {
     let entries = match fs::read_dir(local.join("runs")) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
