@@ -69,7 +69,7 @@ fn consume(events: mpsc::Receiver<(Event, Gathering)>, note: impl Fn(&str, &str,
                 note("hear", slot.key(), &format!("{job} clip {count}"));
                 pending.push_back((job, slot));
                 if !new { continue }
-                Out::Now(Msg::new("heard").int("job", job).text("slot", slot.key()).text("state", State::Hearing.name()))
+                Out::Now(crate::wire::job(job, slot.key(), State::Hearing, None, None))
             }
             Event::Notice(text) => Out::Line(Line::new("", "error", &text)),
             Event::Unheard(slot, why) => {
@@ -78,17 +78,12 @@ fn consume(events: mpsc::Receiver<(Event, Gathering)>, note: impl Fn(&str, &str,
             }
             Event::Empty(why) => {
                 let (job, slot) = pending.pop_front().expect("empty result without release");
-                let ended = jobs::empty(job, slot.key());
-                if slot == Slot::DICTATION {
-                    let mut notice = Msg::new("notice").text("text", &why);
-                    if let Some(job) = ended {
-                        notice = notice.int("job", job).text("slot", slot.key()).text("state", State::Failed.name());
-                    }
-                    Out::Now(notice)
+                if let Some(job) = jobs::empty(job, slot.key()) {
+                    Out::Clip { job, slot: slot.key(), result: Err(why) }
+                } else if slot == Slot::DICTATION {
+                    Out::Now(Msg::new("notice").text("text", &why))
                 } else {
-                    let mut line = Line::new(slot.key(), "error", &why);
-                    if let Some(job) = ended { line = line.job(job, State::Failed); }
-                    Out::Line(line)
+                    Out::Line(Line::new(slot.key(), "error", &why))
                 }
             }
             Event::Words(text) => {
@@ -98,7 +93,8 @@ fn consume(events: mpsc::Receiver<(Event, Gathering)>, note: impl Fn(&str, &str,
                     if first { gathering.insert(job, (slot, active)); }
                     continue
                 }
-                Out::Dictation { job, words: text }
+                Out::Clip { job, slot: slot.key(), result: crate::wire::dictation(job, &text)
+                    .map_err(|err| format!("Cannot send dictation: {err}")) }
             }
             Event::Timing(_) => unreachable!(),
         };
@@ -112,7 +108,7 @@ fn submit(companion: Companion, job: u64, slot: &'static str, text: String) {
         let _active = active;
         crate::audit::mark("gathered");
         if let Err(err) = companion.submit(crate::ledger::Submission::Voice(job), slot, Sender::Player, &text) {
-            let _ = COURIER.deliver(Out::Line(Line::new(slot, "error", &format!("Request not accepted: {err}")).job(job, State::Failed)));
+            let _ = COURIER.deliver(Out::Clip { job, slot, result: Err(format!("Request not accepted: {err}")) });
         }
     });
 }

@@ -12,7 +12,7 @@ const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
 // Bump for incompatible changes to Mail or stream records.
-pub(crate) const VERSION: u8 = 4;
+pub(crate) const VERSION: u8 = 5;
 
 // Approved panel limit, independent of record overhead.
 pub(crate) const PANEL: usize = 5_940;
@@ -340,7 +340,7 @@ catalog! {
         slot: Line, n: Id, who: Line, text: Text, job: Option<Id>, reset: Option<bool> }
     Act act ("agent/spoken", "AtMostOnce", "Mail.write") { slot: Line, of: Id, steps: List<Action> }
     Job job ("ledger (jobs while hearing)", "Held per job", "Mail.jobs", "Mail.write") {
-        job: Id, slot: Line, state: Line, lead: Option<Id>, attempt: Option<Word>, claim: Option<Line> }
+        job: Id, slot: Line, state: Line, lead: Option<Id>, attempt: Option<Serial>, claim: Option<Line> }
     Status status ("settings_page", "Held Wake", "Mail.state") {
         mic: bool, config: Config }
     Usage usage ("usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
@@ -458,6 +458,11 @@ impl Value {
 }
 
 impl Message {
+    fn mail(self) -> io::Result<Msg> {
+        let Value::Map(fields) = self.value()? else { unreachable!() };
+        Ok(Msg::from_fields(fields))
+    }
+
     fn encode(self) -> io::Result<(Msg, Vec<u8>)> {
         let value = self.value()?;
         let bytes = value.bin()?;
@@ -470,6 +475,18 @@ impl Message {
         }
         Ok((msg, bytes))
     }
+}
+
+pub(crate) fn dictation(job: u64, words: &str) -> io::Result<Msg> {
+    Message::Dictation(Dictation { job: UInt(job), text: Chars(words.trim().into()) }).mail()
+}
+
+pub(crate) fn job(id: u64, slot: &str, state: message::State, launch: Option<(u64, u32)>, claim: Option<&str>) -> Msg {
+    Message::Job(Job {
+        job: UInt(id), slot: Chars(slot.into()), state: Chars(state.name().into()),
+        lead: launch.map(|(lead, _)| UInt(lead)), attempt: launch.map(|(_, attempt)| UInt(attempt.into())),
+        claim: claim.map(|key| Chars(key.into())),
+    }).mail().expect("validated job")
 }
 
 /// Before numbering, reserve both counters. A streamed prefix also lacks

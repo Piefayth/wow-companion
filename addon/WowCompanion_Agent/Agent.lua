@@ -255,22 +255,16 @@ local function commitsPanel(step)
 end
 
 local function receiveLine(inbox)
-	local model = assert(WC.Jobs.Model())
-	local commit = model:Prepare(inbox)
-	if not commit then
-		if inbox.submission then WC.Strip.Receipt(inbox) end
-		return WC.Link.HELD
-	end
-	local prior = model:Job(tonumber(inbox.job))
+	local commit = WC.Jobs.Model():Prepare(inbox)
+	if not commit then return end
 	local who = inbox.who or "claude"
 	local turn = {
 		slot = inbox.slot or "", who = who, text = inbox.text or "", job = inbox.job,
-		news = who == "claude" or who == "error" and prior and prior.state == "running",
+		news = who == "claude" or who == "error" and inbox.job ~= nil,
 		promoting = commitsPanel(inbox.andThen),
 	}
 	store.SetLog(history(turn))
 	commit(turn)
-	if inbox.submission then WC.Strip.Receipt(inbox) end
 end
 handle("log", receiveLine)
 
@@ -290,11 +284,7 @@ function WC.Link.PreviewWindow()
 	return logFrame()
 end
 
--- What the agent is doing right now, on the work line: "reading StanceBar.lua".
--- Not logged; the reply is what stays. Its job keeps it (JOB_MESSAGE).
-handle("progress", function()
-	return "progress"
-end)
+handle("progress", function(inbox) WC.Jobs.Model():Progress(inbox) end)
 
 -- Empty one conversation's saved and visible transcript lines (used by Start over / `fresh`).
 local function clearConversation(slot)
@@ -343,11 +333,6 @@ end
 handle("ack", function(inbox)
 	if WC.Jobs and WC.Jobs.Model() then WC.Jobs.Model():Acked(inbox.verb, inbox.job) end
 	return "ack"
-end)
-
--- The PC's answer to a cancel: the states of the jobs it touched (JOB_MESSAGE).
-handle("stopped", function()
-	return "stopped"
 end)
 
 local function loadModules(...) return WC.Sandbox.loadModules(...) end
@@ -461,11 +446,7 @@ end)
 bus:On("STREAM_PAUSED", WC.Jobs.Preview)
 handle("activity", WC.Jobs.Preview)
 handle("draft", WC.Jobs.Preview)
-bus:On("JOB_MESSAGE", function(inbox)
-	if inbox.kind ~= "log" then WC.Jobs.Apply(inbox) end
-end)
--- A clip that never ran lights no tab. The accepted turn carries its
--- pre-transition decision, even though the board now sees the terminal job.
+bus:On("JOBS", WC.Jobs.Mail)
 bus:On("JOBS_CHANGED", function(turn)
 	if turn then
 		local win = WC.WindowStore.Built()
@@ -480,7 +461,6 @@ bus:On("JOBS_CHANGED", function(turn)
 	renderPending()
 end)
 bus:On("AGENT_REMEMBER", remember)
-bus:On("MAILBOX_JOBS", function(jobs) if WC.Jobs then WC.Safely("jobs Mail", WC.Jobs.Mail, jobs) end end)
 -- Directory updates are immediate. A requested selection waits for a legal
 -- publication of the matching secure order, and is reconciled by slot ID.
 local function reconcile()

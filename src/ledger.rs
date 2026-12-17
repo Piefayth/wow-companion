@@ -16,8 +16,7 @@ use crate::{context::AGENT, session::{self, Key, Mailbox}, jobs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use wow_companion_voice::Slot;
-use crate::message::State;
-use crate::message::{job_entry, Line, Msg};
+use crate::message::{Line, Msg, State};
 use crate::savedvars::{self, Lua};
 
 /// Main's accepted request to look after the save changes. Before the first
@@ -56,7 +55,7 @@ impl Launch {
 pub(crate) enum Work {
     Reset(String),
     Resume(u64),
-    Launch { lead: u64, jobs: Vec<u64>, said: String, think: Option<String> },
+    Launch { lead: u64, said: String, think: Option<String> },
 }
 
 #[derive(Clone, Copy)]
@@ -194,16 +193,12 @@ impl Book {
         self.leaders.get(slot).is_some_and(|l| l.lead == id && !l.interrupted) && self.state(id, slot) == Some(State::Running)
     }
 
-    fn queue(&mut self, id: u64, slot: &str, from: jobs::Sender, words: &str, claim: Option<&str>) -> Line {
+    pub(crate) fn queue(&mut self, id: u64, slot: &str, from: jobs::Sender, words: &str, claim: Option<&str>) -> Line {
         if slot.is_empty() { self.look = None; }
         self.jobs.push((id, slot.into(), State::Queued));
         self.words.insert(id, (from, words.into()));
-        let mut line = Line::new(slot, "you", &from.shown(words)).queued().job(id, State::Queued);
-        if let Some(key) = claim {
-            self.claims.insert(key.to_owned(), id);
-            line.submission = Some(key.into());
-        }
-        self.number(line)
+        if let Some(key) = claim { self.claims.insert(key.to_owned(), id); }
+        self.number(Line::new(slot, "you", &from.shown(words)).job(id))
     }
 
     fn reset(&mut self, slot: &str, engine: &str) {
@@ -212,7 +207,7 @@ impl Book {
         if slot.is_empty() { self.look = None; }
     }
 
-    fn begin(&mut self, slot: &str) -> io::Result<Option<Work>> {
+    pub(crate) fn begin(&mut self, slot: &str) -> io::Result<Option<Work>> {
         if let Some((lead, _)) = self.leader(slot) { return Ok(Some(Work::Resume(lead))) }
         if let Some(engine) = self.resets.get(slot).and_then(|s| s.first()) {
             return Ok(Some(Work::Reset(engine.clone())));
@@ -229,7 +224,6 @@ impl Book {
             id
         };
         let compact = self.words[&lead].1 == jobs::COMPACT;
-        let mut taken = Vec::new();
         let mut messages = Vec::new();
         let mut think = None;
         for (id, key, state) in &mut self.jobs {
@@ -240,7 +234,6 @@ impl Book {
                 think = Some(from.said(text));
             }
             *state = State::Running;
-            taken.push(*id);
             messages.push(from.said(text));
         }
         let mut said = if messages.len() == 1 {
@@ -266,7 +259,7 @@ impl Book {
                 said = format!("{note}\n\n{said}");
             }
         }
-        Ok(Some(Work::Launch { lead, jobs: taken, said, think }))
+        Ok(Some(Work::Launch { lead, said, think }))
     }
 
     /// Offer only the uninterrupted prefix of player speech. Automatic work,
@@ -304,9 +297,8 @@ impl Book {
         true
     }
 
-    fn end_run(&mut self, slot: &str, to: State) -> Vec<(u64, String, State)> {
+    fn end_run(&mut self, slot: &str, to: State) {
         self.leaders.remove(slot);
-        let mut ended = Vec::new();
         for job in &mut self.jobs {
             if job.1 != slot || job.2 != State::Running { continue }
             if let Some((_, words)) = self.words.get(&job.0) {
@@ -315,24 +307,22 @@ impl Book {
                 }
             }
             job.2 = to;
-            ended.push(job.clone());
         }
-        ended
     }
 
-    fn cancel(&mut self, slot: &str, req: u64) -> Vec<(u64, String, State)> {
-        let Some(job) = self.jobs.iter_mut().find(|(id, key, _)| *id == req && key == slot) else { return vec![] };
-        if job.2 == State::Running { return self.end_run(slot, State::Cancelled) }
-        if !job.2.ended() {
+    fn cancel(&mut self, slot: &str, req: u64) {
+        let Some(job) = self.jobs.iter_mut().find(|(id, key, _)| *id == req && key == slot) else { return };
+        if job.2 == State::Running {
+            self.end_run(slot, State::Cancelled);
+        } else if !job.2.ended() {
             job.2 = State::Cancelled;
         }
-        vec![job.clone()]
     }
 
-    fn finish(&mut self, line: Line, lead: u64, to: State) -> Option<Line> {
+    pub(crate) fn finish(&mut self, line: Line, lead: u64, to: State) -> Option<Line> {
         if !self.active(lead, &line.slot) { return None }
-        let ended = self.end_run(&line.slot, to);
-        Some(self.number(line.job(lead, to).ended(ended)))
+        self.end_run(&line.slot, to);
+        Some(self.number(line.job(lead)))
     }
 
     /// A published round belongs to an exact leader and conversation.
@@ -353,7 +343,7 @@ impl Book {
                 state.name()
             );
             *state = State::Failed;
-            lines.push(Line::new(slot, "error", &text).job(*id, State::Failed).ended(vec![(*id, slot.clone(), State::Failed)]));
+            lines.push(Line::new(slot, "error", &text).job(*id));
         }
         lines.into_iter().map(|line| self.number(line)).collect()
     }
@@ -361,6 +351,9 @@ impl Book {
     pub(crate) fn jobs(&self) -> &[(u64, String, State)] {
         &self.jobs
     }
+
+    #[cfg(test)]
+    pub(crate) fn lines(&self) -> &[Line] { &self.lines }
 
     /// How many lines the game has not saved yet.
     pub(crate) fn waiting(&self) -> usize {
@@ -370,14 +363,12 @@ impl Book {
     /// What the inbox carries for the ledger: every unconfirmed line, without
     /// its steps, and every job's state.
     pub(crate) fn mail(&self) -> (Vec<Msg>, Vec<Msg>) {
+        let claims: BTreeMap<_, _> = self.claims.iter().map(|(key, &id)| (id, key.as_str())).collect();
         (
             self.lines.iter().map(|line| line.msg(false)).collect(),
             self.jobs.iter().map(|(id, slot, state)| {
-                let entry = job_entry(*id, slot, *state);
-                match self.leaders.get(slot) {
-                    Some(l) if *state == State::Running => entry.launch(l.lead, l.attempt),
-                    _ => entry,
-                }
+                let launch = self.leaders.get(slot).filter(|_| *state == State::Running).map(|l| (l.lead, l.attempt));
+                crate::wire::job(*id, slot, *state, launch, claims.get(id).copied())
             }).collect(),
         )
     }
@@ -426,7 +417,8 @@ fn held_in(save: &str, owner: &str) -> Result<Held, String> {
 
 struct Store {
     book: Book,
-    ledger: PathBuf,
+    // A dictation-only install has Link but no Agent save or conversation file.
+    ledger: Option<PathBuf>,
     outlet: Outlet,
 }
 
@@ -440,7 +432,7 @@ pub(crate) struct Outlet {
 }
 
 fn outlet() -> Option<Outlet> {
-    LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|store| store.outlet)
+    LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().filter(|s| s.ledger.is_some()).map(|store| store.outlet)
 }
 
 static LEDGER: Mutex<Option<Store>> = Mutex::new(None);
@@ -486,8 +478,7 @@ fn persist(path: &Path, book: &Book) -> io::Result<()> {
     disk::write(path, book)
 }
 
-/// The ledger as the running companion holds it, for the inbox: nothing when
-/// there is none (the agents are off, or this is not the running companion).
+/// Link receives the same projection with or without the conversation window.
 pub(crate) fn running_mail() -> (Vec<Msg>, Vec<Msg>) {
     LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|store| store.book.mail()).unwrap_or_default()
 }
@@ -587,7 +578,7 @@ pub(crate) mod disk {
 }
 
 fn valid_claim(key: &str) -> bool {
-    !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    !key.is_empty() && key.len() <= u16::MAX as usize && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 
 fn load(path: &Path) -> io::Result<Option<Book>> {
@@ -614,7 +605,7 @@ fn validate(path: &Path, book: &Book) -> io::Result<()> {
     if book.cursors.iter().any(|(slot, (engine, cursor))| Slot::conversation(slot).map(Slot::key) != Some(slot)
             || !crate::conversation::catalogs().any(|e| e.cli == engine) || cursor.thread.as_ref().is_none_or(|s| s.is_empty()))
         || jobs.len() != book.jobs.len()
-        || book.jobs.iter().any(|(id, slot, state)| *id == 0 || *id == u64::MAX
+        || book.jobs.iter().any(|(id, slot, state)| *id == 0 || *id > crate::wire::UINT
             || !(Slot::conversation(slot).map(Slot::key) == Some(slot) || (slot == Slot::DICTATION.key() && state.ended())))
         || book.words.keys().any(|id| !jobs.contains(id))
         || book.claims.iter().any(|(key, id)| !valid_claim(key) || !book.words.contains_key(id))
@@ -660,6 +651,8 @@ impl Recovery {
         let Self { path: ledger_path, mut book, backup } = self;
         if !agents {
             if backup.is_some() { persist(&ledger_path, &book)?; }
+            let book = Book { account: book.account, ..Book::default() };
+            *LEDGER.lock().unwrap_or_else(|p| p.into_inner()) = Some(Store { book, ledger: None, outlet });
             return Ok((Vec::new(), Vec::new()));
         }
         for id in book.actions.difference(issued).cloned().collect::<Vec<_>>() {
@@ -672,7 +665,7 @@ impl Recovery {
             jobs::resume_above(*id);
             if !state.ended() { queued.insert(slot.clone()); }
         }
-        let store = Store { book, ledger: ledger_path, outlet };
+        let store = Store { book, ledger: Some(ledger_path), outlet };
         *LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(store);
         if let Some(path) = problems_path() {
             let _ = fs::remove_file(path);
@@ -681,12 +674,10 @@ impl Recovery {
     }
 }
 
-/// Number `line` in its conversation and keep it; handed back unnumbered when
-/// there is no ledger (the agents are off, so there is no conversation, or this
-/// is not the running companion).
+/// Only an Agent ledger keeps conversation lines.
 pub(crate) fn number(line: Line) -> Result<Line, Line> {
     let mut guard = LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) else { return Err(line) };
+    let Some(store) = guard.as_mut().filter(|s| s.ledger.is_some() && s.book.account.is_some()) else { return Err(line) };
     let mut next = store.book.clone();
     let numbered = next.number(line.clone());
     if let Err(err) = store.commit(next) {
@@ -701,7 +692,7 @@ impl Store {
     fn commit(&mut self, next: Book) -> io::Result<()> {
         if next == self.book { return Ok(()) }
         if next.account.is_none() { return Err(io::Error::other("save Link with /reload before recording requests")); }
-        persist(&self.ledger, &next)?;
+        if let Some(path) = &self.ledger { persist(path, &next)?; }
         let previous = std::mem::replace(&mut self.book, next);
         (self.outlet.changed)();
         for (slot, old) in &previous.leaders {
@@ -786,7 +777,7 @@ impl Store {
 
 fn with_store<T>(f: impl FnOnce(&mut Store) -> io::Result<T>) -> io::Result<T> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
-    f(guard.as_mut().ok_or_else(|| io::Error::other("the request ledger is closed"))?)
+    f(guard.as_mut().filter(|s| s.ledger.is_some()).ok_or_else(|| io::Error::other("the request ledger is closed"))?)
 }
 
 /// No writes or receipt settlement against a different account.
@@ -794,7 +785,8 @@ pub(crate) fn bind(session: &crate::session::Session) -> io::Result<()> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(store) = guard.as_mut().filter(|s| s.book.account != session.account) {
         let mut next = store.book.clone();
-        next.bind_above(session.account.as_ref())?;
+        if store.ledger.is_some() { next.bind_above(session.account.as_ref())?; }
+        else { next.bind(session.account.as_ref())?; }
         store.commit(next)?;
     }
     Ok(())
@@ -839,8 +831,9 @@ pub(crate) fn leader(slot: &str) -> Option<(u64, u32)> {
     LEDGER.lock().unwrap_or_else(|p| p.into_inner()).as_ref()?.book.leader(slot)
 }
 
-pub(crate) fn state(slot: &str, id: u64) -> Vec<(u64, String, State)> {
-    with_store(|store| Ok(store.book.state(id, slot).map(|s| (id, slot.into(), s)).into_iter().collect())).unwrap_or_default()
+#[cfg(test)]
+pub(crate) fn state(slot: &str, id: u64) -> Option<State> {
+    LEDGER.lock().unwrap_or_else(|p| p.into_inner()).as_ref()?.book.state(id, slot)
 }
 
 pub(crate) fn busy(slot: &str) -> bool {
@@ -851,15 +844,14 @@ pub(crate) fn interrupt(slot: &str, req: u64) -> io::Result<bool> {
     with_store(|store| store.change(|book| book.interrupt(slot, req)))
 }
 
-pub(crate) fn cancel(slot: &str, req: u64) -> io::Result<Vec<(u64, String, State)>> {
+pub(crate) fn cancel(slot: &str, req: u64) -> io::Result<()> {
     let mut destination = None;
     loop {
         let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(store) = guard.as_mut().filter(|s| s.book.state(req, slot).is_some()) {
             return store.change(|book| book.cancel(slot, req));
         }
-        let Some(words) = jobs::heard(req, slot) else { return Ok(Vec::new()) };
-        let end = (req, slot.to_owned(), State::Cancelled);
+        let Some(words) = jobs::heard(req, slot) else { return Ok(()) };
         if let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) {
             // Only spoken words need a new line. Recheck ownership in case
             // submission finished while we were reading its destination.
@@ -869,22 +861,21 @@ pub(crate) fn cancel(slot: &str, req: u64) -> io::Result<Vec<(u64, String, State
                 continue;
             }
             let line = store.change(|book| {
-                book.jobs.push(end.clone());
-                (!words.is_empty()).then(|| book.number(Line::new(slot, "you", &words).job(req, State::Cancelled)))
+                book.jobs.push((req, slot.into(), State::Cancelled));
+                (!words.is_empty()).then(|| book.number(Line::new(slot, "you", &words).job(req)))
             })?;
             if let Some(line) = line { (store.outlet.numbered)(destination.flatten(), line); }
         }
         jobs::release(req, slot);
-        return Ok(vec![end])
+        return Ok(())
     }
 }
 
-pub(crate) fn dictate(job: u64) -> io::Result<bool> {
+pub(crate) fn finish_clip(job: u64, slot: &str, state: State) -> io::Result<bool> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) {
-        let slot = Slot::DICTATION.key();
         if store.book.state(job, slot).is_some() { return Ok(false) }
-        store.change(|book| book.jobs.push((job, slot.into(), State::Answered)))?;
+        store.change(|book| book.jobs.push((job, slot.into(), state)))?;
     }
     Ok(true)
 }
@@ -989,7 +980,7 @@ pub(crate) fn apply_modules(addons: &Path) -> io::Result<()> {
     store.commit(next)
 }
 
-/// A dictation-only companion has no live ledger. Settle any outstanding
+/// A dictation-only companion leaves the Agent ledger on disk. Settle any outstanding
 /// receipts on disk before replacing the journal that proves issuance.
 pub(crate) fn settle<'a>(session: &crate::session::Session, items: impl Iterator<Item = (&'a (String, u64), Option<&'static str>)>) -> io::Result<()> {
     let mut items = items.peekable();
@@ -1031,9 +1022,7 @@ pub(crate) fn outcomes<'a, 'b>(items: impl Iterator<Item = (&'a (String, u64), O
 
 /// Confirm only against the account that owns this ledger.
 pub(crate) fn confirm(addons: &Path, account: &Mailbox) {
-    if LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_none() {
-        return;
-    }
+    if outlet().is_none() { return }
     let save = account.account.save(AGENT)
         .and_then(|file| file.ok_or_else(|| io::Error::other("no save file found")))
         .and_then(|path| savedvars::read(&path));
@@ -1056,7 +1045,8 @@ pub(crate) fn confirm(addons: &Path, account: &Mailbox) {
     let mut next = store.book.clone();
     // A file may still be claimed across a crash after its acceptance.
     // Keep that claim until its consumer has retired it, even across a save.
-    let local = store.ledger.parent().unwrap();
+    let Some(path) = &store.ledger else { return };
+    let local = path.parent().unwrap();
     for (key, id) in &next.claims {
         if held.ended.contains(id) && crate::typed::outstanding(local, key).unwrap_or(true) {
             held.ended.retain(|saved| saved != id);
@@ -1192,7 +1182,7 @@ mod tests {
     #[test]
     fn a_failed_transition_exposes_no_state_or_effect_and_a_retry_commits_once() {
         let root = env::temp_dir().join(format!("wc-transition-{}", std::process::id()));
-        let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
+        let mut store = Store { ledger: Some(root.join("ledger.json")), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let request = |s: &mut Store| s.request("l2", jobs::Sender::Player, "hello", Submission::Claim("17943"));
         assert!(request(&mut store).is_err());
@@ -1200,12 +1190,13 @@ mod tests {
         fs::create_dir(&root).unwrap();
         assert!(store.request("say", jobs::Sender::Player, "hello", Submission::Claim("17943")).is_err());
         let (job, Some(line)) = request(&mut store).unwrap() else { panic!() };
-        assert_eq!(line.submission.as_deref(), Some("17943"));
+        assert_eq!(line.job, Some(job));
+        assert_eq!(store.book.mail().1, [crate::wire::job(job, "l2", State::Queued, None, Some("17943"))]);
         assert_eq!(request(&mut store).unwrap(), (job, None));
         assert!(store.request("l2", jobs::Sender::Player, "different", Submission::Claim("17943")).is_err());
         assert_eq!(store.book.lines.len(), 1);
         store.change(|b| b.begin("l2")).unwrap().unwrap();
-        let mut before_launch = load(&store.ledger).unwrap().unwrap();
+        let mut before_launch = load(store.ledger.as_ref().unwrap()).unwrap().unwrap();
         assert_eq!(before_launch.recover(&[]).len(), 1);
         assert_eq!(before_launch.state(job, "l2"), Some(State::Failed));
         assert!(before_launch.recover(&[]).is_empty());
@@ -1216,14 +1207,14 @@ mod tests {
             assert_eq!((slot, attempt), ("l2", 1));
             RETIRED.store(id, SeqCst);
         };
-        let good = std::mem::replace(&mut store.ledger, root.clone());
+        let good = store.ledger.replace(root.clone());
         assert!(store.change(|b| b.cancel("l2", job)).is_err());
         assert!(store.book.active(job, "l2"));
         store.ledger = good;
         assert_eq!(RETIRED.load(SeqCst), 0);
         store.change(|b| b.cancel("l2", job)).unwrap();
         assert_eq!(RETIRED.load(SeqCst), job);
-        store.book = load(&store.ledger).unwrap().unwrap();
+        store.book = load(store.ledger.as_ref().unwrap()).unwrap().unwrap();
         assert!(store.accept(Line::new("l2", "claude", "late"), (job, 1), &[], None, None, &[], None).unwrap().is_none());
         assert_eq!(store.book.state(job, "l2"), Some(State::Cancelled));
         assert_eq!(store.book.lines.len(), 1);
@@ -1322,10 +1313,11 @@ mod tests {
         assert!(!book.join("", 1, 1, &[2, 5, 3, 4]));
         assert!(book.join("", 1, 1, &[2, 3, 4]));
         let reply = book.finish(Line::new("", "claude", "combined"), 1, State::Answered).unwrap();
-        assert_eq!(reply.ended, [1, 3].map(|id| (id, String::new(), State::Answered)));
+        assert_eq!(reply.job, Some(1));
+        for id in [1, 3] { assert_eq!(book.state(id, ""), Some(State::Answered)); }
         assert_eq!(book.state(2, ""), None);
         assert_eq!(book.state(4, ""), Some(State::Cancelled));
-        assert!(matches!(book.begin("").unwrap(), Some(Work::Launch { jobs, .. }) if jobs == [5]));
+        assert!(matches!(book.begin("").unwrap(), Some(Work::Launch { lead: 5, .. })));
     }
 
     #[test]
@@ -1340,8 +1332,8 @@ mod tests {
         assert!(book.finish(Line::new(slot, "claude", "old"), 1, State::Answered).is_none());
         let mut book: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
         assert!(book.recover(&[]).is_empty());
-        let Some(Work::Launch { lead, jobs, said, think }) = book.begin(slot).unwrap() else { panic!() };
-        assert_eq!(jobs, [1, 3]);
+        let Some(Work::Launch { lead, said, think }) = book.begin(slot).unwrap() else { panic!() };
+        assert_eq!(book.state(2, slot), Some(State::Queued));
         let entries = book.mail().1;
         for index in [0, 2] {
             assert_eq!(entries[index].int_of("lead"), Some(1));
@@ -1354,15 +1346,16 @@ mod tests {
         assert!(matches!(book.begin(slot).unwrap(), Some(Work::Resume(1))));
         assert_eq!(book.leaders[slot].attempt, 2);
         let reply = book.finish(Line::new(slot, "claude", "done").steps(Some(Msg::new("press"))), lead, State::Answered).unwrap();
-        assert_eq!(reply.ended.len(), 2);
+        for id in [1, 3] { assert_eq!(book.state(id, slot), Some(State::Answered)); }
         assert!(reply.msg(true).has("andThen"));
         let mut after: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
         assert!(after.recover(&[(lead, slot.into(), 2)]).is_empty());
-        assert_eq!(after.cancel(slot, lead)[0].2, State::Answered);
+        after.cancel(slot, lead);
+        assert_eq!(after.state(lead, slot), Some(State::Answered));
         assert!(after.finish(Line::new(slot, "error", "late"), lead, State::Failed).is_none());
         assert_eq!(after.lines.iter().filter(|l| l.who == "claude").count(), 1);
         assert!(!after.mail().0.iter().any(|line| line.has("andThen")));
-        assert!(matches!(after.begin(slot).unwrap(), Some(Work::Launch { lead: 2, jobs, .. }) if jobs == [2]));
+        assert!(matches!(after.begin(slot).unwrap(), Some(Work::Launch { lead: 2, .. })));
         assert!(!after.interrupt(slot, 1));
     }
 
@@ -1372,7 +1365,8 @@ mod tests {
         for id in 1..=2 { book.queue(id, "", jobs::Sender::Player, "seen", None); }
         book.begin("").unwrap();
         book.queue(3, "", jobs::Sender::Player, "unseen", None);
-        assert_eq!(book.cancel("", 2).len(), 2);
+        book.cancel("", 2);
+        for id in [1, 2] { assert_eq!(book.state(id, ""), Some(State::Cancelled)); }
         book.cancel("", 3);
         book.confirm(&held(&[("", 3)], &[1, 2, 3]));
         assert!(book.words.is_empty());
@@ -1460,11 +1454,11 @@ mod tests {
     fn takeover_recovers_a_committed_typed_claim_once() {
         let root = env::temp_dir().join(format!("wc-claim-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
+        let mut store = Store { ledger: Some(root.join("ledger.json")), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let submit = |store: &mut Store| store.request("l2", jobs::Sender::Dev, "héllo", Submission::Claim("claim")).unwrap();
         let (job, Some(_)) = submit(&mut store) else { panic!() };
-        store.book = load(&store.ledger).unwrap().unwrap();
+        store.book = load(store.ledger.as_ref().unwrap()).unwrap().unwrap();
         assert!(store.book.recover(&[]).is_empty());
         assert_eq!(submit(&mut store), (job, None));
         assert_eq!(store.book.jobs, [(job, "l2".into(), State::Queued)]);
@@ -1475,7 +1469,7 @@ mod tests {
     #[test]
     fn only_a_durably_accepted_answer_owns_module_changes() {
         let root = env::temp_dir().join(format!("wc-accept-{}", std::process::id()));
-        let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
+        let mut store = Store { ledger: Some(root.join("ledger.json")), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let answer = || Line::new("l2", "claude", "installed");
         let edit = [("Example".into(), Some("return 1".into()))];
@@ -1489,7 +1483,7 @@ mod tests {
         assert_eq!(store.book, before);
         fs::create_dir(&root).unwrap();
         let reply = store.accept(answer(), (42, 1), &edit, None, Some("claude"), &[], None).unwrap().unwrap();
-        let book = load(&store.ledger).unwrap().unwrap();
+        let book = load(store.ledger.as_ref().unwrap()).unwrap().unwrap();
         assert_eq!(book.jobs, state(State::Answered));
         assert_eq!(book.lines, vec![reply]);
         assert!(book.resets["l2"].contains("claude"));
@@ -1501,7 +1495,7 @@ mod tests {
     fn a_reload_exchanges_the_accepted_look_for_one_recoverable_request() {
         let root = env::temp_dir().join(format!("wc-look-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
-        let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
+        let mut store = Store { ledger: Some(root.join("ledger.json")), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let answer = || Line::new("", "claude", "Reload to see the result").steps(Some(Msg::new("reload")));
         let state = |state| vec![(1, String::new(), state)];
@@ -1513,12 +1507,12 @@ mod tests {
         store.book.leaders.insert(String::new(), Launch::first(1));
         store.accept(answer(), (1, 1), &[], Some(Some(10)), None, &[], None).unwrap().unwrap();
         let reopen = |path: &Path| load(path).unwrap().unwrap();
-        let waiting = reopen(&store.ledger);
+        let waiting = reopen(store.ledger.as_ref().unwrap());
         assert_eq!(waiting.look, wait);
         store.book = waiting.clone();
         assert!(store.resume_look(10, "continue").unwrap().is_none());
         let (job, line) = store.resume_look(11, "continue").unwrap().unwrap();
-        store.book = reopen(&store.ledger);
+        store.book = reopen(store.ledger.as_ref().unwrap());
         assert!(store.book.recover(&[]).is_empty());
         assert_eq!(store.book.words[&job], (jobs::Sender::Companion, "continue".into()));
         assert_eq!(store.book.lines.last(), Some(&line));
@@ -1654,7 +1648,7 @@ WowCompanionAgentDB = {
         let lines = book.recover(&[(6, "r2".into(), 1), (7, "r1".into(), 1)]);
         assert!(matches!(book.begin("r2").unwrap(), Some(Work::Resume(6))));
         assert_eq!(lines.len(), 2);
-        assert_eq!((lines[0].slot.as_str(), lines[0].job, lines[0].n), ("l1", Some((7, State::Failed)), 1));
+        assert_eq!((lines[0].slot.as_str(), lines[0].job, lines[0].n), ("l1", Some(7), 1));
         assert!(lines[0].text.contains("while it was running"), "{}", lines[0].text);
         assert!(lines[1].text.contains("while it was queued"), "{}", lines[1].text);
         // 6's run goes on, and answers 5, taken with it; 9 is queued with no
@@ -1684,8 +1678,8 @@ WowCompanionAgentDB = {
     #[test]
     fn the_ledger_survives_a_round_trip_through_its_file() {
         let mut book = Book::default();
-        book.number(Line::new("l1", "you", "a \"quoted\" line").job(5, State::Queued).queued());
-        book.number(Line::new("l1", "claude", "done").job(5, State::Answered).ended(vec![(5, "l1".into(), State::Answered)]));
+        book.number(Line::new("l1", "you", "a \"quoted\" line").job(5));
+        book.number(Line::new("l1", "claude", "done").job(5));
         book.jobs = vec![(5, "l1".into(), State::Answered)];
         book.confirm(&held(&[], &[]));
         let text = serde_json::to_string(&book).unwrap();

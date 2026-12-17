@@ -232,6 +232,7 @@ class LinkBridge:
         # FSB2 Stream state
         self.stream_generation: int = 1
         self.wire_version: int | None = None
+        self.jobs: Sequence[Dict[str, Any]] = ()
         self.stream_next_slot: int = 1
         self.stream_next_seq: int = 1
         self.stream_bank: Dict[int, bytes] = {}
@@ -310,7 +311,7 @@ class LinkBridge:
     def _publish(self, mail: Dict[str, Any]) -> None:
         if self.wire_version is None:
             self.wire_version = self.sim.lua.globals().WC.Wire.Version
-        mail.update(v=self.wire_version, owner=self._current_owner(), set=0)
+        mail.update(v=self.wire_version, owner=self._current_owner(), set=0, jobs=self.jobs)
         if "stream" in mail:
             mail["stream"]["v"] = self.wire_version
         self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)

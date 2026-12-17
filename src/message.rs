@@ -195,11 +195,6 @@ impl Msg {
     }
 }
 
-/// `{ job = 7, slot = "l1", state = "answered" }`: one request and where it stands.
-pub(crate) fn job_entry(id: u64, slot: &str, state: State) -> Msg {
-    Msg::table().int("job", id).text("slot", slot).text("state", state.name())
-}
-
 /// A line of a conversation, as the Companion window shows it: what you said,
 /// a reply, a failure, a notice.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -209,15 +204,9 @@ pub(crate) struct Line {
     pub(crate) slot: String,
     /// Its number in its conversation, 1, 2, 3... with no gaps (the ledger gives it).
     pub(crate) n: u64,
-    pub(crate) submission: Option<String>,
     pub(crate) who: String,
     pub(crate) text: String,
-    /// The request this line is about, and the state it had reached.
-    pub(crate) job: Option<(u64, State)>,
-    /// Every request a reply or failure ended, each with its state.
-    pub(crate) ended: Vec<(u64, String, State)>,
-    /// Shown waiting behind the request running in its conversation.
-    pub(crate) queued: bool,
+    pub(crate) job: Option<u64>,
     /// The changes a reply carries (macros, bars, code), run as it arrives.
     /// Live only: never kept, never in the mailbox.
     #[serde(skip)]
@@ -229,28 +218,15 @@ impl Line {
         Line {
             slot: slot.to_string(),
             n: 0,
-            submission: None,
             who: who.to_string(),
             text: text.to_string(),
             job: None,
-            ended: Vec::new(),
-            queued: false,
             steps: None,
         }
     }
 
-    pub(crate) fn job(mut self, id: u64, state: State) -> Line {
-        self.job = Some((id, state));
-        self
-    }
-
-    pub(crate) fn ended(mut self, jobs: Vec<(u64, String, State)>) -> Line {
-        self.ended = jobs;
-        self
-    }
-
-    pub(crate) fn queued(mut self) -> Line {
-        self.queued = true;
+    pub(crate) fn job(mut self, id: u64) -> Line {
+        self.job = Some(id);
         self
     }
 
@@ -263,16 +239,7 @@ impl Line {
     /// never carries steps).
     pub(crate) fn msg(&self, with_steps: bool) -> Msg {
         let mut msg = Msg::new("log").text("slot", &self.slot).int("n", self.n).text("who", &self.who).text("text", &self.text);
-        if let Some(key) = &self.submission { msg = msg.text("submission", key); }
-        if let Some((id, state)) = self.job {
-            msg = msg.int("job", id).text("state", state.name());
-        }
-        if !self.ended.is_empty() {
-            msg = msg.list("list", self.ended.iter().map(|(id, slot, state)| job_entry(*id, slot, *state)).collect());
-        }
-        if self.queued {
-            msg = msg.flag("queued", true);
-        }
+        if let Some(id) = self.job { msg = msg.int("job", id); }
         if let (true, Some(steps)) = (with_steps, &self.steps) {
             msg = msg.msg("andThen", steps.clone());
         }
@@ -280,9 +247,9 @@ impl Line {
     }
 }
 
-/// What the courier carries: a line (kept by the ledger) or a message about now.
+/// A clip finishes on the courier, off the recognizer's event loop.
 pub(crate) enum Out {
-    Dictation { job: u64, words: String },
+    Clip { job: u64, slot: &'static str, result: Result<Msg, String> },
     Line(Line),
     Now(Msg),
 }
@@ -290,12 +257,6 @@ pub(crate) enum Out {
 /// A line for the chat box the player opened (an agent's `chat` step).
 pub(crate) fn chat_line(text: &str) -> Msg {
     Msg::new("chat").text("text", text)
-}
-
-/// L1+R1 dictation: the words as said, for the chat box on the channel picked
-/// on the chat wheel (`wheel`: the addon puts that channel on the line).
-pub(crate) fn dictated(words: &str) -> Msg {
-    Msg::new("chat").text("text", words.trim()).flag("wheel", true)
 }
 
 /// Lua decimal escapes take up to three digits. Always pad so a following digit stays literal.
@@ -319,11 +280,8 @@ pub(crate) fn lua_string(text: &str) -> String {
     quoted
 }
 
-/// The request a progress line says what is doing now: a newer one for the
-/// same request makes it worthless. A `started` one is not: it ends the queued
-/// mark on its request's line.
 pub(crate) fn progress_job(msg: &Msg) -> Option<i128> {
-    (msg.kind() == Some("progress") && !msg.has("started")).then(|| msg.int_of("job")).flatten()
+    (msg.kind() == Some("progress")).then(|| msg.int_of("job")).flatten()
 }
 
 /// What a newer message with the same key makes worthless to the game (the
@@ -426,13 +384,11 @@ mod tests {
 
     #[test]
     fn a_message_is_written_as_lua_with_everything_escaped() {
-        let msg = Msg::new("progress").text("text", "reading \"main.rs\"\nC:\\x\r\0").int("job", 1794363312223u64).flag("started", true);
+        let msg = Msg::new("progress").text("text", "reading \"main.rs\"\nC:\\x\r\0").int("job", 1794363312223u64);
         assert_eq!(
             msg.lua(),
-            r#"{ kind = "progress", text = "reading \"main.rs\"\nC:\\x\r\000", job = 1794363312223, started = true }"#
+            r#"{ kind = "progress", text = "reading \"main.rs\"\nC:\\x\r\000", job = 1794363312223 }"#
         );
-        assert!(msg.has("started"));
-        assert!(!Msg::new("progress").flag("started", false).has("started"));
     }
 
     #[test]
@@ -445,21 +401,19 @@ mod tests {
         );
         assert_eq!(outdated_by(&msg).as_deref(), Some("dev_load"));
         assert_eq!(outdated_by(&Msg::new("progress").int("job", 3)).as_deref(), Some("progress 3"));
-        assert_eq!(outdated_by(&Msg::new("progress").int("job", 3).flag("started", true)), None);
         assert_eq!(outdated_by(&Msg::new("lua").text("code", "x")), None);
     }
 
     #[test]
-    fn a_line_carries_its_number_job_and_ended_list_and_steps_only_live() {
+    fn a_line_references_its_job_and_carries_steps_only_live() {
         let line = Line::new("l1", "claude", "Done")
-            .job(7, State::Answered)
-            .ended(vec![(7, "l1".into(), State::Answered), (6, "l1".into(), State::Cancelled)])
+            .job(7)
             .steps(Some(Msg::new("reload")));
         let mut numbered = line.clone();
         numbered.n = 12;
         assert_eq!(
             numbered.msg(true).lua(),
-            r#"{ kind = "log", slot = "l1", n = 12, who = "claude", text = "Done", job = 7, state = "answered", list = { { job = 7, slot = "l1", state = "answered" }, { job = 6, slot = "l1", state = "cancelled" } }, andThen = { kind = "reload" } }"#
+            r#"{ kind = "log", slot = "l1", n = 12, who = "claude", text = "Done", job = 7, andThen = { kind = "reload" } }"#
         );
         assert!(!numbered.msg(false).lua().contains("andThen"));
     }

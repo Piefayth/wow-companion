@@ -401,7 +401,7 @@ class RustChannel(unittest.TestCase):
             assert(start(1,1)) calibrated() play(true) play(true) drain(1)
             local panel
             local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,command=function() end})
-            model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
+            model:Mail({{kind="job",job=42,state="running",slot="",lead=42,attempt=1}})
             for _,v in ipairs(views) do
                 if v.kind == "panel" then
                     panel = v.body
@@ -426,7 +426,7 @@ class RustChannel(unittest.TestCase):
             model:CancelJob(42)
             assert(not model:Preview(newer(2)))
             -- Failing the job clears its chat reply, never the slot's live panel.
-            model:Apply({slot="",list={{job=42,state="failed"}}})
+            model:Mail({{kind="job",slot="",job=42,state="failed"}})
             assert(panel.title=="Live" and not model:Job(42).reply and not model.store.jobs[42].reply)
         """)
 
@@ -790,7 +790,7 @@ class Channel(unittest.TestCase):
                 heard=function() return not stale end})
             preview=function(v) model:Preview(v) end
             listeners.STREAM_PAUSED=function() model:Preview(nil) end
-            model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
+            model:Mail({{kind="job",job=42,state="running",slot="",lead=42,attempt=1}})
             assert(WC.Stream.Join(ad(1,1),1))
             calibrated() play(true) play(true) drain(1)
             assert(model.views[""].caption=="Hi")
@@ -800,7 +800,7 @@ class Channel(unittest.TestCase):
             WC.Send("COMPANION_HEARD",true)
             assert(WC.Stream.State().armed)
             -- Finishing all jobs keeps Stream armed for idle/cross-slot panel updates.
-            model:Apply({job=42,state="answered",slot=""})
+            model:Mail({{kind="job",job=42,state="answered",slot=""}})
             assert(WC.Stream.State().armed)
             -- Combat pauses Stream; leaving combat re-arms and requests resync.
             combat=true frames[1]:OnEvent("PLAYER_REGEN_DISABLED")
@@ -964,7 +964,7 @@ class Channel(unittest.TestCase):
             local function count() calls=calls+1 end
             WC.Link.Handle("notice",count)
             WC.Link.Handle("panel",count)
-            listeners.MAILBOX_JOBS=count
+            listeners.JOBS=count
             local msg={kind="notice",text="old"}
             local mail={owner="Player-1",set=0,session=1,bell=1,stream=ad(1,1),
                 state={{key="panel.main",v=1,msg={kind="panel",slot="main",rev=1,page=1,title="old"}}},

@@ -9,7 +9,7 @@
 --   the first end wins. A message's state is taken only when it ranks higher.
 --   Any order or repetition of delivery converges (a state-based CRDT).
 -- * Every identity comes from the PC: a clip is named by its job id the moment
---   it is let go (`heard`), so a cancel names the job, exactly, like any other.
+--   it is let go, so a cancel names the job, exactly, like any other.
 -- * Conversation lines are numbered per conversation; each is applied once,
 --   whether it came in a slot or from the mailbox at load.
 -- * The window predicts only your own presses (a cancel, a send now): retried
@@ -45,7 +45,7 @@ function M.new(deps)
 		if type(id) ~= "number" or id < cutoff or type(e) ~= "table" or not RANK[e.state] then
 			store.jobs[id] = nil
 		else
-			m.jobs[id] = { id = id, slot = e.slot or "", state = e.state, asked = e.asked, at = deps.now(),
+			m.jobs[id] = { id = id, slot = e.slot or "", state = e.state, asked = e.asked,
 				since = e.since, text = e.text, lead = e.lead, attempt = e.attempt,
 				mailRound = e.mailRound, mailRevision = e.mailRevision }
 		end
@@ -63,30 +63,6 @@ function M:save(job)
 	self.store.jobs[job.id] = { slot = job.slot, state = job.state, asked = job.asked or nil,
 		since = job.since, text = job.text, lead = job.lead, attempt = job.attempt,
 		mailRound = job.mailRound, mailRevision = job.mailRevision }
-end
-
--- the one way a job's state changes
-function M:advance(id, slot, state)
-	if not id or not RANK[state] then return false end
-	local job = self.jobs[id]
-	if job and (slot and job.slot ~= slot or RANK[job.state] >= RANK[state]) then return false end
-	if not job then
-		job = { id = id, slot = slot or "", at = self.deps.now() }
-		self.jobs[id] = job
-	end
-	if job.state == "running" then
-		self:Drop(job)
-	end
-	job.state = state
-	-- when it began being heard, or worked on (wall ms): the board's seconds
-	if state == "hearing" or state == "running" then job.since = self.deps.wall() end
-	if RANK[state] == 3 then
-		job.cancel, job.sending = nil, nil
-		job.endedAt = self.deps.now()
-	end
-	if state ~= "queued" then job.sending = nil end
-	self:save(job)
-	return true
 end
 
 local function newer(view, round, revision)
@@ -140,31 +116,54 @@ function M:Preview(view)
 	return true
 end
 
--- A started message and a load snapshot can supply identity at equal rank.
-function M:merge(entry, slot)
-	local id = tonumber(entry.job)
-	slot = entry.slot or slot or ""
-	self:advance(id, slot, entry.state)
+-- A new attempt advances a running job without changing its rank.
+function M:merge(entry)
+	local id, slot, state = entry.job, entry.slot, entry.state
 	local job = self.jobs[id]
-	if not job or job.slot ~= slot or RANK[job.state] == 3 then return end
-	if entry.state == "running" and entry.lead and entry.attempt then
-		if job.lead and (job.lead ~= entry.lead or job.attempt > entry.attempt) then return end
-		if job.attempt ~= entry.attempt then
-			self:Drop(job)
-			job.lead, job.attempt = entry.lead, entry.attempt
-			job.round, job.revision, job.mailRound, job.mailRevision, job.text = nil, nil, nil, nil, nil
-			self:save(job)
-		elseif entry.started then return end
+	if not RANK[state] then return false end
+	if job then
+		if job.slot ~= slot or RANK[job.state] > RANK[state] then return false end
+		if RANK[job.state] == RANK[state] then
+			if state ~= "running" or not entry.attempt or job.lead and job.lead ~= entry.lead
+				or job.attempt and job.attempt >= entry.attempt then return false end
+		end
+		if job.state == "running" then self:Drop(job) end
+	else
+		job = { id = id, slot = slot }
+		self.jobs[id] = job
 	end
-	if entry.revision then
-		if job.lead ~= id or entry.lead ~= id or entry.attempt ~= job.attempt
-			or not newer(entry, job.mailRound, job.mailRevision) then return end
-		job.mailRound, job.mailRevision = entry.round, entry.revision
-		if newer(entry, job.round, job.revision) then self.views[slot] = nil end
-		if job.reply and entry.round > job.reply.round then job.reply = nil end
-		self:save(job)
+	if state ~= job.state and (state == "hearing" or state == "running") then job.since = self.deps.wall() end
+	job.state = state
+	if state == "running" then
+		job.lead, job.attempt = entry.lead, entry.attempt
+		job.round, job.revision, job.mailRound, job.mailRevision, job.text = nil, nil, nil, nil, nil
+	elseif RANK[state] == 3 then
+		job.cancel, job.endedAt = nil, self.deps.now()
 	end
-	return job
+	if state ~= "queued" then job.sending = nil end
+	self:save(job)
+	return true
+end
+
+function M:Mail(jobs)
+	local advanced = false
+	for _, entry in ipairs(jobs) do
+		if self:merge(entry) then advanced = true end
+	end
+	if advanced then self:changed() end
+end
+
+-- Progress belongs to the current leader and cannot start a job.
+function M:Progress(entry)
+	local job = self.jobs[entry.job]
+	if not job or job.state ~= "running" or job.slot ~= entry.slot or job.lead ~= job.id
+		or entry.lead ~= job.id or entry.attempt ~= job.attempt
+		or not newer(entry, job.mailRound, job.mailRevision) then return end
+	job.mailRound, job.mailRevision, job.text = entry.round, entry.revision, entry.text
+	if newer(entry, job.round, job.revision) then self.views[job.slot] = nil end
+	if job.reply and entry.round > job.reply.round then job.reply = nil end
+	self:save(job)
+	self:changed()
 end
 
 local function copy(t)
@@ -173,15 +172,12 @@ local function copy(t)
 	return out
 end
 
--- Stage only jobs named by this delivery. A bad later entry must not publish
--- an earlier transition, clear a draft or acknowledge part of a turn.
+-- Publish the line cursor only after the caller has prepared its history.
 function M:Prepare(inbox)
-	local slot, lines = inbox.slot or "", self.lines
-	local n = inbox.kind == "log" and tonumber(inbox.n)
-	local top, above
+	local slot, n, lines = inbox.slot or "", inbox.n, self.lines
+	local top = lines[slot] or 0
+	local above = lines.above and lines.above[slot]
 	if n then
-		top = tonumber(lines[slot]) or 0
-		above = lines.above and lines.above[slot]
 		if n <= top or above and above[n] then return end
 		above = copy(above)
 		above[n] = true
@@ -190,69 +186,13 @@ function M:Prepare(inbox)
 			above[top] = nil
 		end
 	end
-	local staged = setmetatable({
-		jobs = {}, store = { jobs = {} },
-		views = copy(self.views),
-		deps = { now = self.deps.now, wall = self.deps.wall },
-	}, M)
-	local function include(entry)
-		local id = tonumber(entry.job)
-		if self.jobs[id] and not staged.jobs[id] then staged.jobs[id] = copy(self.jobs[id]) end
-	end
-	include(inbox)
-	for _, e in ipairs(inbox.list or {}) do include(e) end
-	staged:mergeMessage(inbox)
-
-	-- The caller publishes history immediately before this callback-free merge.
 	return function(turn)
-		for id, job in pairs(staged.jobs) do self.jobs[id] = job end
-		for id, saved in pairs(staged.store.jobs) do self.store.jobs[id] = saved end
-		self.views = staged.views
 		if n then
 			lines.above = lines.above or {}
 			lines[slot], lines.above[slot] = top, next(above) and above or nil
 		end
 		self:changed(turn)
 	end
-end
-
-function M:Apply(inbox)
-	local commit = self:Prepare(inbox)
-	if not commit then return false end
-	commit()
-	return true
-end
-
--- any message about jobs: its own `job` and `state`, and any `list`; what a
--- running job is doing (a `progress` text, a line's `pending`), and for how
--- long (`since`: seconds it has already run, retold after a reload)
-function M:mergeMessage(inbox)
-	local slot = inbox.slot
-	local job
-	if inbox.kind == "read" then
-		if inbox.accepted ~= true or not slot then return end
-		self:advance(tonumber(inbox.job), slot, "queued")
-	else
-		job = self:merge(inbox, slot)
-	end
-	for _, e in ipairs(type(inbox.list) == "table" and inbox.list or {}) do
-		if type(e) == "table" then self:merge(e, slot) end
-	end
-	local doing = inbox.kind == "progress" and inbox.text or inbox.pending
-	if job and RANK[job.state] < 3 and doing then
-		job.text = tostring(doing)
-		if tonumber(inbox.since) then job.since = self.deps.wall() - tonumber(inbox.since) * 1000 end
-		self:save(job)
-	end
-end
-
--- The mailbox's job states at load, merged forward.
-function M:Mail(jobs)
-	for _, e in ipairs(type(jobs) == "table" and jobs or {}) do
-		local id = type(e) == "table" and tonumber(e.job)
-		if id then self:merge(e) end
-	end
-	self:changed()
 end
 
 -- buttons -------------------------------------------------------------------
@@ -388,21 +328,20 @@ function M:Work(slot)
 		return nil, away
 	end
 	local hearing = self:Hearing(slot)[1]
-	local work, textId
+	local work
 	for _, job in pairs(self.jobs) do
 		if job.slot == slot and job.state == "running" then
 			work = work or { ids = {} }
 			work.ids[#work.ids + 1] = job.id
 			if not work.since or (job.since or 0) < work.since then work.since = job.since end
 			if job.lead == job.id then work.lead = job.id end
-			if job.text and (not textId or job.id > textId) then work.text, textId = job.text, job.id end
 		end
 	end
 	if work then
 		table.sort(work.ids)
 		local leader = self.jobs[work.lead]
 		work.view = self.views[slot]
-		work.text = work.view and work.view.caption or leader and leader.text or work.text or "thinking"
+		work.text = work.view and work.view.caption or leader and leader.text or "thinking"
 	end
 	return hearing, work
 end

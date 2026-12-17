@@ -1215,7 +1215,6 @@ WC.Tap = {}
 WC.Conversations.list = { "" }
 WC.Conversations.Label = function() return "Main" end
 WC.Link.Slash = function() end
-WC.Link.HELD = "held"
 WC.Link.Current = function() return "" end
 WC.Link.SetUnread = function() end
 local handlers = {}

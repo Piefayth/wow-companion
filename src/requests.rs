@@ -2,7 +2,7 @@
 
 use std::{fs, io, path::Path, time::Instant};
 use crate::{agent, channel::{post, send}, context::agent_context, typed::conversation, jobs, agent::execution};
-use crate::message::{job_entry, Line, Msg};
+use crate::message::{Line, Msg};
 
 /// A reload turns a pending look into a durable queued request. Takeover can
 /// dispatch it whether the previous copy left before or after this transaction.
@@ -19,12 +19,10 @@ pub(crate) fn watch_for_looks(begin: impl Fn(u64)) {
 }
 
 fn cancel_request(slot: &str, req: u64, now: bool) -> io::Result<()> {
-    if now && execution::interrupt(slot, req)? {
+    if !now {
+        execution::cancel(slot, req)?;
+    } else if execution::interrupt(slot, req)? {
         send(&Msg::new("ack").text("verb", "now").text("slot", slot).int("job", req));
-    } else {
-        let states = if now { crate::ledger::state(slot, req) } else { execution::cancel(slot, req)? };
-        send(&Msg::new("stopped").text("slot", slot).list("list",
-            states.iter().map(|(id, slot, state)| job_entry(*id, slot, *state)).collect()));
     }
     Ok(())
 }
@@ -33,8 +31,8 @@ fn command(
     nonce: &str,
     line: &str,
     begin: impl Fn(&str) -> io::Result<()>,
-    submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
-) -> io::Result<Option<u64>> {
+    submit: impl Fn(&str, &str, &str) -> io::Result<()>,
+) -> io::Result<()> {
     // the settings page's answer (src/settings_page.rs), if a command has one,
     // after the status it depends on (a new tab listed before `created` names it)
     let page = |key: &str, answer: Option<Msg>| {
@@ -59,11 +57,11 @@ fn command(
                 crate::logfile::failed(&format!("reset [{slot}] stays queued for recovery: {err}"));
             }
         }
-        ["compact", slot] => return submit(nonce, target(slot)?, jobs::COMPACT).map(Some),
+        ["compact", slot] => submit(nonce, target(slot)?, jobs::COMPACT)?,
         ["ask", slot, ..] => {
             let text = value().trim();
             if text.is_empty() { return Err(io::Error::other("empty request")); }
-            return submit(nonce, target(slot)?, text).map(Some);
+            submit(nonce, target(slot)?, text)?;
         }
         // the game's video wheel (src/video.rs); with no video open, nothing to do
         #[cfg(windows)]
@@ -74,23 +72,22 @@ fn command(
         ["set", key, ..] => page(nonce, crate::settings_page::set(key, value())),
         _ => return Err(io::Error::other("invalid command")),
     }
-    Ok(None)
+    Ok(())
 }
 
 pub(crate) fn watch_commands(
     begin: impl Fn(&str) -> io::Result<()>,
-    submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
+    submit: impl Fn(&str, &str, &str) -> io::Result<()>,
 ) {
     crate::strip::serve(|nonce, line| command(nonce, line, &begin, &submit))
 }
 
 #[test]
 fn command_submission_keeps_the_original_key_without_a_screen_reader() {
-    let job = command("17943", "ask l2 sell the ore  then mail it ", |_| unreachable!(), |key, slot, text| {
+    command("17943", "ask l2 sell the ore  then mail it ", |_| unreachable!(), |key, slot, text| {
         assert_eq!((key, slot, text), ("17943", "l2", "sell the ore  then mail it"));
-        Ok(42)
-    });
-    assert_eq!(job.unwrap(), Some(42));
+        Ok(())
+    }).unwrap();
     for empty in ["ask main", "ask main   "] {
         assert!(command("17943", empty, |_| unreachable!(), |_, _, _| unreachable!()).is_err());
     }

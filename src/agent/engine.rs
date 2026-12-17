@@ -840,7 +840,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(outputs.iter().filter(|text| text.contains("change one") && text.contains("change two")).count(), 1);
         assert!(!String::from_utf8(tool().wait_with_output().unwrap().stdout).unwrap().contains("RECEIVED"));
         let late = submit("too late");
-        for id in [first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Queued); }
+        for id in [first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Queued); }
         let receipt = outputs.iter().find_map(|text| text.split_once("set \"followups\" to \""))
             .and_then(|(_, rest)| rest.split('"').next()).unwrap();
         assert_eq!(receipt, format!("{lead}:1:{ticket}"));
@@ -850,10 +850,10 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let ids = followups::acknowledged(lead, 1, Some(receipt)).unwrap();
         assert_eq!(ids, [first, ticket]);
         ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, &ids).unwrap().unwrap();
-        for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Answered); }
-        assert_eq!(ledger::state("r1", late)[0].2, State::Queued);
+        for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id).unwrap(), State::Answered); }
+        assert_eq!(ledger::state("r1", late).unwrap(), State::Queued);
         assert!(!crate::strip::authorized(&edit));
-        assert!(matches!(ledger::begin("r1").unwrap(), Some(ledger::Work::Launch { jobs, .. }) if jobs == [late]));
+        assert!(matches!(ledger::begin("r1").unwrap(), Some(ledger::Work::Launch { lead, .. }) if lead == late));
         println!("joined once");
     }
 
@@ -938,7 +938,8 @@ if (resume < 0) {
             let delivered = std::cell::Cell::new(0);
             execution::begin(&wow_companion_settings::made_dir().unwrap(), &mut session, |reply| {
                 assert_eq!(reply.text, "combined");
-                assert_eq!(reply.ended, [lead, ticket].map(|id| (id, slot.into(), State::Answered)));
+                assert_eq!(reply.job, Some(lead));
+                for id in [lead, ticket] { assert_eq!(ledger::state(slot, id), Some(State::Answered)); }
                 delivered.set(delivered.get() + 1);
             }).unwrap();
             assert_eq!(delivered.get(), 1);
