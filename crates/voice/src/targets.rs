@@ -18,6 +18,10 @@ impl Slot {
     pub const DICTATION: Self = Self(u8::MAX);
     pub const COUNT: usize = u8::MAX as usize;
 
+    pub fn conversations() -> impl Iterator<Item = Self> {
+        (0..Self::DICTATION.0).map(Self)
+    }
+
     pub fn conversation(name: &str) -> Option<Self> {
         let name = if name.eq_ignore_ascii_case("main") { "" } else { name };
         KEYS[..Self::COUNT].iter().position(|k| k.eq_ignore_ascii_case(name)).map(|i| Self(i as u8))

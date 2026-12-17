@@ -23,6 +23,21 @@ fn refuses_to_run_under_a_companion_tool() {
     );
 }
 
+#[test]
+fn host_apis_are_current() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wowsim"))
+        .arg("host-apis")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let listed =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/host_apis.txt")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout) == listed.replace("\r\n", "\n"),
+        "crates/wowsim-core/host_apis.txt is stale: write `wowsim host-apis` into it"
+    );
+}
+
 fn simulator() -> Simulator {
     let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
     let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();
@@ -1206,4 +1221,50 @@ fn secure_handlers_and_numbered_macros_are_addon_work() -> Result<()> {
         assert_eq!(press(200)? - warm, 400);
     }
     sim.exec("assert(total==20100 and TestSecure:GetAttribute('sum')==total)")
+}
+
+/// The game API stand-in's CBOR is native (a C call in the game, never Lua instructions). cbor.lua
+/// is the same codec for the Lua-only runtimes (tools/luagame.py, crates/wc-nav): byte for byte the
+/// same encoding, and each reads what the other wrote.
+#[test]
+fn native_cbor_matches_the_lua_codec() -> Result<()> {
+    let mut sim = simulator();
+    sim.exec(concat!(
+        "LUA_CBOR=(function()\n",
+        include_str!("../src/cbor.lua"),
+        "\nreturn {serialize=serialize,decode=decode} end)()"
+    ))?;
+    sim.exec(
+        r#"
+ local N,L=C_EncodingUtil,LUA_CBOR
+ local function same(a,b)
+    if type(a)~="table" or type(b)~="table" then return a==b or a~=a and b~=b end
+    for k,v in pairs(a) do if not same(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+ end
+ local bytes={} for i=0,255 do bytes[#bytes+1]=string.char(i) end
+ local deep={} local t=deep for i=1,40 do t.next={i} t=t.next end
+ local values={0,1,23,24,255,256,65535,65536,4294967295,4294967296,2^53,2^53+2,-1,-24,-25,-256,-257,-2^53,-2^53-2,
+    0.5,-1.5,1e300,-1e-300,4.9e-324,1/0,-1/0,"","abc",table.concat(bytes),true,false,
+    {},{1,2,3},{1.5,"x",false},{a=1},{[0]=1},{[2]=2},{[1]=1,[3]=3},{[2.5]="x"},{1,2,n=2},deep,{{},{{}},{a={b={c={}}}}}}
+ for i,v in ipairs(values) do
+    local n,l=N.SerializeCBOR(v),L.serialize(v)
+    -- a map's order is its table's: one table walked by both gives the same bytes
+    assert(n==l,"value "..i.." encoded differently")
+    assert(same(N.DeserializeCBOR(l),v) and same(L.decode(n),v),"value "..i.." read back differently")
+ end
+ local nan=N.DeserializeCBOR(N.SerializeCBOR(0/0)) assert(nan~=nan and N.SerializeCBOR(0/0)==L.serialize(0/0))
+ assert(N.SerializeCBOR(-0)==L.serialize(-0) and N.SerializeCBOR(print)==L.serialize(print))
+ -- what other writers write: half and single floats, a tag, a simple value, byte strings
+ local function hex(h) return (h:gsub("%x%x",function(x) return string.char(tonumber(x,16)) end)) end
+ for _,h in ipairs({"f93c00","f9c400","f97c00","f9fc00","f90001","fa3fc00000","fa7f800000","fa00000001",
+    "c101","f818","4401020304","9f","f6","f7","1b0020000000000001","3b0020000000000001"}) do
+    local okN,n=pcall(N.DeserializeCBOR,hex(h))
+    local okL,l=pcall(L.decode,hex(h))
+    if okN then assert(okL and same(n,l),h.." read differently") end
+ end
+ assert(not pcall(N.DeserializeCBOR,hex("830102")),"a short array is refused")
+ "#,
+    )
 }

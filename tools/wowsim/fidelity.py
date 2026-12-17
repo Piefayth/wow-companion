@@ -379,7 +379,7 @@ def run_probe_in_wowsim() -> Dict[str, Any]:
 
 def capture_live_forever_golden(exe: Optional[Path] = None, out_path: Path = GOLDEN_JSON) -> Dict[str, Any]:
     """Run `probe.lua` inside the live WoW Forever 1.60.1 client via `wow-companion strip --send`."""
-    from wowsim.rust_bridge import find_companion_exe
+    from wowsim.link import find_companion_exe
 
     bin_path = find_companion_exe(exe)
     probe_src = PROBE_LUA.read_text(encoding="utf-8")

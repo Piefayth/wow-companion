@@ -348,8 +348,8 @@ def previews():
         assert(not chat(2,8,"gap") and not chat(2,6,"orphan") and resync==2)
         assert(chat(2,0,"new") and not chat(1,0,"old") and chat(3,3,"er"))
         assert(m:Job(10).reply.text=="newer" and m.views[""].caption=="editing")
-        -- Panel records (kind=2) are owned directly by Panel.lua, never JobsModel.
-        assert(not m:Preview({kind=2,slot="",lead=0,attempt=0,revision=1,spec={title="First"}}))
+        -- Panel messages are owned directly by Panel.lua, never JobsModel.
+        assert(not m:Preview({kind="panel",slot="",job=0,writer=0,rev=1,page=1,body={title="First",to="item:1"}}))
         assert(store.jobs[10].reply.text=="newer" and not store.jobs[10].prefix)
         assert(changed==before and not next(lines) and store.jobs[10].text=="thinking")
         assert(not store.jobs[10].preview and not store.jobs[10].revision and m:Job(10).text=="thinking")

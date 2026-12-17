@@ -42,7 +42,7 @@ CASES = os.path.join(game.DATA, "evals", "cases")
 RESULTS = os.path.join(game.DATA, "evals", "results")
 HOME = os.path.join(os.environ["LOCALAPPDATA"], "wow-companion")
 FIXTURES = os.path.join(HOME, "evals", "fixtures")
-EXE = os.path.join(REPO, "target", "debug", "wow-companion.exe")
+EXE = game.companion()
 NO_WINDOW = 0x08000000
 TIMEOUT = 900  # seconds a run may take; the slowest answer so far took 404
 # what tools/ read from the companion's folder: the scan archive, and the caches of what

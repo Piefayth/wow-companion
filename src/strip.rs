@@ -21,10 +21,10 @@ fn frame(shot: &Shot, start: usize, end: usize) -> Result<Vec<u8>, String> {
     }
     let n = number(shot.cell(start+2)?);
     let want = (number(shot.cell(start+3)?), number(shot.cell(start+4)?));
-    if start + 5 + n.div_ceil(3) > end { return Err("frame exceeds its region".into()) }
+    if n > crate::cells::payload(end - start) { return Err("frame exceeds its region".into()) }
     let mut out = Vec::with_capacity(n + 2);
     for k in 0..n.div_ceil(3) {
-        out.extend_from_slice(&shot.cell(start + 5 + k)?);
+        out.extend_from_slice(&shot.cell(start + crate::cells::HEADER + k)?);
     }
     out.truncate(n);
     let (mut sum, mut sums) = (0usize, 0usize);

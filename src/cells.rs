@@ -44,6 +44,10 @@ impl Shot {
 /// One eighth of the first row for the scoped fact (81 payload bytes).
 pub(crate) const FACT_CELLS: usize = COLS / 8;
 
+// Two markers, length and two checksums precede the RGB payload.
+pub(crate) const HEADER: usize = 5;
+pub(crate) const fn payload(cells: usize) -> usize { (cells - HEADER) * 3 }
+
 /// The first two cells: a strip is up.
 pub(crate) const MAGIC_A: [u8; 3] = [0xC0, 0xFF, 0xEE];
 pub(crate) const MAGIC_B: [u8; 3] = [0x12, 0x34, 0x56];

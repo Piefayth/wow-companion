@@ -9,9 +9,11 @@ use std::{
     time::Instant,
 };
 use wowsim_core::{
+    assets::Assets,
     inspect, pack,
     render::Renderer,
-    tree::Rect,
+    text::Fonts,
+    tree::{Rect, Tree},
     vm::{Simulator, Snapshot},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -104,6 +106,7 @@ impl Session<'_> {
                         self.sim
                             .exec_file_named(path, &format!("@SavedVariables/{name}"))?;
                     }
+                    self.sim.call_global_noargs("SavesLoaded")?;
                 }
                 let start = Instant::now();
                 let names = self.sim.boot_with(
@@ -302,6 +305,41 @@ impl Session<'_> {
         Ok(V::Bool(true))
     }
 }
+/// Prints what a session's simulator defines of the game's API, `crates/wowsim-core/host_apis.txt`
+/// (`wc-dev sim-api-gaps` reads it): read off the VM after a boot with no addons and an empty
+/// pack, every global function and every function of a global table without a metatable
+/// (namespaces, not frames). The session's own verbs (session.lua) are not the game's.
+fn host_apis() -> Result<()> {
+    let empty = env::temp_dir().join(format!("wowsim-host-apis-{}", std::process::id()));
+    fs::create_dir(&empty)?;
+    let mut sim = pack::assemble(Tree::new(0, 0, Fonts::default()), Assets::default(), &[], &json!({}))?;
+    let booted = sim.boot_with(&empty, &[], 0, None);
+    fs::remove_dir(&empty)?;
+    booted?;
+    let names = sim.eval_json(
+        r#"local out={}
+for k,v in next,_G do
+    if type(k)=="string" then
+        if type(v)=="function" then out[#out+1]=k
+        elseif type(v)=="table" and v~=_G and getmetatable(v)==nil then
+            for m,f in next,v do
+                if type(m)=="string" and type(f)=="function" then out[#out+1]=k.."."..m end
+            end
+        end
+    end
+end
+table.sort(out)
+return out"#,
+        "@host_apis.lua",
+        &V::Null,
+    )?;
+    let mut out = BufWriter::new(io::stdout().lock());
+    writeln!(out, "# Written by `wowsim host-apis`; tests/lua.rs holds it current.")?;
+    for name in names.as_array().ok_or("host-apis: not a list")? {
+        writeln!(out, "{}", name.as_str().ok_or("host-apis: not a name")?)?;
+    }
+    Ok(())
+}
 fn main() -> Result<()> {
     wowsim_core::record::init();
     // wow_companion_settings::TOOL: a Python tool the companion's Rust runs never runs our Rust in turn
@@ -314,9 +352,9 @@ fn main() -> Result<()> {
     }
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
-    let root = env::var_os("WOWSIM_ADDONS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"));
+    // Always named: a built-in default would be the checkout this exe was built in, which a
+    // copy of the exe run for another tree (wc-dev plant's overlay) would load instead.
+    let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?);
     let extra: Vec<PathBuf> = env::var_os("WOWSIM_EXTRA_ADDONS")
         .map(|v| {
             env::split_paths(&v)
@@ -326,6 +364,9 @@ fn main() -> Result<()> {
         .unwrap_or_default();
     if command == "harvest-archive" {
         return archive::run(&root, args.collect());
+    }
+    if command == "host-apis" {
+        return host_apis();
     }
     let mut sim = pack::load(&root, &extra)?;
     sim.exec_host(include_str!("../session.lua"), "@session.lua")?;

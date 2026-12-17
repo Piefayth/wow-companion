@@ -26,6 +26,7 @@ mod items;
 mod mcp;
 mod inbox;
 mod message;
+mod wire;
 mod savedvars;
 mod session;
 mod stream;
@@ -59,7 +60,7 @@ mod voice_events;
 
 use std::env;
 
-use wow_companion_settings::Settings;
+use wow_companion_settings::{Engine, Settings};
 
 // set on a build started by another to honour `engine`, so it does not hand off again
 const ENGINE_CHOSEN: &str = "WOW_COMPANION_ENGINE";
@@ -73,7 +74,7 @@ fn main() {
     // A release ships a CPU build beside the GPU one. Settings `engine = "cpu"`
     // (the setup window's self-test picks it when the GPU build cannot run on
     // this machine) hands every command to that one.
-    if Settings::load().get("engine") == Some("cpu") && env::var_os(ENGINE_CHOSEN).is_none() {
+    if Settings::load().engine() == Ok(Some(Engine::Cpu)) && env::var_os(ENGINE_CHOSEN).is_none() {
         let cpu = env::current_exe().ok().map(|exe| exe.with_file_name("wow-companion-cpu.exe")).filter(|cpu| cpu.exists());
         if let Some(cpu) = cpu {
             let status = std::process::Command::new(cpu).args(env::args().skip(1)).env(ENGINE_CHOSEN, "cpu").status();

@@ -2883,6 +2883,8 @@ class WoWSim:
         self.boot_order = list(iter(step, None))
 
         g = self.lua.globals()
+        if "WowCompanion_Link" in self.loaded_addons:
+            self.link.startup_mail()
         g.SIM_LOGGED_IN = True
         self.fire_event("VARIABLES_LOADED")
         self.fire_event("PLAYER_LOGIN")

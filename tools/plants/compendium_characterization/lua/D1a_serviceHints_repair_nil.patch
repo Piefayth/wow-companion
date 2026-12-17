@@ -1,0 +1,19 @@
+D1a_serviceHints_repair_nil: Disagreement 1A (design.md §1.2): observed vendor repair=nil overwritten by FX.serviceHints
+BookIndex.lua FX.serviceHints stops emitting Baseline hint when FX.answers is 'unchecked'
+
+Expect: K1_npc228_repair_nil.fx_serviceHints_repair
+Expect: K1_npc228_repair_nil.nearestAll_full_repair.near
+
+diff --git a/addon/Harvest_Checklist/BookIndex.lua b/addon/Harvest_Checklist/BookIndex.lua
+index 78507af..a5e6bb2 100644
+--- a/addon/Harvest_Checklist/BookIndex.lua
++++ b/addon/Harvest_Checklist/BookIndex.lua
+@@ -932,7 +932,7 @@ function FX.serviceHints(e,b)
+ 			else
+ 				local p = FX.pick(key)
+ 				local known = p.fact and (B.Fact(e,p.fact)~=nil or B.Claimed(e,p.fact)~=nil)
+-				if not known and FX.answers(e,p)~="yes" then out[key] = p.name end
++				if not known and FX.answers(e,p)=="no" then out[key] = p.name end
+ 			end
+ 		end
+ 	end

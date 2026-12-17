@@ -7,16 +7,23 @@ use std::{env::consts, path::PathBuf};
 pub const BUILD: &str =
     "cargo build --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet --example work_clock";
 
+/// The variable the Python harness takes the library from (tools/work_budget.py).
+pub const VAR: &str = "WC_WORK_CLOCK";
+
+/// Where BUILD puts the library, relative to the checkout root, slash-separated.
+pub fn relative() -> String {
+    format!("crates/wc-dev/target/release/examples/{}work_clock{}", consts::DLL_PREFIX, consts::DLL_SUFFIX)
+}
+
 /// Where BUILD puts the library, from the checkout root.
 pub fn library() -> Result<PathBuf> {
-    let name = format!("{}work_clock{}", consts::DLL_PREFIX, consts::DLL_SUFFIX);
-    Ok(std::path::absolute("crates/wc-dev/target/release/examples")?.join(name))
+    Ok(std::path::absolute(relative())?)
 }
 
 /// Build the library and give its path.
 pub fn build() -> Result<PathBuf> {
     let args: Vec<String> = BUILD.split_whitespace().skip(1).map(String::from).collect();
-    let stats = contain::run(&mut contain::cargo(&args), contain::DEFAULT_TIMEOUT)?;
+    let stats = contain::run(&mut contain::cargo(&args)?, contain::DEFAULT_TIMEOUT)?;
     ensure!(stats.exit_code == Some(0), "work_clock build failed");
     library()
 }

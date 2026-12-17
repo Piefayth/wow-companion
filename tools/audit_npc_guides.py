@@ -204,7 +204,7 @@ function census()
             for map in pairs(side) do add(id,map) end
         end
     end
-    for _,v in pairs(F.lives) do add(v.npc,v.map,true) end
+    for _,page in pairs(F.lives) do for _,v in pairs(page) do add(v.npc,v.map,true) end end
     for id,ms in pairs(F.sights) do for map in pairs(ms) do add(id,map,true) end end
     for id,vs in pairs(F.interactions) do for _,v in ipairs(vs) do add(id,v.map,true) end end
     local pairsList={}

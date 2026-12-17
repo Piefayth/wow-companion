@@ -24,15 +24,45 @@ local FIXTURE_SPELLS={
 	[1126] = {name="Mark of the Wild", icon=136078, desc="Increases armor, all attributes, and all resistances for 30 min."},
 }
 function IsSpellKnown(id) return FIXTURE_SPELLS[id] ~= nil end
+function IsPlayerSpell(id) return FIXTURE_SPELLS[id] ~= nil end
+local SPELL_SCHOOLS = {
+	{ 1, "Physical" }, { 2, "Holy" }, { 4, "Fire" }, { 8, "Nature" },
+	{ 16, "Frost" }, { 32, "Shadow" }, { 64, "Arcane" },
+}
 C_Spell = {
     GetSpellInfo=function(id) local s=FIXTURE_SPELLS[id] if s then return {name=s.name, iconID=s.icon, spellID=id} end end,
 	GetSpellName = function(id) local s = FIXTURE_SPELLS[id] return s and s.name or ("Spell " .. tostring(id)) end,
 	GetSpellTexture = function(id) local s = FIXTURE_SPELLS[id] return s and s.icon or 136096 end,
 	GetSpellDescription = function(id) local s = FIXTURE_SPELLS[id] return s and s.desc or "" end,
 	GetSpellCooldown = function() return { startTime = 0, duration = 0, isEnabled = true } end,
+	GetSpellCooldownDuration = function() return nil end,
+	GetSpellLink = function(id)
+		local s = FIXTURE_SPELLS[tonumber(id) or 0]
+		if s then return format("|cff71d5ff|Hspell:%d:0|h[%s]|h|r", tonumber(id), s.name) end
+	end,
+	GetSchoolString = function(mask)
+		mask = tonumber(mask) or 0
+		local parts = {}
+		for _, pair in ipairs(SPELL_SCHOOLS) do
+			if bit.band(mask, pair[1]) ~= 0 then parts[#parts + 1] = pair[2] end
+		end
+		return table.concat(parts, ", ")
+	end,
+	GetSpellPowerCost = function() return {} end,
+	GetOverrideSpell = function(id) return tonumber(id) or 0 end,
+	IsSpellHarmful = function() return false end,
+	IsSpellHelpful = function() return false end,
+	IsSpellInRange = function() return nil end,
+	IsSpellPassive = function() return false end,
+	IsSpellUsable = function(id) return FIXTURE_SPELLS[tonumber(id) or 0] ~= nil, false end,
+	PickupSpell = function() end,
 	IsSpellDataCached = function() return true end,
 	RequestLoadSpellData = function() end,
 }
+C_SpellBook.IsSpellKnown = function(id) return FIXTURE_SPELLS[tonumber(id) or 0] ~= nil end
+C_SpellBook.FindBaseSpellByID = function(id) return FIXTURE_SPELLS[tonumber(id) or 0] and tonumber(id) or nil end
+C_SpellBook.GetSpellBookItemInfo = function() return nil end
+C_SpellBook.GetSpellBookSkillLineInfo = function() return nil end
 function GetSpellInfo(id)
 	local s = FIXTURE_SPELLS[id]
 	if not s then return nil end
@@ -43,8 +73,55 @@ end
 local FIXTURE_BAGS = {
 	[0] = {},
 }
+local cursorItem = nil
+local lockedSlots = {}
+local function slotKey(bag, slot) return tostring(bag) .. ":" .. tostring(slot) end
+local function itemLinkOf(id)
+	local it = items[tonumber(id) or 0]
+	if not it then return nil end
+	local q = ITEM_QUALITY_COLORS[it.quality or 1] or ITEM_QUALITY_COLORS[1]
+	return q.hex .. "|Hitem:" .. tonumber(id) .. "|h[" .. it.name .. "]|h|r"
+end
+local ITEM_CLASSES = {
+	[0] = "Consumable", [1] = "Container", [2] = "Weapon", [3] = "Gem", [4] = "Armor",
+	[5] = "Reagent", [6] = "Projectile", [7] = "Trade Goods", [8] = "Item Enhancement",
+	[9] = "Recipe", [10] = "Money", [11] = "Quiver", [12] = "Quest", [13] = "Key",
+	[14] = "Permanent", [15] = "Miscellaneous", [16] = "Glyph", [17] = "Battle Pets",
+}
+local ITEM_SUBCLASSES = {
+	[0] = { [0] = "Explosives", [1] = "Potions", [2] = "Elixirs", [3] = "Flasks", [4] = "Scrolls", [5] = "Food & Drink", [7] = "Bandages", [8] = "Other" },
+	[1] = { [0] = "Bag", [1] = "Soul Bag", [2] = "Herb Bag", [3] = "Enchanting Bag", [4] = "Engineering Bag" },
+	[2] = { [0] = "One-Handed Axes", [1] = "Two-Handed Axes", [2] = "Bows", [3] = "Guns", [4] = "One-Handed Maces", [5] = "Two-Handed Maces", [6] = "Polearms", [7] = "One-Handed Swords", [8] = "Two-Handed Swords", [10] = "Staves", [13] = "Fist Weapons", [14] = "Miscellaneous", [15] = "Daggers", [16] = "Thrown", [18] = "Crossbows", [19] = "Wands", [20] = "Fishing Pole" },
+	[4] = { [0] = "Miscellaneous", [1] = "Cloth", [2] = "Leather", [3] = "Mail", [4] = "Plate", [6] = "Shields", [7] = "Librams", [8] = "Idols", [9] = "Totems" },
+	[5] = { [0] = "Reagent" },
+	[6] = { [2] = "Arrow", [3] = "Bullet" },
+	[7] = { [1] = "Parts", [5] = "Cloth", [6] = "Leather", [7] = "Metal & Stone", [8] = "Cooking", [9] = "Herb", [10] = "Elemental", [11] = "Other", [12] = "Enchanting" },
+	[9] = { [0] = "Book", [1] = "Leatherworking", [2] = "Tailoring", [3] = "Engineering", [4] = "Blacksmithing", [5] = "Cooking", [6] = "Alchemy", [7] = "First Aid", [8] = "Enchanting", [9] = "Fishing" },
+	[11] = { [2] = "Quiver", [3] = "Ammo Pouch" },
+	[12] = { [0] = "Quest" },
+	[13] = { [0] = "Key", [1] = "Lockpick" },
+	[15] = { [0] = "Junk", [1] = "Reagent", [2] = "Pet", [3] = "Holiday", [4] = "Other", [5] = "Mount" },
+}
+local INV_SLOTS = {
+	[1] = "HEADSLOT", [2] = "NECKSLOT", [3] = "SHOULDERSLOT", [4] = "SHIRTSLOT",
+	[5] = "CHESTSLOT", [6] = "WAISTSLOT", [7] = "LEGSSLOT", [8] = "FEETSLOT",
+	[9] = "WRISTSLOT", [10] = "HANDSSLOT", [11] = "FINGER0SLOT", [12] = "FINGER1SLOT",
+	[13] = "TRINKET0SLOT", [14] = "TRINKET1SLOT", [15] = "BACKSLOT", [16] = "MAINHANDSLOT",
+	[17] = "SECONDARYHANDSLOT", [18] = "RANGEDSLOT", [19] = "TABARDSLOT",
+}
 function GetInventoryItemID(_, slot) return slot == 16 and 11815 or nil end
 function GetInventoryItemLink(_, slot) return slot == 16 and "|cff0070dd|Hitem:11815|h[Hand of Justice]|h|r" or nil end
+function GetInventoryItemTexture(_, slot) return slot == 16 and 133443 or nil end
+function GetInventoryItemDurability(_, slot) if slot == 16 then return 100, 100 end end
+C_PaperDollInfo = {
+	GetInventorySlotInfoForInvSlot = function(slot)
+		local name = INV_SLOTS[tonumber(slot) or 0]
+		if name then return tonumber(slot), 134400, false, name end
+	end,
+}
+C_PlayerInfo = { CanUseItem = function() return true end }
+C_NewItems = { RemoveNewItem = function() end }
+function DressUpItemLink() return false end
 
 C_Item = {
 	IsItemDataCachedByID = function() return true end,
@@ -57,14 +134,52 @@ C_Item = {
 		local c = ITEM_QUALITY_COLORS[q or 1] or ITEM_QUALITY_COLORS[1]
 		return c.r, c.g, c.b, c.hex
 	end,
+	GetItemClassInfo = function(c) return ITEM_CLASSES[tonumber(c) or -1] or "" end,
+	GetItemSubClassInfo = function(c, s)
+		local t = ITEM_SUBCLASSES[tonumber(c) or -1]
+		return t and t[tonumber(s) or -1] or "", false
+	end,
+	GetItemInventoryTypeByID = function(id)
+		local nid = tonumber(id) or (type(id) == "string" and tonumber(id:match("item:(%d+)")))
+		local it = nid and items[nid]
+		return it and it.invType or 0
+	end,
+	GetItemLink = function(loc)
+		if not loc then return nil end
+		local b = FIXTURE_BAGS[loc.bagID]
+		local e = b and b[loc.slotIndex]
+		return e and itemLinkOf(e.id) or nil
+	end,
+	GetItemStats = function() return {} end,
+	GetItemCooldown = function() return 0, 0, true end,
+	GetItemFamily = function() return 0 end,
+	GetItemIDByGUID = function(guid)
+		if type(guid) == "string" then
+			return tonumber(guid:match("(%d+)$"))
+		end
+	end,
+	GetItemSpell = function() return nil, nil end,
+	IsConsumableItem = function(id)
+		local it = items[tonumber(id) or 0]
+		return it ~= nil and it.classID == 0
+	end,
+	IsDressableItemByID = function(id)
+		local it = items[tonumber(id) or 0]
+		return it ~= nil and (it.classID == 2 or it.classID == 4)
+	end,
+	IsEquippableItem = function(id)
+		local it = items[tonumber(id) or 0]
+		return it ~= nil and (it.classID == 2 or it.classID == 4)
+	end,
+	IsItemInRange = function() return nil end,
+	IsUsableItem = function(id) return items[tonumber(id) or 0] ~= nil, false end,
 	GetDetailedItemLevelInfo = function(id) local it = items[id] return it and it.ilvl or 50 end,
 	GetItemInfo = function(id)
 		local nid = tonumber(id)
 		if not nid and type(id) == "string" then nid = tonumber(id:match("item:(%d+)")) end
 		local it = nid and items[nid]
 		if not it then return nil end
-		local q = ITEM_QUALITY_COLORS[it.quality or 1] or ITEM_QUALITY_COLORS[1]
-		local link = q.hex .. "|Hitem:" .. nid .. "|h[" .. it.name .. "]|h|r"
+		local link = itemLinkOf(nid)
 		return it.name, link, it.quality, it.ilvl, it.req, it.cls, it.sub, it.stack, "", it.icon, it.vendor
 	end,
 	GetItemInfoInstant = function(id)
@@ -97,7 +212,27 @@ C_Item = {
 		if not e then return nil end
 		return ("Item-5827-0-%d-%d-%d"):format(loc.bagID, loc.slotIndex, e.id)
 	end,
-	IsLocked = function() return false end,
+	LockItem = function(loc)
+		if loc and loc.bagID ~= nil and loc.slotIndex ~= nil then
+			lockedSlots[slotKey(loc.bagID, loc.slotIndex)] = true
+		end
+	end,
+	UnlockItem = function(loc)
+		if loc and loc.bagID ~= nil and loc.slotIndex ~= nil then
+			lockedSlots[slotKey(loc.bagID, loc.slotIndex)] = nil
+		end
+	end,
+	PickupItem = function(id)
+		local nid = tonumber(id) or (type(id) == "string" and tonumber(id:match("item:(%d+)")))
+		if nid then cursorItem = { kind = "item", id = nid, link = itemLinkOf(nid) } end
+	end,
+	DropItemOnUnit = function() cursorItem = nil end,
+	IsLocked = function(loc)
+		if loc and loc.bagID ~= nil and loc.slotIndex ~= nil then
+			return lockedSlots[slotKey(loc.bagID, loc.slotIndex)] == true
+		end
+		return false
+	end,
 	IsBound = function() return false end,
 }
 ItemLocation = {
@@ -126,6 +261,12 @@ C_Container = {
 	GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,
 	GetContainerNumFreeSlots = function(b) return b == 0 and 16-#FIXTURE_BAGS[0] or 0 end,
 	GetContainerItemID = function(b, s) local bag = FIXTURE_BAGS[b] return bag and bag[s] and bag[s].id or nil end,
+	GetContainerItemLink = function(b, s)
+		local bag = FIXTURE_BAGS[b]
+		local e = bag and bag[s]
+		return e and itemLinkOf(e.id) or nil
+	end,
+	GetContainerItemCooldown = function() return 0, 0, 1 end,
 	GetContainerItemInfo = function(b, s)
 		local bag = FIXTURE_BAGS[b]
 		local e = bag and bag[s]
@@ -133,15 +274,51 @@ C_Container = {
 		local it = items[e.id] or {}
 		return {
 			itemID = e.id, stackCount = e.count, iconFileID = it.icon or 134400,
-			quality = it.quality or 1, isLocked = false, isBound = false, hasLoot = false,
-			hyperlink = "|cffffffff|Hitem:" .. e.id .. "|h[" .. (it.name or "Item") .. "]|h|r",
+			quality = it.quality or 1, isLocked = lockedSlots[slotKey(b, s)] == true,
+			isBound = false, hasLoot = false,
+			hyperlink = itemLinkOf(e.id) or ("|cffffffff|Hitem:" .. e.id .. "|h[" .. (it.name or "Item") .. "]|h|r"),
 		}
 	end,
+	ContainerIDToInventoryID = function(b)
+		b = tonumber(b) or 0
+		if b >= 1 then return 30 + b end
+	end,
+	PickupContainerItem = function(b, s)
+		local bag = FIXTURE_BAGS[b]
+		local e = bag and bag[s]
+		if cursorItem then
+			cursorItem = nil
+		elseif e then
+			cursorItem = { kind = "item", id = e.id, link = itemLinkOf(e.id), bag = b, slot = s, count = e.count }
+		end
+	end,
+	SplitContainerItem = function(b, s, qty)
+		local bag = FIXTURE_BAGS[b]
+		local e = bag and bag[s]
+		if e and qty and qty > 0 and qty <= e.count then
+			cursorItem = { kind = "item", id = e.id, link = itemLinkOf(e.id), bag = b, slot = s, count = qty }
+		end
+	end,
+	SetItemSearch = function() end,
 	GetItemCooldown = function() return 0, 0, 1 end,
 	GetBagName = function(b) return b == 0 and "Backpack" or nil end,
 	GetContainerItemEquipmentSetInfo = function() return false end,
 	GetContainerItemQuestInfo = function() return { isQuestItem = false, questID = nil, isActive = false } end,
 }
+function ContainerFrame_GetContainerNumSlots(b)
+	local n = C_Container.GetContainerNumSlots(b)
+	return n, n
+end
+function ClearCursor() cursorItem = nil end
+function PutItemInBackpack() cursorItem = nil return true end
+function PutItemInBag() cursorItem = nil return true end
+function PickupBagFromSlot() end
+function PutKeyInKeyRing() cursorItem = nil return true end
+function DeleteCursorItem() cursorItem = nil end
+function InRepairMode() return false end
+function GetCursorInfo()
+	if cursorItem then return cursorItem.kind, cursorItem.id, cursorItem.link end
+end
 
 -- Auction House & Mailbox live fixtures (Counter Sell/Buy/Posts/Bids/Inbox/Send!)
 _UI_POSTED = {}
@@ -301,6 +478,29 @@ C_AuctionHouse = {
 		end)
 	end,
 	CloseAuctionHouse = function() end,
+	GetAuctionItemSubClasses = function(classID)
+		local t = ITEM_SUBCLASSES[tonumber(classID) or -1]
+		local out = {}
+		if t then
+			for k in pairs(t) do out[#out + 1] = k end
+			table.sort(out)
+		end
+		return out
+	end,
+	GetTimeLeftBandInfo = function(band)
+		local bands = { [0] = { 0, 1800 }, [1] = { 1800, 7200 }, [2] = { 7200, 43200 }, [3] = { 43200, 172800 } }
+		local b = bands[band]
+		if b then return b[1], b[2] end
+		return 0, 0
+	end,
+	GetQuoteDurationRemaining = function() return 60 end,
+	StartCommoditiesPurchase = function() end,
+	ConfirmCommoditiesPurchase = function() end,
+	CancelCommoditiesPurchase = function() end,
+	GetNumReplicateItems = function() return 0 end,
+	GetReplicateItemInfo = function() return nil end,
+	GetReplicateItemLink = function() return nil end,
+	GetReplicateItemTimeLeft = function() return 0 end,
 }
 
 -- Mailbox API
@@ -340,26 +540,82 @@ function InboxItemCanDelete(i)
 end
 function GetInboxText(i) return MAIL_ITEMS[i] and (MAIL_ITEMS[i].body or "") end
 function GetInboxInvoiceInfo() end
-function CursorHasItem() return false end
-function GetSendMailCOD() return 0 end
+local playerMoney = 4821540
+local sendMailMoney, sendMailCOD = 0, 0
+local sendMailAttachments = {}
+function CursorHasItem() return cursorItem ~= nil and cursorItem.kind == "item" end
+function GetSendMailCOD() return sendMailCOD end
+function SetSendMailCOD(copper) sendMailCOD = floor(tonumber(copper) or 0) end
 function GetSendMailPrice() return 30 end
-function GetSendMailItemLink() end
-function HasSendMailItem() return false end
+function GetSendMailItemLink(slot)
+	local a = sendMailAttachments[slot or 1]
+	return a and a.link or nil
+end
+function HasSendMailItem(slot) return sendMailAttachments[slot or 1] ~= nil end
+function ClickSendMailItemButton(slot)
+	slot = slot or 1
+	if cursorItem and cursorItem.kind == "item" then
+		sendMailAttachments[slot] = { id = cursorItem.id, count = cursorItem.count or 1, link = cursorItem.link }
+		cursorItem = nil
+	else
+		sendMailAttachments[slot] = nil
+	end
+	FIRE("MAIL_SEND_INFO_UPDATE")
+end
 function SetSendMailShowing(on) end
 function HasNewMail()
     for _,m in ipairs(MAIL_ITEMS) do if not m.read then return true end end
     return false
 end
 function CheckInbox() end
-function GetSendMailMoney() return 0 end
-function GetSendMailItem() return nil end
-function SendMail() end
+function CloseMail() FIRE("MAIL_CLOSED") end
+function TakeInboxMoney(i)
+	local m = MAIL_ITEMS[i]
+	if m and m.money and m.money > 0 then
+		playerMoney = playerMoney + m.money
+		m.money = 0
+		FIRE("MAIL_INBOX_UPDATE")
+	end
+end
+function TakeInboxItem(i, slot)
+	local m = MAIL_ITEMS[i]
+	if m and m.itemID and (slot == nil or slot == 1) then
+		AddBagItem(m.itemID, m.count or 1)
+		m.itemID, m.count, m.items = nil, nil, 0
+		FIRE("MAIL_INBOX_UPDATE")
+	end
+end
+function DeleteInboxItem(i)
+	if MAIL_ITEMS[i] then
+		table.remove(MAIL_ITEMS, i)
+		FIRE("MAIL_INBOX_UPDATE")
+	end
+end
+function ReturnInboxItem(i)
+	if MAIL_ITEMS[i] then
+		table.remove(MAIL_ITEMS, i)
+		FIRE("MAIL_INBOX_UPDATE")
+	end
+end
+function GetSendMailMoney() return sendMailMoney end
+function SetSendMailMoney(copper) sendMailMoney = floor(tonumber(copper) or 0) return true end
+function GetSendMailItem(slot)
+	local a = sendMailAttachments[slot or 1]
+	if not a then return nil end
+	local it = items[a.id] or {}
+	return it.name, a.id, it.icon or 134400, a.count, it.quality or 1
+end
+function SendMail()
+	sendMailMoney, sendMailCOD = 0, 0
+	sendMailAttachments = {}
+	FIRE("MAIL_SEND_SUCCESS")
+end
 
 C_AuctionHouse.RefreshItemSearchResults=C_AuctionHouse.SendSearchQuery
 GetItemInfo=C_Item.GetItemInfo
 GetItemCount=C_Item.GetItemCount
 GetContainerNumSlots=C_Container.GetContainerNumSlots
-function GetMoney() return 4821540 end
+function GetMoney() return playerMoney end
 function AddBagItem(id,count)
     local bag=FIXTURE_BAGS[0]
     bag[#bag+1]={id=id,count=count}

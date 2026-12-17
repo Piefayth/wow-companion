@@ -1,0 +1,28 @@
+D5_referenceOnly_identity: Disagreement 5 (design.md §1.2): BookStore.entry returns fresh uncached table for Baseline-only entities
+BookStore.lua Store.entry caches Baseline-only entries by key so Store.entry==Store.entry
+
+Expect: K6_reference_only_identity.same_table: False != True
+
+diff --git a/addon/Harvest_Checklist/BookStore.lua b/addon/Harvest_Checklist/BookStore.lua
+index c5812b3..388a2e5 100644
+--- a/addon/Harvest_Checklist/BookStore.lua
++++ b/addon/Harvest_Checklist/BookStore.lua
+@@ -2002,9 +2002,15 @@ function Store.entry(kind, id, pause)
+ 	end
+ 	-- A reference can open a page without joining the observation catalogue.
+ 	if not e and not pause and C.Claims.BaselineName(kind, id) then
+-		e = kind == "npc" and B.blank(id) or B.blank(nil, id)
+-		e.unseen, e.referenceOnly, e.claims = true, true, claim
+-		membership(e)
++		Store._refCache = Store._refCache or setmetatable({}, { __mode = "v" })
++		local rk = kind .. ":" .. id
++		e = Store._refCache[rk]
++		if not e then
++			e = kind == "npc" and B.blank(id) or B.blank(nil, id)
++			e.unseen, e.referenceOnly, e.claims = true, true, claim
++			membership(e)
++			Store._refCache[rk] = e
++		end
+ 	end
+ 	return e, C.Ready()
+ end

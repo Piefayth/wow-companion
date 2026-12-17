@@ -10,7 +10,9 @@ Drives real production `WowCompanion_Link` Lua code (`Link.lua`, `Status.lua`, `
 """
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 import struct
 import zlib
 from dataclasses import dataclass, field
@@ -63,6 +65,16 @@ SLOT_TO_CONV: Dict[str, int] = {
 }
 
 
+def find_companion_exe(explicit: Optional[Path] = None) -> Path:
+    if explicit is None:
+        import game
+        return Path(game.companion())
+    path = Path(explicit)
+    if not path.is_file():
+        raise FileNotFoundError(f"wow-companion binary not found at {path}")
+    return path
+
+
 def conv_index(slot: str) -> int:
     if slot in SLOT_TO_CONV:
         return SLOT_TO_CONV[slot]
@@ -74,62 +86,6 @@ def conv_index(slot: str) -> int:
 
 def _crc32_bytes(data: bytes) -> bytes:
     return struct.pack(">I", zlib.crc32(data) & 0xFFFFFFFF)
-
-
-def encode_panel_value(val: Any) -> bytes:
-    """Encode a Python value into `StreamDecode.lua`'s exact binary panel() grammar."""
-    if isinstance(val, bool):
-        return b"\x01" if val else b"\x00"
-    if isinstance(val, str):
-        raw = val.encode("utf-8")
-        return struct.pack(">BH", 2, len(raw)) + raw
-    if isinstance(val, (int, float)):
-        raw = repr(val).encode("ascii")
-        return struct.pack(">BH", 3, len(raw)) + raw
-    if isinstance(val, (list, tuple)):
-        parts = [struct.pack(">BH", 4, len(val))]
-        for item in val:
-            parts.append(encode_panel_value(item))
-        return b"".join(parts)
-    if isinstance(val, dict):
-        items = [(k, v) for k, v in val.items() if v is not None]
-        parts = [struct.pack(">BH", 5, len(items))]
-        for k, v in items:
-            kb = str(k).encode("ascii")
-            parts.append(struct.pack(">B", len(kb)) + kb)
-            parts.append(encode_panel_value(v))
-        return b"".join(parts)
-    raise TypeError(f"Unsupported panel value type: {type(val)!r}")
-
-
-def encode_panel_records(
-    slot: str,
-    spec: Optional[Dict[str, Any]],
-    revision: int,
-    page: Optional[int] = None,
-    job: int = 0,
-    writer: int = 0,
-    clear: bool = False,
-) -> List[bytes]:
-    """Encode a kind=2 panel revision (or close) into 1..6 FSB2 record byte chunks: the header
-    carries the panel file's revision, the job whose page it is (0 for none), and how many
-    revisions back its page began; the tail the closed flag, the chunk, the chunks, the job
-    that wrote the revision (0 for none) and the chunk's length (src/stream/wire.rs panel_record)."""
-    conv = conv_index(slot)
-    page = revision if page is None else page
-
-    def header(flags: int, idx: int, count: int, size: int) -> bytes:
-        return struct.pack(">BBQIIIBBBQH", 2, conv, revision, job >> 32, job & 0xFFFFFFFF, revision - page,
-                           flags, idx, count, writer, size)
-
-    if clear or spec is None:
-        return [header(1, 0, 1, 0)]
-    payload = encode_panel_value(spec)
-    chunk_size = 984  # src/stream/wire.rs PANEL_CHUNK
-    chunks = [payload[i : i + chunk_size] for i in range(0, len(payload), chunk_size)]
-    if not chunks or len(chunks) > 6:
-        raise ValueError(f"Panel payload must split into 1..6 chunks of <={chunk_size}B, got {len(chunks)}")
-    return [header(0, idx, len(chunks), len(ch)) + ch for idx, ch in enumerate(chunks)]
 
 
 def encode_activity_record(
@@ -373,6 +329,7 @@ class LinkBridge:
 
         # FSB2 Stream state
         self.stream_generation: int = 1
+        self.wire_version: int | None = None
         self.stream_next_slot: int = 1
         self.stream_next_seq: int = 1
         self.stream_bank: Dict[int, bytes] = {}
@@ -402,10 +359,10 @@ class LinkBridge:
         setup = sim.lua.eval(f"function(...) {_LINK_SOUND_STRIP_LUA} end")
         setup(self._cb_lua_tbl)
         self.install_stream_font_hooks()
-
-        # On reload (or pre-connected boot), seed WowCompanion_Mail just like WowCompanion_Mailbox/Mail.lua on disk
-        if self.connected:
-            self._seed_startup_mail()
+        if self.connected and "WowCompanion_Link" not in sim.sv_account:
+            sim.sv_account["WowCompanion_Link"] = (
+                f'WowCompanionLinkDB = {{ ["mailOwner"] = "{self._current_owner()}", ["loads"] = 1 }}\n'
+            )
 
     def install_stream_font_hooks(self) -> None:
         """Install FSB2 font-meter hooks on REGION_METHODS."""
@@ -436,7 +393,6 @@ class LinkBridge:
 
     def _stream_descriptor(self) -> Dict[str, Any]:
         return {
-            "v": 2,
             "build": self.build,
             "generation": self.stream_generation,
             "capacity": FSB2_CAPACITY,
@@ -444,33 +400,17 @@ class LinkBridge:
             "next_seq": self.stream_next_seq,
         }
 
-    def _seed_startup_mail(self) -> None:
-        """Populate `WowCompanion_Mail` before PLAYER_ENTERING_WORLD for the first Mail read."""
-        if self.sim is None or self.sim.lua is None:
-            return
-        # Predict the `loads` value after Link's ADDON_LOADED increments it (+1)
-        prev_loads = 0
-        sv = self.sim.sv_account.get("WowCompanion_Link", "")
-        m = re.search(r'\["loads"\]\s*=\s*(\d+)|\bloads\s*=\s*(\d+)', sv)
-        if m:
-            prev_loads = int(m.group(1) or m.group(2))
-        next_loads = prev_loads + 1
-        if "mailOwner" not in sv and prev_loads == 0:
-            owner = self._current_owner()
-            self.sim.sv_account["WowCompanion_Link"] = (
-                f'WowCompanionLinkDB = {{ ["mailOwner"] = "{owner}", ["loads"] = 1 }}\n'
-            )
-            next_loads = 2
-        mail = {
-            "owner": self._current_owner(),
-            # The last UI session left its Mail on disk.
-            "session": max(1, next_loads - 1),
-            "set": 0,
-            "bell": 0,
-            "writes": [],
-            "lines": [],
-            "stream": self._stream_descriptor() if self.stream_next_slot > 1 else None,
-        }
+    def startup_mail(self) -> None:
+        """Mail loads after Link, before PLAYER_ENTERING_WORLD."""
+        if self.connected:
+            self._publish({"session": self._current_loads() - 1, "bell": 0, "writes": [], "lines": []})
+
+    def _publish(self, mail: Dict[str, Any]) -> None:
+        if self.wire_version is None:
+            self.wire_version = self.sim.lua.globals().WC.Wire.Version
+        mail.update(v=self.wire_version, owner=self._current_owner(), set=0)
+        if "stream" in mail:
+            mail["stream"]["v"] = self.wire_version
         self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)
 
     def _ensure_strip_hook(self) -> None:
@@ -482,16 +422,10 @@ class LinkBridge:
 
     def load_slot(self) -> None:
         """Run a virtual slot's Mail.lua when the addon loader reaches it."""
-        mail = {
-            "owner": self._current_owner(),
-            "session": self._current_loads(),
-            "set": 0,
-            "bell": self.bell,
-            "writes": self.writes,
-        }
+        mail = {"session": self._current_loads(), "bell": self.bell, "writes": self.writes}
         if self.stream_ad:
             mail["stream"] = self._stream_descriptor()
-        self.sim.lua.globals().WowCompanion_Mail = _to_lua(self.sim.lua, mail)
+        self._publish(mail)
 
     # ---- Lua -> Python callbacks (sound bells, FSB2 font meter, strip capture) ----
     def _py_callbacks(self) -> Dict[str, Any]:
@@ -698,18 +632,16 @@ class LinkBridge:
         start_slot = self.stream_next_slot
         seq = self.stream_next_seq
         end_slot = start_slot + len(record_list) - 1
-        for i, rec in enumerate(record_list):
-            slot = start_slot + i
-            pkt = encode_fsb2_packet(
-                [rec],
-                generation=self.stream_generation,
-                seq=seq,
-                slot=slot,
-                end_slot=end_slot,
-                compress=compress,
-            )
-            self.stream_bank[slot] = pkt
-        self.stream_next_slot = end_slot + 1
+        return self._stage_frames([
+            encode_fsb2_packet([rec], self.stream_generation, seq, start_slot + i, end_slot, compress)
+            for i, rec in enumerate(record_list)
+        ])
+
+    def _stage_frames(self, frames: Sequence[bytes]) -> Tuple[int, int]:
+        start_slot, seq = self.stream_next_slot, self.stream_next_seq
+        for frame in frames:
+            self.stream_bank[self.stream_next_slot] = frame
+            self.stream_next_slot += 1
         self.stream_next_seq = seq + 1
         bell_idx = 1 + (seq - 1) % 16
         self.stream_seq_ready[bell_idx] = True
@@ -739,21 +671,22 @@ class LinkBridge:
         page: Optional[int] = None,
         job: int = 0,
         writer: int = 0,
-        clear: bool = False,
-        compress: bool = False,
         pump: bool = True,
     ) -> int:
         """Stream a real FSB2 `kind = 2` panel revision, numbered as the panel file numbers it;
         a new page unless `page` names one."""
         if revision is None:
             revision = self._panel_revisions.get(slot, 0) + 1
-        self._panel_revisions[slot] = revision
         page = revision if page is None else page
-        self._panel_pages[slot] = page
-        recs = encode_panel_records(slot=slot, spec=spec, revision=revision, page=page, job=job, writer=writer, clear=clear)
         if pump:
             self.ensure_stream_armed()
-        self.stage_fsb2_records(recs, compress=compress)
+        request = dict(slot=slot, body=spec, rev=revision, page=page, job=job, writer=writer,
+                       generation=self.stream_generation, seq=self.stream_next_seq, first=self.stream_next_slot)
+        result = subprocess.run([find_companion_exe(), "sim-stream"], input=json.dumps(request).encode(),
+                                stdout=subprocess.PIPE, check=True)
+        self._stage_frames([bytes(frame) for frame in json.loads(result.stdout)])
+        self._panel_revisions[slot] = revision
+        self._panel_pages[slot] = page
         if pump:
             self.pump_stream()
         return revision

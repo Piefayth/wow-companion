@@ -10,6 +10,8 @@
 ## AddonCompartmentFuncOnLeave: WowCompanion_OnCompartmentLeave
 
 Build.lua
+Catalog.lua
+Wire.lua
 Link.lua
 Strip.lua
 Inflate.lua

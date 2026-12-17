@@ -269,7 +269,8 @@ pub struct Map {
     pub name: String,
     pub kind: u32,
     pub parent: u32,
-    pub bounds: Option<(i32, [f64; 4])>,
+    /// instance, then left, right, bottom, top: UiMapAssignment's region, float columns as the client holds them
+    pub bounds: Option<(i32, [f32; 4])>,
 }
 #[derive(Clone, Default)]
 pub struct World {

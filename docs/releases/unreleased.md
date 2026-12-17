@@ -2,7 +2,7 @@
 
 ## Before updating
 
-The mailbox format and the private Compendium archive (format 20) both changed.
+The mailbox format and the private Compendium archive (format 21) both changed.
 Update the companion, addons, and private `Harvest_Archive` (if used) together
 while WoW is closed. A running companion cannot switch to this version with
 `restart`, and a running WoW client cannot load a recreated startup
@@ -36,9 +36,14 @@ and `ledger.json` from `%LOCALAPPDATA%\wow-companion` to a backup folder. After
 step 4, log in with the companion stopped, use `/reload` once to save your
 account, then exit WoW normally before step 5.
 
-## Private Harvest archive (format 20)
+## Private Harvest archive (format 21)
 
-Format 20 changes `Harvest_Archive` from `LoadOnDemand: 1` to an eager startup
+Format 21 keeps each creature's sightings together, so opening a zone reads only the
+creatures in it instead of decoding the whole journal's sightings again and again.
+The archive and the Compendium's saved checkpoint must be rebuilt (step 3); without it
+the first login folds the journal again and solves every place once.
+
+Format 20 changed `Harvest_Archive` from `LoadOnDemand: 1` to an eager startup
 addon (`Archive.lua`) and installs it by swapping in a newly created folder.
 Per the measured WoW Forever rule (`docs/game-code-rules.md`, `src/install.rs`,
 `src/dev_load.rs`), WoW reads `.toc` metadata (including `LoadOnDemand`) at game

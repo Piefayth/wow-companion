@@ -110,6 +110,49 @@ pub fn video_memory() -> Option<u64> {
     String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| line.trim().parse::<u64>().ok()).max()
 }
 
+/// The PCI vendors of this PC's display adapters, as the OS lists them (Win32_VideoController,
+/// the same probe as `video_memory`): NVIDIA's is 10DE.
+fn adapter_vendors() -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    let Ok(out) = Command::new("powershell")
+        .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController).PNPDeviceID"])
+        .creation_flags(crate::NO_WINDOW)
+        .output()
+    else {
+        return Vec::new();
+    };
+    vendors(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The `VEN_` part of each PNP device ID listed (one a line); a non-PCI adapter has none.
+fn vendors(listing: &str) -> Vec<String> {
+    listing
+        .lines()
+        .filter_map(|id| id.to_ascii_uppercase().split('&').find_map(|part| part.split('\\').last()?.strip_prefix("VEN_").map(String::from)))
+        .collect()
+}
+
+/// The speech backend this PC's adapters take, as the releases build it: an NVIDIA adapter
+/// CUDA, with the compute capability its driver reports (`nvidia-smi`); another PCI graphics
+/// adapter Vulkan; none the CPU. None when an NVIDIA adapter's driver names no capability:
+/// the backend is then not known, and stays unset.
+pub fn gpu_engine() -> Option<wow_companion_settings::Engine> {
+    use std::os::windows::process::CommandExt;
+    use wow_companion_settings::Engine;
+    let vendors = adapter_vendors();
+    if vendors.iter().any(|v| v == "10DE") {
+        let out = Command::new("nvidia-smi")
+            .args(["--query-gpu=compute_cap", "--format=csv,noheader"])
+            .creation_flags(crate::NO_WINDOW)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())?;
+        let capability = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().replace('.', "");
+        return Engine::parse(&format!("cuda:{capability}"));
+    }
+    Some(if vendors.is_empty() { Engine::Cpu } else { Engine::Vulkan })
+}
+
 /// Stable across release folders. Discovery is read-only.
 pub fn folder() -> Option<PathBuf> {
     Some(wow_companion_settings::dir()?.join("models"))
@@ -262,6 +305,12 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_adapter_s_vendor_is_read_from_its_device_id() {
+        let listing = "PCI\\VEN_10DE&DEV_2684&SUBSYS_165B10DE&REV_A1\\4&22F77229&0&0008\r\npci\\ven_1002&dev_73bf\nROOT\\BASICDISPLAY\\0000\n";
+        assert_eq!(vendors(listing), ["10DE", "1002"]);
+    }
 
     #[test]
     fn the_cpu_gets_small_and_a_small_card_the_compressed_large() {

@@ -692,7 +692,7 @@ fn prepare_lua_env(
             .split_whitespace()
             .map(String::from)
             .collect::<Vec<_>>(),
-    );
+    )?;
     ensure!(
         contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
         "line_hook build failed"
@@ -705,12 +705,12 @@ fn prepare_lua_env(
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>(),
-        );
+        )?;
         ensure!(
             contain::run(&mut sim_build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
             "wowsim build failed"
         );
-        Some(std::path::absolute("crates/wowsim-core/target/release/wowsim.exe")?)
+        Some(std::path::absolute(suites::WOWSIM.path)?)
     } else {
         None
     };
@@ -766,12 +766,13 @@ fn run_suite(
         ])
         .env("WC_COVERAGE", &dir)
         .env("WC_COVERAGE_ROOT", root)
+        .env("WC_COVERAGE_SOURCE", repo_root)
         .env("WC_COVERAGE_HOOK", &env.hook)
         .env("WC_COVERAGE_SIZE", env.prepared.size.to_string())
         .env("WC_COVERAGE_PROBES", if with_probes { "1" } else { "0" })
-        .env("WC_WORK_CLOCK", &env.work_clock);
+        .env(crate::clock::VAR, &env.work_clock);
         if let Some(sim) = &env.wowsim {
-            cmd.env("WC_WOWSIM_EXE", sim);
+            cmd.env(suites::WOWSIM.var, sim);
         }
     } else {
         cmd.args([
@@ -783,6 +784,7 @@ fn run_suite(
     }
     cmd.arg(Path::new("tools").join(id))
         .args(suites::seeds(id))
+        .env(suites::COMPANION.var, std::path::absolute(suites::COMPANION.path)?)
         .env("WC_INPUTS", &inputs_dir)
         .env("WC_TEST_WORKERS", "1")
         .stdout(log.try_clone()?)
@@ -928,11 +930,11 @@ pub fn execute(action: Action) -> Result<bool> {
         .any(|(id, _, _)| suites::COMPANION_BINARY.contains(&id.as_str()));
     if need_companion {
         let mut build = contain::cargo(
-            &"build --locked --bin wow-companion --no-default-features"
+            &"build --locked --bin wow-companion"
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>(),
-        );
+        )?;
         ensure!(
             contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
             "wow-companion build failed"

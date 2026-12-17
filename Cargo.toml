@@ -18,7 +18,7 @@ publish = false
 [dependencies]
 wow-companion-pad = { path = "crates/pad" }
 wow-companion-settings = { path = "crates/settings" }
-wow-companion-voice = { path = "crates/voice", default-features = false }
+wow-companion-voice = { path = "crates/voice" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
@@ -27,6 +27,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 crc32fast = "1"
 
 [dev-dependencies]
+mlua = { version = "0.11", features = ["lua51", "vendored", "serialize"] }
 toml = "0.8"
 
 # the data strip is read with DXGI Desktop Duplication (src/duplication.rs), the
@@ -38,10 +39,14 @@ wry = { version = "0.57", default-features = false, features = ["os-webview"] }
 webview2-com = "0.39"
 raw-window-handle = "0.6"
 
-# Whisper's backend (crates/voice/Cargo.toml): `cargo build` is CUDA;
-# `--no-default-features --features vulkan` for other GPUs; `--no-default-features`
-# for CPU only.
+# Whisper's backend (crates/voice/Cargo.toml): the CPU unless a build asks for a GPU. The
+# player's companion is built for settings' `engine` by `wc-dev companion` (contain.rs).
 [features]
-default = ["cuda"]
 cuda = ["wow-companion-voice/cuda"]
 vulkan = ["wow-companion-voice/vulkan"]
+
+# The player's companion (`wc-dev companion` alone builds it, for settings' `engine`): its own
+# folder, target/companion, which every consumer of the player's companion reads and nothing else
+# writes. target/debug is a development and test folder.
+[profile.companion]
+inherits = "dev"
