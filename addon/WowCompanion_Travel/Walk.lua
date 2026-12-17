@@ -1413,7 +1413,7 @@ local function job(body)
 		running = task
 		local ok, a, b, c = coroutine.resume(co)
 		running = was
-		if not ok then error(a, 0) end
+		if not ok then error(WC.Stacked(co, a), 0) end
 		if coroutine.status(co) == "dead" then return true, a, b, c end
 		return false
 	end
@@ -1841,8 +1841,7 @@ local function potential(W,v)
 	local list = W.filters[id]
 	if not list then
 		list = {}
-		local src = W.field.entries[id] or NONE
-		for i=1,#src do list[i] = src[i] end
+		for row in pairs(W.field.entries[id] or NONE) do list[#list+1] = row end
 		table.sort(list,cheaper)
 		W.filters[id]=list
 	end
@@ -2320,20 +2319,12 @@ local function field(W)
 		local key,a,g = A.key,row[1],row[6]
 		local rid = key*65536+r
 		local group = entries[rid]
-		if not group then
-			group = { row, [row] = true }
-			entries[rid] = group
-		elseif not group[row] then
-			group[row] = true
-			group[#group + 1] = row
-		end
-		if W.filters then
-			local f = W.filters[rid]
-			if f then
-				result.dirty = true
-				if #f == 0 then result.opened = true end
-				W.filters[rid] = nil
-			end
+		if not group then group = {} entries[rid] = group end
+		group[row] = true
+		if W.filters and W.filters[rid] then
+			result.dirty = true
+			if #W.filters[rid] == 0 then result.opened = true end
+			W.filters[rid] = nil
 		end
 		if targets[rid] then best = min(best,g+gap(a,dest)) end
 		local list = exits(A,r)
@@ -2344,9 +2335,8 @@ local function field(W)
 			local b = list[j]
 			local v = seen[b]
 			if (not v or v[13] > g) and (b[5] ~= back or outside(b,row[3],row[4])) then
-				local b1,b2,b3,b4 = b[1],b[2],b[3],b[4]
-				local dx = b1>bx and b1-bx or ax>b3 and ax-b3 or 0
-				local dy = b2>by and b2-by or ay>b4 and ay-b4 or 0
+				local dx = b[1]>bx and b[1]-bx or ax>b[3] and ax-b[3] or 0
+				local dy = b[2]>by and b[2]-by or ay>b[4] and ay-b[4] or 0
 				local t = g+sqrt(dx*dx+dy*dy)
 				if not v or v[13] > t then
 					if not v then
@@ -2354,14 +2344,14 @@ local function field(W)
 						seen[b] = v
 					end
 					if t < v[5] then t = v[5] end
-					local ux,uy = b1+b3-ax-bx,b2+b4-ay-by
+					local ux,uy = b[1]+b[3]-ax-bx,b[2]+b[4]-ay-by
 					local d = sqrt(ux*ux+uy*uy)
 					if d>0 then ux,uy=ux/d,uy/d end
 					local skew = ux*(bx-ax)+uy*(by-ay)
 					local ga,gb = row[11],row[12]
 					local low = min(max(ga,g),max(gb,g)-skew)
 					if (ga-g)*(gb-g)<0 then low=min(low,g-skew*(g-ga)/(gb-ga)) end
-					local u,z = low+ux*(b1-ax)+uy*(b2-ay),low+ux*(b3-ax)+uy*(b4-ay)
+					local u,z = low+ux*(b[1]-ax)+uy*(b[2]-ay),low+ux*(b[3]-ax)+uy*(b[4]-ay)
 					if u<=t and z<=t then u,z=t,t end
 					u,z=floor(u*8)*0.125,floor(z*8)*0.125
 					local scalar = max(floor(t*8)*0.125,min(u,z))
