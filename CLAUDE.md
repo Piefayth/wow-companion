@@ -311,7 +311,9 @@ The bootstrap uses rustc and the same Windows Job Object limits as the runner.
 Here `wc-dev` means `./crates/wc-dev/target/release/wc-dev.exe`. Run `wc-dev lint` for all lint checks. Individual commands are `wc-dev luacheck [file]`
 (Lua 5.1 syntax and compiler limits, including player addons and modules), `wc-dev luaglobals --notes`,
 `wc-dev luarules` (a trailing `-- rules: ok(rule-name) reason` accepts that rule on that line),
-`wc-dev luarules --self-test` and `wc-dev check-deps`.
+`wc-dev luarules --self-test`, `wc-dev check-deps` and `wc-dev sim-api-gaps [--list]` (catalog
+APIs our addons read that WoWSim does not define: `crates/wowsim-core/host_apis.txt`, printed by
+`wowsim host-apis` and held current by WoWSim's tests, against `tools/sim_api_gaps_known.txt`).
 Use `wc-dev seams --summary` for per-addon counts and `wc-dev seams --json` for facts,
 symbols on each edge, file-scope references and source locations. The analyzer follows
 literal paths, lexical aliases, the private addon table, published tables, literal

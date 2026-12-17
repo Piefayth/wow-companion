@@ -1,5 +1,7 @@
-# Known game APIs called by handwritten addons that WoWSim (crates/wowsim-core) does not yet implement.
-# Checked by `wc-dev sim-api-gaps` and `wc-dev lint`. New gaps fail; delete lines as APIs are implemented.
+# Game APIs our handwritten addons read (catalog: docs/api-surface.tsv) that WoWSim does not
+# define (crates/wowsim-core/host_apis.txt, printed by `wowsim host-apis`). `wc-dev lint` fails
+# on a new gap and on a line whose gap is gone; `wc-dev sim-api-gaps --list` names each one's readers.
+# A line goes when WoWSim answers the API as the game does, or when its readers stop reading it.
 C_ActionBar.EnableActionRangeCheck
 C_ActionBar.GetActionChargeDuration
 C_ActionBar.GetActionCooldownDuration

@@ -104,16 +104,23 @@ function CreateAtlasMarkup(atlasName,width,height,offsetX,offsetY,r,g,b)
     end
     return format("|A:%s:%d:%d:%d:%d|a",atlasName,height or 0,width or 0,offsetX or 0,offsetY or 0)
 end
-function GetMoneyString(money,separateThousands)
-    money=floor(tonumber(money) or 0)
+-- Blizzard's FormattingUtil.lua with colorblind mode off, coins as the client's icon strings.
+function GetMoneyString(money,separateThousands,checkGoldThreshold,showZeroAsGold,color)
     local gold=floor(money/10000)
-    local silver=floor((money%10000)/100)
+    local silver=floor((money-gold*10000)/100)
     local copper=money%100
-    local parts={}
-    if gold>0 then parts[#parts+1]=(separateThousands and BreakUpLargeNumbers(gold,true) or tostring(gold)).."g" end
-    if silver>0 or gold>0 then parts[#parts+1]=silver.."s" end
-    parts[#parts+1]=copper.."c"
-    return table.concat(parts," ")
+    local goldString=format("%s|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t",separateThousands and BreakUpLargeNumbers(gold) or gold)
+    local silverString=format("%d|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t",silver)
+    local copperString=format("%d|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t",copper)
+    if showZeroAsGold and money==0 then
+        return color and color:WrapTextInColorCode(goldString) or goldString
+    end
+    if checkGoldThreshold and gold>10 then copper=0 end
+    local moneyString,separator="",""
+    if gold>0 then moneyString,separator=goldString," " end
+    if silver>0 then moneyString,separator=moneyString..separator..silverString," " end
+    if copper>0 or moneyString=="" then moneyString=moneyString..separator..copperString end
+    return color and color:WrapTextInColorCode(moneyString) or moneyString
 end
 AnchorMixin={}
 function AnchorMixin:Init(point,relativeTo,relativePoint,x,y) self:Set(point,relativeTo,relativePoint,x,y) end
