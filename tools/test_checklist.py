@@ -61,7 +61,8 @@ import luagame  # noqa: E402 (Lua 5.1 as the client runs it; CPU_MS, the work a 
 import guard  # noqa: E402 (16: the process's memory, run to run)
 
 from wowsim.compendium import (  # noqa: E402,F401
-    ADDON, BACKGROUND, CALM, CANON, GRID, HERE, MODEL, SCHEMA, STAGE, TRUSTED, WHAT,
+    ADDON, BACKGROUND, CALM, CANON, GRID, HERE, MODEL, SCHEMA, TRUSTED, WHAT,
+    install_stage,
     fold_world, ids, plain, record, to_lua,
 )
 # 16: the most the process may grow from its first runs to its last (a run keeps nothing: the
@@ -571,7 +572,7 @@ def inside(check):
     g = lua.globals()
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())
-    lua.execute(STAGE)
+    install_stage(lua)
     g.HarvestDB = lua.table_from({"seq": 0, "chunks": lua.table()})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
     g.NOW = 1000
@@ -618,7 +619,7 @@ def stacked(rnd, run, check):
     g = lua.globals()
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())
-    lua.execute(STAGE)
+    install_stage(lua)
     T, C = 1600 / 3, 64
     cs = T / C
     heights = run % 5 != 0
@@ -677,8 +678,8 @@ def stacked(rnd, run, check):
     if run % 5 == 1:
         # Force a deadline inside private floor replay; send live observations before
         # it resumes. Totals and last-seen timestamps below must still match the oracle.
-        lua.execute("""local grid=HarvestChecklist.Grid;local lift=grid.Lifted;local extra=0
-            debugprofilestop=function() return CPU_MS()+extra end
+        lua.execute("""local grid=HarvestChecklist.Grid;local lift=grid.Lifted;local extra=0;local base=debugprofilestop
+            debugprofilestop=function() return base()+extra end
             grid.Lifted=function(...) if not HIT then HIT=true;extra=4 end;return lift(...) end""")
     if run == 0:
         # Failed reach must stop before enumerating tiles. Retry with a new handle after recovery.
