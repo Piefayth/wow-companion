@@ -88,9 +88,18 @@ function Item.craftSections(id)
 				theirs[#theirs + 1] = { key = "craft:o:" .. spell, name = name, right = "", link = { spell = spell },
 					cols = { o.line and R.SkillLineName(o.line) or "", tostring(o.n), ranks(o) } }
 			end
-			for _, x in pairs(per) do
-				for _, pr in ipairs(P.placeRows("craft:" .. spell .. ":", x.places, name, nil)) do places[pr.key] = pr end
+			-- every character's points on a map, one place
+			local maps, who = {}, {}
+			for k in pairs(per) do who[#who + 1] = k end
+			table.sort(who)
+			for _, k in ipairs(who) do
+				for map, pts in pairs(per[k].places or {}) do
+					local all = maps[map] or {}
+					maps[map] = all
+					for _, pt in ipairs(pts) do all[#all + 1] = pt end
+				end
 			end
+			for _, pr in ipairs(P.placeRows("craft:" .. spell .. ":", maps, name, nil, C.Checkpoint.Pace)) do places[#places + 1] = pr end
 		end
 	end
 	local byName = function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end
@@ -98,10 +107,8 @@ function Item.craftSections(id)
 	table.sort(theirs, byName)
 	if #mine > 0 then out[#out + 1] = { part = "crafted", label = "Crafted", right = "", rows = mine, cols = P.columns({ "Profession", "Times", "Ranks", "Colour last" }, mine) } end
 	if #theirs > 0 then out[#out + 1] = { part = "crafted", label = "Crafted" .. Fmt.ANOTHER, right = "", rows = theirs, cols = P.columns({ "Profession", "Times", "Ranks" }, theirs) } end
-	local where = {}
-	for _, pr in pairs(places) do where[#where + 1] = pr end
-	table.sort(where, byName)
-	if #where > 0 then out[#out + 1] = { part = "where-crafted", label = "Where crafted", right = tostring(#where), rows = where } end
+	table.sort(places, byName)
+	if #places > 0 then out[#out + 1] = { part = "where-crafted", label = "Where crafted", right = tostring(#places), rows = places } end
 	local rows = {}
 	for k, v in pairs(facts.variants or {}) do
 		if v.suffix or v.bonus then
@@ -206,27 +213,9 @@ function Item.itemSections(id, links, variant, block)
 	if #effects > 0 then out[#out + 1] = { part = "spells", label = "Spells", rows = effects } end
 	-- the trainers whose lists hold it (no way to get it: a way to learn it)
 	for _, s2 in ipairs(waySections or {}) do if s2.part == "teachers" then out[#out + 1] = s2 end end
-	-- the recipes that take it (the client's), then those the player's characters know (the game's own
-	-- schematic of each); what makes it is Get it's
-	local ru = Src.Professions().RecipesUsing
-	local using = Recipe.recipeRows(ru and ru[id])
+	-- the recipes that take it; what makes it is Get it's
+	local using = Recipe.usedInRows(id)
 	if #using > 0 then out[#out + 1] = { part = "used-in", label = "Used in", right = tostring(#using), rows = using } end
-	local used, seenRecipe = {}, {}
-	for _, known in C.Checkpoint.Each(Store.book.recipes or {}) do
-		C.Checkpoint.Pace()
-		for spell in pairs(known) do
-			if not seenRecipe[spell] then
-				seenRecipe[spell] = true
-				local r = Recipe.recipe(spell)
-				if r and r.takes[id] then
-					used[#used + 1] = { key = "usedin:" .. spell, name = r.name or ("Recipe " .. spell), right = ("%d each"):format(r.takes[id]),
-						link = r.makes and { item = r.makes } or nil, dest = WC.Row.Place(r.makes and P.thing("item:" .. r.makes) or nil) }
-				end
-			end
-		end
-	end
-	table.sort(used, function(x, y) return x.name < y.name end)
-	if #used > 0 then out[#out + 1] = { part = "used-in", label = "Used in", right = tostring(#used), rows = used } end
 	-- the quests that ask for it (other players' records of the quest cache: an objective, never a reward)
 	local asking = {}
 	for _, a in ipairs(block and block.asks or C.Claims.QuestsAsking(id)) do

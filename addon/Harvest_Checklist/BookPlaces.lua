@@ -148,8 +148,9 @@ local function levelKey(e, what) return (e.npc and "npc" or "object") .. what ..
 P.LEVEL_SIDE = { npcloot = "loot", objectloot = "loot", npcknown = "known", objectknown = "known" }
 -- the key of the thing a level is of ("npcloot", 12 -> "npc:12")
 function P.levelOwner(side, id) return (side:gsub("loot$", ""):gsub("known$", "")) .. ":" .. id end
--- A map hint supports the marked grid cells only, with no measured reach.
-function P.pointsPlace(map, pts)
+-- A map hint supports the marked grid cells only, with no measured reach. pace, when given, is called
+-- between points (a sliced job's).
+function P.pointsPlace(map, pts, pace)
 	local m = C.Map(map)
 	if not (m and pts and #pts > 0) then return nil end
 	local yd = {}
@@ -157,7 +158,7 @@ function P.pointsPlace(map, pts)
 	if pts.source then
 		return {spots={}, areas={{shape=C.Grid.Discs(yd,0)}}, source=pts.source}
 	end
-	return { spots = B.ObjectSpots(yd, T.WINDOW), areas = {} }
+	return { spots = B.ObjectSpots(yd, T.WINDOW, pace), areas = {} }
 end
 -- a row for a thing other players' records name (an NPC's or object's ID): its page when the book
 -- holds it (an unseen entry for one only they saw), else its name alone
@@ -315,10 +316,10 @@ end
 P.byDistance, P.byName = byDistance, byName
 -- maps of a quest's places ({ [map] = points }) as rows named name, one a map in its zone's name
 -- order: the zone's name at the right, its spots in the preview, a door to the zone's list
-function P.placeRows(prefix, maps, name, atlas)
+function P.placeRows(prefix, maps, name, atlas, pace)
 	local out = {}
 	for map, pts in pairs(maps) do
-		out[#out + 1] = { key = prefix .. map, name = name, right = zoneName(map), map = map, placed = P.pointsPlace(map, pts),
+		out[#out + 1] = { key = prefix .. map, name = name, right = zoneName(map), map = map, placed = P.pointsPlace(map, pts, pace),
 			atlas = atlas, dest = WC.Row.Place(P.list("zone", map, zoneName(map))) }
 	end
 	table.sort(out, function(a, b) return a.right < b.right or (a.right == b.right and a.key < b.key) end)

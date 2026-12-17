@@ -57,18 +57,20 @@ function Recipe.recipeAnswer(spell)
 		patterns=p.RecipePatterns and p.RecipePatterns[spell], official=notices and notices[spell],
 		noticeSource=notices and notices[spell] and p.RecipeNoticeSource }
 end
-function Recipe.recipeRows(ids, right)
-	local rows = {}
-	for _, spell in ipairs(ids or {}) do
-		if FX.recipeWitness(spell) then rows[#rows + 1] = Recipe.recipeRow(spell, right) end
+-- the witnessed recipes taking item id (the pack's RecipesUsing), each with how many of it one craft
+-- takes (its reagents' counts of it summed: an item used up by its use is one of them)
+function Recipe.usedInRows(id)
+	local p, rows = prof(), {}
+	for _, spell in ipairs(p.RecipesUsing and p.RecipesUsing[id] or {}) do
+		if FX.recipeWitness(spell) then
+			local takes, n = p.Recipes[spell][3], 0
+			for i = 1, #takes, 2 do
+				if takes[i] == id then n = n + takes[i + 1] end
+			end
+			rows[#rows + 1] = Recipe.recipeRow(spell, ("%g each"):format(n))
+		end
 	end
 	return rows
-end
--- The game can answer a schematic after its profession data finishes loading.
-Recipe.recipes = {}
-function Recipe.recipe(spell)
-	if not Recipe.recipes[spell] then Recipe.recipes[spell] = R.Recipe(spell) end
-	return Recipe.recipes[spell]
 end
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 -- "2026-12-04" as "4 Dec"; nil for other words

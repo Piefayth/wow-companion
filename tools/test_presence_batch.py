@@ -133,8 +133,6 @@ def main():
         assert(c.BookRecipeModel.recipeAnswer(s).witness=="Trainer offered" and c.BookRecipeModel.recipeAnswer(s).listedBy[22])
         c.Book.Add(b,{kind="recipes",rows={{spell=s}}},1001,"test")
         assert(c.BookRecipeModel.recipeAnswer(s).witness=="Known by a player")
-        c.Game.Recipe=function()return nil end;assert(not c.BookRecipeModel.recipe(s))
-        c.Game.Recipe=function()return {name="now loaded"} end;assert(c.BookRecipeModel.recipe(s).name=="now loaded")
     """)
     # An item page's Get it (player/research/presence-user-first-2026-12-08.md): loading says it is
     # checking, never "No known way"; an item nobody was seen with says so, in the design's words.
@@ -142,7 +140,6 @@ def main():
         local function rows(id) local s=c.BookItemModel.getItSection(id,c.BookItemModel.itemWaySections(id));assert(s.label=="Get it");return s.rows end
         local function notes(id) local t={} for _,r in ipairs(rows(id)) do if r.note then t[#t+1]=r.note end end return table.concat(t,"|") end
         local function keys(id) local t={} for _,r in ipairs(rows(id)) do t[#t+1]=r.key end return table.concat(t,",") end
-        c.Game.Recipe=function() return nil end;c.BookRecipeModel.recipes[987654]=nil -- the stub above's schematic has no reagents
         BOOKPAGE:Show()
         for _=1,400 do
             if c.Ready() then break end
