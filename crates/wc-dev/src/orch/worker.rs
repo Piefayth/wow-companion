@@ -473,6 +473,7 @@ pub fn run_task(
         t.status = "ready".into();
         t.branch = Some(branch.clone());
         t.commit = Some(head.clone());
+        t.merge_feedback = None;
     })?;
     m.flush(store, task_id, &worker_kind, "ready", total_turns, total_tokens);
     clear_slot(store, slot_name)?;
@@ -548,6 +549,17 @@ fn build_implement_prompt(
         .as_deref()
         .map(|a| format!("\n## Human Decision Answer\n{a}\n"))
         .unwrap_or_default();
+    let merge_fb = task
+        .merge_feedback
+        .as_deref()
+        .map(|fb| {
+            format!(
+                "\n## Merge-Queue Feedback (auto-requeued — resolve against latest base branch and re-verify)\n\
+                 Run `git merge probe-windows-findings` (or resolve the listed files), revert any unrelated edits, verify cleanly, and commit.\n\
+                 ```\n{fb}\n```\n"
+            )
+        })
+        .unwrap_or_default();
     let prior = if prior_commits.trim().is_empty() {
         String::new()
     } else {
@@ -565,6 +577,7 @@ fn build_implement_prompt(
          {spec}\n\
          {decisions}\
          {answer}\
+         {merge_fb}\
          {prior}\
          ## Rules (strict)\n\
          1. Removing obsolete code is top priority — never keep backwards-compatibility shims or old versions.\n\
@@ -578,6 +591,7 @@ fn build_implement_prompt(
         spec = spec.trim(),
         decisions = format_decisions(decisions),
         answer = answer,
+        merge_fb = merge_fb,
         prior = prior,
     )
 }
