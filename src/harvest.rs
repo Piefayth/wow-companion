@@ -56,7 +56,7 @@ pub(crate) struct Copied {
     pub(crate) new: usize,
 }
 
-/// Copy the save's chunks not copied yet. Cheap otherwise: called when a save lands.
+/// Confirm every retained chunk against the PC copy when a save lands.
 pub(crate) fn keep(account: &crate::context::Account) -> Result<Option<Copied>, String> {
     let Some(save) = account.save("Harvest").map_err(|e| e.to_string())? else { return Ok(None) };
     let base = wow_companion_settings::dir().ok_or("LOCALAPPDATA is not set")?;
@@ -78,9 +78,6 @@ fn copy(save: &Path, store: &Path) -> Result<Option<Copied>, String> {
     if install.is_empty() || !install.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(format!("no install id to file the chunks under ({install})"));
     }
-    let integer = |value: Option<&Lua>| value.and_then(Lua::number)
-        .filter(|n| n.fract() == 0.0 && (0.0..=crate::wire::UINT as f64).contains(n))
-        .map(|n| n as u64);
     let through = integer(db.get("seq")).ok_or("invalid journal sequence")?;
     if through == 0 { return Ok(None) }
     let manifest = db.get("manifest").ok_or("missing journal manifest")?;
@@ -94,11 +91,8 @@ fn copy(save: &Path, store: &Path) -> Result<Option<Copied>, String> {
     let dir = store.join(&install);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut copied = 0;
-    for (n, chunk) in numbered(db.get("chunks")) {
-        if !matches!(chunk, Lua::Text(_) | Lua::Bytes(_)) {
-            return Err(format!("chunk {n} is not text"));
-        }
-        let path = dir.join(format!("{}.txt", n as u64));
+    for (n, chunk) in chunks(&db, through)? {
+        let path = dir.join(format!("{n}.txt"));
         let chunk = chunk.text();
         if path.try_exists().map_err(|e| e.to_string())? {
             if fs::read_to_string(&path).map_err(|e| e.to_string())? != chunk {
@@ -117,25 +111,26 @@ fn copy(save: &Path, store: &Path) -> Result<Option<Copied>, String> {
     Ok(Some(Copied { install, generation, through, root, new: copied }))
 }
 
-/// A table's entries by number: `[n] = value`, and a bare entry (the game writes a
-/// table numbered 1, 2, 3... as a list) by its place among the bare ones.
-fn numbered(table: Option<&Lua>) -> Vec<(f64, &Lua)> {
-    let mut bare = 0.0;
-    let mut out = Vec::new();
-    for (key, value) in table.map(Lua::entries).unwrap_or(&[]) {
-        match key {
-            None => {
-                bare += 1.0;
-                out.push((bare, value));
-            }
-            Some(key) => {
-                if let Some(n) = key.number() {
-                    out.push((n, value));
-                }
-            }
+fn integer(value: Option<&Lua>) -> Option<u64> {
+    value.and_then(Lua::number)
+        .filter(|n| n.fract() == 0.0 && (0.0..=crate::wire::UINT as f64).contains(n))
+        .map(|n| n as u64)
+}
+
+/// Only bare entries advance Lua's implicit list index. Explicit keys can follow a dropped prefix.
+fn chunks(db: &Lua, through: u64) -> Result<Vec<(u64, &Lua)>, String> {
+    let Some(Lua::Table(entries)) = db.get("chunks") else { return Err("missing journal chunks".into()) };
+    let mut bare = 0;
+    entries.iter().map(|(key, value)| {
+        let n = match key {
+            None => { bare += 1; bare }
+            Some(key) => integer(Some(key)).ok_or("invalid chunk index")?,
+        };
+        if !(1..=through).contains(&n) || !matches!(value, Lua::Text(_) | Lua::Bytes(_)) {
+            return Err(format!("invalid chunk {n}"));
         }
-    }
-    out
+        Ok((n, value))
+    }).collect()
 }
 
 #[cfg(test)]
@@ -170,6 +165,11 @@ mod tests {
 
         assert_eq!(std::fs::read_to_string(store.join("abc123/7.txt")).unwrap(), r"cut\226");
 
+        for invalid in [lua.replace("chunks", "missing"), lua.replace("[7]", "[8]"), lua.replace("[5]", "[1.5]")] {
+            std::fs::write(&save, invalid).unwrap();
+            assert!(super::copy(&save, &store).is_err());
+        }
+        std::fs::write(&save, lua).unwrap();
         std::fs::write(store.join("abc123/7.txt"), "conflict").unwrap();
         assert!(super::copy(&save, &store).unwrap_err().contains("conflicting copy"));
 
@@ -189,12 +189,12 @@ mod tests {
         let first = super::copy(&save, &tmp);
         let second = super::copy(&save, &tmp);
         let db = crate::savedvars::global(&crate::savedvars::read(&save).unwrap(), "HarvestDB").unwrap();
-        let chunks = super::numbered(db.get("chunks"));
-        assert_eq!(first.map(|c| c.map(|c| c.new)), Ok(Some(chunks.len())));
-        assert_eq!(second.map(|c| c.map(|c| c.new)), Ok(Some(0)));
+        let through = super::integer(db.get("seq")).unwrap();
+        let chunks = super::chunks(&db, through).unwrap();
+        assert_eq!(first.map(|c| c.map(|c| c.new)), Ok((through > 0).then_some(chunks.len())));
+        assert_eq!(second.map(|c| c.map(|c| c.new)), Ok((through > 0).then_some(0)));
         let dir = tmp.join(db.text_of("install"));
         for (n, chunk) in chunks {
-            let n = n as u64;
             assert_eq!(std::fs::read_to_string(dir.join(format!("{n}.txt"))).unwrap(), chunk.text());
         }
         let _ = std::fs::remove_dir_all(&tmp);
