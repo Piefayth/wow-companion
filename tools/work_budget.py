@@ -67,46 +67,51 @@ def git(*args: str, **kwargs) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, **kwargs).decode().strip()
 
 
-def _base() -> str:
-    override = os.environ.get("WC_WORK_BASE_COMMIT")
-    if override:
-        return git("rev-parse", "--verify", "--end-of-options", override + "^{commit}")
+def commit(name: str) -> str:
+    return git("rev-parse", "--verify", "--end-of-options", name + "^{commit}")
+
+
+def _default_base() -> str:
     if git("branch", "--show-current") in ("", "main", SHARED):
-        return git("rev-parse", "HEAD^1")
+        return commit("HEAD^1")
     return git("merge-base", "HEAD", "refs/heads/" + SHARED)
+
+
+def base_option(parser):
+    parser.add_argument("--base", metavar="COMMIT",
+                        help=f"compare to this commit instead of the merge base with {SHARED}")
 
 
 def approval_parser(**kwargs):
     parser = argparse.ArgumentParser(allow_abbrev=False, **kwargs)
     parser.add_argument("--approvals", type=Path, help="merge message to use with git commit -F")
+    base_option(parser)
     return parser
 
 
 def suite_args():
     """Leave suite options and unittest selectors to the test runner."""
     args, rest = approval_parser(add_help=False).parse_known_args()
-    return args.approvals, [sys.argv[0], *rest]
+    return args, [sys.argv[0], *rest]
 
 
-def comparison(approvals=None):
+def comparison(approvals=None, base=None):
     """Only the merge against the measured first parent can approve work."""
-    merge_head = Path(git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
-    if merge_head.is_file():
-        commit = git("rev-parse", "HEAD")
-        if not approvals:
-            return commit, ()
-        message = approvals.read_bytes()
+    merging = Path(git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")).is_file()
+    if merging:
+        first = commit("HEAD")
+        message = approvals and approvals.read_bytes()
     else:
         if approvals:
             raise ValueError("--approvals requires a merge in progress")
-        commit = _base()
         parents, body = git("show", "-s", "--format=%P%x00%B", "HEAD").split("\0", 1)
         first, _, others = parents.partition(" ")
-        if not others or first != commit:
-            return commit, ()
-        message = body.encode()
+        message = others and body.encode()
+    measured = commit(base) if base else first if merging else _default_base()
+    if not message or measured != first:
+        return measured, ()
     trailers = git("interpret-trailers", "--parse", "--no-divider", input=message)
-    return commit, tuple(trailers.split("\n")) if trailers else ()
+    return measured, tuple(trailers.split("\n")) if trailers else ()
 
 
 def review(name, phase, base_id, head_id, increases, trailers) -> str | None:
@@ -236,13 +241,13 @@ def lupa_inputs():
 
 def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_inputs):
     """Run one procedure with today's harness and fixtures. Return its head result."""
-    approvals, _ = suite_args()
-    commit, trailers = comparison(approvals)
+    args, _ = suite_args()
+    base, trailers = comparison(args.approvals, args.base)
     head_tree = working_tree()
     head = measure(extract(head_tree))
     current = metrics(head)
     harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
-    base_tree, before = reference(name, commit, lambda addon: metrics(measure(addon)),
+    base_tree, before = reference(name, base,lambda addon: metrics(measure(addon)),
                                   [*harness, *inputs()], fixture)
     assert_no_regression(name, current, before, base_tree, head_tree, trailers)
     return head

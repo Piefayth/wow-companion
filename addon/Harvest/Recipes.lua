@@ -17,6 +17,8 @@
 -- for each item the game says a craft made (TRADE_SKILL_ITEM_CRAFTED_RESULT: the item and how
 -- many). A reader pairs each craft with the made lines and skill line after it; the odds of a
 -- skill-up by colour come from those.
+--
+-- Learned (schema 33): a "learned" line when the game says the character learned a recipe (its spell).
 local H = Harvest
 -- whether any of the window's filters is on; nil when the game does not say
 local function filtered()
@@ -93,6 +95,13 @@ local function crafted(_, _, spell)
 		map = map, x = x, y = y })
 end
 
+-- a recipe the character learned, as the game says it (NEW_RECIPE_LEARNED: from a trainer or a
+-- pattern), so what it knows is a record from the moment it knows it, window opened or not
+local function learned(recipe)
+	recipe = H.Read("learned.spell", recipe)
+	if recipe and recipe > 0 then H.Write({ kind = "learned", spell = recipe }) end
+end
+
 local function made(data)
 	if not data then return end
 	local item, n = H.Read("made.item", data.itemID), H.Read("made.quantity", data.quantity)
@@ -102,6 +111,7 @@ end
 H.Events("Recipes", {
 	UNIT_SPELLCAST_SUCCEEDED = crafted,
 	TRADE_SKILL_ITEM_CRAFTED_RESULT = made,
+	NEW_RECIPE_LEARNED = learned,
 	TRADE_SKILL_SHOW = read,
 	TRADE_SKILL_LIST_UPDATE = read,
 	TRADE_SKILL_DATA_SOURCE_CHANGED = read,
