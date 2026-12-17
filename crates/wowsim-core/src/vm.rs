@@ -112,7 +112,7 @@ impl Simulator {
         let methods = api::install(&lua)?;
         let secure = host(&lua, "@secure.lua", include_str!("secure.lua"))?;
         let dispatch: Table =
-            host(&lua, "@widgets.lua", include_str!("widgets.lua"))?.call((methods, secure))?;
+            host(&lua, "@widgets.lua", include_str!("widgets.lua"))?.call((methods.clone(), secure))?;
         g.set("FIRE", dispatch.get::<Function>("event")?)?;
         g.set("TRIGGER", dispatch.get::<Function>("trigger")?)?;
         g.set(
@@ -132,6 +132,15 @@ impl Simulator {
         host(&lua, "@inventory.lua", include_str!("inventory.lua"))?
             .call::<()>(lua.to_value(items)?)?;
         host(&lua, "@menu.lua", include_str!("menu.lua"))?.call::<()>(())?;
+        // The one combat and taint model, over every Blizzard stand-in; boot arms it before the
+        // first addon (boot.rs).
+        let explicit = lua.create_function(|l, ()| {
+            let t = l.app_data_ref::<Tree>().unwrap();
+            Ok(t.nodes.iter().filter(|(_, n)| n.protected).map(|(id, _)| id).collect::<Vec<_>>())
+        })?;
+        let arm: Function = host(&lua, "@security.lua", include_str!("security.lua"))?
+            .call((methods, explicit))?;
+        lua.named_registry_value::<Table>("dispatch")?.set("secure", arm)?;
         g.get::<Table>("C_Texture")?.set(
             "GetAtlasInfo",
             lua.create_function(|l, k: String| {

@@ -257,7 +257,6 @@ function M:IsObjectType(k)
 end
 function M:GetDebugName() return self:GetName() or tostring(self) end
 function M:IsForbidden() return false end
-function M:CanChangeProtectedState() return not self:IsProtected() or not InCombatLockdown() end
 local attributes={}
 function M:SetAttribute(k,v)
     attributes[self]=attributes[self] or {}
@@ -349,13 +348,6 @@ local function combat()
     end
 end
 attach,dispatch=secureHandlers(M)
-for _,k in ipairs({"SetShown","SetSize","SetWidth","SetHeight","SetScale","SetPoint","SetAllPoints","ClearAllPoints","SetParent","SetAttribute","SetEnabled"}) do
-    local fn=assert(M[k])
-    M[k]=function(f,...)
-        if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: "..k.." on "..f:GetDebugName()) end
-        return fn(f,...)
-    end
-end
 local function protected(template)
     for name in (template or ""):gmatch("[^,%s]+") do
         if name:match("^SecureActionButton") or name:match("^SecureHandler") or name=="SecureFrameTemplate" then
@@ -612,25 +604,4 @@ local function keyboard(key,text)
     end
 end
 
--- Capture the host's tables once its APIs are installed, before the first addon runs.
-local function secure()
-    local roots,snaps={},{}
-    local function snapshot(t)
-       if type(t)~="table" or snaps[t] then return end
-       local s={}
-       snaps[t]=s
-       for k,v in pairs(t) do s[k]=v snapshot(v) end
-    end
-    for name,v in pairs(_G) do
-       if name:match("^C_") or name=="Enum" or name=="UIParent" or name=="GameTooltip" then
-           roots[name]=v snapshot(v)
-       end
-    end
-    function issecurevariable(t,k)
-       if k==nil then k,t=t,_G end
-       local base=t==_G and roots or snaps[t]
-       if not base or base[k]~=nil and base[k]==t[k] then return true end
-       return false,"Addon"
-    end
-end
-return {combat=combat,tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,secure=secure}
+return {combat=combat,tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard}

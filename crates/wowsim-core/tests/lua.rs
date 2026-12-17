@@ -196,10 +196,10 @@ fn companion_pages_and_real_taint_audit() -> mlua::Result<()> {
                 .any(|p| p != [14, 15, 18, 255])
         );
     }
-    for positive in [false, true] {
-        if positive {
-            sim.lua.load("C_Sound.probe=true").exec()?
-        }
+    // Used as in the game: run before and after a write. Each write into a table one of Blizzard's
+    // globals reached before the first addon is a new line (finding 12: the controls manager,
+    // EventRegistry and the chat frame were never walked).
+    let audit = || -> mlua::Result<(u32, Vec<String>)> {
         sim.lua.load("WowCompanion_TaintAudit.Start()").exec()?;
         for _ in 0..8 {
             sim.tick(0.016)?
@@ -209,9 +209,68 @@ fn companion_pages_and_real_taint_audit() -> mlua::Result<()> {
             .load("return WowCompanion_TaintAudit.result")
             .eval()?;
         assert!(result.get::<bool>("done")?);
-        assert_eq!(result.get::<u32>("count")?, positive as u32);
+        Ok((result.get("count")?, result.get("hits")?))
+    };
+    let (before, _) = audit()?;
+    sim.lua
+        .load("C_Sound.probe=true GamepadMode.FrameControlsManager.probe=true")
+        .exec()?;
+    let (after, hits) = audit()?;
+    assert_eq!(after, before + 2, "{hits:?}");
+    for path in ["C_Sound.probe", "GamepadMode.FrameControlsManager.probe"] {
+        assert!(hits.iter().any(|h| h.ends_with(&format!("	{path}"))), "{path}: {hits:?}");
     }
     Ok(())
+}
+
+/// The measured combat cases (docs/taint-model.md, docs/game-code-rules.md), each refused case with
+/// its accepted control.
+#[test]
+fn measured_combat_cases() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+ guard=CreateFrame("Frame","Guard",UIParent,"SecureHandlerStateTemplate")
+ holder=CreateFrame("Frame","Holder",UIParent)
+ CreateFrame("Frame",nil,holder,"SecureHandlerStateTemplate")
+ target=CreateFrame("Frame","Target",UIParent)
+ CreateFrame("Frame",nil,UIParent,"SecureFrameTemplate"):SetPoint("TOP",target,"BOTTOM")
+ plain=CreateFrame("Frame","Plain",UIParent)
+ managed=CreateFrame("Frame","Managed",UIParent)
+ GamepadMode.FrameControlsManager:FrameShown(managed)
+ driven=CreateFrame("Frame","Driven",UIParent,"SecureHandlerStateTemplate")
+ RegisterStateDriver(driven,"visibility","[combat] show; hide")
+ assert(guard:IsProtected() and holder:IsProtected() and target:IsProtected())
+ assert(select(2,holder:IsProtected())==false and select(2,guard:IsProtected())==true)
+ assert(not plain:IsProtected() and not driven:IsShown())
+ function refused(fn,...) local ok,err=pcall(fn,...) return not ok and err end
+ function cases(fight)
+    local blocked=fight and "ADDON_ACTION_BLOCKED" or nil
+    local failed=fight and "Interface action failed" or nil
+    local function check(want,err,name)
+        assert((want==nil and not err) or (want and err and err:find(want,1,true)),name..": "..tostring(err))
+    end
+    check(blocked,refused(guard.Hide,guard),"protected Hide")
+    check(blocked,refused(holder.Hide,holder),"parent of protected")
+    check(blocked,refused(target.SetPoint,target,"CENTER"),"anchor target of protected")
+    check(nil,refused(plain.Hide,plain),"plain Hide")
+    check(blocked,refused(SetOverrideBindingClick,plain,true,"A","Plain"),"SetOverrideBindingClick")
+    check(blocked,refused(ClearOverrideBindings,plain),"ClearOverrideBindings")
+    check(failed,refused(CreateFrame,"Frame",nil,managed),"CreateFrame under a managed window")
+    check(nil,refused(CreateFrame,"Frame",nil,plain),"CreateFrame under a plain frame")
+    check(failed,refused(GamepadMode.FrameControlsManager.FrameHidden,GamepadMode.FrameControlsManager,plain),"FrameHidden")
+    check(failed,refused(HideUIPanel,plain),"HideUIPanel")
+    assert(driven:IsShown()==fight,"a state driver shows its window in a fight")
+ end
+ cases(false)
+ "#,
+        )
+        .exec()?;
+    sim.combat(true)?;
+    sim.lua.load("cases(true)").exec()?;
+    sim.combat(false)?;
+    sim.lua.load("cases(false)").exec()
 }
 
 /// The audit's queue keeps every table it took: once its head was taken, Lua 5.1's `#queue`
