@@ -2008,14 +2008,34 @@ end
 -- frame without the needle, never a way being worked out shown. With no way shown there is nothing to keep: the aim
 -- starts afresh.
 local function thing(point) return point and (point.npc and "npc:" .. point.npc or point.object and "object:" .. point.object) end
+-- whether two lists of places (a goal's surfaces or visits) are the same places, field by field
+local function samePlaces(u, v)
+	if (u and #u or 0) ~= (v and #v or 0) then return false end
+	for i = 1, u and #u or 0 do
+		local p, q = u[i], v[i]
+		for k, x in pairs(p) do
+			local y = q[k]
+			if type(x) == "table" and type(y) == "table" then
+				for f, z in pairs(x) do if y[f] ~= z then return false end end
+				for f in pairs(y) do if x[f] == nil then return false end end
+			elseif x ~= y then return false end
+		end
+		for k in pairs(q) do if p[k] == nil then return false end end
+	end
+	return true
+end
 local function retarget(c, north, west, text, point)
 	local a = aim
 	local g = a and a.way and not a.corpse and a.goal
 	if not (g and g.c == c and thing(point) and thing(point) == thing(g.point)) then return false end
-	if (north - g.x) ^ 2 + (west - g.y) ^ 2 <= (g.radius or 0) ^ 2 then return true end
-	for _, s in ipairs(g.surfaces or {}) do
-		local w = s.window
-		if w and w.x and w.span and (north - w.x) ^ 2 + (west - w.y) ^ 2 <= w.span ^ 2 then return true end
+	-- (only its position changed, and to within the reach the way shown was planned for)
+	if point.z == g.z and point.ze == g.ze and point.a == g.a and point.p == g.p and point.radius == g.radius
+		and samePlaces(point.surfaces, g.surfaces) and samePlaces(point.visits, g.visits) then
+		if (north - g.x) ^ 2 + (west - g.y) ^ 2 <= (g.radius or 0) ^ 2 then return true end
+		for _, s in ipairs(g.surfaces or {}) do
+			local w = s.window
+			if w and w.x and w.span and (north - w.x) ^ 2 + (west - w.y) ^ 2 <= w.span ^ 2 then return true end
+		end
 	end
 	discarded(a, "target moved")
 	a.goal, a.cont, a.north, a.west = goal(c, north, west, point), c, north, west
