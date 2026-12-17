@@ -150,6 +150,7 @@ local function buildViewer()
 
 	-- Mouse wheel and click-drag pan when zoomed larger than viewport.
 	scroll:SetScript("OnMouseWheel", function(self, delta)
+		WC.Input()
 		local step = IsShiftKeyDown() and 180 or 72
 		if IsControlKeyDown() then
 			local maxX = math.max(0, self:GetHorizontalScrollRange())

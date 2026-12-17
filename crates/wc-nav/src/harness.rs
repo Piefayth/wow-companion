@@ -215,7 +215,7 @@ local function widget(kind)
         SetFont = function(self, face, size, flags) self.face, self.size, self.flags = face, size, flags end,
         SetShown = function(self, on) self.shown = on and true or false end,
         SetScript = function(self, name, fn) self[name] = fn end,
-        RegisterEvent = function() end, UnregisterAllEvents = function() end,
+        RegisterEvent = function() end, UnregisterEvent = function() end, UnregisterAllEvents = function() end,
         CreateTexture = function() local t = widget("Texture") made[#made + 1] = t return t end,
         CreateFontString = function() local f = widget("FontString") made[#made + 1] = f return f end,
     }
@@ -316,7 +316,7 @@ pub fn lua_maps(
 ) -> Result<Lua> {
     let lua = places::lua_runtime()?;
     // (no runner: no slice of Background's, each caller its own deadline)
-    lua.load("WC = { Travel = {} } function WC.Slice() end InCombatLockdown = function() return false end local t = 0 debugprofilestop = function() t = t + 0.01 return t end")
+    lua.load("WC = { Travel = {} } function WC.Slice() end function WC.Saved(_, g) _G[g] = _G[g] or {} end InCombatLockdown = function() return false end local t = 0 debugprofilestop = function() t = t + 0.01 return t end")
         .exec()?;
     let addon = checkout.join("addon");
     let walk_src = std::fs::read(addon.join("WowCompanion_Travel").join("Walk.lua"))?;

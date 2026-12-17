@@ -1922,7 +1922,21 @@ def journal_queries():
     assert "chunk 3 line 4" in replies[2][1] and "item 99" not in replies[4][1]
 
 
+def digest():
+    """Model.Digest matches harvest.digest byte by byte, its pause at every 4096 bytes, whatever the length."""
+    lua = Lua().lua
+    run = lua.eval("function(text, sum) local at = {} local d = Harvest.Model.Digest(text, sum, function(n) at[#at + 1] = n end) return d, at end")
+    rng = random.Random(20261216)
+    for size in [*range(0, 40), *range(4088, 4104), 8192, 8199, 12289]:
+        data = bytes(rng.randrange(256) for _ in range(size))
+        root = rng.choice([None, 1, rng.randrange(1, 4294967291)])
+        got, at = run(data, root)
+        assert got == harvest.digest(data, root or 1), size
+        assert list(at.values()) == [min(first + 4095, size) for first in range(1, size + 1, 4096)], size
+
+
 def main():
+    digest()
     journal_queries()
     rerun_height()
     evidence()

@@ -55,11 +55,14 @@ _SIM_BASE_BC: Optional[bytes] = None
 
 
 def _run_sim_base_lua(lua, py_api_table, specs, files, event):
-    """Install the base UI and the same addon API used by native WoWSim."""
+    """Install the base UI, deterministic instruction clock, and the same addon API used by native WoWSim."""
     global _SIM_BASE_BC
     if _SIM_BASE_BC is None:
         _SIM_BASE_BC = luagame.bytecode(_SIM_BASE_LUA, "@sim_base.lua")
     lua.execute(_SIM_BASE_BC, py_api_table)
+    import work_budget
+
+    work_budget.install_clock(lua)
     plan = luagame.addon_loader(lua, specs, files, event)
     lua.execute("""
         LoadAddOn = C_AddOns.LoadAddOn
@@ -87,9 +90,6 @@ def spawn_base_vm(mouse_mode: bool = False, screen_w: int = 1280, screen_h: int 
     g.UIParent._ph = screen_h
     _run_sim_base_lua(lua, lua.table(), {}, None, None)
     boot_blizzard_shared(lua)
-    import work_budget
-
-    work_budget.install_clock(lua)
     return lua
 
 
@@ -203,7 +203,6 @@ function GetBuildInfo() return CLIENT_VERSION, CLIENT_BUILD, "Dec 14 2026", CLIE
 function GetLocale() return "enUS" end
 function GetServerTime() return math.floor(1765728000 + GetTime()) end
 function GetTimePreciseSec() return GetTime() end
-function debugprofilestop() return CPU_MS() end
 function time(t) if t then return os.time(t) end return GetServerTime() end
 date = os.date
 function issecurevariable(tbl, key)
@@ -2715,9 +2714,6 @@ class WoWSim:
         install_shared_xml_templates(self)
         if self.blizzard_ui:
             boot_blizzard_ui(self.lua)
-        import work_budget
-
-        work_budget.install_clock(self.lua)
 
         # Install the world and link before taking the security snapshot.
         if self.world is not None:
