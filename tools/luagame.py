@@ -530,7 +530,7 @@ def focus_lua():
         raise SystemExit("Engine.lua's manager() or WC.IsFocused was not found")
     return "\n".join([
         "WINDOW = CreateFrame('Frame', nil, UIParent) WELL = CreateFrame('Frame', nil, WINDOW)",
-        "GamepadMode = { FrameControlsManager = { isUIFocused = true, focusedFrame = WINDOW } }",
+        "GamepadMode = { FrameControlsManager = { isUIFocused = true, focusedFrame = WINDOW, FrameShown = function() end, FrameHidden = function() end } }",
         "InputUtil = { IsGamepadUIEnabled = function() return true end }",
         "do", parts[0].group(0), parts[1].group(0), "end", ""])
 
