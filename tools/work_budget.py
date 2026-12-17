@@ -231,11 +231,12 @@ def _hold(name):
         _HELD[use] = open(use, "a")
 
 
-def release():
-    """Let go of every copy this process holds: for a test that removes its own cache folder."""
-    for handle in _HELD.values():
-        handle.close()
-    _HELD.clear()
+def release(folder):
+    """Let go of the copies this process holds in `folder`: for a test that removes a cache
+    folder of its own. Copies held elsewhere stay held."""
+    inside = os.path.normcase(os.path.abspath(folder)) + os.sep
+    for use in [u for u in _HELD if os.path.normcase(os.path.abspath(u)).startswith(inside)]:
+        _HELD.pop(use).close()
 
 
 def _remove(path):

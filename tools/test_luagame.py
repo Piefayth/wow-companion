@@ -154,11 +154,11 @@ def working_files():
             assert index.read_bytes() == staged
             newer = work_budget.working_tree()
             assert work_budget.extract(newer).is_dir() and addon.is_dir(), "a held copy was removed"
-            work_budget.release()
+            work_budget.release(work_budget.CACHE)
             work_budget.CACHE.joinpath(f"{tree}.stage").mkdir()
             assert work_budget.extract(work_budget.git("write-tree")) and not addon.exists(), "an unheld copy outlived a new tree"
             assert not work_budget.CACHE.joinpath(f"{tree}.stage").exists(), "a killed run's stage outlived a new tree"
-            work_budget.release()
+            work_budget.release(work_budget.CACHE)
 
 
 def base_cache():
