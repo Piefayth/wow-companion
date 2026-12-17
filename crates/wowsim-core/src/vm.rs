@@ -1022,7 +1022,8 @@ mod tests {
                 local before = collectgarbage("count")
                 deep(80)
                 local t = {}
-                for i = 1, 200 do t["k" .. i] = { i } end
+                -- Enough new strings to cross Lua 5.1's string-table doubling threshold.
+                for i = 1, 2048 do t["k" .. i] = { i } end
                 local measured = (collectgarbage("count") - before) * 1024
                 debug.alloctrace()
                 collectgarbage("restart")
@@ -1103,5 +1104,135 @@ mod tests {
                 .iter()
                 .any(|s| s["stack"].as_str().unwrap().contains("armed"))
         );
+    }
+
+    #[test]
+    fn blizzard_api_fidelity() {
+        let mut tree = Tree::new(1280, 800, Fonts::default());
+        tree.world.maps.insert(
+            1454,
+            crate::tree::Map {
+                name: "Orgrimmar".into(),
+                kind: 3,
+                parent: 1414,
+                bounds: Some((1, [-3800.0, -5202.0, 1000.0, 1935.0])),
+            },
+        );
+        let items = vec![json!({
+            "id": 8170, "name": "Rugged Leather", "quality": 1, "ilvl": 50,
+            "req": 0, "cls": "Trade Goods", "sub": "Leather", "stack": 20,
+            "icon": 134256, "vendor": 500, "classID": 7, "subclassID": 6
+        })];
+        let mut sim = Simulator::new(tree, Assets::default(), &items).unwrap();
+        sim.exec(
+            r#"
+            -- CopyTable deep and shallow
+            local orig = { a = 1, nested = { x = 2 } }
+            local deep = CopyTable(orig)
+            deep.nested.x = 99
+            assert(orig.nested.x == 2)
+            local shallow = CopyTable(orig, true)
+            assert(shallow.nested == orig.nested)
+
+            -- CreateAnchor
+            local f = CreateFrame("Frame", "AnchorTarget", UIParent)
+            local anc = CreateAnchor("TOPLEFT", UIParent, "BOTTOMRIGHT", 4, -8)
+            anc:SetPoint(f, true)
+            local p, rel, rp, x, y = f:GetPoint(1)
+            assert(p == "TOPLEFT" and rel == UIParent and rp == "BOTTOMRIGHT" and x == 4 and y == -8)
+
+            -- Formatting & table helpers
+            assert(BreakUpLargeNumbers(1234567) == "1,234,567")
+            assert(BreakUpLargeNumbers(-1000) == "-1,000")
+            assert(FormatPercentage(0.456, true) == "46%")
+            assert(CreateAtlasMarkup("TestAtlas", 16, 20, 1, 2) == "|A:TestAtlas:20:16:1:2|a")
+            assert(GetMoneyString(123456) == "12g 34s 56c")
+            assert(tIndexOf({"a", "b", "c"}, "b") == 2)
+            assert(tContains({"a", "b"}, "b") and not tContains({"a", "b"}, "z"))
+            assert(strlenutf8("caf\195\169") == 4)
+            assert(securecall(function(v) return v + 1 end, 41) == 42)
+
+            -- EnumerateFrames includes UIParent and newly created frame
+            local seenUIParent, seenTarget = false, false
+            local cur = EnumerateFrames()
+            while cur do
+                if cur == UIParent then seenUIParent = true end
+                if cur == f then seenTarget = true end
+                cur = EnumerateFrames(cur)
+            end
+            assert(seenUIParent and seenTarget)
+
+            -- SmartNavigation markers
+            SmartNavigation_MarkFrameFocusable(f)
+            assert(f.smartNavigationCanFocus == true)
+            SmartNavigation_MarkFrameIgnored(f)
+            assert(f.smartNavigationIgnored == true)
+            SmartNavigation_ClearIgnoreStatus(f)
+            assert(f.smartNavigationIgnored == nil)
+            SmartNavigation_AddIgnoreInputNavigationOverride(f, SMART_NAV_INPUT_DIRECTION.LEFT)
+            assert(f["smartNavigationOverride-left"] == true)
+            SmartNavigation_ClearJumpNavigationOverridesInDirection(f, SMART_NAV_INPUT_DIRECTION.LEFT)
+            assert(f["smartNavigationOverride-left"] == nil)
+
+            -- C_Map world<->map roundtrip
+            local inst, wpos = C_Map.GetWorldPosFromMapPos(1454, CreateVector2D(0.5, 0.25))
+            assert(inst == 1)
+            local mid, mpos = C_Map.GetMapPosFromWorldPos(inst, wpos, 1454)
+            assert(mid == 1454 and math.abs(mpos.x - 0.5) < 1e-6 and math.abs(mpos.y - 0.25) < 1e-6)
+            assert(C_Map.GetFallbackWorldMapID() == 947)
+
+            -- C_Spell.GetSchoolString & C_CreatureInfo
+            assert(C_Spell.GetSchoolString(1) == "Physical")
+            assert(C_Spell.GetSchoolString(4 + 16) == "Fire, Frost")
+            assert(C_CreatureInfo.GetClassInfo(1).className == "Warrior")
+            assert(C_CreatureInfo.GetCreatureTypeInfo(1).name == "Beast")
+
+            -- C_Container, C_Item, Cursor, AuctionHouse, Mail
+            assert(C_Container.ContainerIDToInventoryID(0) == nil)
+            assert(C_Container.ContainerIDToInventoryID(1) == 31)
+            assert(C_Item.GetItemClassInfo(7) == "Trade Goods")
+            assert(C_Item.GetItemSubClassInfo(7, 6) == "Leather")
+            local subs = C_AuctionHouse.GetAuctionItemSubClasses(7)
+            assert(tContains(subs, 6))
+            local lo, hi = C_AuctionHouse.GetTimeLeftBandInfo(2)
+            assert(lo == 7200 and hi == 43200)
+            Populate()
+            local loc = ItemLocation:CreateFromBagAndSlot(0, 1)
+            assert(not C_Item.IsLocked(loc))
+            C_Item.LockItem(loc)
+            assert(C_Item.IsLocked(loc))
+            C_Item.UnlockItem(loc)
+            assert(not C_Item.IsLocked(loc))
+            C_Container.PickupContainerItem(0, 1)
+            assert(CursorHasItem())
+            local kind, cid = GetCursorInfo()
+            assert(kind == "item" and cid == 8170)
+            ClickSendMailItemButton(1)
+            assert(not CursorHasItem() and HasSendMailItem(1))
+            local startGold = GetMoney()
+            TakeInboxMoney(1)
+            assert(GetMoney() == startGold + 27550)
+            local beforeCount = GetInboxNumItems()
+            DeleteInboxItem(1)
+            assert(GetInboxNumItems() == beforeCount - 1)
+
+            -- Bindings & SuperTrack
+            assert(SetBinding("F9", "TOGGLEBAG1"))
+            assert(GetBindingAction("F9") == "TOGGLEBAG1")
+            assert(GetBindingKey("TOGGLEBAG1") == "F9")
+            C_SuperTrack.SetSuperTrackedQuestID(8318)
+            assert(C_SuperTrack.IsSuperTrackingAnything() and C_SuperTrack.GetSuperTrackedQuestID() == 8318)
+            C_SuperTrack.SetSuperTrackedMapPin(Enum.SuperTrackingMapPinType.AreaPOI, 42)
+            local pt, pid = C_SuperTrack.GetSuperTrackedMapPin()
+            assert(pt == Enum.SuperTrackingMapPinType.AreaPOI and pid == 42)
+            C_SuperTrack.ClearSuperTrackedMapPin()
+            assert(not C_SuperTrack.IsSuperTrackingAnything())
+
+            -- C_AddOnProfiler.MeasureCall
+            local metrics, res = C_AddOnProfiler.MeasureCall(function(a, b) return a * b end, 6, 7)
+            assert(res == 42 and type(metrics.elapsedMilliseconds) == "number")
+            "#,
+        )
+        .unwrap();
     }
 }
