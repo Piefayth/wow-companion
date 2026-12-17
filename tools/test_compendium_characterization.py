@@ -1302,10 +1302,10 @@ def run_real_packs_suite(addon_root: Path) -> tuple[dict[str, Any], dict[str, in
             known = zone1429.known, seen = zone1429.seen, pending = zone1429.pending,
         }
 
-        -- B3: Full-pack service and trainer destinations (deterministic instruction work). The index's
-        -- postings are weak-valued, so whether one is rebuilt inside a call turns on when the collector
-        -- last ran, which the packs' sizes move: a full collection before each call starts every one
-        -- from the same cache state on base and head.
+        -- B3: Full-pack service and trainer destinations (deterministic instruction work). A full
+        -- collection before each call keeps the collector's timing, which the packs' sizes move, out of
+        -- every measurement on base and head alike (a weak cache anywhere on the path would otherwise
+        -- be rebuilt inside some calls and not others).
         NEAREST_WORK = {}
         local nearestFull = {
             "vendor", "repair", "mailbox", "bank", "flight", "innkeeper",

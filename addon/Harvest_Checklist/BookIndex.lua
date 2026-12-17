@@ -94,21 +94,33 @@ function FX.indexSpell(id)
 end
 -- Resolve only the requested posting. Personal pages retain observation
 -- order. Wide-map projections and live edits join the same address set.
+-- A map's or quest's list holds that page's entries and goes with them when no page holds it (the
+-- tiered loading's release). A service's list is asked from anywhere (nearest, errands, the picks), one
+-- per service: it is kept until its version moves (its revision, the personal root, the claims'
+-- generation), never dropped by the collector, so what a nearest costs never turns on when the
+-- collector last ran.
 local POSTINGS = 64
 local relations = {"byMap","byQuest","services"}
+local KEPT = { services = true }
 local postings = {
 	byMap = setmetatable({},{__mode="v"}),
 	byQuest = setmetatable({},{__mode="v"}),
-	services = setmetatable({},{__mode="v"}),
+	services = {},
 }
-function FX.forMap(id) return postings.byMap[id] or FX.posting("byMap",id,C.Checkpoint.Pace) end
-function FX.forQuest(id) return postings.byQuest[id] or FX.posting("byQuest",id,C.Checkpoint.Pace) end
-function FX.forService(kind) return postings.services[kind] or FX.posting("services",kind,C.Checkpoint.Pace) end
+local function current(name,id)
+	local c = postings[name][id]
+	if not KEPT[name] then return c end
+	if c and c.root == FX.personal and c.rev == FX.revisions[name][id] and c.pack == C.Claims.Generation() then return c.list end
+end
+function FX.forMap(id) return current("byMap",id) or FX.posting("byMap",id,C.Checkpoint.Pace) end
+function FX.forQuest(id) return current("byQuest",id) or FX.posting("byQuest",id,C.Checkpoint.Pace) end
+function FX.forService(kind) return current("services",kind) or FX.posting("services",kind,C.Checkpoint.Pace) end
 function FX.cachedPosting(name,id)
 	local t = postings[name]
 	if not t then return nil end
-	if id ~= nil then return t[id] end
-	return next(t) ~= nil
+	if id ~= nil then return current(name,id) end
+	for k in pairs(t) do if current(name,k) then return true end end
+	return false
 end
 FX.extra = FX.extra or {}
 function FX.resetPostings()
@@ -179,15 +191,17 @@ end
 function FX.posting(name,id,pause)
 	if not id then return end
 	while true do
-		local index = postings[name]
-		local cached = index[id]
-		if cached then return cached end
+		local hit = current(name,id)
+		if hit then return hit end
 		local root,rev,pack = FX.personal,FX.revisions[name],C.Claims.Generation()
 		local before = rev[id]
 		local list = readPosting(name,id,pause)
 		if root==FX.personal and rev==FX.revisions[name] and before==rev[id] and pack==C.Claims.Generation() then
-			if #list>0 then index[id]=list return list end
-			return
+			if #list==0 then return end
+			-- a kept list only once the journal is read: projections before then move no revision
+			if not KEPT[name] then postings[name][id] = list
+			elseif C.Ready() then postings[name][id] = {list=list, rev=before, root=root, pack=pack} end
+			return list
 		end
 	end
 end
