@@ -642,17 +642,19 @@ def main():
     import recipes
     assert len(list(recipes.seller_terms(252850))) == 2
     gc_invariance()
+    long_session_memory_bounds()
     print("Compendium provider evidence passed")
 
 
 def gc_invariance():
-    """Settled single-shot answers across nav.find, live_place, spotApproach, pages,
-    and off-zone creature places must not regress to pending after a full GC."""
+    """Every answer kind tested on its own isolated entity (no overlapping asks
+    masking an owner): settle, force a full GC, ask once, exact equality.
+    Drawing geometry stays weak-cached and is held only by drawing owners."""
     lua, _ = setup(17, chunks=[])
     helper = Path(__file__).resolve().parents[1] / "src/mcp/live/place.lua"
     lua.execute("local a = {}\n" + helper.read_text(encoding="utf-8") + r"""
         local C = HarvestChecklist
-        local S, FX, B, List, P = C.BookStore, C.BookIndex, C.Book, C.BookListModel, C.BookPlaces
+        local S, FX, B, List, P, Layers = C.BookStore, C.BookIndex, C.Book, C.BookListModel, C.BookPlaces, C.BookLayers
         local nav, api = PROVIDED.nav, PROVIDED.compendium
         local use = WC.Use
         WC.Use = function(k) if k == "compendium" then return api end return use(k) end
@@ -663,143 +665,444 @@ def gc_invariance():
         C.Map = function() return { w = 1000, h = 1000, cols = 250, rows = 250 } end
         C.Game.PlayerFaction = function() return "Alliance" end
         C.Read()
-        for i = 1, 200 do TICK(.05, true); if S.known() then break end end
-        assert(S.known() and S.warmedMap ~= AWAY and S.warmedMap ~= AWAY2)
+        for i = 1, 200 do TICK(.05, true); if S.mapsReady() and S.during and S.during.warmed then break end end
+        assert(S.mapsReady() and S.warmedMap and S.warmedMap ~= AWAY and S.warmedMap ~= AWAY2)
+        local HERE = S.warmedMap
 
-        -- 1) Off-zone creature with personal live evidence ONLY asked by providers (Store.places)
+        -- Distinct labels so every asker queries its own isolated entity (zero overlap!)
+        local LABELS = {
+            [99101] = "FindPlace Guard",
+            [99104] = "NearestVendor Guard",
+            [99105] = "LivePlace Guard",
+            [99108] = "SpotApproach Guard",
+            [99118] = "PackedPatrol Wolf",
+        }
         local origLabel = C.NpcLabel
         C.NpcLabel = function(id, cl, raw)
-            if id == 99101 then return "Offzone Guard" end
-            if id == 99104 then return "Saved Guard" end
+            if LABELS[id] then return LABELS[id] end
             return origLabel(id, cl, raw)
         end
-        for _, id in ipairs({ 99101, 99104 }) do
+
+        local function seedPersonalNpc(id, map, x, y)
             local npc = B.blank(id)
-            npc.maps[AWAY] = 100
+            npc.maps[map] = 100
             S.book.npcs[id] = npc
             FX.project(npc)
             C.Places.Add(C.Facts(), {
-                kind = "interaction", src = "npc", id = id, what = "merchant", map = AWAY, art = 2169,
-                x = 300, y = 600, inst = C.Game.MapOrigin(AWAY), north = 60, west = 30, z = 10, ze = .1,
+                kind = "interaction", src = "npc", id = id, what = "merchant", map = map, art = 2169,
+                x = x, y = y, inst = C.Game.MapOrigin(map), north = y / 10, west = x / 10, z = 10, ze = .1,
             }, 100, 1)
         end
+        local syntheticClaims = {} -- simulates immutable pack backing store for synthetic test claims
+        local function seedClaimObj(id, name, ptsByMap, extra)
+            local cl = { name = name, windows = {}, offers = {}, takes = {}, points = ptsByMap }
+            for k, v in pairs(extra or {}) do cl[k] = v end
+            syntheticClaims[#syntheticClaims + 1] = cl
+            C.Claims.cache.object[id] = cl
+            return S.applyClaim("object", id, cl)
+        end
+        local function seedHabitatObj(id, name, map, diedPts)
+            local cl = { name = name, windows = {}, offers = {}, takes = {}, died = { [map] = diedPts } }
+            syntheticClaims[#syntheticClaims + 1] = cl
+            C.Claims.cache.object[id] = cl
+            return S.applyClaim("object", id, cl)
+        end
+        local function seedFlipObj(id, name)
+            local cl = {
+                name = name, windows = {}, offers = {}, takes = {},
+                points = {
+                    [AWAY] = { { x = 100, y = 100 }, { x = 110, y = 110 } },
+                    [AWAY2] = { { x = 200, y = 200 } },
+                },
+            }
+            syntheticClaims[#syntheticClaims + 1] = cl
+            local obj = B.blank(nil, id)
+            obj.maps[AWAY2] = 100
+            S.book.objects[id] = obj
+            C.Claims.cache.object[id] = cl
+            return S.applyClaim("object", id, cl)
+        end
 
-        -- 2) Off-zone multi-window claimed object (Store.projections claim) on two maps, ONLY asked by providers/unowned pages
-        local vaultClaim = {
-            name = "Vault Box",
-            windows = { guildBanker = true },
-            offers = {}, takes = {},
-            points = {
-                [AWAY] = { { x = 200, y = 300 }, { x = 210, y = 305 } },
-                [AWAY2] = { { x = 500, y = 500 }, { x = 520, y = 510 } },
-            },
-        }
+        -- 1) nav.find: personal live NPC (99101), multi-window claim object (99102), habitat object (99103)
+        seedPersonalNpc(99101, AWAY, 300, 600)
         S.book.objects[99102] = B.blank(nil, 99102)
-        C.Claims.cache.object[99102] = vaultClaim
-        S.applyClaim("object", 99102, vaultClaim)
+        seedClaimObj(99102, "FindClaim Box", { [AWAY] = { { x = 200, y = 300 }, { x = 210, y = 305 } } })
+        S.book.objects[99103] = B.blank(nil, 99103)
+        seedHabitatObj(99103, "FindHabitat Ore", AWAY, { { x = 420, y = 440 }, { x = 460, y = 450 } })
 
-        -- 3) Off-zone multi-window claimed object ONLY asked via owned page / UI reader (separate entity!)
-        local uiOnlyClaim = {
-            name = "UI Only Chest",
-            windows = {}, offers = {}, takes = {},
-            points = { [AWAY] = { { x = 400, y = 400 }, { x = 410, y = 410 } } },
+        -- 2) nav.nearest: isolated off-zone multi-window auctioneer NPC (99104)
+        local nearClaim = {
+            name = "NearestVendor Guard",
+            windows = { auctioneer = true },
+            react = { A = 5, H = 5 },
+            offers = {}, takes = {},
+            points = { [AWAY] = { { x = 310, y = 320 }, { x = 325, y = 330 } } },
         }
-        C.Claims.cache.object[99103] = uiOnlyClaim
-        S.applyClaim("object", 99103, uiOnlyClaim)
+        local nearNpc = B.blank(99104)
+        nearNpc.windows.auctioneer = 100
+        nearNpc.maps[AWAY] = 100
+        S.book.npcs[99104] = nearNpc
+        C.Claims.cache.npc[99104] = nearClaim
+        local eNear = S.applyClaim("npc", 99104, nearClaim)
+        FX.project(eNear)
+        FX.mark(eNear)
 
-        -- 4) Multi-map object for selectMaps/lastMap/bestLocation GC invariance:
-        --    AWAY has multi-window claim (t=0, rank=2 once settled, rank=0 if GC'd);
-        --    AWAY2 has single-point claim + personal sighting (t=100, rank=2 immediate).
-        --    Once settled, AWAY2 wins (t=100 > t=0); if GC sweeps AWAY, AWAY flips to rank=0 and wrongly wins!
-        local flipClaim = {
-            name = "Flip Chest",
-            windows = {}, offers = {}, takes = {},
-            points = {
-                [AWAY] = { { x = 100, y = 100 }, { x = 110, y = 110 } },
-                [AWAY2] = { { x = 200, y = 200 } },
-            },
+        -- 3) live_place: personal live NPC (99105), multi-window claim object (99106), habitat object (99107)
+        seedPersonalNpc(99105, AWAY, 350, 620)
+        seedClaimObj(99106, "LiveClaim Box", { [AWAY] = { { x = 230, y = 330 }, { x = 240, y = 335 } } })
+        seedHabitatObj(99107, "LiveHabitat Ore", AWAY, { { x = 510, y = 520 }, { x = 540, y = 530 } })
+
+        -- 4) nav.spotApproach: isolated personal live NPC (99108)
+        seedPersonalNpc(99108, AWAY, 300, 600)
+
+        -- 5) Unowned WC.Pages.Resolve: multi-window claim object (99109) and habitat object (99110)
+        seedClaimObj(99109, "UnownedClaim Box", { [AWAY] = { { x = 260, y = 360 }, { x = 270, y = 365 } } })
+        seedHabitatObj(99110, "UnownedHabitat Ore", AWAY, { { x = 610, y = 620 }, { x = 630, y = 635 } })
+
+        -- 6) Owned WC.Pages.Resolve: habitat object (99111)
+        seedHabitatObj(99111, "OwnedHabitat Ore", AWAY, { { x = 710, y = 720 }, { x = 735, y = 730 } })
+
+        -- 7) Mounted UI reader + BookLayers draw: habitat object (99112)
+        seedHabitatObj(99112, "UiHabitat Ore", AWAY, { { x = 810, y = 820 }, { x = 835, y = 830 } })
+
+        -- 8) Store.lastMap (99113), Store.bestLocation unowned (99114), searchWork scoring (99115)
+        seedFlipObj(99113, "LastMapFlip Chest")
+        seedFlipObj(99114, "BestLocFlip Chest")
+        local eSearch = seedFlipObj(99115, "SearchFlipZebra Chest")
+        S.book.objects[99115].name = "SearchFlipZebra Chest"
+        S.book.objects[99115].opened = 1
+        FX.project(eSearch)
+        FX.mark(eSearch)
+        FX.search("SearchFlipZebra")
+        for _ = 1, 50 do
+            FX.work(function() return false end, function() end, S.claimsDone)
+            if FX.isNamesDone() and FX.indexIdle() then break end
+        end
+        FX.search("")
+
+        -- 9) Store.localRow (99116)
+        seedClaimObj(99116, "LocalRow Box", { [AWAY] = { { x = 150, y = 160 }, { x = 165, y = 175 } } })
+
+        -- 10) Store.eachWarmedPlace on HERE (99117)
+        local wObj = B.blank(nil, 99117)
+        wObj.maps[HERE] = 100
+        S.book.objects[99117] = wObj
+        FX.project(wObj)
+        local eWarmed = seedClaimObj(99117, "WarmedHere Box", { [HERE] = { { x = 410, y = 410 }, { x = 425, y = 420 } } })
+        FX.projectMaps(eWarmed)
+        FX.resetPostings()
+        FX.mark(eWarmed)
+        -- Re-prewarm HERE so 99117 is warmed under "zone"
+        S.during.warmed = false
+        for i = 1, 200 do
+            S.wake()
+            TICK(.05, true)
+            if S.during and S.during.warmed then break end
+        end
+        assert(S.during and S.during.warmed, "HERE did not re-warm")
+
+        -- 11) Packed moving NPC (99118) via live_place
+        local packedHeader = {
+            npc = 99118, ui = AWAY, source = "mine",
+            stationary = false, pins = {},
+            meta = { motion = "speed", origin = "packed" },
+            map = { nx = 250, ny = 250, exposure = "" },
         }
-        local flipObj = B.blank(nil, 99105)
-        flipObj.maps[AWAY2] = 100
-        S.book.objects[99105] = flipObj
-        C.Claims.cache.object[99105] = flipClaim
-        S.applyClaim("object", 99105, flipClaim)
+        local fakePack = { entries = { ["99118:" .. AWAY] = true } }
+        local origLookup, origHeader, origGround = C.Fused.Lookup, C.Fused.Header, C.Fused.Ground
+        C.Fused.Lookup = function(id, map)
+            if id == 99118 and map == AWAY then return fakePack, "99118:" .. AWAY, "mine" end
+            return origLookup(id, map)
+        end
+        C.Fused.Header = function(id, map)
+            if id == 99118 and map == AWAY then return packedHeader end
+            return origHeader(id, map)
+        end
+        C.Fused.Ground = function(id, map, facts, m, paced)
+            if id == 99118 and map == AWAY then return C.Grid.BoxShape(120, 140, 160, 180) end
+            return origGround(id, map, facts, m, paced)
+        end
+        FX.packedMaps[99118] = { [AWAY] = true }
 
         local function settle()
             S.sliceEnd = math.huge
-            for _ = 1, 100 do
+            for _ = 1, 200 do
                 if not next(S.jobs) then break end
-                S.solve()
+                for _, j in pairs(S.jobs) do
+                    if j.place or j.key:match("^fill:") then S.resolve(j) end
+                end
+                TICK(.05, true)
             end
         end
 
         local pageOwner = {}
         local uiReader = S.mount()
 
-        local function askOnce()
-            local fNpc = nav.find({ kind = "npc", name = "Offzone Guard", any = true })
-            local fObj = nav.find({ kind = "object", name = "Vault Box", any = true })
-            local _, lpNpc = resolve("npc:99101")
-            local _, lpObj = resolve("object:99102")
-            local pUnowned = WC.Pages.Resolve("object:99102")
-            local pOwned = WC.Pages.Resolve("object:99103", { owner = pageOwner })
-            local e103 = S.entry("object", 99103)
-            local e105 = S.entry("object", 99105)
-            local uiSub = S.read(uiReader, P.subject, e103)
-            local lastMap = S.lastMap(e105)
-            local bestLoc = S.read(uiReader, S.bestLocation, e105)
-            local pin = { npc = 99104, map = AWAY, x = 30, y = 60 }
+        local function runSearchOnce()
+            FX.search("")
+            FX.search("SearchFlipZebra")
+            S.sliceEnd = math.huge
+            for _ = 1, 50 do
+                if not FX.job then break end
+                S.searchWork(FX)
+            end
+            local row = FX.top and FX.top[1]
+            return row and row.away or nil
+        end
+
+        local function askOnce(checkDraw)
+            local fPlace = nav.find({ kind = "npc", name = "FindPlace Guard", any = true })
+            local fClaim = nav.find({ kind = "object", name = "FindClaim Box", any = true })
+            local fHab = nav.find({ kind = "object", name = "FindHabitat Ore", any = true })
+            local nearBest, _, nearPend = nav.nearest("auction")
+            local _, lpPlace = resolve("npc:99105")
+            local _, lpClaim = resolve("object:99106")
+            local _, lpHab = resolve("object:99107")
+            local _, lpPacked = resolve("npc:99118")
+            local pin = { npc = 99108, map = AWAY, x = 30, y = 60 }
             local surf, _, pt = nav.spotApproach(pin, true)
+            local pUnownedClaim = WC.Pages.Resolve("object:99109")
+            local pUnownedHab = WC.Pages.Resolve("object:99110")
+            local pOwnedHab = WC.Pages.Resolve("object:99111", { owner = pageOwner })
+            local e112 = S.entry("object", 99112)
+            local uiSub = S.read(uiReader, P.subject, e112)
+            local uiLayers = { marks = {} }
+            if uiSub and uiSub.placed then Layers.placeLayers(uiSub, uiLayers, uiReader) end
+            local e113 = S.entry("object", 99113)
+            local e114 = S.entry("object", 99114)
+            local e116 = S.entry("object", 99116)
+            local lastMap = S.lastMap(e113)
+            local bestUnowned = S.bestLocation(e114)
+            local searchAway = runSearchOnce()
+            local localRow = S.localRow(e116, AWAY)
+            local warmedRank
+            S.eachWarmedPlace(function(e, p)
+                if e.object == 99117 then warmedRank = p.rank end
+            end)
             return {
-                findNpc = fNpc[1] and fNpc[1].locationKind or "none",
-                findObj = fObj[1] and fObj[1].locationKind or "none",
-                lpNpc = lpNpc and lpNpc.locationKind or "none",
-                lpObj = lpObj and lpObj.locationKind or "none",
-                pUnowned = pUnowned and pUnowned.placeSpot and pUnowned.placeSpot.locationKind or "pending",
-                pOwned = pOwned and pOwned.placeSpot and pOwned.placeSpot.locationKind or "pending",
-                uiSub = uiSub and (uiSub.pending and "pending" or uiSub.placed and "spot") or "none",
-                lastMap = lastMap,
-                bestMap = bestLoc and bestLoc.map or nil,
+                findPlace = fPlace[1] and fPlace[1].locationKind or "none",
+                findClaim = fClaim[1] and fClaim[1].locationKind or "none",
+                findHab = fHab[1] and fHab[1].x and (fHab[1].locationKind .. ":" .. math.floor(fHab[1].x * 10 + 0.5) .. ":" .. math.floor(fHab[1].y * 10 + 0.5)) or (fHab[1] and fHab[1].locationKind or "none"),
+                nearest = (not nearPend and nearBest and nearBest.npc == 99104) and "ready" or "pending",
+                lpPlace = lpPlace and lpPlace.locationKind or "none",
+                lpClaim = lpClaim and lpClaim.locationKind or "none",
+                lpHab = lpHab and (lpHab.locationKind .. ":" .. tostring(lpHab.x) .. ":" .. tostring(lpHab.y)) or "none",
+                lpPacked = lpPacked and (lpPacked.locationKind .. ":" .. tostring(lpPacked.x) .. ":" .. tostring(lpPacked.y)) or "none",
                 spotApproach = (surf ~= false and pt ~= nil) and "ready" or "pending",
+                pUnownedClaim = pUnownedClaim and not pUnownedClaim.waiting and pUnownedClaim.placeSpot and pUnownedClaim.placeSpot.locationKind or "pending",
+                pUnownedHabAnswer = pUnownedHab and pUnownedHab.placeSpot and pUnownedHab.placeSpot.x and (pUnownedHab.placeSpot.locationKind .. ":" .. math.floor(pUnownedHab.placeSpot.x * 10 + 0.5)) or "none",
+                pOwnedHab = pOwnedHab and not pOwnedHab.waiting and pOwnedHab.map and #pOwnedHab.map.areas == 1 and pOwnedHab.placeSpot and pOwnedHab.placeSpot.locationKind or "pending",
+                uiHabDrawn = (uiSub and not uiSub.pending and uiLayers.shapes[1] and not uiLayers.waiting) and "drawn" or "pending",
+                lastMap = lastMap,
+                bestUnowned = bestUnowned and bestUnowned.map or nil,
+                searchAway = searchAway,
+                localRow = localRow and not localRow.pending and localRow.placed and localRow.placed.rank or "pending",
+                warmedRank = warmedRank,
             }
         end
 
-        -- Settle everything once
-        for _ = 1, 10 do
+        -- Settle everything once (pre-settle searchFlip/bestLocation maps via placeOf since unowned bestLocation peeks)
+        S.placeOf(S.entry("object", 99114), AWAY)
+        S.placeOf(S.entry("object", 99115), AWAY)
+        for _ = 1, 20 do
             local r = askOnce()
-            if r.findNpc == "spot" and r.findObj == "spot" and r.lpNpc == "spot" and r.lpObj == "spot"
-                and r.pUnowned == "spot" and r.pOwned == "spot" and r.uiSub == "spot"
-                and r.lastMap == AWAY2 and r.bestMap == AWAY2 and r.spotApproach == "ready" then break end
+            if r.findPlace == "spot" and r.findClaim == "spot" and r.findHab:match("^area:")
+                and r.nearest == "ready" and r.lpPlace == "spot" and r.lpClaim == "spot"
+                and r.lpHab:match("^area:") and r.lpPacked:match("^area:")
+                and r.spotApproach == "ready" and r.pUnownedClaim == "spot"
+                and r.pUnownedHabAnswer:match("^area:") and r.pOwnedHab == "area"
+                and r.uiHabDrawn == "drawn" and r.lastMap == AWAY2
+                and r.bestUnowned == AWAY2 and r.searchAway == ("Zone " .. AWAY2)
+                and r.localRow == 2 and r.warmedRank == 2 then break end
             settle()
         end
         local before = askOnce()
-        assert(before.findNpc == "spot", "setup findNpc: " .. tostring(before.findNpc))
-        assert(before.findObj == "spot", "setup findObj: " .. tostring(before.findObj))
-        assert(before.lpNpc == "spot", "setup lpNpc: " .. tostring(before.lpNpc))
-        assert(before.lpObj == "spot", "setup lpObj: " .. tostring(before.lpObj))
-        assert(before.pUnowned == "spot", "setup pUnowned: " .. tostring(before.pUnowned))
-        assert(before.pOwned == "spot", "setup pOwned: " .. tostring(before.pOwned))
-        assert(before.uiSub == "spot", "setup uiSub: " .. tostring(before.uiSub))
-        assert(before.lastMap == AWAY2, "setup lastMap: " .. tostring(before.lastMap))
-        assert(before.bestMap == AWAY2, "setup bestMap: " .. tostring(before.bestMap))
+        assert(before.findPlace == "spot", "setup findPlace: " .. tostring(before.findPlace))
+        assert(before.findClaim == "spot", "setup findClaim: " .. tostring(before.findClaim))
+        assert(before.findHab:match("^area:"), "setup findHab: " .. tostring(before.findHab))
+        assert(before.nearest == "ready", "setup nearest: " .. tostring(before.nearest))
+        assert(before.lpPlace == "spot", "setup lpPlace: " .. tostring(before.lpPlace))
+        assert(before.lpClaim == "spot", "setup lpClaim: " .. tostring(before.lpClaim))
+        assert(before.lpHab:match("^area:"), "setup lpHab: " .. tostring(before.lpHab))
+        assert(before.lpPacked:match("^area:"), "setup lpPacked: " .. tostring(before.lpPacked))
         assert(before.spotApproach == "ready", "setup spotApproach: " .. tostring(before.spotApproach))
+        assert(before.pUnownedClaim == "spot", "setup pUnownedClaim: " .. tostring(before.pUnownedClaim))
+        assert(before.pUnownedHabAnswer:match("^area:"), "setup pUnownedHabAnswer: " .. tostring(before.pUnownedHabAnswer))
+        assert(before.pOwnedHab == "area", "setup pOwnedHab: " .. tostring(before.pOwnedHab))
+        assert(before.uiHabDrawn == "drawn", "setup uiHabDrawn: " .. tostring(before.uiHabDrawn))
+        assert(before.lastMap == AWAY2, "setup lastMap: " .. tostring(before.lastMap))
+        assert(before.bestUnowned == AWAY2, "setup bestUnowned: " .. tostring(before.bestUnowned))
+        assert(before.searchAway == ("Zone " .. AWAY2), "setup searchAway: " .. tostring(before.searchAway))
+        assert(before.localRow == 2, "setup localRow: " .. tostring(before.localRow))
+        assert(before.warmedRank == 2, "setup warmedRank: " .. tostring(before.warmedRank))
+        assert(S.owners.provider == nil, "provider owner must not exist")
 
-        -- Force full GC, then ask ONCE with zero settling
+        -- Force full GC, verify unowned off-zone geometry was freed while drawn geometry survived, then ask ONCE
         collectgarbage("collect")
         collectgarbage("collect")
+        assert(S.projections["habitat:object:99103:" .. AWAY] == nil, "unowned nav.find habitat geometry must be GC-collected")
+        assert(S.projections["habitat:object:99107:" .. AWAY] == nil, "unowned live_place habitat geometry must be GC-collected")
+        assert(S.projections["habitat:object:99110:" .. AWAY] == nil, "unowned page habitat geometry must be GC-collected")
+        assert(S.projections["packed:npc:99118:" .. AWAY] == nil, "unowned packed geometry must be GC-collected")
+        assert(S.places["99101:" .. AWAY] == nil and S.places["99105:" .. AWAY] == nil, "unowned off-zone personal geometry must be GC-collected")
+        assert(S.projections["habitat:object:99111:" .. AWAY] ~= nil, "owned page must retain its habitat geometry")
+        assert(S.projections["habitat:object:99112:" .. AWAY] ~= nil, "mounted UI reader must retain its habitat geometry")
+
         local after = askOnce()
         for k, v in pairs(before) do
             assert(after[k] == v, "GC changed " .. k .. ": " .. tostring(v) .. " -> " .. tostring(after[k]))
         end
+        assert(S.owners.provider == nil, "provider owner must not be created after GC")
 
-        -- Closing both UI/page owners of 99103 releases its exclusive weak projection (memory stays bounded)
+        -- Closing drawing owners releases their weak geometry while compact answers remain in S.answers
         uiReader.close()
         WC.Kept("Core/Pages").providers.compendium.close(pageOwner)
         collectgarbage("collect")
         collectgarbage("collect")
-        assert(S.projections["claim:object:99103:" .. AWAY] == nil,
-            "closing UI/page readers must release their exclusive projection")
+        assert(S.projections["habitat:object:99111:" .. AWAY] == nil, "closing pageOwner must release habitat geometry")
+        assert(S.projections["habitat:object:99112:" .. AWAY] == nil, "closing uiReader must release habitat geometry")
+        assert(S.answers["habitat:object:99111:" .. AWAY] ~= nil and S.answers["habitat:object:99112:" .. AWAY] ~= nil,
+            "compact answers must remain after drawing owners close")
+
+        -- Re-decoding a pack claim into a fresh table (as Claims.cache does after GC) must still hit Store.answers
+        local freshCopy = { name = "LiveClaim Box", windows = {}, offers = {}, takes = {},
+            points = { [AWAY] = { { x = 230, y = 330 }, { x = 240, y = 335 } } } }
+        syntheticClaims[#syntheticClaims + 1] = freshCopy
+        S.catalogue.objects[99106] = nil
+        C.Claims.cache.object[99106] = freshCopy
+        local _, lpReDecoded = resolve("object:99106")
+        assert(lpReDecoded and lpReDecoded.locationKind == "spot" and not next(S.jobs),
+            "re-decoded pack claim after Claims.cache GC must still hit Store.answers without re-solving")
+
+        C.Fused.Lookup, C.Fused.Header, C.Fused.Ground = origLookup, origHeader, origGround
         WC.Use = use
+    """)
+
+
+def long_session_memory_bounds():
+    """A long simulated session of many distinct provider asks keeps Store.answers
+    bounded strictly by facts and weak geometry bounded strictly by what is drawn."""
+    lua, _ = setup(17, chunks=[])
+    lua.execute(r"""
+        local C = HarvestChecklist
+        local S, P, Layers = C.BookStore, C.BookPlaces, C.BookLayers
+        local api = PROVIDED.compendium
+        local MAPS = { 1453, 1454, 1455, 1456 }
+        C_Map.GetMapInfo = function(m) return { mapID = m, mapType = 3, name = "Zone " .. m } end
+        C.Game.MapInfo = C_Map.GetMapInfo
+        C.Map = function() return { w = 1000, h = 1000, cols = 250, rows = 250 } end
+        C.Game.PlayerFaction = function() return "Alliance" end
+        C.Read()
+        for i = 1, 200 do TICK(.05, true); if S.mapsReady() then break end end
+        assert(S.mapsReady())
+
+        local function count(t)
+            local n = 0
+            for _ in pairs(t) do n = n + 1 end
+            return n
+        end
+        local function drain()
+            S.sliceEnd = math.huge
+            for _ = 1, 100 do
+                local any = false
+                for _, j in pairs(S.jobs) do
+                    if j.place or j.key:match("^fill:") then any = true; S.resolve(j) end
+                end
+                if not any then break end
+            end
+        end
+
+        local baseAnswers = count(S.answers)
+        local N_HAB, N_CLAIM = 120, 40
+        local habIds, claimIds, packClaims = {}, {}, {}
+        for i = 1, N_HAB do
+            local id = 98000 + i
+            local m = MAPS[(i - 1) % #MAPS + 1]
+            local cl = { name = "Hab " .. id, windows = {}, offers = {}, takes = {},
+                died = { [m] = { { x = 100 + (i % 700), y = 100 + ((i * 7) % 700) } } } }
+            packClaims[id] = cl
+            C.Claims.cache.object[id] = cl
+            S.applyClaim("object", id, cl)
+            habIds[i] = { id = id, map = m }
+        end
+        for i = 1, N_CLAIM do
+            local id = 98500 + i
+            local m = MAPS[(i - 1) % #MAPS + 1]
+            local cl = { name = "Claim " .. id, windows = {}, offers = {}, takes = {},
+                points = { [m] = { { x = 200, y = 200 }, { x = 220, y = 210 } } } }
+            packClaims[id] = cl
+            C.Claims.cache.object[id] = cl
+            S.applyClaim("object", id, cl)
+            claimIds[i] = { id = id, map = m }
+        end
+
+        -- One drawn habitat owned by an active mounted reader
+        local drawnId, drawnMap = 98999, MAPS[1]
+        local drawnClaim = { name = "Drawn Hab", windows = {}, offers = {}, takes = {},
+            died = { [drawnMap] = { { x = 400, y = 400 }, { x = 430, y = 420 } } } }
+        C.Claims.cache.object[drawnId] = drawnClaim
+        local eDrawn = S.applyClaim("object", drawnId, drawnClaim)
+        local drawReader = S.mount()
+        local function drawOnce()
+            local sub = S.read(drawReader, P.subject, eDrawn, drawnMap)
+            local layers = { marks = {} }
+            if sub and sub.placed then Layers.placeLayers(sub, layers, drawReader) end
+            return sub, layers
+        end
+        drawOnce(); drain(); drawOnce(); drain()
+
+        -- Simulate long session: ask all 160 distinct entities via providers, twice
+        local firstPass = {}
+        for pass = 1, 2 do
+            for i = 1, N_HAB do
+                local id = habIds[i].id
+                api.thing("object", id)
+                if pass == 1 then drain() end
+                local r = api.thing("object", id)
+                assert(r and r.locationKind == "area", "habitat " .. id .. " did not settle")
+                if pass == 1 then firstPass[id] = r.spots[1].x .. ":" .. r.spots[1].y
+                else assert(firstPass[id] == r.spots[1].x .. ":" .. r.spots[1].y, "habitat answer drifted on pass 2") end
+            end
+            for i = 1, N_CLAIM do
+                local id = claimIds[i].id
+                api.thing("object", id)
+                if pass == 1 then drain() end
+                local r = api.thing("object", id)
+                assert(r and r.locationKind == "spot", "claim " .. id .. " did not settle")
+                if pass == 1 then firstPass[id] = r.spots[1].x .. ":" .. r.spots[1].y
+                else assert(firstPass[id] == r.spots[1].x .. ":" .. r.spots[1].y, "claim answer drifted on pass 2") end
+            end
+        end
+
+        -- Full GC: answer table bounded strictly by facts, geometry bounded strictly by the 1 drawn page
+        collectgarbage("collect")
+        collectgarbage("collect")
+        assert(S.owners.provider == nil, "provider owner must never be created")
+        assert(count(S.answers) == baseAnswers + N_HAB + N_CLAIM + 1,
+            ("answer table not bounded by facts: got %d, expected %d"):format(count(S.answers), baseAnswers + N_HAB + N_CLAIM + 1))
+        assert(count(S.projections) == 1 and S.projections["habitat:object:" .. drawnId .. ":" .. drawnMap] ~= nil,
+            ("geometry cache not bounded by drawn pages: got %d projections"):format(count(S.projections)))
+
+        -- Close the drawing reader -> geometry cache drops to 0, while all 160 provider answers stay instant and identical
+        drawReader.close()
+        collectgarbage("collect")
+        collectgarbage("collect")
+        assert(count(S.projections) == 0, "geometry cache must drop to 0 once nothing is drawn, got " .. count(S.projections))
+
+        for i = 1, N_HAB do
+            local id = habIds[i].id
+            local r = api.thing("object", id)
+            assert(r and r.locationKind == "area" and firstPass[id] == r.spots[1].x .. ":" .. r.spots[1].y,
+                "post-GC habitat answer changed for " .. id)
+        end
+        for i = 1, N_CLAIM do
+            local id = claimIds[i].id
+            local r = api.thing("object", id)
+            assert(r and r.locationKind == "spot" and firstPass[id] == r.spots[1].x .. ":" .. r.spots[1].y,
+                "post-GC claim answer changed for " .. id)
+        end
+        assert(not next(S.jobs), "post-GC single-shot provider answers must queue zero jobs")
+        assert(count(S.projections) == 0, "post-GC provider answers must not rebuild geometry")
     """)
 
 

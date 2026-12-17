@@ -910,16 +910,37 @@ def zone_prewarm_and_change():
         assert(S.solves > solvesBefore, "expected current zone places solved in background, solves=" .. S.solves)
         assert(not S.places["72003:" .. z2] and not S.places["72004:" .. z2], "unrelated zone 2 should not prewarm")
 
-        -- First open of Services, Home, and current zone must open ready with zero additional solves.
+        -- First open of Services, Home, and current zone must open ready with zero additional solves
+        -- even after a full GC (proving "zone" prewarm retains current-zone geometry across GC).
         local solvesAfterWarm1 = S.solves
+        local warmedBeforeGC = {}
+        S.eachWarmedPlace(function(e, p) warmedBeforeGC[C.BookFormat.keyOf(e)] = p.rank end)
+        assert(next(warmedBeforeGC), "expected warmed places on z1")
+        local z1PlacesBefore = {}
+        for k, v in pairs(S.places) do
+            if k:match(":" .. z1 .. "$") and v then z1PlacesBefore[k] = true end
+        end
+        assert(next(z1PlacesBefore), "expected z1 weak places after prewarm")
+        collectgarbage("collect")
+        collectgarbage("collect")
+        for k in pairs(z1PlacesBefore) do
+            assert(S.places[k] ~= nil, "zone prewarm did not retain weak place across GC: " .. k)
+        end
+        local warmedAfterGC = {}
+        S.eachWarmedPlace(function(e, p) warmedAfterGC[C.BookFormat.keyOf(e)] = p.rank end)
+        for k, r in pairs(warmedBeforeGC) do
+            assert(warmedAfterGC[k] == r, "eachWarmedPlace changed after GC for " .. k)
+        end
         local reader = S.mount(function() end)
         local svc = S.read(reader, L.of, { place = P.list("services", nil, "Services") })
-        assert(not svc.waiting and not next(reader.awaited), "Services was not ready after prewarm")
+        assert(not svc.waiting and not next(reader.awaited), "Services was not ready after prewarm + GC")
         local zone = S.read(reader, L.of, { place = P.list("zone", z1, "Zone " .. z1) })
-        assert(not zone.waiting and not next(reader.awaited), "Current zone was not ready after prewarm")
+        assert(not zone.waiting and not next(reader.awaited), "Current zone was not ready after prewarm + GC")
         local home = S.read(reader, L.homeItems, { place = P.home() }, false)
-        assert(not home.waiting and not next(reader.awaited), "Home was not ready after prewarm")
+        assert(not home.waiting and not next(reader.awaited), "Home was not ready after prewarm + GC")
         assert(S.solves == solvesAfterWarm1, "First open triggered extra solves: " .. (S.solves - solvesAfterWarm1))
+        svc, zone, home = nil, nil, nil
+        reader.close()
 
         -- Zone change -> cancels old zone retention and prewarms new zone in background slices.
         curMap = z2
@@ -937,6 +958,7 @@ def zone_prewarm_and_change():
                 tostring(S.book.npcs[72003]), tostring(S.during.rows["npc:72003"])))
 
         local solvesAfterWarm2 = S.solves
+        reader = S.mount(function() end)
         local svc2 = S.read(reader, L.of, { place = P.list("services", nil, "Services") })
         assert(not svc2.waiting and not next(reader.awaited), "Services not ready after zone change")
         local vendor2Found = false
@@ -947,7 +969,17 @@ def zone_prewarm_and_change():
         local zone2 = S.read(reader, L.of, { place = P.list("zone", z2, "Zone " .. z2) })
         assert(not zone2.waiting and not next(reader.awaited), "Zone 2 not ready after zone change")
         assert(S.solves == solvesAfterWarm2, "Zone 2 first open triggered extra solves")
+        svc2, zone2 = nil, nil
         reader.close()
+
+        -- Full GC after zone change: z2 survives under "zone", z1 weak geometry is freed while z1 answers stay.
+        collectgarbage("collect")
+        collectgarbage("collect")
+        assert(S.places["72003:" .. z2] and S.places["72004:" .. z2], "zone 2 prewarm did not survive GC")
+        for k in pairs(z1PlacesBefore) do
+            assert(S.places[k] == nil, "old zone 1 weak geometry was not released on zone change: " .. k)
+            assert(S.answers["place:npc:" .. k] ~= nil, "old zone 1 compact answer was lost on GC: " .. k)
+        end
     """)
     print("Background prewarm for claims, Services and current/changed zone passed.")
 
