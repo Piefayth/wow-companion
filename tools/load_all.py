@@ -269,7 +269,8 @@ function seterrorhandler() end
 function GetTime() return GAMETIME end
 function GetServerTime() return math.floor(1796500000 + GAMETIME) end
 function GetTimePreciseSec() return GAMETIME end
-time, date = function(t) if t then return os.time(t) end return GetServerTime() end, os.date
+time = function(t) if t then return os.time(t) end return GetServerTime() end
+date = function(f, t) return os.date(f, t or GetServerTime()) end
 strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 strsplit = function(sep, s, n)
 	local out, from = {}, 1
@@ -1003,18 +1004,19 @@ def reload(args, addons, who, account=None, chardir=None):
     lua = luagame.runtime()
     luagame.strict(lua)
     g = lua.globals()
-    api, known = {}, set()
+    # in the signatures' order, then luagame's: the same order into Lua in every process
+    api, known = {}, {}
     for line in open(os.path.join(luagame.ROOT, "docs", "api-1.60.1-signatures.txt"), encoding="utf-8", errors="replace"):
         m = re.match(r"([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?\(", line)
         if not m:
             continue
         if m.group(2):
-            api.setdefault(m.group(1), set()).add(m.group(2))
+            api.setdefault(m.group(1), {})[m.group(2)] = True
         else:
             api[m.group(1)] = True
-        known.add(m.group(2) or m.group(1))
-    known |= luagame.known()
-    lapi = lua.table_from({k: (True if v is True else lua.table_from({f: True for f in sorted(v)})) for k, v in api.items()})
+        known[m.group(2) or m.group(1)] = True
+    known.update(dict.fromkeys(luagame.known(), True))
+    lapi = lua.table_from({k: (True if v is True else lua.table_from(v)) for k, v in api.items()})
     g.PLAYER, g.REALM = player, realm
     g.MAP, g.PX, g.PY = 1454, 0.793, 0.310
     g.UIMAPS = client_maps(lua) if account else lua.table()
@@ -1025,7 +1027,7 @@ def reload(args, addons, who, account=None, chardir=None):
     g.WATCHDOG, g.HEAPLIMIT = WATCHDOG, HEAP_LIMIT_MB * 1024
     g.FAULTS = page_faults()
     g.HUNG, g.FIRSTERR, g.GREW, g.WORK, g.BGMS = (lua.table() for _ in range(5))
-    lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from({k: True for k in sorted(known)}),
+    lua.execute("return function(...) " + STAND_IN + " end")(lapi, lua.table_from(known),
                                                             lua.table_from(blizzard_globals()))
     install_driver(lua)
     lua.execute(luagame.ENCODING)

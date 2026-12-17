@@ -617,23 +617,24 @@ def _source_commit():
 
 
 def _kept(name, make):
-    """make()'s names, kept in target/luagame under what they were read from: Blizzard's UI source's
+    """make()'s names in sorted order (a dict of them: asked by membership, walked in one order in
+    every process), kept in target/luagame under what they were read from: Blizzard's UI source's
     commit, the signatures and this file (reading Blizzard's source cost each test's process a second,
     thirty processes a run). A source that is no clone is read every time."""
     import hashlib
     commit = _source_commit()
     if not commit:
-        return make()
+        return dict.fromkeys(sorted(make()))
     sig = hashlib.sha1(Path(__file__).read_bytes() + commit.encode())
     sig.update(Path(ROOT, "docs", "api-1.60.1-signatures.txt").read_bytes())
     path = os.path.join(ROOT, "target", "luagame", "%s-%s.txt" % (name, sig.hexdigest()))
     import guard
     with guard.produce(path) as stage:
         if stage is None:
-            return set(Path(path).read_text(encoding="utf-8").split())
-        names = make()
-        stage.write("\n".join(sorted(names)).encode())
-        return names
+            return dict.fromkeys(Path(path).read_text(encoding="utf-8").split())
+        names = sorted(make())
+        stage.write("\n".join(names).encode())
+        return dict.fromkeys(names)
 
 
 def widget():

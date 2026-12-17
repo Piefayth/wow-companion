@@ -66,9 +66,8 @@ const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
-/// The measured Lupa VM's native half (work_clock.rs), built once for every Python check.
-const WORK_CLOCK: &str = "cargo build --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet --example work_clock";
-const WORK_CLOCK_DLL: &str = "crates/wc-dev/target/release/examples/work_clock.dll";
+/// The measured Lupa VM's library, built once for every Python check.
+const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
 const PYTHON: &str = "python";
 const PREPARE: &[(&str, &str)] = &[

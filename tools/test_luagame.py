@@ -76,6 +76,44 @@ def anywhere():
     assert len(answers) == 1, answers
 
 
+def committed_mb():
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", w.DWORD), ("faults", w.DWORD)] + [(n, ctypes.c_size_t) for n in (
+            "peak_set", "set", "peak_paged", "paged", "peak_nonpaged", "nonpaged", "committed", "peak_committed")]
+    k32, psapi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
+    k32.GetCurrentProcess.restype = w.HANDLE
+    psapi.GetProcessMemoryInfo.argtypes = [w.HANDLE, ctypes.c_void_p, w.DWORD]
+    c = Counters()
+    c.cb = ctypes.sizeof(c)
+    assert psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb)
+    return c.committed / 1e6
+
+
+def failed_builds():
+    """A VM whose construction fails, before its state exists or after, leaves no heap behind."""
+    import types
+    from lupa import lua51
+
+    class Fails(lua51.LuaRuntime):
+        def __init__(self, *args, **kw):
+            self.execute("t = {} for i = 1, 20000 do t[i] = {i} end")
+            raise RuntimeError("made, then failed")
+    fails = types.SimpleNamespace(LuaRuntime=Fails, __file__=lua51.__file__)
+    for lupa, kw in ((lua51, {"encoding": "no-such-codec"}), (fails, {})):
+        before = committed_mb()
+        for _ in range(60):
+            try:
+                work_budget.runtime(lupa, **kw)
+            except (LookupError, RuntimeError):
+                pass
+        grown = committed_mb() - before
+        assert grown < 20, f"60 failed builds kept {grown:.0f} MB"
+    assert placed(3) == placed(3)
+
+
 def working_files():
     work_budget.CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp:
@@ -167,6 +205,7 @@ def base_cache():
 def main():
     exact_clock()
     anywhere()
+    failed_builds()
     from lupa import lua51
     runtime = set(work_budget.lupa_inputs())
     assert {Path(lua51.__file__), Path(tempfile.__file__)} <= runtime

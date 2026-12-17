@@ -17,13 +17,19 @@
 //! in the arena; `offset` gives that offset to name a reference (work_budget.runtime's tostring).
 //! The arena exists before the VM: `wc_heap_begin` routes Lupa's CRT realloc/free on this
 //! thread into a new arena while `lua51.LuaRuntime()` builds the state, and `adopt` then makes
-//! the arena the state's own allocator.
+//! the arena the state's own allocator. Only that state allocates in the window: other threads
+//! keep the CRT (the window is per thread), and work_budget.runtime turns Python's cyclic
+//! collector off for it, so no finalizer runs another state's Lua; construction runs only the
+//! new state's Lua.
 use mlua::ffi::*;
 use std::{
     cell::Cell,
     ffi::{CStr, c_char, c_int, c_void},
     ptr::null_mut,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 struct Clock {
@@ -230,16 +236,13 @@ impl Arena {
                 return self.alloc(n);
             }
             let old = *p.cast::<u8>().sub(HEADER).cast::<usize>();
-            if class(n) == old {
+            // Lua 5.1 assumes a block that does not grow never fails to move: it keeps its class.
+            if n <= class_size(old) {
                 return p;
             }
             let q = self.alloc(n);
             if !q.is_null() {
-                std::ptr::copy_nonoverlapping(
-                    p.cast::<u8>(),
-                    q.cast::<u8>(),
-                    class_size(old).min(n),
-                );
+                std::ptr::copy_nonoverlapping(p.cast::<u8>(), q.cast::<u8>(), class_size(old));
                 self.release(p);
             }
             q
@@ -259,11 +262,43 @@ unsafe extern "C" fn arena_alloc(
     unsafe {
         let q = (*arena).realloc(p, n);
         if (*arena).live == 0 {
-            VirtualFree((*arena).reservation, 0, MEM_RELEASE);
-            drop(Box::from_raw(arena));
+            release_arena(arena);
         }
         q
     }
+}
+
+/// SAFETY: arena is a leaked Box no VM or hook will use again.
+unsafe fn release_arena(arena: *mut Arena) {
+    unsafe {
+        VirtualFree((*arena).reservation, 0, MEM_RELEASE);
+        drop(Box::from_raw(arena));
+    }
+}
+
+/// Arenas whose VM was never adopted but still holds blocks (a construction that failed and left
+/// its state alive): their blocks come back through the CRT hooks, and each goes with its last.
+static ABANDONED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+static ANY_ABANDONED: AtomicBool = AtomicBool::new(false);
+
+/// p's abandoned arena, if any, and the result of running op on it.
+fn in_abandoned<R>(p: *mut c_void, op: impl FnOnce(&mut Arena) -> R) -> Option<R> {
+    if p.is_null() || !ANY_ABANDONED.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut list = ABANDONED.lock().unwrap();
+    let at = list
+        .iter()
+        .position(|&a| unsafe { (*(a as *mut Arena)).owns(p) })?;
+    let arena = list[at] as *mut Arena;
+    // SAFETY: the list owns these leaked Boxes; the lock serializes their use.
+    let result = op(unsafe { &mut *arena });
+    if unsafe { (*arena).live } == 0 {
+        list.swap_remove(at);
+        ANY_ABANDONED.store(!list.is_empty(), Ordering::Release);
+        unsafe { release_arena(arena) };
+    }
+    Some(result)
 }
 
 type Realloc = unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void;
@@ -288,6 +323,9 @@ unsafe extern "C" fn hook_realloc(p: *mut c_void, n: usize) -> *mut c_void {
         if !arena.is_null() && (p.is_null() || (*arena).owns(p)) {
             return (*arena).realloc(p, n);
         }
+        if let Some(q) = in_abandoned(p, |a| a.realloc(p, n)) {
+            return q;
+        }
         (crt().0)(p, n)
     }
 }
@@ -298,7 +336,9 @@ unsafe extern "C" fn hook_free(p: *mut c_void) {
         if !arena.is_null() && !p.is_null() && (*arena).owns(p) {
             return (*arena).release(p);
         }
-        (crt().1)(p)
+        if in_abandoned(p, |a| a.release(p)).is_none() {
+            (crt().1)(p)
+        }
     }
 }
 
@@ -410,10 +450,11 @@ pub unsafe extern "C-unwind" fn offset(l: *mut lua_State) -> c_int {
 /// package.loadlib entry, called once by the VM made after wc_heap_begin.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn adopt(l: *mut lua_State) -> c_int {
-    let arena = BUILDING.replace(null_mut());
+    let arena = BUILDING.get();
     unsafe {
         let built = !arena.is_null() && (*arena).owns(l.cast());
         if built {
+            BUILDING.set(null_mut());
             lua_setallocf(l, arena_alloc, arena.cast());
         }
         lua_pushboolean(l, built as c_int);
@@ -421,8 +462,21 @@ pub unsafe extern "C-unwind" fn adopt(l: *mut lua_State) -> c_int {
     1
 }
 
-/// After a VM is made, adopted or not: this thread's allocations go to the CRT again.
+/// After a VM is made, adopted or not: this thread's allocations go to the CRT again. An arena
+/// whose VM was not adopted goes now when empty, else with its last block.
 #[unsafe(no_mangle)]
 pub extern "C" fn wc_heap_end() {
-    BUILDING.set(null_mut());
+    let arena = BUILDING.replace(null_mut());
+    if arena.is_null() {
+        return;
+    }
+    // SAFETY: no VM was adopted onto it; only the CRT hooks reach its blocks from here on.
+    unsafe {
+        if (*arena).live == 0 {
+            release_arena(arena);
+        } else {
+            ABANDONED.lock().unwrap().push(arena as usize);
+            ANY_ABANDONED.store(true, Ordering::Release);
+        }
+    }
 }
