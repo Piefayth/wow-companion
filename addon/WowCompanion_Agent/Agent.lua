@@ -460,7 +460,9 @@ bus:On("TALK_UP", function()
 	talking.slot, talking.on, talking.latch = nil, nil, nil
 	renderPending()
 end)
-bus:On("STREAM_VIEW", function(view) WC.Jobs.Preview(view) end)
+bus:On("STREAM_PAUSED", function() WC.Jobs.Preview(nil) end)
+handlers.activity = WC.Jobs.Preview
+handlers.draft = WC.Jobs.Preview
 bus:On("JOB_MESSAGE", function(inbox)
 	if inbox.kind ~= "log" then WC.Jobs.Apply(inbox) end
 end)

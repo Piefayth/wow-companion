@@ -165,12 +165,12 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Settings/`: settings page and standalone row key-binding host (`SettingsPage.lua`)
 - `addon/WowCompanion_ToolPage/`: shared list/input/money tool-page toolkit for Counter and Errands (`ToolPage.lua`)
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
-- `addon/WowCompanion_Link/Stream.lua` watches the stream once live Mail arms it and publishes or clears previews on `STREAM_VIEW`. `addon/WowCompanion_Link/StreamDecode.lua` and `addon/WowCompanion_Link/Inflate.lua` validate snapshots.
+- `addon/WowCompanion_Link/Stream.lua` watches the stream once live Mail arms it. `addon/WowCompanion_Link/StreamDecode.lua` and `addon/WowCompanion_Link/Inflate.lua` assemble complete catalog values for Link dispatch. A missing base requests a full snapshot on the strip.
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
 - `addon/WowCompanion_Items/`: item names, quality, required levels and icon file IDs, packed by `wow-companion items pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
 - `addon/WowCompanion_Window/`: the neutral Companion window shell: bronze frame, dynamic tab strip, Settings and Status, controller keys (`WindowKeys.lua`), focus art (`FocusArt.lua`), and the slide-out drawer (`Drawer.lua`) (`Window.lua`)
 - `addon/WowCompanion_Panels/`: the Agent Chat side panel (`Panel.lua`) and view-model builder (`PanelBuild.lua`): rich pages, maps, charts, live values, views, and panel history persisted in `WowCompanionPanelsDB.panels` (`Panel.lua`)
-- `addon/WowCompanion_Agent/` owns the Chat tab (`ChatTab.lua`), conversations, action steps, agent code, modules and export. JobsModel accepts STREAM_VIEW for the running leader and attempt. Chat paints disposable strings. Only Mail commits history, actions and receipts.
+- `addon/WowCompanion_Agent/` owns the Chat tab (`ChatTab.lua`), conversations, action steps, agent code, modules and export. JobsModel accepts activity and draft previews for the running leader and attempt. Only Mail commits history, actions and receipts.
 - `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, the mailbox (`Mail.lua`: read, taken, returned, deleted), our live reads of the house (`Market.lua`). Agent Lua can enqueue looks with `WC.Market.Search`, and the strip with `strip --look`. Market's queue sends on its own turn, one query at a time when the throttle is ready.
 - `addon/WowCompanion_Bags/`: a verdict per bag item, bag swap, and make room (`BagsEvaluate.lua`)
 - `addon/WowCompanion_Counter/`: the Counter tab, every service's place, auction posting/buying, mailbox UI, standing in for Blizzard's auction house and mailbox (`AuctionCounter.lua`)
@@ -451,10 +451,9 @@ for the warm call profile or `--saves` to measure a copy of this PC's saves.
   <AddOns> mic=<name> …` overrides them) starts the companion. It runs from a copy (with its
   DLLs) under `%LOCALAPPDATA%\wow-companion\bin`, so the workspace can build while it runs.
   **Conversation tabs** use stable keys. The `conversations` setting orders tabs and
-  keeps archived keys with a leading minus. In FSB2 the destination byte assigns
-  0 through 5 to main, l1, l2, r1, r2 and quick, then 6 through 254 to c1 through c249.
-  Dictation reserves 255 and never streams. A frame holds at most 18 records and
-  each publication uses at most six frames. Reordering and closing never reassign IDs.
+  keeps archived keys with a leading minus. Dictation never streams. Each stream value
+  names its conversation by key. The writer fills up to six frames per publication and
+  can finish a value across publications.
   Plain Talk targets Main. Tap a shoulder again to browse, then either shoulder to step.
   Each slot's Model menu and Settings row edit `agent_cli_<key>`, `agent_model_<key>`
   and `agent_effort_<key>` in settings.toml for the next request. Each engine resumes
@@ -585,8 +584,7 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   end on its request thread before the reply is queued, so the reply's write carries the turn's
   last panel) carries each revision to both carriers unchanged, with its page, its page's job and its writer: held in the inbox under `panel.<slot>` at the file's revision (like every held value,
   read at every slot and load, riding the next write or load with no bell of its own, so a
-  revision costs no slot and a reload restores the newest) and streamed (FSB2 `kind = 2`,
-  the one live carrier) once inbox.json keeps the hold, so the game never holds a revision
+  revision costs no slot and a reload restores the newest) and streamed over FSB2 once inbox.json keeps the hold, so the game never holds a revision
   inbox.json lacks. A starting carrier begins past what the inbox holds or the game saved,
   waiting while either cannot be read, and numbers a file that is unnumbered, below that, or at
   it with another value past it.

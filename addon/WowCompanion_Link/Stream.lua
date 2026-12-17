@@ -1,5 +1,4 @@
 -- Only live Mail can arm a watch. Saved state can only rule paths out.
--- STREAM_VIEW(nil) retires live job previews when the stream pauses.
 local K = WC.Kept("Link/Stream")
 local S = WC.Kept("Link/StreamAPI")
 WC.Stream = S
@@ -23,7 +22,7 @@ function S.Stop(reason)
 	local armed = K.watch
 	cancel()
 	K.watch, K.reason = nil, reason
-	if armed then WC.Send("STREAM_VIEW", nil) end
+	if armed then WC.Send("STREAM_PAUSED") end
 end
 
 -- On replacement, invalidate the old timer by identity. An admitted batch
@@ -70,7 +69,7 @@ local function join(j, write)
 	end
 	local k, q = j.next_slot, j.next_seq
 	local slots, batches = k-(K.first or 1), q-(K.seq or 1)
-	if batches < 0 or slots < batches or slots > 6*batches then
+	if batches < 0 or slots < batches or batches == 0 and slots > 0 then
 		S.Stop("cursor")
 		return false
 	end
@@ -95,7 +94,7 @@ local function join(j, write)
 	if not cancel() then S.Stop("sound") return false end
 	local resume = K.first ~= nil or k > 1
 	K.first, K.seq, K.reason = k, q, nil
-	K.watch = { slot = k, seq = q, generation = K.gen, capacity = j.capacity, seen = {}, streak = 0 }
+	K.watch = { slot = k, seq = q, generation = K.gen, capacity = j.capacity, streak = 0 }
 	if resume then S.Resync() end
 	return true
 end
@@ -161,19 +160,15 @@ local function tick(busy, deadline)
 		end
 		w.scale = scale
 	end
-	if w.views then
-		while w.views[w.index] do
+	if w.deliveries then
+		while w.deliveries[w.index] ~= nil do
 			if debugprofilestop() >= deadline then return end
-			local view = w.views[w.index]
+			local send = w.deliveries[w.index]
 			w.index = w.index + 1
-			if view.gap then
-				S.Resync()
-			else
-				WC.Send("STREAM_VIEW", view)
-			end
+			if send then send() else S.Resync() end
 			if K.watch ~= w then return end
 		end
-		w.views = nil
+		w.deliveries = nil
 		if w.slot < w.last then
 			w.slot = w.slot+1
 		elseif w.last == w.capacity then
@@ -181,7 +176,7 @@ local function tick(busy, deadline)
 		else
 			w.slot, w.seq = w.last+1, w.seq+1
 			K.first, K.seq = w.slot, w.seq
-			w.streak, w.last, w.seen, w.requested = 0, nil, {}, nil
+			w.streak, w.last, w.requested = 0, nil, nil
 		end
 		return
 	end
@@ -200,16 +195,16 @@ local function tick(busy, deadline)
 		w.task = WC.StreamDecode.Start(w, K.meter, K.font)
 		return
 	end
-	local status, views = WC.StreamDecode.Step(w.task, deadline)
+	local status, deliveries = WC.StreamDecode.Step(w.task, deadline)
 	if w.last and w.last > K.spent then exclude(w.last) end
 	if status == "pending" then return end
-	if status == "reject" then return S.Stop(views) end
+	if status == "reject" then return S.Stop(deliveries) end
 	w.task = nil
 	if w.calibration then
 		K.scale, w.calibration = scale, nil
 		return
 	end
-	w.views, w.index = views, 1
+	w.deliveries, w.index = deliveries, 1
 end
 
 function S.Tick(elapsed, mailBusy, deadline)
@@ -230,7 +225,7 @@ local function rearm()
 	if K.first > K.capacity or K.first <= K.spent then return end
 	if not cancel() then return S.Stop("sound") end
 	K.reason = nil
-	K.watch = { slot = K.first, seq = K.seq, generation = K.gen, capacity = K.capacity, seen = {}, streak = 0 }
+	K.watch = { slot = K.first, seq = K.seq, generation = K.gen, capacity = K.capacity, streak = 0 }
 	S.Resync()
 end
 

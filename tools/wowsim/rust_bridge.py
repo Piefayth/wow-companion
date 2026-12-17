@@ -227,9 +227,10 @@ class RustFullStackSim:
             "preview": preview,
         }, pump=pump)
 
-    def snapshot_stream(self, pump: bool = True) -> List[Dict[str, Any]]:
-        """Trigger real Rust `Queue::snapshot()` resync -> `.ttf` -> Lua."""
-        return self._stream_op({"op": "snapshot"}, pump=pump)
+    def read_strips(self) -> List[Dict[str, Any]]:
+        """Feed the drawn payloads back to the companion's command handler."""
+        return [batch for text in self.bridge.pop_strips()
+                for batch in self._stream_op({"op": "strip", "text": text})]
 
     def close(self) -> None:
         if self._pump is not None:

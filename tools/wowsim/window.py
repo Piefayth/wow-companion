@@ -578,7 +578,7 @@ function PANEL(body, slot)
     return WC.Link.Run(revision(slot or "", body, true))
 end
 function PANEL_STREAM(slot, body)
-    WC.Send("STREAM_VIEW", revision(slot, body, false))
+    return WC.Link.Run(revision(slot, body, false))
 end
 -- a new turn: its first write starts a page
 function PANEL_NEW(slot)
@@ -1218,7 +1218,10 @@ WC.Link.Slash = function() end
 WC.Link.HELD = "held"
 WC.Link.Current = function() return "" end
 WC.Link.SetUnread = function() end
-WC.Link.Handle = function(kind, fn) if kind == "log" then LOG = fn end end
+local handlers = {}
+WC.Link.Handle = function(kind, fn) handlers[kind] = fn end
+function LOG(msg) return handlers.log(msg) end
+function STREAM(msg) if handlers[msg.kind] then handlers[msg.kind](msg) end end
 WC.PanelShown = function() return true end
 WC.Board = { toastBoard = function() end, SetPoster = function() end }
 WC.Clip = function(s) return s end

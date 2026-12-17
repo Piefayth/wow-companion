@@ -37,7 +37,6 @@ local function getModel()
 		audit = audit,
 		store = WC.AgentStore.Table("jobModel"),
 		lines = WC.AgentStore.Table("lines"),
-		resync = function() WC.Stream.Resync() end,
 		changed = function(turn) WC.Send("JOBS_CHANGED", turn) end,
 	})
 	return model
@@ -169,20 +168,20 @@ function WC.Jobs.PaintPreview(slot)
 	local age = WC.Jobs.Age(live.since)
 	local parts = { live.header, age .. "s", v.phase == 2 and v.caption == "Activity" and "Activity" or phases[v.phase] }
 	local detail = v.detail ~= "" and v.detail or v.caption
-	if v.active_helpers > 0 and v.phase < 6 then
-		local count = v.active_helpers .. (v.active_helpers == 1 and " helper" or " helpers")
+	if v.helpers > 0 and v.phase < 6 then
+		local count = v.helpers .. (v.helpers == 1 and " helper" or " helpers")
 		if v.phase == 3 then
 			parts[3] = count .. " working"
 			local step = v.steps[1]
 			if step and step.tool == 6 and step.status == 1 then
-				detail = step.label .. (step.child and (" · " .. step.child) or "")
+				detail = step.label .. (step.helper.child ~= "" and (" · " .. step.helper.child) or "")
 			end
 		else
 			parts[4] = count
 		end
 	end
-	if v.active_tools > v.active_helpers and v.phase < 6 then parts[#parts + 1] = v.active_tools .. " active" end
-	if v.total_steps > 0 then parts[#parts + 1] = v.total_steps .. (v.total_steps == 1 and " step" or " steps") end
+	if v.active > v.helpers and v.phase < 6 then parts[#parts + 1] = v.active .. " active" end
+	if v.total > 0 then parts[#parts + 1] = v.total .. (v.total == 1 and " step" or " steps") end
 	t:SetLive(live, detail, table.concat(parts, "  ·  "), body, reply and reply.omitted, v, details)
 end
 

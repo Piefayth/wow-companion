@@ -1402,13 +1402,13 @@ def generate_storyboard(
         # Agent Chat transcript capture (panel closed)
         take("agent:chat", "transcript", notes="Real WowCompanionAgentDB.log turns")
 
-        # Agent live Panel v2 capture (streamed over real FSB2 kind=2!)
+        # Agent live Panel v2 capture (streamed over real FSB2!)
         if want("agent:panel", "live_v2"):
             _open_screen(sim, "agent:chat")
             sim.link.connect(pump=True)
             sim.link.stream_panel(slot="", spec=_panel_v2_spec())
             sim.tick(0.05, frames=12)
-            take("agent:panel", "live_v2", notes="FSB2 kind=2 live Panel v2 (summary/facts/plan/table)")
+            take("agent:panel", "live_v2", notes="FSB2 live Panel v2 (summary/facts/plan/table)")
 
     # Assemble entries in canonical logical order
     ordered_pairs: List[Tuple[CaptureEntry, Image.Image]] = [

@@ -2176,9 +2176,6 @@ K.events:SetScript("OnUpdate", function(_, dt)
 end)
 
 local mod = WC.Module("AgentPanel")
-mod:On("STREAM_VIEW", function(view)
-	if view and view.kind == "panel" then apply(view) end
-end)
 -- a page's job ending (or starting) with no revision of its own: its live state redrawn
 mod:On("JOBS_CHANGED", function()
 	if K.drawnLive ~= nil and K.drawnLive ~= P.IsLive() then present(currentSlot(), true) end

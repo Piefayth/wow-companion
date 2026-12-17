@@ -152,7 +152,7 @@ WC.Send("COMBAT_CHANGED",false)
 local hist = WowCompanionPanelsDB.panels[""].history
 assert(not P.Frame():IsShown() and hist[#hist].spec.title=="Deferred")
 
--- Stream four revisions directly through STREAM_VIEW with no running job,
+-- Stream four revisions through the panel handler with no running job,
 -- including a burst inside a fade, then finalize in-place via Mail.
 local baseHist = P.HistoryCount()
 local function grow(n)
@@ -203,7 +203,7 @@ local final=grow(4)
 assert(label(1)==first and first:GetAlpha()==1 and label(4):GetAlpha()<1)
 assert(K.built.items[1].name=="Open")
 -- An older revision, from either carrier, is one already shown.
-WC.Send("STREAM_VIEW", {kind="panel",slot="",rev=PANEL_REV-1,page=PANEL_PAGE[""],job=0,writer=0})
+WC.Link.Run({kind="panel",slot="",rev=PANEL_REV-1,page=PANEL_PAGE[""],job=0,writer=0})
 assert(P.Frame():IsShown())
 PANEL(final)
 assert(P.HistoryCount()==baseHist+1 and not P.IsLive() and K.built.items[1].name=="Open")
@@ -379,12 +379,12 @@ PANEL_REV = PANEL_REV + 1
 WC.Link.Run({kind="panel",slot="",rev=PANEL_REV,page=takenPage,job=cancelled,writer=cancelled,body={title="Held after cancel",sections={counts[3]}}})
 assert(P.Title()=="Before cancel" and WowCompanionPanelsDB.panels[""].rev==PANEL_REV, "the cancelled turn's held revision shows")
 PANEL_REV = PANEL_REV + 1
-WC.Send("STREAM_VIEW", { kind = "panel", slot = "", rev = PANEL_REV, page = takenPage, job = cancelled, writer = 0, body = {title="Idle patch",sections={counts[2]}} })
+WC.Link.Run({ kind = "panel", slot = "", rev = PANEL_REV, page = takenPage, job = cancelled, writer = 0, body = {title="Idle patch",sections={counts[2]}} })
 assert(P.Title()=="Idle patch", "an idle patch to the cancelled job's page shows during the freeze")
 PANEL_STREAM("", {title="Late on its page",sections={counts[1]}})
 assert(P.Title()=="Idle patch", "the cancelled turn's late revision on its page stays unshown")
 PANEL_REV = PANEL_REV + 1
-WC.Send("STREAM_VIEW", { kind = "panel", slot = "", rev = PANEL_REV, page = PANEL_REV, job = 0, writer = 0, body = {title="Idle draft",sections={counts[3]}} })
+WC.Link.Run({ kind = "panel", slot = "", rev = PANEL_REV, page = PANEL_REV, job = 0, writer = 0, body = {title="Idle draft",sections={counts[3]}} })
 assert(P.Title()=="Idle draft", "an idle draft made during a freeze shows")
 PANEL_STREAM("", {title="Late from the cancelled turn",sections={counts[1]}})
 assert(P.Title()=="Idle draft", "the cancelled turn's late page stays unshown")

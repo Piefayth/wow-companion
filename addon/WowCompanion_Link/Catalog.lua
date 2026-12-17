@@ -41,9 +41,20 @@ function WC.WireCatalog(record, optional, list, either, one, str, number, boolea
 	-- turn/draft (Held Ride)
 	kinds.panel = {cap=5940, carriers={["Mail.state"]=true,["Stream"]=true}, check=record({kind=one("panel"),["slot"]=conversation,["rev"]=number(1,9007199254740991),["page"]=number(1,9007199254740991),["job"]=number(0,9007199254740991),["writer"]=number(0,9007199254740991),["body"]=optional(ref("page")),},nil,function(t) return t.page <= t.rev end)}
 	-- agent/progress (Preview)
-	kinds.activity = {cap=67344, carriers={["Stream"]=true}, check=record({kind=one("activity"),["slot"]=conversation,["lead"]=number(1,9007199254740991),["attempt"]=number(0,4294967295),["round"]=number(0,4294967295),["revision"]=number(0,4294967295),["phase"]=number(0,8),["tool"]=number(0,7),["event"]=number(0,3),["active"]=number(0,256),["helpers"]=number(0,256),["total"]=number(0,65535),["detail"]=str(160,true),["caption"]=str(112,true),["thought"]=str(140,true),["steps"]=list(record({["tool"]=number(1,7),["status"]=number(1,3),["secs"]=number(0,65535),["label"]=str(64,true),["helper"]=optional(record({["id"]=number(0,4294967295),["child"]=str(64,true),})),}),0,8),})}
+	kinds.activity = {cap=67344, carriers={["Stream"]=true}, check=record({kind=one("activity"),["slot"]=conversation,["lead"]=number(1,9007199254740991),["attempt"]=number(1,4294967295),["round"]=number(0,4294967295),["revision"]=number(1,4294967295),["phase"]=number(0,8),["tool"]=number(0,7),["event"]=number(0,3),["active"]=number(0,256),["helpers"]=number(0,256),["total"]=number(0,65535),["detail"]=str(160,true),["caption"]=str(112,true),["thought"]=str(140,true),["steps"]=list(record({["tool"]=number(1,7),["status"]=number(1,3),["secs"]=number(0,65535),["label"]=str(64,true),["helper"]=optional(record({["id"]=number(1,4294967295),["child"]=str(64,true),})),}),0,8),},nil,function(t)
+        if (t.tool == 0) ~= (t.event == 0) or t.active > t.total or #t.steps ~= math.min(8, t.total)
+            or t.event > 0 and (#t.detail == 0 or #t.detail > 64)
+            or t.event == 1 and t.active == 0 or t.event > 1 and t.active == t.total then return false end
+        local helpers = 0
+        for i, step in ipairs(t.steps) do
+            if #step.label == 0 or (step.status == 1) ~= (i <= t.active)
+                or (step.tool == 6) ~= (step.helper ~= nil) then return false end
+            if step.helper and step.status == 1 then helpers = helpers+1 end
+        end
+        return t.helpers >= helpers and t.helpers <= helpers + math.max(0, t.active-#t.steps)
+    end)}
 	-- agent/progress (Preview)
-	kinds.draft = {cap=81972, carriers={["Stream"]=true}, check=record({kind=one("draft"),["slot"]=conversation,["lead"]=number(1,9007199254740991),["attempt"]=number(0,4294967295),["round"]=number(0,4294967295),["revision"]=number(0,4294967295),["text"]=str(16384,false),["omitted"]=boolean,})}
+	kinds.draft = {cap=81972, carriers={["Stream"]=true}, check=record({kind=one("draft"),["slot"]=conversation,["lead"]=number(1,9007199254740991),["attempt"]=number(1,4294967295),["round"]=number(0,4294967295),["revision"]=number(1,4294967295),["text"]=str(16384,false),["omitted"]=boolean,})}
 	-- voice_events (Event)
 	kinds.dictation = {cap=65565, carriers={["Mail.write"]=true}, check=record({kind=one("dictation"),["text"]=str(65535,false),["job"]=number(1,9007199254740991),})}
 	-- caller (Event)
@@ -74,5 +85,5 @@ function WC.WireCatalog(record, optional, list, either, one, str, number, boolea
 	kinds.stream = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("stream"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),})}
 	-- game Lua (Once)
 	kinds.video = {cap=49041, carriers={["Strip1"]=true}, check=record({kind=one("video"),["key"]=str(65535,true),["attempt"]=number(0,4294967295),["text"]=str(65535,true),})}
-	return keys, kinds, slots, 33, 16, 1005, 3
+	return keys, kinds, 33, 16, 4
 end

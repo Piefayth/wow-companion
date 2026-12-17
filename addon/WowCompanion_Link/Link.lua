@@ -616,18 +616,15 @@ end
 -- separate receipt for its action, identified by conversation and line number.
 local actions = {}
 local HELD = "held already"
-local function dispatch(inbox, label, carrier)
-	if inbox.kind == "panel" and not WC.Wire.Check(inbox, carrier) then
-		report(label, "invalid panel")
-		return
-	end
+local function deliver(inbox, label, carrier)
 	local handler = inbox.kind == "dev_load" and devLoad or handlers[inbox.kind or ""]
 	if not handler then
 		report(label, "unknown kind: " .. tostring(inbox.kind))
 		return
 	end
 	current = inbox.slot
-	do
+	-- The receive log survives reloads. Previews belong only to this watch.
+	if carrier ~= "Stream" then
 		local list = {}
 		for _, e in ipairs(type(inbox.list) == "table" and inbox.list or {}) do
 			if type(e) == "table" then list[#list + 1] = ("%.0f=%s"):format(tonumber(e.job) or 0, tostring(e.state)) end
@@ -643,7 +640,7 @@ local function dispatch(inbox, label, carrier)
 		report(label, "error: " .. tostring(result))
 		return
 	end
-	if result ~= HELD and (inbox.job or inbox.list) then WC.Send("JOB_MESSAGE", inbox) end
+	if carrier ~= "Stream" and result ~= HELD and (inbox.job or inbox.list) then WC.Send("JOB_MESSAGE", inbox) end
 	-- A reply and the action it describes are one thought, so they ride in one
 	-- message: two sends would mean two bells and two seconds of waiting between
 	-- reading the answer and seeing what it did.
@@ -664,6 +661,20 @@ local function dispatch(inbox, label, carrier)
 		WC.Send("LINK_STEP", following, done, outcome)
 	end
 	current = nil
+end
+
+-- Stream validation can yield. Defer handlers until the whole frame passes.
+local function dispatch(inbox, carrier, label, check, size)
+	if carrier == "Stream" then
+		assert(WC.Wire.Check(inbox, carrier, check, size))
+		return function() deliver(inbox, label, carrier) end
+	end
+	if (inbox.kind == "panel" or inbox.kind == "activity" or inbox.kind == "draft")
+		and not WC.Wire.Check(inbox, carrier) then
+		report(label, "invalid " .. inbox.kind)
+		return
+	end
+	deliver(inbox, label, carrier)
 end
 
 -- The inbox, read through startup Mail and whole slot snapshots.
@@ -700,7 +711,7 @@ local function hold(state, label)
 			and (type(s.msg) == "table" or s.msg == false) and s.v > (held[s.key] or 0) then
 			held[s.key] = s.v
 			if s.msg then
-				dispatch(s.msg, label, "Mail.state")
+				dispatch(s.msg, "Mail.state", label)
 			elseif releases[s.key] then
 				safely("release " .. s.key, releases[s.key])
 			end
@@ -794,7 +805,7 @@ local function receive(bell)
 	for _, write in ipairs(type(inbox.writes) == "table" and inbox.writes or {}) do
 		if type(write) == "table" and type(write.n) == "number" and write.n > from and write.n <= last then
 			for _, message in ipairs(type(write.messages) == "table" and write.messages or {}) do
-				if type(message) == "table" then dispatch(message, "write " .. write.n) end
+				if type(message) == "table" then dispatch(message, "Mail.write", "write " .. write.n) end
 			end
 		end
 	end
@@ -930,7 +941,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		if accepts(mail) then
 			hold(mail.state, "state")
 			for _, line in ipairs(type(mail.lines) == "table" and mail.lines or {}) do
-				if type(line) == "table" then dispatch(line, "mailbox") end
+				if type(line) == "table" then dispatch(line, "Mail.lines", "mailbox") end
 			end
 			WC.Send("MAILBOX_JOBS", mail.jobs)
 		end
@@ -956,6 +967,7 @@ WC.Link = {
 	SetStrip = function(api) strip = api end,
 	StripSend = function(text, seconds) return strip and strip.Send(text, seconds) end,
 	StripReceipt = function(inbox) if strip then return strip.Receipt(inbox) end end,
+	Dispatch = dispatch,
 	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
 	HELD = HELD,
