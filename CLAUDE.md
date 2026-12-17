@@ -359,12 +359,15 @@ for isolation and package setup. Verification launches test interpreters directl
 its count and its readers): every field of Harvest's records, every field, part and form of the data
 addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
 with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows it, or "deliberate").
-**No input gets slower unseen**. `wc-dev verify` runs `tools/test_input_latency.py` on the
+**No input gets slower unseen** — every increase is shown; an increase merges only with the orchestrator's recorded reason.
+
+`wc-dev verify` runs `tools/test_input_latency.py` on the
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
 probe measure the working addon and the addon at the merge base with `probe-windows-findings`.
 On that branch, on `main` and at detached HEAD, the base is the first parent.
+All deterministic work suites using `tools/work_budget.py` share this comparison base and approval rule.
 `WC_WORK_BASE_COMMIT` selects an explicit comparison commit. During a pending merge
-the input gate always uses the current HEAD, the future first parent.
+all suites use the current HEAD, the future first parent.
 
 CI and release fetch two generations and set `WC_WORK_BASE_COMMIT=HEAD^1`. For a PR
 merge this is the target tip. A release tags a tested `main` commit and repeats its
@@ -385,18 +388,21 @@ new screen correct. The orchestrator reviews that test and every increased cost 
 merge time. The player has no approval step.
 
 1. Start the merge with `git merge --no-ff --no-commit <branch>`. Run
-   `python -I tools/guard.py tools/test_input_latency.py` to see both screens,
-   their costs and one `Input-Latency-Approve: <json>` line per changed scenario and phase.
-2. Paste the reviewed lines verbatim as the final block of the merge message,
-   separated from the body by a blank line. Each JSON array contains the scenario,
-   phase, base and head fingerprints, and every increased metric with its old and new values.
-3. Run `python -I tools/guard.py tools/test_input_latency.py --approvals <file>`
-   with that message. Once it passes, use the same file for `git commit -F <file>`.
+   `python -I tools/guard.py tools/test_input_latency.py` and the affected work suites.
+   Increases and settled screen changes print `Input-Latency-Approve: <json> reason=` for review.
+   Inputs group all increases by scenario and phase, with both screen fingerprints
+   even when they match. A changed screen needs review even with no increases.
+   Other suites print one line per increased metric with the suite name, `null` phase
+   and both Git addon tree IDs. Each metric carries its exact old and new values.
+2. Copy the approved lines into the final block of the merge message after a blank
+   line. Leave the JSON intact and write the reason after each `reason=`.
+3. Rerun each suite with `--approvals <file>` pointing to that message. Once they pass,
+   use the same file for `git commit -F <file>`.
 
 After commit the gate accepts only trailers on HEAD itself when HEAD is a merge
 and the compared base is its first parent. Candidate commits and earlier merges
-supply no approvals. A different screen pair or any change to the increases needs
-fresh review. Matching screens never use approvals.
+supply no approvals. A blank reason fails. A different identity or changed increase
+needs fresh review.
 
 For every settled pair, report increases in addon VM instructions, Lua standard library C basic blocks,
 API calls and Lua heap growth separately for the press (including release), the sum of
