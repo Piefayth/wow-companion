@@ -63,7 +63,7 @@ PAGE={title="draft"}
 line.andThen={kind="batch",steps={{kind="probe",title="done"}}}
 local label=WC.Conversations.Agent
 WC.Conversations.Agent=function() error("preparation") end
-dispatch(line,"write")
+dispatch(line,"Mail.write","write")
 assert(#errors==1 and errors[1]:find("preparation") and not db.log and not next(db.lines))
 assert(model:Running("") and PAGE.title=="draft" and not queued)
 WC.Conversations.Agent=label
@@ -72,9 +72,9 @@ t.Add=function()
     assert(#db.log==3 and db.lines[""]==1 and model:Ended(1) and db.jobModel.jobs[1].state=="answered")
     error("first paint")
 end
-dispatch(line,"write")
+dispatch(line,"Mail.write","write")
 t.Add=add
-dispatch(line,"retry")
+dispatch(line,"Mail.write","retry")
 assert(#errors==2 and errors[2]:find("first paint"))
 assert(#db.log==3 and db.log[1].text=="one" and db.log[2].text=="two" and db.log[3].text=="three")
 assert(queued and PAGE.title=="draft" and #attempts==0)
@@ -86,25 +86,25 @@ local replayed = {}
 for i = 2, #t.rows do replayed[#replayed + 1] = t.rows[i].fs:GetText() end
 assert(t.rows[1].header and table.concat(replayed, "\n") == line.text and not t.live and not t.batching)
 COMBAT=true
-dispatch({kind="log",slot="",n=2,text="before switch"},"write")
+dispatch({kind="log",slot="",n=2,text="before switch"},"Mail.write","write")
 WowCompanion_SetConversation("other")
 COMBAT=false
 AFTER()
 assert(#t.rows==0)
 for _,n in ipairs({2,1,2}) do
     local mail={kind="log",slot="other",n=n,text="message "..n}
-    dispatch(mail,"mailbox")
+    dispatch(mail,"Mail.lines","mailbox")
     if #db.log==5 then assert(db.lines.other==0 and db.lines.above.other[2]) end
     mail.andThen={kind="probe",fail=n==1}
-    dispatch(mail,"live")
-    dispatch(mail,"live retry")
+    dispatch(mail,"Mail.write","live")
+    dispatch(mail,"Mail.write","live retry")
 end
 assert(#db.log==6 and db.lines.other==2 and not db.lines.above.other)
 assert(#attempts==3 and attempts[2]=="other" and attempts[3]=="other" and #errors==3)
 assert(errors[3]:find("step failed"))
 for size=299,301 do
     local text=("x\n"):rep(size-1).."last"
-    dispatch({kind="log",slot="large",job=33,n=size-298,who="you",text=text},"large")
+    dispatch({kind="log",slot="large",job=33,n=size-298,who="you",text=text},"Mail.write","large")
     local count=0
     for _,e in ipairs(db.log) do
         if e.slot=="large" then
@@ -120,7 +120,7 @@ assert(t.rows[1].job==33 and #t.rows==301 and t.rows[301].fs:GetText():find("tru
 -- between turns. The retained prefix must agree on replay.
 WowCompanion_SetConversation("trim")
 local function lines(slot,n,size)
-    dispatch({kind="log",slot=slot,n=n,who="you",job=n,text=("a\n"):rep(size-1).."end"},"trim")
+    dispatch({kind="log",slot=slot,n=n,who="you",job=n,text=("a\n"):rep(size-1).."end"},"Mail.write","trim")
 end
 lines("trim",1,125)
 lines("other",3,1)

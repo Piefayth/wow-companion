@@ -479,12 +479,12 @@ pub(crate) fn authorized(msg: &Msg) -> bool {
 
 /// A command is decoded first. A request gets a positive read only after the
 /// ledger returns its job. On rejection the strip times out with the draft intact.
-fn command_receipt(text: &str, command: &mut impl FnMut(&str, &str) -> io::Result<Option<u64>>) -> Option<Msg> {
+pub(crate) fn command_receipt(text: &str, snapshot: impl FnOnce(), command: &mut impl FnMut(&str, &str) -> io::Result<Option<u64>>) -> Option<Msg> {
     let (nonce, body) = command_in(text)?;
     crate::audit::note("cmd", "", text);
     // A fresh font snapshot is its own receipt. Never spend Mail on it.
     if body == "stream" {
-        crate::stream::snapshot();
+        snapshot();
         return None;
     }
     Some(match command(nonce, &body.replace('\n', " ")) {
@@ -532,7 +532,7 @@ pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<Option<u64
                     }
                     channel::send(&crate::message::read(id));
                 } else if let Ok(text) = std::str::from_utf8(&payload)
-                    && let Some(receipt) = command_receipt(text, &mut command)
+                    && let Some(receipt) = command_receipt(text, crate::stream::snapshot, &mut command)
                 {
                     channel::send(&receipt);
                 }
@@ -682,15 +682,17 @@ mod tests {
         let bytes = decode(&drawn(b"WCCMD 17943 1 ask l2 hello", FULL_HEIGHT, [0; 3])).unwrap();
         let text = std::str::from_utf8(&bytes).unwrap();
         assert_eq!(command_in(text), Some(("17943", "ask l2 hello")));
-        let rejected = command_receipt(text, &mut |_, _| Err(io::Error::other("disk full"))).unwrap();
+        let rejected = command_receipt(text, || unreachable!(), &mut |_, _| Err(io::Error::other("disk full"))).unwrap();
         assert!(crate::message::read_of(&rejected).is_none());
         assert!(rejected.lua().contains("disk full"));
-        let accepted = command_receipt(text, &mut |_, _| Ok(Some(42))).unwrap();
+        let accepted = command_receipt(text, || unreachable!(), &mut |_, _| Ok(Some(42))).unwrap();
         assert_eq!(crate::message::read_of(&accepted), Some("17943"));
         assert!(accepted.has("accepted"));
         assert_eq!(accepted.int_of("job"), Some(42));
-        assert!(command_receipt("WCCMD 2 1 stream", &mut |_, _| unreachable!()).is_none());
-        let transport = command_receipt("WCCMD 1 1 set speech none", &mut |_, _| Ok(None)).unwrap();
+        let mut repaired = false;
+        assert!(command_receipt("WCCMD 2 1 stream", || repaired = true, &mut |_, _| unreachable!()).is_none());
+        assert!(repaired);
+        let transport = command_receipt("WCCMD 1 1 set speech none", || unreachable!(), &mut |_, _| Ok(None)).unwrap();
         assert!(!transport.has("accepted"));
     }
 

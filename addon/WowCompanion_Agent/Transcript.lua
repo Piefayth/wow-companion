@@ -202,7 +202,7 @@ local function iconText(kind, id)
 	return icon and ("|T%s:0|t"):format(icon) or ""
 end
 -- Arial Narrow (reply) and Friz Quadrata (activity) both lack these
--- marks. Substitute only for display; stream offsets use the source.
+-- marks. Substitute only for display.
 local substitutions = {
 	["❤"] = "[love]", ["😄"] = ":D", ["😀"] = ":D", ["🙂"] = ":)", ["😊"] = ":)",
 	["✓"] = "[ok]", ["✔"] = "[ok]", ["✅"] = "[ok]", ["✗"] = "[failed]", ["❌"] = "[failed]",
@@ -1257,7 +1257,7 @@ end
 -- or start a layout animation just to change a timestamp.
 local function helperTimes(live)
 	local v, f = live.view, live.drawer
-	if not f or not live.expanded or not v or v.phase >= 6 or v.active_helpers == 0 then return end
+	if not f or not live.expanded or not v or v.phase >= 6 or v.helpers == 0 then return end
 	local elapsed = math.floor((GetTime() * 1000 - v.received) / 1000)
 	if f.elapsed == elapsed then return end
 	f.elapsed = elapsed
@@ -1271,9 +1271,9 @@ end
 local function paintDetails(t, live)
 	local v, line = live.details, live.line
 	local current = live.view
-	local event = current and (current.phase == 3 and 1 or current.tool_event)
-	local parallel = event == 1 and current.active_tools > 1 and current.active_helpers == 0
-	local tag = parallel and ("(+" .. (current.active_tools - 1) .. ")  ")
+	local event = current and (current.phase == 3 and 1 or current.event)
+	local parallel = event == 1 and current.active > 1 and current.helpers == 0
+	local tag = parallel and ("(+" .. (current.active - 1) .. ")  ")
 	local headline = current and statusText(event, live.detail, tag, current.phase) or display(live.detail)
 	if not v then
 		line.fs:SetText(headline)
@@ -1285,7 +1285,7 @@ local function paintDetails(t, live)
 		live.toggle:SetPoint("TOPLEFT", line.fs, "TOPLEFT", 0, HIT_PAD)
 		setDetailsCombat(live.toggle, InCombatLockdown())
 	end
-	local total = v.total_steps
+	local total = v.total
 	local label = (live.expanded and "Hide" or "Details") .. (total > 0 and (" (" .. total .. ")") or "")
 	live.toggle.label:SetText(label)
 	live.toggle.arrow:SetRotation(live.expanded and -math.pi / 2 or 0)
@@ -1301,7 +1301,7 @@ local function paintDetails(t, live)
 			headline = thought ~= "" and statusText(0, thought) or "|cffcda86aRecent steps|r"
 		end
 		if total > shown then
-			headline = "|cff909cad+" .. (total - shown) .. (v.active_tools and v.active_tools > shown and " more" or " earlier") .. "|r    " .. headline
+			headline = "|cff909cad+" .. (total - shown) .. (v.active and v.active > shown and " more" or " earlier") .. "|r    " .. headline
 		end
 	end
 	line.fs:SetText(headline)
@@ -1336,11 +1336,11 @@ local function paintDetails(t, live)
 			local previous = continuing and fs:GetText()
 			local text = step.label
 			if step.tool == 6 then
-				local badge = step.id and ("#" .. step.id) or "Helper"
-				text = badge .. "  " .. text .. (step.child and (" · " .. step.child) or "")
+				local h = step.helper
+				text = "#" .. h.id .. "  " .. text .. (h.child ~= "" and (" · " .. h.child) or "")
 			end
 			fs:SetText((step.tool == 6 and "    " or "") .. statusText(stale and 0 or step.status, text))
-			local key = step.id or total - i
+			local key = step.helper and step.helper.id or total - i
 			if not continuing then
 				t.motion:Release(fs)
 				t.motion:Release(stamp)
@@ -1357,7 +1357,7 @@ local function paintDetails(t, live)
 	end
 	-- A pinned helper must stay put when a parent tool enters the drawer.
 	local displaced = continuing and added - (shown - f.shown) or 0
-	if not continuing or current and current.active_helpers > 0 then
+	if not continuing or current and current.helpers > 0 then
 		roll(t, nil)
 	elseif displaced > 0 and f:IsVisible() then
 		roll(t, f.track, displaced * pitch, (BUFFER - shown) * pitch)

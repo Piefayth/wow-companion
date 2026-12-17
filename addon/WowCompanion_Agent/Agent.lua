@@ -239,9 +239,7 @@ local function setConversation(slot)
 	replayLog()
 end
 
--- What the helper is allowed to ask for. A dispatch table rather than loadstring on
--- whatever arrives: the rule is configuration only, and this is where that rule lives.
-local handlers = {}
+local handle = WC.Link.Handle
 
 -- Steps may queue behind an earlier action. Leave a live panel in place
 -- until its replacement actually runs.
@@ -256,7 +254,7 @@ local function commitsPanel(step)
 	return false
 end
 
-function handlers.log(inbox)
+local function receiveLine(inbox)
 	local model = assert(WC.Jobs.Model())
 	local commit = model:Prepare(inbox)
 	if not commit then
@@ -274,10 +272,10 @@ function handlers.log(inbox)
 	commit(turn)
 	if inbox.submission then WC.Strip.Receipt(inbox) end
 end
-
+handle("log", receiveLine)
 
 local function remember(who, text)
-	handlers.log({ kind = "log", slot = replySlot() or store.ViewSlot(), who = who, text = text })
+	receiveLine({ kind = "log", slot = replySlot() or store.ViewSlot(), who = who, text = text })
 end
 
 local function windowOpen()
@@ -294,9 +292,9 @@ end
 
 -- What the agent is doing right now, on the work line: "reading StanceBar.lua".
 -- Not logged; the reply is what stays. Its job keeps it (JOB_MESSAGE).
-function handlers.progress()
+handle("progress", function()
 	return "progress"
-end
+end)
 
 -- Empty one conversation's saved and visible transcript lines (used by Start over / `fresh`).
 local function clearConversation(slot)
@@ -316,7 +314,7 @@ end
 -- none), a compaction starting (compacting, no size), or its size after an
 -- answer or a compaction (tokens of window; a missing window keeps the last
 -- one known)
-function handlers.context(inbox)
+handle("context", function(inbox)
 	local slot = inbox.slot or ""
 	local was = contextSet()[slot] or {}
 	if inbox.fresh then
@@ -332,7 +330,7 @@ function handlers.context(inbox)
 	end
 	paintConversations()
 	return "context"
-end
+end)
 
 local function usage(inbox)
 	K.quotas, K.quotaAt = {}, tonumber(inbox.at) or 0
@@ -342,15 +340,15 @@ local function usage(inbox)
 end
 
 -- The PC read a press (Send now): the window stops drawing it again.
-function handlers.ack(inbox)
+handle("ack", function(inbox)
 	if WC.Jobs and WC.Jobs.Model() then WC.Jobs.Model():Acked(inbox.verb, inbox.job) end
 	return "ack"
-end
+end)
 
 -- The PC's answer to a cancel: the states of the jobs it touched (JOB_MESSAGE).
-function handlers.stopped()
+handle("stopped", function()
 	return "stopped"
-end
+end)
 
 local function loadModules(...) return WC.Sandbox.loadModules(...) end
 
@@ -460,7 +458,9 @@ bus:On("TALK_UP", function()
 	talking.slot, talking.on, talking.latch = nil, nil, nil
 	renderPending()
 end)
-bus:On("STREAM_VIEW", function(view) WC.Jobs.Preview(view) end)
+bus:On("STREAM_PAUSED", WC.Jobs.Preview)
+handle("activity", WC.Jobs.Preview)
+handle("draft", WC.Jobs.Preview)
 bus:On("JOB_MESSAGE", function(inbox)
 	if inbox.kind ~= "log" then WC.Jobs.Apply(inbox) end
 end)
@@ -522,8 +522,7 @@ end
 bus:On("COMPANION_STATUS", follow)
 bus:On("COMPANION_ANSWER", follow)
 WC.Board.SetPoster(function(slot, text, opts) return WowCompanion_Recent(slot, text, opts) end)
-WC.Link.Handle("usage", usage, function() usage({}) end)
-for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
+handle("usage", usage, function() usage({}) end)
 WC.Conversations.Serve()
 
 -- /wc's agent commands (WowCompanion_Link owns /wc)

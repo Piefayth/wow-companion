@@ -1,189 +1,128 @@
-//! FSB2 envelope. Each record fits without compression.
-
+//! FSB2 carries contiguous pieces of a byte edit. Only a completed edit can be a base.
 use flate2::{Compression, write::ZlibEncoder};
 use std::io::{self, Write};
 
-// The destination byte is independent of the six-frame publication budget.
-// 0..=5 retain their original IDs, 6..=254 are c1..=c249, 255 is dictation.
-pub const CONVERSATIONS: usize = wow_companion_voice::Slot::COUNT;
 pub const CAPACITY: u16 = 8192;
-const PLAIN: usize = 1024;
-use crate::wire::{ACTIVE, CAPTION, DETAIL, LABEL, PANEL_CHUNK, PREVIEW, RECORD_COUNT, STEPS, THOUGHT, WIRE};
-const HEADER: usize = 22;
-pub const CHUNK: usize = WIRE - RECORD_COUNT - HEADER - 7;
 pub const FRAMES: usize = 6;
-const _: () = assert!(crate::wire::PANEL <= FRAMES * PANEL_CHUNK);
-const _: () = assert!(RECORD_COUNT + HEADER + 13 + DETAIL + CAPTION + THOUGHT + STEPS * (5 + LABEL) <= WIRE);
+const PLAIN: usize = 1024;
+const WIRE: usize = 1020;
+const HEADER: usize = 2 * size_of::<u32>() + 3 * size_of::<u16>();
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(u8)]
-pub enum Tool { Read = 1, Search, Web, Command, Edit, Helper, Other }
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(u8)]
-pub enum Status { Running = 1, Done, Failed }
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Helper {
-    pub id: u32,
-    pub child: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Step {
-    pub tool: Tool,
-    pub status: Status,
-    pub secs: u16,
-    pub label: String,
-    pub helper: Option<Helper>,
-}
-
-impl Step {
-    // The reducer has already normalized both labels.
-    fn wire_label(&self) -> std::borrow::Cow<'_, str> {
-        let Some(helper) = &self.helper else { return self.label.as_str().into() };
-        let prefix = format!("#{} ", helper.id);
-        let room = LABEL - prefix.len();
-        let role = self.label.replace('·', "-");
-        fn prefix_of(s: &str, bytes: usize) -> &str { &s[..s.floor_char_boundary(bytes.min(s.len()))] }
-        if helper.child.is_empty() {
-            return format!("{prefix}{}", prefix_of(&role, room)).into();
+// A range is literal, unchanged at the same position, or filled with one byte.
+// Compute the minimum byte cost for each prefix. Literal starts minimize
+// cost[start] - start. A copy or fill can start at the beginning of its run
+// because truncating an edit never increases its cost.
+fn edit(old: &[u8], new: &[u8]) -> Vec<u8> {
+    let mut prefixes = Vec::with_capacity(new.len() + 1);
+    prefixes.push((0, 0, 0));
+    let (mut literal, mut same, mut run) = (0, 0, 0);
+    for (i, &byte) in new.iter().enumerate() {
+        if prefixes[i].0 < prefixes[literal].0 + i - literal { literal = i }
+        if old.get(i) != Some(&byte) { same = i + 1 }
+        if i > 0 && new[i-1] != byte { run = i }
+        let mut best = (prefixes[literal].0 + 3 + i + 1 - literal, literal, 0);
+        if same <= i { best = best.min((prefixes[same].0 + 3, same, 1)) }
+        prefixes.push(best.min((prefixes[run].0 + 4, run, 2)));
+    }
+    let mut end = new.len();
+    let mut out = vec![0; prefixes[end].0];
+    while end > 0 {
+        let (_, start, op) = prefixes[end];
+        let at = prefixes[start].0;
+        out[at] = op;
+        out[at+1..at+3].copy_from_slice(&u16::try_from(end - start).unwrap().to_be_bytes());
+        match op {
+            0 => out[at+3..prefixes[end].0].copy_from_slice(&new[start..end]),
+            2 => out[at+3] = new[start],
+            _ => {}
         }
-        let role = prefix_of(&role, room / 2);
-        let child = prefix_of(&helper.child, room - role.len() - " · ".len());
-        format!("{prefix}{role} · {child}").into()
+        end = start;
     }
+    out
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct View {
-    pub conv: u8,
-    pub phase: u8,
-    pub tool: u8,
-    pub tool_event: u8,
-    pub omitted: bool,
-    pub active_tools: u16,
-    pub active_helpers: u16,
-    pub total_steps: u16,
-    pub steps: Vec<Step>,
-    pub thought: String,
-    pub lead_job: u64,
-    pub attempt: u32,
-    pub round: u32,
-    pub revision: u32,
-    pub detail: String,
-    pub preview: String,
-    pub caption: String,
-}
-
-impl View {
-    pub fn valid(&self) -> bool {
-        let line = |s: &str, max| s.len() <= max && !s.chars().any(char::is_control);
-        let running = (self.active_tools as usize).min(STEPS);
-        let helpers = self.steps.iter().take(running).filter(|s| s.tool == Tool::Helper).count() as u16;
-        let event = match self.tool_event {
-            0 => self.tool == 0,
-            1 => self.tool != 0 && self.active_tools > 0,
-            2 | 3 => self.tool != 0 && self.total_steps > self.active_tools,
-            _ => false,
-        };
-        (self.conv as usize) < CONVERSATIONS && self.phase <= 8 && self.tool <= 7
-            && event && (self.tool == 0 || (1..=LABEL).contains(&self.detail.len()))
-            && self.active_tools <= ACTIVE.min(self.total_steps)
-            && (helpers..=helpers + self.active_tools - running as u16).contains(&self.active_helpers)
-            && self.steps.len() == (self.total_steps as usize).min(STEPS)
-            && self.steps.iter().enumerate().all(|(i, s)| (s.status == Status::Running) == (i < running)
-                && !s.label.is_empty() && line(&s.label, LABEL)
-                && (s.tool == Tool::Helper) == s.helper.is_some()
-                && s.helper.as_ref().is_none_or(|h| h.id > 0 && line(&h.child, LABEL)))
-            && (1..1 << 53).contains(&self.lead_job) && self.attempt > 0 && self.revision > 0
-            && line(&self.detail, DETAIL) && line(&self.caption, CAPTION) && line(&self.thought, THOUGHT)
-            && self.preview.len() <= PREVIEW
-    }
-
-    fn header(&self, kind: u8, round: u32, revision: u32) -> Vec<u8> {
-        let mut dst = vec![kind, self.conv];
-        dst.extend(self.lead_job.to_be_bytes());
-        for n in [self.attempt, round, revision] {
-            dst.extend(n.to_be_bytes());
-        }
-        dst
-    }
-
-    pub fn same_activity(&self, other: &Self) -> bool {
-        self.phase == other.phase && self.tool == other.tool && self.tool_event == other.tool_event
-            && self.active_tools == other.active_tools && self.active_helpers == other.active_helpers
-            && self.total_steps == other.total_steps && self.steps == other.steps && self.thought == other.thought
-            && self.detail == other.detail && self.caption == other.caption
-    }
-
-    pub fn activity(&self) -> Vec<u8> {
-        let mut dst = self.header(0, self.round, self.revision);
-        dst.extend([self.phase, self.tool, self.tool_event]);
-        dst.extend(self.active_tools.to_be_bytes());
-        dst.extend(self.active_helpers.to_be_bytes());
-        dst.extend(self.total_steps.to_be_bytes());
-        dst.extend([self.detail.len() as u8, self.caption.len() as u8, self.thought.len() as u8, self.steps.len() as u8]);
-        dst.extend(self.detail.as_bytes());
-        dst.extend(self.caption.as_bytes());
-        dst.extend(self.thought.as_bytes());
-        for step in &self.steps {
-            dst.extend([step.tool as u8, step.status as u8]);
-            dst.extend(step.secs.to_be_bytes());
-            let label = step.wire_label();
-            dst.push(label.len() as u8);
-            dst.extend(label.as_bytes());
-        }
-        dst
-    }
-
-    // Offset zero replaces the draft, including a zero-length reset.
-    pub fn chat(&self, offset: usize) -> (Vec<u8>, usize) {
-        let offset = if offset >= self.preview.len() { 0 } else { offset };
-        let end = self.preview.floor_char_boundary((offset + CHUNK).min(self.preview.len()));
-        let mut dst = self.header(1, self.round, self.revision);
-        dst.push(self.omitted as u8);
-        for n in [offset, self.preview.len(), end - offset] {
-            dst.extend((n as u16).to_be_bytes());
-        }
-        dst.extend(&self.preview.as_bytes()[offset..end]);
-        (dst, end)
-    }
-}
-
-/// The destination and revision identify chunks across publications. Only the
-/// complete value says what to show, including a close.
-pub(crate) fn panel_record(conv: u8, panel: &super::Panel, index: usize) -> Vec<u8> {
-    let bytes = &panel.bytes;
-    let data = &bytes[index * PANEL_CHUNK..((index + 1) * PANEL_CHUNK).min(bytes.len())];
-    let mut dst = crate::wire::panel_header(2, conv, panel.rev, index as u8,
-        bytes.len().div_ceil(PANEL_CHUNK) as u8, data.len() as u16);
-    dst.extend(data);
-    dst
+struct Parts {
+    id: u32,
+    base: u32,
+    bytes: Vec<u8>,
+    at: usize,
 }
 
 #[derive(Default)]
-pub struct Batch(Vec<Vec<u8>>);
+pub(super) struct Lane {
+    last: (u32, Vec<u8>),
+    pending: Option<Vec<u8>>,
+    sending: Option<Parts>,
+}
 
-impl Batch {
-    pub fn push(&mut self, record: &[u8], slots: usize) -> bool {
-        if self.0.last().is_none_or(|b| b[0] == 0x80 + 18 || b.len() + record.len() > WIRE) {
-            if self.0.len() == slots { return false }
-            self.0.push(vec![0x80]);
-        }
-        let body = self.0.last_mut().unwrap();
-        body[0] += 1;
-        body.extend(record);
-        true
+impl Lane {
+    pub fn offer(&mut self, bytes: Vec<u8>) { self.pending = Some(bytes) }
+
+    pub fn dirty(&self) -> bool { self.pending.is_some() || self.sending.is_some() }
+
+    pub fn snapshot(&mut self) {
+        let (id, bytes) = std::mem::take(&mut self.last);
+        if id != 0 { self.pending.get_or_insert(bytes); }
     }
 
-    pub fn frames(self, generation: u32, seq: u16, first: u16) -> io::Result<Vec<Vec<u8>>> {
-        if !(1..=FRAMES).contains(&self.0.len()) || generation == 0 || seq == 0
-            || first < seq || first > CAPACITY || first + self.0.len() as u16 > CAPACITY + 1 {
+    pub fn retire(&mut self) {
+        self.last = Default::default();
+        self.pending = None;
+    }
+
+    // Finish every admitted edit, even across retire, replacement and repeated
+    // joins. Its successor can only start after the reader has seen its end.
+    pub fn emit(&mut self, batch: &mut Batch) -> bool {
+        if !self.dirty() { return true }
+        let Some((id, frame)) = batch.room() else { return false };
+        let p = self.sending.get_or_insert_with(|| {
+            let next = self.pending.take().unwrap();
+            let (base, old) = std::mem::replace(&mut self.last, (id, next));
+            Parts { id, base, bytes: edit(&old, &self.last.1), at: 0 }
+        });
+        let n = (WIRE - HEADER - frame.len()).min(p.bytes.len() - p.at);
+        frame.extend(p.id.to_be_bytes());
+        frame.extend(p.base.to_be_bytes());
+        for value in [p.at, p.bytes.len(), n] {
+            frame.extend(u16::try_from(value).unwrap().to_be_bytes());
+        }
+        frame.extend(&p.bytes[p.at..p.at+n]);
+        p.at += n;
+        if p.at == p.bytes.len() { self.sending = None }
+        true
+    }
+}
+
+pub(super) struct Batch {
+    first: u16,
+    slots: usize,
+    bodies: Vec<Vec<u8>>,
+}
+
+impl Batch {
+    pub fn new(first: u16, slots: usize) -> Self {
+        Self { first, slots, bodies: Vec::new() }
+    }
+
+    // The journal already reserves every byte position once per generation.
+    fn room(&mut self) -> Option<(u32, &mut Vec<u8>)> {
+        if self.bodies.last().is_none_or(|b| b.len() + HEADER >= WIRE) {
+            if self.bodies.len() == self.slots { return None }
+            self.bodies.push(Vec::new());
+        }
+        let slot = self.first as usize + self.bodies.len() - 1;
+        let frame = self.bodies.last_mut().unwrap();
+        Some(((slot * PLAIN + frame.len()) as u32, frame))
+    }
+
+    pub fn frames(self, generation: u32, seq: u16) -> io::Result<Vec<Vec<u8>>> {
+        let first = self.first;
+        if !(1..=FRAMES).contains(&self.bodies.len()) || generation == 0 || seq == 0
+            || first < seq || first > CAPACITY || first + self.bodies.len() as u16 > CAPACITY + 1 {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let end = first + self.0.len() as u16 - 1;
-        self.0.iter().enumerate().map(|(i, raw)| {
+        let end = first + self.bodies.len() as u16 - 1;
+        self.bodies.iter().enumerate().map(|(i, raw)| {
             let body = Body::pack(raw)?.ok_or(io::ErrorKind::InvalidData)?;
             Ok(body.frame(generation, seq, first + i as u16, end))
         }).collect()
@@ -248,6 +187,8 @@ pub fn valid(frame: &[u8], generation: u32, seq: u16, slot: u16, end: u16) -> bo
 }
 
 #[cfg(test)]
+use super::View;
+#[cfg(test)]
 pub fn example(conv: u8) -> View {
     View {
         conv,
@@ -263,40 +204,15 @@ pub fn example(conv: u8) -> View {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::wire::{CAPTION, DETAIL, LABEL, PREVIEW, STEPS, THOUGHT, preview::{Helper, Status, Step, Tool}};
 
     #[test]
-    fn full_panel_part_fills_one_uncompressed_frame() {
-        let panel = crate::stream::Panel { rev: 1, bytes: vec![0; crate::wire::PANEL] };
-        let mut batch = Batch::default();
-        assert!(batch.push(&panel_record(0, &panel, 0), 1));
-        assert_eq!(batch.0[0].len(), WIRE);
+    fn short_ranges_pay_their_actual_cost() {
+        assert_eq!(edit(b"abcdef", b"abcdeg"), [1,0,5,0,0,1,b'g']);
+        assert_eq!(edit(b"abcdef", b"aXcYeZ"), b"\0\0\x06aXcYeZ");
+        assert_eq!(edit(&[], b"aaaaa"), [2,0,5,b'a']);
     }
 
-    #[test]
-    fn short_records_split_at_the_decoder_limit_even_when_bytes_remain() {
-        let mut batch = Batch::default();
-        for i in 0..108 {
-            assert!(batch.push(&example(i).activity(), 6));
-        }
-        assert!(!batch.push(&example(108).activity(), 6));
-        assert!(batch.0.iter().all(|b| b[0] == 0x80 + 18 && b.len() <= WIRE));
-        assert_eq!(batch.frames(1, 1, 1).unwrap().len(), 6);
-        assert!(example(254).valid());
-        assert!(!example(255).valid());
-    }
-
-    #[test]
-    fn golden_raw() {
-        let mut bytes = vec![0x81];
-        bytes.extend(example(0).activity());
-        let frame = Body {
-            plain: bytes.len(),
-            bytes,
-        }
-        .frame(1, 1, 1, 1);
-        assert_eq!(frame, b"\x46\x53\x42\x32\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x01\x00\x26\x00\x26\x81\x00\x00\x00\x00\x00\x00\x00\x00\x00\x2a\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x01\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x48\x69\xc0\xc1\xbf\x38");
-        assert!(valid(&frame, 1, 1, 1, 1));
-    }
 
     pub(in crate::stream) fn maximum_activity_roundtrip(dir: &std::path::Path) {
         let mut v = example(0);
@@ -313,10 +229,11 @@ pub(super) mod tests {
         v.steps[0].status = Status::Running;
         v.steps[1].status = Status::Failed;
         assert!(v.valid());
-        let mut batch = Batch::default();
-        assert!(batch.push(&v.activity(), 1));
-        let raw = &batch.0[0];
-        assert_eq!(raw.len(), 1000);
+        let mut batch = Batch::new(1, 1);
+        let mut lane = Lane::default();
+        lane.offer(v.activity_bytes());
+        assert!(lane.emit(&mut batch) && !lane.dirty());
+        let raw = &batch.bodies[0];
         let packed = Body::pack(raw).unwrap().unwrap();
         let mut decoded = Vec::new();
         std::io::copy(&mut flate2::read::ZlibDecoder::new(&packed.bytes[..]), &mut decoded).unwrap();
@@ -363,13 +280,6 @@ pub(super) mod tests {
         let mut v = example(0);
         v.preview = "🚀".repeat(PREVIEW/4);
         assert!(v.valid());
-        let mut at = 0;
-        while at < PREVIEW {
-            let (chunk, end) = v.chat(at);
-            assert!(chunk.len() < WIRE && v.preview.is_char_boundary(end));
-            assert_eq!(&chunk[29..], &v.preview.as_bytes()[at..end]);
-            at = end;
-        }
         v.preview.push('x');
         assert!(!v.valid());
         assert_eq!(crate::message::clip("ab\r\nc\t\0|", DETAIL, true).0, "ab\nc  |");
@@ -389,9 +299,13 @@ pub(super) mod tests {
             assert_eq!(Body::pack(&vec![0; n]).unwrap().is_some(), n <= 1024);
         }
         assert!(!View { lead_job: 1 << 53, ..example(0) }.valid());
-        let mut batch = Batch::default();
-        for i in 0..6 { assert!(batch.push(&example(i).activity(), 6)); }
-        let frames = batch.frames(1, 1, 1).unwrap();
+        let mut batch = Batch::new(1, 1);
+        for i in 0..6 {
+            let mut lane = Lane::default();
+            lane.offer(example(i).activity_bytes());
+            assert!(lane.emit(&mut batch) && !lane.dirty());
+        }
+        let frames = batch.frames(1, 1).unwrap();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0][4], 1);
         let mut font = vec![0; super::super::ttf::BLANK.len()];

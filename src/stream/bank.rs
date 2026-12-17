@@ -611,13 +611,13 @@ mod tests {
     use std::cell::Cell;
 
     fn chat_frames(count: u8, gen_id: u32, seq: u16, first: u16) -> io::Result<Vec<Vec<u8>>> {
-        let mut batch = wire::Batch::default();
-        for i in 0..count {
-            let mut v = wire::example(i);
-            v.preview = "x".repeat(wire::CHUNK);
-            assert!(batch.push(&v.chat(0).0, 6));
-        }
-        batch.frames(gen_id, seq, first)
+        let mut batch = wire::Batch::new(first, count as usize);
+        let mut lane = wire::Lane::default();
+        let mut v = wire::example(0);
+        v.preview = "ab".repeat(500 * count as usize - 24);
+        lane.offer(v.draft_bytes());
+        while lane.dirty() { assert!(lane.emit(&mut batch)); }
+        batch.frames(gen_id, seq)
     }
 
     #[test]

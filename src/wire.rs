@@ -1,5 +1,6 @@
 //! One catalog generates typed producers, the key dictionary and Link's validators.
 pub(crate) mod panel;
+pub(crate) mod preview;
 
 use crate::{cells, message::{self, Msg, Value}};
 use std::{collections::BTreeSet, io, sync::LazyLock};
@@ -11,22 +12,7 @@ const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
 // Bump for incompatible changes to Mail or stream records.
-pub(crate) const VERSION: u8 = 3;
-pub(crate) const WIRE: usize = 1020;
-pub(crate) const RECORD_COUNT: usize = size_of::<u8>();
-
-macro_rules! panel_header {
-    ($($field:ident: $ty:ty),+) => {
-        pub(crate) const PANEL_CHUNK: usize = WIRE - RECORD_COUNT $(- size_of::<$ty>())+;
-
-        pub(crate) fn panel_header($($field: $ty),+) -> Vec<u8> {
-            let mut record = Vec::with_capacity(WIRE - RECORD_COUNT);
-            $(record.extend($field.to_be_bytes());)+
-            record
-        }
-    }
-}
-panel_header!(kind: u8, destination: u8, revision: u64, index: u8, parts: u8, length: u16);
+pub(crate) const VERSION: u8 = 4;
 
 // Approved panel limit, independent of record overhead.
 pub(crate) const PANEL: usize = 5_940;
@@ -128,6 +114,7 @@ impl<const N: usize, const SINGLE: bool> Field for Chars<N, SINGLE> {
 
 struct UInt<const MAX: u64 = UINT, const MIN: u64 = 0>(u64);
 type Id = UInt<UINT, 1>;
+type Serial = UInt<{u32::MAX as u64}, 1>;
 type Word = UInt<{u32::MAX as u64}>;
 type Percent = UInt<100>;
 impl<const MAX: u64, const MIN: u64> Field for UInt<MAX, MIN> {
@@ -240,7 +227,7 @@ record!(Settings { talk: Option<Line>, l1: Option<Line>, l2: Option<Line>, r1: O
 record!(Context { tokens: UInt, window: UInt, estimated: bool });
 record!(UsageRow { slot: Line, engine: Line, context: Option<Context>, five: Option<Percent>,
     week: Option<Percent>, five_reset: Option<UInt>, week_reset: Option<UInt> });
-record!(Helper { id: Word, child: Line<LABEL> });
+record!(Helper { id: Serial, child: Line<LABEL> });
 record!(Step { tool: UInt<7,1>, status: UInt<3,1>, secs: UInt<{u16::MAX as u64}>, label: Line<LABEL>, helper: Option<Helper> });
 record!(Outcome { binding: Option<Line>, created: Option<Line>, restored: Option<Line> });
 record!(Launch { slot: Line, lead: Id, attempt: Word });
@@ -360,11 +347,11 @@ catalog! {
     Panel panel (PANEL, "turn/draft", "Held Ride", "Mail.state", "Stream") {
         slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page>; panel_revision(page <= rev) }
     Activity activity ("agent/progress", "Preview", "Stream") {
-        slot: Slot, lead: Id, attempt: Word, round: Word, revision: Word, phase: UInt<8>, tool: UInt<7>,
+        slot: Slot, lead: Id, attempt: Serial, round: Word, revision: Serial, phase: UInt<8>, tool: UInt<7>,
         event: UInt<3>, active: UInt<{ACTIVE as u64}>, helpers: UInt<{ACTIVE as u64}>, total: UInt<{u16::MAX as u64}>,
         detail: Line<DETAIL>, caption: Line<CAPTION>, thought: Line<THOUGHT>, steps: List<Step, STEPS> }
     Draft draft ("agent/progress", "Preview", "Stream") {
-        slot: Slot, lead: Id, attempt: Word, round: Word, revision: Word, text: Text<PREVIEW>, omitted: bool }
+        slot: Slot, lead: Id, attempt: Serial, round: Word, revision: Serial, text: Text<PREVIEW>, omitted: bool }
     Dictation dictation ("voice_events", "Event", "Mail.write") { text: Text, job: Id }
     Notice notice ("caller", "Event", "Mail.write") { text: Text }
     Receipt receipt ("strip", "Event", "Mail.write") {

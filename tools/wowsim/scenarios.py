@@ -5,7 +5,7 @@ Scenarios:
   2. compendium_interactive — Compendium Search/Item/NPC/Quest/Zone/Map + Mouse <-> Controller + layout audit
   3. counter_async_ah_mail  — Uncached AH items -> loading state -> GET_ITEM_INFO_RECEIVED -> HW Post/Buy -> reload
   4. errands_nav_combat     — Errand + nav arrow + player movement + combat lockdown mid-UI + recovery
-  5. agent_chat_live_panels — Real FSB2 kind=2 panel on idle slot -> combat -> leave combat resync -> reload persist
+  5. agent_chat_live_panels — Real FSB2 panel on idle slot -> combat -> leave combat resync -> reload persist
   6. dev_load_hot_reload    — Real Link.lua dev_load over Mail bells + Strip RGB decode + clean restore (0 leaks)
 """
 from __future__ import annotations
@@ -458,7 +458,7 @@ def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, 
 
 
 def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[str, Any]:
-    """Scenario 5: FSB2 kind=2 live panel on idle slot -> combat -> leave combat resync -> reload persist."""
+    """Scenario 5: FSB2 live panel on idle slot -> combat -> leave combat resync -> reload persist."""
     t0 = time.perf_counter()
     sim = WoWSim(enable_ui=screenshot is not None)
     sim.link.connect(pump=False)  # Pre-seed Mail.lua & mailOwner before boot (like an active session)
@@ -471,12 +471,12 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
     # Verify companion is heard through real Status.lua heartbeat
     heard = (sim.lua.eval("WC.Link.Unheard()") is None)
 
-    # Stream FSB2 kind=2 live panel onto an IDLE conversation slot
+    # Stream FSB2 live panel onto an IDLE conversation slot
     rev1 = sim.link.stream_panel(
         slot="",
         spec={
             "title": "Live Raid Prep",
-            "lead": "Streamed over FSB2 kind=2 on idle slot",
+            "lead": "Streamed over FSB2 on idle slot",
             "sections": [
                 {
                     "kind": "facts",

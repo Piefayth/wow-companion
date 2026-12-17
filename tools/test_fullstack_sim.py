@@ -143,20 +143,20 @@ class TestRustFullStackSim(unittest.TestCase):
             fs.bridge.ensure_stream_armed()
             clear_resp = fs.mcp_call("panel_draft", {"conversation": "main", "clear": True})
             self.assertFalse(clear_resp["result"].get("isError", False))
+            # The fresh Lua session lacks the base. Let the delta reach it
+            # before the PC reads the stream request from the drawn strip.
+            writes = len(fs.bridge.writes)
             emitted_clear = fs.poll_panels()
             self.assertGreater(len(emitted_clear), 0)
-            is_open = fs.sim.lua.eval('WowCompanionPanelsDB.panels[""] and WowCompanionPanelsDB.panels[""].open')
-            self.assertFalse(bool(is_open))
+            self.assertTrue(fs.sim.lua.eval('WowCompanionPanelsDB.panels[""].open'))
+            self.assertTrue(fs.read_strips())
+            self.assertEqual(len(fs.bridge.writes), writes)
+            self.assertFalse(fs.sim.lua.eval('WowCompanionPanelsDB.panels[""].open'))
 
     def test_rust_stream_view_activity_and_markdown_preview(self) -> None:
         with RustFullStackSim(enable_ui=False) as fs:
-            # Capture STREAM_VIEW events arriving in real Lua from real Rust TTFs
-            fs.sim.lua.execute("""
-                _FS_VIEWS = {}
-                WC.Module("FSProbe"):On("STREAM_VIEW", function(v)
-                    if v then _FS_VIEWS[#_FS_VIEWS + 1] = v end
-                end)
-            """)
+            fs.bridge.send_mail([dict(kind="progress", started=True, state="running",
+                                      slot="", job=555, lead=555, attempt=1, text="Starting")])
             emitted = fs.send_view(
                 slot="main",
                 lead=555,
@@ -169,21 +169,9 @@ class TestRustFullStackSim(unittest.TestCase):
                 preview="Hello **from real Rust** over FreeType TTF!",
             )
             self.assertGreater(len(emitted), 0)
-            count = fs.sim.lua.eval("#_FS_VIEWS")
-            self.assertGreater(count, 0, "Expected STREAM_VIEW events decoded by StreamDecode.lua")
-            preview = fs.sim.lua.eval("""
-                (function()
-                    local out = {}
-                    for i = 1, #_FS_VIEWS do
-                        local v = _FS_VIEWS[i]
-                        if v.kind == 1 and v.text then out[#out + 1] = v.text end
-                        if v.detail then out[#out + 1] = v.detail end
-                    end
-                    return table.concat(out, "\\n")
-                end)()
-            """)
-            self.assertIn("Hello **from real Rust**", preview)
-            self.assertIn("Checking bags", preview)
+            self.assertEqual(fs.sim.lua.eval('WC.Jobs.Model().views[""].detail'), "Checking bags")
+            reply = fs.sim.lua.eval("WC.Jobs.Model():Job(555).reply.text")
+            self.assertIn("Hello **from real Rust**", reply)
             self.assertEqual(list(fs.sim.lua.globals().SIM_LUA_ERRORS.values()), [])
 
 

@@ -33,7 +33,7 @@ M.RANK = RANK
 local RETRY_MS, TRIES = 4000, 3
 
 function M.new(deps)
-	local m = setmetatable({ deps = deps, jobs = {}, views = {}, drafts = {} }, M)
+	local m = setmetatable({ deps = deps, jobs = {}, views = {} }, M)
 	-- both are saved tables the caller owns: a table made here would be lost at
 	-- the next reload, and every line in the mailbox applied again
 	local store = assert(deps.store, "JobsModel: no store")
@@ -48,9 +48,6 @@ function M.new(deps)
 			m.jobs[id] = { id = id, slot = e.slot or "", state = e.state, asked = e.asked, at = deps.now(),
 				since = e.since, text = e.text, lead = e.lead, attempt = e.attempt,
 				mailRound = e.mailRound, mailRevision = e.mailRevision }
-			if e.state == "running" and id == e.lead and e.attempt then
-				m.jobs[id].reply, m.jobs[id].details = e.reply, e.details
-			end
 		end
 	end
 	return m
@@ -61,15 +58,11 @@ function M:changed(turn)
 	if self.deps.changed then self.deps.changed(turn) end
 end
 
--- Keep only what can be read as history. A reload cannot restore a live
--- headline, control, panel, or a prefix to append wire deltas to.
+-- Only Mail state survives a reload.
 function M:save(job)
-	local d = job.details
 	self.store.jobs[job.id] = { slot = job.slot, state = job.state, asked = job.asked or nil,
 		since = job.since, text = job.text, lead = job.lead, attempt = job.attempt,
-		mailRound = job.mailRound, mailRevision = job.mailRevision, reply = job.reply,
-		details = d and d.total_steps > 0 and { round = d.round, revision = d.revision,
-			total_steps = d.total_steps, steps = d.steps } or nil }
+		mailRound = job.mailRound, mailRevision = job.mailRevision }
 end
 
 -- the one way a job's state changes
@@ -102,69 +95,34 @@ end
 
 function M:Drop(job)
 	if job.id ~= job.lead then return end
-	if job.reply or job.details then
-		job.reply, job.details = nil, nil
-		self:save(job)
-	end
+	job.reply, job.details = nil, nil
 	local slot = job.slot
 	local view = self.views[slot]
 	if view and view.lead == job.lead and view.attempt == job.attempt then self.views[slot] = nil end
-	local draft = self.drafts[slot]
-	if draft and draft.lead == job.lead and draft.attempt == job.attempt then
-		self.drafts[slot] = nil
-	end
 end
 
 function M:Preview(view)
 	if not view then
-		if not next(self.views) and not next(self.drafts) then return false end
+		if not next(self.views) then return false end
 		for _, previous in pairs(self.views) do
 			local job = self.jobs[previous.lead]
 			job.round, job.revision = nil, nil
 		end
-		self.views, self.drafts = {}, {}
+		self.views = {}
 		return true
 	end
-	if view.kind == "panel" then return false end
 	local slot = view.slot
 	local job = self.jobs[view.lead]
 	-- a cancelled job shows nothing more from the press on (the player's rule, 2026-12-16)
 	if not job or job.state ~= "running" or job.cancel or job.slot ~= slot
 		or job.lead ~= job.id or job.attempt ~= view.attempt or not self:Heard() then return false end
-	local draft = self.drafts[slot]
-	if not draft or draft.lead ~= view.lead or draft.attempt ~= view.attempt then
-		draft = { lead = view.lead, attempt = view.attempt }
-	end
 	local reply = job.reply
-	if view.round < math.max(job.mailRound or 0, job.round or 0, draft.round or 0,
+	if view.round < math.max(job.mailRound or 0, job.round or 0,
 		reply and reply.round or 0, job.details and job.details.round or 0) then return false end
-	if view.kind == 1 then
-		if draft.round == view.round and view.revision < draft.revision
-			or reply and reply.round == view.round and view.revision < reply.revision then return false end
-		local text = draft.round == view.round and draft.prefix or ""
-		if view.offset > 0 then
-			if view.offset < #text then return false end
-			if view.offset > #text or draft.gap then
-				if not draft.gap then self.deps.resync() end
-				draft.gap = true
-				self.drafts[slot] = draft
-				return false
-			end
-		else
-			-- A new round's draft can arrive before its activity snapshot.
-			if job.round and view.round > job.round then self.views[slot] = nil end
-			text = ""
-		end
-		draft.round, draft.revision, draft.gap = view.round, view.revision, nil
-		text = text .. view.text
-		draft.prefix = text
-		self.drafts[slot] = draft
-		-- Stream extensions immediately. Rebuild a replacement off screen
-		-- until it covers the visible reply or is complete in its own right.
-		if reply and reply.round == view.round and #text < view.total
-			and text:sub(1, #reply.text) ~= reply.text then return false end
-		job.reply = { round = view.round, revision = view.revision, text = text, omitted = view.omitted }
-		self:save(job)
+	if view.kind == "draft" then
+		if reply and not newer(view, reply.round, reply.revision) then return false end
+		if job.round and view.round > job.round then self.views[slot] = nil end
+		job.reply = view
 		return true
 	end
 	if not newer(view, job.round, job.revision)
@@ -176,10 +134,9 @@ function M:Preview(view)
 	self.views[slot] = view
 	-- The headline expires when Mail overtakes a preview. The last set
 	-- of steps belongs to this attempt, not to a particular phase.
-	if (view.total_steps or 0) > 0 or (not job.details and (view.thought or "") ~= "") then
+	if (view.total or 0) > 0 or (not job.details and (view.thought or "") ~= "") then
 		job.details = view
 	end
-	self:save(job)
 	return true
 end
 
@@ -235,7 +192,7 @@ function M:Prepare(inbox)
 	end
 	local staged = setmetatable({
 		jobs = {}, store = { jobs = {} },
-		views = copy(self.views), drafts = copy(self.drafts),
+		views = copy(self.views),
 		deps = { now = self.deps.now, wall = self.deps.wall },
 	}, M)
 	local function include(entry)
@@ -250,7 +207,7 @@ function M:Prepare(inbox)
 	return function(turn)
 		for id, job in pairs(staged.jobs) do self.jobs[id] = job end
 		for id, saved in pairs(staged.store.jobs) do self.store.jobs[id] = saved end
-		self.views, self.drafts = staged.views, staged.drafts
+		self.views = staged.views
 		if n then
 			lines.above = lines.above or {}
 			lines[slot], lines.above[slot] = top, next(above) and above or nil
