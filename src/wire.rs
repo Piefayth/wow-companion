@@ -8,8 +8,6 @@ const COUNT: usize = u16::MAX as usize;
 const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
-// Upper bound for messages without a smaller carrier or product limit.
-const MAIL: usize = crate::dev_load::BUDGET;
 // Approved panel limit, independent of record overhead.
 pub(crate) const PANEL: usize = 5_940;
 pub(crate) const PREVIEW: usize = 16 * 1024;
@@ -23,20 +21,70 @@ pub(crate) const ACTIVE: u16 = 256;
 type Fields = &'static [(&'static str, Shape)];
 #[derive(Clone, Copy)]
 enum Shape {
-    String(usize, bool),
+    Conversation,
+    Line(usize),
+    Text(usize),
     UInt(u64, u64),
     Bool,
     Optional(&'static Shape),
     List(usize, &'static Shape),
     Record(Fields),
+    Exclusive(Fields),
     Choice(&'static [(&'static str, Fields)]),
     Page,
+}
+
+// Every declared field has a one-byte key. Where there is no smaller
+// product or carrier limit the field bounds themselves define the cap.
+const TAG: usize = size_of::<u8>();
+const KEY: usize = size_of::<u8>();
+const COUNTED: usize = TAG + size_of::<u16>();
+
+const fn maximum(ty: Shape) -> usize {
+    match ty {
+        Shape::Bool => TAG,
+        Shape::UInt(min, max) => {
+            assert!(min <= max && max <= UINT);
+            TAG + size_of::<u8>() + (u64::BITS - max.leading_zeros()).div_ceil(u8::BITS) as usize
+        }
+        Shape::Conversation => COUNTED + COUNT,
+        Shape::Line(n) | Shape::Text(n) => COUNTED + n,
+        Shape::Optional(t) => maximum(*t),
+        Shape::List(n, t) => COUNTED + n * maximum(*t),
+        Shape::Page => PANEL,
+        Shape::Record(fields) | Shape::Exclusive(fields) => {
+            let mut i = 0;
+            let mut size = 0;
+            while i < fields.len() {
+                let shape = fields[i].1;
+                let bytes = if matches!(shape, Shape::Exclusive(_)) { maximum(shape) } else { KEY + maximum(shape) };
+                if matches!(ty, Shape::Record(_)) { size += bytes }
+                else if bytes > size { size = bytes }
+                i += 1;
+            }
+            if matches!(ty, Shape::Record(_)) { COUNTED + size } else { size }
+        }
+        Shape::Choice(options) => {
+            let mut i = 0;
+            let mut size = 0;
+            while i < options.len() {
+                let (name, fields) = options[i];
+                let bytes = KEY + COUNTED + name.len() + maximum(Shape::Record(fields));
+                if bytes > size { size = bytes }
+                i += 1;
+            }
+            size
+        }
+    }
 }
 
 trait Field: Sized {
     const SHAPE: Shape;
     fn build(self) -> io::Result<Value>;
-    fn present(self) -> io::Result<Option<Value>> { self.build().map(Some) }
+    fn append(self, key: &str, out: &mut Vec<(String, Value)>) -> io::Result<()> {
+        out.push((key.into(), self.build()?));
+        Ok(())
+    }
     #[cfg(test)]
     fn sample(r: &mut tests::Fuzz) -> Self;
 }
@@ -47,7 +95,7 @@ struct Chars<const MAX: usize, const SINGLE: bool>(String);
 type Line<const MAX: usize = COUNT> = Chars<MAX, true>;
 type Text<const MAX: usize = COUNT> = Chars<MAX, false>;
 impl<const N: usize, const SINGLE: bool> Field for Chars<N, SINGLE> {
-    const SHAPE: Shape = Shape::String(N, SINGLE);
+    const SHAPE: Shape = if SINGLE { Shape::Line(N) } else { Shape::Text(N) };
     fn build(self) -> io::Result<Value> {
         let mut s = message::text(&self.0);
         if SINGLE { s = s.replace('\n', " "); }
@@ -79,7 +127,10 @@ impl Field for bool {
 }
 impl<T: Field> Field for Option<T> {
     const SHAPE: Shape = Shape::Optional(&T::SHAPE);
-    fn present(self) -> io::Result<Option<Value>> { self.map(Field::build).transpose() }
+    fn append(self, key: &str, out: &mut Vec<(String, Value)>) -> io::Result<()> {
+        if let Some(v) = self { v.append(key, out)? }
+        Ok(())
+    }
     fn build(self) -> io::Result<Value> { self.ok_or_else(|| invalid("missing value"))?.build() }
     #[cfg(test)]
     fn sample(r: &mut tests::Fuzz) -> Self { bool::sample(r).then(|| T::sample(r)) }
@@ -94,6 +145,18 @@ impl<T: Field, const MAX: usize> Field for List<T, MAX> {
     #[cfg(test)]
     fn sample(r: &mut tests::Fuzz) -> Self {
         Self((0..r.next() as usize % (MAX.min(3)+1)).map(|_| T::sample(r)).collect())
+    }
+}
+
+impl Field for Slot {
+    const SHAPE: Shape = Shape::Conversation;
+    fn build(self) -> io::Result<Value> {
+        if self == Slot::DICTATION { return Err(invalid("expected a conversation")) }
+        Ok(Value::Text(self.key().into()))
+    }
+    #[cfg(test)]
+    fn sample(r: &mut tests::Fuzz) -> Self {
+        Slot::conversations().nth(r.next() as usize % Slot::COUNT).unwrap()
     }
 }
 
@@ -116,7 +179,7 @@ macro_rules! record {
         impl $name {
             const FIELDS: Fields = &[$((key!($k), <$ty>::SHAPE)),*];
             fn fields(self, _out: &mut Vec<(String, Value)>) -> io::Result<()> {
-                $(if let Some(v) = self.$k.present()? { _out.push((key!($k).into(), v)); })*
+                $(self.$k.append(key!($k), _out)?;)*
                 Ok(())
             }
         }
@@ -142,7 +205,7 @@ record!(Archived { slot: Line, name: Line });
 record!(Settings { talk: Option<Line>, l1: Option<Line>, l2: Option<Line>, r1: Option<Line>,
     r2: Option<Line>, quick: Option<Line>, say: Option<Line>, feedback: Line, speech: Line,
     mic: Option<Line>, engines: List<Line>, mics: List<Line>, next_slot: Option<Line>,
-    catalog: List<Engine>, agents: List<Agent, {Slot::COUNT}>, archived: List<Archived, {Slot::COUNT}> });
+    catalog: List<Engine, {crate::conversation::CATALOGS.len()}>, agents: List<Agent, {Slot::COUNT}>, archived: List<Archived, {Slot::COUNT}> });
 record!(Context { tokens: UInt, window: UInt, estimated: bool });
 record!(UsageRow { slot: Line, engine: Line, context: Option<Context>, five: Option<Percent>,
     week: Option<Percent>, five_reset: Option<UInt>, week_reset: Option<UInt> });
@@ -153,6 +216,33 @@ record!(Launch { slot: Line, lead: Id, attempt: Word });
 record!(Change { path: Line, text: Text, installed: Text });
 record!(DevLoad { owner: Option<Line>, release: Option<bool>, previous: Option<Line>, build: Option<Line>,
     holder: Option<Line>, preview: Option<Line>, lease: Option<Word>, restore: Option<bool>, changes: Option<List<Change>> });
+
+// An exclusive field is stored under the chosen arm's name in the parent map.
+macro_rules! exclusive {
+    ($name:ident { $($variant:ident $key:ident: $ty:ty),+ }) => {
+        #[cfg_attr(not(test), allow(dead_code))]
+        enum $name { $($variant($ty)),+ }
+        impl Field for $name {
+            const SHAPE: Shape = Shape::Exclusive(&[$((stringify!($key), <$ty>::SHAPE)),+]);
+            fn append(self, _: &str, out: &mut Vec<(String, Value)>) -> io::Result<()> {
+                match self { $(Self::$variant(v) => v.append(stringify!($key), out)),+ }
+            }
+            fn build(self) -> io::Result<Value> {
+                let mut out = Vec::new();
+                self.append("", &mut out)?;
+                Ok(Value::Map(out))
+            }
+            #[cfg(test)]
+            fn sample(r: &mut tests::Fuzz) -> Self {
+                let choices: &[fn(&mut tests::Fuzz) -> Self] = &[$(|r| Self::$variant(<$ty>::sample(r))),+];
+                choices[r.next() as usize % choices.len()](r)
+            }
+        }
+    };
+}
+exclusive!(Question { Lua lua: Text, Look look: List<Word>, DevLoad dev_load: DevLoad });
+exclusive!(Update { Code code: Text, Remove remove: bool });
+exclusive!(Config { Settings settings: Settings, Error error: Text });
 
 macro_rules! tagged {
     ($enum:ident { $($name:ident $kind:ident { $($k:ident : $ty:ty),* })* }) => {
@@ -184,7 +274,7 @@ tagged!(Action {
     Macro macro { name: Line, body: Text }
     Bar bar { slot: UInt<1024,1>, what: Line, name: Option<Line>, holds: Option<Line> }
     Lua lua { code: Text }
-    Module module { name: Line, rev: Id, code: Option<Text>, remove: Option<bool> }
+    Module module { name: Line, rev: Id, update: Update }
     Reload reload {}
     Issues issues { list: List<Text> }
 });
@@ -199,40 +289,51 @@ struct Kind {
 }
 
 macro_rules! catalog {
-    ($($name:ident $kind:ident ($cap:expr, $owner:literal, $delivery:literal, $($carrier:literal),+) { $($k:ident : $ty:ty),* })*) => {
+    ($($name:ident $kind:ident ($($cap:ident,)? $owner:literal, $delivery:literal, $($carrier:literal),+) { $($k:ident : $ty:ty),* })*) => {
         tagged!(Message { $($name $kind { $($k: $ty),* })* });
         const CATALOG: &[Kind] = &[$(Kind { name: stringify!($kind), fields: $name::FIELDS,
-            cap: $cap, owner: $owner, delivery: $delivery, carriers: &[$($carrier),+] }),*];
+            cap: catalog!(@cap $kind $name $($cap)?),
+            owner: $owner, delivery: $delivery, carriers: &[$($carrier),+] }),*];
+        const _: () = {
+            let mut i = 0;
+            while i < CATALOG.len() {
+                let k = &CATALOG[i];
+                assert!(!k.owner.is_empty() && !k.delivery.is_empty() && !k.carriers.is_empty());
+                i += 1;
+            }
+        };
         #[cfg(test)]
         fn samples(r: &mut tests::Fuzz) -> Vec<Message> {
             vec![$(Message::$name($name::sample(r))),*]
         }
     };
+    (@cap $kind:ident $name:ident $limit:ident) => { $limit };
+    (@cap $kind:ident $name:ident) => { maximum(Shape::Choice(&[(stringify!($kind), $name::FIELDS)])) };
 }
 
 catalog! {
-    Transcript line (MAIL, "ledger", "Once", "Mail.lines", "Mail.write") {
+    Transcript line ("ledger", "Once", "Mail.lines", "Mail.write") {
         slot: Line, n: Id, who: Line, text: Text, job: Option<Id>, reset: Option<bool> }
-    Act act (MAIL, "agent/spoken", "AtMostOnce", "Mail.write") { slot: Line, of: Id, steps: List<Action> }
-    Job job (MAIL, "ledger (jobs while hearing)", "Held per job", "Mail.jobs", "Mail.write") {
+    Act act ("agent/spoken", "AtMostOnce", "Mail.write") { slot: Line, of: Id, steps: List<Action> }
+    Job job ("ledger (jobs while hearing)", "Held per job", "Mail.jobs", "Mail.write") {
         job: Id, slot: Line, state: Line, lead: Option<Id>, attempt: Option<Word>, claim: Option<Line> }
-    Status status (MAIL, "settings_page", "Held Wake", "Mail.state") {
-        mic: bool, settings: Option<Settings>, error: Option<Text> }
-    Usage usage (MAIL, "usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
+    Status status ("settings_page", "Held Wake", "Mail.state") {
+        mic: bool, config: Config }
+    Usage usage ("usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
     Panel panel (PANEL, "turn/draft", "Held Ride", "Mail.state", "Stream") {
-        slot: Line, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page> }
-    Activity activity (MAIL, "agent/progress", "Preview", "Stream") {
-        slot: Line, lead: Id, attempt: Word, round: Word, revision: Word, phase: UInt<8>, tool: UInt<7>,
+        slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page> }
+    Activity activity ("agent/progress", "Preview", "Stream") {
+        slot: Slot, lead: Id, attempt: Word, round: Word, revision: Word, phase: UInt<8>, tool: UInt<7>,
         event: UInt<3>, active: UInt<{ACTIVE as u64}>, helpers: UInt<{ACTIVE as u64}>, total: UInt<{u16::MAX as u64}>,
         detail: Line<DETAIL>, caption: Line<CAPTION>, thought: Line<THOUGHT>, steps: List<Step, STEPS> }
-    Draft draft (MAIL, "agent/progress", "Preview", "Stream") {
-        slot: Line, lead: Id, attempt: Word, round: Word, revision: Word, text: Text<PREVIEW>, omitted: bool }
-    Dictation dictation (MAIL, "voice_events", "Event", "Mail.write") { text: Text, job: Id }
-    Notice notice (MAIL, "caller", "Event", "Mail.write") { text: Text }
-    Receipt receipt (MAIL, "strip", "Event", "Mail.write") {
+    Draft draft ("agent/progress", "Preview", "Stream") {
+        slot: Slot, lead: Id, attempt: Word, round: Word, revision: Word, text: Text<PREVIEW>, omitted: bool }
+    Dictation dictation ("voice_events", "Event", "Mail.write") { text: Text, job: Id }
+    Notice notice ("caller", "Event", "Mail.write") { text: Text }
+    Receipt receipt ("strip", "Event", "Mail.write") {
         key: Line, refused: Option<Text>, field: Option<Line>, answer: Option<Outcome> }
-    Ask ask (MAIL, "strip", "Rpc", "Mail.write") {
-        key: Line, due: Option<UInt>, r#for: Option<Launch>, lua: Option<Text>, look: Option<List<Word>>, dev_load: Option<DevLoad> }
+    Ask ask ("strip", "Rpc", "Mail.write") {
+        key: Line, due: Option<UInt>, r#for: Option<Launch>, question: Question }
     Position position (STRIP0, "Link.lua", "Preview", "Strip0") { owner: Line, loads: UInt, read: Option<UInt> }
     Answer answer (STRIP1, "ask handler", "Rpc", "Strip1") { key: Line, ok: bool, text: Text }
     AskCmd ask_cmd (STRIP1, "ChatTab.lua", "Once", "Strip1") { key: Line, attempt: Word, slot: Line, text: Text }
@@ -250,7 +351,10 @@ static KEYS: LazyLock<Vec<&str>> = LazyLock::new(|| {
     fn collect(keys: &mut BTreeSet<&'static str>, ty: Shape) {
         match ty {
             Shape::Optional(inner) | Shape::List(_, inner) => collect(keys, *inner),
-            Shape::Record(fields) => for &(k, t) in fields { keys.insert(k); collect(keys, t); },
+            Shape::Record(fields) | Shape::Exclusive(fields) => for &(k, t) in fields {
+                if !matches!(t, Shape::Exclusive(_)) { keys.insert(k); }
+                collect(keys, t);
+            },
             Shape::Choice(kinds) => for &(_, fields) in kinds { collect(keys, Shape::Record(fields)); },
             _ => {}
         }
@@ -268,14 +372,16 @@ static KEYS: LazyLock<Vec<&str>> = LazyLock::new(|| {
         }
     }
     let mut keys = BTreeSet::from(["kind"]);
-    for kind in CATALOG { collect(&mut keys, Shape::Record(kind.fields)); }
+    for kind in CATALOG {
+        collect(&mut keys, Shape::Record(kind.fields));
+    }
     page(&mut keys, &panel::DEFINITIONS);
     assert!(keys.len() <= u8::MAX as usize);
     keys.into_iter().collect()
 });
 
 impl Value {
-    pub(crate) fn bin(&self) -> io::Result<Vec<u8>> {
+    fn bin(&self) -> io::Result<Vec<u8>> {
         fn write(v: &Value, out: &mut Vec<u8>, depth: usize) -> io::Result<()> {
             if depth > DEPTH { return Err(invalid("wire nesting limit exceeded")) }
             let count = |out: &mut Vec<u8>, tag, n| -> io::Result<()> {
@@ -349,7 +455,8 @@ pub(crate) fn panel(slot: &str, rev: u64, page: u64, job: u64, writer: u64, body
     let body = if body.is_null() { None } else {
         Some(Page(panel::body(body, "panel").map_err(|errors| invalid(&errors.join(", ")))?))
     };
-    Message::Panel(Panel { slot: Chars(slot.into()), rev: UInt(rev), page: UInt(page),
+    let slot = Slot::conversation(slot).ok_or_else(|| invalid("unknown conversation"))?;
+    Message::Panel(Panel { slot, rev: UInt(rev), page: UInt(page),
         job: UInt(job), writer: UInt(writer), body }).encode()
 }
 

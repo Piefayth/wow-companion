@@ -36,13 +36,12 @@ local function chunk(e, conv, slot, rev, uint, take, check)
 	part[idx+1] = bytes
 	if #part < chunks then return end
 	e.panels[conv] = nil
-	local msg = Wire.Value(table.concat(part), check)
-	assert(msg.kind == "panel" and msg.slot == slot and msg.rev == rev and Wire.Check(msg, "Stream", check))
+	local payload = table.concat(part)
+	local msg = Wire.Value(payload, check)
+	assert(msg.kind == "panel" and msg.slot == slot and msg.rev == rev and Wire.Check(msg, "Stream", check, #payload))
 	return msg
 end
 
--- Immutable FSB2 destinations, independent of tab order and status delivery.
-local original = { "", "l1", "l2", "r1", "r2", "quick" }
 local function records(body, e, check)
 	local uint, take, finished = reader(body)
 	local count, views = uint(1)-0x80, {}
@@ -51,9 +50,9 @@ local function records(body, e, check)
 	for i = 1, count do
 		check()
 		local kind, conv, high = uint(1), uint(1), uint(4)
-		assert(kind <= 2 and conv < 255 and high <= 0x1fffff)
+		assert(kind <= 2 and high <= 0x1fffff)
 		local lead = high*4294967296 + uint(4)
-		local slot = original[conv+1] or ("c" .. (conv - 5))
+		local slot = assert(Wire.Slot(conv))
 		local v
 		if kind == 2 then
 			v = chunk(e, conv, slot, lead, uint, take, check)

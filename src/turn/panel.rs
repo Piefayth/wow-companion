@@ -381,17 +381,19 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
     if shape["exclusiveMinimum"].as_f64().is_some_and(|min| v.as_f64().is_some_and(|n| !(n > min))) {
         return Err(format!("{path}: must be greater than {}", shape["exclusiveMinimum"]));
     }
-    if shape["minLength"] == 1 && v.as_str().is_some_and(|s| s.trim().is_empty()) {
+    let normalized = v.as_str().map(crate::message::text);
+    if shape["minLength"] == 1 && normalized.as_deref().is_some_and(|s| s.trim().is_empty()) {
         return Err(format!("{path}: blank"));
     }
     if shape["pattern"] == "^[a-z][a-z0-9_]*$" && v.as_str().is_some_and(|s| !valid_key(s)) {
         return Err(format!("{path}: must match ^[a-z][a-z0-9_]*$"));
     }
     let field = match ty {
-        "string" => v.as_str().map(|s| Lua::Text(crate::message::text(s))),
+        "string" => normalized.map(Lua::Text),
         "boolean" => v.as_bool().map(Lua::Bool),
         "integer" => v.as_i64().map(|x| Lua::Int(x.into())),
-        "number" => v.as_f64().map(Lua::Float),
+        "number" if v.is_number() => Some(read_data(v, path, 0)?),
+        "number" => None,
         "object" => Some(fields(v, shape, path, issues)?),
         "array" => {
             let arr = v.as_array().ok_or_else(|| format!("{path}: expected a list"))?;
@@ -773,7 +775,7 @@ fn astra_weight_on_all_15_section_kinds_and_button_schema_cleanup() {
             s
         }).collect();
         let page = json!({"title":"Astra","sections":weighted});
-            let mut expected = page.clone();
+        let mut expected = page.clone();
         expected["sections"][14]["data"] = json!({"ok":true});
         assert_eq!(crate::wire::tests::round_trip_page(&page), expected);
         let msg = body(&page, "panel").unwrap();

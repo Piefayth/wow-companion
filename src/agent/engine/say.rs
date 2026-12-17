@@ -88,9 +88,9 @@ struct Page {
 
 impl Page {
     fn validate(&self) -> io::Result<()> {
-        let body = panel::body(&self.value, "panel").map_err(|issues| io::Error::other(issues.join(", ")))?;
-        if body.bin()?.len() > crate::wire::PANEL { return Err(io::ErrorKind::FileTooLarge.into()) }
-        Ok(())
+        // No destination or revision yet. Reject a prefix only when it cannot
+        // fit even the smallest envelope. The store admits the actual revision.
+        crate::wire::panel("", 1, 1, 0, 0, &self.value).map(drop)
     }
 
     // The page so far, when it is one the game can show.

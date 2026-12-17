@@ -88,15 +88,20 @@ local function list(test, min, max)
 		return n == #t
 	end
 end
-local function record(fields)
+local function record(fields, exclusive, relation)
 	return function(t, check, depth)
 		if type(t) ~= "table" or depth > depthLimit then return false end
+		if exclusive then
+			local found = 0
+			for _, k in ipairs(exclusive) do if t[k] ~= nil then found = found+1 end end
+			if found ~= 1 then return false end
+		end
 		for k in pairs(t) do if not fields[k] then return false end end
 		for k, test in pairs(fields) do
 			check()
 			if not test(t[k], check, depth+1) then return false end
 		end
-		return true
+		return not relation or relation(t)
 	end
 end
 
@@ -117,20 +122,17 @@ local function widget(v, check, depth, level)
 	return #v == 0 or #v == n
 end
 local function data(v, check, depth) return widget(v, check, depth, 0) end
-local defs = {}
-local function ref(name)
-	return function(t, check, depth)
-		return defs[name](t, check, depth)
-	end
-end
-keys, kinds, depthLimit, dataLimit, W.PanelChunk = WC.WireCatalog(
-	record, optional, list, either, one, str, number, boolean, finite, positive, key, data, ref, defs)
+local slots
+keys, kinds, slots, depthLimit, dataLimit, W.PanelChunk = WC.WireCatalog(
+	record, optional, list, either, one, str, number, boolean, finite, positive, key, data)
 
+function W.Slot(conv) return slots[conv+1] end
 W.PanelChunks = math.ceil(kinds.panel.cap / W.PanelChunk)
 
-function W.Check(msg, carrier, check)
+function W.Check(msg, carrier, check, size)
 	local kind = type(msg) == "table" and kinds[msg.kind]
-	return kind and kind.carriers[carrier] and kind.check(msg, check or noop, 0) or false
+	return kind and kind.carriers[carrier] and (not size or size <= kind.cap)
+		and kind.check(msg, check or noop, 0) or false
 end
 
 function W.Value(bytes, check)
@@ -144,7 +146,7 @@ function W.Value(bytes, check)
 		if tag == 2 then return take(uint(2)) end
 		if tag == 3 then
 			local s = take(uint(1))
-			assert(s:match("^%-?%d+%.?%d*[eE]?[+-]?%d*$"))
+			assert(s:match("^[%d.eE+-]+$"))
 			local v = tonumber(s)
 			assert(finite(v))
 			return v
@@ -170,6 +172,6 @@ function W.Value(bytes, check)
 		return out
 	end
 	local msg = value(0)
-	assert(finished() and type(msg) == "table" and kinds[msg.kind] and #bytes <= kinds[msg.kind].cap)
+	assert(finished())
 	return msg
 end

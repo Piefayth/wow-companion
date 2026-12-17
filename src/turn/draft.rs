@@ -703,11 +703,10 @@ pub(crate) fn carry_new(local: &Path, seen: &mut Seen, carry: Carry<'_>) {
                 Err(err) => { report(refused, slot, Some(format!("waits for the inbox and the game's save: {err}"))); continue }
             },
         };
-        let encode = |s: &Snapshot| s.encode(slot);
-        let result = encode(&snapshot).and_then(|(msg, bytes)| {
+        let result = snapshot.encode(slot).and_then(|(msg, bytes)| {
             if !stands_below(snapshot.rev, &msg.lua(), carried) { return Ok((msg, bytes)) }
             snapshot = PanelStore::in_dir(local, slot).renumber(carried.0)?;
-            encode(&snapshot)
+            snapshot.encode(slot)
         });
         let (msg, bytes) = match result {
             Ok(value) => value,
