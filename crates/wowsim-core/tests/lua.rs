@@ -26,6 +26,7 @@ fn refuses_to_run_under_a_companion_tool() {
 #[test]
 fn host_apis_are_current() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_wowsim"))
+        .env_remove("WOWSIM_ADDONS")
         .arg("host-apis")
         .output()
         .unwrap();
