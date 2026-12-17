@@ -278,6 +278,9 @@ impl<'a> Renderer<'a> {
             missing: BTreeSet::new(),
         }
     }
+    pub fn reset(&mut self, width: u32, height: u32) {
+        *self = Self::new(self.assets, width, height);
+    }
     pub fn rgba(&self) -> &[u8] {
         self.canvas.data()
     }

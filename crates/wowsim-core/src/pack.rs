@@ -1,5 +1,4 @@
 use crate::{assets::Assets, text::Fonts, tree::Tree, vm::Simulator};
-use mlua::LuaSerdeExt;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -69,8 +68,8 @@ fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets
 pub fn load_headless(maps: BTreeMap<u32, crate::tree::Map>) -> Result<Simulator> {
     let mut tree = Tree::new(0, 0, Fonts::default());
     tree.world.maps = maps;
-    let sim = Simulator::new(tree, Assets::default(), &[])?;
-    crate::vm::host(&sim.lua, "@print", "function print(...) end")?.call::<()>(())?;
+    let mut sim = Simulator::new(tree, Assets::default(), &[])?;
+    sim.exec_host("function print(...) end", "@print")?;
     Ok(sim)
 }
 
@@ -108,14 +107,13 @@ pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Simulator> {
             },
         );
     }
-    let sim = Simulator::new(
+    let mut sim = Simulator::new(
         tree,
         art,
         data["items"].as_array().ok_or("missing item data")?,
     )?;
 
-    crate::vm::host(&sim.lua, "@art.lua", include_str!("art.lua"))?
-        .call::<()>(sim.lua.to_value(&data["art"])?)?;
-    crate::vm::host(&sim.lua, "@print", "function print(...) end")?.call::<()>(())?;
+    sim.call_host_chunk_json(include_str!("art.lua"), "@art.lua", &data["art"])?;
+    sim.exec_host("function print(...) end", "@print")?;
     Ok(sim)
 }
