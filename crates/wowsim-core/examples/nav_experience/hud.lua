@@ -75,7 +75,7 @@ function compare(r)
             drops=best and best.drops,lower=lower}
 end
 
-local last,seq,action,at,summary,crossing
+local last,seq,action,at,summary,crossing,corner
 local function water(surface)
     -- Walk's test mesh API, read only. Remaining wet yards include later stretches.
     local tile=T.Mesh.adt(surface.c,T.Maps[surface.c],surface.a,nil,"mesh")
@@ -103,6 +103,17 @@ function tick(time,dt,facing,speed)
     local split=clock()
     local a,_,issue,_,o=WC.Arrow.Observation()
     local way=a.way
+    -- the needle's point when it is a vertex of the mesh (a corner, or a point of the path made of one): the body
+    -- walks onto it as that vertex
+    corner=nil
+    local c1=way and way.corners and way.corners[1]
+    if c1 and c1.ca and c1[1]==o[23] and c1[2]==o[24] then corner=c1 end
+    for _,q in ipairs(not corner and way and way.path or {}) do
+        if q.ca and q.x==o[23] and q.y==o[24] then corner={q.x,q.y,ca=q.ca,cx=q.cx,cz=q.cz} break end
+    end
+    -- (or the walk's end, a place made on the mesh: on its polygon by identity)
+    local e=way and way.walk and way.walk.endpoint
+    if not corner and e and e.a and e.x==o[23] and e.y==o[24] then corner={e.x,e.y,a=e.a,p=e.p} end
     local text=not o[3] and words:GetText() or nil
     local change
     if way and way~=last then
@@ -163,24 +174,24 @@ function move(x,y,run)
         end
     end
     if not at or at.off then return nil,nil,"no contact" end
-    local open,t,a,b=T.Sight(p.cont,at,p.north,p.west,x,y)
-    if not open then
-        -- Require a connected surface as well as full ray coverage at a shore or vertex.
-        local q=T.Advance(at,x,y)
-        if q then
-            local _,reverse=T.Sight(p.cont,q,x,y,p.north,p.west)
-            if reverse+t>=1 then a,b=q.a,q.p end
-        end
-        if not a then
-            q=T.Locate(p.cont,x,y,nil,at)
-            if q and q.off then x,y=q.x,q.y
-            else x,y=p.north+t*(x-p.north),p.west+t*(y-p.west) end
-            open,t,a,b=T.Sight(p.cont,at,p.north,p.west,x,y)
-            if not open or x==p.north and y==p.west then return nil,nil,"ray stopped" end
-        end
+    -- The needle's point when it is made on the mesh (a corner's vertex, the walk's end) is reached by that identity.
+    local to=corner and x==corner[1] and y==corner[2] and corner or nil
+    local open,_,a,b=T.Sight(p.cont,at,p.north,p.west,x,y,nil,to)
+    local q
+    if open then
+        q={c=p.cont,dataset=at.dataset,a=a,p=b,x=x,y=y,ca=to and to.ca,cx=to and to.cx,cz=to and to.cz}
+    else
+        -- Else the body moves along the surface (Detour's moveAlongSurface: T.Locate from the place it stands on,
+        -- through portals, else slid along its polygon to the point nearest). A body's floating position along a wall
+        -- can stand a rounding outside the wall's line, where an exact ray from it is stopped.
+        q=T.Locate(p.cont,x,y,nil,at)
+        if not q or q.off then return nil,nil,"ray stopped" end
+        if to and to.p and q.a==to.a and q.p==to.p then q.x,q.y=x,y end
+        x,y=q.x,q.y
     end
+    if x==p.north and y==p.west then return nil,nil,"ray stopped" end
     crossing=nil
-    at={c=p.cont,dataset=at.dataset,a=a,p=b,x=x,y=y}
+    at=q
     p.north,p.west,p.z,p.ze=x,y,nil,nil
     return x,y
 end

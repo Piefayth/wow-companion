@@ -771,3 +771,38 @@ fn walkmaps_shipped_repack_and_read() {
         }
     }
 }
+
+// Point location's edge rule is exact (orient2d): a point any distance outside an edge is outside it, one on it is held,
+// whatever the edge's length, with no allowance.
+#[test]
+fn the_edge_rule_has_no_allowance() {
+    let root = checkout();
+    let lua = places::lua_runtime().unwrap();
+    lua.load("WC = { Travel = {} } function WC.Slice() end InCombatLockdown = function() return false end").exec().unwrap();
+    let walk_src = std::fs::read(root.join("addon/WowCompanion_Travel/Walk.lua")).unwrap();
+    lua.load(&walk_src).set_name("Walk.lua").exec().unwrap();
+    lua.load(
+        r#"
+        local holds = WC.Travel.Mesh.holds
+        -- a long thin triangle and a square (cells), wound as Recast winds them
+        local A = { pn = { 3, 4 }, pv = { 1, 3, 2, 0, 0, 0, 4, 5, 6, 7, 0, 0 },
+            vx = { 0, 1023, 1021, 0, 0, 10, 10 }, vz = { 0, 1022, 1021, 0, 10, 10, 0 } }
+        local function on(t) return 10 * t end
+        for _, d in ipairs({ 1e-3, 1e-6, 1e-9, 1e-12, 2 ^ -40 }) do
+            assert(not holds(A, 2, on(.5), -d), "a point " .. d .. " cells outside an edge held")
+            assert(holds(A, 2, on(.5), d), "a point " .. d .. " cells inside an edge not held")
+        end
+        assert(holds(A, 2, 5, 0) and holds(A, 2, 0, 0) and holds(A, 2, 10, 10), "a point on an edge or a corner not held")
+        -- on the triangle's long edge from (0, 0) to (1023, 1022): (1023 k, 1022 k) exactly, and the doubles either side
+        for _, k in ipairs({ 1 / 4, 1 / 2, 3 / 4 }) do
+            local x, z = 1023 * k, 1022 * k
+            assert(holds(A, 1, x, z), "a point on the long edge not held")
+            local side = {}
+            for _, dz in ipairs({ z + z * 2 ^ -52, z - z * 2 ^ -52 }) do side[#side + 1] = holds(A, 1, x, dz) end
+            assert(side[1] ~= side[2], "the doubles either side of the long edge on one side")
+        end
+        "#,
+    )
+    .exec()
+    .unwrap();
+}

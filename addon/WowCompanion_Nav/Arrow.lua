@@ -995,7 +995,8 @@ end
 local function observation(a,c,x,y)
 	local at = a.at
 	local exact = at and not at.off
-	return {c=c,x=x,y=y,z=a.z,ze=a.ze,height=a.height or "continuous",
+	-- (on the mesh, the place's own point: the player's, or the mesh's nearest within Travel's reach of it)
+	return {c=c,x=exact and at.x or x,y=exact and at.y or y,z=a.z,ze=a.ze,height=a.height or "continuous",
 		a=exact and at.a or nil,p=exact and at.p or nil,contacts=exact and at.contacts or nil,
 		dataset=WC.Travel.Dataset and WC.Travel.Dataset(c),castOnly=not exact}
 end

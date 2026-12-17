@@ -2272,9 +2272,10 @@ def stationary():
 
     tal = dict(c=1, x=-1198.700073, y=29.600000, z=176.6, ze=.275)
     hearth = dict(name="Hearthstone", cast=10, c=1, x=1677.59, y=-4315.71, z=61.17)
-    # At the first position the building's middle floor has no polygon. The mailbox stands on a floor at its
-    # measured height (within a climb, T.Locate's own term).
-    for x, y, z, ze, floor in ((-6865.800293, 737.600037, 45.695947, .074429, False),
+    # At the first position no polygon holds the point: the middle floor's nearest stands 0.30 yd across at 45.75 yd
+    # (measured 2026-12-16), within Detour's placement box (T.Locate's REACH and RISE), so the body is on it there and
+    # the way starts from it. The mailbox stands on a floor at its measured height (within a climb, T.Locate's own term).
+    for x, y, z, ze, floor in ((-6865.800293, 737.600037, 45.695947, .074429, True),
                                (-6838., 736.200012, 41.986875, .057870, True)):
         for jumps in ([], [hearth]):
             for busy in (0, 4):

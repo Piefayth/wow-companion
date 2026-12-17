@@ -104,8 +104,8 @@
 --                          the way is followed), false to ask again
 --   T.Steer(walk, at, x, y)  the arrow's aim along a walk from world point x, y on place at (T.Locate's), the walk's
 --                          corridor followed as Detour's dtPathCorridor is: its header, at the function
---   T.Sight(c, at, x, y, tx, ty, res)  whether the straight line from x, y on place at to tx, ty lies on the mesh at one
---                          speed (Detour's raycast): its header, at the function
+--   T.Sight(c, at, x, y, tx, ty, res, to)  whether the straight line from x, y on place at to tx, ty lies on the mesh
+--                          at one speed (Detour's raycast): its header, at the function
 --   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/walkmaps.rs and test_arrow.py
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
@@ -290,6 +290,11 @@ local CLIMB = 6 -- voxels: Recast's whole voxels of STEP 1.6 yd
 local SPACING = 10 -- cells: a drop's takeoffs are the middles of pieces of an open edge, ceil(its cells * 2 / SPACING)
 local CROSS = 8
 local OFF = 3
+local RADIUS = 0.3056 -- yards: the body's (crates/wc-nav/src/bake.rs's RADIUS, CreatureModelData's CollisionWidth / 2)
+-- yards: a body this near a polygon stands on it, at its point nearest (Detour's crowd places an agent on the mesh within
+-- its placement extents, dtCrowd::init's m_agentPlacementHalfExtents: twice the agent's radius across, one and a half
+-- times it up and down). Further out, to OFF, it is off the mesh: projected for steering, never a start
+local REACH, RISE = 2 * RADIUS, 1.5 * RADIUS
 local MOVED, ROUNDS = 1e-4, 4
 local DECODE = 256 -- items an ADT's decoding takes between two askings of more()
 local LSUB = 16
@@ -726,16 +731,63 @@ local function adt(inst, d, key, hold, surface)
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
--- Rays and portal walks must agree at a shared vertex, and a point on a polygon's edge or corner, made in world yards
--- and read back in cells, must be held by it: a point is outside an edge only further out than ON cells (the rays' own
--- allowance before 2026-12-16, not derived: the world-to-cell read-back's rounding alone, 2.1e-11 cells, stopped the
--- ferry-mounted walk's ray at a corner). -> whether (px, pz: cells) is outside the edge from vertex a to vertex b of A
--- (Recast winds its polygons so an inner point's cross product with each edge is at most 0), the cross product with it
-local ON = 1e-6
+-- Which side of an edge a point is on, exactly: Shewchuk's orient2d ("Adaptive Precision Floating-Point Arithmetic and
+-- Fast Robust Geometric Predicates", 1997) on the cells as computed, so rays, portal walks and point location agree at
+-- every edge and shared vertex with no allowance. The determinant in floating point first; where its error bound
+-- (ccwerrboundA, (3 + 16 eps) eps with eps = 2^-53, of the products' magnitudes) does not settle its sign, the
+-- determinant summed exactly as an expansion of doubles (Dekker's products, split by 2^27 + 1, and Knuth's sums), its
+-- sign its largest component's. A point made in world yards and read back in cells is where it was read: a place made
+-- on the mesh keeps its polygon (T.Locate's, standing's), never re-derived from its yards.
+local EPS = 2 ^ -53
+local ERRA, SPLIT = (3 + 16 * EPS) * EPS, 2 ^ 27 + 1
+local EXP = {}
+local function grow(n, b) -- EXP[1 .. n] plus b, exactly (Shewchuk's grow_expansion_zeroelim) -> its length
+	local m = 0
+	for i = 1, n do
+		local e = EXP[i]
+		local x = b + e
+		local bv = x - b
+		local h = (b - (x - bv)) + (e - bv)
+		b = x
+		if h ~= 0 then m = m + 1 EXP[m] = h end
+	end
+	if b ~= 0 then m = m + 1 EXP[m] = b end
+	return m
+end
+local function split(a) local c = SPLIT * a local hi = c - (c - a) return hi, a - hi end
+local function product(n, a, b) -- EXP[1 .. n] plus a * b, exactly -> its length
+	local x = a * b
+	local ah, al = split(a)
+	local bh, bl = split(b)
+	return grow(grow(n, x), al * bl - (((x - ah * bh) - al * bh) - ah * bl))
+end
+local function diff(a, b) local x = a - b local bv = a - x return x, (a - (x + bv)) + (bv - b) end
+-- -> the sign of (a - p) x (b - p) (cells), exactly (-1, 0, 1), and the determinant as computed
+local function orient(Ax, Az, Bx, Bz, px, pz)
+	local ax, az, bx, bz = Ax - px, Az - pz, Bx - px, Bz - pz
+	local l, r = ax * bz, az * bx
+	local det = l - r
+	local bound = ERRA * (abs(l) + abs(r))
+	if det > bound then return 1, det elseif -det > bound then return -1, det end
+	local axh, axl = diff(Ax, px)
+	local azh, azl = diff(Az, pz)
+	local bxh, bxl = diff(Bx, px)
+	local bzh, bzl = diff(Bz, pz)
+	local n = product(0, axh, bzh)
+	n = product(n, axh, bzl)
+	n = product(n, axl, bzh)
+	n = product(n, axl, bzl)
+	n = product(n, -azh, bxh)
+	n = product(n, -azh, bxl)
+	n = product(n, -azl, bxh)
+	n = product(n, -azl, bxl)
+	return n == 0 and 0 or EXP[n] > 0 and 1 or -1, det
+end
+-- -> whether (px, pz: cells) is outside the edge from vertex a to vertex b of A (Recast winds its polygons so an inner
+-- point's determinant with each edge is at most 0), and the determinant as computed (a crossing's fraction)
 local function outside(vx, vz, a, b, px, pz)
-	local ex, ez = vx[b] - vx[a], vz[b] - vz[a]
-	local ne = ex * (pz - vz[a]) - ez * (px - vx[a])
-	return ne > 0 and ne * ne > ON * ON * (ex * ex + ez * ez), ne
+	local s, det = orient(vx[a], vz[a], vx[b], vz[b], px, pz)
+	return s > 0, det
 end
 -- whether polygon p of A holds the point (px, pz: cells), its edges and corners included: a point on a corner
 -- polygons share is held by each of them (holdingAt makes them one floor, or floors a height chooses between)
@@ -952,14 +1004,8 @@ local function standing(get, point, out, allowEdge, candBuf)
 			end
 			return n
 		end
-		if not point.boundary then
-			if not holds(A, p, px, pz) then return nil, "invalid surface" end
-			if z then
-				local n, on = floorOf(A, px, pz, z, cand), false
-				for i = 1, n or 0 do on = on or cand[i] == p end
-				if not on then return nil, "invalid surface" end
-			end
-		end
+		-- (its polygon is its maker's, T.Locate's or a record's of this dataset: a point on its edge, read back from
+		-- yards, need not be held by it exactly)
 		out[1], out[2], out[3], out[4] = p, a, x, y
 		return 1
 	end
@@ -1119,6 +1165,11 @@ local function moveAlong(c, from, x0, y0, x, y, to, slack)
 	return m
 end
 
+-- whether a body at x, y (height z, yards, when known) stands on the mesh at its point nearest ax, ay (height h, the
+-- polygon's there): within Detour's placement box, REACH across and RISE up and down
+local function reached(ax, ay, x, y, h, z)
+	return abs(ax - x) <= REACH and abs(ay - y) <= REACH and not (z and (not h or abs(h - z) > RISE))
+end
 local locC, locD
 local function locGet(key) return adt(locC, locD, key, nil, true) end
 local locOut, locPt, locCand = {}, {}, {}
@@ -1152,8 +1203,9 @@ function T.Locate(c, x, y, z, was)
 			local bx, bz, dd = nearestOn(A, was.p, px, pz)
 			if dd <= OFF / CS then
 				local ax, ay = A.x0 + bz * CS, A.y0 + bx * CS
-				if was.off and was.x == ax and was.y == ay then return was end
-				return {c=c,dataset=dataset,a=was.a,p=was.p,x=ax,y=ay,off=ax ~= x or ay ~= y}
+				local off = not reached(ax, ay, x, y)
+				if was.x == ax and was.y == ay and was.off == off then return was end
+				return {c=c,dataset=dataset,a=was.a,p=was.p,x=ax,y=ay,off=off}
 			end
 			local h = heightAt(A, was.p, bx, bz)
 			z = h and h * CH
@@ -1163,7 +1215,14 @@ function T.Locate(c, x, y, z, was)
 	locPt.x, locPt.y, locPt.z = x, y, z
 	local m, why = standing(locGet, locPt, locOut, true, locCand)
 	if not m then return nil, why end
-	local off = x ~= locOut[3] or y ~= locOut[4]
+	-- (on the mesh: the polygon holds the point (holds' one rule), or its point nearest is within REACH, the place's
+	-- point then; else off it, its place the point nearest)
+	local B = locGet(locOut[2])
+	local off = not holds(B, locOut[1], (y - B.y0) / CS, (x - B.x0) / CS)
+	if off then
+		local h = z and heightAt(B, locOut[1], (locOut[4] - B.y0) / CS, (locOut[3] - B.x0) / CS)
+		off = not reached(locOut[3], locOut[4], x, y, h and h * CH, z)
+	end
 	if was and m == 1 and not was.contacts and was.c == c and was.dataset == dataset
 		and was.a == locOut[2] and was.p == locOut[1] and was.x == locOut[3] and was.y == locOut[4]
 		and was.off == off then
@@ -1886,7 +1945,7 @@ local function pulled(items, run, pace)
 		local last, lastPos = a, a[1]
 		for ci, c in ipairs(corners) do
 			if not ((c[1] == a[2] and c[2] == a[3]) or (c[1] == b[2] and c[2] == b[3])) then
-				pts[#pts + 1] = { x = c[1], y = c[2], speed = sp, item = a[1] + 0.5 }
+				pts[#pts + 1] = { x = c[1], y = c[2], speed = sp, item = a[1] + 0.5, ca = c.ca, cx = c.cx, cz = c.cz }
 				last, lastPos = { 0, c[1], c[2] }, marks[ci]
 			end
 			if ci % 8 == 0 then pace() end
@@ -1926,12 +1985,17 @@ local function straighten(W, chain, vias, pace)
 		local sp = W.speed(via)
 		if n[4] then
 			local aux, ax, ay, bx, by = n[5]
+			local pa, pb
 			if type(aux) == "table" then
 				ax, ay, bx, by = seamSpan(W.adtOf(aux.a), aux.dir, aux.lo, aux.hi)
+				pa, pb = { ax, ay }, { bx, by }
 			else
 				local A = W.adtOf(floor(n[3]/65536))
 				local a, c = A.pv[aux], A.pv[aux%NVP==0 and aux-NVP+1 or aux+1]
 				ax, ay, bx, by = wx(A, a), wy(A, a), wx(A, c), wy(A, c)
+				-- (a portal's ends are vertices: a corner made of one keeps its cells, T.Sight's)
+				pa = { ax, ay, ca = A.key, cx = A.vx[a], cz = A.vz[a] }
+				pb = { bx, by, ca = A.key, cx = A.vx[c], cz = A.vz[c] }
 			end
 			local fr, to = via, vias[idx+1]
 			if fr ~= to then
@@ -1940,7 +2004,6 @@ local function straighten(W, chain, vias, pace)
 				local cfx, cfy = centroid(fa, fp)
 				local ctx, cty = centroid(ta, tp)
 				local dx, dy = ctx - cfx, cty - cfy
-				local pa, pb = { ax, ay }, { bx, by }
 				local mx, my = (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2
 				local left, right = pa, pb
 				if dx * (pa[2] - my) - dy * (pa[1] - mx) <= 0 then left, right = pb, pa end
@@ -2572,17 +2635,28 @@ function T.Split(from, tos, speeds, drops, hold)
 end
 
 -- The arrow on a walk's corridor ---------------------------------------------------------------------------------
--- T.Sight(c, at, x, y, tx, ty, res) -> whether the straight line from world point x, y on place at (T.Locate's) to tx,
+-- T.Sight(c, at, x, y, tx, ty, res, to) -> whether the straight line from world point x, y on place at (T.Locate's) to tx,
 -- ty lies on the mesh: polygon after polygon, each the one across the edge the line leaves the last by (an edge two
 -- share, or a seam's overlap holding the crossing), all ground or all water as at's is (one speed, so the line is the
 -- fastest between its ends); when clear, returns true, 1 and the final tile and polygon;
 -- when not, false and the fraction of the line before what stops it. Detour's
 -- dtNavMeshQuery::raycast: with res (a list, empty), the polygons the line crosses into it (keys ADT * 65536 +
 -- polygon, at's first), at most RES of them, as raycast's path. Only ADTs read already (a frame's read): one not read
--- is no sight. Nothing is made.
+-- is no sight. to: the place (its a, p) tx, ty was made on (T.Locate's nearest point, off the mesh): the line ends
+-- there by that identity once it reaches that polygon (convex: the rest of the line is in it), never by reading back
+-- in cells a point made in world yards. Nothing is made.
 local seen = {} -- the polygons of a run of crossings that made no way along the line (through a vertex several share)
 local RES = 32 -- polygons a ray's path holds (Detour's optimizePathVisibility and optimizePathTopology: MAX_RES)
-function T.Sight(c, at, x, y, tx, ty, res)
+-- the cells in B's frame of world point x, y made as q: when q is a vertex of the mesh (q.ca, q.cx, q.cz: its ADT and
+-- cells there, a path corner's), its own cells, exact in every ADT; else x, y read back
+local function cellsOf(B, q, x, y)
+	if q and q.ca then return q.cx + (B.txi - q.ca % 64) * CELLS, q.cz + (B.ty - floor(q.ca / 64)) * CELLS end
+	return (y - B.y0) / CS, (x - B.x0) / CS
+end
+-- A line to a vertex (to with ca, cx, cz: a path corner) ends in the first polygon it reaches that has the vertex
+-- (convex: the rest of the line is in it), and a line from at, when at is a vertex, starts at its cells. A line through
+-- a vertex leaves by either edge at it (exactly on the line: orient's 0), the one with a polygon across.
+function T.Sight(c, at, x, y, tx, ty, res, to)
 	if at.c ~= c or at.dataset ~= T.Dataset(c) then return false, 0 end
 	local d = T.Maps[c]
 	local A = d and adt(c, d, at.a, nil, "mesh")
@@ -2590,15 +2664,31 @@ function T.Sight(c, at, x, y, tx, ty, res)
 	local p, t, run = at.p, 0, 0
 	if res then res[1] = at.a * 65536 + p end
 	local water = A.pw[p]
+	local from = at.ca and at.x == x and at.y == y and at or nil
+	local corner = to and to.ca and to or nil
 	while true do
-		local sx, sz = (y - A.y0) / CS, (x - A.x0) / CS
-		local fx, fz = (ty - A.y0) / CS, (tx - A.x0) / CS
-		local e = (p - 1) * NVP
+		if to and p == to.p and A.key == to.a then return true, 1, A.key, p end
+		local sx, sz = cellsOf(A, from, x, y)
+		local fx, fz = cellsOf(A, corner, tx, ty)
+		local e, pv, vx, vz = (p - 1) * NVP, A.pv, A.vx, A.vz
+		if corner then
+			for j = e + 1, e + A.pn[p] do
+				if vx[pv[j]] == fx and vz[pv[j]] == fz then return true, 1, A.key, p end
+			end
+		end
 		local jo,out = exitEdge(A,p,sx,sz,fx,fz)
 		if not jo then return true, 1, A.key, p end
 		local dx, dz = fx - sx, fz - sz
 		neighbours(A, p)
 		local B, q = A, A.nb[e + jo]
+		if not q and not A.seam[e + jo] then
+			local n = A.pn[p]
+			local a, b, k = pv[e + jo], pv[e + jo % n + 1], nil
+			if orient(sx, sz, fx, fz, vx[b], vz[b]) == 0 then k = jo % n + 1
+			elseif orient(sx, sz, fx, fz, vx[a], vz[a]) == 0 then k = (jo - 2) % n + 1 end
+			local u, w = k and pv[e + k], k and pv[e + k % n + 1]
+			if k and A.nb[e + k] and orient(vx[u], vz[u], vx[w], vz[w], fx, fz) > 0 then jo, q = k, A.nb[e + k] end
+		end
 		if not q then
 			local list = A.seam[e + jo]
 			for i = 1, list and #list or 0 do
@@ -2658,9 +2748,9 @@ end
 --     corners found again (Detour's crowd steers by the corners found before; the needle shows the corridor as it is).
 -- A stretch that ends at a drop's landing crosses the takeoff's piece of edge as a portal, so the needle aims over the
 -- edge at the landing wherever the line crosses the piece.
-local RADIUS = 0.3056 -- yards: the body's (crates/wc-nav/src/bake.rs's RADIUS, CreatureModelData's CollisionWidth / 2)
 local RANGE = 30 * RADIUS -- yards: pathOptimizationRange as Detour sets it (RecastDemo's Tool_Crowd.cpp: radius * 30)
 local ITER = 32 -- optimizePathTopology's MAX_ITER
+local MIN_TARGET_DIST = 0.01 -- yards: dtPathCorridor::findCorners' (DetourPathCorridor.cpp)
 local H_SCALE = 0.999 -- dtNavMeshQuery's: the search's estimate scaled under the true distance
 local function clear(t) for n = #t, 1, -1 do t[n] = nil end end
 
@@ -2736,6 +2826,17 @@ local function portalsOf(C)
 			if NB[5 * k + 1] == to then pa, pb = { NB[5 * k + 2], NB[5 * k + 3] }, { NB[5 * k + 4], NB[5 * k + 5] } break end
 		end
 		if not pa then return nil end
+		-- (an edge two polygons of an ADT share: its ends are vertices, a corner made of one keeps its cells)
+		if floor(to / 65536) == A.key then
+			local e, n = (p - 1) * NVP, A.pn[p]
+			for j = 1, n do
+				if A.nb[e + j] == to % 65536 then
+					local a, b = A.pv[e + j], A.pv[e + j % n + 1]
+					pa.ca, pa.cx, pa.cz, pb.ca, pb.cx, pb.cz = A.key, A.vx[a], A.vz[a], A.key, A.vx[b], A.vz[b]
+					break
+				end
+			end
+		end
 		local cfx, cfy = centroid(A, p)
 		local ctx, cty = centroid(B, q)
 		local dx, dy = ctx - cfx, cty - cfy
@@ -2825,7 +2926,7 @@ local function corners(C, x, y)
 		end
 		if px then
 			fx, fy, j = px, py, i
-			if i == #items or #C.front > 0 or not (px == x and py == y) then break end
+			if i == #items or #C.front > 0 or (px - x) ^ 2 + (py - y) ^ 2 > MIN_TARGET_DIST ^ 2 then break end
 			i0 = i + 1
 		end
 		i = i + 1
@@ -2835,7 +2936,11 @@ local function corners(C, x, y)
 	if not pre then return nil end
 	clear(CORNERS)
 	local _, pk = funnel(x, y, fx, fy, items, i0, j - 1, CORNERS, always, nil, pre, C.corner[j])
-	while CORNERS[1] and CORNERS[1][1] == x and CORNERS[1][2] == y do table.remove(CORNERS, 1) end
+	-- (findCorners prunes the corners too near the start: within MIN_TARGET_DIST. A corner reached is a vertex, and the
+	-- body there stands on it only as its world image reads back, not exactly)
+	while CORNERS[1] and (CORNERS[1][1] - x) ^ 2 + (CORNERS[1][2] - y) ^ 2 <= MIN_TARGET_DIST ^ 2 do
+		table.remove(CORNERS, 1)
+	end
 	return fx, fy, j, C.at[j], pk, i0
 end
 
@@ -2903,9 +3008,10 @@ function T.Steer(walk, at, x, y)
 		C.gx, C.gy = path[#path].x, path[#path].y
 	end
 	-- movePosition; over the corridor's next drop (moveOverOffmeshConnection) when the player stands on its landing's
-	-- polygon, or the move finds no way to them but one from that landing does. For brief off-mesh projections (at.off),
-	-- move along the mesh to the projected point (at.x, at.y) while funneling from the player's true (x, y) for smooth rejoin.
-	local sx, sy = at.off and at.x or x, at.off and at.y or y
+	-- polygon, or the move finds no way to them but one from that landing does. The corridor moves to the place's own
+	-- point on the mesh (at.x, at.y: the player's, or its point nearest when they stand within REACH of the mesh or are
+	-- off it), never to yards read back.
+	local sx, sy = at.x or x, at.y or y
 	local key = at.a * 65536 + at.p
 	local c
 	for _, l in ipairs(C.landings) do if l > C.ci then c = l break end end

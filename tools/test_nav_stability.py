@@ -80,7 +80,9 @@ def test_jump_landing_and_parapet_floor_lock():
         while not T.Load(1, 1674.0, -4287.5, hold) do end
         local onRamp = assert(T.Locate(1, 1674.0, -4287.5, 53.3))
         local off1 = assert(T.Locate(1, 1674.1, -4287.5, nil, onRamp))
-        assert(off1.off == true and off1.p == onRamp.p, "frame 1 parapet projection failed")
+        -- (0.1 yd past the ramp's edge: within Detour's placement box, on the ramp at its point nearest)
+        assert(not off1.off and off1.p == onRamp.p and (off1.x ~= 1674.1 or off1.y ~= -4287.5),
+            "frame 1 parapet projection failed")
         local off2 = assert(T.Locate(1, 1674.12, -4287.45, nil, off1))
         assert(off2.p == onRamp.p, "frame 2 parapet brush lost vertical floor lock!")
 

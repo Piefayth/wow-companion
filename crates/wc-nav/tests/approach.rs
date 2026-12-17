@@ -497,3 +497,36 @@ fn approach_shipped() {
     .exec()
     .unwrap();
 }
+
+/// A body off the mesh within Detour's reach of it (dtCrowd's placement box, twice the body's radius across) stands
+/// on it at its point nearest and is planned from there: 0.01 yd beyond the mapped edge at a hole gets a way, as it
+/// would 0.01 yd inside; a yard beyond is off the mesh, no start.
+#[test]
+fn approach_within_reach() {
+    let root = checkout();
+    let mut hole = |x: f64, y: f64| (100.0..120.0).contains(&x) && (100.0..120.0).contains(&y);
+    let tris = harness::ground(0.0, -20.0, TILE + 20.0, -20.0, TILE + 20.0, 16.0, 0.0, 0.0, Some(&mut hole));
+    let m = harness::one_scene(&root, tris, vec![], &[]).unwrap();
+    let lua = harness::game(&root, &m, false).unwrap();
+    lua.load(
+        r#"
+        local T = WC.Travel
+        local hold = {}
+        while not T.Load(1, 93, 110, hold) do end
+        -- a yard into the hole (its quads 92 to 124): off, at the edge's point nearest
+        local far = assert(T.Locate(1, 93, 110, 0))
+        assert(far.off, "a yard off the mesh stood on it")
+        local d = math.sqrt((93 - far.x) ^ 2 + (110 - far.y) ^ 2)
+        local x, y = far.x + (93 - far.x) * .01 / d, far.y + (110 - far.y) * .01 / d
+        local near = assert(T.Locate(1, x, y, 0))
+        assert(not near.off and near.a == far.a and near.p == far.p, "0.01 yd off the mesh is off it")
+        assert(near.x ~= x or near.y ~= y, "the place is not the mesh's point nearest")
+        local j = T.Plan({c=1,x=near.x,y=near.y,z=0,a=near.a,p=near.p,dataset=near.dataset},
+            {c=1,x=150,y=150,z=0}, nil, {run=7,swim=4.72}, {}, "Horde")
+        while not j.Step(function() return true end) do end
+        assert(j.legs and j.legs[#j.legs].kind == "walk", tostring(j.reason))
+        "#,
+    )
+    .exec()
+    .unwrap();
+}
