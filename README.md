@@ -32,30 +32,22 @@ install writes.
 
 ## Update
 
-**One-time mailbox update.** The new companion refuses the previous format of
-`Mail.lua`. Install preserves an existing copy, so a restart or `/reload` alone
-will leave messages stuck.
-
 1. Let all requests finish and check that the replies are in chat. Exit WoW normally
    so it saves them. Quit the old companion from its tray icon or run `wow-companion stop`.
-2. Once stopped, remove `%LOCALAPPDATA%\wow-companion\restart.request` if present.
-   In the Forever game folder delete `Interface\AddOns\WowCompanion_Mailbox\Mail.lua`.
-   In `Interface\AddOns\WowCompanion_Link\Signals`, remove the bell files
-   `g0-001.wav` through `g0-512.wav` if present. Setup recreates missing bells
-   empty. A leftover sound can use up a message slot before the companion starts.
-   Keep your SavedVariables and the companion's `inbox.json` and `ledger.json`.
+2. Once stopped, remove `%LOCALAPPDATA%\wow-companionestart.request` if present.
+   In the Forever game folder, in `Interface\AddOns\WowCompanion_Link\Signals`, remove
+   the bell files `g0-001.wav` through `g0-512.wav` if present. Setup recreates missing
+   bells empty. A leftover sound can use up a message slot before the companion starts.
 3. Unzip the new release. In its `wow-companion-setup.exe`, choose **Save and install**
-   and wait for success. This creates an empty mailbox for the companion to rebuild.
+   and wait for success.
    If you moved to a new folder and use **Start with Windows**, turn it off
    and back on in the new Setup. Check that the path shown points to the new folder.
 4. Choose **Start now** (or run `wow-companion start`) to start the watcher, then
    launch WoW. The watcher starts the companion as the game opens.
 
-**Coming directly from v0.6.4?** That release also predates account-bound mail.
-After step 2, once all replies are saved in game, move the old `inbox.json` and
-`ledger.json` from `%LOCALAPPDATA%\wow-companion` to a backup folder. After step 3,
-keep the companion stopped, log in once, use `/reload` to save the account and
-exit WoW normally. Then do step 4.
+From v0.6.4 the companion keeps that release's records as `.json.bak` beside the new
+ones and starts with its mailbox empty; the game asks for one `/reload` to bind it to
+your account.
 
 ## Settings
 
