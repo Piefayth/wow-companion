@@ -1058,7 +1058,7 @@ function UI.bindPage(p)
 		local wasActive = UI.wait:Active()
 		local _, hasWork = updateWait(ent, false)
 		if wasActive and not hasWork then
-			UI.listDirty = true
+			if UI.model and UI.model.waiting then UI.listDirty = true else header(ent) end
 		elseif not wasActive and hasWork then
 			header(ent)
 		end

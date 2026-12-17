@@ -204,9 +204,9 @@ end
 -- whether map is a continent, the world or the cosmos (no zone a thing is seen in: onZone)
 function Fmt.isWide(map) return Fmt.wide(map) == true end
 -- the player's map and place on it in yards (nil while the game hides it)
-function Fmt.player()
+function Fmt.player(onMap)
 	local map = R.PlayerMap()
-	if not map then return nil end
+	if not map or onMap and map ~= onMap then return map end
 	local m = C.Map(map)
 	local x, y
 	if m then x, y = R.PlayerPlace(map) end

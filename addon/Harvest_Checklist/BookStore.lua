@@ -986,6 +986,7 @@ local function makeHabitat(e, map, m, pace)
 	end
 	local shape = #shapes>0 and G.Union(shapes, pace)
 	if shape then
+		G.Fill(shape, pace)
 		local source = approached and "approach" or near and "eg_near" or died and "eg_died" or "drop_cells"
 		local claimed, failed = not approached, e.failed and e.failed[map]
 		local geom = {spots=EMPTY_LIST, areas={{shape=shape}}, rank=4, source=source, claimed=claimed,
@@ -1277,7 +1278,7 @@ end
 -- Filter before resolution. A pending map ranks first within its priority
 -- class until its evidence settles.
 local function selectMaps(e,requested,zone,asker,rows,queue)
-	local here = R.PlayerMap and R.PlayerMap() or player()
+	local here = R.PlayerMap()
 	local ref = C.Claims.Baseline(e)
 	local points = ref and ref.points or empty
 	local zoneLower = zone and zone:lower() or nil
@@ -1366,11 +1367,7 @@ end
 -- boundary point for a player fix, or the first occupied cell without one.
 function Store.anchors(p,map,e,service)
 	local x, y
-	if map and (not R.PlayerMap or R.PlayerMap() == map) then
-		local here
-		here, x, y = player()
-		if here ~= map then x, y = nil, nil end
-	end
+	if map then _, x, y = player(map) end
 	if service and e and p and p.spots[2] then p = Store.forService(e,map,p,service) end
 	local list, surfaces, visits = {}
 	if e and not p.reference and p.spots[1] then
@@ -2511,6 +2508,9 @@ do
 			coroutine.yield("park")
 		end
 	end
+	local function warmPace()
+		if spent() then coroutine.yield("frame") end
+	end
 	local function prewarmZone()
 		local map, d = Store.warmedMap, Store.during
 		if not (map and d and not d.warmed and C.Ready() and Store.mapsReady() and C.Map(map)) then return end
@@ -2518,16 +2518,16 @@ do
 		if existing and existing.id == d and existing.id2 == map and existing.parked and jobs[existing.waitingSlot] then return end
 		if Store.reuse("zone", "warm", Store.RANK.zone, d, map) then return end
 		local j = Store.want("zone", "warm", Store.RANK.zone, function()
-			C.Checkpoint.Slice(pace)
-			local entries = FX.posting("byMap", map, pace)
+			C.Checkpoint.Slice(warmPace)
+			local entries = FX.posting("byMap", map, warmPace)
 			if entries then Store.retainProduct("zone", "byMap:" .. map, entries) end
 			-- Prewarm order from facts: Home/Services for the current zone first, then remaining zone entities.
 			for _, warmer in ipairs(Store.zoneWarmers) do
 				warmer.fn(map, function(e) warmPlace(e, map, d) end)
-				pace()
+				warmPace()
 			end
 			for _, e in ipairs(entries or {}) do
-				pace()
+				warmPace()
 				if e.maps[map] then warmPlace(e, map, d) end
 			end
 			C.Checkpoint.Slice(nil)
@@ -2542,7 +2542,7 @@ do
 			return Store.during == d and Store.warmedMap == map and C.Ready() and Store.mapsReady()
 		end)
 		j.label = "warm:" .. tostring(map)
-		if C.ReadPublished() == WC.WorkStats.frames then j.frame = WC.WorkStats.frames end
+		j.frame = WC.WorkStats.frames
 	end
 	local function currentMap()
 		local map = R.PlayerMap()

@@ -34,8 +34,9 @@ local function pinLookKey(atlas, file, lit, other, locationKind)
 		.. (lit and "1" or "0") .. (other and "1" or "0")
 end
 local function makePin(i, hide)
-	local sh = Map.marks:CreateTexture(nil, "ARTWORK", nil, 1)
-	local t = Map.marks:CreateTexture(nil, "ARTWORK", nil, 2)
+	local parent = hide and Map.pinPool or Map.marks
+	local sh = parent:CreateTexture(nil, "ARTWORK", nil, 1)
+	local t = parent:CreateTexture(nil, "ARTWORK", nil, 2)
 	local m = {}
 	shadows[i], pins[i], pinMeta[i] = sh, t, m
 	sh:SetPoint("CENTER", t, "CENTER", 1, -1)
@@ -43,10 +44,7 @@ local function makePin(i, hide)
 	sh:SetAlpha(0.6)
 	if hide then
 		sh:Hide(); t:Hide()
-		if Map.pinPool then
-			sh:SetParent(Map.pinPool); t:SetParent(Map.pinPool)
-			m.pooled = true
-		end
+		if Map.pinPool then m.pooled = true end
 		Map.pinShown[i] = false
 	end
 	return sh, t, m
@@ -89,6 +87,7 @@ local pinWarm = Map.pinWarm or { key = "map pins", idx = 1 }
 Map.pinWarm = pinWarm
 pinWarm.combat = false
 pinWarm.step = function(stop)
+	pinWarm.frame = WC.WorkStats.frames
 	if not (Map.marks and host and host.isPageVisible() and Store.zoneWarmed()) then
 		pinWarm.warmedFor, pinWarm.specs, pinWarm.idx = nil, nil, 1
 		return true
@@ -137,6 +136,7 @@ local function schedulePinWarm()
 	if not (Map.marks and host and host.isPageVisible() and Store.zoneWarmed()) then return end
 	if pinWarm.warmedFor == Store.warmedMap then return end
 	pinWarm.warmedFor, pinWarm.specs, pinWarm.idx = Store.warmedMap, nil, 1
+	pinWarm.frame = WC.WorkStats.frames
 	WC.Schedule(pinWarm, 3)
 end
 Map.warmPins = schedulePinWarm
