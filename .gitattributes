@@ -1,2 +1,3 @@
 addon/Compendium_*/Data_*.lua text eol=lf
 addon/Compendium_*/Data.lua text eol=lf
+tools/plants/**/*.patch -text
