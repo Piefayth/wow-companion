@@ -1494,6 +1494,8 @@ mod tests {
             ev("done", "READY for merge-queue (orch/x @ abc)"),
             ev("merge_step", "Merge-queue testing batch [x] onto main"),
             ev("warn", "Merge-queue conflict/failure with main — auto-requeued"),
+            ev("info", "Parked from board"),
+            ev("info", "Re-queued from board"),
             ev("phase", "IMPLEMENT (astra)"),
             ev("check", "Running wc-dev lint..."),
             ev("phase", "REVIEW (opus diff-only)"),
@@ -1511,7 +1513,8 @@ mod tests {
             c.trail,
             vec![
                 "impl", "verify", "fix", "verify", "review", "review_fix", "verify", "ready",
-                "merge", "merge_retry", "impl", "verify", "review", "ready", "merge", "merged"
+                "merge", "merge_retry", "parked", "requeued", "impl", "verify", "review", "ready",
+                "merge", "merged"
             ]
         );
     }
@@ -1617,6 +1620,14 @@ pub fn cycles_from_feed(events: &[FeedEvent]) -> TaskCycles {
             c.trail.push("merged".into());
         } else if k == "error" && (m.starts_with("BLOCKED:") || m.starts_with("Merge-queue BLOCKED:")) {
             c.trail.push("blocked".into());
+        } else if m.starts_with("Parked") || m.starts_with("Stopped & parked") {
+            if c.trail.last().map(String::as_str) != Some("parked") {
+                c.trail.push("parked".into());
+            }
+        } else if m.starts_with("Re-queued") || m.starts_with("Approved & re-queued") {
+            if c.trail.last().map(String::as_str) != Some("requeued") {
+                c.trail.push("requeued".into());
+            }
         }
     }
     c
