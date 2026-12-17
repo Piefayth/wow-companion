@@ -680,105 +680,17 @@ _WALK_MEASURE_LUA = """
 
 def walking_cost():
     work_budget.compare_to_base("arrow_walking", _measure_walking_work)
+    durotar_leg11()
 
 
-def _measure_walking_work(addon):
-    lua, loaded = shipped_mesh(addon)
-    g = lua.globals()
-    luagame.execute_file(lua, addon / "WowCompanion" / "Background.lua", "Background.lua")
+def durotar_leg11():
+    """Durotar's leg 11, on this tree's own addon (behaviour, no work measured): walking it from its start, the
+    needle blank at most 2 of 40 frames, and little memory made."""
+    lua, _ = shipped_mesh()
+    luagame.execute_file(lua, Path(os.path.dirname(os.path.dirname(ARROW))) / "WowCompanion" / "Background.lua",
+                         "Background.lua")
     work_budget.install_clock(lua)
-    lua.execute("""
-        local T = WC.Travel
-        WALKED = { n = 0, ms = 0 }
-        local walk = T.Walk
-        function T.Walk(...)
-            local job = walk(...)
-            local step = job.Step
-            WALKED.n = WALKED.n + 1
-            function job.Step(more)
-                local t = CPU_MS()
-                local done = step(more)
-                WALKED.ms = WALKED.ms + CPU_MS() - t
-                return done
-            end
-            return job
-        end
-        PLANNED = 0
-        local plan = T.Plan
-        function T.Plan(...) PLANNED = PLANNED + 1 return plan(...) end
-        WC.Problem = error
-        -- from (north, west) on Kalimdor to (n, w): the frames to the first way drawn (nil past limit), their
-        -- CPU and the words under the arrow at the frame before it (after the yards), walking at the aim when
-        -- walking
-        function firstWay(north, west, n, w, walking, limit, z)
-            Maps[3001] = { cont = 1, north0 = n, west0 = w, name = "aim" }
-            local p, runner = Player, Made[#Made]
-            p.cont, p.north, p.west, p.speed, p.facing, p.taxi = 1, north, west, 0, 0, false
-            WALKED.n, WALKED.ms, PLANNED = 0, 0, 0
-            local said
-            local traced = #TRACES
-            local t = CPU_MS()
-            PROVIDED.aim(3001, 0, 0, "aim", {z=z})
-            for i = 1, limit do
-                if walking and i > 1 then
-                    local dn, dw = n - p.north, w - p.west
-                    local d = math.sqrt(dn * dn + dw * dw)
-                    p.speed = 7
-                    -- The breadcrumb measures the start only.
-                    p.z = nil
-                    if d > 1 then p.north, p.west = p.north + 7 / 60 * dn / d, p.west + 7 / 60 * dw / d end
-                end
-                ARROW_FRAME:OnUpdate(1/60)
-                if runner:IsShown() then runner:OnUpdate(1/60) end
-                if #TRACES > traced then
-                    PROVIDED.release()
-                    return i, CPU_MS() - t, said, TRACES[#TRACES].result
-                end
-                said = WORDS:GetText():match("^%d+ yd, (.*)$") or WORDS:GetText()
-            end
-            PROVIDED.release()
-            return nil, CPU_MS() - t, said, "no way in time"
-        end
-    """)
-    g.WORDS = [w for w in g.Made.values() if w.kind == "FontString"][0]
-    lua.execute("WowCompanionNavKnown = {}")
-    for n, e in g.WC.Travel.Data.nodes.items():
-        if int(e.c) == 1 and e.side in ("H", "B"):
-            g.WowCompanionNavKnown[n] = True
-    org = g.WC.Travel.Data.nodes[23]
-    # No altitude: two overlapping floors at this benchmark start. Do not
-    # measure a fictional first direction. The same start with a floor fix
-    # must still pass every original walking and stationary timing scenario.
-    frames, _, words, _ = g.firstWay(org.x + 30, org.y + 20, 1580, -4420, False, 6000)
-    assert frames is None and words == "Need your floor", (frames, words)
-    # Harvest's height is the simulated player's own (Player.z), each start's: in Orgrimmar a Harvest breadcrumb near
-    # it, at (1707.015, -4294.942), measured 30.9 yd; in Stormwind (no breadcrumb there) the street's, the flight
-    # master's floor 70 yd north of it on the mesh (its polygon over the point, 98.17; a floor at 60 lies under it)
-    lua.execute("Player.z = 30.9; Harvest={Height=function(done) done(Player.z);return true end}")
-    # Timing controls are explicit mesh contacts (1896/6363 and 2024/3027).
-    for label, (n, w, z) in (("across Orgrimmar", (1580.0, -4420.0, -1.671)),
-                             ("Durotar's coast", (330.0, -4700.0, 17)), ("Thunder Bluff", (-1250.0, 60.0, None))):
-        for walking in (False, True):
-            g.Player.z = 30.9
-            loaded.update(loads=0, inflates=0, ms=0.0)
-            frames, ms, words, outcome = g.firstWay(org.x + 30, org.y + 20, n, w, walking, 6000, z)
-            assert outcome=="first direction", (label,outcome,words)
-            assert frames, "%s: no way in 6,000 frames" % label
-            assert words == 'Planning route...', (label, words)
-            print("first way, %s%s: %d frames (%.1f s at 60 a second), %.0f ms: %d plans, %d walks %.0f ms, "
-                  "%d map loads and %d inflates %.0f ms"
-                  % (label, ", walking" if walking else "", frames, frames / 60, ms, g.PLANNED, g.WALKED.n,
-                     g.WALKED.ms, loaded["loads"], loaded["inflates"], loaded["ms"]))
-    lua.execute("WowCompanionNavKnown = {}")
-    lua.execute(_WALK_MEASURE_LUA)
-    metrics = {}
-    for node in (23, 2):
-        search, total, peak = g.measure(node)
-        metrics[f"node_{node}_search"] = int(search)
-        metrics[f"node_{node}_total"] = int(total)
-        metrics[f"node_{node}_peak"] = int(peak)
-
-    # Durotar's leg 11: walking it from its start, the needle blank at most 2 of 40 frames, and little memory made.
+    lua.execute("WC.Problem = error WowCompanionNavKnown = {} Harvest={Height=function(done) done(Player.z);return true end}")
     lua.execute("""
         local T, p, runner = WC.Travel, Player, Made[#Made]
         local org = T.Data.nodes[23]
@@ -879,6 +791,104 @@ def _measure_walking_work(addon):
         assert(memDelta < 500, "Durotar leg 11 allocated " .. memDelta .. " KB")
         PROVIDED.release()
     """)
+
+
+def _measure_walking_work(addon):
+    lua, loaded = shipped_mesh(addon)
+    g = lua.globals()
+    luagame.execute_file(lua, addon / "WowCompanion" / "Background.lua", "Background.lua")
+    work_budget.install_clock(lua)
+    lua.execute("""
+        local T = WC.Travel
+        WALKED = { n = 0, ms = 0 }
+        local walk = T.Walk
+        function T.Walk(...)
+            local job = walk(...)
+            local step = job.Step
+            WALKED.n = WALKED.n + 1
+            function job.Step(more)
+                local t = CPU_MS()
+                local done = step(more)
+                WALKED.ms = WALKED.ms + CPU_MS() - t
+                return done
+            end
+            return job
+        end
+        PLANNED = 0
+        local plan = T.Plan
+        function T.Plan(...) PLANNED = PLANNED + 1 return plan(...) end
+        WC.Problem = error
+        -- from (north, west) on Kalimdor to (n, w): the frames to the first way drawn (nil past limit), their
+        -- CPU and the words under the arrow at the frame before it (after the yards), walking at the aim when
+        -- walking
+        function firstWay(north, west, n, w, walking, limit, z)
+            Maps[3001] = { cont = 1, north0 = n, west0 = w, name = "aim" }
+            local p, runner = Player, Made[#Made]
+            p.cont, p.north, p.west, p.speed, p.facing, p.taxi = 1, north, west, 0, 0, false
+            WALKED.n, WALKED.ms, PLANNED = 0, 0, 0
+            local said
+            local traced = #TRACES
+            local t = CPU_MS()
+            PROVIDED.aim(3001, 0, 0, "aim", {z=z})
+            for i = 1, limit do
+                if walking and i > 1 then
+                    local dn, dw = n - p.north, w - p.west
+                    local d = math.sqrt(dn * dn + dw * dw)
+                    p.speed = 7
+                    -- The breadcrumb measures the start only.
+                    p.z = nil
+                    if d > 1 then p.north, p.west = p.north + 7 / 60 * dn / d, p.west + 7 / 60 * dw / d end
+                end
+                ARROW_FRAME:OnUpdate(1/60)
+                if runner:IsShown() then runner:OnUpdate(1/60) end
+                if #TRACES > traced then
+                    PROVIDED.release()
+                    return i, CPU_MS() - t, said, TRACES[#TRACES].result
+                end
+                said = WORDS:GetText():match("^%d+ yd, (.*)$") or WORDS:GetText()
+            end
+            PROVIDED.release()
+            return nil, CPU_MS() - t, said, "no way in time"
+        end
+    """)
+    g.WORDS = [w for w in g.Made.values() if w.kind == "FontString"][0]
+    lua.execute("WowCompanionNavKnown = {}")
+    for n, e in g.WC.Travel.Data.nodes.items():
+        if int(e.c) == 1 and e.side in ("H", "B"):
+            g.WowCompanionNavKnown[n] = True
+    org = g.WC.Travel.Data.nodes[23]
+    # No altitude: two overlapping floors at this benchmark start. Do not
+    # measure a fictional first direction. The same start with a floor fix
+    # must still pass every original walking and stationary timing scenario.
+    frames, _, words, _ = g.firstWay(org.x + 30, org.y + 20, 1580, -4420, False, 6000)
+    assert frames is None and words == "Need your floor", (frames, words)
+    # Harvest's height is the simulated player's own (Player.z), each start's: in Orgrimmar a Harvest breadcrumb near
+    # it, at (1707.015, -4294.942), measured 30.9 yd; in Stormwind (no breadcrumb there) the street's, the flight
+    # master's floor 70 yd north of it on the mesh (its polygon over the point, 98.17; a floor at 60 lies under it)
+    lua.execute("Player.z = 30.9; Harvest={Height=function(done) done(Player.z);return true end}")
+    # Timing controls are explicit mesh contacts (1896/6363 and 2024/3027).
+    for label, (n, w, z) in (("across Orgrimmar", (1580.0, -4420.0, -1.671)),
+                             ("Durotar's coast", (330.0, -4700.0, 17)), ("Thunder Bluff", (-1250.0, 60.0, None))):
+        for walking in (False, True):
+            g.Player.z = 30.9
+            loaded.update(loads=0, inflates=0, ms=0.0)
+            frames, ms, words, outcome = g.firstWay(org.x + 30, org.y + 20, n, w, walking, 6000, z)
+            assert outcome=="first direction", (label,outcome,words)
+            assert frames, "%s: no way in 6,000 frames" % label
+            assert words == 'Planning route...', (label, words)
+            print("first way, %s%s: %d frames (%.1f s at 60 a second), %.0f ms: %d plans, %d walks %.0f ms, "
+                  "%d map loads and %d inflates %.0f ms"
+                  % (label, ", walking" if walking else "", frames, frames / 60, ms, g.PLANNED, g.WALKED.n,
+                     g.WALKED.ms, loaded["loads"], loaded["inflates"], loaded["ms"]))
+    lua.execute("WowCompanionNavKnown = {}")
+    lua.execute(_WALK_MEASURE_LUA)
+    metrics = {}
+    for node in (23, 2):
+        search, total, peak = g.measure(node)
+        metrics[f"node_{node}_search"] = int(search)
+        metrics[f"node_{node}_total"] = int(total)
+        metrics[f"node_{node}_peak"] = int(peak)
+
     return metrics
 
 
