@@ -300,7 +300,7 @@ local function savePlaceAnswer(key, p)
 	answers["place:npc:" .. key] = { facts = facts, rev = rev, value = compactPlace(p) }
 end
 
-local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1}
+local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1,regions=1}
 Store.checkpoint = KEPT
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
@@ -706,12 +706,13 @@ local function enqueue(e,map,key,asker,kind,facts)
 			if KEPT.read(e,map,key) ~= nil and not stale[key] then
 				return function() Store.dirty("place",keyOf(e)) end
 			end
-			local p = T.Places(facts,map,m,e.npc,pace)
+			local p = T.Places(facts,map,m,e.npc,pace,KEPT.readRegions(key))
 			p.revision = rev
 			prepare(p,pace)
 			return function()
 				stale[key] = rev ~= T.EvidenceRev(facts,e.npc,map) or nil
 				store({key=key,e=e,map=map},p)
+				KEPT.keepRegions(key,p.regions)
 			end
 		end,e,facts,function() return facts == C.Facts() and not C.JournalRejected() end)
 	end
@@ -1811,7 +1812,8 @@ local function version(key,layer,p)
 	local m,f = C.Map(map),C.Facts()
 	if not m then return end
 	local tag = ("%d:%d:%.17g:%.17g:%s"):format(KEPT[layer],KEPT.base,m.w,m.h,tostring(R.MapArtID(map)))
-	if layer=="passes" then return tag end
+	-- a pass and a life's region say for themselves what they cover: a cursor, a count of bounds
+	if layer=="passes" or layer=="regions" then return tag end
 	tag = tag..":"..T.EvidenceRev(f,id,map)
 	if layer=="base" then return tag end
 	if layer~="tiers" then tag=tag..":"..tostring(p.tiers) end
@@ -1862,6 +1864,26 @@ function KEPT.passesFor(key,base,view,facts,map)
 		delta.pack = C.Fused.PassVersion(base,facts,pace)
 		return encodeLayer("passes",key,tag,delta)
 	end,base,view.cursor,function() return C.Facts()==facts and tag==version(key,"passes") end)
+end
+-- Each life's region the last solve found (Places' T.Places known): a creature seen again keeps
+-- the regions of every life the new records left alone. Only lives the journal's closed chunks hold
+-- whole are kept: a live record is in no journal yet, so the count of a life it touched means nothing
+-- at the next read.
+function KEPT.readRegions(key)
+	if not (C.Ready() and C.ReadRestored()) then return end
+	return readLayer(layers(key),key,"regions")
+end
+function KEPT.keepRegions(key,regions)
+	local kept,any = {},false
+	local cut,root = C.JournalCut()
+	for life,r in pairs(regions) do
+		if r.seq and cut and r.seq<=cut then kept[life],any = r,true end
+	end
+	local tag = any and root and version(key,"regions")
+	if not tag then return end
+	Store.want("keep","keep:regions:"..key,Store.RANK.keep,function()
+		return encodeLayer("regions",key,tag,kept)
+	end,regions,tag,function() return tag==version(key,"regions") end)
 end
 function KEPT.read(e,map,key)
 	local p = places[key]

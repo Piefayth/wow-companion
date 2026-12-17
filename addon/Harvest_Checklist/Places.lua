@@ -835,7 +835,9 @@ local function conOrder(a, b)
 	return (a.e or 0) < (b.e or 0)
 end
 local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
-local function solved(bounds, m, yards, pace, moving)
+-- known: the region an earlier solve found for these bounds' first known.n, kept by the caller
+-- ({ n, x, y, r } or { n, none = true }): bounds only grow, so the same count is the same list
+local function solved(bounds, m, yards, pace, moving, known)
 	local c = regions[bounds]
 	if c and c.n == #bounds and c.m == m and c.moving == moving then return c end
 	local cons, tight, p = {}, nil, nil
@@ -850,6 +852,8 @@ local function solved(bounds, m, yards, pace, moving)
 	if tight and tight.hi < math.huge and not moving then
 		if #cons == 1 then
 			p = cons[1].lo <= cons[1].hi and { x = cons[1].x, y = cons[1].y, r = cons[1].hi } or nil
+		elseif known and known.n == #bounds then
+			p = not known.none and { x = known.x, y = known.y, r = known.r } or nil
 		else
 			p = HarvestChecklist.Grid.Region(cons, pace)
 		end
@@ -865,12 +869,12 @@ end
 -- The place of one list of bounds on map m (yards: its size): solved (above). A bound in yards: a
 -- place in whole thousandths (rd: as Harvest wrote every one before schema 14) was rounded up to half
 -- of one each way, which widens it by that much.
-local function placeOf(bounds, m, pace, l)
+local function placeOf(bounds, m, pace, l, known)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	return solved(bounds, m, function(b)
 		local e = b.rd and rounded or 0
 		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e, e = e, direct = b.direct }
-	end, pace, l and l.moving)
+	end, pace, l and l.moving, known)
 end
 
 -- A place's true shape (Grid.lua's G.Shape: every point its bounds allow), made when first asked
@@ -935,14 +939,24 @@ local function atOnce(lives)
 	end
 	return most
 end
-function T.Places(f, map, m, id, pace)
+-- known: life key -> the region an earlier solve of it found (solved's known), from the caller's
+-- keeping; the answer's regions hold every life's region solved or taken now, for it to keep, each
+-- with the chunk its life was last recorded in (seq, nil while live)
+function T.Places(f, map, m, id, pace, known)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local places, movers, conflict, measured = {}, {}, false, false
 	local uncertain = {}
-	local function placed(bounds, l)
+	local found = {}
+	local function placed(bounds, l, key)
 		if l and l.speedAt then measured = true end
 		if l and l.moving then movers[#movers + 1] = l; return end
-		local s = placeOf(bounds, m, pace, l)
+		local s = placeOf(bounds, m, pace, l, key and known and known[key])
+		if key and #s.cons > 1 then
+			-- seq: the chunk of its newest record, which a keeper compares with the journal it keeps for
+			local p, last = s.p, l.events[#l.events]
+			local r = p and { n = s.n, x = p.x, y = p.y, r = p.r } or { n = s.n, none = true }
+			r.seq, found[key] = last and last.seq, r
+		end
 		if not s.tight or s.tight.hi == math.huge then return end
 		local windows = {}
 		for _, b in ipairs(bounds) do
@@ -972,7 +986,7 @@ function T.Places(f, map, m, id, pace)
 		if l and l.map == map then
 			mine[#mine + 1] = l
 			if l.last and (not last or l.last > last) then last = l.last end
-			placed(l.bounds, l)
+			placed(l.bounds, l, key)
 			if pace then pace() end
 		end
 	end
@@ -1074,7 +1088,7 @@ function T.Places(f, map, m, id, pace)
 	local ground = #uncertain>0 and Grid.Union(uncertain, pace)
 	if ground then areas[#areas+1] = {shape=ground, source=conflict and "conflict" or "measured_motion"} end
 	return { spots = spots, areas = areas, moved = moved, measured_motion = measured, conflict = conflict, movers = moved and movers or nil,
-		atOnce = moved and atOnce(mine) or nil, last = last }
+		atOnce = moved and atOnce(mine) or nil, last = last, regions = found }
 end
 
 -- Freeze the append frontier before the first yield. Unchanged visits keep
