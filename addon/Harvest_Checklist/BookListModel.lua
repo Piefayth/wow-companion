@@ -23,8 +23,9 @@ local NEAR = 100        -- Nearby's first heading: within this many yards
 -- before it is whole and put right once, the cursor staying on its thing (settled).
 -- ent's order is taken anew when it has none, when the list was popped back to (ent.reorder), or
 -- when it was taken unsettled and now is settled; never from an empty list. groupOf(item) -> the
--- item's heading's key, fixed when the order is taken; a row new to a held order goes under late
--- when given, else under its own. Returns the order; the items are put in it, each under its group.
+-- item's heading's key, fixed when the order is taken; a row new to a held order goes under
+-- late(o, its own group) when given, else under its own. Returns the order; the items are put in
+-- it, each under its group.
 local function orderRows(ent, items, before, groupOf, settled, late)
 	local o = ent and ent.order
 	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= ent.filter then
@@ -52,7 +53,9 @@ local function orderRows(ent, items, before, groupOf, settled, late)
 		for _, it in ipairs(fresh) do
 			o.n = o.n + 1
 			o.rank[it.key] = o.n
-			o.group[it.key] = late or groupOf(it)
+			local g = groupOf(it)
+			if late then g = late(o, g) end
+			o.group[it.key] = g
 		end
 		-- each key holds its own rank in 1..o.n: every item goes straight to its place
 		local at, j = {}, 0
@@ -91,6 +94,7 @@ local function heldRank(ent)
 	return o and not ent.reorder and o.sig == ent.filter and o.rank or nil
 end
 local LATER = { key = "later", name = "Added since" }
+local function toLater() return LATER.key end
 local function claimsWaiting()
 	return not Store.mapsReady() and not (C.Ready() and Store.claimsFailed())
 end
@@ -151,7 +155,7 @@ local function onMap(ent, map, filter, isZone)
 	end
 	if isZone then ent = nil end
 	if here then
-		local o = orderRows(ent, items, byDistance, hereGroup, true, LATER.key)
+		local o = orderRows(ent, items, byDistance, hereGroup, true, toLater)
 		if reader and reader.request and reader.request.current() then
 			reader.nearby = { map = map, x = px, y = py, filter = filter, order = o }
 		end
@@ -164,7 +168,7 @@ local function onMap(ent, map, filter, isZone)
 		if not (p and m) then return "none" end
 		local at = R.MapAt(map, p.x / m.w, p.y / m.h)
 		return at and at.mapID ~= map and at.name or zoneName(map)
-	end, true, LATER.key)
+	end, true, toLater)
 	local seen, groups = {}, {}
 	for _, it in ipairs(items) do
 		local g = o.group[it.key]
@@ -286,7 +290,7 @@ local function todoList(ent)
 	for _, it in ipairs(items) do
 		if it.pending ~= true or rank and rank[it.key] then shown[#shown + 1] = it else pending = true end
 	end
-	local o = orderRows(ent, shown, byDistance, function(it) return it.todo end, true, LATER.key)
+	local o = orderRows(ent, shown, byDistance, function(it) return it.todo end, true, toLater)
 	local groups = {}
 	for _, t in ipairs(B.TASKS[ent.place.set]) do groups[#groups + 1] = { key = t.key, name = filter == "all" and t.name or nil } end
 	groups[#groups + 1] = LATER
@@ -397,7 +401,7 @@ local function pickList(ent, p)
 		if ga ~= gb then return ga < gb end
 		if a.elsewhere and a.right ~= b.right then return a.right < b.right end
 		return byDistance(a, b)
-	end, pickGroup, true, LATER.key)
+	end, pickGroup, true, toLater)
 	return grouped(shown, o, PICK_GROUPS), pending
 end
 
@@ -438,7 +442,7 @@ function List.professionLevel(ent)
 		if (x.line ~= nil) ~= (y.line ~= nil) then return x.line ~= nil end
 		if x.line then return x.name < y.name or (x.name == y.name and x.key < y.key) end
 		return byDistance(x, y)
-	end, function(it) return it.line and "lines" or it.elsewhere and "uncheckedAway" or "unchecked" end, true, LATER.key)
+	end, function(it) return it.line and "lines" or it.elsewhere and "uncheckedAway" or "unchecked" end, true, toLater)
 	return grouped(shown, o, PROFESSION_GROUPS), pending
 end
 -- A profession's trainers by skill line, nearest first, then by zone.
@@ -458,7 +462,7 @@ function List.professionTrainers(ent, line)
 		if x.elsewhere ~= y.elsewhere then return not x.elsewhere end
 		if x.elsewhere and x.right ~= y.right then return x.right < y.right end
 		return byDistance(x, y)
-	end, function(it) return it.elsewhere and "away" or "here" end, true, LATER.key)
+	end, function(it) return it.elsewhere and "away" or "here" end, true, toLater)
 	return grouped(shown, o, PICK_GROUPS), pending
 end
 
@@ -901,9 +905,24 @@ function List.homeItems(ent, loading, prevItems)
 end
 
 -- A zone's map rows arrive alongside landmarks, quests, fishing and haul sections.
--- Hold row order and heading membership through orderRows, a row new to the held order under
--- LATER, and emit each heading once followed by its rows.
+-- Hold row order and heading membership through orderRows, a row new to the held order at the end
+-- (zoneLate), and emit each heading once followed by its rows, in the order they were first held.
 local LATER_HEAD = { key = "head:" .. LATER.key }
+-- A row new to a zone's held order goes at the end, so nothing shown moves: under its own heading
+-- when that heading is the last shown or not shown yet (a section arriving whole: the player's
+-- rule's "under its heading"), else under Added since, a new one when the last is another heading.
+local function zoneLate(o, g)
+	local last, held, later = nil, false, false
+	for k, r in pairs(o.rank) do
+		local of = o.group[k]
+		if r == o.n - 1 then last = of end
+		if of ~= nil and of == g then held = true end
+		if of == LATER_HEAD.key then later = true end
+	end
+	if g ~= nil and (g == last or not held) then return g end
+	if last ~= nil and (last == LATER_HEAD.key or last:find("^head:later:")) then return last end
+	return later and LATER_HEAD.key .. ":" .. o.n or LATER_HEAD.key
+end
 local function zoneRows(ent, items)
 	local rows, headOf, headByKey, head = {}, {}, {}, nil
 	for _, row in ipairs(items) do
@@ -916,7 +935,7 @@ local function zoneRows(ent, items)
 		end
 	end
 	local prev = ent.order
-	local o = orderRows(ent, rows, nil, function(row) return headOf[row.key] end, true, LATER_HEAD.key)
+	local o = orderRows(ent, rows, nil, function(row) return headOf[row.key] end, true, zoneLate)
 	if o ~= prev then
 		local heads = {}
 		if prev and prev.heads then
@@ -947,7 +966,7 @@ local function zoneRows(ent, items)
 	local saved = o.heads or {}
 	for _, g in ipairs(groups) do
 		local h = headByKey[g] or saved[g]
-		if g == LATER_HEAD.key then
+		if g == LATER_HEAD.key or g:find("^head:later:") then
 			out[#out + 1] = { key = g, heading = LATER.name, right = tostring(#by[g]) }
 		elseif h then
 			-- a heading that counts its rows counts the rows held under it
