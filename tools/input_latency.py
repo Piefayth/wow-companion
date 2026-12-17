@@ -896,7 +896,7 @@ def main(argv, addons):
         archive, build = installed_archive()
         folder, saves = copy_saves(addons)
         try:
-            return check_slice(addons, saves, (archive,), build, args.slice)
+            return check_slice(addons, saves, (args.archive or archive,), build, args.slice)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
     ids = tuple(args.ids or SCENARIOS)
