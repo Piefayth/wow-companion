@@ -1068,16 +1068,10 @@ function UI.bindPage(p)
 		local ent = nav:Top()
 		local wasActive = UI.wait:Active()
 		local _, hasWork = updateWait(ent, false)
-		-- work done: the places it solved drawn in place first, which enqueues what the map asks
-		-- next, so the wait ends only when nothing more is coming (draw's order too)
 		if wasActive and not hasWork then
 			if UI.model and UI.model.waiting then
 				UI.listDirty = true
 			else
-				if next(touched) then
-					if not UI.patch(touched) then return draw() end
-					wipe(touched)
-				end
 				updateWait(ent, true)
 				header(ent)
 			end

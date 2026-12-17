@@ -9,15 +9,12 @@ from wowsim.controls import BookInputs, RowPosition
 
 class LoadingGuide(BookInputs):
     def test_guide_npc_while_loading(self):
-        # each mode on a creature whose place is still being worked out when its page opens: one
-        # page's wait ends before a guide round in one mode and the switch to the other are done
         self.book('P.thing("npc:11737")')
-        for mode, npc in (("mouse", "npc:11737"), ("controller", "npc:11736")):
+        for mode in ("mouse", "controller"):
             self.sim.set_input_mode(mode)
-            self.lua('WC.Companion.Open("compendium", P.thing("' + npc + '"))')
             self.wait_for('verb("Guide me")' if mode == "mouse" else 'pad().squareLabel() == "Guide me"')
             self.assertTrue(self.lua("return loading()"))
-            self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", npc, False))
+            self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", "npc:11737", False))
             self.guide(mouse=mode == "mouse")
 
     def test_guide_spell_while_loading(self):

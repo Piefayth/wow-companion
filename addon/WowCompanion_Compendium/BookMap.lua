@@ -793,7 +793,15 @@ function Map.waitState()
 			end
 		end
 	end)
-	if not any then return nil end
+	if not any then
+		-- between one part's job and the next the layers still wait (BookLayers' waiting: a mover's
+		-- walks known, its shape asked at the next lay): the wait goes on through the gap
+		if not E.waiting then return nil end
+		for _, kind in ipairs(MAP_ORDER) do
+			if missing[kind] then return MAP_WORDS[kind], 0, 0 end
+		end
+		return nil
+	end
 	local words
 	for _, kind in ipairs(MAP_ORDER) do
 		if seen[kind] then words = MAP_WORDS[kind] break end
