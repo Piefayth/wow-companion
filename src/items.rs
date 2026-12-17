@@ -161,76 +161,32 @@ impl<'de> Deserialize<'de> for OrderedStats {
 }
 
 /// Enum.BonusStatIndex -> readable label.
+const BONUS_STATS: [(i64, &str); 65] = [
+    (0, "Mana"), (1, "Health"), (3, "Agility"), (4, "Strength"), (5, "Intellect"), (6, "Spirit"),
+    (7, "Stamina"), (12, "Defense"), (13, "Dodge"), (14, "Parry"), (15, "Block"), (16, "Melee Hit"),
+    (17, "Ranged Hit"), (18, "Spell Hit"), (19, "Melee Crit"), (20, "Ranged Crit"),
+    (21, "Spell Crit"), (31, "Hit"), (32, "Crit"), (35, "Resilience"), (36, "Haste"),
+    (37, "Expertise"), (38, "Attack Power"), (39, "Ranged Attack Power"), (40, "Versatility"),
+    (41, "Healing Power"), (42, "Spell Damage"), (43, "Mana per 5 sec"), (44, "Armor Penetration"),
+    (45, "Spell Power"), (46, "Health per 5 sec"), (47, "Spell Penetration"), (48, "Block Value"),
+    (49, "Mastery"), (50, "Bonus Armor"), (51, "Fire Resistance"), (52, "Frost Resistance"),
+    (53, "Holy Resistance"), (54, "Shadow Resistance"), (55, "Nature Resistance"),
+    (56, "Arcane Resistance"), (83, "Physical Damage"), (84, "Holy Damage"), (85, "Fire Damage"),
+    (86, "Nature Damage"), (87, "Frost Damage"), (88, "Shadow Damage"), (89, "Arcane Damage"),
+    (90, "Two-Handed Axes Skill"), (91, "Two-Handed Maces Skill"), (92, "Two-Handed Swords Skill"),
+    (93, "Axes Skill"), (94, "Bows Skill"), (95, "Crossbows Skill"), (96, "Daggers Skill"),
+    (97, "Dual Wield Skill"), (98, "Fist Weapons Skill"), (99, "Guns Skill"), (100, "Maces Skill"),
+    (101, "Polearms Skill"), (102, "Staves Skill"), (103, "Swords Skill"), (104, "Thrown Skill"),
+    (105, "Wands Skill"), (124, "All Resistances"),
+];
+
 fn bonus_stat_label(stat_id: i64) -> String {
-    let known = match stat_id {
-        0 => "Mana",
-        1 => "Health",
-        3 => "Agility",
-        4 => "Strength",
-        5 => "Intellect",
-        6 => "Spirit",
-        7 => "Stamina",
-        12 => "Defense",
-        13 => "Dodge",
-        14 => "Parry",
-        15 => "Block",
-        16 => "Melee Hit",
-        17 => "Ranged Hit",
-        18 => "Spell Hit",
-        19 => "Melee Crit",
-        20 => "Ranged Crit",
-        21 => "Spell Crit",
-        31 => "Hit",
-        32 => "Crit",
-        35 => "Resilience",
-        36 => "Haste",
-        37 => "Expertise",
-        38 => "Attack Power",
-        39 => "Ranged Attack Power",
-        40 => "Versatility",
-        41 => "Healing Power",
-        42 => "Spell Damage",
-        43 => "Mana per 5 sec",
-        44 => "Armor Penetration",
-        45 => "Spell Power",
-        46 => "Health per 5 sec",
-        47 => "Spell Penetration",
-        48 => "Block Value",
-        49 => "Mastery",
-        50 => "Bonus Armor",
-        51 => "Fire Resistance",
-        52 => "Frost Resistance",
-        53 => "Holy Resistance",
-        54 => "Shadow Resistance",
-        55 => "Nature Resistance",
-        56 => "Arcane Resistance",
-        83 => "Physical Damage",
-        84 => "Holy Damage",
-        85 => "Fire Damage",
-        86 => "Nature Damage",
-        87 => "Frost Damage",
-        88 => "Shadow Damage",
-        89 => "Arcane Damage",
-        90 => "Two-Handed Axes Skill",
-        91 => "Two-Handed Maces Skill",
-        92 => "Two-Handed Swords Skill",
-        93 => "Axes Skill",
-        94 => "Bows Skill",
-        95 => "Crossbows Skill",
-        96 => "Daggers Skill",
-        97 => "Dual Wield Skill",
-        98 => "Fist Weapons Skill",
-        99 => "Guns Skill",
-        100 => "Maces Skill",
-        101 => "Polearms Skill",
-        102 => "Staves Skill",
-        103 => "Swords Skill",
-        104 => "Thrown Skill",
-        105 => "Wands Skill",
-        124 => "All Resistances",
-        _ => return format!("Stat {stat_id}"),
-    };
-    known.to_owned()
+    BONUS_STATS.iter().find(|&&(id, _)| id == stat_id).map_or_else(|| format!("Stat {stat_id}"), |&(_, label)| label.to_owned())
+}
+
+/// The stat label `name` names, ignoring case.
+pub(crate) fn stat_label(name: &str) -> Option<&'static str> {
+    BONUS_STATS.iter().map(|&(_, label)| label).find(|label| label.eq_ignore_ascii_case(name.trim()))
 }
 
 fn is_resistance_stat(stat_id: i64) -> bool {
@@ -2278,19 +2234,25 @@ fn lookup_text_with(
     lines.join("\n")
 }
 
-/// Format item lookup output (for `item_info` MCP tool and `wow-companion items`).
-pub(crate) fn lookup_text(queries: &[String]) -> io::Result<String> {
-    static AVAIL: Mutex<Option<(FileStamp, HashMap<u32, BTreeMap<String, String>>, String)>> = Mutex::new(None);
-    let census = load()?;
+/// Availability.lua's evidence by item and the batch it was baked in, read again when the file changes.
+type Availability = (HashMap<u32, BTreeMap<String, String>>, String);
+
+fn availability() -> io::Result<Arc<Availability>> {
+    static AVAIL: Mutex<Option<(FileStamp, Arc<Availability>)>> = Mutex::new(None);
     let path = gamedata::availability_path();
     let stamp = file_stamp_hashed(Some(&path));
     let mut guard = AVAIL.lock().unwrap();
-    if guard.as_ref().is_none_or(|(s, _, _)| s != &stamp) {
-        let (rows, at) = gamedata::read_availability_file(&path)?;
-        *guard = Some((stamp, rows, at));
+    if guard.as_ref().is_none_or(|(s, _)| s != &stamp) {
+        *guard = Some((stamp, Arc::new(gamedata::read_availability_file(&path)?)));
     }
-    let (_, avail_rows, avail_at) = guard.as_ref().unwrap();
-    Ok(lookup_text_with(&census, queries, avail_rows, avail_at))
+    Ok(guard.as_ref().unwrap().1.clone())
+}
+
+/// Format item lookup output (for `item_info` MCP tool and `wow-companion items`).
+pub(crate) fn lookup_text(queries: &[String]) -> io::Result<String> {
+    let census = load()?;
+    let avail = availability()?;
+    Ok(lookup_text_with(&census, queries, &avail.0, &avail.1))
 }
 
 fn resolve_one(census: &Census, token: &str) -> io::Result<u32> {
@@ -2416,7 +2378,7 @@ pub(crate) fn compare_text(current_tokens: &[String], proposed_tokens: &[String]
     Ok(lines.join("\n"))
 }
 
-// --- Direct facts API for `src/mcp/market_gear.rs` (zero subprocess, zero JSON seam) ---------
+// --- Direct facts API for `src/mcp/gear.rs` (zero subprocess, zero JSON seam) ----------------
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct GearFact {
@@ -2445,6 +2407,8 @@ pub(crate) struct GearFact {
     pub(crate) set: Option<GearSetFact>,
     pub(crate) effects: Vec<GearEffectFact>,
     pub(crate) limits: Vec<String>,
+    /// Availability.lua's evidence (`observed:ah`, `defined:quest`...), empty when it holds none.
+    pub(crate) availability: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -2468,18 +2432,13 @@ pub(crate) struct GearCatalog {
     pub(crate) items: BTreeMap<u32, GearFact>,
 }
 
-pub(crate) fn load_gear_facts(scan_ids: &[u32], equipped_ids: &[u32]) -> io::Result<GearCatalog> {
+/// Every weapon and armor item the census holds with an inventory type.
+pub(crate) fn load_gear_facts() -> io::Result<GearCatalog> {
     let census = load()?;
-    let equipped: BTreeSet<u32> = equipped_ids.iter().copied().collect();
-    let mut wanted = equipped.clone();
-    wanted.extend(scan_ids.iter().copied());
-
+    let avail = availability()?;
     let mut items = BTreeMap::new();
-    for id in wanted {
-        let Some(it) = census.get(id) else { continue };
-        if !equipped.contains(&id)
-            && (it.inventory.unwrap_or(0) == 0 || !matches!(it.cls, Some(2 | 4)))
-        {
+    for (&id, it) in &census.rows {
+        if it.inventory.unwrap_or(0) == 0 || !matches!(it.cls, Some(2 | 4)) {
             continue;
         }
         let st = census.stats(id);
@@ -2537,12 +2496,13 @@ pub(crate) fn load_gear_facts(scan_ids: &[u32], equipped_ids: &[u32]) -> io::Res
                 set,
                 effects,
                 limits,
+                availability: avail.0.get(&id).cloned().unwrap_or_default(),
             },
         );
     }
 
     Ok(GearCatalog {
-        source: census.source.head(),
+        source: format!("{}; availability evidence {}", census.source.head(), avail.1),
         items,
     })
 }
