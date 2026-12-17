@@ -124,10 +124,14 @@ def bid_scenarios():
     check("bids: the bus says so", "AH_BIDS" in list(S.sent.values()))
     check("bids: nothing left out, nothing sent into a busy throttle", S.out() is None and not violations(S))
     S.bids(lua.table())
+    pending = S.bidsRead()
+    assert read.full and not pending.full and lua.globals().rawequal(pending.rows, read.rows)
+    assert lua.globals().rawequal(pending, S.bidsRead())
     S.bids(lua.table(501))
     S.bidList(lua.table())
     S.answer("BIDS_UPDATED")
     assert S.publishedFull is False and not S.bidsRead().full
+    assert len(S.bidsRead().rows) == 0 and len(pending.rows) == 2
     S.answer("BIDS_UPDATED")
     assert S.publishedFull is True and S.bidsRead().full and len(S.bidsRead().rows) == 0
     # the house's own update of the list, unasked: kept as read, no query of ours

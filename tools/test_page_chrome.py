@@ -328,6 +328,10 @@ class PageChromeTests(unittest.TestCase):
             assert(post.rightSample==STYLE_MONEY(2^53-1))
             POSTING = nil
             t:Push(selling)
+            -- the selection's read is sent off the press, by the background runner
+            assert(#ASKED_LOOKS==0)
+            local runner = WC.Kept("Background").runner
+            runner.scripts.OnUpdate(runner, 0.016)
             assert(#ASKED_LOOKS==1)
             for i=1,5 do
                 row=t:Chosen()
