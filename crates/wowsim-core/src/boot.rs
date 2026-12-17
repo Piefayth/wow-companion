@@ -1,4 +1,5 @@
-//! Eager Companion group, transitive requirements and present optional dependencies.
+//! The addon manager (`addons.lua`) for every simulator: booted, the eager Companion group with transitive
+//! requirements and present optional dependencies; headless, each addon loaded on request.
 use crate::{
     host::{Addon, Toc, host_ptr},
     lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
@@ -166,20 +167,25 @@ fn setup_coverage(sim: &mut Simulator) -> Result<()> {
     }
 }
 
+/// Installs `C_AddOns` over the stack's `specs`, loading with `files` and dispatching with
+/// `event`; pushes the eager boot's `plan`.
+unsafe fn install(l: *mut lua_State, specs: c_int, files: c_int, event: c_int) -> Result<()> {
+    unsafe {
+        ffi::load_host_chunk(l, include_bytes!("addons.lua"), "@addons.lua")?;
+        ffi::lua_pushvalue(l, specs);
+        ffi::lua_pushvalue(l, files);
+        ffi::lua_pushvalue(l, event);
+        ffi::pcall(l, 3, 1)
+    }
+}
+
 /// Expects `(specs, roots, files_fn, event_fn)` on top of stack; pops them and pushes `next_fn`.
 unsafe fn prepare(l: *mut lua_State) -> Result<()> {
     unsafe {
         let base = ffi::lua_gettop(l) - 4;
         let specs = base + 1;
         let roots = base + 2;
-        let files = base + 3;
-        let event = base + 4;
-
-        ffi::load_host_chunk(l, include_bytes!("addons.lua"), "@addons.lua")?;
-        ffi::lua_pushvalue(l, specs);
-        ffi::lua_pushvalue(l, files);
-        ffi::lua_pushvalue(l, event);
-        ffi::pcall(l, 3, 1)?;
+        install(l, specs, base + 3, base + 4)?;
         // Stack top is `plan` function. Call `plan(roots)` -> `(next, problem)`.
         ffi::lua_pushvalue(l, roots);
         ffi::pcall(l, 1, 2)?;
@@ -257,14 +263,53 @@ unsafe fn load_files(
     }
 }
 
-/// Load one TOC without dispatching login events during an offline fold.
-pub fn load_addon(sim: &mut Simulator, root: &Path, name: &str) -> Result<()> {
-    let dir = root.join(name);
-    let toc_path = dir.join(format!("{name}.toc"));
-    crate::record::file(&toc_path);
-    let toc = fs::read_to_string(toc_path)?;
-    let parsed = parse(&toc);
-    unsafe { load_files(sim.raw_state(), &dir, name, &parsed.files, None) }
+/// Every addon folder in `root`, then each of `extra`, by name.
+fn catalog(root: &Path, extra: &[PathBuf]) -> Result<BTreeMap<String, Addon>> {
+    let mut all = BTreeMap::new();
+    crate::record::dir(root);
+    for dir in fs::read_dir(root)? {
+        let dir = dir?;
+        let name = dir.file_name().to_string_lossy().into_owned();
+        let path = dir.path().join(format!("{name}.toc"));
+        if path.is_file() {
+            crate::record::file(&path);
+            all.insert(
+                name,
+                Addon {
+                    dir: dir.path(),
+                    toc: parse(&fs::read_to_string(path)?),
+                },
+            );
+        }
+    }
+    for dir in extra {
+        let name = dir
+            .file_name()
+            .ok_or_else(|| Error(format!("invalid addon folder {}", dir.display())))?
+            .to_string_lossy()
+            .into_owned();
+        let path = dir.join(format!("{name}.toc"));
+        if !path.is_file() {
+            return Err(Error(format!("missing TOC {}", path.display())));
+        }
+        if all.contains_key(&name) {
+            return Err(Error(format!("duplicate addon {name}")));
+        }
+        crate::record::file(&path);
+        all.insert(
+            name,
+            Addon {
+                dir: dir.clone(),
+                toc: parse(&fs::read_to_string(path)?),
+            },
+        );
+    }
+    Ok(all)
+}
+
+// A headless host's dispatch: an offline fold runs addons' files and no game event.
+unsafe extern "C-unwind" fn no_event(_: *mut lua_State) -> c_int {
+    0
 }
 
 unsafe extern "C-unwind" fn load_addon_files(l: *mut lua_State) -> c_int {
@@ -295,6 +340,50 @@ unsafe extern "C-unwind" fn is_logged_in_true(l: *mut lua_State) -> c_int {
 }
 
 impl Simulator {
+    /// Gives the host `all` and pushes their `(specs, roots)`.
+    unsafe fn register(&mut self, all: BTreeMap<String, Addon>) {
+        unsafe {
+            push_catalog(self.raw_state(), all.iter().map(|(k, v)| (k.as_str(), &v.toc)));
+            *(&raw mut (*self.host_ptr()).addons) = all;
+        }
+    }
+
+    /// The addon manager over `root` and `extra` for a headless host: `C_AddOns` knows every
+    /// addon and has loaded none, and nothing loads until `load_addon` asks.
+    pub fn manage_addons(&mut self, root: &Path, extra: &[PathBuf]) -> Result<()> {
+        let all = catalog(root, extra)?;
+        let l = self.raw_state();
+        unsafe {
+            let top = ffi::lua_gettop(l);
+            self.register(all);
+            ffi::lua_pushcfunction(l, load_addon_files);
+            ffi::lua_pushcfunction(l, no_event);
+            let res = install(l, top + 1, top + 3, top + 4);
+            ffi::lua_settop(l, top);
+            res
+        }
+    }
+
+    /// `C_AddOns.LoadAddOn(name)` with its requirements; the manager's reason when it refuses.
+    pub fn load_addon(&mut self, name: &str) -> Result<()> {
+        let l = self.raw_state();
+        unsafe {
+            let top = ffi::lua_gettop(l);
+            ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"C_AddOns".as_ptr());
+            ffi::lua_getfield(l, -1, c"LoadAddOn".as_ptr());
+            ffi::push_str(l, name);
+            let res = ffi::pcall(l, 1, 2).and_then(|()| {
+                if ffi::lua_toboolean(l, -2) != 0 {
+                    return Ok(());
+                }
+                let why = ffi::arg_string(l, -1).unwrap_or_default();
+                Err(Error(format!("{name} not loaded ({why})")))
+            });
+            ffi::lua_settop(l, top);
+            res
+        }
+    }
+
     pub fn boot(&mut self, root: &Path) -> Result<Vec<String>> {
         self.boot_with(root, &[], 3, None)
     }
@@ -307,54 +396,12 @@ impl Simulator {
         fixture: Option<&str>,
     ) -> Result<Vec<String>> {
         setup_coverage(self)?;
-        let mut all = BTreeMap::new();
-        crate::record::dir(root);
-        for dir in fs::read_dir(root)? {
-            let dir = dir?;
-            let name = dir.file_name().to_string_lossy().into_owned();
-            let path = dir.path().join(format!("{name}.toc"));
-            if path.is_file() {
-                crate::record::file(&path);
-                all.insert(
-                    name,
-                    Addon {
-                        dir: dir.path(),
-                        toc: parse(&fs::read_to_string(path)?),
-                    },
-                );
-            }
-        }
-        for dir in extra {
-            let name = dir
-                .file_name()
-                .ok_or_else(|| Error(format!("invalid addon folder {}", dir.display())))?
-                .to_string_lossy()
-                .into_owned();
-            let path = dir.join(format!("{name}.toc"));
-            if !path.is_file() {
-                return Err(Error(format!("missing TOC {}", path.display())));
-            }
-            if all.contains_key(&name) {
-                return Err(Error(format!("duplicate addon {name}")));
-            }
-            crate::record::file(&path);
-            all.insert(
-                name,
-                Addon {
-                    dir: dir.clone(),
-                    toc: parse(&fs::read_to_string(path)?),
-                },
-            );
-        }
-        unsafe {
-            *(&raw mut (*self.host_ptr()).addons) = all.clone();
-        }
-
+        let all = catalog(root, extra)?;
         let l = self.raw_state();
         let mut names = Vec::new();
         unsafe {
             let top = ffi::lua_gettop(l);
-            push_catalog(l, all.iter().map(|(k, v)| (k.as_str(), &v.toc)));
+            self.register(all);
             ffi::lua_pushcfunction(l, load_addon_files);
             ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
             ffi::lua_getfield(l, -1, c"event".as_ptr());
