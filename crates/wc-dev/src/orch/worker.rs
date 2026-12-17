@@ -223,7 +223,7 @@ pub fn run_task(
             "Acquiring verify slot...",
         )?;
         let t_wait = Instant::now();
-        let Some(_verify_permit) = acquire_verify_permit(store, slot_name, task_id, policy.max_verify)? else {
+        let Some(_verify_permit) = acquire_verify_permit(store, slot_name, task_id, task.priority_rank(), policy.max_verify)? else {
             m.verify_wait_s += t_wait.elapsed().as_secs();
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
             return cancel_task(store, slot_name, &policy.base_branch, task_id);
@@ -423,7 +423,7 @@ pub fn run_task(
                     "Acquiring verify slot after review fixes...",
                 )?;
         let t_wait2 = Instant::now();
-        let Some(_verify_permit2) = acquire_verify_permit(store, slot_name, task_id, policy.max_verify)? else {
+        let Some(_verify_permit2) = acquire_verify_permit(store, slot_name, task_id, task.priority_rank(), policy.max_verify)? else {
             m.verify_wait_s += t_wait2.elapsed().as_secs();
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
             return cancel_task(store, slot_name, &policy.base_branch, task_id);
@@ -1203,28 +1203,52 @@ fn civil_from_days(days: u64) -> (i64, u64, u64) {
     (y, m, d)
 }
 
-/// Acquire a file-locked verify permit shared with `merge-queue` so heavy `rustc`/`verify` runs
-/// stay strictly bounded to `policy.max_verify` (hot-read inside the loop so tuning `queue.toml`
-/// wakes waiting slots immediately). Returns `Ok(None)` if the task was cancelled while waiting.
+/// Acquire a priority-aware file-locked verify permit shared with `merge-queue`.
+/// P1/P2 slots yield whenever a higher-priority P0 is waiting and leave 1 express permit open
+/// for P0s whenever `p0_lock_active` and `max_verify > 1`.
 fn acquire_verify_permit(
     store: &Store,
     slot_name: &str,
     task_id: &str,
+    my_rank: u8,
     fallback_max_verify: usize,
 ) -> Result<Option<VerifyPermit>> {
+    let set_waiting = |w: bool| {
+        let _ = store.mutate_runtime(|rt| {
+            if let Some(s) = rt.slots.get_mut(slot_name) {
+                s.waiting_verify = w;
+            }
+        });
+    };
+    set_waiting(true);
     let mut last_msg = String::new();
     loop {
         if store.is_cancelled(task_id) {
+            set_waiting(false);
             return Ok(None);
         }
-        let limit = store
-            .load_queue()
-            .map(|q| q.policy.max_verify.max(1))
-            .unwrap_or_else(|_| fallback_max_verify.max(1));
-        if let Some(permit) = store.try_acquire_verify_permit(limit) {
-            return Ok(Some(permit));
-        }
-        let msg = format!("Waiting for verify slot ({limit}/{limit} busy)");
+        let msg = match store.verify_slot_budget(my_rank) {
+            Ok(Ok((limit, max_verify))) => {
+                if let Some(permit) = store.try_acquire_verify_permit(limit) {
+                    set_waiting(false);
+                    return Ok(Some(permit));
+                }
+                if limit < max_verify {
+                    format!("Waiting for P1 verify slot ({limit}/{limit} busy; P0 express lane reserved)")
+                } else {
+                    format!("Waiting for verify slot ({limit}/{limit} busy)")
+                }
+            }
+            Ok(Err(yield_msg)) => yield_msg,
+            Err(_) => {
+                let limit = fallback_max_verify.max(1);
+                if let Some(permit) = store.try_acquire_verify_permit(limit) {
+                    set_waiting(false);
+                    return Ok(Some(permit));
+                }
+                format!("Waiting for verify slot ({limit}/{limit} busy)")
+            }
+        };
         if msg != last_msg {
             last_msg = msg.clone();
             let _ = store.append_feed(task_id, "wait", &msg);
@@ -1466,6 +1490,7 @@ fn slot_claim(
                 ci_round: 0,
                 verify_done: None,
                 verify_total: None,
+                waiting_verify: false,
                 last_line: truncate(last_line, 140),
             },
         );
@@ -1491,6 +1516,7 @@ fn slot_phase(
             s.ci_round = ci_round;
             s.verify_done = None;
             s.verify_total = None;
+            s.waiting_verify = false;
             s.last_activity = now;
             s.last_line = truncate(last_line, 140);
         }
@@ -1580,6 +1606,7 @@ pub(crate) fn clear_slot(store: &Store, slot_name: &str) -> Result<()> {
                 ci_round: 0,
                 verify_done: None,
                 verify_total: None,
+                waiting_verify: false,
                 last_line: "Idle".into(),
             },
         );

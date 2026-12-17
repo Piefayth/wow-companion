@@ -575,6 +575,7 @@ fn run_loop(
                                             ci_round: 0,
                                             verify_done: None,
                                             verify_total: None,
+                                            waiting_verify: false,
                                             last_line: "Launching worker process".into(),
                                         },
                                     );

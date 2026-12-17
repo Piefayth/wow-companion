@@ -257,17 +257,29 @@ fn land_batch(
         );
         Ok(())
     } else {
-        // Shares worker.rs's verify permits; a `wait` event tells the board the batch is queued, not stuck.
+        // Shares worker.rs's priority-aware verify permits so P1 batches never jump ahead of P0s.
+        let batch_rank = batch.iter().map(Task::priority_rank).min().unwrap_or(2);
         let mut last_wait = String::new();
         let _verify_permit = loop {
-            let max_verify = store
-                .load_queue()
-                .map(|q| q.policy.max_verify.max(1))
-                .unwrap_or(2);
-            if let Some(p) = store.try_acquire_verify_permit(max_verify) {
-                break p;
-            }
-            let msg = format!("Waiting for verify slot ({max_verify}/{max_verify} busy)");
+            let msg = match store.verify_slot_budget(batch_rank) {
+                Ok(Ok((limit, max_verify))) => {
+                    if let Some(p) = store.try_acquire_verify_permit(limit) {
+                        break p;
+                    }
+                    if limit < max_verify {
+                        format!("Waiting for P1 verify slot ({limit}/{limit} busy; P0 express lane reserved)")
+                    } else {
+                        format!("Waiting for verify slot ({limit}/{limit} busy)")
+                    }
+                }
+                Ok(Err(yield_msg)) => yield_msg,
+                Err(_) => {
+                    if let Some(p) = store.try_acquire_verify_permit(2) {
+                        break p;
+                    }
+                    "Waiting for verify slot (2/2 busy)".into()
+                }
+            };
             if msg != last_wait {
                 set_merge_progress(store, batch, "waiting", None, None, &msg);
                 for t in batch {
