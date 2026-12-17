@@ -141,6 +141,7 @@ local function finish()
 end
 local function down(name)
 	if not (K.bindKey and K.waiting) or K.isDown[name] then return end
+	WC.Input()
 	if LET_GO[name] then return cancelBind() end
 	if REFUSED[name] then return retry(("%s is the game's own; press another."):format(name)) end
 	K.isDown[name] = true
@@ -151,6 +152,7 @@ local function down(name)
 end
 local function up(name)
 	if not (K.bindKey and K.waiting) or not K.isDown[name] then return end
+	WC.Input()
 	K.isDown[name] = nil
 	K.holding = K.holding - 1
 	if K.holding == 0 then finish() end

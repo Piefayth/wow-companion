@@ -265,6 +265,26 @@ def test_screen_review():
         assert list(il.verdicts(sid, phase, new, old, accepted)) == list(il.verdicts(sid, phase, new, old))
 
 
+def test_input_owns_the_first_update(addon):
+    sim = il.Sim(addon, counting=False)
+    try:
+        for sid in ("menu.chat", "list.down.compendium-home", "open.errands-front", "panel.r2",
+                    "tab.mouse.chat-compendium", "scroll.wheel.compendium-zone"):
+            mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
+            sim.open(mode, screen, setup)
+            sim.s.script("""
+                local turns, firstTurn = {}
+                WC.Background(function() return true end, turns, true)
+                C_Timer.After(0, function() firstTurn = turns.input == 1 and not turns.ran end)
+                function InputYielded() return firstTurn and turns.ran == 1 end
+            """)
+            for op in ops:
+                sim.run(op)
+            assert sim.s.script("return InputYielded()"), sid
+    finally:
+        sim.close()
+
+
 def test_a_planted_slowdown_fails_the_gate(addon):
     sid = "tab.r1.compendium-counter"
     mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
@@ -505,6 +525,7 @@ if __name__ == "__main__":
     test_extra_archive_build_check(addon)
     test_phase_clocks_and_random_stream(addon)
     test_checkout_paths(addon)
+    test_input_owns_the_first_update(addon)
     test_a_planted_slowdown_fails_the_gate(addon)
     test_explicit_base()
     test_planted_regressions(addon)
