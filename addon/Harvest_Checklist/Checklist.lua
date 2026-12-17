@@ -532,8 +532,8 @@ function C.Read()
 		if log.missing then
 			WC.Problem("Some journal history is missing. Rebuild the private Harvest archive.")
 		elseif before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
-			write = K.Freeze(tx,source,before,install,scope)
-			log.kept = {began=GetTime(),cut=before,blocks=0,done=0,total=tx.changes+1}
+			log.kept = {began=GetTime(),cut=before,blocks=0,done=0}
+			write,log.kept.total = K.Freeze(tx,source,before,install,scope)
 		elseif fromArchive then
 			HarvestChecklistDB.checkpoint = base
 		end

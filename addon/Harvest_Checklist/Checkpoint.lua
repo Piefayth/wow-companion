@@ -402,7 +402,7 @@ function K.Retire(t)
 	if not d.tx.line then return end
 	for _,n in pairs(d.cache) do unlink(d.tx,n) end
 	for _,n in pairs(d.shardCache) do unlink(d.tx,n) end
-	d.blocks,d.count,d.values,d.dirty,d.added,d.live,d.pins = {},0,{},{},{},{},{}
+	d.blocks,d.count,d.values,d.dirty,d.changes,d.added,d.live,d.pins = {},0,{},{},0,{},{},{}
 	intact[d],d.weak = nil,setmetatable({},{__mode="v"})
 end
 
@@ -415,7 +415,7 @@ local function access(d,key,v)
 		local change = d.dirty[key]
 		if not change then
 			change = {}
-			tx.changes = tx.changes+1
+			d.changes = d.changes+1
 			d.dirty[key] = change
 		end
 		change.seq,change.line = tx.seq,tx.line
@@ -431,7 +431,7 @@ local function access(d,key,v)
 end
 local function directory(tx,name,blocks,count)
 	local shards = K.SHARDS[name]
-	local d = {tx=tx,name=name,shards=shards,blocks=blocks or {},count=count or 0,dirty={},values={},pins={},
+	local d = {tx=tx,name=name,shards=shards,blocks=blocks or {},count=count or 0,dirty={},changes=0,values={},pins={},
 		cache={},shardCache={},added={},live={},weak=setmetatable({},{__mode="v"})}
 	tx.dirs[name] = d
 	function d.__index(_,key)
@@ -480,7 +480,7 @@ local function directory(tx,name,blocks,count)
 end
 
 function K.Open(roots,saved,head,reject)
-	local tx = {restored=saved~=nil,dirs={},changes=0,bytes=0,roots=roots,reject=reject,cut=saved and saved.cut or 0,
+	local tx = {restored=saved~=nil,dirs={},bytes=0,roots=roots,reject=reject,cut=saved and saved.cut or 0,
 		sizes=setmetatable({},{__mode="k"})}
 	local blocks = saved and saved.blocks or {}
 	for scope,root in pairs(roots) do
@@ -509,8 +509,11 @@ function K.Freeze(tx,source,cut,install,scope)
 			if type(v)=="table" then fields[k]=0 else scalars[k]=v end
 		end
 	end
-	local dirs = {}
-	for name,d in pairs(tx.dirs) do dirs[name]=d end
+	local dirs, total = {}, 1 -- one write for the head
+	for name,d in pairs(tx.dirs) do
+		dirs[name] = d
+		total = total + d.changes
+	end
 	return function(pause,stats)
 		local out = {format=K.FORMAT,install=install,generation=head.generation,
 			cut=cut,root=head.root,blocks={}}
@@ -615,7 +618,7 @@ function K.Freeze(tx,source,cut,install,scope)
 			for key in pairs(d.live) do
 				if d.shards or not new[key] then added[#added+1]=key end
 			end
-			d.blocks,d.added,d.dirty = new,added,{}
+			d.blocks,d.added,d.dirty,d.changes = new,added,{},0
 			for key,change in pairs(dirty) do
 				if not d.live[key] then
 					if d.cache[key] then unlink(tx,d.cache[key]) end
@@ -632,5 +635,5 @@ function K.Freeze(tx,source,cut,install,scope)
 		end
 		out.head = K.Encode("head",cut,head,cut,0,pause)
 		return out
-	end
+	end,total
 end

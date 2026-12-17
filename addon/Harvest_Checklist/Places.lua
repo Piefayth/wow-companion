@@ -774,13 +774,10 @@ end
 -- leaves the facts none of the earlier ones' (their keeper empties its own tables, T.Retirer: the
 -- checkpoint's directories, Creatures.lua; plain tables here).
 local SESSION = { "scopes", "rungs", "guids" }
-function T.Retirer(fn) T.retirer = fn end
-local function retire(f)
-	for _, name in ipairs(SESSION) do
-		local t = f[name]
-		if T.retirer then T.retirer(t) else for k in pairs(t) do t[k] = nil end end
-	end
+local function retire(t)
+	for k in pairs(t) do t[k] = nil end
 end
+function T.Retirer(fn) retire = fn end
 byKind.session = function(f, rec, time, scope, reach)
 	local gap = f.seq and rec.seq and rec.seq ~= f.seq+1
 	f.install, f.seq = rec.install, rec.seq
@@ -791,7 +788,9 @@ byKind.session = function(f, rec, time, scope, reach)
 	end
 	if not scope then return false end
 	local had = f.scopes[scope]
-	if not had then retire(f) end
+	if not had then
+		for _,name in ipairs(SESSION) do retire(f[name]) end
+	end
 	local sc = scopeOf(f, scope)
 	local schema, trust = tonumber(rec.schema) or 0, trusted(rec)
 	local changed = not had or sc.schema ~= schema or sc.trust ~= trust or not sc.sk
