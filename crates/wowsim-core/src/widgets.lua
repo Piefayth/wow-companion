@@ -59,10 +59,11 @@ function M:UnregisterEvent(k) if events[self] then events[self][k]=nil end end
 function M:UnregisterAllEvents() events[self]=nil end
 function M:IsEventRegistered(k) return not not (events[self] and events[self][k]) end
 local function event(k,...)
-    local list=listeners[k] or {}
+    local list=listeners[k]
+    if not list then return end
     for i=1,#list do
         local f=list[i]
-        if f:IsEventRegistered(k) then trigger(f,"OnEvent",k,...) end
+        if events[f] and events[f][k] then trigger(f,"OnEvent",k,...) end
     end
 end
 local timers,elapsed={},0
@@ -553,6 +554,7 @@ function IsMouseButtonDown(button) return buttonDown==button end
 local function mouse(f,action,b,delta)
     if action=="down" then
         pressed,buttonDown=f,b
+        event("GLOBAL_MOUSE_DOWN",b)
         if f then
             if f:IsObjectType("EditBox") then f:SetFocus() end
             trigger(f,"OnMouseDown",b)
@@ -564,6 +566,7 @@ local function mouse(f,action,b,delta)
         end
     elseif action=="up" then
         buttonDown=nil
+        event("GLOBAL_MOUSE_UP",b)
         if not pressed then return end
         local p=pressed
         pressed=nil

@@ -104,7 +104,6 @@ function RunJobs(slice)
 	end
 	for _, j in ipairs(paused) do Jobs[#Jobs + 1] = j end
 end
-function WC.Saved(addon, global) _G[global] = _G[global] or {} end
 function GetUnitSpeed() return Player.speed or 0, Player.run or 7, 0, Player.swim or 4.72 end
 Enum = { UIMapType = { Continent = 2 }, FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 } }
 Listed = {} -- the open flight map's nodes
@@ -137,6 +136,7 @@ def game(lua):
     """The game as the arrow asks it, stood in for in lua (crates/wc-nav/tests/walk.rs runs the arrow on it too)."""
     luagame.strict(lua)
     lua.execute(STAND_IN)
+    lua.execute(luagame.SAVED)
 
 
 def shipped_mesh(addon_root=None):

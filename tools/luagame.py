@@ -346,13 +346,13 @@ def runtime(**kw):
     return lua
 
 
+SAVED = "function WC.Saved(_, name) _G[name] = _G[name] or {} end"
 ADDONS = Path(ROOT, "crates/wowsim-core/src/addons.lua").read_text(encoding="utf8")
 
 
 def addon_loader(lua, specs, files, event):
     """Install the native simulator's addon API and return its batch planner."""
     return lua.execute(ADDONS, lua.table_from(specs, recursive=True), files, event, name="@addons.lua")
-
 
 ENCODING = Path(ROOT, "crates/wowsim-core/src/cbor.lua").read_text(encoding="utf8") + r"""
 ENCODING_MS = 0

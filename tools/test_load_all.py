@@ -1,4 +1,4 @@
-"""The reload and second-run checks use the walking addons' real TOCs."""
+"""The reload and second-run checks use the walking addons' real TOCs and verify Walk.lua preserves maps and saved terrain."""
 import os
 from pathlib import Path
 import sys
@@ -165,11 +165,19 @@ def main():
 
     addon, file = "WowCompanion_Travel", "Walk.lua"
     source = (root / addon / file).read_text(encoding="utf-8")
+    lua.execute(luagame.SAVED)
     pack = "WowCompanion_Walk0"
+    check_ground = None
 
     def load_pack(name):
+        nonlocal check_ground
         if name == addon:
             lua.execute(source, name="@" + addon + "/" + file)
+            check_ground = lua.execute("""
+                local ground, map = WowCompanionGroundDB, {}
+                ground[0] = map
+                return function() assert(WowCompanionGroundDB == ground and ground[0] == map) end
+            """)
         elif name == pack:
             lua.execute((root / pack / "Map.lua").read_text(encoding="utf-8"))
         else:
@@ -187,7 +195,8 @@ def main():
             (Path(scratch) / file).write_text(text, encoding="utf-8")
             assert load_all.again(lua, addons, load, lambda dt: None, [addon + "/" + file], snapshot) == expected
             assert lua.eval('C_AddOns.IsAddOnLoaded("WowCompanion_Walk0")') == (True, True)
-    print("Walk.lua preserves the populated map. Its scratch regression was detected.")
+            check_ground()
+    print("Walk.lua preserves the populated map and saved terrain. Its scratch regression was detected.")
 
     fixture = load_all.blizzard_globals(), sorted(luagame.known()), sorted(luagame.widget())
     metrics = work_budget.compare_to_base("load_all", load_all.repo_work, fixture=fixture)

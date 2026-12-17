@@ -937,14 +937,20 @@ do
 		saved[name] = nil
 		for _, s in ipairs(list) do _G[s] = _G[s] or {} end
 	end)
-	-- (a global named again, its file run again by wow-companion dev-load, is the one it was)
+	-- (a global named again, its file run again by wow-companion dev-load, is the one it was;
+	-- a new global named after its addon finished loading is made at once, since ADDON_LOADED has passed)
 	function WC.Saved(addon, global, shrink)
-		saved[addon] = saved[addon] or {}
 		files[addon] = files[addon] or { globals = {} }
 		files[addon].shrink = shrink or files[addon].shrink
 		for _, g in ipairs(files[addon].globals) do if g == global then return end end
-		table.insert(saved[addon], global)
 		table.insert(files[addon].globals, global)
+		local _, finished = C_AddOns.IsAddOnLoaded(addon)
+		if finished then
+			_G[global] = _G[global] or {}
+		else
+			saved[addon] = saved[addon] or {}
+			table.insert(saved[addon], global)
+		end
 	end
 end
 
