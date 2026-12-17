@@ -1087,6 +1087,20 @@ def regions(lua, G, T, rnd, check):
                     return rows(a.sure) == rows(b.sure) and rows(a.weak) == rows(b.weak)
                 end""")
                 check(same(again, fresh), "13 life %d: the tiers made again from the memo differ from those made afresh" % run)
+                # and from the runs an earlier session kept (T.Tiers' known), sound or stale
+                if again and again.runs:
+                    kept = T.Tiers(lua.table_from(f), 7, m, 9, p.movers, nop, None, again.runs)
+                    check(same(kept, fresh), "13 life %d: the tiers made from kept runs differ from those made afresh" % run)
+                    stale = lua.eval("""function(runs)
+                        local o = {}
+                        for life, stretches in pairs(runs) do
+                            o[life] = {}
+                            for sk, r in pairs(stretches) do o[life][sk] = { n = r.n - 1, v = r.v, cells = {}, ends = {}, sure = {}, sights = 0 } end
+                        end
+                        return o
+                    end""")(again.runs)
+                    kept = T.Tiers(lua.table_from(f), 7, m, 9, p.movers, nop, None, stale)
+                    check(same(kept, fresh), "13 life %d: the tiers made from stale kept runs differ from those made afresh" % run)
             continue
         check(not moved, "13 life %d: a creature that stood still is called moved" % run)
         check(len(spots) == 1 and not areas, "13 life %d: one that stood still is %d spots and %d areas, not one spot" % (run, len(spots), len(areas)))

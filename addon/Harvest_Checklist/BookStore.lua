@@ -300,7 +300,7 @@ local function savePlaceAnswer(key, p)
 	answers["place:npc:" .. key] = { facts = facts, rev = rev, value = compactPlace(p) }
 end
 
-local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1,regions=1,looks=1}
+local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1,regions=1,looks=1,runs=1}
 Store.checkpoint = KEPT
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
@@ -1829,6 +1829,8 @@ local function version(key,layer,p)
 	-- region's shapes are drawn at the solver's squares and its search's step
 	if layer=="passes" then return tag end
 	if layer=="regions" then return tag..":"..G.SHAPE..":"..G.STEP end
+	-- a stretch's run says what it covers (its sightings' count and speed); its squares are the grid's
+	if layer=="runs" then return tag..":"..G.SHAPE..":"..G.REACH..":"..G.SETTING..":"..T.PLATE..":"..T.WALK end
 	tag = tag..":"..T.EvidenceRev(f,id,map)
 	if layer=="base" then return tag end
 	if layer~="tiers" then tag=tag..":"..tostring(p.tiers) end
@@ -1884,6 +1886,29 @@ end
 -- the regions of every life the new records left alone. Only lives the journal's closed chunks hold
 -- whole are kept: a live record is in no journal yet, so the count of a life it touched means nothing
 -- at the next read.
+-- Each moving life's runs (Places' T.Tiers known): the stretches the journal's closed chunks hold whole,
+-- worked out once; a stretch still growing in play is worked out again next session.
+function KEPT.readRuns(key)
+	if not (C.Ready() and C.ReadRestored()) then return end
+	return readLayer(layers(key),key,"runs")
+end
+function KEPT.keepRuns(key,runs)
+	local kept,any = {},false
+	local cut,root = C.JournalCut()
+	for life,stretches in pairs(runs or {}) do
+		for sk,run in pairs(stretches) do
+			if run.seq and cut and run.seq<=cut then
+				kept[life] = kept[life] or {}
+				kept[life][sk],any = run,true
+			end
+		end
+	end
+	local tag = any and root and version(key,"runs")
+	if not tag then return end
+	Store.want("keep","keep:runs:"..key,Store.RANK.keep,function()
+		return encodeLayer("runs",key,tag,kept)
+	end,runs,tag,function() return tag==version(key,"runs") end)
+end
 function KEPT.readRegions(key)
 	if not (C.Ready() and C.ReadRestored()) then return end
 	return readLayer(layers(key),key,"regions")
@@ -2415,7 +2440,8 @@ function Store.tiersFor(e, map, placed, asker)
 				pace()
 			end
 		end
-		local t = m and T.Tiers(f, map, m, e.npc, movers, pace, function(done, total) job.parts = { done, total + 2 } end)
+		local t = m and T.Tiers(f, map, m, e.npc, movers, pace, function(done, total) job.parts = { done, total + 2 } end,
+			KEPT.readRuns(key))
 		for k, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
 			if s and places[key] == placed then G.Fill(s, pace) end
 			if job.parts then job.parts[1] = job.parts[2] - 2 + k end
@@ -2427,6 +2453,7 @@ function Store.tiersFor(e, map, placed, asker)
 				live.tiers, live.tierTag = t ~= nil, tag
 				Store.keep(key, "tiers")
 			end
+			if t then KEPT.keepRuns(key, t.runs) end
 			local rec = answers["place:npc:" .. key]
 			local ans = rec and rec.facts == f and rec.value
 			if ans and ans.revision == placed.revision then

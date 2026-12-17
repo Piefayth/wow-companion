@@ -1344,7 +1344,11 @@ function T.TiersParts(f, map, movers)
 	for _, l in ipairs(movers or NONE) do total = total + 2 * #l.events end
 	return total
 end
-function T.Tiers(f, map, m, id, movers, pace, told)
+-- known: life key -> stretch -> a run an earlier session worked out (its n sightings at speed v), from
+-- the caller's keeping; the answer's runs (life key -> stretch -> run, each with the chunk of its newest
+-- sighting, seq, nil while live) for it to keep. A stretch's sightings only grow, so the same count is
+-- the same list.
+function T.Tiers(f, map, m, id, movers, pace, told, known)
 	assert(pace, "T.Tiers asks the walking maps: it needs a pace")
 	if not (movers and #movers > 0) then return nil end
 	local G = HarvestChecklist.Grid
@@ -1529,8 +1533,8 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 		end
 	end
 	-- each life's stretches, in the order first seen (a life's stretches follow one another), worked out
-	-- or taken from the memo while their sightings and its speed are as they were
-	local runs = {}
+	-- or taken from the memo (or the kept runs) while their sightings and its speed are as they were
+	local runs, found = {}, {}
 	for _, l in ipairs(movers) do
 		local list = l.events
 		local v = 0
@@ -1539,18 +1543,27 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 			if (e.speed or 0) > v then v = e.speed end
 		end
 		if v <= 0 then v = T.WALK end
-		local order, count = {}, {}
+		local order, count, newest, live = {}, {}, {}, {}
 		for i, e in ipairs(list) do
 			if i%64==0 then pace() end
 			local sk = e.sk or ""
 			if not count[sk] then order[#order + 1] = sk end
 			count[sk] = (count[sk] or 0) + 1
+			if e.seq then newest[sk] = math.max(newest[sk] or 0, e.seq) else live[sk] = true end
 		end
 		local kept = memo.runs[l] or {}
 		memo.runs[l] = kept
+		local lifeKey = T.LifeKey(l)
+		local had = known and known[lifeKey]
+		local mine = {}
+		found[lifeKey] = mine
 		for _, sk in ipairs(order) do
 			if not (l.disturbed and l.disturbed[sk]) then
 				local run = kept[sk]
+				if not (run and run.n == count[sk] and run.v == v) then
+					local k = had and had[sk]
+					if k and k.n == count[sk] and k.v == v then run = k end
+				end
 				if run and run.n == count[sk] and run.v == v then
 					tell(run.n)
 				else
@@ -1565,8 +1578,10 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 						end
 					end
 					section(n, v, run)
-					kept[sk] = run
 				end
+				kept[sk] = run
+				mine[sk] = { n = run.n, v = run.v, cells = run.cells, ends = run.ends, sure = run.sure, sights = run.sights,
+					seq = not live[sk] and newest[sk] or nil }
 				runs[#runs + 1] = run
 			else
 				kept[sk] = nil
@@ -1699,7 +1714,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 		end
 		w = G.Union(shapes,pace)
 	end
-	if w then return { sure = s, weak = w } end
+	if w then return { sure = s, weak = w, runs = found } end
 end
 
 
