@@ -1,6 +1,7 @@
 """Deterministic Lua VM instruction clock and base-vs-head work gate."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -63,7 +64,7 @@ def git(*args: str, **kwargs) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, **kwargs).decode().strip()
 
 
-def base() -> str:
+def _base() -> str:
     override = os.environ.get("WC_WORK_BASE_COMMIT")
     if override:
         return git("rev-parse", "--verify", "--end-of-options", override + "^{commit}")
@@ -72,21 +73,73 @@ def base() -> str:
     return git("merge-base", "HEAD", "refs/heads/" + SHARED)
 
 
+def approval_parser(**kwargs):
+    parser = argparse.ArgumentParser(allow_abbrev=False, **kwargs)
+    parser.add_argument("--approvals", type=Path, help="merge message to use with git commit -F")
+    return parser
+
+
+def suite_args():
+    """Leave suite options and unittest selectors to the test runner."""
+    args, rest = approval_parser(add_help=False).parse_known_args()
+    return args.approvals, [sys.argv[0], *rest]
+
+
+def comparison(approvals=None):
+    """Only the merge against the measured first parent can approve work."""
+    merge_head = Path(git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
+    if merge_head.is_file():
+        commit = git("rev-parse", "HEAD")
+        if not approvals:
+            return commit, ()
+        message = approvals.read_bytes()
+    else:
+        if approvals:
+            raise ValueError("--approvals requires a merge in progress")
+        commit = _base()
+        parents, body = git("show", "-s", "--format=%P%x00%B", "HEAD").split("\0", 1)
+        first, _, others = parents.partition(" ")
+        if not others or first != commit:
+            return commit, ()
+        message = body.encode()
+    trailers = git("interpret-trailers", "--parse", "--no-divider", input=message)
+    return commit, tuple(trailers.split("\n")) if trailers else ()
+
+
+def review(name, phase, base_id, head_id, increases, trailers) -> str | None:
+    """Return the exact line to complete, or show the recorded approval."""
+    record = json.dumps([name, phase, base_id, head_id, increases], allow_nan=False)
+    request = f"Input-Latency-Approve: {record} reason="
+    for line in trailers:
+        if line.startswith(request) and line.removeprefix(request).strip():
+            print(f"accepted {line}")
+            return None
+    return request
+
+
 def assert_no_regression(
     name: str,
     head: Mapping[str, int | float],
     before: Mapping[str, int | float],
+    base_tree: str,
+    head_tree: str,
+    trailers: tuple[str, ...] = (),
 ) -> None:
     missing = sorted(set(before) - set(head))
+    failures = []
     if missing:
-        raise AssertionError(f"{name}: missing metrics compared to base: {missing}")
-    regressions = [
-        f"{name}.{metric}: {before.get(metric, 0)} -> {value}"
-        for metric, value in sorted(head.items())
-        if value > before.get(metric, 0)
-    ]
-    if regressions:
-        raise AssertionError("deterministic work regression:\n" + "\n".join(regressions))
+        failures.append(f"{name}: missing metrics compared to base: {missing}")
+    for metric, value in sorted(head.items()):
+        old = before.get(metric, 0)
+        if value > old:
+            request = review(name, None, base_tree, head_tree, {metric: [old, value]}, trailers)
+            cost = f"{name}.{metric}: {old} -> {value}"
+            if request:
+                failures.extend((cost, request))
+            else:
+                print(cost)
+    if failures:
+        raise AssertionError("deterministic work regression:\n" + "\n".join(failures))
 
 
 def working_files():
@@ -134,10 +187,11 @@ def extract(tree: str) -> Path:
 
 
 def reference(name, commit, measure, files, fixture=None):
+    """Return the exact addon tree and its measurements together."""
     tree = git("rev-parse", commit + ":addon")
     # Coverage substitutes checkout-specific bytecode on both sides.
     if "WC_COVERAGE" in os.environ:
-        return measure(extract(tree))
+        return tree, measure(extract(tree))
     key = hashlib.sha256(json.dumps([name, tree, INSTR_PER_MS, fixture], sort_keys=True).encode())
     for path in sorted({Path(__file__), *files}):
         key.update(path.as_posix().encode() + b"\0")
@@ -155,7 +209,7 @@ def reference(name, commit, measure, files, fixture=None):
     digest, result = json.loads(path.read_bytes())
     if digest != checksum(result):
         raise ValueError(f"damaged work measurement: {path}")
-    return result
+    return tree, result
 
 
 def lupa_inputs():
@@ -179,10 +233,13 @@ def lupa_inputs():
 
 def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_inputs):
     """Run one procedure with today's harness and fixtures. Return its head result."""
-    head = measure(extract(working_tree()))
+    approvals, _ = suite_args()
+    commit, trailers = comparison(approvals)
+    head_tree = working_tree()
+    head = measure(extract(head_tree))
     current = metrics(head)
     harness = (p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix != ".pyc")
-    before = reference(name, base(), lambda addon: metrics(measure(addon)),
-                       [*harness, *inputs()], fixture)
-    assert_no_regression(name, current, before)
+    base_tree, before = reference(name, commit, lambda addon: metrics(measure(addon)),
+                                  [*harness, *inputs()], fixture)
+    assert_no_regression(name, current, before, base_tree, head_tree, trailers)
     return head
