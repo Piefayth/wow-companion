@@ -326,26 +326,6 @@ impl Tree {
     pub fn widgets(&self) -> impl Iterator<Item = (NodeId, &Widget)> {
         self.nodes.iter()
     }
-    pub(crate) fn paint_nodes(&self) -> impl Iterator<Item = ((NodeId, NodeId), &Widget)> {
-        self.widgets().filter_map(|(id, w)| {
-            if !w.solved.visible || w.solved.alpha == 0. || w.paint.mask_only {
-                return None;
-            }
-            let owner = if w.kind.region() {
-                let parent = w.parent.unwrap_or(self.root);
-                if LAYERS[w.paint.layer] == "HIGHLIGHT"
-                    && !self[parent].paint.highlight
-                    && self.world.hover != Some(parent)
-                {
-                    return None;
-                }
-                parent
-            } else {
-                id
-            };
-            Some(((owner, id), w))
-        })
-    }
     pub(crate) fn line_points(&self, w: &Widget, height: f32) -> Option<[Pair; 2]> {
         let [Some(a), Some(b)] = w.paint.ends else {
             return None;

@@ -257,6 +257,9 @@ end
 local n = 0
 local child = CreateFrame("Frame", nil, WowCompanionLog)
 child:SetAllPoints()
+local ink = child:CreateTexture()
+ink:SetAllPoints()
+ink:SetColorTexture(1, 1, 1)
 child:SetScript("OnUpdate", function()
     n = n + 1
     if n == plan.paint then child:SetAlpha(0.5) end

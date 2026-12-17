@@ -126,23 +126,21 @@ pub fn audit(t: &Tree) -> Value {
     json!({"frame_count":t.widgets().count(),"visible_fontstrings":labels.len(),"overlap_count":overlaps.len(),"overlaps":overlaps,"overflow_count":overflows.len(),"overflows":overflows})
 }
 
-/// The renderer breaks ties by owning frame then region. Keep that order
-/// without exposing allocation IDs (creating a hidden node has no effect).
+/// Hash draw operations in paint order. IDs break ties but never enter the digest.
 pub fn fingerprint(t: &mut Tree) -> String {
     t.solve();
     let height = t[t.root()].solved().rect.t;
-    let mut nodes: Vec<_> = t.paint_nodes().collect();
-    nodes.sort_unstable_by_key(|&(order, _)| order);
     let mut bytes = Vec::new();
-    for ((owner, _), w) in nodes {
+    for (strata, level, id, op) in crate::render::paint_order(t) {
+        let w = &t[id];
         let masks = w.paint.masks.iter().map(|&id| {
             let m = &t[id];
             (m.solved().rect, &m.paint)
         });
-        let frame = t[owner].solved();
         let state = (
-            frame.strata,
-            frame.level,
+            op,
+            strata,
+            level,
             w.kind,
             w.solved(),
             &w.spec().text,

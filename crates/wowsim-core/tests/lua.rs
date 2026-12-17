@@ -441,6 +441,8 @@ fn screen_fingerprint_tracks_visible_changes_only() -> mlua::Result<()> {
         change(label, "Hide")
         local hidden = ScreenFingerprint()
         label:SetText("hidden change")
+        local timer = CreateFrame("Frame")
+        timer:SetScript("OnUpdate", function() end)
         assert(ScreenFingerprint() == hidden)
 
         local pin = UIParent:CreateTexture()
