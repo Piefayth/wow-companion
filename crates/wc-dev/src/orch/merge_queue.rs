@@ -208,7 +208,7 @@ fn land_batch(
         block_culprit(
             store,
             &t.id,
-            &format!("Merge-queue `wc-dev verify all` failed:\n{}", tail_lines(&err_text, 35)),
+            &format!("Merge-queue `wc-dev verify all` failed:\n{}", extract_failure_summary(&err_text)),
         )?;
         report.blocked.push(t.id.clone());
         return Ok(());
@@ -226,6 +226,35 @@ fn land_batch(
     land_batch(store, repo_root, wc_dev_exe, base_branch, &batch[..mid], push, report)?;
     land_batch(store, repo_root, wc_dev_exe, base_branch, &batch[mid..], push, report)?;
     Ok(())
+}
+
+fn extract_failure_summary(output: &str) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    let mut picked: Vec<&str> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if t.starts_with("FAIL ") || t.starts_with("blocked ") || t.contains("AssertionError") || t.starts_with("error:") {
+            let end = (i + 15).min(lines.len());
+            for l in &lines[i..end] {
+                if !picked.contains(l) {
+                    picked.push(l);
+                }
+            }
+            if picked.len() >= 45 {
+                break;
+            }
+        }
+    }
+    if picked.is_empty() {
+        tail_lines(output, 35)
+    } else {
+        if let Some(last) = lines.last()
+            && !picked.contains(last)
+        {
+            picked.push(last);
+        }
+        picked.join("\n")
+    }
 }
 
 fn block_culprit(store: &Store, task_id: &str, reason: &str) -> Result<()> {
