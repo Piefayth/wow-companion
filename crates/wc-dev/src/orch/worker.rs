@@ -580,7 +580,7 @@ fn build_fix_prompt(
          {failure}\n\
          ```\n\
          \n\
-         `wc-dev` is on PATH. Run `wc-dev lint` and the failing test(s), then commit your fix cleanly on this branch.\n",
+         `wc-dev` is on PATH. Run ONLY `wc-dev lint` and the specific failing test(s) — NEVER run `wc-dev verify --changed` or `wc-dev verify all` during FIX (the orchestrator runs `verify --changed` automatically under its verify lock). Commit your fix cleanly on this branch.\n",
         id = task.id,
         title = task.title,
         spec = spec.trim(),

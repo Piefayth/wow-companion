@@ -83,10 +83,9 @@ pub fn assign(job: &OwnedHandle, process: RawHandle) -> io::Result<()> {
     check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) })
 }
 
-pub fn join() -> io::Result<()> {
-    let job = create(EACH, Some(TOTAL))?;
-    // SAFETY: both handles are valid for the call. Keep the kill-on-close handle
-    // until process teardown so sibling steps share one aggregate limit.
+pub fn join(total: Option<usize>) -> io::Result<()> {
+    let job = create(EACH, total)?;
+    // SAFETY: both handles are valid for the call. Keep the kill-on-close handle until exit.
     assign(&job, unsafe { GetCurrentProcess() })?;
     let _ = job.into_raw_handle();
     Ok(())

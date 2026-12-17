@@ -12,7 +12,7 @@ const STAGE: &str = "crates/wc-dev/target/stage";
 const LIVE: &str = "crates/wc-dev/target/release";
 
 fn main() -> io::Result<()> {
-    job::join()?;
+    job::join(Some(job::TOTAL))?;
     let status = std::process::Command::new("cargo")
         .args([
             "build",

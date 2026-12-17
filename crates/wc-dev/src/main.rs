@@ -324,8 +324,12 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
 fn run() -> Result<bool> {
     use clap::Parser;
     let cmd = Command::parse();
-    job::join()?;
-    // a verdict is the rules this binary was built with: never from sources it no longer matches
+    // Windows charges every descendant to its ancestors. Each build or verification
+    // owns its aggregate budget, including when several share an orch supervisor.
+    job::join(match cmd {
+        Command::Orch(_) => None,
+        _ => Some(job::TOTAL),
+    })?;
     if !matches!(
         cmd,
         Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::WorkClock | Command::Orch(_)
