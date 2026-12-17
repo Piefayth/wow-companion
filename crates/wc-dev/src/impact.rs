@@ -199,22 +199,47 @@ impl Impact {
     }
 }
 
+/// Map changed repository paths to affected Python tool modules (one owner shared
+/// between `wc-dev impact` and `wc-dev verify`).
+pub fn tool_modules(tools: &crate::python::Tools, files: &Set) -> Set {
+    let mut modules = Set::new();
+    for f in files {
+        let f = f.replace('\\', "/");
+        if f.starts_with("crates/wowsim-core/") {
+            modules.insert("wowsim/native".into());
+        }
+        if matches!(f.as_str(), "crates/wowsim-core/src/cbor.lua" | "crates/wowsim-core/src/addons.lua") {
+            modules.insert("luagame".into());
+        }
+        if f == "tools/wowsim/snapshot.lua" {
+            modules.insert("wowsim/client".into());
+        }
+        if f == "tools/input_latency.lua" {
+            modules.insert("input_latency".into());
+        }
+        if let Some(rest) = f.strip_prefix("tools/").and_then(|s| s.strip_suffix(".py")) {
+            if tools.graph.contains_key(rest) {
+                modules.insert(rest.into());
+            }
+        }
+    }
+    modules
+}
+
+/// True when any changed path reaches `test` (e.g. `"test_input_latency"`) through
+/// the tool-module import graph.
+pub fn tool_test_affected(tools: &crate::python::Tools, files: &Set, test: &str) -> bool {
+    !tool_modules(tools, files).is_disjoint(&closure(&tools.graph, test))
+}
+
 pub fn analyze(index: &Index, files: Set) -> Impact {
     let mut result = Impact {
         files,
         ..Default::default()
     };
+    result.tool_modules = tool_modules(&index.tools, &result.files);
     let mut lua = false;
     for f in &result.files {
-        if f.starts_with("crates/wowsim-core/") {
-            result.tool_modules.insert("wowsim/native".into());
-        }
-        if matches!(f.as_str(), "crates/wowsim-core/src/cbor.lua" | "crates/wowsim-core/src/addons.lua") {
-            result.tool_modules.insert("luagame".into());
-        }
-        if f == "tools/wowsim/snapshot.lua" {
-            result.tool_modules.insert("wowsim/client".into());
-        }
         let parts: Vec<_> = f.split('/').collect();
         match parts.as_slice() {
             [".mcp.json"] | [".codex", "config.toml"] | [".agents", "plugins", "wc", "mcp_config.json"] => {
@@ -236,12 +261,6 @@ pub fn analyze(index: &Index, files: Set) -> Impact {
                 };
                 if index.rust.contains_key(&key) {
                     result.rust_modules.insert(key);
-                }
-            }
-            ["tools", ..] if f.ends_with(".py") => {
-                let key = &f[6..f.len() - 3];
-                if index.tools.graph.contains_key(key) {
-                    result.tool_modules.insert(key.into());
                 }
             }
             _ if matches!(f.as_str(), "packaging/index.ps1" | "docs/shipping.md") => {

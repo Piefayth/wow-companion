@@ -76,7 +76,7 @@ pub const PRIVATE: [(&str, &str); 2] = [
 pub fn budget(id: &str) -> u32 {
     match id {
         "test_checklist_window.py" => 325,
-        "test_input_latency.py" => 215,
+        "test_input_latency.py" | "test_input_latency.py --prove-restore" => 215,
         "test_checklist.py" => 135,
         "test_walkmaps.py" => 22,
         "test_walk.py" | "test_nav_stability.py" => 55,

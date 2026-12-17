@@ -88,12 +88,16 @@ pub fn addon_paths() -> &'static regex::Regex {
 }
 
 pub fn scan() -> Result<Tools> {
-    crate::memo::batch("python", source::files("tools", "py")?, |files| {
+    scan_dir(Path::new("tools"))
+}
+
+pub fn scan_dir(dir: &Path) -> Result<Tools> {
+    crate::memo::batch("python", source::files(dir, "py")?, |files| {
         let paths: BTreeMap<_, _> = files
             .iter()
             .map(|(p, text)| {
                 (
-                    source::slash(&p.strip_prefix("tools").unwrap().with_extension("")),
+                    source::slash(&p.strip_prefix(dir).unwrap().with_extension("")),
                     text,
                 )
             })

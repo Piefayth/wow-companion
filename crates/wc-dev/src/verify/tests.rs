@@ -1,6 +1,6 @@
 use super::{
-    BINARY, CLI, DEV, LINT, Plan, SETUP, SHIPPING, Scratch, State, TESTS, TIMEOUT, TRAVEL, WORKSPACE, command, inputs,
-    plan, suites,
+    BINARY, CLI, DEV, LINT, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, TESTS, TIMEOUT, TRAVEL, WORKSPACE,
+    command, inputs, plan, suites,
 };
 use crate::{contain, graph::Set, source};
 use anyhow::{Result, ensure};
@@ -32,12 +32,53 @@ fn files() -> Vec<String> {
 
 #[test]
 fn coverage_is_never_scheduled() -> Result<()> {
-    let all = plan(&ids("all"), &files(), &Set::new(), &[])?;
+    let all = plan(&ids("all"), &files(), &Set::new(), &[], false)?;
     for name in all.prepare.into_iter().chain(all.cargo).chain(all.checks.iter().map(String::as_str)) {
         assert!(!name.contains("wc-dev coverage") && !name.contains("cover_lua") && !name.contains("line_hook"));
     }
     let cmd = command("test_luagame.py", Path::new("python"), true)?;
     assert!(!format!("{cmd:?}").contains("cover_lua"));
+    Ok(())
+}
+
+#[test]
+fn prove_restore_selection_follows_impact() -> Result<()> {
+    let tools = crate::python::scan_dir(&root().join("tools"))?;
+    for path in [
+        "crates/wowsim-core/src/arena.rs",
+        "crates/wowsim-core/build.rs",
+        "tools/wowsim/native.py",
+        "tools/input_latency.py",
+        "tools/input_latency.lua",
+        "tools/test_input_latency.py",
+    ] {
+        assert!(
+            crate::impact::tool_test_affected(&tools, &Set::from([path.into()]), "test_input_latency"),
+            "expected --prove-restore for {path}"
+        );
+    }
+    for path in [
+        "addon/WowCompanion_Nav/Arrow.lua",
+        "tools/nav/travel.py",
+        "tools/market.py",
+    ] {
+        assert!(
+            !crate::impact::tool_test_affected(&tools, &Set::from([path.into()]), "test_input_latency"),
+            "unexpected --prove-restore for {path}"
+        );
+    }
+    let files = files();
+    let p = plan(&ids("motion"), &files, &Set::new(), &[], true)?;
+    assert!(p.checks.contains(&PROVE_RESTORE.into()));
+    assert!(p.prepare.contains(&BINARY));
+    let p_off = plan(&ids("motion"), &files, &Set::new(), &[], false)?;
+    assert!(!p_off.checks.contains(&PROVE_RESTORE.into()));
+
+    let cmd = command(PROVE_RESTORE, Path::new("python"), false)?;
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args.last().map(String::as_str), Some("--prove-restore"));
+    assert!(args[args.len() - 2].ends_with("test_input_latency.py"));
+    assert_eq!(suites::budget(PROVE_RESTORE), 215);
     Ok(())
 }
 
@@ -66,15 +107,16 @@ fn inventory_and_ownership() -> Result<()> {
         mcp.split_whitespace().map(|s| format!("test_{s}.py")).collect()
     );
     let private = set("test_arrow_incidents.py test_fieldlap.py");
-    let full = plan(&ids("all"), &files, &Set::new(), &[])?;
+    let full = plan(&ids("all"), &files, &Set::new(), &[], false)?;
     assert_eq!(full.excluded, private);
     assert_eq!(full.prepare, [DEV, BINARY, TRAVEL]);
     assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, SETUP]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
+    expected.push(PROVE_RESTORE.into());
     expected.sort();
     expected.push(LINT.into());
     assert_eq!(full.checks, expected);
-    assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
+    assert!(plan(&ids("all"), &files, &private, &[], false)?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
         ("compendium", 60),
@@ -84,7 +126,7 @@ fn inventory_and_ownership() -> Result<()> {
         ("motion", 28),
         ("mcp", 23),
     ] {
-        let p = plan(&ids(area), &files, &Set::new(), &[])?;
+        let p = plan(&ids(area), &files, &Set::new(), &[], false)?;
         assert_eq!(p.checks.len() + p.excluded.len(), count + 10, "{area}");
         let mut expected = &registry[area] | &registry["common"];
         expected.insert(LINT.into());
@@ -99,17 +141,17 @@ fn inventory_and_ownership() -> Result<()> {
         );
         assert_eq!(p.cargo, [WORKSPACE, TESTS, SHIPPING, CLI]);
     }
-    let p = plan(&ids("motion"), &files, &private, &ids("test_travel.py"))?;
+    let p = plan(&ids("motion"), &files, &private, &ids("test_travel.py"), false)?;
     assert!(p.checks.contains(&"test_travel.py".into()));
     assert_eq!(p.prepare, [DEV, BINARY, TRAVEL]);
-    assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [BINARY]);
-    assert_eq!(plan(&ids("test_travel.py"), &files, &private, &[])?.prepare, [BINARY, TRAVEL]);
+    assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[], false)?.prepare, [BINARY]);
+    assert_eq!(plan(&ids("test_travel.py"), &files, &private, &[], false)?.prepare, [BINARY, TRAVEL]);
     for name in ["bags", "errands"] {
-        let p = plan(&ids(name), &files, &private, &[])?;
+        let p = plan(&ids(name), &files, &private, &[], false)?;
         assert!(p.checks.contains(&"test_bags_full.py".into()));
         assert!(p.checks.contains(&"test_errands_route.py".into()));
     }
-    let p = plan(&ids("test_nav.py"), &files, &private, &[])?;
+    let p = plan(&ids("test_nav.py"), &files, &private, &[], false)?;
     assert_eq!(p.checks, ["test_nav.py"]);
     assert_eq!(suites::seeds(&p.checks[0]), ["300", "71346"]);
     assert_eq!(suites::budget("test_checklist_window.py"), 325);
@@ -129,7 +171,7 @@ fn invalid_selections() {
         "test_missing.py",
         "test_nav.py test_nav.py",
     ] {
-        assert!(plan(&ids(areas), &files, &Set::new(), &[]).is_err());
+        assert!(plan(&ids(areas), &files, &Set::new(), &[], false).is_err());
     }
     let mut unknown = files.clone();
     unknown.push("test_new.py".into());
@@ -143,7 +185,7 @@ fn invalid_selections() {
         assert!(suites::registry(&list).is_err());
     }
     for deps in ["nav.py", "test_nav.py test_nav.py"] {
-        assert!(plan(&ids("motion"), &files, &Set::new(), &ids(deps)).is_err());
+        assert!(plan(&ids("motion"), &files, &Set::new(), &ids(deps), false).is_err());
     }
 }
 

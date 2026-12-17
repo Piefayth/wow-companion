@@ -48,6 +48,7 @@ pub struct Options {
 const TIMEOUT: u32 = 900;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink_pack.py combined";
+const PROVE_RESTORE: &str = "test_input_latency.py --prove-restore";
 const BINARY: &str = "cargo build -j 2 --locked --bin wow-companion --no-default-features";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test -j 2 --no-default-features --workspace --locked --quiet";
@@ -80,6 +81,7 @@ const PREPARE: &[(&str, &str)] = &[
     ("test_profession_spells.py", BINARY),
     ("test_offline_ui.py", BINARY),
     ("test_input_latency.py", BINARY),
+    (PROVE_RESTORE, BINARY),
     ("test_ui_design.py", BINARY),
     ("test_window_standalone.py", BINARY),
     ("test_wowsim.py", BINARY),
@@ -100,11 +102,18 @@ struct Plan {
     excluded: Set,
 }
 
-fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
+fn plan(
+    requested: &[String],
+    files: &[String],
+    private: &Set,
+    dependents: &[String],
+    prove_restore: bool,
+) -> Result<Plan> {
     let registry = suites::registry(files)?;
     for &(name, _) in PREPARE {
+        let suite = name.strip_suffix(" --prove-restore").unwrap_or(name);
         ensure!(
-            !name.ends_with(".py") || files.iter().any(|s| s == name),
+            !suite.ends_with(".py") || files.iter().any(|s| s == suite),
             "missing {name}"
         );
     }
@@ -115,13 +124,14 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     for name in requested {
         let key = name.strip_prefix("tools/").unwrap_or(name);
         ensure!(seen.insert(key.into()), "duplicate selection {key}");
-        if files.iter().any(|p| p == key) {
+        if key == PROVE_RESTORE || files.iter().any(|p| p == key) {
             selected.insert(key.into());
             continue;
         }
         area = true;
         if key == "all" {
             selected.extend(files.iter().cloned());
+            selected.insert(PROVE_RESTORE.into());
             continue;
         }
         let groups = match key {
@@ -135,6 +145,9 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
         for group in groups.split_whitespace() {
             selected.extend(registry[group].iter().cloned());
         }
+    }
+    if prove_restore {
+        selected.insert(PROVE_RESTORE.into());
     }
     let mut cargo = Vec::new();
     if area {
@@ -331,17 +344,21 @@ fn command(name: &str, python: &Path, record: bool) -> Result<Command> {
     cmd.arg(format!(
         "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
     ));
-    if name == TRAVEL {
-        let (script, mode) = TRAVEL.split_once(' ').unwrap();
-        cmd.arg(Path::new("tools").join(script)).arg(mode);
-    } else {
-        cmd.arg(Path::new("tools").join(name)).args(suites::seeds(name));
+    let (script, extra) = match name {
+        TRAVEL => TRAVEL.split_once(' ').unwrap(),
+        PROVE_RESTORE => PROVE_RESTORE.split_once(' ').unwrap(),
+        _ => (name, ""),
+    };
+    cmd.arg(Path::new("tools").join(script));
+    if !extra.is_empty() {
+        cmd.arg(extra);
     }
+    cmd.args(suites::seeds(name));
     Ok(cmd)
 }
 
 fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result<State> {
-    let recorded = name.ends_with(".py");
+    let recorded = name.ends_with(".py") || name == PROVE_RESTORE;
     let held = (recorded || matches!(name, TESTS | SHIPPING)).then(|| suites::budget(name));
     let cache = recorded && !opts.no_cache;
     let path = cache_path(name, python);
@@ -438,6 +455,7 @@ pub fn run(opts: Options) -> Result<bool> {
     let env = inputs::environment();
     let mut areas = opts.areas.clone();
     let mut dependents = Vec::new();
+    let mut prove_restore = false;
     let mut reason = "requested".to_owned();
     if opts.changed {
         let base = opts.base.clone().or_else(|| {
@@ -451,6 +469,11 @@ pub fn run(opts: Options) -> Result<bool> {
                 areas = suites::changed(&paths, &suites::registry(&files)?)
                     .into_iter()
                     .collect();
+                prove_restore = crate::impact::tool_test_affected(
+                    &crate::python::scan()?,
+                    &paths,
+                    "test_input_latency",
+                );
             }
             Err(e) => {
                 areas = vec!["all".into()];
@@ -466,7 +489,7 @@ pub fn run(opts: Options) -> Result<bool> {
                 .collect();
         }
     }
-    let plan = plan(&areas, &files, &private, &dependents)?;
+    let plan = plan(&areas, &files, &private, &dependents, prove_restore)?;
     println!(
         "{reason}: {}, {} discovered, {} eligible, {} excluded",
         join(&areas.into_iter().collect(), ", "),
