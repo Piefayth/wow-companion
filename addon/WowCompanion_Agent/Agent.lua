@@ -241,19 +241,6 @@ end
 
 local handle = WC.Link.Handle
 
--- Steps may queue behind an earlier action. Leave a live panel in place
--- until its replacement actually runs.
-local function commitsPanel(step)
-	if not step then return false end
-	if step.kind == "panel" then return true end
-	if step.kind == "batch" then
-		for _, child in ipairs(step.steps or {}) do
-			if child.kind == "panel" then return true end
-		end
-	end
-	return false
-end
-
 local function receiveLine(inbox)
 	local commit = WC.Jobs.Model():Prepare(inbox)
 	if not commit then return end
@@ -261,15 +248,14 @@ local function receiveLine(inbox)
 	local turn = {
 		slot = inbox.slot or "", who = who, text = inbox.text or "", job = inbox.job,
 		news = who == "claude" or who == "error" and inbox.job ~= nil,
-		promoting = commitsPanel(inbox.andThen),
 	}
 	store.SetLog(history(turn))
 	commit(turn)
 end
-handle("log", receiveLine)
+handle("line", receiveLine)
 
 local function remember(who, text)
-	receiveLine({ kind = "log", slot = replySlot() or store.ViewSlot(), who = who, text = text })
+	receiveLine({ slot = replySlot() or store.ViewSlot(), who = who, text = text })
 end
 
 local function windowOpen()

@@ -1,5 +1,6 @@
 //! Single-owner orchestration state stored outside the repo (`S:\wc-orch\` by default).
 //! Owns `queue.toml`, `decisions.toml`, `runtime.json`, `feeds/<id>.jsonl`, and `specs/<id>.md`.
+use crate::orch::metrics;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -60,7 +61,7 @@ fn default_max_wip() -> usize {
     5
 }
 fn default_max_verify() -> usize {
-    1
+    2
 }
 fn default_base_branch() -> String {
     "probe-windows-findings".to_string()
@@ -97,6 +98,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -106,6 +109,14 @@ pub struct Task {
     pub decision_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_answer: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub merge_retries: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_feedback: Option<String>,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 impl Task {
@@ -151,6 +162,17 @@ pub struct Decision {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MergeProgress {
+    pub tasks: Vec<String>,
+    pub stage: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
+    pub last_line: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RuntimeState {
     #[serde(default)]
     pub paused: bool,
@@ -158,13 +180,17 @@ pub struct RuntimeState {
     pub updated_at: u64,
     #[serde(default)]
     pub slots: BTreeMap<String, SlotState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_progress: Option<MergeProgress>,
     #[serde(default)]
     pub totals: RunTotals,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RunTotals {
+    #[serde(default)]
     pub total_turns: u64,
+    #[serde(default)]
     pub total_tokens: u64,
     #[serde(default)]
     pub merges_since_full_verify: u64,
@@ -178,7 +204,7 @@ pub struct SlotState {
     pub phase: String,
     pub worker: Option<String>,
     pub pid: Option<u32>,
-    /// PID of the orchestrator `loop`/`run` process owning this slot thread (never killed by `Stop`).
+    /// PID of the orchestrator `loop`/`run` process owning this slot (never killed by `Stop`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_pid: Option<u32>,
     pub started_at: u64,
@@ -187,7 +213,17 @@ pub struct SlotState {
     pub turns: u32,
     pub tokens: u64,
     pub ci_round: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_done: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_total: Option<u32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waiting_verify: bool,
     pub last_line: String,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 impl SlotState {
@@ -219,6 +255,8 @@ pub struct StatusSnapshot {
     pub next_runnable: Option<String>,
     pub policy: Policy,
     pub totals: RunTotals,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_progress: Option<MergeProgress>,
     pub slots: Vec<SlotSnapshot>,
     pub tasks: Vec<TaskSnapshot>,
     pub decisions: Vec<Decision>,
@@ -240,7 +278,22 @@ pub struct SlotSnapshot {
     pub turns: u32,
     pub tokens: u64,
     pub ci_round: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_done: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_total: Option<u32>,
     pub last_line: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct TaskCycles {
+    pub attempts: u32,
+    pub verifies: u32,
+    pub fixes: u32,
+    pub reviews: u32,
+    pub review_fixes: u32,
+    pub merges: u32,
+    pub trail: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -250,6 +303,7 @@ pub struct TaskSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_by: Option<String>,
     pub has_spec: bool,
+    pub cycles: TaskCycles,
     pub feed: Vec<FeedEvent>,
 }
 
@@ -397,6 +451,17 @@ impl Store {
         Ok(())
     }
 
+    pub fn read_cycles(&self, id: &str) -> TaskCycles {
+        let Ok(text) = fs::read_to_string(self.feed_path(id)) else {
+            return TaskCycles::default();
+        };
+        let events: Vec<FeedEvent> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<FeedEvent>(l).ok())
+            .collect();
+        cycles_from_feed(&events)
+    }
+
     pub fn read_feed(&self, id: &str, tail: usize) -> Vec<FeedEvent> {
         let Ok(text) = fs::read_to_string(self.feed_path(id)) else {
             return Vec::new();
@@ -479,8 +544,12 @@ impl Store {
     /// `in_progress`/`verifying`/`reviewing` task in `queue.toml` not owned by a live slot.
     /// Prevents orphaned tasks from staying stranded in "In Flight" after `orch down` or a crash.
     pub fn reap_dead_slots(&self) -> Result<()> {
+        let merge_busy = self.merge_lock_held();
         let mut live_tasks: BTreeSet<String> = BTreeSet::new();
         self.mutate_runtime(|rt| {
+            if !merge_busy {
+                rt.merge_progress = None;
+            }
             for (name, slot) in rt.slots.iter_mut() {
                 if let Some(tid) = slot.task_id.as_ref() {
                     if slot.is_alive() {
@@ -499,6 +568,9 @@ impl Store {
                             turns: 0,
                             tokens: 0,
                             ci_round: 0,
+                            verify_done: None,
+                            verify_total: None,
+                            waiting_verify: false,
                             last_line: "Idle".into(),
                         };
                     }
@@ -509,6 +581,7 @@ impl Store {
             return Ok(());
         }
         let mut requeued: Vec<String> = Vec::new();
+        let mut restored_ready: Vec<String> = Vec::new();
         self.with_lock(|| {
             let mut q = self.load_queue()?;
             let mut changed = false;
@@ -519,6 +592,10 @@ impl Store {
                     t.status = "queued".into();
                     requeued.push(t.id.clone());
                     changed = true;
+                } else if t.status == "merging" && !merge_busy {
+                    t.status = "ready".into();
+                    restored_ready.push(t.id.clone());
+                    changed = true;
                 }
             }
             if changed {
@@ -528,6 +605,9 @@ impl Store {
         })?;
         for id in requeued {
             let _ = self.append_feed(&id, "info", "Re-queued after runner restart (branch commits preserved)");
+        }
+        for id in restored_ready {
+            let _ = self.append_feed(&id, "info", "Restored to ready for merge-queue after runner restart");
         }
         Ok(())
     }
@@ -572,10 +652,23 @@ impl Store {
                     turns: s.turns,
                     tokens: s.tokens,
                     ci_round: s.ci_round,
+                    verify_done: s.verify_done,
+                    verify_total: s.verify_total,
                     last_line: s.last_line.clone(),
                 }
             })
             .collect();
+
+        // Single source of truth for cumulative turns & tokens: recorded `metrics.jsonl` runs
+        // plus active in-flight slots (no separate drifting accumulator in `runtime.json`).
+        let recorded = metrics::load_all(&self.root);
+        let live_turns: u64 = slots.iter().map(|s| s.turns as u64).sum();
+        let live_tokens: u64 = slots.iter().map(|s| s.tokens).sum();
+        let totals = RunTotals {
+            total_turns: recorded.iter().map(|m| m.steps as u64).sum::<u64>() + live_turns,
+            total_tokens: recorded.iter().map(|m| m.tokens).sum::<u64>() + live_tokens,
+            merges_since_full_verify: runtime.totals.merges_since_full_verify,
+        };
 
         let tasks: Vec<TaskSnapshot> = queue
             .tasks
@@ -584,12 +677,14 @@ impl Store {
                 let column = kanban_column(&t.status).to_string();
                 let held_by = held_reason(&queue, &runtime, t, res_hold.as_deref());
                 let has_spec = self.spec_path(&t.id).exists();
+                let cycles = self.read_cycles(&t.id);
                 let feed = self.read_feed(&t.id, feed_tail);
                 TaskSnapshot {
                     task: t.clone(),
                     column,
                     held_by,
                     has_spec,
+                    cycles,
                     feed,
                 }
             })
@@ -608,7 +703,8 @@ impl Store {
             p0_lock_active,
             next_runnable,
             policy: queue.policy,
-            totals: runtime.totals,
+            totals,
+            merge_progress: runtime.merge_progress,
             slots,
             tasks,
             decisions,
@@ -618,6 +714,59 @@ impl Store {
     pub fn resource_hold_reason(&self) -> Option<String> {
         let disk = free_disk_gb(&self.pool).or_else(|| free_disk_gb(&self.root));
         resource_hold_from(disk, free_ram_gb())
+    }
+
+    pub fn merge_lock_held(&self) -> bool {
+        let path = self.root.join(".merge.lock");
+        let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
+            return false;
+        };
+        match file.try_lock() {
+            Ok(()) => {
+                let _ = file.unlock();
+                false
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// Priority-aware verify permit budget shared by `worker.rs` and `merge_queue.rs`:
+    /// - Yields (`Err(reason)`) if any strictly higher-priority live slot or waiting merge batch
+    ///   is waiting for a verify permit (so P1/P2 can never jump ahead of a waiting P0).
+    /// - While `p0_lock_active` and `max_verify > 1`, caps P1/P2 to `max_verify - 1` permits so
+    ///   one verify permit always stays reserved as a zero-wait P0 express lane.
+    pub fn verify_slot_budget(&self, my_rank: u8) -> Result<std::result::Result<(usize, usize), String>> {
+        let q = self.load_queue()?;
+        let rt = self.load_runtime()?;
+        let max_verify = q.policy.max_verify.max(1);
+        let p0_lock = p0_lock_active(&q);
+
+        let rank_of = |tid: &str| -> u8 {
+            q.tasks
+                .iter()
+                .find(|t| t.id == tid)
+                .map(Task::priority_rank)
+                .unwrap_or(4)
+        };
+
+        let higher_slot_waiting = rt.slots.values().any(|st| {
+            st.waiting_verify
+                && st.is_alive()
+                && st.task_id.as_deref().is_some_and(|tid| rank_of(tid) < my_rank)
+        });
+        let higher_merge_waiting = rt.merge_progress.as_ref().is_some_and(|mp| {
+            mp.stage == "waiting" && mp.tasks.iter().any(|tid| rank_of(tid) < my_rank)
+        });
+        if higher_slot_waiting || higher_merge_waiting {
+            return Ok(Err("Yielding verify slot to higher-priority P0".into()));
+        }
+
+        let effective_limit = if my_rank > 1 && p0_lock && max_verify > 1 {
+            max_verify - 1
+        } else {
+            max_verify
+        };
+        Ok(Ok((effective_limit, max_verify)))
     }
 
     /// Non-blocking file-locked semaphore for heavy `VERIFY` runs (`0..limit`).
@@ -666,7 +815,7 @@ impl Store {
 pub fn kanban_column(status: &str) -> &'static str {
     match status {
         "blocked_on_decision" | "spec_needed" | "failed" => "blocked",
-        "in_progress" | "verifying" | "reviewing" | "ready" => "in_flight",
+        "in_progress" | "verifying" | "reviewing" | "ready" | "merging" => "in_flight",
         "done" | "merged" => "merged",
         _ => "queued",
     }
@@ -693,7 +842,7 @@ pub fn runnable_tasks<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Vec<&
     let active_ids: BTreeSet<&str> = runtime
         .slots
         .values()
-        .filter(|s| s.pid.is_some_and(pid_alive))
+        .filter(|s| s.is_alive())
         .filter_map(|s| s.task_id.as_deref())
         .chain(
             queue
@@ -854,7 +1003,7 @@ pub fn next_runnable<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Option
     let active_count = runtime
         .slots
         .values()
-        .filter(|s| s.task_id.is_some() && s.pid.is_some_and(pid_alive))
+        .filter(|s| s.task_id.is_some() && s.is_alive())
         .count();
     if active_count >= queue.policy.max_wip {
         return None;
@@ -1082,11 +1231,14 @@ mod tests {
             branch: None,
             lane: lane.map(String::from),
             commit: None,
+            started_at: None,
             merged_at: None,
             tags: Vec::new(),
             notes: None,
             decision_prompt: None,
             decision_answer: None,
+            merge_retries: 0,
+            merge_feedback: None,
         }
     }
 
@@ -1222,6 +1374,9 @@ mod tests {
                 turns: 5,
                 tokens: 0,
                 ci_round: 0,
+                verify_done: None,
+                verify_total: None,
+                waiting_verify: false,
                 last_line: "verify".into(),
             },
         );
@@ -1259,5 +1414,222 @@ mod tests {
             assert!(free_ram_gb().unwrap_or(0.0) > 0.1);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reap_dead_slots_preserves_live_owner_pid_slots_across_loop_restart() {
+        use super::{SlotState, Store};
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-live-owner-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+        let q = QueueFile {
+            policy: Policy::default(),
+            tasks: vec![mk("live-task", "P0", "verifying", &[], None)],
+        };
+        store.save_queue(&q).unwrap();
+        let mut rt = RuntimeState::default();
+        rt.slots.insert(
+            "slot-1".into(),
+            SlotState {
+                slot: "slot-1".into(),
+                task_id: Some("live-task".into()),
+                branch: Some("orch/live-task".into()),
+                phase: "VERIFY".into(),
+                worker: Some("astra".into()),
+                pid: None,
+                owner_pid: Some(std::process::id()),
+                started_at: 100,
+                last_activity: 100,
+                turns: 12,
+                tokens: 5000,
+                ci_round: 0,
+                verify_done: None,
+                verify_total: None,
+                waiting_verify: false,
+                last_line: "Waiting for verify slot".into(),
+            },
+        );
+        store.save_runtime(&mut rt).unwrap();
+
+        store.reap_dead_slots().unwrap();
+
+        let q2 = store.load_queue().unwrap();
+        assert_eq!(q2.tasks[0].status, "verifying");
+        let rt2 = store.load_runtime().unwrap();
+        assert_eq!(rt2.slots["slot-1"].task_id.as_deref(), Some("live-task"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_verify_eligible_extracts_total_from_header() {
+        use super::parse_verify_eligible;
+        assert_eq!(
+            parse_verify_eligible("7 changed paths (base 613bed7e), 152 discovered, 57 eligible, 0 excluded"),
+            Some(57)
+        );
+        assert_eq!(
+            parse_verify_eligible("requested: all, 153 discovered, 165 eligible, 0 excluded"),
+            Some(165)
+        );
+        assert_eq!(parse_verify_eligible("ok   test_plants.py 1.4s"), None);
+    }
+
+    #[test]
+    fn cycles_from_feed_tracks_multi_round_ping_pong() {
+        use super::{FeedEvent, cycles_from_feed};
+        let ev = |kind: &str, msg: &str| FeedEvent {
+            ts: 0,
+            kind: kind.into(),
+            msg: msg.into(),
+        };
+        let c = cycles_from_feed(&[
+            ev("phase", "IMPLEMENT (astra)"),
+            ev("check", "Running wc-dev lint..."),
+            ev("phase", "FIX round 1/2 (astra)"),
+            ev("check", "Running wc-dev lint..."),
+            ev("phase", "REVIEW (opus diff-only)"),
+            ev("warn", "Review requested must_fix:\n- missing test"),
+            ev("check", "Running wc-dev lint..."),
+            ev("done", "READY for merge-queue (orch/x @ abc)"),
+            ev("merge_step", "Merge-queue testing batch [x] onto main"),
+            ev("warn", "Merge-queue conflict/failure with main — auto-requeued"),
+            ev("phase", "IMPLEMENT (astra)"),
+            ev("check", "Running wc-dev lint..."),
+            ev("phase", "REVIEW (opus diff-only)"),
+            ev("done", "READY for merge-queue (orch/x @ def)"),
+            ev("merge_step", "Merge-queue testing batch [x] onto main"),
+            ev("done", "MERGED onto main @ 999 (pushed)"),
+        ]);
+        assert_eq!(c.attempts, 2);
+        assert_eq!(c.verifies, 4);
+        assert_eq!(c.fixes, 1);
+        assert_eq!(c.reviews, 2);
+        assert_eq!(c.review_fixes, 1);
+        assert_eq!(c.merges, 2);
+        assert_eq!(
+            c.trail,
+            vec![
+                "impl", "verify", "fix", "verify", "review", "review_fix", "verify", "ready",
+                "merge", "merge_retry", "impl", "verify", "review", "ready", "merge", "merged"
+            ]
+        );
+    }
+
+    #[test]
+    fn verify_slot_budget_gives_p0_express_lane_and_makes_p1_yield_to_waiting_p0() {
+        use super::{SlotState, Store};
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-vbudget-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+        let q = QueueFile {
+            policy: Policy {
+                max_verify: 2,
+                ..Policy::default()
+            },
+            tasks: vec![
+                mk("p0-a", "P0", "verifying", &[], None),
+                mk("p1-a", "P1", "verifying", &[], None),
+            ],
+        };
+        store.save_queue(&q).unwrap();
+
+        // With open P0 and nobody waiting yet: P0 gets 2/2 permits; P1 capped to 1/2 (P0 express lane).
+        assert_eq!(store.verify_slot_budget(1).unwrap(), Ok((2, 2)));
+        assert_eq!(store.verify_slot_budget(2).unwrap(), Ok((1, 2)));
+
+        // When P0 is actively waiting for a verify slot, P1 must yield completely.
+        store
+            .mutate_runtime(|rt| {
+                rt.slots.insert(
+                    "slot-1".into(),
+                    SlotState {
+                        slot: "slot-1".into(),
+                        task_id: Some("p0-a".into()),
+                        branch: Some("orch/p0-a".into()),
+                        phase: "VERIFY".into(),
+                        worker: Some("astra".into()),
+                        pid: None,
+                        owner_pid: Some(std::process::id()),
+                        started_at: 100,
+                        last_activity: 100,
+                        turns: 1,
+                        tokens: 0,
+                        ci_round: 0,
+                        verify_done: None,
+                        verify_total: None,
+                        waiting_verify: true,
+                        last_line: "Waiting".into(),
+                    },
+                );
+            })
+            .unwrap();
+        assert_eq!(store.verify_slot_budget(1).unwrap(), Ok((2, 2)));
+        assert!(store.verify_slot_budget(2).unwrap().is_err());
+
+        // Once all P0s are done, P1 gets full 2/2 verify concurrency.
+        store.update_task("p0-a", |t| t.status = "done".into()).unwrap();
+        store.mutate_runtime(|rt| rt.slots.clear()).unwrap();
+        assert_eq!(store.verify_slot_budget(2).unwrap(), Ok((2, 2)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// Derive a card's full cycle counts and chronological phase trail directly from its append-only
+/// feed log (zero separate counters that can drift across crashes or retries).
+pub fn cycles_from_feed(events: &[FeedEvent]) -> TaskCycles {
+    let mut c = TaskCycles::default();
+    for ev in events {
+        let k = ev.kind.as_str();
+        let m = ev.msg.as_str();
+        if k == "phase" && m.starts_with("IMPLEMENT") {
+            c.attempts += 1;
+            c.trail.push("impl".into());
+        } else if (k == "phase" && m.starts_with("VERIFY"))
+            || (k == "check" && m.starts_with("Running wc-dev lint"))
+        {
+            if c.trail.last().map(String::as_str) != Some("verify") {
+                c.verifies += 1;
+                c.trail.push("verify".into());
+            }
+        } else if k == "phase" && m.starts_with("FIX round") {
+            c.fixes += 1;
+            c.trail.push("fix".into());
+        } else if (k == "phase" && m.starts_with("REVIEW-FIX"))
+            || (k == "warn" && m.starts_with("Review requested must_fix"))
+        {
+            if c.trail.last().map(String::as_str) != Some("review_fix") {
+                c.review_fixes += 1;
+                c.trail.push("review_fix".into());
+            }
+        } else if k == "phase" && m.starts_with("REVIEW") {
+            c.reviews += 1;
+            c.trail.push("review".into());
+        } else if k == "done" && m.starts_with("READY for merge-queue") {
+            c.trail.push("ready".into());
+        } else if (k == "merge_step" || k == "phase") && m.starts_with("Merge-queue testing batch") {
+            c.merges += 1;
+            c.trail.push("merge".into());
+        } else if k == "warn" && m.starts_with("Merge-queue conflict/failure") {
+            c.trail.push("merge_retry".into());
+        } else if k == "done" && m.starts_with("MERGED onto") {
+            c.trail.push("merged".into());
+        } else if k == "error" && (m.starts_with("BLOCKED:") || m.starts_with("Merge-queue BLOCKED:")) {
+            c.trail.push("blocked".into());
+        }
+    }
+    c
+}
+
+/// Extract `<N>` from `wc-dev verify`'s header line (`..., <N> eligible, ...`).
+pub fn parse_verify_eligible(line: &str) -> Option<u32> {
+    let idx = line.find(" eligible")?;
+    let head = line[..idx].trim_end();
+    let token = head.rsplit(|c: char| !c.is_ascii_digit()).next()?;
+    if token.is_empty() {
+        None
+    } else {
+        token.parse().ok()
     }
 }

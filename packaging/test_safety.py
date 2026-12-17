@@ -79,7 +79,7 @@ def selection():
         WCTalkKey:Click("LeftButton", true)
         NOW = 2
         WCTalkKey:Click("LeftButton", false)
-        assert(WC.Link.Run({kind="job", state="hearing", slot="l1", job=10}))
+        assert(WC.Link.Dispatch({kind="job", state="hearing", slot="l1", job=10}, "Mail.write", "job"))
         assert(sent == nil)
     """)
     # With no Agent, a hold is dictation: it captures the channel on release and binds it to the hearing job.
@@ -89,9 +89,9 @@ def selection():
         WCTalkKey:Click("LeftButton", true)
         NOW = 4
         WCTalkKey:Click("LeftButton", false)
-        assert(WC.Link.Run({kind="job", state="hearing", slot="say", job=12}))
+        assert(WC.Link.Dispatch({kind="job", state="hearing", slot="say", job=12}, "Mail.write", "job"))
         channel = "/g"
-        assert(WC.Link.Run({kind="dictation", text="hi", job=12}))
+        assert(WC.Link.Dispatch({kind="dictation", text="hi", job=12}, "Mail.write", "dictation"))
         assert(WowCompanionLinkDB.chatWaiting[1] == "/p hi")
         assert(sent == nil)
     """)
@@ -103,10 +103,10 @@ def dictation():
         local function bind(job)
             WC.Send("TALK_RELEASE", 1)
             WC.Send("TALK_ENDED")
-            assert(WC.Link.Run({kind="job", state="hearing", slot="say", job=job}))
+            assert(WC.Link.Dispatch({kind="job", state="hearing", slot="say", job=job}, "Mail.write", "job"))
         end
         local function answer(id)
-            local ok, reason = WC.Link.Run({kind="dictation", text="hi", job=id})
+            local ok, reason = WC.Link.Dispatch({kind="dictation", text="hi", job=id}, "Mail.write", "dictation")
             assert(ok, reason)
             return reason
         end

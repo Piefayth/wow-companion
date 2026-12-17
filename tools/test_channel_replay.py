@@ -25,8 +25,8 @@ local function keep(inbox)
     REPLAY_APPLIED[#REPLAY_APPLIED + 1] = tostring(inbox.text)
 end
 WC.Link.Handle("notice", keep)
-WC.Link.Handle("macro", keep)
-WC.Link.Handle("log", function(m)
+WC.Chat.Line = function(text) keep({text=text}) end
+WC.Link.Handle("line", function(m)
     if m.job then
         local model = WC.Jobs.Model()
         assert(model:Job(m.job) and (m.who == "you" or model:Ended(m.job)), "line preceded its job")
@@ -119,6 +119,7 @@ def replay(trace: list, collision=False):
     sim = Client(addons=["WowCompanion", "WowCompanion_Link", "WowCompanion_Window", "WowCompanion_Panels", "WowCompanion_Settings", "WowCompanion_Agent"], link=bridge)
     process = loads = through = delivered = highest = 0
     sent, outcomes, writes = {}, {}, {}
+    actions = set()
     status = None
     previous = stale = None
     ended = {}
@@ -149,6 +150,10 @@ def replay(trace: list, collision=False):
                 text, after = text.split("<s")
                 if int(after) > highest:
                     problems.append(f"R4: {text} applied before s{after}")
+            if text.startswith("a"):
+                if text in actions:
+                    problems.append(f"P2: action {text} repeated at {destination()}")
+                actions.add(text)
             actual.append(text)
             if not text.startswith("l"):
                 delivered += 1

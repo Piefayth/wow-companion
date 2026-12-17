@@ -355,7 +355,7 @@ struct CargoPass {
     when: SystemTime,
 }
 
-/// Exclude the orchestration module so changes to it preserve cached test passes.
+/// Exclude the orchestration module so its edits preserve cached test passes.
 fn engine_digest() -> Option<[u8; 32]> {
     static DIGEST: LazyLock<Option<[u8; 32]>> = LazyLock::new(|| {
         let src = Path::new("crates/wc-dev/src");

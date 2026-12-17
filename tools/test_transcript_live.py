@@ -610,7 +610,7 @@ local function final(id,n,joined)
     local jobs={{kind="job",slot="",job=id,state="answered"}}
     if joined then jobs[2]={kind="job",slot="",job=joined,state="answered"} end
     WC.Send("JOBS",jobs)
-    return {kind="log",job=id,who="claude",text="**Final**",n=n}
+    return {kind="line",job=id,who="claude",text="**Final**",n=n}
 end
 local function queued(id,n,text)
     WC.Send("JOBS",{{kind="job",slot="",job=id,state="queued"}})

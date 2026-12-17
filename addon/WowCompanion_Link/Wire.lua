@@ -53,7 +53,7 @@ local function number(lo, hi)
 end
 local function str(max, single, nonblank)
 	return function(s, check)
-		return type(s) == "string" and #s <= max and (not nonblank or s:find("%S")) and text(s, check, single)
+		return type(s) == "string" and #s <= max and (not nonblank or s:find("%S")) and (single == nil or text(s, check, single))
 	end
 end
 local function one(...)

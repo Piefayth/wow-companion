@@ -97,6 +97,32 @@ pub fn run(store: &Store, repo_root: PathBuf, port: u16, fixture: Option<PathBuf
     Ok(())
 }
 
+/// Spawn a no-auth loopback board server on an ephemeral port (`127.0.0.1:0`) for `wc-dev orch shot`,
+/// serving either a static `--fixture` JSON file or the live `Store` + `metrics.jsonl`.
+pub fn spawn_ephemeral(store: &Store, repo_root: PathBuf, fixture: Option<PathBuf>) -> Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0").context("binding ephemeral shot server")?;
+    let port = listener.local_addr()?.port();
+    let ctx = Arc::new(ServerCtx {
+        orch_dir: store.root.clone(),
+        pool_dir: store.pool.clone(),
+        repo_root,
+        auth_hash: None,
+        fixture,
+    });
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else {
+                continue;
+            };
+            let ctx = Arc::clone(&ctx);
+            thread::spawn(move || {
+                let _ = handle_client(stream, &ctx);
+            });
+        }
+    });
+    Ok(port)
+}
+
 fn ensure_auth_token(orch_dir: &std::path::Path) -> Result<String> {
     let path = orch_dir.join("auth.token");
     if let Ok(existing) = std::fs::read_to_string(&path) {
@@ -313,6 +339,7 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
                     "feed": item.get("feed").cloned().unwrap_or_else(|| serde_json::json!([])),
                     "decisions": v.get("decisions").cloned().unwrap_or_else(|| serde_json::json!([])),
                     "metrics": item.get("metrics").cloned().unwrap_or(serde_json::Value::Null),
+                    "cycles": item.get("cycles").cloned().unwrap_or(serde_json::Value::Null),
                 });
                 return write_response(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&payload)?);
             }
@@ -323,12 +350,14 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
             };
             let spec = std::fs::read_to_string(store.spec_path(&id)).ok();
             let feed = store.read_feed(&id, 200);
+            let cycles = store.read_cycles(&id);
             let decisions = store.matching_decisions(&task).unwrap_or_default();
             let card_metrics = metrics::latest_for_task(&store.root, &id);
             let payload = serde_json::json!({
                 "task": task,
                 "spec": spec,
                 "feed": feed,
+                "cycles": cycles,
                 "decisions": decisions,
                 "metrics": card_metrics,
             });
@@ -481,6 +510,8 @@ pub fn approve_task(store: &Store, id: &str, answer: Option<&str>) -> Result<()>
     store.update_task(id, |t| {
         t.status = "queued".into();
         t.decision_prompt = None;
+        t.merge_retries = 0;
+        t.merge_feedback = None;
         if let Some(ans) = answer {
             t.decision_answer = Some(ans.to_string());
         }
@@ -570,11 +601,14 @@ pub fn enqueue_task(store: &Store, title: &str, priority: &str, notes: Option<St
             branch: None,
             lane: None,
             commit: None,
+            started_at: None,
             merged_at: None,
             tags: Vec::new(),
             notes,
             decision_prompt: None,
             decision_answer: None,
+            merge_retries: 0,
+            merge_feedback: None,
         });
         store.save_queue(&q)?;
         store.append_feed(&id, "info", format!("Enqueued ({priority}): {title}"))?;
@@ -751,6 +785,9 @@ mod tests {
                     turns: 5,
                     tokens: 1200,
                     ci_round: 0,
+                    verify_done: None,
+                    verify_total: None,
+                    waiting_verify: false,
                     last_line: "Running verify".into(),
                 },
             );

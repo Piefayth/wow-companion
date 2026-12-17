@@ -59,7 +59,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         let addons = addons.clone();
         thread::Builder::new().name("recovery".into()).spawn(move || {
             for line in recovered {
-                send(&line.msg(false));
+                send(&line.msg());
             }
             crash::after_start(&addons);
         })?;

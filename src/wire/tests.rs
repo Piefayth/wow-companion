@@ -45,6 +45,7 @@ fn validator(shape: Shape) -> String {
     match shape {
         Shape::Conversation => "conversation".into(),
         Shape::Line(n) => format!("str({n},true)"),
+        Shape::Source(n) => format!("str({n},nil)"),
         Shape::Text(n) => format!("str({n},false)"),
         Shape::UInt(min, max) => format!("number({min},{max})"),
         Shape::Bool => "boolean".into(),

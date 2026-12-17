@@ -41,7 +41,7 @@ fn newer_input(info: &str, built: SystemTime) -> Option<String> {
     })
 }
 
-/// Changes to the orchestration module do not affect repository checks.
+/// Orchestration changes leave the rules for repository checks unchanged.
 fn is_orch_input(path: &str) -> bool {
     let norm = path.replace('\\', "/");
     norm.ends_with("/src/orch.rs") || norm.contains("/src/orch/")

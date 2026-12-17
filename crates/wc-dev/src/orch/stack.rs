@@ -1,7 +1,7 @@
 //! Persistent orchestration stack supervisor (`wc-dev orch up | down | startup install|remove|status`)
 //! with an automatic 7-day idle Windows notification reminder so Sean never forgets it's auto-starting
 //! once he moves on from the project.
-use crate::orch::state::{Store, kill_pid, now_unix, pid_alive};
+use crate::orch::state::{Store, kill_pid, kill_process_tree, now_unix, pid_alive};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -15,9 +15,9 @@ use std::{
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const TASK_NAME: &str = "WC-Orch";
 const IDLE_NUDGE_DAYS: u64 = 7;
-/// Children restarted onto a rebuilt wc-dev. `loop` is left on the binary it started with: it owns
-/// worker slots mid-run, and the workers it launches next already start from the new binary.
-const RELOAD_ON_REBUILD: [&str; 2] = ["serve", "panel-watch"];
+/// Children restarted onto a rebuilt wc-dev. `loop` spawns each slot and merge-queue as an
+/// independent child process, so restarting `loop` onto a new binary never kills in-flight work.
+const RELOAD_ON_REBUILD: [&str; 3] = ["serve", "panel-watch", "loop"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StackState {
@@ -248,6 +248,22 @@ pub fn down(store: &Store) -> Result<bool> {
     for ch in &st.children {
         if pid_alive(ch.pid) {
             let _ = kill_pid(ch.pid);
+        }
+    }
+    // Tear down any independent per-slot runner processes & their child trees cleanly on explicit `orch down`.
+    if let Ok(rt) = store.load_runtime() {
+        for slot in rt.slots.values() {
+            if let Some(pid) = slot.pid
+                && pid_alive(pid)
+            {
+                let _ = kill_process_tree(pid);
+            }
+            if let Some(owner) = slot.owner_pid
+                && owner != std::process::id()
+                && pid_alive(owner)
+            {
+                let _ = kill_process_tree(owner);
+            }
         }
     }
     let _ = fs::remove_file(&path);

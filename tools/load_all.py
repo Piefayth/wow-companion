@@ -649,7 +649,7 @@ function DEVCHECK_SIG()
 	s[#s + 1] = "capabilities " .. sorted(caps)
 	if WC.Link then
 		DEVCHECK_HEARD = false
-		WC.Link.Run({ kind = "devcheck" })
+		WC.Link.Dispatch({ kind = "devcheck" }, "Mail.write", "devcheck")
 		local run = DEVCHECK_HEARD
 		DEVCHECK_HEARD = false
 		SlashCmdList.WOWCOMPANION("devcheck")
@@ -863,7 +863,7 @@ def again(lua, addons, load, tick, only, snapshot):
     ours = {n for n in addons if os.path.isdir(os.path.join(luagame.ROOT, "addon", n))}
     names = [n for n in load(sorted(ours), demand=True) if n in ours]
     link = open(os.path.join(luagame.ROOT, "addon", "WowCompanion_Link", "Link.lua"), encoding="utf-8").read()
-    lua.execute(re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", link).group(1) + "\nDEV_LOAD_AGAIN = runFile")
+    lua.execute("local handlers={}\n" + re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", link).group(1) + "\nDEV_LOAD_AGAIN = runFile")
     again_ = lua.eval(r"""function(path, text)
         local fn, problem = loadstring(text, "@Interface\\AddOns\\" .. path:gsub("/", "\\"))
         if not fn then return "x1 " .. tostring(problem) end

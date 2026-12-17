@@ -522,7 +522,7 @@ section("modules", function(line)
 	end
 	table.sort(stored)
 	for _, name in ipairs(stored) do
-		local _, lines = tostring(all[name].code):gsub(newline, "")
+		local _, lines = all[name]:gsub(newline, "")
 		line(("%s: player/modules/%s.lua (%d lines)"):format(name, name, lines))
 	end
 	if #stored == 0 then

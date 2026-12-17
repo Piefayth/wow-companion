@@ -110,7 +110,7 @@ class Sim:
 
     def line(self, slot, **fields):
         self.numbers[slot] = self.numbers.get(slot, 0) + 1
-        msg = dict(kind="log", slot=slot, n=self.numbers[slot], **fields)
+        msg = dict(kind="line", slot=slot, n=self.numbers[slot], **fields)
         self.sent.append(msg)
         self.send(msg)
 

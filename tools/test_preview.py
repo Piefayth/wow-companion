@@ -32,11 +32,11 @@ def dev_load(lua, files, due=2000, holder="A", previous=None, build="stamp", res
     g.SENT = lua.table()
     g.SEQ = (g.SEQ or 0) + 1
     changes = [dict(path=p, text=t, installed=STYLE if p == "WowCompanion/Style.lua" else "") for p, t in files]
-    msg = dict(key="k", due=due, changes=changes, holder=holder, build=build, restore=restore,
+    msg = dict(changes=changes, holder=holder, build=build, restore=restore,
                previous=previous or (g.WCPreview.id if g.WCPreview else "none"), preview=str(g.SEQ))
     if not holder:
         msg["lease"] = 30
-    g.DEV_LOAD(lua.table_from(msg, recursive=True))
+    g.ASK(lua.table_from(dict(kind="ask", key="k", due=due, dev_load=msg), recursive=True))
     return [line for text in g.SENT.values() for line in str(text).split("\n")]
 
 
@@ -46,7 +46,7 @@ def main():
     luagame.gate(lua)
     block = re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", open(LINK, encoding="utf-8").read())
     assert block, "Link.lua's dev_load block (between its markers) was not found"
-    lua.execute(block.group(1) + "\nDEV_LOAD = devLoad")
+    lua.execute("local handlers={}\n" + block.group(1) + "\nASK = handlers.ask")
     g = lua.globals()
     problems = []
 
@@ -103,9 +103,9 @@ def main():
     said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true")], due=999)
     want(said == [] and not g.RAN, "past its due nothing runs: %s" % said)
 
-    bad = dict(key="k", previous=g.WCPreview.id, holder="A", preview="broken", build="stamp", due=2000,
+    bad = dict(previous=g.WCPreview.id, holder="A", preview="broken", build="stamp",
                changes=[dict(path="WowCompanion/Style.lua", text="error('apply')", installed="error('undo')")])
-    reply = g.DEV_LOAD(lua.table_from(bad, recursive=True))
+    reply = g.ASK(lua.table_from(dict(kind="ask", key="k", due=2000, dev_load=bad), recursive=True))
     want("RELOAD REQUIRED" in reply and "undo" in reply, "report an incomplete rollback")
     said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true")])
     want("RELOAD REQUIRED" in said[1] and not g.RAN, "incomplete rollback blocks further edits")
