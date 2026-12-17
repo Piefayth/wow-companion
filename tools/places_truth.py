@@ -294,7 +294,7 @@ def replay(data, last_chunk, before=None):
     lua.execute(sim_places.luagame.ENCODING)
     lua.execute("""
         local function noop() end
-        WC = { Travel = {} }
+        WC = { Travel = {}, Slice = noop } -- (no runner: no slice of Background's)
         Harvest.Chunks, Harvest.On = noop, noop
         HarvestChecklist.Game = { CVar = noop, MapInfo = mapInfo, MapSize = mapSize, MapOrigin = mapOrigin }
         Enum = { UIMapType = { Zone = 3 }, CompressionMethod = { Zlib = 1 } }

@@ -1,5 +1,4 @@
 """Compare navigation inputs. During a merge, pass --approvals FILE with the proposed commit message."""
-import argparse
 import json
 import os
 import shutil
@@ -11,6 +10,7 @@ from contextlib import redirect_stdout
 from functools import partial
 from io import StringIO
 from pathlib import Path
+from unittest import TestCase
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,30 +26,7 @@ def measure(addons):
         return dict(zip(il.SCENARIOS, runs))
 
 
-def reference(commit):
-    files = [Path(__file__), Path(il.__file__), Path(native.__file__), *native.work_inputs()]
-    return work_budget.reference("input_latency", commit, measure, files)
-
-
-def comparison(approvals=None):
-    """Bind the trailers to the merge whose first parent supplies the baseline."""
-    git = work_budget.git
-    merge_head = Path(git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
-    if merge_head.is_file():
-        base = git("rev-parse", "HEAD")
-        trailers = git("interpret-trailers", "--parse", "--no-divider", str(approvals.resolve())) if approvals else ""
-    else:
-        if approvals:
-            raise ValueError("--approvals requires a merge in progress")
-        base = work_budget.base()
-        parents, trailers = git("show", "-s", "--format=%P%x00%(trailers:only,unfold)", "HEAD").split("\0")
-        first, _, others = parents.partition(" ")
-        if not others or first != base:
-            return base, set()
-    return base, set(trailers.splitlines())
-
-
-def verdicts(sid, phase, head, before, accepted=()):
+def verdicts(sid, phase, head, before, trailers=()):
     if head["observe"] != before["observe"]:
         raise ValueError(f"{sid} {phase} observation intervals differ")
     if head["unsettled"] or before["unsettled"]:
@@ -57,34 +34,33 @@ def verdicts(sid, phase, head, before, accepted=()):
                f"(limit {head['observe']} frames)")
         return
     increases = {m: [before[m], head[m]] for m in il.METRICS if head[m] > before[m]}
-    reviewed = False
-    if head["screen"] != before["screen"]:
+    changed = head["screen"] != before["screen"]
+    if not (changed or increases):
+        return
+    request = work_budget.review(sid, phase, before["screen"], head["screen"], increases, trailers)
+    if changed and request:
         def describe(row):
             return f"screen={row['screen']} " + " ".join(f"{m}={row[m]}" for m in il.METRICS)
 
-        record = [sid, phase, before["screen"], head["screen"], increases]
-        trailer = "Input-Latency-Approve: " + json.dumps(record)
-        reviewed = trailer in accepted
-        if reviewed:
-            print(f"accepted behaviour change: {sid} {phase} {before['screen']} -> {head['screen']}")
-        else:
-            yield (f"behaviour change: {sid} {phase} requires a branch test and orchestrator review\n"
-                   f"  base {describe(before)}\n  head {describe(head)}\n"
-                   f"{trailer}")
+        yield (f"behaviour change: {sid} {phase} requires a branch test and orchestrator review\n"
+               f"  base {describe(before)}\n  head {describe(head)}")
     for metric, (old, new) in increases.items():
         line = f"slower: {sid} {phase} {metric} {old} -> {new}"
-        if reviewed:
-            print(line)
-        else:
+        if request:
             yield line
+        else:
+            print(line)
+    if request:
+        yield request
 
 
-def test_every_input(addon, commit, accepted):
+def test_every_input(addon, commit, trailers):
     print("comparing inputs to", commit, flush=True)
-    before = reference(commit)
+    files = [Path(__file__), Path(il.__file__), Path(native.__file__), *native.work_inputs()]
+    _, before = work_budget.reference("input_latency", commit, measure, files)
     head = measure(addon)
     failed = [v for sid in il.SCENARIOS for phase in ("cold", "warm")
-              for v in verdicts(sid, phase, head[sid][phase], before[sid][phase], accepted)]
+              for v in verdicts(sid, phase, head[sid][phase], before[sid][phase], trailers)]
     assert not failed, "\n".join(failed)
 
 
@@ -152,7 +128,11 @@ def test_fixed_intervals():
         return il.summarise(dict(phases=phases, settle=settle, observe=len(work), screen=1))
 
     def compare(head, before):
-        return list(verdicts("case", "cold", head, before))
+        lines = list(verdicts("case", "cold", head, before))
+        if lines and not (head["unsettled"] or before["unsettled"]):
+            request = lines.pop()
+            assert request.startswith("Input-Latency-Approve: ") and request.endswith(" reason=")
+        return lines
 
     spread = trace([110, 110, 10, 10, 10])
     spike = trace([190, 30, 10, 10, 10])
@@ -195,7 +175,7 @@ def test_fixed_intervals():
         assert message.startswith("unsettled: case cold")
 
 
-def merge_approvals(trailer):
+def merge_approvals(*screens):
     """Exercise the same message before commit and in a shallow release checkout."""
     work_budget.CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp:
@@ -216,22 +196,49 @@ def merge_approvals(trailer):
         parent = git("rev-parse", "HEAD")
         git("switch", "-qc", "candidate")
         source.write_bytes(b"head")
+        git("add", "addon")
+        base_tree = git("rev-parse", "HEAD:addon")
+        head_tree = git("write-tree", "--prefix=addon/")
+        record = json.dumps(["shallow", None, base_tree, head_tree, {"work": [1, 2]}])
+        request = f"Input-Latency-Approve: {record} reason="
+        trailers = (*screens, request + "load the new fixture")
+        block = "\n".join(trailers)
         message = Path(tmp, "message")
-        message.write_text(f"Merge candidate\n\n{trailer}\n", encoding="utf-8")
-        git("commit", "-qa", "-F", message)
+        message.write_text(f"Merge candidate\n\n{block}\n", encoding="utf-8")
+        git("commit", "-q", "-F", message)
         candidate = git("rev-parse", "HEAD")
-        with (patch.object(work_budget, "ROOT", origin),
+        measured = []
+
+        def measure(addon):
+            data = (addon / source.name).read_bytes()
+            measured.append(data)
+            return {"work": 2 if data == b"head" else 1}
+
+        def run(*args):
+            with patch.object(sys, "argv", ["probe", *args]), redirect_stdout(StringIO()) as log:
+                result = work_budget.compare_to_base("shallow", measure, inputs=tuple)
+            assert result == {"work": 2}
+            assert trailers[-1] in log.getvalue()
+            assert "shallow.work: 1 -> 2" in log.getvalue()
+
+        with (patch.object(work_budget, "ROOT", origin), patch.object(work_budget, "CACHE", origin / "target"),
               patch.dict(os.environ, WC_WORK_BASE_COMMIT="HEAD^1")):
-            assert comparison() == (parent, set())
+            assert work_budget.comparison() == (parent, ())
             git("switch", "-q", "main")
             git("merge", "-q", "--no-ff", "--no-commit", "candidate")
-            assert comparison() == (parent, set())
-            assert comparison(message) == (parent, {trailer})
-            git("commit", "-qm", "Merge candidate", "-m", trailer, "-m", "Quoted in the body only.")
-            assert comparison() == (parent, set())
+            assert work_budget.comparison() == (parent, ())
+            with TestCase().assertRaises(AssertionError) as failed:
+                run()
+            assert str(failed.exception).splitlines()[-1] == request
+            assert work_budget.comparison(message) == (parent, trailers)
+            run("--approvals", str(message))
+            git("commit", "-qm", "Merge candidate", "-m", block, "-m", "Quoted in the body only.")
+            assert work_budget.comparison() == (parent, ())
+            with TestCase().assertRaises(ValueError):
+                run("--approvals", str(message))
             git("commit", "-q", "--amend", "-F", message)
             os.environ["WC_WORK_BASE_COMMIT"] = "HEAD^2"
-            assert comparison() == (candidate, set())
+            assert work_budget.comparison() == (candidate, ())
 
         git("tag", "vtest")
         git("-c", "advice.detachedHead=false", "clone", "-q", "--no-local", "--depth=2",
@@ -241,40 +248,57 @@ def merge_approvals(trailer):
               patch.dict(os.environ, WC_WORK_BASE_COMMIT="HEAD^1")):
             assert work_budget.git("rev-parse", "--is-shallow-repository") == "true"
             assert not work_budget.git("branch", "--show-current")
-            assert comparison() == (parent, {trailer})
+            assert work_budget.comparison() == (parent, trailers)
             del os.environ["WC_WORK_BASE_COMMIT"]
-            commit, accepted = comparison()
+            commit, accepted = work_budget.comparison()
             assert commit == parent
-            measured = []
-
-            def measure(addon):
-                measured.append((addon / source.name).read_bytes())
-                return {"work": 1}
-
-            work_budget.compare_to_base("shallow", measure, inputs=tuple)
+            measured.clear()
+            run()
             assert measured == [b"head", b"base"]
+            with TestCase().assertRaises(AssertionError):
+                work_budget.assert_no_regression("shallow", {"work": 2}, {"work": 1}, base_tree, head_tree, (request,))
+            for name, metric, old, new, left, right in (
+                ("other", "work", 1, 2, base_tree, head_tree),
+                ("shallow", "other", 1, 2, base_tree, head_tree),
+                ("shallow", "work", 0, 2, base_tree, head_tree),
+                ("shallow", "work", 1, 3, base_tree, head_tree),
+                ("shallow", "work", 1, 2, head_tree, head_tree),
+                ("shallow", "work", 1, 2, base_tree, base_tree),
+            ):
+                with TestCase().assertRaises(AssertionError):
+                    work_budget.assert_no_regression(name, {metric: new}, {metric: old}, left, right, accepted)
             return accepted
 
 
 def test_screen_review():
     base = dict.fromkeys(il.METRICS, 0)
     base.update(screen="old", observe=il.OBSERVE, unsettled=False)
-    head = dict(base, screen="new", press=1, api=1)
-    report, *costs = verdicts("case", "cold", head, base)
-    assert costs == ["slower: case cold press 0 -> 1", "slower: case cold api 0 -> 1"]
-    trailer = report.splitlines()[-1]
-    assert trailer == 'Input-Latency-Approve: ["case", "cold", "old", "new", {"press": [0, 1], "api": [0, 1]}]'
-    accepted = merge_approvals(trailer)
-    with redirect_stdout(StringIO()) as log:
-        assert not list(verdicts("case", "cold", head, base, accepted))
-    assert log.getvalue().splitlines()[1:] == costs
+    matching = dict(base, press=1, api=1)
+    changed = dict(matching, screen="new")
+    costs = ["slower: case cold press 0 -> 1", "slower: case cold api 0 -> 1"]
+    approvals = []
+    for head in (matching, changed):
+        *lines, request = verdicts("case", "cold", head, base)
+        if head is changed:
+            assert lines.pop(0).startswith("behaviour change: case cold")
+        assert lines == costs
+        assert request == (f'Input-Latency-Approve: ["case", "cold", "old", "{head["screen"]}", '
+                           '{"press": [0, 1], "api": [0, 1]}] reason=')
+        for invalid in (request.removesuffix(" reason="), request, request + "   "):
+            assert list(verdicts("case", "cold", head, base, (invalid,)))[-1] == request
+        approvals.append(request + "show the selected item")
+    accepted = merge_approvals(*approvals)
+    for head in (matching, changed):
+        with redirect_stdout(StringIO()) as log:
+            assert not list(verdicts("case", "cold", head, base, accepted))
+        assert log.getvalue().splitlines()[1:] == costs
+        assert list(verdicts("case", "cold", dict(head, press=2), base, accepted))
     for sid, phase, old, new in (
-        ("other", "cold", base, head), ("case", "warm", base, head),
-        ("case", "cold", dict(base, screen="other"), head),
-        ("case", "cold", base, dict(head, screen="other")),
-        ("case", "cold", base, dict(head, press=2)),
-        ("case", "cold", base, dict(head, after=1)),
-        ("case", "cold", base, dict(head, api=0)),
+        ("other", "cold", base, changed), ("case", "warm", base, changed),
+        ("case", "cold", dict(base, screen="other"), changed),
+        ("case", "cold", base, dict(changed, screen="other")),
+        ("case", "cold", base, dict(changed, after=1)),
+        ("case", "cold", base, dict(changed, api=0)),
     ):
         assert list(verdicts(sid, phase, new, old, accepted)) == list(verdicts(sid, phase, new, old))
 
@@ -314,6 +338,62 @@ def test_a_planted_slowdown_fails_the_gate(addon):
         sim.close()
     clean = il.scenario(sid, addon)["cold"]
     assert any("cold press" in v for v in verdicts(sid, "cold", slowed, clean))
+
+
+def test_extra_archive_build_check(addon):
+    from unittest.mock import patch
+    import game
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        archive = root / "Harvest_Archive"
+        archive.mkdir()
+        (archive / "Harvest_Archive.toc").write_text(
+            "## Interface: 16001\n## Group: WowCompanion\nArchive.lua\n",
+            encoding="utf-8",
+        )
+        (archive / "Archive.lua").write_text(
+            'HarvestArchiveDB = { format = 20, build = "71427" }\n',
+            encoding="utf-8",
+        )
+        sim = il.Sim(addon, extra=(archive,), build="1.60.1.71427")
+        try:
+            got = sim.s.script("local v, b = GetBuildInfo() return { v, b, HarvestArchiveDB.build }")
+            assert got == ["1.60.1", "71427", "71427"], got
+            assert not (native.ROOT / "addon" / "Harvest_Archive").exists()
+        finally:
+            sim.close()
+
+        try:
+            il.Sim(addon, extra=(archive,), build="1.60.1.99999")
+            raise AssertionError("expected build mismatch failure")
+        except ValueError as e:
+            msg = str(e)
+            assert "71427" in msg and "99999" in msg, msg
+
+        (archive / "Archive.lua").write_text(
+            'HarvestArchiveDB = { format = 19, build = "71427" }\n',
+            encoding="utf-8",
+        )
+        try:
+            il.Sim(addon, extra=(archive,), build="1.60.1.71427")
+            raise AssertionError("expected format mismatch failure")
+        except ValueError as e:
+            msg = str(e)
+            assert "19" in msg and "20" in msg, msg
+
+        empty_addons = root / "EmptyAddOns"
+        empty_addons.mkdir()
+        with patch.object(game, "addons", return_value=str(empty_addons)):
+            try:
+                il.installed_archive()
+                raise AssertionError("expected missing archive exit")
+            except SystemExit as e:
+                assert "Harvest_Archive" in str(e), e
+
+        with patch.object(game, "addons", return_value=str(root)), \
+             patch.object(game, "db2_build", return_value="1.60.1.71427"):
+            assert il.installed_archive() == (archive, "1.60.1.71427")
 
 
 # Matched hooks from the gate review. Install after setup so OnUpdate 1 belongs
@@ -437,17 +517,17 @@ def test_planted_regressions(addon):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--approvals", type=Path, help="merge message to use with git commit -F")
-    commit, accepted = comparison(parser.parse_args().approvals)
+    parser = work_budget.approval_parser(description=__doc__)
+    commit, trailers = work_budget.comparison(parser.parse_args().approvals)
     test_setup_only_settles_at_boundaries()
     test_full_bag_sell_and_broad_home_search()
     test_fixed_intervals()
     test_screen_review()
     addon = work_budget.extract(work_budget.working_tree())
+    test_extra_archive_build_check(addon)
     test_phase_clocks_and_random_stream(addon)
     test_checkout_paths(addon)
     test_input_owns_the_first_update(addon)
     test_a_planted_slowdown_fails_the_gate(addon)
     test_planted_regressions(addon)
-    test_every_input(addon, commit, accepted)
+    test_every_input(addon, commit, trailers)

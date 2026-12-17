@@ -98,7 +98,7 @@ def reload_regressions():
             for peak in ("peak_frame", "peak_event", "peak_handler"):
                 assert head[peak] == clean[peak], peak
             try:
-                work_budget.assert_no_regression("reload", head, clean)
+                work_budget.assert_no_regression("reload", head, clean, "clean", "planted")
             except AssertionError as error:
                 assert all(key in str(error) for key in required), error
             else:

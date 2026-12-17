@@ -67,8 +67,13 @@ end
 
 -- A player's successful cast witnesses the spell, never the viewer's spellbook.
 function S.PlayerCast(id)
+	return S.PlayerCasts()[id]
+end
+-- every spell a player was seen casting, { [spell] = truthy }: the pack's own table, so its identity
+-- changes with the pack
+function S.PlayerCasts()
 	local _, mine = packs()
-	return mine and mine.playerCasts and mine.playerCasts[id]
+	return mine and mine.playerCasts or empty
 end
 
 function S.Name(id)

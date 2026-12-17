@@ -117,24 +117,24 @@ def main():
     w, _ = window.setup(71309, plant=True, claims=True)
     w.execute("""local c,p=HarvestChecklist,CompendiumProfessions;local b=c.BookStore.book
         local s=987654;p.Recipes[s]={"Test",{},{}}
-        local spellKnown=c.Game.SpellKnown
-        c.Game.SpellKnown=function(id) return id==s end
         local model=c.BookRecipeModel
-        local row=model.recipeRow(s)
+        -- a recipe this character learned (Harvest's learned line): known and witnessed by the same
+        -- record, so its page never says nobody was seen with it
+        local l=987655;p.Recipes[l]={"Learned",{},{}}
+        c.Book.Add(b,{kind="learned",spell=l},999,c.BookFormat.me())
+        local row=model.recipeRow(l)
         assert(row.mark and row.right=="you know this")
-        assert(model.recipeAnswer(s).witness=="Known by a player")
-        assert(model.learnItSection(s).rows[1].key=="learn:you")
-        assert(c.BookItemModel.recipePeek(s).facts[2].text=="You know this")
-        assert(model.recipeHowSections(s)[1].rows[1].note=="One of your characters knows it.")
-        c.Game.SpellKnown=spellKnown
+        assert(model.recipeAnswer(l).known=="you" and model.recipeAnswer(l).witness=="Known by a player")
+        assert(model.learnItSection(l).rows[1].key=="learn:you")
+        assert(c.BookItemModel.recipePeek(l).facts[2].text=="You know this" and not c.BookItemModel.recipePeek(l).presence)
+        assert(not model.recipeHead(l).rows[2])
+        assert(model.recipeHowSections(l)[1].rows[1].note=="One of your characters knows it.")
         p.RecipePatterns[s]={1};p.RecipeNotices[s]={"test date"}
         assert(not c.BookRecipeModel.recipeAnswer(s).witness and not next(c.BookRecipeModel.recipeAnswer(s).listedBy))
         c.Book.Add(b,{kind="trainer",npc=22,map=7,rows={{spell=s}}},1000,"test")
         assert(c.BookRecipeModel.recipeAnswer(s).witness=="Trainer offered" and c.BookRecipeModel.recipeAnswer(s).listedBy[22])
         c.Book.Add(b,{kind="recipes",rows={{spell=s}}},1001,"test")
         assert(c.BookRecipeModel.recipeAnswer(s).witness=="Known by a player")
-        c.Game.Recipe=function()return nil end;assert(not c.BookRecipeModel.recipe(s))
-        c.Game.Recipe=function()return {name="now loaded"} end;assert(c.BookRecipeModel.recipe(s).name=="now loaded")
     """)
     # An item page's Get it (player/research/presence-user-first-2026-12-08.md): loading says it is
     # checking, never "No known way"; an item nobody was seen with says so, in the design's words.
@@ -142,7 +142,6 @@ def main():
         local function rows(id) local s=c.BookItemModel.getItSection(id,c.BookItemModel.itemWaySections(id));assert(s.label=="Get it");return s.rows end
         local function notes(id) local t={} for _,r in ipairs(rows(id)) do if r.note then t[#t+1]=r.note end end return table.concat(t,"|") end
         local function keys(id) local t={} for _,r in ipairs(rows(id)) do t[#t+1]=r.key end return table.concat(t,",") end
-        c.Game.Recipe=function() return nil end;c.BookRecipeModel.recipes[987654]=nil -- the stub above's schematic has no reagents
         BOOKPAGE:Show()
         for _=1,400 do
             if c.Ready() then break end

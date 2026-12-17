@@ -4,7 +4,9 @@
 
 Guides are [npc, map, x%, y%, role, name] from nav find; walk from a fixed
 city entrance, no flights. --cities checks reachable floors (not paths or
-live solver pins) from a fixed point in each Horde capital. By default check each outdoor
+live solver pins) from a fixed point in each Horde capital; a report over several decks is
+planned to every deck (T.Plan), steered along their shared stretch or parting at the start.
+By default check each outdoor
 taxi NPC with a matched client node from that node (endpoint test only).
 """
 import csv
@@ -135,10 +137,12 @@ function cities()
                     end
                     if status==T.UNKNOWN_FLOOR then
                         -- A planning control for every unresolved NPC: the
-                        -- full itinerary must reject the same first report.
+                        -- full itinerary plans every deck of the same report.
                         local p=goal(id,map,ps[1].x/10,ps[1].y/10,kind)
                         local result=run(start,p)
-                        assert(result==status,table.concat({map,id,status,tostring(result)},":"))
+                        if result:match("split$") then status="shared "..result
+                        elseif result:sub(1,#T.UNKNOWN_FLOOR+2)==T.UNKNOWN_FLOOR..": " then status="parted: "..result
+                        else error(table.concat({map,id,status,tostring(result)},":")) end
                     end
                     rows[#rows+1]={id,map,q.name,kind,status}
                 end
@@ -158,7 +162,10 @@ def main():
         for ui in (1456, 1454, 1458):
             city = [r for r in rows if r[1] == ui]
             bad = [r for r in city if r[4] != "reachable"]
-            print(ui, len(city), "services;", len(bad), "without a resolved endpoint")
+            shared = sum(r[4].startswith("shared") for r in city)
+            parted = sum(r[4].startswith("parted") for r in city)
+            print(ui, len(city), "services;", len(bad), "without a resolved endpoint;", shared,
+                  "steered along the decks' shared stretch;", parted, "parting at the start")
             for r in bad:
                 print(*r)
     elif "--guides" in sys.argv:

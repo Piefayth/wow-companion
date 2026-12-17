@@ -4,7 +4,7 @@
 WC.SLICE = 3
 local FRAME_MS, MIN_SLICE = 1000 / 60, 0.5 -- 60 Hz target and minimum job turn
 -- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
--- goes on. WC.Slice reports the frame start, budget and current turn.
+-- goes on. WC.Slice reports the slice running: its start, budget and current turn.
 local K = WC.Kept("Background")
 -- queued: job -> its queue; moves: the jobs to move, in the order asked, each job -> the queue it goes to
 -- (a list: a table keyed by functions walks in their addresses' order, another each session)
@@ -347,9 +347,10 @@ function WC.First(fn)
 	first[#first + 1] = fn
 	showRunner(runner)
 end
--- this frame's slice: when it began (debugprofilestop), its ms and when the job running now was given its turn,
--- for a job's own account of what it got
-function WC.Slice() return K.lastStart, K.slice, K.turnAt end
+-- the slice running now: when it began (debugprofilestop, its identity: one deadline for every job it serves), its ms
+-- and when the job running now was given its turn, for a job's own account of what it got; nothing outside the
+-- runner's frame
+function WC.Slice() if K.stats.active then return K.lastStart, K.slice, K.turnAt end end
 -- Ordinary WC callbacks change queues only between frames. Combat is opt-in.
 function WC.Background(job, frameCounts, direction, combat)
 	local q = direction and urgent or jobs

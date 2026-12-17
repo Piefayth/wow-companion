@@ -57,18 +57,21 @@ function Recipe.recipeAnswer(spell)
 		patterns=p.RecipePatterns and p.RecipePatterns[spell], official=notices and notices[spell],
 		noticeSource=notices and notices[spell] and p.RecipeNoticeSource }
 end
-function Recipe.recipeRows(ids, right)
-	local rows = {}
-	for _, spell in ipairs(ids or {}) do
-		if FX.recipeWitness(spell) then rows[#rows + 1] = Recipe.recipeRow(spell, right) end
+-- the witnessed recipes taking item id (the pack's RecipesUsing), each with how many of it one craft
+-- takes (its reagents' counts of it summed: an item used up by its use is one of them), then the
+-- first way to learn it
+function Recipe.usedInRows(id)
+	local p, rows = prof(), {}
+	for _, spell in ipairs(p.RecipesUsing and p.RecipesUsing[id] or {}) do
+		if FX.witnessOf(spell) then
+			local takes, n = p.Recipes[spell][3], 0
+			for i = 1, #takes, 2 do
+				if takes[i] == id then n = n + takes[i + 1] end
+			end
+			rows[#rows + 1] = Recipe.recipeRow(spell, join("   ", ("x%g"):format(n), Recipe.learnShort(spell)))
+		end
 	end
 	return rows
-end
--- The game can answer a schematic after its profession data finishes loading.
-Recipe.recipes = {}
-function Recipe.recipe(spell)
-	if not Recipe.recipes[spell] then Recipe.recipes[spell] = R.Recipe(spell) end
-	return Recipe.recipes[spell]
 end
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 -- "2026-12-04" as "4 Dec"; nil for other words
@@ -115,12 +118,18 @@ local function npcName(npc)
 	local c = C.Claims.Npc(npc)
 	return (e and nameOf(e)) or (C.NpcNamed(npc) and C.NpcName(npc)) or (c and c.name) or nil
 end
--- the recipes that make item id, each as Get it says it: { spell, line (its profession's words),
--- known ("you" / "another": a character of the player's knows it), teachers (trainers' NPC IDs),
--- pattern (an item teaching it), witness (someone was seen with it) }
+-- the recipes that make item id, each as Get it says it: { spell, line (its profession's words; the
+-- recipe's own name for one of no single profession: an item's use, the Salt Shaker's, or a recipe of
+-- two lines), known ("you" / "another": a character of the player's knows it), teachers (trainers'
+-- NPC IDs), pattern (an item teaching it), witness (someone was seen with it) }
+local function makerWords(spell)
+	local p = prof()
+	local line = p.ProfessionSpells and p.ProfessionSpells[spell]
+	return line and (R.SkillLineName(line) or "a profession") or p.Recipes[spell][1]
+end
 function Recipe.makeWays(id)
 	local out, p = {}, prof()
-	local making, spells = p.RecipesMaking, p.ProfessionSpells
+	local making = p.RecipesMaking
 	for _, spell in ipairs(making and making[id] or {}) do
 		local a = Recipe.recipeAnswer(spell)
 		local teachers = {}
@@ -128,7 +137,7 @@ function Recipe.makeWays(id)
 		table.sort(teachers)
 		local pattern
 		for _, item in pairs(a.patterns or {}) do pattern = pattern or item end
-		out[#out + 1] = { spell = spell, line = (spells and R.SkillLineName(spells[spell])) or "a profession",
+		out[#out + 1] = { spell = spell, line = makerWords(spell),
 			known = a.known, teachers = teachers, pattern = pattern, witness = a.witness, cast = a.cast, made = a.made }
 	end
 	return out
@@ -499,8 +508,7 @@ function Recipe.makesSection(spell)
 	else
 		-- another way to have one; this very recipe's profession is not news on its page
 		right = (Recipe.itemWayShort(id))
-		local spells = p.ProfessionSpells
-		if spells and right == R.SkillLineName(spells[spell]) then right = "" end
+		if right == makerWords(spell) then right = "" end
 	end
 	if (count or 1) > 1 then right = join("   ", ("x%g"):format(count), right) end
 	return { part = "makes", label = "Makes", right = "", rows = { itemRow(id, right) } }
@@ -518,7 +526,7 @@ function Recipe.recipeHead(spell)
 	local _, group = Recipe.recipeGroupOf(spell)
 	local r = prof().Recipes and prof().Recipes[spell]
 	local rows = { { key = "head:recipe", kind = "fact", name = r and r[1] or ("Recipe " .. spell), right = "", icon = Recipe.recipeIcon(spell), link = { spell = spell } } }
-	if C.Ready() and not FX.recipeWitness(spell) then rows[2] = { key = "head:nobody", note = Recipe.NOBODY } end
+	if C.Ready() and not FX.witnessOf(spell) then rows[2] = { key = "head:nobody", note = Recipe.NOBODY } end
 	return { label = group[1], right = "skill " .. Recipe.skillWords(spell), head = true, rows = rows }
 end
 function Recipe.recipeSections(spell)
@@ -543,7 +551,7 @@ function Recipe.teachesSection(id)
 	local p = prof()
 	local recipes, profSpells = p.Recipes, p.ProfessionSpells
 	for _, spell in ipairs(spells) do
-		if recipes and recipes[spell] and FX.recipeWitness(spell) then rows[#rows + 1] = Recipe.recipeRow(spell, profSpells and R.SkillLineName(profSpells[spell]) or "") end
+		if recipes and recipes[spell] and FX.witnessOf(spell) then rows[#rows + 1] = Recipe.recipeRow(spell, profSpells and R.SkillLineName(profSpells[spell]) or "") end
 	end
 	for _, spell in ipairs(spells) do
 		local said = Recipe.noticeWords(spell)

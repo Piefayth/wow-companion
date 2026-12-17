@@ -3,12 +3,14 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
 
     python -I tools/guard.py tools/input_latency.py [ID...]          today's numbers, cold and warm
     python -I tools/guard.py tools/input_latency.py --profile ID     the functions an input runs
+    python -I tools/guard.py tools/input_latency.py --alloc ID       every allocation of the press and the
+                                                                       observed frames, by its Lua stack
     python -I tools/guard.py tools/input_latency.py --saves [ID...]  on a copy of this PC's saves
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
 
 tools/test_input_latency.py runs these scenarios against Git trees of the working and
-base addons with the same simulator, fixtures and probe. Report every cost
-increase. A different settled screen requires a branch test and orchestrator approval at merge.
+base addons with the same simulator, fixtures and probe. Every increase requires a recorded
+reason at merge. A different settled screen also requires a branch test and orchestrator review.
 
 Each scenario boots a fresh native process. Open the screen with Navigate, let WoWSim settle
 after navigation, explicit WAIT boundaries and setup, then press a WCWin* binding button, type,
@@ -210,13 +212,50 @@ end
 class Sim:
     """One fresh simulator for one scenario: the probe in before anything boots."""
 
-    def __init__(self, addons, saves=(), counting=True):
-        self.s = Session(addons)
-        self.s.call("probe", per_ms=INSTR_PER_MS if counting else False)
-        self.rich = not saves
-        self.s.call("boot", rich=self.rich, saves=[str(p) for p in saves])
-        self.s.script(HELPERS, name="@input_latency_helpers")
+    def __init__(self, addons, saves=(), counting=True, extra=(), build=None):
+        self.s = Session(addons, extra=extra)
+        try:
+            self.s.call("probe", per_ms=INSTR_PER_MS if counting else False)
+            self.rich = not saves
+            boot = {"rich": self.rich, "saves": [str(p) for p in saves]}
+            if build is not None:
+                boot["build"] = build
+            self.s.call("boot", **boot)
+            if extra:
+                self._verify_archive()
+            self.s.script(HELPERS, name="@input_latency_helpers")
+        except Exception:
+            self.s.close()
+            raise
         self.height = 800
+
+    def _verify_archive(self):
+        info = self.s.script("""
+            if not C_AddOns.DoesAddOnExist("Harvest_Archive") then return nil end
+            local db = _G.HarvestArchiveDB
+            return {
+                loaded = C_AddOns.IsAddOnLoaded("Harvest_Archive"),
+                present = type(db) == "table",
+                build = type(db) == "table" and db.build or nil,
+                format = type(db) == "table" and db.format or nil,
+                expected_build = select(2, GetBuildInfo()),
+                expected_format = HarvestChecklist and HarvestChecklist.Checkpoint and HarvestChecklist.Checkpoint.FORMAT or nil,
+            }
+        """)
+        if info is None:
+            return
+        if not info["loaded"] or not info["present"]:
+            raise ValueError("installed Harvest_Archive did not load HarvestArchiveDB; rebuild with tools/harvest_archive.py")
+        if info["build"] != info["expected_build"]:
+            raise ValueError(
+                "installed Harvest_Archive build %r does not match client build %r; rebuild with tools/harvest_archive.py"
+                % (info["build"], info["expected_build"])
+            )
+        if info["expected_format"] is not None and info["format"] != info["expected_format"]:
+            raise ValueError(
+                "installed Harvest_Archive format %r does not match expected format %r; rebuild with tools/harvest_archive.py"
+                % (info["format"], info["expected_format"])
+            )
 
     def close(self):
         self.s.close()
@@ -256,9 +295,9 @@ class Sim:
         # what the boot or the setup said is not the input's
         self.s.script("Diagnostics(true)")
 
-    def measure(self, ops, profile=False, observe=OBSERVE):
+    def measure(self, ops, profile=False, observe=OBSERVE, alloc=False):
         """Frames run by the input itself count toward the fixed observation interval."""
-        self.s.script("_INPUT_LATENCY.Press(...)", args=dict(observe=observe, profile=profile))
+        self.s.script("_INPUT_LATENCY.Press(...)", args=dict(observe=observe, profile=profile, alloc=alloc))
         for op in ops:
             self.run(op)
         remaining = self.s.script("return _INPUT_LATENCY.Remaining()")
@@ -269,18 +308,21 @@ class Sim:
             raise RuntimeError("the input raised: %s" % json.dumps(problems)[:2000])
         return out
 
-    def replay(self, mode, screen, setup, ops, fixture="", observe=OBSERVE, check="", *, profile):
+    def replay(self, mode, screen, setup, ops, fixture="", observe=OBSERVE, check="", *, profile, alloc=False):
         if self.rich and fixture:
             self.s.script(fixture)
         result = {}
         for phase in ("cold", "warm"):
             self.open(mode, screen, setup)
-            out = self.measure(ops, profile=profile and phase == "warm", observe=observe)
+            out = self.measure(ops, profile=profile and phase == "warm", observe=observe, alloc=alloc)
             if self.rich and check:
                 self.s.script(check)
             result[phase] = summarise(out)
             if "profile" in out:
                 result["profile"] = out["profile"]
+        if alloc:
+            # read once, after both runs: reading creates Lua objects the warm run must not see
+            result["alloc"] = self.s.script("return debug.allocreport()")
         return result
 
 
@@ -316,13 +358,29 @@ def summarise(out):
     }
 
 
-def scenario(sid, addons, saves=(), counting=True, profile=False):
-    """Cold then warm for one scenario, each a summary; with profile, the warm input's functions."""
-    sim = Sim(addons, saves, counting)
+def scenario(sid, addons, saves=(), counting=True, profile=False, extra=(), build=None, alloc=False):
+    """Cold then warm for one scenario, each a summary; with profile, the warm input's functions;
+    with alloc, every allocation site of both runs."""
+    sim = Sim(addons, saves, counting, extra=extra, build=build)
     try:
-        return sim.replay(*SCENARIOS[sid], profile=profile)
+        return sim.replay(*SCENARIOS[sid], profile=profile, alloc=alloc)
     finally:
         sim.close()
+
+
+def installed_archive():
+    """This PC's installed Harvest_Archive addon folder and active Forever client version (read only)."""
+    import game
+    addons_dir = game.addons()
+    if not addons_dir:
+        game.need()
+    archive = Path(addons_dir) / "Harvest_Archive"
+    if not (archive / "Harvest_Archive.toc").is_file():
+        sys.exit(f"installed Harvest_Archive not found at {archive}; rebuild with tools/harvest_archive.py")
+    build = game.db2_build()
+    if not build:
+        sys.exit("no active Forever client in the configured installation")
+    return archive, build
 
 
 def copy_saves(addons):
@@ -358,32 +416,46 @@ def show_profile(sid, prof, top=30):
     print("  calls into the API:", ", ".join("%s %d" % kv for kv in sorted(prof["api"].items(), key=lambda kv: -kv[1])[:20]))
 
 
+def show_alloc(sid, sites, r):
+    """Every allocation site of the press and the observed frames, by run, net bytes first; with the
+    measured totals, which the sites of each sum to."""
+    for run, phase in ((1, "cold"), (2, "warm")):
+        for label, metric in (("press", "press_alloc"), ("observe", "alloc")):
+            mine = [s for s in sites if s["run"] == run and s["label"] == label and s["bytes"]]
+            print("\n%s, %s %s: traced %d bytes, measured %d" % (sid, phase, label, sum(s["bytes"] for s in mine), r[phase][metric]))
+            for s in mine:
+                print("  %9d %6d  %s" % (s["bytes"], s["calls"], s["stack"]))
+
+
 def main(argv, addons):
     parser = argparse.ArgumentParser()
     parser.add_argument("--saves", action="store_true")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--time", action="store_true")
     group.add_argument("--profile", action="store_true")
+    group.add_argument("--alloc", action="store_true")
     parser.add_argument("ids", nargs="*")
     args = parser.parse_args(argv)
     ids = args.ids or SCENARIOS
     unknown = set(ids) - SCENARIOS.keys()
     if unknown:
         parser.error("unknown scenario %s; known: %s" % (sorted(unknown), " ".join(SCENARIOS)))
-    saves = ()
+    saves, extra, build = (), (), None
     if args.saves:
+        archive, build = installed_archive()
+        extra = (archive,)
         folder, saves = copy_saves(addons)
     try:
         if args.time:
             for sid in ids:
-                ms = [scenario(sid, addons, saves, counting=False)["warm"]["ms"] for _ in range(5)]
+                ms = [scenario(sid, addons, saves, counting=False, extra=extra, build=build)["warm"]["ms"] for _ in range(5)]
                 print("%-32s warm press %.2f ms median of 5 (%.2f..%.2f)" % (sid, statistics.median(ms), min(ms), max(ms)))
             return
         print(HEAD)
         failed = []
         for sid in ids:
             try:
-                r = scenario(sid, addons, saves, profile=args.profile)
+                r = scenario(sid, addons, saves, profile=args.profile, extra=extra, build=build, alloc=args.alloc)
             except RuntimeError as e:
                 failed.append(sid)
                 print("%-32s failed: %s" % (sid, str(e).splitlines()[0][:300]), flush=True)
@@ -391,8 +463,12 @@ def main(argv, addons):
             rows(sid, r)
             if args.profile:
                 show_profile(sid, r["profile"])
+            if args.alloc:
+                show_alloc(sid, r["alloc"], r)
         if failed:
             sys.exit("%d inputs failed: %s" % (len(failed), " ".join(failed)))
+    except ValueError as e:
+        sys.exit(str(e))
     finally:
         if saves:
             shutil.rmtree(folder, ignore_errors=True)

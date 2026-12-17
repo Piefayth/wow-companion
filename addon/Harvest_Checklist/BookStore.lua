@@ -160,9 +160,10 @@ end
 function Store.services(kind)
 	return FX.forService(kind) or {}, Store.mapsReady()
 end
+-- The thing's reported positions (Places.lua's T.Visits): its visits whoever asks to guide to it
 function Store.visits(e,map)
-	if not (e and e.npc) then return end
-	local claim = e.claims or C.Claims.Npc(e.npc)
+	if not e then return end
+	local claim = e.claims or (e.npc and C.Claims.Npc or C.Claims.Object)(e.npc or e.object)
 	if not (claim and claim.points and claim.points[map]) then return end
 	local inst,top,left = R.MapOrigin(map)
 	return T.Visits(claim,map,inst,top,left,C.Map(map))
@@ -1219,7 +1220,7 @@ function Store.onRecord(rec, time, character)
 		FX.mark(e)
 		Store.wake()
 	end
-	local spells = rec.kind=="trainer" or rec.kind=="recipes" or rec.kind=="craft"
+	local spells = rec.kind=="trainer" or rec.kind=="recipes" or rec.kind=="craft" or rec.kind=="learned"
 	if spells then FX.syncSpells() end
 	if spells or changed and next(changed) then
 		if changed then FX.indexItems(changed) end

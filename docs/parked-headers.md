@@ -164,11 +164,11 @@ corresponding notes. Delete this file when it is empty.
     `tools/sim_places.py` compares the solver's results with known positions on a simulated city walk.
     `tools/test_sim_places.py` checks coverage for stationary creatures and reports it for moving ones.
     **Every read of another addon is `Sources.lua`'s** (the walking maps, through WowCompanion_Travel's reader, and `S.EGLink`, `S.DropTables`, below; the test holds every other file to it). **The Compendium is the companion's source of places** (`Provide.lua`, the player, 2026-12-05): the `itemSource` capability (`npc`, `object`: its places; `sources`: every shop a read of ours or theirs holds an item, every creature whose corpses held it; `npcName`) and nav's `nearest` (its needs, the player's continent first) and `find`, so Errands, Loot's names and the agents read what Harvest and other players recorded, a creature's place asked of the solver in the background (`C.BookWarm`).
-    **The walking maps are ours** (`docs/proposals/navmesh.md`). `tools/nav/casc.py` reads the game client's
-    files. Polestar's maps are never an input. `tools/nav/geometry.py` extracts terrain and collision data.
-    `tools/nav/bake.py` feeds each ADT to Recast (`tools/nav/rcbake.cpp`) and caches the mesh in `target/nav/`.
-    `tools/nav/mesh.py` joins the tiles and `tools/nav/pack.py` writes the data addons.
-    `tools/test_walkmaps.py` checks the mesh and its Lua reader. Each continent is
+    **The walking maps are ours** (`docs/proposals/navmesh.md`). `crates/wc-nav/src/casc.rs` reads the game client's
+    files. Polestar's maps are never an input. `crates/wc-nav/src/geometry.rs` extracts terrain and collision data.
+    `crates/wc-nav/src/bake.rs` feeds each ADT to in-process Recast (`crates/wc-nav/cpp/rcbake_lib.cpp`) and caches the mesh in `target/nav/`.
+    `crates/wc-nav/src/mesh.rs` joins the tiles and `crates/wc-nav/src/pack.rs` writes the data addons.
+    `crates/wc-nav/tests/walkmaps.rs` checks the mesh and its Lua reader. Each continent is
     load-on-demand data addons in the WowCompanion group needing WowCompanion_Travel: `WowCompanion_Walk<map>` (its
     components' reach, the drops between them, which part holds each ADT) and `WowCompanion_Walk<map>_<n>` (the ADTs'
     polygons). Travel's `Walk.lua` loads the map's addon when the map is first asked about and a part
