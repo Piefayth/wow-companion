@@ -7,6 +7,12 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
                                                                        observed frames, by its Lua stack
     python -I tools/guard.py tools/input_latency.py --saves [ID...]  on a copy of this PC's saves
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
+    python -I tools/guard.py tools/input_latency.py --startup [--saves] [--profile]
+                                                                     from boot until the Compendium's
+                                                                       startup milestones: when each
+                                                                       landed, each frame's work, the
+                                                                       journal read's phases, the
+                                                                       functions and lines it ran
     python -I tools/guard.py tools/input_latency.py --base COMMIT [ID...]
                                                                      every increase and changed screen
                                                                        against COMMIT's addon tree
@@ -516,6 +522,120 @@ def show_alloc(sid, sites, r):
                 print("  %9d %6d  %s" % (s["bytes"], s["calls"], s["stack"]))
 
 
+# Each frame of a startup: the milestones newly marked, whether background work waits, and the
+# journal read's own instructions so far by phase. Read uncounted, after the frame.
+STARTUP_WATCH = r"""
+local marks, seen = WC.Kept("Startup").marks, {}
+local stats = WC.WorkStats
+return function()
+    local new
+    for k in pairs(marks) do
+        if not seen[k] then seen[k] = true new = new or {} new[#new + 1] = k end
+    end
+    local r = HarvestChecklist.LoadLog.read
+    local phases
+    if r then
+        phases = {}
+        for name, p in pairs(r.phases) do phases[name] = p.ms end
+    end
+    return {marks = new, split = new and table.concat(new, ", "), ran = stats.frames, steps = stats.steps,
+        phases = phases, clock = debug.instructions()}
+end
+"""
+STARTUP_MILESTONES = ("Journal folded", "Pack claims ready", "Zone places found", "Compendium warm")
+STARTUP_EVERY = 4096  # addon instructions between a startup profile's stack samples
+STARTUP_LIMIT = 36000  # frames: ten minutes of the game's
+
+
+def startup(sim, screen, profile, limit=STARTUP_LIMIT):
+    """Boot to every startup milestone with the given screen open from the first frame: the frames
+    and their rows, the milestone frames and, with profile, the samples."""
+    sim.s.script("_INPUT_LATENCY.Arm()")
+    sim.s.call("size", size="medium")
+    sim.s.call("mode", mode="controller")
+    sim.s.script("local a = ... _INPUT_LATENCY.Startup(assert(loadstring(a.watch))(), a)",
+                 args=dict(watch=STARTUP_WATCH, profile=profile, every=STARTUP_EVERY))
+    sim.s.call("goto", screen=screen)
+    frames = 0
+    landed = {}
+    while frames < limit and not all(m in landed for m in STARTUP_MILESTONES):
+        sim.s.tick(frames=60)
+        frames += 60
+        for m in sim.s.script("local out = {} for k in pairs(WC.Kept('Startup').marks) do out[#out + 1] = k end return out") or []:
+            landed.setdefault(m, frames)
+    return sim.s.script("return _INPUT_LATENCY.Disarm()")
+
+
+def show_startup(out, top=40):
+    per_frame = INSTR_PER_MS * 1000 / 60
+    rows = [p for p in out["phases"] if p["name"] == "frame"]
+    print("frames run: %d (%.1f s at 60 Hz)" % (len(rows), len(rows) / 60))
+    work = 0
+    marks = {}
+    for i, r in enumerate(rows, 1):
+        work += r["ours"]
+        for m in (r.get("watch") or {}).get("marks") or []:
+            marks[m] = (i, work)
+    for m, (i, w) in sorted(marks.items(), key=lambda kv: kv[1][0]):
+        print("  %-36s frame %6d  %7.1f s  addon work %13d instr (%7.1f s of clock)" % (m, i, i / 60, w, w / INSTR_PER_MS / 1000))
+    ready = marks.get("Journal folded", (len(rows), 0))[0]
+    # the journal read's phases, by the instructions its own clock gave each up to every milestone
+    last = {}
+    for r in rows[:ready]:
+        last = (r.get("watch") or {}).get("phases") or last
+    print("\njournal read phases to ready (ms of instruction clock):")
+    for name, ms in sorted(last.items(), key=lambda kv: -kv[1]):
+        print("  %-24s %10.1f" % (name, ms))
+    before = rows[:ready]
+    total = sum(r["ours"] for r in before)
+    read_ms = sum(last.values())
+    print("\nto Journal folded: %d frames, addon work %.1f s of clock, the read's own %.1f s (%.0f%%)"
+          % (ready, total / INSTR_PER_MS / 1000, read_ms / 1000, 100 * read_ms * INSTR_PER_MS / max(1, total)))
+    buckets = [0, 0, 0, 0]
+    for r in before:
+        share = r["ours"] / per_frame
+        buckets[0 if share < 0.1 else 1 if share < 0.18 else 2 if share < 0.5 else 3] += 1
+    print("frames by addon work, share of a 60 Hz frame: <10%%: %d  10-18%%: %d  18-50%%: %d  >=50%%: %d"
+          % tuple(buckets))
+    clocks = [(r.get("watch") or {}).get("clock") for r in rows]
+    if clocks and clocks[0] is not None:
+        spans = [(1, marks.get("Journal folded", (len(rows),))[0])]
+        for m in ("Pack claims ready", "Compendium warm", "Zone places found"):
+            if m in marks:
+                spans.append((spans[-1][1] + 1, marks[m][0]))
+        print("clock (addon and simulator) and addon work by interval, ms a frame:")
+        for a, b in spans:
+            if b < a:
+                continue
+            clock = clocks[b - 1] - (clocks[a - 2] if a > 1 else clocks[0] - rows[0]["ours"])
+            ours = sum(r["ours"] for r in rows[a - 1:b])
+            n = b - a + 1
+            print("  frames %5d-%5d: clock %.2f, addon %.2f, simulator %.2f" % (
+                a, b, clock / n / INSTR_PER_MS, ours / n / INSTR_PER_MS, (clock - ours) / n / INSTR_PER_MS))
+    print("mean %.2f ms, max %.2f ms of addon work a frame" % (
+        total / max(1, len(before)) / INSTR_PER_MS, max((r["ours"] for r in before), default=0) / INSTR_PER_MS))
+    if out.get("profile"):
+        parts, start = [], 1
+        for p in out.get("profiles") or []:
+            parts.append(("frames %d-%d, up to %s" % (start, p["upto"], p["label"]), p["profile"]))
+            start = p["upto"] + 1
+        parts.append(("frames %d-%d, the rest" % (start, len(rows)), out["profile"]))
+        for title, prof in parts:
+            total = sum(prof["self"].values())
+            if not total:
+                continue
+            print("\n==== %s: %d sampled instructions" % (title, total))
+
+            def table(head, data, n):
+                print(head)
+                for k, v in sorted(data.items(), key=lambda kv: -kv[1])[:n]:
+                    print("  %13d %5.1f%%  %s" % (v, 100 * v / total, k))
+            table("functions, inclusive", prof["incl"], top)
+            table("functions, self", prof["self"], top // 2)
+            table("lines, self", prof["lines"], top // 2)
+            print("calls into the API:", ", ".join("%s %d" % kv for kv in sorted(prof["api"].items(), key=lambda kv: -kv[1])[:20]))
+
+
 def main(argv, addons):
     parser = argparse.ArgumentParser()
     parser.add_argument("--saves", action="store_true")
@@ -523,6 +643,9 @@ def main(argv, addons):
     group.add_argument("--time", action="store_true")
     group.add_argument("--profile", action="store_true")
     group.add_argument("--alloc", action="store_true")
+    parser.add_argument("--startup", nargs="?", const="compendium:home", metavar="SCREEN")
+    parser.add_argument("--setup", metavar="LUA", help="with --startup: a chunk run right after boot, before the first frame")
+    parser.add_argument("--eval", metavar="LUA", help="with --startup: a chunk run once the milestones landed, its result printed")
     work_budget.base_option(parser)
     parser.add_argument("ids", nargs="*")
     args = parser.parse_args(argv)
@@ -542,6 +665,14 @@ def main(argv, addons):
         if args.base:
             base = work_budget.commit(args.base)
             _, before = reference(base, ids, saves, extra, build)
+        if args.startup:
+            sim = Sim(addons, saves, extra=extra, build=build)
+            if args.setup:
+                sim.s.script(args.setup)
+            show_startup(startup(sim, args.startup, args.profile))
+            if args.eval:
+                print(json.dumps(sim.s.script(args.eval), indent=1, sort_keys=True))
+            return
         sim = Sim(addons, saves, counting=not args.time, extra=extra, build=build, snapshot=True)
         if args.time:
             for sid in ids:
