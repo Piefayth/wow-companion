@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from contextlib import redirect_stdout
+from io import StringIO
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import load_all
@@ -15,7 +17,7 @@ def dependencies(installed):
     chain = ["WowCompanion", "WowCompanion_Travel", header, tile]
     for state in ("disabled", "enabled"):
         addons = {name: installed[name].copy() for name in chain}
-        with tempfile.TemporaryDirectory() as scratch:
+        with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as scratch:
             (Path(scratch) / "AddOns.txt").write_text(f"{header}: {state}\n", encoding="utf-8")
             load_all.enabled(addons, scratch)
         lua = luagame.runtime()
@@ -67,8 +69,46 @@ def coroutine_watchdog():
     """, load_all.SAMPLE_INTERVAL, load_all.HEAP_LIMIT_MB * 1024)
 
 
+def reload_regressions():
+    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as tmp, redirect_stdout(StringIO()):
+        name = "WowCompanion_Window"
+        addon = {name: dict(path=tmp, files=["Window.lua"], meta={}, requires=[], optional=[])}
+
+        def measure(file_loops=0, event_loops=0, frame_loops=0):
+            Path(tmp, "Window.lua").write_text(f"""
+                local function work(n)
+                    local s = 0
+                    for i = 1, n do s = s + i end
+                end
+                work({file_loops})
+                local big, small = CreateFrame("Frame"), CreateFrame("Frame")
+                for _, f in ipairs({{big, small}}) do f:RegisterEvent("PLAYER_ENTERING_WORLD") end
+                big:SetScript("OnEvent", function() work(200000) end)
+                small:SetScript("OnEvent", function() work({event_loops}) end)
+                small:SetScript("OnUpdate", function() work(FRAMENO == 1 and 10 or {frame_loops}) end)
+            """, encoding="utf-8")
+            return load_all.reload(["--frames", "2"], addon, "Test-Realm")
+
+        clean = measure()
+        for head, required in [
+            (measure(file_loops=1000000), ["load WowCompanion_Window/Window.lua"]),
+            (measure(event_loops=100000), ["PLAYER_ENTERING_WORLD:", "PLAYER_ENTERING_WORLD on "]),
+            (measure(frame_loops=1), ["frames:", "OnUpdate of "]),
+        ]:
+            for peak in ("peak_frame", "peak_event", "peak_handler"):
+                assert head[peak] == clean[peak], peak
+            try:
+                work_budget.assert_no_regression("reload", head, clean)
+            except AssertionError as error:
+                assert all(key in str(error) for key in required), error
+            else:
+                raise AssertionError(required)
+
+
 def main():
     coroutine_watchdog()
+    work_budget.CACHE.mkdir(parents=True, exist_ok=True)
+    reload_regressions()
     root = Path(luagame.ROOT) / "addon"
     installed = load_all.tocs(root)
     dependencies(installed)
@@ -135,7 +175,7 @@ def main():
         else:
             assert name == "WowCompanion", f"--again ran {name} with a disabled header"
 
-    with tempfile.TemporaryDirectory() as scratch:
+    with tempfile.TemporaryDirectory(dir=work_budget.CACHE) as scratch:
         addons = {n: installed[n].copy() for n in ("WowCompanion", addon, pack, "WowCompanion_Walk1", "WowCompanion_Walk1_1")}
         addons["WowCompanion_Walk1"]["enabled"] = False
         addons[addon].update(path=scratch, files=[file])
@@ -149,9 +189,11 @@ def main():
             assert lua.eval('C_AddOns.IsAddOnLoaded("WowCompanion_Walk0")') == (True, True)
     print("Walk.lua preserves the populated map. Its scratch regression was detected.")
 
-    peaks = work_budget.compare_to_base("load_all", load_all.repo_work)
-    assert all(peaks.values()), peaks
-    print("Repo reload", peaks)
+    metrics = work_budget.compare_to_base("load_all", load_all.repo_work)
+    for key in ("peak_frame", "peak_handler", "peak_event", "frames", "saved fixtures/Harvest",
+                "load WowCompanion_Window/Window.lua", "PLAYER_ENTERING_WORLD"):
+        assert metrics[key] > 0, key
+    print("Repo reload", len(metrics), "metrics")
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ same loader and runs each loaded file of ours (or those named) a second time as
 `wow-companion dev-load` does, through Link.lua's own dev_load, and says what each one's
 second run raised, then a second of frames, and what the window is after: what a builder's preview of that
 file meets). CPU timings are diagnostic. An instruction watchdog reports hangs.
-The work gate compares exact peaks on fixed saves. Errors are counted per
+The gate compares each load, event and handler, plus frame totals and peaks on fixed saves. Errors are counted per
 addon and the first few said: the stand-in answers nothing, so a nil the game would have answered
 is expected; what this looks for is time and memory.
 
@@ -31,6 +31,7 @@ other authors' addons. Required dependencies of either selection may load too.
 """
 import gc
 import glob
+from functools import cache
 import os
 from pathlib import Path
 import re
@@ -54,21 +55,16 @@ OURS = re.compile(r"^(WowCompanion|Harvest|SimpleController|Compendium_)")
 
 STAND_IN = r"""
 local API, KNOWN, BLIZZARD = ...
+-- Reset Lua 5.1's process-wide RNG before Harvest generates journal IDs.
+math.randomseed(1)
 GAMETIME, FRAMES, EVENTS, TIMERS, HOOKS, UPDATERS, MADE = 0, {}, {}, {}, {}, {}, {}
 BORN, HOOKED = 0, 0
--- Core registers its SavedVariables initializer before an addon's own ADDON_LOADED.
-local order = 0
+-- Keep registration order. Sorting frame keys would charge an address-dependent
+-- number of comparisons to any handler that loads another addon.
 local function register(f, e)
-	EVENTS[e] = EVENTS[e] or {}
-	if EVENTS[e][f] then return end
-	order = order + 1
-	EVENTS[e][f] = order
-end
-function Listeners(e)
-	local set, list = EVENTS[e] or {}, {}
-	for f in pairs(set) do list[#list + 1] = f end
-	table.sort(list, function(a, b) return set[a] < set[b] end)
-	return list
+	local list = EVENTS[e] or {}
+	if not table.indexof(list, f) then list[#list + 1] = f end
+	EVENTS[e] = list
 end
 local Frame = {}
 local NOOP = {}
@@ -148,9 +144,9 @@ local M = {
 	end,
 	RegisterEvent = register,
 	RegisterUnitEvent = register,
-	UnregisterEvent = function(s, e) if EVENTS[e] then EVENTS[e][s] = nil end end,
-	UnregisterAllEvents = function(s) for _, set in pairs(EVENTS) do set[s] = nil end end,
-	IsEventRegistered = function(s, e) return EVENTS[e] and EVENTS[e][s] ~= nil or false end,
+	UnregisterEvent = function(s, e) if EVENTS[e] then table.removevalue(EVENTS[e], s) end end,
+	UnregisterAllEvents = function(s) for _, list in pairs(EVENTS) do table.removevalue(list, s) end end,
+	IsEventRegistered = function(s, e) return EVENTS[e] and table.indexof(EVENTS[e], s) ~= nil or false end,
 	SetAttribute = function(s, k, v)
 		s.attrs[k] = v
 		if s.scripts.OnAttributeChanged then s.scripts.OnAttributeChanged(s,k,v) end
@@ -437,6 +433,7 @@ def page_faults():
     return faults
 
 
+@cache
 def blizzard_globals():
     """{name: "function" | "table"}: the globals Blizzard's own Lua defines (its UI source)."""
     out = {}
@@ -519,8 +516,19 @@ local function errfn(e)
 	if #FIRSTERR[who] < 3 then FIRSTERR[who][#FIRSTERR[who] + 1] = tostring(e) end
 end
 ERRORS = errfn
-PROFILE, LONGEST = {}, {}
-PEAK_HANDLER, PEAK_EVENT = 0, 0
+PROFILE, LONGEST, INSTRUCTIONS = {}, {}, {}
+-- Identify anonymous listeners by source and first dispatch, independent of
+-- line numbers, checkout paths and the VM's addresses.
+local labels, serial = setmetatable({}, {__mode = "k"}), {}
+function HandlerLabel(owner, fn)
+	if owner.name then return owner.name end
+	if not labels[owner] then
+		local source = debug.getinfo(fn, "S").source
+		serial[source] = (serial[source] or 0) + 1
+		labels[owner] = source .. "#" .. serial[source]
+	end
+	return labels[owner]
+end
 local CALL = {}
 local function place(level)
 	local at = debug.getinfo(level, "Sl")
@@ -564,8 +572,8 @@ function RUN(what, who, fn, ...)
 	local ok, e = xpcall(function() return fn(unpack(args, 1, n)) end,
 		function(e) return tostring(e) .. "\n" .. debug.traceback("", 2) end)
 	local ms, ticks = CPU_MS() - t, WORK_INSTRUCTIONS() - w0
+	INSTRUCTIONS[what] = (INSTRUCTIONS[what] or 0) + ticks
 	if COUNTING then
-		if ticks > PEAK_HANDLER then PEAK_HANDLER = ticks end
 		if not LONGEST[what] or ticks > LONGEST[what].ticks then
 			local top = {}
 			for stack, n in pairs(CALL) do top[#top + 1] = { stack, n } end
@@ -695,7 +703,7 @@ function DEVCHECK_SIG()
 	if WC.SettingsPage and WC.SettingsPage.Count then s[#s + 1] = "settings rows " .. WC.SettingsPage.Count() end
 	-- Drawing the tabs can start listeners, including the item name timer on first use.
 	local n = 0
-	for _, set in pairs(EVENTS) do for f in pairs(set) do if f.scripts.OnEvent then n = n + 1 end end end
+	for _, list in pairs(EVENTS) do for _, f in ipairs(list) do if f.scripts.OnEvent then n = n + 1 end end end
 	s[#s + 1] = "events " .. n
 	n = 0
 	for _, f in ipairs(UPDATERS) do if f.scripts.OnUpdate and SHOWN(f) then n = n + 1 end end
@@ -1041,32 +1049,43 @@ def reload(args, addons, who, account=None, chardir=None):
         lua.execute("collectgarbage('collect')")
         return lua.eval("collectgarbage('count')") / 1024
 
+    def restore(name, scope, path):
+        text = Path(path).read_text(encoding="utf-8-sig", errors="replace")
+        fn, err, parse = compile_text(text, f"@{scope}/{name}.lua")
+        label = f"saved {scope}/{name}"
+        ms, ok, _ = run(label, name, fn or err)
+        if not ok and account is None:
+            raise RuntimeError(f"{label}: {err or g.FIRSTERR[name][1]}")
+        times.append((parse + ms, f"{label} ({len(text) / 1e6:.1f} MB)"))
+
     def saved(name, a):
         if account is None:
             if name == "Harvest":
-                luagame.execute_file(lua, Path(luagame.ROOT, "crates/wowsim-core/src/fixtures.lua"), "fixtures.lua")
+                restore(name, "fixtures", Path(luagame.ROOT, "crates/wowsim-core/src/fixtures.lua"))
             return
-        for base, vars_ in ((os.path.join(account, "SavedVariables"), a["saved"]),
-                            (os.path.join(chardir, "SavedVariables"), a["perChar"])):
-            path = os.path.join(base, name + ".lua")
+        for scope, base, vars_ in (("account", account, a["saved"]), ("character", chardir, a["perChar"])):
+            path = os.path.join(base, "SavedVariables", name + ".lua")
             if name in keep and os.path.exists(os.path.join(KEPT, name + ".lua")):
                 path = os.path.join(KEPT, name + ".lua")
             if vars_ and os.path.exists(path):
-                text = open(path, encoding="utf-8", errors="replace").read()
-                fn, err, parse = compile_text(text, "@" + path)
-                ms, _, _ = run("saved " + name, name, fn or err)
-                times.append((parse + ms, "saved variables of " + name + (" (%.1f MB)" % (len(text) / 1e6))))
+                restore(name, scope, path)
+
+    metrics = {"peak_event": 0, "peak_frame": 0, "frames": 0}
 
     def fire(event, *a):
-        handlers = lua.globals().Listeners(event)
+        dispatch = f"{event} {a[0]}" if event == "ADDON_LOADED" else event
+        metrics[dispatch] = 0
         total = 0
-        for f in handlers.values():
+        listeners = g.EVENTS[event]
+        for f in list(listeners.values()) if listeners else ():
             onevent = f.scripts.OnEvent
             if onevent:
                 who = f.addon or "?"
-                ms, _, instructions = run(f"{event} on {f.name or 'a frame'} ({who})", who, onevent, f, event, *a)
-                g.PEAK_EVENT = max(g.PEAK_EVENT, instructions)
-                times.append((ms, f"{event} on {f.name or 'a frame'} ({who})"))
+                label = f"{dispatch} on {g.HandlerLabel(f, onevent)} ({who})"
+                ms, _, instructions = run(label, who, onevent, f, event, *a)
+                metrics[dispatch] += instructions
+                metrics["peak_event"] = max(metrics["peak_event"], instructions)
+                times.append((ms, label))
                 total += ms
         return total
 
@@ -1084,7 +1103,7 @@ def reload(args, addons, who, account=None, chardir=None):
                 continue
             text = open(path, encoding="utf-8", errors="replace").read()
             fn, err, parse = compile_text(text, "@Interface\\AddOns\\" + name + "\\" + rel.replace("/", "\\"))
-            ms, ok, _ = run("load " + rel, name, fn or err, name, ns)
+            ms, _, _ = run(f"load {name}/{rel}", name, fn or err, name, ns)
             times.append((parse + ms, f"file {name}/{rel}"))
             t += parse + ms
         saved(name, a)
@@ -1100,12 +1119,9 @@ def reload(args, addons, who, account=None, chardir=None):
                         local at = debug.getinfo(job, "S")
                         local where = (at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.linedefined)
                         w = function(stop)
-                            local t, w0 = CPU_MS(), WORK_INSTRUCTIONS()
+                            local t = CPU_MS()
                             local done = job(stop)
-                            local ms, dw = CPU_MS() - t, WORK_INSTRUCTIONS() - w0
-                            BGMS[where] = (BGMS[where] or 0) + ms
-                            BGPEAK = BGPEAK or {}
-                            if dw > (BGPEAK[where] or 0) then BGPEAK[where] = dw end
+                            BGMS[where] = (BGMS[where] or 0) + CPU_MS() - t
                             if done then wrapped[job] = nil end
                             return done
                         end
@@ -1127,8 +1143,6 @@ def reload(args, addons, who, account=None, chardir=None):
         CreateFrame = function(...)
             local f = cf(...)
             rawset(f, "addon", CURRENT)
-            local at = debug.getinfo(2, "Sl")
-            if at then rawset(f, "label", (at.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(at.currentline)) end
             return f
         end
 """)
@@ -1157,7 +1171,7 @@ def reload(args, addons, who, account=None, chardir=None):
         for _, f in ipairs(list) do
             local u = f.scripts.OnUpdate
             if u and f:IsVisible() then
-                local label = tostring(f.name or f.label or "a frame") .. " (" .. tostring(f.addon) .. ")"
+                local label = HandlerLabel(f, u) .. " (" .. tostring(f.addon) .. ")"
                 local kb = collectgarbage("count")
                 local ms, _, ticks = RUN("OnUpdate of " .. label, f.addon, u, f, dt)
                 GREW[label] = (GREW[label] or 0) + collectgarbage("count") - kb
@@ -1172,7 +1186,7 @@ def reload(args, addons, who, account=None, chardir=None):
         end
         TIMERS = keep
         for _, t in ipairs(due) do
-            local ms, _, ticks = RUN("a timer", "timer", t.fn, t)
+            local ms, _, ticks = RUN("timer " .. HandlerLabel(t, t.fn), "timer", t.fn, t)
             total, work = total + ms, work + ticks
             if t.every and (not t.left or t.left > 1) then
                 t.at, t.left = GAMETIME + t.every, t.left and t.left - 1
@@ -1182,7 +1196,7 @@ def reload(args, addons, who, account=None, chardir=None):
         return total, work
     end
 """)
-    work, mark, peak_frame_ticks = 0.0, heap(), 0
+    work, mark = 0.0, heap()
     lua.execute("COUNTING = true")
     # the collector between frames, timed apart: a collection runs inside whatever call allocates when
     # it is due, which charged one frame of the journal's reading with 15 ms of it; here it runs after
@@ -1240,7 +1254,8 @@ def reload(args, addons, who, account=None, chardir=None):
                   f"{'' if shown else ', its page not shown'}")
         g.FRAMENO = i
         total, ticks = tick(1 / 60)
-        peak_frame_ticks = max(peak_frame_ticks, int(ticks))
+        metrics["peak_frame"] = max(metrics["peak_frame"], ticks)
+        metrics["frames"] += ticks
         if i == 1:
             print(f"frame 1: {total:.1f} ms, {int(ticks):,} instructions")
         if thing and i >= 2:
@@ -1281,8 +1296,10 @@ def reload(args, addons, who, account=None, chardir=None):
         broken = again(lua, addons, load, tick, only, snapshot)
         del snapshot
     print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")
-    print(f"{nframes} frames: {work:.0f} ms of work, peak {peak_frame_ticks:,} instr/frame, "
-          f"{int(g.PEAK_HANDLER):,} instr/handler, heap {heap():.0f} MB, {time.perf_counter() - began:.0f} s here")
+    metrics.update({f"peak {key}": c.ticks for key, c in g.LONGEST.items()})
+    metrics["peak_handler"] = max((c.ticks for c in g.LONGEST.values()), default=0)
+    print(f"{nframes} frames: {work:.0f} ms of work, peak {metrics['peak_frame']:,} instr/frame, "
+          f"{metrics['peak_handler']:,} instr/handler, heap {heap():.0f} MB, {time.perf_counter() - began:.0f} s here")
     print("each frame's OnUpdate in all: its work, and what the heap grew while it ran (less what was collected)")
     grew = dict(g.GREW.items())
     for label, ms in sorted(g.WORK.items(), key=lambda kv: -kv[1])[:8]:
@@ -1364,7 +1381,8 @@ def reload(args, addons, who, account=None, chardir=None):
         print(f"FAIL {broken} files whose second run left the session broken")
     if hung or g.OVER or broken:
         raise RuntimeError("reload failed")
-    return {"peak_frame": peak_frame_ticks, "peak_handler": int(g.PEAK_HANDLER), "peak_event": int(g.PEAK_EVENT)}
+    metrics.update(g.INSTRUCTIONS.items())
+    return metrics
 
 
 def repo_work(addon):

@@ -76,9 +76,9 @@ def assert_no_regression(
     if missing:
         raise AssertionError(f"{name}: missing metrics compared to base: {missing}")
     regressions = [
-        f"{name}.{metric}: {before[metric]} -> {value}"
+        f"{name}.{metric}: {before.get(metric, 0)} -> {value}"
         for metric, value in sorted(head.items())
-        if metric in before and value > before[metric]
+        if value > before.get(metric, 0)
     ]
     if regressions:
         raise AssertionError("deterministic work regression:\n" + "\n".join(regressions))
