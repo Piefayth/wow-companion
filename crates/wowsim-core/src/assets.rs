@@ -164,7 +164,10 @@ impl Assets {
         let asset = self.0.get(&name.to_ascii_lowercase())?;
         asset
             .decoded
-            .get_or_init(|| Self::parse(&std::fs::read(&asset.path).ok()?).ok())
+            .get_or_init(|| {
+                crate::record::file(&asset.path);
+                Self::parse(&std::fs::read(&asset.path).ok()?).ok()
+            })
             .as_ref()
     }
 }
