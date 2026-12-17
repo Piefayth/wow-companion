@@ -213,6 +213,9 @@ def zone_rows_settle():
         local m1 = list.of(ent)
         ent.order = m1.order
         assert(m1.waiting, "expected zone to be waiting before places solve")
+        assert(#m1.items == 1 and m1.items[1].key == "pending" and m1.items[1].kind == "fact",
+            "unsettled zone must show only the single honest loading row, got n=" .. #m1.items .. " key=" .. tostring(m1.items[1] and m1.items[1].key))
+        assert(m1.order == nil and m1.count == nil, "unsettled zone must not store a provisional order or count")
         assertNoDupHeadings(m1.items, "waiting")
 
         -- Solve places and redraw the same entry (as BookTab.draw carries ent.order).
@@ -222,11 +225,19 @@ def zone_rows_settle():
         ent.order = m2.order
         assert(not m2.waiting and not m2.claimsPending, "expected zone to be settled after solve")
         assertNoDupHeadings(m2.items, "settled")
+        for _, it in ipairs(m2.items) do
+            assert(it.key ~= "head:here", "provisional head:here must never appear")
+        end
         local fresh = list.of({ place = place })
         assertSameKeys(keysOf(m2.items), keysOf(fresh.items), "settled vs fresh")
+        local settledKeys = keysOf(m2.items)
 
-        -- Adding a late entity to an already-settled zone keeps held rows in place and never repeats headings.
+        -- Adding a late entity to an already-settled zone keeps held rows in place and never blanks or repeats headings.
         store.onRecord({ kind = "unit", npc = 99901, map = MAP, x = 400, y = 600, reaction = 5, level = 5 }, 999, "me")
+        local mLive = list.of(ent)
+        ent.order = mLive.order
+        assert(#mLive.items >= #settledKeys and mLive.items[1].key ~= "pending",
+            "live sighting must not blank an already-settled zone list")
         store.solve()
         local m3 = list.of(ent)
         ent.order = m3.order
@@ -236,6 +247,12 @@ def zone_rows_settle():
             if it.key == "npc:99901" then foundLate = true end
         end
         assert(foundLate, "late entity must appear in settled zone list")
+
+        -- If claims fail, zone must settle honestly instead of hanging behind pending forever.
+        store.claimsDone, store.claimsMarked, store.claims.failed = false, false, true
+        local mFail = list.of({ place = place })
+        assert(not mFail.waiting and not mFail.claimsPending, "failed claims must not hang zone list behind pending")
+        store.claims.failed, store.claimsDone, store.claimsMarked = nil, true, true
 
         C_Map.GetBestMapForUnit = origMap
     """)

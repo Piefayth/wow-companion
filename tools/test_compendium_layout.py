@@ -353,4 +353,114 @@ assert(#M.pins == totalPins and M.pinWarm.warmedFor == S.warmedMap,
     "resumed pin warm did not reach exact pin count: " .. #M.pins .. " vs " .. totalPins)
 InCombatLockdown = origCombat
 """)
+    # Cold first open of current zone (Home -> current zone before prewarm finishes), pressing DOWN
+    # during settling: no provisional order appears, no rows insert above the cursor, and the
+    # cursor's row never changes identity because of a re-sort.
+    lua3, _ = setup(17, plant=True, claims=True)
+    lua3.execute(r"""
+local C = HarvestChecklist
+local R, S, L, P = C.Game, C.BookStore, C.BookListModel, C.BookPlaces
+local u, nav, rows, M = WowCompanionCompendium.BookUI, WowCompanionCompendium.BookNav, WowCompanionCompendium.BookList, WowCompanionCompendium.BookMap
+local origMap = C_Map.GetBestMapForUnit
+local origObj, origPresent = C.Claims.Object, C.Claims.Present
+local curMap = NEIGHBOUR
+C_Map.GetBestMapForUnit = function() return curMap end
+-- Add two objects on MAP: a single-point object farther away (immediate answer) and a
+-- multi-window object right next to the player (must solve asynchronously, so any
+-- provisional sort would put the farther object at stop 1 and re-sort above it).
+local px, py = R.PlayerPlace(MAP)
+local nearX, nearY = math.floor(px * 1000), math.floor(py * 1000)
+local farX, farY = math.min(990, nearX + 40), math.min(990, nearY + 40)
+local nearClaim = { points = { [MAP] = { { x = nearX, y = nearY }, { x = nearX + 1, y = nearY + 1 } } } }
+local farClaim = { points = { [MAP] = { { x = farX, y = farY } } } }
+C.Claims.Object = function(id)
+    if id == 998001 then return nearClaim end
+    if id == 998002 then return farClaim end
+    return origObj(id)
+end
+C.Claims.Present = function(c)
+    return c == nearClaim or c == farClaim or origPresent(c)
+end
+
+MOUSE = false
+BOOKPAGE:Show()
+u.shift:SetSize(968, 612)
+rows.scrollFrame():SetHeight(500)
+-- Finish journal read and claims while on NEIGHBOUR so MAP has not prewarmed yet.
+for _ = 1, 500 do
+    TICK(.05, true)
+    if S.mapsReady() then break end
+end
+assert(S.mapsReady(), "claims did not finish on NEIGHBOUR")
+assert(S.warmedMap == NEIGHBOUR)
+S.applyClaim("object", 998001, nearClaim)
+S.applyClaim("object", 998002, farClaim)
+
+-- Arrive on MAP and open Home -> current zone immediately before background prewarm solves MAP.
+curMap = MAP
+S.wake()
+assert(S.warmedMap == MAP and S.during and not S.during.warmed)
+u.push(P.list("zone", MAP, "Test Zone"))
+
+-- Must start in the single honest loading state: no provisional 'Here' heading, no provisional stops.
+assert(u.model and u.model.waiting, "cold first open must start waiting while MAP places solve")
+assert(#rows.stops() == 0 and rows.selected() == 0 and nav:Top().cursor == nil,
+    "unsettled zone must not expose a provisional cursor stop")
+assert(#rows.items() == 1 and rows.items()[1].key == "pending",
+    "unsettled zone must show only the single pending row")
+assert(not M.isShown(), "unsettled zone must not flash a provisional empty whole-zone map")
+
+local settledFrame, downDuringWait = nil, 0
+local lastCursor, lastSel = nil, 0
+local function checkNoProvisionalHere()
+    for _, it in ipairs(rows.items()) do
+        assert(it.key ~= "head:here", "provisional head:here appeared during cold first open")
+    end
+end
+for frame = 1, 200 do
+    checkNoProvisionalHere()
+    if u.model.waiting then
+        -- Press DOWN during settling: must not land on a provisional row or corrupt cursor identity.
+        downDuringWait = downDuringWait + 1
+        BOOKPAGE.pad.move(0, 1)
+        assert(#rows.stops() == 0 and rows.selected() == 0 and nav:Top().cursor == nil,
+            "DOWN during settling moved onto a provisional stop")
+    else
+        if not settledFrame then
+            settledFrame = frame
+            lastSel = rows.selected()
+            lastCursor = nav:Top().cursor
+            assert(lastSel == 1 and lastCursor ~= nil,
+                "settled cold open must select stop 1, got sel=" .. tostring(lastSel) .. " cur=" .. tostring(lastCursor))
+            -- Stop 1 must be the closer multi-window object (object:998001), never pushed down from stop 1.
+            local fresh = L.of({ place = P.list("zone", MAP, "Test Zone") })
+            local firstStopKey
+            for _, it in ipairs(fresh.items) do
+                if not it.heading and not it.note then firstStopKey = it.key; break end
+            end
+            assert(lastCursor == firstStopKey,
+                "cold open stop 1 (" .. tostring(lastCursor) .. ") disagreed with fresh settled stop 1 (" .. tostring(firstStopKey) .. ")")
+            -- Press DOWN once settled and verify cursor moves to stop 2 and never jumps afterwards.
+            local expectedSecond = rows.ident(2)
+            assert(expectedSecond and expectedSecond ~= lastCursor)
+            BOOKPAGE.pad.move(0, 1)
+            assert(rows.selected() == 2 and nav:Top().cursor == expectedSecond,
+                "DOWN after settle moved to unexpected row: sel=" .. tostring(rows.selected()) .. " cur=" .. tostring(nav:Top().cursor))
+            lastSel, lastCursor = rows.selected(), nav:Top().cursor
+        else
+            -- Subsequent frames (including background prewarm completion) must never shift cursor identity or index.
+            assert(rows.selected() == lastSel and nav:Top().cursor == lastCursor,
+                ("cursor shifted after settling on frame %d: sel %d->%d cur %s->%s"):format(
+                    frame, lastSel, rows.selected(), tostring(lastCursor), tostring(nav:Top().cursor)))
+        end
+        if S.during and S.during.warmed and frame >= settledFrame + 10 then break end
+    end
+    TICK(.05, true)
+end
+assert(downDuringWait > 0 and settledFrame ~= nil,
+    "expected settling frames with DOWN pressed and clean transition to settled")
+assert(S.during and S.during.warmed, "expected background zone prewarm to finish cleanly")
+C_Map.GetBestMapForUnit = origMap
+C.Claims.Object, C.Claims.Present = origObj, origPresent
+""")
     print("Stable map, chart, dock and trail through detail and input changes. Shared specs unchanged.")
