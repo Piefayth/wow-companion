@@ -175,7 +175,7 @@ pub(crate) fn hold(key: &str, msg: Msg, rev: u64, delivery: Delivery) {
 /// The step travels with its hold, through retries and supersession, and runs
 /// even when the hold changed nothing.
 pub(crate) fn hold_then(key: &str, msg: Msg, rev: u64, delivery: Delivery, then: impl FnOnce() + Send + 'static) {
-    enqueue(Pending::Hold(key.to_string(), Some(msg), rev, delivery, Some(Box::new(then))));
+    CHANNEL.hold_then(key, msg, rev, delivery, then)
 }
 
 /// `key` is no longer held: the game's next load has no value for it.
@@ -280,6 +280,10 @@ impl Channel {
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn hold_then(&self, key: &str, msg: Msg, rev: u64, delivery: Delivery, then: impl FnOnce() + Send + 'static) {
+        self.enqueue(Pending::Hold(key.to_string(), Some(msg), rev, delivery, Some(Box::new(then))));
     }
 
     fn enqueue(&self, item: Pending) {
@@ -394,20 +398,11 @@ fn deliver_batch(writer: &mut inbox::Writer, io: &mut impl inbox::Io, items: Vec
         Err(err) => return (items, Some(err)),
     };
     for item in items {
-        if let Pending::Hold(.., Some(then)) = item { run(then) }
+        if let Pending::Hold(.., Some(then)) = item { then() }
     }
     match completion {
         Completion::Done => (Vec::new(), None),
         Completion::Repair(err) => (vec![Pending::Refresh], Some(err)),
-    }
-}
-
-/// A step is another module's code on the channel's only writer: one that
-/// unwinds (its panic already told by the panic hook) is reported here, once,
-/// and the sender goes on.
-fn run(then: inbox::Then) {
-    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(then)).is_err() {
-        eprintln!("a step after a kept hold panicked; the sender goes on");
     }
 }
 

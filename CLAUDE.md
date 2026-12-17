@@ -117,7 +117,7 @@ The PC side:
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
 - `src/jobs.rs` holds words, clip counts and release times until a request enters the ledger
 - `src/savedvars.rs`: the game's save files read as values
-- `src/game.rs`: whether the game runs (its process, the clients open) and when it last wrote a file
+- `src/game.rs`: whether the game runs (its process, the clients open)
 - `src/requests.rs`: the game's commands (cancel, send now, start over, compact, ask, video, the settings page's), a look resumed after a reload, a committed reply delivered, `think`
 - `src/typed.rs`: typed requests other processes leave for the running companion (`tell`); the conversation a name means
 - `src/context.rs`: what the agent is given: the export, Lua errors, the installed integrations
@@ -147,7 +147,7 @@ The PC side:
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
 - `src/audit.rs` owns the background writer for audit.log and timing.log
-- `src/crash.rs`: crash.log; a request ended failed (a panic's too); a crash said in game at the next start
+- `src/crash.rs`: crash.log (panics only); a request ended failed (a panic's too); essential threads; an unexpected stop (lifecycle's exit record) said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
 - `src/strip.rs` samples the live read position in the background and decodes full strips on request.
 - `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again as the addons' own code, available to developers and conversations enabled in Settings
@@ -414,7 +414,7 @@ for the warm call profile or `--saves` to measure a copy of this PC's saves.
   with a tray icon starts `run` hidden when Wow.exe appears; the companion exits cleanly when
   the game closes (only when the watcher started it), and a crash is restarted at most 3 times
   in 10 minutes. `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:
-  `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (crashes), `failures.log` (what
+  `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (panics), `failures.log` (what
   fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`, the newest 20).
 - **Never kill it.** For compatible builds, `wow-companion restart` waits for speech
   to finish and buttons to be released. Each request starts one handover attempt.

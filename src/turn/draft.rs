@@ -616,7 +616,15 @@ pub(crate) fn watch() -> io::Result<()> {
 /// The daemon's carry: the hold into the sender queue, its stream the hold's
 /// step (`channel::hold_then`).
 pub(crate) fn to_channel(key: String, msg: crate::message::Msg, rev: u64, streamed: Option<(u8, crate::stream::Panel)>) {
-    crate::channel::hold_then(&key, msg, rev, DELIVERY, move || if let Some((conv, panel)) = streamed { crate::stream::panel(conv, panel) })
+    crate::channel::hold_then(&key, msg, rev, DELIVERY, stream_after(streamed, crate::stream::panel))
+}
+
+/// A carried revision's step: its stream, through `stream` (the daemon's is
+/// `stream::panel`).
+pub(crate) fn stream_after(streamed: Option<(u8, crate::stream::Panel)>, stream: impl FnOnce(u8, crate::stream::Panel) + Send + 'static)
+    -> impl FnOnce() + Send + 'static
+{
+    move || if let Some((conv, panel)) = streamed { stream(conv, panel) }
 }
 
 /// The carrier's pass (`carry_new`) into the one sender queue. The watcher

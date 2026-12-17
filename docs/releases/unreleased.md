@@ -72,3 +72,14 @@ prints, then launch WoW again (a `/reload` will not load it).
 - A panel you close stays closed while its reply keeps writing that page. The next
   reply's page opens.
 - A reply page the game cannot show leaves the panel as it was. The problem is recorded.
+
+## Crashes
+
+- "The companion stopped unexpectedly" now appears only when the companion before
+  this one really stopped without a clean exit, started by the watcher or by hand.
+  An error the companion recovered from no longer says it, and the message names
+  `crash.log` only when that log holds what stopped it. `crash.log` holds panics only;
+  the watcher's own notes are in `failures.log`.
+- A failure in the part that sends messages to the game now stops the companion
+  (the watcher starts it again, and it resumes what was queued) instead of leaving it
+  running with nothing reaching the game.
