@@ -510,6 +510,15 @@ end
 local function redraw()
 	if K.tool then K.tool:Later() end
 end
+-- One timer function for every selection: a later selection replaces what it sends.
+local function sendInspected()
+	local s, t = inspected, T()
+	if not (s and s.state == "queued") then return end
+	s.state = nil
+	if s.house ~= Mk().Open() or t.Looking() then return end
+	s.state = "asked"
+	if s.as then t.Look(s.id, redraw, s.key) else t.LookItem(s.id, redraw) end
+end
 function X.Inspect(row, id, key, as, force)
 	if not id or not open() then return X.StopInspecting() end
 	local t = T()
@@ -529,15 +538,8 @@ function X.Inspect(row, id, key, as, force)
 	end
 	inspected.state = nil
 	if not t.Looking() and not agentCode() then
-		local selection = inspected
-		selection.state = "queued"
-		C_Timer.After(0, function()
-			if inspected ~= selection or selection.state ~= "queued" then return end
-			selection.state = nil
-			if selection.house ~= Mk().Open() or t.Looking() then return end
-			selection.state = "asked"
-			if as then t.Look(id, redraw, key) else t.LookItem(id, redraw) end
-		end)
+		inspected.state, inspected.id, inspected.key = "queued", id, key
+		C_Timer.After(0, sendInspected)
 	end
 	return nil, "reading"
 end

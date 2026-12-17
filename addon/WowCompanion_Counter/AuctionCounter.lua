@@ -293,7 +293,7 @@ local agentCode = WC.AgentCode
 local function checkStock()
 	local job, t = nextSell, X.Tool()
 	nextSell = nil
-	if job and Mk().Open() == job.house and t:Top() == selling and t.page.scroll:IsVisible() and not T().Looking() then
+	if job and t and Mk().Open() == job.house and t:Top() == selling and t.page.scroll:IsVisible() and not T().Looking() then
 		T().Look(job.e.id, function() t:Later() end, job.key)
 	end
 	return true
@@ -391,8 +391,9 @@ function resolveStock(row, chosen)
 				if row.e.unpriced then row.right = row.check == "reading" and "Reading" or "No answer" end
 			end
 		end
-	elseif nextSell and nextSell.e == row.e then
-		row.right = "Reading"
+	elseif row.e.checking then
+		local _, as = lookOf(row.e)
+		row.right = (nextSell and nextSell.e == row.e or row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
 	end
 	if row.asking then standing(row, chosen) end
 end
