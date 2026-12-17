@@ -688,17 +688,17 @@ fn prepare_lua_env(
     need_wowsim: bool,
 ) -> Result<LuaEnv> {
     let mut build = contain::cargo(
-        &"build --locked --release --manifest-path crates/wc-dev/Cargo.toml --example line_hook --example work_clock"
+        &"build --locked --release --manifest-path crates/wc-dev/Cargo.toml --example line_hook"
             .split_whitespace()
             .map(String::from)
             .collect::<Vec<_>>(),
     );
     ensure!(
         contain::run(&mut build, contain::DEFAULT_TIMEOUT)?.exit_code == Some(0),
-        "line_hook / work_clock build failed"
+        "line_hook build failed"
     );
     let hook = std::path::absolute("crates/wc-dev/target/release/examples/line_hook.dll")?;
-    let work_clock = std::path::absolute("crates/wc-dev/target/release/examples/work_clock.dll")?;
+    let work_clock = crate::clock::build()?;
     let wowsim = if need_wowsim {
         let mut sim_build = contain::cargo(
             &"build --locked --release --manifest-path crates/wowsim-core/Cargo.toml --bin wowsim"

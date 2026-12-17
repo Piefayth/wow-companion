@@ -204,7 +204,7 @@ function GetLocale() return "enUS" end
 function GetServerTime() return math.floor(1765728000 + GetTime()) end
 function GetTimePreciseSec() return GetTime() end
 function time(t) if t then return os.time(t) end return GetServerTime() end
-date = os.date
+function date(f, t) return os.date(f, t or GetServerTime()) end
 function issecurevariable(tbl, key)
 	if SIM_PY and SIM_PY.is_secure_var then
 		return SIM_PY.is_secure_var(tbl, key)
