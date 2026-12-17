@@ -214,6 +214,40 @@ fn companion_pages_and_real_taint_audit() -> mlua::Result<()> {
     Ok(())
 }
 
+/// The audit's queue keeps every table it took: once its head was taken, Lua 5.1's `#queue`
+/// may name the empty front as the border, and a push there was never walked.
+#[test]
+fn taint_audit_walks_every_table_it_queues() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+ TaintProbe={}
+ for i=1,300 do TaintProbe[i]={inner={mine=true}} end
+ function issecurevariable(t,k)
+    if k==nil then return t=="TaintProbe" end
+    if k=="mine" then return false,"Probe" end
+    return true
+ end
+ "#,
+        )
+        .exec()?;
+    sim.lua
+        .load(include_str!("../../../addon/WowCompanion_Agent/TaintAudit.lua"))
+        .exec()?;
+    sim.lua.load("WowCompanion_TaintAudit.Start()").exec()?;
+    let result: mlua::Table = sim.lua.load("return WowCompanion_TaintAudit.result").eval()?;
+    for _ in 0..10_000 {
+        if result.get::<bool>("done")? {
+            break;
+        }
+        sim.tick(0.016)?
+    }
+    assert!(result.get::<bool>("done")?);
+    assert_eq!(result.get::<u32>("count")?, 300);
+    Ok(())
+}
+
 #[test]
 fn callbacks_can_register_earlier_frames_without_repeating_dispatch() -> mlua::Result<()> {
     let sim = simulator();
