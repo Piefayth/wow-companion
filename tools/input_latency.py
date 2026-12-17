@@ -13,6 +13,17 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
                                                                        landed, each frame's work, the
                                                                        journal read's phases, the
                                                                        functions and lines it ran
+    python -I tools/guard.py tools/input_latency.py --startup --saves --logout DIR
+                                                                     then the background's keeping
+                                                                       done, the saves the game would
+                                                                       write at logout into DIR (the
+                                                                       journal's as it was)
+    python -I tools/guard.py tools/input_latency.py --startup --saves-from DIR
+                                                                     the next login on those saves
+    python -I tools/guard.py tools/input_latency.py --startup --saves --journal-through SEQ
+                                                                     the journal as it was when chunk
+                                                                       SEQ closed: a login before the
+                                                                       later sessions were played
     python -I tools/guard.py tools/input_latency.py --base COMMIT [ID...]
                                                                      every increase and changed screen
                                                                        against COMMIT's addon tree
@@ -39,6 +50,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import statistics
 import sys
@@ -566,6 +578,85 @@ def startup(sim, screen, profile, limit=STARTUP_LIMIT):
     return sim.s.script("return _INPUT_LATENCY.Disarm()")
 
 
+# Every global a save file sets, written back as the game writes SavedVariables at logout.
+SAVE_WRITER = r"""
+local names = ...
+local out, n = {}, 0
+local function put(s) n = n + 1 out[n] = s end
+local function key(k)
+    if type(k) == "string" then return ("[%q]"):format(k) end
+    return ("[%.17g]"):format(k)
+end
+local function value(v)
+    local t = type(v)
+    if t == "string" then put(("%q"):format(v))
+    elseif t == "number" then put(("%.17g"):format(v))
+    elseif t == "boolean" then put(tostring(v))
+    elseif t == "table" then
+        put("{\n")
+        for k, x in pairs(v) do
+            local kt, xt = type(k), type(x)
+            if (kt == "string" or kt == "number") and (xt == "string" or xt == "number" or xt == "boolean" or xt == "table") then
+                put(key(k)) put(" = ") value(x) put(",\n")
+            end
+        end
+        put("}")
+    else put("nil") end
+end
+for _, name in ipairs(names) do
+    put(name) put(" = ") value(_G[name]) put("\n")
+end
+return table.concat(out)
+"""
+KEEPING = "for slot in pairs(HarvestChecklist.BookStore.jobs) do if slot:find('^keep') then return false end end return true"
+
+
+# The journal as it stood when chunk `through` closed: later chunks and their manifest roots gone.
+JOURNAL_THROUGH = r"""
+local through = ...
+local d, m = HarvestDB, HarvestDB.manifest
+assert(through <= m.cut and m.roots[through], "the journal's manifest never reached that chunk")
+for seq = through + 1, d.seq do
+    if d.chunks[seq] then m.bytes = m.bytes - #d.chunks[seq] end
+    d.chunks[seq], m.roots[seq] = nil, nil
+end
+d.seq, m.cut, m.root = through, through, m.roots[through]
+"""
+
+
+def journal_through(addons, saves, through, journal="Harvest.lua"):
+    """Rewrite the copied journal save as it stood when chunk `through` closed."""
+    path = next(p for p in saves if p.name == journal)
+    s = Session(addons)
+    try:
+        s.script(path.read_text(encoding="utf-8", errors="replace"), name="@SavedVariables/" + journal)
+        s.script(JOURNAL_THROUGH, args=through)
+        path.write_text(s.script(SAVE_WRITER, args=["HarvestDB"]), encoding="utf-8")
+    finally:
+        s.close()
+
+
+def logout(sim, saves, out, journal="Harvest.lua"):
+    """Run until the Compendium's keeping is done, log out, and write each save but the journal's into
+    out as the game would: the next login reads an unchanged journal."""
+    frames = 0
+    while not sim.s.script(KEEPING):
+        if frames >= STARTUP_LIMIT:
+            sys.exit("the Compendium's keeping did not finish")
+        sim.s.tick(frames=60)
+        frames += 60
+    sim.s.script("FIRE('PLAYER_LOGOUT')")
+    out.mkdir(parents=True, exist_ok=True)
+    for path in saves:
+        if path.name == journal:
+            shutil.copyfile(path, out / path.name)
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        names = list(dict.fromkeys(re.findall(r"^([A-Za-z_][A-Za-z0-9_]*) = ", text, re.M)))
+        (out / path.name).write_text(sim.s.script(SAVE_WRITER, args=names), encoding="utf-8")
+    print("saves after %d more frames written to %s" % (frames, out))
+
+
 def show_startup(out, top=40):
     per_frame = INSTR_PER_MS * 1000 / 60
     rows = [p for p in out["phases"] if p["name"] == "frame"]
@@ -645,6 +736,11 @@ def main(argv, addons):
     group.add_argument("--alloc", action="store_true")
     parser.add_argument("--startup", nargs="?", const="compendium:home", metavar="SCREEN")
     parser.add_argument("--setup", metavar="LUA", help="with --startup: a chunk run right after boot, before the first frame")
+    parser.add_argument("--frames", type=int, default=STARTUP_LIMIT, help="with --startup: at most this many frames")
+    parser.add_argument("--logout", metavar="DIR", type=Path, help="with --startup --saves: the saves written at logout")
+    parser.add_argument("--saves-from", metavar="DIR", type=Path, help="the saves in DIR (a --logout's) for this PC's")
+    parser.add_argument("--archive", metavar="DIR", type=Path, help="with --saves: this Harvest_Archive folder for the installed one")
+    parser.add_argument("--journal-through", metavar="SEQ", type=int, help="with --saves: the journal as it was when chunk SEQ closed")
     parser.add_argument("--eval", metavar="LUA", help="with --startup: a chunk run once the milestones landed, its result printed")
     work_budget.base_option(parser)
     parser.add_argument("ids", nargs="*")
@@ -656,10 +752,22 @@ def main(argv, addons):
     if args.base and args.time:
         parser.error("--time measures wall time, which no base measurement records")
     saves, extra, build = (), (), None
+    if args.logout and not (args.startup and args.saves):
+        parser.error("--logout writes the saves a --startup --saves ran on")
+    if args.saves_from and not args.saves:
+        parser.error("--saves-from stands in for this PC's saves: give --saves")
     if args.saves:
         archive, build = installed_archive()
-        extra = (archive,)
-        folder, saves = copy_saves(addons)
+        extra = (args.archive or archive,)
+        if args.saves_from:
+            folder = Path(tempfile.mkdtemp(prefix="input_latency_saves_"))
+            for p in args.saves_from.glob("*.lua"):
+                shutil.copyfile(p, folder / p.name)
+            saves = sorted(folder.glob("*.lua"))
+        else:
+            folder, saves = copy_saves(addons)
+        if args.journal_through:
+            journal_through(addons, saves, args.journal_through)
     sim = None
     try:
         if args.base:
@@ -669,9 +777,11 @@ def main(argv, addons):
             sim = Sim(addons, saves, extra=extra, build=build)
             if args.setup:
                 sim.s.script(args.setup)
-            show_startup(startup(sim, args.startup, args.profile))
+            show_startup(startup(sim, args.startup, args.profile, args.frames))
             if args.eval:
                 print(json.dumps(sim.s.script(args.eval), indent=1, sort_keys=True))
+            if args.logout:
+                logout(sim, saves, args.logout)
             return
         sim = Sim(addons, saves, counting=not args.time, extra=extra, build=build, snapshot=True)
         if args.time:
