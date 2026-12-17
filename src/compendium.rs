@@ -42,12 +42,12 @@ struct Count {
     of: u32,
 }
 
-/// A craft in the Professions pack: its name, its line, the skill it needs and how it is learned.
+/// A craft in the Professions pack: its name, its line, the skill rank it needs and how it is learned.
 #[derive(Default)]
 struct Recipe {
     name: String,
     line: Option<Id>,
-    skill: Option<u32>,
+    rank: Option<u32>,
     patterns: Vec<Id>,
     trainers: Vec<Id>,
 }
@@ -366,7 +366,7 @@ impl Book {
                     self.making.insert(id, numbers(value));
                 }
                 "ProfessionSpells" => self.recipes.entry(id).or_default().line = value.parse().ok(),
-                "RecipeSkill" => self.recipes.entry(id).or_default().skill = value.parse().ok(),
+                "RecipeSkill" => self.recipes.entry(id).or_default().rank = value.parse().ok(),
                 "RecipePatterns" => self.recipes.entry(id).or_default().patterns = numbers(value),
                 "RecipeTrainers" => self.recipes.entry(id).or_default().trainers = numbers(value),
                 _ => {}
@@ -375,7 +375,7 @@ impl Book {
         Ok(())
     }
 
-    /// The recipes making `item`, each with its line, skill, patterns and trainers.
+    /// The recipes making `item`, each with its line, rank, patterns and trainers.
     fn crafts(&self, item: Id) -> Vec<Value> {
         self.making.get(&item).into_iter().flatten().filter_map(|spell| {
             let r = self.recipes.get(spell)?;
@@ -384,8 +384,8 @@ impl Book {
             if let Some(line) = r.line {
                 out.insert("line".into(), line.into());
             }
-            if let Some(skill) = r.skill {
-                out.insert("skill".into(), skill.into());
+            if let Some(rank) = r.rank {
+                out.insert("rank".into(), rank.into());
             }
             self.links(out, "patterns", "item", r.patterns.iter().copied());
             self.links(out, "trainers", "npc", r.trainers.iter().copied());
