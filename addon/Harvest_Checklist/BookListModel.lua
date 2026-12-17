@@ -20,7 +20,7 @@ local NEAR = 100        -- Nearby's first heading: within this many yards
 -- groupOf(item) -> the item's heading's key, fixed when the order is taken.
 local function orderRows(ent, items, before, groupOf, settled)
 	local o = ent and ent.order
-	if not o or ent.reorder or (not o.settled and settled and not ent.pinned) or o.sig ~= ent.filter then
+	if not o or ent.reorder or (not o.settled and settled and not o.pinned) or o.sig ~= ent.filter then
 		if before then table.sort(items, before) end
 		o = { group = {}, rank = {}, n = #items, held = #items, settled = settled }
 		for i, it in ipairs(items) do
@@ -38,7 +38,7 @@ local function orderRows(ent, items, before, groupOf, settled)
 		if #fresh > 0 then
 			local rank, group = {}, {}
 			for k, v in pairs(o.rank) do rank[k], group[k] = v, o.group[k] end
-			o = { rank = rank, group = group, sig = o.sig, n = o.n, held = o.held, settled = o.settled }
+			o = { rank = rank, group = group, sig = o.sig, n = o.n, held = o.held, settled = o.settled, pinned = o.pinned }
 			ent.order = o
 		end
 		if before then table.sort(fresh, before) end
@@ -1184,7 +1184,7 @@ end
 function List.of(ent, links, prevItems)
 	if ent.place.kind == "home" then return List.homeItems(ent, false, prevItems) end
 	local state = { place = ent.place, filter = ent.filter, source = ent.source, find = ent.find, links = links,
-		order = ent.order, reorder = ent.reorder, pinned = ent.pinned, shownRows = ent.shownRows }
+		order = ent.order, reorder = ent.reorder, shownRows = ent.shownRows }
 	local result = model(state)
 	result.order, result.shownRows = state.order, state.shownRows
 	return result
@@ -1197,7 +1197,7 @@ local function snapshot(ent,links)
 	for k,v in pairs(ent.place) do place[k]=v end
 	local mine, shipped = C.Fused.Packs()
 	return {place=place,address=ent.address,part=ent.part,filter=ent.filter,find=ent.find,source=ent.source,
-		map=R.PlayerMap(),order=ent.order,reorder=ent.reorder,pinned=ent.pinned,shownRows=ent.shownRows,query=ent.query,after=ent.after,
+		map=R.PlayerMap(),order=ent.order,reorder=ent.reorder,shownRows=ent.shownRows,query=ent.query,after=ent.after,
 		links=links and {quote=links.quote,buy=links.buy,sell=links.sell},
 		tx=C.JournalTx(),root=FX.root(),pack=C.Claims.Generation(),mine=mine,shipped=shipped,
 		home=place.kind=="home" and (ent.find or FX.want)}

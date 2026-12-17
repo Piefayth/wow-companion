@@ -97,7 +97,11 @@ local function bindRow(b)
 			return
 		end
 		-- a thing is selected (its preview follows it), a place is gone into
-		if WC.Mouse() and self.entry.kind == "thing" then return Rows.choose(self.stop) end
+		if WC.Mouse() and self.entry.kind == "thing" then
+			local o = top().order
+			if o and not o.settled then o.pinned = true end
+			return Rows.choose(self.stop)
+		end
 		if host then host.onOpen(self.entry) end
 	end)
 	-- a double-click opens the thing its first click selected (the game runs this in place of OnClick
@@ -1161,18 +1165,22 @@ function Rows.hover(i)
 	if host then host.onDrawShown() end
 end
 function Rows.choose(i)
-	if i then Rows.layStop(i) end
-	if not i or i < 0 or i > #st.stops then return end
-	local was = rowOf(Rows.shownStop())
+	if not i or i < 0 then return end
+	Rows.layStop(i)
+	if i > #st.stops then return end
+	local over = Rows.overStop()
+	local was = rowOf(over or st.sel)
 	if was then Rows.setLit(was, false) end
 	st.sel = i
 	if not WC.Mouse() then inView(i) end
-	local b = rowOf(Rows.shownStop())
+	local b = rowOf(over or i)
 	if b then Rows.setLit(b, true) end
-	if host then host.onAnchor(b) end
 	local ent = top()
-	ent.cursor, ent.row, ent.pinned = Rows.ident(i), i, true
-	if host then host.onDrawShown() end
+	ent.cursor, ent.row = Rows.ident(i), i
+	if host then
+		host.onAnchor(b)
+		host.onDrawShown()
+	end
 end
 
 local function bindScroll()
@@ -1292,6 +1300,8 @@ function Rows.move(dx, dy)
 		-- Across a longer passage, read toward it one row at a time.
 		if best and (visibleSlot(best, st.vscroll) or (visibleSlot(cur, st.vscroll)
 			and math.max(cur.top + cur.h, best.top + best.h) - math.min(cur.top, best.top) <= Rows.viewH())) then
+			local o = top().order
+			if o and not o.settled then o.pinned = true end
 			return Rows.choose(best.stop)
 		end
 		if at ~= st.vscroll then
@@ -1299,12 +1309,20 @@ function Rows.move(dx, dy)
 			Rows.setScroll(at)
 			-- Stop on a newly exposed action once all of it fits; never
 			-- jump another screen over prose to reveal its far edge.
-			if best and best.top >= at and best.top + best.h <= at + Rows.viewH() then Rows.choose(best.stop) end
+			if best and best.top >= at and best.top + best.h <= at + Rows.viewH() then
+				local o = top().order
+				if o and not o.settled then o.pinned = true end
+				Rows.choose(best.stop)
+			end
 		end
 		return
 	end
 	for _, s in ipairs(cur and st.lines[cur.line] or {}) do
-		if s.col == cur.col + dx then Rows.choose(s.stop); return true end
+		if s.col == cur.col + dx then
+			local o = top().order
+			if o and not o.settled then o.pinned = true end
+			Rows.choose(s.stop); return true
+		end
 	end
 end
 function Rows.retext(map, x, y)

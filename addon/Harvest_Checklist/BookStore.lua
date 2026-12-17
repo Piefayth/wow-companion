@@ -298,7 +298,7 @@ local KEPT = {base=1,tiers=2,extent=1,heat=2,passes=1}
 Store.checkpoint = KEPT
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
-local atOnce
+local atOnce, claimsNode
 local jobs,owners = Store.jobs, setmetatable(Store.owners,{__mode="k"})
 function Store.eachAsker(slot, fn)
 	local j = jobs[slot]
@@ -361,6 +361,7 @@ local function store(q, p)
 	savePlaceAnswer(q.key, p)
 	if q.map and q.map == Store.warmedMap and p then Store.retainProduct("zone", q.key, p) end
 	Store.keep(q.key,"base")
+	if claimsNode and next(readers) then claimsNode.frame = WC.WorkStats.frames end
 	Store.dirty("place", keyOf(q.e))
 end
 -- Prepare outlines in the same slice as the solve.
@@ -1528,7 +1529,7 @@ L.reader("journal", { words = "Reading your journal",
 	pending = function(ent) return not C.Ready() and ofBook(ent) end,
 	progress = function() return C.ReadProgress() end })
 local function needsClaims(ent)
-	local p = ent and (ent.place or ent)
+	local p = ent and ent.place
 	if not p then return false end
 	if p.kind == "home" then return true end
 	if p.kind == "list" then
@@ -1614,7 +1615,6 @@ L.reader("places", { words = "Finding where things stand",
 		return d, n
 	end,
 })
-local waitReader
 C.LoadLog.waits = C.LoadLog.waits or {}
 function Store.mount(notify,stage,foreground)
 	local W = {stage=stage,foreground=foreground,awaited={},revision=0}
@@ -1626,13 +1626,9 @@ function Store.mount(notify,stage,foreground)
 	function W.reset(keepWait)
 		W.model = nil
 		W.awaited = {}
-		if not keepWait then
-			W.wait = nil
-			if waitReader == W then waitReader = nil end
-		end
+		if not keepWait then W.wait = nil end
 	end
 	function W.close()
-		if waitReader == W then waitReader = nil end
 		Store.asking(W,nil)
 		if W.search then FX.unregisterSearch(W.search) end
 		owners[W],readers[W] = nil,nil
@@ -1642,11 +1638,7 @@ function Store.mount(notify,stage,foreground)
 	end
 	function W.state()
 		local ent = W.place
-		if not ent then
-			W.wait = nil
-			if waitReader == W then waitReader = nil end
-			return nil
-		end
+		if not ent then W.wait = nil; return nil end
 		local w = W.wait
 		if w and w.place ~= ent then w, W.wait = nil, nil end
 		local minOrder = w and w.lead and (w.lead.order or 99) or 0
@@ -1660,11 +1652,8 @@ function Store.mount(notify,stage,foreground)
 		end
 		if not firstIdx then
 			W.wait = nil
-			if waitReader == W then waitReader = nil end
 			return nil
 		end
-		if W.foreground and not needsClaims(ent) then waitReader = W
-		elseif waitReader == W then waitReader = nil end
 		if not w then
 			w = { place = ent, places = {}, base = 0, high = 0 }
 			W.wait = w
@@ -2602,21 +2591,19 @@ do
 		if FX.countWork(spent, pace, Store.claimsDone) and visible(needsCounts) then Store.dirty("list") end
 		return FX.counted()
 	end)
-	local claims = task("claims",3,function(n)
-		if waitReader then
-			n.frame = WC.WorkStats.frames
-			return false
-		end
+	claimsNode = { key = "claims" }
+	function claimsNode.step(stop)
+		Store.sliceEnd = stop
 		Store.claimWork()
 		currentMap()
 		index()
-		if Store.claimsDone and Store.known() then
+		if Store.known() then
 			C.LoadLog.warm.ended = GetTime()
 			markWarm()
 			prewarmZone()
 		end
 		return Store.claimsDone or (Store.claims and Store.claims.failed)
-	end,visible)
+	end
 	FX.subscribe(Store.search)
 	function Store.wake()
 		local ready = C.Ready()
@@ -2627,7 +2614,11 @@ do
 		if FX.searching() and not FX.isNamesDone() then index() end
 		if ready then
 			local known = Store.known()
-			if not known and not (Store.claims and Store.claims.failed) then claims() end
+			if not known and not (Store.claims and Store.claims.failed) then
+				claimsNode.combat = visible()
+				if C.ReadPublished()==WC.WorkStats.frames then claimsNode.frame = WC.WorkStats.frames end
+				WC.Schedule(claimsNode,3)
+			end
 			if known then
 				local d = Store.during
 				if d and not d.warmed and Store.claimsPlaced() then prewarmZone() end

@@ -432,7 +432,7 @@ function UI.push(place, across)
 	browse(place, across and { across = true, path = P.pathOf(place) } or nil)
 	Editor.done(true)
 	Rows.setRestoreScroll(nav:Depth() <= depth and nav:Top().scroll or 0)
-	if nav:Depth() <= depth then nav:Top().reorder, nav:Top().pinned = true, nil end
+	if nav:Depth() <= depth then nav:Top().reorder = true end
 	UI.slide(nav:Depth() > depth and 1 or -1)
 	draw()
 end
@@ -451,7 +451,7 @@ function UI.popTo(i)
 	if i >= nav:Depth() then return end
 	Editor.done(true)
 	local ent = nav:PopTo(i)
-	ent.reorder, ent.pinned = true, nil
+	ent.reorder = true
 	Rows.setRestoreScroll(ent.scroll)
 	UI.slide(-1)
 	draw()
@@ -464,7 +464,7 @@ function UI.setFilter(key)
 	ent.positions = ent.positions or {}
 	ent.positions[ent.filter or "all"] = { cursor = ent.cursor, row = ent.row, scroll = Rows.scroll() }
 	local old = ent.positions[key] or {}
-	ent.filter, ent.order, ent.cursor, ent.row, ent.shownRows, ent.pinned = key, nil, old.cursor, old.row or 1, nil, nil
+	ent.filter, ent.order, ent.cursor, ent.row, ent.shownRows = key, nil, old.cursor, old.row or 1, nil
 	Rows.resetScroll(old.scroll or 0)
 	draw()
 end
@@ -1053,11 +1053,6 @@ function UI.bindPage(p)
 		setCircle()
 		Map.follow()
 		Map.drawArrow()
-		if UI.listDirty then
-			UI.since = 0
-			draw()
-			return
-		end
 		-- Tick the single header wait bar per frame (matching ToolPage.lua's showWait contract).
 		local ent = nav:Top()
 		local wasActive = UI.wait:Active()
@@ -1065,15 +1060,29 @@ function UI.bindPage(p)
 		if wasActive and not hasWork then
 			if UI.model and UI.model.waiting then
 				UI.listDirty = true
-				UI.since = 0
-				draw()
-				return
 			else
-				updateWait(ent, true)
-				header(ent)
+				if ent.place.key and UI.heated and not UI.listDirty then
+					UI.heated = false
+					UI.drawShown()
+					_, hasWork = updateWait(ent, false)
+				end
+				if not hasWork and not (ent.place.key and (UI.listDirty or (touched[ent.place.key] and not (Map.subject() and Map.subject().placed)))) then
+					if UI.wait then
+						if UI.model and UI.model.failed then UI.wait:Cancel()
+						else UI.wait:Update(ent, nil, 0, nil, nil, nil, true, false) end
+					end
+					UI.waiting = false
+					UI.reader.log(false)
+					header(ent)
+				end
 			end
 		elseif not wasActive and hasWork then
 			header(ent)
+		end
+		if UI.listDirty then
+			UI.since = 0
+			draw()
+			return
 		end
 		if UI.heated then
 			UI.heated = false
