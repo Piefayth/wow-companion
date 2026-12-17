@@ -406,6 +406,11 @@ fn run_loop(
             let free_slots: Vec<String> = (1..=q.policy.max_wip)
                 .map(|i| format!("slot-{i}"))
                 .filter(|s| !handles.contains_key(s))
+                .filter(|s| {
+                    rt.slots.get(s).is_none_or(|st| {
+                        st.task_id.is_none() || (st.phase == "IDLE" && !st.pid.is_some_and(state::pid_alive))
+                    })
+                })
                 .collect();
 
             if !free_slots.is_empty() {
