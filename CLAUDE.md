@@ -385,8 +385,8 @@ only the tip of a multi-commit push. A notes-only tip compares identical addon t
 so run the gate on each integration before tagging.
 
 A temporary Git index snapshots tracked files and non-ignored additions, including
-edits and excluding deletions. Native and Lupa checks share read-only extractions
-keyed by Git tree in `target/work-budget/`.
+edits and excluding deletions. Each measurement runs on a read-only extraction of its
+Git tree under `target/work-budget/`, removed after it.
 Only base measurements are cached. The checksum binds them to the Git addon tree, harness,
 fixtures and runtime files, including Python's loaded modules. Coverage bypasses this cache.
 
