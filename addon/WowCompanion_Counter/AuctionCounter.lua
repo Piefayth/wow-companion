@@ -105,9 +105,10 @@ local function lookOf(e)
 	if not (open() and e.bag and e.slot) then return nil, e.id end
 	return T().LookKey(e.id, ItemLocation:CreateFromBagAndSlot(e.bag, e.slot))
 end
+local stockAnswered -- Sell's reads resume when one is answered (below)
 local function retrySell(row)
 	local key, as = lookOf(row.e)
-	X.Inspect(row.ident, row.e.id, key, as, true)
+	X.Inspect(row.ident, row.e.id, key, as, true, stockAnswered)
 end
 -- Sell shows normal post progress on the row. A post still awaiting a reply
 -- at close and its unknown outcome on reopening are announced independently.
@@ -291,7 +292,7 @@ local selling = K.selling or { id = "selling", title = "Sell", empty = "Nothing 
 local sellPlan, stockPending = {}, false
 local agentCode = WC.AgentCode
 local checkStock
-local function stockAnswered()
+function stockAnswered()
 	local t = X.Tool()
 	if t then t:Later() end
 	checkStock()
@@ -390,7 +391,7 @@ function resolveStock(row, chosen)
 			row.step = false
 			row.right, row.action = "No answer", RETRY_LOOK
 		else
-			row.look, row.check = X.Inspect(row.ident, row.e.id, key, as)
+			row.look, row.check = X.Inspect(row.ident, row.e.id, key, as, nil, stockAnswered)
 			if row.e.checking then
 				row.step = false
 				row.right = (row.check == "reading" or row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"

@@ -512,17 +512,18 @@ end
 local function redraw()
 	if K.tool then K.tool:Later() end
 end
--- One timer function for every selection: a later selection replaces what it sends.
+-- One background job for every selection: a later selection replaces what it sends.
 local function sendInspected()
 	local s, t = inspected, T()
 	if not (s and s.state == "queued") then return true end
 	s.state = nil
 	if s.house ~= Mk().Open() or t.Looking() then return true end
 	s.state = "asked"
-	if s.as then t.Look(s.id, redraw, s.key) else t.LookItem(s.id, redraw) end
+	if s.as then t.Look(s.id, s.done, s.key) else t.LookItem(s.id, s.done) end
 	return true
 end
-function X.Inspect(row, id, key, as, force)
+-- done: called with the answer (default: the page drawn again)
+function X.Inspect(row, id, key, as, force, done)
 	if not id or not open() then return X.StopInspecting() end
 	local t = T()
 	if not inspected or inspected.row ~= row or inspected.as ~= as or inspected.house ~= house() then
@@ -541,7 +542,7 @@ function X.Inspect(row, id, key, as, force)
 	end
 	inspected.state = nil
 	if not t.Looking() and not agentCode() then
-		inspected.state, inspected.id, inspected.key = "queued", id, key
+		inspected.state, inspected.id, inspected.key, inspected.done = "queued", id, key, done or redraw
 		WC.Background(sendInspected)
 	end
 	return nil, "reading"
