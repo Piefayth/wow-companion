@@ -17,8 +17,8 @@ K.deferred = K.deferred or {}
 -- While a measured job is queued, count each runner frame once (K.watched, K.counts). Missed turns are
 -- named by the last callback's registration site, not charged the time between frames.
 K.names = K.names or setmetatable({}, { __mode = "k" })
--- awake is the runner shown: its visibility is the one record of it, so a second run of this file
--- finds the runner as it was, hidden or not
+-- state tracks K.runner's lifecycle: 0 = hidden/idle, 1 = shown (fg/repeat only), 2 = shown + watching global mouse.
+-- Initialized from runner:IsShown() so a second run of this file stays in sync with K.runner.
 if not K.runner then
 	K.runner = CreateFrame("Frame")
 	K.runner:Hide()
@@ -29,6 +29,7 @@ local queued, moves, combat, names = K.queued, K.moves, K.combat, K.names
 local runner = K.runner
 local showRunner, hideRunner = runner.Show, runner.Hide
 local registerEvent, unregisterEvent = runner.RegisterEvent, runner.UnregisterEvent
+local state = runner.IsShown and runner:IsShown() and 1 or 0
 local function unlink(n)
 	local q = n.queue
 	if not q then return end
@@ -55,29 +56,37 @@ local function hasBgWork()
 end
 local function onInput() K.input = true end
 runner:SetScript("OnEvent", onInput)
-local watching
-local function syncMouseWatch(on)
-	if watching == on then return end
-	watching = on
-	if not registerEvent then return end
-	if on then
+local function watch()
+	if state == 0 then showRunner(runner) end
+	state = 2
+	if registerEvent then
 		registerEvent(runner, "GLOBAL_MOUSE_DOWN")
 		registerEvent(runner, "GLOBAL_MOUSE_UP")
-	else
+	end
+end
+local function unwatch()
+	if state == 2 then state = 1 end
+	if unregisterEvent then
 		unregisterEvent(runner, "GLOBAL_MOUSE_DOWN")
 		unregisterEvent(runner, "GLOBAL_MOUSE_UP")
 	end
 end
 restoreDeferred()
 do
-	local bg = hasBgWork()
-	syncMouseWatch(bg)
-	if bg or #first > 0 or ready0.head ~= nil or K.repeatInput then showRunner(runner) end
+	if hasBgWork() then
+		watch()
+	else
+		unwatch()
+		if (#first > 0 or ready0.head ~= nil or K.repeatInput) and state == 0 then
+			state = 1
+			showRunner(runner)
+		end
+	end
 end
 -- Yield background queues on the next update only while background work is already queued
 -- (never wake an idle runner or delay work newly scheduled by the input itself).
 function WC.Input()
-	if watching then K.input = true end
+	if state == 2 then K.input = true end
 end
 function WC.InputHandler(fn)
 	return function(...)
@@ -89,10 +98,11 @@ end
 function WC.RepeatInput(fn, held)
 	if held then
 		K.repeatInput = fn
-		showRunner(runner)
+		if state == 0 then state = 1; showRunner(runner) end
 	elseif K.repeatInput == fn then
 		K.repeatInput = nil
-		if not watching and #first == 0 and ready0.head == nil then
+		if state == 1 and #first == 0 and ready0.head == nil then
+			state = 0
 			hideRunner(runner)
 		end
 	end
@@ -103,20 +113,25 @@ end
 -- Each resumable product is its own queue link. Relinking never discards
 -- a suspended stack. A nil tier parks the product until its input arrives.
 K.stats = K.stats or {steps=0,overruns=0,maxMS=0,frames=0,maxAge=0}
-WC.WorkStats = K.stats
+local stats = K.stats
+WC.WorkStats = stats
 function WC.Scheduled(n, tier)
 	if not n or (tier ~= nil and n.tier ~= tier) then return false end
 	return n.running == true or n.queue ~= nil
 end
 function WC.Schedule(n,tier)
 	if n.tier == tier and (n.queue or n.running) then return end
-	unlink(n)
+	if n.queue then unlink(n) end
 	n.tier = tier
 	if tier and not n.running then
-		n.since = K.stats.frames
+		n.since = stats.frames
 		append(n,K.ready[tier])
-		if tier > 0 and not watching then syncMouseWatch(true) end
-		showRunner(runner)
+		if tier > 0 then
+			if state ~= 2 then watch() end
+		elseif state == 0 then
+			state = 1
+			showRunner(runner)
+		end
 	end
 end
 local function run(n,stop)
@@ -142,7 +157,6 @@ local function ready(limit)
 	end
 end
 local function dispatch(stop,limit,fight)
-	local stats = K.stats
 	while true do
 		local n = ready(limit)
 		if not n then break end
@@ -209,7 +223,7 @@ end
 K.runner:SetScript("OnUpdate", function(self, elapsed)
 	if deferred.head then restoreDeferred() end
 	if K.repeatInput then K.repeatInput(elapsed) end
-	local bg = watching and (#jobs > 0 or #urgent > 0 or ready1.head ~= nil or ready2.head ~= nil or ready3.head ~= nil)
+	local bg = state == 2 and (#jobs > 0 or #urgent > 0 or ready1.head ~= nil or ready2.head ~= nil or ready3.head ~= nil)
 	local yield
 	if bg then
 		yield = K.input and not K.yielded
@@ -220,17 +234,16 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 			if #first == 0 and ready0.head == nil then return end
 		end
 	else
-		if watching then syncMouseWatch(false) end
+		if state == 2 then unwatch() end
 		K.input, K.yielded = nil, nil
 		if #first == 0 and ready0.head == nil then
-			if not K.repeatInput then hideRunner(self) end
+			if not K.repeatInput and state ~= 0 then state = 0; hideRunner(self) end
 			return
 		end
 	end
 	local start = debugprofilestop()
 	local slice = headroom(start)
 	K.lastStart, K.slice = start, slice
-	local stats = K.stats
 	local nextFrame = stats.frames + 1
 	stats.frames, stats.live, stats.active = nextFrame, 0, nextFrame
 	local stop = start + slice
@@ -244,10 +257,11 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 			else ok, err = pcall(fn) end
 			if not ok then problem(fn, err) end
 		end
-		if yield or not watching then
+		if yield or state ~= 2 then
 			if ready0.head then dispatch(stop, 0, InCombatLockdown()) end
 			stats.active = nil
-			if not yield and not watching and #first == 0 and ready0.head == nil and not K.repeatInput then
+			if not yield and state == 1 and #first == 0 and ready0.head == nil and not K.repeatInput then
+				state = 0
 				hideRunner(self)
 			end
 			return
@@ -312,9 +326,9 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 	if not tally and #jobs == 0 then
 		stats.active = nil
 		if #urgent == 0 and ready1.head == nil and ready2.head == nil and ready3.head == nil then
-			if watching then syncMouseWatch(false) end
+			if state == 2 then unwatch() end
 			K.yielded = nil
-			if #first == 0 and ready0.head == nil and not K.repeatInput then hideRunner(self) end
+			if #first == 0 and ready0.head == nil and not K.repeatInput and state ~= 0 then state = 0; hideRunner(self) end
 		end
 		return
 	end
@@ -335,9 +349,9 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 	end
 	stats.active = nil
 	if #jobs == 0 and #urgent == 0 and ready1.head == nil and ready2.head == nil and ready3.head == nil then
-		if watching then syncMouseWatch(false) end
+		if state == 2 then unwatch() end
 		K.yielded = nil
-		if #first == 0 and ready0.head == nil and not K.repeatInput then hideRunner(self) end
+		if #first == 0 and ready0.head == nil and not K.repeatInput and state ~= 0 then state = 0; hideRunner(self) end
 	end
 end)
 function WC.First(fn)
@@ -345,7 +359,7 @@ function WC.First(fn)
 	names[fn] = names[fn] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown draw"
 	firstSet[fn] = true
 	first[#first + 1] = fn
-	showRunner(runner)
+	if state == 0 then state = 1; showRunner(runner) end
 end
 -- the slice running now: when it began (debugprofilestop, its identity: one deadline for every job it serves), its ms
 -- and when the job running now was given its turn, for a job's own account of what it got; nothing outside the
@@ -365,8 +379,7 @@ function WC.Background(job, frameCounts, direction, combat)
 	queued[job] = q
 	names[job] = names[job] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown job"
 	q[#q + 1] = job
-	if not watching then syncMouseWatch(true) end
-	showRunner(runner)
+	if state ~= 2 then watch() end
 end
 
 -- A sort done a slice at a time (the Counter's catalogue's orders, the Compendium's Market lists:

@@ -453,10 +453,11 @@ local function layCols(items, W)
 			end
 			for j, v in ipairs(it.cols) do
 				local width = j == it.where and metric(it, "caption", 0, v) or measured("caption", 0, capAt, v)
-				g.w[j] = max(g.w[j] or 0, width)
+				if width > (g.w[j] or 0) then g.w[j] = width end
 			end
 			c.groups[c.j] = g
-			g.floor = max(g.floor, longestWord(it.name, rowAt))
+			local lw = longestWord(it.name, rowAt)
+			if lw > g.floor then g.floor = lw end
 		end
 	end
 	function c.to(i)
