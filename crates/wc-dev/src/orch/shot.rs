@@ -2,7 +2,10 @@
 //! Drives headless Edge via DevTools Protocol (`Emulation.setDeviceMetricsOverride` +
 //! `Page.captureScreenshot`) so phone-width shots (e.g. 390x844), open SSE streams,
 //! `#tab=...&open=...` hashes, and synchronous PNG writes all work reliably without scripts.
-use crate::orch::{serve, state::Store};
+use crate::orch::{
+    serve,
+    state::{Store, kill_process_tree},
+};
 use anyhow::{Context, Result, anyhow, bail};
 use sha1::{Digest, Sha1};
 use std::{
@@ -13,7 +16,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub struct ShotOptions {
@@ -25,6 +28,7 @@ pub struct ShotOptions {
     pub url: Option<String>,
     pub full_page: bool,
     pub wait_ms: u64,
+    pub timeout_secs: u64,
 }
 
 fn find_browser() -> Result<PathBuf> {
@@ -55,13 +59,25 @@ struct ChildGuard {
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
+        // Kill the entire browser process tree (parent + renderer/GPU/network/utility children)
+        // so headless Edge never leaks orphan processes after normal exit, error, or timeout.
+        let _ = kill_process_tree(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = fs::remove_dir_all(&self.profile_dir);
     }
 }
 
+fn remaining(deadline: Instant, step: &str) -> Result<Duration> {
+    let now = Instant::now();
+    if now >= deadline {
+        bail!("wc-dev orch shot timed out during {step}");
+    }
+    Ok(deadline - now)
+}
+
 pub fn run(store: &Store, repo_root: &Path, opts: ShotOptions) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(opts.timeout_secs.max(3));
     let target_url = if let Some(u) = opts.url {
         append_hash(u, opts.hash.as_deref())
     } else {
@@ -82,10 +98,12 @@ pub fn run(store: &Store, repo_root: &Path, opts: ShotOptions) -> Result<()> {
         .args([
             "--headless=new",
             "--disable-gpu",
+            "--disable-crash-reporter",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-extensions",
             "--disable-background-networking",
+            "--mute-audio",
             "--remote-debugging-port=0",
             &format!("--user-data-dir={}", profile_dir.display()),
             "about:blank",
@@ -112,11 +130,11 @@ pub fn run(store: &Store, repo_root: &Path, opts: ShotOptions) -> Result<()> {
 
     let _guard = ChildGuard { child, profile_dir };
     let debug_port = rx
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(remaining(deadline, "browser startup")?)
         .context("timed out waiting for headless browser DevTools port")?;
 
-    let ws_path = open_cdp_target(debug_port)?;
-    let mut ws = CdpWs::connect(debug_port, &ws_path)?;
+    let ws_path = open_cdp_target(debug_port, deadline)?;
+    let mut ws = CdpWs::connect(debug_port, &ws_path, deadline)?;
 
     let mobile = opts.width <= 520;
     ws.call(
@@ -127,12 +145,13 @@ pub fn run(store: &Store, repo_root: &Path, opts: ShotOptions) -> Result<()> {
             "deviceScaleFactor": if mobile { 2 } else { 1 },
             "mobile": mobile,
         }),
+        deadline,
     )?;
-    ws.call("Page.enable", serde_json::json!({}))?;
-    ws.call("Page.navigate", serde_json::json!({ "url": target_url }))?;
+    ws.call("Page.navigate", serde_json::json!({ "url": target_url }), deadline)?;
 
     // Wait for DOM load + initial /api/state fetch + hash sheet paint without waiting on open SSE.
-    thread::sleep(Duration::from_millis(opts.wait_ms.max(150)));
+    let wait = Duration::from_millis(opts.wait_ms.max(150)).min(remaining(deadline, "paint wait")?);
+    thread::sleep(wait);
 
     let resp = ws.call(
         "Page.captureScreenshot",
@@ -140,6 +159,7 @@ pub fn run(store: &Store, repo_root: &Path, opts: ShotOptions) -> Result<()> {
             "format": "png",
             "captureBeyondViewport": opts.full_page,
         }),
+        deadline,
     )?;
     let b64 = resp
         .pointer("/result/data")
@@ -172,9 +192,11 @@ fn append_hash(base: String, hash: Option<&str>) -> String {
     format!("{prefix}#{clean}")
 }
 
-fn http_json(port: u16, method: &str, path: &str) -> Result<serde_json::Value> {
+fn http_json(port: u16, method: &str, path: &str, deadline: Instant) -> Result<serde_json::Value> {
+    let timeout = remaining(deadline, path)?;
     let mut s = TcpStream::connect(("127.0.0.1", port))?;
-    s.set_read_timeout(Some(Duration::from_secs(10)))?;
+    s.set_read_timeout(Some(timeout))?;
+    s.set_write_timeout(Some(timeout))?;
     write!(
         s,
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
@@ -210,8 +232,8 @@ fn http_json(port: u16, method: &str, path: &str) -> Result<serde_json::Value> {
     serde_json::from_slice(&body).with_context(|| format!("parsing DevTools JSON from {path}"))
 }
 
-fn open_cdp_target(port: u16) -> Result<String> {
-    let val = http_json(port, "GET", "/json/list")?;
+fn open_cdp_target(port: u16, deadline: Instant) -> Result<String> {
+    let val = http_json(port, "GET", "/json/list", deadline)?;
     if let Some(arr) = val.as_array()
         && let Some(ws) = arr
             .iter()
@@ -222,7 +244,7 @@ fn open_cdp_target(port: u16) -> Result<String> {
     {
         return Ok(path.to_string());
     }
-    let created = http_json(port, "PUT", "/json/new?about:blank")?;
+    let created = http_json(port, "PUT", "/json/new?about:blank", deadline)?;
     let ws = created
         .get("webSocketDebuggerUrl")
         .and_then(|v| v.as_str())
@@ -239,9 +261,11 @@ struct CdpWs {
 }
 
 impl CdpWs {
-    fn connect(port: u16, path: &str) -> Result<Self> {
+    fn connect(port: u16, path: &str, deadline: Instant) -> Result<Self> {
+        let timeout = remaining(deadline, "CDP websocket connect")?;
         let mut stream = TcpStream::connect(("127.0.0.1", port))?;
-        stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
         let key = "dGhlIHNhbXBsZSBub25jZQ==";
         write!(
             stream,
@@ -345,12 +369,19 @@ impl CdpWs {
         }
     }
 
-    fn call(&mut self, method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
+    fn call(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+        deadline: Instant,
+    ) -> Result<serde_json::Value> {
         let id = self.next_id;
         self.next_id += 1;
         let req = serde_json::json!({ "id": id, "method": method, "params": params });
+        self.stream.set_write_timeout(Some(remaining(deadline, method)?))?;
         self.send_text(&req.to_string())?;
         loop {
+            self.stream.set_read_timeout(Some(remaining(deadline, method)?))?;
             let txt = self.recv_text()?;
             let val: serde_json::Value = serde_json::from_str(&txt)?;
             if val.get("id").and_then(|v| v.as_u64()) == Some(id) {

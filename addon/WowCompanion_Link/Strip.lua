@@ -161,7 +161,7 @@ do
 	end
 
 	function WowCompanion_Strip.Receipt(inbox)
-		local key = inbox.claim or inbox.rejected or inbox.key
+		local key = inbox.claim or inbox.key
 		local visible = showing and showing.key == key
 		local request = visible and showing.request
 		if not visible then
@@ -170,7 +170,7 @@ do
 			end
 		end
 		local thread = request and request.thread
-		local ok = not inbox.rejected
+		local ok = not inbox.refused
 		if thread then
 			ok = inbox.claim == request.key
 			if ok and pending[thread] == request then pending[thread] = nil end
@@ -187,9 +187,11 @@ do
 			if request.done then request.done(true, inbox) end
 		end
 	end
-	WC.Link.Handle("read", function(inbox)
+	WC.Link.Handle("receipt", function(inbox)
 		WowCompanion_Strip.Receipt(inbox)
-		return "read: " .. tostring(inbox.key)
+		if inbox.answer then WC.Send("COMPANION_ANSWER", inbox.answer) end
+		if inbox.refused and not inbox.field then WC.Say("|cffff7777" .. inbox.refused .. "|r") end
+		return "receipt: " .. inbox.key
 	end)
 	if WC.Link.SetStrip then WC.Link.SetStrip(WowCompanion_Strip) end
 end

@@ -167,7 +167,7 @@ impl Writes {
     /// - every message a newer one outdates (a progress line its request's, a
     ///   dev_load the last dev_load: `message::outdated_by`);
     /// - every write up to an ask's, once the PC has read the game's answer to
-    ///   it (`message::read_of`): the game draws that answer only as it runs the
+    ///   it (`Msg::receipt_key`): the game draws that answer only as it runs the
     ///   ask, so it has applied that write and every one before;
     /// - every message past its due, which the game would not run.
     fn append<'a>(&mut self, messages: impl IntoIterator<Item = &'a Msg>, now: u64) -> u32 {
@@ -180,7 +180,7 @@ impl Writes {
                     previous.retain(|Kept(key, ..)| key != &outdated);
                 }
             }
-            if let Some(id) = message::read_of(msg) && let Some(applied) = self.asks.remove(id) {
+            if let Some(id) = msg.receipt_key() && let Some(applied) = self.asks.remove(id) {
                 self.writes.iter_mut().take(applied as usize).for_each(Vec::clear);
                 self.asks.retain(|_, n| *n > applied);
             }
@@ -980,17 +980,17 @@ mod tests {
         assert!(writes.lua(&[], &[], None).len() > baseline + (1 << 20));
         let unanswered = writes.clone();
         // another strip read (a command's nonce) is no answer to it
-        writes.add(&[crate::message::read("17969287765925")], 0);
+        writes.add(&[crate::wire::Response::Read.receipt("17969287765925")], 0);
         assert_eq!(writes.writes[..4], unanswered.writes[..]);
         // the PC read the game's answer: the game has applied writes 1-3
-        assert_eq!(writes.add(&[crate::message::read("42")], 0), 6);
+        assert_eq!(writes.add(&[crate::wire::Response::Read.receipt("42")], 0), 6);
         assert!(writes.asks.is_empty());
         assert_eq!(
             writes.lua(&[], &[], None),
             mail_fixture(8, 6, "{ { n = 1, messages = { } }, { n = 2, messages = { } }, { n = 3, messages = { } }, \
              { n = 4, messages = { { kind = \"notice\", text = \"hi\" } } }, \
-             { n = 5, messages = { { kind = \"read\", key = \"17969287765925\" } } }, \
-             { n = 6, messages = { { kind = \"read\", key = \"42\" } } } },\nstate = { },\nlines = { }, jobs = { }")
+             { n = 5, messages = { { kind = \"receipt\", key = \"17969287765925\" } } }, \
+             { n = 6, messages = { { kind = \"receipt\", key = \"42\" } } } },\nstate = { },\nlines = { }, jobs = { }")
         );
         assert!(writes.lua(&[], &[], None).len() < baseline + 300, "the inbox is back to its size, give or take three numbered writes");
     }
@@ -1025,7 +1025,7 @@ mod tests {
         assert_eq!((&asked.writes[0], &asked.writes[2..]), (&plain.writes[0], &plain.writes[1..]));
         assert_eq!(asked.actions, plain.actions, "an action's receipt is the ledger's, never the writes'");
         // answered: the writes after the ask stay to be applied
-        asked.add(&[crate::message::read("42")], 0);
+        asked.add(&[crate::wire::Response::Read.receipt("42")], 0);
         assert!(asked.writes[..2].iter().all(Vec::is_empty));
         assert_eq!(&asked.writes[2..4], &plain.writes[1..]);
         assert_eq!(asked.actions, plain.actions);

@@ -164,7 +164,7 @@ pub fn run_task(
 
     // Phase 1: IMPLEMENT
     let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, &prior_commits);
-    store.append_feed(task_id, "phase", format!("IMPLEMENT ({worker_kind})"))?;
+    store.append_step(task_id, "phase", "impl", None, format!("IMPLEMENT ({worker_kind})"))?;
     slot_phase(store, slot_name, "IMPLEMENT", &worker_kind, 0, "Launching worker")?;
 
     let mut total_turns: u32 = 0;
@@ -183,7 +183,9 @@ pub fn run_task(
         0,
         None,
     )?;
-    m.implement_s = t_impl.elapsed().as_secs();
+    let impl_s = t_impl.elapsed().as_secs();
+    m.implement_s = impl_s;
+    let _ = store.append_step(task_id, "phase_end", "impl", Some(impl_s), format!("IMPLEMENT finished ({impl_s}s)"));
     m.cmds.extend(outcome.cmds);
     total_turns += outcome.turns;
     total_tokens += outcome.tokens;
@@ -224,12 +226,19 @@ pub fn run_task(
         )?;
         let t_wait = Instant::now();
         let Some(_verify_permit) = acquire_verify_permit(store, slot_name, task_id, task.priority_rank(), policy.max_verify)? else {
-            m.verify_wait_s += t_wait.elapsed().as_secs();
+            let w_s = t_wait.elapsed().as_secs();
+            m.verify_wait_s += w_s;
+            let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(w_s), format!("Verify wait ended ({w_s}s)"));
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
             return cancel_task(store, slot_name, &policy.base_branch, task_id);
         };
-        m.verify_wait_s += t_wait.elapsed().as_secs();
+        let wait_s = t_wait.elapsed().as_secs();
+        m.verify_wait_s += wait_s;
+        if wait_s > 0 {
+            let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(wait_s), format!("Verify wait finished ({wait_s}s)"));
+        }
         slot_activity(store, slot_name, "Running wc-dev lint + verify --changed")?;
+        let _ = store.append_step(task_id, "phase", "verify", None, "VERIFY (lint + verify --changed)");
         if pool::sync_with_base(&slot_dir, &policy.base_branch).unwrap_or(false) {
             let _ = store.append_feed(
                 task_id,
@@ -248,7 +257,9 @@ pub fn run_task(
             &mut m.uncached_suites,
         )?;
         drop(_verify_permit);
-        m.verify_s += t_ver.elapsed().as_secs();
+        let ver_s = t_ver.elapsed().as_secs();
+        m.verify_s += ver_s;
+        let _ = store.append_step(task_id, "phase_end", "verify", Some(ver_s), format!("VERIFY finished ({ver_s}s)"));
         if store.is_cancelled(task_id) {
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
             return cancel_task(store, slot_name, &policy.base_branch, task_id);
@@ -284,9 +295,11 @@ pub fn run_task(
                 let diff_stat = pool::git(&slot_dir, &["diff", "--stat", &format!("{}...HEAD", policy.base_branch)])
                     .unwrap_or_default();
                 let fix_prompt = build_fix_prompt(&task, &spec_text, &diff_stat, &failure_excerpt);
-                store.append_feed(
+                store.append_step(
                     task_id,
                     "phase",
+                    "fix",
+                    None,
                     format!("FIX round {ci_round}/{} ({worker_kind})", policy.max_ci_rounds),
                 )?;
                 slot_phase(
@@ -310,7 +323,9 @@ pub fn run_task(
                     total_tokens,
                     None,
                 )?;
-                m.fix_s += t_fix.elapsed().as_secs();
+                let fix_s = t_fix.elapsed().as_secs();
+                m.fix_s += fix_s;
+                let _ = store.append_step(task_id, "phase_end", "fix", Some(fix_s), format!("FIX round {ci_round} finished ({fix_s}s)"));
                 m.cmds.extend(fix_out.cmds);
                 total_turns += fix_out.turns;
                 total_tokens += fix_out.tokens;
@@ -339,7 +354,7 @@ pub fn run_task(
     }
     if task.reviewer.as_deref() == Some("opus-diff-only") {
         store.update_task(task_id, |t| t.status = "reviewing".into())?;
-        store.append_feed(task_id, "phase", "REVIEW (opus diff-only)")?;
+        store.append_step(task_id, "phase", "review", None, "REVIEW (opus diff-only)")?;
         slot_phase(
             store,
             slot_name,
@@ -364,7 +379,9 @@ pub fn run_task(
             total_tokens,
             Some("opus"),
         )?;
-        m.review_s += t_rev.elapsed().as_secs();
+        let rev_s = t_rev.elapsed().as_secs();
+        m.review_s += rev_s;
+        let _ = store.append_step(task_id, "phase_end", "review", Some(rev_s), format!("REVIEW finished ({rev_s}s)"));
         total_turns += rev_out.turns;
         total_tokens += rev_out.tokens;
         if store.is_cancelled(task_id) {
@@ -383,7 +400,7 @@ pub fn run_task(
             }
             if verdict.verdict == "must_fix" && !verdict.must_fix.is_empty() {
                 let items = verdict.must_fix.join("\n- ");
-                store.append_feed(task_id, "warn", format!("Review requested must_fix:\n- {items}"))?;
+                store.append_step(task_id, "warn", "review_fix", None, format!("Review requested must_fix:\n- {items}"))?;
                 let fix_prompt = build_fix_prompt(&task, &spec_text, "", &format!("Reviewer must-fix items (strictly in spec):\n- {items}"));
                 slot_phase(
                     store,
@@ -406,7 +423,9 @@ pub fn run_task(
                     total_tokens,
                     None,
                 )?;
-                m.fix_s += t_rfix.elapsed().as_secs();
+                let rfix_s = t_rfix.elapsed().as_secs();
+                m.fix_s += rfix_s;
+                let _ = store.append_step(task_id, "phase_end", "review_fix", Some(rfix_s), format!("REVIEW-FIX finished ({rfix_s}s)"));
                 m.cmds.extend(fix_out.cmds);
                 total_turns += fix_out.turns;
                 total_tokens += fix_out.tokens;
@@ -422,14 +441,21 @@ pub fn run_task(
                     ci_round,
                     "Acquiring verify slot after review fixes...",
                 )?;
-        let t_wait2 = Instant::now();
-        let Some(_verify_permit2) = acquire_verify_permit(store, slot_name, task_id, task.priority_rank(), policy.max_verify)? else {
-            m.verify_wait_s += t_wait2.elapsed().as_secs();
-            m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-            return cancel_task(store, slot_name, &policy.base_branch, task_id);
-        };
-        m.verify_wait_s += t_wait2.elapsed().as_secs();
+                let t_wait2 = Instant::now();
+                let Some(_verify_permit2) = acquire_verify_permit(store, slot_name, task_id, task.priority_rank(), policy.max_verify)? else {
+                    let w_s = t_wait2.elapsed().as_secs();
+                    m.verify_wait_s += w_s;
+                    let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(w_s), format!("Verify wait ended ({w_s}s)"));
+                    m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+                    return cancel_task(store, slot_name, &policy.base_branch, task_id);
+                };
+                let wait2_s = t_wait2.elapsed().as_secs();
+                m.verify_wait_s += wait2_s;
+                if wait2_s > 0 {
+                    let _ = store.append_step(task_id, "phase_end", "verify_wait", Some(wait2_s), format!("Verify wait finished ({wait2_s}s)"));
+                }
                 slot_activity(store, slot_name, "Re-running verify after review fixes")?;
+                let _ = store.append_step(task_id, "phase", "verify", None, "VERIFY (after review fixes)");
                 let t_ver2 = Instant::now();
                 let ver2 = verify_slot(
                     store,
@@ -441,7 +467,9 @@ pub fn run_task(
                     &mut m.uncached_suites,
                 )?;
                 drop(_verify_permit2);
-                m.verify_s += t_ver2.elapsed().as_secs();
+                let ver2_s = t_ver2.elapsed().as_secs();
+                m.verify_s += ver2_s;
+                let _ = store.append_step(task_id, "phase_end", "verify", Some(ver2_s), format!("VERIFY finished ({ver2_s}s)"));
                 if store.is_cancelled(task_id) {
                     m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
                     return cancel_task(store, slot_name, &policy.base_branch, task_id);
@@ -478,9 +506,11 @@ pub fn run_task(
     m.flush(store, task_id, &worker_kind, "ready", total_turns, total_tokens);
     clear_slot(store, slot_name)?;
     pool::release_slot(&store.pool, slot_name, &policy.base_branch)?;
-    store.append_feed(
+    store.append_step(
         task_id,
         "done",
+        "ready",
+        None,
         format!(
             "READY for merge-queue ({branch} @ {head}, {}s total: impl {}s / verify {}s / rev {}s, {total_turns} steps, {}k tok)",
             m.started.elapsed().as_secs(),
@@ -583,7 +613,7 @@ fn build_implement_prompt(
          1. Removing obsolete code is top priority — never keep backwards-compatibility shims or old versions.\n\
          2. Stay strictly inside the task spec; do not touch `player/` or unrelated subsystems.\n\
          3. `wc-dev` is on PATH. Never run bare `cargo` — always run `wc-dev cargo ...` directly (no path variables).\n\
-         4. NEVER run `wc-dev verify all` during IMPLEMENT (wastes 15+ min on unrelated crates). Run ONLY `wc-dev lint` and the targeted proof tests named in the spec; the orchestrator runs `verify --changed` automatically.\n\
+         4. NEVER run `wc-dev verify all`, `wc-dev verify --changed`, or any test unrelated to your task during IMPLEMENT. Run ONLY `wc-dev lint` and the exact targeted test(s) for the files you are changing; the orchestrator runs impact-scoped verification automatically.\n\
          5. Leave the working tree clean with all changes committed on the current branch.\n\
          6. Keep your final reply concise: files changed, code deleted, and tests run.\n",
         id = task.id,
@@ -1250,8 +1280,13 @@ fn acquire_verify_permit(
             }
         };
         if msg != last_msg {
+            let first_wait = last_msg.is_empty();
             last_msg = msg.clone();
-            let _ = store.append_feed(task_id, "wait", &msg);
+            if first_wait {
+                let _ = store.append_step(task_id, "wait", "verify_wait", None, &msg);
+            } else {
+                let _ = store.append_feed(task_id, "wait", &msg);
+            }
         }
         let _ = slot_activity(store, slot_name, &msg);
         std::thread::sleep(Duration::from_secs(1));
@@ -1431,7 +1466,7 @@ fn cancel_task(store: &Store, slot_name: &str, base_branch: &str, task_id: &str)
         Some(sha) => format!("Stopped & parked by operator (autosaved WIP {sha})"),
         None => "Stopped & parked by operator".into(),
     };
-    store.append_feed(task_id, "warn", note)?;
+    store.append_step(task_id, "warn", "parked", None, note)?;
     Ok(format!("cancelled:{task_id}"))
 }
 
@@ -1457,7 +1492,7 @@ fn block_task(
     })?;
     clear_slot(store, slot_name)?;
     let _ = pool::release_slot(&store.pool, slot_name, base_branch);
-    store.append_feed(task_id, "error", format!("BLOCKED: {}", first_line(&full_reason)))?;
+    store.append_step(task_id, "error", "blocked", None, format!("BLOCKED: {}", first_line(&full_reason)))?;
     Ok(format!("blocked:{task_id}"))
 }
 

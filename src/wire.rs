@@ -638,6 +638,43 @@ pub(crate) fn ask(what: Ask, key: &str, due: u64, owner: Option<(&str, u64, u32)
     }).mail()
 }
 
+pub(crate) enum Setting {
+    Applied,
+    Binding(String),
+    Created(String),
+    Restored(String),
+}
+
+pub(crate) enum Response {
+    Read,
+    Changed(Setting),
+    Refused { field: Option<String>, why: String },
+}
+
+impl Response {
+    pub(crate) fn receipt(self, key: &str) -> Msg {
+        let mut receipt = Receipt { key: Chars(key.into()), refused: None, field: None, answer: None };
+        match self {
+            Self::Read => {}
+            Self::Changed(setting) => {
+                let mut answer = Outcome { binding: None, created: None, restored: None };
+                match setting {
+                    Setting::Applied => {}
+                    Setting::Binding(id) => answer.binding = Some(Chars(id)),
+                    Setting::Created(slot) => answer.created = Some(Chars(slot)),
+                    Setting::Restored(slot) => answer.restored = Some(Chars(slot)),
+                }
+                receipt.answer = Some(answer);
+            }
+            Self::Refused { field, why } => {
+                receipt.field = field.map(Chars);
+                receipt.refused = Some(Chars(message::clip(&why, COUNT, false).0));
+            }
+        }
+        Message::Receipt(receipt).mail().expect("strip fields fit within one frame")
+    }
+}
+
 pub(crate) fn dictation(job: u64, words: &str) -> io::Result<Msg> {
     Message::Dictation(Dictation { job: UInt(job), text: Chars(words.trim().into()) }).mail()
 }

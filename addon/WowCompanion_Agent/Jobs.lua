@@ -13,11 +13,9 @@ local K = WC.Kept("Agent/Jobs")
 local function wallMs() return time() * 1000 end
 local function audit(what, slot, detail) WC.Safely("jobs audit", WC.Link.Audit, what, slot, detail) end
 
-local function command(verb, slot, id)
-	audit("draw", slot, ("%s%s"):format(verb, id and (" %.0f"):format(id) or ""))
-	if not (WowCompanion_Strip and WowCompanion_Strip.Command) then return end
-	WowCompanion_Strip.Command(("%s %s%s"):format(verb, WC.Conversations.Wire(slot),
-		id and (" " .. ("%.0f"):format(id)) or ""))
+local function command(verb, slot, id, done)
+	audit("draw", slot, ("%s %.0f"):format(verb, id))
+	WowCompanion_Strip.Command(("%s %s %.0f"):format(verb, WC.Conversations.Wire(slot), id), done)
 end
 
 local function nowMs() return GetTime() * 1000 end

@@ -2,7 +2,7 @@
 -- replaced, including the refusal or interruption that made a retry necessary.
 --
 -- Buttons are set by pressing, as in any game's key settings: confirming a row
--- draws `bind <key> <capture> start`; once the companion's status says it is collecting
+-- draws `bind <key> <capture> start`; once the receipt says it is collecting
 -- (`binding`), the row says so and takes the press: a pad's button, a key or a
 -- mouse button (the companion reads all three). The talk button is one button,
 -- or one key held with Shift, Ctrl or Alt (Ctrl+P: the modifiers down first, the
@@ -48,8 +48,14 @@ function K.apply(key, value, words)
 			refresh()
 		end
 	end
-	edit.key = WowCompanion_Strip.Command(words, function(read, receipt)
-		if not read then return failed(receipt and receipt.text or UNREAD) end
+	WowCompanion_Strip.Command(words, function(ok, receipt)
+		if K.pending[key] ~= edit then return end
+		if not ok then return failed(receipt and receipt.refused or UNREAD) end
+		-- A no-op has no new status to confirm it.
+		if settings() and settings()[key] == value then
+			K.pending[key], K.errors[key] = nil, nil
+			return refresh()
+		end
 		C_Timer.After(APPLY_SECONDS, function() failed("Application unconfirmed. Retry your edit.") end)
 	end)
 	refresh()
@@ -106,7 +112,7 @@ local function startBind(key)
 		if K.bindKey ~= key or K.capture ~= id or K.waiting then return end
 		K.bindKey = nil
 		stopCapture()
-		K.errors[key] = receipt and receipt.text or UNREAD
+		K.errors[key] = receipt and receipt.refused or UNREAD
 		refresh()
 	end)
 	if not K.bindKey then return end
@@ -186,21 +192,7 @@ bus:On("COMPANION_STATUS", function(inbox)
 	end
 	refresh()
 end)
--- the companion's answer to one edit (src/settings_page.rs): refused, or collecting a press
 bus:On("COMPANION_ANSWER", function(inbox)
-	local refusal = inbox.set or inbox.bind
-	local now = WC.Link.Settings and WC.Link.Settings() or {}
-	for key, edit in pairs(K.pending) do
-		if inbox.submission == edit.key then
-			if refusal and refusal.key == key then
-				K.errors[key] = refusal.error or "The companion refused it."
-			elseif not refusal and now[key] == edit.value then
-				-- taken, and the held status already shows it (an edit that changes nothing)
-				K.pending[key], K.errors[key] = nil, nil
-			end
-		end
-	end
-	-- collecting: the press can be taken now
 	if K.bindKey and inbox.binding == K.capture then
 		if WC.InCombat() or InCombatLockdown() then
 			cancelBind()
@@ -211,12 +203,6 @@ bus:On("COMPANION_ANSWER", function(inbox)
 			capture:SetPropagateKeyboardInput(false)
 			capture:EnableMouse(true)
 		end
-	end
-	local refusal = inbox.bind
-	if refusal and K.bindKey == refusal.key and refusal.capture == K.capture then
-		K.bindKey, K.waiting = nil, nil
-		stopCapture()
-		K.errors[refusal.key] = refusal.error or "The companion refused it."
 	end
 	refresh()
 end)

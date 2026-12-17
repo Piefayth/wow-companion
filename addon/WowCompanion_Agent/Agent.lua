@@ -315,12 +315,6 @@ local function usage(inbox)
 	return "usage"
 end
 
--- The PC read a press (Send now): the window stops drawing it again.
-handle("ack", function(inbox)
-	if WC.Jobs and WC.Jobs.Model() then WC.Jobs.Model():Acked(inbox.verb, inbox.job) end
-	return "ack"
-end)
-
 local function loadModules(...) return WC.Sandbox.loadModules(...) end
 
 local frame = K.events or CreateFrame("Frame")
@@ -466,8 +460,7 @@ local function reconcile()
 		renderPending()
 	end
 end
--- the held status (the conversations) and an answer naming the tab it made
--- (`created`, `restored`): the status is applied first, so the tab is listed
+-- A receipt can select a tab after its roster has been applied.
 local function follow(inbox)
 	if inbox.created or inbox.restored then
 		K.requested, K.created = inbox.created or inbox.restored, inbox.created
