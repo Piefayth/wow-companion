@@ -65,6 +65,14 @@ fn clear_merge_progress(store: &Store) {
     let _ = store.mutate_runtime(|rt| rt.merge_progress = None);
 }
 
+fn blocking_dirty_paths(porcelain: &str) -> Vec<&str> {
+    porcelain
+        .lines()
+        .filter_map(|l| l.split_whitespace().last())
+        .filter(|p| !p.is_empty() && *p != "crates/wc-dev/src/orch/board.html")
+        .collect()
+}
+
 fn spawn_coverage_refresh(repo_root: &Path, wc_dev_exe: &Path) {
     let mut cmd = Command::new(wc_dev_exe);
     cmd.args(["coverage", "record", "--jobs", "4"])
@@ -104,13 +112,7 @@ fn run_locked(store: &Store, repo_root: &Path, wc_dev_exe: &Path, push: bool) ->
     // Refuse to fast-forward a dirty main checkout, except live uncommitted `board.html` edits
     // (which `serve.rs` reads directly from disk and which never overlap non-board merges).
     let main_dirty = pool::git(repo_root, &["status", "--porcelain"])?;
-    let blocking_dirty: Vec<&str> = main_dirty
-        .lines()
-        .filter(|l| {
-            let path = l.get(3..).unwrap_or(l).trim();
-            !path.is_empty() && path != "crates/wc-dev/src/orch/board.html"
-        })
-        .collect();
+    let blocking_dirty = blocking_dirty_paths(&main_dirty);
     if !blocking_dirty.is_empty() {
         bail!(
             "main checkout has uncommitted changes ({}); commit or stash before running merge-queue",
@@ -594,9 +596,19 @@ fn rebuild_wc_dev(dir: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::handle_culprit;
+    use super::{blocking_dirty_paths, handle_culprit};
     use crate::orch::state::{Policy, QueueFile, Store, Task};
     use std::fs;
+
+    #[test]
+    fn board_html_dirty_does_not_block_merge_queue_even_when_porcelain_is_trimmed() {
+        assert!(blocking_dirty_paths("M crates/wc-dev/src/orch/board.html").is_empty());
+        assert!(blocking_dirty_paths(" M crates/wc-dev/src/orch/board.html\n").is_empty());
+        assert_eq!(
+            blocking_dirty_paths("M crates/wc-dev/src/orch/board.html\n M src/main.rs"),
+            vec!["src/main.rs"]
+        );
+    }
 
     #[test]
     fn merge_conflict_auto_requeues_until_retries_exhausted() {
