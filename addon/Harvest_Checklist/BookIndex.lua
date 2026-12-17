@@ -100,20 +100,23 @@ end
 -- collector last ran.
 local POSTINGS = 64
 local relations = {"byMap","byQuest","services"}
-local KEPT = { services = true }
 local postings = {
 	byMap = setmetatable({},{__mode="v"}),
 	byQuest = setmetatable({},{__mode="v"}),
 	services = {},
 }
-local function current(name,id)
-	local c = postings[name][id]
-	if not KEPT[name] then return c end
-	if c and c.root == FX.personal and c.rev == FX.revisions[name][id] and c.pack == C.Claims.Generation() then return c.list end
+-- a service's kept list while its version holds
+local function kept(kind)
+	local c = postings.services[kind]
+	if c and c.root == FX.personal and c.rev == FX.revisions.services[kind] and c.pack == C.Claims.Generation() then return c.list end
 end
-function FX.forMap(id) return current("byMap",id) or FX.posting("byMap",id,C.Checkpoint.Pace) end
-function FX.forQuest(id) return current("byQuest",id) or FX.posting("byQuest",id,C.Checkpoint.Pace) end
-function FX.forService(kind) return current("services",kind) or FX.posting("services",kind,C.Checkpoint.Pace) end
+local function current(name,id)
+	if name == "services" then return kept(id) end
+	return postings[name][id]
+end
+function FX.forMap(id) return postings.byMap[id] or FX.posting("byMap",id,C.Checkpoint.Pace) end
+function FX.forQuest(id) return postings.byQuest[id] or FX.posting("byQuest",id,C.Checkpoint.Pace) end
+function FX.forService(kind) return kept(kind) or FX.posting("services",kind,C.Checkpoint.Pace) end
 function FX.cachedPosting(name,id)
 	local t = postings[name]
 	if not t then return nil end
@@ -198,8 +201,8 @@ function FX.posting(name,id,pause)
 		if root==FX.personal and rev==FX.revisions[name] and before==rev[id] and pack==C.Claims.Generation() then
 			if #list==0 then return end
 			-- a kept list only once the journal is read: projections before then move no revision
-			if not KEPT[name] then postings[name][id] = list
-			elseif C.Ready() then postings[name][id] = {list=list, rev=before, root=root, pack=pack} end
+			if name ~= "services" then postings[name][id] = list
+			elseif C.Ready() then postings.services[id] = {list=list, rev=before, root=root, pack=pack} end
 			return list
 		end
 	end
