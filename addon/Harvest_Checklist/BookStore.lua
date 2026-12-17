@@ -351,6 +351,7 @@ local function groundAt(map, x, y)
 	end
 end
 T.Floor(groundAt)
+T.Fetch(function(t,key,pause) return C.Checkpoint.Fetch(t,key,pause) end)
 T.Packed(function(npc,map,facts)
 	return C.Fused.PackedThrough(C.Fused.Header(npc,map),facts)
 end)
@@ -2369,8 +2370,8 @@ function Store.tiersFor(e, map, placed, asker)
 		local movers = placed.movers
 		if not movers then
 			movers = {}
-			for _,id in ipairs(f.livesOf[e.npc] or {}) do
-				local life = f.lives[id]
+			for i=1,T.LifeCount(f,e.npc) do
+				local life = T.LifeAt(f,e.npc,i,pace)
 				if life and life.map==map and life.moving then movers[#movers+1]=life end
 				pace()
 			end

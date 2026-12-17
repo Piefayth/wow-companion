@@ -5,13 +5,12 @@ local C = HarvestChecklist
 local R, Src = C.Game, C.Sources
 local K = C.Checkpoint or {}
 C.Checkpoint = K
-K.FORMAT = 20
+K.FORMAT = 21
 K.BUDGET = 4 * 1024 * 1024
 -- High-cardinality directories packed into deterministic integer-keyed shards so
 -- SavedVariables never approaches Lua 5.1's 262,143 constant ceiling.
 K.SHARDS = {
 	["places.guids"] = 256,
-	["places.lives"] = 512,
 	["places.stretches"] = 128,
 }
 function K.ShardOf(name, key)
@@ -293,6 +292,21 @@ function K.Slice(pause) readers[coroutine.running()]=pause end
 function K.Pace()
 	local pause=readers[coroutine.running()]
 	if pause then pause() end
+end
+-- t[key], a block not yet read decoded with pause, else the running reader's (K.Slice): a large block's
+-- hash spreads over frames, which a read through __index cannot (a metamethod cannot yield). Call it
+-- only where the caller may pause: never in an iterator, a metamethod or under pcall
+function K.Fetch(t,key,pause)
+	local d = getmetatable(t)
+	pause = pause or readers[coroutine.running()]
+	if pause and d and d.blocks and not d.shards and d.values[key]==nil and not d.cache[key]
+		and d.weak[key]==nil and d.blocks[key] and not d.tx.rejected then
+		local v,bytes = decodeBlock(d,key,pause)
+		if v==nil then return end
+		if type(v)=="table" then d.weak[key],d.tx.sizes[v] = v,bytes end
+		retain(d,key,v,bytes)
+	end
+	return t[key]
 end
 function K.Each(t)
 	local keys = K.Keys(t)

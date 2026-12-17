@@ -453,6 +453,8 @@ function C.Read()
 	local function spent() return debugprofilestop() >= stop end
 	local function pause() if spent() then coroutine.yield() end end
 	local function work()
+		-- a block the fold reads first is decoded over the read's frames (K.Fetch)
+		K.Slice(pause)
 		mark("journal identity")
 		local source,base,head,fromArchive = K.Source(before,chunks,install,manifest,saved,pause,state,not state.archiveRejected)
 		usingArchive = fromArchive

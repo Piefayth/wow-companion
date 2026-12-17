@@ -163,12 +163,12 @@ def main():
                 reference = prefix
             g.EXPECTED = lua.table_from(reference, recursive=True)
             lua.execute(f"""
-                HarvestChecklistDB.checkpoint = {{format=19}}
+                HarvestChecklistDB.checkpoint = {{format=C.Checkpoint.FORMAT-1}}
                 C.journal.before = HarvestDB.seq
                 C.Read()
                 finish()
                 assert(C.LoadLog.read.restored == {cut} and C.LoadLog.read.restoredFrom == "archive")
-                assert(HarvestChecklistDB.checkpoint.format == 20)
+                assert(HarvestChecklistDB.checkpoint.format == C.Checkpoint.FORMAT)
                 compare(EXPECTED)
             """)
 

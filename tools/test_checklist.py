@@ -1094,7 +1094,7 @@ def regions(lua, G, T, rnd, check):
             # and no wider than its edges allow: the smallest circle round the points every bound
             # allows (eased as Region's search is), a 0.25 yd grid of them (a fixed width here
             # failed where 40 edges left a place 10 yd across, seed 1292)
-            cons = [(b.x / 1000 * m.w, b.y / 1000 * m.h, b.lo, b.hi) for l in f.lives.values() for b in l.bounds.values()]
+            cons = [(b.x / 1000 * m.w, b.y / 1000 * m.h, b.lo, b.hi) for page in f.lives.values() for l in page.values() for b in l.bounds.values()]
             ease = eased(cons)
             g = 0.25
             fit = [(t.x + i * g, t.y + j * g) for i in range(-int(t.r / g) - 2, int(t.r / g) + 3)
@@ -1123,7 +1123,7 @@ def regions(lua, G, T, rnd, check):
                                map=7, x=px / m.w * 1000, y=py / m.h * 1000, ms=i)
                     T.Add(f, lua.table_from(rec), 10 * s + 1 + i, scope, 45)
             T.Add(f, lua.table_from({"kind": "kill", "k": 1, "npc": 9, "group": 0, "map": 7, "x": 500, "y": 500}), 30, "b", 45)
-            out.append(len(f.livesOf[9]))
+            out.append(f.lifeAt[9].n)
         check(out == [1, 2], "13 GUID %d: lives of one GUID in two UI sessions: %s (named, unnamed), not 1 and 2" % (run, out))
 
 
@@ -1395,9 +1395,9 @@ def plate_samples(check):
         check(plain(path.ok) == [True, True, False, False, True, True, True], "snapshot completeness or burst")
         check(plain(path.sk) == ["1#1", "1#1", "1#1", "1#2", "1#3", "1#4", "1#5"],
               "snapshot did not split on restriction, layer, art and recording boundaries")
-        check(len(f.livesOf[9]) == 6, "identical species collapsed")
-        for key in f.livesOf[9].values():
-            life = f.lives[key]
+        check(f.lifeAt[9].n == 6, "identical species collapsed")
+        for i in range(1, f.lifeAt[9].n + 1):
+            life = c.Places.LifeAt(f, 9, i)
             check(len(life.events) == 1 and life.events[1].hi == 8.7, "stale plate or lost spell range")
         check(bool(plain(c.Whole(7))), "the six simultaneous rows tripped Checklist culling")
         m = c.Grid.Map(600, 600)

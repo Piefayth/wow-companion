@@ -3,6 +3,7 @@ from pathlib import Path
 import work_budget
 from wowsim.blizzard_shared import work_fixture
 from wowsim.compendium import snapshot as plain
+from wowsim.client import DEFAULT_ADDON_ROOT
 from wowsim.compendium import ADDON, OPEN, inputs, literal, spatial_fixture, world
 
 SEED = 71346
@@ -272,8 +273,9 @@ def _warm_restore(chunks, sv, addon_root):
     return lua, {k: int(v) for k, v in metrics.items()}
 
 
-def warm(chunks):
-    cold = world(SEED, chunks, start=False)
+# The cold read a tree's warm load restores: each tree measures its own checkpoint, whose format is its own.
+def _warm_cold(chunks, addon_root=DEFAULT_ADDON_ROOT):
+    cold = world(SEED, chunks, start=False, addon_root=addon_root)
     cold.execute(TRUST + DETAIL + """
         C.Read()
         finish()
@@ -289,12 +291,18 @@ def warm(chunks):
     """)
     saved = plain(cold.globals().HarvestChecklistDB)
     manifest = plain(cold.globals().HarvestDB.manifest)
-    print("Cold blocks", cold.eval("C.LoadLog.read.kept.blocks"), "SV constants and byte bound", budget(cold))
     sv = "HarvestChecklistDB="+literal(saved)+"\nHarvestDB.manifest="+literal(manifest)
+    return cold, saved, manifest, sv
+
+
+def warm(chunks):
+    cold, saved, manifest, _ = _warm_cold(chunks)
+    print("Cold blocks", cold.eval("C.LoadLog.read.kept.blocks"), "SV constants and byte bound", budget(cold))
     print("Checklist serialized bytes", len(literal(saved).encode()))
     lua, _ = work_budget.compare_to_base(
-        "compendium_cow_warm", lambda addon: _warm_restore(chunks, sv, addon), lambda result: result[1],
-        fixture=(work_fixture(), chunks, sv)
+        "compendium_cow_warm",
+        lambda addon: _warm_restore(chunks, _warm_cold(chunks, addon)[3], addon),
+        lambda result: result[1], fixture=(work_fixture(), chunks)
     )
     lua.execute("""
         local p=S.places["7:7"]
@@ -385,7 +393,7 @@ def suffix(chunks,saved,m):
 
 
 def failures(chunks,saved,manifest):
-    for broken in ("db.format=14", "db.format=15", "db.format=17", "db.format=18", "db.head='broken'", "db.blocks['places.rev']=nil",
+    for broken in ("db.format=14", "db.format=15", "db.format=17", "db.format=18", "db.format=20", "db.head='broken'", "db.blocks['places.rev']=nil",
                    "local h=K.Decode('head',db.cut,db.head) h.fields.book.flights=nil "
                    "db.head=K.Encode('head',db.cut,h,db.cut,0)",
                    "db.root=db.root+1", "db.cut=db.cut+1", "db.install='other'", "db.build='old'",
@@ -414,14 +422,14 @@ def failures(chunks,saved,manifest):
     # Sharded block corruption triggers clean rejection & recovery, and LRU eviction re-reads POPPED keys.
     lua = world(SEED,chunks,saved,manifest,start=False)
     lua.execute("""
-        local rows=HarvestChecklistDB.checkpoint.blocks["places.lives"]
+        local rows=HarvestChecklistDB.checkpoint.blocks["places.stretches"]
         local b=next(rows)
-        assert(type(b)=="number", "places.lives must use integer shard keys")
+        assert(type(b)=="number", "places.stretches must use integer shard keys")
         rows[b]=rows[b]:sub(1,-2).."!"
         C.Read()
         untilDone(C.Ready)
-        local anyKey=K.Keys(C.Facts().lives)()
-        assert(not anyKey or not C.Facts().lives[anyKey] or not C.Ready())
+        local anyKey=K.Keys(C.Facts().stretches)()
+        assert(not anyKey or not C.Facts().stretches[anyKey] or not C.Ready())
         untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
         assert(C.LoadLog.checkpointError and not C.LoadLog.read.restored)
         compare(HarvestChecklistDB.checkpoint)
@@ -429,10 +437,10 @@ def failures(chunks,saved,manifest):
     lua = world(SEED,chunks,saved,manifest)
     lua.execute("""
         local f=C.Facts()
-        local k=K.Keys(f.lives)()
-        assert(k, "expected a sharded life key")
-        local first=f.lives[k]
-        assert(first and first.npc)
+        local k=K.Keys(f.stretches)()
+        assert(k, "expected a sharded stretch key")
+        local first=f.stretches[k]
+        assert(type(first)=="table")
         -- Force eviction + GC so bucket[k] == POPPED path re-decodes cleanly,
         -- and the block hashed at its first decode is never hashed again.
         local digest,hashed=C.Sources.Digest,0
@@ -442,12 +450,12 @@ def failures(chunks,saved,manifest):
         end
         local prev=K.BUDGET
         K.BUDGET=0
-        local _=K.Has(f.lives, k)
+        local _=K.Has(f.stretches, k)
         first=nil
         collectgarbage("collect")
         K.BUDGET=prev
-        local again=f.lives[k]
-        assert(again and again.npc)
+        local again=f.stretches[k]
+        assert(type(again)=="table")
         assert(hashed==0, "a re-decoded block was hashed again")
         C.Sources.Digest=digest
     """)
@@ -588,15 +596,15 @@ def damage(chunks,saved,manifest):
         assert(not C.LoadLog.read.restored and #problems==0)
         assert(HarvestChecklistDB.checkpoint and HarvestChecklistDB.checkpoint.cut==HarvestDB.seq)
     """)
-    # Every life in one shard, so an entry's part of its bucket is less than the bucket.
+    # Every creature's life index in one shard, so an entry's part of its bucket is less than the bucket.
     lua = world(SEED,chunks,None,manifest,start=False)
     lua.globals().CHECKPOINT_LUA = (Path(ADDON)/"Checkpoint.lua").read_text(encoding="utf-8")
     lua.execute("""
-        local name="places.lives"
+        local name="places.lifeAt"
         K.SHARDS[name]=1
         C.Read() finish()
         local f,tx=C.Facts(),C.JournalTx()
-        local d=getmetatable(f.lives)
+        local d=getmetatable(f.lifeAt)
         -- An entry is charged its equal part of its bucket's uncompressed bytes, as written and as read.
         local bucket,bytes=K.Decode(name,1,HarvestChecklistDB.checkpoint.blocks[name][1])
         local count=0
@@ -606,45 +614,46 @@ def damage(chunks,saved,manifest):
         for _,n in pairs(d.cache) do assert(n.bytes==per,n.bytes) end
         local prev=K.BUDGET
         K.BUDGET=0
-        local k=K.Keys(f.lives)()
-        K.Has(f.lives,k)
+        local k=K.Keys(f.lifeAt)()
+        K.Has(f.lifeAt,k)
         K.BUDGET=prev
         collectgarbage("collect")
         k=nil
         for key in pairs(bucket) do
             if d.values[key]==nil and d.cache[key]==nil and d.weak[key]==nil then k=key break end
         end
-        assert(k and K.Has(f.lives,k))
+        assert(k and K.Has(f.lifeAt,k))
         local before=tx.bytes
-        local first=f.lives[k]
-        assert(first and first.npc and tx.bytes-before==per,tx.bytes-before)
+        local first=f.lifeAt[k]
+        assert(type(first)=="table" and tx.bytes-before==per,tx.bytes-before)
         -- The file run a second time (dev-load) works on the directories the first run built.
         assert(loadstring(CHECKPOINT_LUA,"@Checkpoint.lua"))()
         K.SHARDS[name]=1
         K.BUDGET=0
-        assert(K.Has(f.lives,k))
+        assert(K.Has(f.lifeAt,k))
         K.BUDGET=prev
-        assert(K.Has(f.lives,k))
+        assert(K.Has(f.lifeAt,k))
         first=nil
         collectgarbage("collect")
-        local again=f.lives[k]
-        assert(again and again.npc,"a bucket marked by one run was misread by the other")
+        local again=f.lifeAt[k]
+        assert(type(again)=="table","a bucket marked by one run was misread by the other")
         local seen=0
-        for _ in K.Keys(f.lives) do seen=seen+1 end
+        for _ in K.Keys(f.lifeAt) do seen=seen+1 end
         assert(seen==count)
     """)
     # A write that changes some of a bucket's entries charges each its part of the whole bucket.
     lua.execute("""
-        local name="places.lives"
+        local name="places.stretches"
+        K.SHARDS[name]=1
         local function write(saved,seq,change)
-            local roots={places={lives={}}}
+            local roots={places={stretches={}}}
             local head=saved and K.Decode("head",saved.cut,saved.head)
             local tx=K.Open(roots,saved,head,function(n) error("rejected "..n) end)
             tx.seq,tx.line=seq,1
-            for k,v in pairs(change) do roots.places.lives[k]=v end
+            for k,v in pairs(change) do roots.places.stretches[k]=v end
             tx.line=nil
             local out=K.Freeze(tx,{roots={[seq]=seq},bytes=0,generation="g"},seq,"A")(function() end,{blocks=0})
-            return out,getmetatable(roots.places.lives)
+            return out,getmetatable(roots.places.stretches)
         end
         local first=write(nil,1,{a={n=1},b={n=2},c={n=3}})
         local out,d=write(first,2,{b={n=4}})
@@ -686,9 +695,9 @@ def pressure(chunks,saved,manifest):
     """)
 
 
-def scale(chunks):
-    """Many small real chunks, with the full directory in the warm load."""
-    cold=world(SEED,chunks,start=False)
+# A tree's own cold read of many small real chunks, and the saves it leaves
+def _scale_cold(chunks, addon_root=DEFAULT_ADDON_ROOT):
+    cold=world(SEED,chunks,start=False,addon_root=addon_root)
     cold.execute("""
         local M,d=Harvest.Model,HarvestDB
         local head={kind="session",install="A",character="c1",schema=31,start="reload",
@@ -715,16 +724,28 @@ def scale(chunks):
         untilDone(function() return not S.pending("keep:base:7:7") end)
     """)
     g=cold.globals()
-    live_shards=len(list(g.HarvestChecklistDB.checkpoint.blocks["places.lives"].keys()))
-    lives=cold.execute("local n=0 for _ in pairs(K.UnpackDir('places.lives', HarvestChecklistDB.checkpoint.blocks['places.lives'], HarvestChecklistDB.checkpoint.cut)) do n=n+1 end return n")
-    assert lives==10937 and live_shards<=512, (lives, live_shards)
+    return cold, "HarvestChecklistDB="+literal(plain(g.HarvestChecklistDB))+"\nHarvestDB="+literal(plain(g.HarvestDB))
+
+
+def scale(chunks):
+    """Many small real chunks, with the full directory in the warm load."""
+    cold, sv = _scale_cold(chunks)
+    g=cold.globals()
+    # a creature's lives in pages, each one block
+    pages=len(list(g.HarvestChecklistDB.checkpoint.blocks["places.lives"].keys()))
+    lives,expected=cold.execute("""
+        local cp=HarvestChecklistDB.checkpoint
+        local lives,expected=0,0
+        for _,page in pairs(K.UnpackDir('places.lives',cp.blocks['places.lives'],cp.cut)) do lives=lives+#page end
+        for _,index in pairs(K.UnpackDir('places.lifeAt',cp.blocks['places.lifeAt'],cp.cut)) do expected=expected+math.ceil(index.n/64) end
+        return lives,expected""")
+    assert lives==10937 and pages==expected, (lives, pages, expected)
     projection=literal(plain(g.HarvestChecklistDB))
-    print("Scale blocks, lives, live_shards, SV constants and byte bound, literal bytes",
-          cold.eval("C.LoadLog.read.kept.blocks"),lives,live_shards,budget(cold),len(projection.encode()))
-    sv="HarvestChecklistDB="+projection+"\nHarvestDB="+literal(plain(g.HarvestDB))
+    print("Scale blocks, lives, life pages, SV constants and byte bound, literal bytes",
+          cold.eval("C.LoadLog.read.kept.blocks"),lives,pages,budget(cold),len(projection.encode()))
     def _scale_restore(addon_root):
         lua = world(SEED, [], start=False, addon_root=addon_root)
-        lua.execute(sv+"\nC.journal.before=HarvestDB.seq")
+        lua.execute(_scale_cold(chunks, addon_root)[1]+"\nC.journal.before=HarvestDB.seq")
         work_budget.install_clock(lua)
         lua.execute(DETAIL+"OLD=HarvestDB.seq\n"+TRAP)
         metrics = lua.execute("""
@@ -781,7 +802,7 @@ def scale(chunks):
         """)
         return {k: int(v) for k, v in metrics.items()}
 
-    work_budget.compare_to_base("compendium_cow_scale", _scale_restore, fixture=(work_fixture(), sv))
+    work_budget.compare_to_base("compendium_cow_scale", _scale_restore, fixture=(work_fixture(), chunks))
     plus=world(SEED,[],start=False)
     plus.execute(sv+"""
         local d,M=HarvestDB,Harvest.Model

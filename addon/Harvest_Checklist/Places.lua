@@ -58,13 +58,14 @@ local NONE = {}
 function T.Facts()
 	return {
 		interactions = {}, -- NPC -> window fixes and separately qualified approaches
-		lives = {},    -- life:map -> { npc, map, bounds = { bound, ... }, has (bound's, the ones held), events
-		               -- (bound's), first, last }: one creature's life (Harvest's Edges.lua), the bounds its
-		               -- edges and windows set on one map and the server's times of its first and last; life
+		lives = {},    -- npc:page -> { life, ... }: a creature's lives in the order they began, LIFE_PAGE a
+		               -- page; a life { id, npc, map, bounds = { bound, ... }, has (bound's, the ones held),
+		               -- events (bound's), first, last }: one creature's life (Harvest's Edges.lua), the bounds
+		               -- its edges and windows set on one map and the server's times of its first and last; id
 		               -- its GUID where a life line named one, else scope:number (scope the UI session its
-		               -- numbers count in)
+		               -- numbers count in). Its key, npc:id:map (T.LifeKey), names it everywhere
+		lifeAt = {},   -- npc -> { n (its lives), at = { [key] = its place among them } }: where each life is
 		guids = {},    -- scope:number -> the GUID Harvest's life line gave that life
-		livesOf = {},  -- npc -> { life:map, ... }: the same lives' keys, by creature
 		sights = {},   -- npc -> map -> { bound, ... }: a sighting no life names, each a creature of its own
 		               -- (a unit line not by its plate, read under trusted settings; a vendor's or trainer's list; a
 		               -- window before schema 13; a vignette the creature's own place, lo and hi 0)
@@ -157,8 +158,7 @@ local function observed(f, npc, map, located, changed)
 	if not (now.unique or changed or crossed) then return end
 	r.n = r.n + 1
 	if onPlaceDirty then
-		local life = now.lifeKey and f.lives[now.lifeKey]
-		onPlaceDirty(npc,map,now.event,life)
+		onPlaceDirty(npc,map,now.event,now.lifeKey and T.LifeOf(f,npc,now.lifeKey))
 	end
 end
 function T.EvidenceRev(f, npc, map)
@@ -199,22 +199,66 @@ local function sight(f, npc, rec, lo, hi, scope)
 	observed(f,npc,rec.map,hi<math.huge,b.direct and previous and previous.seq~=b.seq)
 	return true
 end
+-- A creature's lives a page: each page one checkpoint block, so reading one creature decodes its own
+-- pages only, each of a bounded size (all lives in shards by key made a town guard's solve decode
+-- nearly every shard, and the cache over them ever again: 477 MB at one login, 2026-12-17)
+local LIFE_PAGE = 64
+-- fetch(t, key, pause): t[key], a block it holds not yet read decoded over pause's frames; set by the
+-- Compendium (Checkpoint's K.Fetch), a plain read without
+local fetch = function(t, key) return t[key] end
+function T.Fetch(fn) fetch = fn end
+local function pageName(npc, i) return npc .. ":" .. math.floor((i - 1) / LIFE_PAGE) end
+local function pageOf(f, npc, i) return f.lives[pageName(npc, i)] end
+function T.LifeKey(l) return l.npc .. ":" .. l.id .. ":" .. l.map end
+-- creature npc's life by its key (nil when none)
+function T.LifeOf(f, npc, key)
+	local index = f.lifeAt[npc]
+	local i = index and index.at[key]
+	local page = i and pageOf(f, npc, i)
+	return page and page[(i - 1) % LIFE_PAGE + 1]
+end
+function T.LifeCount(f, npc)
+	local index = f.lifeAt[npc]
+	return index and index.n or 0
+end
+-- creature npc's i-th life in the order they began; with pause, a page not read yet is decoded over
+-- the reader's frames. Read in a numeric loop: an iterator cannot pause
+function T.LifeAt(f, npc, i, pause)
+	local page = fetch(f.lives, pageName(npc, i), pause)
+	return page and page[(i - 1) % LIFE_PAGE + 1]
+end
+-- a life by its key alone, which names its creature first (T.LifeKey)
+local function lifeByKey(f, key) return key and T.LifeOf(f, tonumber(key:match("^(%-?%d+):")), key) end
 -- the life of one creature on the record's map, as scope (the UI session) numbers it: its GUID's
 -- where a life line named one (one GUID across reloads is one life), seen at time t; and whether
 -- that widened its times
 local function life(f, scope, n, npc, rec, t)
 	if not (scope and n and npc and rec.map) then return nil, false end
 	local id = ("%s:%s"):format(scope, n)
-	local key = ("%s:%s"):format(f.guids[id] or id, rec.map)
+	local key = ("%s:%s:%s"):format(npc, f.guids[id] or id, rec.map)
 	now.lifeKey = key
-	local l = f.lives[key]
-
-	if not l then
+	local index = f.lifeAt[npc]
+	if not index then
+		index = { n = 0, at = {} }
+		f.lifeAt[npc] = index
+	end
+	-- (the fold's: the journal's read registers its pause, K.Slice, and a live record has none)
+	local i, l = index.at[key], nil
+	if i then
+		local page = fetch(f.lives, pageName(npc, i))
+		l = page and page[(i - 1) % LIFE_PAGE + 1]
+		if not l then return nil, false end
+	else
+		i = index.n + 1
+		index.n, index.at[key] = i, i
+		local name = pageName(npc, i)
+		local page = fetch(f.lives, name)
+		if not page then
+			page = {}
+			f.lives[name] = page
+		end
 		l = { id = f.guids[id] or id, npc = npc, map = rec.map, bounds = {}, has = {}, events = {} }
-		f.lives[key] = l
-		local of = f.livesOf[npc] or {}
-		f.livesOf[npc] = of
-		of[#of + 1] = key
+		page[(i - 1) % LIFE_PAGE + 1] = l
 	end
 	-- Plate runs delimit visits. A window outside an open run is its own visit.
 	if rec.edge == "in" or ((rec.kind == "edge" or rec.sample) and (not l.visit or l.visitSk ~= now.sk)) then
@@ -310,7 +354,7 @@ end
 -- from it, their runs closed
 local function stretch(f, sc, scope)
 	for key, i in pairs(sc.open) do
-		local l = f.lives[key]
+		local l = lifeByKey(f, key)
 		if l and l.runs and l.runs[sc.sk] and l.runs[sc.sk][i] then
 			l.runs[sc.sk][i].to = sc.k
 		end
@@ -444,7 +488,7 @@ function T.Surfaces(f, npc, map, inst, art, service, top, left, m, node, claim, 
 						add(n.x,n.y,n.z,0,nil,{x=x,y=y,node=v.node,span=T.WINDOW})
 						seen[v.node] = true
 					end
-				elseif v.fixes and f.lives[v.life] and not f.lives[v.life].moving then
+				elseif v.fixes and lifeByKey(f, v.life) and not lifeByKey(f, v.life).moving then
 					local w = {x=x,y=y,entryX=v.enterY and top-v.enterY*m.h/1000,
 						entryY=v.enterX and left-v.enterX*m.w/1000,span=2*T.WINDOW}
 					for _, a in ipairs(v.fixes) do
@@ -526,9 +570,9 @@ local function observation(f, rec, time, scope, reach, row)
 	if not sc or not (rec.sample or sc.trust) then return false end
 	if rec.loading ~= false then
 		-- Only a known non-loading observation can give a bound.
-		local id = scope and rec.life and ("%s:%s"):format(scope, rec.life)
-		local key = id and rec.map and ("%s:%s"):format(f.guids[id] or id, rec.map)
-		local l = key and f.lives[key]
+		local id = scope and rec.life and row.npc and ("%s:%s"):format(scope, rec.life)
+		local key = id and rec.map and ("%s:%s:%s"):format(row.npc, f.guids[id] or id, rec.map)
+		local l = key and T.LifeOf(f, row.npc, key)
 		if l then l.visit = nil end
 		local run = l and openRun(sc, l, key)
 		if run then
@@ -981,12 +1025,12 @@ function T.Places(f, map, m, id, pace, known)
 		places[#places+1] = p
 	end
 	local mine, last = {}, nil
-	for _, key in ipairs(f.livesOf[id] or {}) do
-		local l = f.lives[key]
+	for i = 1, T.LifeCount(f, id) do
+		local l = T.LifeAt(f, id, i, pace)
 		if l and l.map == map then
 			mine[#mine + 1] = l
 			if l.last and (not last or l.last > last) then last = l.last end
-			placed(l.bounds, l, key)
+			placed(l.bounds, l, T.LifeKey(l))
 			if pace then pace() end
 		end
 	end
@@ -1111,8 +1155,8 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 		watch = setmetatable({}, {__mode="k"})
 		readers[r] = watch
 	end
-	local function capture(key)
-		local l = f.lives[key]
+	local function capture(key, l)
+		l = l or T.LifeOf(f, id, key)
 		if not l or l.map~=map then return end
 		local moving = l.moving and unpacked(l.movedSeq,through) or false
 		if not moving and (#l.events==0 or not unpacked(l.events[#l.events].seq,through)) then return end
@@ -1123,7 +1167,10 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 		out.tails = shallow(prior.tails)
 		for key in pairs(watch[prior]) do capture(key) end
 	else
-		for _,key in ipairs(f.livesOf[id] or NONE) do capture(key) end
+		for i=1,T.LifeCount(f,id) do
+			local l = T.LifeAt(f,id,i,pace)
+			if l then capture(T.LifeKey(l),l) end
+		end
 	end
 	if watch then watch[out] = {} end
 	local mw,mh = m.w/1000,m.h/1000
@@ -1135,7 +1182,7 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 	-- A visit can gain bounds until a run closes. Only its open tail is
 	-- copied. A motion transition changes how every visit contributes.
 	for _,key in ipairs(sources) do
-		local l,state = f.lives[key],out.tails[key]
+		local l,state = T.LifeOf(f,id,key),out.tails[key]
 		local old = prior and prior.tails[key]
 		if l and state~=old then
 			local visits = shallow(old and old.groups)
@@ -1850,8 +1897,8 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 	local looks = looksAt(f,map,m,N,c.rev,pace,counted)
 	if pace then pace() end
 	local lives = {}
-	for _, key in ipairs(f.livesOf[id] or {}) do
-		local l = f.lives[key]
+	for i = 1, T.LifeCount(f, id) do
+		local l = T.LifeAt(f, id, i, pace)
 		if l and l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
 		if pace then pace() end
 	end
