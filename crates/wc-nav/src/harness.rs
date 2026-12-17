@@ -163,8 +163,7 @@ pub fn baked_cached(
         }
         r
     };
-    let bands = bake::read_out_bytes(&raw)?;
-    bake::merge_bands(bands)
+    bake::read_out_bytes(&raw)
 }
 
 pub fn joined_scenes(

@@ -10,11 +10,13 @@
 // int nTris, float[nTris*9], u8 area[nTris] (0 none, 1 water swum, 2 ground),
 // int nLiq,  float[nLiq*9],  u8 kind[nLiq], float floor[nLiq] (liquid surfaces, for "sunk").
 //
-// Output buffer format: per Recast tile (tilesPerSide^2, ix fastest) and height band:
-// int ix, iz; float bmin[3]; int nverts, npolys, nvp;
-// u16 verts[3n]; u16 polys[2*nvp*npolys]; u8 areas[npolys];
+// Output buffer format: per Recast tile (tilesPerSide^2, ix fastest): int ix, iz, nbands; then per height band:
+// float bmin[3]; int nverts, npolys, nvp;
+// u16 verts[3n]; u16 polys[2*nvp*npolys]; u8 areas[npolys]; u32 regions[npolys] (band << 16 | Recast region);
 // int nlinks; per link 8 ints: poly, edge, slot, slots, take (voxels), landing cell x, z, landing y (voxels);
-// detail mesh (rcPolyMeshDetail): int nverts, ntris; u32 meshes[4*npolys]; float verts[3n]; u8 tris[4*ntris].
+// detail mesh (rcPolyMeshDetail): int nverts, ntris; u32 meshes[4*npolys]; float verts[3n]; u8 tris[4*ntris];
+// then the tile's stacked regions: int npairs; u32 pairs[2*npairs], each two regions (as above) holding spans in one
+// column of the heightfield, the relation RecastLayers.cpp's "Update overlapping regions" builds, across bands too.
 
 #include "Recast.h"
 #include "RecastAlloc.h"
@@ -140,6 +142,59 @@ static void seams(rcContourSet& cset, int cells, int maxEdge) {
     }
 }
 
+// Recast's watershed can grow a region over itself (a ramp turning over its own foot). rcBuildRegions finds such
+// regions, logs "overlapping regions" where its comment says to split them, and leaves them; a region over itself has
+// no single height in a column, and its polygons cannot be told from what they stand over. Each is split here by
+// RecastLayers' own rule: from its first span not yet placed, a piece floods the span connections (first in first out)
+// to every span of the region whose column the piece does not hold yet. The first piece keeps the region's id, the
+// others take new ones. -> false when the ids run out (RC_BORDER_REG is the first not a region's).
+static bool split(rcCompactHeightfield& chf) {
+    const int w = chf.width, h = chf.height;
+    std::vector<int> col(chf.spanCount);
+    std::vector<unsigned char> twice(chf.maxRegions + 1, 0);
+    for (int c = 0; c < w * h; ++c) {
+        const rcCompactCell& cell = chf.cells[c];
+        for (int i = (int)cell.index, ni = (int)(cell.index + cell.count); i < ni; ++i) {
+            col[i] = c;
+            const unsigned short r = chf.spans[i].reg;
+            if (r == 0 || (r & RC_BORDER_REG)) continue;
+            for (int j = (int)cell.index; j < i; ++j)
+                if (chf.spans[j].reg == r) twice[r] = 1;
+        }
+    }
+    std::vector<unsigned char> placed(chf.spanCount, 0), kept(chf.maxRegions + 1, 0);
+    std::vector<int> holder(w * h, -1);  // the piece holding a column
+    std::vector<int> queue;
+    int piece = 0;
+    for (int i = 0; i < chf.spanCount; ++i) {
+        const unsigned short r = chf.spans[i].reg;
+        if (r == 0 || (r & RC_BORDER_REG) || !twice[r] || placed[i]) continue;
+        unsigned short id = r;
+        if (kept[r]) {
+            if (chf.maxRegions + 1 >= RC_BORDER_REG) return false;
+            id = (unsigned short)++chf.maxRegions;
+        }
+        kept[r] = 1;
+        ++piece;
+        queue.assign(1, i);
+        placed[i] = 1; chf.spans[i].reg = id; holder[col[i]] = piece;
+        for (size_t q = 0; q < queue.size(); ++q) {
+            const int u = queue[q];
+            const rcCompactSpan& s = chf.spans[u];
+            const int x = col[u] % w, z = col[u] / w;
+            for (int dir = 0; dir < 4; ++dir) {
+                if (rcGetCon(s, dir) == RC_NOT_CONNECTED) continue;
+                const int nc = (x + rcGetDirOffsetX(dir)) + (z + rcGetDirOffsetY(dir)) * w;
+                const int v = (int)chf.cells[nc].index + rcGetCon(s, dir);
+                if (placed[v] || chf.spans[v].reg != r || holder[nc] == piece) continue;
+                placed[v] = 1; chf.spans[v].reg = id; holder[nc] = piece;
+                queue.push_back(v);
+            }
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 extern "C" {
@@ -213,15 +268,20 @@ int rcbake_run(
                 if (!bands.empty() && w.first <= bands.back().second + p.drop + p.height) bands.back().second = std::max(bands.back().second, w.second);
                 else bands.push_back(w);
             }
+            o.wr(&ix, 4, 1); o.wr(&iz, 4, 1);
             if (bands.empty()) {
-                o.wr(&ix, 4, 1); o.wr(&iz, 4, 1);
                 float b3[3] = {bmin[0] + p.border * p.cs, 0, bmin[2] + p.border * p.cs};
-                int hdr[3] = {0, 0, p.nvp}, none = 0;
-                o.wr(b3, 4, 3); o.wr(hdr, 4, 3); o.wr(&none, 4, 1); o.wr(&none, 4, 1); o.wr(&none, 4, 1);
+                int hdr[3] = {0, 0, p.nvp}, one = 1, none = 0;
+                o.wr(&one, 4, 1); o.wr(b3, 4, 3); o.wr(hdr, 4, 3);
+                o.wr(&none, 4, 1); o.wr(&none, 4, 1); o.wr(&none, 4, 1); o.wr(&none, 4, 1);
                 continue;
             }
-            for (const auto& band : bands) {
-                o.wr(&ix, 4, 1); o.wr(&iz, 4, 1);
+            const int nbands = (int)bands.size();
+            o.wr(&nbands, 4, 1);
+            // (column, region) for every span of a region, every band: the tile's columns are the bands' columns
+            std::vector<std::pair<int, uint32_t>> held;
+            for (int bi = 0; bi < nbands; ++bi) {
+                const auto& band = bands[bi];
                 bmin[1] = band.first - 2 * p.ch;
                 bmax[1] = band.second + p.height + 2 * p.ch;
                 if (bmax[1] - bmin[1] > (RC_SPAN_MAX_HEIGHT - 1) * p.ch) {
@@ -312,6 +372,28 @@ int rcbake_run(
                 if (radiusV > 0 && !rcErodeWalkableArea(&ctx, radiusV, *chf)) { rcFreeCompactHeightfield(chf); rcFreeHeightField(hf); return 6; }
                 if (!rcBuildDistanceField(&ctx, *chf)) { rcFreeCompactHeightfield(chf); rcFreeHeightField(hf); return 6; }
                 if (!rcBuildRegions(&ctx, *chf, p.border, 0, p.mergeArea)) { rcFreeCompactHeightfield(chf); rcFreeHeightField(hf); return 6; }
+                if (!split(*chf)) {
+                    if (err_buf && err_cap > 0) snprintf(err_buf, err_cap, "rcbake: more regions than a region id holds");
+                    rcFreeCompactHeightfield(chf); rcFreeHeightField(hf);
+                    return 11;
+                }
+                for (int c = 0; c < W * W; ++c) {
+                    const rcCompactCell& cell = chf->cells[c];
+                    const size_t from = held.size();
+                    for (int i = (int)cell.index, ni = (int)(cell.index + cell.count); i < ni; ++i) {
+                        const unsigned short r = chf->spans[i].reg;
+                        if (r == 0 || (r & RC_BORDER_REG)) continue;
+                        const uint32_t tag = ((uint32_t)bi << 16) | r;
+                        for (size_t k = from; k < held.size(); ++k)
+                            if (held[k].second == tag) {
+                                if (err_buf && err_cap > 0)
+                                    snprintf(err_buf, err_cap, "rcbake: region %u of band %d holds two spans of column %d after the split", r, bi, c);
+                                rcFreeCompactHeightfield(chf); rcFreeHeightField(hf);
+                                return 12;
+                            }
+                        held.push_back({c, tag});
+                    }
+                }
                 rcContourSet* cset = rcAllocContourSet();
                 if (!rcBuildContours(&ctx, *chf, p.maxErr, (int)(p.maxEdge / p.cs), *cset, RC_CONTOUR_TESS_WALL_EDGES | RC_CONTOUR_TESS_AREA_EDGES)) {
                     rcFreeContourSet(cset); rcFreeCompactHeightfield(chf); rcFreeHeightField(hf); return 6;
@@ -412,6 +494,10 @@ int rcbake_run(
                 o.wr(pm->verts, 2, (size_t)pm->nverts * 3);
                 o.wr(pm->polys, 2, (size_t)pm->npolys * 2 * nvp);
                 o.wr(pm->areas, 1, pm->npolys);
+                for (int pi = 0; pi < pm->npolys; ++pi) {
+                    const uint32_t tag = ((uint32_t)bi << 16) | pm->regs[pi];
+                    o.wr(&tag, 4, 1);
+                }
                 int nlk = (int)links.size();
                 o.wr(&nlk, 4, 1);
                 for (const Link& L : links) {
@@ -428,6 +514,23 @@ int rcbake_run(
                 rcFreeContourSet(cset);
                 rcFreeCompactHeightfield(chf);
                 rcFreeHeightField(hf);
+            }
+            std::sort(held.begin(), held.end());
+            std::vector<std::pair<uint32_t, uint32_t>> pairs;
+            for (size_t a = 0; a < held.size();) {
+                size_t b = a;
+                while (b < held.size() && held[b].first == held[a].first) ++b;
+                for (size_t i = a; i < b; ++i)
+                    for (size_t j = i + 1; j < b; ++j) pairs.push_back({held[i].second, held[j].second});
+                a = b;
+            }
+            std::sort(pairs.begin(), pairs.end());
+            pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+            const int npairs = (int)pairs.size();
+            o.wr(&npairs, 4, 1);
+            for (const auto& q : pairs) {
+                o.wr(&q.first, 4, 1);
+                o.wr(&q.second, 4, 1);
             }
         }
 

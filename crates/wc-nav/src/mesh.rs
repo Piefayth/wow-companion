@@ -32,6 +32,9 @@ pub struct Adt {
     pub count: Vec<usize>,
     pub nei: Vec<[i32; NVP]>,
     pub area: Vec<u8>,
+    /// each polygon's Recast region (`BakedAdt::regions`), and the regions' pairs that share a column
+    pub region: Vec<u32>,
+    pub stacked: Vec<[u32; 2]>,
     pub links: Vec<[i32; 8]>,
     pub m: usize,
     // Compact detail mesh (one array per ADT, float32 vertices + u8 triangles); `dsrc` is the detail mesh a
@@ -135,6 +138,8 @@ impl Adt {
             count,
             nei,
             area: sub.areas,
+            region: sub.regions,
+            stacked: sub.stacked,
             links: sub.links,
             m,
             dvo,
@@ -484,6 +489,7 @@ impl Adt {
             self.dsrc.push(self.dsrc[p]);
             self.nei.push(h2_nr);
             self.area.push(self.area[p]);
+            self.region.push(self.region[p]);
             self.nei[q1][r1] = p as i32;
             self.nei[q2][r2] = p2 as i32;
 
@@ -871,72 +877,18 @@ pub struct Mesh {
     pub reach: Vec<u8>,
 }
 
-/// Whether polygons p and q of one ADT stand over each other: their footprints share more than the polygons' own
-/// outlines can tell apart. Recast simplifies each region's contour within maxSimplificationError (MAX_ERR cells) of
-/// its spans' outline, the two sides of a ledge each on its own, so polygons whose spans share no column can still
-/// reach up to 2 MAX_ERR into each other (Thunder Bluff's bank: its upper surfaces at 140 and 143.5 yd, 0.83 cells,
-/// 2026-12-16). So they stand over each other unless an edge of one has the other wholly within 2 MAX_ERR inside its
-/// line, or outside it (Recast's polygons are convex: the separating line is one of their edges).
-fn overlaps(a: &Adt, p: usize, q: usize) -> bool {
-    let reach = 2.0 * MAX_ERR;
-    let apart = |s: usize, t: usize| {
-        (0..a.count[s]).any(|j| {
-            let (u, w) = a.edge(s, j);
-            let (ex, ez) = ((w[0] - u[0]) as i64, (w[2] - u[2]) as i64);
-            let length2 = (ex * ex + ez * ez) as f64;
-            (0..a.count[t]).all(|k| {
-                let v = a.verts[a.poly[t][k] as usize];
-                // (how far inside the edge's line, times its length: whole cells, exact)
-                let inside = -(ex * (v[2] - u[2]) as i64 - ez * (v[0] - u[0]) as i64);
-                inside <= 0 || ((inside * inside) as f64) <= reach * reach * length2
-            })
-        })
-    };
-    !apart(p, q) && !apart(q, p)
-}
-
-/// The pairs of polygons of an ADT that stand over each other (`overlaps`), as indices into the ADT.
-fn stacked(a: &Adt) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    for b in 0..a.bucket_at.len().saturating_sub(1) {
-        let list = &a.bucket_poly[a.bucket_at[b]..a.bucket_at[b + 1]];
-        for (i, &p) in list.iter().enumerate() {
-            for &q in &list[i + 1..] {
-                let (lo, hi) = (a.lo[p].map2(a.lo[q], i32::max), a.hi[p].map2(a.hi[q], i32::min));
-                if lo[0] >= hi[0] || lo[2] >= hi[2] {
-                    continue;
-                }
-                // (a pair met in several buckets is counted in the first holding its shared box's low corner)
-                let n_side = (CELLS / GRID) as usize;
-                let first = lo[0].div_euclid(GRID).clamp(0, n_side as i32 - 1) as usize * n_side
-                    + lo[2].div_euclid(GRID).clamp(0, n_side as i32 - 1) as usize;
-                if first == b && overlaps(a, p, q) {
-                    out.push((p.min(q), p.max(q)));
-                }
-            }
-        }
-    }
-    out
-}
-
-trait Map2 {
-    fn map2(self, o: Self, f: fn(i32, i32) -> i32) -> Self;
-}
-impl Map2 for [i32; 3] {
-    fn map2(self, o: Self, f: fn(i32, i32) -> i32) -> Self {
-        [f(self[0], o[0]), f(self[1], o[1]), f(self[2], o[2])]
-    }
-}
-
 /// Storeys: Recast's partition of a heightfield into layers (`rcBuildHeightfieldLayers`, RecastLayers.cpp's "Create
-/// 2D layers from regions"), its regions being our polygons: from each polygon no storey holds yet, in order, a storey
-/// floods the walk's joins (`edges`, first in first out) to every polygon that stands over none already in it. So no two
-/// polygons of a storey are stacked, and a storey is walk-connected (one component's). Left out of Recast's, each a
-/// limit of its own storage and not of the partition: its 255 regions and 63 layers a tile (a byte each), its height
-/// range under 255 voxels a layer (a byte a height), its 64-region stack, and the merging of unjoined layers close in
-/// height (walkableHeight * 4), which made fewer layers for its tile cache. -> how many storeys, each polygon's.
-pub fn storeys(n: usize, edges: &[(usize, usize)], over: &[(usize, usize)]) -> (usize, Vec<u32>) {
-    let csr = |pairs: &[(usize, usize)]| {
+/// 2D layers from regions"), by its own relation: two Recast regions are stacked when they hold spans in one column of
+/// the heightfield (`stacked`, made by the bake). From each polygon no storey holds yet, in order, a storey floods the
+/// walk's joins (`edges`, first in first out) to every polygon whose region is stacked with none already in it. A region
+/// never holds two spans of a column (the bake refuses one that does), so no two polygons of a storey stand over each
+/// other, and a storey is walk-connected (one component's). The flood is over polygons, not regions, so that a storey
+/// crosses ADT seams as the walk does. Left out of Recast's, each a limit of its own storage and not of the partition:
+/// its 255 regions and 63 layers a tile (a byte each), its height range under 255 voxels a layer (a byte a height), its
+/// 64-region stack, and the merging of unjoined layers close in height (walkableHeight * 4), which made fewer layers for
+/// its tile cache. `region` is each polygon's region, numbered across the map. -> how many storeys, each polygon's.
+pub fn storeys(edges: &[(usize, usize)], region: &[usize], stacked: &[(usize, usize)]) -> (usize, Vec<u32>) {
+    let csr = |n: usize, pairs: &[(usize, usize)]| {
         let mut at = vec![0usize; n + 1];
         for &(u, v) in pairs {
             if u != v {
@@ -959,16 +911,18 @@ pub fn storeys(n: usize, edges: &[(usize, usize)], over: &[(usize, usize)]) -> (
         }
         (at, to)
     };
-    let (ea, et) = csr(edges);
-    let (oa, ot) = csr(over);
+    let n = region.len();
+    let n_regions = region.iter().map(|&r| r + 1).max().unwrap_or(0);
+    let (ea, et) = csr(n, edges);
+    let (oa, ot) = csr(n_regions, stacked);
     let mut storey = vec![u32::MAX; n];
-    let mut barred = vec![u32::MAX; n];
+    let mut barred = vec![u32::MAX; n_regions];
     let mut next = 0u32;
     let mut queue = VecDeque::new();
     let admit = |u: usize, s: u32, storey: &mut [u32], barred: &mut [u32], queue: &mut VecDeque<usize>| {
         storey[u] = s;
-        for &v in &ot[oa[u]..oa[u + 1]] {
-            barred[v] = s;
+        for &r in &ot[oa[region[u]]..oa[region[u] + 1]] {
+            barred[r] = s;
         }
         queue.push_back(u);
     };
@@ -981,7 +935,7 @@ pub fn storeys(n: usize, edges: &[(usize, usize)], over: &[(usize, usize)]) -> (
         admit(root, s, &mut storey, &mut barred, &mut queue);
         while let Some(u) = queue.pop_front() {
             for &v in &et[ea[u]..ea[u + 1]] {
-                if storey[v] == u32::MAX && barred[v] != s {
+                if storey[v] == u32::MAX && barred[region[v]] != s {
                     admit(v, s, &mut storey, &mut barred, &mut queue);
                 }
             }
@@ -1119,20 +1073,30 @@ pub fn joined(
     }
 
     let (n_comp, comp) = undirected_components(total, &edges);
-    let over: Vec<(usize, usize)> = adts
-        .par_iter()
-        .enumerate()
-        .flat_map_iter(|(ki, a)| {
-            let base = offset[ki];
-            stacked(a).into_iter().map(move |(p, q)| (base + p, base + q))
-        })
-        .collect();
-    let (n_storey, storey) = storeys(total, &edges, &over);
+    // each ADT's regions numbered after the ADTs before it
+    let mut region = Vec::with_capacity(total);
+    let mut stacked = Vec::new();
+    let mut first = 0usize;
+    for a in &adts {
+        let mut own: HashMap<u32, usize> = HashMap::new();
+        for &r in &a.region {
+            let k = own.len();
+            region.push(first + *own.entry(r).or_insert(k));
+        }
+        for &[u, v] in &a.stacked {
+            // (a stacked region with no polygon, all its spans under no contour, bars nothing)
+            if let (Some(&u), Some(&v)) = (own.get(&u), own.get(&v)) {
+                stacked.push((first + u, first + v));
+            }
+        }
+        first += own.len();
+    }
+    let (n_storey, storey) = storeys(&edges, &region, &stacked);
     drop(edges);
     if verbose {
-        println!("{n_comp} components, {n_storey} storeys ({} stacked pairs)", over.len());
+        println!("{n_comp} components, {n_storey} storeys ({} stacked region pairs)", stacked.len());
     }
-    drop(over);
+    drop((region, stacked));
 
     // Resolve drops in parallel across all ADTs (read-only borrow of `adts`), preserving exact `keys` order!
     let border = bake::border_cells() as f64;

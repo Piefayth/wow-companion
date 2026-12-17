@@ -69,6 +69,10 @@ pub struct BakedAdt {
     pub verts: Vec<[u16; 3]>,
     pub polys: Vec<[u16; NVP * 2]>,
     pub areas: Vec<u8>,
+    /// each polygon's Recast region (band << 16 | region id), unique within the ADT
+    pub regions: Vec<u32>,
+    /// the pairs of regions holding spans in one column of the heightfield (rcbake_lib.cpp), lower first
+    pub stacked: Vec<[u32; 2]>,
     pub links: Vec<[i32; 8]>,
     pub dcount: Vec<[i64; 2]>,
     pub dverts: Vec<[f64; 3]>,
@@ -702,23 +706,28 @@ pub fn exec_rcbake(payload: &[u8]) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn read_out_bytes(b: &[u8]) -> Result<Vec<BakedAdt>> {
-    let mut o = 0usize;
-    let mut out = Vec::new();
-    while o < b.len() {
-        ensure!(o + 32 <= b.len(), "truncated rcbake tile header");
-        let ix = i32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-        let iz = i32::from_le_bytes(b[o + 4..o + 8].try_into().unwrap());
+/// `rcbake_lib.cpp`'s output for one complete ADT (its header's format), its height bands merged.
+pub fn read_out_bytes(b: &[u8]) -> Result<BakedAdt> {
+    let int = |o: usize| -> Result<i32> {
+        ensure!(o + 4 <= b.len(), "truncated rcbake output");
+        Ok(i32::from_le_bytes(b[o..o + 4].try_into().unwrap()))
+    };
+    let (ix, iz, nbands) = (int(0)?, int(4)?, int(8)? as usize);
+    ensure!(ix == 0 && iz == 0 && nbands > 0, "expected one complete ADT at (0, 0)");
+    let mut o = 12usize;
+    let mut out = Vec::with_capacity(nbands);
+    for _ in 0..nbands {
+        ensure!(o + 24 <= b.len(), "truncated rcbake band header");
         let bmin = [
+            f32::from_le_bytes(b[o..o + 4].try_into().unwrap()),
+            f32::from_le_bytes(b[o + 4..o + 8].try_into().unwrap()),
             f32::from_le_bytes(b[o + 8..o + 12].try_into().unwrap()),
-            f32::from_le_bytes(b[o + 12..o + 16].try_into().unwrap()),
-            f32::from_le_bytes(b[o + 16..o + 20].try_into().unwrap()),
         ];
-        let nv = i32::from_le_bytes(b[o + 20..o + 24].try_into().unwrap()) as usize;
-        let npl = i32::from_le_bytes(b[o + 24..o + 28].try_into().unwrap()) as usize;
-        let nvp = i32::from_le_bytes(b[o + 28..o + 32].try_into().unwrap()) as usize;
+        let nv = i32::from_le_bytes(b[o + 12..o + 16].try_into().unwrap()) as usize;
+        let npl = i32::from_le_bytes(b[o + 16..o + 20].try_into().unwrap()) as usize;
+        let nvp = i32::from_le_bytes(b[o + 20..o + 24].try_into().unwrap()) as usize;
         ensure!(nvp == NVP, "unexpected nvp {nvp}");
-        o += 32;
+        o += 24;
 
         let mut verts = Vec::with_capacity(nv);
         for i in 0..nv {
@@ -744,6 +753,9 @@ pub fn read_out_bytes(b: &[u8]) -> Result<Vec<BakedAdt>> {
 
         let areas = b[o..o + npl].to_vec();
         o += npl;
+        let regions: Vec<u32> =
+            (0..npl).map(|i| u32::from_le_bytes(b[o + i * 4..o + i * 4 + 4].try_into().unwrap())).collect();
+        o += npl * 4;
 
         let nl = i32::from_le_bytes(b[o..o + 4].try_into().unwrap()) as usize;
         o += 4;
@@ -800,13 +812,21 @@ pub fn read_out_bytes(b: &[u8]) -> Result<Vec<BakedAdt>> {
             verts,
             polys,
             areas,
+            regions,
+            stacked: Vec::new(),
             links,
             dcount,
             dverts,
             dtris,
         });
     }
-    Ok(out)
+    let n = int(o)? as usize;
+    o += 4;
+    ensure!(o + n * 8 == b.len(), "rcbake output's length");
+    let word = |p: usize| u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
+    let mut adt = merge_bands(out)?;
+    adt.stacked = (0..n).map(|k| [word(o + k * 8), word(o + k * 8 + 4)]).collect();
+    Ok(adt)
 }
 
 fn f32_spacing(x: f32) -> f64 {
@@ -886,6 +906,7 @@ pub fn merge_bands(subs: Vec<BakedAdt>) -> Result<BakedAdt> {
     let mut verts = Vec::new();
     let mut polys = Vec::new();
     let mut areas = Vec::new();
+    let mut regions = Vec::new();
     let mut links = Vec::new();
     let mut dcount = Vec::new();
     let mut dverts = Vec::new();
@@ -917,6 +938,7 @@ pub fn merge_bands(subs: Vec<BakedAdt>) -> Result<BakedAdt> {
             polys.push(row);
         }
         areas.extend_from_slice(&s.areas);
+        regions.extend_from_slice(&s.regions);
         for l in &s.links {
             let mut row = *l;
             row[0] += npl as i32;
@@ -940,6 +962,8 @@ pub fn merge_bands(subs: Vec<BakedAdt>) -> Result<BakedAdt> {
         verts,
         polys,
         areas,
+        regions,
+        stacked: Vec::new(),
         links,
         dcount,
         dverts,
@@ -948,17 +972,10 @@ pub fn merge_bands(subs: Vec<BakedAdt>) -> Result<BakedAdt> {
 }
 
 pub fn run_inputs(inp: &BakeInputs) -> Result<BakedAdt> {
-    let payload = pack_in(inp);
-    let raw = exec_rcbake(&payload)?;
-    let bands = read_out_bytes(&raw)?;
-    ensure!(
-        !bands.is_empty() && bands.iter().all(|b| b.ix == 0 && b.iz == 0),
-        "expected one complete ADT at (0, 0)"
-    );
-    merge_bands(bands)
+    read_out_bytes(&exec_rcbake(&pack_in(inp))?)
 }
 
-const ADT_MAGIC: &[u8; 8] = b"WCADT001";
+const ADT_MAGIC: &[u8; 8] = b"WCADT002";
 
 pub fn save_adt(path: &Path, adt: &BakedAdt) -> Result<()> {
     if let Some(parent) = path.parent() {
@@ -978,6 +995,7 @@ pub fn save_adt(path: &Path, adt: &BakedAdt) -> Result<()> {
         w.write_all(&(adt.links.len() as u32).to_le_bytes())?;
         w.write_all(&(adt.dverts.len() as u32).to_le_bytes())?;
         w.write_all(&(adt.dtris.len() as u32).to_le_bytes())?;
+        w.write_all(&(adt.stacked.len() as u32).to_le_bytes())?;
         for v in &adt.verts {
             for &c in v {
                 w.write_all(&c.to_le_bytes())?;
@@ -989,6 +1007,12 @@ pub fn save_adt(path: &Path, adt: &BakedAdt) -> Result<()> {
             }
         }
         w.write_all(&adt.areas)?;
+        for r in &adt.regions {
+            w.write_all(&r.to_le_bytes())?;
+        }
+        for q in adt.stacked.iter().flatten() {
+            w.write_all(&q.to_le_bytes())?;
+        }
         for l in &adt.links {
             for &c in l {
                 w.write_all(&c.to_le_bytes())?;
@@ -1014,7 +1038,7 @@ pub fn save_adt(path: &Path, adt: &BakedAdt) -> Result<()> {
 
 pub fn load_adt(path: &Path) -> Result<BakedAdt> {
     let b = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-    ensure!(b.len() >= 48 && &b[..8] == ADT_MAGIC, "bad ADT cache magic");
+    ensure!(b.len() >= 52 && &b[..8] == ADT_MAGIC, "bad ADT cache magic");
     let ix = i32::from_le_bytes(b[8..12].try_into().unwrap());
     let iz = i32::from_le_bytes(b[12..16].try_into().unwrap());
     let bmin = [
@@ -1027,7 +1051,8 @@ pub fn load_adt(path: &Path) -> Result<BakedAdt> {
     let nl = u32::from_le_bytes(b[36..40].try_into().unwrap()) as usize;
     let ndv = u32::from_le_bytes(b[40..44].try_into().unwrap()) as usize;
     let ndt = u32::from_le_bytes(b[44..48].try_into().unwrap()) as usize;
-    let mut o = 48usize;
+    let nst = u32::from_le_bytes(b[48..52].try_into().unwrap()) as usize;
+    let mut o = 52usize;
 
     let mut verts = Vec::with_capacity(nv);
     for i in 0..nv {
@@ -1053,6 +1078,11 @@ pub fn load_adt(path: &Path) -> Result<BakedAdt> {
 
     let areas = b[o..o + np].to_vec();
     o += np;
+    let word = |p: usize| u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
+    let regions: Vec<u32> = (0..np).map(|i| word(o + i * 4)).collect();
+    o += np * 4;
+    let stacked: Vec<[u32; 2]> = (0..nst).map(|k| [word(o + k * 8), word(o + k * 8 + 4)]).collect();
+    o += nst * 8;
 
     let mut links = Vec::with_capacity(nl);
     for i in 0..nl {
@@ -1101,6 +1131,8 @@ pub fn load_adt(path: &Path) -> Result<BakedAdt> {
         verts,
         polys,
         areas,
+        regions,
+        stacked,
         links,
         dcount,
         dverts,
