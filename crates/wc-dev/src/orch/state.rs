@@ -14,6 +14,7 @@ use std::{
 pub const DEFAULT_ORCH_DIR: &str = r"S:\wc-orch";
 pub const DEFAULT_POOL_DIR: &str = r"S:\wc-pool";
 pub const MIN_FREE_GB: f64 = 15.0;
+pub const MIN_FREE_RAM_GB: f64 = 4.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueFile {
@@ -27,6 +28,8 @@ pub struct QueueFile {
 pub struct Policy {
     #[serde(default = "default_max_wip")]
     pub max_wip: usize,
+    #[serde(default = "default_max_verify")]
+    pub max_verify: usize,
     #[serde(default = "default_base_branch")]
     pub base_branch: String,
     #[serde(default = "default_true")]
@@ -43,6 +46,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             max_wip: default_max_wip(),
+            max_verify: default_max_verify(),
             base_branch: default_base_branch(),
             require_green_base: true,
             max_ci_rounds: default_max_ci_rounds(),
@@ -53,7 +57,10 @@ impl Default for Policy {
 }
 
 fn default_max_wip() -> usize {
-    3
+    5
+}
+fn default_max_verify() -> usize {
+    2
 }
 fn default_base_branch() -> String {
     "probe-windows-findings".to_string()
@@ -171,6 +178,9 @@ pub struct SlotState {
     pub phase: String,
     pub worker: Option<String>,
     pub pid: Option<u32>,
+    /// PID of the orchestrator `loop`/`run` process owning this slot thread (never killed by `Stop`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_pid: Option<u32>,
     pub started_at: u64,
     #[serde(default)]
     pub last_activity: u64,
@@ -178,6 +188,15 @@ pub struct SlotState {
     pub tokens: u64,
     pub ci_round: u32,
     pub last_line: String,
+}
+
+impl SlotState {
+    /// True while either the slot's active child process is alive, or the slot is between child
+    /// spawns (e.g., `PREPARE`, phase transition, or waiting for a verify permit) under a live owner.
+    pub fn is_alive(&self) -> bool {
+        self.pid.is_some_and(pid_alive)
+            || (self.pid.is_none() && self.owner_pid.is_some_and(pid_alive))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -194,6 +213,7 @@ pub struct StatusSnapshot {
     pub base_branch: String,
     pub head_commit: Option<String>,
     pub free_gb: Option<f64>,
+    pub free_ram_gb: Option<f64>,
     pub paused: bool,
     pub p0_lock_active: bool,
     pub next_runnable: Option<String>,
@@ -455,7 +475,7 @@ impl Store {
         self.mutate_runtime(|rt| rt.paused = paused)
     }
 
-    /// Clear any slot in `runtime.json` whose worker PID is no longer alive, and re-queue any
+    /// Clear any slot in `runtime.json` whose worker/owner PID is no longer alive, and re-queue any
     /// `in_progress`/`verifying`/`reviewing` task in `queue.toml` not owned by a live slot.
     /// Prevents orphaned tasks from staying stranded in "In Flight" after `orch down` or a crash.
     pub fn reap_dead_slots(&self) -> Result<()> {
@@ -463,7 +483,7 @@ impl Store {
         self.mutate_runtime(|rt| {
             for (name, slot) in rt.slots.iter_mut() {
                 if let Some(tid) = slot.task_id.as_ref() {
-                    if slot.pid.is_some_and(pid_alive) {
+                    if slot.is_alive() {
                         live_tasks.insert(tid.clone());
                     } else {
                         *slot = SlotState {
@@ -473,6 +493,7 @@ impl Store {
                             phase: "IDLE".into(),
                             worker: None,
                             pid: None,
+                            owner_pid: None,
                             started_at: 0,
                             last_activity: 0,
                             turns: 0,
@@ -520,11 +541,15 @@ impl Store {
         let p0_lock_active = p0_lock_active(&queue);
         let next_runnable = next_runnable(&queue, &runtime).map(|t| t.id.clone());
 
+        let free_gb = free_disk_gb(&self.pool).or_else(|| free_disk_gb(&self.root));
+        let free_ram = free_ram_gb();
+        let res_hold = resource_hold_from(free_gb, free_ram);
+
         let slots: Vec<SlotSnapshot> = runtime
             .slots
             .values()
             .map(|s| {
-                let alive = s.pid.is_some_and(pid_alive);
+                let alive = s.is_alive();
                 let elapsed_secs = if s.started_at > 0 && now >= s.started_at {
                     now - s.started_at
                 } else {
@@ -557,7 +582,7 @@ impl Store {
             .iter()
             .map(|t| {
                 let column = kanban_column(&t.status).to_string();
-                let held_by = held_reason(&queue, &runtime, t);
+                let held_by = held_reason(&queue, &runtime, t, res_hold.as_deref());
                 let has_spec = self.spec_path(&t.id).exists();
                 let feed = self.read_feed(&t.id, feed_tail);
                 TaskSnapshot {
@@ -571,7 +596,6 @@ impl Store {
             .collect();
 
         let head_commit = repo_root.and_then(git_head_short);
-        let free_gb = free_disk_gb(&self.pool).or_else(|| free_disk_gb(&self.root));
 
         Ok(StatusSnapshot {
             orch_dir: self.root.display().to_string(),
@@ -579,6 +603,7 @@ impl Store {
             base_branch: queue.policy.base_branch.clone(),
             head_commit,
             free_gb,
+            free_ram_gb: free_ram,
             paused: runtime.paused,
             p0_lock_active,
             next_runnable,
@@ -588,6 +613,27 @@ impl Store {
             tasks,
             decisions,
         })
+    }
+
+    pub fn resource_hold_reason(&self) -> Option<String> {
+        let disk = free_disk_gb(&self.pool).or_else(|| free_disk_gb(&self.root));
+        resource_hold_from(disk, free_ram_gb())
+    }
+
+    /// Non-blocking file-locked semaphore for heavy `VERIFY` runs (`0..limit`).
+    /// OS releases the exclusive lock automatically when `VerifyPermit` is dropped or the process dies.
+    pub fn try_acquire_verify_permit(&self, limit: usize) -> Option<VerifyPermit> {
+        let cap = limit.max(1);
+        for idx in 0..cap {
+            let path = self.root.join(format!(".verify-{idx}.lock"));
+            let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
+                continue;
+            };
+            if file.try_lock().is_ok() {
+                return Some(VerifyPermit { _file: file });
+            }
+        }
+        None
     }
 
     pub fn fingerprint(&self) -> u64 {
@@ -689,9 +735,32 @@ pub fn runnable_tasks<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Vec<&
     out.into_iter().map(|(_, t)| t).collect()
 }
 
+pub struct VerifyPermit {
+    _file: fs::File,
+}
+
+fn resource_hold_from(free_disk: Option<f64>, free_ram: Option<f64>) -> Option<String> {
+    if let Some(gb) = free_disk
+        && gb < MIN_FREE_GB
+    {
+        return Some(format!("low disk ({gb:.1} GB free < {MIN_FREE_GB:.0} GB)"));
+    }
+    if let Some(gb) = free_ram
+        && gb < MIN_FREE_RAM_GB
+    {
+        return Some(format!("low RAM ({gb:.1} GB free < {MIN_FREE_RAM_GB:.0} GB)"));
+    }
+    None
+}
+
 /// Single owner of why a queued/parked card is currently held (matches `runnable_tasks` rules).
 /// Returns `None` when the card is runnable now (or is already active/blocked/merged).
-pub fn held_reason(queue: &QueueFile, runtime: &RuntimeState, task: &Task) -> Option<String> {
+pub fn held_reason(
+    queue: &QueueFile,
+    runtime: &RuntimeState,
+    task: &Task,
+    resource_hold: Option<&str>,
+) -> Option<String> {
     if task.status == "parked" {
         return Some("parked".into());
     }
@@ -723,7 +792,7 @@ pub fn held_reason(queue: &QueueFile, runtime: &RuntimeState, task: &Task) -> Op
     let active_ids: BTreeSet<&str> = runtime
         .slots
         .values()
-        .filter(|s| s.pid.is_some_and(pid_alive))
+        .filter(|s| s.is_alive())
         .filter_map(|s| s.task_id.as_deref())
         .chain(
             queue
@@ -745,11 +814,14 @@ pub fn held_reason(queue: &QueueFile, runtime: &RuntimeState, task: &Task) -> Op
         runtime
             .slots
             .values()
-            .filter(|s| s.task_id.is_some() && s.pid.is_some_and(pid_alive))
+            .filter(|s| s.task_id.is_some() && s.is_alive())
             .count(),
     );
     if busy_count >= queue.policy.max_wip {
         return Some(format!("slots_full ({busy_count}/{})", queue.policy.max_wip));
+    }
+    if let Some(reason) = resource_hold {
+        return Some(reason.to_string());
     }
     None
 }
@@ -879,8 +951,48 @@ pub fn free_disk_gb(_path: &Path) -> Option<f64> {
 }
 
 #[cfg(windows)]
+#[repr(C)]
+struct MemoryStatusEx {
+    dw_length: u32,
+    dw_memory_load: u32,
+    ull_total_phys: u64,
+    ull_avail_phys: u64,
+    ull_total_page_file: u64,
+    ull_avail_page_file: u64,
+    ull_total_virtual: u64,
+    ull_avail_virtual: u64,
+    ull_avail_extended_virtual: u64,
+}
+
+#[cfg(windows)]
+pub fn free_ram_gb() -> Option<f64> {
+    let mut mem = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+    let ok = unsafe { GlobalMemoryStatusEx(&mut mem) };
+    if ok == 0 {
+        return None;
+    }
+    Some(mem.ull_avail_phys as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+#[cfg(not(windows))]
+pub fn free_ram_gb() -> Option<f64> {
+    None
+}
+
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
     fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
     fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
@@ -997,13 +1109,18 @@ mod tests {
             ],
         };
         let rt = RuntimeState::default();
-        assert_eq!(held_reason(&q, &rt, &q.tasks[1]).as_deref(), Some("deps: msg-4"));
-        assert_eq!(held_reason(&q, &rt, &q.tasks[2]).as_deref(), Some("lane: channel (msg-4)"));
+        assert_eq!(held_reason(&q, &rt, &q.tasks[1], None).as_deref(), Some("deps: msg-4"));
+        assert_eq!(held_reason(&q, &rt, &q.tasks[2], None).as_deref(), Some("lane: channel (msg-4)"));
         // P1 backfill is runnable right now (1/2 slots used), NOT p0_lock!
-        assert_eq!(held_reason(&q, &rt, &q.tasks[3]), None);
+        assert_eq!(held_reason(&q, &rt, &q.tasks[3], None), None);
+        // Resource safety floor holds otherwise-runnable cards cleanly.
+        assert_eq!(
+            held_reason(&q, &rt, &q.tasks[3], Some("low RAM (3.1 GB free < 4 GB)")).as_deref(),
+            Some("low RAM (3.1 GB free < 4 GB)")
+        );
         // P2 IS locked by p0_lock!
-        assert_eq!(held_reason(&q, &rt, &q.tasks[4]).as_deref(), Some("p0_lock"));
-        assert_eq!(held_reason(&q, &rt, &q.tasks[5]).as_deref(), Some("parked"));
+        assert_eq!(held_reason(&q, &rt, &q.tasks[4], None).as_deref(), Some("p0_lock"));
+        assert_eq!(held_reason(&q, &rt, &q.tasks[5], None).as_deref(), Some("parked"));
     }
 
     #[test]
@@ -1099,6 +1216,7 @@ mod tests {
                 phase: "VERIFY".into(),
                 worker: Some("astra".into()),
                 pid: Some(999_999),
+                owner_pid: None,
                 started_at: 100,
                 last_activity: 100,
                 turns: 5,
@@ -1118,6 +1236,28 @@ mod tests {
         let rt2 = store.load_runtime().unwrap();
         assert_eq!(rt2.slots["slot-1"].phase, "IDLE");
         assert!(rt2.slots["slot-1"].task_id.is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_permit_enforces_limit_and_releases_on_drop() {
+        use super::{Store, free_ram_gb};
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("wc-orch-vperm-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap();
+
+        let p0 = store.try_acquire_verify_permit(2).expect("permit 0");
+        let p1 = store.try_acquire_verify_permit(2).expect("permit 1");
+        assert!(store.try_acquire_verify_permit(2).is_none(), "limit 2 reached");
+        drop(p0);
+        let p2 = store.try_acquire_verify_permit(2).expect("re-acquired after drop");
+        assert!(store.try_acquire_verify_permit(2).is_none(), "limit 2 reached again");
+        drop(p1);
+        drop(p2);
+        if cfg!(windows) {
+            assert!(free_ram_gb().unwrap_or(0.0) > 0.1);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }
