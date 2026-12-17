@@ -6,17 +6,10 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import game
 import luagame
 import work_budget
 from wowsim import compendium as sim_compendium
 import spells_pack as pack
-
-
-def setUpModule():
-    settings = patch.object(game, "addons", return_value=None)
-    settings.start()
-    unittest.addModuleCleanup(settings.stop)
 
 
 ADDON = Path(luagame.ROOT) / "addon"
