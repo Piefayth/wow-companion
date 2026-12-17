@@ -1,5 +1,5 @@
 use super::{
-    BINARY, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
+    BINARY, CHECKPOINT, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
@@ -75,7 +75,7 @@ fn prove_restore_selection_follows_impact() -> Result<()> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 153);
+    assert_eq!(files.len(), 152);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -100,7 +100,7 @@ fn inventory_and_ownership() -> Result<()> {
     let full = plan(&ids("all"), &files, &Set::new(), &[])?;
     assert_eq!(full.excluded, private);
     assert_eq!(full.prepare, [WORK_CLOCK, DEV, BINARY, TRAVEL]);
-    assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
+    assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, CHECKPOINT]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
     expected.push(PROVE_RESTORE.into());
     expected.sort();
@@ -109,7 +109,7 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 60),
+        ("compendium", 59),
         ("agent", 40),
         ("nav", 19),
         ("market", 44),
@@ -133,6 +133,7 @@ fn inventory_and_ownership() -> Result<()> {
             p.cargo,
             match area {
                 "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV],
+                "compendium" => vec![WORKSPACE, TESTS, SHIPPING, CLI, CHECKPOINT],
                 _ => vec![WORKSPACE, TESTS, SHIPPING, CLI],
             }
         );
@@ -318,7 +319,7 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
         doc_impact.tests.insert("tools/test_repository_paths.py".into());
         doc_impact.tests.insert("tools/test_agent_ergonomics.py".into());
         let doc_plan = plan_from_impact(&doc_impact, &files(), &Set::new(), &[])?;
-        assert_eq!(doc_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
+        assert_eq!(doc_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, CHECKPOINT]);
         assert_eq!(
             doc_plan.checks,
             vec![
@@ -337,7 +338,7 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     new_suite_impact.tests.insert("tools/test_zz_probe.py".into());
     let new_suite_plan = plan_from_impact(&new_suite_impact, &files_with_new, &Set::new(), &[])?;
     assert!(new_suite_plan.checks.contains(&"test_zz_probe.py".to_owned()));
-    assert_eq!(new_suite_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
+    assert_eq!(new_suite_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, CHECKPOINT]);
     Ok(())
 }
 

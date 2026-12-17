@@ -508,3 +508,6 @@ pub(super) fn run(root: &Path, args: Vec<String>) -> Result<()> {
     }
     result
 }
+
+#[cfg(test)]
+mod checkpoint;

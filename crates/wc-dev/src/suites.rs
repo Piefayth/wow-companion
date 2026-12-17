@@ -14,7 +14,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "compendium",
-        "book chart checklist checklist_window checkpoint claim_zones combatlog compendium_characterization
+        "book chart checklist checklist_window claim_zones combatlog compendium_characterization
         compendium_chart_mouse
         compendium_cow_cache compendium_find_input compendium_foundations
         compendium_layout compendium_models compendium_mouse_commands compendium_mouse_map
@@ -125,7 +125,6 @@ const SEEDS: &[(&str, &[&str])] = &[
     ),
     ("test_post.py", &["400", "71346"]),
     ("test_checklist_window.py", &["40", "71346"]),
-    ("test_checkpoint.py", &["6", "71346"]),
     ("test_saveguard.py", &["71346"]),
 ];
 

@@ -65,6 +65,8 @@ const TESTS: &str = dev_test!("--bin wc-dev");
 const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
+const CHECKPOINT: &str =
+    "cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet --bin wowsim checkpoint";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 /// The measured Lupa VM's library, built once for every Python check.
 const WORK_CLOCK: &str = crate::clock::BUILD;
@@ -180,6 +182,9 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
         if seen.contains("all") {
             cargo.push(SETUP);
         }
+        if seen.contains("all") || seen.contains("compendium") {
+            cargo.push(CHECKPOINT);
+        }
     }
     let mut extra = Set::new();
     for id in dependents {
@@ -241,7 +246,7 @@ fn plan_from_impact(
         // Lint and all Cargo suites have no per-file coverage recording: apply the same
         // soundness fallback rule as unrecorded Python suites and select them on every change.
         checks.push(LINT.into());
-        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
+        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, CHECKPOINT]);
     }
     let prepare = resolve_prepare(&checks, &cargo)?;
     Ok(Plan {
@@ -403,7 +408,8 @@ fn rustc_version() -> &'static str {
 /// Deterministic content digest for cacheable `cargo test` commands (workspace, wc-nav, setup, wc-dev).
 /// Returns `None` for build-only prepare steps or unrecognized Cargo invocations.
 fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
-    if !name.starts_with("cargo test ") || name.contains("--no-run") {
+    // WoWSim loads the installed addon sources at runtime, outside Cargo's inputs.
+    if !name.starts_with("cargo test ") || name.contains("--no-run") || name == CHECKPOINT {
         return None;
     }
     let tokens: Vec<&str> = name.split_whitespace().collect();
