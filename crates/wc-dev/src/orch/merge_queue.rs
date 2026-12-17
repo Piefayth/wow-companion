@@ -141,9 +141,11 @@ fn land_batch(
     set_merge_progress(store, batch, "merge", None, None, &format!("Merging [{}] onto {base_branch}", ids.join(", ")));
     for t in batch {
         let _ = store.update_task(&t.id, |task| task.status = "merging".into());
-        let _ = store.append_feed(
+        let _ = store.append_step(
             &t.id,
             "merge_step",
+            "merge",
+            None,
             format!("Merge-queue testing batch [{}] onto {base_branch}", ids.join(", ")),
         );
     }
@@ -348,9 +350,18 @@ fn land_batch(
                 task.merge_feedback = None;
             })?;
             let _ = metrics::record_merge_outcome(&store.root, &t.id, "merged", merge_s);
-            let _ = store.append_feed(
+            let _ = store.append_step(
+                &t.id,
+                "phase_end",
+                "merge",
+                Some(merge_s),
+                format!("Merge finished ({merge_s}s)"),
+            );
+            let _ = store.append_step(
                 &t.id,
                 "done",
+                "merged",
+                None,
                 format!(
                     "MERGED onto {base_branch} @ {short}{}",
                     if push { " (pushed)" } else { "" }
@@ -476,9 +487,12 @@ fn handle_culprit(
             t.decision_prompt = None;
         })?;
         let _ = metrics::record_merge_outcome(&store.root, task_id, "merge_retry", merge_s);
-        store.append_feed(
+        let _ = store.append_step(task_id, "phase_end", "merge", Some(merge_s), format!("Merge ended ({merge_s}s)"));
+        store.append_step(
             task_id,
             "warn",
+            "merge_retry",
+            None,
             format!(
                 "Merge-queue conflict/failure with {base_branch} — auto-requeued for worker resolution ({attempt}/{max_retries})"
             ),
@@ -492,7 +506,8 @@ fn handle_culprit(
             ));
         })?;
         let _ = metrics::record_merge_outcome(&store.root, task_id, "merge_blocked", merge_s);
-        store.append_feed(task_id, "error", format!("Merge-queue BLOCKED: {task_id}"))?;
+        let _ = store.append_step(task_id, "phase_end", "merge", Some(merge_s), format!("Merge ended ({merge_s}s)"));
+        store.append_step(task_id, "error", "blocked", None, format!("Merge-queue BLOCKED: {task_id}"))?;
         Ok(true)
     }
 }
