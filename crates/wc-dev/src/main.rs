@@ -24,6 +24,7 @@ mod rust;
 mod scan;
 mod seams;
 mod source;
+mod suites;
 mod ui;
 mod verify;
 
@@ -157,9 +158,12 @@ enum Command {
     Impact {
         #[arg(long)]
         git: bool,
+        /// Base git revision for diff-based selection (default: merge-base with probe-windows-findings for --git).
+        #[arg(long)]
+        base: Option<String>,
         #[arg(long)]
         json: bool,
-        #[arg(required_unless_present = "git")]
+        #[arg(required_unless_present_any = ["git", "base"])]
         paths: Vec<String>,
     },
     /// Check the whole tree. Paths also request an impact report.
@@ -303,6 +307,30 @@ fn run() -> Result<bool> {
     std::process::exit(stats.exit_code.unwrap_or(124))
 }
 
+pub(crate) fn load_index() -> Result<Index> {
+    let dummy = Command::Impact {
+        git: false,
+        base: None,
+        json: false,
+        paths: Vec::new(),
+    };
+    let mut rust = None;
+    let mut tools = None;
+    let (_, graph) = rayon::scope(|pool| {
+        pool.spawn(|_| rust = Some(rust::scan()));
+        pool.spawn(|_| tools = Some(python::scan()));
+        check_lua(&dummy, true)
+    })?;
+    let CheckedAddons { addons, .. } = graph.expect("indexed addons");
+    let (rust, errors) = rust.unwrap()?;
+    Ok(Index {
+        addons,
+        rust,
+        errors,
+        tools: tools.unwrap()?,
+    })
+}
+
 fn check(cmd: Command) -> Result<bool> {
     let indexed = cmd.dependencies() || matches!(cmd, Command::Impact { .. });
     let mut changed = None;
@@ -314,8 +342,10 @@ fn check(cmd: Command) -> Result<bool> {
             pool.spawn(|_| tools = Some(python::scan()));
             pool.spawn(|_| {
                 changed = match &cmd {
-                    Command::Impact { paths, git, .. } => Some(impact::paths(paths.clone(), *git)),
-                    Command::Lint { paths } if !paths.is_empty() => Some(impact::paths(paths.clone(), false)),
+                    Command::Impact { paths, git, base, .. } => {
+                        Some(impact::paths(paths.clone(), *git, base.as_deref()))
+                    }
+                    Command::Lint { paths } if !paths.is_empty() => Some(impact::paths(paths.clone(), false, None)),
                     _ => None,
                 }
             });
@@ -338,7 +368,9 @@ fn check(cmd: Command) -> Result<bool> {
             )?;
         }
         if let Some(paths) = changed {
-            impact::analyze(&index, paths?).print(matches!(cmd, Command::Impact { json: true, .. }))?;
+            let (resolved_base, set) = paths?;
+            impact::analyze(&index, set, resolved_base.as_deref())
+                .print(matches!(cmd, Command::Impact { json: true, .. }))?;
         }
     }
     Ok(ok)

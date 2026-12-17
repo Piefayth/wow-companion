@@ -1029,7 +1029,7 @@ def reload(args, addons, who, account=None, chardir=None):
                                                             lua.table_from(blizzard_globals()))
     install_driver(lua)
     lua.execute(luagame.ENCODING)
-    lua.execute("local raw = CPU_MS CPU_MS = function() return raw() - ENCODING_MS end")
+    lua.execute("TRACK_ENCODING_MS = true local raw = CPU_MS CPU_MS = function() return raw() - ENCODING_MS end")
     run = g.RUN
     # a chunk and its error: (fn, None) or (None, error)
     compile_ = lua.eval("function(text, name) local f, e = loadstring(text, name) return { f or false, e or false } end")

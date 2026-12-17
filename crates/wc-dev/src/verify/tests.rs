@@ -1,8 +1,8 @@
 use super::{
     BINARY, CLI, DEV, LINT, NAV, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL, WORKSPACE,
-    command, inputs, passed, plan, suites,
+    command, inputs, passed, plan, plan_from_impact,
 };
-use crate::{contain, graph::Set, queue, source};
+use crate::{contain, graph::Set, queue, source, suites};
 use anyhow::{Result, ensure};
 use inputs::{Environment, Inputs};
 use rayon::prelude::*;
@@ -216,31 +216,7 @@ fn commands_and_shared_preparation() -> Result<()> {
 }
 
 #[test]
-fn changed_paths_and_areas() -> Result<()> {
-    let registry = suites::registry(&files())?;
-    for (path, want) in [
-        (r"crates\wc-nav\src\bake.rs", "nav compendium"),
-        (r"tools/test_nav.py", "motion nav compendium"),
-        (r"tools/test_arrow.py", "nav mcp"),
-        (r"crates/wc-dev/src/verify.rs", "all"),
-        (r"tools/places_pack.py", "compendium nav market mcp"),
-        (r"src/mcp/live/tests.rs", "agent mcp nav market"),
-        (r"addon/WowCompanion/Row.lua", "motion compendium agent market"),
-        (r"addon/WowCompanion/Row.lua.bak", "all"),
-        (r"addon/WowCompanion_Errands/X.lua", "market mcp motion nav"),
-        (r"tools/wowsim/market.py", "market mcp motion"),
-        (r"tools/wowsim/compendium.py", "compendium"),
-        (r"tools/wowsim/window.py", "agent mcp motion"),
-        (r"src/items.rs", "agent mcp market compendium nav motion"),
-        (r"src/items/cache.rs", "agent mcp market compendium nav motion"),
-        (r"tools/naval/x.py", "all"),
-    ] {
-        assert_eq!(
-            suites::changed(&Set::from([path.into()]), &registry),
-            set(want),
-            "{path}"
-        )
-    }
+fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result<()> {
     let tmp = Scratch::new(&env::temp_dir())?;
     let git = |args: &[&str]| source::git_at(&tmp.0, args);
     git(&["init", "-q"])?;
@@ -258,18 +234,62 @@ fn changed_paths_and_areas() -> Result<()> {
         "-qm",
         "base",
     ])?;
+    // Create the shared base branch and commit a feature change on top.
+    git(&["branch", suites::SHARED_BASE])?;
+    git(&["checkout", "-qb", "feature"])?;
+    fs::write(tmp.0.join("CLAUDE.md"), "# docs\n")?;
+    git(&["add", "CLAUDE.md"])?;
+    git(&[
+        "-c",
+        "user.name=tests",
+        "-c",
+        "user.email=tests@example.org",
+        "commit",
+        "-qm",
+        "feature commit",
+    ])?;
+    // Even with a clean working tree, default base is merge-base with probe-windows-findings.
+    let (_base, committed_paths) = suites::changed_paths(&tmp.0, None)?;
+    assert_eq!(committed_paths, set("CLAUDE.md"));
+
+    // Explicit --base HEAD sees only working-tree / index edits.
     git(&["mv", "tools/preview.py", "tools/harness_arrow.py"])?;
     fs::remove_file(tools.join("market.py"))?;
     fs::write(tools.join("spells_pack.py"), "")?;
-    let paths = suites::changed_paths(&tmp.0, Some("HEAD"))?;
+    let (_head, paths) = suites::changed_paths(&tmp.0, Some("HEAD"))?;
     assert_eq!(
         paths,
         set("tools/preview.py tools/market.py tools/harness_arrow.py tools/spells_pack.py")
     );
-    assert_eq!(
-        suites::changed(&paths, &registry),
-        set("agent mcp nav market compendium")
-    );
+
+    // plan_from_impact selects only affected/unrecorded Python suites, plus all unrecorded
+    // Cargo suites and lint on any non-empty change (e.g. docs/history.md, tools/panel_contract.txt).
+    for changed_file in ["docs/history.md", "tools/panel_contract.txt"] {
+        let mut doc_impact = crate::impact::Impact::default();
+        doc_impact.files.insert(changed_file.into());
+        doc_impact.tests.insert("tools/test_repository_paths.py".into());
+        doc_impact.tests.insert("tools/test_agent_ergonomics.py".into());
+        let doc_plan = plan_from_impact(&doc_impact, &files(), &Set::new(), &[])?;
+        assert_eq!(doc_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
+        assert_eq!(
+            doc_plan.checks,
+            vec![
+                "test_agent_ergonomics.py".to_owned(),
+                "test_repository_paths.py".to_owned(),
+                LINT.to_owned(),
+            ]
+        );
+    }
+
+    // An unmapped new suite file (not yet in suites::AREAS) is selected by plan_from_impact, never refused.
+    let mut files_with_new = files();
+    files_with_new.push("test_zz_probe.py".into());
+    let mut new_suite_impact = crate::impact::Impact::default();
+    new_suite_impact.files.insert("tools/test_zz_probe.py".into());
+    new_suite_impact.tests.insert("tools/test_zz_probe.py".into());
+    let new_suite_plan = plan_from_impact(&new_suite_impact, &files_with_new, &Set::new(), &[])?;
+    assert!(new_suite_plan.checks.contains(&"test_zz_probe.py".to_owned()));
+    assert_eq!(new_suite_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
     Ok(())
 }
 

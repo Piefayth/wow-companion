@@ -19,8 +19,12 @@ PACK = Path(os.environ.get("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache"))
 
 @cache
 def executable():
-    binary = CRATE / "target" / "release" / ("wowsim.exe" if os.name == "nt" else "wowsim")
-    guard.build_release(CRATE)
+    pre = os.environ.get("WC_WOWSIM_EXE")
+    if pre:
+        binary = Path(pre)
+    else:
+        binary = CRATE / "target" / "release" / ("wowsim.exe" if os.name == "nt" else "wowsim")
+        guard.build_release(CRATE)
     if not PACK.exists():
         from wowsim.pack_assets import AssetStore, pack
 

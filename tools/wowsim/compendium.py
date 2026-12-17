@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import luagame
+import work_budget
 from wowsim.client import DEFAULT_ADDON_ROOT, REPO_ROOT, STYLE_FILES, load_addon_files, spawn_base_vm
 
 HERE = str(Path(__file__).resolve().parents[1])
@@ -141,6 +142,7 @@ def record(rnd: random.Random, mp: int, npc: int, obj: int, quests: Any = range(
 # Lightweight headless stage for high-throughput Checklist/Terrain fold fuzzers
 STAGE = r"""
 local frames = {}
+STAGE_TIME = 0
 function CreateFrame()
 	local f = { scripts = {}, shown = true }
 	function f:SetScript(k, fn) self.scripts[k] = fn frames[self] = true end
@@ -152,6 +154,7 @@ function CreateFrame()
 end
 function RUN(untilFrame)
 	for _ = 1, 10000 do
+		STAGE_TIME = STAGE_TIME + 0.01
 		local any = false
 		for f in pairs(frames) do
 			local fn = f.scripts.OnUpdate
@@ -161,8 +164,7 @@ function RUN(untilFrame)
 	end
 end
 WC = { Problem = function(text) error(text, 0) end, Saved = function(_, global) _G[global] = _G[global] or {} end }
-debugprofilestop = CPU_MS
-GetTime = function() return os.clock() end
+GetTime = function() return STAGE_TIME end
 InCombatLockdown = function() return false end
 GetServerTime = function() return NOW end
 geterrorhandler = function() return error end
@@ -207,6 +209,7 @@ local function canon(v, seen)
 end
 function CANON(v) return canon(v, {}) end
 function FRAME()
+	STAGE_TIME = STAGE_TIME + 0.01
 	for f in pairs(FRAMES_) do
 		local fn = f.scripts.OnUpdate
 		if fn and f.shown then fn(f, 0.01) end
@@ -215,12 +218,19 @@ end
 """
 
 
+def install_stage(lua: Any, *, expose_frames: bool = False) -> None:
+    """Install the headless fold stage and deterministic instruction clock."""
+    src = STAGE.replace("local frames = {}", "local frames = {}\nFRAMES_ = frames") if expose_frames else STAGE
+    lua.execute(src)
+    work_budget.install_clock(lua)
+
+
 def fold_world(journal: list[tuple[int, dict[str, Any]]], live: list[tuple[int, dict[str, Any]]], rnd: random.Random | None = None) -> Any:
     lua = luagame.runtime()
     g = lua.globals()
     lua.execute("Harvest = {}")
     M = lua.execute(Path(MODEL).read_text(encoding="utf-8"))
-    lua.execute(STAGE.replace("local frames = {}", "local frames = {}\nFRAMES_ = frames"))
+    install_stage(lua, expose_frames=True)
     lua.execute(CANON)
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
     g.NOW = 0
