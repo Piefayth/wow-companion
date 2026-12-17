@@ -11,54 +11,29 @@
 //! (`ItemConstantsDocumentation.lua`, `SkillLineAbility.csv`, `Profession.csv`).
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
-    io::{self, BufRead, Read},
+    io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use flate2::read::{GzDecoder, ZlibDecoder};
 use serde_json::{Map, Value, json};
-use wow_companion_settings::{self as settings, Settings};
+use wow_companion_settings as settings;
 
 use super::{Call, LIMIT};
-use crate::{compendium, context, items::{self, GearCatalog as ItemCatalog, GearFact as ItemFact}, savedvars::{self, Lua}};
+use crate::{
+    compendium, context,
+    items::{self, GearCatalog as ItemCatalog, GearFact as ItemFact},
+    market::{self, ListingSummary, MarketScan},
+};
 
 const DEFAULT_LIMIT: usize = 15;
 const MAX_LIMIT: usize = 100;
 
-/// Blizzard API ruleset -> (Alliance, Horde, Neutral) auction house IDs (`tools/auctions.py`).
-const RULESET_HOUSES: [(u32, [u32; 3]); 4] = [
-    (1, [110, 113, 116]),
-    (2, [111, 114, 117]),
-    (3, [119, 120, 121]),
-    (15, [123, 124, 125]),
-];
-
 /// WoW `ChrClasses.db2` class ID -> `AllowableClass` / `SkillLineAbility.ClassMask` bit (`1 << (id - 1)`).
 fn class_id_to_bit(id: u32) -> Option<i64> {
-    match id {
-        1 | 2 | 3 | 4 | 5 | 7 | 8 | 9 | 11 => Some(1_i64 << (id - 1)),
-        _ => None,
-    }
-}
-
-/// Forever `SkillLineAbility.csv` (1.60.1.71427): `Enum.ItemArmorSubclass` -> ClassMask.
-/// Generic (0) and Cosmetic (5) are wearable by all classes; Libram/Idol/Totem map to their class.
-fn armor_subclass_mask(sub: i64) -> Option<i64> {
-    match sub {
-        0 | 5 => Some(-1),       // Generic (jewelry/cloak/off-hand/shirt/tabard), Cosmetic
-        1 => Some(1503),         // Cloth: SkillLine 415, Spell 9078, row 4999
-        2 => Some(1103),         // Leather: SkillLine 414, Spell 9077, row 4998
-        3 => Some(71),           // Mail: SkillLine 413, Spell 8737, row 4997
-        4 => Some(3),            // Plate: SkillLine 293, Spell 750, row 4141
-        6 => Some(67),           // Shield: SkillLine 433, Spell 9116, row 5006
-        7 => Some(1 << 1),       // Libram: Paladin (class 2)
-        8 => Some(1 << 10),      // Idol: Druid (class 11)
-        9 => Some(1 << 6),       // Totem: Shaman (class 7)
-        _ => None,
-    }
+    (1..=32).contains(&id).then(|| 1_i64 << (id - 1))
 }
 
 fn armor_subclass_name(sub: i64) -> &'static str {
@@ -74,29 +49,6 @@ fn armor_subclass_name(sub: i64) -> &'static str {
         8 => "Idol",
         9 => "Totem",
         _ => "Armor",
-    }
-}
-
-/// Forever `SkillLineAbility.csv` (1.60.1.71427): `Enum.ItemWeaponSubclass` -> ClassMask.
-fn weapon_subclass_mask(sub: i64) -> Option<i64> {
-    match sub {
-        0 => Some(79),           // 1H Axe: SkillLine 44, Spell 196, row 248
-        1 => Some(71),           // 2H Axe: SkillLine 172, Spell 197, row 3213
-        2 => Some(13),           // Bow: SkillLine 45, Spell 264, row 246
-        3 => Some(13),           // Gun: SkillLine 46, Spell 266, row 251
-        4 => Some(1115),         // 1H Mace: SkillLine 54, Spell 198, row 254
-        5 => Some(1091),         // 2H Mace: SkillLine 160, Spell 199, row 3214
-        6 => Some(1031),         // Polearm: SkillLine 229, Spell 200, row 2928
-        7 => Some(399),          // 1H Sword: SkillLine 43, Spell 201, row 252
-        8 => Some(7),            // 2H Sword: SkillLine 55, Spell 202, row 256
-        10 => Some(1493),        // Staff: SkillLine 136, Spell 227, row 700
-        13 => Some(1101),        // Fist/Unarmed: SkillLine 473, Spell 15590, row 8438
-        14 | 20 => Some(-1),     // Generic (14), Fishing Pole (20)
-        15 => Some(1501),        // Dagger: SkillLine 173, Spell 1180, row 1387
-        16 => Some(13),          // Thrown: SkillLine 176, Spell 2567, row 1550
-        18 => Some(13),          // Crossbow: SkillLine 226, Spell 5011, row 2929
-        19 => Some(400),         // Wand: SkillLine 228, Spell 5009, row 2927
-        _ => None,
     }
 }
 
@@ -121,14 +73,6 @@ fn weapon_subclass_name(sub: i64) -> &'static str {
         20 => "Fishing Pole",
         _ => "Weapon",
     }
-}
-
-/// Forever `Profession.csv` + `CompendiumProfessions.ProfessionLines` (1.60.1.71427):
-/// the 12 profession/secondary skill line IDs exported in `== skills ==` (`Export.lua`).
-const EXPORTED_PROFESSION_IDS: [u32; 12] = [129, 164, 165, 171, 182, 185, 186, 197, 202, 333, 356, 393];
-
-fn is_exported_profession(skill_id: u32) -> bool {
-    EXPORTED_PROFESSION_IDS.contains(&skill_id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -631,510 +575,6 @@ fn character_file(base: &Path, explicit: Option<&str>) -> io::Result<PathBuf> {
     ))
 }
 
-// --- Market scan reader (Blizzard API .tsv.gz + Market archived .lua) ------------------------
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct ListingSummary {
-    lowest_buyout: u64,
-    units: u64,
-    listings: u32,
-    /// Bonus-list string -> (lowest_buyout, listing_count)
-    variants: BTreeMap<String, (u64, u32)>,
-}
-
-impl ListingSummary {
-    fn record(&mut self, each: u64, units: u64, bonus: &str) {
-        if each == 0 || units == 0 {
-            return;
-        }
-        if self.listings == 0 || each < self.lowest_buyout {
-            self.lowest_buyout = each;
-        }
-        self.units = self.units.saturating_add(units);
-        self.listings = self.listings.saturating_add(1);
-        if !bonus.is_empty() {
-            let entry = self.variants.entry(bonus.to_owned()).or_insert((each, 0));
-            if each < entry.0 {
-                entry.0 = each;
-            }
-            entry.1 = entry.1.saturating_add(1);
-        }
-    }
-}
-
-#[derive(Debug)]
-struct MarketScan {
-    id: String,
-    house: String,
-    taken: u64,
-    items: BTreeMap<u32, ListingSummary>,
-}
-
-fn ruleset_house_id(base: &Path, house: &str) -> Option<u32> {
-    let text = fs::read_to_string(base.join("blizzard.toml")).ok()?;
-    let cfg = Settings::parse(&text).ok()?;
-    let ruleset: u32 = cfg.get("ruleset")?.parse().ok()?;
-    let idx = match house {
-        "Alliance" => 0,
-        "Horde" => 1,
-        "Neutral" => 2,
-        _ => return None,
-    };
-    RULESET_HOUSES.iter().find(|(r, _)| *r == ruleset).map(|(_, ids)| ids[idx])
-}
-
-fn latest_api_snap(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<Option<(u64, u32, PathBuf)>> {
-    let Some(house_id) = ruleset_house_id(base, house) else {
-        return Ok(None);
-    };
-    let dir = base.join("api").join("snap").join(house_id.to_string());
-    let entries = match fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let mut best: Option<(u64, PathBuf)> = None;
-    for entry in entries {
-        let path = entry?.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-        let Some(stem) = name.strip_suffix(".tsv.gz") else { continue };
-        let Ok(ts) = stem.parse::<u64>() else { continue };
-        if as_of.is_some_and(|cap| ts > cap) { continue }
-        if best.as_ref().is_none_or(|(prev, _)| ts > *prev) {
-            best = Some((ts, path));
-        }
-    }
-    Ok(best.map(|(ts, path)| (ts, house_id, path)))
-}
-
-fn read_api_snap(house: &str, house_id: u32, taken: u64, path: &Path) -> io::Result<MarketScan> {
-    let file = fs::File::open(path)?;
-    let mut reader = io::BufReader::new(GzDecoder::new(file));
-    let mut line = String::new();
-    // Line 1: `before\t<ts>`
-    if reader.read_line(&mut line)? == 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("empty snapshot {}", path.display())));
-    }
-    if !line.starts_with("before\t") {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid snapshot header in {}", path.display()),
-        ));
-    }
-    let mut items: BTreeMap<u32, ListingSummary> = BTreeMap::new();
-    let mut seen_auctions: BTreeSet<u64> = BTreeSet::new();
-    let mut line_no = 1usize;
-    loop {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
-            break;
-        }
-        line_no += 1;
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() { continue }
-        let mut cols = trimmed.split('\t');
-        let (Some(auction_id_str), Some(item_str), Some(bonuses), Some(units_str), Some(each_str)) =
-            (cols.next(), cols.next(), cols.next(), cols.next(), cols.next())
-        else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("malformed snapshot row at {}:{}", path.display(), line_no),
-            ));
-        };
-        let auction_id = auction_id_str.parse::<u64>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("bad auction ID at {}:{}", path.display(), line_no))
-        })?;
-        if !seen_auctions.insert(auction_id) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("duplicate auction ID {auction_id} at {}:{}", path.display(), line_no),
-            ));
-        }
-        let item_id = item_str.parse::<u32>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("bad item ID at {}:{}", path.display(), line_no))
-        })?;
-        let units = units_str.parse::<u64>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("bad units at {}:{}", path.display(), line_no))
-        })?;
-        let each = each_str.parse::<u64>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("bad buyout at {}:{}", path.display(), line_no))
-        })?;
-        if each > 0 && units > 0 {
-            items.entry(item_id).or_default().record(each, units, bonuses);
-        }
-    }
-    Ok(MarketScan {
-        id: format!("api:{house_id}@{taken}"),
-        house: house.to_owned(),
-        taken,
-        items,
-    })
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum CanonicalLua {
-    Nil,
-    Bool(bool),
-    Number(u64),
-    Text(String),
-    Bytes(Vec<u8>),
-    Table(BTreeMap<CanonicalLua, CanonicalLua>),
-}
-
-impl CanonicalLua {
-    fn from_lua(v: &Lua) -> Self {
-        match v {
-            Lua::Nil => Self::Nil,
-            Lua::Bool(b) => Self::Bool(*b),
-            Lua::Number(n) => {
-                let norm = if *n == 0.0 { 0.0 } else { *n };
-                Self::Number(norm.to_bits())
-            }
-            Lua::Text(s) => Self::Text(s.clone()),
-            Lua::Bytes(b) => Self::Bytes(b.clone()),
-            Lua::Table(entries) => {
-                let mut map = BTreeMap::new();
-                let mut idx = 1u64;
-                for (k, val) in entries {
-                    let key = match k {
-                        Some(k) => Self::from_lua(k),
-                        None => {
-                            let k = Self::Number((idx as f64).to_bits());
-                            idx += 1;
-                            k
-                        }
-                    };
-                    map.insert(key, Self::from_lua(val));
-                }
-                Self::Table(map)
-            }
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct LuaScanObservation {
-    unlinked: usize,
-    /// Scan-wide band duration table (`scan["bands"]`), canonically normalized for equality.
-    bands: Option<CanonicalLua>,
-    /// Per-item decoded listings: `(count, total_buyout, band, bonus)`.
-    rows: BTreeMap<u32, Vec<(u64, u64, String, String)>>,
-}
-
-struct SeenLuaScan {
-    taken: u64,
-    house: String,
-    raw: String,
-    decoded: Option<LuaScanObservation>,
-}
-
-fn latest_lua_scan_source(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<Option<(u64, String, String)>> {
-    let dir = base.join("market");
-    let entries = match fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let mut files: Vec<PathBuf> = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        if path.extension().is_some_and(|ext| ext == "lua")
-            && path.file_stem().and_then(|s| s.to_str()?.parse::<u64>().ok()).is_some()
-        {
-            files.push(path);
-        }
-    }
-    files.sort();
-    let mut best: Option<(u64, String, String)> = None;
-    let mut seen_ids: BTreeMap<String, SeenLuaScan> = BTreeMap::new();
-    for path in files {
-        let text = savedvars::read(&path)?;
-        savedvars::assignments(&text, |name, db| {
-            if name != "WowCompanionMarketDB" {
-                return savedvars::skip_value(db);
-            }
-            savedvars::table(db, &mut |key, value| {
-                if key != Some(Lua::Text("scans".into())) {
-                    return savedvars::skip_value(value);
-                }
-                savedvars::table(value, &mut |_, scan_src| {
-                    let mut id = String::new();
-                    let mut scan_house = String::new();
-                    let mut taken = 0u64;
-                    let after = savedvars::table(scan_src, &mut |k, v| match k {
-                        Some(Lua::Text(ref field)) if field == "id" => {
-                            let (val, rest) = Lua::parse(v)?;
-                            id = val.text();
-                            Ok(rest)
-                        }
-                        Some(Lua::Text(ref field)) if field == "house" => {
-                            let (val, rest) = Lua::parse(v)?;
-                            scan_house = val.text().trim().to_owned();
-                            Ok(rest)
-                        }
-                        Some(Lua::Text(ref field)) if field == "taken" => {
-                            let (val, rest) = Lua::parse(v)?;
-                            taken = val.number().unwrap_or(0.0) as u64;
-                            Ok(rest)
-                        }
-                        _ => savedvars::skip_value(v),
-                    })?;
-                    let raw_scan = &scan_src[..scan_src.len() - after.len()];
-                    if scan_house.is_empty() && !id.is_empty() {
-                        scan_house = id.split('@').next().unwrap_or("").split_whitespace().last().unwrap_or("").to_owned();
-                    }
-                    if !id.is_empty() && as_of.is_none_or(|cap| taken <= cap) {
-                        if let Some(prev) = seen_ids.get_mut(&id) {
-                            if prev.taken != taken || !prev.house.eq_ignore_ascii_case(&scan_house) {
-                                return Err(format!("conflicting market scan {id}"));
-                            }
-                            if prev.raw != raw_scan {
-                                if prev.decoded.is_none() {
-                                    prev.decoded = Some(
-                                        decode_lua_scan_source(&prev.raw, &id).map_err(|e| e.to_string())?,
-                                    );
-                                }
-                                let current =
-                                    decode_lua_scan_source(raw_scan, &id).map_err(|e| e.to_string())?;
-                                if prev.decoded.as_ref() != Some(&current) {
-                                    return Err(format!("conflicting market scan {id}"));
-                                }
-                            }
-                        } else {
-                            seen_ids.insert(
-                                id.clone(),
-                                SeenLuaScan {
-                                    taken,
-                                    house: scan_house.clone(),
-                                    raw: raw_scan.to_owned(),
-                                    decoded: None,
-                                },
-                            );
-                        }
-                    }
-                    if scan_house.eq_ignore_ascii_case(house)
-                        && taken > 0
-                        && as_of.is_none_or(|cap| taken <= cap)
-                        && best.as_ref().is_none_or(|(prev, _, _)| taken > *prev)
-                    {
-                        best = Some((taken, id, raw_scan.to_owned()));
-                    }
-                    Ok(after)
-                })
-            })
-        })
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", path.display())))?;
-    }
-    Ok(best)
-}
-
-fn decode_base64(input: &str) -> io::Result<Vec<u8>> {
-    let val = |b: u8| -> Option<u8> {
-        match b {
-            b'A'..=b'Z' => Some(b - b'A'),
-            b'a'..=b'z' => Some(b - b'a' + 26),
-            b'0'..=b'9' => Some(b - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    };
-    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if bytes.len() % 4 != 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid base64 length"));
-    }
-    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
-    for chunk in bytes.chunks_exact(4) {
-        let a = val(chunk[0]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad base64 char"))?;
-        let b = val(chunk[1]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad base64 char"))?;
-        out.push((a << 2) | (b >> 4));
-        if chunk[2] != b'=' {
-            let c = val(chunk[2]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad base64 char"))?;
-            out.push((b << 4) | (c >> 2));
-            if chunk[3] != b'=' {
-                let d = val(chunk[3]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad base64 char"))?;
-                out.push((c << 6) | d);
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn decode_market_page(encoded: &str) -> io::Result<String> {
-    let compressed = decode_base64(encoded)?;
-    let mut decoder = ZlibDecoder::new(&compressed[..]);
-    let mut out = String::new();
-    decoder.read_to_string(&mut out)?;
-    Ok(out)
-}
-
-fn parse_lua_item_rows(item_id: u32, raw: &str) -> io::Result<Vec<(u64, u64, String, String)>> {
-    if raw.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("empty market listing row for item {item_id}")));
-    }
-    let mut out = Vec::new();
-    for listing in raw.split(';') {
-        let mut fields = listing.split(',');
-        let (Some(count_str), Some(buyout_str)) = (fields.next(), fields.next()) else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("malformed market listing for item {item_id}: {listing:?}"),
-            ));
-        };
-        let band = fields.next().unwrap_or("").to_owned();
-        let bonus = fields.next().unwrap_or("").to_owned();
-        let count = count_str.parse::<u64>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("invalid listing count for item {item_id}: {count_str:?}"))
-        })?;
-        let total_buyout = buyout_str.parse::<u64>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("invalid listing buyout for item {item_id}: {buyout_str:?}"))
-        })?;
-        out.push((count, total_buyout, band, bonus));
-    }
-    Ok(out)
-}
-
-fn decode_lua_scan_value(scan: &Lua, target_id: &str) -> io::Result<LuaScanObservation> {
-    let items_tbl = scan.get("items")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing items table"))?;
-    let has_unlinked = scan.get("unlinked").is_some();
-    let has_pages = items_tbl.get("pages").is_some() || items_tbl.get("directory").is_some();
-    let mut rows_by_item: BTreeMap<u32, Vec<(u64, u64, String, String)>> = BTreeMap::new();
-    let mut seen_ids = BTreeSet::new();
-    let mut total_listings = 0usize;
-    let mut unlinked = 0usize;
-
-    let mut ingest = |id: u32, raw: &str| -> io::Result<()> {
-        if id == 0 && has_unlinked {
-            unlinked += raw.split(';').count();
-            return Ok(());
-        }
-        if id == 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market item ID 0"));
-        }
-        if !seen_ids.insert(id) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("duplicate market item ID {id}")));
-        }
-        let parsed = parse_lua_item_rows(id, raw)?;
-        total_listings += parsed.len();
-        rows_by_item.insert(id, parsed);
-        Ok(())
-    };
-
-    if has_pages {
-        let (Some(pages), Some(directory)) = (items_tbl.get("pages"), items_tbl.get("directory")) else {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "paged market scan missing pages or directory"));
-        };
-        let page_entries = pages.entries();
-        let dir_entries = directory.entries();
-        if page_entries.len() != dir_entries.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("mismatched market page/directory count ({} vs {})", page_entries.len(), dir_entries.len()),
-            ));
-        }
-        for ((_, page_val), (_, dir_val)) in page_entries.iter().zip(dir_entries.iter()) {
-            let page_text = decode_market_page(&page_val.text())?;
-            let dir_text = decode_market_page(&dir_val.text())?;
-            let rows: Vec<&str> = page_text.lines().collect();
-            let keys: Vec<&str> = if dir_text.is_empty() { Vec::new() } else { dir_text.split(',').collect() };
-            if rows.len() != keys.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("mismatched market page row/directory length ({} vs {})", rows.len(), keys.len()),
-                ));
-            }
-            for (row, key) in rows.into_iter().zip(keys.into_iter()) {
-                let Some((name, raw)) = row.split_once('\t') else {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed market page row (missing tab)"));
-                };
-                if name != key {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market page directory"));
-                }
-                let id = name.parse::<u32>().map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, format!("invalid market item ID {name:?}"))
-                })?;
-                ingest(id, raw)?;
-            }
-        }
-    } else {
-        for (k, v) in items_tbl.entries() {
-            let id = match k {
-                Some(Lua::Number(n)) if *n >= 0.0 && n.fract() == 0.0 => *n as u32,
-                Some(Lua::Text(s)) => s.parse::<u32>().map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, format!("invalid market item ID {s:?}"))
-                })?,
-                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market item key")),
-            };
-            ingest(id, &v.text())?;
-        }
-    }
-    if has_pages || scan.get("n").is_some() {
-        let expected = scan.get("n").and_then(Lua::number).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("incomplete market scan {target_id}: missing listing count n"))
-        })?;
-        if expected.fract() != 0.0 || expected < 0.0 || (total_listings + unlinked) != expected as usize {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "incomplete market scan {target_id}: decoded {} listings + {} unlinked, expected {expected}",
-                    total_listings, unlinked
-                ),
-            ));
-        }
-    }
-    let bands = scan.get("bands").map(CanonicalLua::from_lua);
-    Ok(LuaScanObservation { unlinked, bands, rows: rows_by_item })
-}
-
-fn decode_lua_scan_source(raw_scan: &str, target_id: &str) -> io::Result<LuaScanObservation> {
-    let (val, _) = Lua::parse(raw_scan)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("invalid market scan {target_id}: {e}")))?;
-    decode_lua_scan_value(&val, target_id)
-}
-
-fn market_scan_from_lua(house: &str, target_id: &str, taken: u64, raw_scan: &str) -> io::Result<MarketScan> {
-    let obs = decode_lua_scan_source(raw_scan, target_id)?;
-    let mut items: BTreeMap<u32, ListingSummary> = BTreeMap::new();
-    for (item_id, listings) in obs.rows {
-        for (count, total_buyout, _, bonus) in listings {
-            if count > 0 && total_buyout > 0 {
-                // In Market's game scan rows, `buyout` is the whole listing's total (`agent/money.md`).
-                let each = total_buyout / count;
-                if each > 0 {
-                    items.entry(item_id).or_default().record(each, count, &bonus);
-                }
-            }
-        }
-    }
-    Ok(MarketScan {
-        id: target_id.to_owned(),
-        house: house.to_owned(),
-        taken,
-        items,
-    })
-}
-
-fn load_newest_scan(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<MarketScan> {
-    let api = latest_api_snap(base, house, as_of)?;
-    let lua = latest_lua_scan_source(base, house, as_of)?;
-    match (api, lua) {
-        (Some((api_ts, house_id, api_path)), Some((lua_ts, lua_id, lua_raw))) => {
-            if api_ts >= lua_ts {
-                read_api_snap(house, house_id, api_ts, &api_path)
-            } else {
-                market_scan_from_lua(house, &lua_id, lua_ts, &lua_raw)
-            }
-        }
-        (Some((api_ts, house_id, api_path)), None) => read_api_snap(house, house_id, api_ts, &api_path),
-        (None, Some((lua_ts, lua_id, lua_raw))) => market_scan_from_lua(house, &lua_id, lua_ts, &lua_raw),
-        (None, None) => Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("no Market scans or Blizzard API snapshots found for {house} in {}", base.display()),
-        )),
-    }
-}
-
 // --- Usability filter (pure, DB2-sourced; separates verified eligibility from unverified candidates) --
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1145,7 +585,8 @@ enum Eligibility {
 }
 
 /// Classify `item` for `character` (and whether the target slot requires dual-wield verification).
-fn classify(item: &ItemFact, character: &CharacterExport, needs_dw_verify: bool) -> Eligibility {
+fn classify(item: &ItemFact, character: &CharacterExport, needs_dw_verify: bool, catalog: &ItemCatalog) -> Eligibility {
+    let is_exported_profession = |line: u32| catalog.profession_lines.contains(&line);
     let (Some(cls), Some(sub), Some(inv)) = (item.cls, item.sub, item.inventory) else {
         return Eligibility::Ineligible;
     };
@@ -1160,13 +601,8 @@ fn classify(item: &ItemFact, character: &CharacterExport, needs_dw_verify: bool)
     {
         return Eligibility::Ineligible;
     }
-    // Armor/Weapon proficiency from `SkillLineAbility.csv` (1.60.1.71427).
-    let prof_mask = match cls {
-        4 => armor_subclass_mask(sub),
-        2 => weapon_subclass_mask(sub),
-        _ => None,
-    };
-    let Some(prof_mask) = prof_mask else {
+    // Armor/Weapon proficiency: who learns the subclass's proficiency spell (the item reader's).
+    let Some(&prof_mask) = catalog.proficiency.get(&(cls, sub)) else {
         return Eligibility::Ineligible;
     };
     if prof_mask != -1 && (prof_mask & character.class_bit) == 0 {
@@ -1434,7 +870,7 @@ fn owned(character: &CharacterExport, id: u32) -> String {
     if held.is_empty() { String::new() } else { format!(" | owned: {}", held.join(", ")) }
 }
 
-fn format_item_line(item: &ItemFact, listing: Option<&ListingSummary>, unverified: &[String], owned: &str) -> String {
+fn format_item_line(item: &ItemFact, listing: Option<&ListingSummary>, evidence: Option<&BTreeMap<String, String>>, unverified: &[String], owned: &str) -> String {
     let name = item.name.as_deref().unwrap_or("?");
     let ilvl = item.ilvl.map(|n| n.to_string()).unwrap_or_else(|| "?".into());
     let req = item.required_level.map(|n| n.to_string()).unwrap_or_else(|| "?".into());
@@ -1443,8 +879,8 @@ fn format_item_line(item: &ItemFact, listing: Option<&ListingSummary>, unverifie
         extra.push_str(&format!(" | census: {}", item.state));
     }
     extra.push_str(owned);
-    if !item.availability.is_empty() {
-        let evidence: Vec<_> = item.availability.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+    if let Some(evidence) = evidence.filter(|e| !e.is_empty()) {
+        let evidence: Vec<_> = evidence.iter().map(|(k, v)| format!("{k}: {v}")).collect();
         extra.push_str(&format!(" | availability: {}", evidence.join("; ")));
     }
     if !unverified.is_empty() {
@@ -1492,12 +928,14 @@ fn format_page_summary(offset: usize, shown: usize, total: usize, label: &str) -
 /// `scan` is the house's newest scan, or why there is none.
 fn render_report(
     character: &CharacterExport,
-    scan: &Result<MarketScan, String>,
+    scan: &Result<std::sync::Arc<MarketScan>, String>,
     catalog: &ItemCatalog,
+    availability: &items::Availability,
     sources: &dyn Fn(u32) -> io::Result<Value>,
     query: &Query,
     now: u64,
 ) -> io::Result<String> {
+    let evidence = |id: u32| availability.0.get(&id).filter(|e| !e.is_empty());
     let two_hand_equipped = character.equipped.get(&16).is_some_and(|e| e.two_hand);
     let max_level = query.max_level.unwrap_or(character.level.into());
     let listed = query.on_house || query.max_buyout.is_some();
@@ -1520,13 +958,13 @@ fn render_report(
         if listed && listing.is_none_or(|l| query.max_buyout.is_some_and(|m| l.lowest_buyout > m)) {
             continue;
         }
-        if query.sourced && listing.is_none() && item.availability.is_empty()
+        if query.sourced && listing.is_none() && evidence(item.id).is_none()
             && sources(item.id)?.as_object().is_none_or(Map::is_empty)
         {
             continue;
         }
         for &(slot, needs_dw_verify) in inventory_slots(item.inventory.unwrap_or(0), character.dual_wield) {
-            match classify(item, character, needs_dw_verify) {
+            match classify(item, character, needs_dw_verify, catalog) {
                 Eligibility::Verified => slots.entry(slot).or_default()[0].push((item, listing, Vec::new())),
                 Eligibility::Unverified(reasons) => slots.entry(slot).or_default()[1].push((item, listing, reasons)),
                 Eligibility::Ineligible => {}
@@ -1583,9 +1021,10 @@ fn render_report(
         )),
         Err(why) => out.push_str(&format!("Scan: none ({why})\n")),
     }
-    out.push_str(&format!("Items: {}\n", catalog.source));
+    out.push_str(&format!("Items: {}; availability evidence {}\n", catalog.source, availability.1));
     out.push_str("Note: Base item definitions only (no enchants, gems, random suffixes or bonus-list variants; check live tooltips for variants, enchants and set hotfixes).\n");
-    out.push_str("Sources: the Compendium's bundled records. forever_crowd: other Forever players' records (EG Link, Drop Tables; counts are drops of loot windows, opened or skinned corpses); baseline_unverified: reference filling their gaps, unverified on Forever; forever_client crafts: the client's recipes. availability: the item reader's evidence (observed or defined). Not included: your own Harvest observations (harvest_query).\n");
+    out.push_str("Sources: the Compendium's bundled records. forever_crowd: other Forever players' records (EG Link, Drop Tables; counts are drops of loot windows, opened or skinned corpses); baseline_unverified: reference filling their gaps, unverified on Forever; forever_client crafts: the client's recipes. availability: the item reader's evidence (observed or defined). Not included: your own Harvest observations (harvest_query). No client fact tells a test or placeholder item from an obtainable one: an item with no source, evidence or listing says so, and sourced:true leaves out real items no record holds too.\n");
+    out.push_str("Stats: the item's own and its equip spells' that nothing gates; an equip spell gated by an area, a form or an aura state stays an effect, unseen by stats and sort.\n");
 
     for (slot, [verified, unverified]) in &mut slots {
         sort_candidates(verified, query.sort);
@@ -1636,10 +1075,12 @@ fn render_report(
             }
             out.push_str(&format!("{title}:\n"));
             for (item, listing, reasons) in slice.iter() {
-                out.push_str(&format_item_line(item, *listing, reasons, &owned(character, item.id)));
+                out.push_str(&format_item_line(item, *listing, evidence(item.id), reasons, &owned(character, item.id)));
                 let found = sources(item.id)?;
                 if found.as_object().is_some_and(|o| !o.is_empty()) {
                     out.push_str(&format!("    sources: {found}\n"));
+                } else if listing.is_none() && evidence(item.id).is_none() {
+                    out.push_str("    sources: none: no bundled record, availability evidence or listing\n");
                 } else {
                     out.push_str("    sources: none in the bundled records\n");
                 }
@@ -1688,20 +1129,19 @@ fn execute(query: &Query) -> io::Result<String> {
     });
     let scan = match query.house.or(character.faction) {
         None => Err("no house given and the character export names no faction".to_owned()),
-        Some(house) => match load_newest_scan(&base, house, as_of) {
+        Some(house) => match market::newest(&base, house, as_of) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Err(e.to_string()),
             other => Ok(other?),
         },
     };
     let catalog = items::load_gear_facts()?;
-    render_report(&character, &scan, &catalog, &compendium::item_sources, query, now)
+    let availability = items::availability()?;
+    render_report(&character, &scan, &catalog, &availability, &compendium::item_sources, query, now)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flate2::{Compression, write::{GzEncoder, ZlibEncoder}};
-    use std::io::Write;
 
     const SAMPLE_EXPORT: &str = r#"-- WowCompanion context, 2025-01-15 12:00:00, client 1.60.1 build 70000
 == character ==
@@ -1727,6 +1167,26 @@ Leatherworking (165) 210/300
 Herbalism (182) 240/300
 Cooking (185) 185/300
 "#;
+
+    /// The client's proficiencies and professions as build 1.60.1.71427's tables give them.
+    fn client(items: BTreeMap<u32, ItemFact>) -> ItemCatalog {
+        let proficiency = [
+            ((4, 0), -1), ((4, 5), -1), ((4, 1), 1503), ((4, 2), 1103), ((4, 3), 71), ((4, 4), 3), ((4, 6), 67),
+            ((4, 7), 2), ((4, 8), 1024), ((4, 9), 64), ((2, 0), 79), ((2, 1), 71), ((2, 2), 13), ((2, 3), 13),
+            ((2, 4), 1115), ((2, 5), 1091), ((2, 6), 1031), ((2, 7), 399), ((2, 8), 7), ((2, 10), 1493),
+            ((2, 13), 1101), ((2, 14), -1), ((2, 15), 1501), ((2, 16), 13), ((2, 18), 13), ((2, 19), 400), ((2, 20), -1),
+        ];
+        ItemCatalog {
+            source: "test census".into(),
+            items,
+            proficiency: proficiency.into_iter().collect(),
+            profession_lines: [129, 164, 165, 171, 182, 185, 186, 197, 202, 333, 356, 393].into_iter().collect(),
+        }
+    }
+
+    fn no_evidence() -> items::Availability {
+        (Default::default(), "test batch".into())
+    }
 
     fn sample_item(id: u32, name: &str, quality: u8, ilvl: u32, req: u32, inv: i64, cls: i64, sub: i64) -> ItemFact {
         ItemFact {
@@ -1755,27 +1215,7 @@ Cooking (185) 185/300
             set: None,
             effects: Vec::new(),
             limits: Vec::new(),
-            availability: BTreeMap::new(),
         }
-    }
-
-    fn encode_b64_zlib(s: &str) -> String {
-        let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
-        z.write_all(s.as_bytes()).unwrap();
-        let raw = z.finish().unwrap();
-        const ALPH: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::new();
-        for c in raw.chunks(3) {
-            let b0 = c[0] as u32;
-            let b1 = if c.len() > 1 { c[1] as u32 } else { 0 };
-            let b2 = if c.len() > 2 { c[2] as u32 } else { 0 };
-            let n = (b0 << 16) | (b1 << 8) | b2;
-            out.push(ALPH[((n >> 18) & 63) as usize] as char);
-            out.push(ALPH[((n >> 12) & 63) as usize] as char);
-            out.push(if c.len() > 1 { ALPH[((n >> 6) & 63) as usize] as char } else { '=' });
-            out.push(if c.len() > 2 { ALPH[(n & 63) as usize] as char } else { '=' });
-        }
-        out
     }
 
     #[test]
@@ -1842,7 +1282,7 @@ faction: Horde
         let mut eng_trinket = sample_item(91004, "Synthetic Reflector", 3, 52, 47, 12, 4, 0);
         eng_trinket.skill = Some(202);
         eng_trinket.skill_rank = Some(260);
-        match classify(&eng_trinket, &ch, false) {
+        match classify(&eng_trinket, &ch, false, &client(BTreeMap::new())) {
             Eligibility::Unverified(reasons) => {
                 assert!(reasons.iter().any(|r| r.contains("req skill 202") && r.contains("skills unknown")), "{reasons:?}");
             }
@@ -1853,27 +1293,27 @@ faction: Horde
         let mut rep_item = sample_item(91005, "Reputation Mantle", 3, 58, 53, 3, 4, 2);
         rep_item.min_faction = Some(529);
         rep_item.min_reputation = Some(6);
-        assert!(matches!(classify(&rep_item, &ch, false), Eligibility::Unverified(_)));
+        assert!(matches!(classify(&rep_item, &ch, false, &client(BTreeMap::new())), Eligibility::Unverified(_)));
 
         // Non-exported skill requirement is Unverified even when profession export is Complete.
         let complete_ch = parse_character_export(SAMPLE_EXPORT, "c.txt".into()).unwrap();
         let mut riding_item = sample_item(91006, "Riding Boots", 3, 50, 40, 8, 4, 2);
         riding_item.skill = Some(762);
         riding_item.skill_rank = Some(75);
-        assert!(matches!(classify(&riding_item, &complete_ch, false), Eligibility::Unverified(_)));
+        assert!(matches!(classify(&riding_item, &complete_ch, false, &client(BTreeMap::new())), Eligibility::Unverified(_)));
 
         // Dual wield unknown puts 1H off-hand into Unverified instead of assuming class eligibility.
         assert_eq!(inventory_slots(13, Some(false)), &[(SlotGroup::MainHand, false)]);
         assert_eq!(inventory_slots(13, Some(true)), &[(SlotGroup::MainHand, false), (SlotGroup::OffHand, false)]);
         assert_eq!(inventory_slots(13, None), &[(SlotGroup::MainHand, false), (SlotGroup::OffHand, true)]);
         let dagger = sample_item(91007, "Synthetic Dagger", 3, 55, 50, 13, 2, 15);
-        assert!(matches!(classify(&dagger, &ch, true), Eligibility::Unverified(_)));
+        assert!(matches!(classify(&dagger, &ch, true, &client(BTreeMap::new())), Eligibility::Unverified(_)));
 
         // Missing required skill rank MUST NOT default to 1 (known rank 210 cannot verify unknown req rank).
         let mut missing_rank = sample_item(91008, "Unknown Rank Gloves", 3, 55, 50, 10, 4, 2);
         missing_rank.skill = Some(165);
         missing_rank.skill_rank = None;
-        match classify(&missing_rank, &complete_ch, false) {
+        match classify(&missing_rank, &complete_ch, false, &client(BTreeMap::new())) {
             Eligibility::Unverified(reasons) => {
                 assert!(reasons.iter().any(|r| r.contains("req skill 165") && r.contains("required rank unknown")), "{reasons:?}");
             }
@@ -1881,7 +1321,7 @@ faction: Horde
         }
         // Complete export lacking the required skill is still Ineligible even when required rank is unknown.
         missing_rank.skill = Some(202);
-        assert_eq!(classify(&missing_rank, &complete_ch, false), Eligibility::Ineligible);
+        assert_eq!(classify(&missing_rank, &complete_ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
 
         // Partial skills export: a known rank (210) below required (225) MUST be excluded as Ineligible,
         // while a known rank (210) meeting required (200) is Verified, and an absent profession stays Unverified.
@@ -1902,10 +1342,10 @@ Leatherworking (165) 210/300
         let mut lw_high = sample_item(91009, "High LW Gloves", 3, 55, 50, 10, 4, 2);
         lw_high.skill = Some(165);
         lw_high.skill_rank = Some(225);
-        assert_eq!(classify(&lw_high, &partial_ch, false), Eligibility::Ineligible);
+        assert_eq!(classify(&lw_high, &partial_ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
         lw_high.skill_rank = Some(200);
-        assert_eq!(classify(&lw_high, &partial_ch, false), Eligibility::Verified);
-        assert!(matches!(classify(&eng_trinket, &partial_ch, false), Eligibility::Unverified(_)));
+        assert_eq!(classify(&lw_high, &partial_ch, false, &client(BTreeMap::new())), Eligibility::Verified);
+        assert!(matches!(classify(&eng_trinket, &partial_ch, false, &client(BTreeMap::new())), Eligibility::Unverified(_)));
 
         // Malformed exported rank (`Mining (186) nil/75`) MUST be treated as unknown, NEVER excluded,
         // while valid known ranks in the same export remain enforced.
@@ -1927,16 +1367,16 @@ Mining (186) nil/75
         let mut mining_item = sample_item(91010, "Mining Helm", 3, 55, 50, 1, 4, 2);
         mining_item.skill = Some(186);
         mining_item.skill_rank = Some(50);
-        match classify(&mining_item, &mal_ch, false) {
+        match classify(&mining_item, &mal_ch, false, &client(BTreeMap::new())) {
             Eligibility::Unverified(reasons) => {
                 assert!(reasons.iter().any(|r| r.contains("req skill 186") && r.contains("skills unknown")), "{reasons:?}");
             }
             other => panic!("malformed exported rank must yield Unverified, got {other:?}"),
         }
         lw_high.skill_rank = Some(225);
-        assert_eq!(classify(&lw_high, &mal_ch, false), Eligibility::Ineligible);
+        assert_eq!(classify(&lw_high, &mal_ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
         lw_high.skill_rank = Some(200);
-        assert_eq!(classify(&lw_high, &mal_ch, false), Eligibility::Verified);
+        assert_eq!(classify(&lw_high, &mal_ch, false, &client(BTreeMap::new())), Eligibility::Verified);
     }
 
     #[test]
@@ -1944,219 +1384,57 @@ Mining (186) nil/75
         let ch = parse_character_export(SAMPLE_EXPORT, "character-test.txt".into()).unwrap();
 
         let leather_sh = sample_item(91001, "Synthetic Mantle", 3, 58, 53, 3, 4, 2);
-        assert_eq!(classify(&leather_sh, &ch, false), Eligibility::Verified);
+        assert_eq!(classify(&leather_sh, &ch, false, &client(BTreeMap::new())), Eligibility::Verified);
 
         let plate_sh = sample_item(1, "Plate Shoulders", 3, 58, 53, 3, 4, 4);
-        assert_eq!(classify(&plate_sh, &ch, false), Eligibility::Ineligible);
+        assert_eq!(classify(&plate_sh, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
 
         let polearm = sample_item(91002, "Synthetic Poleaxe", 3, 57, 52, 17, 2, 6);
-        assert_eq!(classify(&polearm, &ch, false), Eligibility::Verified);
+        assert_eq!(classify(&polearm, &ch, false, &client(BTreeMap::new())), Eligibility::Verified);
 
         let sword2h = sample_item(2, "Big Sword", 3, 58, 55, 17, 2, 8);
-        assert_eq!(classify(&sword2h, &ch, false), Eligibility::Ineligible);
+        assert_eq!(classify(&sword2h, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
 
         let idol = sample_item(91003, "Synthetic Moon Idol", 3, 58, 55, 28, 4, 8);
         let libram = sample_item(3, "Libram of Hope", 3, 58, 55, 28, 4, 7);
-        assert_eq!(classify(&idol, &ch, false), Eligibility::Verified);
-        assert_eq!(classify(&libram, &ch, false), Eligibility::Ineligible);
+        assert_eq!(classify(&idol, &ch, false, &client(BTreeMap::new())), Eligibility::Verified);
+        assert_eq!(classify(&libram, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
 
         // With Complete skills, lacking Engineering (202) is verified Ineligible.
         let mut eng_trinket = sample_item(91004, "Synthetic Reflector", 3, 52, 47, 12, 4, 0);
         eng_trinket.skill = Some(202);
         eng_trinket.skill_rank = Some(260);
-        assert_eq!(classify(&eng_trinket, &ch, false), Eligibility::Ineligible);
+        assert_eq!(classify(&eng_trinket, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
 
         // Leatherworking item at rank 200 vs 220 (Testdruid has 210)
         let mut lw_ok = sample_item(4, "LW Gloves", 3, 55, 50, 10, 4, 2);
         lw_ok.skill = Some(165);
         lw_ok.skill_rank = Some(200);
-        assert_eq!(classify(&lw_ok, &ch, false), Eligibility::Verified);
+        assert_eq!(classify(&lw_ok, &ch, false, &client(BTreeMap::new())), Eligibility::Verified);
         lw_ok.skill_rank = Some(220);
-        assert_eq!(classify(&lw_ok, &ch, false), Eligibility::Ineligible);
+        assert_eq!(classify(&lw_ok, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
 
         // Binding says nothing of usability: a BoP ring is usable.
         let mut bop = sample_item(6, "Soulbound Ring", 4, 58, 55, 11, 4, 0);
         bop.bonding = Some(1);
-        assert_eq!(classify(&bop, &ch, false), Eligibility::Verified);
+        assert_eq!(classify(&bop, &ch, false, &client(BTreeMap::new())), Eligibility::Verified);
 
         // Class-restricted (Rogue only, bit 8) rejected
         let mut rogue_only = sample_item(7, "Rogue Mask", 3, 58, 55, 1, 4, 2);
         rogue_only.allowable_class = Some(1 << 3);
-        assert_eq!(classify(&rogue_only, &ch, false), Eligibility::Ineligible);
+        assert_eq!(classify(&rogue_only, &ch, false, &client(BTreeMap::new())), Eligibility::Ineligible);
 
         // Binding 9 named per Enum.ItemBind (ItemConstantsDocumentation.lua)
         assert_eq!(binding_tag(Some(9)), "ToBnetAccountUntilEquipped");
     }
 
     #[test]
-    fn reads_newest_scan_and_rejects_inconsistent_generations_and_bad_cutoff() {
+    fn replay_cutoff_is_a_unix_time_or_none() {
         assert_eq!(parse_replay_cutoff(None).unwrap(), None);
         assert_eq!(parse_replay_cutoff(Some(String::new())).unwrap(), None);
         assert_eq!(parse_replay_cutoff(Some("1700000000".into())).unwrap(), Some(1_700_000_000));
         assert!(parse_replay_cutoff(Some("not-a-timestamp".into())).is_err());
         assert!(parse_replay_cutoff(Some("-5".into())).is_err());
-
-        let dir = std::env::temp_dir().join(format!("wc-mgear-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("api/snap/114")).unwrap();
-        fs::create_dir_all(dir.join("market")).unwrap();
-        fs::write(
-            dir.join("blizzard.toml"),
-            "client_id = \"a\"\nclient_secret = \"b\"\nregion = \"us\"\nruleset = \"2\"\n",
-        ).unwrap();
-
-        let snap_path = dir.join("api/snap/114/2000.tsv.gz");
-        {
-            let mut gz = GzEncoder::new(fs::File::create(&snap_path).unwrap(), Compression::fast());
-            writeln!(gz, "before\t1900").unwrap();
-            writeln!(gz, "1\t2246\t\t1\t630000\tLONG").unwrap();
-            writeln!(gz, "2\t2246\t\t1\t650000\tLONG").unwrap();
-            writeln!(gz, "3\t12027\t12741\t1\t29900\tVERY_LONG").unwrap();
-            writeln!(gz, "4\t12027\t12739\t1\t34700\tLONG").unwrap();
-            writeln!(gz, "5\t9999\t\t1\t0\tLONG").unwrap();
-            gz.finish().unwrap();
-        }
-        fs::write(
-            dir.join("market/1500.lua"),
-            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@1500\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 1500,\n[\"n\"] = 2,\n[\"items\"] = {\n[2246] = \"1,700000,3;2,1600000,4\",\n},\n},\n},\n}\n",
-        ).unwrap();
-
-        let newest = load_newest_scan(&dir, "Horde", None).unwrap();
-        assert_eq!(newest.id, "api:114@2000");
-        assert_eq!(newest.items[&2246].lowest_buyout, 630_000);
-        assert_eq!(newest.items[&2246].units, 2);
-        assert_eq!(newest.items[&12027].variants["12741"], (29_900, 1));
-        assert!(!newest.items.contains_key(&9999));
-
-        let older = load_newest_scan(&dir, "Horde", Some(1800)).unwrap();
-        assert_eq!(older.id, "Horde@1500");
-        assert_eq!(older.items[&2246].lowest_buyout, 700_000);
-        assert_eq!(older.items[&2246].units, 3);
-
-        // Complete paged scan with matching n=1 passes.
-        let page = encode_b64_zlib("2246\t1,550000,3\n");
-        let dir_b64 = encode_b64_zlib("2246");
-        fs::write(
-            dir.join("market/2500.lua"),
-            format!(
-                "WowCompanionMarketDB = {{\n[\"scans\"] = {{\n{{\n[\"id\"] = \"Horde@2500\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 2500,\n[\"n\"] = 1,\n[\"items\"] = {{\n[\"pages\"] = {{\"{page}\"}},\n[\"directory\"] = {{\"{dir_b64}\"}},\n}},\n}},\n}},\n}}\n"
-            ),
-        ).unwrap();
-        let paged = load_newest_scan(&dir, "Horde", None).unwrap();
-        assert_eq!(paged.id, "Horde@2500");
-        assert_eq!(paged.items[&2246].lowest_buyout, 550_000);
-
-        // Partial paged scan (n=2 when only 1 listing decoded) MUST fail!
-        fs::write(
-            dir.join("market/2600.lua"),
-            format!(
-                "WowCompanionMarketDB = {{\n[\"scans\"] = {{\n{{\n[\"id\"] = \"Horde@2600\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 2600,\n[\"n\"] = 2,\n[\"items\"] = {{\n[\"pages\"] = {{\"{page}\"}},\n[\"directory\"] = {{\"{dir_b64}\"}},\n}},\n}},\n}},\n}}\n"
-            ),
-        ).unwrap();
-        let err = load_newest_scan(&dir, "Horde", None).unwrap_err();
-        assert!(err.to_string().contains("incomplete market scan"), "{err}");
-
-        // Mismatched page vs directory count MUST fail!
-        fs::write(
-            dir.join("market/2600.lua"),
-            format!(
-                "WowCompanionMarketDB = {{\n[\"scans\"] = {{\n{{\n[\"id\"] = \"Horde@2600\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 2600,\n[\"n\"] = 1,\n[\"items\"] = {{\n[\"pages\"] = {{\"{page}\", \"{page}\"}},\n[\"directory\"] = {{\"{dir_b64}\"}},\n}},\n}},\n}},\n}}\n"
-            ),
-        ).unwrap();
-        let err = load_newest_scan(&dir, "Horde", None).unwrap_err();
-        assert!(err.to_string().contains("mismatched market page/directory"), "{err}");
-
-        // Duplicate item ID across pages MUST fail!
-        fs::write(
-            dir.join("market/2600.lua"),
-            format!(
-                "WowCompanionMarketDB = {{\n[\"scans\"] = {{\n{{\n[\"id\"] = \"Horde@2600\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 2600,\n[\"n\"] = 2,\n[\"items\"] = {{\n[\"pages\"] = {{\"{page}\", \"{page}\"}},\n[\"directory\"] = {{\"{dir_b64}\", \"{dir_b64}\"}},\n}},\n}},\n}},\n}}\n"
-            ),
-        ).unwrap();
-        let err = load_newest_scan(&dir, "Horde", None).unwrap_err();
-        assert!(err.to_string().contains("duplicate market item ID"), "{err}");
-
-        // Conflicting scan ID across files with differing headers MUST fail!
-        fs::write(
-            dir.join("market/2600.lua"),
-            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@1500\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 1501,\n[\"items\"] = {},\n},\n},\n}\n",
-        ).unwrap();
-        let err = load_newest_scan(&dir, "Horde", None).unwrap_err();
-        assert!(err.to_string().contains("conflicting market scan"), "{err}");
-
-        // Equal-header archives with conflicting prices for the same scan ID MUST fail!
-        let _ = fs::remove_file(dir.join("market/2500.lua"));
-        let _ = fs::remove_file(dir.join("market/2600.lua"));
-        fs::write(
-            dir.join("market/90.lua"),
-            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"items\"] = {\n[2246] = \"1,100,2\",\n},\n},\n},\n}\n",
-        ).unwrap();
-        fs::write(
-            dir.join("market/91.lua"),
-            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"items\"] = {\n[2246] = \"1,200,2\",\n},\n},\n},\n}\n",
-        ).unwrap();
-        let err = load_newest_scan(&dir, "Horde", Some(100)).unwrap_err();
-        assert!(err.to_string().contains("conflicting market scan Horde@90"), "{err}");
-
-        // Equal-header archives with identical observations (even paged vs unpaged) MUST pass!
-        let page90 = encode_b64_zlib("2246\t1,100,2\n");
-        let dir90 = encode_b64_zlib("2246");
-        fs::write(
-            dir.join("market/91.lua"),
-            format!(
-                "WowCompanionMarketDB = {{\n[\"scans\"] = {{\n{{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"items\"] = {{\n[\"pages\"] = {{\"{page90}\"}},\n[\"directory\"] = {{\"{dir90}\"}},\n}},\n}},\n}},\n}}\n"
-            ),
-        ).unwrap();
-        let ok90 = load_newest_scan(&dir, "Horde", Some(100)).unwrap();
-        assert_eq!(ok90.id, "Horde@90");
-        assert_eq!(ok90.items[&2246].lowest_buyout, 100);
-
-        // Conflicting scan-wide band durations for the same scan ID MUST fail, while reordered identical bands pass.
-        fs::write(
-            dir.join("market/90.lua"),
-            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"bands\"] = { [0] = 30, [1] = 120 },\n[\"items\"] = {\n[2246] = \"1,100,2\",\n},\n},\n},\n}\n",
-        ).unwrap();
-        fs::write(
-            dir.join("market/91.lua"),
-            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"bands\"] = { [0] = 30, [1] = 180 },\n[\"items\"] = {\n[2246] = \"1,100,2\",\n},\n},\n},\n}\n",
-        ).unwrap();
-        let err = load_newest_scan(&dir, "Horde", Some(100)).unwrap_err();
-        assert!(err.to_string().contains("conflicting market scan Horde@90"), "{err}");
-
-        fs::write(
-            dir.join("market/91.lua"),
-            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@90\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"bands\"] = { [1] = 120, [0] = 30 },\n[\"items\"] = {\n[2246] = \"1,100,2\",\n},\n},\n},\n}\n",
-        ).unwrap();
-        let reordered = load_newest_scan(&dir, "Horde", Some(100)).unwrap();
-        assert_eq!(reordered.taken, 90);
-        assert_eq!(reordered.items[&2246].lowest_buyout, 100);
-        let _ = fs::remove_file(dir.join("market/90.lua"));
-        let _ = fs::remove_file(dir.join("market/91.lua"));
-
-        // Replay cutoff MUST keep the exact selected observation when the same ID appears at 120 then 90.
-        fs::write(
-            dir.join("market/92.lua"),
-            "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@dup\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 120,\n[\"n\"] = 1,\n[\"items\"] = {\n[2246] = \"1,200,2\",\n},\n},\n{\n[\"id\"] = \"Horde@dup\",\n[\"house\"] = \"Horde\",\n[\"taken\"] = 90,\n[\"n\"] = 1,\n[\"items\"] = {\n[2246] = \"1,100,2\",\n},\n},\n},\n}\n",
-        ).unwrap();
-        let replay = load_newest_scan(&dir, "Horde", Some(100)).unwrap();
-        assert_eq!(replay.id, "Horde@dup");
-        assert_eq!(replay.taken, 90);
-        assert_eq!(replay.items[&2246].lowest_buyout, 100);
-        let _ = fs::remove_file(dir.join("market/92.lua"));
-
-        // Duplicate auction ID in API snapshot MUST fail!
-        let dup_snap = dir.join("api/snap/114/2100.tsv.gz");
-        {
-            let mut gz = GzEncoder::new(fs::File::create(&dup_snap).unwrap(), Compression::fast());
-            writeln!(gz, "before\t2000").unwrap();
-            writeln!(gz, "77\t2246\t\t1\t100\tLONG").unwrap();
-            writeln!(gz, "77\t2246\t\t1\t200\tLONG").unwrap();
-            gz.finish().unwrap();
-        }
-        let err = load_newest_scan(&dir, "Horde", None).unwrap_err();
-        assert!(err.to_string().contains("duplicate auction ID 77"), "{err}");
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     fn query(types: &[&str]) -> Query {
@@ -2200,7 +1478,7 @@ Mining (186) nil/75
         l2b.record(430_000, 1, "104");
         l2b.record(440_000, 1, "105");
         scan_items.insert(91012, l2b);
-        let scan = Ok(MarketScan { id: "api:114@1700000000".into(), house: "Alliance".into(), taken: 1_700_000_000, items: scan_items });
+        let scan = Ok(std::sync::Arc::new(MarketScan { id: "api:114@1700000000".into(), house: "Alliance".into(), taken: 1_700_000_000, items: scan_items }));
 
         let mut items = BTreeMap::new();
         let mut cur_sh = sample_item(90003, "Synthetic Leather Pauldrons", 3, 46, 41, 3, 4, 2);
@@ -2241,8 +1519,8 @@ Mining (186) nil/75
         let plate_sh = sample_item(99999, "Plate Pauldrons", 4, 58, 55, 3, 4, 4);
         items.insert(99999, plate_sh);
 
-        let catalog = ItemCatalog { source: "test census".into(), items };
-        let text = render_report(&ch, &scan, &catalog, &no_sources, &query(&["shoulder", "finger", "held_in_off_hand"]), 1_700_000_600).unwrap();
+        let catalog = client(items);
+        let text = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &query(&["shoulder", "finger", "held_in_off_hand"]), 1_700_000_600).unwrap();
         assert!(text.contains("Character: Testdruid (Level 58 Druid [id 11], Alliance, dual wield: no"));
         assert!(text.contains("=== Shoulder (1-2 of 2 verified usable; 1-1 of 1 unverified candidates) ==="), "{text}");
         assert!(text.contains("slot 3 (shoulder): [90003] Synthetic Leather Pauldrons (ilvl 46) | Arm 104 | +7 Stamina"));
@@ -2263,30 +1541,30 @@ Mining (186) nil/75
         assert!(!text.to_ascii_lowercase().contains("score"));
 
         let ahead = Query { max_level: Some(60), ..query(&["finger"]) };
-        let t = render_report(&ch, &scan, &catalog, &no_sources, &ahead, 1_700_000_600).unwrap();
+        let t = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &ahead, 1_700_000_600).unwrap();
         assert!(t.contains("91013 Future Ring"), "{t}");
 
         let listed = Query { on_house: true, ..query(&["finger"]) };
-        let t = render_report(&ch, &scan, &catalog, &no_sources, &listed, 1_700_000_600).unwrap();
+        let t = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &listed, 1_700_000_600).unwrap();
         assert!(t.contains("=== Finger (1-2 of 2 verified usable) ==="), "{t}");
         let missing = Err("no scans".to_owned());
-        assert!(render_report(&ch, &missing, &catalog, &no_sources, &listed, 0).is_err());
-        assert!(render_report(&ch, &missing, &catalog, &no_sources, &query(&["finger"]), 0).unwrap().contains("Scan: none (no scans)"));
+        assert!(render_report(&ch, &missing, &catalog, &no_evidence(), &no_sources, &listed, 0).is_err());
+        assert!(render_report(&ch, &missing, &catalog, &no_evidence(), &no_sources, &query(&["finger"]), 0).unwrap().contains("Scan: none (no scans)"));
 
         // Paging: page 1 (limit=1, offset=0) shows next offset 1; page 2 (limit=1, offset=1) shows item 2.
         let page1 = Query { limit: 1, ..query(&["finger"]) };
-        let t1 = render_report(&ch, &scan, &catalog, &no_sources, &page1, 1_700_000_600).unwrap();
+        let t1 = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &page1, 1_700_000_600).unwrap();
         assert!(t1.contains("=== Finger (1-1 of 4 verified usable; next offset: 1) ==="), "{t1}");
         assert!(t1.contains("91011 Synthetic Signet"));
         assert!(!t1.contains("91012 Synthetic Loop"));
 
         let page2 = Query { offset: 1, ..page1 };
-        let t2 = render_report(&ch, &scan, &catalog, &no_sources, &page2, 1_700_000_600).unwrap();
+        let t2 = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &page2, 1_700_000_600).unwrap();
         assert!(t2.contains("=== Finger (2-2 of 4 verified usable; next offset: 2) ==="), "{t2}");
         assert!(!t2.contains("91011 Synthetic Signet"));
 
         let by_price = Query { sort: SortBy::Price, ..query(&["finger"]) };
-        let t = render_report(&ch, &scan, &catalog, &no_sources, &by_price, 1_700_000_600).unwrap();
+        let t = render_report(&ch, &scan, &catalog, &no_evidence(), &no_sources, &by_price, 1_700_000_600).unwrap();
         assert!(t.find("91012 Synthetic Loop").unwrap() < t.find("91011 Synthetic Signet").unwrap());
         assert!(t.find("91011 Synthetic Signet").unwrap() < t.find("90011 Synthetic Gold Band").unwrap());
     }
@@ -2333,11 +1611,11 @@ Leatherworking (165) 255/300
         let mut shield = sample_item(279262, "Evergreen Shield", 4, 65, 60, 14, 4, 6);
         shield.stats.0 = vec![("Healing Power".into(), 20)];
         items.insert(shield.id, shield);
-        let catalog = ItemCatalog { source: "test census".into(), items };
+        let catalog = client(items);
 
         let mut listing = ListingSummary::default();
         listing.record(1_250_000, 1, "");
-        let scan = Ok(MarketScan { id: "api:114@1700000000".into(), house: "Horde".into(), taken: 1_700_000_000, items: BTreeMap::from([(17780, listing)]) });
+        let scan = Ok(std::sync::Arc::new(MarketScan { id: "api:114@1700000000".into(), house: "Horde".into(), taken: 1_700_000_000, items: BTreeMap::from([(17780, listing)]) }));
         let sources = |id: u32| -> io::Result<Value> {
             Ok(if id == 2816 {
                 json!({"forever_crowd":{"npcDrops":[{"kind":"npc","id":4428,"name":"Death Speaker Jargba",
@@ -2351,7 +1629,7 @@ Leatherworking (165) 255/300
             sort: SortBy::Stat("Healing Power"),
             ..query(&["one_hand", "main_hand", "held_in_off_hand", "off_hand", "shield"])
         };
-        let text = render_report(&ch, &scan, &catalog, &sources, &ask, 1_700_000_600).unwrap();
+        let text = render_report(&ch, &scan, &catalog, &no_evidence(), &sources, &ask, 1_700_000_600).unwrap();
         let main = &text[text.find("=== Main Hand").unwrap()..text.find("=== Off Hand").unwrap()];
         assert!(main.contains("=== Main Hand (1-2 of 2 verified usable) ==="), "{text}");
         assert!(main.find("2816 Death Speaker Scepter").unwrap() < main.find("17780 Blade of Eternal Darkness").unwrap(), "{main}");

@@ -237,9 +237,16 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
     fs::write(tables.join("Item.csv"), "ID,ClassID,SubclassID\n11815,4,0\n6948,15,0\n").unwrap();
     fs::write(tables.join("SpellName.csv"), "ID,Name_lang\n123,Test Craft\n").unwrap();
     fs::write(tables.join("SkillLineAbility.csv"),
-        "SkillLine,Spell,TrivialSkillLineRankLow,TrivialSkillLineRankHigh,AcquireMethod\n164,123,25,50,1\n").unwrap();
+        "SkillLine,Spell,TrivialSkillLineRankLow,TrivialSkillLineRankHigh,AcquireMethod,ClassMask\n164,123,25,50,1,0\n183,9125,0,0,0,0\n").unwrap();
     fs::write(tables.join("SpellEffect.csv"),
-        "SpellID,Effect,EffectItemType,DifficultyID,EffectBasePointsF\n123,24,11815,0,1\n").unwrap();
+        "SpellID,Effect,EffectItemType,DifficultyID,EffectBasePointsF,EffectAura,EffectMiscValue_0,ImplicitTarget_0\n123,24,11815,0,1,0,0,0\n9125,60,0,0,0,0,0,1\n").unwrap();
+    // Generic armor (Misc, Cosmetic) is every class's: spell 9125's subclasses 0 and 5.
+    fs::write(tables.join("SpellEquippedItems.csv"), "SpellID,EquippedItemClass,EquippedItemSubclass\n9125,4,33\n").unwrap();
+    fs::write(tables.join("Profession.csv"), "ID,SkillLineID\n2,164\n").unwrap();
+    for (name, header) in [("SpellCastingRequirements", "SpellID,RequiredAreasID"),
+        ("SpellShapeshift", "SpellID,ShapeshiftMask_0,ShapeshiftMask_1"), ("SpellAuraRestrictions", "SpellID")] {
+        fs::write(tables.join(format!("{name}.csv")), format!("{header}\n")).unwrap();
+    }
     // The combat log reader requires its digest block size (tools/combatlog.py BLOCK) and its playerCasts index.
     const BLOCK: usize = 1 << 20;
     fs::write(local.join("combatlog/read.json"), json!({"ownership":"npc","block":BLOCK,"playerCasts":{},"creatures":{

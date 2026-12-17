@@ -42,14 +42,30 @@ struct Count {
     of: u32,
 }
 
-/// A craft in the Professions pack: its name, its line, the skill rank it needs and how it is learned.
+/// A craft in the Professions pack, the client's facts of it: its name, its line and the
+/// patterns teaching it. The pack's trainers and ranks mix other players' records with our
+/// journal, so they are read from EG Link's trainers instead (`Book::lessons`).
 #[derive(Default)]
 struct Recipe {
     name: String,
     line: Option<Id>,
-    rank: Option<u32>,
     patterns: Vec<Id>,
-    trainers: Vec<Id>,
+}
+
+/// The Professions pack's recipes and what makes each item.
+#[derive(Default)]
+struct Crafts {
+    recipes: HashMap<Id, Recipe>,
+    making: HashMap<Id, Vec<Id>>,
+}
+
+/// The Professions pack as read, or why it could not be: only crafts depend on it.
+struct Pack(Result<Crafts, String>);
+
+impl Default for Pack {
+    fn default() -> Self {
+        Pack(Ok(Crafts::default()))
+    }
 }
 
 fn field(row: &str, index: usize) -> &str {
@@ -86,8 +102,9 @@ struct Book {
     instances: HashMap<Id, String>,
     quests_asking: HashMap<Id, Vec<(Id, u32)>>,
     keys: Vec<String>,
-    recipes: HashMap<Id, Recipe>,
-    making: HashMap<Id, Vec<Id>>,
+    crafts: Pack,
+    /// EG Link's trainers by the spell they teach: (trainer, skill rank needed, 0 none).
+    lessons: HashMap<Id, Vec<(Id, u32)>>,
     source: String,
     index: [Names; 3],
 }
@@ -199,6 +216,48 @@ fn list(out: &mut Fields, key: &str, rows: impl IntoIterator<Item = Value>) {
     }
 }
 
+impl Crafts {
+    /// `CompendiumProfessions.<table> = {` sections of tab-indented `[key] = value,` rows,
+    /// each recipe `{"name",{item,count},...}`.
+    fn parse(data: &str) -> io::Result<Self> {
+        let bad = |row: &str| io::Error::other(format!("bad Compendium_Professions row {row}"));
+        let numbers = |list: &str| list.trim_matches(['{', '}']).split(',').filter_map(|n| n.trim().parse().ok()).collect::<Vec<Id>>();
+        let mut out = Self::default();
+        let mut table = "";
+        for line in data.lines() {
+            if let Some(name) = line.strip_prefix("CompendiumProfessions.").and_then(|l| l.strip_suffix(" = {")) {
+                table = name;
+                continue;
+            }
+            let Some((key, value)) = line.strip_prefix("\t[").and_then(|l| l.strip_suffix(',')).and_then(|l| l.split_once("] = ")) else {
+                continue;
+            };
+            let Ok(id) = key.parse::<Id>() else { continue };
+            match table {
+                "Recipes" => {
+                    let raw = value.strip_prefix("{\"").ok_or_else(|| bad(line))?;
+                    let mut end = 0;
+                    let bytes = raw.as_bytes();
+                    while bytes.get(end).is_some_and(|&b| b != b'"') {
+                        end += if bytes[end] == b'\\' { 2 } else { 1 };
+                    }
+                    out.recipes.entry(id).or_default().name = unquote(raw.get(..end).ok_or_else(|| bad(line))?)?;
+                }
+                "RecipesMaking" => {
+                    out.making.insert(id, numbers(value));
+                }
+                "ProfessionSpells" => out.recipes.entry(id).or_default().line = value.parse().ok(),
+                "RecipePatterns" => out.recipes.entry(id).or_default().patterns = numbers(value),
+                _ => {}
+            }
+        }
+        if out.making.is_empty() {
+            return Err(io::Error::other("no RecipesMaking table"));
+        }
+        Ok(out)
+    }
+}
+
 impl Book {
     fn record(&mut self, kind: &'static str, id: Id) -> &mut Record {
         self.rows.entry(kind).or_default().entry(id).or_default()
@@ -225,6 +284,7 @@ impl Book {
                     "questObj" | "questText" => "quest",
                     "mob1" => "npc",
                     "loot" => "loot",
+                    "trainer" if !baseline => "trainer",
                     name => match KINDS.into_iter().find(|&k| k == name) {
                         Some(k) => k,
                         None => continue,
@@ -244,6 +304,18 @@ impl Book {
                         return Err(io::Error::other(format!("bad record in {file}")));
                     };
                     let row = unquote(raw)?;
+                    if key == "trainer" {
+                        // `spell,level,skill,rank,...;...` per trainer (Claims.lua's Trainer)
+                        let npc: Id = index.parse().map_err(io::Error::other)?;
+                        for lesson in field(&row, 0).split(';') {
+                            let mut cols = lesson.split(',');
+                            if let Some(Ok(spell)) = cols.next().map(str::parse::<Id>) {
+                                let rank = cols.nth(2).and_then(|r| r.parse().ok()).unwrap_or(0);
+                                book.lessons.entry(spell).or_default().push((npc, rank));
+                            }
+                        }
+                        continue;
+                    }
                     if key == "loot" {
                         let address = index.trim_matches('"');
                         let mut parts = address.split('|');
@@ -303,7 +375,10 @@ impl Book {
                 }
             }
         }
-        book.professions(&fs::read_to_string(root.join("Compendium_Professions/Data.lua"))?)?;
+        let professions = root.join("Compendium_Professions/Data.lua");
+        book.crafts = Pack(fs::read_to_string(&professions)
+            .and_then(|data| Crafts::parse(&data))
+            .map_err(|e| format!("{}: {e}", professions.display())));
         // Each tier is in final tie-break order. Prefixes are contiguous and
         // substring searches can stop as soon as the requested page is full.
         let mut sorted = Vec::new();
@@ -337,60 +412,33 @@ impl Book {
         Ok(book)
     }
 
-    /// The Professions pack's recipes: `CompendiumProfessions.<table> = {` sections of
-    /// tab-indented `[key] = value,` rows, each recipe `{"name",{item,count},...}`.
-    fn professions(&mut self, data: &str) -> io::Result<()> {
-        let bad = |row: &str| io::Error::other(format!("bad Compendium_Professions row {row}"));
-        let numbers = |list: &str| list.trim_matches(['{', '}']).split(',').filter_map(|n| n.trim().parse().ok()).collect::<Vec<Id>>();
-        let mut table = "";
-        for line in data.lines() {
-            if let Some(name) = line.strip_prefix("CompendiumProfessions.").and_then(|l| l.strip_suffix(" = {")) {
-                table = name;
-                continue;
-            }
-            let Some((key, value)) = line.strip_prefix("\t[").and_then(|l| l.strip_suffix(',')).and_then(|l| l.split_once("] = ")) else {
-                continue;
-            };
-            let Ok(id) = key.parse::<Id>() else { continue };
-            match table {
-                "Recipes" => {
-                    let raw = value.strip_prefix("{\"").ok_or_else(|| bad(line))?;
-                    let mut end = 0;
-                    let bytes = raw.as_bytes();
-                    while bytes.get(end).is_some_and(|&b| b != b'"') {
-                        end += if bytes[end] == b'\\' { 2 } else { 1 };
-                    }
-                    self.recipes.entry(id).or_default().name = unquote(raw.get(..end).ok_or_else(|| bad(line))?)?;
-                }
-                "RecipesMaking" => {
-                    self.making.insert(id, numbers(value));
-                }
-                "ProfessionSpells" => self.recipes.entry(id).or_default().line = value.parse().ok(),
-                "RecipeSkill" => self.recipes.entry(id).or_default().rank = value.parse().ok(),
-                "RecipePatterns" => self.recipes.entry(id).or_default().patterns = numbers(value),
-                "RecipeTrainers" => self.recipes.entry(id).or_default().trainers = numbers(value),
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    /// The recipes making `item`, each with its line, rank, patterns and trainers.
-    fn crafts(&self, item: Id) -> Vec<Value> {
-        self.making.get(&item).into_iter().flatten().filter_map(|spell| {
-            let r = self.recipes.get(spell)?;
-            let mut v = json!({"spell":spell, "name":r.name});
-            let out = v.as_object_mut().unwrap();
+    /// The recipes making `item` as the client gives them (name, line, patterns teaching it),
+    /// and EG Link's trainers of each with the skill rank they ask.
+    fn crafts(&self, item: Id) -> Result<(Vec<Value>, Vec<Value>), &str> {
+        let crafts = self.crafts.0.as_ref().map_err(String::as_str)?;
+        let (mut client, mut crowd) = (Vec::new(), Vec::new());
+        for spell in crafts.making.get(&item).into_iter().flatten() {
+            let Some(r) = crafts.recipes.get(spell) else { continue };
+            let mut out = Fields::new();
+            out.insert("spell".into(), (*spell).into());
+            out.insert("name".into(), r.name.as_str().into());
             if let Some(line) = r.line {
                 out.insert("line".into(), line.into());
             }
-            if let Some(rank) = r.rank {
-                out.insert("rank".into(), rank.into());
+            self.links(&mut out, "patterns", "item", r.patterns.iter().copied());
+            client.push(out.into());
+            if let Some(lessons) = self.lessons.get(spell) {
+                let mut taught = Fields::new();
+                taught.insert("spell".into(), (*spell).into());
+                list(&mut taught, "trainers", lessons.iter().map(|&(npc, rank)| {
+                    let mut v = self.named("npc", npc);
+                    v["rank"] = rank.into();
+                    v
+                }));
+                crowd.push(taught.into());
             }
-            self.links(out, "patterns", "item", r.patterns.iter().copied());
-            self.links(out, "trainers", "npc", r.trainers.iter().copied());
-            Some(v)
-        }).collect()
+        }
+        Ok((client, crowd))
     }
 
     /// `sample` names the pack's loot key, the unit its counts are of and how many of them.
@@ -732,7 +780,15 @@ impl Book {
                         number(&mut client, "icon", field(&r.client, 3));
                     }
                 }
-                list(&mut client, "crafts", self.crafts(id));
+                match self.crafts(id) {
+                    Ok((made, taught)) => {
+                        list(&mut client, "crafts", made);
+                        list(&mut c, "crafts", taught);
+                    }
+                    Err(why) => {
+                        client.insert("crafts_unread".into(), why.into());
+                    }
+                }
                 if !client.is_empty() {
                     result[CLIENT] = client.into();
                 }
@@ -860,19 +916,23 @@ pub(crate) fn search(args: Fields) -> io::Result<impl FnOnce() -> io::Result<Str
 pub(crate) fn item_sources(id: Id) -> io::Result<Value> {
     let book = book()?;
     let mut out = Fields::new();
+    let (mut c, mut b, mut client) = (Fields::new(), Fields::new(), Fields::new());
     if let Some(r) = book.rows["item"].get(&id) {
-        let (mut c, mut b) = (Fields::new(), Fields::new());
         book.item(r, &mut c, &mut b);
-        for (tier, fields) in [(CROWD, c), (BASE, b)] {
-            if !fields.is_empty() {
-                out.insert(tier.into(), fields.into());
-            }
+    }
+    match book.crafts(id) {
+        Ok((made, taught)) => {
+            list(&mut client, "crafts", made);
+            list(&mut c, "crafts", taught);
+        }
+        Err(why) => {
+            client.insert("crafts_unread".into(), why.into());
         }
     }
-    let mut client = Fields::new();
-    list(&mut client, "crafts", book.crafts(id));
-    if !client.is_empty() {
-        out.insert(CLIENT.into(), client.into());
+    for (tier, fields) in [(CROWD, c), (BASE, b), (CLIENT, client)] {
+        if !fields.is_empty() {
+            out.insert(tier.into(), fields.into());
+        }
     }
     Ok(out.into())
 }
