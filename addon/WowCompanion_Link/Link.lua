@@ -62,14 +62,6 @@ local function report(key, value)
 	say(key .. ": " .. tostring(value))
 end
 
-local function slotName(n)
-	return ("%s_S%03d"):format(SLOTS_PREFIX, n)
-end
-
-local function wire(slot)
-	return (slot == nil or slot == "") and "main" or slot
-end
-
 -- The game's half of the audit trail (src/audit.rs; tools/audit.py merges
 -- both): what arrived, what was drawn, what the window predicted. Kept in
 -- WowCompanionLinkDB.audit, the newest 600 lines, readable after a reload.
@@ -77,7 +69,7 @@ local function audit(what, slot, detail)
 	if type(WowCompanionLinkDB) ~= "table" then return end
 	local log = WowCompanionLinkDB.audit or {}
 	WowCompanionLinkDB.audit = log
-	log[#log + 1] = ("%.0f game %s %s %s"):format(time() * 1000, wire(slot), what, tostring(detail or ""))
+	log[#log + 1] = ("%.0f game %s %s %s"):format(time() * 1000, slot and slot ~= "" and slot or "main", what, tostring(detail or ""))
 	while #log > 600 do table.remove(log, 1) end
 end
 
@@ -779,7 +771,7 @@ local function receive(bell)
 	local slot = nextSlot
 	nextSlot = nextSlot + 1
 	WowCompanion_Mail = nil
-	local _, loaded, reason = WC.Perf.Call("Link slot load", C_AddOns.LoadAddOn, slotName(slot))
+	local _, loaded, reason = WC.Perf.Call("Link slot load", C_AddOns.LoadAddOn, ("%s_S%03d"):format(SLOTS_PREFIX, slot))
 	local inbox = WowCompanion_Mail
 	WowCompanion_Mail = nil
 	local establishing = needed > 0
