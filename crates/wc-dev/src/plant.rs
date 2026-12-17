@@ -17,7 +17,9 @@
 //! source file a test wrote (its length or time changed) is written again from its blob, an
 //! overlay path that is no longer the source's file is linked again, and a file a test made
 //! that Git would track is removed. What Git ignores in the overlay (its builds, caches and
-//! bytecode) is kept, so the next plant of the same patches reuses its Rust build.
+//! bytecode) is kept, so the next plant of the same patches reuses its Rust build. An overlay
+//! lives as long as its patches (`<hash>.patches`): one whose patches are gone or changed is
+//! removed by the next plant.
 //!
 //! The overlay is its own repository (`<hash>.git`): the checkout's HEAD, index and config
 //! over a copy of the repository's refs, borrowing its objects (`objects/info/alternates`,
@@ -143,10 +145,12 @@ pub fn run(plant: Plant) -> Result<bool> {
             false => patches.push(path.clone()),
         }
     }
+    let mut set = String::new();
     for patch in patches {
         let patch = std::path::absolute(patch)?;
         let bytes = fs::read(&patch).with_context(|| patch.display().to_string())?;
         all.update(blake3::hash(&bytes).as_bytes());
+        set.push_str(&format!("{}\t{}\n", blake3::hash(&bytes).to_hex(), patch.display()));
         let text = String::from_utf8_lossy(&bytes);
         let expect = text
             .lines()
@@ -165,6 +169,8 @@ pub fn run(plant: Plant) -> Result<bool> {
         .share_mode(0)
         .open(base.join("lock"))
         .context("another plant runs in this checkout")?;
+    retire(&base, key)?;
+    fs::write(base.join(format!("{key}.patches")), set)?;
 
     let start = Instant::now();
     let own = PathBuf::from(source::git_at(&root, &["rev-parse", "--absolute-git-dir"])?.trim());
@@ -194,6 +200,35 @@ pub fn run(plant: Plant) -> Result<bool> {
         if changed.trim().is_empty() { format!("; checkout unchanged (tree {})", after.tree) } else { String::new() }
     );
     Ok(caught == faults.len())
+}
+
+/// Remove every other overlay whose patches are gone or changed: an overlay lives as long as
+/// the patches it was made for (`<key>.patches`, each one's hash and path), so a fault plant
+/// leaves nothing behind once its patch is deleted, and standing plants keep their builds.
+fn retire(base: &Path, key: &str) -> Result<()> {
+    for entry in fs::read_dir(base)? {
+        let path = entry?.path();
+        let Some(other) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".patches")) else { continue };
+        if other == key {
+            continue;
+        }
+        let live = fs::read_to_string(&path)?.lines().all(|line| {
+            line.split_once('\t').is_some_and(|(hash, patch)| {
+                fs::read(patch).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == hash)
+            })
+        });
+        if !live {
+            for dir in [base.join(other), base.join(format!("{other}.git"))] {
+                if dir.exists() {
+                    unlink_tree(&dir)?;
+                }
+            }
+            for file in ["placed", "patches"] {
+                let _ = fs::remove_file(base.join(format!("{other}.{file}")));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Build the overlay and run the test in it: the snapshot's tree, and each patch's verdict or
