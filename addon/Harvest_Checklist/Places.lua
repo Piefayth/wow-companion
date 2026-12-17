@@ -441,7 +441,9 @@ function T.Surfaces(f, npc, map, inst, art, service, top, left, m, node, claim, 
 						add(n.x,n.y,n.z,0,nil,{x=x,y=y,node=v.node,span=T.WINDOW})
 						seen[v.node] = true
 					end
-				elseif v.fixes and not f.lives[v.life].moving then
+				-- an approach names its life, which may since have moved; a window opened
+				-- directly, corroborated by the sample of its tick, names none
+				elseif v.fixes and not (v.life and f.lives[v.life].moving) then
 					local w = {x=x,y=y,entryX=v.enterY and top-v.enterY*m.h/1000,
 						entryY=v.enterX and left-v.enterX*m.w/1000,span=2*T.WINDOW}
 					for _, a in ipairs(v.fixes) do
