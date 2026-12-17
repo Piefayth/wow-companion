@@ -798,8 +798,6 @@ local function wayOf(legs, cont, now, pace, first)
 		end
 	end
 	local last = legs[#legs]
-	if not way.text and last.to and (last.to.floors or last.to.visits) then way.text = "floor unverified" end
-	if not way.text and (legs.surface and legs.surface.window or last.to and last.to.visit) then way.text = "recorded approach" end
 	if last.kind == "bearing" then
 		way.gap = distance(last.to.x, last.to.y, legs[#legs-1].to)
 		if way.walks == #legs-1 then way.bearing = last.to end
@@ -923,7 +921,7 @@ local function reset(a)
 	a.gapSince = nil
 	show(a, nil)
 	a.search, a.continue, a.bearing, a.floorQuery = nil,nil,nil,nil
-	a.challenge,a.replan,a.retryWait = nil,nil,nil
+	a.challenge,a.replan,a.retryWait,a.regoal = nil,nil,nil,nil
 end
 
 local revision,live,checkedCharts,applied = 0,{},nil,0
@@ -1062,10 +1060,13 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 				local old=a.way
 				-- A first way or a replacement for a lost corridor must be followable here.
 				-- A challenge to a usable itinerary is prepared for the next steering frame.
-				if not old or old == a.replan and not (here and target(old,n,w,here)) then
+				-- (or a way to where the aim's thing moved: it replaces the one shown, steered meanwhile, in one frame)
+				if not old or old == a.regoal or old == a.replan and not (here and target(old,n,w,here)) then
 					if pos and (way.walks == 0 or here and target(way,n,w,here)) then
-						a.replan, stale = nil, nil
-						adopt(a,way,n,w,here,run,swim)
+						-- (a way to where the thing moved is no rival of the one shown, which goes elsewhere: it replaces it)
+						local moved = old ~= nil and old == a.regoal
+						a.replan, a.regoal, stale = nil, nil, nil
+						if moved then show(a,way) else adopt(a,way,n,w,here,run,swim) end
 						a.none, a.retryWait = nil, nil
 						a.hadWalk = true
 						if not done then background(a, "continue", search) end
@@ -1092,7 +1093,10 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 						and not target(a.way,n,w,here) then reset(a) end
 					a.replan=nil
 				end
-				if not a.way then
+				if a.regoal and a.regoal == a.way then
+					-- (no way followable from here yet to where the thing moved: asked again; none at all: said)
+					if stale then a.want = true else reset(a) a.none = job.reason or "no way" end
+				elseif not a.way then
 					if stale then a.want = true else a.none = job.reason or "no way" end
 				end
 				return
@@ -1100,7 +1104,7 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 			coroutine.yield()
 		end
 	end
-	background(a, "search", search, not a.way or a.replan~=nil)
+	background(a, "search", search, not a.way or a.replan~=nil or a.regoal~=nil)
 end
 
 -- The needle's point on a way, from world point x, y on place at (locate's): the first corner of the walk's corridor
@@ -1997,6 +2001,51 @@ syncCorpse = function()
 	end
 end
 
+-- The thing aimed at (its creature or object) aimed at again somewhere else: the Compendium's guide when Harvest's
+-- record of it in view moves its spot -> true when the aim now holding takes it. Within the current goal's reach (its
+-- radius, or the window an approach to it was planned for) nothing changes. Further, the way shown stays, steered,
+-- and a plan to the new place replaces it in one frame once it is followable (the search's adoption): never a
+-- frame without the needle, never a way being worked out shown. With no way shown there is nothing to keep: the aim
+-- starts afresh.
+local function thing(point) return point and (point.npc and "npc:" .. point.npc or point.object and "object:" .. point.object) end
+-- whether two lists of places (a goal's surfaces or visits) are the same places, field by field
+local function samePlaces(u, v)
+	if (u and #u or 0) ~= (v and #v or 0) then return false end
+	for i = 1, u and #u or 0 do
+		local p, q = u[i], v[i]
+		for k, x in pairs(p) do
+			local y = q[k]
+			if type(x) == "table" and type(y) == "table" then
+				for f, z in pairs(x) do if y[f] ~= z then return false end end
+				for f in pairs(y) do if x[f] == nil then return false end end
+			elseif x ~= y then return false end
+		end
+		for k in pairs(q) do if p[k] == nil then return false end end
+	end
+	return true
+end
+local function retarget(c, north, west, text, point)
+	local a = aim
+	local g = a and a.way and not a.corpse and a.goal
+	if not (g and g.c == c and thing(point) and thing(point) == thing(g.point)) then return false end
+	-- (only its position changed, and to within the reach the way shown was planned for)
+	if point.z == g.z and point.ze == g.ze and point.a == g.a and point.p == g.p and point.radius == g.radius
+		and samePlaces(point.surfaces, g.surfaces) and samePlaces(point.visits, g.visits) then
+		if (north - g.x) ^ 2 + (west - g.y) ^ 2 <= (g.radius or 0) ^ 2 then return true end
+		for _, s in ipairs(g.surfaces or {}) do
+			local w = s.window
+			if w and w.x and w.span and (north - w.x) ^ 2 + (west - w.y) ^ 2 <= w.span ^ 2 then return true end
+		end
+	end
+	discarded(a, "target moved")
+	a.goal, a.cont, a.north, a.west = goal(c, north, west, point), c, north, west
+	a.label = text or ""
+	label:SetText(a.label)
+	a.search, a.continue, a.pending, a.challenge, a.replan, a.none = nil, nil, nil, nil, nil, nil
+	a.regoal, a.want = a.way, true
+	return true
+end
+
 local function release()
 	corpse.saved, corpse.crown = nil, nil
 	if corpse.active then return true end
@@ -2013,7 +2062,7 @@ WC.Provide("nav", "WowCompanion_Nav", {
 		corpse.crown = nil
 		if not corpse.active and ghostState()==true then syncCorpse() end
 		if corpse.active then return "deferred" end
-		restoreSavedAim()
+		if not retarget(c, north, west, text, point) then restoreSavedAim() end
 		return "accepted"
 	end,
 	arrived = function()
