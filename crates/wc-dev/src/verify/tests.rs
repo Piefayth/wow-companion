@@ -280,6 +280,16 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
             ]
         );
     }
+
+    // An unmapped new suite file (not yet in suites::AREAS) is selected by plan_from_impact, never refused.
+    let mut files_with_new = files();
+    files_with_new.push("test_zz_probe.py".into());
+    let mut new_suite_impact = crate::impact::Impact::default();
+    new_suite_impact.files.insert("tools/test_zz_probe.py".into());
+    new_suite_impact.tests.insert("tools/test_zz_probe.py".into());
+    let new_suite_plan = plan_from_impact(&new_suite_impact, &files_with_new, &Set::new(), &[])?;
+    assert!(new_suite_plan.checks.contains(&"test_zz_probe.py".to_owned()));
+    assert_eq!(new_suite_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
     Ok(())
 }
 

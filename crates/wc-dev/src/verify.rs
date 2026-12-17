@@ -201,7 +201,6 @@ fn plan_from_impact(
     private: &Set,
     dependents: &[String],
 ) -> Result<Plan> {
-    let _ = suites::registry(files)?;
     let mut selected = Set::new();
     for path in &impact.tests {
         let id = path.strip_prefix("tools/").unwrap_or(path);
