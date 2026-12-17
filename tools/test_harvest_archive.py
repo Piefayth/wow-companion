@@ -3,6 +3,7 @@
 Pass the characterization suite's private saves-cp file and generated Archive.lua
 to also compare a real journal snapshot. Report only aggregate counts.
 """
+import os
 import subprocess
 import sys
 import tempfile
@@ -125,7 +126,7 @@ def main():
 
         def run(mode, ok=True):
             p = subprocess.run([binary, "harvest-archive", mode, root, addons, sv_path, f"{version}.{build}"],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, env=dict(os.environ, WOWSIM_ADDONS=str(native.ROOT / "addon")))
             assert (p.returncode == 0) == ok, p.stderr
             return p.stdout if ok else p.stderr
 

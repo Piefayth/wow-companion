@@ -242,7 +242,7 @@ fn execute(target: DevTool, args: Vec<String>) -> io::Result<String> {
             let version = crate::game::version(addons)?.ok_or_else(|| io::Error::other("no active Forever build"))?;
             let save = crate::context::saved_variables(addons, "Harvest").ok_or_else(|| io::Error::other("no Harvest save"))?;
             let mut command = Command::new("cargo");
-            command.current_dir(settings::home()).args(["run", "--quiet", "--manifest-path",
+            command.current_dir(settings::home()).env("WOWSIM_ADDONS", settings::home().join("addon")).args(["run", "--quiet", "--manifest-path",
                 "crates/wowsim-core/Cargo.toml", "--locked", "--release", "-j", "2", "--bin", "wowsim",
                 "--", "harvest-archive"]).args(args).arg(settings::made_dir()?).arg(addons).arg(save).arg(version);
             wc_dev(&command, 180)
