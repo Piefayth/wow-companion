@@ -460,6 +460,8 @@ fn follow_file(path: &std::path::Path, recover: bool, mut alive: impl FnMut() ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use std::io::BufRead;
     use std::io::Write as _;
 
     fn scratch(name: &str) -> PathBuf {
@@ -607,77 +609,71 @@ mod tests {
     }
 
     #[cfg(windows)]
+    fn blocked_run(script: &str) -> (Process, Contained, io::PipeWriter, io::BufReader<io::PipeReader>) {
+        use std::os::windows::io::OwnedHandle;
+        let (stdin, release) = io::pipe().unwrap();
+        let (output, stdout) = io::pipe().unwrap();
+        let stdin = File::from(OwnedHandle::from(stdin));
+        let stdout = File::from(OwnedHandle::from(stdout));
+        let mut command = Command::new("python");
+        command.args(["-I", "-c", script]);
+        let (root, tree) = Contained::spawn_hidden(&command, &stdin, &stdout, &stdout, 0x0800_0000,
+            EACH_GB << 30, TOTAL_GB << 30, |_, _| Ok(())).unwrap();
+        (root, tree, release, io::BufReader::new(output))
+    }
+
+    #[cfg(windows)]
     #[test]
     fn descendants_survive_handover_only_while_the_root_lives() {
         for reclaim in [false, true] {
-            let signal = scratch("release");
-            let output = scratch("descendant");
-            let input = File::open("NUL").unwrap();
-            let out = File::create(&output).unwrap();
-            let mut command = Command::new("python");
-            command.args(["-I", "-c", r#"
-import os, subprocess, sys, time
-p = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(10)"])
+            let (root, tree, release, mut output) = blocked_run(r#"
+import subprocess, sys
+p = subprocess.Popen([sys.executable, "-I", "-c", "import threading; threading.Event().wait()"])
 print(p.pid, flush=True)
-for _ in range(500):
-    if os.path.exists(sys.argv[1]): break
-    time.sleep(.01)
-"#]).arg(&signal);
-            let (root, tree) = Contained::spawn_hidden(&command, &input, &out, &out, 0x0800_0000,
-                EACH_GB << 30, TOTAL_GB << 30, |_, _| Ok(())).unwrap();
+sys.stdin.read()
+"#);
             let lent = tree.lent().clone();
-            drop((tree, out));
-            let deadline = std::time::Instant::now() + Duration::from_secs(4);
-            let child = loop {
-                if let Some(p) = fs::read_to_string(&output).unwrap().trim().parse().ok().and_then(Process::open) { break p }
-                assert!(root.running() && std::time::Instant::now() < deadline);
-                thread::sleep(Duration::from_millis(10));
-            };
-            let mut follower = reclaim.then(|| Contained::reclaim(&root, &lent).unwrap());
+            drop(tree);
+            let mut pid = String::new();
+            output.read_line(&mut pid).unwrap();
+            let child = Process::open(pid.trim().parse().unwrap()).unwrap();
+            let follower = reclaim.then(|| Contained::reclaim(&root, &lent).unwrap());
             assert!(child.running());
-            fs::write(&signal, "").unwrap();
-            for process in [&root, &child] {
-                while process.running() {
-                    assert!(std::time::Instant::now() < deadline);
-                    thread::sleep(Duration::from_millis(10));
-                }
-                if process.pid == root.pid { follower.take(); }
-            }
-            assert_eq!(root.exit_code(), Some(0));
-            fs::remove_file(signal).unwrap();
-            fs::remove_file(output).unwrap();
+            drop(release);
+            assert_eq!(root.wait().unwrap(), 0);
+            drop(follower);
+            child.wait().unwrap();
         }
     }
 
     #[cfg(windows)]
     #[test]
     fn publication_failure_and_reused_pid_cannot_run_or_kill_the_wrong_child() {
-        let marker = scratch("publication");
+        use std::os::windows::io::OwnedHandle;
         let mut command = Command::new("cmd.exe");
         command.args(["/d", "/c", "echo started"]);
         let input = File::open("NUL").unwrap();
-        let output = File::create(&marker).unwrap();
+        let (mut marker, output) = io::pipe().unwrap();
+        let output = File::from(OwnedHandle::from(output));
         let failed = Contained::spawn_hidden(&command, &input, &output, &output, 0x0800_0000,
             EACH_GB << 30, TOTAL_GB << 30, |_, _| Err(io::Error::other("publication refused")));
         assert_eq!(failed.err().unwrap().to_string(), "publication refused");
-        assert_eq!(fs::metadata(&marker).unwrap().len(), 0);
+        drop(output);
+        assert_eq!(io::copy(&mut marker, &mut io::sink()).unwrap(), 0);
 
-        let mut command = Command::new("node");
-        command.args(["-e", "setTimeout(()=>{},5000)"]);
-        let (process, tree) = Contained::spawn_hidden(&command, &input, &output, &output, 0x0800_0000,
-            EACH_GB << 30, TOTAL_GB << 30, |_, _| Ok(())).unwrap();
+        let (process, tree, mut input, mut output) = blocked_run(
+            "import sys; print(input(), flush=True); sys.stdin.read()");
         let mut run = Run { dir: Default::default(), recovered: false, backup: None, job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None, effort: None,
             owner: RunOwner::Request(1), phase: Phase::Turn(Conversation::default()), pid: process.pid, started: process.started() + 1,
             process: None, lent: tree.lent().clone(), tree: Default::default() };
         drop(tree);
         run.cancel().unwrap();
-        assert!(process.running());
+        writeln!(input, "alive").unwrap();
+        let mut reply = String::new();
+        output.read_line(&mut reply).unwrap();
+        assert_eq!(reply.trim(), "alive");
         run.started = process.started();
         run.cancel().unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
-        while process.running() && std::time::Instant::now() < deadline { thread::yield_now(); }
-        assert!(!process.running());
-        drop(output);
-        fs::remove_file(marker).unwrap();
+        assert_ne!(process.wait().unwrap(), 0);
     }
 }

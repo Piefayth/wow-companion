@@ -102,10 +102,14 @@ impl Process {
         imp::running(self.handle)
     }
 
-    /// How it ended: its exit code (an NTSTATUS such as 0xC0000005 when it
-    /// crashed); None while it runs or when it cannot be read.
+    /// Wait for this process to exit and return its full exit code.
+    pub fn wait(&self) -> io::Result<u32> {
+        imp::wait(self.handle, None)
+    }
+
+    /// Read the exit code without blocking. None while running or unreadable.
     pub fn exit_code(&self) -> Option<u32> {
-        imp::exit_code(self.handle)
+        imp::wait(self.handle, Some(std::time::Duration::ZERO)).ok()
     }
 
     /// When it started: an opaque, exact timestamp, equal for the same process
@@ -246,13 +250,18 @@ mod imp {
         unsafe { WaitForSingleObject(handle, 0) == WAIT_TIMEOUT }
     }
 
-    pub fn exit_code(handle: isize) -> Option<u32> {
-        if running(handle) {
-            return None;
+    pub fn wait(handle: isize, timeout: Option<std::time::Duration>) -> io::Result<u32> {
+        const INFINITE: u32 = u32::MAX;
+        let millis = timeout.map_or(INFINITE, |t| t.as_millis().min(u128::from(INFINITE - 1)) as u32);
+        // SAFETY: Process holds the synchronized, queryable handle throughout both calls.
+        match unsafe { WaitForSingleObject(handle, millis) } {
+            WAIT_OBJECT_0 => {}
+            WAIT_TIMEOUT => return Err(io::ErrorKind::TimedOut.into()),
+            _ => return Err(io::Error::last_os_error()),
         }
-        let mut code = 0u32;
-        // SAFETY: a process handle opened with PROCESS_QUERY_LIMITED_INFORMATION, still open
-        (unsafe { GetExitCodeProcess(handle, &mut code) } != 0).then_some(code)
+        let mut code = 0;
+        if unsafe { GetExitCodeProcess(handle, &mut code) } == 0 { return Err(io::Error::last_os_error()) }
+        Ok(code)
     }
 
     pub fn close(handle: isize) {
@@ -418,8 +427,8 @@ mod imp {
     pub fn running(_handle: isize) -> bool {
         false
     }
-    pub fn exit_code(_handle: isize) -> Option<u32> {
-        None
+    pub fn wait(_handle: isize, _timeout: Option<std::time::Duration>) -> io::Result<u32> {
+        Err(unsupported())
     }
     pub fn close(_handle: isize) {}
     pub fn hide_window(command: &mut Command) -> &mut Command {
@@ -829,7 +838,6 @@ mod contain {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
         fn OpenJobObjectW(access: u32, inherit: i32, name: *const u16) -> isize;
         fn IsProcessInJob(process: isize, job: isize, result: *mut i32) -> i32;
         fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> isize;
@@ -1095,12 +1103,11 @@ mod contain {
             io::copy(&mut read, &mut io::sink())?;
             Ok(bytes)
         })?;
-        // SAFETY: child owns the process handle throughout the wait.
-        let status = match unsafe { WaitForSingleObject(child.handle, timeout.as_millis().min(u32::MAX as u128 - 1) as u32) } {
-            0 => child.exit_code().ok_or_else(|| last("tool exit code")),
-            258 => Err(io::Error::new(io::ErrorKind::TimedOut, format!("Tool timed out after {}s", timeout.as_secs()))),
-            _ => Err(last("wait for tool")),
-        };
+        let status = super::imp::wait(child.handle, Some(timeout)).map_err(|err| {
+            if err.kind() == io::ErrorKind::TimedOut {
+                io::Error::new(err.kind(), format!("Tool timed out after {}s", timeout.as_secs()))
+            } else { err }
+        });
         drop(job);
         let bytes = drain.join().map_err(|_| io::Error::other("tool output reader failed"))??;
         Ok((status?, bytes))
@@ -1348,37 +1355,24 @@ mod live {
         assert!(super::Process::find("NoSuchProcess.exe").is_none());
     }
 
-    #[test]
-    fn a_process_that_exited_is_seen_to_have_exited() {
-        let mut child = std::process::Command::new("python")
-            .args(["-I", "-c", "import time; time.sleep(0.3)"])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let held = super::Process::open(child.id()).expect("child is running");
-        assert!(held.running());
-        child.wait().unwrap();
-        assert!(!held.running());
-    }
-
-    /// How a process ended is read from a handle held while it ran, after its
-    /// starter let go of its own: a crash's NTSTATUS whole.
+    /// The held handle reports a crash's full NTSTATUS after the starter lets go.
     #[test]
     fn a_held_process_says_how_it_exited() {
         let mut child = std::process::Command::new("python")
-            .args(["-I", "-c", "import ctypes, time; time.sleep(0.3); ctypes.windll.kernel32.ExitProcess(0xC00000FD)"])
-            .stdout(std::process::Stdio::null())
+            .args(["-I", "-c", "import ctypes, sys; sys.stdin.read(); ctypes.windll.kernel32.ExitProcess(0xC00000FD)"])
+            .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         let held = super::Process::open(child.id()).expect("it runs");
+        assert!(held.running());
         assert_eq!(held.exit_code(), None, "it still runs");
         child.wait().unwrap();
         drop(child);
+        assert!(!held.running());
+        assert_eq!(held.wait().unwrap(), 0xC000_00FD);
         assert_eq!(held.exit_code(), Some(0xC000_00FD));
     }
 
-    /// A contained tree's process asking past its limit is refused alone, and
-    /// the refusal is counted, by the tree and by a copy that took its port back.
     #[test]
     fn a_piped_tree_runs_at_the_priority_asked() {
         use std::io::Read;
@@ -1411,11 +1405,7 @@ mod live {
         let output = std::fs::File::create(&path).unwrap();
         let (child, tree) = super::Contained::spawn_hidden(&command, &input, &output, &output, 0, 96 * MB, 128 * MB, |_, _| Ok(())).expect("contained");
         let taken = super::Contained::reclaim(&child, tree.lent());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while child.running() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert_eq!(child.exit_code(), Some(0), "the refused allocation was the process's own MemoryError");
+        assert_eq!(child.wait().unwrap(), 0, "the refused allocation was the process's own MemoryError");
         let grown: u64 = std::fs::read_to_string(&path).unwrap().trim().parse().unwrap();
         std::fs::remove_file(path).unwrap();
         assert!((40..96).contains(&grown), "it grew to {grown} MB and no further");
@@ -1468,14 +1458,7 @@ print("err-ok", file=sys.stderr)
         )
         .expect("spawn_hidden");
         drop((stdin, stdout, stderr));
-        for _ in 0..100 {
-            if !proc.running() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        assert!(!proc.running(), "child should have exited");
-        assert_eq!(proc.exit_code(), Some(0));
+        assert_eq!(proc.wait().unwrap(), 0);
         let out = std::fs::read_to_string(&out_path).unwrap();
         let err = std::fs::read_to_string(&err_path).unwrap();
         assert!(out.contains("desktop=WowCompanionHidden"), "expected hidden desktop, got: {out:?}");
