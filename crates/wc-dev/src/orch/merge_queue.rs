@@ -145,12 +145,26 @@ fn land_batch(
         wc_dev_exe.to_path_buf()
     };
 
-    // Run full verification once on the speculative merge commit.
+    // Run impact-scoped verification (`verify --changed --base <base>`) by default (~2 min),
+    // or full `verify all` only when explicitly requested (`full_verify` or task proof asks for `verify all`).
+    let want_all = batch
+        .iter()
+        .any(|t| t.proof.as_deref().is_some_and(|p| p.contains("verify all")));
+    let verify_args: Vec<&str> = if want_all {
+        vec!["verify", "all"]
+    } else {
+        vec!["verify", "--changed", "--base", base_branch]
+    };
+    let verify_label = verify_args.join(" ");
+    for t in batch {
+        let _ = store.append_feed(&t.id, "check", format!("Merge-queue running `wc-dev {verify_label}`..."));
+    }
+
     let verify_out = Command::new(&verify_exe)
-        .args(["verify", "all"])
+        .args(&verify_args)
         .current_dir(&merge_dir)
         .output()
-        .with_context(|| format!("running {} verify all", verify_exe.display()))?;
+        .with_context(|| format!("running {} {verify_label}", verify_exe.display()))?;
 
     if verify_out.status.success() {
         let sha = pool::git(&merge_dir, &["rev-parse", "HEAD"])?;
