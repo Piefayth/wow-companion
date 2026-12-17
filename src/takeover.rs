@@ -30,6 +30,13 @@ fn authorized(msg: &crate::message::Msg) -> bool {
     strip::authorized(msg)
 }
 
+/// The channel's threads (courier and sender) are essential: one that died
+/// would leave nothing reaching the game and a handover waiting on it forever.
+fn essential(name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+    thread::Builder::new().name(name.into()).spawn(move || { let _essential = crash::Essential; work() })
+        .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
+}
+
 pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     crate::audit::open()?;
     let addons = companion.addons.clone();
@@ -43,12 +50,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     if agents {
         if let Err(err) = crate::stream::start(&addons) { eprintln!("stream unavailable: {err}"); }
     }
-    // the channel's threads are essential: one that died would leave nothing
-    // reaching the game and a handover waiting on it forever
-    crate::channel::COURIER.start(&addons, writer, authorized, |name, work| {
-        thread::Builder::new().name(name.into()).spawn(move || { let _essential = crash::Essential; work() })
-            .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
-    })?;
+    crate::channel::COURIER.start(&addons, writer, authorized, essential)?;
     if !agents { crate::channel::release("usage", crate::channel::Delivery::Wake); }
     // after the stream and the sender, the two carriers it feeds
     if agents && let Err(err) = crate::turn::draft::watch() {
@@ -162,5 +164,26 @@ fn keep_saves(addons: &Path) {
             Err(err) => eprintln!("  market: {err}"),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A channel thread that panics ends the process (101), so nothing waits on
+    /// a sender that is gone; the next start finds no clean exit and resumes.
+    #[test]
+    fn a_panic_on_a_channel_thread_ends_the_process() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "takeover::tests::channel_thread_that_panics", "--ignored"])
+            .status().unwrap();
+        assert_eq!(status.code(), Some(101), "the process went on without its sender");
+    }
+
+    #[test]
+    #[ignore]
+    fn channel_thread_that_panics() {
+        super::essential("sender", Box::new(|| panic!("a broken step"))).unwrap();
+        // only the thread's end ends this: a sender lost without it would hang here
+        loop { std::thread::park() }
     }
 }

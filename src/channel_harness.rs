@@ -962,23 +962,25 @@ fn a_hold_s_step_travels_with_it_and_runs_once_it_is_kept() {
 }
 
 #[test]
-fn a_panicking_step_leaves_the_writer_alive() {
-    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+fn a_panicking_step_ends_its_sender_and_the_next_companion_carries_its_hold() {
+    // a step's panic is not caught: it unwinds the sender, whose thread is
+    // essential (src/takeover.rs), so the process ends; the hold it followed is
+    // already kept, and the next companion's first write carries it
+    use Ev::*;
     let mut w = World::default();
-    for e in [Ev::Open, Ev::Reload, Ev::Seen] { w.apply(&e, &mut 0); }
+    for e in [Open, Reload, Seen, Settle] { w.apply(&e, &mut 0); }
     let Some(Pending::Hold(key, msg, rev, delivery, None)) = w.carried(1, Write::Page) else { unreachable!() };
-    let channel = super::Channel::new();
-    let ran = Arc::new(AtomicBool::new(false));
-    channel.enqueue(Pending::Hold(key.clone(), msg.clone(), rev, delivery, Some(Box::new(|| panic!("a broken step")))));
-    channel.enqueue(Pending::Hold(key, msg, rev, delivery, Some(Box::new({ let ran = ran.clone(); move || ran.store(true, Ordering::SeqCst) }))));
-    let writer = std::mem::take(&mut w.writer);
-    let mut world = Some(w);
-    std::thread::scope(|scope| {
-        let sender = scope.spawn(|| channel.sender(writer, |_| true, move || world.take().expect("one batch")));
-        channel.close().unwrap();
-        assert!(sender.join().is_ok(), "the sender saw the close instead of unwinding");
-    });
-    assert!(ran.load(Ordering::SeqCst), "the batch's next step ran after the broken one");
+    let mut writer = std::mem::take(&mut w.writer);
+    let broken = Pending::Hold(key, msg, rev, delivery, Some(Box::new(|| panic!("a broken step"))));
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deliver_batch(&mut writer, &mut w, vec![broken], |_| true)));
+    assert!(unwound.is_err(), "the sender went on past a panicking step");
+    let mut id = 0;
+    w.apply(&Restart, &mut id);
+    w.apply(&Line(100, false), &mut id);
+    let Some(Step::Slot { panel, .. }) = w.trace.iter().rev().find(|s| matches!(s, Step::Slot { .. })) else { panic!("no slot read the first write") };
+    assert_eq!(panel.map(|(_, page)| page), Some(Some(1)));
+    w.drain();
+    assert!(w.violations.is_empty(), "{:?}", w.violations);
 }
 
 #[test]
@@ -1001,28 +1003,31 @@ fn a_panel_kept_at_a_handover_rides_the_next_companion_s_first_write() {
 
 #[test]
 fn the_carrier_streams_a_revision_only_once_its_hold_is_kept() {
-    // through the daemon's own carry (`draft::to_channel`) and the process's channel
+    // the daemon's own step (`draft::stream_after`) on a channel of the test's own
+    use std::sync::{Arc, Mutex};
     let mut w = World::default();
     for e in [Ev::Open, Ev::Reload, Ev::Seen] { w.apply(&e, &mut 0); }
     let Some(Pending::Hold(key, msg, rev, ..)) = w.carried(1, Write::Page) else { unreachable!() };
     let conv = crate::stream::conversation(PANEL_SLOT).unwrap();
-    let before = crate::stream::panel_due(conv);
-    crate::turn::draft::to_channel(key.clone(), msg.unwrap(), rev, Some((conv, crate::stream::Panel { rev, page: rev, ..Default::default() })));
-    let hold = {
-        let mut q = super::queue();
-        let at = q.waiting.iter().position(|p| matches!(p, Pending::Hold(k, _, v, _, Some(_)) if *k == key && *v == rev)).expect("the carry queued its hold with its step");
-        q.waiting.remove(at)
-    };
-    assert_eq!(crate::stream::panel_due(conv), before, "nothing streamed before the hold is kept");
+    let streamed = Arc::new(Mutex::new(Vec::new()));
+    let channel = super::Channel::new();
+    let step = crate::turn::draft::stream_after(Some((conv, crate::stream::Panel { rev, page: rev, ..Default::default() })), {
+        let streamed = streamed.clone();
+        move |conv, panel| streamed.lock().unwrap().push((conv, panel.rev))
+    });
+    channel.hold_then(&key, msg.unwrap(), rev, crate::turn::draft::DELIVERY, step);
+    let hold = std::mem::take(&mut channel.queue().waiting);
+    assert!(matches!(hold.as_slice(), [Pending::Hold(k, _, v, _, Some(_))] if *k == key && *v == rev), "the hold is queued with its step");
+    assert!(streamed.lock().unwrap().is_empty(), "nothing streamed before the hold is kept");
     w.faults.insert(Fault::Keep);
     let mut writer = std::mem::take(&mut w.writer);
-    let (pending, error) = deliver_batch(&mut writer, &mut w, vec![hold], |_| true);
+    let (pending, error) = deliver_batch(&mut writer, &mut w, hold, |_| true);
     assert!(error.is_some());
-    assert_eq!(crate::stream::panel_due(conv), before, "nothing streamed while the hold is not kept");
+    assert!(streamed.lock().unwrap().is_empty(), "nothing streamed while the hold is not kept");
     w.faults.clear();
     let (_, error) = deliver_batch(&mut writer, &mut w, pending, |_| true);
     assert!(error.is_none());
-    assert_eq!(crate::stream::panel_due(conv), rev, "streamed once kept");
+    assert_eq!(*streamed.lock().unwrap(), [(conv, rev)], "streamed once, once kept");
 }
 
 #[test]
