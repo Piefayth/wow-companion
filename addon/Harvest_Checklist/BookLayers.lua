@@ -208,15 +208,27 @@ function Layers.placeLayers(sub, layers, asker, heat)
 			local geom, waiting = Store.geometryOf(sub.e, sub.map, asker)
 			if geom then
 				placed = geom
-			elseif waiting then
-				layers.waiting = true
+			else
+				if waiting then
+					layers.waiting = true
+					for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
+				end
+				return
+			end
+			if placed.reference then
+				layers.reference = true
+				for _, p in ipairs(placed.spots) do addPin(layers, p, nil, nil, true, true) end
+				return
+			end
+			if not placed.moved and #placed.areas == 0 then
+				layers.placed = placed
 				for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
 				return
 			end
 		end
 		layers.placed = placed
 		if placed then
-			if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
+			if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground, or post-tiers geometry)
 			layers.drawn = B.Drawn(placed)
 			local one = sub.e and Store.extentFor(sub, placed, asker)
 			layers.waiting = Store.walksUnknown(placed) or (sub.e and placed.extent == nil)

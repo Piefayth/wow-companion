@@ -21,26 +21,35 @@ local catalogue = Store.catalogue
 local weak = {__mode="v"}
 for _,side in pairs(catalogue) do setmetatable(side,weak) end
 
+local empty = {}
 -- Observation postings exclude reference points. Discover those at lookup time.
-local function records(e)
-	local c = e.claims or {}
-	return {c.points,c.near,c.died,c.drops and c.drops.maps,c.drops and c.drops.cells,e.npc and FX.packedMap(e.npc)}
-end
-function Store.recorded(e,map)
+local function records(e, i)
 	local c = e.claims
-	if c and (c.points and c.points[map] or c.near and c.near[map] or c.died and c.died[map]
-		or c.drops and (c.drops.maps and c.drops.maps[map] or c.drops.cells and c.drops.cells[map])) then
-		return true
+	if not c then
+		if i < 6 then return 6, e.npc and FX.packedMap(e.npc) end
+		return nil
 	end
-	local pm = e.npc and FX.packedMap(e.npc)
-	return pm and pm[map] ~= nil or nil
+	i = i + 1
+	if i == 1 then return 1, c.points
+	elseif i == 2 then return 2, c.near
+	elseif i == 3 then return 3, c.died
+	elseif i == 4 then return 4, c.drops and c.drops.maps
+	elseif i == 5 then return 5, c.drops and c.drops.cells
+	elseif i == 6 then return 6, e.npc and FX.packedMap(e.npc) end
+end
+function Store.recorded(e, map)
+	for _, src in records, e, 0 do
+		if src and src[map] ~= nil then return true end
+	end
 end
 local function membership(e)
 	local maps = {}
-	for _,src in pairs(records(e)) do
-		for map in pairs(src) do maps[map] = 0 end
+	for _, src in records, e, 0 do
+		if src then
+			for map in pairs(src) do maps[map] = 0 end
+		end
 	end
-	for map, t in pairs(e.personal and e.personal.maps or {}) do maps[map] = t end
+	for map, t in pairs(e.personal and e.personal.maps or empty) do maps[map] = t end
 	e.maps = maps
 end
 -- Posting lists share catalogue addresses. Reading a row resolves only
@@ -78,7 +87,6 @@ local function join(kind,id,claim)
 	return e
 end
 
-local empty = {}
 function Store.observations(id) return Store.book.items[id] or empty end
 function Store.hasReward(id) return Store.observations(id).rewards ~= nil end
 function Store.surfaces(e, map, service)
@@ -646,40 +654,43 @@ local claimRev = Store.claimRev
 local function claimVersion(e)
 	return claimRev[keyOf(e)] or 0
 end
-local function enqueue(e,map,key,asker,kind)
+local function enqueue(e,map,key,asker,kind,facts)
 	local slot = "place:" .. key
-	local facts = C.Facts()
+	facts = facts or C.Facts()
 	local tier = asker == "zone" and Store.RANK.zone or 0
-	local j = Store.want(asker,slot,tier,function()
-		local m = C.Map(map)
-		if not m then return end
-		local gen,n,cRev = C.Claims.Generation(),e.positionRev,claimVersion(e)
-		if kind == "claim" or kind == "habitat" then
-			local publish = atOnce[kind].make(e,map,m,pace)
-			return function()
-				if gen == C.Claims.Generation() and n == e.positionRev and cRev == claimVersion(e) then publish() end
-				Store.dirty("place",keyOf(e))
+	local j = Store.reuse(asker,slot,tier,e,facts)
+	if not j then
+		j = Store.want(asker,slot,tier,function()
+			local m = C.Map(map)
+			if not m then return end
+			local gen,n,cRev = C.Claims.Generation(),e.positionRev,claimVersion(e)
+			if kind == "claim" or kind == "habitat" then
+				local publish = atOnce[kind].make(e,map,m,pace)
+				return function()
+					if gen == C.Claims.Generation() and n == e.positionRev and cRev == claimVersion(e) then publish() end
+					Store.dirty("place",keyOf(e))
+				end
 			end
-		end
-		local rev = T.EvidenceRev(facts,e.npc,map)
-		if kind then
-			local publish = atOnce[kind].make(e,map,m,pace)
-			return function()
-				publish(rev)
-				Store.dirty("place",keyOf(e))
+			local rev = T.EvidenceRev(facts,e.npc,map)
+			if kind then
+				local publish = atOnce[kind].make(e,map,m,pace)
+				return function()
+					publish(rev)
+					Store.dirty("place",keyOf(e))
+				end
 			end
-		end
-		if KEPT.read(e,map,key) ~= nil and not stale[key] then
-			return function() Store.dirty("place",keyOf(e)) end
-		end
-		local p = T.Places(facts,map,m,e.npc,pace)
-		p.revision = rev
-		prepare(p,pace)
-		return function()
-			stale[key] = rev ~= T.EvidenceRev(facts,e.npc,map) or nil
-			store({key=key,e=e,map=map},p)
-		end
-	end,e,facts,function() return facts == C.Facts() and not C.JournalRejected() end)
+			if KEPT.read(e,map,key) ~= nil and not stale[key] then
+				return function() Store.dirty("place",keyOf(e)) end
+			end
+			local p = T.Places(facts,map,m,e.npc,pace)
+			p.revision = rev
+			prepare(p,pace)
+			return function()
+				stale[key] = rev ~= T.EvidenceRev(facts,e.npc,map) or nil
+				store({key=key,e=e,map=map},p)
+			end
+		end,e,facts,function() return facts == C.Facts() and not C.JournalRejected() end)
+	end
 	j.place = true
 	j.live = j.live or C.Ready() and tier==0 and stale[key] or nil
 	if asker then owner(asker).lastPlace = slot end
@@ -1065,11 +1076,7 @@ atOnce = {
 local function request(e,map,key,asker,kind,queue,facts)
 	if not queue and not asker then return end
 	if type(asker)=="table" and asker.awaited then asker.awaited[key] = true end
-	local j = jobs["place:" .. key]
-	if j and asker == nil and j.demand == 0 and j.id == e and j.id2 == (facts or C.Facts()) and not C.JournalRejected() then
-		return j
-	end
-	return enqueue(e,map,key,asker,kind)
+	return enqueue(e,map,key,asker,kind,facts)
 end
 local function made(kind, e, map, asker, wantGeom, queue, facts, gen, pts)
 	local ek = keyOf(e)
@@ -1141,20 +1148,20 @@ local function resolvePlace(e,map,asker,wantGeom,queue,facts,gen)
 		if wantGeom then
 			local geom = places[key]
 			if geom == nil then
-				request(e,map,key,asker,nil,queue)
+				request(e,map,key,asker,nil,queue,facts)
 				return nil,true
 			end
 			Store.retainProduct(asker,key,geom)
 			if map == Store.warmedMap and geom then Store.retainProduct("zone",key,geom) end
 			live = geom
-			if isStale then request(e,map,key,asker,nil,queue); staleResult = true end
+			if isStale then request(e,map,key,asker,nil,queue,facts); staleResult = true end
 		else
 			if not hasAns then
-				request(e,map,key,asker,nil,queue)
+				request(e,map,key,asker,nil,queue,facts)
 				return nil,true
 			end
 			live = ansRec.value
-			if isStale then request(e,map,key,asker,nil,queue); staleResult = true end
+			if isStale then request(e,map,key,asker,nil,queue,facts); staleResult = true end
 		end
 	end
 	local header = e.npc and C.Fused.Header(e.npc,map)
@@ -1170,13 +1177,12 @@ local function resolvePlace(e,map,asker,wantGeom,queue,facts,gen)
 	local still = header and header.stationary and header.pins[1] and not motion
 	if still and header.meta.origin == "station" then return makePacked(live,header,patrol,movement,e,m,1), staleResult end
 	local claim, pending, cStale
-	local c = e.claims
-	local pts = not motion and (e.points and e.points[map] or c and c.points and c.points[map])
+	local pts = not motion and windows(e, map)
 	if pts then
 		claim,pending,cStale = made("claim",e,map,asker,wantGeom,queue,facts,gen,pts)
 		return claim, pending or cStale or staleResult
 	end
-	if e.approached and e.approached[map] or c and (c.near and c.near[map] or c.died and c.died[map] or c.drops and c.drops.cells[map]) then
+	if observations(e, map) then
 		claim,pending,cStale = made("habitat",e,map,asker,wantGeom,queue,facts,gen)
 		if pending then return nil,true end
 		if cStale then staleResult = true end

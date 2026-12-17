@@ -1101,6 +1101,30 @@ def per_subject_claim_retry_version():
             "retried subject C did not refresh to 3 spots, got " .. tostring(pC3 and #pC3.spots))
 
         S.asking("testA", nil); S.asking("testB", nil); S.asking("testC", nil)
+
+        -- BookLayers.placeLayers must never mutate a strong compact answer when geometryOf returns nil without waiting.
+        local eM = S.entry("npc", 99209)
+        if not eM then
+            local row = C.Book.blank(99209)
+            row.maps[M1] = 1
+            S.book.npcs[99209] = row
+            eM = S.entry("npc", 99209)
+        end
+        local ans = {
+            spots = {},
+            areas = { { shape = C.Grid.BoxShape(100, 100, 140, 140) } },
+            moved = true,
+            revision = 1,
+        }
+        S.answers["place:npc:99209:" .. M1] = { facts = C.Facts(), rev = 1, value = ans }
+        local origCMap = C.Map
+        C.Map = function() return nil end
+        local layers = { marks = {} }
+        C.BookLayers.placeLayers({ e = eM, map = M1, placed = ans }, layers, "testAns")
+        C.Map = origCMap
+        assert(ans.drawn == nil and ans.apart == nil and ans.areas[1].shape.fill == nil,
+            "BookLayers.placeLayers mutated compact answer when geometryOf returned nil without waiting")
+        assert(not layers.waiting and not layers.placed and #layers.shapes == 0)
     """)
     print("Per-subject claim retry versioning passed.")
 
