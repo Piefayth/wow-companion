@@ -1,0 +1,778 @@
+//! Single-owner orchestration state stored outside the repo (`S:\wc-orch\` by default).
+//! Owns `queue.toml`, `decisions.toml`, `runtime.json`, `feeds/<id>.jsonl`, and `specs/<id>.md`.
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::c_void,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub const DEFAULT_ORCH_DIR: &str = r"S:\wc-orch";
+pub const DEFAULT_POOL_DIR: &str = r"S:\wc-pool";
+pub const MIN_FREE_GB: f64 = 15.0;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueueFile {
+    #[serde(default)]
+    pub policy: Policy,
+    #[serde(default)]
+    pub tasks: Vec<Task>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Policy {
+    #[serde(default = "default_max_wip")]
+    pub max_wip: usize,
+    #[serde(default = "default_base_branch")]
+    pub base_branch: String,
+    #[serde(default = "default_true")]
+    pub require_green_base: bool,
+    #[serde(default = "default_max_ci_rounds")]
+    pub max_ci_rounds: u32,
+    #[serde(default = "default_max_turns")]
+    pub default_max_turns: u32,
+    #[serde(default = "default_review_turns")]
+    pub review_max_turns: u32,
+    #[serde(default = "default_true")]
+    pub p0_starvation_lock: bool,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            max_wip: default_max_wip(),
+            base_branch: default_base_branch(),
+            require_green_base: true,
+            max_ci_rounds: default_max_ci_rounds(),
+            default_max_turns: default_max_turns(),
+            review_max_turns: default_review_turns(),
+            p0_starvation_lock: true,
+        }
+    }
+}
+
+fn default_max_wip() -> usize {
+    3
+}
+fn default_base_branch() -> String {
+    "probe-windows-findings".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_max_ci_rounds() -> u32 {
+    2
+}
+fn default_max_turns() -> u32 {
+    35
+}
+fn default_review_turns() -> u32 {
+    12
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub priority: String,
+    pub status: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_answer: Option<String>,
+}
+
+impl Task {
+    pub fn priority_rank(&self) -> u8 {
+        match self.priority.as_str() {
+            "P0-PRE" => 0,
+            "P0" => 1,
+            "P1" => 2,
+            "P2" => 3,
+            _ => 4,
+        }
+    }
+
+    pub fn is_p0(&self) -> bool {
+        matches!(self.priority.as_str(), "P0-PRE" | "P0")
+    }
+
+    pub fn branch_name(&self) -> String {
+        self.branch
+            .clone()
+            .unwrap_or_else(|| format!("orch/{}", self.id))
+    }
+
+    pub fn effective_worker(&self) -> &str {
+        self.worker.as_deref().unwrap_or("astra")
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DecisionsFile {
+    #[serde(default)]
+    pub decision: Vec<Decision>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Decision {
+    pub id: String,
+    pub date: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub quote: String,
+    pub rule: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RuntimeState {
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub updated_at: u64,
+    #[serde(default)]
+    pub slots: BTreeMap<String, SlotState>,
+    #[serde(default)]
+    pub totals: RunTotals,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RunTotals {
+    pub tasks_merged: u64,
+    pub tasks_blocked: u64,
+    pub total_turns: u64,
+    pub total_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SlotState {
+    pub slot: String,
+    pub task_id: Option<String>,
+    pub branch: Option<String>,
+    pub phase: String,
+    pub worker: Option<String>,
+    pub pid: Option<u32>,
+    pub started_at: u64,
+    pub turns: u32,
+    pub tokens: u64,
+    pub ci_round: u32,
+    pub last_line: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeedEvent {
+    pub ts: u64,
+    pub kind: String,
+    pub msg: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StatusSnapshot {
+    pub orch_dir: String,
+    pub pool_dir: String,
+    pub base_branch: String,
+    pub head_commit: Option<String>,
+    pub free_gb: Option<f64>,
+    pub paused: bool,
+    pub p0_lock_active: bool,
+    pub next_runnable: Option<String>,
+    pub policy: Policy,
+    pub totals: RunTotals,
+    pub slots: Vec<SlotSnapshot>,
+    pub tasks: Vec<TaskSnapshot>,
+    pub decisions: Vec<Decision>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SlotSnapshot {
+    pub slot: String,
+    pub task_id: Option<String>,
+    pub branch: Option<String>,
+    pub phase: String,
+    pub worker: Option<String>,
+    pub pid: Option<u32>,
+    pub alive: bool,
+    pub elapsed_secs: u64,
+    pub turns: u32,
+    pub tokens: u64,
+    pub ci_round: u32,
+    pub last_line: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskSnapshot {
+    pub task: Task,
+    pub column: String,
+    pub runnable: bool,
+    pub has_spec: bool,
+    pub feed: Vec<FeedEvent>,
+}
+
+pub struct Store {
+    pub root: PathBuf,
+    pub pool: PathBuf,
+}
+
+impl Store {
+    pub fn open(dir: Option<PathBuf>, pool: Option<PathBuf>) -> Result<Self> {
+        let root = dir
+            .or_else(|| std::env::var_os("WC_ORCH_DIR").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_ORCH_DIR));
+        let pool = pool
+            .or_else(|| std::env::var_os("WC_POOL_DIR").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_POOL_DIR));
+        fs::create_dir_all(root.join("feeds"))
+            .with_context(|| format!("creating {}", root.join("feeds").display()))?;
+        fs::create_dir_all(root.join("specs"))
+            .with_context(|| format!("creating {}", root.join("specs").display()))?;
+        Ok(Self { root, pool })
+    }
+
+    pub fn queue_path(&self) -> PathBuf {
+        self.root.join("queue.toml")
+    }
+
+    pub fn decisions_path(&self) -> PathBuf {
+        self.root.join("decisions.toml")
+    }
+
+    pub fn runtime_path(&self) -> PathBuf {
+        self.root.join("runtime.json")
+    }
+
+    pub fn spec_path(&self, id: &str) -> PathBuf {
+        self.root.join("specs").join(format!("{id}.md"))
+    }
+
+    pub fn feed_path(&self, id: &str) -> PathBuf {
+        self.root.join("feeds").join(format!("{id}.jsonl"))
+    }
+
+    pub fn load_queue(&self) -> Result<QueueFile> {
+        let path = self.queue_path();
+        if !path.exists() {
+            return Ok(QueueFile {
+                policy: Policy::default(),
+                tasks: Vec::new(),
+            });
+        }
+        let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    pub fn save_queue(&self, queue: &QueueFile) -> Result<()> {
+        let text = toml::to_string_pretty(queue).context("serializing queue.toml")?;
+        atomic_write(&self.queue_path(), text.as_bytes())
+    }
+
+    pub fn load_decisions(&self) -> Result<DecisionsFile> {
+        let path = self.decisions_path();
+        if !path.exists() {
+            return Ok(DecisionsFile::default());
+        }
+        let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    pub fn save_decisions(&self, decisions: &DecisionsFile) -> Result<()> {
+        let text = toml::to_string_pretty(decisions).context("serializing decisions.toml")?;
+        atomic_write(&self.decisions_path(), text.as_bytes())
+    }
+
+    pub fn load_runtime(&self) -> Result<RuntimeState> {
+        let path = self.runtime_path();
+        if !path.exists() {
+            return Ok(RuntimeState::default());
+        }
+        let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    pub fn save_runtime(&self, runtime: &mut RuntimeState) -> Result<()> {
+        runtime.updated_at = now_unix();
+        let text = serde_json::to_string_pretty(runtime).context("serializing runtime.json")?;
+        atomic_write(&self.runtime_path(), text.as_bytes())
+    }
+
+    pub fn append_feed(&self, id: &str, kind: &str, msg: impl Into<String>) -> Result<()> {
+        let msg = msg.into();
+        let ev = FeedEvent {
+            ts: now_unix(),
+            kind: kind.to_string(),
+            msg,
+        };
+        let mut line = serde_json::to_string(&ev)?;
+        line.push('\n');
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.feed_path(id))?;
+        f.write_all(line.as_bytes())?;
+        Ok(())
+    }
+
+    pub fn read_feed(&self, id: &str, tail: usize) -> Vec<FeedEvent> {
+        let Ok(text) = fs::read_to_string(self.feed_path(id)) else {
+            return Vec::new();
+        };
+        let events: Vec<FeedEvent> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<FeedEvent>(l).ok())
+            .collect();
+        if tail == 0 || events.len() <= tail {
+            events
+        } else {
+            events[events.len() - tail..].to_vec()
+        }
+    }
+
+    pub fn matching_decisions(&self, task: &Task) -> Result<Vec<Decision>> {
+        let all = self.load_decisions()?;
+        let mut wanted: BTreeSet<String> = task.tags.iter().map(|s| s.to_lowercase()).collect();
+        wanted.insert("orchestration".to_string());
+        if task.id.starts_with("msg-") {
+            wanted.insert("message-model".to_string());
+            wanted.insert("channel".to_string());
+            wanted.insert("install".to_string());
+            wanted.insert("stream".to_string());
+        }
+        Ok(all
+            .decision
+            .into_iter()
+            .filter(|d| d.tags.iter().any(|t| wanted.contains(&t.to_lowercase())))
+            .collect())
+    }
+
+    pub fn append_decision(&self, quote: &str, rule: &str, tags: Vec<String>) -> Result<Decision> {
+        let mut file = self.load_decisions()?;
+        let next_num = file
+            .decision
+            .iter()
+            .filter_map(|d| d.id.strip_prefix('D')?.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let d = Decision {
+            id: format!("D{next_num:03}"),
+            date: today_utc(),
+            tags: if tags.is_empty() {
+                vec!["orchestration".to_string()]
+            } else {
+                tags
+            },
+            quote: quote.to_string(),
+            rule: rule.to_string(),
+        };
+        file.decision.push(d.clone());
+        self.save_decisions(&file)?;
+        Ok(d)
+    }
+
+    pub fn update_task(&self, id: &str, f: impl FnOnce(&mut Task)) -> Result<Task> {
+        let mut q = self.load_queue()?;
+        let task = q
+            .tasks
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| anyhow!("unknown task id: {id}"))?;
+        f(task);
+        let updated = task.clone();
+        self.save_queue(&q)?;
+        Ok(updated)
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        let mut rt = self.load_runtime()?;
+        rt.paused = paused;
+        self.save_runtime(&mut rt)
+    }
+
+    pub fn snapshot(&self, repo_root: Option<&Path>, feed_tail: usize) -> Result<StatusSnapshot> {
+        let queue = self.load_queue()?;
+        let runtime = self.load_runtime()?;
+        let decisions = self.load_decisions()?.decision;
+        let now = now_unix();
+
+        let p0_lock_active = p0_lock_active(&queue);
+        let runnable_ids: BTreeSet<String> = runnable_tasks(&queue, &runtime)
+            .into_iter()
+            .map(|t| t.id.clone())
+            .collect();
+        let next_runnable = next_runnable(&queue, &runtime).map(|t| t.id.clone());
+
+        let slots: Vec<SlotSnapshot> = runtime
+            .slots
+            .values()
+            .map(|s| {
+                let alive = s.pid.is_some_and(pid_alive);
+                let elapsed_secs = if s.started_at > 0 && now >= s.started_at {
+                    now - s.started_at
+                } else {
+                    0
+                };
+                SlotSnapshot {
+                    slot: s.slot.clone(),
+                    task_id: s.task_id.clone(),
+                    branch: s.branch.clone(),
+                    phase: s.phase.clone(),
+                    worker: s.worker.clone(),
+                    pid: s.pid,
+                    alive,
+                    elapsed_secs,
+                    turns: s.turns,
+                    tokens: s.tokens,
+                    ci_round: s.ci_round,
+                    last_line: s.last_line.clone(),
+                }
+            })
+            .collect();
+
+        let tasks: Vec<TaskSnapshot> = queue
+            .tasks
+            .iter()
+            .map(|t| {
+                let column = kanban_column(&t.status).to_string();
+                let runnable = runnable_ids.contains(&t.id);
+                let has_spec = self.spec_path(&t.id).exists();
+                let feed = self.read_feed(&t.id, feed_tail);
+                TaskSnapshot {
+                    task: t.clone(),
+                    column,
+                    runnable,
+                    has_spec,
+                    feed,
+                }
+            })
+            .collect();
+
+        let head_commit = repo_root.and_then(git_head_short);
+        let free_gb = free_disk_gb(&self.pool).or_else(|| free_disk_gb(&self.root));
+
+        Ok(StatusSnapshot {
+            orch_dir: self.root.display().to_string(),
+            pool_dir: self.pool.display().to_string(),
+            base_branch: queue.policy.base_branch.clone(),
+            head_commit,
+            free_gb,
+            paused: runtime.paused,
+            p0_lock_active,
+            next_runnable,
+            policy: queue.policy,
+            totals: runtime.totals,
+            slots,
+            tasks,
+            decisions,
+        })
+    }
+
+    pub fn fingerprint(&self) -> u64 {
+        let mut h = blake3::Hasher::new();
+        for path in [self.queue_path(), self.decisions_path(), self.runtime_path()] {
+            if let Ok(meta) = fs::metadata(&path) {
+                h.update(&meta.len().to_le_bytes());
+                if let Ok(m) = meta.modified()
+                    && let Ok(d) = m.duration_since(UNIX_EPOCH)
+                {
+                    h.update(&d.as_nanos().to_le_bytes());
+                }
+            }
+        }
+        if let Ok(entries) = fs::read_dir(self.root.join("feeds")) {
+            let mut names: Vec<_> = entries.flatten().collect();
+            names.sort_by_key(|e| e.file_name());
+            for entry in names {
+                if let Ok(meta) = entry.metadata() {
+                    h.update(entry.file_name().as_encoded_bytes());
+                    h.update(&meta.len().to_le_bytes());
+                }
+            }
+        }
+        let bytes = h.finalize();
+        u64::from_le_bytes(bytes.as_bytes()[..8].try_into().unwrap())
+    }
+}
+
+pub fn kanban_column(status: &str) -> &'static str {
+    match status {
+        "blocked_on_decision" | "spec_needed" | "failed" => "blocked",
+        "in_progress" | "verifying" | "reviewing" | "ready" => "in_flight",
+        "done" | "merged" => "merged",
+        _ => "queued",
+    }
+}
+
+pub fn p0_lock_active(queue: &QueueFile) -> bool {
+    queue.policy.p0_starvation_lock
+        && queue
+            .tasks
+            .iter()
+            .any(|t| t.is_p0() && !matches!(t.status.as_str(), "done" | "merged"))
+}
+
+pub fn runnable_tasks<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Vec<&'a Task> {
+    if runtime.paused {
+        return Vec::new();
+    }
+    let done: BTreeSet<&str> = queue
+        .tasks
+        .iter()
+        .filter(|t| matches!(t.status.as_str(), "done" | "merged"))
+        .map(|t| t.id.as_str())
+        .collect();
+    let active: BTreeSet<&str> = runtime
+        .slots
+        .values()
+        .filter(|s| s.pid.is_some_and(pid_alive))
+        .filter_map(|s| s.task_id.as_deref())
+        .collect();
+    let lock = p0_lock_active(queue);
+
+    let mut out: Vec<(usize, &Task)> = queue
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.status == "queued")
+        .filter(|(_, t)| !active.contains(t.id.as_str()))
+        .filter(|(_, t)| !lock || t.is_p0())
+        .filter(|(_, t)| t.depends_on.iter().all(|dep| done.contains(dep.as_str())))
+        .collect();
+    out.sort_by_key(|(idx, t)| (t.priority_rank(), *idx));
+    out.into_iter().map(|(_, t)| t).collect()
+}
+
+pub fn next_runnable<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Option<&'a Task> {
+    let active_count = runtime
+        .slots
+        .values()
+        .filter(|s| s.task_id.is_some() && s.pid.is_some_and(pid_alive))
+        .count();
+    if active_count >= queue.policy.max_wip {
+        return None;
+    }
+    runnable_tasks(queue, runtime).into_iter().next()
+}
+
+pub fn check_disk_headroom(path: &Path) -> Result<f64> {
+    let Some(free) = free_disk_gb(path) else {
+        return Ok(999.0);
+    };
+    if free < MIN_FREE_GB {
+        bail!(
+            "disk free space at {} is {:.2} GB (< {:.0} GB safety floor); free space before launching workers",
+            path.display(),
+            free,
+            MIN_FREE_GB
+        );
+    }
+    Ok(free)
+}
+
+pub fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub fn today_utc() -> String {
+    let days = now_unix() / 86_400;
+    // Civil date from Unix days (Howard Hinnant algorithm)
+    let z = days as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = y + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("renaming {} -> {}", tmp.display(), path.display()))
+}
+
+fn git_head_short(repo: &Path) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .current_dir(repo)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[cfg(windows)]
+pub fn free_disk_gb(path: &Path) -> Option<f64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let probe = if path.exists() {
+        path.to_path_buf()
+    } else {
+        path.ancestors().find(|p| p.exists())?.to_path_buf()
+    };
+    let wide: Vec<u16> = probe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut avail: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, std::ptr::null_mut(), std::ptr::null_mut())
+    };
+    if ok == 0 {
+        return None;
+    }
+    Some(avail as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+#[cfg(not(windows))]
+pub fn free_disk_gb(_path: &Path) -> Option<f64> {
+    None
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+    fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+    fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
+    fn CloseHandle(handle: *mut c_void) -> i32;
+}
+
+#[cfg(windows)]
+pub fn pid_alive(pid: u32) -> bool {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let mut code: u32 = 0;
+        let ok = GetExitCodeProcess(h, &mut code);
+        CloseHandle(h);
+        ok != 0 && code == STILL_ACTIVE
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pid_alive(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(windows)]
+pub fn kill_pid(pid: u32) -> bool {
+    const PROCESS_TERMINATE: u32 = 0x0001;
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let ok = TerminateProcess(h, 1);
+        CloseHandle(h);
+        ok != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn kill_pid(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Policy, QueueFile, RuntimeState, Task, next_runnable, p0_lock_active, runnable_tasks};
+
+    fn mk(id: &str, priority: &str, status: &str, deps: &[&str]) -> Task {
+        Task {
+            id: id.into(),
+            priority: priority.into(),
+            status: status.into(),
+            title: id.into(),
+            design_ref: None,
+            depends_on: deps.iter().map(|s| s.to_string()).collect(),
+            worker: None,
+            reviewer: None,
+            deletes: None,
+            proof: None,
+            branch: None,
+            commit: None,
+            tags: Vec::new(),
+            notes: None,
+            decision_prompt: None,
+            decision_answer: None,
+        }
+    }
+
+    #[test]
+    fn p0_starvation_lock_blocks_p1_and_p2_until_all_p0_done() {
+        let mut q = QueueFile {
+            policy: Policy::default(),
+            tasks: vec![
+                mk("p0-a", "P0", "queued", &[]),
+                mk("p0-b", "P0", "queued", &["p0-a"]),
+                mk("p1-a", "P1", "queued", &[]),
+                mk("p2-a", "P2", "queued", &[]),
+            ],
+        };
+        let rt = RuntimeState::default();
+        assert!(p0_lock_active(&q));
+        let ids: Vec<&str> = runnable_tasks(&q, &rt).iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["p0-a"]);
+
+        // Even while p0-a is in_progress (no runnable P0 right now), P1/P2 must stay locked.
+        q.tasks[0].status = "in_progress".into();
+        let ids: Vec<&str> = runnable_tasks(&q, &rt).iter().map(|t| t.id.as_str()).collect();
+        assert!(ids.is_empty(), "P1/P2 must not run while a P0 is incomplete");
+
+        // Once all P0 tasks are done, P1 runs before P2.
+        q.tasks[0].status = "done".into();
+        q.tasks[1].status = "done".into();
+        assert!(!p0_lock_active(&q));
+        let ids: Vec<&str> = runnable_tasks(&q, &rt).iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["p1-a", "p2-a"]);
+    }
+
+    #[test]
+    fn paused_runtime_returns_no_runnable_tasks() {
+        let q = QueueFile {
+            policy: Policy::default(),
+            tasks: vec![mk("p0-a", "P0", "queued", &[])],
+        };
+        let mut rt = RuntimeState::default();
+        rt.paused = true;
+        assert!(runnable_tasks(&q, &rt).is_empty());
+        assert!(next_runnable(&q, &rt).is_none());
+    }
+}

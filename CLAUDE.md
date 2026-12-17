@@ -27,6 +27,7 @@ This file is the lean root briefing for developers (in-game agents never load it
 - **Full check:** `wc-dev verify all --strict`
 - **Rust builds/tests:** `wc-dev cargo test --workspace` · Player companion build: `wc-dev companion` (`target/companion/wow-companion.exe`)
 - **Fault planting:** `wc-dev plant <patch>... -- <test command>`
+- **Orchestration:** `wc-dev orch status | pool init | run | merge-queue | serve | install` (state in `S:\wc-orch\`)
 - **Python tools:** `python -I tools/guard.py tools/<script>.py`
 
 ## Where the rest lives (read on demand)

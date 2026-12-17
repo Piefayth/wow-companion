@@ -19,6 +19,7 @@ mod job;
 mod lexer;
 mod lua;
 mod memo;
+mod orch;
 mod plant;
 mod python;
 mod queue;
@@ -188,6 +189,8 @@ enum Command {
     AddonScan(scan::Scan),
     /// Build the measured Lupa VM's library (examples/work_clock.rs) and print its path.
     WorkClock,
+    /// Deterministic orchestration control plane (status, worktree pool, worker runner, merge-queue, Kanban live-feed board, bundle install).
+    Orch(orch::Orch),
 }
 
 impl Command {
@@ -323,7 +326,10 @@ fn run() -> Result<bool> {
     let cmd = Command::parse();
     job::join()?;
     // a verdict is the rules this binary was built with: never from sources it no longer matches
-    if !matches!(cmd, Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::WorkClock) {
+    if !matches!(
+        cmd,
+        Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::WorkClock | Command::Orch(_)
+    ) {
         fresh::check()?;
     }
     let stats = match cmd {
@@ -347,6 +353,7 @@ fn run() -> Result<bool> {
             return Ok(true);
         }
         Command::Coverage { action } => return coverage::execute(action),
+        Command::Orch(o) => return orch::execute(o),
         other => return check(other),
     };
     std::process::exit(stats.exit_code.unwrap_or(124))

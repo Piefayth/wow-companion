@@ -1,0 +1,222 @@
+//! Speculative batch merge queue onto the always-green base branch.
+//! Merges up to 4 `ready` branches in `S:\wc-pool\merge`, runs `wc-dev verify all` once,
+//! fast-forwards the main checkout & pushes on green, and bisects (`O(log K)`) on red.
+use crate::orch::{
+    pool,
+    state::{Store, Task, p0_lock_active},
+    worker::tail_lines,
+};
+use anyhow::{Context, Result, bail};
+use std::{path::Path, process::Command};
+
+const MAX_BATCH: usize = 4;
+
+#[derive(Debug, Default)]
+pub struct MergeReport {
+    pub merged: Vec<String>,
+    pub blocked: Vec<String>,
+}
+
+pub fn run(store: &Store, repo_root: &Path, wc_dev_exe: &Path, push: bool) -> Result<MergeReport> {
+    let queue = store.load_queue()?;
+    let base_branch = queue.policy.base_branch.clone();
+    let lock = p0_lock_active(&queue);
+
+    let mut ready: Vec<Task> = queue
+        .tasks
+        .into_iter()
+        .filter(|t| t.status == "ready")
+        .filter(|t| !lock || t.is_p0())
+        .collect();
+    ready.sort_by_key(|t| t.priority_rank());
+    ready.truncate(MAX_BATCH);
+
+    let mut report = MergeReport::default();
+    if ready.is_empty() {
+        return Ok(report);
+    }
+
+    // Refuse to fast-forward a dirty main checkout.
+    let main_dirty = pool::git(repo_root, &["status", "--porcelain"])?;
+    if !main_dirty.is_empty() {
+        bail!("main checkout has uncommitted changes; commit or stash before running merge-queue");
+    }
+
+    land_batch(store, repo_root, wc_dev_exe, &base_branch, &ready, push, &mut report)?;
+    Ok(report)
+}
+
+fn land_batch(
+    store: &Store,
+    repo_root: &Path,
+    wc_dev_exe: &Path,
+    base_branch: &str,
+    batch: &[Task],
+    push: bool,
+    report: &mut MergeReport,
+) -> Result<()> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<&str> = batch.iter().map(|t| t.id.as_str()).collect();
+    for t in batch {
+        let _ = store.append_feed(
+            &t.id,
+            "phase",
+            format!("Merge-queue testing batch [{}] onto {base_branch}", ids.join(", ")),
+        );
+    }
+
+    let merge_dir = pool::prepare_slot(repo_root, &store.pool, "merge", base_branch, "--detach", false)?;
+
+    // Attempt clean merges for every task in the batch.
+    let mut merged_into_worktree = Vec::new();
+    for t in batch {
+        let br = t.branch_name();
+        let msg = format!("Merge {br} ({}): {}", t.id, t.title);
+        match pool::git(&merge_dir, &["merge", "--no-ff", "-m", &msg, &br]) {
+            Ok(_) => merged_into_worktree.push(t.clone()),
+            Err(err) => {
+                let _ = pool::git_ok(&merge_dir, &["merge", "--abort"]);
+                if batch.len() == 1 {
+                    block_culprit(store, &t.id, &format!("Merge conflict on {br} -> {base_branch}:\n{err}"))?;
+                    report.blocked.push(t.id.clone());
+                    let _ = pool::release_slot(&store.pool, "merge", base_branch);
+                    return Ok(());
+                }
+                // Conflict inside a multi-task batch: bisect cleanly.
+                let mid = batch.len() / 2;
+                let _ = pool::release_slot(&store.pool, "merge", base_branch);
+                land_batch(store, repo_root, wc_dev_exe, base_branch, &batch[..mid], push, report)?;
+                land_batch(store, repo_root, wc_dev_exe, base_branch, &batch[mid..], push, report)?;
+                return Ok(());
+            }
+        }
+    }
+
+    // Check if crates/wc-dev changed in this batch.
+    let touched = pool::git(&merge_dir, &["diff", "--name-only", &format!("{base_branch}..HEAD")])
+        .unwrap_or_default();
+    let wc_dev_changed = touched.lines().any(|l| l.starts_with("crates/wc-dev/"));
+    let verify_exe = if wc_dev_changed {
+        for t in batch {
+            let _ = store.append_feed(&t.id, "check", "Rebuilding wc-dev inside merge slot...");
+        }
+        rebuild_wc_dev(&merge_dir)?;
+        merge_dir.join("crates").join("wc-dev").join("target").join("release").join("wc-dev.exe")
+    } else {
+        wc_dev_exe.to_path_buf()
+    };
+
+    // Run full verification once on the speculative merge commit.
+    let verify_out = Command::new(&verify_exe)
+        .args(["verify", "all"])
+        .current_dir(&merge_dir)
+        .output()
+        .with_context(|| format!("running {} verify all", verify_exe.display()))?;
+
+    if verify_out.status.success() {
+        let sha = pool::git(&merge_dir, &["rev-parse", "HEAD"])?;
+        let short = pool::git(&merge_dir, &["rev-parse", "--short", "HEAD"])?;
+
+        // Fast-forward main checkout's base_branch to the verified merge commit.
+        pool::git(repo_root, &["checkout", base_branch])?;
+        pool::git(repo_root, &["merge", "--ff-only", &sha])?;
+
+        if wc_dev_changed {
+            rebuild_wc_dev(repo_root)?;
+        }
+        if push {
+            pool::git(repo_root, &["push", "origin", base_branch])?;
+        }
+
+        let mut rt = store.load_runtime()?;
+        for t in &merged_into_worktree {
+            store.update_task(&t.id, |task| {
+                task.status = "done".into();
+                task.commit = Some(short.clone());
+            })?;
+            rt.totals.tasks_merged += 1;
+            let _ = store.append_feed(
+                &t.id,
+                "done",
+                format!(
+                    "MERGED onto {base_branch} @ {short}{}",
+                    if push { " (pushed)" } else { "" }
+                ),
+            );
+            report.merged.push(t.id.clone());
+        }
+        store.save_runtime(&mut rt)?;
+
+        let _ = pool::release_slot(&store.pool, "merge", base_branch);
+        for t in &merged_into_worktree {
+            let br = t.branch_name();
+            if br != base_branch {
+                let _ = pool::git_ok(repo_root, &["branch", "-d", &br]);
+            }
+        }
+        return Ok(());
+    }
+
+    // Verification failed.
+    let mut err_text = String::from_utf8_lossy(&verify_out.stdout).into_owned();
+    if !verify_out.stderr.is_empty() {
+        err_text.push('\n');
+        err_text.push_str(&String::from_utf8_lossy(&verify_out.stderr));
+    }
+    let _ = pool::release_slot(&store.pool, "merge", base_branch);
+
+    if batch.len() == 1 {
+        let t = &batch[0];
+        block_culprit(
+            store,
+            &t.id,
+            &format!("Merge-queue `wc-dev verify all` failed:\n{}", tail_lines(&err_text, 35)),
+        )?;
+        report.blocked.push(t.id.clone());
+        return Ok(());
+    }
+
+    // Bisect O(log K)
+    let mid = batch.len() / 2;
+    for t in batch {
+        let _ = store.append_feed(
+            &t.id,
+            "warn",
+            format!("Batch [{}] failed verify all; bisecting into halves", ids.join(", ")),
+        );
+    }
+    land_batch(store, repo_root, wc_dev_exe, base_branch, &batch[..mid], push, report)?;
+    land_batch(store, repo_root, wc_dev_exe, base_branch, &batch[mid..], push, report)?;
+    Ok(())
+}
+
+fn block_culprit(store: &Store, task_id: &str, reason: &str) -> Result<()> {
+    store.update_task(task_id, |t| {
+        t.status = "blocked_on_decision".into();
+        t.decision_prompt = Some(reason.to_string());
+    })?;
+    let mut rt = store.load_runtime()?;
+    rt.totals.tasks_blocked += 1;
+    store.save_runtime(&mut rt)?;
+    store.append_feed(task_id, "error", format!("Merge-queue BLOCKED: {task_id}"))?;
+    Ok(())
+}
+
+fn rebuild_wc_dev(dir: &Path) -> Result<()> {
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "crates/wc-dev/bootstrap.ps1"])
+        .current_dir(dir)
+        .output()
+        .context("running crates/wc-dev/bootstrap.ps1")?;
+    if !out.status.success() {
+        bail!(
+            "bootstrap.ps1 failed in {}:\n{}{}",
+            dir.display(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    Ok(())
+}

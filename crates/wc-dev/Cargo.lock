@@ -1096,6 +1096,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
+ "toml",
  "which",
  "windows-sys",
  "wow-companion-settings",

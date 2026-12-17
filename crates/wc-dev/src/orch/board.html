@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WC Orch — Live Kanban</title>
+<style>
+  :root {
+    --bg: #0f1217; --surface: #171c24; --card: #1d2430; --border: #2a3342;
+    --text: #e6ecf5; --muted: #8b98ad; --green: #3ddc97; --amber: #f5b942;
+    --red: #f26464; --blue: #5aa9ff; --purple: #b388ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header {
+    position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+  }
+  .brand { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); display: inline-block; }
+  .dot.paused { background: var(--amber); }
+  .dot.offline { background: var(--red); }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+  .pill { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 11px; font-weight: 600; }
+  .pill.p0 { border-color: var(--red); color: #ff9a9a; }
+  .pill.p1 { border-color: var(--amber); color: #ffd782; }
+  .pill.p2 { border-color: var(--blue); color: #9accff; }
+  .pill.lock { border-color: var(--purple); color: var(--purple); }
+  .controls { display: flex; gap: 6px; align-items: center; }
+  button {
+    cursor: pointer; border: 1px solid var(--border); background: var(--card); color: var(--text);
+    padding: 6px 10px; border-radius: 7px; font-size: 12px; font-weight: 600;
+  }
+  button:hover { border-color: var(--blue); }
+  button.primary { background: #1e3a5f; border-color: var(--blue); }
+  button.ok { background: #163b2d; border-color: var(--green); color: #b8f7dc; }
+  button.danger { background: #3f1d22; border-color: var(--red); color: #ffb3b3; }
+  button.small { padding: 4px 8px; font-size: 11px; }
+
+  .add-bar {
+    display: none; background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 10px 14px; gap: 8px; flex-wrap: wrap; align-items: center;
+  }
+  .add-bar.open { display: flex; }
+  input, select, textarea {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 13px;
+  }
+  .add-bar input[name=title] { flex: 1 1 240px; }
+
+  .board {
+    display: grid; gap: 12px; padding: 12px;
+    grid-template-columns: repeat(4, minmax(260px, 1fr));
+    align-items: start;
+  }
+  @media (max-width: 1100px) { .board { grid-template-columns: repeat(2, minmax(260px, 1fr)); } }
+  @media (max-width: 680px) { .board { grid-template-columns: 1fr; padding: 10px; } }
+
+  .col { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+  .col-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .col-head .cnt { background: var(--card); color: var(--text); padding: 1px 7px; border-radius: 999px; font-size: 11px; }
+  .col.blocked .col-head { color: #ff9a9a; }
+  .col.in_flight .col-head { color: #9accff; }
+  .col.merged .col-head { color: #8af0c4; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px; margin-bottom: 9px;
+  }
+  .card:last-child { margin-bottom: 0; }
+  .card.active { border-color: var(--blue); }
+  .card.blocked { border-color: var(--red); }
+  .card-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 5px; }
+  .card-id { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; color: var(--muted); }
+  .card-title { font-weight: 600; font-size: 13.5px; margin-bottom: 5px; }
+  .card-sub { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .prompt-box {
+    background: #2a181c; border: 1px solid #5c2a32; border-radius: 6px; padding: 7px 8px;
+    font-size: 12px; white-space: pre-wrap; margin: 6px 0; color: #ffd4d4;
+    max-height: 150px; overflow-y: auto;
+  }
+  .feed {
+    background: #10141b; border: 1px solid #222a36; border-radius: 6px; padding: 6px 8px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px;
+    max-height: 125px; overflow-y: auto; margin-top: 6px;
+  }
+  .feed-line { white-space: pre-wrap; word-break: break-word; padding: 1px 0; color: #c8d3e4; }
+  .feed-line.phase { color: var(--blue); font-weight: 600; }
+  .feed-line.check { color: var(--green); }
+  .feed-line.warn { color: var(--amber); }
+  .feed-line.error { color: var(--red); }
+  .feed-line.done { color: var(--green); font-weight: 700; }
+  .feed-ts { color: #5f6d82; margin-right: 5px; }
+  .card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+  .card-actions input { flex: 1 1 150px; padding: 4px 7px; font-size: 12px; }
+  .empty { color: var(--muted); font-size: 12px; padding: 8px 2px; font-style: italic; }
+
+  dialog {
+    background: var(--surface); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; max-width: 760px; width: 94vw; padding: 14px;
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, .65); }
+  dialog .feed { max-height: 65vh; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span id="connDot" class="dot"></span>
+    <span>WC Orch</span>
+    <span id="headBadge" class="pill">...</span>
+    <span id="diskBadge" class="pill">S: --</span>
+    <span id="lockBadge" class="pill lock" style="display:none">P0 LOCK</span>
+  </div>
+  <div class="meta">
+    <span id="totalsText">0 merged · 0 turns · 0k tok</span>
+    <div class="controls">
+      <button id="pauseBtn" onclick="togglePause()">Pause</button>
+      <button class="primary" onclick="toggleAdd()">+ Card / Decision</button>
+    </div>
+  </div>
+</header>
+
+<div id="addBar" class="add-bar">
+  <select id="addKind">
+    <option value="task">New Card</option>
+    <option value="decision">Record Decision</option>
+  </select>
+  <select id="addPriority">
+    <option value="P0">P0</option>
+    <option value="P1" selected>P1</option>
+    <option value="P2">P2</option>
+  </select>
+  <input id="addTitle" name="title" placeholder="Card title (or human decision rule)..." />
+  <input id="addNotes" placeholder="Optional notes / verbatim quote..." style="flex: 1 1 180px" />
+  <button class="ok" onclick="submitAdd()">Add</button>
+</div>
+
+<main class="board">
+  <section class="col blocked">
+    <div class="col-head"><span>Blocked / Decisions</span><span id="cnt-blocked" class="cnt">0</span></div>
+    <div id="col-blocked"></div>
+  </section>
+  <section class="col in_flight">
+    <div class="col-head"><span>In Flight</span><span id="cnt-in_flight" class="cnt">0</span></div>
+    <div id="col-in_flight"></div>
+  </section>
+  <section class="col queued">
+    <div class="col-head"><span>Queued</span><span id="cnt-queued" class="cnt">0</span></div>
+    <div id="col-queued"></div>
+  </section>
+  <section class="col merged">
+    <div class="col-head"><span>Merged</span><span id="cnt-merged" class="cnt">0</span></div>
+    <div id="col-merged"></div>
+  </section>
+</main>
+
+<dialog id="logModal">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+    <strong id="logTitle">Feed</strong>
+    <button class="small" onclick="document.getElementById('logModal').close()">Close</button>
+  </div>
+  <div id="logBody" class="feed"></div>
+</dialog>
+
+<script>
+let STATE = null;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtTs(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return d.toTimeString().slice(0, 8);
+}
+function fmtDur(secs) {
+  if (!secs) return '0s';
+  const m = Math.floor(secs / 60), s = secs % 60;
+  return m ? `${m}m${String(s).padStart(2,'0')}s` : `${s}s`;
+}
+function priClass(p) {
+  if (p === 'P0' || p === 'P0-PRE') return 'p0';
+  if (p === 'P1') return 'p1';
+  return 'p2';
+}
+
+function render(st) {
+  STATE = st;
+  const dot = document.getElementById('connDot');
+  dot.className = 'dot' + (st.paused ? ' paused' : '');
+  document.getElementById('headBadge').textContent = `${st.base_branch} @ ${st.head_commit || '?'}`;
+  document.getElementById('diskBadge').textContent = st.free_gb != null ? `S: ${st.free_gb.toFixed(1)} GB` : 'S: --';
+  document.getElementById('lockBadge').style.display = st.p0_lock_active ? '' : 'none';
+  document.getElementById('pauseBtn').textContent = st.paused ? 'Resume' : 'Pause';
+  const tokK = Math.round((st.totals.total_tokens || 0) / 1000);
+  document.getElementById('totalsText').textContent =
+    `${st.totals.tasks_merged} merged · ${st.totals.total_turns} turns · ${tokK}k tok`;
+
+  const slotByTask = {};
+  for (const s of (st.slots || [])) {
+    if (s.task_id) slotByTask[s.task_id] = s;
+  }
+
+  const cols = { blocked: [], in_flight: [], queued: [], merged: [] };
+  for (const item of (st.tasks || [])) {
+    (cols[item.column] || cols.queued).push(item);
+  }
+  cols.merged.reverse();
+
+  for (const key of ['blocked', 'in_flight', 'queued', 'merged']) {
+    document.getElementById('cnt-' + key).textContent = cols[key].length;
+    const host = document.getElementById('col-' + key);
+    if (!cols[key].length) {
+      host.innerHTML = '<div class="empty">None</div>';
+      continue;
+    }
+    host.innerHTML = cols[key].map(item => renderCard(item, slotByTask[item.task.id])).join('');
+  }
+}
+
+function renderCard(item, slot) {
+  const t = item.task;
+  const isBlocked = item.column === 'blocked';
+  const isActive = item.column === 'in_flight';
+  const cls = 'card' + (isBlocked ? ' blocked' : isActive ? ' active' : '');
+
+  let sub = [];
+  if (t.worker) sub.push(`worker: ${esc(t.worker)}`);
+  if (t.branch) sub.push(`branch: ${esc(t.branch)}`);
+  if (t.commit) sub.push(`@${esc(t.commit)}`);
+  if (slot) {
+    sub.push(`${esc(slot.slot)} · ${esc(slot.phase)} · ${fmtDur(slot.elapsed_secs)} · ${slot.turns}t`);
+  } else if (t.status === 'parked') {
+    sub.push('parked');
+  } else if (item.runnable) {
+    sub.push('runnable next');
+  } else if (t.depends_on && t.depends_on.length && item.column === 'queued') {
+    sub.push('waits: ' + esc(t.depends_on.join(', ')));
+  }
+
+  let promptHtml = '';
+  if (isBlocked && t.decision_prompt) {
+    promptHtml = `<div class="prompt-box">${esc(t.decision_prompt)}</div>`;
+  }
+
+  let feedHtml = '';
+  const feed = item.feed || [];
+  if (feed.length) {
+    const lines = feed.slice(-6).map(ev =>
+      `<div class="feed-line ${esc(ev.kind)}"><span class="feed-ts">${fmtTs(ev.ts)}</span>${esc(ev.msg)}</div>`
+    ).join('');
+    feedHtml = `<div class="feed">${lines}</div>`;
+  } else if (slot && slot.last_line) {
+    feedHtml = `<div class="feed"><div class="feed-line">${esc(slot.last_line)}</div></div>`;
+  }
+
+  let actions = [];
+  if (isBlocked) {
+    const inputId = 'ans-' + t.id;
+    actions.push(`<input id="${esc(inputId)}" placeholder="Decision / instruction (optional)..." />`);
+    actions.push(`<button class="ok small" onclick="approveTask('${esc(t.id)}')">Approve &amp; Queue</button>`);
+    actions.push(`<button class="small" onclick="postAction('/api/park/${esc(t.id)}')">Park</button>`);
+  } else if (isActive) {
+    actions.push(`<button class="danger small" onclick="postAction('/api/stop/${esc(t.id)}')">Stop</button>`);
+  } else if (item.column === 'queued') {
+    if (t.status === 'parked') {
+      actions.push(`<button class="primary small" onclick="postAction('/api/requeue/${esc(t.id)}')">Unpark</button>`);
+    } else {
+      actions.push(`<button class="small" onclick="postAction('/api/park/${esc(t.id)}')">Park</button>`);
+    }
+  }
+  if (feed.length) {
+    actions.push(`<button class="small" onclick="openFeed('${esc(t.id)}')">Log</button>`);
+  }
+
+  return `<article class="${cls}">
+    <div class="card-top">
+      <span class="pill ${priClass(t.priority)}">${esc(t.priority)}</span>
+      <span class="pill">${esc(t.status)}</span>
+      <span class="card-id">${esc(t.id)}</span>
+    </div>
+    <div class="card-title">${esc(t.title)}</div>
+    <div class="card-sub">${sub.join(' · ')}</div>
+    ${promptHtml}
+    ${feedHtml}
+    ${actions.length ? `<div class="card-actions">${actions.join('')}</div>` : ''}
+  </article>`;
+}
+
+async function postAction(url, body) {
+  await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : '{}'
+  });
+  await refresh();
+}
+async function togglePause() {
+  if (!STATE) return;
+  await postAction(STATE.paused ? '/api/resume' : '/api/pause');
+}
+async function approveTask(id) {
+  const el = document.getElementById('ans-' + id);
+  const answer = el ? el.value.trim() : '';
+  await postAction('/api/approve/' + encodeURIComponent(id), { answer });
+}
+function toggleAdd() {
+  document.getElementById('addBar').classList.toggle('open');
+}
+async function submitAdd() {
+  const kind = document.getElementById('addKind').value;
+  const priority = document.getElementById('addPriority').value;
+  const title = document.getElementById('addTitle').value.trim();
+  const notes = document.getElementById('addNotes').value.trim();
+  if (!title) return;
+  if (kind === 'decision') {
+    await postAction('/api/decision', { rule: title, quote: notes || title, tags: ['orchestration'] });
+  } else {
+    await postAction('/api/enqueue', { title, priority, notes });
+  }
+  document.getElementById('addTitle').value = '';
+  document.getElementById('addNotes').value = '';
+  document.getElementById('addBar').classList.remove('open');
+}
+async function openFeed(id) {
+  const res = await fetch('/api/feed/' + encodeURIComponent(id));
+  const events = await res.json();
+  document.getElementById('logTitle').textContent = `Live Feed — ${id}`;
+  document.getElementById('logBody').innerHTML = events.map(ev =>
+    `<div class="feed-line ${esc(ev.kind)}"><span class="feed-ts">${fmtTs(ev.ts)}</span>${esc(ev.msg)}</div>`
+  ).join('') || '<div class="empty">No events yet</div>';
+  document.getElementById('logModal').showModal();
+}
+async function refresh() {
+  const res = await fetch('/api/state');
+  if (res.ok) render(await res.json());
+}
+
+function connectSSE() {
+  const es = new EventSource('/api/events');
+  es.onmessage = ev => {
+    try { render(JSON.parse(ev.data)); } catch {}
+  };
+  es.onerror = () => {
+    document.getElementById('connDot').className = 'dot offline';
+    es.close();
+    setTimeout(connectSSE, 2000);
+  };
+}
+refresh();
+connectSSE();
+</script>
+</body>
+</html>
