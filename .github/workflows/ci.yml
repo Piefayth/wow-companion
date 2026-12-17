@@ -23,8 +23,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      - name: Fetch the orchestrator's screen reviews
-        run: git fetch --no-tags --prune origin '+refs/heads/reviews/*:refs/remotes/origin/reviews/*'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
