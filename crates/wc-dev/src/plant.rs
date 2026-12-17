@@ -1,41 +1,51 @@
-//! `wc-dev plant <patch> -- <test>`: prove a test catches a fault. The patch is applied to an
-//! overlay of this checkout, the test runs there, and the checkout's source (every file Git
+//! `wc-dev plant <patch>... -- <test>`: prove a test catches faults. The test first runs on an
+//! overlay of this checkout without any fault (a test that already fails proves nothing), then
+//! once with each patch applied, in the same overlay. The checkout's source (every file Git
 //! tracks or would track) is hashed before and after: the checkout is never written.
 //!
+//! A patch is `git diff` output. Lines before its first `diff --git` are notes, which `git
+//! apply` skips; each note line `Expect: <text>` is text the failing test must print, so a
+//! patch counts as caught only when the test fails for the reason it names.
+//!
 //! `target/plant/source` holds copies of the checkout's source and of its current Cargo
-//! artifacts that the patch leaves untouched. The overlay for a patch, `target/plant/<patch
-//! hash>`, hard-links those copies, holds the patched files as its own, and has its own Git
-//! directory (`<patch hash>.git`: the checkout's HEAD and index, the repository's objects).
-//! Nothing under `target/plant` links into the checkout, so no write of a test can reach it,
-//! and no folder link exists there for a recursive delete to follow. Each run rebuilds the
-//! overlay's source and keeps what Git ignores in it (its builds, caches and bytecode), so a
-//! second plant of the same patch reuses its Rust build. Patched files keep the original's
-//! modification time, which is what lets Cargo and Python's bytecode see them unchanged
-//! between plants of one patch.
+//! artifacts that no patch touches. The overlay for a set of patches, `target/plant/<hash of
+//! the patches>`, hard-links those copies, holds every patched path as its own copy, and has
+//! its own Git directory (`<hash>.git`: the checkout's HEAD and index, the repository's
+//! objects). Nothing under `target/plant` links into the checkout, so no write of a test can
+//! reach it, and no folder link exists there for a recursive delete to follow. Each run
+//! rebuilds the overlay's source and keeps what Git ignores in it (its builds, caches and
+//! bytecode), so the next plant of the same patches reuses its Rust build.
+//!
+//! Every write of a patched path (the clean copy, a patch, its undoing) stamps the files with a
+//! time past the previous write's by a second or more: Cargo rebuilds what changed since its
+//! last build, and Python's bytecode, which records a source's time in whole seconds, is never
+//! taken for a different text.
 //!
 //! An artifact is reused when its dep-info (the `.d` file Cargo writes beside it) names no
-//! patched file, no listed input is newer than it, and the patch changes no Cargo
-//! configuration (which dep-info never lists). A reused artifact's folder's DLLs come with it,
-//! as the loader finds them there. The Python harnesses take reused artifacts through the
-//! variables in `suites::PREBUILT` instead of running Cargo; everything else the test builds,
-//! it builds in the overlay.
+//! patched file, no listed input is newer than it, and no patch changes Cargo configuration
+//! (which dep-info never lists). A reused artifact's folder's DLLs come with it, as the loader
+//! finds them there. The Python harnesses take reused artifacts through the variables in
+//! `suites::PREBUILT` instead of running Cargo; everything else the test builds, it builds in
+//! the overlay.
 use crate::{contain, source, suites};
 use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Read, Write},
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Command,
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(clap::Args)]
 pub struct Plant {
-    /// A patch `git apply` takes at the checkout root (`git diff` output).
-    patch: PathBuf,
+    /// Patches `git apply` takes at the checkout root, each planted alone; a folder means its `.patch` files.
+    #[arg(required = true)]
+    patches: Vec<PathBuf>,
+    /// Each run's limit.
     #[arg(
         long,
         default_value_t = contain::DEFAULT_TIMEOUT,
@@ -44,12 +54,15 @@ pub struct Plant {
     )]
     timeout: u32,
     /// The test command, run at the overlay's root.
-    #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    #[arg(last = true, required = true)]
     test: Vec<String>,
 }
 
 /// Files Cargo reads as configuration, never listed in dep-info.
 const CARGO_CONFIG: [&str; 5] = ["Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", "config.toml"];
+
+/// A patch's note line naming text the test must print when it fails.
+const EXPECT: &str = "Expect: ";
 
 type Hashes = BTreeMap<String, blake3::Hash>;
 
@@ -62,12 +75,52 @@ struct Copy {
     modified: SystemTime,
 }
 
+struct Fault {
+    patch: PathBuf,
+    expect: Vec<String>,
+    paths: BTreeSet<String>,
+}
+
+/// Times for successive writes of patched paths, each a second or more past the last.
+struct Stamp(SystemTime);
+
+impl Stamp {
+    fn write(&mut self, files: impl IntoIterator<Item = PathBuf>) -> Result<()> {
+        self.0 = SystemTime::now().max(self.0 + Duration::from_secs(1));
+        for file in files {
+            if file.is_file() {
+                fs::File::options().write(true).open(&file)?.set_modified(self.0)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub fn run(plant: Plant) -> Result<bool> {
     ensure!(Path::new(".git").exists(), "run wc-dev plant from the checkout's root");
     let root = std::path::absolute(".")?;
-    let patch = std::path::absolute(&plant.patch)?;
-    let bytes = fs::read(&patch).with_context(|| patch.display().to_string())?;
-    let key = &blake3::hash(&bytes).to_hex()[..16];
+    let mut all = blake3::Hasher::new();
+    let mut faults = Vec::new();
+    let mut patches = Vec::new();
+    for path in &plant.patches {
+        match path.is_dir() {
+            true => patches.extend(source::files(path, "patch")?),
+            false => patches.push(path.clone()),
+        }
+    }
+    for patch in patches {
+        let patch = std::path::absolute(patch)?;
+        let bytes = fs::read(&patch).with_context(|| patch.display().to_string())?;
+        all.update(blake3::hash(&bytes).as_bytes());
+        let text = String::from_utf8_lossy(&bytes);
+        let expect = text
+            .lines()
+            .take_while(|l| !l.starts_with("diff --git"))
+            .filter_map(|l| l.strip_prefix(EXPECT).map(String::from))
+            .collect();
+        faults.push(Fault { paths: patched(&patch)?, patch, expect });
+    }
+    let key = &all.finalize().to_hex()[..16];
     let base = root.join("target").join("plant");
     fs::create_dir_all(&base)?;
     let _lock = fs::File::options()
@@ -78,7 +131,7 @@ pub fn run(plant: Plant) -> Result<bool> {
         .context("another plant runs in this checkout")?;
 
     let before = hashes(&root)?;
-    let patched = patched(&patch)?;
+    let patched: BTreeSet<String> = faults.iter().flat_map(|f| f.paths.iter().cloned()).collect();
     let (artifacts, refused) = artifacts(&root, &patched)?;
     for line in &refused {
         println!("plant: built in the overlay, not reused: {line}");
@@ -93,53 +146,86 @@ pub fn run(plant: Plant) -> Result<bool> {
     let git = base.join(format!("{key}.git"));
     let placed_list = base.join(format!("{key}.placed"));
     clear(&tree, &placed_list)?;
-    let mut placed: BTreeSet<_> = wanted.keys().cloned().collect();
-    placed.par_iter().try_for_each(|path| -> Result<()> {
-        let to = tree.join(path);
-        fs::create_dir_all(to.parent().unwrap())?;
-        if let Err(e) = fs::remove_file(&to) {
-            ensure!(e.kind() == ErrorKind::NotFound, "{}: {e}", to.display());
+    let placed: BTreeSet<_> = wanted.keys().chain(&patched).cloned().collect();
+    fs::write(&placed_list, placed.iter().cloned().collect::<Vec<_>>().join("\n"))?;
+    let mut stamp = Stamp(SystemTime::UNIX_EPOCH);
+    // Put a path as the checkout has it: absent when only a patch makes it.
+    let clean = |path: &String| -> Result<()> {
+        if let Err(e) = fs::remove_file(tree.join(path)) {
+            ensure!(e.kind() == ErrorKind::NotFound, "{path}: {e}");
         }
-        if patched.contains(path) {
-            fs::copy(mirror.join(path), &to)?;
-        } else {
-            fs::hard_link(mirror.join(path), &to).with_context(|| to.display().to_string())?;
+        if wanted.contains_key(path) {
+            let to = tree.join(path);
+            fs::create_dir_all(to.parent().unwrap())?;
+            if patched.contains(path) {
+                fs::copy(mirror.join(path), &to)?;
+            } else {
+                fs::hard_link(mirror.join(path), &to).with_context(|| to.display().to_string())?;
+            }
         }
         Ok(())
-    })?;
-    let list = |placed: &BTreeSet<String>| fs::write(&placed_list, placed.iter().cloned().collect::<Vec<_>>().join("\n"));
-    list(&placed)?;
+    };
+    placed.par_iter().try_for_each(clean)?;
+    stamp.write(patched.iter().map(|p| tree.join(p)))?;
     gitdir(&root, &tree, &git)?;
-    let applied = Command::new("git").arg("apply").arg(&patch).current_dir(&tree).status()?;
-    ensure!(applied.success(), "git apply {} failed in the overlay", patch.display());
-    let stamp = fs::metadata(&patch)?.modified()?;
-    for path in &patched {
-        let to = tree.join(path);
-        if to.is_file() {
-            let time = match fs::metadata(mirror.join(path)) {
-                Ok(m) if before.contains_key(path) => m.modified()?,
-                _ => stamp,
-            };
-            fs::File::options().write(true).open(&to)?.set_modified(time)?;
-            placed.insert(path.clone());
-        }
-    }
-    list(&placed)?;
-
-    let mut test = Command::new(&plant.test[0]);
-    test.args(&plant.test[1..]).current_dir(&tree);
-    for prebuilt in suites::PREBUILT {
-        if artifacts.contains(prebuilt.path) {
-            test.env(prebuilt.var, tree.join(prebuilt.path));
-        }
-    }
     println!(
-        "plant: {} patched, {} artifacts reused, overlay {}",
+        "plant: {} patches over {} paths, {} artifacts reused, overlay {}",
+        faults.len(),
         patched.len(),
         artifacts.len(),
         tree.display()
     );
-    let stats = contain::run(&mut test, plant.timeout)?;
+
+    let test = |label: &str| -> Result<(Option<i32>, String, f64)> {
+        println!("plant: {label}");
+        let start = Instant::now();
+        let mut cmd = Command::new(&plant.test[0]);
+        cmd.args(&plant.test[1..]).current_dir(&tree);
+        for prebuilt in suites::PREBUILT {
+            if artifacts.contains(prebuilt.path) {
+                cmd.env(prebuilt.var, tree.join(prebuilt.path));
+            }
+        }
+        let (code, output) = teed(cmd, plant.timeout)?;
+        Ok((code, output, start.elapsed().as_secs_f64()))
+    };
+    let start = Instant::now();
+    let mut lines = Vec::new();
+    let (code, _, secs) = test("the test without a fault")?;
+    let mut caught = 0;
+    if code != Some(0) {
+        lines.push(match code {
+            Some(code) => format!("test fails without the plant (exit {code}, {secs:.1} s): it proves nothing"),
+            None => format!("test runs past {} s without the plant", plant.timeout),
+        });
+    } else {
+        for fault in &faults {
+            let name = fault.patch.file_stem().unwrap().to_string_lossy();
+            let applied = Command::new("git").arg("apply").arg(&fault.patch).current_dir(&tree).status()?;
+            ensure!(applied.success(), "git apply {} failed in the overlay", fault.patch.display());
+            stamp.write(fault.paths.iter().map(|p| tree.join(p)))?;
+            let (code, output, secs) = test(&format!("the test with {name}"))?;
+            let missing: Vec<_> = fault.expect.iter().filter(|e| !output.contains(e.as_str())).collect();
+            lines.push(match code {
+                Some(0) => format!("NOT CAUGHT {name}: the test passed ({secs:.1} s)"),
+                None => format!("inconclusive {name}: the test ran past {} s", plant.timeout),
+                Some(code) if !missing.is_empty() => {
+                    format!("NOT CAUGHT {name}: the test failed (exit {code}, {secs:.1} s) without printing {missing:?}")
+                }
+                Some(code) => {
+                    caught += 1;
+                    format!("caught {name}: the test failed (exit {code}, {secs:.1} s)")
+                }
+            });
+            for path in &fault.paths {
+                match wanted.contains_key(path) {
+                    true => clean(path)?,
+                    false => remove(&tree, path)?,
+                }
+            }
+            stamp.write(fault.paths.iter().map(|p| tree.join(p)))?;
+        }
+    }
 
     let after = hashes(&root)?;
     let changed: Vec<_> = before
@@ -155,25 +241,35 @@ pub fn run(plant: Plant) -> Result<bool> {
             changed.into_iter().cloned().collect::<Vec<_>>().join("\n  ")
         );
     }
+    for line in &lines {
+        println!("plant: {line}");
+    }
     println!(
-        "plant: checkout unchanged, {} files hashed before and after ({})",
+        "plant: {caught}/{} caught in {:.1} min; checkout unchanged, {} files hashed before and after ({})",
+        faults.len(),
+        start.elapsed().as_secs_f64() / 60.,
         after.len(),
         digest(&after)
     );
-    Ok(match stats.exit_code {
-        Some(0) => {
-            println!("plant: NOT CAUGHT: the test passed with the fault planted");
-            false
+    Ok(caught == faults.len())
+}
+
+/// Run `cmd` contained, its output shown as it comes and returned.
+fn teed(mut cmd: Command, timeout: u32) -> Result<(Option<i32>, String)> {
+    let (mut reader, writer) = std::io::pipe()?;
+    cmd.stdout(writer.try_clone()?).stderr(writer);
+    let echo = std::thread::spawn(move || {
+        let (mut all, mut buf) = (Vec::new(), [0; 8192]);
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            let _ = std::io::stdout().write_all(&buf[..n]);
+            all.extend_from_slice(&buf[..n]);
         }
-        None => {
-            println!("plant: inconclusive: the test ran past {} s", plant.timeout);
-            false
-        }
-        Some(code) => {
-            println!("plant: caught: the test failed (exit {code}) with the fault planted");
-            true
-        }
-    })
+        String::from_utf8_lossy(&all).into_owned()
+    });
+    let stats = contain::run(&mut cmd, timeout);
+    drop(cmd);
+    let output = echo.join().map_err(|_| anyhow::anyhow!("output reader failed"))?;
+    Ok((stats?.exit_code, output))
 }
 
 /// The checkout's source: what Git tracks and what it would track, as it is on disk.

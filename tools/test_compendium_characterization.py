@@ -17,6 +17,11 @@ every sample set in §3.2:
 Run normally to assert against tools/compendium_characterization_golden.json.
 Pass --record only when deliberately updating golden expectations for a
 planned migration step (Steps 2-7).
+
+That it catches each disagreement's fix, naming the changed answer, is proved by
+`wc-dev plant tools/plants/compendium_characterization/lua -- python -I
+tools/guard.py tools/test_compendium_characterization.py` (the Rust suite's own plants
+are beside them, in rust/).
 """
 from __future__ import annotations
 

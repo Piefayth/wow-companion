@@ -1,0 +1,20 @@
+D8c_rust_died_suppresses_baseline: Disagreement 8C (design.md §1.2): src/compendium.rs ignores eg.deaths/DropTables on NPC 7156 map 1448
+src/compendium.rs includes deaths/near maps in Baseline spawn suppression set
+
+Expect: K9c NPC 7156 baseline
+
+diff --git a/src/compendium.rs b/src/compendium.rs
+index f0d8edc..1277e41 100644
+--- a/src/compendium.rs
++++ b/src/compendium.rs
+@@ -516,9 +516,7 @@ impl Book {
+                     let mut nums = s.split(',').map(str::parse::<Id>);
+                     let map = nums.next()?.ok()?;
+                     let (x, y) = (nums.next()?.ok()?, nums.next()?.ok()?);
+-                    if key == "spawns" {
+-                        maps.insert(map);
+-                    }
++                    maps.insert(map);
+                     Some(json!([map, x, y]))
+                 }),
+             );
