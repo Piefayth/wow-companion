@@ -7,7 +7,7 @@ use crate::orch::{
     worker::tail_lines,
 };
 use anyhow::{Context, Result, bail};
-use std::{path::Path, process::Command};
+use std::{fs::OpenOptions, path::Path, process::Command};
 
 const MAX_BATCH: usize = 4;
 
@@ -18,6 +18,23 @@ pub struct MergeReport {
 }
 
 pub fn run(store: &Store, repo_root: &Path, wc_dev_exe: &Path, push: bool) -> Result<MergeReport> {
+    // Exclusive cross-process lock so two merge-queue callers can never collide in S:\wc-pool\merge.
+    let lock_path = store.root.join(".merge.lock");
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("opening {}", lock_path.display()))?;
+    lock_file
+        .lock()
+        .with_context(|| format!("locking {}", lock_path.display()))?;
+    let res = run_locked(store, repo_root, wc_dev_exe, push);
+    let _ = lock_file.unlock();
+    res
+}
+
+fn run_locked(store: &Store, repo_root: &Path, wc_dev_exe: &Path, push: bool) -> Result<MergeReport> {
     let queue = store.load_queue()?;
     let base_branch = queue.policy.base_branch.clone();
     let lock = p0_lock_active(&queue);
@@ -75,7 +92,11 @@ fn land_batch(
     for t in batch {
         let br = t.branch_name();
         let msg = format!("Merge {br} ({}): {}", t.id, t.title);
-        match pool::git(&merge_dir, &["merge", "--no-ff", "-m", &msg, &br]) {
+        let merge_res = match pool::git(&merge_dir, &["merge", "--no-ff", "-m", &msg, &br]) {
+            Ok(_) => Ok(()),
+            Err(err) => try_resolve_generated_shipping_conflict(&merge_dir, &msg).map_err(|_| err),
+        };
+        match merge_res {
             Ok(_) => merged_into_worktree.push(t.clone()),
             Err(err) => {
                 let _ = pool::git_ok(&merge_dir, &["merge", "--abort"]);
@@ -199,6 +220,27 @@ fn block_culprit(store: &Store, task_id: &str, reason: &str) -> Result<()> {
     })?;
     store.mutate_runtime(|rt| rt.totals.tasks_blocked += 1)?;
     store.append_feed(task_id, "error", format!("Merge-queue BLOCKED: {task_id}"))?;
+    Ok(())
+}
+
+/// If a merge conflicted ONLY in the generated `docs/shipping.md` index, regenerate it via
+/// `packaging/index.ps1` and finish the merge commit cleanly.
+fn try_resolve_generated_shipping_conflict(merge_dir: &Path, msg: &str) -> Result<()> {
+    let conflicted = pool::git(merge_dir, &["diff", "--name-only", "--diff-filter=U"])?;
+    let files: Vec<&str> = conflicted.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
+    if files != ["docs/shipping.md"] {
+        bail!("non-generated merge conflicts: {files:?}");
+    }
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "packaging/index.ps1"])
+        .current_dir(merge_dir)
+        .output()
+        .context("regenerating docs/shipping.md")?;
+    if !out.status.success() {
+        bail!("packaging/index.ps1 failed during merge conflict resolution");
+    }
+    pool::git(merge_dir, &["add", "docs/shipping.md"])?;
+    pool::git(merge_dir, &["commit", "-m", msg])?;
     Ok(())
 }
 
