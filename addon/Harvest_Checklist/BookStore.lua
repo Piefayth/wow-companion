@@ -1366,6 +1366,11 @@ local function compareAnchor(a, b)
 	if a.x ~= b.x then return a.x < b.x end
 	return a.y < b.y
 end
+-- whether p has any anchor (Store.anchors(p) not empty), with no list made: a spot, an area
+-- (B.Apart keeps every area when there is no spot), or ground it may be on
+function Store.anchored(p)
+	return p ~= nil and (p.spots[1] or p.areas[1] or p.sure or p.weak) ~= nil
+end
 -- Yards in the selected frame. B.Ground supplies the nearest supported
 -- boundary point for a player fix, or the first occupied cell without one.
 function Store.anchors(p,map,e,service)

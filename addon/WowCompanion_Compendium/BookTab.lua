@@ -588,7 +588,7 @@ function UI.more(it, current)
 		end
 		if it and it.e and it.map and it.placed and WC.Aim.Can() then
 			local sub = Store.read(UI.reader,P.subject,it.e, it.map, it.placed, it.service)
-			if sub and #GD.places(sub.placed) > 0 then
+			if sub and Store.anchored(sub.placed) then
 				add("Guide me", function() GD.start(sub) end)
 			end
 		end

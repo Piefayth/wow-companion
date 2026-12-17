@@ -348,7 +348,7 @@ function GD.intent()
 end
 function GD.label()
 	local key, held, r, g = GD.intent()
-	if key and WC.Aim.Can() and (held or g or r.placed and (r.placed.moved or #GD.places(r.placed) > 0)) then
+	if key and WC.Aim.Can() and (held or g or r.placed and (r.placed.moved or Store.anchored(r.placed))) then
 		return held and "Stop guiding" or "Guide me", key, held
 	end
 end
