@@ -880,7 +880,8 @@ local function conOrder(a, b)
 end
 local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
 -- known: the region an earlier solve found for these bounds' first known.n, kept by the caller
--- ({ n, x, y, r } or { n, none = true }): bounds only grow, so the same count is the same list
+-- ({ n, x, y, r, shape } or { n, none = true }): bounds only grow, so the same count is the same list;
+-- shape, T.Shape's when one was made (false: none), is the region's at this G.SHAPE
 local function solved(bounds, m, yards, pace, moving, known)
 	local c = regions[bounds]
 	if c and c.n == #bounds and c.m == m and c.moving == moving then return c end
@@ -897,7 +898,7 @@ local function solved(bounds, m, yards, pace, moving, known)
 		if #cons == 1 then
 			p = cons[1].lo <= cons[1].hi and { x = cons[1].x, y = cons[1].y, r = cons[1].hi } or nil
 		elseif known and known.n == #bounds then
-			p = not known.none and { x = known.x, y = known.y, r = known.r } or nil
+			p = not known.none and { x = known.x, y = known.y, r = known.r, shape = known.shape } or nil
 		else
 			p = HarvestChecklist.Grid.Region(cons, pace)
 		end
@@ -990,7 +991,7 @@ function T.Places(f, map, m, id, pace, known)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local places, movers, conflict, measured = {}, {}, false, false
 	local uncertain = {}
-	local found = {}
+	local found, of = {}, {}
 	local function placed(bounds, l, key)
 		if l and l.speedAt then measured = true end
 		if l and l.moving then movers[#movers + 1] = l; return end
@@ -1000,6 +1001,7 @@ function T.Places(f, map, m, id, pace, known)
 			local p, last = s.p, l.events[#l.events]
 			local r = p and { n = s.n, x = p.x, y = p.y, r = p.r } or { n = s.n, none = true }
 			r.seq, found[key] = last and last.seq, r
+			if p then of[r] = p end
 		end
 		if not s.tight or s.tight.hi == math.huge then return end
 		local windows = {}
@@ -1131,6 +1133,8 @@ function T.Places(f, map, m, id, pace, known)
 	end
 	local ground = #uncertain>0 and Grid.Union(uncertain, pace)
 	if ground then areas[#areas+1] = {shape=ground, source=conflict and "conflict" or "measured_motion"} end
+	-- each region kept with the shape this solve made of it, so the next need not
+	for r, p in pairs(of) do r.shape = p.shape end
 	return { spots = spots, areas = areas, moved = moved, measured_motion = measured, conflict = conflict, movers = moved and movers or nil,
 		atOnce = moved and atOnce(mine) or nil, last = last, regions = found }
 end
