@@ -132,6 +132,7 @@ local point,all=take("PointRaw"),take("AllRaw")
 function M:SetPoint(p,f,r,x,y)
     if type(f)=="number" then f,r,x,y=nil,nil,f,r
     elseif type(r)=="number" then r,x,y=nil,r,x end
+    p=p or "CENTER"
     point(self,p,resolve(f) or self:GetParent(),r or p,x or 0,y or 0)
 end
 function M:SetAllPoints(f) all(self,resolve(f) or self:GetParent()) end

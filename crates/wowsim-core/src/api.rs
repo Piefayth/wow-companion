@@ -251,9 +251,12 @@ pub fn install(lua: &Lua) -> Result<Table> {
     });
     method!("SetFont", |t,
                         i,
-                        face: String,
-                        size: f32,
+                        face: Option<String>,
+                        size: Option<f32>,
                         flags: Option<String>| {
+        let (Some(face), Some(size)) = (face, size) else {
+            return Ok(false);
+        };
         if size <= 0. {
             return Ok(false);
         }
@@ -294,7 +297,14 @@ pub fn install(lua: &Lua) -> Result<Table> {
     });
     method!(
         "SetVertexColor",
-        |t, i, r: f32, g: f32, b: f32, a: Option<f32>| t.paint(i).tint = [r, g, b, a.unwrap_or(1.)]
+        |t, i, r: Option<f32>, g: Option<f32>, b: Option<f32>, a: Option<f32>| {
+            t.paint(i).tint = [
+                r.unwrap_or(1.),
+                g.unwrap_or(1.),
+                b.unwrap_or(1.),
+                a.unwrap_or(1.),
+            ]
+        }
     );
     method!("GetVertexColor", |t, i| {
         let [r, g, b, a] = t[i].paint.tint;
@@ -308,8 +318,14 @@ pub fn install(lua: &Lua) -> Result<Table> {
     }
     method!(
         "SetShadowColor",
-        |t, i, r: f32, g: f32, b: f32, a: Option<f32>| t.paint(i).shadow =
-            [r, g, b, a.unwrap_or(1.)]
+        |t, i, r: Option<f32>, g: Option<f32>, b: Option<f32>, a: Option<f32>| {
+            t.paint(i).shadow = [
+                r.unwrap_or(0.),
+                g.unwrap_or(0.),
+                b.unwrap_or(0.),
+                a.unwrap_or(1.),
+            ]
+        }
     );
     method!("SetShadowOffset", |t, i, x: f32, y: f32| t
         .paint(i)

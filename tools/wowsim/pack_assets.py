@@ -17,7 +17,9 @@ import os
 import pickle
 import re
 import struct
+import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -25,13 +27,11 @@ import numpy as np
 from PIL import Image
 
 _TOOLS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_NAV_DIR = os.path.join(_TOOLS_DIR, "nav")
-for _p in (_TOOLS_DIR, _NAV_DIR):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
 
 import game  # noqa: E402
-import casc  # noqa: E402
+import guard  # noqa: E402
 
 MAP_BUILD = "1.60.1.71346"
 DEFAULT_CACHE_DIR = os.environ.get("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache")
@@ -446,6 +446,33 @@ def _parse_gamepad_atlases(ui_source: str) -> Dict[str, Dict[str, str]]:
     return out
 
 
+def _read_build_info() -> Tuple[Path, str, str]:
+    """Read Forever (product wowf) client root, version, and build key from `.build.info`."""
+    cl = game.client()
+    if not cl:
+        raise FileNotFoundError("WoW Forever installation not found")
+    wow_root = Path(cl).parent
+    build_info = wow_root / ".build.info"
+    lines = build_info.read_text(encoding="utf-8").splitlines()
+    cols = [c.split("!")[0] for c in lines[0].split("|")]
+    for line in lines[1:]:
+        row = dict(zip(cols, line.split("|")))
+        if row.get("Product") == "wowf":
+            return wow_root, row["Version"], row["Build Key"]
+    raise RuntimeError(f"Product wowf not found in {build_info}")
+
+
+def _wc_nav_exe(worktree_root: str) -> Path:
+    name = "wc-nav.exe" if os.name == "nt" else "wc-nav"
+    for root in (Path(worktree_root), Path(game.CHECKOUT)):
+        cand = root / "crates" / "wc-nav" / "target" / "release" / name
+        if cand.is_file():
+            return cand
+    crate = Path(worktree_root) / "crates" / "wc-nav"
+    guard.build_release(crate)
+    return crate / "target" / "release" / name
+
+
 class AssetStore:
     """Unified read-only offline WoW asset store (fonts, textures, atlases, colors, map tiles)."""
 
@@ -458,7 +485,7 @@ class AssetStore:
         os.makedirs(self.fonts_dir, exist_ok=True)
         os.makedirs(self.atlases_cache_dir, exist_ok=True)
 
-        self._casc: Optional[casc.Storage] = None
+        self._wc_nav: Optional[Path] = None
         self.build_key: str = ""
         self.client_version: str = ""
 
@@ -476,17 +503,28 @@ class AssetStore:
 
         self._load_all()
 
-    @property
-    def casc(self) -> casc.Storage:
-        if self._casc is None:
-            self._casc = casc.Storage()
-        return self._casc
+    def _casc_read(self, fdid: int) -> Optional[bytes]:
+        if self._wc_nav is None:
+            self._wc_nav = _wc_nav_exe(self.worktree_root)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / f"{fdid}.bin"
+            res = subprocess.run(
+                [str(self._wc_nav), "casc", str(fdid), str(out)],
+                capture_output=True,
+                check=False,
+            )
+            if res.returncode != 0 or not out.is_file():
+                return None
+            return out.read_bytes()
+
+    def _casc_require(self, fdid: int) -> bytes:
+        raw = self._casc_read(fdid)
+        if not raw:
+            raise FileNotFoundError(f"CASC FileDataID {fdid} missing from local storage")
+        return raw
 
     def _load_all(self) -> None:
-        # Read build_key from CASC
-        s = self.casc
-        self.build_key = s.build_key
-        self.client_version = s.version
+        _, self.client_version, self.build_key = _read_build_info()
 
         # 1. Extract / verify cached WoW TTF fonts
         self._ensure_fonts()
@@ -508,67 +546,17 @@ class AssetStore:
                 self.fonts = cached
                 return
 
-        # Scan CASC root namehashes once to extract all core WoW fonts
-        s = self.casc
-        root_ckey = bytes.fromhex(s.config["root"][0])
-        rb = s.by_ckey(root_ckey)
-        first, second = struct.unpack("<II", rb[4:12])
-        at, rver = (first, second) if first < 100 else (12, 0)
-
-        want_hashes = {wow_namehash(p): p for p in CORE_WOW_FONTS}
-        # Also include any additional Fonts\*.ttf from Blizzard_Fonts_Shared if present
-        if game.UI_SOURCE:
-            fdir = os.path.join(game.UI_SOURCE, "Interface", "AddOns", "Blizzard_Fonts_Shared")
-            for root_d, _, files in os.walk(fdir):
-                for fn in files:
-                    if not fn.endswith(".xml"):
-                        continue
-                    txt = open(os.path.join(root_d, fn), encoding="utf-8", errors="replace").read()
-                    for m in re.finditer(r'font="(Fonts\\[^"]+\.ttf)"', txt, re.I):
-                        fp = m.group(1)
-                        want_hashes.setdefault(wow_namehash(fp), fp)
-
-        found_fdids: Dict[str, int] = {}
-        while at < len(rb):
-            if rver >= 2:
-                n, locale, f1, f2, f3 = struct.unpack_from("<IIIIB", rb, at)
-                at += 17
-                content = f1 | f2 | (f3 << 17)
-            else:
-                n, content, locale = struct.unpack_from("<III", rb, at)
-                at += 12
-            d_off = at
-            at += 4 * n + 16 * n
-            if not (content & 0x10000000):
-                nh = np.frombuffer(rb, dtype="<u8", count=n, offset=at)
-                at += 8 * n
-                # Check if any wanted hash is in this block
-                nh_list = nh.tolist()
-                hits = [i for i, h in enumerate(nh_list) if h in want_hashes]
-                if hits:
-                    deltas = np.frombuffer(rb, dtype="<i4", count=n, offset=d_off).astype(np.int64)
-                    fdids = np.cumsum(deltas + 1) - 1
-                    for idx in hits:
-                        path = want_hashes[nh_list[idx]]
-                        if path not in found_fdids or (locale & casc.ENUS):
-                            found_fdids[path] = int(fdids[idx])
-
         extracted: Dict[str, str] = {}
-        for wow_path, fdid in found_fdids.items():
-            try:
-                raw = s.read(fdid)
-            except Exception:
-                raw = None
-            if not raw:
-                continue
+        for wow_path in CORE_WOW_FONTS:
             fname = os.path.basename(wow_path.replace("\\", "/"))
             out_path = os.path.join(self.fonts_dir, fname)
-            if not os.path.isfile(out_path):
-                with open(out_path, "wb") as fh:
-                    fh.write(raw)
-            extracted[wow_path.lower().replace("/", "\\")] = out_path
-            extracted[fname.lower()] = out_path
-
+            if os.path.isfile(out_path):
+                extracted[wow_path.lower().replace("/", "\\")] = out_path
+                extracted[fname.lower()] = out_path
+        if len(extracted) < len(CORE_WOW_FONTS) * 2:
+            raise FileNotFoundError(
+                f"Cached WoW TTF fonts missing in {self.fonts_dir}; expected {CORE_WOW_FONTS}"
+            )
         self.fonts = extracted
         with open(font_index_path, "w", encoding="utf-8") as fh:
             json.dump(extracted, fh, indent=2, sort_keys=True)
@@ -616,11 +604,9 @@ class AssetStore:
             self.atlases = {k: AtlasInfo(*vals) for k, vals in data["atlases"].items()}
             return
 
-        s = self.casc
-
         # 1. ManifestInterfaceData.db2
         m_fdid, m_thash = _DB2_MANIFEST_INTERFACE_DATA
-        mb = s.require(m_fdid)
+        mb = self._casc_require(m_fdid)
         if mb[:4] != b"WDC5" or struct.unpack_from("<I", mb, 152)[0] != m_thash:
             raise ValueError("ManifestInterfaceData.db2 WDC5 header mismatch")
         _, _, m_recsz, _ = struct.unpack_from("<4I", mb, 136)
@@ -641,7 +627,7 @@ class AssetStore:
 
         # 2. UiTextureAtlas.db2
         a_fdid, a_thash = _DB2_UI_TEXTURE_ATLAS
-        ab = s.require(a_fdid)
+        ab = self._casc_require(a_fdid)
         if ab[:4] != b"WDC5" or struct.unpack_from("<I", ab, 152)[0] != a_thash:
             raise ValueError("UiTextureAtlas.db2 WDC5 header mismatch")
         _, _, a_recsz, _ = struct.unpack_from("<4I", ab, 136)
@@ -654,7 +640,7 @@ class AssetStore:
 
         # 3. UiTextureAtlasMember.db2
         am_fdid, am_thash = _DB2_UI_TEXTURE_ATLAS_MEMBER
-        amb = s.require(am_fdid)
+        amb = self._casc_require(am_fdid)
         if amb[:4] != b"WDC5" or struct.unpack_from("<I", amb, 152)[0] != am_thash:
             raise ValueError("UiTextureAtlasMember.db2 WDC5 header mismatch")
         _, _, am_recsz, _ = struct.unpack_from("<4I", amb, 136)
@@ -842,8 +828,16 @@ class AssetStore:
     def load_fdid_image(self, fdid: int) -> Optional[Image.Image]:
         if fdid in self._sheet_cache:
             return self._sheet_cache[fdid]
+        disk_cache = os.path.join(self.cache_dir, "textures", f"{fdid}.png")
+        if os.path.isfile(disk_cache):
+            try:
+                img = Image.open(disk_cache).convert("RGBA")
+                self._sheet_cache[fdid] = img
+                return img
+            except Exception:
+                pass
         try:
-            raw = self.casc.read(fdid)
+            raw = self._casc_read(fdid)
         except Exception:
             raw = None
         if not raw:

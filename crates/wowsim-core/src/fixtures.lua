@@ -178,7 +178,7 @@ function StartSession()
     end
     assert(WC.Link.Run({kind = "status", settings = {agents = agents, archived = {}}}))
     assert(WC.Link.Run({kind = "context", tokens = 42000, window = 200000}))
-    assert(WC.Link.Run({kind = "usage", rows = {{slot = "", engine = "claude", five = 64, week = 82}}}))
+    assert(WC.Link.Run({kind = "usage", at = GetServerTime(), rows = {{slot = "", engine = "claude", five = 64, week = 82}}}))
     seedErrands()
     WC.Errands.SetTracker(false)
     FIRE("AUCTION_HOUSE_SHOW")
