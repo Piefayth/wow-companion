@@ -69,6 +69,26 @@ def test_checkout_paths():
                 assert il.scenario(sid, addons=moved) == before[sid], sid
 
 
+def test_phase_clocks_and_random_stream():
+    with work_budget.working_addon() as addon:
+        sim = il.Sim(addon)
+    s = sim.s
+    try:
+        arm = """
+            _INPUT_LATENCY.Arm({observe=1})
+            return {GetTime(), GetTimePreciseSec(), time(), debugprofilestop(), math.random()}
+        """
+        cold = s.script(arm)
+        s.script("math.random() C_Timer.After(2, function() fired = GetTime() end)")
+        s.tick(dt=1)
+        s.script("_INPUT_LATENCY.Disarm()")
+        assert s.script(arm) == cold
+        s.tick(dt=1)
+        s.script("assert(fired == 1) _INPUT_LATENCY.Disarm()")
+    finally:
+        sim.close()
+
+
 def test_setup_only_settles_at_boundaries():
     """Sim.open() settles after navigation, explicit WAITs and once after setup, not per step."""
     sim = il.Sim.__new__(il.Sim)
@@ -280,6 +300,7 @@ if __name__ == "__main__":
     test_setup_only_settles_at_boundaries()
     test_full_bag_sell_and_broad_home_search()
     test_fixed_intervals()
+    test_phase_clocks_and_random_stream()
     test_checkout_paths()
     test_a_planted_slowdown_fails_the_gate()
     test_planted_regressions()

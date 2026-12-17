@@ -61,10 +61,6 @@ impl Simulator {
             lua.create_function(move |_, ()| Ok(start.elapsed().as_secs_f64() * 1000.))?,
         )?;
         g.set(
-            "GetTime",
-            lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.time))?,
-        )?;
-        g.set(
             "InCombatLockdown",
             lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.combat))?,
         )?;
@@ -169,7 +165,6 @@ impl Simulator {
         self.dispatch("event", (event, args))
     }
     pub fn tick(&self, dt: f64) -> Result<()> {
-        self.lua.app_data_mut::<Tree>().unwrap().world.time += dt;
         self.dispatch("tick", dt)?;
         self.lua.app_data_mut::<Tree>().unwrap().solve();
         Ok(())

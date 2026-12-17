@@ -2,10 +2,12 @@
 local getinfo, gc = debug.getinfo, collectgarbage
 local per_ms = ...
 local wall = debugprofilestop
+local origin = 0
+local function seed() math.randomseed(1) end
 if per_ms then
 	debug.counter()
-	function debugprofilestop() return debug.instructions() / per_ms end
-	math.randomseed(1)
+	function debugprofilestop() return (debug.instructions() - origin) / per_ms end
+	seed()
 	local calendar = date
 	function date(format, at)
 		format = format or "%c"
@@ -79,11 +81,16 @@ PanelFocus = phased("focus", PanelFocus)
 
 _INPUT_LATENCY = {}
 function _INPUT_LATENCY.Arm(options)
+	if per_ms then
+		seed()
+		dispatch.resetTime()
+	end
 	frames = 0
 	run = { phases = {}, settle = 0, observe = options.observe, screen = screen() }
 	gc("collect")
 	gc("stop")
 	if options.profile then run.profile = { incl = {}, self = {}, api = {} } end
+	if per_ms then origin = debug.instructions() end
 end
 function _INPUT_LATENCY.Remaining()
 	assert(frames <= run.observe, "input exceeded observation interval")

@@ -65,7 +65,12 @@ local function event(k,...)
         if f:IsEventRegistered(k) then trigger(f,"OnEvent",k,...) end
     end
 end
-local timers={}
+local timers,elapsed={},0
+function GetTime() return elapsed end
+local function resetTime()
+    for _,task in ipairs(timers) do task.due=task.due-elapsed end
+    elapsed=0
+end
 C_Timer={}
 local function timer(delay,fn,n)
     local task={due=GetTime()+delay,delay=delay,fn=fn,n=n}
@@ -90,6 +95,7 @@ local function resize(f)
     end
 end
 local function tick(dt)
+    elapsed=elapsed+dt
     local list=listeners.OnUpdate or {}
     for i=1,#list do
         local f=list[i]
@@ -627,4 +633,4 @@ local function secure()
        return false,"Addon"
     end
 end
-return {combat=combat,tick=tick,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,secure=secure}
+return {combat=combat,tick=tick,resetTime=resetTime,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,secure=secure}
