@@ -107,9 +107,18 @@ local function paint(transcript, row, job)
 	end
 end
 
+-- a running job's cancel freezes its conversation's panel at the press (Panel.lua P.Freeze)
 local function cancel(job)
 	if not job or not getModel() then return end
+	if job.state == "running" and WC.Panel and WC.Panel.Freeze then WC.Panel.Freeze(job.slot, job.id) end
 	model:CancelJob(job.id)
+end
+-- a panel's page is live while its job runs (Panel.lua)
+if WC.Panel and WC.Panel.SetRunning then
+	WC.Panel.SetRunning(function(id)
+		local job = getModel() and model:Job(id)
+		return job and job.state == "running" or false
+	end)
 end
 local function sendNow(job)
 	if job and getModel() then model:SendNow(job.id) end

@@ -425,18 +425,25 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
 
 pub(crate) fn inbox(page: &Value, path: &str) -> Msg {
     let mut issues = Vec::new();
-    let mut msg = match shape_for(page, "page", path)
-        .and_then(|shape| fields(Msg::new("panel"), page, shape, path, &mut issues)) {
+    let msg = checked(page, path, &mut issues);
+    if issues.is_empty() { msg } else { msg.texts("issues", issues) }
+}
+
+/// What keeps `page` from being one the game can show; empty when nothing does.
+pub(crate) fn issues(page: &Value, path: &str) -> Vec<String> {
+    let mut issues = Vec::new();
+    checked(page, path, &mut issues);
+    issues
+}
+
+fn checked(page: &Value, path: &str, issues: &mut Vec<String>) -> Msg {
+    match shape_for(page, "page", path).and_then(|shape| fields(Msg::new("panel"), page, shape, path, issues)) {
         Ok(msg) => msg,
         Err(error) => {
             if issues.is_empty() { issues.push(error); }
             Msg::new("panel")
         }
-    };
-    if !issues.is_empty() {
-        msg = msg.texts("issues", issues);
     }
-    msg
 }
 
 // Only validated fields enter the wire. Each scalar has a type tag, tables

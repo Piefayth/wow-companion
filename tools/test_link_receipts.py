@@ -48,7 +48,7 @@ WC.Link.As=function(slot,fn,...) current=slot fn(...) current=nil end
 WC.Link.Run=function(step) return pcall(handlers[step.kind],step) end
 local queued, attempts = nil, {}
 WC.Sandbox={Busy=function() return true end,Queue=function(fn) queued=fn end}
-handlers.panel=function(step)
+handlers.probe=function(step)
     attempts[#attempts+1]=current
     PAGE=step
     if step.fail then error("step failed") end
@@ -58,8 +58,9 @@ t.scroll.IsVisible=function() return true end
 local db, model=WowCompanionAgentDB, WC.Jobs.Model()
 local line={kind="log",slot="",n=1,job=1,state="answered",text="one\ntwo\nthree"}
 model:Apply({job=1,state="running",slot="",lead=1,attempt=1})
-WC.Panel.ApplyStream("", {title="draft"})
-line.andThen={kind="batch",steps={{kind="panel",title="done"}}}
+-- the panel is its own held value; a step stands in for a reply's actions
+PAGE={title="draft"}
+line.andThen={kind="batch",steps={{kind="probe",title="done"}}}
 local label=WC.Conversations.Agent
 WC.Conversations.Agent=function() error("preparation") end
 dispatch(line,"write")
@@ -94,7 +95,7 @@ for _,n in ipairs({2,1,2}) do
     local mail={kind="log",slot="other",n=n,text="message "..n}
     dispatch(mail,"mailbox")
     if #db.log==5 then assert(db.lines.other==0 and db.lines.above.other[2]) end
-    mail.andThen={kind="panel",fail=n==1}
+    mail.andThen={kind="probe",fail=n==1}
     dispatch(mail,"live")
     dispatch(mail,"live retry")
 end
@@ -141,6 +142,16 @@ retained()
 for i=1,9 do lines("slot"..i,1,299) end
 assert(#db.log==8*299 and db.log[1].slot=="slot2" and not db.log[1].continued)
 assert(#t.rows==0 and #errors==3)
+-- A held cancel of the running job freezes its conversation's panel at the press
+WowCompanion_SetConversation("frz")
+local heard, clock = HEARD, 0
+HEARD, GetTime = true, function() return clock end
+model:Apply({job=60,state="running",slot="frz",lead=60,attempt=1})
+WC.Jobs.CancelPress(true)
+clock = clock + 1
+WC.Jobs.CancelPress(false)
+assert(FROZEN.frz==60, "the cancel froze the panel")
+HEARD = heard
 """)
 
 lua = luagame.runtime()

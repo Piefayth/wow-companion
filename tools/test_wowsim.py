@@ -300,7 +300,8 @@ class TestMarketSearch(unittest.TestCase):
         sim.tick()
         sim.security.start_draw_tracking()
         sim.lua.execute("""
-            WCMarketSearchTrialOpen()
+            WC.Link.Run({kind="panel",slot="",rev=1,page=1,title="Market Search Trial",
+                sections={{id="trial",kind="widget",name="market_search_trial"}}})
             local slot = WC.Kept("Panels/Panel").ui.widgetHosts.trial
             assert(slot.created, tostring(slot.state))
             local state = slot.state
@@ -348,8 +349,7 @@ class TestMarketSearch(unittest.TestCase):
         sim = self.sim
         sim.lua.execute("""
             local prices = {{kind="price",id=2589},{kind="price",id=2318},{kind="price",id=2589}}
-            local panel = {title="Prices",sections={{kind="live",values=prices}}}
-            WC.Panel.Open(panel)
+            WC.Link.Run({kind="panel",slot="",rev=1,page=1,title="Prices",sections={{kind="live",values=prices}}})
             WC.Panel.Draw()
             assert(not WC.Market.Searching(2318), "drew a backlog")
             WC.Panel.Close()
@@ -357,7 +357,7 @@ class TestMarketSearch(unittest.TestCase):
         sim.tick()
         self.assertEqual(self.pending(), [])
         sim.lua.execute("""
-            WC.Panel.Open({title="Prices",sections={{kind="live",values={
+            WC.Link.Run({kind="panel",slot="",rev=2,page=2,title="Prices",sections={{kind="live",values={
                 {kind="price",id=2589},{kind="price",id=2318}
             }}}})
         """)

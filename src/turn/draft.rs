@@ -1,6 +1,9 @@
-//! Live chat previews belong to one running launch. Live panels belong to a
-//! conversation slot (`panels/<slot>.json`) and may be updated anytime by any
-//! conversation, subagent or external tool.
+//! Live chat previews belong to one running launch. A conversation's panel is
+//! one value owned by its file (`panels/<slot>.json`): every write, from any
+//! conversation, subagent, tool or the answer itself, is numbered there under
+//! its lock, and the daemon's one carrier (`carry`, from its watcher and from a
+//! turn's end) carries each revision unchanged to the inbox's held state and,
+//! once inbox.json keeps it, the stream.
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{env, fs, io::{self, Read}, path::{Path, PathBuf}};
@@ -55,12 +58,13 @@ impl<'a> Edit<'a> {
     fn submit_panel(self, store: &PanelStore, stdin: &mut dyn Read) -> io::Result<()> {
         let mut source = self.file.map(fs::File::open).transpose()?;
         let input: &mut dyn Read = match &mut source { Some(f) => f, None => stdin };
+        let from = store.explicit();
         if self.clear {
-            store.replace(None)?;
+            store.replace(from, None)?;
             return Ok(());
         }
         if !self.append && self.headers.is_empty() {
-            store.replace(Some(read_json(input)?))?;
+            store.replace(from, Some(read_json(input)?))?;
             return Ok(());
         }
         let mut fields = self.headers;
@@ -72,7 +76,7 @@ impl<'a> Edit<'a> {
             };
             fields.insert("sections".into(), Value::Array(sections));
         }
-        store.add(fields)?;
+        store.add(from, fields)?;
         Ok(())
     }
 }
@@ -108,11 +112,6 @@ impl Kind {
     }
 }
 
-fn panels_dir() -> io::Result<PathBuf> {
-    let dir = wow_companion_settings::made_dir()?.join("panels");
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
 
 /// Resolve a panel target (an explicit conversation name/key, else the caller's
 /// `WOW_COMPANION_SLOT`). Works whether that conversation is running or idle.
@@ -125,60 +124,197 @@ pub(crate) fn panel_target(target: Option<&str>) -> io::Result<PanelStore> {
 }
 
 pub(crate) fn panel_store(slot: &str) -> io::Result<PanelStore> {
-    Ok(PanelStore::in_dir(&panels_dir()?, slot))
+    Ok(PanelStore::in_dir(&wow_companion_settings::made_dir()?, slot))
 }
 
-/// Slot-owned live panel state on disk (`panels/<slot>.json`).
+/// The key a slot's panel is held under in the inbox (src/inbox.rs).
+pub(crate) fn held_key(slot: &str) -> String {
+    format!("panel.{slot}")
+}
+
+/// The addon whose save keeps the revision the game last applied for each
+/// conversation (`WowCompanionPanelsDB.panels[slot].rev`, Panel.lua `apply`).
+const PANELS: &str = "WowCompanion_Panels";
+
+/// The revision the game saved for `slot`'s panel at its last reload or
+/// logout, 0 with none: no AddOns folder in the settings in `local`, no
+/// account, no save yet.
+fn shown(local: &Path, slot: &str) -> io::Result<u64> {
+    let Some(addons) = wow_companion_settings::Settings::read_in(local, "settings.toml")?.get("addons").map(PathBuf::from) else { return Ok(0) };
+    let Some((account, _)) = crate::context::Account::link(&addons)? else { return Ok(0) };
+    let Some(save) = account.save(PANELS)? else { return Ok(0) };
+    let db = crate::savedvars::global(&crate::savedvars::read(&save)?, "WowCompanionPanelsDB").ok_or_else(|| io::Error::new(
+        io::ErrorKind::InvalidData, format!("{} does not parse (the game may be writing it)", save.display())))?;
+    Ok(db.get("panels").and_then(|panels| panels.get(slot)).and_then(|panel| panel.get("rev"))
+        .and_then(crate::savedvars::Lua::number).map_or(0, |rev| rev as u64))
+}
+
+/// A revision as the inbox holds it under `held_key(slot)`, with its numbers:
+/// the page, or `close` for a closed panel (a value with a revision, page and
+/// job like any other, never the key's absence: the game orders it among the
+/// others and the stream carries it with the same numbers).
+pub(crate) fn held(slot: &str, snapshot: &Snapshot) -> crate::message::Msg {
+    let body = &snapshot.body;
+    let msg = if body.is_null() { crate::message::Msg::new("panel").flag("close", true) } else { panel::inbox(body, "panel") };
+    msg.text("slot", slot).int("rev", snapshot.rev).int("page", snapshot.page).int("job", snapshot.job()).int("writer", snapshot.writer())
+}
+
+/// Who writes a slot's panel: the file says from it which page a write is on,
+/// and never takes the same write twice.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Source {
+    /// A tool or a person outside the conversation's live turn.
+    Idle,
+    /// The live turn `(job, attempt)`: its explicit drafts (`at` None) and its
+    /// answer's panel at `(round, n)`, the nth panel of that round's output
+    /// (`u32::MAX`: the answer's end). A write at or before the last one taken
+    /// is no write, so a round replayed after a restart changes nothing.
+    Turn { job: u64, attempt: u32, at: Option<(u32, u32)> },
+}
+
+/// A slot's panel as its one owner, the file, holds it. Both carriers (the
+/// inbox's held state and the stream) carry `rev`, `page`, the page's job and
+/// the revision's writer unchanged, and the game shows a value only when its
+/// `rev` is newer than the one it saved.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
+pub(crate) struct Snapshot {
+    /// Past every earlier revision. 0 while unnumbered: a file written anew
+    /// (lost, or never written) is numbered by the carrier, past every
+    /// revision the inbox holds or the game saved (`carry_new`).
+    pub(crate) rev: u64,
+    /// The revision its page began at: the game keeps one history entry a page.
+    pub(crate) page: u64,
+    /// Whose page it is: a turn's `(job, attempt)`, none after an idle replace.
+    owner: Option<(u64, u32)>,
+    /// Who wrote this revision: a turn's `(job, attempt)`, none for an idle
+    /// write, which leaves the page its owner's (review N6). A cancel freezes
+    /// its job's writes, never its page (Panel.lua `P.Freeze`).
+    writer: Option<(u64, u32)>,
+    /// The last answer write taken, `(job, attempt, round, n)`.
+    last: Option<(u64, u32, u32, u32)>,
+    pub(crate) body: Value,
+}
+
+impl Snapshot {
+    /// The job whose page it is: the game asks its own jobs whether it still
+    /// runs (live) and whether it is newer than a cancelled one (Panel.lua).
+    pub(crate) fn job(&self) -> u64 {
+        self.owner.map_or(0, |(job, _)| job)
+    }
+
+    /// The job that wrote this revision, 0 for an idle write.
+    pub(crate) fn writer(&self) -> u64 {
+        self.writer.map_or(0, |(job, _)| job)
+    }
+}
+
+/// Slot-owned live panel state on disk (`panels/<slot>.json` in the
+/// companion's folder).
 pub(crate) struct PanelStore {
     file: PathBuf,
+    slot: String,
 }
 
 impl PanelStore {
-    pub(crate) fn in_dir(dir: &Path, slot: &str) -> Self {
+    /// `local`: the companion's folder (`made_dir`, a test's own).
+    pub(crate) fn in_dir(local: &Path, slot: &str) -> Self {
         let key = wow_companion_voice::Slot::named(slot);
-        Self { file: dir.join(format!("{key}.json")) }
+        Self { file: local.join("panels").join(format!("{key}.json")), slot: slot.to_string() }
     }
 
-    fn read_snapshot(path: &Path) -> io::Result<(u32, Value)> {
+    // A file that is not a snapshot (an older companion's) holds no panel.
+    fn read_snapshot(path: &Path) -> io::Result<Snapshot> {
         let file = fs::File::open(path)?;
-        let (rev, body): (u32, Value) =
-            serde_json::from_reader(io::BufReader::new(file.take((panel::INPUT_LIMIT + 128) as u64)))?;
-        if rev == 0 {
-            return Err(io::Error::other("invalid panel revision"));
+        let snapshot: Snapshot = serde_json::from_reader(io::BufReader::new(file.take((panel::INPUT_LIMIT + 256) as u64)))
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if snapshot.page > snapshot.rev || (snapshot.page == 0) != (snapshot.rev == 0) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid panel revision"));
         }
-        Ok((rev, body))
+        Ok(snapshot)
     }
 
-    pub(crate) fn latest(&self) -> io::Result<(u32, Value)> {
+    pub(crate) fn latest(&self) -> io::Result<Snapshot> {
         Self::read_snapshot(&self.file)
     }
 
-    pub(crate) fn revision(&self) -> u32 {
-        self.latest().map_or(0, |(rev, _)| rev)
-    }
-
-    fn update(&self, merge: impl FnOnce(Value) -> io::Result<Value>) -> io::Result<u32> {
+    /// The file's lock, held while it is read and written.
+    fn lock(&self) -> io::Result<fs::File> {
         if let Some(parent) = self.file.parent() {
             fs::create_dir_all(parent)?;
         }
         let lock = fs::File::options().create(true).write(true).truncate(false).open(self.file.with_extension("lock"))?;
         lock.lock()?;
-        let (rev, body) = match self.latest() {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (0, Value::Null),
-            other => other?,
-        };
-        let next = rev.checked_add(1).ok_or_else(|| io::Error::other("panel revisions exhausted"))?;
-        let body = merge(body)?;
-        let bytes = serde_json::to_vec(&(next, &body))?;
-        if bytes.len() > panel::INPUT_LIMIT + 128 {
+        Ok(lock)
+    }
+
+    fn write(&self, snapshot: &Snapshot) -> io::Result<()> {
+        let bytes = serde_json::to_vec(snapshot)?;
+        if bytes.len() > panel::INPUT_LIMIT + 256 {
             return Err(io::Error::other("panel snapshot exceeds 64 KiB"));
         }
         wow_companion_settings::replace_file(&self.file, bytes)?;
-        Ok(next)
+        changed();
+        Ok(())
     }
 
-    pub(crate) fn add(&self, fields: Map<String, Value>) -> io::Result<u32> {
-        self.update(|mut page| {
+    /// The file's value numbered past `carried`, as a page of its own, when the
+    /// file still stands at or below it: unnumbered, or numbered a revision the
+    /// carriers hold with another value. The file as it stands.
+    fn renumber(&self, carried: u64) -> io::Result<Snapshot> {
+        let _lock = self.lock()?;
+        let mut snapshot = self.latest()?;
+        if snapshot.rev <= carried {
+            snapshot.rev = carried + 1;
+            snapshot.page = snapshot.rev;
+            self.write(&snapshot)?;
+        }
+        Ok(snapshot)
+    }
+
+    /// Where an explicit draft (panel_draft, `panel-draft`) to this slot comes
+    /// from: the slot's leading launch when the caller runs in it, whatever its
+    /// round (a thinking round's page is its job's: review N7), else idle.
+    pub(crate) fn explicit(&self) -> Source {
+        match crate::turn::leading_launch() {
+            Ok((_, slot, job, attempt)) if slot == self.slot => Source::Turn { job, attempt, at: None },
+            _ => Source::Idle,
+        }
+    }
+
+    /// The write, numbered under the file's lock; `None` when `source` names a
+    /// write already taken. `replace` starts an idle source's new page.
+    fn update(&self, source: Source, replace: bool, merge: impl FnOnce(Value) -> io::Result<Value>) -> io::Result<Option<u64>> {
+        let _lock = self.lock()?;
+        let prev = match self.latest() {
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => Snapshot::default(),
+            other => other?,
+        };
+        let mut next = prev.clone();
+        let (writer, fresh) = match source {
+            Source::Idle => (None, replace),
+            Source::Turn { job, attempt, at } => {
+                if let Some((round, n)) = at {
+                    if prev.last.is_some_and(|last| (job, attempt, round, n) <= last) { return Ok(None) }
+                    next.last = Some((job, attempt, round, n));
+                }
+                (Some((job, attempt)), prev.owner != Some((job, attempt)))
+            }
+        };
+        // a closed panel's next write is a page of its own, a new file's first too
+        let closed = prev.body.is_null();
+        next.body = merge(prev.body)?;
+        next.rev = if prev.rev == 0 { 0 } else { prev.rev + 1 };
+        next.writer = writer;
+        if fresh || closed {
+            next.page = next.rev;
+            next.owner = writer;
+        }
+        self.write(&next)?;
+        Ok(Some(next.rev))
+    }
+
+    pub(crate) fn add(&self, source: Source, fields: Map<String, Value>) -> io::Result<Option<u64>> {
+        self.update(source, false, |mut page| {
             if page.is_null() { page = json!({}); }
             if !page.is_object() { return Err(io::Error::other("expected a panel object")); }
             for (key, value) in fields {
@@ -192,16 +328,17 @@ impl PanelStore {
         })
     }
 
-    pub(crate) fn replace(&self, page: Option<Value>) -> io::Result<u32> {
+    /// A whole page, or none (the panel closed).
+    pub(crate) fn replace(&self, source: Source, page: Option<Value>) -> io::Result<Option<u64>> {
         if let Some(value) = &page { panel::draft(value)?; }
-        self.update(|_| Ok(page.unwrap_or(Value::Null)))
+        self.update(source, true, |_| Ok(page.unwrap_or(Value::Null)))
     }
 
-    pub(crate) fn patch(&self, headers: Map<String, Value>, ops: Vec<Value>) -> io::Result<u32> {
+    pub(crate) fn patch(&self, source: Source, headers: Map<String, Value>, ops: Vec<Value>) -> io::Result<Option<u64>> {
         if ops.is_empty() {
             return Err(io::Error::other("patch: expected at least one operation"));
         }
-        self.update(|mut page| {
+        self.update(source, false, |mut page| {
             if page.is_null() { page = json!({}); }
             if !page.is_object() { return Err(io::Error::other("expected a panel object")); }
             for (key, value) in headers {
@@ -216,17 +353,6 @@ impl PanelStore {
             panel::draft(&page)?;
             Ok(page)
         })
-    }
-
-    /// If this slot's panel was updated since `since_rev`, return a Mail fallback
-    /// message for turns ending while sound is off or combat holds the stream.
-    pub(crate) fn final_since(&self, since_rev: u32) -> Option<crate::message::Msg> {
-        let (rev, page) = self.latest().ok()?;
-        if rev <= since_rev || page.is_null() {
-            return None;
-        }
-        let msg = panel::inbox(&page, "panel");
-        (!msg.has("issues")).then_some(msg)
     }
 }
 
@@ -439,34 +565,168 @@ fn apply_patch_op(page: &mut Value, mut op_val: Value, ctx: &str) -> io::Result<
     Ok(())
 }
 
-/// Read all slot panels on disk whose revision exceeds `seen[conv]`.
-/// Used by the stream worker to pick up updates from any process (MCP, CLI, subagents).
-pub(crate) fn poll_panels(seen: &mut [u32]) -> Vec<(u8, Vec<u8>)> {
-    let Ok(dir) = panels_dir() else { return Vec::new() };
-    poll_panels_in(&dir, seen)
+const POLL: std::time::Duration = std::time::Duration::from_millis(250);
+static WAKE: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+/// A panel file changed in this process: the watcher reads it now, not at its
+/// next poll. Other processes' writes are found by the poll.
+fn changed() {
+    *WAKE.0.lock().unwrap_or_else(|p| p.into_inner()) = true;
+    WAKE.1.notify_one();
 }
 
-pub(crate) fn poll_panels_in(dir: &Path, seen: &mut [u32]) -> Vec<(u8, Vec<u8>)> {
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
-    let mut updates = Vec::new();
+/// One revision carried: the key it is held under, its value, its revision, and
+/// its stream (none when its bytes cannot be made). The stream goes only after
+/// the hold is kept (`channel::hold_then`).
+pub(crate) type Carry<'a> = &'a mut dyn FnMut(String, crate::message::Msg, u64, Option<(u8, crate::stream::Panel)>);
+
+/// The daemon's one carrier: where the panel files are, what it carried behind
+/// one lock, and where it carries to. Set once (`carrier`); a process without
+/// it (MCP, the CLI) carries nothing.
+struct Carrier {
+    local: PathBuf,
+    seen: std::sync::Mutex<Seen>,
+    carry: fn(String, crate::message::Msg, u64, Option<(u8, crate::stream::Panel)>),
+}
+
+static CARRIER: std::sync::OnceLock<Carrier> = std::sync::OnceLock::new();
+
+/// This process's carrier, over the panel files in `local`.
+pub(crate) fn carrier(local: PathBuf, carry: fn(String, crate::message::Msg, u64, Option<(u8, crate::stream::Panel)>)) -> io::Result<()> {
+    CARRIER.set(Carrier { local, seen: Default::default(), carry })
+        .map_err(|_| io::Error::other("the panels carrier is already running"))
+}
+
+/// The daemon's carrier: `carry` from a thread, woken by this process's writes
+/// and polled for other processes'. A revision is streamed only once the
+/// sender has kept its hold in inbox.json, so every revision the game can hold
+/// is one a restarted carrier finds there and numbers past, even with the
+/// panel file lost.
+pub(crate) fn watch() -> io::Result<()> {
+    carrier(wow_companion_settings::made_dir()?, to_channel)?;
+    std::thread::Builder::new().name("panels".into()).spawn(|| loop {
+        carry();
+        let woken = WAKE.0.lock().unwrap_or_else(|p| p.into_inner());
+        let (mut woken, _) = WAKE.1.wait_timeout_while(woken, POLL, |w| !*w).unwrap_or_else(|p| p.into_inner());
+        *woken = false;
+    })?;
+    Ok(())
+}
+
+/// The daemon's carry: the hold into the sender queue, its stream the hold's
+/// step (`channel::hold_then`).
+pub(crate) fn to_channel(key: String, msg: crate::message::Msg, rev: u64, streamed: Option<(u8, crate::stream::Panel)>) {
+    crate::channel::hold_then(&key, msg, rev, DELIVERY, move || if let Some((conv, panel)) = streamed { crate::stream::panel(conv, panel) })
+}
+
+/// The carrier's pass (`carry_new`) into the one sender queue. The watcher
+/// runs it, and a turn's end on its request thread, after the answer's panel
+/// is written and before its reply is queued: the queue then holds the turn's
+/// last panel (the answer's, or the last draft any process made) ahead of the
+/// reply, so the reply's write carries it.
+pub(crate) fn carry() {
+    let Some(Carrier { local, seen, carry }) = CARRIER.get() else { return };
+    let mut seen = seen.lock().unwrap_or_else(|p| p.into_inner());
+    carry_new(local, &mut seen, &mut { *carry });
+}
+
+/// The panels' word on their delivery (src/inbox.rs `Delivery`): a revision
+/// rides the next write or load, spending no bell or slot of its own, so a
+/// stream of drafts costs the mailbox nothing (the player's terms).
+pub(crate) const DELIVERY: crate::channel::Delivery = crate::channel::Delivery::Ride;
+
+/// What the carrier knows of each conversation's slot.
+struct Slot {
+    /// The revision carried last and its value as the game reads it
+    /// (`Msg::lua`); at first `start`'s, so a starting companion carries again
+    /// only what is newer (a value held once is never held again at its
+    /// revision: src/inbox.rs `reduce`).
+    carried: Option<(u64, Option<String>)>,
+    /// What keeps the slot from being carried, as last said: a refusal that
+    /// persists is said once, not at every pass.
+    refused: Option<String>,
+}
+
+pub(crate) struct Seen([Slot; crate::stream::CONVERSATIONS]);
+
+impl Default for Seen {
+    fn default() -> Self { Self([const { Slot { carried: None, refused: None } }; crate::stream::CONVERSATIONS]) }
+}
+
+fn report(refused: &mut Option<String>, slot: &str, now: Option<String>) {
+    if *refused != now && let Some(why) = &now { eprintln!("panel {slot} {why}") }
+    *refused = now;
+}
+
+/// Where a starting carrier begins a slot, from the inbox's held revision and
+/// value and the revision the game saved: the newer, the game's with no value
+/// (a file standing at it is the one the game saved).
+pub(crate) fn start(held: (u64, Option<String>), shown: u64) -> (u64, Option<String>) {
+    if shown > held.0 { (shown, None) } else { held }
+}
+
+/// Whether a file at `rev` holding `lua` is numbered past `carried`:
+/// unnumbered, below it, or at it with another value, so the game never
+/// refuses a new value as old and one revision never has two values.
+pub(crate) fn stands_below(rev: u64, lua: &str, carried: &(u64, Option<String>)) -> bool {
+    rev == 0 || rev < carried.0 || rev == carried.0 && carried.1.as_deref().is_some_and(|was| was != lua)
+}
+
+/// Each slot's revision on disk newer than the last carried, from any process
+/// (the companion, MCP, the CLI, subagents), to `carry` unchanged: held in the
+/// inbox as `held_key(slot)` at the panels' `DELIVERY`, so a reload restores
+/// it, and streamed, the live carrier. A slot's first pass `start`s from the
+/// inbox and the game's save; until both read (the game may be writing its
+/// save), the slot waits for a later pass, its file as written. A file that
+/// `stands_below` what was carried is numbered past it. The simulator's stream
+/// takes the same pass (`sim_carry`).
+pub(crate) fn carry_new(local: &Path, seen: &mut Seen, carry: Carry<'_>) {
+    let Ok(entries) = fs::read_dir(local.join("panels")) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") { continue }
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
         let Some(slot) = crate::typed::conversation(stem) else { continue };
         let Some(conv) = crate::stream::conversation(slot) else { continue };
-        let Ok((rev, page)) = PanelStore::read_snapshot(&path) else { continue };
-        if rev <= seen[conv as usize] { continue }
-        let bytes = if page.is_null() {
-            Vec::new()
-        } else {
-            let Ok(encoded) = panel::draft(&page) else { continue };
-            encoded
+        let Ok(mut snapshot) = PanelStore::read_snapshot(&path) else { continue };
+        let Slot { carried, refused } = &mut seen.0[conv as usize];
+        let carried = match carried {
+            Some(carried) => carried,
+            last @ None => match crate::inbox::held_of(local, &held_key(slot)).and_then(|held| Ok(start(held, shown(local, slot)?))) {
+                Ok(start) => last.insert(start),
+                Err(err) => { report(refused, slot, Some(format!("waits for the inbox and the game's save: {err}"))); continue }
+            },
         };
-        seen[conv as usize] = rev;
-        updates.push((conv, bytes));
+        let mut msg = held(slot, &snapshot);
+        if stands_below(snapshot.rev, &msg.lua(), carried) {
+            snapshot = match PanelStore::in_dir(local, slot).renumber(carried.0) {
+                Ok(snapshot) => snapshot,
+                Err(err) => { report(refused, slot, Some(format!("not renumbered past {}: {err}", carried.0))); continue }
+            };
+            msg = held(slot, &snapshot);
+        }
+        report(refused, slot, None);
+        if snapshot.rev <= carried.0 { continue }
+        *carried = (snapshot.rev, Some(msg.lua()));
+        let streamed = match panel_bytes(&snapshot) {
+            Ok(bytes) => Some((conv, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), writer: snapshot.writer(), bytes })),
+            Err(err) => { eprintln!("panel {slot} not streamed: {err}"); None }
+        };
+        carry(held_key(slot), msg, snapshot.rev, streamed);
     }
-    updates
+}
+
+/// The simulator's stream (`stream::sim_stream`) takes the daemon's pass; it
+/// has no inbox, so only the stream carries.
+pub(crate) fn sim_carry(seen: &mut Seen, stream: &mut dyn FnMut(u8, crate::stream::Panel)) {
+    if let Ok(local) = wow_companion_settings::made_dir() {
+        carry_new(&local, seen, &mut |_, _, _, streamed| if let Some((conv, panel)) = streamed { stream(conv, panel) });
+    }
+}
+
+/// The stream's form of a snapshot: none for a closed panel.
+pub(crate) fn panel_bytes(snapshot: &Snapshot) -> io::Result<Vec<u8>> {
+    if snapshot.body.is_null() { Ok(Vec::new()) } else { panel::draft(&snapshot.body) }
 }
 
 fn read_json(input: &mut dyn Read) -> io::Result<Value> {
@@ -555,16 +815,25 @@ fn panel_store_edits_are_atomic_slot_owned_and_polled() {
         let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
         Edit::parse(Panel, &args).unwrap().submit_panel(&store, &mut input.as_bytes())
     };
-    let mut seen = vec![0u32; crate::stream::CONVERSATIONS];
-    let check = |value: &Value, seen: &mut [u32]| {
-        let updates = poll_panels_in(dir, seen);
-        assert_eq!(updates.len(), 1);
-        assert_eq!(updates[0], (1, panel::draft(value).unwrap()));
-        assert!(poll_panels_in(dir, seen).is_empty());
+    let mut seen = Seen::default();
+    let poll = |seen: &mut Seen| {
+        let (mut holds, mut streamed) = (Vec::new(), Vec::new());
+        carry_new(dir, seen, &mut |key, msg, rev, stream| { holds.push((key, msg, rev)); streamed.extend(stream) });
+        (holds, streamed)
+    };
+    let check = |value: &Value, seen: &mut Seen| {
+        let (holds, streamed) = poll(seen);
+        assert_eq!((holds.len(), streamed.len()), (1, 1));
+        let snapshot = store.latest().unwrap();
+        assert_eq!(&snapshot.body, value);
+        assert_eq!(holds[0], ("panel.l1".to_string(), held("l1", &snapshot), snapshot.rev));
+        assert_eq!(streamed[0], (1, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), writer: snapshot.writer(), bytes: panel_bytes(&snapshot).unwrap() }));
+        assert_eq!(poll(seen), (Vec::new(), Vec::new()), "a revision is carried once");
+        snapshot
     };
     assert!(put(&["--title", "Empty"], "").is_err());
     put(&["--title", "First", "--add"], r#"{"kind":"map","map":1}"#).unwrap();
-    check(&json!({"title":"First","sections":[{"kind":"map","map":1}]}), &mut seen);
+    let first = check(&json!({"title":"First","sections":[{"kind":"map","map":1}]}), &mut seen);
     put(&["--add"], r#"[{"kind":"map","map":2},{"kind":"page","to":"item:3"}]"#).unwrap();
     assert!(put(&["--to", "item:1", "--part", "Vendors"], "").is_err());
     put(&["--lead", "News", "--title", "Second"], "").unwrap();
@@ -577,7 +846,7 @@ fn panel_store_edits_are_atomic_slot_owned_and_polled() {
     assert!(put(&[], &" ".repeat(panel::INPUT_LIMIT + 1)).is_err());
     assert_eq!(put(&["--add"], &json!({"kind":"page","to":"x".repeat(crate::stream::PANEL)}).to_string())
         .unwrap_err().kind(), io::ErrorKind::FileTooLarge);
-    check(&page, &mut seen);
+    assert_eq!(check(&page, &mut seen).page, first.page, "edits keep the page");
     let path = dir.join("section.json");
     fs::write(&path, r#"{"kind":"map","map":4}"#).unwrap();
     std::thread::scope(|scope| {
@@ -586,14 +855,179 @@ fn panel_store_edits_are_atomic_slot_owned_and_polled() {
         }
     });
     for _ in 0..4 { page["sections"].as_array_mut().unwrap().push(json!({"kind":"map","map":4})); }
-    check(&page, &mut seen);
+    let edited = check(&page, &mut seen);
     put(&[], r#"{"to":"item:5"}"#).unwrap();
-    check(&json!({"to":"item:5"}), &mut seen);
+    let replaced = check(&json!({"to":"item:5"}), &mut seen);
+    assert!(replaced.page > edited.rev, "a replace starts a page");
     put(&["--clear"], "").unwrap();
-    let cleared = poll_panels_in(dir, &mut seen);
-    assert_eq!(cleared, vec![(1, Vec::new())]);
+    let cleared = check(&Value::Null, &mut seen);
+    assert_eq!(panel_bytes(&cleared).unwrap(), Vec::<u8>::new());
     put(&["--to", "item:6"], "").unwrap();
-    check(&json!({"to":"item:6"}), &mut seen);
+    assert!(check(&json!({"to":"item:6"}), &mut seen).page > cleared.page, "a closed panel's next write starts a page");
+    // a turn's write: both carriers name its job as the writer (a cancel freezes by it)
+    store.replace(Source::Turn { job: 7, attempt: 1, at: None }, Some(json!({"to":"item:7"}))).unwrap().unwrap();
+    let turned = check(&json!({"to":"item:7"}), &mut seen);
+    assert_eq!((turned.job(), turned.writer()), (7, 7));
+}
+
+#[test]
+fn a_starting_reader_carries_only_what_the_inbox_does_not_hold() {
+    let dir = &crate::stream::fixtures().0;
+    let store = PanelStore::in_dir(dir, "l1");
+    store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap();
+    number(dir);
+    let first = store.latest().unwrap();
+    let rev = first.rev;
+    crate::inbox::hold_in(dir, &held_key("l1"), held("l1", &first), rev);
+    let pass = || {
+        let mut holds = Vec::new();
+        carry_new(dir, &mut Seen::default(), &mut |_, _, rev, _| holds.push(rev));
+        holds
+    };
+    assert_eq!(pass(), Vec::<u64>::new(), "the inbox holds that revision: a second hold of it would be a second value at one revision");
+    // the file lost: its next write numbers past the inbox's (review N2), and is carried
+    fs::remove_file(&store.file).unwrap();
+    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:2"}))).unwrap(), Some(0), "unnumbered");
+    assert_eq!(pass(), [rev + 1]);
+}
+
+#[test]
+fn a_lost_file_and_inbox_number_past_what_the_game_saved() {
+    // review F6: with panels/<slot>.json and inbox.json both lost, the carrier numbers
+    // past the game's saved revision; numbering past nothing would have every revision refused
+    let dir = &crate::stream::fixtures().0;
+    let addons = dir.join("Game").join("Interface").join("AddOns");
+    let saved = dir.join("Game").join("WTF").join("Account").join("ACCOUNT").join("SavedVariables");
+    fs::create_dir_all(&addons).unwrap();
+    fs::create_dir_all(&saved).unwrap();
+    fs::write(dir.join("settings.toml"), format!("addons = '{}'\n", addons.display())).unwrap();
+    fs::write(saved.join(format!("{}.lua", crate::context::LINK)), "WowCompanionLinkDB = {\n}\n").unwrap();
+    fs::write(saved.join(format!("{PANELS}.lua")),
+        "WowCompanionPanelsDB = {\n[\"panels\"] = {\n[\"l1\"] = {\n[\"rev\"] = 40,\n},\n},\n}\n").unwrap();
+    let panels = saved.join(format!("{PANELS}.lua"));
+    let shown = fs::read(&panels).unwrap();
+    // the game writing its save as the slot's first write is made: the write is kept, its carry waits
+    fs::write(&panels, "WowCompanionPanelsDB = {
+[\"panels\"] = {
+").unwrap();
+    let store = PanelStore::in_dir(dir, "l1");
+    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap(), Some(0), "written, unnumbered");
+    let mut seen = Seen::default();
+    let mut pass = || {
+        let mut holds = Vec::new();
+        carry_new(dir, &mut seen, &mut |key, _, rev, _| holds.push((key, rev)));
+        holds
+    };
+    assert_eq!(pass(), [], "the carrier waits for the save");
+    fs::write(&panels, shown).unwrap();
+    assert_eq!(pass(), [("panel.l1".to_string(), 41)]);
+    assert_eq!((store.latest().unwrap().rev, &store.latest().unwrap().body), (41, &json!({"to":"item:1"})));
+    PanelStore::in_dir(dir, "l2").replace(Source::Idle, None).unwrap();
+    assert_eq!(pass(), [("panel.l2".to_string(), 1)], "a slot the game saved none for");
+    // a starting carrier, the inbox lost, the game having saved the file's revision: nothing to carry
+    fs::write(&panels, "WowCompanionPanelsDB = {
+[\"panels\"] = {
+[\"l1\"] = {
+[\"rev\"] = 41,
+},
+[\"l2\"] = {
+[\"rev\"] = 1,
+},
+},
+}
+").unwrap();
+    let mut holds = Vec::new();
+    carry_new(dir, &mut Seen::default(), &mut |_, _, rev, _| holds.push(rev));
+    assert_eq!(holds, Vec::<u64>::new(), "a revision the game saved is carried again");
+}
+
+/// A carrier's pass with nowhere to carry: numbers the new files in `dir`.
+#[cfg(test)]
+fn number(dir: &Path) {
+    carry_new(dir, &mut Seen::default(), &mut |_, _, _, _| {});
+}
+
+#[test]
+fn a_revision_carried_with_another_value_is_renumbered_past_it() {
+    // the file standing again at a revision the carrier took, with another value
+    // (a copy of it put back, then written): carried as it stands, the game would
+    // hold two values at one revision
+    let dir = &crate::stream::fixtures().0;
+    let store = PanelStore::in_dir(dir, "l1");
+    let mut seen = Seen::default();
+    let mut pass = || {
+        let mut holds = Vec::new();
+        carry_new(dir, &mut seen, &mut |_, msg, rev, _| holds.push((rev, msg)));
+        holds
+    };
+    store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap();
+    assert_eq!(pass().len(), 1);
+    let carried = store.latest().unwrap();
+    assert_eq!(pass(), [], "an unchanged file is carried once");
+    store.write(&Snapshot { body: json!({"to":"item:2"}), ..carried.clone() }).unwrap();
+    let holds = pass();
+    let now = store.latest().unwrap();
+    assert_eq!((now.rev, now.page, &now.body), (carried.rev + 1, carried.rev + 1, &json!({"to":"item:2"})), "renumbered past the carried revision, a page of its own");
+    assert_eq!(holds, [(carried.rev + 1, held("l1", &now))]);
+    store.write(&now).unwrap();
+    assert_eq!(pass(), [], "the same value at the carried revision is the one carried");
+}
+
+#[test]
+fn a_turn_s_writes_name_their_place_and_its_page_is_one() {
+    let dir = &crate::stream::fixtures().0;
+    let store = PanelStore::in_dir(dir, "l2");
+    let page = |n: u32| json!({"to": format!("item:{n}")});
+    let at = |job, round, n| Source::Turn { job, attempt: 1, at: Some((round, n)) };
+    let write = |source, n| store.replace(source, Some(page(n))).unwrap();
+    write(at(7, 0, 1), 1).unwrap();
+    number(dir);
+    let first = store.latest().unwrap().rev;
+    assert_eq!(write(at(7, 0, 1), 2), None, "a replayed write is no write");
+    let turn = store.latest().unwrap();
+    assert_eq!((turn.body.clone(), turn.page), (page(1), first));
+    write(Source::Turn { job: 7, attempt: 1, at: None }, 3).unwrap();
+    write(at(7, 0, 2), 4).unwrap();
+    store.add(Source::Idle, Map::from_iter([("title".to_string(), json!("Idle"))])).unwrap();
+    let edited = store.latest().unwrap();
+    assert_eq!((edited.page, edited.body["to"].clone()), (first, json!("item:4")), "one page for the turn and its idle edits");
+    assert_eq!(edited.job(), 7, "an idle edit leaves the page its turn's, live while it runs (review N6)");
+    write(Source::Idle, 5).unwrap();
+    let idle = store.latest().unwrap();
+    assert!(idle.page > edited.page, "an idle replace starts a page");
+    assert_eq!(write(at(7, 0, 2), 6), None);
+    let back = write(at(7, 1, 0), 7).unwrap();
+    assert_eq!(store.latest().unwrap().page, back, "the turn writing again after an idle page: a page of its own");
+    // a turn that closes its panel and writes again: a page of its own (review B3)
+    store.replace(at(7, 1, 1), None).unwrap();
+    let reopened = write(at(7, 1, 2), 10).unwrap();
+    assert_eq!(store.latest().unwrap().page, reopened, "a closed panel's next write starts a page");
+    assert_eq!(store.latest().unwrap().job(), 7);
+    let next = write(at(8, 0, 1), 8).unwrap();
+    assert_eq!(store.latest().unwrap().page, next, "a new turn starts a page");
+    assert_eq!(write(at(7, 9, 9), 9), None, "an older turn's write after a newer one's is no write");
+    assert!(store.latest().unwrap().rev >= next);
+}
+
+#[test]
+fn a_revision_names_its_writer_beside_its_page_s_owner() {
+    // a cancel freezes what the cancelled job wrote, never its page (the player's
+    // rule, 2026-12-16): an idle patch to that page is no write of its
+    let dir = &crate::stream::fixtures().0;
+    let store = PanelStore::in_dir(dir, "l2");
+    let turn = |round| Source::Turn { job: 7, attempt: 1, at: Some((round, 1)) };
+    let first = store.replace(turn(0), Some(json!({"title":"T","sections":[{"id":"a","kind":"text","body":"x"}]}))).unwrap().unwrap();
+    let written = |page, job, writer| {
+        let now = store.latest().unwrap();
+        assert_eq!((now.page, now.job(), now.writer()), (page, job, writer));
+        let msg = held("l2", &now).lua();
+        assert!(msg.contains(&format!("job = {job},")) && msg.contains(&format!("writer = {writer}")), "the inbox carries both: {msg}");
+    };
+    written(first, 7, 7);
+    store.patch(Source::Idle, Map::from_iter([("title".to_string(), json!("Idle"))]), vec![json!({"op":"upsert_section","section":{"id":"a","kind":"text","body":"y"}})]).unwrap();
+    written(first, 7, 0);
+    store.add(turn(1), Map::new()).unwrap();
+    written(first, 7, 7);
 }
 
 #[test]
@@ -635,11 +1069,11 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
     };
 
     // Patching an empty/non-existent panel with a destructive op fails cleanly
-    assert!(store.patch(Map::new(), vec![json!({"op":"remove_section","id":"missing"})]).is_err());
-    assert!(store.patch(Map::new(), vec![]).is_err());
+    assert!(store.patch(Source::Idle, Map::new(), vec![json!({"op":"remove_section","id":"missing"})]).is_err());
+    assert!(store.patch(Source::Idle, Map::new(), vec![]).is_err());
 
     // Seed initial panel via upsert_section + headers on an empty store
-    store.patch(hdr("Run", "Starting"), vec![
+    store.patch(Source::Idle, hdr("Run", "Starting"), vec![
         json!({"op":"upsert_section","section":{"kind":"text","id":"intro","body":"Step 0"}}),
         json!({"op":"upsert_section","section":{"kind":"plan","id":"plan","steps":[
             {"id":"s1","label":"Gather","state":"running","progress":{"n":1,"total":4}},
@@ -664,7 +1098,7 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
     ]).unwrap();
 
     // upsert_section before/after + in-place update + all 6 section kinds for upsert_item / remove_item + widget_data merge/replace
-    store.patch(hdr("Run", "Updated"), vec![
+    store.patch(Source::Idle, hdr("Run", "Updated"), vec![
         // Insert banner before "intro"
         json!({"op":"upsert_section","before":"intro","section":{"kind":"text","id":"banner","body":"Live","tone":"gold"}}),
         // Insert footer after "intro"
@@ -685,7 +1119,7 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
         json!({"op":"widget_data","id":"w1","merge":true,"data":r#"{"count":5,"rate":1.5}"#}),
     ]).unwrap();
 
-    let (_, page) = store.latest().unwrap();
+    let page = store.latest().unwrap().body;
     let sections = page["sections"].as_array().unwrap();
     assert_eq!(page["title"], "Run");
     assert_eq!(page["lead"], "Updated");
@@ -705,10 +1139,10 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
     assert_eq!(w1_data, json!({"count":5,"stale":false,"rate":1.5}));
 
     // widget_data replace drops old keys
-    store.patch(Map::new(), vec![
+    store.patch(Source::Idle, Map::new(), vec![
         json!({"op":"widget_data","id":"w1","data":r#"{"only":42}"#}),
     ]).unwrap();
-    let (_, page) = store.latest().unwrap();
+    let page = store.latest().unwrap().body;
     assert_eq!(
         page["sections"].as_array().unwrap().iter().find(|s| s["id"] == "w1").unwrap()["data"],
         json!(r#"{"only":42}"#)
@@ -720,20 +1154,20 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
     assert_eq!(panel::decode_wire(&encoded).unwrap(), expected);
 
     // Multi-view panel: upsert_view, remove_view, and view_id-targeted section/item/widget ops
-    store.replace(Some(json!({
+    store.replace(Source::Idle, Some(json!({
         "title": "Views",
         "views": [
             {"id":"v1","label":"One","sections":[{"kind":"widget","id":"vw","name":"ticker","data":r#"{"n":1}"#}]},
             {"id":"v2","label":"Two","to":"item:10620"}
         ]
     }))).unwrap();
-    store.patch(Map::new(), vec![
+    store.patch(Source::Idle, Map::new(), vec![
         json!({"op":"upsert_section","view_id":"v1","section":{"kind":"text","id":"vt","body":"Inside v1"}}),
         json!({"op":"widget_data","view_id":"v1","id":"vw","merge":true,"data":r#"{"extra":"ok"}"#}),
         json!({"op":"upsert_view","view":{"id":"v3","label":"Three","lead":"Added","to":"item:12363"}}),
         json!({"op":"remove_view","id":"v2"}),
     ]).unwrap();
-    let (_, vpage) = store.latest().unwrap();
+    let vpage = store.latest().unwrap().body;
     let views = vpage["views"].as_array().unwrap();
     assert_eq!(views.len(), 2);
     assert_eq!(views[0]["id"], "v1");
@@ -746,7 +1180,7 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
     assert_eq!(panel::decode_wire(&panel::draft(&vpage).unwrap()).unwrap(), vexpected);
 
     // Error cases leave the stored snapshot unchanged
-    let rev_before = store.revision();
+    let rev_before = store.latest().unwrap().rev;
     for bad in [
         vec![json!({"op":"bogus"})],
         vec![json!({"op":"upsert_section","view_id":"v1","section":{"kind":"text","body":"No id"}})],
@@ -757,13 +1191,13 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
         vec![json!({"op":"upsert_view","view":{"label":"No id","to":"item:1"}})],
         vec![json!({"op":"remove_view","id":"v1"}), json!({"op":"remove_view","id":"v3"})],
     ] {
-        assert!(store.patch(Map::new(), bad).is_err());
+        assert!(store.patch(Source::Idle, Map::new(), bad).is_err());
     }
-    assert_eq!(store.revision(), rev_before);
+    assert_eq!(store.latest().unwrap().rev, rev_before);
 
     // Cleared panel rejects patch that leaves an invalid page
-    store.replace(None).unwrap();
-    assert!(store.patch(Map::new(), vec![json!({"op":"remove_view","id":"v1"})]).is_err());
+    store.replace(Source::Idle, None).unwrap();
+    assert!(store.patch(Source::Idle, Map::new(), vec![json!({"op":"remove_view","id":"v1"})]).is_err());
 }
 
 #[test]
@@ -771,7 +1205,7 @@ fn panel_store_patch_supports_timeline_upsert_and_remove_item() {
     let dir = &crate::stream::fixtures().0;
     let store = PanelStore::in_dir(dir, "r2");
 
-    store.patch(Map::new(), vec![
+    store.patch(Source::Idle, Map::new(), vec![
         json!({"op":"upsert_section","section":{
             "kind":"timeline","id":"tl","label":"Raid","meta":"2 stops",
             "stops":[
@@ -782,13 +1216,13 @@ fn panel_store_patch_supports_timeline_upsert_and_remove_item() {
     ]).unwrap();
 
     // Update s1 in place, append s3, remove s2
-    store.patch(Map::new(), vec![
+    store.patch(Source::Idle, Map::new(), vec![
         json!({"op":"upsert_item","section_id":"tl","item":{"id":"s1","label":"Buffs","time":"19:00","state":"done"}}),
         json!({"op":"upsert_item","section_id":"tl","item":{"id":"s3","label":"Boss","time":"19:30","state":"running"}}),
         json!({"op":"remove_item","section_id":"tl","id":"s2"}),
     ]).unwrap();
 
-    let (_, page) = store.latest().unwrap();
+    let page = store.latest().unwrap().body;
     let stops = page["sections"][0]["stops"].as_array().unwrap();
     assert_eq!(stops.len(), 2);
     assert_eq!(stops[0]["state"], "done");
@@ -796,15 +1230,15 @@ fn panel_store_patch_supports_timeline_upsert_and_remove_item() {
     assert_eq!(panel::decode_wire(&panel::draft(&page).unwrap()).unwrap(), page);
 
     // Invalid stop upsert or removing all stops fails cleanly and preserves revision
-    let rev = store.revision();
-    assert!(store.patch(Map::new(), vec![
+    let rev = store.latest().unwrap().rev;
+    assert!(store.patch(Source::Idle, Map::new(), vec![
         json!({"op":"upsert_item","section_id":"tl","item":{"id":"s1","label":"   "}})
     ]).is_err());
-    assert!(store.patch(Map::new(), vec![
+    assert!(store.patch(Source::Idle, Map::new(), vec![
         json!({"op":"remove_item","section_id":"tl","id":"s1"}),
         json!({"op":"remove_item","section_id":"tl","id":"s3"}),
     ]).is_err());
-    assert_eq!(store.revision(), rev);
+    assert_eq!(store.latest().unwrap().rev, rev);
 }
 
 #[test]
@@ -813,7 +1247,7 @@ fn panel_store_patch_preserves_and_updates_section_weights_and_rejects_text_styl
     let store = PanelStore::in_dir(dir, "r3");
 
     // Adjacent leads share a stage, followed by open flow and aside.
-    store.patch(Map::new(), vec![
+    store.patch(Source::Idle, Map::new(), vec![
         json!({"op":"upsert_section","section":{"kind":"facts","id":"build","weight":"lead","rows":[
             {"kind":"ratio","id":"pass","label":"Controller pass","n":3,"total":4,"bar":true}
         ]}}),
@@ -831,14 +1265,14 @@ fn panel_store_patch_preserves_and_updates_section_weights_and_rejects_text_styl
     ]).unwrap();
 
     // Patching an item or widget_data keeps the owning section's weight; upserting a section updates weight and order.
-    store.patch(Map::new(), vec![
+    store.patch(Source::Idle, Map::new(), vec![
         json!({"op":"upsert_item","section_id":"tests","item":{"id":"t1","label":"Tests","value":"49 / 49","tone":"good"}}),
         json!({"op":"widget_data","id":"spark","merge":true,"data":r#"{"n":2}"#}),
         json!({"op":"upsert_section","before":"tests","section":{"kind":"text","id":"divider","body":"Splits the lead run"}}),
         json!({"op":"upsert_section","section":{"kind":"text","id":"verdict","body":"Demoted to open flow"}}),
     ]).unwrap();
 
-    let (_, page) = store.latest().unwrap();
+    let page = store.latest().unwrap().body;
     let sections = page["sections"].as_array().unwrap();
     assert_eq!(sections[0]["id"], "build");
     assert_eq!(sections[0]["weight"], "lead");
@@ -858,14 +1292,14 @@ fn panel_store_patch_preserves_and_updates_section_weights_and_rejects_text_styl
     assert_eq!(panel::decode_wire(&panel::draft(&page).unwrap()).unwrap(), expected);
 
     // Invalid weight or removed text.style fails cleanly without advancing revision.
-    let rev = store.revision();
+    let rev = store.latest().unwrap().rev;
     for bad in [
         vec![json!({"op":"upsert_section","section":{"kind":"text","id":"bad1","body":"Hi","style":"plaque"}})],
         vec![json!({"op":"upsert_section","section":{"kind":"text","id":"bad2","body":"Hi","style":"plain"}})],
         vec![json!({"op":"upsert_section","section":{"kind":"text","id":"bad3","body":"Hi","weight":"normal"}})],
         vec![json!({"op":"upsert_section","section":{"kind":"actions","id":"bad4","weight":"loud","buttons":[{"label":"Go","to":"item:1"}]}})],
     ] {
-        assert!(store.patch(Map::new(), bad).is_err());
+        assert!(store.patch(Source::Idle, Map::new(), bad).is_err());
     }
-    assert_eq!(store.revision(), rev);
+    assert_eq!(store.latest().unwrap().rev, rev);
 }

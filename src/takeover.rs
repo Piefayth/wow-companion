@@ -41,7 +41,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         ledger::Outlet { retire: crate::channel::retire, changed: crate::channel::changed, post, numbered: crate::channel::numbered_to },
     ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
     if agents {
-        if let Err(err) = crate::stream::start(&addons, crate::turn::draft::poll_panels) { eprintln!("stream unavailable: {err}"); }
+        if let Err(err) = crate::stream::start(&addons) { eprintln!("stream unavailable: {err}"); }
     }
     // the channel's threads are essential: one that died would leave nothing
     // reaching the game and a handover waiting on it forever
@@ -49,7 +49,11 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         thread::Builder::new().name(name.into()).spawn(move || { let _essential = crash::Essential; work() })
             .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
     })?;
-    if !agents { crate::channel::release("usage"); }
+    if !agents { crate::channel::release("usage", crate::channel::Delivery::Wake); }
+    // after the stream and the sender, the two carriers it feeds
+    if agents && let Err(err) = crate::turn::draft::watch() {
+        post(&addons, Line::new("", "error", &format!("Panels will not reach the game: {err}")));
+    }
     if let Err(err) = ledger::apply_modules(&addons) {
         post(&addons, Line::new("", "error", &format!("Committed module files are still pending: {err}")));
     }

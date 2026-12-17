@@ -128,7 +128,8 @@ function M:Preview(view)
 	if view.kind == 2 then return false end
 	local slot = view.slot
 	local job = self.jobs[view.lead]
-	if not job or job.state ~= "running" or job.slot ~= slot
+	-- a cancelled job shows nothing more from the press on (the player's rule, 2026-12-16)
+	if not job or job.state ~= "running" or job.cancel or job.slot ~= slot
 		or job.lead ~= job.id or job.attempt ~= view.attempt or not self:Heard() then return false end
 	local draft = self.drafts[slot]
 	if not draft or draft.lead ~= view.lead or draft.attempt ~= view.attempt then

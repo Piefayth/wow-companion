@@ -88,7 +88,7 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
         assert(eid, "Errands.Add failed: " .. tostring(ewhy))
         _SIM_EID = eid
         -- Open a real side panel on main slot (persisted to WowCompanionPanelsDB.panels[""])
-        WC.Panel.Open({
+        WC.Link.Run({kind="panel", slot="", rev=1, page=1,
             title = "Orgrimmar Prep",
             lead = "Saved across /reload",
             sections = {
@@ -96,7 +96,7 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
                     { label = "Bags", kind = "count", n = 4 },
                 }},
             },
-        }, "")
+        })
         -- Persist a setting flag in WowCompanionDB
         WowCompanionDB = WowCompanionDB or {}
         WowCompanionDB._e2eSetting = "warm-verified"
@@ -495,8 +495,6 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
                 },
             ],
         },
-        lead=0,
-        attempt=0,
     )
     sim.tick(0.05, frames=4)
 
@@ -526,8 +524,6 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
                 },
             ],
         },
-        lead=0,
-        attempt=0,
         pump=False,
     )
 

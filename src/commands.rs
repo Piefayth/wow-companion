@@ -120,7 +120,10 @@ const COMMANDS: &[Command] = &[
         _ => None,
     }),
     command("sim-stream", "<dir>", "headless FSB2 TTF font pump for WoWSim full-stack tests", |a| match a {
-        [dir] => Some(crate::stream::sim_stream(Path::new(dir), crate::turn::draft::poll_panels)),
+        [dir] => {
+            let mut seen = crate::turn::draft::Seen::default();
+            Some(crate::stream::sim_stream(Path::new(dir), |stream| crate::turn::draft::sim_carry(&mut seen, stream)))
+        },
         _ => None,
     }),
     command("restore-save", "[file]", "the newest good copy of the save file back, game closed", |a| match a {
