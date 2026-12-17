@@ -676,13 +676,11 @@ GetMoney, UnitExists = function() return 500000 end, function() return false end
 function PanelTemplates_SetTab() error("PanelTemplates_SetTab must not be called by Window.lua SelectTab", 2) end
 UI_PANEL_LEFT = nil
 function ShowUIPanel(f)
-	if LOCKDOWN and not SECURE_EXEC then error("ShowUIPanel in combat lockdown", 2) end
 	if f and f.name and UIPanelWindows[f.name] and UIPanelWindows[f.name].area == "left" then UI_PANEL_LEFT = f end
 	f:Show()
 end
 function HideUIPanel(f)
 	if not f then return end
-	if LOCKDOWN and not SECURE_EXEC then error("HideUIPanel in combat lockdown", 2) end
 	if UI_PANEL_LEFT == f then UI_PANEL_LEFT = nil end
 	f:Hide()
 end
@@ -711,15 +709,9 @@ MenuUtil = {
 
 BIND_SEQ, BIND_READS, LAST_MACRO_RAN = 0, 0, nil
 function ClearOverrideBindings(owner)
-	if LOCKDOWN and not SECURE_EXEC then
-		error("ClearOverrideBindings called insecurely in combat on " .. tostring(owner and owner.name or owner), 2)
-	end
 	BINDINGS[owner] = {}
 end
 function SetOverrideBindingClick(owner, _, key, btn)
-	if LOCKDOWN and not SECURE_EXEC then
-		error("SetOverrideBindingClick called insecurely in combat on " .. tostring(owner and owner.name or owner), 2)
-	end
 	BIND_SEQ = BIND_SEQ + 1
 	BINDINGS[owner] = BINDINGS[owner] or {}
 	BINDINGS[owner][key] = { btn = btn, seq = BIND_SEQ }
@@ -885,7 +877,7 @@ function BeforeFrame(kind, name, parent, template)
 		if template and template:find("Secure") then
 			error("Protected CreateFrame(" .. tostring(name or template) .. ") during combat lockdown", 2)
 		end
-		if parent ~= nil and (CHECK_PARENTED or underBuiltWindow(parent)) then
+		if parent ~= nil and CHECK_PARENTED then
 			PARENTED_IN_COMBAT = PARENTED_IN_COMBAT + 1
 			error("Parented CreateFrame(" .. tostring(name or kind) .. ") during combat lockdown!", 2)
 		end
@@ -951,7 +943,6 @@ GamepadMode = {
 			EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 		end,
 		FrameHidden = function(self, f)
-			if LOCKDOWN and not SECURE_EXEC then error("FrameHidden called in combat lockdown", 2) end
 			for i = #self.shownFrames, 1, -1 do if self.shownFrames[i] == f then table.remove(self.shownFrames, i) end end
 			if self.focusedFrame == f then
 				local prev = SECURE_EXEC SECURE_EXEC = true
@@ -965,7 +956,6 @@ GamepadMode = {
 			end
 		end,
 		FrameShown = function(self, f, _, shouldFocus)
-			if LOCKDOWN and not SECURE_EXEC then error("FrameShown called in combat lockdown", 2) end
 			for _, cur in ipairs(self.shownFrames) do if cur == f then return false end end
 			self.shownFrames[#self.shownFrames + 1] = f
 			table.sort(self.shownFrames, function(a, b)
@@ -1012,11 +1002,9 @@ SmartNavigation = {
 }
 SmartNavigation.Pointer.Icon = { Cursor = SmartNavigation.Pointer:CreateTexture() }
 function SmartNavigation_MarkFrameFocusable(f)
-	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("MarkFrameFocusable under combat restriction", 2) end
 	FOCUSABLE_FRAMES[f] = true
 end
 function SmartNavigation_MarkFrameIgnored(f)
-	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("MarkFrameIgnored under combat restriction", 2) end
 	IGNORED_FRAMES[f] = true
 end
 function SmartNavigation_AddIgnoreInputNavigationOverride()
@@ -1171,6 +1159,7 @@ def combat_engine(locked: bool) -> Any:
     lua = spawn_base_vm()
     lua.globals().START_LOCKDOWN = locked
     lua.execute(REAL_WINDOW_HARNESS)
+    lua.globals().SIM_SECURITY.guard()
     luagame.engine(lua)
     lua.execute(POST_ENGINE_STUBS)
     return lua

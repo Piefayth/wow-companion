@@ -138,9 +138,11 @@ impl Simulator {
             let t = l.app_data_ref::<Tree>().unwrap();
             Ok(t.nodes.iter().filter(|(_, n)| n.protected).map(|(id, _)| id).collect::<Vec<_>>())
         })?;
-        let arm: Function = host(&lua, "@security.lua", include_str!("security.lua"))?
+        let model: Table = host(&lua, "@security.lua", include_str!("security.lua"))?
             .call((methods, explicit))?;
-        lua.named_registry_value::<Table>("dispatch")?.set("secure", arm)?;
+        model.get::<Function>("guard")?.call::<()>(())?;
+        lua.named_registry_value::<Table>("dispatch")?
+            .set("secure", model.get::<Function>("arm")?)?;
         g.get::<Table>("C_Texture")?.set(
             "GetAtlasInfo",
             lua.create_function(|l, k: String| {

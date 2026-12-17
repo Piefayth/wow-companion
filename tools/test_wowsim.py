@@ -426,6 +426,18 @@ class TestM3SecurityAndTaint(unittest.TestCase):
         sim.lua.execute('secBtn:SetSize(60, 30) secBtn:SetAttribute("macrotext", "/cheer")')
         self.assertEqual(sim.lua.eval("secBtn:GetWidth()"), 60)
 
+    def test_measured_combat_cases(self) -> None:
+        """The cases crates/wowsim-core/tests/lua.rs runs on the native client, on this one."""
+        sim = WoWSim(addons=["WowCompanion"], enable_security=True)
+        sim.boot(initial_frames=1)
+        cases = TOOLS.parent / "crates/wowsim-core/tests/security_cases.lua"
+        sim.lua.execute(cases.read_text(encoding="utf-8"), name="@security_cases.lua")
+        sim.lua.execute("cases(false)")
+        sim.enter_combat()
+        sim.lua.execute("cases(true)")
+        sim.leave_combat()
+        sim.lua.execute("cases(false)")
+
     def test_hardware_event_traps_positive_and_negative(self) -> None:
         sim = WoWSim(addons=["WowCompanion"], enable_security=True, enforce_hardware_events=True)
         sim.boot(initial_frames=1)

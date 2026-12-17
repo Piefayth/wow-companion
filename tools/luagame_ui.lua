@@ -214,11 +214,6 @@ local function getPartTexture(s, key)
 	if cur ~= nil and tex.texture == nil then tex:SetTexture(cur) end
 	return tex
 end
-local function checkProtected(f, op)
-	if LOCKDOWN and not SECURE_EXEC and f and f.isProtected then
-		error("Protected call " .. op .. " on " .. tostring(f.name or f.kind) .. " during combat lockdown", 2)
-	end
-end
 
 local function visibility(f, was)
 	if was == f:IsVisible() then return end
@@ -302,7 +297,6 @@ local methods = {
 		return false
 	end,
 	IsProtected = function(s) return s.isProtected == true end,
-	CanChangeProtectedState = function(s) return not (LOCKDOWN and not SECURE_EXEC and s.isProtected) end,
 	IsForbidden = function(s) return s.forbidden == true end,
 	SetForbidden = function(s) s.forbidden = true end,
 	GetName = function(s) return s.name end,
@@ -345,7 +339,6 @@ local methods = {
 		local oldP = s._parent ~= nil and s._parent or s.parent
 		if oldP == p then return end
 		local was = s:IsVisible()
-		checkProtected(s, "SetParent")
 		if oldP and oldP.children then
 			for i = #oldP.children, 1, -1 do
 				if oldP.children[i] == s then table.remove(oldP.children, i) end
@@ -358,9 +351,9 @@ local methods = {
 	end,
 	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
 	GetSize = function(s) return s:GetWidth(), s:GetHeight() end,
-	SetWidth = function(s, w) checkProtected(s, "SetWidth") s.w, s._ew = w, w end,
-	SetHeight = function(s, h) checkProtected(s, "SetHeight") s.h, s._eh = h, h end,
-	SetSize = function(s, w, h) checkProtected(s, "SetSize") s.w, s.h, s._ew, s._eh = w, h, w, h end,
+	SetWidth = function(s, w) s.w, s._ew = w, w end,
+	SetHeight = function(s, h) s.h, s._eh = h, h end,
+	SetSize = function(s, w, h) s.w, s.h, s._ew, s._eh = w, h, w, h end,
 	GetLeft = function(s) return s.left end, GetTop = function(s) return s.top end,
 	GetRight = function(s) return s.left + s.w end, GetBottom = function(s) return s.top - s.h end,
 	GetCenter = function(s) return s.left + s.w / 2, s.top - s.h / 2 end,
@@ -378,7 +371,7 @@ local methods = {
 		local l2, b2, w2, h2 = o:GetRect()
 		return l1 < l2 + w2 and l1 + w1 > l2 and b1 < b2 + h2 and b1 + h1 > b2
 	end,
-	GetScale = function(s) return s.scale or 1 end, SetScale = function(s, v) checkProtected(s, "SetScale") s.scale = v end,
+	GetScale = function(s) return s.scale or 1 end, SetScale = function(s, v) s.scale = v end,
 	SetIgnoreParentScale = function(s, on) s.ignoreParentScale = not not on end,
 	IsIgnoringParentScale = function(s) return s.ignoreParentScale == true end,
 	GetEffectiveScale = function(s)
@@ -617,7 +610,6 @@ local methods = {
 	GetMaskTexture = function(s, i) return s.masks and s.masks[i] or nil end,
 	GetNumMaskTextures = function(s) return #(s.masks or {}) end,
 	SetPoint = function(s, ...)
-		checkProtected(s, "SetPoint")
 		local n = select("#", ...)
 		local a1, a2, a3, a4, a5 = ...
 		local point = a1 or "CENTER"
@@ -652,11 +644,9 @@ local methods = {
 		if point == "TOPLEFT" then s.ox, s.oy = x, y end
 	end,
 	ClearAllPoints = function(s)
-		checkProtected(s, "ClearAllPoints")
 		s.pts, s.point, s.points, s.allPoints = nil, nil, {}, nil
 	end,
 	SetAllPoints = function(s, to)
-		checkProtected(s, "SetAllPoints")
 		local target = (type(to) == "table" and to) or (type(to) == "string" and _G[to]) or s.parent
 		s.allPoints = to or true
 		s.points = {
@@ -752,12 +742,11 @@ local methods = {
 	GetMotionScriptsWhileDisabled = function(s) return s.motionWhileDisabled == true end,
 	GetTextWidth = function(s) local fs = s.fontString return fs and fs:GetStringWidth() or (#tostring(s.text or "") * 6) end,
 	GetTextHeight = function(s) local fs = s.fontString return fs and fs:GetStringHeight() or 12 end,
-	StartMoving = function(s) checkProtected(s, "StartMoving") s.moving = true end,
-	StartSizing = function(s) checkProtected(s, "StartSizing") s.sizing = true end,
+	StartMoving = function(s) s.moving = true end,
+	StartSizing = function(s) s.sizing = true end,
 	StopMovingOrSizing = function(s)
 		STOP_MOVING_CALLS = (STOP_MOVING_CALLS or 0) + 1
 		if LOCKDOWN and not SECURE_EXEC then STOP_MOVING_IN_COMBAT = (STOP_MOVING_IN_COMBAT or 0) + 1 end
-		checkProtected(s, "StopMovingOrSizing")
 		s.moving, s.sizing = false, false
 	end,
 	SetID = function(s, id) s.id = id end, GetID = function(s) return s.id or 0 end,
@@ -776,7 +765,7 @@ local methods = {
 	SetTextureSliceMargins = function(s, l, t, r, b) s.sliceMargins = { l or 0, t or 0, r or 0, b or 0 } end,
 	GetTextureSliceMargins = function(s) local m = s.sliceMargins or { 0, 0, 0, 0 } return m[1], m[2], m[3], m[4] end,
 	SetEnabled = function(s, on) s.enabled = on and true or false end, IsEnabled = function(s) return s.enabled end,
-	Enable = function(s) s.enabled = true end, Disable = function(s) s.enabled = false end,
+	Enable = function(s) s:SetEnabled(true) end, Disable = function(s) s:SetEnabled(false) end,
 	GetChecked = function(s) return s.checked == true end,
 	SetChecked = function(s, on) s.checked = not not on end,
 	SetPromptInputIconKey = function(s, idx, key) s.promptInputIconKey = key or idx end,
@@ -1019,7 +1008,6 @@ local methods = {
 	end,
 	GetStatusBarTexture = function(s) s._sbTex = s._sbTex or region(s, "Texture") return s._sbTex end,
 	SetAttribute = function(s, k, v)
-		checkProtected(s, "SetAttribute")
 		s.attrs[k] = v
 		TRIGGER(s, "OnAttributeChanged", k, v)
 	end,
@@ -1391,7 +1379,6 @@ local methods = {
 	end,
 	HasFocus = function(s) return focus == s end,
 	SetShown = function(s, on)
-		checkProtected(s, on and "Show" or "Hide")
 		if s.shown == not not on then return end
 		local was = s:IsVisible()
 		s.shown = not not on

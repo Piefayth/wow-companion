@@ -38,41 +38,15 @@ BLIZZARD_TAINT_ROOTS: Tuple[str, ...] = (
 _SECURITY_LUA = r"""
 local SEC_PY, ROOT_NAMES = ...
 
-SIM_COMBAT_VIOLATIONS = {}
 SIM_HW_VIOLATIONS = {}
 SIM_STATE_DRIVERS = {}
 
-local PROTECTED_METHODS = {
-	"Show", "Hide", "SetShown",
-	"SetPoint", "ClearAllPoints", "SetAllPoints",
-	"SetSize", "SetWidth", "SetHeight", "SetScale",
-	"SetParent", "SetAttribute", "Enable", "Disable",
-}
-
-local function checkCombatMutation(f, op)
-	if LOCKDOWN and not SECURE_EXEC and f and f.isProtected then
-		local msg = "ADDON_ACTION_BLOCKED: " .. tostring(op) .. " on " .. tostring(f.name or f.kind) .. " during combat lockdown"
-		SIM_COMBAT_VIOLATIONS[#SIM_COMBAT_VIOLATIONS + 1] = msg
-		error(msg, 3)
-	end
-end
-
--- Wrap every protected mutation method on the shared frame metatable cleanly once
+-- Hardware-event trap on SecureActionButton:Click() for protected action types
 do
 	local mt = getmetatable(UIParent)
 	local m = mt and mt.__index
 	if type(m) == "table" and not m._simSecurityWrapped then
 		m._simSecurityWrapped = true
-		for _, mname in ipairs(PROTECTED_METHODS) do
-			local orig = m[mname]
-			if type(orig) == "function" then
-				m[mname] = function(s, ...)
-					checkCombatMutation(s, mname)
-					return orig(s, ...)
-				end
-			end
-		end
-		-- Hardware-event trap on SecureActionButton:Click() for protected action types
 		local origClick = m.Click
 		m.Click = function(s, btn, down, ...)
 			if s and not s:IsEnabled() then return end
@@ -91,22 +65,6 @@ do
 			local fn = s and s.scripts and s.scripts.OnClick
 			if fn then fn(s, btn or "LeftButton", down, ...) end
 		end
-	end
-end
-
--- Mark frames created with Secure* templates as protected
-do
-	local origCF = CreateFrame
-	function CreateFrame(kind, name, parent, template)
-		local f = origCF(kind, name, parent, template)
-		if type(template) == "string" and (
-			template:find("SecureActionButton", 1, true)
-			or template:find("SecureHandler", 1, true)
-			or template:find("SecureFrameTemplate", 1, true)
-		) then
-			f.isProtected = true
-		end
-		return f
 	end
 end
 
@@ -166,7 +124,7 @@ end
 
 function RegisterStateDriver(frame, state, values)
 	if not frame then return end
-	checkCombatMutation(frame, "RegisterStateDriver")
+	if not frame:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: RegisterStateDriver", 2) end
 	frame.isProtected = true
 	for _, drv in ipairs(SIM_STATE_DRIVERS) do
 		if drv.frame == frame and drv.state == state then
@@ -184,7 +142,7 @@ end
 
 function UnregisterStateDriver(frame, state)
 	if not frame then return end
-	checkCombatMutation(frame, "UnregisterStateDriver")
+	if not frame:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: UnregisterStateDriver", 2) end
 	for _, drv in ipairs(SIM_STATE_DRIVERS) do
 		if drv.frame == frame and (state == nil or drv.state == state) then
 			drv.active = false
@@ -315,6 +273,8 @@ class SecurityEnforcer:
         roots_tbl = sim.lua.table_from(list(BLIZZARD_TAINT_ROOTS))
         setup = sim.lua.eval(f"function(...) {_SECURITY_LUA} end")
         setup(sim.lua.table_from(cb), roots_tbl)
+        # The one model (crates/wowsim-core/src/security.lua) over this client's Blizzard stand-ins
+        sim.lua.globals().SIM_SECURITY.guard()
         # Snapshot Blizzard roots right before any addon Lua runs
         sim.lua.globals()._SIM_SNAPSHOT_BLIZZARD_ROOTS()
 
@@ -330,7 +290,7 @@ class SecurityEnforcer:
     def combat_violations(self) -> List[str]:
         if self._sim is None or self._sim.lua is None:
             return []
-        t = self._sim.lua.globals().SIM_COMBAT_VIOLATIONS
+        t = self._sim.lua.globals().SIM_REFUSED
         return [str(t[i]) for i in range(1, len(t) + 1)]
 
     def start_draw_tracking(self) -> None:

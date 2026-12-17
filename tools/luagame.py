@@ -448,7 +448,23 @@ def ui(**kw):
     if _UI_BC is None:
         _UI_BC = bytecode(Path(HERE, "luagame_ui.lua").read_bytes(), "@luagame_ui.lua")
     lua.execute(_UI_BC)
+    security(lua)
     return lua
+
+
+SECURITY = Path(ROOT, "crates/wowsim-core/src/security.lua").read_text(encoding="utf-8")
+
+
+def security(lua):
+    """The one combat and taint model every simulated client runs, over this widget engine:
+    SIM_SECURITY.guard() wraps the Blizzard stand-ins a harness defines, arm() snapshots."""
+    model = lua.globals().loadstring(SECURITY, "@security.lua")
+    explicit = lua.eval("""function()
+        local out = {}
+        for i = 1, #FRAMES do if FRAMES[i].isProtected then out[#out + 1] = FRAMES[i] end end
+        return out
+    end""")
+    lua.globals().SIM_SECURITY = model(lua.eval("getmetatable(UIParent).__index"), explicit)
 
 
 ENGINE = Path(ROOT, "addon/WowCompanion/Engine.lua").read_text(encoding="utf-8")
