@@ -68,13 +68,24 @@ unsafe fn stack(l: *mut ffi::lua_State) -> String {
     out.join(" < ")
 }
 
-/// Called by lmem.c with the bytes an allocator call is about to add (negative: free).
+/// What the VM was resizing (build.rs's wowsim_alloc_what), as the site's first frame.
+const WHAT: [&str; 5] = [
+    "",
+    "[thread stack] < ",
+    "[call records] < ",
+    "[string table] < ",
+    "[table resize] < ",
+];
+
+/// Called by lmem.c with the bytes an allocator call is about to add (negative: free) and what
+/// the VM was resizing, if anything.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wowsim_alloc_trace(l: *mut ffi::lua_State, delta: i64) {
+pub unsafe extern "C" fn wowsim_alloc_trace(l: *mut ffi::lua_State, delta: i64, what: c_int) {
     let mut guard = TRACE.lock().unwrap();
     let Some(t) = guard.as_mut() else { return };
     let Some(label) = t.label.clone() else { return };
-    let key = (t.run, label, unsafe { stack(l) });
+    let kind = WHAT.get(what as usize).copied().unwrap_or("");
+    let key = (t.run, label, format!("{kind}{}", unsafe { stack(l) }));
     let site = t.sites.entry(key).or_default();
     site.0 += delta;
     site.1 += 1;

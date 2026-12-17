@@ -194,16 +194,49 @@ int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {
     );
     // The allocation trace (src/alloc.rs): each heap change with the stack making it, read before
     // the allocator runs, while the old block and the CallInfo chain it may hold are still whole.
+    // The VM's own resizes say what they are (wowsim_alloc_what): a thread's stack (1) or call
+    // records (2), the string table (3), a table's array and hash parts (4); 0 is an object.
+    edit(
+        "lmem.h",
+        "LUAI_FUNC void *luaM_realloc_ (lua_State *L, void *block, size_t oldsize,",
+        "extern int wowsim_alloc_what;\nLUAI_FUNC void *luaM_realloc_ (lua_State *L, void *block, size_t oldsize,",
+    );
     edit(
         "lmem.c",
         "#include \"lmem.h\"",
-        "#include \"lmem.h\"\nextern volatile int wowsim_alloc_armed;\nvoid wowsim_alloc_trace (lua_State *L, long long delta);",
+        "#include \"lmem.h\"\nint wowsim_alloc_what = 0;\nextern volatile int wowsim_alloc_armed;\nvoid wowsim_alloc_trace (lua_State *L, long long delta, int what);",
     );
     edit(
         "lmem.c",
         "  block = (*g->frealloc)(g->ud, block, osize, nsize);",
-        "  if (wowsim_alloc_armed) wowsim_alloc_trace(L, (long long)nsize - (long long)osize);\n  block = (*g->frealloc)(g->ud, block, osize, nsize);",
+        "  if (wowsim_alloc_armed) wowsim_alloc_trace(L, (long long)nsize - (long long)osize, wowsim_alloc_what);\n  block = (*g->frealloc)(g->ud, block, osize, nsize);",
     );
+    for (file, old, what) in [
+        (
+            "ldo.c",
+            "  luaM_reallocvector(L, L->stack, L->stacksize, realsize, TValue);",
+            1,
+        ),
+        (
+            "ldo.c",
+            "  luaM_reallocvector(L, L->base_ci, L->size_ci, newsize, CallInfo);",
+            2,
+        ),
+        (
+            "lstring.c",
+            "    luaS_resize(L, tb->size*2);  /* too crowded */",
+            3,
+        ),
+        ("ltable.c", "  resize(L, t, nasize, nsize);", 4),
+        ("ltable.c", "  resize(L, t, nasize, totaluse - na);", 4),
+    ] {
+        edit(
+            file,
+            old,
+            // one block: lstring.c's resize is the body of an unbraced if
+            &format!("  {{ wowsim_alloc_what = {what};\n{old}\n  wowsim_alloc_what = 0; }}"),
+        );
+    }
     edit(
         "ldblib.c",
         "static const luaL_Reg dblib[] = {",
