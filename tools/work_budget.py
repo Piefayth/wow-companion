@@ -36,10 +36,11 @@ def _clock_module():
     return str(crate / "target" / "release" / "examples" / name)
 
 
-# WC_WORK_TRACE=1: every instruction each runtime of a measurement runs, by addon file and line, for
-# compare_to_base to set head's beside base's (an increase's cause, traced). Tracing bypasses the base cache.
-TRACE = bool(os.environ.get("WC_WORK_TRACE"))
-_traced: list[Any] = []
+# WC_WORK_TRACE=<suite>: every instruction each runtime of that suite's measurement runs, by addon file
+# and line, for compare_to_base to set head's beside base's (an increase's cause, traced). The traced
+# suite bypasses the base cache and is not judged; the others run as ever.
+TRACE = os.environ.get("WC_WORK_TRACE")
+_traced: list[Any] | None = None
 LINE_COUNTER = r"""
 local counts, getinfo = {}, debug.getinfo
 WORK_TRACE = counts
@@ -55,7 +56,7 @@ end
 
 
 def install_clock(lua: Any, poll=None, interval=0) -> None:
-    if TRACE and poll is None:
+    if _traced is not None and poll is None:
         poll, interval = lua.execute(LINE_COUNTER), 1
         _traced.append(lua)
     lua.execute("""
@@ -262,13 +263,16 @@ def lupa_inputs():
 
 def _trace_of(measure, addon):
     """The measurement's result and its runtimes' instructions by line."""
-    _traced.clear()
-    result = measure(addon)
-    counts: dict[str, int] = {}
-    for lua in _traced:
-        for k, v in (lua.globals().WORK_TRACE or {}).items():
-            counts[k] = counts.get(k, 0) + int(v)
-    _traced.clear()
+    global _traced
+    _traced = []
+    try:
+        result = measure(addon)
+        counts: dict[str, int] = {}
+        for lua in _traced:
+            for k, v in (lua.globals().WORK_TRACE or {}).items():
+                counts[k] = counts.get(k, 0) + int(v)
+    finally:
+        _traced = None
     return result, counts
 
 
@@ -285,7 +289,7 @@ def compare_to_base(name, measure, metrics=dict, *, fixture=None, inputs=lupa_in
     args, _ = suite_args()
     base, trailers = comparison(args.approvals, args.base)
     head_tree = working_tree()
-    if TRACE:
+    if TRACE == name:
         head, head_lines = _trace_of(measure, extract(head_tree))
         base_tree = git("rev-parse", base + ":addon")
         _, base_lines = _trace_of(measure, extract(base_tree))
