@@ -8,6 +8,7 @@ pub mod metrics;
 pub mod panel;
 pub mod pool;
 pub mod serve;
+pub mod shot;
 pub mod stack;
 pub mod state;
 pub mod worker;
@@ -132,6 +133,33 @@ pub enum Action {
     Report {
         #[arg(long)]
         json: bool,
+    },
+    /// Capture a headless CDP screenshot of the Kanban board at exact viewport width (e.g. 390x844).
+    Shot {
+        /// Output PNG path.
+        #[arg(long)]
+        out: PathBuf,
+        /// Viewport width in CSS pixels (default: 390 phone width).
+        #[arg(long, default_value_t = 390)]
+        width: u32,
+        /// Viewport height in CSS pixels (default: 844).
+        #[arg(long, default_value_t = 844)]
+        height: u32,
+        /// Optional URL hash to drive tabs or card sheets (e.g. `#tab=queued&open=msg-step-5`).
+        #[arg(long)]
+        hash: Option<String>,
+        /// Optional static fixture JSON (defaults to live store on an ephemeral no-auth server).
+        #[arg(long)]
+        fixture: Option<PathBuf>,
+        /// Optional explicit URL instead of starting an ephemeral loopback server.
+        #[arg(long)]
+        url: Option<String>,
+        /// Capture full scrollable height beyond the viewport.
+        #[arg(long)]
+        full_page: bool,
+        /// Milliseconds to wait after navigation for data & paint (default: 800).
+        #[arg(long, default_value_t = 800)]
+        wait_ms: u64,
     },
     /// Supervise the persistent stack (serve + panel-watch + cloudflared + optional worker loop) with 7-day idle reminder.
     Up {
@@ -385,6 +413,32 @@ pub fn execute(cmd: Orch) -> Result<bool> {
             }
             Ok(true)
         }
+        Action::Shot {
+            out,
+            width,
+            height,
+            hash,
+            fixture,
+            url,
+            full_page,
+            wait_ms,
+        } => {
+            shot::run(
+                &store,
+                &repo_root,
+                shot::ShotOptions {
+                    out,
+                    width,
+                    height,
+                    hash,
+                    fixture,
+                    url,
+                    full_page,
+                    wait_ms,
+                },
+            )?;
+            Ok(true)
+        }
     }
 }
 
@@ -490,7 +544,13 @@ fn run_loop(
                         Ok(ch) => {
                             let child_pid = ch.id();
                             let now = state::now_unix();
-                            let _ = store.update_task(&task_id, |t| t.status = "in_progress".into());
+                            let card_started = task.started_at.unwrap_or(now);
+                            let _ = store.update_task(&task_id, |t| {
+                                t.status = "in_progress".into();
+                                if t.started_at.is_none() {
+                                    t.started_at = Some(card_started);
+                                }
+                            });
                             let _ = store.mutate_runtime(|r| {
                                 // Don't clobber if the fast-starting child already called slot_claim.
                                 let already_claimed = r.slots.get(&slot_name).is_some_and(|st| {
@@ -508,11 +568,13 @@ fn run_loop(
                                             worker: Some(task.effective_worker().to_string()),
                                             pid: None,
                                             owner_pid: Some(child_pid),
-                                            started_at: now,
+                                            started_at: card_started,
                                             last_activity: now,
                                             turns: 0,
                                             tokens: 0,
                                             ci_round: 0,
+                                            verify_done: None,
+                                            verify_total: None,
                                             last_line: "Launching worker process".into(),
                                         },
                                     );

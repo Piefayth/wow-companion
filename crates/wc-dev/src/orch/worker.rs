@@ -4,7 +4,10 @@
 use crate::orch::{
     metrics::{self, CardMetrics, CmdTiming, SuiteCount},
     pool,
-    state::{SlotState, Store, Task, VerifyPermit, check_disk_headroom, kill_process_tree, now_unix},
+    state::{
+        SlotState, Store, Task, VerifyPermit, check_disk_headroom, kill_process_tree, now_unix,
+        parse_verify_eligible,
+    },
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -32,6 +35,7 @@ struct MetricsAccum {
     started: Instant,
     prepare_s: u64,
     implement_s: u64,
+    verify_wait_s: u64,
     verify_s: u64,
     fix_s: u64,
     review_s: u64,
@@ -46,6 +50,7 @@ impl MetricsAccum {
             started: Instant::now(),
             prepare_s: 0,
             implement_s: 0,
+            verify_wait_s: 0,
             verify_s: 0,
             fix_s: 0,
             review_s: 0,
@@ -65,9 +70,11 @@ impl MetricsAccum {
             total_s: self.started.elapsed().as_secs(),
             prepare_s: self.prepare_s,
             implement_s: self.implement_s,
+            verify_wait_s: self.verify_wait_s,
             verify_s: self.verify_s,
             fix_s: self.fix_s,
             review_s: self.review_s,
+            merge_s: 0,
             fix_rounds: self.fix_rounds,
             steps,
             tokens,
@@ -111,11 +118,24 @@ pub fn run_task(
         "phase",
         format!("Starting on {slot_name} (branch {branch}, worker {worker_kind})"),
     )?;
+    let now_start = now_unix();
+    let card_started_at = task.started_at.unwrap_or(now_start);
     store.update_task(task_id, |t| {
         t.status = "in_progress".into();
         t.branch = Some(branch.clone());
+        if t.started_at.is_none() {
+            t.started_at = Some(card_started_at);
+        }
     })?;
-    slot_claim(store, slot_name, task_id, &branch, &worker_kind, "Preparing worktree slot")?;
+    slot_claim(
+        store,
+        slot_name,
+        task_id,
+        &branch,
+        &worker_kind,
+        card_started_at,
+        "Preparing worktree slot",
+    )?;
 
     let mut m = MetricsAccum::new();
     let t_prep = Instant::now();
@@ -170,7 +190,7 @@ pub fn run_task(
 
     if store.is_cancelled(task_id) {
         m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-        return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+        return cancel_task(store, slot_name, &policy.base_branch, task_id);
     }
     if !outcome.exit_ok && outcome.capped.is_none() {
         store.append_feed(task_id, "warn", "Worker exited non-zero; proceeding to VERIFY to inspect diff")?;
@@ -183,8 +203,6 @@ pub fn run_task(
             &policy.base_branch,
             task_id,
             &format!("Worker hit cap during IMPLEMENT: {reason}. Review diff on branch {branch} or approve retry."),
-            total_turns,
-            total_tokens,
         );
     }
 
@@ -193,7 +211,7 @@ pub fn run_task(
     loop {
         if store.is_cancelled(task_id) {
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-            return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+            return cancel_task(store, slot_name, &policy.base_branch, task_id);
         }
         store.update_task(task_id, |t| t.status = "verifying".into())?;
         slot_phase(
@@ -204,10 +222,13 @@ pub fn run_task(
             ci_round,
             "Acquiring verify slot...",
         )?;
+        let t_wait = Instant::now();
         let Some(_verify_permit) = acquire_verify_permit(store, slot_name, task_id, policy.max_verify)? else {
+            m.verify_wait_s += t_wait.elapsed().as_secs();
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-            return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+            return cancel_task(store, slot_name, &policy.base_branch, task_id);
         };
+        m.verify_wait_s += t_wait.elapsed().as_secs();
         slot_activity(store, slot_name, "Running wc-dev lint + verify --changed")?;
         if pool::sync_with_base(&slot_dir, &policy.base_branch).unwrap_or(false) {
             let _ = store.append_feed(
@@ -230,7 +251,7 @@ pub fn run_task(
         m.verify_s += t_ver.elapsed().as_secs();
         if store.is_cancelled(task_id) {
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-            return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+            return cancel_task(store, slot_name, &policy.base_branch, task_id);
         }
         match verify_res {
             Ok(()) => {
@@ -256,8 +277,6 @@ pub fn run_task(
                             policy.max_ci_rounds,
                             tail_lines(&failure_excerpt, 30)
                         ),
-                        total_turns,
-                        total_tokens,
                     );
                 }
                 ci_round += 1;
@@ -297,7 +316,7 @@ pub fn run_task(
                 total_tokens += fix_out.tokens;
                 if store.is_cancelled(task_id) {
                     m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-                    return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+                    return cancel_task(store, slot_name, &policy.base_branch, task_id);
                 }
                 if let Some(reason) = fix_out.capped {
                     m.flush(store, task_id, &worker_kind, "blocked", total_turns, total_tokens);
@@ -307,8 +326,6 @@ pub fn run_task(
                         &policy.base_branch,
                         task_id,
                         &format!("Fix worker round {ci_round} hit cap: {reason}"),
-                        total_turns,
-                        total_tokens,
                     );
                 }
             }
@@ -318,7 +335,7 @@ pub fn run_task(
     // Phase 3: Optional single-pass diff-only Opus review
     if store.is_cancelled(task_id) {
         m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-        return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+        return cancel_task(store, slot_name, &policy.base_branch, task_id);
     }
     if task.reviewer.as_deref() == Some("opus-diff-only") {
         store.update_task(task_id, |t| t.status = "reviewing".into())?;
@@ -352,7 +369,7 @@ pub fn run_task(
         total_tokens += rev_out.tokens;
         if store.is_cancelled(task_id) {
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-            return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+            return cancel_task(store, slot_name, &policy.base_branch, task_id);
         }
 
         if let Some(verdict) = parse_review_verdict(&rev_out.last_message) {
@@ -395,7 +412,7 @@ pub fn run_task(
                 total_tokens += fix_out.tokens;
                 if store.is_cancelled(task_id) {
                     m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-                    return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+                    return cancel_task(store, slot_name, &policy.base_branch, task_id);
                 }
                 slot_phase(
                     store,
@@ -405,10 +422,13 @@ pub fn run_task(
                     ci_round,
                     "Acquiring verify slot after review fixes...",
                 )?;
-                let Some(_verify_permit2) = acquire_verify_permit(store, slot_name, task_id, policy.max_verify)? else {
-                    m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-                    return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
-                };
+        let t_wait2 = Instant::now();
+        let Some(_verify_permit2) = acquire_verify_permit(store, slot_name, task_id, policy.max_verify)? else {
+            m.verify_wait_s += t_wait2.elapsed().as_secs();
+            m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
+            return cancel_task(store, slot_name, &policy.base_branch, task_id);
+        };
+        m.verify_wait_s += t_wait2.elapsed().as_secs();
                 slot_activity(store, slot_name, "Re-running verify after review fixes")?;
                 let t_ver2 = Instant::now();
                 let ver2 = verify_slot(
@@ -424,7 +444,7 @@ pub fn run_task(
                 m.verify_s += t_ver2.elapsed().as_secs();
                 if store.is_cancelled(task_id) {
                     m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-                    return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+                    return cancel_task(store, slot_name, &policy.base_branch, task_id);
                 }
                 if let Err(err) = ver2 {
                     m.flush(store, task_id, &worker_kind, "blocked", total_turns, total_tokens);
@@ -434,8 +454,6 @@ pub fn run_task(
                         &policy.base_branch,
                         task_id,
                         &format!("Post-review VERIFY failed on {branch}:\n{}", tail_lines(&err, 30)),
-                        total_turns,
-                        total_tokens,
                     );
                 }
             } else {
@@ -448,7 +466,7 @@ pub fn run_task(
 
     if store.is_cancelled(task_id) {
         m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
-        return cancel_task(store, slot_name, &policy.base_branch, task_id, total_turns, total_tokens);
+        return cancel_task(store, slot_name, &policy.base_branch, task_id);
     }
     let head = pool::git(&slot_dir, &["rev-parse", "--short", "HEAD"])?;
     store.update_task(task_id, |t| {
@@ -456,7 +474,6 @@ pub fn run_task(
         t.branch = Some(branch.clone());
         t.commit = Some(head.clone());
     })?;
-    record_totals(store, total_turns, total_tokens)?;
     m.flush(store, task_id, &worker_kind, "ready", total_turns, total_tokens);
     clear_slot(store, slot_name)?;
     pool::release_slot(&store.pool, slot_name, &policy.base_branch)?;
@@ -1293,6 +1310,9 @@ fn run_check(
     });
 
     let mut out_buf = String::new();
+    let track_progress = args.first().copied() == Some("verify");
+    let mut verify_done: u32 = 0;
+    let mut verify_total: Option<u32> = None;
     for line in BufReader::new(stdout).lines() {
         let Ok(line) = line else {
             break;
@@ -1305,6 +1325,13 @@ fn run_check(
         out_buf.push_str(&line);
         out_buf.push('\n');
         let trimmed = line.trim();
+        if track_progress
+            && verify_total.is_none()
+            && let Some(total) = parse_verify_eligible(trimmed)
+        {
+            verify_total = Some(total);
+            let _ = slot_verify_progress(store, slot_name, 0, Some(total), &format!("0/{total} checks"));
+        }
         if trimmed.starts_with("ok ")
             || trimmed.starts_with("same ")
             || trimmed.starts_with("FAIL ")
@@ -1313,7 +1340,12 @@ fn run_check(
             let kind = if trimmed.starts_with("FAIL ") { "error" } else { "check" };
             let short = truncate(trimmed, 120);
             let _ = store.append_feed(task_id, kind, &short);
-            let _ = slot_activity(store, slot_name, &short);
+            if track_progress {
+                verify_done += 1;
+                let _ = slot_verify_progress(store, slot_name, verify_done, verify_total, &short);
+            } else {
+                let _ = slot_activity(store, slot_name, &short);
+            }
         }
     }
 
@@ -1345,14 +1377,7 @@ pub fn autosave_wip(slot_dir: &Path, task_id: &str) -> Option<String> {
     pool::git(slot_dir, &["rev-parse", "--short", "HEAD"]).ok()
 }
 
-fn cancel_task(
-    store: &Store,
-    slot_name: &str,
-    base_branch: &str,
-    task_id: &str,
-    turns: u32,
-    tokens: u64,
-) -> Result<String> {
+fn cancel_task(store: &Store, slot_name: &str, base_branch: &str, task_id: &str) -> Result<String> {
     let slot_dir = pool::slot_dir(&store.pool, slot_name);
     let saved_sha = autosave_wip(&slot_dir, task_id);
     store.update_task(task_id, |t| {
@@ -1361,7 +1386,6 @@ fn cancel_task(
             t.commit = Some(sha.clone());
         }
     })?;
-    record_totals(store, turns, tokens)?;
     clear_slot(store, slot_name)?;
     let _ = pool::release_slot(&store.pool, slot_name, base_branch);
     store.clear_cancel(task_id);
@@ -1379,8 +1403,6 @@ fn block_task(
     base_branch: &str,
     task_id: &str,
     reason: &str,
-    turns: u32,
-    tokens: u64,
 ) -> Result<String> {
     let slot_dir = pool::slot_dir(&store.pool, slot_name);
     let saved_sha = autosave_wip(&slot_dir, task_id);
@@ -1395,7 +1417,6 @@ fn block_task(
             t.commit = Some(sha.clone());
         }
     })?;
-    record_totals(store, turns, tokens)?;
     clear_slot(store, slot_name)?;
     let _ = pool::release_slot(&store.pool, slot_name, base_branch);
     store.append_feed(task_id, "error", format!("BLOCKED: {}", first_line(&full_reason)))?;
@@ -1409,6 +1430,7 @@ fn slot_claim(
     task_id: &str,
     branch: &str,
     worker: &str,
+    started_at: u64,
     last_line: &str,
 ) -> Result<()> {
     let now = now_unix();
@@ -1423,11 +1445,13 @@ fn slot_claim(
                 worker: Some(worker.to_string()),
                 pid: None,
                 owner_pid: Some(std::process::id()),
-                started_at: now,
+                started_at,
                 last_activity: now,
                 turns: 0,
                 tokens: 0,
                 ci_round: 0,
+                verify_done: None,
+                verify_total: None,
                 last_line: truncate(last_line, 140),
             },
         );
@@ -1451,6 +1475,29 @@ fn slot_phase(
             s.worker = Some(worker.to_string());
             s.pid = None;
             s.ci_round = ci_round;
+            s.verify_done = None;
+            s.verify_total = None;
+            s.last_activity = now;
+            s.last_line = truncate(last_line, 140);
+        }
+    })
+}
+
+/// Update structured `verify` suite counts (`done / total`) and last check line.
+fn slot_verify_progress(
+    store: &Store,
+    slot_name: &str,
+    done: u32,
+    total: Option<u32>,
+    last_line: &str,
+) -> Result<()> {
+    let now = now_unix();
+    store.mutate_runtime(|rt| {
+        if let Some(s) = rt.slots.get_mut(slot_name) {
+            s.verify_done = Some(done);
+            if total.is_some() {
+                s.verify_total = total;
+            }
             s.last_activity = now;
             s.last_line = truncate(last_line, 140);
         }
@@ -1517,16 +1564,11 @@ pub(crate) fn clear_slot(store: &Store, slot_name: &str) -> Result<()> {
                 turns: 0,
                 tokens: 0,
                 ci_round: 0,
+                verify_done: None,
+                verify_total: None,
                 last_line: "Idle".into(),
             },
         );
-    })
-}
-
-fn record_totals(store: &Store, turns: u32, tokens: u64) -> Result<()> {
-    store.mutate_runtime(|rt| {
-        rt.totals.total_turns += turns as u64;
-        rt.totals.total_tokens += tokens;
     })
 }
 

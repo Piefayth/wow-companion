@@ -24,9 +24,13 @@ pub struct CardMetrics {
     pub total_s: u64,
     pub prepare_s: u64,
     pub implement_s: u64,
+    #[serde(default)]
+    pub verify_wait_s: u64,
     pub verify_s: u64,
     pub fix_s: u64,
     pub review_s: u64,
+    #[serde(default)]
+    pub merge_s: u64,
     pub fix_rounds: u32,
     pub steps: u32,
     pub tokens: u64,
@@ -71,6 +75,32 @@ pub fn latest_for_task(orch_dir: &Path, task_id: &str) -> Option<CardMetrics> {
         .into_iter()
         .rev()
         .find(|m| m.task_id == task_id)
+}
+
+/// Update the latest `ready` run record for `task_id` in `metrics.jsonl` once `merge-queue`
+/// finishes (`merged` or `merge_blocked`), keeping one coherent run record per card attempt.
+pub fn record_merge_outcome(orch_dir: &Path, task_id: &str, outcome: &str, merge_s: u64) -> Result<()> {
+    let mut all = load_all(orch_dir);
+    let Some(entry) = all
+        .iter_mut()
+        .rev()
+        .find(|m| m.task_id == task_id && m.outcome == "ready")
+    else {
+        return Ok(());
+    };
+    entry.outcome = outcome.to_string();
+    entry.merge_s += merge_s;
+    entry.total_s += merge_s;
+    let path = metrics_path(orch_dir);
+    let tmp = orch_dir.join(format!("metrics.{}.tmp", std::process::id()));
+    let mut buf = String::new();
+    for m in &all {
+        buf.push_str(&serde_json::to_string(m)?);
+        buf.push('\n');
+    }
+    fs::write(&tmp, buf).with_context(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
+    Ok(())
 }
 
 /// Extract suite names marked `uncached:` from `wc-dev verify` output and accumulate counts.
@@ -140,9 +170,11 @@ pub struct MetricsSummary {
     pub total_s: u64,
     pub prepare_s: u64,
     pub implement_s: u64,
+    pub verify_wait_s: u64,
     pub verify_s: u64,
     pub fix_s: u64,
     pub review_s: u64,
+    pub merge_s: u64,
     pub fix_rounds: u32,
     pub steps: u32,
     pub tokens: u64,
@@ -165,9 +197,11 @@ pub fn summarize(entries: &[CardMetrics]) -> MetricsSummary {
         s.total_s += m.total_s;
         s.prepare_s += m.prepare_s;
         s.implement_s += m.implement_s;
+        s.verify_wait_s += m.verify_wait_s;
         s.verify_s += m.verify_s;
         s.fix_s += m.fix_s;
         s.review_s += m.review_s;
+        s.merge_s += m.merge_s;
         s.fix_rounds += m.fix_rounds;
         s.steps += m.steps;
         s.tokens += m.tokens;
@@ -282,5 +316,47 @@ mod tests {
         assert_eq!(uncached[0].count, 2);
         assert_eq!(uncached[1].suite, "test_b.py");
         assert_eq!(uncached[1].count, 1);
+    }
+
+    #[test]
+    fn record_merge_outcome_promotes_latest_ready_and_accumulates_wait_and_merge_time() {
+        use super::{CardMetrics, append, load_all, record_merge_outcome, summarize};
+        let dir = std::env::temp_dir().join(format!("wc-orch-metrics-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let entry = CardMetrics {
+            ts: 100,
+            task_id: "card-a".into(),
+            worker: "astra".into(),
+            outcome: "ready".into(),
+            total_s: 200,
+            prepare_s: 5,
+            implement_s: 100,
+            verify_wait_s: 45,
+            verify_s: 50,
+            fix_s: 0,
+            review_s: 0,
+            merge_s: 0,
+            fix_rounds: 0,
+            steps: 10,
+            tokens: 500_000,
+            cmd_count: 5,
+            cmd_failed: 0,
+            slowest_cmds: vec![],
+            repeat_failures: vec![],
+            uncached_suites: vec![],
+        };
+        append(&dir, &entry).unwrap();
+        record_merge_outcome(&dir, "card-a", "merged", 18).unwrap();
+        let all = load_all(&dir);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].outcome, "merged");
+        assert_eq!(all[0].merge_s, 18);
+        assert_eq!(all[0].total_s, 218);
+        let sum = summarize(&all);
+        assert_eq!(sum.outcomes.get("merged").copied(), Some(1));
+        assert_eq!(sum.verify_wait_s, 45);
+        assert_eq!(sum.merge_s, 18);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

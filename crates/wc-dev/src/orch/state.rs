@@ -1,5 +1,6 @@
 //! Single-owner orchestration state stored outside the repo (`S:\wc-orch\` by default).
 //! Owns `queue.toml`, `decisions.toml`, `runtime.json`, `feeds/<id>.jsonl`, and `specs/<id>.md`.
+use crate::orch::metrics;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -97,6 +98,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -151,6 +154,17 @@ pub struct Decision {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MergeProgress {
+    pub tasks: Vec<String>,
+    pub stage: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
+    pub last_line: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RuntimeState {
     #[serde(default)]
     pub paused: bool,
@@ -158,13 +172,17 @@ pub struct RuntimeState {
     pub updated_at: u64,
     #[serde(default)]
     pub slots: BTreeMap<String, SlotState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_progress: Option<MergeProgress>,
     #[serde(default)]
     pub totals: RunTotals,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RunTotals {
+    #[serde(default)]
     pub total_turns: u64,
+    #[serde(default)]
     pub total_tokens: u64,
     #[serde(default)]
     pub merges_since_full_verify: u64,
@@ -178,7 +196,7 @@ pub struct SlotState {
     pub phase: String,
     pub worker: Option<String>,
     pub pid: Option<u32>,
-    /// PID of the orchestrator `loop`/`run` process owning this slot thread (never killed by `Stop`).
+    /// PID of the orchestrator `loop`/`run` process owning this slot (never killed by `Stop`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_pid: Option<u32>,
     pub started_at: u64,
@@ -187,6 +205,10 @@ pub struct SlotState {
     pub turns: u32,
     pub tokens: u64,
     pub ci_round: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_done: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_total: Option<u32>,
     pub last_line: String,
 }
 
@@ -219,6 +241,8 @@ pub struct StatusSnapshot {
     pub next_runnable: Option<String>,
     pub policy: Policy,
     pub totals: RunTotals,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_progress: Option<MergeProgress>,
     pub slots: Vec<SlotSnapshot>,
     pub tasks: Vec<TaskSnapshot>,
     pub decisions: Vec<Decision>,
@@ -240,6 +264,10 @@ pub struct SlotSnapshot {
     pub turns: u32,
     pub tokens: u64,
     pub ci_round: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_done: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_total: Option<u32>,
     pub last_line: String,
 }
 
@@ -479,8 +507,12 @@ impl Store {
     /// `in_progress`/`verifying`/`reviewing` task in `queue.toml` not owned by a live slot.
     /// Prevents orphaned tasks from staying stranded in "In Flight" after `orch down` or a crash.
     pub fn reap_dead_slots(&self) -> Result<()> {
+        let merge_busy = self.merge_lock_held();
         let mut live_tasks: BTreeSet<String> = BTreeSet::new();
         self.mutate_runtime(|rt| {
+            if !merge_busy {
+                rt.merge_progress = None;
+            }
             for (name, slot) in rt.slots.iter_mut() {
                 if let Some(tid) = slot.task_id.as_ref() {
                     if slot.is_alive() {
@@ -499,6 +531,8 @@ impl Store {
                             turns: 0,
                             tokens: 0,
                             ci_round: 0,
+                            verify_done: None,
+                            verify_total: None,
                             last_line: "Idle".into(),
                         };
                     }
@@ -508,7 +542,6 @@ impl Store {
         if !self.queue_path().exists() {
             return Ok(());
         }
-        let merge_busy = self.merge_lock_held();
         let mut requeued: Vec<String> = Vec::new();
         let mut restored_ready: Vec<String> = Vec::new();
         self.with_lock(|| {
@@ -581,10 +614,23 @@ impl Store {
                     turns: s.turns,
                     tokens: s.tokens,
                     ci_round: s.ci_round,
+                    verify_done: s.verify_done,
+                    verify_total: s.verify_total,
                     last_line: s.last_line.clone(),
                 }
             })
             .collect();
+
+        // Single source of truth for cumulative turns & tokens: recorded `metrics.jsonl` runs
+        // plus active in-flight slots (no separate drifting accumulator in `runtime.json`).
+        let recorded = metrics::load_all(&self.root);
+        let live_turns: u64 = slots.iter().map(|s| s.turns as u64).sum();
+        let live_tokens: u64 = slots.iter().map(|s| s.tokens).sum();
+        let totals = RunTotals {
+            total_turns: recorded.iter().map(|m| m.steps as u64).sum::<u64>() + live_turns,
+            total_tokens: recorded.iter().map(|m| m.tokens).sum::<u64>() + live_tokens,
+            merges_since_full_verify: runtime.totals.merges_since_full_verify,
+        };
 
         let tasks: Vec<TaskSnapshot> = queue
             .tasks
@@ -617,7 +663,8 @@ impl Store {
             p0_lock_active,
             next_runnable,
             policy: queue.policy,
-            totals: runtime.totals,
+            totals,
+            merge_progress: runtime.merge_progress,
             slots,
             tasks,
             decisions,
@@ -1105,6 +1152,7 @@ mod tests {
             branch: None,
             lane: lane.map(String::from),
             commit: None,
+            started_at: None,
             merged_at: None,
             tags: Vec::new(),
             notes: None,
@@ -1245,6 +1293,8 @@ mod tests {
                 turns: 5,
                 tokens: 0,
                 ci_round: 0,
+                verify_done: None,
+                verify_total: None,
                 last_line: "verify".into(),
             },
         );
@@ -1312,6 +1362,8 @@ mod tests {
                 turns: 12,
                 tokens: 5000,
                 ci_round: 0,
+                verify_done: None,
+                verify_total: None,
                 last_line: "Waiting for verify slot".into(),
             },
         );
@@ -1324,5 +1376,31 @@ mod tests {
         let rt2 = store.load_runtime().unwrap();
         assert_eq!(rt2.slots["slot-1"].task_id.as_deref(), Some("live-task"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_verify_eligible_extracts_total_from_header() {
+        use super::parse_verify_eligible;
+        assert_eq!(
+            parse_verify_eligible("7 changed paths (base 613bed7e), 152 discovered, 57 eligible, 0 excluded"),
+            Some(57)
+        );
+        assert_eq!(
+            parse_verify_eligible("requested: all, 153 discovered, 165 eligible, 0 excluded"),
+            Some(165)
+        );
+        assert_eq!(parse_verify_eligible("ok   test_plants.py 1.4s"), None);
+    }
+}
+
+/// Extract `<N>` from `wc-dev verify`'s header line (`..., <N> eligible, ...`).
+pub fn parse_verify_eligible(line: &str) -> Option<u32> {
+    let idx = line.find(" eligible")?;
+    let head = line[..idx].trim_end();
+    let token = head.rsplit(|c: char| !c.is_ascii_digit()).next()?;
+    if token.is_empty() {
+        None
+    } else {
+        token.parse().ok()
     }
 }
