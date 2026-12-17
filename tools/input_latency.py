@@ -3,6 +3,8 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
 
     python -I tools/guard.py tools/input_latency.py [ID...]          today's numbers, cold and warm
     python -I tools/guard.py tools/input_latency.py --profile ID     the functions an input runs
+    python -I tools/guard.py tools/input_latency.py --alloc ID       every allocation of the press and the
+                                                                       observed frames, by its Lua stack
     python -I tools/guard.py tools/input_latency.py --saves [ID...]  on a copy of this PC's saves
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
 
@@ -296,9 +298,9 @@ class Sim:
         # what the boot or the setup said is not the input's
         self.s.script("Diagnostics(true)")
 
-    def measure(self, ops, profile=False, observe=OBSERVE):
+    def measure(self, ops, profile=False, observe=OBSERVE, alloc=False):
         """Frames run by the input itself count toward the fixed observation interval."""
-        self.s.script("_INPUT_LATENCY.Press(...)", args=dict(observe=observe, profile=profile))
+        self.s.script("_INPUT_LATENCY.Press(...)", args=dict(observe=observe, profile=profile, alloc=alloc))
         for op in ops:
             self.run(op)
         remaining = self.s.script("return _INPUT_LATENCY.Remaining()")
@@ -309,18 +311,21 @@ class Sim:
             raise RuntimeError("the input raised: %s" % json.dumps(problems)[:2000])
         return out
 
-    def replay(self, mode, screen, setup, ops, fixture="", observe=OBSERVE, check="", *, profile):
+    def replay(self, mode, screen, setup, ops, fixture="", observe=OBSERVE, check="", *, profile, alloc=False):
         if self.rich and fixture:
             self.s.script(fixture)
         result = {}
         for phase in ("cold", "warm"):
             self.open(mode, screen, setup)
-            out = self.measure(ops, profile=profile and phase == "warm", observe=observe)
+            out = self.measure(ops, profile=profile and phase == "warm", observe=observe, alloc=alloc)
             if self.rich and check:
                 self.s.script(check)
             result[phase] = summarise(out)
             if "profile" in out:
                 result["profile"] = out["profile"]
+        if alloc:
+            # read once, after both runs: reading creates Lua objects the warm run must not see
+            result["alloc"] = self.s.script("return debug.allocreport()")
         return result
 
 
@@ -356,11 +361,12 @@ def summarise(out):
     }
 
 
-def scenario(sid, addons, saves=(), counting=True, profile=False, extra=(), build=None):
-    """Cold then warm for one scenario, each a summary; with profile, the warm input's functions."""
+def scenario(sid, addons, saves=(), counting=True, profile=False, extra=(), build=None, alloc=False):
+    """Cold then warm for one scenario, each a summary; with profile, the warm input's functions;
+    with alloc, every allocation site of both runs."""
     sim = Sim(addons, saves, counting, extra=extra, build=build)
     try:
-        return sim.replay(*SCENARIOS[sid], profile=profile)
+        return sim.replay(*SCENARIOS[sid], profile=profile, alloc=alloc)
     finally:
         sim.close()
 
@@ -413,12 +419,24 @@ def show_profile(sid, prof, top=30):
     print("  calls into the API:", ", ".join("%s %d" % kv for kv in sorted(prof["api"].items(), key=lambda kv: -kv[1])[:20]))
 
 
+def show_alloc(sid, sites, r):
+    """Every allocation site of the press and the observed frames, by run, net bytes first; with the
+    measured totals, which the sites of each sum to."""
+    for run, phase in ((1, "cold"), (2, "warm")):
+        for label, metric in (("press", "press_alloc"), ("observe", "alloc")):
+            mine = [s for s in sites if s["run"] == run and s["label"] == label and s["bytes"]]
+            print("\n%s, %s %s: traced %d bytes, measured %d" % (sid, phase, label, sum(s["bytes"] for s in mine), r[phase][metric]))
+            for s in mine:
+                print("  %9d %6d  %s" % (s["bytes"], s["calls"], s["stack"]))
+
+
 def main(argv, addons):
     parser = argparse.ArgumentParser()
     parser.add_argument("--saves", action="store_true")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--time", action="store_true")
     group.add_argument("--profile", action="store_true")
+    group.add_argument("--alloc", action="store_true")
     parser.add_argument("ids", nargs="*")
     args = parser.parse_args(argv)
     ids = args.ids or SCENARIOS
@@ -440,7 +458,7 @@ def main(argv, addons):
         failed = []
         for sid in ids:
             try:
-                r = scenario(sid, addons, saves, profile=args.profile, extra=extra, build=build)
+                r = scenario(sid, addons, saves, profile=args.profile, extra=extra, build=build, alloc=args.alloc)
             except RuntimeError as e:
                 failed.append(sid)
                 print("%-32s failed: %s" % (sid, str(e).splitlines()[0][:300]), flush=True)
@@ -448,6 +466,8 @@ def main(argv, addons):
             rows(sid, r)
             if args.profile:
                 show_profile(sid, r["profile"])
+            if args.alloc:
+                show_alloc(sid, r["alloc"], r)
         if failed:
             sys.exit("%d inputs failed: %s" % (len(failed), " ".join(failed)))
     except ValueError as e:

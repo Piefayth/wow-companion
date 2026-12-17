@@ -538,7 +538,18 @@ byKind.recipes = function(b, rec, time, character, kind)
 	rev.recipe = revRecipe
 	return nil
 end
-byKind.vendor = function(b, rec, time, character, kind, changed)
+-- a recipe the character learned (Harvest's learned line): known from then, its window opened or not
+byKind.learned = function(b, rec, time, character)
+	if not rec.spell then return nil end
+	b.recipes = b.recipes or {}
+	local known = b.recipes[character] or {}
+	b.recipes[character] = known
+	known[rec.spell] = true
+	revRecipe = revRecipe + 1
+	rev.recipe = revRecipe
+	return nil
+end
+byKind.vendor =function(b, rec, time, character, kind, changed)
 	if not rec.npc then return nil end
 	if kind == "vendor" then
 		for _, row in ipairs(rec.rows or {}) do

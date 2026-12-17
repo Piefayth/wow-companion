@@ -1,5 +1,6 @@
-"""recipes.py's craft reads (how many a craft makes, its cooldown, an item used up) and
-crafts.py's demand and margin, on made-up tables, books and snapshots:
+"""recipes.py's craft reads (how many a craft makes, its cooldown, an item used up), the
+Compendium pack's recipe indexes built from them (make_profession_spells.py) and crafts.py's
+demand and margin, on made-up tables, books and snapshots:
     python -I tools/guard.py tools/test_crafts.py"""
 import os
 import sys
@@ -86,6 +87,20 @@ def check_gamedata():
     assert game.format_duration(255600000) == "71 h" and game.format_duration(500) == "0.5 s" and game.format_duration(600000) == "10 min"
 
 
+def check_pack():
+    """the Compendium's pack holds every craft crafts() knows: an item's use (the Salt Shaker) and a
+    recipe on two lines (Mooncloth here) among them"""
+    import make_profession_spells
+    c = recipes.crafts()
+    _, ix = make_profession_spells.recipe_tables(c, {19047: {165}, 18560: {197, 165}})
+    for key, craft in c.items():
+        for side, index in (("makes", "RecipesMaking"), ("reagents", "RecipesUsing")):
+            for i, _ in craft[side]:
+                assert int(key) in ix[index].get(int(i), ()), (key, side, i)
+    assert ix["RecipesMaking"][15409] == [19566] and ix["RecipesUsing"][16203] == [20040], ix
+    assert ix["LineRecipes"] == {165: [19047, 18560], 197: [18560]}, ix["LineRecipes"]
+
+
 def check_margin():
     book = {8171: [(500, 10)], 15409: [(399900, 1), (400000, 5)], 15407: [(213500, 117)],
             14256: [(8000, 1), (9000, 5)], 14342: [(630000, 80)]}
@@ -115,5 +130,6 @@ def check_margin():
 
 if __name__ == "__main__":
     check_gamedata()
+    check_pack()
     check_margin()
     print("crafts: all checks pass")

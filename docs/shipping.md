@@ -2250,7 +2250,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (248)
+## Source (249)
 
 - Cargo.lock
 - Cargo.toml
@@ -2373,6 +2373,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/examples/nav_experience/main.rs
 - crates/wowsim-core/examples/nav_experience/score.rs
 - crates/wowsim-core/src/addons.lua
+- crates/wowsim-core/src/alloc.rs
 - crates/wowsim-core/src/api.rs
 - crates/wowsim-core/src/art.lua
 - crates/wowsim-core/src/assets.rs

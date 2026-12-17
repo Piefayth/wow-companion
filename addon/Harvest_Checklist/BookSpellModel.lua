@@ -67,7 +67,7 @@ local function collect(c, pace)
 		c.read = coroutine.create(function()
 			local verified, n = {}, 0
 			C.Spells.Each(function(id, name, kinds, seen, subtext)
-				if seen or FX.recipeWitness(id) then
+				if seen or FX.witnessOf(id) then
 					if seen then FX.indexSpell(id) end
 					verified[id], n = #c.rows + 1, n + 1
 				end
@@ -339,6 +339,6 @@ function M.sections(id,block)
 	section("talents", "Talents", talents)
 	section("taught-by", "Taught by", Recipe.teacherSections(id)[1].rows)
 	local recipes = C.Sources.Professions().Recipes
-	if recipes and recipes[id] and FX.recipeWitness(id) then section("recipes", "Recipes", { Row.Door(Recipe.recipeRow(id)) }) end
+	if recipes and recipes[id] and FX.witnessOf(id) then section("recipes", "Recipes", { Row.Door(Recipe.recipeRow(id)) }) end
 	return out
 end

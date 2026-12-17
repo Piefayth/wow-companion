@@ -1009,7 +1009,7 @@ local function model(ent)
 				local name = R.SkillLineName(line) or ("Skill " .. line)
 				local confirmed = 0
 				if ready then
-					for _, spell in ipairs(ids) do if FX.recipeWitness(spell) then confirmed = confirmed + 1 end end
+					for _, spell in ipairs(ids) do if FX.witnessOf(spell) then confirmed = confirmed + 1 end end
 				end
 				items[#items + 1] = { key = "line:" .. line, name = name, right = ready and plural(confirmed, "recipe", "recipes") or Fmt.PENDING,
 					icon = prof.ProfessionIcons and prof.ProfessionIcons[line] or nil, dest = WC.Row.Place(P.list("recipes", line, name)) }
