@@ -1,6 +1,6 @@
 //! Speculative batch merge queue onto the always-green base branch.
-//! Merges up to 4 `ready` branches in `S:\wc-pool\merge`, runs `wc-dev verify all` once,
-//! fast-forwards the main checkout & pushes on green, and bisects (`O(log K)`) on red.
+//! Merges up to 4 `ready` branches in `S:\wc-pool\merge`, runs impact-scoped `wc-dev verify --changed`
+//! (with periodic full `verify all`), fast-forwards the main checkout & pushes on green, and bisects on red.
 use crate::orch::{
     pool,
     state::{Store, Task, now_unix, p0_lock_active},
@@ -15,21 +15,6 @@ const MAX_BATCH: usize = 4;
 pub struct MergeReport {
     pub merged: Vec<String>,
     pub blocked: Vec<String>,
-}
-
-/// Returns true if another process currently holds `S:\wc-orch\.merge.lock` (e.g. `verify all` in flight).
-pub fn is_busy(store: &Store) -> bool {
-    let lock_path = store.root.join(".merge.lock");
-    let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&lock_path) else {
-        return false;
-    };
-    match file.try_lock() {
-        Ok(()) => {
-            let _ = file.unlock();
-            false
-        }
-        Err(_) => true,
-    }
 }
 
 pub fn run(store: &Store, repo_root: &Path, wc_dev_exe: &Path, push: bool) -> Result<MergeReport> {
@@ -176,11 +161,23 @@ fn land_batch(
         let _ = store.append_feed(&t.id, "check", format!("Merge-queue running `wc-dev {verify_label}`..."));
     }
 
+    let max_verify = store
+        .load_queue()
+        .map(|q| q.policy.max_verify.max(1))
+        .unwrap_or(1);
+    let _verify_permit = loop {
+        if let Some(p) = store.try_acquire_verify_permit(max_verify) {
+            break p;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    };
+
     let verify_out = Command::new(&verify_exe)
         .args(&verify_args)
         .current_dir(&merge_dir)
         .output()
         .with_context(|| format!("running {} {verify_label}", verify_exe.display()))?;
+    drop(_verify_permit);
 
     if verify_out.status.success() {
         let sha = pool::git(&merge_dir, &["rev-parse", "HEAD"])?;

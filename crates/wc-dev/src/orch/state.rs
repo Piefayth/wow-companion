@@ -60,7 +60,7 @@ fn default_max_wip() -> usize {
     5
 }
 fn default_max_verify() -> usize {
-    2
+    1
 }
 fn default_base_branch() -> String {
     "probe-windows-findings".to_string()

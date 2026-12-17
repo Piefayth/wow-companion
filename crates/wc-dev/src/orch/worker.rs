@@ -2,7 +2,6 @@
 //!   SPEC -> IMPLEMENT (Astra/Claude) -> VERIFY (0-token wc-dev)
 //!        -> FIX (max 2 fresh rounds) -> REVIEW (optional single-pass Opus diff-only) -> ready
 use crate::orch::{
-    merge_queue,
     metrics::{self, CardMetrics, CmdTiming, SuiteCount},
     pool,
     state::{SlotState, Store, Task, VerifyPermit, check_disk_headroom, kill_process_tree, now_unix},
@@ -1166,30 +1165,25 @@ fn civil_from_days(days: u64) -> (i64, u64, u64) {
     (y, m, d)
 }
 
-/// Acquire a file-locked verify permit so heavy `rustc`/`verify` runs stay bounded to
-/// `max_verify` (or `1` while `merge-queue` holds `.merge.lock`) even when many agent slots run.
-/// Returns `Ok(None)` if the task was cancelled while waiting.
+/// Acquire a file-locked verify permit shared with `merge-queue` so heavy `rustc`/`verify` runs
+/// stay strictly bounded to `max_verify` (default 1, since a single `verify --changed` already
+/// runs 5-6 parallel suites). Returns `Ok(None)` if the task was cancelled while waiting.
 fn acquire_verify_permit(
     store: &Store,
     slot_name: &str,
     task_id: &str,
     max_verify: usize,
 ) -> Result<Option<VerifyPermit>> {
+    let limit = max_verify.max(1);
     let mut announced = false;
     loop {
         if store.is_cancelled(task_id) {
             return Ok(None);
         }
-        let merging = merge_queue::is_busy(store);
-        let limit = if merging { max_verify.min(1) } else { max_verify.max(1) };
         if let Some(permit) = store.try_acquire_verify_permit(limit) {
             return Ok(Some(permit));
         }
-        let msg = if merging {
-            "Waiting for verify slot (merge-queue active)".to_string()
-        } else {
-            format!("Waiting for verify slot ({limit}/{limit} busy)")
-        };
+        let msg = format!("Waiting for verify slot ({limit}/{limit} busy)");
         if !announced {
             announced = true;
             let _ = store.append_feed(task_id, "check", &msg);
