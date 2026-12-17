@@ -47,7 +47,13 @@ local function orderRows(ent, items, before, groupOf, settled)
 			o.rank[it.key] = o.n
 			o.group[it.key] = groupOf(it)
 		end
-		table.sort(items, function(a, b) return o.rank[a.key] < o.rank[b.key] end)
+		-- each key holds its own rank in 1..o.n: every item goes straight to its place
+		local at, j = {}, 0
+		for _, it in ipairs(items) do at[o.rank[it.key]] = it end
+		for r = 1, o.n do
+			local it = at[r]
+			if it then j = j + 1 items[j] = it end
+		end
 	end
 	return o
 end
