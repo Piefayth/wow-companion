@@ -34,33 +34,44 @@ function FX.trainers(spell)
 	local personal = C.Journal("book").trainerSpells
 	return shared and shared[spell], personal and personal[spell]
 end
--- Every spell a record witnesses, { [spell] = its words }: a character's recipe list ("Known by a
+-- A spell's witness words, nil when no record witnesses it: a character's recipe list ("Known by a
 -- player"), a craft or a player's cast ("Cast by a player"), a trainer's list, ours or other players'
--- ("Trainer offered"), the strongest kept. Only records witness: the spellbook's live answer marks
--- what this character knows (FX.knownBy), and enumerating it would ask the game of every recipe.
--- Derived from the records and kept against their version (the book, its recipe revision, the
--- packs), never written elsewhere.
+-- ("Trainer offered"), the strongest. Only records witness: the spellbook's live answer marks what
+-- this character knows (FX.knownBy), and listing what it knows would ask the game of every recipe.
+function FX.witnessOf(spell)
+	local book = C.Journal("book")
+	for _, known in C.Checkpoint.Each(book.recipes or {}) do
+		C.Checkpoint.Pace()
+		if known[spell] then return "Known by a player" end
+	end
+	if C.Spells.PlayerCast(spell) or book.crafts ~= nil and C.Checkpoint.Has(book.crafts, spell) then return "Cast by a player" end
+	local shared, personal = FX.trainers(spell)
+	if shared or personal then return "Trainer offered" end
+end
+-- Every witnessed spell, { [spell] = FX.witnessOf's words }: the records' spells, each judged by
+-- FX.witnessOf; kept against the records' version (the book, its recipe revision, the packs)
 function FX.witnessed()
 	local book, p, casts, rev = C.Journal("book"), Src.Professions(), C.Spells.PlayerCasts(), B.RecipeRev()
 	local w = FX.witnessCache
 	if w and w.book == book and w.pack == p and w.casts == casts and w.rev == rev then return w.set end
 	local set, K = {}, C.Checkpoint
-	for spell in pairs(p.RecipeTrainers or {}) do set[spell] = "Trainer offered" end
+	local function judge(spell)
+		if set[spell] == nil then set[spell] = FX.witnessOf(spell) end
+	end
+	for spell in pairs(p.RecipeTrainers or {}) do judge(spell) end
 	if book.trainerSpells then
-		for spell in K.Keys(book.trainerSpells) do set[spell] = "Trainer offered" end
+		for spell in K.Keys(book.trainerSpells) do judge(spell) end
 	end
 	if book.crafts then
-		for spell in K.Keys(book.crafts) do set[spell] = "Cast by a player" end
+		for spell in K.Keys(book.crafts) do judge(spell) end
 	end
-	for spell in pairs(casts) do set[spell] = "Cast by a player" end
+	for spell in pairs(casts) do judge(spell) end
 	for _, known in K.Each(book.recipes or {}) do
-		for spell in pairs(known) do set[spell] = "Known by a player" end
+		for spell in pairs(known) do judge(spell) end
 	end
 	FX.witnessCache = { book = book, pack = p, casts = casts, rev = rev, set = set }
 	return set
 end
--- a spell's witness words (FX.witnessed), nil when no record witnesses it
-function FX.witnessOf(spell) return FX.witnessed()[spell] end
 function FX.recipeWitness(spell)
 	local book = C.Journal("book")
 	local made = book.crafts ~= nil and C.Checkpoint.Has(book.crafts, spell)
