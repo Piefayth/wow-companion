@@ -416,7 +416,7 @@ pub(crate) fn vendor_shops(lists: &HarvestLists) -> HashMap<String, Vec<VendorSh
 }
 
 /// Least cost for at least `n` units. Each house unit can be used only once.
-/// Matches `crafts.py:purchase` exactly.
+/// The least cost of `n` units from the house's levels and the vendors' offers.
 pub(crate) fn purchase(
     n: usize,
     levels: &[(i64, u64)],
@@ -881,7 +881,7 @@ pub(crate) fn run_text(base: &Path, opts: &Options) -> io::Result<String> {
     };
     let as_of = market::now_as_of();
     let since = as_of - 3 * 86400;
-    let scans = market_report::research_scans(base, since, Some(as_of))?;
+    let scans = market::research_scans(base, since, Some(as_of))?;
     let newest = scans
         .iter()
         .rev()
@@ -893,7 +893,7 @@ pub(crate) fn run_text(base: &Path, opts: &Options) -> io::Result<String> {
     for (&item, rows) in &newest_data.items {
         book.insert(item, market_report::levels(rows));
     }
-    let hid = auctions::house_of(base, &house);
+    let hid = market::house_id(base, &house)?;
     let (dem, covered) = match hid {
         Some(h) => auctions::demand(base, h, HOURS, Some(as_of)),
         None => (BTreeMap::new(), 0.0),

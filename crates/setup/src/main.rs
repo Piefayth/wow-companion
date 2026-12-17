@@ -962,9 +962,9 @@ impl Setup {
             });
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Realm type").color(look::MUTED));
-                let chosen = blizzard::RULESETS.iter().find(|(id, _)| *id == self.ruleset).map(|(_, name)| *name).unwrap_or("Choose");
+                let chosen = blizzard::RULESETS.iter().find(|(id, _, _)| *id == self.ruleset).map(|(_, name, _)| *name).unwrap_or("Choose");
                 egui::ComboBox::from_id_salt("ruleset").selected_text(chosen).show_ui(ui, |ui| {
-                    for (id, name) in blizzard::RULESETS {
+                    for (id, name, _) in blizzard::RULESETS {
                         ui.selectable_value(&mut self.ruleset, id.to_string(), name);
                     }
                 });

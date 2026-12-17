@@ -31,7 +31,7 @@ conclusion. A claim is one line the scans or the record settle, with no judgemen
     minfloor / maxfloor <item> <op> <money>    the lowest / highest floor of the scans between
                                       the prediction and `by`
     buyers <item> <op> <units a day>  units leaving at the floor, a day, over the scan pairs
-                                      between the prediction and `by` (market.py's buyers)
+                                      between the prediction and `by` (scan_math.buyers)
     sold <item> <op> <units>          our own sales of it between the prediction and `by` (every
                                       character's trade record; in a replay, only a record given)
 <item> is an id or a name in quotes; <op> is one of < <= > >= ==; <money> is coins, each named

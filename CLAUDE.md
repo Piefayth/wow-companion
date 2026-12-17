@@ -141,9 +141,9 @@ The PC side:
 - `src/lifecycle.rs`: one companion at a time, PID/lock/lifetime, pause file, clean exit record
 - `src/watcher.rs`: `start`: wakes the companion with WoW; runs the auction data, combat log, data commits, extensions
 - `src/tray.rs`: the watcher's tray icon and menu
-- `src/auctions.rs`: Blizzard Auction House snapshots, demand, departures, `Sales.lua` baking (`wow-companion auctions`), ticked every 5 minutes from the watcher, game open or not
+- `src/auctions.rs`: Blizzard's auction data fetched in the watcher every 5 minutes, game open or not (`tick`), with demand, departures and `Sales.lua` (`wow-companion auctions`)
 - `src/combatlog.rs`: `tools/combatlog.py read` every 5 minutes while the game runs
-- `src/market.rs`: keeps Market's scans, reads a house's newest scan, and owns shared scan decoding and money/house formatting
+- `src/market.rs`: keeps Market's scans and Blizzard's snapshots, the houses fetched (`api/houses.json`), and reads both through one reader (`research_scans`, `newest`)
 - `src/market_report.rs`: serves `wow-companion market` (`sales`, `gaps`, `dips`, `board`, `history`) and `market_query` MCP
 - `src/crafts.rs`: prices every client craft at an auction house (`wow-companion crafts`, `economy_plan` mode `crafts`)
 - `src/harvest.rs` copies closed journal chunks off the save. Opt-in sharing uploads unsent chunks for the selected install.
@@ -616,7 +616,7 @@ The codebase keeps **player tools** and **developer tools** on separate surfaces
   - `dev_load` (`wow-companion dev-load`): hot-load or restore edited Lua files in the running game without `/reload`.
   - `dev_harvest_archive` runs native WoWSim's `harvest-archive` command directly. From the shell use `python -I tools/guard.py tools/harvest_archive.py` to rebuild the private startup addon before installing a new checkpoint format. The compiler replays verified journal copies through the addon's own fold and checks the staged archive. `--dry-run` checks coverage. `--prune` backs up the save and removes verified copies from it only with WoW closed.
 - **Executable selection.** Each external developer client runs a private copy of this checkout's `target/debug/wow-companion.exe` under `target/` and removes its own copy on exit (`tools/mcp_dev.py`). Shell tools using `game.companion()` take `WOW_COMPANION_EXE` from the agent or shell. Without it they use the checkout's debug build or the executable at the root of a release.
-- **Both servers** launch remaining Python tools through `settings::tool`. `market_query` and `economy_plan` (`crafts`) run natively in Rust. Run scripts/commands that drive the live strip (`wow-companion crafts --known`, `plan.py`, `preview.py`, `taint_audit.py`, `triage.py --live`, `wowsim/cli.py`) from a shell.
+- **Both servers** launch remaining Python tools through `settings::tool`. `market_query` and `economy_plan` (`crafts`) run the companion's own commands as contained children. Run scripts/commands that drive the live strip (`wow-companion crafts --known`, `plan.py`, `preview.py`, `taint_audit.py`, `triage.py --live`, `wowsim/cli.py`) from a shell.
 - **Run `wc-dev verify` from a shell.** Its test launcher bypasses `settings::tool`. The full-stack Python test starts wow-companion and simulator tests start wowsim. The only wc-dev command exposed over MCP is `impact`, which parses Python source in Rust.
 - **Access boundary & launcher guardrail:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`triage.py`, `harvest_archive.py`) never ship in end-user releases. `tools/guard.py` enforces the same authoritative `wow-companion dev-permission` decision before allowing `-c`, `-m`, or paths outside `tools/` when `WOW_COMPANION_SLOT` is set; this is a launcher guardrail rather than a hard security boundary while agent clients retain shell execution for operations lacking dedicated MCP tools (a hard boundary requires host-level execution limits).
 

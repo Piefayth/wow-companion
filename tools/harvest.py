@@ -1346,6 +1346,27 @@ def layered(recs):
 REACTIONS = {1: "hated", 2: "hostile", 3: "unfriendly", 4: "neutral", 5: "friendly", 6: "honored", 7: "revered", 8: "exalted"}
 
 
+def blizzard_quest_requirements(quest):
+    """The quest prerequisites Blizzard publishes, asked with the token src/auctions.rs keeps for
+    its client (api/token.json, renewed at each fetch) in the region blizzard.toml names."""
+    import urllib.error
+    import urllib.request
+    try:
+        token = json.load(open(os.path.join(game.HOME, "api", "token.json"), encoding="utf-8"))
+        region = re.search(r'^\s*region\s*=\s*"([a-z]+)"', open(os.path.join(game.HOME, "blizzard.toml"), encoding="utf-8").read(), re.M)
+    except (OSError, ValueError):
+        token, region = None, None
+    if not token or not region or token.get("expires", 0) < time.time() + 60:
+        return "unavailable: no current token of the auction data's client (the setup window's Auction data)"
+    region = region.group(1)
+    url = f"https://{region}.api.blizzard.com/data/wow/quest/{quest}?namespace=static-forever-{region}&locale=en_US"
+    try:
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token["token"]})
+        return json.load(urllib.request.urlopen(req, timeout=30)).get("requirements", {}).get("quests", "none supplied")
+    except urllib.error.URLError as error:
+        return f"unavailable: {getattr(error, 'reason', error)}"
+
+
 def quest_lookup(terms, recs, official=False):
     """Resolve all IDs or one title against one reading of each character's history."""
     import compendium
@@ -1392,28 +1413,7 @@ def quest_lookup(terms, recs, official=False):
             print(f"These {also.characters} characters ({also.members} members, EG Link {also.source.build}) "
                   f"had also done (direct observed links): {sorted(also.before.values())}")
         if official:
-            import base64
-            import urllib.error
-            import urllib.request
-            import scans as _scans
-            cfg = _scans.blizzard_settings()
-            if not cfg:
-                print("Blizzard quest requirements unavailable without API settings")
-            else:
-                try:
-                    auth = base64.b64encode(f"{cfg['client_id']}:{cfg['client_secret']}".encode()).decode()
-                    tok_req = urllib.request.Request(
-                        f"https://oauth.battle.net/token",
-                        data=b"grant_type=client_credentials",
-                        headers={"Authorization": f"Basic {auth}"},
-                    )
-                    token = json.loads(urllib.request.urlopen(tok_req, timeout=30).read())["access_token"]
-                    url = f"https://{cfg['region']}.api.blizzard.com/data/wow/quest/{q}?namespace=static-classic1x-{cfg['region']}&locale=en_US"
-                    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-                    requirements = json.loads(urllib.request.urlopen(req, timeout=30).read()).get("requirements", {})
-                    print("Blizzard quest requirement expression:", requirements.get("quests", "none supplied"))
-                except urllib.error.URLError as error:
-                    print("Blizzard quest requirements unavailable:", error.reason)
+            print("Blizzard quest requirement expression:", blizzard_quest_requirements(q))
         for character, c in characters_seen.items():
             who = names.get(character, character)
             if q in c["done"]:

@@ -14,8 +14,23 @@ pub const KEYS: [&str; 4] = ["client_id", "client_secret", "region", "ruleset"];
 /// Blizzard's API regions (the game's Config.wtf names its own as `portal`).
 pub const REGIONS: [&str; 4] = ["us", "eu", "kr", "tw"];
 
-/// Forever's rulesets: their ids in the API and their names in the game's realm list.
-pub const RULESETS: [(&str, &str); 4] = [("2", "Normal"), ("1", "PvP"), ("3", "Roleplay"), ("15", "Roleplay PvP")];
+/// The factions of a ruleset's houses, in the order `RULESETS` lists their ids.
+pub const FACTIONS: [&str; 3] = ["Alliance", "Horde", "Neutral"];
+
+/// Forever's rulesets: their ids in the API, their names in the game's realm list, and their
+/// auction houses' ids in `FACTIONS`' order (the same in every region).
+pub const RULESETS: [(&str, &str, [u32; 3]); 4] = [
+    ("2", "Normal", [111, 114, 117]),
+    ("1", "PvP", [110, 113, 116]),
+    ("3", "Roleplay", [119, 120, 121]),
+    ("15", "Roleplay PvP", [123, 124, 125]),
+];
+
+/// A ruleset's houses as `(house id, faction)`, none for a ruleset not in `RULESETS`.
+pub fn houses(ruleset: &str) -> Option<[(u32, &'static str); 3]> {
+    let (_, _, ids) = RULESETS.iter().find(|(id, _, _)| *id == ruleset)?;
+    Some([(ids[0], FACTIONS[0]), (ids[1], FACTIONS[1]), (ids[2], FACTIONS[2])])
+}
 
 pub fn path() -> Option<PathBuf> {
     Some(Settings::path()?.with_file_name("blizzard.toml"))
@@ -58,7 +73,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn writes_what_auctions_py_reads() {
+    fn writes_what_auctions_reads() {
         let mut client = Settings::default();
         for (key, value) in [("ruleset", "2"), ("client_id", "made-up-id"), ("client_secret", "made-up-secret"), ("region", "us")] {
             client.set(key, value);

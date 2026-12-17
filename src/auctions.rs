@@ -1,9 +1,11 @@
 //! Blizzard's auction data for the player's Forever houses (docs/proposals/auction-api.md):
 //! fetched by the watcher (`start`, src/watcher.rs) or CLI (`wow-companion auctions ...`),
 //! game open or not, and queried natively by `wow-companion market`, `wow-companion crafts`,
-//! and the MCP server (`src/mcp/`).
+//! and the MCP server (`src/mcp/`). The client is `%LOCALAPPDATA%\wow-companion\blizzard.toml`
+//! (`load_config`; its ruleset's houses are `blizzard::RULESETS`'), never the repository.
 //!
 //! Kept under `%LOCALAPPDATA%\wow-companion\api\`, nothing past 30 days (Blizzard's terms §2.18):
+//!   houses.json             the ruleset's houses by faction, written at each fetch (`market::houses`)
 //!   fetches-<house>.log     every fetch: time asked, content hash, auction count
 //!   snap/<house>/<t>.tsv.gz snapshot (t: first fetch returning it), previous fetch on line 1
 //!   left/<house>/<day>.tsv  per pair of snapshots, each auction that left or partially filled
@@ -22,20 +24,21 @@ use std::{
 use flate2::{
     Compression,
     read::GzDecoder,
-    write::{GzEncoder, ZlibEncoder},
+    write::ZlibEncoder,
 };
 use serde_json::Value;
-use wow_companion_settings::Settings;
+use wow_companion_settings::{Settings, blizzard::{self, FACTIONS}};
 
-use crate::market::{self, encode_base64, py_float_str, py_round, py_round_1};
+use crate::market::{
+    self, MED_H, SnapRow, api_dir, band_num, encode_base64, keep_snap, least_band, load_snap, py_float_str,
+    py_round, py_round_1, snaps,
+};
 use crate::savedvars::Lua;
 
 const TICK: Duration = Duration::from_secs(300);
 pub(crate) const KEEP_DAYS: i64 = 30;
 pub(crate) const FETCH_EVERY: i64 = 900;
 pub(crate) const HIST_DAYS: i64 = 2;
-pub(crate) const MED_H: i64 = 48;
-pub(crate) const FACTIONS: [&str; 3] = ["Alliance", "Horde", "Neutral"];
 pub(crate) const SIDES: [&str; 4] = ["filled", "cheap", "dear", "alone"];
 pub(crate) const DEMAND_COLUMNS: [&str; 6] = [
     "filled_day",
@@ -46,86 +49,32 @@ pub(crate) const DEMAND_COLUMNS: [&str; 6] = [
     "bc_median_copper",
 ];
 
-pub(crate) fn least_band(band: &str) -> i64 {
-    match band {
-        "SHORT" => 0,
-        "MEDIUM" => 1800,
-        "LONG" => 7200,
-        "VERY_LONG" => 43200,
-        _ => 0,
-    }
-}
-
-pub(crate) fn band_num(band: &str) -> u8 {
-    match band {
-        "SHORT" => 1,
-        "MEDIUM" => 2,
-        "LONG" => 3,
-        "VERY_LONG" => 4,
-        _ => 0,
-    }
-}
-
-pub(crate) fn ruleset_houses(ruleset: u32) -> Option<[(u32, &'static str); 3]> {
-    let ids = match ruleset {
-        1 => [110, 113, 116],
-        2 => [111, 114, 117],
-        3 => [119, 120, 121],
-        15 => [123, 124, 125],
-        _ => return None,
-    };
-    Some([
-        (ids[0], FACTIONS[0]),
-        (ids[1], FACTIONS[1]),
-        (ids[2], FACTIONS[2]),
-    ])
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct BlizzardConfig {
     pub(crate) client_id: String,
     pub(crate) client_secret: String,
     pub(crate) region: String,
-    pub(crate) ruleset: u32,
+    pub(crate) ruleset: String,
 }
 
 impl BlizzardConfig {
+    /// The ruleset's houses (`blizzard::RULESETS`), each fetch recording them in api/houses.json
+    /// for every reader of the kept data (`market::houses`).
     pub(crate) fn houses(&self) -> io::Result<[(u32, &'static str); 3]> {
-        ruleset_houses(self.ruleset)
+        blizzard::houses(&self.ruleset)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("unknown ruleset {}", self.ruleset)))
     }
 }
 
+/// blizzard.toml's client, none until every key is set.
 pub(crate) fn load_config(base: &Path) -> Option<BlizzardConfig> {
-    let path = base.join("blizzard.toml");
-    let text = fs::read_to_string(path).ok()?;
+    let text = fs::read_to_string(base.join("blizzard.toml")).ok()?;
     let cfg = Settings::parse(&text).ok()?;
-    let client_id = cfg.get("client_id")?.to_owned();
-    let client_secret = cfg.get("client_secret")?.to_owned();
-    let region = cfg.get("region")?.to_owned();
-    let ruleset: u32 = cfg.get("ruleset")?.parse().ok()?;
-    if client_id.is_empty() || client_secret.is_empty() || region.is_empty() {
+    let [client_id, client_secret, region, ruleset] = blizzard::KEYS.map(|key| cfg.get(key).unwrap_or_default().to_owned());
+    if [&client_id, &client_secret, &region, &ruleset].iter().any(|v| v.is_empty()) {
         return None;
     }
-    Some(BlizzardConfig {
-        client_id,
-        client_secret,
-        region,
-        ruleset,
-    })
-}
-
-pub(crate) fn house_of(base: &Path, name: &str) -> Option<u32> {
-    let cfg = load_config(base)?;
-    let houses = cfg.houses().ok()?;
-    houses
-        .into_iter()
-        .find(|(_, f)| f.eq_ignore_ascii_case(name))
-        .map(|(h, _)| h)
-}
-
-pub(crate) fn api_dir(base: &Path) -> PathBuf {
-    base.join("api")
+    Some(BlizzardConfig { client_id, client_secret, region, ruleset })
 }
 
 // --- OS localtime matching Python's time.localtime / time.mktime on Windows & Unix --------------
@@ -463,18 +412,7 @@ fn api_get(base: &Path, cfg: &BlizzardConfig, path: &str, namespace: &str) -> Re
     serde_json::from_slice(&bytes).map_err(|e| HttpError::Transport(e.to_string()))
 }
 
-// --- Snapshot & departure data structures -------------------------------------------------------
-
-/// One Blizzard auction row: `(id, item, bonuses, units, each_copper, band)`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct SnapRow {
-    pub(crate) id: u64,
-    pub(crate) item: u32,
-    pub(crate) bonuses: String,
-    pub(crate) units: u64,
-    pub(crate) each: u64,
-    pub(crate) band: String,
-}
+// --- Departures ---------------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Departure {
@@ -531,6 +469,9 @@ fn fetch_snapshot(base: &Path, cfg: &BlizzardConfig, house: u32) -> Result<(Vec<
     };
     let commodities: BTreeSet<u32> = goods.iter().map(|r| r.item).collect();
     rows.extend(goods);
+    // an answer can list one auction twice: it is kept once
+    let mut seen = HashSet::new();
+    rows.retain(|r| seen.insert(r.id));
     Ok((rows, commodities))
 }
 
@@ -559,99 +500,6 @@ pub(crate) fn digest(rows: &[SnapRow], commodities: &BTreeSet<u32>) -> String {
     sha256_hex(payload.as_bytes())
 }
 
-pub(crate) fn snaps(base: &Path, house: u32) -> Vec<(i64, PathBuf)> {
-    let dir = api_dir(base).join("snap").join(house.to_string());
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-        let Some(stem) = name.strip_suffix(".tsv.gz") else { continue };
-        if !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_digit())
-            && let Ok(ts) = stem.parse::<i64>()
-        {
-            out.push((ts, path));
-        }
-    }
-    out.sort_by_key(|(ts, _)| *ts);
-    out
-}
-
-pub(crate) fn load_snap_before(path: &Path) -> io::Result<i64> {
-    let file = fs::File::open(path)?;
-    let mut reader = io::BufReader::new(GzDecoder::new(file));
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-    let val = line
-        .trim_end_matches(['\r', '\n'])
-        .split('\t')
-        .nth(1)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("bad snapshot header in {}", path.display())))?;
-    val.parse::<i64>()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("bad before timestamp in {}", path.display())))
-}
-
-pub(crate) fn load_snap(path: &Path) -> io::Result<(i64, Vec<SnapRow>)> {
-    let file = fs::File::open(path)?;
-    let mut reader = io::BufReader::new(GzDecoder::new(file));
-    let mut line = String::new();
-    if reader.read_line(&mut line)? == 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("empty snapshot {}", path.display())));
-    }
-    let before: i64 = line
-        .trim_end_matches(['\r', '\n'])
-        .split('\t')
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("bad snapshot header in {}", path.display())))?;
-    let mut rows = Vec::new();
-    loop {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
-            break;
-        }
-        let s = line.trim_end_matches(['\r', '\n']);
-        if s.is_empty() {
-            continue;
-        }
-        let mut cols = s.split('\t');
-        let (Some(id), Some(item), Some(bonuses), Some(units), Some(each), Some(band)) =
-            (cols.next(), cols.next(), cols.next(), cols.next(), cols.next(), cols.next())
-        else {
-            continue;
-        };
-        if let (Ok(id), Ok(item), Ok(units), Ok(each)) = (id.parse(), item.parse(), units.parse(), each.parse()) {
-            rows.push(SnapRow {
-                id,
-                item,
-                bonuses: bonuses.to_owned(),
-                units,
-                each,
-                band: band.to_owned(),
-            });
-        }
-    }
-    Ok((before, rows))
-}
-
-fn keep_snap(base: &Path, house: u32, first: i64, before: i64, rows: &[SnapRow]) -> io::Result<()> {
-    let dir = api_dir(base).join("snap").join(house.to_string());
-    fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{first}.tsv.gz"));
-    let part = dir.join(format!("{first}.tsv.gz.part"));
-    {
-        let file = fs::File::create(&part)?;
-        let mut gz = GzEncoder::new(io::BufWriter::new(file), Compression::default());
-        writeln!(gz, "before\t{before}")?;
-        for r in rows {
-            writeln!(gz, "{}\t{}\t{}\t{}\t{}\t{}", r.id, r.item, r.bonuses, r.units, r.each, r.band)?;
-        }
-        gz.finish()?;
-    }
-    fs::rename(&part, &path)
-}
 
 pub(crate) fn derive(a_rows: &[SnapRow], b_rows: &[SnapRow], span: Option<i64>, commodities: &BTreeSet<u32>) -> Vec<Departure> {
     let b_units: HashMap<u64, u64> = b_rows.iter().map(|r| (r.id, r.units)).collect();
@@ -1993,7 +1841,7 @@ pub(crate) fn gone_text(
         Some(h) => h.to_owned(),
         None => market::default_house(base)?,
     };
-    let Some(hid) = house_of(base, &house) else {
+    let Some(hid) = market::house_id(base, &house)? else {
         return Err(io::Error::other(format!("no Blizzard house configured for {house}")));
     };
     let now = now_override.unwrap_or_else(now_secs);
@@ -2029,12 +1877,11 @@ pub(crate) fn gone_text(
         }
     });
     let (rates, covered) = demand(base, hid, hours, Some(now));
-    let hours_str = py_float_str(hours);
     let mut out = String::new();
     use std::fmt::Write as _;
     let _ = writeln!(
         out,
-        "{house} ({hid}): the last {hours_str} h; a day = over the {covered:.1} h of snapshot pairs spanning under {} h (`demand`); the units below are of every pair",
+        "{house} ({hid}): the last {hours} h; a day = over the {covered:.1} h of snapshot pairs spanning under {} h (`demand`); the units below are of every pair",
         least_band("LONG") / 3600
     );
     for (w, item) in resolved {
@@ -2420,7 +2267,7 @@ mod tests {
             client_id: "id".into(),
             client_secret: "sec".into(),
             region: "us".into(),
-            ruleset: 2,
+            ruleset: "2".into(),
         };
         let (lua, count) = demand_lua(&tmp, &cfg, now).unwrap();
         assert_eq!(count, 1);
@@ -2484,7 +2331,7 @@ mod tests {
             client_id: "id".into(),
             client_secret: "sec".into(),
             region: "us".into(),
-            ruleset: 2,
+            ruleset: "2".into(),
         };
         let t0 = 1_796_000_000i64;
         for k in 0..5 {

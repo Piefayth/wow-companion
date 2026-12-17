@@ -32,10 +32,11 @@ T0 = 1796000000
 HORDE = 114
 
 
-def made_up_client(ruleset=2):
-    os.makedirs(BASE, exist_ok=True)
-    with open(os.path.join(BASE, "blizzard.toml"), "w", encoding="utf-8") as f:
-        f.write(f'client_id = "made-up-id"\nclient_secret = "made-up-secret"\nregion = "us"\nruleset = "{ruleset}"\n')
+def fetched_houses():
+    """The houses a fetch records (src/auctions.rs writes api/houses.json from the client's ruleset)."""
+    os.makedirs(os.path.join(BASE, "api"), exist_ok=True)
+    with open(os.path.join(BASE, "api", "houses.json"), "w", encoding="utf-8") as f:
+        f.write('{"Alliance":111,"Horde":114,"Neutral":117}')
     with open(os.path.join(BASE, "character.txt"), "w", encoding="utf-8") as f:
         f.write("faction: Horde\n")
 
@@ -156,21 +157,21 @@ def check_rates():
         assert journal.settle("buyers 7 > 18", T0 - 1, T0 + 2 * H, series, []) == (expected, True)
 
 
-def check_no_client():
-    os.remove(os.path.join(BASE, "blizzard.toml"))
+def check_no_fetch():
+    os.remove(os.path.join(BASE, "api", "houses.json"))
     assert scans.api_scans() == [] and not any(k.startswith("api:") for k in fresh())
 
 
 if __name__ == "__main__":
     try:
-        made_up_client()
+        fetched_houses()
         for first, before, rows in snapshots():
             write_snap(HORDE, first, before, rows)
         check_shape()
         check_journal()
         check_once()
         check_rates()
-        check_no_client()
+        check_no_fetch()
         check_packed()
         print("scans: all checks pass")
     finally:

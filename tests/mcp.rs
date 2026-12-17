@@ -47,9 +47,9 @@ fn annotations(tool: &Value, expected: [bool; 4]) -> Result<(), &'static str> {
 
 #[test]
 fn a_python_tool_our_rust_runs_cannot_run_the_companion() {
-    let out = Command::new(env!("CARGO_BIN_EXE_wow-companion")).env(wow_companion_settings::TOOL, "crafts.py").output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_wow-companion")).env(wow_companion_settings::TOOL, "farm.py").output().unwrap();
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("tools/crafts.py was run by our Rust"), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("tools/farm.py was run by our Rust"), "{out:?}");
 }
 
 #[test]

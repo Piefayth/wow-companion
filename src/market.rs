@@ -1,9 +1,10 @@
 //! The auction house scans the Market addon saves (addon/WowCompanion_Market),
 //! kept for good. The game keeps only the last two scans per house, enough for
 //! one comparison. Publish complete batches under numeric filenames, as
-//! tools/scans.py reads them. `newest` reads a house's newest scan, these or Blizzard's
-//! snapshots (`src/auctions.rs`), and shared scan decoding, money/number formatting, and
-//! house defaults live here at the bottom of the acyclic market/auctions/reports hierarchy.
+//! tools/scans.py reads them. Blizzard's snapshots are kept beside them (src/auctions.rs
+//! fetches; `keep_snap` writes, `load_snap` reads). `research_scans` is the one reader of
+//! both, `newest` a house's last; below src/auctions.rs, src/market_report.rs and
+//! src/crafts.rs, with the money and house words they share.
 
 use crate::savedvars::{self, Lua};
 use flate2::read::{GzDecoder, ZlibDecoder};
@@ -12,6 +13,7 @@ use std::{
     fs,
     io::{self, BufRead, Read},
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -136,6 +138,8 @@ pub(crate) enum Good {
     Version(u32, String),
 }
 
+/// One scan's listings: each item's rows, and each version's (an item listed under bonus
+/// lists) when the scan tells versions apart.
 #[derive(Default)]
 pub(crate) struct ScanData {
     pub(crate) items: HashMap<u32, Vec<RawRow>>,
@@ -166,16 +170,56 @@ impl ScanData {
         }
         out
     }
+
+    /// An item's rows, each with its bonus lists ("" for none); versions kept when `versioned`.
+    fn add(&mut self, id: u32, rows: Vec<(RawRow, String)>, versioned: bool) {
+        if versioned && rows.iter().any(|(_, bonus)| !bonus.is_empty()) {
+            for (row, bonus) in &rows {
+                let key = (id, bonus.clone());
+                if !self.versions.contains_key(&key) {
+                    self.version_order.push(key.clone());
+                }
+                self.versions.entry(key).or_default().push(*row);
+            }
+            self.has_versions = true;
+        }
+        self.item_order.push(id);
+        self.items.entry(id).or_default().extend(rows.into_iter().map(|(row, _)| row));
+    }
+
+    /// The same listings, in whatever order they were written.
+    fn same(&self, other: &ScanData) -> bool {
+        self.items == other.items && self.versions == other.versions
+    }
 }
 
-pub(crate) fn decode_lua_scan_data(raw_scan: &str, target_id: &str) -> io::Result<ScanData> {
-    let (scan, _) = Lua::parse(raw_scan)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("invalid market scan {target_id}: {e}")))?;
-    let items_tbl = scan
-        .get("items")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing items table"))?;
+fn invalid(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+/// One item's listings, `count,buyout,band[,bonus]` each, `;` between them.
+fn parse_lua_item_rows(item_id: u32, raw: &str) -> io::Result<Vec<(RawRow, String)>> {
+    let mut out = Vec::new();
+    for listing in raw.split(';') {
+        let mut fields = listing.split(',');
+        let (Some(count), Some(buyout), Some(band)) = (fields.next(), fields.next(), fields.next()) else {
+            return Err(invalid(format!("malformed market listing for item {item_id}: {listing:?}")));
+        };
+        let number = |what: &str, text: &str| {
+            text.parse::<u64>().map_err(|_| invalid(format!("invalid listing {what} for item {item_id}: {text:?}")))
+        };
+        let band = u8::try_from(number("band", band)?).map_err(|_| invalid(format!("invalid listing band for item {item_id}")))?;
+        out.push(((number("count", count)?, number("buyout", buyout)?, band), fields.next().unwrap_or("").to_owned()));
+    }
+    Ok(out)
+}
+
+/// A Market scan's listings (`items`, plain or in pages with their directory), checked whole
+/// against its listing count `n`.
+fn decode_lua_scan(scan: &Lua, target_id: &str) -> io::Result<ScanData> {
+    let items_tbl = scan.get("items").ok_or_else(|| invalid(format!("market scan {target_id}: missing items table")))?;
     let has_unlinked = scan.get("unlinked").is_some();
-    let versions_flag = scan.get("versions").is_some_and(|v| !matches!(v, Lua::Nil | Lua::Bool(false)));
+    let versioned = scan.get("versions").is_some_and(|v| !matches!(v, Lua::Nil | Lua::Bool(false)));
     let has_pages = items_tbl.get("pages").is_some() || items_tbl.get("directory").is_some();
     let mut data = ScanData::default();
     let mut total_listings = 0usize;
@@ -183,96 +227,68 @@ pub(crate) fn decode_lua_scan_data(raw_scan: &str, target_id: &str) -> io::Resul
 
     let mut ingest = |id: u32, raw: &str| -> io::Result<()> {
         if id == 0 && has_unlinked {
+            // listings the client could not tie to an item: counted in n, not a good
             unlinked += raw.split(';').count();
             return Ok(());
         }
-        if id == 0 || data.items.contains_key(&id) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("invalid market item ID {id}")));
+        if id == 0 {
+            return Err(invalid("invalid market item ID 0".into()));
         }
-        let mut rows = Vec::new();
-        let mut any_bonus = false;
-        let mut bonuses_list: Vec<String> = Vec::new();
-        for listing in raw.split(';') {
-            let parts: Vec<&str> = listing.split(',').collect();
-            if parts.len() < 3 {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("malformed listing for {id}")));
-            }
-            let count: u64 = parts[0]
-                .parse()
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid count"))?;
-            let buyout: u64 = parts[1]
-                .parse()
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid buyout"))?;
-            let band: u8 = parts[2]
-                .parse()
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid band"))?;
-            rows.push((count, buyout, band));
-            if parts.len() > 3 {
-                any_bonus = true;
-                bonuses_list.push(parts[3].to_owned());
-            } else {
-                bonuses_list.push(String::new());
-            }
+        if data.items.contains_key(&id) {
+            return Err(invalid(format!("duplicate market item ID {id}")));
         }
+        let rows = parse_lua_item_rows(id, raw)?;
         total_listings += rows.len();
-        data.item_order.push(id);
-        if versions_flag && any_bonus {
-            for (bon, &row) in bonuses_list.into_iter().zip(rows.iter()) {
-                let key = (id, bon);
-                if !data.versions.contains_key(&key) {
-                    data.version_order.push(key.clone());
-                }
-                data.versions.entry(key).or_default().push(row);
-            }
-            data.has_versions = true;
-        }
-        data.items.insert(id, rows);
+        data.add(id, rows, versioned);
         Ok(())
     };
 
     if has_pages {
         let (Some(pages), Some(directory)) = (items_tbl.get("pages"), items_tbl.get("directory")) else {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "paged market scan missing pages or directory"));
+            return Err(invalid("paged market scan missing pages or directory".into()));
         };
-        let pe = pages.entries();
-        let de = directory.entries();
-        if pe.len() != de.len() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "mismatched market page/directory count"));
+        let (page_entries, dir_entries) = (pages.entries(), directory.entries());
+        if page_entries.len() != dir_entries.len() {
+            return Err(invalid(format!(
+                "mismatched market page/directory count ({} vs {})",
+                page_entries.len(),
+                dir_entries.len()
+            )));
         }
-        for ((_, pv), (_, dv)) in pe.iter().zip(de.iter()) {
-            let pt = decode_market_page(&pv.text())?;
-            let dt = decode_market_page(&dv.text())?;
-            let rows: Vec<&str> = pt.lines().collect();
-            let keys: Vec<&str> = if dt.is_empty() { Vec::new() } else { dt.split(',').collect() };
+        for ((_, page_val), (_, dir_val)) in page_entries.iter().zip(dir_entries.iter()) {
+            let page_text = decode_market_page(&page_val.text())?;
+            let dir_text = decode_market_page(&dir_val.text())?;
+            let rows: Vec<&str> = page_text.lines().collect();
+            let keys: Vec<&str> = if dir_text.is_empty() { Vec::new() } else { dir_text.split(',').collect() };
             if rows.len() != keys.len() {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "mismatched market page row/directory length"));
+                return Err(invalid(format!(
+                    "mismatched market page row/directory length ({} vs {})",
+                    rows.len(),
+                    keys.len()
+                )));
             }
-            for (row, key) in rows.into_iter().zip(keys.into_iter()) {
+            for (row, key) in rows.into_iter().zip(keys) {
                 let Some((name, raw)) = row.split_once('\t') else {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed market page row"));
+                    return Err(invalid("malformed market page row (missing tab)".into()));
                 };
                 if name != key {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market page directory"));
+                    return Err(invalid("invalid market page directory".into()));
                 }
-                let id: u32 = name
-                    .parse()
-                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid market item ID"))?;
+                let id = name.parse::<u32>().map_err(|_| invalid(format!("invalid market item ID {name:?}")))?;
                 ingest(id, raw)?;
             }
         }
     } else {
-        let mut bare_idx = 0u32;
+        let mut bare = 0u32;
         for (k, v) in items_tbl.entries() {
             let id = match k {
                 None => {
-                    bare_idx += 1;
-                    bare_idx
+                    bare += 1;
+                    bare
                 }
                 Some(Lua::Number(n)) if *n >= 0.0 && n.fract() == 0.0 => *n as u32,
-                Some(Lua::Text(s)) => s
-                    .parse::<u32>()
-                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid market item ID"))?,
-                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market item key")),
+                Some(Lua::Text(s)) => s.parse::<u32>().map_err(|_| invalid(format!("invalid market item ID {s:?}")))?,
+                _ => return Err(invalid("invalid market item key".into())),
             };
             ingest(id, &v.text())?;
         }
@@ -281,12 +297,35 @@ pub(crate) fn decode_lua_scan_data(raw_scan: &str, target_id: &str) -> io::Resul
         let expected = scan
             .get("n")
             .and_then(Lua::number)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "incomplete market scan"))?;
-        if (total_listings + unlinked) != expected as usize {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "incomplete market scan"));
+            .ok_or_else(|| invalid(format!("incomplete market scan {target_id}: missing listing count n")))?;
+        if expected.fract() != 0.0 || expected < 0.0 || total_listings + unlinked != expected as usize {
+            return Err(invalid(format!(
+                "incomplete market scan {target_id}: decoded {total_listings} listings + {unlinked} unlinked, expected {expected}"
+            )));
         }
     }
     Ok(data)
+}
+
+/// A Blizzard snapshot's rows as a scan; an item listed under bonus lists anywhere is read by version.
+fn snap_data(rows: Vec<SnapRow>) -> ScanData {
+    let gear: std::collections::HashSet<u32> = rows.iter().filter(|r| !r.bonuses.is_empty()).map(|r| r.item).collect();
+    let mut data = ScanData { has_versions: !gear.is_empty(), ..Default::default() };
+    for r in rows {
+        let row: RawRow = (r.units, r.units * r.each, band_num(&r.band));
+        if !data.items.contains_key(&r.item) {
+            data.item_order.push(r.item);
+        }
+        data.items.entry(r.item).or_default().push(row);
+        if gear.contains(&r.item) {
+            let key = (r.item, r.bonuses);
+            if !data.versions.contains_key(&key) {
+                data.version_order.push(key.clone());
+            }
+            data.versions.entry(key).or_default().push(row);
+        }
+    }
+    data
 }
 
 fn parse_bands_table(val: &Lua) -> HashMap<i64, i64> {
@@ -308,15 +347,9 @@ fn parse_bands_table(val: &Lua) -> HashMap<i64, i64> {
     out
 }
 
-pub(crate) struct ArchivedScanHeader {
-    pub(crate) id: String,
-    pub(crate) house: String,
-    pub(crate) taken: i64,
-    pub(crate) bands: HashMap<i64, i64>,
-    pub(crate) raw: String,
-}
-
-pub(crate) fn read_archive_headers(path: &Path) -> io::Result<Vec<ArchivedScanHeader>> {
+/// Every scan of one archived batch (`market/<n>.lua`), read by its header; its listings are
+/// decoded when first asked (`ScanView::data`).
+fn archived(path: &Path) -> io::Result<Vec<ScanView>> {
     let text = savedvars::read(path)?;
     let mut out = Vec::new();
     savedvars::assignments(&text, |name, db| {
@@ -329,7 +362,7 @@ pub(crate) fn read_archive_headers(path: &Path) -> io::Result<Vec<ArchivedScanHe
             }
             savedvars::table(value, &mut |_, scan_src| {
                 let mut id = String::new();
-                let mut scan_house = String::new();
+                let mut house = String::new();
                 let mut taken = 0i64;
                 let mut bands = HashMap::new();
                 let after = savedvars::table(scan_src, &mut |k, v| match k {
@@ -340,7 +373,7 @@ pub(crate) fn read_archive_headers(path: &Path) -> io::Result<Vec<ArchivedScanHe
                     }
                     Some(Lua::Text(ref f)) if f == "house" => {
                         let (val, rest) = Lua::parse(v)?;
-                        scan_house = val.text().trim().to_owned();
+                        house = val.text().trim().to_owned();
                         Ok(rest)
                     }
                     Some(Lua::Text(ref f)) if f == "taken" => {
@@ -355,59 +388,38 @@ pub(crate) fn read_archive_headers(path: &Path) -> io::Result<Vec<ArchivedScanHe
                     }
                     _ => savedvars::skip_value(v),
                 })?;
-                let raw_scan = &scan_src[..scan_src.len() - after.len()];
-                if scan_house.is_empty() && !id.is_empty() {
-                    scan_house = id
-                        .split('@')
-                        .next()
-                        .unwrap_or("")
-                        .split_whitespace()
-                        .last()
-                        .unwrap_or("")
-                        .to_owned();
+                if house.is_empty() {
+                    // older copies wrote no house: the id's last word before the @
+                    house = id.split('@').next().unwrap_or("").split_whitespace().last().unwrap_or("").to_owned();
                 }
-                out.push(ArchivedScanHeader {
+                out.push(ScanView {
                     id,
-                    house: scan_house,
+                    house,
                     taken,
                     bands,
-                    raw: raw_scan.to_owned(),
+                    source: Source::Lua(scan_src[..scan_src.len() - after.len()].to_owned()),
+                    decoded: OnceLock::new(),
                 });
                 Ok(after)
             })
         })
     })
-    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", path.display())))?;
+    .map_err(|e| invalid(format!("{}: {e}", path.display())))?;
     Ok(out)
 }
 
 /// Fold immutable archived `market/*.lua` batches not yet in `batches`, yielding `(house, item_id, taken)`.
 pub(crate) fn game_listings(base: &Path, batches: &mut BTreeSet<String>) -> io::Result<Vec<(String, u32, i64)>> {
-    let dir = base.join("market");
-    let entries = match fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
-    let mut paths = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        if path.extension().is_some_and(|e| e == "lua") {
-            paths.push(path);
-        }
-    }
-    paths.sort();
     let mut out = Vec::new();
-    for path in paths {
+    for path in batch_files(base)? {
         let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue };
         if batches.contains(&name) {
             continue;
         }
-        for hdr in read_archive_headers(&path)? {
-            let data = decode_lua_scan_data(&hdr.raw, &hdr.id)?;
-            for (&item, rows) in &data.items {
+        for view in archived(&path)? {
+            for (&item, rows) in &view.data()?.items {
                 if rows.iter().any(|&(n, _, _)| n > 0) {
-                    out.push((hdr.house.clone(), item, hdr.taken));
+                    out.push((view.house.clone(), item, view.taken));
                 }
             }
         }
@@ -415,6 +427,25 @@ pub(crate) fn game_listings(base: &Path, batches: &mut BTreeSet<String>) -> io::
     }
     Ok(out)
 }
+
+/// The archived batches, `market/<n>.lua`, in order.
+fn batch_files(base: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(base.join("market")) {
+        Ok(e) => e,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "lua") && path.file_stem().and_then(|s| s.to_str()?.parse::<u64>().ok()).is_some() {
+            files.push(path);
+        }
+    }
+    files.sort_by_key(|p| p.file_stem().and_then(|s| s.to_str()?.parse::<u64>().ok()));
+    Ok(files)
+}
+
 
 /// Batches are immutable. Cache only their IDs and derive membership from
 /// the committed files on each save, so a partial publish cannot hide a scan.
@@ -482,6 +513,257 @@ fn scans(text: &str) -> Option<Vec<(String, &str)>> {
 }
 
 
+// --- Blizzard's snapshots: the files src/auctions.rs keeps under api/ -------------------------
+
+/// Blizzard's time-left bands: their number in a scan's rows and the least time each promises.
+const BANDS: [(&str, u8, i64); 4] = [("SHORT", 1, 0), ("MEDIUM", 2, 1800), ("LONG", 3, 7200), ("VERY_LONG", 4, 43200)];
+
+pub(crate) fn band_num(band: &str) -> u8 {
+    BANDS.iter().find(|(name, _, _)| *name == band).map_or(0, |(_, n, _)| *n)
+}
+
+pub(crate) fn least_band(band: &str) -> i64 {
+    BANDS.iter().find(|(name, _, _)| *name == band).map_or(0, |(_, _, least)| *least)
+}
+
+pub(crate) fn api_dir(base: &Path) -> PathBuf {
+    base.join("api")
+}
+
+/// The houses whose snapshots are kept, by faction: api/houses.json, which each fetch writes
+/// from the client's ruleset (src/auctions.rs); empty before the first.
+pub(crate) fn houses(base: &Path) -> io::Result<BTreeMap<String, u32>> {
+    match fs::read_to_string(api_dir(base).join("houses.json")) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| invalid(format!("api/houses.json: {e}"))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// The house of a faction, whose snapshots are kept under its id.
+pub(crate) fn house_id(base: &Path, faction: &str) -> io::Result<Option<u32>> {
+    Ok(houses(base)?.into_iter().find(|(f, _)| f.eq_ignore_ascii_case(faction)).map(|(_, id)| id))
+}
+
+/// One Blizzard auction row.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct SnapRow {
+    pub(crate) id: u64,
+    pub(crate) item: u32,
+    pub(crate) bonuses: String,
+    pub(crate) units: u64,
+    pub(crate) each: u64,
+    pub(crate) band: String,
+}
+
+/// A house's kept snapshots, `(first fetch returning it, path)`, oldest first.
+pub(crate) fn snaps(base: &Path, house: u32) -> Vec<(i64, PathBuf)> {
+    let dir = api_dir(base).join("snap").join(house.to_string());
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        let Some(stem) = name.strip_suffix(".tsv.gz") else { continue };
+        if !stem.is_empty()
+            && stem.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(ts) = stem.parse::<i64>()
+        {
+            out.push((ts, path));
+        }
+    }
+    out.sort_by_key(|(ts, _)| *ts);
+    out
+}
+
+/// The fetch before a snapshot's first (line 1, `before\t<t>`; 0 for none).
+pub(crate) fn load_snap_before(path: &Path) -> io::Result<i64> {
+    let mut reader = io::BufReader::new(GzDecoder::new(fs::File::open(path)?));
+    snap_header(&mut reader, path)
+}
+
+fn snap_header(reader: &mut impl BufRead, path: &Path) -> io::Result<i64> {
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    line.trim_end_matches(['\r', '\n'])
+        .strip_prefix("before\t")
+        .and_then(|t| t.parse().ok())
+        .ok_or_else(|| invalid(format!("invalid snapshot header in {}", path.display())))
+}
+
+/// A snapshot whole: the fetch before it and its rows, each auction once (a row repeated the same is one auction).
+pub(crate) fn load_snap(path: &Path) -> io::Result<(i64, Vec<SnapRow>)> {
+    let mut reader = io::BufReader::new(GzDecoder::new(fs::File::open(path)?));
+    let before = snap_header(&mut reader, path)?;
+    let mut rows = Vec::new();
+    let mut ids: HashMap<u64, usize> = HashMap::new();
+    let mut line = String::new();
+    let mut line_no = 1usize;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        line_no += 1;
+        let s = line.trim_end_matches(['\r', '\n']);
+        if s.is_empty() {
+            continue;
+        }
+        let bad = || invalid(format!("malformed snapshot row at {}:{line_no}", path.display()));
+        let cols: Vec<&str> = s.split('\t').collect();
+        let [id, item, bonuses, units, each, band] = cols[..] else { return Err(bad()) };
+        let row = SnapRow {
+            id: id.parse().map_err(|_| bad())?,
+            item: item.parse().map_err(|_| bad())?,
+            bonuses: bonuses.to_owned(),
+            units: units.parse().map_err(|_| bad())?,
+            each: each.parse().map_err(|_| bad())?,
+            band: band.to_owned(),
+        };
+        match ids.get(&row.id) {
+            // Blizzard's answer once listed an auction twice, the same (a kept snapshot, 2026-12-16)
+            Some(&at) if rows[at] == row => continue,
+            Some(_) => return Err(invalid(format!("conflicting auction ID {} at {}:{line_no}", row.id, path.display()))),
+            None => {
+                ids.insert(row.id, rows.len());
+                rows.push(row);
+            }
+        }
+    }
+    Ok((before, rows))
+}
+
+/// Keep a snapshot, written beside and renamed over so no reader sees half.
+pub(crate) fn keep_snap(base: &Path, house: u32, first: i64, before: i64, rows: &[SnapRow]) -> io::Result<()> {
+    use std::io::Write as _;
+    let dir = api_dir(base).join("snap").join(house.to_string());
+    fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{first}.tsv.gz"));
+    let part = dir.join(format!("{first}.tsv.gz.part"));
+    {
+        let file = fs::File::create(&part)?;
+        let mut gz = flate2::write::GzEncoder::new(io::BufWriter::new(file), flate2::Compression::default());
+        writeln!(gz, "before\t{before}")?;
+        for r in rows {
+            writeln!(gz, "{}\t{}\t{}\t{}\t{}\t{}", r.id, r.item, r.bonuses, r.units, r.each, r.band)?;
+        }
+        gz.finish()?.flush()?;
+    }
+    fs::rename(&part, &path)
+}
+
+// --- Every scan: Market's and Blizzard's, read through one reader -----------------------------
+
+enum Source {
+    Lua(String),
+    Snap(PathBuf),
+}
+
+/// One observation of a house: a Market scan or a Blizzard snapshot. `bands` maps a band
+/// (number - 1) to the least time its auctions still had when seen.
+pub(crate) struct ScanView {
+    pub(crate) id: String,
+    pub(crate) house: String,
+    pub(crate) taken: i64,
+    pub(crate) bands: HashMap<i64, i64>,
+    source: Source,
+    decoded: OnceLock<Result<ScanData, String>>,
+}
+
+impl ScanView {
+    /// The listings, decoded once, when first asked.
+    pub(crate) fn data(&self) -> io::Result<&ScanData> {
+        self.decoded
+            .get_or_init(|| {
+                match &self.source {
+                    Source::Lua(raw) => Lua::parse(raw)
+                        .map_err(|e| invalid(format!("invalid market scan {}: {e}", self.id)))
+                        .and_then(|(scan, _)| decode_lua_scan(&scan, &self.id)),
+                    Source::Snap(path) => load_snap(path).map(|(_, rows)| snap_data(rows)),
+                }
+                .map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map_err(|msg| invalid(msg.clone()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn decoded(id: String, house: &str, taken: i64, bands: HashMap<i64, i64>, data: ScanData) -> ScanView {
+        let decoded = OnceLock::new();
+        let _ = decoded.set(Ok(data));
+        ScanView { id, house: house.into(), taken, bands, source: Source::Snap(PathBuf::new()), decoded }
+    }
+
+    /// Two copies of one scan, which agree unless their headers or listings differ.
+    fn agrees(&self, other: &ScanView) -> io::Result<bool> {
+        if self.taken != other.taken || !self.house.eq_ignore_ascii_case(&other.house) {
+            return Ok(false);
+        }
+        match (&self.source, &other.source) {
+            (Source::Lua(a), Source::Lua(b)) if a == b => Ok(true),
+            _ => Ok(self.bands == other.bands && self.data()?.same(other.data()?)),
+        }
+    }
+}
+
+/// Every scan taken by `until` (Market's archived batches saved since `since`, Blizzard's kept
+/// snapshots first fetched since then), oldest first, keeping the later of a house's two within
+/// 60 seconds. A scan archived twice must agree with itself, or this refuses.
+pub(crate) fn research_scans(base: &Path, since: i64, until: Option<i64>) -> io::Result<Vec<ScanView>> {
+    let mut found: HashMap<String, ScanView> = HashMap::new();
+    for path in batch_files(base)? {
+        if path.file_stem().and_then(|s| s.to_str()?.parse::<i64>().ok()).is_some_and(|n| n < since) {
+            continue;
+        }
+        for view in archived(&path)? {
+            if until.is_some_and(|u| view.taken > u) {
+                continue;
+            }
+            match found.get(&view.id) {
+                Some(prev) if !prev.agrees(&view)? => return Err(invalid(format!("conflicting market scan {}", view.id))),
+                Some(_) => {}
+                None => {
+                    found.insert(view.id.clone(), view);
+                }
+            }
+        }
+    }
+    for (faction, house) in houses(base)? {
+        for (first, path) in snaps(base, house) {
+            if first < since || until.is_some_and(|u| first > u) {
+                continue;
+            }
+            let before = load_snap_before(&path)?;
+            // what a band promised, less the time the auction may already have been listed
+            let bands = BANDS
+                .iter()
+                .map(|&(_, n, least)| (n as i64 - 1, if before > 0 { (least - (first - before)).max(0) } else { 0 }))
+                .collect();
+            let id = format!("api:{house}@{first}");
+            found.insert(
+                id.clone(),
+                ScanView { id, house: faction.clone(), taken: first, bands, source: Source::Snap(path), decoded: OnceLock::new() },
+            );
+        }
+    }
+    let mut all: Vec<ScanView> = found.into_values().collect();
+    all.sort_by(|a, b| a.taken.cmp(&b.taken).then_with(|| a.id.cmp(&b.id)));
+    let mut keep: Vec<Option<ScanView>> = Vec::with_capacity(all.len());
+    let mut latest: HashMap<String, usize> = HashMap::new();
+    for scan in all {
+        if let Some(&prev) = latest.get(&scan.house)
+            && keep[prev].as_ref().is_some_and(|p| scan.taken - p.taken <= 60)
+        {
+            keep[prev] = None;
+        }
+        latest.insert(scan.house.clone(), keep.len());
+        keep.push(Some(scan));
+    }
+    Ok(keep.into_iter().flatten().collect())
+}
+
 /// One item's listings in a scan.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ListingSummary {
@@ -522,261 +804,72 @@ pub(crate) struct MarketScan {
     pub(crate) items: BTreeMap<u32, ListingSummary>,
 }
 
-/// The snapshot folder of a faction's house, as `src/auctions.rs` records it at each fetch.
-fn api_house_id(base: &Path, house: &str) -> io::Result<Option<u32>> {
-    let text = match fs::read_to_string(base.join("api").join("houses.json")) {
-        Ok(t) => t,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let houses: BTreeMap<String, u32> = serde_json::from_str(&text)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("api/houses.json: {e}")))?;
-    Ok(houses.get(house).copied())
-}
-
-fn latest_api_snap(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<Option<(u64, u32, PathBuf)>> {
-    let Some(house_id) = api_house_id(base, house)? else {
-        return Ok(None);
-    };
-    let dir = base.join("api").join("snap").join(house_id.to_string());
-    let entries = match fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let mut best: Option<(u64, PathBuf)> = None;
-    for entry in entries {
-        let path = entry?.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-        let Some(stem) = name.strip_suffix(".tsv.gz") else { continue };
-        let Ok(ts) = stem.parse::<u64>() else { continue };
-        if as_of.is_some_and(|cap| ts > cap) { continue }
-        if best.as_ref().is_none_or(|(prev, _)| ts > *prev) {
-            best = Some((ts, path));
-        }
-    }
-    Ok(best.map(|(ts, path)| (ts, house_id, path)))
-}
-
-fn read_api_snap(house: &str, house_id: u32, taken: u64, path: &Path) -> io::Result<MarketScan> {
-    let file = fs::File::open(path)?;
-    let mut reader = io::BufReader::new(GzDecoder::new(file));
-    let mut line = String::new();
-    // Line 1: `before\t<ts>`
-    if reader.read_line(&mut line)? == 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("empty snapshot {}", path.display())));
-    }
-    if !line.starts_with("before\t") {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid snapshot header in {}", path.display()),
-        ));
-    }
-    let mut items: BTreeMap<u32, ListingSummary> = BTreeMap::new();
-    let mut seen_auctions: BTreeSet<u64> = BTreeSet::new();
-    let mut line_no = 1usize;
-    loop {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
-            break;
-        }
-        line_no += 1;
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() { continue }
-        let mut cols = trimmed.split('\t');
-        let (Some(auction_id_str), Some(item_str), Some(bonuses), Some(units_str), Some(each_str)) =
-            (cols.next(), cols.next(), cols.next(), cols.next(), cols.next())
-        else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("malformed snapshot row at {}:{}", path.display(), line_no),
-            ));
-        };
-        let auction_id = auction_id_str.parse::<u64>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("bad auction ID at {}:{}", path.display(), line_no))
-        })?;
-        if !seen_auctions.insert(auction_id) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("duplicate auction ID {auction_id} at {}:{}", path.display(), line_no),
-            ));
-        }
-        let item_id = item_str.parse::<u32>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("bad item ID at {}:{}", path.display(), line_no))
-        })?;
-        let units = units_str.parse::<u64>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("bad units at {}:{}", path.display(), line_no))
-        })?;
-        let each = each_str.parse::<u64>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("bad buyout at {}:{}", path.display(), line_no))
-        })?;
-        if each > 0 && units > 0 {
-            items.entry(item_id).or_default().record(each, units, bonuses);
-        }
-    }
-    Ok(MarketScan {
-        id: format!("api:{house_id}@{taken}"),
-        house: house.to_owned(),
-        taken,
-        items,
-    })
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum CanonicalLua {
-    Nil,
-    Bool(bool),
-    Number(u64),
-    Text(String),
-    Bytes(Vec<u8>),
-    Table(BTreeMap<CanonicalLua, CanonicalLua>),
-}
-
-impl CanonicalLua {
-    fn from_lua(v: &Lua) -> Self {
-        match v {
-            Lua::Nil => Self::Nil,
-            Lua::Bool(b) => Self::Bool(*b),
-            Lua::Number(n) => {
-                let norm = if *n == 0.0 { 0.0 } else { *n };
-                Self::Number(norm.to_bits())
-            }
-            Lua::Text(s) => Self::Text(s.clone()),
-            Lua::Bytes(b) => Self::Bytes(b.clone()),
-            Lua::Table(entries) => {
-                let mut map = BTreeMap::new();
-                let mut idx = 1u64;
-                for (k, val) in entries {
-                    let key = match k {
-                        Some(k) => Self::from_lua(k),
-                        None => {
-                            let k = Self::Number((idx as f64).to_bits());
-                            idx += 1;
-                            k
-                        }
-                    };
-                    map.insert(key, Self::from_lua(val));
+impl MarketScan {
+    fn of(view: &ScanView) -> io::Result<MarketScan> {
+        let data = view.data()?;
+        let mut items: BTreeMap<u32, ListingSummary> = BTreeMap::new();
+        for good in data.goods_order() {
+            let (item, bonus) = match &good {
+                Good::Item(id) => (*id, ""),
+                Good::Version(id, bonus) => (*id, bonus.as_str()),
+            };
+            for &(units, buyout, _) in data.rows_of(&good) {
+                // a row's buyout is the whole listing's (`agent/money.md`)
+                if units > 0 && buyout / units > 0 {
+                    items.entry(item).or_default().record(buyout / units, units, bonus);
                 }
-                Self::Table(map)
             }
         }
+        Ok(MarketScan { id: view.id.clone(), house: view.house.clone(), taken: view.taken.max(0) as u64, items })
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct LuaScanObservation {
-    unlinked: usize,
-    /// Scan-wide band duration table (`scan["bands"]`), canonically normalized for equality.
-    bands: Option<CanonicalLua>,
-    /// Per-item decoded listings: `(count, total_buyout, band, bonus)`.
-    rows: BTreeMap<u32, Vec<(u64, u64, String, String)>>,
-}
-
-struct SeenLuaScan {
-    taken: u64,
-    house: String,
-    raw: String,
-    decoded: Option<LuaScanObservation>,
-}
-
-fn latest_lua_scan_source(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<Option<(u64, String, String)>> {
-    let dir = base.join("market");
-    let entries = match fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let mut files: Vec<PathBuf> = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        if path.extension().is_some_and(|ext| ext == "lua")
-            && path.file_stem().and_then(|s| s.to_str()?.parse::<u64>().ok()).is_some()
-        {
-            files.push(path);
-        }
+/// The newest scan of a faction's house taken by `as_of` (`research_scans`' last of it).
+/// Read again whenever a file it could come from changed (its name, size or write time).
+pub(crate) fn newest(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<std::sync::Arc<MarketScan>> {
+    type Kept = Vec<((String, Option<u64>), Vec<(PathBuf, u64, std::time::SystemTime)>, std::sync::Arc<MarketScan>)>;
+    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Vec::new());
+    let mut stamp = Vec::new();
+    if let Ok(meta) = fs::metadata(api_dir(base).join("houses.json")) {
+        stamp.push((api_dir(base).join("houses.json"), meta.len(), meta.modified()?));
     }
-    files.sort();
-    let mut best: Option<(u64, String, String)> = None;
-    let mut seen_ids: BTreeMap<String, SeenLuaScan> = BTreeMap::new();
-    for path in files {
-        let text = savedvars::read(&path)?;
-        savedvars::assignments(&text, |name, db| {
-            if name != "WowCompanionMarketDB" {
-                return savedvars::skip_value(db);
-            }
-            savedvars::table(db, &mut |key, value| {
-                if key != Some(Lua::Text("scans".into())) {
-                    return savedvars::skip_value(value);
+    for dir in [base.join("market"), api_dir(base).join("snap")] {
+        let mut dirs = vec![dir];
+        while let Some(dir) = dirs.pop() {
+            let entries = match fs::read_dir(&dir) {
+                Ok(e) => e,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            for entry in entries {
+                let entry = entry?;
+                let meta = entry.metadata()?;
+                if meta.is_dir() {
+                    dirs.push(entry.path());
+                } else {
+                    stamp.push((entry.path(), meta.len(), meta.modified()?));
                 }
-                savedvars::table(value, &mut |_, scan_src| {
-                    let mut id = String::new();
-                    let mut scan_house = String::new();
-                    let mut taken = 0u64;
-                    let after = savedvars::table(scan_src, &mut |k, v| match k {
-                        Some(Lua::Text(ref field)) if field == "id" => {
-                            let (val, rest) = Lua::parse(v)?;
-                            id = val.text();
-                            Ok(rest)
-                        }
-                        Some(Lua::Text(ref field)) if field == "house" => {
-                            let (val, rest) = Lua::parse(v)?;
-                            scan_house = val.text().trim().to_owned();
-                            Ok(rest)
-                        }
-                        Some(Lua::Text(ref field)) if field == "taken" => {
-                            let (val, rest) = Lua::parse(v)?;
-                            taken = val.number().unwrap_or(0.0) as u64;
-                            Ok(rest)
-                        }
-                        _ => savedvars::skip_value(v),
-                    })?;
-                    let raw_scan = &scan_src[..scan_src.len() - after.len()];
-                    if scan_house.is_empty() && !id.is_empty() {
-                        scan_house = id.split('@').next().unwrap_or("").split_whitespace().last().unwrap_or("").to_owned();
-                    }
-                    if !id.is_empty() && as_of.is_none_or(|cap| taken <= cap) {
-                        if let Some(prev) = seen_ids.get_mut(&id) {
-                            if prev.taken != taken || !prev.house.eq_ignore_ascii_case(&scan_house) {
-                                return Err(format!("conflicting market scan {id}"));
-                            }
-                            if prev.raw != raw_scan {
-                                if prev.decoded.is_none() {
-                                    prev.decoded = Some(
-                                        decode_lua_scan_source(&prev.raw, &id).map_err(|e| e.to_string())?,
-                                    );
-                                }
-                                let current =
-                                    decode_lua_scan_source(raw_scan, &id).map_err(|e| e.to_string())?;
-                                if prev.decoded.as_ref() != Some(&current) {
-                                    return Err(format!("conflicting market scan {id}"));
-                                }
-                            }
-                        } else {
-                            seen_ids.insert(
-                                id.clone(),
-                                SeenLuaScan {
-                                    taken,
-                                    house: scan_house.clone(),
-                                    raw: raw_scan.to_owned(),
-                                    decoded: None,
-                                },
-                            );
-                        }
-                    }
-                    if scan_house.eq_ignore_ascii_case(house)
-                        && taken > 0
-                        && as_of.is_none_or(|cap| taken <= cap)
-                        && best.as_ref().is_none_or(|(prev, _, _)| taken > *prev)
-                    {
-                        best = Some((taken, id, raw_scan.to_owned()));
-                    }
-                    Ok(after)
-                })
-            })
-        })
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", path.display())))?;
+            }
+        }
     }
-    Ok(best)
+    stamp.sort();
+    let key = (house.to_owned(), as_of);
+    if let Some((_, _, scan)) = KEPT.lock().unwrap().iter().find(|(k, s, _)| *k == key && *s == stamp) {
+        return Ok(scan.clone());
+    }
+    let until = as_of.map(|t| i64::try_from(t).unwrap_or(i64::MAX));
+    let all = research_scans(base, 0, until)?;
+    let view = all.iter().rev().find(|s| s.taken > 0 && s.house.eq_ignore_ascii_case(house)).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no Market scans or Blizzard API snapshots found for {house} in {}", base.display()),
+        )
+    })?;
+    let scan = std::sync::Arc::new(MarketScan::of(view)?);
+    let mut kept = KEPT.lock().unwrap();
+    kept.retain(|(k, _, _)| *k != key);
+    kept.push((key, stamp, scan.clone()));
+    Ok(scan)
 }
 
 fn decode_base64(input: &str) -> io::Result<Vec<u8>> {
@@ -833,214 +926,6 @@ pub(crate) fn decode_market_page(encoded: &str) -> io::Result<String> {
     let mut out = String::new();
     decoder.read_to_string(&mut out)?;
     Ok(out)
-}
-
-fn parse_lua_item_rows(item_id: u32, raw: &str) -> io::Result<Vec<(u64, u64, String, String)>> {
-    if raw.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("empty market listing row for item {item_id}")));
-    }
-    let mut out = Vec::new();
-    for listing in raw.split(';') {
-        let mut fields = listing.split(',');
-        let (Some(count_str), Some(buyout_str)) = (fields.next(), fields.next()) else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("malformed market listing for item {item_id}: {listing:?}"),
-            ));
-        };
-        let band = fields.next().unwrap_or("").to_owned();
-        let bonus = fields.next().unwrap_or("").to_owned();
-        let count = count_str.parse::<u64>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("invalid listing count for item {item_id}: {count_str:?}"))
-        })?;
-        let total_buyout = buyout_str.parse::<u64>().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("invalid listing buyout for item {item_id}: {buyout_str:?}"))
-        })?;
-        out.push((count, total_buyout, band, bonus));
-    }
-    Ok(out)
-}
-
-fn decode_lua_scan_value(scan: &Lua, target_id: &str) -> io::Result<LuaScanObservation> {
-    let items_tbl = scan.get("items")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing items table"))?;
-    let has_unlinked = scan.get("unlinked").is_some();
-    let has_pages = items_tbl.get("pages").is_some() || items_tbl.get("directory").is_some();
-    let mut rows_by_item: BTreeMap<u32, Vec<(u64, u64, String, String)>> = BTreeMap::new();
-    let mut seen_ids = BTreeSet::new();
-    let mut total_listings = 0usize;
-    let mut unlinked = 0usize;
-
-    let mut ingest = |id: u32, raw: &str| -> io::Result<()> {
-        if id == 0 && has_unlinked {
-            unlinked += raw.split(';').count();
-            return Ok(());
-        }
-        if id == 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market item ID 0"));
-        }
-        if !seen_ids.insert(id) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("duplicate market item ID {id}")));
-        }
-        let parsed = parse_lua_item_rows(id, raw)?;
-        total_listings += parsed.len();
-        rows_by_item.insert(id, parsed);
-        Ok(())
-    };
-
-    if has_pages {
-        let (Some(pages), Some(directory)) = (items_tbl.get("pages"), items_tbl.get("directory")) else {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "paged market scan missing pages or directory"));
-        };
-        let page_entries = pages.entries();
-        let dir_entries = directory.entries();
-        if page_entries.len() != dir_entries.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("mismatched market page/directory count ({} vs {})", page_entries.len(), dir_entries.len()),
-            ));
-        }
-        for ((_, page_val), (_, dir_val)) in page_entries.iter().zip(dir_entries.iter()) {
-            let page_text = decode_market_page(&page_val.text())?;
-            let dir_text = decode_market_page(&dir_val.text())?;
-            let rows: Vec<&str> = page_text.lines().collect();
-            let keys: Vec<&str> = if dir_text.is_empty() { Vec::new() } else { dir_text.split(',').collect() };
-            if rows.len() != keys.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("mismatched market page row/directory length ({} vs {})", rows.len(), keys.len()),
-                ));
-            }
-            for (row, key) in rows.into_iter().zip(keys.into_iter()) {
-                let Some((name, raw)) = row.split_once('\t') else {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed market page row (missing tab)"));
-                };
-                if name != key {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market page directory"));
-                }
-                let id = name.parse::<u32>().map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, format!("invalid market item ID {name:?}"))
-                })?;
-                ingest(id, raw)?;
-            }
-        }
-    } else {
-        for (k, v) in items_tbl.entries() {
-            let id = match k {
-                Some(Lua::Number(n)) if *n >= 0.0 && n.fract() == 0.0 => *n as u32,
-                Some(Lua::Text(s)) => s.parse::<u32>().map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, format!("invalid market item ID {s:?}"))
-                })?,
-                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid market item key")),
-            };
-            ingest(id, &v.text())?;
-        }
-    }
-    if has_pages || scan.get("n").is_some() {
-        let expected = scan.get("n").and_then(Lua::number).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("incomplete market scan {target_id}: missing listing count n"))
-        })?;
-        if expected.fract() != 0.0 || expected < 0.0 || (total_listings + unlinked) != expected as usize {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "incomplete market scan {target_id}: decoded {} listings + {} unlinked, expected {expected}",
-                    total_listings, unlinked
-                ),
-            ));
-        }
-    }
-    let bands = scan.get("bands").map(CanonicalLua::from_lua);
-    Ok(LuaScanObservation { unlinked, bands, rows: rows_by_item })
-}
-
-fn decode_lua_scan_source(raw_scan: &str, target_id: &str) -> io::Result<LuaScanObservation> {
-    let (val, _) = Lua::parse(raw_scan)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("invalid market scan {target_id}: {e}")))?;
-    decode_lua_scan_value(&val, target_id)
-}
-
-fn market_scan_from_lua(house: &str, target_id: &str, taken: u64, raw_scan: &str) -> io::Result<MarketScan> {
-    let obs = decode_lua_scan_source(raw_scan, target_id)?;
-    let mut items: BTreeMap<u32, ListingSummary> = BTreeMap::new();
-    for (item_id, listings) in obs.rows {
-        for (count, total_buyout, _, bonus) in listings {
-            if count > 0 && total_buyout > 0 {
-                // In Market's game scan rows, `buyout` is the whole listing's total (`agent/money.md`).
-                let each = total_buyout / count;
-                if each > 0 {
-                    items.entry(item_id).or_default().record(each, count, &bonus);
-                }
-            }
-        }
-    }
-    Ok(MarketScan {
-        id: target_id.to_owned(),
-        house: house.to_owned(),
-        taken,
-        items,
-    })
-}
-
-/// The newest scan of a faction's house taken by `as_of`: a Blizzard API snapshot
-/// (`api/snap/<house>/<time>.tsv.gz`) or a Market scan (`market/<n>.lua`), whichever is later.
-/// Read again whenever a file it could come from changed (its name, size or write time).
-pub(crate) fn newest(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<std::sync::Arc<MarketScan>> {
-    type Kept = Vec<((String, Option<u64>), Vec<(PathBuf, u64, std::time::SystemTime)>, std::sync::Arc<MarketScan>)>;
-    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Vec::new());
-    let mut stamp = Vec::new();
-    if let Ok(meta) = fs::metadata(base.join("api").join("houses.json")) {
-        stamp.push((base.join("api").join("houses.json"), meta.len(), meta.modified()?));
-    }
-    for dir in [base.join("market"), base.join("api").join("snap")] {
-        let mut dirs = vec![dir];
-        while let Some(dir) = dirs.pop() {
-            let entries = match fs::read_dir(&dir) {
-                Ok(e) => e,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
-            };
-            for entry in entries {
-                let entry = entry?;
-                let meta = entry.metadata()?;
-                if meta.is_dir() {
-                    dirs.push(entry.path());
-                } else {
-                    stamp.push((entry.path(), meta.len(), meta.modified()?));
-                }
-            }
-        }
-    }
-    stamp.sort();
-    let key = (house.to_owned(), as_of);
-    if let Some((_, _, scan)) = KEPT.lock().unwrap().iter().find(|(k, s, _)| *k == key && *s == stamp) {
-        return Ok(scan.clone());
-    }
-    let scan = std::sync::Arc::new(read_newest(base, house, as_of)?);
-    let mut kept = KEPT.lock().unwrap();
-    kept.retain(|(k, _, _)| *k != key);
-    kept.push((key, stamp, scan.clone()));
-    Ok(scan)
-}
-
-fn read_newest(base: &Path, house: &str, as_of: Option<u64>) -> io::Result<MarketScan> {
-    let api = latest_api_snap(base, house, as_of)?;
-    let lua = latest_lua_scan_source(base, house, as_of)?;
-    match (api, lua) {
-        (Some((api_ts, house_id, api_path)), Some((lua_ts, lua_id, lua_raw))) => {
-            if api_ts >= lua_ts {
-                read_api_snap(house, house_id, api_ts, &api_path)
-            } else {
-                market_scan_from_lua(house, &lua_id, lua_ts, &lua_raw)
-            }
-        }
-        (Some((api_ts, house_id, api_path)), None) => read_api_snap(house, house_id, api_ts, &api_path),
-        (None, Some((lua_ts, lua_id, lua_raw))) => market_scan_from_lua(house, &lua_id, lua_ts, &lua_raw),
-        (None, None) => Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("no Market scans or Blizzard API snapshots found for {house} in {}", base.display()),
-        )),
-    }
 }
 
 #[cfg(test)]
@@ -1237,8 +1122,16 @@ mod tests {
         assert_eq!(replay.items[&2246].lowest_buyout, 100);
         let _ = fs::remove_file(dir.join("market/92.lua"));
 
-        // Duplicate auction ID in API snapshot MUST fail!
+        // An auction listed twice the same is one; listed twice differently, the snapshot is refused.
         let dup_snap = dir.join("api/snap/114/2100.tsv.gz");
+        {
+            let mut gz = GzEncoder::new(fs::File::create(&dup_snap).unwrap(), Compression::fast());
+            writeln!(gz, "before\t2000").unwrap();
+            writeln!(gz, "77\t2246\t\t1\t100\tLONG").unwrap();
+            writeln!(gz, "77\t2246\t\t1\t100\tLONG").unwrap();
+            gz.finish().unwrap();
+        }
+        assert_eq!(newest(&dir, "Horde", None).unwrap().items[&2246].units, 1, "a row repeated the same is one auction");
         {
             let mut gz = GzEncoder::new(fs::File::create(&dup_snap).unwrap(), Compression::fast());
             writeln!(gz, "before\t2000").unwrap();
@@ -1247,8 +1140,37 @@ mod tests {
             gz.finish().unwrap();
         }
         let err = newest(&dir, "Horde", None).unwrap_err();
-        assert!(err.to_string().contains("duplicate auction ID 77"), "{err}");
+        assert!(err.to_string().contains("conflicting auction ID 77"), "{err}");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dedup_within_60s_keeps_later_and_packed_pages_decode_lazily() {
+        let tmp = std::env::temp_dir().join(format!("wc-market-dedup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("market")).unwrap();
+        let t0 = 1_796_000_000i64;
+        let rows_str = "100\t10,1000,4;13,1300,3\n200\t1,800,3;1,900,4,1:2";
+        let keys_str = "100,200";
+        let enc = |s: &str| {
+            use flate2::{Compression, write::ZlibEncoder};
+            let mut e = ZlibEncoder::new(Vec::new(), Compression::default());
+            e.write_all(s.as_bytes()).unwrap();
+            super::encode_base64(&e.finish().unwrap())
+        };
+        let lua = format!(
+            "WowCompanionMarketDB = {{\n[\"scans\"] = {{\n{{\n[\"id\"] = \"Horde@{t0}\",\n[\"house\"] = \"Horde\",\n[\"n\"] = 4,\n[\"versions\"] = 1,\n[\"bands\"] = {{ 1800, 7200, 43200, [0] = 0 }},\n[\"items\"] = {{ [\"pages\"] = {{ \"{}\" }}, [\"directory\"] = {{ \"{}\" }} }},\n[\"taken\"] = {t0},\n}},\n}},\n}}\n",
+            enc(rows_str),
+            enc(keys_str),
+        );
+        fs::write(tmp.join("market").join(format!("{t0}.lua")), lua).unwrap();
+        let scans = super::research_scans(&tmp, 0, None).unwrap();
+        assert_eq!(scans.len(), 1);
+        let d = scans[0].data().unwrap();
+        assert_eq!(d.items[&100], vec![(10, 1000, 4), (13, 1300, 3)]);
+        assert_eq!(d.versions[&(200, "".into())], vec![(1, 800, 3)]);
+        assert_eq!(d.versions[&(200, "1:2".into())], vec![(1, 900, 4)]);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

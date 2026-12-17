@@ -17,7 +17,7 @@ What it reads, every time (nothing remembered):
     Merchant's Favor, and the Favor each Sealed crate's hand-in gives
   - the game's tables (`wow-companion items`): colour ranks, reagents, products, the patterns
     that teach a craft and the skill they need, vendor sell prices
-  - the newest scan of the house played (tools/market.py): every buy is the order book walked for its count
+  - the newest scan of the house played (tools/scans.py): every buy is the order book walked for its count
 
 What it works out:
   - ordered skill transitions, reserving material for each attempt. Yellow and green

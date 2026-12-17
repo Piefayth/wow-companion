@@ -1,16 +1,17 @@
-"""Immutable batches of archived in-game auction house scans and read-only Blizzard snapshot reader."""
+"""Immutable batches of archived in-game auction house scans and Blizzard's kept snapshots, read for
+the Python tools not yet ported (farm.py, journal.py, plan.py, item_availability.py): the same files
+src/market.rs reads."""
 from collections import defaultdict
 from collections.abc import Mapping
 from functools import cache
 import gzip
+import json
 from pathlib import Path
 import os
-import re
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import game  # noqa: E402
 import saves  # noqa: E402
 from auction_catalogue import decode  # noqa: E402
 
@@ -22,8 +23,6 @@ AS_OF = int(os.environ["WC_MARKET_AS_OF"]) if os.environ.get("WC_MARKET_AS_OF") 
 
 BAND = {"SHORT": 1, "MEDIUM": 2, "LONG": 3, "VERY_LONG": 4}
 LEAST = {"SHORT": 0, "MEDIUM": 1800, "LONG": 7200, "VERY_LONG": 43200}
-RULESET = {1: (110, 113, 116), 2: (111, 114, 117), 3: (112, 115, 118), 4: (119, 120, 121)}
-FACTIONS = ("Alliance", "Horde", "Neutral")
 
 
 def now():
@@ -122,49 +121,18 @@ def game_scans(since=0, until=None):
     return {sid: view for sid, (_, view) in found.items()}
 
 
-def blizzard_settings():
-    """Read %LOCALAPPDATA%/wow-companion/blizzard.toml (None when unset)."""
+def houses():
+    """The houses whose snapshots are kept, {faction: house id}: api/houses.json, which each fetch
+    writes from the client's ruleset (src/auctions.rs); empty before the first."""
     try:
-        text = open(os.path.join(game.HOME, "blizzard.toml"), encoding="utf-8").read()
-    except OSError:
-        return None
-    out = {}
-    for line in text.splitlines():
-        m = re.match(r'\s*(\w+)\s*=\s*"([^"]*)"', line)
-        if m:
-            out[m.group(1)] = m.group(2)
-    if not all(out.get(k) for k in ("client_id", "client_secret", "ruleset")):
-        return None
-    if not out.get("region"):
-        client = game.client()
-        try:
-            wtf = open(os.path.join(client, "WTF", "Config.wtf"), encoding="utf-8").read() if client else ""
-        except OSError:
-            wtf = ""
-        m = re.search(r'SET\s+portal\s+"([^"]+)"', wtf, re.I)
-        if m and m.group(1).lower() in ("us", "eu", "kr", "tw"):
-            out["region"] = m.group(1).lower()
-    if not out.get("region"):
-        return None
-    out["ruleset"] = int(out["ruleset"])
-    return out
-
-
-def blizzard_houses(cfg):
-    ids = RULESET.get(cfg["ruleset"])
-    if not ids:
-        raise ValueError(f"unknown ruleset {cfg['ruleset']}")
-    return list(zip(ids, FACTIONS))
+        with open(os.path.join(API_DIR, "houses.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
 
 
 def house_of(name):
-    cfg = blizzard_settings()
-    if not cfg:
-        return None
-    for house, faction in blizzard_houses(cfg):
-        if faction.lower() == name.lower():
-            return house
-    return None
+    return next((house for faction, house in houses().items() if faction.lower() == name.lower()), None)
 
 
 def snaps(house):
@@ -211,12 +179,9 @@ def _snap_items(rows):
 
 
 def api_scans(since=0, until=None):
-    """Blizzard snapshots as Scan views (same shifted-band rule as src/market/report.rs)."""
-    cfg = blizzard_settings()
-    if not cfg:
-        return []
+    """Blizzard snapshots as Scan views (the shifted-band rule of src/market.rs' research_scans)."""
     out = []
-    for house, faction in blizzard_houses(cfg):
+    for faction, house in houses().items():
         for first, path in snaps(house):
             if first < since or (until is not None and first > until):
                 continue

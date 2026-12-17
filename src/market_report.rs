@@ -1,4 +1,4 @@
-//! Offline market research & scan math:
+//! Offline market research over every scan (`market::research_scans`) and scan math:
 //!   wow-companion market sales [house] [n]
 //!   wow-companion market gaps [n]
 //!   wow-companion market dips [house]
@@ -9,163 +9,16 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::{self, Write},
-    path::{Path, PathBuf},
-    sync::OnceLock,
+    path::Path,
 };
 
 use crate::auctions::{self, DEMAND_COLUMNS};
 use crate::market::{
-    DIP, Good, MED_H, MIN_SEEN, PAIR_MAX, RATE, RawRow, ScanData, as_of_env, capitalize,
-    decode_lua_scan_data, default_house, house_cut, money, now_as_of, py_float_str, py_round,
-    read_archive_headers,
+    self, DIP, Good, MED_H, MIN_SEEN, PAIR_MAX, RATE, RawRow, ScanView, as_of_env, capitalize, default_house,
+    house_cut, money, now_as_of, py_float_str, py_round, research_scans,
 };
 
-// --- Scan representation & lazy decoding --------------------------------------------------------
-
-enum ScanSource {
-    LuaRaw { raw: String },
-    ApiSnap { path: PathBuf },
-}
-
-pub(crate) struct ScanView {
-    pub(crate) id: String,
-    pub(crate) house: String,
-    pub(crate) taken: i64,
-    pub(crate) bands: HashMap<i64, i64>,
-    source: ScanSource,
-    decoded: OnceLock<Result<ScanData, String>>,
-}
-
-impl ScanView {
-    pub(crate) fn data(&self) -> io::Result<&ScanData> {
-        let res = self.decoded.get_or_init(|| match &self.source {
-            ScanSource::LuaRaw { raw } => decode_lua_scan_data(raw, &self.id).map_err(|e| e.to_string()),
-            ScanSource::ApiSnap { path } => decode_api_snap_data(path).map_err(|e| e.to_string()),
-        });
-        res.as_ref()
-            .map_err(|msg| io::Error::new(io::ErrorKind::InvalidData, msg.clone()))
-    }
-}
-
-fn decode_api_snap_data(path: &Path) -> io::Result<ScanData> {
-    let (_, rows) = auctions::load_snap(path)?;
-    let gear: HashSet<u32> = rows.iter().filter(|r| !r.bonuses.is_empty()).map(|r| r.item).collect();
-    let mut data = ScanData {
-        has_versions: !gear.is_empty(),
-        ..Default::default()
-    };
-    for r in rows {
-        let row: RawRow = (r.units, r.units * r.each, auctions::band_num(&r.band));
-        if !data.items.contains_key(&r.item) {
-            data.item_order.push(r.item);
-        }
-        data.items.entry(r.item).or_default().push(row);
-        if gear.contains(&r.item) {
-            let key = (r.item, r.bonuses);
-            if !data.versions.contains_key(&key) {
-                data.version_order.push(key.clone());
-            }
-            data.versions.entry(key).or_default().push(row);
-        }
-    }
-    Ok(data)
-}
-
-fn read_archive_file(path: &Path) -> io::Result<Vec<ScanView>> {
-    Ok(read_archive_headers(path)?
-        .into_iter()
-        .map(|h| ScanView {
-            id: h.id,
-            house: h.house,
-            taken: h.taken,
-            bands: h.bands,
-            source: ScanSource::LuaRaw { raw: h.raw },
-            decoded: OnceLock::new(),
-        })
-        .collect())
-}
-
-/// Combined game scans (`market/*.lua`) and Blizzard API snapshots (`api/snap/<house>/*.tsv.gz`),
-/// thinned per house within 60 seconds (matching `market.py:scans` / `research_series`).
-pub(crate) fn research_scans(base: &Path, since: i64, until: Option<i64>) -> io::Result<Vec<ScanView>> {
-    let mut found: HashMap<String, ScanView> = HashMap::new();
-    let market_dir = base.join("market");
-    if let Ok(entries) = fs::read_dir(&market_dir) {
-        let mut files: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.extension().is_some_and(|e| e == "lua")
-                    && p.file_stem()
-                        .and_then(|s| s.to_str())
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .is_some_and(|n| n >= since)
-            })
-            .collect();
-        files.sort();
-        for path in files {
-            for view in read_archive_file(&path)? {
-                if until.is_some_and(|u| view.taken > u) {
-                    continue;
-                }
-                found.insert(view.id.clone(), view);
-            }
-        }
-    }
-    if let Some(cfg) = auctions::load_config(base)
-        && let Ok(houses) = cfg.houses()
-    {
-        for (house, faction) in houses {
-            for (first, path) in auctions::snaps(base, house) {
-                if first < since || until.is_some_and(|u| first > u) {
-                    continue;
-                }
-                let before = auctions::load_snap_before(&path)?;
-                let lag = if before > 0 { Some(first - before) } else { None };
-                let mut bands = HashMap::new();
-                for b in ["SHORT", "MEDIUM", "LONG", "VERY_LONG"] {
-                    let k = (auctions::band_num(b) as i64) - 1;
-                    let v = match lag {
-                        Some(l) => (auctions::least_band(b) - l).max(0),
-                        None => 0,
-                    };
-                    bands.insert(k, v);
-                }
-                let sid = format!("api:{house}@{first}");
-                found.insert(
-                    sid.clone(),
-                    ScanView {
-                        id: sid,
-                        house: faction.to_owned(),
-                        taken: first,
-                        bands,
-                        source: ScanSource::ApiSnap { path },
-                        decoded: OnceLock::new(),
-                    },
-                );
-            }
-        }
-    }
-    // Thin close observations per house (keep latest within 60 seconds), matching `market.py:research_series`.
-    let mut all: Vec<ScanView> = found.into_values().collect();
-    all.sort_by(|a, b| a.taken.cmp(&b.taken).then_with(|| a.id.cmp(&b.id)));
-    let mut keep: Vec<Option<ScanView>> = Vec::with_capacity(all.len());
-    let mut latest: HashMap<String, usize> = HashMap::new();
-    for scan in all {
-        if let Some(&prev_idx) = latest.get(&scan.house)
-            && let Some(prev) = keep[prev_idx].as_ref()
-            && scan.taken - prev.taken <= 60
-        {
-            keep[prev_idx] = None;
-        }
-        let idx = keep.len();
-        latest.insert(scan.house.clone(), idx);
-        keep.push(Some(scan));
-    }
-    Ok(keep.into_iter().flatten().collect())
-}
-
-// --- Pure scan math (matching tools/scan_math.py) -----------------------------------------------
+// --- Scan math ----------------------------------------------------------------------------------
 
 /// `[(each_copper, units)]` cheapest first.
 pub(crate) fn levels(rows: &[RawRow]) -> Vec<(i64, u64)> {
@@ -603,7 +456,7 @@ pub(crate) fn board_text(base: &Path, house: Option<&str>, stdout_mode: bool) ->
         }
     }
     let now = now_as_of();
-    let (api, api_hours) = match auctions::house_of(base, &house) {
+    let (api, api_hours) = match market::house_id(base, &house)? {
         Some(hid) => auctions::demand(base, hid, 24.0, Some(now)),
         None => (BTreeMap::new(), 0.0),
     };
@@ -711,7 +564,7 @@ pub(crate) fn history_text(base: &Path, wanted: &[String], house: Option<&str>, 
     }
     let newest = lst[lst.len() - 1];
     let now = now_as_of();
-    let (api, api_hours) = match auctions::house_of(base, &house) {
+    let (api, api_hours) = match market::house_id(base, &house)? {
         Some(hid) => auctions::demand(base, hid, 24.0, Some(now)),
         None => (BTreeMap::new(), 0.0),
     };
@@ -895,21 +748,10 @@ mod tests {
 
         // buyer_rate distinguishes measured zero from no evidence (None)
         let make = |taken: i64, prices: &[u64]| -> ScanView {
-            let mut items = HashMap::new();
-            items.insert(7u32, prices.iter().map(|&p| (1u64, p, 3u8)).collect::<Vec<_>>());
-            let mut data = ScanData::default();
-            data.items = items;
+            let mut data = crate::market::ScanData::default();
+            data.items.insert(7u32, prices.iter().map(|&p| (1u64, p, 3u8)).collect::<Vec<_>>());
             data.item_order = vec![7];
-            let cell = OnceLock::new();
-            let _ = cell.set(Ok(data));
-            ScanView {
-                id: format!("Horde@{taken}"),
-                house: "Horde".into(),
-                taken,
-                bands: HashMap::from([(2, 7200)]),
-                source: ScanSource::ApiSnap { path: PathBuf::new() },
-                decoded: cell,
-            }
+            ScanView::decoded(format!("Horde@{taken}"), "Horde", taken, HashMap::from([(2, 7200)]), data)
         };
         let t0 = 1_796_000_000i64;
         let s0 = make(t0, &[50, 100]);
@@ -919,34 +761,5 @@ mod tests {
         assert_eq!(buyer_rate(&buyer_pairs(&full), &Good::Item(7)).unwrap(), Some(24.0));
         let tail = vec![&s1, &s2];
         assert_eq!(buyer_rate(&buyer_pairs(&tail), &Good::Item(7)).unwrap(), None);
-    }
-
-    #[test]
-    fn dedup_within_60s_keeps_later_and_packed_pages_decode_lazily() {
-        let tmp = std::env::temp_dir().join(format!("wc-market-dedup-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(tmp.join("market")).unwrap();
-        let t0 = 1_796_000_000i64;
-        let rows_str = "100\t10,1000,4;13,1300,3\n200\t1,800,3;1,900,4,1:2";
-        let keys_str = "100,200";
-        let enc = |s: &str| {
-            use flate2::{Compression, write::ZlibEncoder};
-            let mut e = ZlibEncoder::new(Vec::new(), Compression::default());
-            e.write_all(s.as_bytes()).unwrap();
-            crate::market::encode_base64(&e.finish().unwrap())
-        };
-        let lua = format!(
-            "WowCompanionMarketDB = {{\n[\"scans\"] = {{\n{{\n[\"id\"] = \"Horde@{t0}\",\n[\"house\"] = \"Horde\",\n[\"n\"] = 4,\n[\"versions\"] = 1,\n[\"bands\"] = {{ 1800, 7200, 43200, [0] = 0 }},\n[\"items\"] = {{ [\"pages\"] = {{ \"{}\" }}, [\"directory\"] = {{ \"{}\" }} }},\n[\"taken\"] = {t0},\n}},\n}},\n}}\n",
-            enc(rows_str),
-            enc(keys_str),
-        );
-        fs::write(tmp.join("market").join(format!("{t0}.lua")), lua).unwrap();
-        let scans = research_scans(&tmp, 0, None).unwrap();
-        assert_eq!(scans.len(), 1);
-        let d = scans[0].data().unwrap();
-        assert_eq!(d.items[&100], vec![(10, 1000, 4), (13, 1300, 3)]);
-        assert_eq!(d.versions[&(200, "".into())], vec![(1, 800, 3)]);
-        assert_eq!(d.versions[&(200, "1:2".into())], vec![(1, 900, 4)]);
-        let _ = fs::remove_dir_all(&tmp);
     }
 }

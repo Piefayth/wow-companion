@@ -1,7 +1,7 @@
 //! The same field lists describe a tool and compile its arguments. Market (`board`, `dips`,
-//! `gaps`, `history`, `gone`) and crafts (`economy_plan` mode `crafts`) run natively in Rust;
-//! remaining scripts run through `settings::tool`. Live profession reads (`plan.py`,
-//! `wow-companion crafts --known`) stay in the shell.
+//! `gaps`, `history`, `gone`) and crafts (`economy_plan` mode `crafts`) run as this exe's own
+//! commands, the scripts through `settings::tool`: each a contained child under one deadline.
+//! Live profession reads (`plan.py`, `wow-companion crafts --known`) stay in the shell.
 use super::{Call, LIMIT, Tool, result, run_tool};
 use serde_json::{Map, Value, json};
 use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::{Duration, Instant}};
@@ -43,9 +43,8 @@ fn required_flag(key: &'static str, kind: Kind) -> Field {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
-    Market,
-    Auctions,
-    Crafts,
+    /// A command of this exe (wow-companion <command>), run contained like a script.
+    Companion(&'static str),
     Python(&'static str),
 }
 
@@ -104,19 +103,19 @@ fn spec(tool: Tool) -> Spec {
             "Recorded health and spells for a creature ID or name."
         }
         Tool::Market => {
-            modes.push(native_mode("board", Target::Market, vec!["board","--stdout"], vec![
+            modes.push(native_mode("board", Target::Companion("market"), vec!["board","--stdout"], vec![
                 opt("house", House),
                 Field { position: Position::Filter, ..opt("top", Positive) },
                 Field { position: Position::Filter, ..opt("items", Ids) },
             ]));
-            modes.push(native_mode("dips", Target::Market, vec!["dips"], vec![opt("house", House)]));
-            modes.push(native_mode("gaps", Target::Market, vec!["gaps"], vec![opt("limit", Positive)]));
-            modes.push(native_mode("history", Target::Market, vec!["history"], vec![arg("item", OneOrMany), flag("house", House)]));
-            modes.push(native_mode("gone", Target::Auctions, vec!["gone"], vec![arg("item", OneOrMany), flag("house", House), flag("hours", Hours)]));
+            modes.push(native_mode("dips", Target::Companion("market"), vec!["dips"], vec![opt("house", House)]));
+            modes.push(native_mode("gaps", Target::Companion("market"), vec!["gaps"], vec![opt("limit", Positive)]));
+            modes.push(native_mode("history", Target::Companion("market"), vec!["history"], vec![arg("item", OneOrMany), flag("house", House)]));
+            modes.push(native_mode("gone", Target::Companion("auctions"), vec!["gone"], vec![arg("item", OneOrMany), flag("house", House), flag("hours", Hours)]));
             "Auction board (first top rows, default 50, optionally filtered by items IDs) or dips by house, faction gaps (limit), item history over 30 scans or item departures (gone, hours). Departures alone do not prove sales."
         }
         Tool::Economy => {
-            modes.push(native_mode("crafts", Target::Crafts, vec!["--stdout"], vec![
+            modes.push(native_mode("crafts", Target::Companion("crafts"), vec!["--stdout"], vec![
                 opt("house", House), flag("skill", Name), flag("rank", Rank), flag("min_demand", Demand), flag("sort", Text),
             ]));
             modes.push(mode("farm", "farm.py", vec![], vec![
@@ -517,24 +516,19 @@ fn attach_rust_data(
 fn call(Invocation {target, args, filters}: Invocation) -> io::Result<String> {
     let deadline = Instant::now() + TIMEOUT;
     match target {
-        Target::Market => {
-            let base = crate::items::gamedata::home_dir()?;
-            let text = crate::items::with_deadline(deadline, || crate::market_report::run_cli_text(&base, &args))?;
-            if args.first().map(String::as_str) == Some("board") {
-                return board(&text, &filters);
+        Target::Companion(command) => {
+            // a child of this exe, as a script runs: held to the deadline and the runs' memory caps
+            let mut child = std::process::Command::new(std::env::current_exe()?);
+            platform::hide_window(child.arg(command).args(&args));
+            if command == "market" && args.first().map(String::as_str) == Some("board") {
+                const MAX_BOARD: u64 = 16 * 1024 * 1024;
+                let (code, bytes) = platform::capture(&child, TIMEOUT, MAX_BOARD + 1,
+                    crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
+                if code != 0 { return result(code, &bytes) }
+                if bytes.len() as u64 > MAX_BOARD { return Err(io::Error::other("Market board exceeds 16 MiB")) }
+                return board(std::str::from_utf8(&bytes).map_err(io::Error::other)?, &filters);
             }
-            return result(0, text.as_bytes());
-        }
-        Target::Auctions => {
-            let base = crate::items::gamedata::home_dir()?;
-            let text = crate::items::with_deadline(deadline, || crate::auctions::run_gone_args(&base, &args))?;
-            return result(0, text.as_bytes());
-        }
-        Target::Crafts => {
-            let base = crate::items::gamedata::home_dir()?;
-            let opts = crate::crafts::parse_args(&args)?;
-            let text = crate::items::with_deadline(deadline, || crate::crafts::run_text(&base, &opts))?;
-            return result(0, text.as_bytes());
+            run_tool(&child, TIMEOUT)
         }
         Target::Python(script) => {
             if script == "harvest.py" { return harvest(args) }
@@ -688,11 +682,11 @@ mod tests {
         check(Tool::Harvest,json!({"action":"quest","query":"A Quest","blizzard":true}),
             Target::Python("harvest.py"),&["quest","A Quest","--blizzard"]);
         check(Tool::Market,json!({"mode":"gone","item":123,"house":"nEuTral","hours":2.5}),
-            Target::Auctions,&["gone","123","--house","Neutral","--hours","2.5"]);
+            Target::Companion("auctions"),&["gone","123","--house","Neutral","--hours","2.5"]);
         check(Tool::Market,json!({"mode":"history","item":[123,"Test Item"],"house":"Alliance"}),
-            Target::Market,&["history","123","Test Item","--house","Alliance"]);
+            Target::Companion("market"),&["history","123","Test Item","--house","Alliance"]);
         check(Tool::Economy,json!({"mode":"crafts","min_demand":3,"sort":"margin_copper"}),
-            Target::Crafts,&["--stdout","--min-demand","3","--sort","margin_copper"]);
+            Target::Companion("crafts"),&["--stdout","--min-demand","3","--sort","margin_copper"]);
         check(Tool::Economy,json!({"mode":"farm","level":50,"band":0,"sort":"per_kill"}),
             Target::Python("farm.py"),&["50","--band","0","--sort","per_kill"]);
         check(Tool::Economy,json!({"mode":"farm_mob","mob":123,"character":"Test Character"}),
