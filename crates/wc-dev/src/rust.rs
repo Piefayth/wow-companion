@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::Result;
 use rayon::prelude::*;
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
@@ -112,7 +112,7 @@ fn strip_comments(raw: &str) -> String {
     out
 }
 
-fn references(raw: &str) -> (Set, Set) {
+fn strip_cfg_test(raw: &str) -> String {
     let mut text = strip_comments(raw);
     while let Some(m) = re!(r"#\[cfg\((?:test|all\([^)]*\btest\b[^)]*\))\)\][^{;]*\{").find(&text) {
         let mut depth = 1;
@@ -131,6 +131,11 @@ fn references(raw: &str) -> (Set, Set) {
         }
         text.replace_range(m.start()..end, "");
     }
+    text
+}
+
+fn references(raw: &str) -> (Set, Set) {
+    let text = strip_cfg_test(raw);
     let mut refs: Set = re!(r"\bcrate::([A-Za-z_][A-Za-z_0-9]*)")
         .captures_iter(&text)
         .map(|m| m[1].to_owned())
@@ -294,6 +299,54 @@ pub fn crate_roots(manifest: &Path) -> Result<Set> {
     Ok(out)
 }
 
+/// Map every `include_str!` / `include_bytes!` target referenced under `src` (including tests)
+/// to the owning top-level Rust module(s) under `src` (e.g. `tools/panel_contract.txt` -> `agent`).
+pub fn included_files(src: &Path) -> Result<BTreeMap<String, Set>> {
+    let mut out = BTreeMap::<String, Set>::new();
+    for path in source::files(src, "rs")? {
+        let Ok(rel) = path.strip_prefix(src) else {
+            continue;
+        };
+        let Some(first) = rel.components().next() else {
+            continue;
+        };
+        let first = first.as_os_str().to_string_lossy();
+        let module = first.strip_suffix(".rs").unwrap_or(&first).to_owned();
+        let parent = path.parent().unwrap_or_else(|| Path::new(""));
+        let text = strip_comments(&source::read(&path)?);
+        for cap in re!(r#"\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"\s*\)"#).captures_iter(&text) {
+            let target = normalize_rel(&parent.join(&cap[1]));
+            if !target.is_empty() {
+                out.entry(target).or_default().insert(module.clone());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Every non-test `include_str!` / `include_bytes!` target compiled into crates rooted at `roots`.
+pub fn crate_included_files(roots: &Set) -> Result<Set> {
+    let mut out = Set::new();
+    for root in roots {
+        let src = if root.is_empty() {
+            Path::new("src").to_path_buf()
+        } else {
+            Path::new(root).join("src")
+        };
+        for path in source::files(&src, "rs")? {
+            let parent = path.parent().unwrap_or_else(|| Path::new(""));
+            let text = strip_cfg_test(&source::read(&path)?);
+            for cap in re!(r#"\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"\s*\)"#).captures_iter(&text) {
+                let target = normalize_rel(&parent.join(&cap[1]));
+                if !target.is_empty() {
+                    out.insert(target);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[test]
 fn cargo_crate_roots_match_workspace_manifests() -> Result<()> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -314,6 +367,17 @@ fn cargo_crate_roots_match_workspace_manifests() -> Result<()> {
     assert!(has(&setup, "crates/pad"));
     assert!(has(&setup, "crates/settings"));
     assert!(!has(&setup, "crates/voice"));
+
+    let inc = included_files(&repo.join("src"))?;
+    let has_inc = |suffix: &str, module: &str| {
+        inc.iter()
+            .any(|(k, mods)| (k == suffix || k.ends_with(&format!("/{suffix}"))) && mods.contains(module))
+    };
+    assert!(has_inc(".mcp.json", "mcp"));
+    assert!(has_inc(".codex/config.toml", "mcp"));
+    assert!(has_inc(".agents/plugins/wc/mcp_config.json", "mcp"));
+    assert!(has_inc("tools/panel_contract.txt", "agent"));
+    assert!(has_inc("docs/shipping.md", "agent"));
     let _ = prev;
     Ok(())
 }

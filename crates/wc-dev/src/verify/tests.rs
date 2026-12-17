@@ -262,20 +262,24 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
         set("tools/preview.py tools/market.py tools/harness_arrow.py tools/spells_pack.py")
     );
 
-    // plan_from_impact maps CLAUDE.md ONLY to doc checks (no cargo, no lint, never all).
-    let mut doc_impact = crate::impact::Impact::default();
-    doc_impact.tests.insert("tools/test_repository_paths.py".into());
-    doc_impact.tests.insert("tools/test_agent_ergonomics.py".into());
-    let doc_plan = plan_from_impact(&doc_impact, &files(), &Set::new(), &[])?;
-    assert!(doc_plan.prepare.is_empty());
-    assert!(doc_plan.cargo.is_empty());
-    assert_eq!(
-        doc_plan.checks,
-        vec![
-            "test_agent_ergonomics.py".to_owned(),
-            "test_repository_paths.py".to_owned(),
-        ]
-    );
+    // plan_from_impact selects only affected/unrecorded Python suites, plus all unrecorded
+    // Cargo suites and lint on any non-empty change (e.g. docs/history.md, tools/panel_contract.txt).
+    for changed_file in ["docs/history.md", "tools/panel_contract.txt"] {
+        let mut doc_impact = crate::impact::Impact::default();
+        doc_impact.files.insert(changed_file.into());
+        doc_impact.tests.insert("tools/test_repository_paths.py".into());
+        doc_impact.tests.insert("tools/test_agent_ergonomics.py".into());
+        let doc_plan = plan_from_impact(&doc_impact, &files(), &Set::new(), &[])?;
+        assert_eq!(doc_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
+        assert_eq!(
+            doc_plan.checks,
+            vec![
+                "test_agent_ergonomics.py".to_owned(),
+                "test_repository_paths.py".to_owned(),
+                LINT.to_owned(),
+            ]
+        );
+    }
     Ok(())
 }
 

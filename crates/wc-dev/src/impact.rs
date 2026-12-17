@@ -6,8 +6,9 @@
 //!   observed inputs changed (executed/read Lua, read repo file, listed repo directory,
 //!   transitive Python import, or `wow-companion.exe` crate dependency).
 //! - A suite WITHOUT a valid recording (missing, version mismatch, corrupt, static-only,
-//!   or stale against the base tree) has unknown inputs and is selected for EVERY non-empty
-//!   change (safe over-selection). Its rejection reason is reported in JSON and plans.
+//!   stale against the base tree, or unrecorded Cargo/lint suites) has unknown inputs and is
+//!   selected for EVERY non-empty change (safe over-selection). Its rejection reason is reported
+//!   in JSON and plans.
 use crate::{
     Index,
     addons::{self, Addon, Addons},
@@ -66,17 +67,7 @@ pub struct Impact {
     pub(crate) tests: Set,
     cargo_filters: Vec<String>,
     #[serde(skip)]
-    pub(crate) workspace_affected: bool,
-    #[serde(skip)]
-    pub(crate) setup_affected: bool,
-    #[serde(skip)]
-    pub(crate) nav_affected: bool,
-    #[serde(skip)]
-    pub(crate) wc_dev_affected: bool,
-    #[serde(skip)]
     pub(crate) companion_exe_affected: bool,
-    #[serde(skip)]
-    pub(crate) fallback_all: bool,
 }
 
 enum AddonChange {
@@ -166,8 +157,8 @@ fn in_crate_roots(path: &str, roots: &Set) -> bool {
     })
 }
 
-fn crate_graphs() -> (Set, Set) {
-    let companion = rust::crate_roots(Path::new("Cargo.toml"))
+fn companion_crates() -> Set {
+    rust::crate_roots(Path::new("Cargo.toml"))
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
@@ -177,18 +168,26 @@ fn crate_graphs() -> (Set, Set) {
                 "crates/voice".into(),
                 "crates/settings".into(),
             ])
-        });
-    let setup = rust::crate_roots(Path::new("crates/setup/Cargo.toml"))
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            Set::from([
-                "crates/setup".into(),
-                "crates/pad".into(),
-                "crates/settings".into(),
-            ])
-        });
-    (companion, setup)
+        })
+}
+
+fn affects_shipping_index(f: &str) -> bool {
+    (f.starts_with("addon/") && f.ends_with(".toc"))
+        || matches!(
+            f,
+            "README.md"
+                | "CONTRIBUTING.md"
+                | "LICENSE"
+                | "docs/shipping.md"
+                | "docs/game-code-rules.md"
+                | "docs/taint-model.md"
+                | "docs/third-party/ImprovedForever-notes.md"
+        )
+        || f.starts_with("agent/")
+        || f.starts_with("integrations/")
+        || f.starts_with("packaging/")
+        || f.starts_with("THIRD-PARTY-LICENSES/")
+        || f.starts_with("assets/")
 }
 
 fn current_dir_hashes(recorded: &BTreeMap<String, SuiteCoverage>) -> HashMap<String, Option<Digest>> {
@@ -232,7 +231,8 @@ struct AnalysisContext<'a> {
     addon_changes: &'a BTreeMap<String, AddonChange>,
     changed_dirs: &'a HashSet<String>,
     companion_crates: &'a Set,
-    setup_crates: &'a Set,
+    companion_includes: &'a Set,
+    rust_includes: &'a BTreeMap<String, Set>,
 }
 
 impl Impact {
@@ -314,8 +314,6 @@ impl Impact {
                     &mut self.tests_addon
                 } else if tool_hit {
                     &mut self.tests_tool
-                } else if self.fallback_all {
-                    &mut self.tests_fallback
                 } else {
                     continue;
                 }
@@ -420,14 +418,17 @@ pub fn analyze(index: &Index, files: Set, base: Option<&str>) -> Impact {
         .filter(|(d, rec_hash)| cur_dirs.get(*d).copied().flatten() != Some(**rec_hash))
         .map(|(d, _)| d.clone())
         .collect();
-    let (companion_crates, setup_crates) = crate_graphs();
+    let companion_crates = companion_crates();
+    let companion_includes = rust::crate_included_files(&companion_crates).unwrap_or_default();
+    let rust_includes = rust::included_files(Path::new("src")).unwrap_or_default();
     let ctx = AnalysisContext {
         recorded: &validated.valid,
         rejected: &validated.rejected,
         addon_changes: &addon_changes,
         changed_dirs: &changed_dirs,
         companion_crates: &companion_crates,
-        setup_crates: &setup_crates,
+        companion_includes: &companion_includes,
+        rust_includes: &rust_includes,
     };
     analyze_with(index, files, &ctx)
 }
@@ -441,80 +442,43 @@ fn analyze_with(index: &Index, files: Set, ctx: &AnalysisContext<'_>) -> Impact 
     let mut lint_deps = false;
 
     for f in &result.files {
-        let mut recognized = false;
-
         if f.starts_with("crates/wowsim-core/") {
-            recognized = true;
             result.tool_modules.insert("wowsim/native".into());
         }
         if matches!(
             f.as_str(),
             "crates/wowsim-core/src/cbor.lua" | "crates/wowsim-core/src/addons.lua" | "tools/luagame_ui.lua"
         ) {
-            recognized = true;
             result.tool_modules.insert("luagame".into());
         }
         if matches!(f.as_str(), "tools/wowsim/snapshot.lua" | "tools/wowsim/probe.lua") {
-            recognized = true;
             result.tool_modules.insert("wowsim/client".into());
         }
-        if f.starts_with("crates/wc-dev/") {
-            recognized = true;
-            result.wc_dev_affected = true;
-        }
-        if f.starts_with("crates/wc-nav/") {
-            recognized = true;
-            result.nav_affected = true;
-        }
-        if in_crate_roots(f, ctx.companion_crates) {
-            recognized = true;
-            result.workspace_affected = true;
+        if in_crate_roots(f, ctx.companion_crates)
+            || ctx.companion_includes.contains(f)
+            || f == "rust-toolchain.toml"
+        {
             result.companion_exe_affected = true;
         }
-        if in_crate_roots(f, ctx.setup_crates) {
-            recognized = true;
-            result.setup_affected = true;
+        if let Some(mods) = ctx.rust_includes.get(f) {
+            result.rust_modules.extend(mods.iter().cloned());
         }
-        if f == "rust-toolchain.toml" {
-            recognized = true;
-            result.workspace_affected = true;
-            result.setup_affected = true;
-            result.nav_affected = true;
-            result.wc_dev_affected = true;
-            result.companion_exe_affected = true;
+        if affects_shipping_index(f) {
+            result.shipping_index_affected = true;
+        }
+        if matches!(f.as_str(), "tools/deps_known.txt" | "tools/seams_known.txt") {
+            lint_deps = true;
         }
 
         let parts: Vec<_> = f.split('/').collect();
         match parts.as_slice() {
-            [".mcp.json"] | [".codex", "config.toml"] | [".agents", "plugins", "wc", "mcp_config.json"] => {
-                recognized = true;
-                result.rust_modules.insert("mcp".into());
-                result.workspace_affected = true;
-            }
-            [".gitignore"] | [".gitattributes"] => {
-                recognized = true;
-            }
             ["addon", name, ..] => {
                 if index.addons.parts.contains_key(*name) {
-                    recognized = true;
                     result.addons.insert(name.to_string());
                 }
-                if name.starts_with("WowCompanion_Walk")
-                    || matches!(
-                        *name,
-                        "WowCompanion" | "WowCompanion_Travel" | "WowCompanion_Nav" | "Harvest" | "Harvest_Checklist"
-                    )
-                {
-                    result.nav_affected = true;
-                }
                 lua |= f.ends_with(".lua");
-                if f.ends_with(".toc") {
-                    result.shipping_index_affected = true;
-                    result.workspace_affected = true;
-                }
             }
             ["src", name, ..] | ["crates", _, "src", name, ..] => {
-                recognized = true;
                 let module = name.strip_suffix(".rs").unwrap_or(name);
                 let key = if parts[0] == "src" {
                     module.to_string()
@@ -526,72 +490,12 @@ fn analyze_with(index: &Index, files: Set, ctx: &AnalysisContext<'_>) -> Impact 
                 }
             }
             ["tools", ..] if f.ends_with(".py") => {
-                recognized = true;
-                if f.starts_with("tools/data/") {
-                    result.nav_affected = true;
-                }
                 let key = &f[6..f.len() - 3];
                 if index.tools.graph.contains_key(key) {
                     result.tool_modules.insert(key.into());
                 }
             }
-            ["tools", ..] => {
-                recognized = true;
-                match f.as_str() {
-                    "tools/companion_boot.txt" => {
-                        result.wc_dev_affected = true;
-                    }
-                    "tools/deps_known.txt" | "tools/seams_known.txt" => {
-                        lint_deps = true;
-                    }
-                    _ => {}
-                }
-            }
-            ["CLAUDE.md"] => {
-                recognized = true;
-            }
-            ["README.md"] | ["CONTRIBUTING.md"] | ["LICENSE"] => {
-                recognized = true;
-                result.shipping_index_affected = true;
-            }
-            ["docs", ..] => {
-                recognized = true;
-                match f.as_str() {
-                    "docs/shipping.md" => {
-                        result.shipping_index_affected = true;
-                        result.workspace_affected = true;
-                    }
-                    "docs/api-1.60.1.txt" => {
-                        result.wc_dev_affected = true;
-                    }
-                    "docs/api-1.60.1-signatures.txt" => {
-                        result.tool_modules.insert("luagame".into());
-                    }
-                    "docs/game-code-rules.md"
-                    | "docs/taint-model.md"
-                    | "docs/third-party/ImprovedForever-notes.md" => {
-                        result.shipping_index_affected = true;
-                    }
-                    _ => {}
-                }
-            }
-            ["agent", ..] | ["packaging", ..] | ["THIRD-PARTY-LICENSES", ..] => {
-                recognized = true;
-                result.shipping_index_affected = true;
-                result.workspace_affected = true;
-            }
-            ["assets", ..] => {
-                recognized = true;
-                result.shipping_index_affected = true;
-            }
-            [".github", ..] => {
-                recognized = true;
-            }
             _ => {}
-        }
-
-        if !recognized {
-            result.fallback_all = true;
         }
     }
 
@@ -752,7 +656,8 @@ end
         let empty_chg = BTreeMap::new();
         let empty_dirs = HashSet::new();
         let comp_crates = Set::from([String::new(), "crates/settings".into()]);
-        let setup_crates = Set::from(["crates/setup".into(), "crates/settings".into()]);
+        let empty_includes = Set::new();
+        let rust_includes = BTreeMap::from([("tools/panel_contract.txt".into(), Set::from(["agent".into()]))]);
 
         // 1. Function-body edit selects test_compendium (direct) + all rejected/unrecorded suites (fallback),
         //    and excludes recorded test_panel (did not hit the edited function).
@@ -770,7 +675,8 @@ end
             addon_changes: &changes,
             changed_dirs: &empty_dirs,
             companion_crates: &comp_crates,
-            setup_crates: &setup_crates,
+            companion_includes: &empty_includes,
+            rust_includes: &rust_includes,
         };
         let res = analyze_with(&index, Set::from(["addon/Compendium/Book.lua".into()]), &ctx);
         assert_eq!(res.coverage_recorded, 2);
@@ -798,7 +704,8 @@ end
             addon_changes: &empty_chg,
             changed_dirs: &empty_dirs,
             companion_crates: &comp_crates,
-            setup_crates: &setup_crates,
+            companion_includes: &empty_includes,
+            rust_includes: &rust_includes,
         };
         let planted_src = analyze_with(&index, Set::from(["src/planted_probe.rs".into()]), &ctx_base);
         assert!(planted_src.tests_fallback.contains("tools/test_repository_paths.py"));
@@ -806,10 +713,14 @@ end
         assert!(!planted_src.tests.contains("tools/test_compendium.py"));
 
         let gitignore = analyze_with(&index, Set::from([".gitignore".into()]), &ctx_base);
-        assert!(!gitignore.fallback_all);
         assert!(gitignore.tests_fallback.contains("tools/test_repository_paths.py"));
         assert!(!gitignore.tests.contains("tools/test_panel.py"));
         assert!(!gitignore.tests.contains("tools/test_compendium.py"));
+
+        // `include_str!` target routes automatically to its Rust module and cargo filter.
+        let panel_contract = analyze_with(&index, Set::from(["tools/panel_contract.txt".into()]), &ctx_base);
+        assert!(panel_contract.rust_modules.contains("agent"));
+        assert!(panel_contract.cargo_filters.contains(&"agent::".to_owned()));
 
         // 3. Directory listing change selects recorded test_panel and excludes recorded test_compendium.
         let changed_dirs = HashSet::from(["tools/channel_traces".into()]);
@@ -819,7 +730,8 @@ end
             addon_changes: &empty_chg,
             changed_dirs: &changed_dirs,
             companion_crates: &comp_crates,
-            setup_crates: &setup_crates,
+            companion_includes: &empty_includes,
+            rust_includes: &rust_includes,
         };
         let dir_res = analyze_with(&index, Set::from(["tools/channel_traces/seed-new.json".into()]), &ctx_dir);
         assert!(dir_res.tests_tool.contains("tools/test_panel.py"));

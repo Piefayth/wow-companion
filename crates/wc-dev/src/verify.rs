@@ -201,9 +201,6 @@ fn plan_from_impact(
     private: &Set,
     dependents: &[String],
 ) -> Result<Plan> {
-    if impact.fallback_all {
-        return plan(&["all".into()], files, private, dependents);
-    }
     let _ = suites::registry(files)?;
     let mut selected = Set::new();
     for path in &impact.tests {
@@ -224,27 +221,12 @@ fn plan_from_impact(
         }
     }
     let mut checks = Vec::from_iter(selected);
-    if !impact.linters.is_empty() || impact.wc_dev_affected {
-        checks.push(LINT.into());
-    }
     let mut cargo = Vec::new();
-    if impact.workspace_affected {
-        cargo.push(WORKSPACE);
-    }
-    if impact.wc_dev_affected {
-        cargo.push(TESTS);
-    }
-    if impact.shipping_index_affected || impact.wc_dev_affected {
-        cargo.push(SHIPPING);
-    }
-    if impact.wc_dev_affected {
-        cargo.push(CLI);
-    }
-    if impact.nav_affected {
-        cargo.push(NAV);
-    }
-    if impact.setup_affected {
-        cargo.push(SETUP);
+    if !impact.files.is_empty() {
+        // Lint and all Cargo suites have no per-file coverage recording: apply the same
+        // soundness fallback rule as unrecorded Python suites and select them on every change.
+        checks.push(LINT.into());
+        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
     }
     let prepare = resolve_prepare(&checks, &cargo)?;
     Ok(Plan {
@@ -493,18 +475,14 @@ pub fn run(opts: Options) -> Result<bool> {
                 }
                 let index = crate::load_index()?;
                 let impact = crate::impact::analyze(&index, paths.clone(), Some(&base_rev));
-                let dependents = if impact.fallback_all {
-                    Vec::new()
-                } else {
-                    let python = which::which("python")?;
-                    files
-                        .par_iter()
-                        .filter(|id| {
-                            cached(&cache_path(id, &python)).is_some_and(|p| !inputs::unchanged(&p.inputs, &env))
-                        })
-                        .cloned()
-                        .collect()
-                };
+                let python = which::which("python")?;
+                let dependents: Vec<String> = files
+                    .par_iter()
+                    .filter(|id| {
+                        cached(&cache_path(id, &python)).is_some_and(|p| !inputs::unchanged(&p.inputs, &env))
+                    })
+                    .cloned()
+                    .collect();
                 (
                     format!("{} changed paths (base {:.8})", paths.len(), base_rev),
                     plan_from_impact(&impact, &files, &private, &dependents)?,
