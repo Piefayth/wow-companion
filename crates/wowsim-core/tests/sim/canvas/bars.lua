@@ -1,9 +1,14 @@
--- 1. Horizontal StatusBar with unanchored _sbTex + spark anchored ("CENTER", _sbTex, "RIGHT")
+-- A bar stores colour on its fill texture.
 bar = CreateFrame("StatusBar", "TestBar", UIParent)
+bar:SetStatusBarColor(0, 0, 0, 0)
+local r,g,b,a = bar:GetStatusBarColor()
+assert(r == 1 and g == 1 and b == 1 and a == 1)
 bar:SetSize(200, 20)
 bar:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -40)
 bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
 bar:SetStatusBarColor(0.2, 0.8, 0.3, 1.0)
+r,g,b,a = bar:GetStatusBarColor()
+assert(r == 0.2 and g == 0.8 and b == 0.3 and a == 1)
 bar:SetMinMaxValues(0, 100)
 bar:SetValue(50)
 
