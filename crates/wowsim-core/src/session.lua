@@ -65,19 +65,20 @@ function Navigate(screen,arg)
     if family=="agent" then screen=key end
     local show=WC.Companion.ShowTab
     if screen=="chat" or screen=="panel" or screen=="more" then
-        if screen~="panel" then WC.Panel.Close("") end
-        show("Chat")
+        WC.Panel.Close("")
         if screen=="panel" then
-            -- the panel as the inbox carries it (src/turn/draft.rs `carry`), a new page each
-            -- time: the message, not an addon's function, so the latency gate's base takes it too
-            PANEL_REV = (PANEL_REV or 0) + 1
-            WC.Link.Run({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, title="Rugged Leather",lead="Silithus skinning and Horde AH snapshot",sections={
+            -- R2 measures focus paging on a restored page. The saved history
+            -- is the same input for both revisions of the addons under test.
+            local spec={title="Rugged Leather",lead="Silithus skinning and Horde AH snapshot",sections={
                 {kind="chart",item=8170},
                 {kind="facts",label="Market",rows={{label="Lowest buyout",kind="money",copper=1435},{label="Listed now",kind="count",n=2198}}},
-                {kind="list",label="Items and spots",items={{to="item:8170",note="20 in bags"},{to="npc:11737",note="Silithus"}}}
-            }})
+                {kind="list",label="Items and spots",entries={{to="item:8170",note="20 in bags"},{to="npc:11737",note="Silithus"}}}
+            }}
+            WowCompanionPanelsDB.panels[""]={rev=1,open=true,active=1,history={{at=time(),page=1,spec=spec}}}
         end
+        show("Chat")
         refresh()
+        if screen=="panel" then assert(WC.Panel.Frame():IsShown()) end
     elseif screen=="settings" then show("Settings")
     elseif family=="compendium" then
         WC.Panel.Close("")

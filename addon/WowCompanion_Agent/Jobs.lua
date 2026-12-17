@@ -187,7 +187,7 @@ function WC.Jobs.PaintPreview(slot)
 end
 
 function WC.Jobs.Preview(view)
-	if not getModel() or not model:Preview(view) or view and view.kind == 2 then return end
+	if not getModel() or not model:Preview(view) then return end
 	WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot())
 end
 

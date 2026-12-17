@@ -552,7 +552,7 @@ end
 # Panels as the companion carries them: every value numbered by the slot's panel
 # file (src/turn/draft.rs). A slot's turn is a job; its writes share a page, a
 # close ends the page, and the turn's end (PANEL, the inbox's held panel) ends
-# the job. PANEL_STREAM is a revision of a turn still writing, PANEL_OPEN a page.
+# the job. PANEL_STREAM is a revision of a turn still writing.
 PANEL_CARRY = r"""
 PANEL_REV, PANEL_PAGE, PANEL_TURN, PANEL_CLOSED, PANEL_JOB, PANEL_RUNNING = 0, {}, {}, {}, 0, {}
 WC.Panel.SetRunning(function(job) return PANEL_RUNNING[job] or false end)

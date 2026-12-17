@@ -631,9 +631,11 @@ local function onlyLive(self,row,...)
 end
 WC.Jobs.Refresh,t.Place,t.Markdown=forbidden,onlyLive,forbidden
 COMBAT=true
+detailsCombat(true)
 draft(10,2,"combat")
 assert(live.body.fs:GetText()=="combat")
 COMBAT=false
+detailsCombat(false)
 local body="# Heading\n\n- **Bold** and `code` |T\n"..("A longer paragraph here.\n\n"):rep(80)
 draft(10,3,body)
 WC.Send("STREAM_VIEW",{kind="panel",slot="",job=0,writer=0,rev=1,page=1,body={title="First",to="item:1"}})
@@ -734,7 +736,6 @@ assert(not picked.status and picked.fs:GetText()==picked.base and queueIcons(15)
 assert(stable.status:find("queued") and queueIcons(11)==2 and t.live==live)
 local answer=final(10,7)
 answer.list[2]={job=15,state="answered"}
-answer.andThen={kind="batch",steps={{kind="panel",title="Committed"}}}
 assert(LOG(answer)~=WC.Link.HELD)
 assert(not t.live and live.head.released and live.body.released and not t.batching and not CAPTION)
 assert(not toggle:IsVisible() and not inset:IsVisible())
@@ -749,9 +750,11 @@ WC.Send("STREAM_VIEW",{kind="panel",slot="",job=0,writer=0,rev=3,page=3,body={ti
 local held=t.live
 offset=t.scroll:GetVerticalScrollRange()-4
 COMBAT=true
+detailsCombat(true)
 deliver(final(11,8))
 assert(#WowCompanionAgentDB.log==8 and t.live==held)
 COMBAT=false
+detailsCombat(false)
 AFTER()
 assert(not t.live and held.head.released and #WowCompanionAgentDB.log==8)
 assert(t.edit and t.ink.clips and not held.head.cancel)
