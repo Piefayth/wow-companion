@@ -13,7 +13,7 @@ if per_ms then
 	end
 end
 
-local run, phase, profileKB, frames, previous
+local run, phase, profileKB, frames
 local function screen()
 	if per_ms then debug.counter(false) end
 	local state = ScreenState()
@@ -61,8 +61,9 @@ local function phased(name, fn)
 		if name == "frame" then
 			frames = frames + 1
 			local state = screen()
-			if state ~= previous then run.settle = frames end
-			previous = state
+			if state ~= run.screen then
+				run.screen, run.settle = state, frames
+			end
 		end
 		phase = false
 		if not ok then error(err, 0) end
@@ -78,10 +79,10 @@ PanelFocus = phased("focus", PanelFocus)
 
 _INPUT_LATENCY = {}
 function _INPUT_LATENCY.Arm(options)
-	frames, previous = 0, screen()
+	frames = 0
+	run = { phases = {}, settle = 0, observe = options.observe, screen = screen() }
 	gc("collect")
 	gc("stop")
-	run = { phases = {}, settle = 0, observe = options.observe }
 	if options.profile then run.profile = { incl = {}, self = {}, api = {} } end
 end
 function _INPUT_LATENCY.Remaining()

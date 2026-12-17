@@ -7,8 +7,9 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
 
 tools/test_input_latency.py runs these scenarios against the working addon's files and a Git
-archive of the base addon with the same simulator, fixtures and probe. Any increase fails. So
-does a visual change at or beyond the scenario's limit. Only base measurements are cached.
+archive of the base addon with the same simulator, fixtures and probe. Compare speed only
+on matching settled screens. A different screen requires a correctness test on the branch.
+Only base measurements are cached.
 
 Each scenario boots a fresh native process. Open the screen with Navigate, let WoWSim settle
 after navigation, explicit WAIT boundaries and setup, then press a WCWin* binding button, type,
@@ -308,6 +309,7 @@ def summarise(out):
         "peak": max(p["ours"] for p in frames),
         "peak_c": max(p["blocks"] for p in frames),
         "peak_api": max(p["api"] for p in frames),
+        "screen": out["screen"],
         "settle": out["settle"],
         "steady": sum(p["ours"] for p in reference),
         "steady_c": sum(p["blocks"] for p in reference),

@@ -27,8 +27,17 @@ def reference(commit):
 def verdicts(sid, phase, head, before):
     if head["observe"] != before["observe"]:
         raise ValueError(f"{sid} {phase} observation intervals differ")
-    if head["unsettled"]:
-        yield f"unsettled: {sid} {phase} changed at frame {head['settle']} (limit {head['observe']} frames)"
+    if head["unsettled"] or before["unsettled"]:
+        yield (f"unsettled: {sid} {phase} last change at frame {before['settle']} -> {head['settle']} "
+               f"(limit {head['observe']} frames)")
+        return
+    if head["screen"] != before["screen"]:
+        def describe(row):
+            return f"screen={row['screen']} " + " ".join(f"{m}={row[m]}" for m in il.METRICS)
+
+        yield (f"behaviour change: {sid} {phase} requires a branch test proving the new screen correct\n"
+               f"  base {describe(before)}\n  head {describe(head)}")
+        return
     for metric in il.METRICS:
         if head[metric] > before[metric]:
             yield f"slower: {sid} {phase} {metric} {before[metric]} -> {head[metric]}"
@@ -83,7 +92,7 @@ def test_fixed_intervals():
         phases[-1]["bytes"] = frame_bytes
         phases.extend(dict(name="frame", ours=0, blocks=blocks, api=api, bytes=idle_bytes) for _ in range(il.REFERENCE))
         phases[-1]["ours"] = last_idle
-        return il.summarise(dict(phases=phases, settle=settle, observe=len(work)))
+        return il.summarise(dict(phases=phases, settle=settle, observe=len(work), screen=1))
 
     def compare(head, before):
         return list(verdicts("case", "cold", head, before))
@@ -91,6 +100,12 @@ def test_fixed_intervals():
     spread = trace([110, 110, 10, 10, 10])
     spike = trace([190, 30, 10, 10, 10])
     assert compare(spike, spread) == ["slower: case cold peak 110 -> 190"]
+    changed = dict(spike, screen=2)
+    for head, before in ((changed, spread), (spread, changed)):
+        message, = compare(head, before)
+        assert message.startswith("behaviour change: case cold") and "slower" not in message
+        for line, result in zip(message.splitlines()[1:], (before, head), strict=True):
+            assert line.split()[1:] == [f"{m}={result[m]}" for m in ("screen", *il.METRICS)]
     post = trace([110, 110, 10, 60, 10])
     assert compare(post, spread) == ["slower: case cold after 250 -> 300"]
     assert not compare(spread, post)
@@ -116,9 +131,10 @@ def test_fixed_intervals():
 
     limit = il.BROAD_OBSERVE
     unsettled = trace([0] * limit, settle=limit)
-    assert compare(unsettled, unsettled) == [
-        f"unsettled: case cold changed at frame {limit} (limit {limit} frames)"
-    ]
+    settled = trace([1] * limit)
+    for head, before in ((unsettled, settled), (settled, unsettled)):
+        message, = compare(head, before)
+        assert message.startswith("unsettled: case cold")
 
 
 def test_a_planted_slowdown_fails_the_gate():
@@ -197,6 +213,7 @@ def test_planted_regressions():
     iterations = 5000
     cases = {
         "clean": {},
+        "unpainted": dict(paint=False),
         "late": dict(paint=10),
         "masked": dict(frame=2, iterations=1100),
         "press": dict(press=True),
@@ -226,6 +243,8 @@ def test_planted_regressions():
             assert any(f"plant {metric} " in v for v in failures), (name, before, metric, failures)
 
     assert (results["clean"]["settle"], results["late"]["settle"]) == (3, 10)
+    message, = verdicts("paint", "cold", results["clean"], results["unpainted"])
+    assert message.startswith("behaviour change: paint cold")
     check("clean", "late")
     check("masked", "late", "after")
     check("small", "clean", "alloc")

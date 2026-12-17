@@ -366,11 +366,17 @@ probe measure the working addon and the addon at the merge base with the shared 
 (its first parent when on that branch). Native and Lupa checks always measure the working
 addon. They reuse only base results in `target/work-budget/`, keyed by the Git addon tree,
 the current harness, fixtures and runtime binaries. The checksum binds a result to its inputs.
-Any increase fails. Compare addon VM instructions, Lua standard library C basic blocks,
+
+Judge speed only when both runs settle on the same visible screen. If the settled screen
+fingerprints differ, the gate reports a behaviour change with both fingerprints and costs.
+The branch must carry a test proving the new screen correct. A change at or beyond the
+observation limit on either side leaves the comparison unsettled and fails the gate.
+
+For matching screens, flag increases in addon VM instructions, Lua standard library C basic blocks,
 API calls and Lua heap growth separately for the press (including release), the sum of
 observation frames and the sum of all 60 subsequent idle frames. Also compare the single
 frame peaks for instructions, C blocks and API calls across both intervals, and the last
-visible change. A change at or beyond the observation limit fails.
+visible change.
 
 The simulator loader marks its own code. Generated Lua, including secure snippets,
 `loadstring` and macro `/run` bodies, counts as addon work. Clang instruments executed
