@@ -289,8 +289,8 @@ local selling = K.selling or { id = "selling", title = "Sell", empty = "Nothing 
 	hidden = X.StopInspecting }
 -- Stock reads run off input: Sell's draw schedules one in the background, and
 -- each answer asks the next. The selection's own read goes first; its answer resumes them.
+-- Neither the runner nor an answer is agent code: the read model's refusal is the only check.
 local sellPlan, stockPending = {}, false
-local agentCode = WC.AgentCode
 local checkStock
 function stockAnswered()
 	local t = X.Tool()
@@ -299,7 +299,7 @@ function stockAnswered()
 end
 function checkStock()
 	local t = X.Tool()
-	if not (t and open() and t:Top() == selling and t.page.scroll:IsVisible()) or T().Looking() or agentCode() or X.Selecting() then
+	if not (t and open() and t:Top() == selling and t.page.scroll:IsVisible()) or T().Looking() or X.Selecting() then
 		return true
 	end
 	for _, e in ipairs(sellPlan) do
