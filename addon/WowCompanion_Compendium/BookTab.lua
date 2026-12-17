@@ -430,7 +430,8 @@ end
 -- view's held order is taken anew.
 local function retake(ent)
 	ent.reorder = true
-	for _, view in pairs(ent.positions or {}) do view.order = nil end
+	if not ent.positions then return end
+	for _, view in pairs(ent.positions) do view.order = nil end
 end
 function UI.push(place, across)
 	nav:Top().scroll = Rows.scroll()
@@ -1067,10 +1068,19 @@ function UI.bindPage(p)
 		local ent = nav:Top()
 		local wasActive = UI.wait:Active()
 		local _, hasWork = updateWait(ent, false)
-		-- work done: the page drawn with it, which enqueues what its map asks next (draw's
-		-- updateWait) before the wait can end
+		-- work done: the places it solved drawn in place first, which enqueues what the map asks
+		-- next, so the wait ends only when nothing more is coming (draw's order too)
 		if wasActive and not hasWork then
-			UI.listDirty = true
+			if UI.model and UI.model.waiting then
+				UI.listDirty = true
+			else
+				if next(touched) then
+					if not UI.patch(touched) then return draw() end
+					wipe(touched)
+				end
+				updateWait(ent, true)
+				header(ent)
+			end
 		elseif not wasActive and hasWork then
 			header(ent)
 		end
