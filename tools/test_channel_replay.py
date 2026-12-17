@@ -78,7 +78,7 @@ class ReplayBridge(LinkBridge):
         self.reads.append((self.sim.lua.eval("WC.Link.Slots()")[0], self.due,
                            mail.bell if mail and mail.session == current else None))
 
-    def _seed_startup_mail(self) -> None:
+    def startup_mail(self) -> None:
         self._run_mail()
 
     def _py_callbacks(self):
@@ -110,7 +110,6 @@ class Client(WoWSim):
 
 def replay(trace: list, collision=False):
     bridge = ReplayBridge()
-    bridge.connected = True
     sim = Client(addons=["WowCompanion", "WowCompanion_Link", "WowCompanion_Window", "WowCompanion_Panels"], link=bridge)
     process = loads = through = delivered = highest = 0
     sent, outcomes, writes = {}, {}, {}

@@ -307,6 +307,7 @@ def merge_approvals(*screens):
             ):
                 with TestCase().assertRaises(AssertionError):
                     work_budget.assert_no_regression(name, {metric: new}, {metric: old}, left, right, accepted)
+            work_budget.release(tmp)  # the copies in these folders, before they are removed
             return accepted
 
 
@@ -424,6 +425,22 @@ def test_explicit_base():
         assert int(new) - int(old) == 2 * (after - before), line
 
 
+def test_saved_problems_are_the_past(addon):
+    """A save's Problems list (kept through reloads) is not this session's: a run on the player's saves
+    once reported three of 2026-12-13/14 as its own errors."""
+    with tempfile.TemporaryDirectory() as tmp:
+        save = Path(tmp) / "WowCompanion.lua"
+        save.write_text('WowCompanionDB = { problems = { { at = 1, text = "a problem of an earlier session" } } }\n',
+                        encoding="utf-8")
+        sim = il.Sim(addon, saves=[save])
+        try:
+            assert sim.s.wc_problems == [], sim.s.wc_problems
+            sim.s.script('WC.Problem("a problem of this session")')
+            assert sim.s.wc_problems == ["a problem of this session"], sim.s.wc_problems
+        finally:
+            sim.close()
+
+
 def test_extra_archive_build_check(addon):
     from unittest.mock import patch
     import game
@@ -437,7 +454,7 @@ def test_extra_archive_build_check(addon):
             encoding="utf-8",
         )
         (archive / "Archive.lua").write_text(
-            'HarvestArchiveDB = { format = 20, build = "71427" }\n',
+            'HarvestArchiveDB = { format = 21, build = "71427" }\n',
             encoding="utf-8",
         )
         sim = il.Sim(addon, extra=(archive,), build="1.60.1.71427")
@@ -456,7 +473,7 @@ def test_extra_archive_build_check(addon):
             assert "71427" in msg and "99999" in msg, msg
 
         (archive / "Archive.lua").write_text(
-            'HarvestArchiveDB = { format = 19, build = "71427" }\n',
+            'HarvestArchiveDB = { format = 20, build = "71427" }\n',
             encoding="utf-8",
         )
         try:
@@ -464,7 +481,7 @@ def test_extra_archive_build_check(addon):
             raise AssertionError("expected format mismatch failure")
         except ValueError as e:
             msg = str(e)
-            assert "19" in msg and "20" in msg, msg
+            assert "20" in msg and "21" in msg, msg
 
         empty_addons = root / "EmptyAddOns"
         empty_addons.mkdir()
@@ -677,6 +694,7 @@ if __name__ == "__main__":
         test_full_bag_sell_and_broad_home_search()
         test_fixed_intervals()
         test_screen_review()
+        test_saved_problems_are_the_past(addon)
         test_extra_archive_build_check(addon)
         test_phase_clocks_and_random_stream(addon)
         test_checkout_paths(addon)

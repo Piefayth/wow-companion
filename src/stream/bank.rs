@@ -209,7 +209,7 @@ impl State {
         let crc = s.crc32.take();
         require(
             crc == Some(s.crc()?)
-                && s.v == 2
+                && s.v == crate::wire::VERSION
                 && s.generation != 0
                 && s.capacity == CAPACITY
                 && !s.build.is_empty(),
@@ -328,7 +328,7 @@ impl Root {
             .checked_add(1)
             .ok_or_else(|| io::Error::other("generation exhausted"))?;
         let mut state = State {
-            v: 2,
+            v: crate::wire::VERSION,
             install,
             build: context::stream_build(&self.addons)?,
             generation,

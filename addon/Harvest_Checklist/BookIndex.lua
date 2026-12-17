@@ -302,9 +302,8 @@ function FX.countWork(spent, pace, claimsDone)
 	if zc.scan then
 		local ok, done = coroutine.resume(zc.scan)
 		if not ok then
+			C.Failed("zones", zc.scan, done)
 			zc.scan, zc.failed, FX.zonesCaught = nil, true, true
-			C.NoteJobError("zones: " .. tostring(done))
-			WC.Problem("Compendium calculation failed (zones): " .. tostring(done))
 			return true
 		end
 		if not done then return false end
@@ -640,9 +639,8 @@ function FX.work(spent, pace, claimsDone)
 		local ok, ix = coroutine.resume(FX.namesJob)
 		C.LoadLog.namesMS = (C.LoadLog.namesMS or 0) + debugprofilestop() - start
 		if not ok then
+			C.Failed("names", FX.namesJob, ix)
 			FX.namesDone, FX.namesJob = true, nil
-			C.NoteJobError("names: " .. tostring(ix))
-			WC.Problem("Compendium calculation failed (names): " .. tostring(ix))
 			return "frame"
 		end
 		if not ix then return end
@@ -656,10 +654,9 @@ function FX.work(spent, pace, claimsDone)
 		FX.syncJob = FX.syncJob or coroutine.create(function() return runPendingSync(pace) end)
 		local ok, done = coroutine.resume(FX.syncJob)
 		if not ok then
+			C.Failed("sync", FX.syncJob, done)
 			FX.syncJob = nil
 			FX.syncPending = hasPendingSync() and true or nil
-			C.NoteJobError("sync: " .. tostring(done))
-			WC.Problem("Compendium calculation failed (sync): " .. tostring(done))
 		elseif done then
 			FX.syncJob = nil
 			FX.syncPending = hasPendingSync() and true or nil

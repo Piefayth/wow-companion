@@ -227,8 +227,8 @@ class Stability(unittest.TestCase):
                 end
             })
             PANEL_REV = (PANEL_REV or 0) + 1
-            WC.Link.Run({kind="panel", slot=nil, rev=PANEL_REV, page=PANEL_REV, title="Walking",sections={{id="here",kind="widget",name="position"},
-                {kind="list",items={{to="item:8170"},{to="npc:15174"}}}}})
+            WC.Link.Run({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, job=0, writer=0, body={ title="Walking",sections={{id="here",kind="widget",name="position"},
+                {kind="list",entries={{to="item:8170"},{to="npc:15174"}}}}}})
             local panel = WC.Kept("Panels/Panel")
             assert(panel.ui.panel:IsVisible() and panel.built.hasLive)
             Minimap:SetSize(160,160)
@@ -385,7 +385,7 @@ class Stability(unittest.TestCase):
                 layout=function() error("not constructed") end,
             })
             PANEL_REV = (PANEL_REV or 0) + 1
-            WC.Link.Run({kind="panel", slot=nil, rev=PANEL_REV, page=PANEL_REV, title="Test",sections={{kind="widget",name="fault",id="w"}}})
+            WC.Link.Run({kind="panel", slot="", rev=PANEL_REV, page=PANEL_REV, job=0, writer=0, body={ title="Test",sections={{kind="widget",name="fault",id="w"}}}})
             assert(k.ui.widgetHosts.w.fallbackLines)
             local frames = #FRAMES
             for i=1,10 do TICK(.5,true) end

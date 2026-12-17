@@ -616,7 +616,11 @@ end
 -- separate receipt for its action, identified by conversation and line number.
 local actions = {}
 local HELD = "held already"
-local function dispatch(inbox, label)
+local function dispatch(inbox, label, carrier)
+	if inbox.kind == "panel" and not WC.Wire.Check(inbox, carrier) then
+		report(label, "invalid panel")
+		return
+	end
 	local handler = inbox.kind == "dev_load" and devLoad or handlers[inbox.kind or ""]
 	if not handler then
 		report(label, "unknown kind: " .. tostring(inbox.kind))
@@ -696,7 +700,7 @@ local function hold(state, label)
 			and (type(s.msg) == "table" or s.msg == false) and s.v > (held[s.key] or 0) then
 			held[s.key] = s.v
 			if s.msg then
-				dispatch(s.msg, label)
+				dispatch(s.msg, label, "Mail.state")
 			elseif releases[s.key] then
 				safely("release " .. s.key, releases[s.key])
 			end
@@ -704,11 +708,25 @@ local function hold(state, label)
 	end
 end
 
+local streaming, mismatch
+local function accepts(mail)
+	if not ourMail(mail) then return false end
+	if mail.v == WC.Wire.Version then return true end
+	if streaming then
+		streaming.Unavailable()
+		streaming = nil
+	end
+	if not mismatch then
+		mismatch = true
+		WC.Say("Messages are in a newer format. Update the companion and addons together, then /reload.")
+	end
+	return false
+end
+
 -- A first login may read one publication already in flight at a crash.
 -- Two advances in separate reads prove the writer rechecked the process.
 -- A reload advances the saved session within this process, so it can apply
 -- from write one. An unknown boot snapshot establishes no baseline.
-local streaming
 local active, heard, read, needed, due = false, false, nil, 0, 1
 local function present()
 	if not strip then return end
@@ -767,7 +785,8 @@ local function receive(bell)
 		report("slot " .. slot, "failed: " .. tostring(reason))
 		return
 	end
-	if ourMail(inbox) then hold(inbox.state, "state") end
+	if not accepts(inbox) then return end
+	hold(inbox.state, "state")
 	if not last or needed > 0 or last <= applied then return end
 	audit("take", "", ("slot=%d writes %d-%d %s"):format(slot, applied + 1, last, bell))
 	local from = applied
@@ -874,7 +893,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		local initial, reload = ...
 		local db = WowCompanionLinkDB
-		local mail = ourMail(WowCompanion_Mail) and WowCompanion_Mail
+		local mail = WowCompanion_Mail
 		WowCompanion_Mail = nil
 		active = type(db.mailOwner) == "string" and db.mailOwner:match("^Player%-[%w%-]+$") ~= nil
 		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
@@ -908,7 +927,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		frame:RegisterEvent("UI_SCALE_CHANGED")
 		askReload()
 		safely("strip fact", present)
-		if mail then
+		if accepts(mail) then
 			hold(mail.state, "state")
 			for _, line in ipairs(type(mail.lines) == "table" and mail.lines or {}) do
 				if type(line) == "table" then dispatch(line, "mailbox") end

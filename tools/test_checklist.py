@@ -425,8 +425,10 @@ def main():
         got = None if got[0] is None else tuple(got)
         check(got == want, "13: %s seen with near %s, trusted %s, bounds %s, want %s" % (via, near, trusted, got, want))
     regions(lua, G, Rules, rnd, check)
+    known_regions(lua, G, Rules, rnd, check)
     absences(lua, G, Rules, rnd, check)
     occupancy(lua, G, Rules, rnd, check)
+    kept_looks(lua, G, Rules, rnd, check)
     hold_snapshots(lua, G, Rules, rnd, check)
     plate_samples(check)
     inside(check)
@@ -1094,7 +1096,7 @@ def regions(lua, G, T, rnd, check):
             # and no wider than its edges allow: the smallest circle round the points every bound
             # allows (eased as Region's search is), a 0.25 yd grid of them (a fixed width here
             # failed where 40 edges left a place 10 yd across, seed 1292)
-            cons = [(b.x / 1000 * m.w, b.y / 1000 * m.h, b.lo, b.hi) for l in f.lives.values() for b in l.bounds.values()]
+            cons = [(b.x / 1000 * m.w, b.y / 1000 * m.h, b.lo, b.hi) for page in f.lives.values() for l in page.values() for b in l.bounds.values()]
             ease = eased(cons)
             g = 0.25
             fit = [(t.x + i * g, t.y + j * g) for i in range(-int(t.r / g) - 2, int(t.r / g) + 3)
@@ -1123,8 +1125,62 @@ def regions(lua, G, T, rnd, check):
                                map=7, x=px / m.w * 1000, y=py / m.h * 1000, ms=i)
                     T.Add(f, lua.table_from(rec), 10 * s + 1 + i, scope, 45)
             T.Add(f, lua.table_from({"kind": "kill", "k": 1, "npc": 9, "group": 0, "map": 7, "x": 500, "y": 500}), 30, "b", 45)
-            out.append(len(f.livesOf[9]))
+            out.append(f.lifeAt[9].n)
         check(out == [1, 2], "13 GUID %d: lives of one GUID in two UI sessions: %s (named, unnamed), not 1 and 2" % (run, out))
+
+
+def known_regions(lua, G, T, rnd, check):
+    """A solve given each life's kept region (T.Places' known) answers as one made afresh, and so does one
+    given kept regions whose counts are stale (the lives gained bounds since): stale entries are solved
+    again, never read."""
+    m = G.Map(1000, 1000)
+    same = lua.eval("""function(a, b)
+        local function shape(s)
+            if not s then return "-" end
+            local o = {}
+            for j = s.j0, s.j1 do o[#o + 1] = j .. ":" .. table.concat(s.rows[j] or {}, ",") end
+            return table.concat(o, ";")
+        end
+        local function text(p)
+            local o = { tostring(p.moved), tostring(p.conflict), tostring(p.measured_motion) }
+            for _, s in ipairs(p.spots) do o[#o + 1] = ("%.6f,%.6f,%.6f"):format(s.x, s.y, s.r) end
+            for _, a in ipairs(p.areas) do o[#o + 1] = shape(a.shape) end
+            return table.concat(o, "|")
+        end
+        return text(a) == text(b), text(a), text(b)
+    end""")
+    stale = lua.eval("""function(r)
+        local o = {}
+        for k, v in pairs(r) do o[k] = { n = v.n - 1, x = 0, y = 0, r = 1, shape = false, uncertain = false } end
+        return o
+    end""")
+    for run in range(6):
+        recs = [(dict(TRUSTED), 1)]
+        t = 2
+        for life in range(1, 5):
+            tx, ty = rnd.uniform(300, 700), rnd.uniform(300, 700)
+            for i in range(6):
+                a, d = rnd.uniform(0, 2 * math.pi), rnd.uniform(0, 4)
+                x, y = tx + d * math.cos(a), ty + d * math.sin(a)
+                if life == 4 and i == 3:
+                    x, y = x + 150, y + 150  # a life whose bounds hold nowhere at once: its ground only
+                speed = 4 if life == 3 and i == 2 else 0  # one measured speed: its ground, not a place
+                recs.append((dict(CALM, kind="edge", edge="near", npc=9, life=life, near=15, dead=False, loading=False,
+                                  map=7, x=x / m.w * 1000, y=y / m.h * 1000, ms=t, speed=speed), t))
+                t += 1
+
+        def fold():
+            f = T.Facts()
+            for rec, at in recs:
+                T.Add(f, lua.table_from(rec), at, "s", 45)
+            return f
+        fresh = T.Places(fold(), 7, m, 9)
+        kept = fresh.regions
+        check(len(list(fresh.areas.values())) > 0 and any(v.uncertain for v in kept.values()),
+              "13 known %d: the fixture makes no uncertain ground" % run)
+        for label, known in (("kept", kept), ("stale", stale(kept))):
+            ok, want, got = same(fresh, T.Places(fold(), 7, m, 9, None, known))
+            check(ok, "13 known %d: a solve given %s regions differs from a fresh one:\n%s\n%s" % (run, label, want, got))
 
 
 def absences(lua, G, T, rnd, check):
@@ -1246,6 +1302,61 @@ def absences(lua, G, T, rnd, check):
         check(not p.moved, "15 run %d (pulled): dragged in a fight, called a roamer" % run)
     check(T.When is None and T.During is None and T.Sizes is None,
           "15: holiday-guessing APIs (T.When / T.During / T.Sizes) must not exist")
+
+
+def kept_looks(lua, G, T, rnd, check):
+    """A session's look counts kept (T.LooksKept) and read by the next, which folded more points since,
+    count each square's looks exactly as a session counting them all afresh."""
+    m = G.Map(1000, 1000)
+    head = {"kind": "session", "schema": 19, "time": 1, "start": "login", "nameplateShowFriendlyNpcs": "1",
+            "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1",
+            "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"}
+    text = lua.eval("""function(a)
+        if not a then return "-" end
+        local js = {}
+        for j in pairs(a.looks) do js[#js + 1] = j end
+        table.sort(js)
+        local o = {}
+        for _, j in ipairs(js) do
+            local is = {}
+            for i in pairs(a.looks[j]) do is[#is + 1] = i end
+            table.sort(is)
+            for _, i in ipairs(is) do o[#o + 1] = j .. "," .. i .. "=" .. a.looks[j][i] end
+        end
+        return table.concat(o, ";")
+    end""")
+    store = lua.eval("""function()
+        local kept = {}
+        return function(map) return kept[map] end, function(map, _, final, cells) kept[map] = { final = final, cells = cells } end
+    end""")
+    for run in range(4):
+        r = random.Random(rnd.randrange(1 << 30))
+        points = [(500 + r.uniform(-60, 60), 500 + r.uniform(-60, 60)) for _ in range(80)]
+
+        def fold(n):
+            f = T.Facts()
+            T.Add(f, lua.table_from(head), 1, "s", 45)
+            T.Add(f, lua.table_from(dict(CALM, kind="edge", edge="in", npc=9, life=1, near=15, dead=False, loading=False,
+                                         map=7, x=500, y=500, ms=1)), 1, "s", 45)
+            for t, (x, y) in enumerate(points[:n]):
+                T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": x, "y": y}), 2 + t, "s", 45)
+            return f
+        read, write = store()
+        # the first session: the journal held 50 points, 10 more came in play
+        T.LooksKept(read, write)
+        first = fold(50)
+        T.JournalPublished(first)
+        for t, (x, y) in enumerate(points[50:60]):
+            T.Add(first, lua.table_from({"kind": "at", "map": 7, "x": x, "y": y}), 60 + t, "s", 45)
+        T.Occupancy(first, 7, m, 9)
+        # the next: the journal holds 70, read on the kept counts; and the same counted afresh
+        nxt = fold(70)
+        T.JournalPublished(nxt)
+        kept = text(T.Occupancy(nxt, 7, m, 9))
+        T.LooksKept(None, None)
+        fresh = text(T.Occupancy(fold(70), 7, m, 9))
+        check(kept == fresh and kept != "-", "15c looks %d: counts read on kept ones differ from counted afresh" % run)
+    T.LooksKept(None, None)
 
 
 def occupancy(lua, G, T, rnd, check):
@@ -1395,9 +1506,9 @@ def plate_samples(check):
         check(plain(path.ok) == [True, True, False, False, True, True, True], "snapshot completeness or burst")
         check(plain(path.sk) == ["1#1", "1#1", "1#1", "1#2", "1#3", "1#4", "1#5"],
               "snapshot did not split on restriction, layer, art and recording boundaries")
-        check(len(f.livesOf[9]) == 6, "identical species collapsed")
-        for key in f.livesOf[9].values():
-            life = f.lives[key]
+        check(f.lifeAt[9].n == 6, "identical species collapsed")
+        for i in range(1, f.lifeAt[9].n + 1):
+            life = c.Places.LifeAt(f, 9, i)
             check(len(life.events) == 1 and life.events[1].hi == 8.7, "stale plate or lost spell range")
         check(bool(plain(c.Whole(7))), "the six simultaneous rows tripped Checklist culling")
         m = c.Grid.Map(600, 600)

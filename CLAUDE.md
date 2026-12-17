@@ -128,7 +128,8 @@ The PC side:
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/conversation.rs`: each engine and slot's saved thread, prompt stamps, notes age, static engine catalog and per-conversation CLI/model/effort selection
-- `src/turn.rs`: live turn identity (`live_turn`), chat drafts and each conversation's panel file with its watcher (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
+- `src/turn.rs`: live turn identity (`live_turn`), chat drafts and each conversation's panel file with its watcher (`src/turn/draft.rs`), and follow-up pickup (`src/turn/followups.rs`)
+- `src/wire.rs` owns the message catalog and value codec, including the panel grammar in `src/wire/panel.rs`. Run `catalog_is_current` with `WC_WRITE_CATALOG=1` to regenerate Link's `Catalog.lua`.
 - `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
 - `src/agent/engine/say.rs` streams 16 KiB of Chat and validated panel prefixes on all three CLIs. It also reads selected Claude tool fields for the public labels in `src/agent/describe.rs`.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
@@ -302,8 +303,12 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 ## Building and checking
 
 WoWSim requires LLVM's `clang-cl` and `llvm-lib` on `PATH` to instrument the Lua libraries.
-For a local CUDA build, set `CMAKE_CUDA_ARCHITECTURES` in the environment before building
-Whisper. Use the GPU's compute capability without the decimal point. Libclang is in
+**The player's companion is `target/companion/wow-companion.exe`**, built only by `wc-dev companion` (its own
+Cargo profile) for settings.toml's `engine` (`cpu`, `vulkan` or `cuda:<compute capability>`,
+recorded by the setup window from the adapter the OS lists); the setup window, Start with Windows,
+`restart` and the tools (`game.companion()`) take it from there. Every other build, `wc-dev cargo`'s
+and the tests', goes elsewhere (`target/debug` is a development and test folder), so none can
+replace or flip it. Libclang is in
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
 worktree's): the companion's files are the nearest folder holding its exe (`wow_companion_settings::home`).
 Build from the checkout root with `./crates/wc-dev/bootstrap.ps1`.
@@ -313,7 +318,9 @@ The bootstrap uses rustc and the same Windows Job Object limits as the runner.
 Here `wc-dev` means `./crates/wc-dev/target/release/wc-dev.exe`. Run `wc-dev lint` for all lint checks. Individual commands are `wc-dev luacheck [file]`
 (Lua 5.1 syntax and compiler limits, including player addons and modules), `wc-dev luaglobals --notes`,
 `wc-dev luarules` (a trailing `-- rules: ok(rule-name) reason` accepts that rule on that line),
-`wc-dev luarules --self-test` and `wc-dev check-deps`.
+`wc-dev luarules --self-test`, `wc-dev check-deps` and `wc-dev sim-api-gaps [--list]` (catalog
+APIs our addons read that WoWSim does not define: `crates/wowsim-core/host_apis.txt`, printed by
+`wowsim host-apis` and held current by WoWSim's tests, against `tools/sim_api_gaps_known.txt`).
 Use `wc-dev seams --summary` for per-addon counts and `wc-dev seams --json` for facts,
 symbols on each edge, file-scope references and source locations. The analyzer follows
 literal paths, lexical aliases, the private addon table, published tables, literal
@@ -321,6 +328,11 @@ literal paths, lexical aliases, the private addon table, published tables, liter
 unresolved bind arguments separately. It cannot infer arbitrary runtime keys,
 metatable behavior, callback arguments or dynamically executed code.
 Use `wc-dev impact --json <paths>` or `wc-dev impact --git` to select tests.
+`wc-dev plant <fault.patch or folder>... -- <test command>` proves a test catches faults: on an
+overlay of the checkout (`target/plant/`) the test must pass without a fault, then fail with each
+patch applied in turn, printing every `Expect: <text>` note of the patch. It reuses the
+checkout's built artifacts no patch touches, hashes the checkout before and after, and exits 0
+only when every patch was caught (`tools/plants/` holds the suites' standing plants). `wc-dev cargo test` goes on past failing targets and lists them all.
 Passing paths to `lint` adds impact to the full check. Derived data in `target/wc-dev` is keyed by
 the executable and input contents, including when the verifier runs with `--strict`.
 **`wc-dev verify all --strict`** runs the full CI and release gate.
@@ -333,8 +345,7 @@ Use `--jobs N` to schedule checks or pass a suite ID such as `test_arrow.py` for
 **Addon coverage is on demand only.** Ordinary tests run without a coverage hook.
 Neither `wc-dev verify` (including `--changed`), CI, the release gate nor any test runs either report.
 Use `wc-dev coverage run` for the Python suites importing Lua or native WoWSim, including
-transitive imports, and the offline `load_all.py --repo --open` reload. Build the companion
-first for the full-stack tests with `wc-dev cargo build --locked --bin wow-companion --no-default-features`.
+transitive imports, and the offline `load_all.py --repo --open` reload.
 For a focused recording use e.g. `wc-dev coverage run tools/test_window_cross.py tools/test_mail_places.py`.
 Each run replaces the recording. Then use `wc-dev coverage report` to merge workers and write
 both views in the checkout's ignored `target/coverage/`. Failed tests contribute partial evidence
@@ -383,8 +394,8 @@ only the tip of a multi-commit push. A notes-only tip compares identical addon t
 so run the gate on each integration before tagging.
 
 A temporary Git index snapshots tracked files and non-ignored additions, including
-edits and excluding deletions. Native and Lupa checks share read-only extractions
-keyed by Git tree in `target/work-budget/`.
+edits and excluding deletions. Each measurement runs on a read-only extraction of its
+Git tree under `target/work-budget/`, removed after it.
 Only base measurements are cached. The checksum binds them to the Git addon tree, harness,
 fixtures and runtime files, including Python's loaded modules. Coverage bypasses this cache.
 
@@ -516,7 +527,10 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   messages can leave a numbered write, as can work through an ask whose answer the
   PC has read.
 - **Reception** starts before drawing. Link takes durable lines and jobs at startup
-  and newer held values at every load and slot, before dependent answers. At first
+  and newer held values at every load and slot, before dependent answers.
+  Install the companion and addons together with the game closed (README.md, **Update**).
+  Link checks the Mail version before dispatch. On a mismatch it tracks the bell
+  position, dispatches nothing and gives the update instruction once in chat. At first
   login, Link displays the matching owner, session and count it has read. An unknown
   count needs a valid baseline first. Two strictly increasing counts in separate
   subsequent reads admit the full live backlog once. A jump counts once. One old
@@ -615,7 +629,7 @@ The codebase keeps **player tools** and **developer tools** on separate surfaces
   - `dev_triage` (`tools/triage.py`): disk daemon/ledger/audit summary and Lua 5.1 SavedVariables constant-ceiling Doctor.
   - `dev_load` (`wow-companion dev-load`): hot-load or restore edited Lua files in the running game without `/reload`.
   - `dev_harvest_archive` runs native WoWSim's `harvest-archive` command directly. From the shell use `python -I tools/guard.py tools/harvest_archive.py` to rebuild the private startup addon before installing a new checkpoint format. The compiler replays verified journal copies through the addon's own fold and checks the staged archive. `--dry-run` checks coverage. `--prune` backs up the save and removes verified copies from it only with WoW closed.
-- **Executable selection.** Each external developer client runs a private copy of this checkout's `target/debug/wow-companion.exe` under `target/` and removes its own copy on exit (`tools/mcp_dev.py`). Shell tools using `game.companion()` take `WOW_COMPANION_EXE` from the agent or shell. Without it they use the checkout's debug build or the executable at the root of a release.
+- **Executable selection.** Each external developer client runs a private copy of this checkout's `target/debug/wow-companion.exe` under `target/` and removes its own copy on exit (`tools/mcp_dev.py`). Shell tools using `game.companion()` take `WOW_COMPANION_EXE` from the agent or shell (verify, coverage and plant set it to the checkout's test build, `target/debug`). Without it they use the player's companion: the main checkout's `target/companion` build or the executable at the root of a release.
 - **Both servers** launch remaining Python tools through `settings::tool`. `market_query` and `economy_plan` (`crafts`) run the companion's own commands as contained children. Run scripts/commands that drive the live strip (`wow-companion crafts --known`, `plan.py`, `preview.py`, `taint_audit.py`, `triage.py --live`, `wowsim/cli.py`) from a shell.
 - **Run `wc-dev verify` from a shell.** Its test launcher bypasses `settings::tool`. The full-stack Python test starts wow-companion and simulator tests start wowsim. The only wc-dev command exposed over MCP is `impact`, which parses Python source in Rust.
 - **Access boundary & launcher guardrail:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`triage.py`, `harvest_archive.py`) never ship in end-user releases. `tools/guard.py` enforces the same authoritative `wow-companion dev-permission` decision before allowing `-c`, `-m`, or paths outside `tools/` when `WOW_COMPANION_SLOT` is set; this is a launcher guardrail rather than a hard security boundary while agent clients retain shell execution for operations lacking dedicated MCP tools (a hard boundary requires host-level execution limits).

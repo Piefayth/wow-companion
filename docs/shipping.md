@@ -44,7 +44,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `WowCompanion_Counter` (11 files): The Counter tab, every service's place, standing in for the auction house and the mailbox.
 - `WowCompanion_Errands` (7 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Items` (4 files): Item names, quality, required levels and icons from the client and its server cache.
-- `WowCompanion_Link` (12 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
+- `WowCompanion_Link` (14 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
 - `WowCompanion_Loot` (4 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Compendium, the tooltips and the agents.
 - `WowCompanion_Mailbox` (1 file): Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
 - `WowCompanion_Market` (14 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale. Its prices are read on the Compendium's item pages and Market list.
@@ -2247,7 +2247,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (261)
+## Source (267)
 
 - Cargo.lock
 - Cargo.toml
@@ -2306,12 +2306,14 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/lua.rs
 - crates/wc-dev/src/main.rs
 - crates/wc-dev/src/memo.rs
+- crates/wc-dev/src/plant.rs
 - crates/wc-dev/src/python.rs
 - crates/wc-dev/src/queue.rs
 - crates/wc-dev/src/rules.rs
 - crates/wc-dev/src/rust.rs
 - crates/wc-dev/src/scan.rs
 - crates/wc-dev/src/seams.rs
+- crates/wc-dev/src/sim_gaps.rs
 - crates/wc-dev/src/source.rs
 - crates/wc-dev/src/suites.rs
 - crates/wc-dev/src/ui.rs
@@ -2374,6 +2376,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/examples/nav_experience/hud.lua
 - crates/wowsim-core/examples/nav_experience/main.rs
 - crates/wowsim-core/examples/nav_experience/score.rs
+- crates/wowsim-core/host_apis.txt
 - crates/wowsim-core/src/addons.lua
 - crates/wowsim-core/src/alloc.rs
 - crates/wowsim-core/src/api.rs
@@ -2388,6 +2391,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/blocks.h
 - crates/wowsim-core/src/boot.rs
 - crates/wowsim-core/src/cbor.lua
+- crates/wowsim-core/src/cbor.rs
 - crates/wowsim-core/src/count.h
 - crates/wowsim-core/src/fixtures.lua
 - crates/wowsim-core/src/host.rs
@@ -2504,12 +2508,14 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/turn.rs
 - src/turn/draft.rs
 - src/turn/followups.rs
-- src/turn/panel.rs
 - src/typed.rs
 - src/usage.rs
 - src/video.rs
 - src/voice_events.rs
 - src/watcher.rs
+- src/wire.rs
+- src/wire/panel.rs
+- src/wire/tests.rs
 
 ## Other (10)
 

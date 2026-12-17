@@ -1,3 +1,5 @@
+-- C_EncodingUtil's CBOR for the Lua-only runtimes (tools/luagame.py, crates/wc-nav): WoWSim's own is
+-- native (cbor.rs), as the game's is, and tests/lua.rs holds the two to the same bytes.
 local char, floor, frexp = string.char, math.floor, math.frexp
 -- each piece put at out[n + 1], the new n returned (a call and a length a piece were most of a checkpoint's
 -- write); a head of one byte made once

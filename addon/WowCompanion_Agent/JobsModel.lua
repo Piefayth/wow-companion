@@ -125,7 +125,7 @@ function M:Preview(view)
 		self.views, self.drafts = {}, {}
 		return true
 	end
-	if view.kind == 2 then return false end
+	if view.kind == "panel" then return false end
 	local slot = view.slot
 	local job = self.jobs[view.lead]
 	-- a cancelled job shows nothing more from the press on (the player's rule, 2026-12-16)

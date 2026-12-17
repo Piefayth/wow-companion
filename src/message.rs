@@ -1,16 +1,42 @@
-//! Every message to the game, as a value, written as Lua in exactly one place
-//! (`Msg::lua`). A conversation line is a `Line`: numbered in its conversation
-//! and kept by the ledger (src/ledger.rs) until a save shows the game holds it.
-//! Everything else (progress, steps, a stop's answer, a developer's `dev_load`) is a
-//! `Msg` about now. `dev_load` is never an agent's step (src/agent/spoken.rs names
-//! those): only `wow-companion dev-load` makes it, and the game's dispatch alone
-//! takes it, never a step or a follow-up (Link.lua). An ask's message (src/strip.rs)
-//! also knows the read the game answers it under (`Msg::answer`), never written:
-//! that answer tells the inbox the game has applied the write it rode in.
-//!
-//! A message is built once and read by its fields, never edited as text or told
-//! apart by its prefix: a field added in front would break a reader elsewhere.
+//! Mail values and the metadata the Writer keeps locally. The catalog in
+//! wire.rs builds a message once for both Lua and binary serialization.
 
+pub(crate) fn clip(s: &str, limit: usize, tail: bool) -> (String, bool) {
+    let mut out = String::with_capacity(limit.min(s.len()));
+    let mut chars = s.chars();
+    let mut clipped = false;
+    while let Some(mut c) = if tail {
+        chars.next_back()
+    } else {
+        chars.next()
+    } {
+        if tail && c == '\n' && chars.as_str().ends_with('\r') {
+            chars.next_back();
+        } else if !tail && c == '\r' && chars.as_str().starts_with('\n') {
+            chars.next();
+            c = '\n';
+        } else if c.is_control() && c != '\n' {
+            c = ' ';
+        }
+        if out.len() + c.len_utf8() > limit {
+            clipped = true;
+            break;
+        }
+        out.push(c);
+    }
+    (
+        if tail {
+            out.chars().rev().collect()
+        } else {
+            out
+        },
+        clipped,
+    )
+}
+
+pub(crate) fn text(s: &str) -> String {
+    clip(s, s.len(), false).0
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Value {
@@ -20,7 +46,6 @@ pub(crate) enum Value {
     Bool(bool),
     List(Vec<Value>),
     Map(Vec<(String, Value)>),
-    Msg(Msg),
 }
 
 fn lua_keyword(key: &str) -> bool {
@@ -33,49 +58,40 @@ fn lua_keyword(key: &str) -> bool {
 }
 
 impl Value {
-    fn lua(&self) -> String {
+    pub(crate) fn lua(&self) -> String {
         match self {
             Value::Text(text) => lua_string(text),
             Value::Int(n) => n.to_string(),
             Value::Float(n) => {
-                if n.is_finite() {
-                    format!("{n}")
-                } else {
-                    "0".to_string()
-                }
+                let decimal = n.to_string();
+                if decimal.len() <= u8::MAX as usize { decimal } else { format!("{n:e}") }
             }
             Value::Bool(b) => b.to_string(),
             Value::List(items) => {
                 let inner: Vec<String> = items.iter().map(Value::lua).collect();
                 if inner.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", inner.join(", ")) }
             }
-            Value::Map(entries) => {
-                if entries.is_empty() {
-                    "{ }".to_string()
-                } else {
-                    let inner: Vec<String> = entries
-                        .iter()
-                        .map(|(k, v)| {
-                            if lua_keyword(k) {
-                                format!("[{}] = {}", lua_string(k), v.lua())
-                            } else {
-                                format!("{k} = {}", v.lua())
-                            }
-                        })
-                        .collect();
-                    format!("{{ {} }}", inner.join(", "))
-                }
-            }
-            Value::Msg(msg) => msg.lua(),
+            Value::Map(entries) => map_lua(entries),
         }
     }
+}
+
+fn map_lua(entries: &[(String, Value)]) -> String {
+    if entries.is_empty() { return "{ }".into() }
+    let inner: Vec<_> = entries.iter().map(|(key, value)| {
+        if lua_keyword(key) {
+            format!("[{}] = {}", lua_string(key), value.lua())
+        } else {
+            format!("{key} = {}", value.lua())
+        }
+    }).collect();
+    format!("{{ {} }}", inner.join(", "))
 }
 
 /// A table for the game: `kind` (when it has one) and its fields, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Msg {
-    kind: Option<&'static str>,
-    pub(crate) fields: Vec<(&'static str, Value)>,
+    fields: Vec<(String, Value)>,
     /// The read the game answers it under, for the PC alone (`answered_under`).
     answer: Option<String>,
 }
@@ -83,16 +99,16 @@ pub(crate) struct Msg {
 impl Msg {
     /// A message the addon's dispatch takes by its `kind`.
     pub(crate) fn new(kind: &'static str) -> Msg {
-        Msg { kind: Some(kind), fields: Vec::new(), answer: None }
+        Msg::table().text("kind", kind)
     }
 
     /// A plain table (an entry of a list).
     pub(crate) fn table() -> Msg {
-        Msg { kind: None, fields: Vec::new(), answer: None }
+        Msg { fields: Vec::new(), answer: None }
     }
 
     pub(crate) fn text(mut self, key: &'static str, value: &str) -> Msg {
-        self.fields.push((key, Value::Text(value.to_string())));
+        self.fields.push((key.into(), Value::Text(value.to_string())));
         self
     }
 
@@ -101,37 +117,32 @@ impl Msg {
     }
 
     pub(crate) fn int(mut self, key: &'static str, value: impl Into<i128>) -> Msg {
-        self.fields.push((key, Value::Int(value.into())));
-        self
-    }
-
-    pub(crate) fn field(mut self, key: &'static str, value: Value) -> Msg {
-        self.fields.push((key, value));
+        self.fields.push((key.into(), Value::Int(value.into())));
         self
     }
 
     pub(crate) fn flag(mut self, key: &'static str, value: bool) -> Msg {
-        self.fields.push((key, Value::Bool(value)));
+        self.fields.push((key.into(), Value::Bool(value)));
         self
     }
 
     pub(crate) fn list(mut self, key: &'static str, items: Vec<Msg>) -> Msg {
-        self.fields.push((key, Value::List(items.into_iter().map(Value::Msg).collect())));
+        self.fields.push((key.into(), Value::List(items.into_iter().map(|m| Value::Map(m.fields)).collect())));
         self
     }
 
     pub(crate) fn texts(mut self, key: &'static str, items: Vec<String>) -> Msg {
-        self.fields.push((key, Value::List(items.into_iter().map(Value::Text).collect())));
+        self.fields.push((key.into(), Value::List(items.into_iter().map(Value::Text).collect())));
         self
     }
 
     pub(crate) fn ints(mut self, key: &'static str, items: Vec<i128>) -> Msg {
-        self.fields.push((key, Value::List(items.into_iter().map(Value::Int).collect())));
+        self.fields.push((key.into(), Value::List(items.into_iter().map(Value::Int).collect())));
         self
     }
 
     pub(crate) fn msg(mut self, key: &'static str, value: Msg) -> Msg {
-        self.fields.push((key, Value::Msg(value)));
+        self.fields.push((key.into(), Value::Map(value.fields)));
         self
     }
 
@@ -146,8 +157,11 @@ impl Msg {
         self.answer.as_deref()
     }
 
-    pub(crate) fn kind(&self) -> Option<&'static str> {
-        self.kind
+    pub(crate) fn kind(&self) -> Option<&str> {
+        self.fields.iter().find_map(|(key, v)| match v {
+            Value::Text(s) if key == "kind" => Some(s.as_str()),
+            _ => None,
+        })
     }
 
     pub(crate) fn int_of(&self, key: &str) -> Option<i128> {
@@ -174,16 +188,10 @@ impl Msg {
         self.fields.iter().any(|(k, value)| *k == key && *value != Value::Bool(false))
     }
 
-    /// The one place a message becomes Lua.
-    pub(crate) fn lua(&self) -> String {
-        let mut parts = Vec::with_capacity(self.fields.len() + 1);
-        if let Some(kind) = self.kind {
-            parts.push(format!("kind = {}", lua_string(kind)));
-        }
-        for (key, value) in &self.fields {
-            parts.push(format!("{key} = {}", value.lua()));
-        }
-        if parts.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", parts.join(", ")) }
+    pub(crate) fn lua(&self) -> String { map_lua(&self.fields) }
+
+    pub(crate) fn from_fields(fields: Vec<(String, Value)>) -> Self {
+        Self { fields, answer: None }
     }
 }
 

@@ -1,0 +1,20 @@
+D5_2_bank_excludes_guild_vault: Decision 5.2 (design.md §5.2): bank stops matching Guild Vaults everywhere
+Provide.lua nav.find routes exact role='bank' through FX.answers(bank) so Guild Vault stops matching
+
+Expect: D5_2_guild_vault_vs_bank.nav_find_bank: True != False
+Expect: role_matrix.object.bank
+Expect: nav_find.guild_vault_bank
+
+diff --git a/addon/Harvest_Checklist/Provide.lua b/addon/Harvest_Checklist/Provide.lua
+index 9ba7e81..439a55f 100644
+--- a/addon/Harvest_Checklist/Provide.lua
++++ b/addon/Harvest_Checklist/Provide.lua
+@@ -299,7 +299,7 @@ WC.Provide("nav", "Compendium", {
+ 		else
+ 			local function check(id)
+ 				local e = Store.entry(kind,id)
+-				if not e or not hasAny(rolesOf(e),q.role) then return end
++				if not e or (q.role and q.role:lower() == "bank" and FX.answers(e, FX.pick("bank")) ~= "yes") or not hasAny(rolesOf(e),q.role) then return end
+ 				if not (has(nameOf(e),q.name) or has(C.Claims.PackedName(kind,id),q.name)) then return end
+ 				local title = e.npc and (C.NpcTitle(id) or (e.claims and e.claims.title))
+ 				if has(title,q.title) then take(e,title) end

@@ -98,8 +98,12 @@ pub fn main_checkout_root(root: &Path) -> PathBuf {
     };
     let mut gitdir = root.join(rest.trim());
     let common = gitdir.join("commondir");
+    let alternates = gitdir.join("objects").join("info").join("alternates");
     if let Ok(ctext) = std::fs::read_to_string(&common) {
         gitdir = gitdir.join(ctext.trim());
+    } else if let Some(objects) = std::fs::read_to_string(&alternates).ok().and_then(|a| a.lines().next().map(PathBuf::from)) {
+        // a repository borrowing another's objects (wc-dev plant's overlay): that one's checkout
+        gitdir = objects.parent().map(Path::to_path_buf).unwrap_or(gitdir);
     }
     let canonical = std::fs::canonicalize(&gitdir).unwrap_or(gitdir);
     canonical

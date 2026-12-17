@@ -19,12 +19,14 @@ mod job;
 mod lexer;
 mod lua;
 mod memo;
+mod plant;
 mod python;
 mod queue;
 mod rules;
 mod rust;
 mod scan;
 mod seams;
+mod sim_gaps;
 mod source;
 mod suites;
 mod ui;
@@ -116,13 +118,20 @@ enum Command {
     Run(contain::Run),
     /// Queue a contained command machine-wide via Global\ mutexes (up to 5 parallel jobs, 900 s default timeout; outermost only).
     Queue(contain::Run),
-    /// Run Cargo with compile caching under the shared jobserver and crash timeout.
+    /// Run Cargo with compile caching under the shared jobserver and crash timeout. A test run goes on past failing targets.
     Cargo {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Build the player's companion, target/companion/wow-companion.exe, for this PC's speech backend (settings' engine). Takes Cargo build options other than features and profiles.
+    Companion {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Plan or run verification suites.
     Verify(verify::Options),
+    /// Prove a test catches a fault: run it on an overlay of this checkout with the patch applied (exit 0 when it fails). The checkout is never written.
+    Plant(plant::Plant),
     /// On-demand addon line and behaviour coverage. Never part of verification.
     Coverage {
         #[command(subcommand)]
@@ -148,6 +157,11 @@ enum Command {
         summary: bool,
         #[arg(long)]
         json: bool,
+    },
+    /// Check game APIs called by addons against WoWSim's implementation.
+    SimApiGaps {
+        #[arg(long)]
+        list: bool,
     },
     /// Check dependency and intra-addon seam baselines.
     CheckDeps {
@@ -195,6 +209,9 @@ impl Command {
     fn dependencies(&self) -> bool {
         matches!(self, Self::CheckDeps { .. } | Self::Lint { .. })
     }
+    fn sim_gaps(&self) -> bool {
+        matches!(self, Self::SimApiGaps { .. } | Self::Lint { .. })
+    }
 }
 
 struct CheckedAddons {
@@ -203,8 +220,11 @@ struct CheckedAddons {
 }
 
 fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons>)> {
-    let inspect = matches!(cmd, Command::Seams { .. });
+    let seams_only = matches!(cmd, Command::Seams { .. });
     let check = cmd.dependencies();
+    let gaps = cmd.sim_gaps();
+    let need_addons = seams_only || gaps || indexed;
+    let need_parsed = cmd.globals() || check || seams_only || gaps;
     let mut ui = Ok(None);
     let mut lua = None;
     let mut extra = Sources::new();
@@ -214,7 +234,7 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
         }
         let (tracked, sources) = rayon::join(
             || {
-                if inspect || indexed {
+                if need_addons {
                     addons::tracked()
                 } else {
                     Ok(None)
@@ -229,12 +249,12 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
             },
         );
         let inventory = sources?;
-        let mut addons = if indexed || inspect {
-            addons::manifests(&inventory, tracked?.as_ref(), check || inspect)?
+        let mut addons = if need_addons {
+            addons::manifests(&inventory, tracked?.as_ref(), check || seams_only || gaps)?
         } else {
             Addons::default()
         };
-        if lua.is_none() && (inspect || check) {
+        if lua.is_none() && (seams_only || check || gaps) {
             extra = addons
                 .parts
                 .par_iter()
@@ -246,7 +266,7 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
         let code: addons::Parsed = raw.par_iter().map(|(p, s)| (p, lexer::lex(s))).collect();
         let (parsed, scan) = rayon::join(
             || {
-                if cmd.globals() || check || inspect {
+                if need_parsed {
                     lua::analyze(&code)
                 } else {
                     Ok(lua::Analyses::new())
@@ -264,7 +284,7 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
         Ok((inventory, addons, lua.as_ref(), code, parsed?))
     })?;
     let mut ok = !cmd.compile() || lua.unwrap().compiled();
-    let (checks, (violations, seams)) = rayon::join(
+    let (checks, (violations, (seams_ok, gaps_ok))) = rayon::join(
         || -> Result<bool> {
             let Some(mut names) = ui? else { return Ok(true) };
             names.saves(&inventory.tocs);
@@ -274,16 +294,27 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
             rayon::join(
                 || check.then(|| addons.violations()),
                 || {
-                    if inspect || check {
-                        seams::run(cmd, &addons, &parsed)
-                    } else {
-                        Ok(true)
-                    }
+                    rayon::join(
+                        || {
+                            if seams_only || check {
+                                seams::run(cmd, &addons, &parsed)
+                            } else {
+                                Ok(true)
+                            }
+                        },
+                        || {
+                            if gaps {
+                                sim_gaps::run(cmd, &addons, &parsed)
+                            } else {
+                                Ok(true)
+                            }
+                        },
+                    )
                 },
             )
         },
     );
-    ok &= checks? & seams?;
+    ok &= checks? & seams_ok? & gaps_ok?;
     Ok((ok, indexed.then_some(CheckedAddons { addons, violations })))
 }
 
@@ -306,8 +337,10 @@ fn run() -> Result<bool> {
             eprintln!("{}", serde_json::to_string(&stats)?);
             stats
         }
-        Command::Cargo { args } => contain::run(&mut contain::cargo(&args), contain::DEFAULT_TIMEOUT)?,
+        Command::Cargo { args } => contain::run(&mut contain::cargo(&args)?, contain::DEFAULT_TIMEOUT)?,
+        Command::Companion { args } => contain::run(&mut contain::companion(&args)?, contain::DEFAULT_TIMEOUT)?,
         Command::Verify(options) => return verify::run(options),
+        Command::Plant(plant) => return plant::run(plant),
         Command::AddonScan(s) => return scan::run(s),
         Command::WorkClock => {
             println!("{}", clock::build()?.display());

@@ -1413,7 +1413,7 @@ local function job(body)
 		running = task
 		local ok, a, b, c = coroutine.resume(co)
 		running = was
-		if not ok then error(a, 0) end
+		if not ok then error(WC.Stacked(co, a), 0) end
 		if coroutine.status(co) == "dead" then return true, a, b, c end
 		return false
 	end

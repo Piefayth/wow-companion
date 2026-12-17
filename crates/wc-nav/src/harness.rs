@@ -316,7 +316,7 @@ pub fn lua_maps(
 ) -> Result<Lua> {
     let lua = places::lua_runtime()?;
     // (no runner: no slice of Background's, each caller its own deadline)
-    lua.load("WC = { Travel = {} } function WC.Slice() end function WC.Saved(_, g) _G[g] = _G[g] or {} end InCombatLockdown = function() return false end local t = 0 debugprofilestop = function() t = t + 0.01 return t end")
+    lua.load("WC = { Travel = {} } function WC.Slice() end function WC.Saved(_, g) _G[g] = _G[g] or {} end function WC.Stacked(_, e) return e end InCombatLockdown = function() return false end local t = 0 debugprofilestop = function() t = t + 0.01 return t end")
         .exec()?;
     let addon = checkout.join("addon");
     let walk_src = std::fs::read(addon.join("WowCompanion_Travel").join("Walk.lua"))?;

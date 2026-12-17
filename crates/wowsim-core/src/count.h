@@ -28,19 +28,20 @@ static int addon(CallInfo *ci) {
     return isLua(ci) && !ci_func(ci)->l.p->is_host;
 }
 
-/* Only stack profiles sample. Every instruction counts for the gate. */
+/* Only stack profiles sample, every counts.profile addon instructions (debug.counter's third
+ * argument, 100 by default). Every instruction counts for the gate. */
 #define SAMPLE 100
 
 void wowsim_profile_tick(lua_State *L) {
     global_State *g = G(L);
-    if ((unsigned)g->counts.ours % SAMPLE) return;
+    if ((unsigned)g->counts.ours % (unsigned)g->counts.profile) return;
     ptrdiff_t top = savestack(L, L->top);
     ptrdiff_t ci_top = savestack(L, L->ci->top);
     luaD_checkstack(L, LUA_MINSTACK);
     L->ci->top = L->top + LUA_MINSTACK;
     L->allowhook = 0;
     lua_getfield(L, LUA_REGISTRYINDEX, "counter.profile");
-    lua_pushinteger(L, SAMPLE);
+    lua_pushinteger(L, g->counts.profile);
     lua_call(L, 1, 0);
     L->allowhook = 1;
     L->ci->top = restorestack(L, ci_top);
@@ -82,10 +83,12 @@ static int instructions(lua_State *L) {
 
 static int counter(lua_State *L) {
     global_State *g = G(L);
+    lua_Integer every = luaL_optinteger(L, 3, SAMPLE);
+    luaL_argcheck(L, every > 0, 3, "sample interval must be positive");
     lua_settop(L, 2);
     g->counts.clock_on = !(lua_isboolean(L, 1) && !lua_toboolean(L, 1));
     g->counts.active = lua_toboolean(L, 1);
-    g->counts.profile = lua_isfunction(L, 2);
+    g->counts.profile = lua_isfunction(L, 2) ? (int)every : 0;
     lua_setfield(L, LUA_REGISTRYINDEX, "counter.profile");
     lua_pushnumber(L, g->counts.ours);
     lua_pushnumber(L, g->counts.api);

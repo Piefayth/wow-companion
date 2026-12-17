@@ -77,7 +77,8 @@ def main():
         wt = os.path.join(main_, ".claude", "worktrees", "w")
         os.makedirs(wt)
         open(os.path.join(wt, ".git"), "w").write("gitdir: " + os.path.join(main_, ".git", "worktrees", "w") + "\n")
-        check_companion(Path(wt), Path(wt) / "target/debug/wow-companion.exe")
+        # a worktree's tools run the player's companion: the main checkout's player build
+        check_companion(Path(wt), Path(main_) / "target/companion/wow-companion.exe")
         check_companion(Path(tmp), Path(tmp) / "wow-companion.exe")
         data, ro = game.data_dir(main_)
         if (os.path.normcase(data), ro) != (os.path.normcase(os.path.join(main_, game.FOLDER)), False):

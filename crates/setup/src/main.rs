@@ -246,6 +246,10 @@ impl Setup {
         if setup.model.is_empty() {
             setup.model = setup.models.first().cloned().unwrap_or_default();
         }
+        // the speech backend is recorded once, from the card found (settings::Engine)
+        if setup.engine.is_empty() {
+            setup.engine = models::gpu_engine().map(|e| e.value()).unwrap_or_default();
+        }
         setup.other_model = !setup.model.is_empty() && !setup.models.contains(&setup.model);
         // a first run takes the controller there is; after that the file says,
         // and no pad there is a keyboard and mouse
@@ -718,7 +722,7 @@ impl Setup {
             if self.engine == "cpu" {
                 ui.label(RichText::new("CPU").small().strong());
                 if ui.small_button("Use the graphics card").clicked() {
-                    self.engine.clear();
+                    self.engine = models::gpu_engine().map(|e| e.value()).unwrap_or_default();
                 }
             } else {
                 ui.label(RichText::new("graphics card").small().strong());
@@ -1659,11 +1663,11 @@ fn tools() -> PathBuf {
     home().join("tools")
 }
 
-/// wow-companion.exe in the companion's folder: beside this window's exe in a release,
-/// the checkout's build in development (the two are built in different target folders).
+/// wow-companion.exe in the companion's folder: beside this window's exe in a release, the
+/// checkout's player build in development (`wc-dev companion`, target/companion).
 fn companion() -> Option<PathBuf> {
     let home = home();
-    [home.join("wow-companion.exe"), home.join("target").join("debug").join("wow-companion.exe")].into_iter().find(|exe| exe.exists())
+    [home.join("wow-companion.exe"), home.join("target").join("companion").join("wow-companion.exe")].into_iter().find(|exe| exe.exists())
 }
 
 #[cfg(test)]

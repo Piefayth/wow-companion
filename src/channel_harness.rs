@@ -199,7 +199,7 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
 /// Each held value of a published Mail.lua: its key, revision and value as
 /// Lua (`false`: the key's absence), as src/inbox.rs `lua_at` writes them.
 fn held_values(mail: &str) -> Vec<(String, u64, String)> {
-    let Some(state) = mail.split_once(" state = ").and_then(|(_, rest)| rest.split_once(", lines = ")).map(|(state, _)| state) else { return Vec::new() };
+    let Some(state) = mail.split_once("\nstate = ").and_then(|(_, rest)| rest.split_once("\nlines = ")).map(|(state, _)| state) else { return Vec::new() };
     state.split("{ key = \"").skip(1).filter_map(|entry| {
         let (key, rest) = entry.split_once("\", v = ")?;
         let (v, msg) = rest.split_once(", msg = ")?;
@@ -289,7 +289,7 @@ impl World {
 
     /// The panels carrier's pass (`draft::carry_new`) through its own rule: a
     /// starting carrier `start`s from the inbox and the game's save, or waits
-    /// while the save is refused; a file that `stands_below` what was carried
+    /// while the save is refused. A file needing a new revision
     /// is numbered past it; what is newer is held at the panels' word
     /// (`draft::DELIVERY`).
     fn carry(&mut self) -> Option<Pending> {
@@ -309,16 +309,17 @@ impl World {
             else { serde_json::json!({ "title": format!("p{}", self.panel_id), "to": format!("item:{}", self.panel_id) }) };
         let mut snapshot = draft::Snapshot::default();
         (snapshot.rev, snapshot.page, snapshot.body) = (self.panel_file, self.panel_page, body);
-        if draft::stands_below(snapshot.rev, &draft::held(PANEL_SLOT, &snapshot).lua(), &carried) {
+        let (mut msg, _) = snapshot.encode(PANEL_SLOT).unwrap();
+        if snapshot.needs_number(&msg, &carried) {
             (snapshot.rev, snapshot.page) = (carried.0 + 1, carried.0 + 1);
             (self.panel_file, self.panel_page) = (snapshot.rev, snapshot.page);
+            msg = snapshot.encode(PANEL_SLOT).unwrap().0;
         }
         if snapshot.rev <= carried.0 { return None }
         // K14: the game never refuses a new value as old
         if snapshot.rev <= self.panel_applied {
             self.violations.push(format!("K14 panel v{} carried with the game at v{}", snapshot.rev, self.panel_applied));
         }
-        let msg = draft::held(PANEL_SLOT, &snapshot);
         self.panel_seen = Some((snapshot.rev, Some(msg.lua())));
         Some(Pending::Hold(key, Some(msg), snapshot.rev, draft::DELIVERY, None))
     }
@@ -1012,7 +1013,7 @@ fn the_carrier_streams_a_revision_only_once_its_hold_is_kept() {
     let conv = crate::stream::conversation(PANEL_SLOT).unwrap();
     let streamed = Arc::new(Mutex::new(Vec::new()));
     let channel = super::Channel::new();
-    let step = crate::turn::draft::stream_after(Some((conv, crate::stream::Panel { rev, page: rev, ..Default::default() })), {
+    let step = crate::turn::draft::stream_after((conv, crate::stream::Panel { rev, ..Default::default() }), {
         let streamed = streamed.clone();
         move |conv, panel| streamed.lock().unwrap().push((conv, panel.rev))
     });

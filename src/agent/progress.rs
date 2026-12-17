@@ -1,6 +1,6 @@
 //! One reducer for stdout and explicit drafts. Only stdout flushes send Mail summaries.
 use std::{path::PathBuf, time::Instant};
-use crate::{channel, message::Msg, runs::{Phase, Run}, stream::{self, Status, Step, View, clip}, turn::draft};
+use crate::{channel, message::{Msg, clip}, runs::{Phase, Run}, stream::{self, Status, Step, View}, turn::draft};
 pub(super) use stream::LABEL;
 pub use stream::Tool;
 
@@ -309,7 +309,7 @@ mod tests {
     fn the_answer_s_panel_is_a_write_of_its_turn_and_a_replay_writes_nothing() {
         use Progress::*;
         let dir = &stream::fixtures().0;
-        let store = || draft::PanelStore::in_dir(dir, "");
+        let store = || draft::PanelStore::in_dir(dir, "").unwrap();
         let round = || Round {
             dir: dir.clone(),
             store: Some(store()),

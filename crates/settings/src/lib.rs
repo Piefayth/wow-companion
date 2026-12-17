@@ -5,8 +5,9 @@
 //! Flat `key = "value"` lines, so it is plain to read and edit by hand; command-line
 //! options still win over it.
 //!
-//! Keys: `addons` (the game's Interface\AddOns folder), `engine` (`cpu` to use
-//! the CPU build a release ships beside the GPU one), and the run options: `pad`
+//! Keys: `addons` (the game's Interface\AddOns folder), `engine` (the speech backend this
+//! PC's companion is built for, `Engine`: `cpu` also runs the CPU build a release ships beside
+//! the GPU one), and the run options: `pad`
 //! (vid:pid; unset with no controller), `talk`, `l1`, `l2`, `r1`, `r2`, `quick`,
 //! `say` (the talk button and the conversations' chords,
 //! `byte:mask+vk:0x..+... NAME+...`, set on the game's settings page),
@@ -116,6 +117,48 @@ pub const VERSION: &str = match option_env!("WOW_COMPANION_VERSION") {
     None => "a development build",
 };
 
+/// The speech backend this PC's companion is built for, settings' `engine`, which the setup
+/// window records from the graphics card it finds: the one owner of that choice. `wc-dev`
+/// builds the player's companion with its feature; test builds never ask for one.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Engine {
+    Cpu,
+    Vulkan,
+    /// NVIDIA, with the GPU's compute capability without the point (`cuda:89`), which
+    /// whisper-rs-sys's CMake build needs as `CMAKE_CUDA_ARCHITECTURES`.
+    Cuda { architectures: String },
+}
+
+impl Engine {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "cpu" => Some(Self::Cpu),
+            "vulkan" => Some(Self::Vulkan),
+            _ => value
+                .strip_prefix("cuda:")
+                .filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()))
+                .map(|a| Self::Cuda { architectures: a.into() }),
+        }
+    }
+
+    pub fn value(&self) -> String {
+        match self {
+            Self::Cpu => "cpu".into(),
+            Self::Vulkan => "vulkan".into(),
+            Self::Cuda { architectures } => format!("cuda:{architectures}"),
+        }
+    }
+
+    /// The companion's Cargo feature for it (crates/voice/Cargo.toml); none is the CPU.
+    pub fn feature(&self) -> Option<&'static str> {
+        match self {
+            Self::Cpu => None,
+            Self::Vulkan => Some("vulkan"),
+            Self::Cuda { .. } => Some("cuda"),
+        }
+    }
+}
+
 /// The run options a settings file may carry, in the order they are written.
 pub const OPTIONS: &[&str] =
     &["pad", "talk", "l1", "l2", "r1", "r2", "quick", "say", "feedback", "mic", "cue", "volume", "agent", "speech", "model", "stream_model"];
@@ -168,6 +211,13 @@ impl Settings {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported configuration schema_version"));
         }
         Ok(Self { entries })
+    }
+
+    /// `engine`, unset or what it names; a value that names none is an error.
+    pub fn engine(&self) -> Result<Option<Engine>, String> {
+        self.get("engine")
+            .map(|v| Engine::parse(v).ok_or_else(|| format!("engine = {v:?} names no speech backend (cpu, vulkan, cuda:<compute capability>)")))
+            .transpose()
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -281,6 +331,20 @@ pub fn replace_file(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_names_one_backend_or_is_refused() {
+        for value in ["cpu", "vulkan", "cuda:89"] {
+            assert_eq!(Engine::parse(value).unwrap().value(), value);
+        }
+        for value in ["cuda", "cuda:", "cuda:8.9", "gpu", "CPU"] {
+            assert_eq!(Engine::parse(value), None, "{value}");
+        }
+        let with = |v: &str| Settings::parse(&format!("engine = \"{v}\"\n")).unwrap().engine();
+        assert_eq!(with("cuda:120"), Ok(Some(Engine::Cuda { architectures: "120".into() })));
+        assert!(with("gpu").is_err());
+        assert_eq!(Settings::default().engine(), Ok(None));
+    }
 
     #[test]
     fn tool_marks_the_command_with_its_script_name() {

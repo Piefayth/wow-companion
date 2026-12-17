@@ -128,7 +128,8 @@ const COMMANDS: &[Command] = &[
             crate::dev_load::Mode::Preview { id, previous, seconds: seconds.parse().ok().filter(|s| *s > 0)? })),
         _ => None,
     }),
-    command("sim-stream", "<dir>", "headless FSB2 TTF font pump for WoWSim full-stack tests", |a| match a {
+    command("sim-stream", "[dir]", "WoWSim FSB2 frames on stdin/stdout, or a font bank under dir", |a| match a {
+        [] => Some(crate::stream::sim_frames()),
         [dir] => {
             let mut seen = crate::turn::draft::Seen::default();
             Some(crate::stream::sim_stream(Path::new(dir), |stream| crate::turn::draft::sim_carry(&mut seen, stream)))
