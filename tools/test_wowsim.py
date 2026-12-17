@@ -10,6 +10,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+import work_budget
 from wowsim import (  # noqa: E402
     LUA51_CONST_LIMIT,
     AuctionListing,
@@ -89,7 +90,6 @@ class TestM1BootAndReload(unittest.TestCase):
         self.assertEqual(count_lua51_constants(chunk), 6)
 
     def test_production_cold_boot_and_warm_reload(self) -> None:
-        import work_budget
         from wowsim.blizzard_shared import work_fixture
 
         expected = discover_companion_addons(TOOLS.parent / "addon")
@@ -506,4 +506,5 @@ class TestM3SecurityAndTaint(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _, argv = work_budget.suite_args()
+    unittest.main(argv=argv)

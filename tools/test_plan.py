@@ -2,7 +2,7 @@
 
 Walking here is the test's own (a job: WALK yd/s on a straight line, on one continent, or in 2 that times a
 detour of its own, never shorter): the planner is held to the graph it is given, never to how long walking
-takes, which is the walking maps' (tools/test_walk.py).
+takes, which is the walking maps' (crates/wc-nav/tests/walk.rs).
   1. no walk: no way, though flights would join the two places
   2. over walking, flights and lifts only, 200 random pairs of places on the two continents and random known
      nodes, each walk a detour (so a walk on from a place walked to is often the faster, which the planner
@@ -70,6 +70,7 @@ def main():
             end
             return job
         end
+        WC.Travel.Worked = function() end
         WC.Travel.Approach = function(p) return function() return true,p[2] end end
         WC.Travel.Walk = walkFn
         function run(job, every)

@@ -11,7 +11,7 @@
 -- settings of its session's header lacked something: Grid.lua's G.Trusted, a setting a header
 -- lacks counting as off; nothing recorded inside an instance stands on a map's cells, and a point
 -- within a second of a burst of plate edges, the client's culling, sees nothing: G.Path), and what the
--- walking maps Sources.lua gives (ours, tools/nav; none in instances) say of each cell: ground, water swum, none,
+-- walking maps Sources.lua gives (ours, crates/wc-nav; none in instances) say of each cell: ground, water swum, none,
 -- none a walk from where players are reaches, ground the game puts on another map ("elsewhere",
 -- C.Elsewhere: Game.lua's R.MapAt), levels further apart than a nameplate reaches
 -- (each seen once a path point with a height came within that reach of all of it, in 3D). A cell

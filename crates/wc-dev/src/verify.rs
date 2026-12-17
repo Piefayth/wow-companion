@@ -64,12 +64,12 @@ const DEV: &str = dev_test!("--no-run");
 const TESTS: &str = dev_test!("--bin wc-dev");
 const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
+const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 const PREPARE: &[(&str, &str)] = &[
     (LINT, DEV),
+    (NAV, TRAVEL),
     (TRAVEL, BINARY),
-    ("test_travel.py", BINARY),
-    ("test_travel.py", TRAVEL),
     ("test_guard.py", BINARY),
     ("test_fullstack_sim.py", BINARY),
     ("test_items.py", BINARY),
@@ -139,6 +139,9 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     if area {
         selected.extend(registry["common"].iter().cloned());
         cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI]);
+        if seen.contains("all") || seen.contains("nav") || seen.contains("errands") {
+            cargo.push(NAV);
+        }
         if seen.contains("all") {
             cargo.push(SETUP);
         }

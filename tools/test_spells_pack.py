@@ -324,4 +324,5 @@ class SpellPacks(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _, argv = work_budget.suite_args()
+    unittest.main(argv=argv)

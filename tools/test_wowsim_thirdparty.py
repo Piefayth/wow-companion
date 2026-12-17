@@ -17,6 +17,7 @@ ROOT = TOOLS.parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+import work_budget
 from wowsim.boot import compatibility_stack, discover_all_addons
 from wowsim.client import WoWSim
 
@@ -78,7 +79,6 @@ def _run_slash(lua, command: str, arg: str = "") -> bool:
 
 class ThirdPartyCompatTests(unittest.TestCase):
     def test_companion_and_simplecontroller_stack(self):
-        import work_budget
         from wowsim.blizzard_shared import work_fixture
 
         def run_stack(addon_root: Path):
@@ -212,4 +212,5 @@ class ThirdPartyCompatTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _, argv = work_budget.suite_args()
+    unittest.main(argv=argv)

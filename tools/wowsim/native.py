@@ -42,12 +42,17 @@ def work_inputs():
 
 
 class Session:
-    def __init__(self, addons=ROOT / "addon"):
+    def __init__(self, addons=ROOT / "addon", extra=()):
+        env = dict(os.environ, WOWSIM_ADDONS=str(addons))
+        if extra:
+            env["WOWSIM_EXTRA_ADDONS"] = os.pathsep.join(str(p) for p in extra)
+        else:
+            env.pop("WOWSIM_EXTRA_ADDONS", None)
         self.process = subprocess.Popen(
             [executable(), "stdio"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            env=dict(os.environ, WOWSIM_ADDONS=str(addons)),
+            env=env,
         )
 
         self.close = weakref.finalize(self, self._stop, self.process)

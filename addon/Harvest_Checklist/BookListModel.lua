@@ -86,17 +86,18 @@ end
 local function onMap(ent, map, filter, isZone)
 	local pmap, px, py = player()
 	local here = map ~= nil and map == pmap
-	local items = {}
+	local items, pending = {}
 	for _, e in ipairs(FX.forMap(map) or {}) do
 		C.Checkpoint.Pace()
-		if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = member(e,map,Store.localRow(e,map,px,py)) end
+		if e.maps[map] and B.Holds(e, filter) then
+			local row = Store.localRow(e,map,px,py)
+			items[#items + 1] = member(e,map,row)
+			pending = pending or row.pending
+		end
 	end
 	local claimsPending = not map or not Store.mapsReady()
-	local pending = claimsPending
-	-- The zone holds its complete list, including the sections following these map rows.
+	pending = claimsPending or pending
 	if isZone then ent = nil end
-	for _, it in ipairs(items) do pending = pending or it.pending end
-	-- none: said, never a blank well (Nearby in a battleground was an empty page)
 	if #items == 0 and not pending then
 		return { { note = "None seen", key = "note" } }, false, false
 	end
