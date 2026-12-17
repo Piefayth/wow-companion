@@ -118,10 +118,12 @@ local function copy(v)
 	for k,x in pairs(v) do out[k] = copy(x) end
 	return out
 end
-local function equal(a,b)
+-- (the writer's pause at every table: a page of a creature's lives is thousands of them)
+local function equal(a,b,pause)
 	if a==b then return true end
 	if type(a)~="table" or type(b)~="table" then return false end
-	for k,v in pairs(a) do if not equal(v,b[k]) then return false end end
+	pause()
+	for k,v in pairs(a) do if not equal(v,b[k],pause) then return false end end
 	for k in pairs(b) do if a[k]==nil then return false end end
 	return true
 end
@@ -468,7 +470,7 @@ function K.Freeze(tx,source,cut,install,scope)
 					for _,entry in ipairs(list) do
 						local key,change = entry.key,entry.change
 						local val = change.frozen~=nil and change.frozen or d.values[key]
-						if not equal(val,prior[key]) then
+						if not equal(val,prior[key],pause) then
 							prior[key] = val
 							changed = true
 						end
@@ -517,7 +519,7 @@ function K.Freeze(tx,source,cut,install,scope)
 						prior,bytes = decodeBlock(d,key,pause,priorCut)
 						if prior==nil then return end
 					end
-					if not equal(value(),prior) then
+					if not equal(value(),prior,pause) then
 						if new==old then
 							new = {}
 							local n = 0
