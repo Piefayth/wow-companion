@@ -572,7 +572,7 @@ mod tests {
         use super::{Ended, Followed, read_stream};
         use crate::turn::draft::{PanelStore, Source};
         let dir = crate::stream::fixtures();
-        let store = PanelStore::in_dir(&dir.0, "l1");
+        let store = PanelStore::in_dir(&dir.0, "l1").unwrap();
         let source = Source::Turn { job: 7, attempt: 1, at: Some((0, u32::MAX)) };
         let answer = serde_json::json!({"say":"Ready","steps":[],
             "panel":{"to":"item:1","title":"x".repeat(crate::wire::PANEL)}});
@@ -596,11 +596,11 @@ mod tests {
         draft::carrier(dir.0.clone(), |_, _, rev, _| HELD.lock().unwrap().push(rev)).unwrap();
         let answer: Value = serde_json::from_str(&format!("{PANEL_FIRST}{PANEL_REST}")).unwrap();
         let source = draft::Source::Turn { job: 7, attempt: 1, at: Some((0, u32::MAX)) };
-        read_stream(super::DEFAULT.reader(Some("t")), Some((draft::PanelStore::in_dir(&dir.0, "l1"), source)), |emit| {
+        read_stream(super::DEFAULT.reader(Some("t")), Some((draft::PanelStore::in_dir(&dir.0, "l1").unwrap(), source)), |emit| {
             emit(Output::Line(&json!({"type":"result","session_id":"t","structured_output":answer}).to_string()));
             Ok(Followed::Ended(Default::default()))
         }, |reader, ending| reader.end(ending, ""), |_| {}).unwrap().unwrap();
-        let written = draft::PanelStore::in_dir(&dir.0, "l1").latest().unwrap();
+        let written = draft::PanelStore::in_dir(&dir.0, "l1").unwrap().latest().unwrap();
         assert_eq!(written.body, answer["panel"]);
         assert_eq!(*HELD.lock().unwrap(), [written.rev], "the answer's panel was not carried before the turn ended");
     }

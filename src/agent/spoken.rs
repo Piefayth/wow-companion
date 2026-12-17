@@ -209,7 +209,7 @@ mod tests {
         use crate::{turn::draft::{PanelStore, Source}, wire::panel};
         use serde_json::{Value, json};
         let dir = &crate::stream::fixtures().0;
-        let store = PanelStore::in_dir(dir, "r2");
+        let store = PanelStore::in_dir(dir, "r2").unwrap();
         let turn = Source::Turn { job: 7, attempt: 1, at: None };
         let page = json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"bag_count","id":12336,"need":1}]}]});
         store.replace(turn, Some(page.clone())).unwrap();

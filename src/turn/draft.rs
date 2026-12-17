@@ -123,7 +123,7 @@ pub(crate) fn panel_target(target: Option<&str>) -> io::Result<PanelStore> {
 }
 
 pub(crate) fn panel_store(slot: &str) -> io::Result<PanelStore> {
-    Ok(PanelStore::in_dir(&wow_companion_settings::made_dir()?, slot))
+    PanelStore::in_dir(&wow_companion_settings::made_dir()?, slot)
 }
 
 /// The key a slot's panel is held under in the inbox (src/inbox.rs).
@@ -214,14 +214,13 @@ impl Snapshot {
 /// companion's folder).
 pub(crate) struct PanelStore {
     file: PathBuf,
-    slot: String,
+    slot: &'static str,
 }
 
 impl PanelStore {
-    /// `local`: the companion's folder (`made_dir`, a test's own).
-    pub(crate) fn in_dir(local: &Path, slot: &str) -> Self {
-        let key = wow_companion_voice::Slot::named(slot);
-        Self { file: local.join("panels").join(format!("{key}.json")), slot: slot.to_string() }
+    pub(crate) fn in_dir(local: &Path, slot: &str) -> io::Result<Self> {
+        let slot = wow_companion_voice::Slot::conversation(slot).ok_or_else(|| io::Error::other("unknown conversation"))?;
+        Ok(Self { file: local.join("panels").join(format!("{}.json", slot.wire())), slot: slot.key() })
     }
 
     // A file that is not a snapshot (an older companion's) holds no panel.
@@ -250,7 +249,7 @@ impl PanelStore {
     }
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<()> {
-        snapshot.encode(&self.slot)?;
+        snapshot.encode(self.slot)?;
         let bytes = serde_json::to_vec(snapshot)?;
         if bytes.len() > panel::INPUT_LIMIT + 256 {
             return Err(io::Error::other("panel snapshot exceeds 64 KiB"));
@@ -702,7 +701,7 @@ pub(crate) fn carry_new(local: &Path, seen: &mut Seen, carry: Carry<'_>) {
         };
         let result = snapshot.encode(slot).and_then(|encoded| {
             if !snapshot.needs_number(&encoded.0, carried) { return Ok(encoded) }
-            snapshot = PanelStore::in_dir(local, slot).renumber(carried.0)?;
+            snapshot = PanelStore::in_dir(local, slot)?.renumber(carried.0)?;
             snapshot.encode(slot)
         });
         let (msg, bytes) = match result {
@@ -805,7 +804,7 @@ impl Draft {
 #[test]
 fn panel_store_edits_are_atomic_slot_owned_and_polled() {
     let dir = &crate::stream::fixtures().0;
-    let store = PanelStore::in_dir(dir, "l1");
+    let store = PanelStore::in_dir(dir, "l1").unwrap();
     let put = |args: &[&str], input: &str| {
         let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
         Edit::parse(Panel, &args).unwrap().submit_panel(&store, &mut input.as_bytes())
@@ -868,7 +867,7 @@ fn panel_store_edits_are_atomic_slot_owned_and_polled() {
 #[test]
 fn a_starting_reader_carries_only_what_the_inbox_does_not_hold() {
     let dir = &crate::stream::fixtures().0;
-    let store = PanelStore::in_dir(dir, "l1");
+    let store = PanelStore::in_dir(dir, "l1").unwrap();
     store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap();
     number(dir);
     let first = store.latest().unwrap();
@@ -905,7 +904,7 @@ fn a_lost_file_and_inbox_number_past_what_the_game_saved() {
     fs::write(&panels, "WowCompanionPanelsDB = {
 [\"panels\"] = {
 ").unwrap();
-    let store = PanelStore::in_dir(dir, "l1");
+    let store = PanelStore::in_dir(dir, "l1").unwrap();
     assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap(), Some(0), "written, unnumbered");
     let mut seen = Seen::default();
     let mut pass = || {
@@ -917,7 +916,7 @@ fn a_lost_file_and_inbox_number_past_what_the_game_saved() {
     fs::write(&panels, shown).unwrap();
     assert_eq!(pass(), [("panel.l1".to_string(), 41)]);
     assert_eq!((store.latest().unwrap().rev, &store.latest().unwrap().body), (41, &json!({"to":"item:1"})));
-    PanelStore::in_dir(dir, "l2").replace(Source::Idle, None).unwrap();
+    PanelStore::in_dir(dir, "l2").unwrap().replace(Source::Idle, None).unwrap();
     assert_eq!(pass(), [("panel.l2".to_string(), 1)], "a slot the game saved none for");
     // a starting carrier, the inbox lost, the game having saved the file's revision: nothing to carry
     fs::write(&panels, "WowCompanionPanelsDB = {
@@ -948,7 +947,7 @@ fn a_revision_carried_with_another_value_is_renumbered_past_it() {
     // (a copy of it put back, then written): carried as it stands, the game would
     // hold two values at one revision
     let dir = &crate::stream::fixtures().0;
-    let store = PanelStore::in_dir(dir, "l1");
+    let store = PanelStore::in_dir(dir, "l1").unwrap();
     let mut seen = Seen::default();
     let mut pass = || {
         let mut holds = Vec::new();
@@ -971,7 +970,7 @@ fn a_revision_carried_with_another_value_is_renumbered_past_it() {
 #[test]
 fn a_turn_s_writes_name_their_place_and_its_page_is_one() {
     let dir = &crate::stream::fixtures().0;
-    let store = PanelStore::in_dir(dir, "l2");
+    let store = PanelStore::in_dir(dir, "l2").unwrap();
     let page = |n: u32| json!({"to": format!("item:{n}")});
     let at = |job, round, n| Source::Turn { job, attempt: 1, at: Some((round, n)) };
     let write = |source, n| store.replace(source, Some(page(n))).unwrap();
@@ -1009,7 +1008,7 @@ fn a_revision_names_its_writer_beside_its_page_s_owner() {
     // a cancel freezes what the cancelled job wrote, never its page (the player's
     // rule, 2026-12-16): an idle patch to that page is no write of its
     let dir = &crate::stream::fixtures().0;
-    let store = PanelStore::in_dir(dir, "l2");
+    let store = PanelStore::in_dir(dir, "l2").unwrap();
     let turn = |round| Source::Turn { job: 7, attempt: 1, at: Some((round, 1)) };
     let first = store.replace(turn(0), Some(json!({"title":"T","sections":[{"id":"a","kind":"text","body":"x"}]}))).unwrap().unwrap();
     let written = |page, job, writer| {
@@ -1055,7 +1054,7 @@ fn atomic_appends_and_launch_boundaries() {
 #[test]
 fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
     let dir = &crate::stream::fixtures().0;
-    let store = PanelStore::in_dir(dir, "r1");
+    let store = PanelStore::in_dir(dir, "r1").unwrap();
     let hdr = |title: &str, lead: &str| {
         let mut m = Map::new();
         m.insert("title".into(), json!(title));
@@ -1197,7 +1196,7 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
 #[test]
 fn panel_store_patch_supports_timeline_upsert_and_remove_item() {
     let dir = &crate::stream::fixtures().0;
-    let store = PanelStore::in_dir(dir, "r2");
+    let store = PanelStore::in_dir(dir, "r2").unwrap();
 
     store.patch(Source::Idle, Map::new(), vec![
         json!({"op":"upsert_section","section":{
@@ -1236,9 +1235,18 @@ fn panel_store_patch_supports_timeline_upsert_and_remove_item() {
 }
 
 #[test]
+fn panel_store_requires_a_conversation_before_opening_its_file() {
+    let dir = &crate::stream::fixtures().0;
+    for invalid in ["r3", "say"] {
+        assert!(PanelStore::in_dir(dir, invalid).is_err());
+    }
+    assert!(!dir.join("panels").exists());
+}
+
+#[test]
 fn panel_store_patch_preserves_and_updates_section_weights_and_rejects_text_style() {
     let dir = &crate::stream::fixtures().0;
-    let store = PanelStore::in_dir(dir, "r3");
+    let store = PanelStore::in_dir(dir, "").unwrap();
 
     // Adjacent leads share a stage, followed by open flow and aside.
     store.patch(Source::Idle, Map::new(), vec![
