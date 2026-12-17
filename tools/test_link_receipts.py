@@ -8,6 +8,7 @@ import luagame
 link = Path(luagame.ROOT, "addon/WowCompanion_Link/Link.lua").read_text(encoding="utf-8")
 dispatch = link[link.index("-- One message,"):link.index("-- The inbox, read through")]
 from wowsim import window as sim_window
+from wowsim.security import sandbox_runtime
 from wowsim.window import AGENT_GAME, JOBS_GAME
 
 addon = Path(luagame.ROOT, "addon")
@@ -156,6 +157,50 @@ clock = clock + 1
 WC.Jobs.CancelPress(false)
 assert(FROZEN.frz==60, "the cancel froze the panel")
 HEARD = heard
+""")
+
+lua = sandbox_runtime()
+for name in ("Catalog", "Wire"):
+    lua.execute((addon / f"WowCompanion_Link/{name}.lua").read_text(encoding="utf-8"))
+lua.execute(r"""
+local handlers, current = {}, nil
+local function audit() end
+local function report(_, reason) error(reason) end
+WC.Perf = {Call=function(_,fn,...) return pcall(fn,...) end}
+WC.Link.Handle = function(kind,fn) handlers[kind]=fn end
+WC.Link.StripSend = function(text) result=text end
+WC.Problem = error
+""" + link[link.index("local questions = {}"):link.index("-- The inbox, read through")] + r"""
+questions.lua = WC.Link.lua
+receive = dispatch
+""")
+lua.execute((agent / "Steps.lua").read_text(encoding="utf-8"))
+lua.execute(r"""
+WowCompanion_DiskModules = {rev=5, code={Example="COUNT=1"}}
+WC.Sandbox.loadModules()
+local function edit(n, name, rev, remove)
+    local step = {kind="module",name=name,rev=rev}
+    if remove then step.remove=true else step.code="COUNT=COUNT+1" end
+    local act = {kind="act",slot="",of=n,steps={step}}
+    assert(not WC.Wire.Check(act,"Mail.lines"))
+    assert(receive(act,"Mail.write","edit"))
+end
+edit(1,"Example",5)
+edit(2,"Removed",4)
+assert(COUNT==1)
+edit(3,"Example",8)
+edit(4,"Example",7)
+edit(5,"Other",6)
+assert(COUNT==3)
+edit(6,"Example",10,true)
+edit(7,"Example",9)
+assert(COUNT==3)
+local read = {kind="ask",key="17",lua='LATER=function() WowCompanion_Strip.Send("done") end'}
+assert(receive(read,"Mail.write","read"))
+assert(receive({kind="ask",key="18",lua='WowCompanion_Strip.Send("now")'},"Mail.write","read"))
+assert(result=="WCREQ 18\nnow")
+LATER()
+assert(result=="WCREQ 17\ndone")
 """)
 
 lua = luagame.runtime()

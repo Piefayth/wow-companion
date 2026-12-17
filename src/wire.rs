@@ -535,40 +535,44 @@ impl Steps {
         self.0.iter().any(|step| !matches!(step, Action::Module(_)))
     }
 
+    fn revised(mut self, mut edit: impl FnMut(&Module) -> u64) -> List<Action> {
+        for step in &mut self.0 {
+            if let Action::Module(m) = step {
+                m.rev = UInt(edit(m));
+            }
+        }
+        List(self.0)
+    }
+
     /// The ledger assigns each edit its revision in the same transaction as the reply.
-    pub(crate) fn act(mut self, line: &message::Line, mut edit: impl FnMut(String, Option<String>) -> u64)
+    pub(crate) fn act(self, line: &message::Line, mut edit: impl FnMut(String, Option<String>) -> u64)
         -> io::Result<Option<Msg>>
     {
         if self.0.is_empty() { return Ok(None) }
-        for step in &mut self.0 {
-            if let Action::Module(m) = step {
-                let code = match &m.update { Update::Code(code) => Some(code.0.clone()), Update::Remove(_) => None };
-                m.rev = UInt(edit(m.name.0.clone(), code));
-            }
-        }
-        Message::Act(Act { slot: Chars(line.slot.clone()), of: UInt(line.n), steps: List(self.0) }).mail().map(Some)
+        let steps = self.revised(|m| {
+            let code = match &m.update { Update::Code(code) => Some(code.0.clone()), Update::Remove(_) => None };
+            edit(m.name.0.clone(), code)
+        });
+        Message::Act(Act { slot: Chars(line.slot.clone()), of: UInt(line.n), steps }).mail().map(Some)
     }
 
     pub(crate) fn preview(self) -> io::Result<Option<String>> {
         if self.0.is_empty() { return Ok(None) }
         let mut rev = 0;
-        let mut steps = self.0;
-        for step in &mut steps {
-            if let Action::Module(m) = step {
-                rev += 1;
-                m.rev = UInt(rev);
-            }
-        }
-        Ok(Some(List::<Action>(steps).build()?.lua()))
+        Ok(Some(self.revised(|_| { rev += 1; rev }).build()?.lua()))
     }
 }
 
 impl message::Line {
-    pub(crate) fn msg(&self) -> Msg {
+    pub(crate) fn try_msg(&self) -> io::Result<Msg> {
         Message::Transcript(Transcript {
             slot: Chars(self.slot.clone()), n: UInt(self.n), who: Chars(self.who.clone()),
             text: Chars(self.text.clone()), job: self.job.map(UInt), reset: self.reset,
-        }).mail().expect("numbered transcript line")
+        }).mail()
+    }
+
+    pub(crate) fn msg(&self) -> Msg {
+        self.try_msg().expect("ledger admitted a valid transcript line")
     }
 }
 

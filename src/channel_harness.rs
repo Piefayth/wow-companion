@@ -765,10 +765,8 @@ fn shrink(mut events: Vec<Ev>, prop: &str) -> Vec<Ev> {
     }
 }
 
-/// The seeds whose traces the gate replays through the real Link.lua
-/// (tools/channel_traces/, tools/test_channel_replay.py): a crash with an
-/// answer in flight, a crash with lines, a burst past the bells. Derived from
-/// the harness and checked current here, never edited by hand.
+/// Replay these histories and the regressions through Link.lua. The harness
+/// generates the traces in tools/channel_traces and checks they stay current.
 const REPLAYED: &[u64] = &[6, 9, 100];
 
 #[test]
@@ -901,7 +899,7 @@ fn a_foreign_or_late_read_cannot_replace_a_future_loads_fact() {
     assert_eq!(w.published(), Some(1));
 }
 
-fn regressions() -> [(u64, Vec<Ev>); 20] {
+fn regressions() -> [(u64, Vec<Ev>); 21] {
     use Ev::*;
     [
         (201, vec![Open, Reload, Crash, Settle, Crash, Settle, SeenStale, Now(42), Seen]),
@@ -928,6 +926,9 @@ fn regressions() -> [(u64, Vec<Ev>); 20] {
         (222, vec![Open, Reload, Request(1), Request(2), Launch, Launch, Request(3), Fail(Fault::WriteMail),
             Finish(4, State::Answered), Complete, Crash, Launch, Seen, Finish(5, State::Failed), Reload,
             Request(6), Launch, Finish(7, State::Cancelled)]),
+        // P2 and P3. Lose one bell, deliver the next reply live, then lose the game's save.
+        (223, vec![Open, Reload, Seen, Fail(Fault::Ring), Line(1, true), Reload, Restart, Seen,
+            Line(2, true), Crash, Restart, Seen, Seen, Reload]),
     ]
 }
 

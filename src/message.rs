@@ -224,7 +224,6 @@ impl Line {
         self.job = Some(id);
         self
     }
-
 }
 
 pub(crate) struct Reply {

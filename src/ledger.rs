@@ -370,8 +370,7 @@ impl Book {
         self.lines.len()
     }
 
-    /// What the inbox carries for the ledger: every unconfirmed line, without
-    /// its steps, and every job's state.
+    /// Every unconfirmed line and the current state of each job.
     pub(crate) fn mail(&self) -> (Vec<Msg>, Vec<Msg>) {
         let claims: BTreeMap<_, _> = self.claims.iter().map(|(key, &id)| (id, key.as_str())).collect();
         (
@@ -621,12 +620,14 @@ fn validate(path: &Path, book: &Book) -> io::Result<()> {
         || book.claims.iter().any(|(key, id)| !valid_claim(key) || !book.words.contains_key(id))
         || book.leaders.iter().any(|(slot, l)| l.attempt == 0 || l.sent > 16 || book.state(l.lead, slot) != Some(State::Running))
         || book.jobs.iter().any(|(id, slot, state)| *state == State::Running && (!book.words.contains_key(id) || !book.leaders.contains_key(slot)))
-        || book.next.values().any(|n| *n == 0 || *n == u64::MAX)
+        || book.module_rev > crate::wire::UINT
+        || book.next.values().any(|n| *n == 0 || *n > crate::wire::UINT + 1)
         || book.lines.iter().any(|line| !numbered(&line.slot, line.n) || !lines.insert((&line.slot, line.n)))
         || book.actions.iter().any(|(slot, n)| !numbered(slot, *n))
     {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: inconsistent job or line numbers", path.display())));
     }
+    for line in &book.lines { line.try_msg()?; }
     Ok(())
 }
 
@@ -702,6 +703,11 @@ impl Store {
     fn commit(&mut self, next: Book) -> io::Result<()> {
         if next == self.book { return Ok(()) }
         if next.account.is_none() { return Err(io::Error::other("save Link with /reload before recording requests")); }
+        // A committed line must be deliverable even if its live write is lost.
+        for line in next.lines.iter().rev() {
+            if self.book.next.get(&line.slot).is_some_and(|n| line.n < *n) { break }
+            line.try_msg()?;
+        }
         if let Some(path) = &self.ledger { persist(path, &next)?; }
         let previous = std::mem::replace(&mut self.book, next);
         (self.outlet.changed)();
@@ -1196,6 +1202,9 @@ mod tests {
         assert_eq!(store.book, bound());
         fs::create_dir(&root).unwrap();
         assert!(store.request("say", jobs::Sender::Player, "hello", Submission::Claim("17943")).is_err());
+        let oversized = "x".repeat(u16::MAX as usize + 1);
+        assert!(store.request("l2", jobs::Sender::Player, &oversized, Submission::Claim("17943")).is_err());
+        assert_eq!(store.book, bound());
         let (job, Some(line)) = request(&mut store).unwrap() else { panic!() };
         assert_eq!(line.job, Some(job));
         assert_eq!(store.book.mail().1, [crate::wire::job(job, "l2", State::Queued, None, Some("17943"))]);
@@ -1591,7 +1600,7 @@ mod tests {
     }
 
     #[test]
-    fn every_unconfirmed_line_is_in_the_mail_without_its_steps() {
+    fn every_unconfirmed_line_is_identical_on_both_carriers() {
         let mut book = Book::default();
         let sent = book.number(Line::new("l1", "claude", "Done \"it\"\nC:\\x"));
         assert_eq!(book.mail().0, [sent.msg()]);

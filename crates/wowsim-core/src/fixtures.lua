@@ -176,9 +176,9 @@ function StartSession()
             full = "Claude Opus", icon = "Model-Claude-1", rank = 3,
         }
     end
-    assert(WC.Link.Run({kind = "status", settings = {agents = agents, archived = {}}}))
-    assert(WC.Link.Run({kind = "context", tokens = 42000, window = 200000}))
-    assert(WC.Link.Run({kind = "usage", at = GetServerTime(), rows = {{slot = "", engine = "claude", five = 64, week = 82}}}))
+    assert(WC.Link.Dispatch({kind = "status", settings = {agents = agents, archived = {}}}, "Mail.state", "status"))
+    assert(WC.Link.Dispatch({kind = "context", tokens = 42000, window = 200000}, "Mail.state", "context"))
+    assert(WC.Link.Dispatch({kind = "usage", at = GetServerTime(), rows = {{slot = "", engine = "claude", five = 64, week = 82}}}, "Mail.state", "usage"))
     seedErrands()
     WC.Errands.SetTracker(false)
     FIRE("AUCTION_HOUSE_SHOW")
