@@ -13,21 +13,6 @@ if per_ms then
 	end
 end
 
-local library = setmetatable({}, { __mode = "k" })
-for _, t in ipairs({ _G, string, table, math, coroutine, debug }) do
-	for _, v in pairs(t) do
-		if type(v) == "function" then library[v] = true end
-	end
-end
--- pairs' and ipairs' own iterators, which no table holds (pairs' is a closure of its own, not _G.next)
-library[(pairs({}))] = true
-library[(ipairs({}))] = true
--- globals the simulator defines that stand for the game's API
-for _, name in ipairs({ "GetTime", "debugprofilestop", "GetCursorPosition", "IsHardwareEvent", "InCombatLockdown",
-	"GetMouseFocus", "GetPhysicalScreenSize", "PlayerPosition", "date", "FIRE", "TRIGGER" }) do
-	if _G[name] then library[_G[name]] = nil end
-end
-
 local run, phase, profileKB, frames, previous
 local function screen()
 	if per_ms then debug.counter(false) end
@@ -65,14 +50,14 @@ local function phased(name, fn)
 	return function(...)
 		if not run or phase then return fn(...) end
 		phase, profileKB = true, 0
-		if per_ms then debug.counter(library, run.profile and frames < run.observe and sample) end
+		if per_ms then debug.counter(true, run.profile and frames < run.observe and sample) end
 		local before, start = gc("count"), not per_ms and wall()
 		local ok, err = pcall(fn, ...)
 		local bytes = (gc("count") - before - profileKB) * 1024
 		local ms = start and wall() - start or 0
-		local ours, api
-		if per_ms then ours, api = debug.counter() end
-		run.phases[#run.phases + 1] = {name=name, ours=ours or 0, api=api or 0, bytes=bytes, ms=ms}
+		local ours, api, blocks
+		if per_ms then ours, api, blocks = debug.counter() end
+		run.phases[#run.phases + 1] = {name=name, ours=ours or 0, blocks=blocks or 0, api=api or 0, bytes=bytes, ms=ms}
 		if name == "frame" then
 			frames = frames + 1
 			local state = screen()

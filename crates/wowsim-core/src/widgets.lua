@@ -1,4 +1,5 @@
-local M = ...
+local M, secureHandlers = ...
+local attach,dispatch
 local new = NewWidget
 NewWidget = nil
 local scripts, hooks, listeners, order, serial = {}, {}, {}, {[UIParent]=0}, 0
@@ -20,7 +21,7 @@ local function subscribe(f,key)
 end
 local function trigger(f,key,...)
     local fn = scripts[f] and scripts[f][key]
-    if fn then fn(f,...) end
+    dispatch(f,key,fn,...)
     local list = hooks[f] and hooks[f][key]
     if list then for i=1,#list do list[i](f,...) end end
 end
@@ -269,22 +270,26 @@ function M:IsEnabled() return not self._disabled end
 function M:Enable() self:SetEnabled(true) end
 function M:Disable() self:SetEnabled(false) end
 local protectedActions={macro=true,spell=true,item=true,action=true,target=true,focus=true,cancelaura=true}
+local buttons={LeftButton="1",RightButton="2",MiddleButton="3"}
+local function attribute(f,button,name)
+    return f:GetAttribute(name..(buttons[button] or button)) or f:GetAttribute(name)
+end
 function M:Click(button,down)
     if not self:IsEnabled() then return end
-    local action=tostring(self:GetAttribute("type") or self:GetAttribute("type1") or ""):lower()
+    button=button or "LeftButton"
+    trigger(self,"PreClick",button,down)
+    local action=tostring(attribute(self,button,"type") or ""):lower()
     if self:IsProtected() and protectedActions[action] and not IsHardwareEvent() then
         error("ADDON_ACTION_FORBIDDEN: SecureActionButton:"..action)
     end
-    button=button or "LeftButton"
-    trigger(self,"PreClick",button,down)
     local fires=not not down==(self:GetAttribute("useOnKeyDown")==true)
     if fires and action=="macro" then
-        for line in (self:GetAttribute("macrotext") or ""):gmatch("[^\r\n]+") do
+        for line in (attribute(self,button,"macrotext") or ""):gmatch("[^\r\n]+") do
             local code=line:match("^/run%s+(.+)") or line:match("^/script%s+(.+)")
             if code then assert(loadstring(code))() end
         end
     elseif fires and action=="click" then
-        local target=self:GetAttribute("clickbutton")
+        local target=attribute(self,button,"clickbutton")
         if target then target:Click(button,false) end
     end
     trigger(self,"OnClick",button,down)
@@ -314,6 +319,7 @@ local function conditional(expr)
 end
 local function update(f,state,expr)
     local value=conditional(expr)
+    value=tonumber(value) or value
     if state=="visibility" then
         if value=="show" or value=="hide" then setShown(f,value=="show") end
     elseif f:GetAttribute("state-"..state)~=value then
@@ -336,6 +342,7 @@ local function combat()
         for state,expr in pairs(states) do update(f,state,expr) end
     end
 end
+attach,dispatch=secureHandlers(M)
 for _,k in ipairs({"SetShown","SetSize","SetWidth","SetHeight","SetScale","SetPoint","SetAllPoints","ClearAllPoints","SetParent","SetAttribute","SetEnabled"}) do
     local fn=assert(M[k])
     M[k]=function(f,...)
@@ -452,6 +459,7 @@ end
 
 function CreateFrame(kind,name,parent,template)
     local f=create(kind,name,parent,template)
+    if template then attach(f,template) end
     if template=="MinimalSliderWithSteppersTemplate" then slider(f) end
     if template=="Metal2DropdownWithSteppersAndLabelTemplate" then dropdown(f) end
     if template and template:find("GamepadBaseDialogTemplate",1,true) then

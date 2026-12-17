@@ -15,7 +15,10 @@ fn refuses_to_run_under_a_companion_tool() {
         .unwrap();
     assert!(!out.status.success(), "{out:?}");
     let error = String::from_utf8_lossy(&out.stderr);
-    assert!(error.contains("tools/harvest_archive.py was run by our Rust and cannot run wowsim"), "{out:?}");
+    assert!(
+        error.contains("tools/harvest_archive.py was run by our Rust and cannot run wowsim"),
+        "{out:?}"
+    );
 }
 
 fn simulator() -> Simulator {
@@ -456,11 +459,9 @@ fn counter_tracks_coroutines_across_setup_measured_and_unmeasured_resumes() -> m
         local ok, setup_sum = coroutine.resume(pre, 1000, 3)
         assert(ok and setup_sum == 500500)
         -- Disarmed resume must not leak into the next armed window.
-        local lib = { [coroutine.create] = true, [coroutine.resume] = true, [coroutine.yield] = true, [debug.counter] = true }
-
         local function measure(co, n, calls)
             local c0 = debug.instructions()
-            debug.counter(lib)
+            debug.counter(true)
             local ok2, sum = coroutine.resume(co, n, calls)
             local ours, api = debug.counter()
             local dc = debug.instructions() - c0
@@ -480,12 +481,12 @@ fn counter_tracks_coroutines_across_setup_measured_and_unmeasured_resumes() -> m
         local ok3, unmeasured_sum = coroutine.resume(pre, 5000, 7)
         assert(ok3 and unmeasured_sum == 12502500)
         -- Next armed empty window must not carry over disarmed work.
-        debug.counter(lib)
+        debug.counter(true)
         local leak_ours, leak_api = debug.counter()
         assert(leak_ours < 10 and leak_api == 0, "disarmed pre-existing coroutine leaked: " .. leak_ours .. "," .. leak_api)
 
         -- 2. Coroutine created while armed, resumed armed, then resumed disarmed, then armed again.
-        debug.counter(lib)
+        debug.counter(true)
         local born_armed = make_worker()
         local ok4, sum4 = coroutine.resume(born_armed, 2000, 2)
         local armed_ours, armed_api = debug.counter()
@@ -505,7 +506,7 @@ fn counter_tracks_coroutines_across_setup_measured_and_unmeasured_resumes() -> m
 
         -- 3. Profiling callback fires on pre-existing coroutine without counting itself.
         local samples, api_names = 0, 0
-        debug.counter(lib, function(v)
+        debug.counter(true, function(v)
             if type(v) == "number" then samples = samples + v
             else api_names = api_names + 1 end
         end)
@@ -527,4 +528,98 @@ fn counter_tracks_coroutines_across_setup_measured_and_unmeasured_resumes() -> m
         assert(debug.instructions() > paused, "clock did not resume")
     "#;
     sim.lua.load(chunk).set_name("@Review/Body.lua").exec()
+}
+
+#[test]
+fn attribution_follows_loader_and_library_closures() -> mlua::Result<()> {
+    let sim = simulator();
+    let lua = &sim.lua;
+    let host = wowsim_core::vm::host(
+        lua,
+        "@Looks/LikeAddon.lua",
+        "return function(n) local s=0 for i=1,n do s=s+i end end",
+    )?;
+    lua.globals()
+        .set("host_loop", host.call::<mlua::Function>(())?)?;
+    lua.load(
+        r#"
+        local function measure(f,n)
+            debug.counter(true)
+            f(n)
+            return debug.counter()
+        end
+        local body = "return function(n) local s=0 for i=1,n do s=s+i end end"
+        for _,f in ipairs({loadstring(body)(),loadstring(body,"@widgets.lua")()}) do
+            assert(measure(f,200) - measure(f,0) == 400)
+        end
+        assert(measure(host_loop,200) == measure(host_loop,0))
+        local values = {}
+        for i=1,200000 do values[i]=200001-i end
+        local sort=table.sort
+        local _,api,empty=measure(sort,{})
+        local _,sorted_api,sorted=measure(sort,values)
+        assert(values[1]==1 and sorted>empty and api==0 and sorted_api==0)
+        local _,calls=measure(function() pcall(GetTime) end)
+        assert(calls==1)
+    "#,
+    )
+    .set_name("@session")
+    .exec()
+}
+
+#[test]
+fn secure_handlers_and_numbered_macros_are_addon_work() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+        local b=CreateFrame("Button","TestSecure",UIParent,
+            "SecureHandlerClickTemplate,SecureHandlerShowHideTemplate,SecureHandlerStateTemplate")
+        SecureHandlerExecute(b,"seen=0")
+        b:SetAttribute("_onstate-fight", [[self:SetAttribute("mode",newstate)]])
+        RegisterStateDriver(b,"fight","[combat] combat; free")
+        b:SetAttribute("_onhide", [[seen=seen+1]])
+        b:SetAttribute("_onshow", [[self:SetAttribute("shown",seen)]])
+        b:Hide()
+        b:Show()
+        assert(b:GetAttribute("shown")==1)
+        SecureHandlerWrapScript(b,"PreClick",b,[[owner:SetAttribute("pressed",button)]])
+        b:SetAttribute("_onclick", [[
+            assert(not _G and not debug and not loadstring and not self.Click)
+            assert(self:GetAttribute("pressed")==button)
+            local s=0 for i=1,self:GetAttribute("n") do s=s+i end
+            self:SetAttribute("sum",s)
+        ]])
+        local macro=CreateFrame("Button","TestMacro",UIParent,"SecureActionButtonTemplate")
+        macro:SetAttribute("type1","macro")
+        macro:SetAttribute("macrotext1","/run local s=0 for i=1,n do s=s+i end total=s")
+    "#,
+        )
+        .exec()?;
+    sim.combat(true)?;
+    sim.lua
+        .load("assert(TestSecure:GetAttribute('mode')=='combat')")
+        .exec()?;
+    sim.combat(false)?;
+    for name in ["TestSecure", "TestMacro"] {
+        let press = |n: i32| -> mlua::Result<i64> {
+            sim.lua
+                .load("n=... TestSecure:SetAttribute('n',n) debug.counter(true)")
+                .call::<()>(n)?;
+            sim.pad(name, false)?;
+            sim.lua.load("return debug.counter()").eval()
+        };
+        let cold = press(0)?;
+        let warm = press(0)?;
+        // Only secure handlers build and cache the snippet closures on first use.
+        if name == "TestSecure" {
+            assert!(cold > warm);
+        } else {
+            assert_eq!(cold, warm);
+        }
+        assert_eq!(press(200)? - warm, 400);
+    }
+    sim.lua
+        .load("assert(total==20100 and TestSecure:GetAttribute('sum')==total)")
+        .exec()
 }

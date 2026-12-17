@@ -359,10 +359,20 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
 Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
 probe measure the working addon and the addon at the merge base with the shared branch
 (its first parent when on that branch). Only the base results are cached, by content.
-Any increase fails. Compare addon instructions and Lua heap growth separately for the press
-(including release), every observation frame summed together, and all 60 subsequent idle
-frames summed together. Also compare press API calls, the busiest single frame across both
-intervals, and the last visible change. A change at or beyond the observation limit fails.
+Any increase fails. Compare addon VM instructions, Lua standard library C basic blocks,
+API calls and Lua heap growth separately for the press (including release), the sum of
+observation frames and the sum of all 60 subsequent idle frames. Also compare the single
+frame peaks for instructions, C blocks and API calls across both intervals, and the last
+visible change. A change at or beyond the observation limit fails.
+
+The simulator loader marks its own code. Generated Lua, including secure snippets,
+`loadstring` and macro `/run` bodies, counts as addon work. Clang instruments executed
+basic blocks in Lua's C libraries. This measures library control flow and excludes the
+internals of platform routines. Compare both sides with the same binary.
+With GC stopped, count every byte of net Lua heap growth inside each dispatch, including
+the simulator. If deleting the last constant elsewhere means the press now interns a
+string, charge the press. The player pays for that allocation even if startup got cheaper.
+
 Both sides use the recorded 120-frame observation and 60-frame reference from `6ad33332`,
 with observation extended to 240 frames for Spells and full-bag Sell (`33516b54` window)
 and 720 for broad Home search (`5b25ca6d`). An earlier paint never shortens a measurement.

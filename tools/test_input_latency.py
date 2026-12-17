@@ -22,7 +22,7 @@ def cache_key(tree):
     # The executable includes the simulator's Lua, rich fixtures and VM.
     binary = native.executable()
     pack = native.PACK.parent
-    files = [binary, Path(native.__file__), Path(__file__), Path(il.__file__), il.PROBE,
+    files = [binary, Path(native.__file__), Path(__file__), Path(il.__file__),
              native.PACK, pack / "maps.tsv", *sorted((pack / "fonts").glob("*")),
              *sorted((pack / "atlases").glob("*.png")), *sorted((pack / "textures").glob("*.png"))]
     symbols = Path(r"C:\Windows\Fonts\seguisym.ttf")
@@ -92,11 +92,11 @@ def test_full_bag_sell_and_broad_home_search():
 
 
 def test_fixed_intervals():
-    def trace(work, *, settle=2, press_bytes=0, frame_bytes=0, idle_bytes=0, last_idle=0):
-        phases = [dict(name="press", ours=0, api=1, bytes=press_bytes, ms=0)]
-        phases.extend(dict(name="frame", ours=n, bytes=0) for n in work)
+    def trace(work, *, settle=2, press_bytes=0, frame_bytes=0, idle_bytes=0, last_idle=0, api=0, blocks=0):
+        phases = [dict(name="press", ours=0, api=1, blocks=0, bytes=press_bytes, ms=0)]
+        phases.extend(dict(name="frame", ours=n, blocks=blocks, api=api, bytes=0) for n in work)
         phases[-1]["bytes"] = frame_bytes
-        phases.extend(dict(name="frame", ours=0, bytes=idle_bytes) for _ in range(il.REFERENCE))
+        phases.extend(dict(name="frame", ours=0, blocks=blocks, api=api, bytes=idle_bytes) for _ in range(il.REFERENCE))
         phases[-1]["ours"] = last_idle
         return il.summarise(dict(phases=phases, settle=settle, observe=len(work)))
 
@@ -110,8 +110,14 @@ def test_fixed_intervals():
     assert compare(post, spread) == ["slower: case cold after 250 -> 300"]
     assert not compare(spread, post)
 
-    # Moving a single byte between intervals must charge its destination.
     work = [1, 1, 1]
+    for field, suffix in (("api", "api"), ("blocks", "c")):
+        assert compare(trace(work, **{field: 1}), trace(work)) == [
+            f"slower: case cold after_{suffix} 0 -> {len(work)}",
+            f"slower: case cold peak_{suffix} 0 -> 1",
+            f"slower: case cold steady_{suffix} 0 -> {il.REFERENCE}",
+        ]
+    # Moving a single byte between intervals must charge its destination.
     press = trace(work, press_bytes=1)
     last = trace(work, frame_bytes=1)
     idle = trace(work, idle_bytes=1)
@@ -188,7 +194,7 @@ end)
 
 def planted(*, mouse=False, paint=3, iterations=3000, **plan):
     sid = "mouse.row.counter-front" if mouse else "tab.r1.compendium-counter"
-    mode, screen, setup, ops = il.SCENARIOS[sid]
+    mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
     sim = il.Sim()
     try:
         sim.open(mode, screen, setup)

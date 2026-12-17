@@ -15,12 +15,9 @@ after navigation, explicit WAIT boundaries and setup, then press a WCWin* bindin
 click or wheel at a frame's centre. Repeat in that session for warm. The VM counts every instruction,
 including in coroutines. Frame budgets use a fixed instruction clock. Wall time is diagnostic only.
 
-    press, api, press_alloc   addon instructions, API calls and bytes in non-frame dispatches
-                              including release
-    settle                    last frame with a changed ScreenState, zero if unchanged
-    after, alloc              addon instructions and bytes across all observation frames
-    steady, steady_alloc      addon instructions and bytes across all reference frames
-    peak                      most addon instructions in one frame across both intervals
+Compare addon VM instructions, Lua library C basic blocks and API calls for the press
+(including release), observation frames and reference frames, and the peak of each
+counter over both frame intervals. Settle is the last frame with a changed ScreenState.
 
 Bytes measure Lua heap growth with collection stopped, including simulator Lua.
 """
@@ -41,7 +38,6 @@ if str(TOOLS) not in sys.path:
 from work_budget import INSTR_PER_MS  # noqa: E402
 from wowsim.native import ROOT, Session  # noqa: E402
 
-PROBE = TOOLS / "input_latency.lua"
 # Frozen scenario windows at WoWSim's 60 Hz. 6ad33332 recorded 120 observation
 # and 60 reference frames. The extended window from 33516b54 covers the cold
 # spell catalogue and full-bag Sell (185 and 191 frames on e77fa8a7).
@@ -50,7 +46,9 @@ OBSERVE = 120
 EXTENDED_OBSERVE = 240
 BROAD_OBSERVE = 720
 REFERENCE = 60
-METRICS = ("press", "api", "press_alloc", "settle", "after", "alloc", "peak", "steady", "steady_alloc")
+METRICS = ("press", "press_c", "api", "press_alloc", "settle",
+           "after", "after_c", "after_api", "alloc", "peak", "peak_c", "peak_api",
+           "steady", "steady_c", "steady_api", "steady_alloc")
 
 
 def pad(button, hold=0.0):
@@ -127,6 +125,8 @@ CLOTH = TRADE_GOODS + [WAIT, pad("CROSS")]
 SEARCH = [pad("CROSS"), key("BACKSPACE")]
 
 # Arguments to Sim.replay. Verify the destination after each measured Counter door press.
+THROTTLED = "C_AuctionHouse.IsThrottledMessageSystemReady = function() return false end"
+QUEUED = 'assert(WC.Market.ScanState().state == "queued")'
 SCENARIOS = {
     "tab.r1.chat-compendium": ("controller", "chat", [], [pad("R1")]),
     "tab.r1.compendium-counter": ("controller", "compendium:home", [], [pad("R1")]),
@@ -155,7 +155,11 @@ SCENARIOS = {
     "scroll.wheel.compendium-zone": ("mouse", "compendium:zone", [], [wheel(ROW % 3, -1)]),
     "panel.r2": ("controller", "panel", [], [pad("R2")]),
     "mouse.row.compendium-zone": ("mouse", "compendium:zone", [], [click(ROW % 2)]),
-    "mouse.row.counter-front": ("mouse", "counter:front", [], [click(ROW % 1)]),
+    # Row one sends a secure Scan. A throttled house queues it without starting
+    # the live 15-minute countdown. The second click sees the pending request.
+    "mouse.row.counter-front": ("mouse", "counter:front", [THROTTLED], [click(ROW % 1)], "", OBSERVE, QUEUED),
+    "house.scan": ("mouse", "counter:front", [THROTTLED, "FIRE('AUCTION_HOUSE_CLOSED') FIRE('AUCTION_HOUSE_SHOW')"],
+                   [click(ROW % 1)], "", OBSERVE, QUEUED),
     "mouse.row.errands-front": ("mouse", "errands:front", [], [click(ROW % 1)]),
     "house.counter": ("controller", "compendium:home", [], [pad("R1")], FULL_BAG),
     "house.sell": ("controller", "counter:front", [pad("DOWN")], [pad("CROSS")], FULL_BAG,
@@ -213,8 +217,7 @@ class Sim:
 
     def __init__(self, saves=(), counting=True, addons=ROOT / "addon"):
         self.s = Session(addons)
-        self.s.script(PROBE.read_text(encoding="utf-8"), name="@input_latency.lua",
-                      args=INSTR_PER_MS if counting else False)
+        self.s.call("probe", per_ms=INSTR_PER_MS if counting else False)
         self.rich = not saves
         self.s.call("boot", rich=self.rich, saves=[str(p) for p in saves])
         self.s.script(HELPERS, name="@input_latency_helpers")
@@ -295,13 +298,20 @@ def summarise(out):
     observe, reference = frames[:limit], frames[limit:]
     return {
         "press": sum(p["ours"] for p in press),
+        "press_c": sum(p["blocks"] for p in press),
         "api": sum(p["api"] for p in press),
         "press_alloc": sum(p["bytes"] for p in press),
         "after": sum(p["ours"] for p in observe),
+        "after_c": sum(p["blocks"] for p in observe),
+        "after_api": sum(p["api"] for p in observe),
         "alloc": sum(p["bytes"] for p in observe),
         "peak": max(p["ours"] for p in frames),
+        "peak_c": max(p["blocks"] for p in frames),
+        "peak_api": max(p["api"] for p in frames),
         "settle": out["settle"],
         "steady": sum(p["ours"] for p in reference),
+        "steady_c": sum(p["blocks"] for p in reference),
+        "steady_api": sum(p["api"] for p in reference),
         "steady_alloc": sum(p["bytes"] for p in reference),
         "observe": limit,
         "unsettled": out["settle"] >= limit,
