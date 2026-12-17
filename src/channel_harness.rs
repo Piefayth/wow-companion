@@ -946,6 +946,11 @@ fn a_hold_s_step_travels_with_it_and_runs_once_it_is_kept() {
     let mut writer = std::mem::take(&mut w.writer);
     let (pending, error) = deliver_batch(&mut writer, &mut w, vec![hold(&ran)], |_| true);
     assert!(error.is_some() && ran.load(Ordering::SeqCst) == 0, "nothing runs before the hold is kept");
+    // the failed batch back into the queue, as the sender's `finish` puts it
+    let channel = super::Channel::new();
+    channel.queue().delivering = true;
+    channel.finish(pending, error, || true);
+    let pending = std::mem::take(&mut channel.queue().waiting);
     w.faults.clear();
     let (pending, error) = deliver_batch(&mut writer, &mut w, pending, |_| true);
     assert!(error.is_none() && pending.is_empty());
