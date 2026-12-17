@@ -104,22 +104,13 @@ function K.Encode(name,key,value,seq,line,pause)
 end
 -- A caller that knows these exact bytes are intact at this address skips the hash.
 -- The body is hashed in its parts, the same sum as Encode's, without copying it whole.
--- Kept free of an outer pcall so the yielding checkpoint writer can pause inside Digest.
-local function tryDecode(name,key,blob,pause,intact)
-	if type(blob)~="string" then return nil,"damaged "..name.." block" end
-	local digest,seq,line,data = blob:match("^(%d+):(%d+):(%d+):(.+)$")
-	if not digest then return nil,"damaged "..name.." block" end
-	if not intact and tonumber(digest)~=Src.Digest(data,Src.Digest(seq..":"..line..":",Src.Digest(name..":"..key..":")),pause) then
-		return nil,"damaged "..name.." block"
-	end
-	local ok,value,bytes = pcall(R.Unpack,data)
-	if not ok or value==nil then return nil,"missing "..name.." block" end
-	return value,bytes,tonumber(seq),tonumber(line)
-end
 function K.Decode(name,key,blob,pause,intact)
-	local value,bytes,seq,line = tryDecode(name,key,blob,pause,intact)
-	assert(value~=nil,bytes)
-	return value,bytes,seq,line
+	local digest,seq,line,data = blob:match("^(%d+):(%d+):(%d+):(.+)$")
+	assert(intact or tonumber(digest)==Src.Digest(data,Src.Digest(seq..":"..line..":",Src.Digest(name..":"..key..":")),pause),
+		"damaged "..name.." block")
+	local value,bytes = R.Unpack(data)
+	assert(value~=nil,"missing "..name.." block")
+	return value,bytes,tonumber(seq),tonumber(line)
 end
 
 local function copy(v)
@@ -192,10 +183,22 @@ local function retainShard(d,b,bucket,bytes,per)
 	trim(c)
 end
 -- A damaged or misplaced block rejects the whole transaction.
+-- When pause is supplied (the yielding checkpoint writer), decode inside a coroutine
+-- so Digest can yield across frames without crossing a Lua 5.1 pcall C-call boundary.
 local function decodeBlock(d,key,pause,limit)
 	local tx,blob,known = d.tx,d.blocks[key],verified(d)
-	local value,bytes,seq,line = tryDecode(d.name,key,blob,pause,known[key]==blob)
-	if value==nil or d.shards and type(value)~="table" or not seq or seq>(limit or tx.cut) or not line or line<1 then
+	local ok,value,bytes,seq,line
+	if pause then
+		local co = coroutine.create(K.Decode)
+		ok,value,bytes,seq,line = coroutine.resume(co,d.name,key,blob,pause,known[key]==blob)
+		while ok and coroutine.status(co)~="dead" do
+			coroutine.yield()
+			ok,value,bytes,seq,line = coroutine.resume(co)
+		end
+	else
+		ok,value,bytes,seq,line = pcall(K.Decode,d.name,key,blob,nil,known[key]==blob)
+	end
+	if not ok or d.shards and type(value)~="table" or not seq or seq>(limit or tx.cut) or not line or line<1 then
 		tx.rejected = true
 		tx.reject(d.name)
 		return
