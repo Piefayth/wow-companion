@@ -24,10 +24,12 @@ import os
 import re
 import time
 import zlib
+from functools import cache
 from pathlib import Path
 
 import game  # noqa: E402 (Blizzard's UI source, found from a worktree too; and the tools' packages)
 from lupa import lua51
+import work_budget
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -332,7 +334,7 @@ end })
 def runtime(**kw):
     kw.setdefault("unpack_returned_tuples", True)
     kw.setdefault("encoding", "lua_bytes")
-    lua = lua51.LuaRuntime(**kw)
+    lua = work_budget.runtime(lua51, **kw)
     lua.execute(CLIENT)
     lua.execute(KEPT)
     g = lua.globals()
@@ -345,6 +347,7 @@ def runtime(**kw):
     return lua
 
 
+SAVED = "function WC.Saved(_, name) _G[name] = _G[name] or {} end"
 ADDONS = Path(ROOT, "crates/wowsim-core/src/addons.lua").read_text(encoding="utf8")
 
 
@@ -352,10 +355,17 @@ def addon_loader(lua, specs, files, event):
     """Install the native simulator's addon API and return its batch planner."""
     return lua.execute(ADDONS, lua.table_from(specs, recursive=True), files, event, name="@addons.lua")
 
-
 ENCODING = Path(ROOT, "crates/wowsim-core/src/cbor.lua").read_text(encoding="utf8") + r"""
 ENCODING_MS = 0
-local function timed(fn) return function(...) local t = CPU_MS() local a = fn(...) ENCODING_MS = ENCODING_MS + CPU_MS() - t return a end end
+local function timed(fn)
+	return function(...)
+		if not TRACK_ENCODING_MS then return fn(...) end
+		local t = CPU_MS()
+		local a = fn(...)
+		ENCODING_MS = ENCODING_MS + CPU_MS() - t
+		return a
+	end
+end
 C_EncodingUtil = {
 	SerializeCBOR = timed(serialize),
 	DeserializeCBOR = timed(decode),
@@ -451,16 +461,25 @@ def ui(**kw):
     return lua
 
 
-ENGINE = Path(ROOT, "addon/WowCompanion/Engine.lua").read_text(encoding="utf-8")
+@cache
+def _engine_source():
+    return Path(ROOT, "addon/WowCompanion/Engine.lua").read_text(encoding="utf-8")
+
+
+def __getattr__(name):
+    if name == "ENGINE":
+        return _engine_source()
+    raise AttributeError(name)
 
 
 def engine(lua, *methods):
     """Boot Core, or install only the named Core functions in a domain's own WC."""
+    src = _engine_source()
     if not methods:
-        lua.execute(ENGINE, name="@Engine.lua")
+        lua.execute(src, name="@Engine.lua")
         return
     for name in methods:
-        part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, ENGINE)
+        part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, src)
         if not part:
             raise ValueError(f"WC.{name} missing in Engine.lua")
         lua.execute(part[0], name="@Engine.lua")
@@ -470,7 +489,7 @@ def gate(lua):
     """Core's gate (Engine.lua's block between its markers: WC.AgentCode, WC.AsAgent, WC.Press,
     WC.Pressing) into a test's runtime, with the game's debugstack stood in for; WC is made when the
     test has none yet."""
-    block = re.search(r"(?s)-- gate >>>.*?\n(.*?)-- <<< gate", ENGINE)
+    block = re.search(r"(?s)-- gate >>>.*?\n(.*?)-- <<< gate", _engine_source())
     if not block:
         raise SystemExit("Engine.lua's gate block (between its markers) was not found")
     lua.execute(DEBUGSTACK)
@@ -485,7 +504,8 @@ def focus_lua():
     Window.lua places it: a page's focus is asked of the page, never of a frame a stand-in calls
     focused whatever it is given (every harness did, and cross on a secure row did nothing in game
     while the tests passed, 2026-12-09). Lua text, run after the test's CreateFrame and UIParent."""
-    parts = [re.search(r"(?ms)^(\s*)%s.*?^\1end$" % head, ENGINE) for head in
+    src = _engine_source()
+    parts = [re.search(r"(?ms)^(\s*)%s.*?^\1end$" % head, src) for head in
              (r"local function manager\(\)", r"function WC\.IsFocused\(")]
     if not all(parts):
         raise SystemExit("Engine.lua's manager() or WC.IsFocused was not found")
@@ -597,23 +617,24 @@ def _source_commit():
 
 
 def _kept(name, make):
-    """make()'s names, kept in target/luagame under what they were read from: Blizzard's UI source's
+    """make()'s names in sorted order (a dict of them: asked by membership, walked in one order in
+    every process), kept in target/luagame under what they were read from: Blizzard's UI source's
     commit, the signatures and this file (reading Blizzard's source cost each test's process a second,
     thirty processes a run). A source that is no clone is read every time."""
     import hashlib
     commit = _source_commit()
     if not commit:
-        return make()
+        return dict.fromkeys(sorted(make()))
     sig = hashlib.sha1(Path(__file__).read_bytes() + commit.encode())
     sig.update(Path(ROOT, "docs", "api-1.60.1-signatures.txt").read_bytes())
     path = os.path.join(ROOT, "target", "luagame", "%s-%s.txt" % (name, sig.hexdigest()))
     import guard
     with guard.produce(path) as stage:
         if stage is None:
-            return set(Path(path).read_text(encoding="utf-8").split())
-        names = make()
-        stage.write("\n".join(sorted(names)).encode())
-        return names
+            return dict.fromkeys(Path(path).read_text(encoding="utf-8").split())
+        names = sorted(make())
+        stage.write("\n".join(names).encode())
+        return dict.fromkeys(names)
 
 
 def widget():

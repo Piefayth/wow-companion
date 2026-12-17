@@ -1228,7 +1228,8 @@ do
 				return false
 			end }
 		table.insert(C.BookStore.loading.R, 1, busy)
-		p7.tiers, p7.sure, p7.weak = nil, nil, nil
+		-- unmade in its answer and in the geometry the map draws (held strongly while the page asks for it)
+		for _, p in ipairs({ p7, C.BookStore.places["7:" .. MAP] or p7 }) do p.tiers, p.sure, p.weak = nil, nil, nil end
 		UI.push(C.BookPlaces.thing("npc:7"))
 		frames(1)
 		for s = 1, math.max(1, #WowCompanionCompendium.BookList.stops()) do
@@ -3513,6 +3514,52 @@ def hidden_loading():
     """)
 
 
+def idle_page():
+    """The open page's work is never held behind the loading behind it: while Home loads beside the
+    claims, the index and the current zone's prewarm, no step of a lower tier (ready[1..3]) starts
+    while a step of the page's own (ready[0]) waits, unless a reader advances it on its own deadline
+    (WC.Step). Once Home has settled, visibility alone must not keep the work runner awake."""
+    lua = startup_page()
+    lua.execute("""
+        local K = WC.Kept("Background")
+        local watched, direct, ownSteps, laterSteps, bothQueued = setmetatable({}, {__mode = "k"}), 0, 0, 0, 0
+        local function watch(n)
+            if watched[n] then return end
+            watched[n] = true
+            local step = n.step
+            n.step = function(...)
+                if n.tier == 0 then ownSteps = ownSteps + 1
+                elseif direct == 0 then
+                    laterSteps = laterSteps + 1
+                    assert(K.ready[0].head == nil, ("%s (tier %s) ran while the page's %s waited"):format(
+                        tostring(n.key), tostring(n.tier), tostring(K.ready[0].head and K.ready[0].head.key)))
+                end
+                return step(...)
+            end
+        end
+        local schedule, stepNow = WC.Schedule, WC.Step
+        WC.Schedule = function(n, tier) watch(n) return schedule(n, tier) end
+        WC.Step = function(n, stop) direct = direct + 1; local done = stepNow(n, stop); direct = direct - 1; return done end
+        for t = 0, 3 do local n = K.ready[t].head; while n do watch(n); n = n.next end end
+        BOOKPAGE:Show()
+        local c = HarvestChecklist
+        for i = 1, 6000 do
+            if K.ready[0].head and (K.ready[1].head or K.ready[2].head or K.ready[3].head) then bothQueued = bothQueued + 1 end
+            startupFrame(1/60)
+            if c.BookStore.known() and c.BookIndex.isBuilt() and not c.BookStore.finding()
+                and not K.runner:IsShown() then
+                assert(ownSteps > 0 and laterSteps > 0 and bothQueued > 0, ("page steps %d, later steps %d, updates with both %d"):format(ownSteps, laterSteps, bothQueued))
+                WC.Schedule, WC.Step = schedule, stepNow
+                local frames = WC.WorkStats.frames
+                startupFrame(1/60)
+                assert(WC.WorkStats.frames == frames and not K.runner:IsShown())
+                return
+            end
+        end
+        error("settled Home still schedules background work")
+    """)
+
+
 def cold_search():
     """Typing before the catalog loads is answered as the index grows (a partial answer says so: the
     count's "so far"), and the whole index's answer holds the recorded item without typing again."""
@@ -3614,6 +3661,7 @@ def main():
     problems, kinds, texts = secret_first(), set(), 0
     if not hidden_loading():
         problems.append("hidden tab: claims or current zone prewarm did not finish, or search names ran early")
+    idle_page()
     if not cold_search():
         problems.append("cold search: typing before the index loaded did not return the recorded item")
     # the AddOns list shows the .toc's title and notes

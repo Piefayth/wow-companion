@@ -269,6 +269,16 @@ def archive_evidence():
         WowCompanionItems.evidence="\n1\tOther\tobserved:eglink-use=Used by a player\n"
         local tally={type="fish",item=424241,map=7,object=444,drops=1,of=97,denominator="windows"}
         WC.LootData.ItemSamples=function(id) return id==424241 and {tally} or {} end
+        -- Nothing in game binds the archive's bytes: each block read is hashed, once.
+        local decode,hashed=C.Checkpoint.Decode,{}
+        C.Checkpoint.Decode=function(name,key,blob,pause,intact)
+            if not intact then
+                local address=name..":"..key
+                assert(not hashed[address],"hashed twice: "..address)
+                hashed[address]=true
+            end
+            return decode(name,key,blob,pause,intact)
+        end
         C.Read()
         finish()
         assert(C.LoadLog.read.restoredFrom=="archive" and C.ReadRestored()==1)
@@ -300,6 +310,8 @@ def archive_evidence():
             if i==5 then assert(r.quest==448 and r.choice) end
         end
         check(424248,"made",100001)
+        assert(hashed["book.items:424241"], "an archive block was trusted unhashed")
+        C.Checkpoint.Decode=decode
         C.journal.fold({kind="vendor",npc=447,rows={}},100010)
         assert(not check(424244,"vendor",100004).offer)
         for i,r in ipairs({
@@ -1338,11 +1350,12 @@ def warmed_map_gc_invariance_and_admits_window():
             "GC'd 99131 with spot-reaching area must also mark stale and not bump ans.rev")
         assert(not S.stale["99132:" .. AWAY] and ans132.rev > rev132Before,
             "GC'd 99132 with direct spot only must be admitted and advance ans.rev")
-        local _, stale130 = S.placeOf(S.entry("npc", 99130), AWAY)
-        local _, stale131 = S.placeOf(S.entry("npc", 99131), AWAY)
-        local p132, stale132 = S.placeOf(S.entry("npc", 99132), AWAY)
-        assert(stale130 and stale131, "both 99130 and 99131 must trigger background re-solve")
-        assert(p132 and not stale132, "admitted 99132 must stay fresh without re-solving")
+        local p130, pend130, stale130 = S.placeOf(S.entry("npc", 99130), AWAY)
+        local p131, pend131, stale131 = S.placeOf(S.entry("npc", 99131), AWAY)
+        local p132, pend132, stale132 = S.placeOf(S.entry("npc", 99132), AWAY)
+        assert(p130 and p131 and not (pend130 or pend131) and stale130 and stale131,
+            "both 99130 and 99131 keep their place, stale, while a background re-solve runs")
+        assert(p132 and not (pend132 or stale132), "admitted 99132 must stay fresh without re-solving")
 
         -- Reference-only entries never form claim/habitat answers in S.answers.
         local refNpc = B.blank(99135)

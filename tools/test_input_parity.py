@@ -244,9 +244,8 @@ CHAT.pad = {
         lua.execute(source.read())
     lua.execute(r"""
 WC.WindowKeys.MountLegend(CHAT)
-local wk = WC.Kept("Window/Keys").keys
 local function tick()
-    assert(not wk:GetScript("OnUpdate"))
+    assert(not WC.Kept("Background").repeatInput)
     WC.Kept("Window/Keys").legendTimer:fire()
 end
 tick()

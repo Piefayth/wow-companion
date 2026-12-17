@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
+import work_budget  # noqa: E402
 from wowsim.client import STYLE_FILES  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -52,6 +53,7 @@ def test_rename_and_bind_combat():
         }
         TEST_WIN = win
     """)
+    lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(LINK, "Conversations.lua"), encoding="utf-8").read())
     lua.execute("WC.Conversations.Rename = function() RENAMED = RENAMED + 1 end")
     lua.execute(open(os.path.join(WINDOW_ADDON, "WindowStore.lua"), encoding="utf-8").read())
@@ -66,6 +68,26 @@ def test_rename_and_bind_combat():
         assert(WowCompanionRenameBox:IsShown() and WowCompanionRenameBox:HasFocus())
         assert(WowCompanionRenameBox.events.PLAYER_REGEN_DISABLED)
         WowCompanionRenameBox:SetText("NewName")
+        local runner = WC.Kept("Background").runner
+        local typed = WowCompanionRenameBox.hooks.OnTextChanged[1]
+        -- Idle typing must not wake an idle scheduler.
+        typed(WowCompanionRenameBox, false)
+        assert(not runner:IsShown())
+        typed(WowCompanionRenameBox, true)
+        assert(not runner:IsShown())
+        -- While background work is queued, only userInput=true yields the next turn.
+        debugprofilestop = function() return 0 end
+        local ran = 0
+        WC.Background(function() ran = ran + 1 return ran >= 2 end)
+        assert(runner:IsShown())
+        typed(WowCompanionRenameBox, false)
+        runner.scripts.OnUpdate(runner, 0.02)
+        assert(ran == 1)
+        typed(WowCompanionRenameBox, true)
+        runner.scripts.OnUpdate(runner, 0.02)
+        assert(ran == 1 and runner:IsShown())
+        runner.scripts.OnUpdate(runner, 0.02)
+        assert(ran == 2 and not runner:IsShown())
         WowCompanionRenameBox.scripts.OnEvent(WowCompanionRenameBox, "PLAYER_REGEN_DISABLED")
         assert(not WowCompanionRenameBox:IsShown() and not WowCompanionRenameBox:HasFocus() and RENAMED == 0)
         InCombatLockdown = function() return true end
@@ -151,11 +173,11 @@ def test_standin_and_window_combat_lock():
 
 def test_style_typing_convmenu_and_bags_mode():
     lua = luagame.ui()
+    work_budget.install_clock(lua)
     lua.execute(r"""
         local combat, mouse, padEnabled = false, false, false
         InCombatLockdown = function() return combat end
         GetTime = function() return 100 end
-        debugprofilestop = CPU_MS
         GetCursorPosition = function() return 0, 0 end
         GetPhysicalScreenSize = function() return 1920, 1080 end
         InputUtil = { IsGamepadUIEnabled = function() return padEnabled end }

@@ -69,6 +69,28 @@ const AREAS: &[(&str, &str, &str)] = &[
 
 pub const PRIVATE: [(&str, &str); 1] = [("test_arrow_incidents.py", "ArrowIncidents.lua")];
 
+/// Every Python suite that drives `wow-companion.exe` (one owner for both `verify` preparation
+/// and `impact` static Rust-crate fallback).
+pub const COMPANION_BINARY: &[&str] = &[
+    "test_guard.py",
+    "test_fullstack_sim.py",
+    "test_items.py",
+    "test_presence_batch.py",
+    "test_harvest.py",
+    "test_map_overlays.py",
+    "test_profession_spells.py",
+    "test_offline_ui.py",
+    "test_input_latency.py",
+    "test_ui_design.py",
+    "test_window_standalone.py",
+    "test_wowsim.py",
+    "test_wowsim_e2e.py",
+    "test_wowsim_stability.py",
+    "test_wowsim_storyboard.py",
+    "test_wowsim_fidelity.py",
+    "test_wowsim_thirdparty.py",
+];
+
 const SEEDS: &[(&str, &[&str])] = &[
     (
         "test_book.py test_chart.py test_checklist.py test_market_price.py test_nav.py test_purchase.py test_reads.py",
@@ -118,7 +140,7 @@ pub fn registry(files: &[String]) -> Result<Graph> {
             ensure!(group.insert(id.clone()), "duplicate suite {id} in {name}");
         }
     }
-    for name in include_str!("../../../../tools/companion_boot.txt").split_whitespace() {
+    for name in include_str!("../../../tools/companion_boot.txt").split_whitespace() {
         let id = format!("{name}.py");
         ensure!(
             owned.insert(id.clone()) && areas.get_mut("agent").unwrap().insert(id.clone()),
@@ -149,153 +171,68 @@ pub fn registry(files: &[String]) -> Result<Graph> {
     Ok(areas)
 }
 
-pub fn changed(paths: &Set, areas: &Graph) -> Set {
-    let mut selected = Set::new();
-    for path in paths {
-        let path = path.replace('\\', "/");
-        let (root, tail) = path.split_once('/').unwrap_or((&path, ""));
-        let (dir, file) = tail.split_once('/').unwrap_or((tail, ""));
-        let names = match root {
-            "crates" => match dir {
-                "wc-nav" => "nav compendium",
-                _ => "all",
-            },
-            "tools" => match dir {
-                "wowsim" => match file {
-                    "compendium.py" => "compendium",
-                    "market.py" => "market mcp motion",
-                    "window.py" => "agent mcp motion",
-                    _ => "agent mcp market motion compendium",
-                },
-                _ if tail.ends_with(".py")
-                    && Path::new(tail)
-                        .file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .starts_with("test_") =>
-                {
-                    let members = areas
-                        .iter()
-                        .filter(|(a, ids)| *a != "common" && ids.contains(tail))
-                        .map(|(a, _)| a.clone())
-                        .collect::<Set>();
-                    if members.is_empty() {
-                        return Set::from(["all".into()]);
-                    }
-                    selected.extend(members);
-                    continue;
-                }
-                "data" => "compendium market mcp nav",
-                "art" => "motion",
-                _ => match tail {
-                    "harvest.py" | "combatlog.py" => "compendium market mcp nav",
-                    _ if file.is_empty() && tail.starts_with("places_") && tail.ends_with(".py") => {
-                        "compendium market mcp nav"
-                    }
-                    "spells_pack.py" | "pack_publish.py" => "compendium",
-                    "panel_contract.txt" | "preview.py" | "agent_usage.py" | "shot.ps1" => "agent mcp",
-                    "harness_arrow.py"
-                    | "arrow_follow.py"
-                    | "plan_replay.py"
-                    | "audit_npc_guides.py"
-                    | "audit_service_approach.py" => "nav",
-                    "item_availability.py" => "market mcp compendium",
-                    "market.py"
-                    | "auctions.py"
-                    | "auction_catalogue.py"
-                    | "scan_math.py"
-                    | "scans.py"
-                    | "farm.py"
-                    | "crafts.py"
-                    | "recipes.py"
-                    | "plan.py"
-                    | "journal.py"
-                    | "saves.py" => "market mcp",
-                    "window_cross.py" => "motion",
-                    _ => "all",
-                },
-            },
-            "addon" => match dir {
-                d if d.starts_with("Harvest") || d.starts_with("WowCompanion_Walk") => "compendium nav",
-                "Compendium_Professions" => "compendium market mcp motion",
-                d if d.starts_with("Compendium_") => "compendium nav market mcp",
-                d if d.starts_with("SimpleController") => "motion",
-                "WowCompanion"
-                    if matches!(
-                        file,
-                        "Motion.lua"
-                            | "Nav.lua"
-                            | "Row.lua"
-                            | "PageChrome.lua"
-                            | "ScrollBar.lua"
-                            | "Style.lua"
-                            | "StyleControls.lua"
-                            | "StyleList.lua"
-                            | "StyleSummary.lua"
-                            | "StyleTip.lua"
-                            | "Tap.lua"
-                    ) =>
-                {
-                    "motion compendium agent market"
-                }
-                "WowCompanion_Loot" => "compendium",
-                "WowCompanion_Compendium" => "compendium motion nav",
-                "WowCompanion_Panels" => "agent mcp motion",
-                "WowCompanion_Settings" => "agent mcp motion compendium market nav",
-                "WowCompanion_ToolPage" => "market mcp motion nav",
-                "WowCompanion_Window" => "agent mcp motion compendium market",
-                "WowCompanion_Agent" => "agent mcp motion",
-                "WowCompanion_Link" | "WowCompanion_Mailbox" => "agent mcp",
-                "WowCompanion_Nav" | "WowCompanion_Pins" => "nav",
-                "WowCompanion_Travel" => "nav market",
-                "WowCompanion_Market" => "market mcp",
-                "WowCompanion_Bags" => "market mcp motion",
-                "WowCompanion_Counter" => "market mcp motion",
-                "WowCompanion_Errands" => "market mcp motion nav",
-                "WowCompanion_Items" => "market mcp compendium",
-                _ => "all",
-            },
-            "agent" | "tests" => "agent mcp",
-            "src" => match tail {
-                "mcp/live.rs" => "agent mcp nav market",
-                _ if tail.starts_with("mcp/live/") => "agent mcp nav market",
-                "mcp/python.rs" => "agent mcp market compendium",
-                "compendium.rs" => "agent mcp compendium",
-                _ if tail == "items.rs" || tail.starts_with("items/") => "agent mcp market compendium nav motion",
-                _ if matches!(dir, "mcp" | "agent" | "stream" | "agent.rs" | "context.rs" | "mcp.rs") => "agent mcp",
-                _ => "all",
-            },
-            _ => "all",
-        };
-        if names == "all" {
-            return Set::from(["all".into()]);
-        }
-        selected.extend(names.split_whitespace().map(String::from));
+pub const SHARED_BASE: &str = "probe-windows-findings";
+
+/// Resolve the comparison base commit for `--changed` / `--git` / `--base`.
+/// Explicit `--base <rev>` uses `merge-base(HEAD, <rev>)` (failing if invalid).
+/// Otherwise defaults to `GITHUB_BASE_REF` (CI) or `merge-base(HEAD, probe-windows-findings)`,
+/// falling back to `HEAD` only when neither ref exists (e.g. a fresh standalone repo).
+pub fn resolve_base(root: &Path, explicit: Option<&str>) -> Result<String> {
+    let git = |args: &[&str]| source::git_at(root, args);
+    if let Some(rev) = explicit {
+        return Ok(git(&["--no-optional-locks", "merge-base", "--", "HEAD", rev])?
+            .trim()
+            .to_owned());
     }
-    selected
+    if let Ok(gh) = std::env::var("GITHUB_BASE_REF") {
+        let gh = gh.trim();
+        if !gh.is_empty() {
+            return Ok(
+                git(&["--no-optional-locks", "merge-base", "--", "HEAD", &format!("origin/{gh}")])?
+                    .trim()
+                    .to_owned(),
+            );
+        }
+    }
+    for candidate in [
+        format!("refs/heads/{SHARED_BASE}"),
+        format!("refs/remotes/origin/{SHARED_BASE}"),
+    ] {
+        if let Ok(out) = git(&["--no-optional-locks", "merge-base", "--", "HEAD", &candidate]) {
+            let trimmed = out.trim();
+            if !trimmed.is_empty() {
+                return Ok(trimmed.to_owned());
+            }
+        }
+    }
+    Ok(git(&["--no-optional-locks", "rev-parse", "--verify", "HEAD"])?
+        .trim()
+        .to_owned())
 }
 
-pub fn changed_paths(root: &Path, base: Option<&str>) -> Result<Set> {
+pub fn changed_paths(root: &Path, base: Option<&str>) -> Result<(String, Set)> {
     let git = |args: &[&str]| source::git_at(root, args);
-    let head = match base {
-        Some(base) => git(&["merge-base", "--", "HEAD", base])?,
-        None => "HEAD".into(),
-    };
+    let base_rev = resolve_base(root, base)?;
     let mut paths = Set::new();
     for output in [
         git(&[
+            "--no-optional-locks",
             "diff",
             "--no-renames",
             "--name-only",
             "-z",
-            "--cached",
-            head.trim(),
+            &base_rev,
             "--",
         ])?,
-        git(&["diff", "--no-renames", "--name-only", "-z", "--"])?,
-        git(&["ls-files", "--others", "--exclude-standard", "-z"])?,
+        git(&[
+            "--no-optional-locks",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ])?,
     ] {
         paths.extend(output.split_terminator('\0').map(String::from));
     }
-    Ok(paths)
+    Ok((base_rev, paths))
 }

@@ -2270,7 +2270,8 @@ def test_errands_in_panel():
 
 
 def test_zone_page_without_claims():
-    """Fix 3: a zone page draws within 5 frames with claims not loaded, marks loading, then fills in."""
+    """A zone page with claims not loaded shows what is placed, says what it waits on, then fills in
+    after the rows shown (orderRows' header: nothing shown moves)."""
     lua, _ = sim_compendium.setup(71309, plant=True, claims=True)
     for path in (
         os.path.join(CORE, "Pages.lua"),
@@ -2294,55 +2295,36 @@ def test_zone_page_without_claims():
         local origClaim = c.BookStore.claimWork
         c.BookStore.claimWork = function() return false end
 
-        -- Frame 0 (before even C.Ready() and with claims not loaded): zone draws ready parts at once
+        -- What is placed shows at once and never a provisional order; the map and lines say what it waits on
+        local function waits(z, label)
+            assert(z and #z.items > 0, label .. ": the zone page draws at once")
+            for _, row in ipairs(z.items) do assert(row.key ~= "head:here", label .. ": a provisional order showed") end
+            assert(z.map and z.map.loading and hasLoading(z.lines), label .. ": still-loading parts are marked as loading")
+            assert(z.hasLive, label .. ": zone page stays live so arriving records fill in")
+        end
+        -- every row shown stays at its place; what arrives goes after it (the loading fact aside)
+        local function holds(previous, current, label)
+            if #previous.items == 1 and previous.items[1].key == "pending" then return end
+            for i, row in ipairs(previous.items) do
+                assert(current.items[i] and current.items[i].key == row.key,
+                    ("%s: row %s at %d moved (now %s)"):format(label, row.key, i, tostring(current.items[i] and current.items[i].key)))
+            end
+        end
         local z0 = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })
-        assert(z0 and #z0.items > 0, "zone page draws ready items on frame 0 before claims load")
-        assert(z0.map and z0.map.loading and hasLoading(z0.lines), "still-loading parts are marked as loading")
-        assert(z0.hasLive, "zone page stays live so arriving records fill in")
+        waits(z0, "frame 0")
 
         -- Finish local journal read (C.Ready()) while claims remain paused (not loaded)
         for _ = 1, 400 do if c.Ready() then break end tick(1) end
         assert(c.Ready() and not c.BookStore.claimsReady(), "journal ready while claims are still not loaded")
 
-        -- Zone page draws its ready parts within 5 frames with claims not loaded
-        local z, drawnFrame
-        for frame = 0, 5 do
-            z = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })
-            if z and #z.items > 0 and z.map and z.map.loading then drawnFrame = frame; break end
-            tick(1)
-        end
+        -- With the journal read and claims still not loaded, the zone page says it is checking map coverage
+        local z = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })
         assert(not c.BookStore.claimsReady(), "claims must still be unloaded")
-        assert(drawnFrame ~= nil and drawnFrame <= 5, "zone page must draw within 5 frames without claims")
-        assert(#z.items > 0, "zone page has ready items without claims")
+        waits(z, "journal read, claims not loaded")
+        holds(z0, z, "journal read")
         local load = hasLoading(z.lines)
         assert(load and load.words == "Checking map coverage", "pending claims shown via existing loading state")
-        assert(z.map and z.map.loading and z.map.loading.words == "Checking map coverage")
-        assert(z.hasLive, "zone page remains live while claims arrive")
-        -- zoneRows builds on orderRows: each heading appears once (no duplicate headings),
-        -- rows already shown stay present in held order within their heading while loading,
-        -- and once claims settle an unpinned zone list puts its rows into true distance order.
-        local function preserves(previous, current, sameOrder)
-            local pos, seenLabel = {}, {}
-            for i, row in ipairs(current.items) do
-                pos[row.key] = i
-                if row.label then
-                    assert(not seenLabel[row.label], "duplicate zone heading: " .. tostring(row.label))
-                    seenLabel[row.label] = true
-                end
-            end
-            local prevLabel, lastPos = nil, 0
-            for _, row in ipairs(previous.items) do
-                local at = pos[row.key]
-                assert(at ~= nil, ("zone row %s disappeared"):format(row.key))
-                if sameOrder then
-                    if row.label then prevLabel, lastPos = row.label, 0 end
-                    assert(at > lastPos, ("zone row %s lost order inside %s (%d <= %d)"):format(row.key, tostring(prevLabel), at, lastPos))
-                    lastPos = at
-                end
-            end
-        end
-        preserves(z0, z, true)
-        local countBefore = #z.items
+        assert(z.map.loading.words == "Checking map coverage")
 
         -- Unpause claims and let them arrive: zone fills in and clears loading state
         c.BookStore.claimWork = origClaim
@@ -2360,8 +2342,8 @@ def test_zone_page_without_claims():
         end
         assert(zDone and not zDone.waiting and not zDone.hasLive, "zone settles completely once claims finish")
         assert(not hasLoading(zDone.lines) and not (zDone.map and zDone.map.loading), "loading state clears once claims arrive")
-        assert(#zDone.items >= countBefore and #zDone.items > 0, ("arriving claims must preserve/fill the zone page (%d -> %d)"):format(countBefore, #zDone.items))
-        preserves(z, zDone, false)
+        assert(#zDone.items > 0 and zDone.items[1].key ~= "pending", "arriving claims fill the zone page")
+        holds(z, zDone, "claims arrived")
         return "ok"
     """)
     assert out == "ok", f"unexpected zone test result: {out}"

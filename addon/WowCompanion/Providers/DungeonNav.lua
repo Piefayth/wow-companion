@@ -41,14 +41,29 @@ local function hook(frame)
 	frame:HookScript("OnShow", function(self) WC.ReturnFocus(self) end)
 	WC.ReturnFocus(frame)
 
-	local function zoom(dir) map:GetScript("OnMouseWheel")(map, dir) end
+	local function zoom(dir)
+		WC.Input()
+		map:GetScript("OnMouseWheel")(map, dir)
+	end
+	local function repeatZoom(dt)
+		if InCombatLockdown() or not WC.IsFocused(frame) then return WC.RepeatInput(repeatZoom, false) end
+		K.wait = K.wait - dt
+		if K.wait <= 0 then
+			K.wait = ZOOM_HELD
+			zoom(K.zooming)
+		end
+	end
 	local function zoomKey(name, dir)
 		local b = CreateFrame("Button", name, UIParent)
 		b:RegisterForClicks("AnyDown", "AnyUp")
 		b:SetScript("OnClick", function(_, _, down)
-			K.zooming = down and dir or nil
-			K.wait = ZOOM_HELD * 2
-			if down then zoom(dir) end
+			if down then
+				K.zooming, K.wait = dir, ZOOM_HELD * 2
+				zoom(dir)
+			else
+				WC.Input()
+			end
+			WC.RepeatInput(repeatZoom, down)
 		end)
 	end
 	zoomKey("WCDungeonNavZoomOut", -1)
@@ -56,22 +71,16 @@ local function hook(frame)
 
 	local function bind(want)
 		if want == K.bound then return end
-		K.bound, K.zooming = want, nil
+		K.bound = want
+		WC.RepeatInput(repeatZoom, false)
 		ClearOverrideBindings(K.keys)
 		if not want then return end
 		SetOverrideBindingClick(K.keys, true, "PADLSTICK", "WCDungeonNavZoomOut")
 		SetOverrideBindingClick(K.keys, true, "PADRSTICK", "WCDungeonNavZoomIn")
 	end
-	K.keys:SetScript("OnUpdate", function(_, dt)
+	K.keys:SetScript("OnUpdate", function()
 		if InCombatLockdown() then return end
 		bind(WC.IsFocused(frame))
-		if K.zooming then
-			K.wait = K.wait - dt
-			if K.wait <= 0 then
-				K.wait = ZOOM_HELD
-				zoom(K.zooming)
-			end
-		end
 	end)
 	-- the bindings go before the lockdown takes them out of reach
 	K.keys:RegisterEvent("PLAYER_REGEN_DISABLED")

@@ -208,11 +208,11 @@ function Layers.placeLayers(sub, layers, asker, heat)
 			local geom, waiting = Store.geometryOf(sub.e, sub.map, asker)
 			if geom then
 				placed = geom
-			elseif waiting then
-				layers.waiting = true
-				for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
-				return
-			elseif not C.Map(sub.map) then
+			else
+				if waiting then
+					layers.waiting = true
+					for _, p in ipairs(placed.spots) do addPin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
+				end
 				return
 			end
 			if placed.reference then

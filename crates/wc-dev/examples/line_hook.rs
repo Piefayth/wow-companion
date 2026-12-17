@@ -3,13 +3,14 @@
 use mlua::ffi::*;
 use std::{
     env,
+    ffi::c_void,
     fs::File,
     io::Write,
     path::PathBuf,
     process,
     sync::{
         OnceLock,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicPtr, Ordering::Relaxed},
     },
 };
 
@@ -19,14 +20,17 @@ struct Trace {
 }
 
 static TRACE: OnceLock<Trace> = OnceLock::new();
-static DEBUG: OnceLock<lua_Hook> = OnceLock::new();
+static DEBUG: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 unsafe extern "C-unwind" fn record(state: *mut lua_State, event: *mut lua_Debug) {
     // SAFETY: Lua owns both pointers for the duration of this callback. The VM's
-    // original debug dispatcher still owns each thread's instruction budget hook.
+    // active debug hook (`debug.sethook` or `debug.counter`) still receives all
+    // non-line events.
     unsafe {
         if (*event).event != LUA_HOOKLINE {
-            if let Some(hook) = DEBUG.get() {
+            let ptr = DEBUG.load(Relaxed);
+            if !ptr.is_null() {
+                let hook: lua_Hook = std::mem::transmute(ptr);
                 hook(state, event);
             }
         } else if (*event).currentline < 0 {
@@ -57,7 +61,7 @@ pub unsafe extern "C-unwind" fn install(state: *mut lua_State) -> i32 {
         let target = if thread.is_null() { state } else { thread };
         if let Some(hook) = lua_gethook(target) {
             if !std::ptr::fn_addr_eq(hook, record as lua_Hook) {
-                DEBUG.get_or_init(|| hook);
+                DEBUG.store(hook as *mut c_void, Relaxed);
             }
         }
         lua_sethook(

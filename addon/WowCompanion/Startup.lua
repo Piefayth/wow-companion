@@ -33,7 +33,8 @@ function WC.KeptSecureHook(K, key, t, name, fn)
 end
 -- A keyed listener/updater frame kept across a file's second run: WC.KeptFrame(name[, parent])
 -- returns the same frame each run; WC.KeptEvents(name, events, onEvent) unregisters stale events,
--- registers current ones (a string, list, or { [event] = true } set) and replaces OnEvent;
+-- registers current ones (a string, list, or { [event] = true } set) and replaces OnEvent (or
+-- clears an existing frame without creating one when both events and onEvent are nil);
 -- WC.KeptUpdate(name, onUpdate) replaces OnUpdate on the keyed frame.
 function WC.KeptFrame(name, parent)
 	local frames = WC.Kept("Frames")
@@ -45,8 +46,14 @@ function WC.KeptFrame(name, parent)
 	return frame
 end
 function WC.KeptEvents(name, events, onEvent)
-	local frame = WC.KeptFrame(name)
-	if frame.UnregisterAllEvents then frame:UnregisterAllEvents() end
+	local frame = WC.Kept("Frames")[name]
+	if frame then
+		if frame.UnregisterAllEvents then frame:UnregisterAllEvents() end
+	elseif events or onEvent then
+		frame = WC.KeptFrame(name) -- a new frame has no events to drop
+	else
+		return
+	end
 	if type(events) == "string" then
 		pcall(frame.RegisterEvent, frame, events)
 	elseif type(events) == "table" then

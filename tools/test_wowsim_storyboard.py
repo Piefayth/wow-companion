@@ -226,10 +226,8 @@ class TestStoryboardDiffAndFilmstrip(unittest.TestCase):
             self.assertEqual(f.overflow_count, 0)
             self.assertFalse(f.is_blank_flash)
             self.assertTrue((fs_dir / f.png_path).is_file())
-        # Wave 2 caches the two unselected list rows (~0.89% of the 1280x800 frame),
-        # so assert distinct non-duplicate visual progression via SSIM and nonzero changed pixels.
         for f in rep.frames[1:]:
-            self.assertGreater(f.changed_ratio_prev, 0.005)
+            self.assertGreater(f.changed_ratio_prev, 0.01)
             self.assertLess(f.ssim_prev, 0.99)
 
     def test_async_filmstrip_agent_panel_stream(self) -> None:

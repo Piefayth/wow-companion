@@ -129,7 +129,7 @@ function Latch:Hint()
 end
 
 function Latch:Update()
-	if WC.AgentsOff then return "say" end
+	if not WC.Conversations.Served() then return WC.Conversations.DICTATION end
 	local now = down(self.all)
 	local key = best(now, self.all, self.down)
 	if key then self:Press(key) end
@@ -141,7 +141,7 @@ local function latch()
 	local c = WC.Conversations
 	local all = chords()
 	local pick = setmetatable({ down = down(all), slot = "", all = all, list = c.List(), pins = c.Pins() }, Latch)
-	if WC.AgentsOff then pick.slot = "say" return pick end
+	if not c.Served() then pick.slot = c.DICTATION return pick end
 	local key = best(pick.down, pick.all)
 	if key then pick:Press(key) end
 	return pick

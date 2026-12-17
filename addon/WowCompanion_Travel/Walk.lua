@@ -44,8 +44,9 @@
 --                          reached count below), .spread (the yards between the cell's highest and lowest
 --                          surface, at most 255) and .floors ({ [cell] = { z, ... } }: the heights of a cell's
 --                          floors when more than one, a floor beginning where a surface is more than FLOOR over
---                          the one under it). The map keeps one raster per ADT. Each reach filters its
---                          component-dependent cells from the same samples. A cell holds a polygon where the polygon holds one of the cell's
+--                          the one under it). A bake's saved raster is shared across sessions.
+--                          Each reach filters its component-dependent cells from the same samples.
+--                          A cell holds a polygon where the polygon holds one of the cell's
 --                          4 x 4 sample points (every 2 cells of the mesh, at their middles); the polygon's
 --                          surface there is its height (heightAt's detail mesh) at those points, their mean
 --   T.WalkFrom(from, speeds, closures, policy, hold) -> S.To(to) returns a walk job.
@@ -115,6 +116,7 @@ local floor, ceil, sqrt, abs, min, max = math.floor, math.ceil, math.sqrt, math.
 
 -- filled once by each walking map addon's load, which never runs again in a UI session: kept across a second run
 T.Maps = T.Maps or {}
+WC.Saved("WowCompanion_Travel", "WowCompanionGroundDB")
 T.Game = {
 	CanLoad = function(name) return C_AddOns.IsAddOnLoadable(name, UnitGUID("player"), true) end,
 	LoadAddOn = function(name) return C_AddOns.LoadAddOn(name) end,
@@ -123,6 +125,14 @@ T.Game = {
 		if not ok or not b then return nil end
 		local done, out = pcall(C_EncodingUtil.DecompressString, b, Enum.CompressionMethod.Zlib)
 		return done and out or nil
+	end,
+	Pack = function(value)
+		local bytes = C_EncodingUtil.SerializeCBOR(value)
+		return C_EncodingUtil.EncodeBase64(C_EncodingUtil.CompressString(bytes, Enum.CompressionMethod.Zlib))
+	end,
+	Unpack = function(s)
+		local bytes = T.Game.Inflate(s)
+		if bytes then return C_EncodingUtil.DeserializeCBOR(bytes) end
 	end,
 }
 
@@ -1527,10 +1537,36 @@ local function groundJob(body)
 	return read
 end
 
--- One surface raster per map tile. After sampling, keep packed cells and just the
--- exceptions a new reach can change. Navigation's vertices and links may be released.
+-- The dataset digest covers the polygons. Which components are fixed also
+-- affects the tags below and is supplied separately by the map header.
+local function savedTiles(inst, d)
+	if type(d.dataset) ~= "string" then return end
+	if not d.savedTiles then
+		local saved = WowCompanionGroundDB[inst]
+		local fixed = T.Game.Pack(d.fixed)
+		if type(saved) ~= "table" or saved.format ~= 1 or saved.dataset ~= d.dataset
+			or saved.fixed ~= fixed or type(saved.tiles) ~= "table" then
+			saved = {format=1, dataset=d.dataset, fixed=fixed, tiles={}}
+			WowCompanionGroundDB[inst] = saved
+		end
+		d.savedTiles = saved.tiles
+	end
+	return d.savedTiles
+end
+
 local function sampleGround(inst, d, key)
 	return groundJob(function(J, read)
+		local saved = savedTiles(inst, d)
+		if saved and saved[key] then
+			local ok, tile = pcall(T.Game.Unpack, saved[key])
+			if ok and type(tile) == "table" and tile.key == key and type(tile.kinds) == "string"
+				and #tile.kinds == COMPENDIUM * COMPENDIUM and type(tile.spread) == "string"
+				and #tile.spread == #tile.kinds and type(tile.floors) == "table" and type(tile.changes) == "table" then
+				read.kinds, read.spread, read.floors, read.changes = tile.kinds, tile.spread, tile.floors, tile.changes
+				return true
+			end
+			saved[key] = nil
+		end
 		local A = need(J, inst, d, key, {}, true)
 		if not A then d.ground[key] = nil return nil end
 		local surf = {}
@@ -1601,8 +1637,11 @@ local function sampleGround(inst, d, key)
 			end
 			if cell % COMPENDIUM == 0 then J.pace() end
 		end
-		read.kinds, read.spread, read.floors = groundBytes(kinds, J.pace), groundBytes(spread, J.pace), floors
-		read.changes = changes
+		local k, s = groundBytes(kinds, J.pace), groundBytes(spread, J.pace)
+		if saved then
+			saved[key] = T.Game.Pack({key=key, kinds=k, spread=s, floors=floors, changes=changes})
+		end
+		read.kinds, read.spread, read.floors, read.changes = k, s, floors, changes
 		return true
 	end)
 end
@@ -2272,21 +2311,9 @@ local function field(W)
 		local A = W.adtOf(key)
 		targets[key*65536+plane2(A.b,A.org,A.np,p)] = true
 	end
-	local first = next(W.goals)
-	if first then
-		if next(W.goals, first) == nil then
-			local v = {W.gx,W.gy,W.gx,W.gy,floor(first/65536),first%65536}
-			push(H,{v,[6]=0,[11]=0,[12]=0},gap(v,dest))
-		else
-			local vias = {}
-			for via in pairs(W.goals) do vias[#vias+1] = via end
-			table.sort(vias)
-			for i = 1,#vias do
-				local via = vias[i]
-				local v = {W.gx,W.gy,W.gx,W.gy,floor(via/65536),via%65536}
-				push(H,{v,[6]=0,[11]=0,[12]=0},gap(v,dest))
-			end
-		end
+	for via in pairs(W.goals) do
+		local v = {W.gx,W.gy,W.gx,W.gy,floor(via/65536),via%65536}
+		push(H,{v,[6]=0,[11]=0,[12]=0},gap(v,dest))
 	end
 	local result = {entries=entries,heap=H,x=W.gx,y=W.gy}
 	local function visit(row, A, r)
