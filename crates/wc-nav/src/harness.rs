@@ -215,7 +215,7 @@ local function widget(kind)
         SetFont = function(self, face, size, flags) self.face, self.size, self.flags = face, size, flags end,
         SetShown = function(self, on) self.shown = on and true or false end,
         SetScript = function(self, name, fn) self[name] = fn end,
-        RegisterEvent = function() end, UnregisterAllEvents = function() end,
+        RegisterEvent = function() end, UnregisterEvent = function() end, UnregisterAllEvents = function() end,
         CreateTexture = function() local t = widget("Texture") made[#made + 1] = t return t end,
         CreateFontString = function() local f = widget("FontString") made[#made + 1] = f return f end,
     }
