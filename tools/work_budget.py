@@ -27,6 +27,9 @@ INSTR_PER_MS = 1 << 17
 
 @cache
 def _clock_module():
+    pre = os.environ.get("WC_WORK_CLOCK")
+    if pre:
+        return pre
     crate = ROOT / "crates" / "wc-dev"
     guard.build_release(crate, "--example", "work_clock")
     name = "work_clock.dll" if os.name == "nt" else "libwork_clock.so"

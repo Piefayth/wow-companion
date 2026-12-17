@@ -6,14 +6,14 @@ from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import luagame
-from wowsim.compendium import STAGE
+from wowsim.compendium import install_stage
 DIR=Path(__file__).resolve().parents[1]/'addon/Harvest_Checklist'
 
 def world(checklist=None):
     lua=luagame.runtime()
     lua.execute('Harvest={};HarvestChecklist={};HarvestDB={chunks={},seq=0}')
     lua.execute((DIR.parent/"Harvest/Model.lua").read_text(encoding="utf-8-sig"))
-    lua.execute(STAGE)
+    install_stage(lua)
     for name in ('Game','Grid','Sources','Records','Checkpoint'):
         lua.execute((DIR/(name+'.lua')).read_text(encoding='utf-8-sig'))
     lua.execute((checklist or DIR/'Checklist.lua').read_text(encoding='utf-8-sig')+'\nTEST_SEE,TEST_FINISH=see,finish')
