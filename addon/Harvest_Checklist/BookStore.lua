@@ -2735,7 +2735,7 @@ do
 			local root = FX.root()
 			if Store.published ~= root then
 				Store.published = root
-				T.JournalPublished(C.Facts(), K.Keys(C.Facts().paths))
+				T.JournalPublished(C.Facts())
 				B.TouchGen()
 				FX.resetPostings()
 				Store.dirty("list")

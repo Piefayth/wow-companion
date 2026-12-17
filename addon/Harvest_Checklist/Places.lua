@@ -831,6 +831,8 @@ byKind.at = function(f, rec, time, scope, reach)
 	end
 	sc.k = sc.k + 1
 	local P = f.paths[rec.map]
+	local d = derived(f)
+	if d.published and d.journaled[rec.map] == nil then d.journaled[rec.map] = P and P.n or 0 end
 	if not P or P.n-P.start==PATH_PAGE then
 		if P then f.walked[rec.map..":"..P.start]=P end
 		local start = P and P.n or 0
@@ -1890,14 +1892,9 @@ end
 -- the newest point of its own session).
 local keptLooks, keepLooks
 function T.LooksKept(read, write) keptLooks, keepLooks = read, write end
--- the journal's points on each map as its read was published (before any live record folds in)
-function T.JournalPublished(f, maps)
-	local j = derived(f).journaled
-	for map in maps do
-		local P = f.paths[map]
-		j[map] = P and P.n or nil
-	end
-end
+-- The journal's read published: from now on a point folds in live, and a map's first such point
+-- notes how many the journal held there (journaled), so nothing is read to learn it
+function T.JournalPublished(f) derived(f).published = true end
 -- Finalize the prefix once. Only the last sample can still be withdrawn
 -- by the next burst. Copy just the rows changed since the previous read.
 local function looksAt(f,map,m,N,rev,pace,counted)
@@ -1923,6 +1920,7 @@ local function looksAt(f,map,m,N,rev,pace,counted)
 	end
 	local from = L and L.final or 0
 	local journaled = derived(f).journaled[map]
+	if journaled == nil and derived(f).published then journaled = N end
 	local prefix = L and L.prefix or {}
 	if keepLooks and journaled and journaled - 1 > from and journaled - 1 <= N - 1 then
 		-- the journal's own prefix first, kept for the next session, then the live points after it

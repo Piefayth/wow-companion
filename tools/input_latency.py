@@ -616,11 +616,11 @@ for _, name in ipairs(names) do
 end
 return table.concat(out)
 """
-# done keeping: the checkpoint's write ended and no place layer waits to be kept
+# done: the checkpoint's write ended and the Compendium has no work left (what it solves, draws and
+# keeps for the open page all finished), as a session ends after the player has looked a while
 KEEPING = """local kept = HarvestChecklist.LoadLog.read and HarvestChecklist.LoadLog.read.kept
 if kept and not (kept.ended or kept.error) then return false end
-for slot in pairs(HarvestChecklist.BookStore.jobs) do if slot:find('^keep') then return false end end
-return true"""
+return next(HarvestChecklist.BookStore.jobs) == nil"""
 
 
 # The journal as it stood when chunk `through` closed: later chunks and their manifest roots gone.
@@ -649,12 +649,12 @@ def journal_through(addons, saves, through, journal="Harvest.lua"):
 
 
 def logout(sim, saves, out, journal="Harvest.lua"):
-    """Run until the Compendium's keeping is done, log out, and write each save but the journal's into
+    """Run until the Compendium's work is done, log out, and write each save but the journal's into
     out as the game would: the next login reads an unchanged journal."""
     frames = 0
     while not sim.s.script(KEEPING):
         if frames >= STARTUP_LIMIT:
-            sys.exit("the Compendium's keeping did not finish")
+            sys.exit("the Compendium's work did not finish")
         sim.s.tick(frames=60)
         frames += 60
     sim.s.script("FIRE('PLAYER_LOGOUT')")
