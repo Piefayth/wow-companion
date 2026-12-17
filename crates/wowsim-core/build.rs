@@ -192,6 +192,18 @@ int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {
            lua_pushfstring(L, \"%s: %d\", luaL_typename(L, 1), (int)gcvalue(L->base)->gch.hash);
          else lua_pushfstring(L, \"%s: %p\"",
     );
+    // The allocation trace (src/alloc.rs): each heap change with the stack making it, read before
+    // the allocator runs, while the old block and the CallInfo chain it may hold are still whole.
+    edit(
+        "lmem.c",
+        "#include \"lmem.h\"",
+        "#include \"lmem.h\"\nextern volatile int wowsim_alloc_armed;\nvoid wowsim_alloc_trace (lua_State *L, long long delta);",
+    );
+    edit(
+        "lmem.c",
+        "  block = (*g->frealloc)(g->ud, block, osize, nsize);",
+        "  if (wowsim_alloc_armed) wowsim_alloc_trace(L, (long long)nsize - (long long)osize);\n  block = (*g->frealloc)(g->ud, block, osize, nsize);",
+    );
     edit(
         "ldblib.c",
         "static const luaL_Reg dblib[] = {",
