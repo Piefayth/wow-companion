@@ -2,12 +2,12 @@
 //! bonuses, and which classes may use each armor and weapon subclass.
 //!
 //! An equip spell is a stat when every effect of it applies an aura to its wearer
-//! (`SpellEffect.Effect` 6, `ImplicitTarget_0` 1) of a type below, and nothing gates it: no
+//! (`SpellEffect.Effect` 6, `ImplicitTarget_0` 1) of a type below, and nothing conditions it: no
 //! required area (`SpellCastingRequirements.RequiredAreasID`), shapeshift form
 //! (`SpellShapeshift.ShapeshiftMask`) or aura state (`SpellAuraRestrictions`). Measured on
-//! build 1.60.1.71427: the gated spells are the ones whose descriptions name an area or a form
+//! build 1.60.1.71427: the conditioned spells are the ones whose descriptions name an area or a form
 //! ("in Wasteland areas" 1306632, "in Cat, Bear, and Dire Bear forms only" 26153), and every
-//! ungated one reads as a plain bonus. Any other equip spell stays an effect.
+//! unconditioned one reads as a plain bonus. Any other equip spell stays an effect.
 //!
 //! The professions are the client's `Profession` table's skill lines.
 //!
@@ -94,7 +94,7 @@ fn read(path: &Path) -> io::Result<Table> {
 }
 
 fn facts(t: &HashMap<&str, Table>) -> io::Result<SpellFacts> {
-    let gated: std::collections::HashSet<i64> = t["SpellCastingRequirements"].ints(&["SpellID", "RequiredAreasID"])?
+    let conditioned: std::collections::HashSet<i64> = t["SpellCastingRequirements"].ints(&["SpellID", "RequiredAreasID"])?
         .filter(|r| r[1] != 0).map(|r| r[0])
         .chain(t["SpellShapeshift"].ints(&["SpellID", "ShapeshiftMask_0", "ShapeshiftMask_1"])?
             .filter(|r| r[1] != 0 || r[2] != 0).map(|r| r[0]))
@@ -107,7 +107,7 @@ fn facts(t: &HashMap<&str, Table>) -> io::Result<SpellFacts> {
         if effect == 60 {
             proficient.insert(spell);
         }
-        if difficulty != 0 || gated.contains(&spell) {
+        if difficulty != 0 || conditioned.contains(&spell) {
             continue;
         }
         let Ok(spell) = u32::try_from(spell) else { continue };
@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn ungated_self_auras_are_stats_and_proficiencies_name_their_classes() {
+    fn unconditioned_self_auras_are_stats_and_proficiencies_name_their_classes() {
         let t = HashMap::from([
             ("SpellEffect", table("SpellID,Effect,EffectAura,EffectMiscValue_0,ImplicitTarget_0,EffectBasePointsF,DifficultyID\n\
                 1306158,6,135,126,1,22,0\n1306158,6,13,126,1,7,0\n\

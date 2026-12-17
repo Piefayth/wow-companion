@@ -3022,7 +3022,7 @@ Display_lang
             raw_effects: vec![equip(101, 1306158), equip(101, 1306632)],
             spell_names: HashMap::from([(14056, "Attack Power 50".into()), (1306158, "Moonwoven".into()), (1306632, "Fallen Grove Walker".into())]),
         });
-        // Moonwoven applies its auras ungated: stats. Fallen Grove Walker needs an area: an effect.
+        // Moonwoven applies its auras unconditioned: stats. Fallen Grove Walker needs an area: an effect.
         let moonwoven = OrderedStats(vec![("Healing Power".into(), 22), ("Spell Damage".into(), 7)]);
         let _ = census.spells.set(Ok(spells::SpellFacts { equip: HashMap::from([(1306158, moonwoven)]), ..Default::default() }));
         let charge = census.stats(101).unwrap();

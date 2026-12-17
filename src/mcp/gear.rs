@@ -1024,7 +1024,7 @@ fn render_report(
     out.push_str(&format!("Items: {}; availability evidence {}\n", catalog.source, availability.1));
     out.push_str("Note: Base item definitions only (no enchants, gems, random suffixes or bonus-list variants; check live tooltips for variants, enchants and set hotfixes).\n");
     out.push_str("Sources: the Compendium's bundled records. forever_crowd: other Forever players' records (EG Link, Drop Tables; counts are drops of loot windows, opened or skinned corpses); baseline_unverified: reference filling their gaps, unverified on Forever; forever_client crafts: the client's recipes. availability: the item reader's evidence (observed or defined). Not included: your own Harvest observations (harvest_query). No client fact tells a test or placeholder item from an obtainable one: an item with no source, evidence or listing says so, and sourced:true leaves out real items no record holds too.\n");
-    out.push_str("Stats: the item's own and its equip spells' that nothing gates; an equip spell gated by an area, a form or an aura state stays an effect, unseen by stats and sort.\n");
+    out.push_str("Stats: the item's own and its equip spells' that no condition limits; an equip spell that needs an area, a form or an aura state stays an effect, unseen by stats and sort.\n");
 
     for (slot, [verified, unverified]) in &mut slots {
         sort_candidates(verified, query.sort);
@@ -1289,7 +1289,7 @@ faction: Horde
             other => panic!("expected Unverified, got {other:?}"),
         }
 
-        // Reputation-gated item is Unverified, never counted as Verified usable.
+        // A reputation requirement leaves an item Unverified, never counted as Verified usable.
         let mut rep_item = sample_item(91005, "Reputation Mantle", 3, 58, 53, 3, 4, 2);
         rep_item.min_faction = Some(529);
         rep_item.min_reputation = Some(6);
