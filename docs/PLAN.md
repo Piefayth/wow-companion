@@ -90,7 +90,7 @@ on one file is how replies got lost.
   how often each. Measure first with the places-truth scorer (tools/sim_places.py), with a pool
   spawn added, before showing anything.
 
-- **The walking maps' body measured in play** (the player, 2026-12-09): `tools/nav/bake.py`'s
+- **The walking maps' body measured in play** (the player, 2026-12-09): `crates/wc-nav/src/bake.rs`'s
   DROP (14.57 yd), STEP (1.6), HEIGHT (1.9) and SWIM (1.3) are starting values with no source of
   ours; each is replaced by a measurement: the smallest fall that did damage (Harvest), the steps
   up and the room the player's walked points show, the water depth they swam at.

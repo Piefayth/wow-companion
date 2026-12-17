@@ -32,4 +32,4 @@ What is used:
   player uses them; never rebuild those, and never read what they know.
 
 Walking ground: our walking maps are ours (WowCompanion_Walk<map>, built from the
-game client's own files by tools/nav/); Polestar's are never an input.
+game client's own files by `crates/wc-nav`); Polestar's are never an input.
