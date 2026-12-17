@@ -28,11 +28,12 @@ C.Sources.DropTables=function() return CompendiumDropTables end
 C.Sources.Places=function() return CompendiumPlaces end
 C.LoadLog={}
 C.BookMarket={}
-C.OnRecord,C.OnSeen,C.OnNpcChanged,C.ReadWatched,C.Kept=noop,noop,noop,noop,noop
+C.OnRecord,C.OnSeen,C.OnNpcChanged,C.ReadWatched,C.Kept,C.OnReset,C.JournalRejected,C.JournalLive=noop,noop,noop,noop,noop,noop,noop,noop
 C.Game={
     MapOrigin=function(map) local m=maps[map] return m[1],m[3],m[4] end,
     MapArtID=function(map) return maps[map][2] end,
     MapInfo=function(map) return {name=tostring(map)} end,
+    PlayerMap=noop,
 }
 C.Map=function(map) local m=maps[map] if m then return {w=m[5],h=m[6]} end end
 C.Facts=function() return F end
@@ -40,6 +41,7 @@ C.Ready=function() return ready end
 C.BookFormat.keyOf=function(e) return "npc:"..e.npc end
 C.BookFormat.player=noop
 C.BookFormat.zoneName=tostring
+C.BookFormat.getWants,C.BookFormat.setWants=noop,noop
 C.NpcLabel=function(id) return tostring(id) end
 WC.KeptEvents, WC.Saved=noop,noop
 local module={Event=function(_,_,fn) login=fn end, On=noop}
