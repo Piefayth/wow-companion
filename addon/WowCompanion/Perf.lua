@@ -12,8 +12,8 @@
 --     record) keeps the last TRACES of a kind (WowCompanionDB.perf.traces, through
 --     reloads), WC.Perf.Describe(kind, fn) is the owner's way to write one, and
 --     WC.Perf.TraceText(kind, n) the newest n so written (the arrow's plans: "plan")
--- Read it: WC.Perf.Text() through the strip (python -I tools/guard.py tools/perf.py;
--- perf.py plans [n] for the plans).
+-- Read it: WC.Perf.Text() through the strip (wow-companion perf;
+-- wow-companion perf plans [n] for the plans).
 -- Measure a change: WC.Perf.Bench(fn, n), the game's MeasureCall n times.
 WC.Perf = WC.Perf or {}
 do

@@ -23,7 +23,7 @@ This file is the lean root briefing for developers (in-game agents never load it
 
 - `wc-dev` = `./crates/wc-dev/target/release/wc-dev.exe` (rebuild via `./crates/wc-dev/bootstrap.ps1`).
 - **Lint & seams:** `wc-dev lint`
-- **Focused checks:** `wc-dev verify --changed` (uses main's shared coverage cache) or `wc-dev verify <area|test_ID.py>`
+- **Focused checks:** `wc-dev verify --changed` or `wc-dev verify <area>`
 - **Full check:** `wc-dev verify all --strict`
 - **Rust builds/tests:** `wc-dev cargo test --workspace` · Player companion build: `wc-dev companion` (`target/companion/wow-companion.exe`)
 - **Fault planting:** `wc-dev plant <patch>... -- <test command>`

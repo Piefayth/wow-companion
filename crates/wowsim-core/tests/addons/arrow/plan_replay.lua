@@ -9,8 +9,7 @@ T.Game.LoadAddOn = function(n) return load(n) end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 
 WC.Problem = error
--- the game's clock: FPS frames a second, each frame's own work its CPU (a frame that works past its period
--- puts the next one back)
+-- The scheduler uses simulated work. Replay measurements use elapsed time.
 local wall, frameCpu = 0, 0
 function debugprofilestop() return wall + CPU_MS() - frameCpu end
 function GetTimePreciseSec() return debugprofilestop() / 1000 end
@@ -31,7 +30,7 @@ BUSY = 0
 function busy(on)
 	if not on then return end
 	-- the Compendium's kind of job: wants its whole slice every frame, never done
-	WC.Background(function(stop) while debugprofilestop() < stop do BUSY = BUSY + 1 end return false end)
+	WC.Background(function(stop) ConsumeSlice(stop) return false end)
 end
 function replay(r, label)
 	WowCompanionNavKnown = {}
@@ -47,10 +46,10 @@ function replay(r, label)
 	local worst, total = 0, 0
 	for i = 1, FRAMES do
 		NEXT_FRAME()
-		local t = CPU_MS()
+		local t = WOWSIM_WALL_MS()
 		ARROW_FRAME:OnUpdate(1 / FPS)
 		if runner:IsShown() then runner:OnUpdate(1 / FPS) end
-		local dt = CPU_MS() - t
+		local dt = WOWSIM_WALL_MS() - t
 		total = total + dt
 		if dt > worst then worst = dt end
 		if #TRACES > traced then

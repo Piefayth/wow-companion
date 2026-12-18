@@ -3,6 +3,8 @@ use super::*;
 fn world(chunks: Value) -> Game {
     let mut g = Game::setup(Input::Journal(chunks, 71346), true);
     g.fixture("boot");
+    g.fixture("spatial");
+    g.fixture("literal");
     g.fixture("cache");
     g.exec("HarvestDB.install='A'");
     g
@@ -35,21 +37,12 @@ fn warm() {
     let mut g = world(planted());
     g.exec(&save(&mut cold));
     g.exec("useClock() OLD=HarvestDB.seq trap() restore() warm()");
-    g.set(
-        "expected",
-        &cold.eval("return SAVE_LITERAL(destinations())"),
-    );
+    g.set("expected", &cold.eval("return SAVE_LITERAL(destinations())"));
     g.exec("same(assert(loadstring('return '..expected))(),destinations(),'sorted destinations')");
 }
 fn extended() -> Value {
     let mut chunks = planted();
-    let head = chunks[0]
-        .as_str()
-        .unwrap()
-        .lines()
-        .next()
-        .unwrap()
-        .to_owned();
+    let head = chunks[0].as_str().unwrap().lines().next().unwrap().to_owned();
     chunks.as_array_mut().unwrap().push(json!(head));
     chunks
 }

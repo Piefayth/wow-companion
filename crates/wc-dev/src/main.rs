@@ -7,6 +7,7 @@ macro_rules! re {
     }};
 }
 mod addons;
+mod api;
 mod bindings;
 mod clock;
 mod contain;
@@ -129,6 +130,8 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Serve the checkout's developer MCP from a private copy of the debug build.
+    McpDev,
     /// Plan or run verification suites.
     Verify(verify::Options),
     /// Prove a test catches a fault: run it on an overlay of this checkout with the patch applied (exit 0 when it fails). The checkout is never written.
@@ -189,6 +192,10 @@ enum Command {
     AddonScan(scan::Scan),
     /// Build the measured Lupa VM's library (examples/work_clock.rs) and print its path.
     WorkClock,
+    /// Read secure API names from the running companion.
+    ApiNames,
+    /// Generate signatures, classifications and UI usage from the client documentation.
+    ApiSurface { #[arg(long)] refresh: bool },
     /// Deterministic orchestration control plane (status, worktree pool, worker runner, merge-queue, Kanban live-feed board, bundle install).
     Orch(orch::Orch),
 }
@@ -332,7 +339,7 @@ fn run() -> Result<bool> {
     }
     if !matches!(
         cmd,
-        Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::WorkClock | Command::Orch(_)
+        Command::Run(_) | Command::Queue(_) | Command::Cargo { .. } | Command::McpDev | Command::WorkClock | Command::Orch(_)
     ) {
         fresh::check()?;
     }
@@ -349,9 +356,12 @@ fn run() -> Result<bool> {
         }
         Command::Cargo { args } => contain::run(&mut contain::cargo(&args)?, contain::DEFAULT_TIMEOUT)?,
         Command::Companion { args } => contain::run(&mut contain::companion(&args)?, contain::DEFAULT_TIMEOUT)?,
+        Command::McpDev => return contain::mcp_dev(),
         Command::Verify(options) => return verify::run(options),
         Command::Plant(plant) => return plant::run(plant),
         Command::AddonScan(s) => return scan::run(s),
+        Command::ApiNames => return api::names().map(|_| true),
+        Command::ApiSurface { refresh } => return api::publish(refresh).map(|_| true),
         Command::WorkClock => {
             println!("{}", clock::build()?.display());
             return Ok(true);
@@ -361,30 +371,6 @@ fn run() -> Result<bool> {
         other => return check(other),
     };
     std::process::exit(stats.exit_code.unwrap_or(124))
-}
-
-pub(crate) fn load_index() -> Result<Index> {
-    let dummy = Command::Impact {
-        git: false,
-        base: None,
-        json: false,
-        paths: Vec::new(),
-    };
-    let mut rust = None;
-    let mut tools = None;
-    let (_, graph) = rayon::scope(|pool| {
-        pool.spawn(|_| rust = Some(rust::scan()));
-        pool.spawn(|_| tools = Some(python::scan()));
-        check_lua(&dummy, true)
-    })?;
-    let CheckedAddons { addons, .. } = graph.expect("indexed addons");
-    let (rust, errors) = rust.unwrap()?;
-    Ok(Index {
-        addons,
-        rust,
-        errors,
-        tools: tools.unwrap()?,
-    })
 }
 
 fn check(cmd: Command) -> Result<bool> {
@@ -424,8 +410,7 @@ fn check(cmd: Command) -> Result<bool> {
             )?;
         }
         if let Some(paths) = changed {
-            let (resolved_base, set) = paths?;
-            impact::analyze(&index, set, resolved_base.as_deref())
+            impact::analyze(&index, paths?)
                 .print(matches!(cmd, Command::Impact { json: true, .. }))?;
         }
     }

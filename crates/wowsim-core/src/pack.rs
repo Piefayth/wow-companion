@@ -27,7 +27,7 @@ fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn cache_dir() -> PathBuf {
+pub fn cache_dir() -> PathBuf {
     std::env::var_os("WC_UI_CACHE")
         .map(PathBuf::from)
         .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into())
@@ -92,6 +92,10 @@ pub struct Pack {
     addons: Rc<BTreeMap<String, crate::host::Addon>>,
 }
 impl Pack {
+    pub fn texture(&mut self, id: u32, bytes: &[u8]) -> Result<()> {
+        Ok(self.art.decode(&id.to_string(), bytes)?)
+    }
+
     pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Self> {
         let addons = Rc::new(crate::boot::catalog(root, extra)?);
         let cache = cache_dir();

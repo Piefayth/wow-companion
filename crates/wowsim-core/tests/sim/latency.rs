@@ -1,224 +1,10 @@
 use super::*;
-use std::sync::LazyLock;
-
-const PER_MS: i64 = 1 << 17;
-const BUDGET: i64 = 1000 * PER_MS / 60;
-const REFERENCE: usize = 60;
-const TAB: &str = "tab.r1.compendium-counter";
-const MOUSE: &str = "mouse.row.counter-front";
-const METRICS: [&str; 16] = [
-    "press",
-    "press_c",
-    "api",
-    "press_alloc",
-    "settle",
-    "after",
-    "after_c",
-    "after_api",
-    "alloc",
-    "peak",
-    "peak_c",
-    "peak_api",
-    "steady",
-    "steady_c",
-    "steady_api",
-    "steady_alloc",
-];
-
-#[derive(serde::Deserialize)]
-struct Case {
-    mode: String,
-    screen: String,
-    setup: Vec<V>,
-    ops: Vec<V>,
-    fixture: Vec<String>,
-    observe: usize,
-    check: String,
-}
-#[derive(serde::Deserialize)]
-struct Suite {
-    helpers: String,
-    fixtures: BTreeMap<String, String>,
-    scenarios: BTreeMap<String, Case>,
-}
-static SUITE: LazyLock<Suite> = LazyLock::new(|| serde_json::from_str(include_str!("../../src/latency.json")).unwrap());
-
-fn boot(s: &mut Session, count: bool) {
-    s.do_op(json!({"op":"probe","per_ms":if count {json!(PER_MS)}else{json!(false)}}));
-    s.do_op(json!({"op":"boot","fixtures":s.pack.fixtures(),"saves":[]}));
-    s.sim.exec_named(&SUITE.helpers, "@input_latency_helpers").unwrap();
-}
-
-fn input(s: &mut Session, op: &V) {
-    match op["op"].as_str().unwrap() {
-        "click" | "wheel" => {
-            let xy = s.lua(&format!("return Centre({})", op["target"].as_str().unwrap()));
-            let scale = s.lua("return UIParent:GetEffectiveScale()").as_f64().unwrap();
-            s.do_op(
-                json!({"op":"mouse","action":op["op"],"button":op["button"],"delta":op["delta"],
-                "x":xy[0].as_f64().unwrap()*scale,"y":800.-xy[1].as_f64().unwrap()*scale}),
-            );
-        }
-        _ => {
-            s.run(op).unwrap();
-        }
-    }
-}
-
-impl Case {
-    fn open(&self, s: &mut Session) -> usize {
-        s.lua("_INPUT_LATENCY.Arm()");
-        s.do_op(json!({"op":"size","size":"medium"}));
-        s.do_op(json!({"op":"mode","mode":self.mode}));
-        s.do_op(json!({"op":"goto","screen":self.screen}));
-        let mut waits = 0;
-        let mut settle = |s: &mut Session| {
-            s.frames(120);
-            waits += 1;
-        };
-        settle(s);
-        for op in &self.setup {
-            if let Some(code) = op.as_str() {
-                s.lua(code);
-            } else if op["op"] == "wait" {
-                settle(s)
-            } else {
-                input(s, op)
-            }
-        }
-        if !self.setup.is_empty() {
-            settle(s)
-        }
-        s.lua("Diagnostics(true)");
-        waits
-    }
-    fn measure(&self, s: &mut Session) -> V {
-        s.sim
-            .eval_json(
-                "_INPUT_LATENCY.Press(...)",
-                "@session",
-                &json!({"observe":self.observe,"profile":false,"alloc":false}),
-            )
-            .unwrap();
-        for op in &self.ops {
-            input(s, op)
-        }
-        let n = s.lua("return _INPUT_LATENCY.Remaining()").as_u64().unwrap();
-        s.frames(n + REFERENCE as u64);
-        let out = s.lua("return _INPUT_LATENCY.Disarm()");
-        s.lua("local d=Diagnostics(true) assert(not d.errors[1],d.errors[1]) assert(not d.problems[1],d.problems[1])");
-        out
-    }
-    fn replay(&self, s: &mut Session) -> [V; 2] {
-        if !self.fixture.is_empty() {
-            let code = self
-                .fixture
-                .iter()
-                .map(|k| SUITE.fixtures[k].as_str())
-                .collect::<String>();
-            s.lua(&code);
-        }
-        ["cold", "warm"].map(|_| {
-            self.open(s);
-            let out = self.measure(s);
-            if !self.check.is_empty() {
-                s.lua(&self.check);
-            }
-            out
-        })
-    }
-}
-
-#[derive(Debug, PartialEq, Clone)]
-struct Summary {
-    screen: V,
-    observe: usize,
-    values: BTreeMap<&'static str, i64>,
-}
-impl Summary {
-    fn new(out: &V) -> Self {
-        let observe = out["observe"].as_u64().unwrap() as usize;
-        let mut values = BTreeMap::from([("settle", out["settle"].as_i64().unwrap())]);
-        let mut frames = 0;
-        for p in out["phases"].as_array().unwrap() {
-            let frame = p["name"] == "frame";
-            let keys = if !frame {
-                ["press", "press_c", "api", "press_alloc"]
-            } else if frames < observe {
-                ["after", "after_c", "after_api", "alloc"]
-            } else {
-                ["steady", "steady_c", "steady_api", "steady_alloc"]
-            };
-            for (key, field) in keys.into_iter().zip(["ours", "blocks", "api", "bytes"]) {
-                *values.entry(key).or_default() += p[field].as_i64().unwrap();
-            }
-            if frame {
-                for (key, field) in [("peak", "ours"), ("peak_c", "blocks"), ("peak_api", "api")] {
-                    let v = values.entry(key).or_default();
-                    *v = (*v).max(p[field].as_i64().unwrap());
-                }
-                frames += 1;
-            }
-        }
-        assert_eq!(frames, observe + REFERENCE);
-        Self {
-            screen: out["screen"].clone(),
-            observe,
-            values,
-        }
-    }
-    fn unsettled(&self) -> bool {
-        self.values["settle"] >= self.observe as i64
-    }
-    fn physics(&self) -> Vec<String> {
-        let mut errors = vec![];
-        if self.unsettled() {
-            errors.push(format!("unsettled: {}/{}", self.values["settle"], self.observe));
-        }
-        for i in ["press", "peak"] {
-            if self.values[i] > BUDGET {
-                errors.push(format!("frame budget exceeded: {} {} > {BUDGET}", i, self.values[i]));
-            }
-        }
-        errors
-    }
-    fn describe(&self) -> String {
-        let mut text = format!("screen={}", self.screen);
-        for m in METRICS {
-            text += &format!(" {m}={}", self.values[m]);
-        }
-        text
-    }
-    fn compare(&self, b: &Self) -> Vec<String> {
-        assert_eq!(self.observe, b.observe);
-        if self.unsettled() || b.unsettled() {
-            return vec![format!(
-                "unsettled: {} -> {}",
-                b.values["settle"], self.values["settle"]
-            )];
-        }
-        let mut changes = vec![];
-        if self.screen != b.screen {
-            changes.push(format!(
-                "behaviour change:\n  base {}\n  head {}",
-                b.describe(),
-                self.describe()
-            ));
-        }
-        for m in METRICS {
-            let (old, new) = (b.values[m], self.values[m]);
-            if new > old {
-                changes.push(format!("{m} {old} -> {new}"));
-            }
-        }
-        changes
-    }
-}
+use crate::tests::{mirror, prepared, root, session};
 
 fn fresh(pack: &pack::Pack, id: &str) -> [V; 2] {
     prepared(pack, |s| {
-        boot(s, true);
-        SUITE.scenarios[id].replay(s)
+        boot(s, true, &[], None).unwrap();
+        SUITE.scenarios[id].replay(s, true, false, false).unwrap()
     })
 }
 
@@ -226,29 +12,36 @@ fn fresh(pack: &pack::Pack, id: &str) -> [V; 2] {
 fn frame_budget_and_restore() {
     let cases = &SUITE.scenarios;
     assert_eq!(cases.len(), 47);
-    assert_eq!(cases["house.sell"].fixture, ["keyboard", "house", "full_bag"]);
+    assert_eq!(
+        cases["house.sell"].fixture,
+        ["keyboard", "house", "full_bag"]
+    );
     assert_eq!(cases["home.search"].ops, [json!({"op":"key","key":"f"})]);
     let mut ids: Vec<_> = cases.keys().collect();
     ids.sort_by_key(|id| blake3::hash(id.as_bytes()).as_bytes().to_owned());
-    // Each worker holds a snapshotted VM and boots an independent VM per input.
-    let workers = std::thread::available_parallelism().unwrap().get().min(6);
-    let pending = std::sync::Mutex::new(ids.into_iter());
+    let workers = std::thread::available_parallelism().unwrap().get().min(3);
     std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
+        for batch in ids.chunks(ids.len().div_ceil(workers)) {
+            scope.spawn(move || {
                 let pack = pack::Pack::load(&root(), &[]).unwrap();
+                // Keep only the traces from fresh boots before allocating the replay VM and snapshot.
+                let traces: Vec<_> = batch.iter().map(|&id| (id, fresh(&pack, id))).collect();
                 prepared(&pack, |s| {
-                    boot(s, true);
+                    boot(s, true, &[], None).unwrap();
                     let snap = s.sim.snapshot();
                     let probe = include_str!("clean.lua");
                     let initial = s.lua(probe);
-                    for id in std::iter::from_fn(|| pending.lock().unwrap().next()) {
-                        s.sim.exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua").unwrap();
+                    for (id, expected) in traces {
+                        s.sim
+                            .exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua")
+                            .unwrap();
                         s.sim.restore(&snap);
                         assert_eq!(s.lua(probe), initial, "heap or random stream before {id}");
                         s.sim.restore(&snap);
-                        let restored = cases[id].replay(s);
-                        for (phase, (a, b)) in ["cold", "warm"].into_iter().zip(restored.iter().zip(fresh(&pack, id))) {
+                        let restored = cases[id].replay(s, true, false, false).unwrap();
+                        for (phase, (a, b)) in
+                            ["cold", "warm"].into_iter().zip(restored.iter().zip(expected))
+                        {
                             let summary = Summary::new(a);
                             assert_eq!(summary, Summary::new(&b), "{id} {phase}");
                             assert_eq!(summary.physics(), Vec::<String>::new(), "{id} {phase}");
@@ -278,10 +71,22 @@ fn planted_work() {
         ("large", json!({"frame":4,"entries":8192})),
         ("every", json!({"every":true,"iterations":2000})),
         ("third", json!({"third":true,"iterations":2000})),
-        ("press_empty", json!({"press":true,"resume":true,"iterations":0})),
-        ("press_full", json!({"press":true,"resume":true,"iterations":5000})),
-        ("after_empty", json!({"frame":4,"resume":true,"iterations":0})),
-        ("after_full", json!({"frame":4,"resume":true,"iterations":5000})),
+        (
+            "press_empty",
+            json!({"press":true,"resume":true,"iterations":0}),
+        ),
+        (
+            "press_full",
+            json!({"press":true,"resume":true,"iterations":5000}),
+        ),
+        (
+            "after_empty",
+            json!({"frame":4,"resume":true,"iterations":0}),
+        ),
+        (
+            "after_full",
+            json!({"frame":4,"resume":true,"iterations":5000}),
+        ),
     ];
     let mouse = [
         ("mouse", json!({"paint":false})),
@@ -291,20 +96,24 @@ fn planted_work() {
     let pack = pack::Pack::load(&root(), &[]).unwrap();
     for (id, group) in [(TAB, &plans[..]), (MOUSE, &mouse[..])] {
         prepared(&pack, |s| {
-            boot(s, true);
+            boot(s, true, &[], None).unwrap();
             let case = &SUITE.scenarios[id];
-            case.open(s);
+            case.open(s).unwrap();
             if id == MOUSE {
-                case.measure(s);
-                case.open(s);
+                case.measure(s, false, false).unwrap();
+                case.open(s).unwrap();
             }
             let ready = s.sim.snapshot();
             for &(name, ref plan) in group {
                 s.sim.restore(&ready);
                 s.sim
-                    .call_chunk_json(include_str!("work.lua"), "@WowCompanion_Window/Planted.lua", plan)
+                    .call_chunk_json(
+                        include_str!("work.lua"),
+                        "@WowCompanion_Window/Planted.lua",
+                        plan,
+                    )
                     .unwrap();
-                rows.insert(name, Summary::new(&case.measure(s)));
+                rows.insert(name, Summary::new(&case.measure(s, false, false).unwrap()));
             }
         });
     }
@@ -320,7 +129,13 @@ fn planted_work() {
             );
         }
     };
-    assert_eq!((rows["clean"].values["settle"], rows["late"].values["settle"]), (3, 10));
+    assert_eq!(
+        (
+            rows["clean"].values["settle"],
+            rows["late"].values["settle"]
+        ),
+        (3, 10)
+    );
     assert!(rows["clean"].compare(&rows["unpainted"])[0].starts_with("behaviour change:"));
     check("clean", "unpainted", &["settle"]);
     check("clean", "late", &[]);
@@ -339,7 +154,10 @@ fn planted_work() {
     }
     for m in ["press", "after"] {
         let (full, empty) = (format!("{m}_full"), format!("{m}_empty"));
-        assert_eq!(rows[full.as_str()].values[m] - rows[empty.as_str()].values[m], 2 * 5000);
+        assert_eq!(
+            rows[full.as_str()].values[m] - rows[empty.as_str()].values[m],
+            2 * 5000
+        );
         check(&full, &empty, &[m]);
     }
     for m in ["every", "third"] {
@@ -355,7 +173,7 @@ fn planted_work() {
 #[test]
 fn clocks_and_random() {
     session(&root(), &[], |s| {
-        boot(s, true);
+        boot(s, true, &[], None).unwrap();
         let press = r#"
             local seen = GetTime()
             _INPUT_LATENCY.Press({observe=1})
@@ -379,7 +197,7 @@ fn clocks_and_random() {
 #[test]
 fn first_update() {
     session(&root(), &[], |s| {
-        boot(s, false);
+        boot(s, false, &[], None).unwrap();
         for id in [
             "menu.chat",
             "list.down.compendium-home",
@@ -389,7 +207,7 @@ fn first_update() {
             "scroll.wheel.compendium-zone",
         ] {
             let case = &SUITE.scenarios[id];
-            case.open(s);
+            case.open(s).unwrap();
             s.lua(
                 r#"
                 local turns, firstTurn = {}
@@ -399,7 +217,7 @@ fn first_update() {
             "#,
             );
             for op in &case.ops {
-                input(s, op);
+                input(s, op).unwrap();
             }
             assert_eq!(s.lua("return InputYielded()"), true, "{id}");
         }
@@ -411,13 +229,13 @@ fn slowdown_and_setup_boundaries() {
     let pack = pack::Pack::load(&root(), &[]).unwrap();
     let before = fresh(&pack, TAB);
     prepared(&pack, |s| {
-        boot(s, true);
+        boot(s, true, &[], None).unwrap();
         let snap = s.sim.snapshot();
         let cases = &SUITE.scenarios;
-        assert_eq!(cases["house.buy"].open(s), 2);
-        assert_eq!(cases["house.cloth"].open(s), 3);
+        assert_eq!(cases["house.buy"].open(s).unwrap(), 2);
+        assert_eq!(cases["house.cloth"].open(s).unwrap(), 3);
         s.sim.restore(&snap);
-        assert_eq!(cases[TAB].replay(s), before);
+        assert_eq!(cases[TAB].replay(s, true, false, false).unwrap(), before);
         s.sim.restore(&snap);
         s.sim
             .exec_named(include_str!("leaks.lua"), "@PlantedLeaks.lua")
@@ -428,8 +246,8 @@ fn slowdown_and_setup_boundaries() {
                 "@WowCompanion_Window/Planted.lua",
             )
             .unwrap();
-        cases[TAB].open(s);
-        let slowed = Summary::new(&cases[TAB].measure(s));
+        cases[TAB].open(s).unwrap();
+        let slowed = Summary::new(&cases[TAB].measure(s, false, false).unwrap());
         assert!(
             slowed
                 .compare(&Summary::new(&before[0]))
@@ -437,9 +255,11 @@ fn slowdown_and_setup_boundaries() {
                 .any(|v| v.starts_with("press "))
         );
         s.sim.restore(&snap);
-        s.sim.exec_named(include_str!("clean.lua"), "@AssertClean.lua").unwrap();
+        s.sim
+            .exec_named(include_str!("clean.lua"), "@AssertClean.lua")
+            .unwrap();
         s.sim.restore(&snap);
-        assert_eq!(cases[TAB].replay(s), before);
+        assert_eq!(cases[TAB].replay(s, true, false, false).unwrap(), before);
     })
 }
 
@@ -527,9 +347,13 @@ fn checkout_paths() {
     });
     let fixtures = Path::new("crates/wowsim-core/src/fixtures.lua");
     fs::create_dir_all(tmp.0.join(fixtures.parent().unwrap())).unwrap();
-    fs::copy(root().parent().unwrap().join(fixtures), tmp.0.join(fixtures)).unwrap();
+    fs::copy(
+        root().parent().unwrap().join(fixtures),
+        tmp.0.join(fixtures),
+    )
+    .unwrap();
     let mut child = std::process::Command::new(exe)
-        .args(["--exact", "tests::latency::checkout_paths"])
+        .args(["--exact", "latency::tests::checkout_paths"])
         .env("WOWSIM_RELOCATED_TEST", &tmp.0)
         .spawn()
         .unwrap();
@@ -541,7 +365,13 @@ fn checkout_paths() {
 
 #[test]
 fn fixed_intervals() {
-    let trace = |work: &[i64], settle: usize, press: i32, last: i32, idle: i32, end: i32, field: &str| {
+    let trace = |work: &[i64],
+                 settle: usize,
+                 press: i32,
+                 last: i32,
+                 idle: i32,
+                 end: i32,
+                 field: &str| {
         let mut phases = vec![json!({"name":"press","ours":0,"api":1,"blocks":0,"bytes":press})];
         for i in 0..work.len() + REFERENCE {
             let bytes = if i == work.len() - 1 {
@@ -565,7 +395,10 @@ fn fixed_intervals() {
     let mut spike = base(&[190, 30, 10, 10, 10]);
     assert_eq!(spike.compare(&spread), ["peak 110 -> 190"]);
     spike.screen = json!(2);
-    for (head, before, costs) in [(&spike, &spread, vec!["peak 110 -> 190"]), (&spread, &spike, vec![])] {
+    for (head, before, costs) in [
+        (&spike, &spread, vec!["peak 110 -> 190"]),
+        (&spread, &spike, vec![]),
+    ] {
         let changes = head.compare(before);
         assert_eq!(
             changes[0],
@@ -598,7 +431,10 @@ fn fixed_intervals() {
     let busy = trace(work, 2, 0, 0, 0, 1, "");
     assert_eq!(last.compare(&press), ["alloc 0 -> 1"]);
     assert_eq!(press.compare(&last), ["press_alloc 0 -> 1"]);
-    assert_eq!(idle.compare(&last), [format!("steady_alloc 0 -> {REFERENCE}")]);
+    assert_eq!(
+        idle.compare(&last),
+        [format!("steady_alloc 0 -> {REFERENCE}")]
+    );
     assert_eq!(busy.compare(&clean), ["steady 0 -> 1"]);
     assert!(clean.compare(&busy).is_empty() && clean.compare(&idle).is_empty());
     let limit = SUITE.scenarios["home.search"].observe;

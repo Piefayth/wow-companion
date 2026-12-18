@@ -1,5 +1,6 @@
 use super::*;
-use std::{collections::BTreeSet, sync::LazyLock, time::UNIX_EPOCH};
+#[path = "../client/fidelity.rs"]
+mod fidelity;
 use xml::reader::{EventReader, XmlEvent};
 
 fn directory(var: &str, path: &str) -> PathBuf {
@@ -11,64 +12,7 @@ fn wow() -> PathBuf {
 fn staged() -> PathBuf {
     directory("WC_STAGED_ADDONS", r"S:\wc-think\wowsim-compat\addons")
 }
-fn text(path: &Path) -> String {
-    let bytes = fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').into()
-}
-
-static UI: LazyLock<PathBuf> = LazyLock::new(|| {
-    let local = root().parent().unwrap().join("docs/wow-ui-source");
-    let base = if local.is_dir() {
-        local
-    } else {
-        let git = std::process::Command::new("git")
-            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-            .output()
-            .unwrap();
-        assert!(git.status.success());
-        Path::new(String::from_utf8(git.stdout).unwrap().trim())
-            .parent()
-            .unwrap()
-            .join("docs/wow-ui-source")
-    };
-    base.join("Interface/AddOns")
-});
-
-static DATA: LazyLock<V> = LazyLock::new(|| {
-    let cache = directory("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache");
-    let ui = &*UI;
-    let docs = ui.join("Blizzard_APIDocumentationGenerated");
-    let mut files = vec![];
-    for e in fs::read_dir(&docs).unwrap() {
-        let e = e.unwrap();
-        let name = e.file_name().into_string().unwrap();
-        if name.ends_with(".lua") {
-            let meta = e.metadata().unwrap();
-            let time = meta.modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-            files.push(format!("{name}:{time}:{}", meta.len()));
-        }
-    }
-    files.sort();
-    let key = sha1_smol::Sha1::from(files.join("\n") + "|v5").digest().to_string();
-    let data = |p: PathBuf| serde_json::from_str::<V>(&text(&p)).unwrap();
-    let enums = data(cache.join(format!("blizzard_enums-{}.json", &key[..16])));
-    // CASC build key for the Forever 1.60.1.71346 UI and GetBuildInfo in sim_base.lua.
-    const UI_BUILD_KEY: &str = "c92e92629e8cc3b3e5c28db0b6429cc4";
-    let strings = data(cache.join(format!("global_strings-{UI_BUILD_KEY}.json")));
-    let engine = data(
-        root()
-            .parent()
-            .unwrap()
-            .join("tools/wowsim/forever_1601_engine_data.json"),
-    );
-    let signatures = include_str!("../../../../docs/api-1.60.1-signatures.txt");
-    let methods: BTreeSet<_> = signatures
-        .lines()
-        .filter_map(|l| l.split_once('(')?.0.split_once(':').map(|v| v.1))
-        .collect();
-    json!({"enums":enums,"strings":strings,"colors":engine,"methods":methods})
-});
-
+use platform::{UI, text};
 fn xml(path: &Path) -> V {
     let mut stack = vec![];
     for event in EventReader::from_str(&text(path)) {
@@ -205,41 +149,14 @@ fn eager(all: &BTreeMap<String, V>) -> Vec<&str> {
 }
 
 fn run(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool, script: &str) {
-    let mut sim = pack::load_headless(Default::default()).unwrap();
-    sim.call_host_chunk_json(include_str!("platform.lua"), "@platform", &DATA)
-        .unwrap();
-    sim.exec_host(include_str!("../addons/load_all/client.lua"), "@client")
-        .unwrap();
-    sim.exec_host(include_str!("../../../../tools/luagame_ui.lua"), "@luagame_ui")
-        .unwrap();
-    sim.exec_host(include_str!("../../../../tools/wowsim/xml_helpers.lua"), "@xml_helpers")
-        .unwrap();
-    sim.exec_host(include_str!("framexml.lua"), "@framexml").unwrap();
-    sim.exec_host(
-        &format!(
-            "local function setup(...)\n{}\nend setup(Host)",
-            include_str!("../../../../tools/wowsim/sim_base.lua")
-        ),
-        "@sim_base",
-    )
-    .unwrap();
-    sim.exec_host(include_str!("../../../../tools/wowsim/pre_shared.lua"), "@pre_shared")
-        .unwrap();
-    let bliz = &*UI;
-    for file in include_str!("../../../../tools/wowsim/shared_core.txt").lines() {
-        let path = bliz.join(file);
-        if path.is_file() {
-            let owner = file.split('/').next().unwrap();
-            sim.exec_host(
-                &format!(
-                    "local function chunk(...)\n{}\nend Shared({owner:?},chunk)",
-                    text(&path)
-                ),
-                &format!("@{file}"),
-            )
-            .unwrap();
-        }
-    }
+    let mut sim = platform(specs, roots, ui);
+    sim.exec_host(script, "@interaction").unwrap();
+    sim.exec_host("Clean()", "@check").unwrap();
+}
+
+fn platform(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool) -> Simulator {
+    let mut sim=platform::platform();
+    let bliz=&*UI;
     for file in include_str!("../../../../tools/wowsim/shared_templates.txt").lines() {
         let path = bliz.join(file);
         if path.is_file() {
@@ -247,6 +164,7 @@ fn run(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool, script: &str) {
                 .unwrap();
         }
     }
+    sim.exec_host("Inventory()", "@inventory").unwrap();
     if ui {
         sim.call_host_chunk_json(
             include_str!("../../../../tools/wowsim/blizzard_ui.lua"),
@@ -265,8 +183,7 @@ fn run(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool, script: &str) {
         &json!([specs, roots]),
     )
     .unwrap();
-    sim.exec_host(script, "@interaction").unwrap();
-    sim.exec_host("Clean()", "@check").unwrap();
+    sim
 }
 
 #[test]
@@ -387,5 +304,23 @@ fn companion_stack() {
     });
     let eager = eager(&all);
     assert!(eager.len() >= 24);
-    run(&all, &eager, false, "Tick(.1)");
+    let sc: Vec<_> = eager.iter().filter(|n| n.starts_with("SimpleController")).collect();
+    assert!(sc.len() >= 8);
+    let mut sim = platform(&all, &eager, false);
+    sim.call_chunk_json(
+        "for _,name in ipairs(...) do assert(C_AddOns.IsAddOnLoaded(name),name) end",
+        "@controller",
+        &json!(sc),
+    ).unwrap();
+    sim.exec(r#"Tick(.1)
+local controller = C_AddOns.GetAddOnLocalTable("SimpleController")
+assert(controller.Needed())
+local built = false
+controller.EachActionButton(function(button)
+    assert(button.IconMask and button.Count and button.cooldown)
+    built = true
+end)
+assert(built)
+assert(SimpleControllerKeyboard~=nil and SimpleControllerRing~=nil and SimpleControllerBagsFrame~=nil)
+Clean()"#).unwrap();
 }

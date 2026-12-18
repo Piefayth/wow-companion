@@ -4,8 +4,22 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 
-import combatlog
+import os
+from contextlib import contextmanager
 import game
+
+
+@contextmanager
+def writer(lock):
+    """One writer for a complete publication. The OS releases it on exit."""
+    if os.name == "nt":
+        with os.fdopen(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_TEMPORARY | os.O_WRONLY), "wb"):
+            yield
+    else:
+        import fcntl
+        with open(lock, "ab") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
 
 
 def literal(v):
@@ -35,7 +49,7 @@ def publish_pack(out, addon, title, notes, chunks, *, personal=False, author=Non
     out.parent.mkdir(parents=True, exist_ok=True)
     toc = out / (addon + ".toc")
     lock = out.with_name("." + out.name + ".pack-lock")
-    with combatlog.writer(lock), TemporaryDirectory(dir=out.parent) as tmp:
+    with writer(lock), TemporaryDirectory(dir=out.parent) as tmp:
         if any(other != toc for other in out.glob("*.toc")):
             raise ValueError("each optional addon needs its own output directory")
         previous = set(toc.read_text(encoding="utf-8").splitlines()) if toc.exists() else set()

@@ -127,6 +127,7 @@ impl Options<'_> {
         } else {
             with_session(&pack::Pack::load(root, &[])?, |s| {
                 if scene == Scene::Cold {
+                    s.sim.exec(include_str!("auction.lua"))?;
                     s.sim.exec(include_str!("sell.lua"))?;
                 }
                 let fixtures = (scene == Scene::Rich).then(|| s.pack.fixtures());
@@ -235,7 +236,7 @@ impl Options<'_> {
             for (i, label) in labels.into_iter().enumerate() {
                 let trace = if group == Scene::Cold {
                     s.sim
-                        .exec(["SellOpen()", "Deliver(13468)", "Deliver(15417,12363)", "Resolve()"][i])?;
+                        .exec(["SellOpen()", "CacheItems(13468)", "CacheItems(15417,12363)", "Resolve()"][i])?;
                     s.tick(0.05, if i == 3 { 14 } else { 5 })?;
                     let mut trace = s.sim.eval_json("return Trace()", "@sell", &V::Null)?;
                     if trace["cached_ids"] == json!({}) {

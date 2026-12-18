@@ -13,12 +13,8 @@ function meter:GetStringWidth()
     end
     return 1+bank[tonumber(path:sub(-9,-5))][i-2]
 end
-local prefix="Interface\\AddOns\\WowCompanion_Link\\Signals\\"
-local bell=0
-function PlaySoundFile(path) return true,path end
-function C_Sound.IsPlaying(path)
-    if path==prefix.."pulse-"..Pulse..".wav" then return true end
-    if path==prefix..("g0-%03d.wav"):format(bell+1) and bell<3 then bell=bell+1 return true end
+StreamDescriptor={v=WC.Wire.Version,build="sim",generation=1,capacity=8192,next_slot=1,next_seq=1}
+function StreamPlaying(path,prefix)
     return seq>0 and path==prefix..("s-%02d.wav"):format(seq)
 end
 function Stage()

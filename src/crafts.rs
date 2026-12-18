@@ -66,7 +66,7 @@ pub(crate) const COLUMNS: &[&str] = &[
     "inputs",
 ];
 
-fn skill_name(id: &str) -> Option<&'static str> {
+pub(crate) fn skill_name(id: &str) -> Option<&'static str> {
     SKILLS.iter().find(|&&(k, _)| k == id).map(|&(_, v)| v)
 }
 
@@ -124,7 +124,7 @@ fn py_sig3(x: f64) -> f64 {
     py_fmt_g_prec(x, 3).parse::<f64>().unwrap_or(x)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct Craft {
     pub(crate) spell: String,
     pub(crate) name: String,
@@ -159,11 +159,87 @@ fn get_col<'a>(row: &'a [String], idx: Option<usize>) -> &'a str {
     idx.and_then(|i| row.get(i)).map(String::as_str).unwrap_or("")
 }
 
-/// Every craft the client knows, matching `tools/recipes.py` (`crafts()`) in exact order.
-pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
-    let build = &census.source.client;
+pub(crate) struct Cooldowns {
+    categories: HashMap<String, String>,
+    spells: HashMap<String, (i64, Option<String>)>,
+}
 
-    let (sr_h, sr_rows) = read_db2_table("SpellReagents", build)?;
+impl Cooldowns {
+    pub(crate) fn get(&self, spell: &str) -> Option<&(i64, Option<String>)> {
+        self.spells.get(spell)
+    }
+
+    fn category(&self, id: Option<&str>) -> String {
+        let id = id.unwrap_or("unknown");
+        self.categories.get(id).cloned().unwrap_or_else(|| format!("category {id}"))
+    }
+}
+
+pub(crate) fn cooldowns(build: &str) -> io::Result<Cooldowns> {
+    cooldowns_from(|name| read_db2_table(name, build))
+}
+
+fn cooldowns_from(table: impl Fn(&str) -> io::Result<(Vec<String>, Vec<Vec<String>>)>) -> io::Result<Cooldowns> {
+    // SpellCategory
+    let (sc_h, sc_rows) = table("SpellCategory")?;
+    let mut spell_cats: HashMap<String, String> = HashMap::new();
+    if !sc_rows.is_empty() {
+        let sc_id = col_index(&sc_h, "ID")?;
+        let sc_name = col_index(&sc_h, "Name_lang")?;
+        for r in &sc_rows {
+            spell_cats
+                .entry(get_col(r, Some(sc_id)).to_owned())
+                .or_insert_with(|| get_col(r, Some(sc_name)).to_owned());
+        }
+    }
+    let mut cooldowns = Cooldowns { categories: spell_cats, spells: HashMap::new() };
+
+    // SpellCategories + SpellCooldowns
+    let (sg_h, sg_rows) = table("SpellCategories")?;
+    let mut cat_of: HashMap<String, String> = HashMap::new();
+    if !sg_rows.is_empty() {
+        let sg_spell = col_index(&sg_h, "SpellID")?;
+        let sg_cat = col_index(&sg_h, "Category")?;
+        let sg_diff = col_index(&sg_h, "DifficultyID")?;
+        for r in &sg_rows {
+            if get_col(r, Some(sg_diff)) == "0" {
+                cat_of.insert(get_col(r, Some(sg_spell)).to_owned(), get_col(r, Some(sg_cat)).to_owned());
+            }
+        }
+    }
+
+    let (cd_h, cd_rows) = table("SpellCooldowns")?;
+    if !cd_rows.is_empty() {
+        let cd_spell = col_index(&cd_h, "SpellID")?;
+        let cd_diff = col_index(&cd_h, "DifficultyID")?;
+        let cd_own = col_index(&cd_h, "RecoveryTime")?;
+        let cd_shared = col_index(&cd_h, "CategoryRecoveryTime")?;
+        for r in &cd_rows {
+            if get_col(r, Some(cd_diff)) != "0" {
+                continue;
+            }
+            let own = get_col(r, Some(cd_own)).parse::<i64>().unwrap_or(0);
+            let shared = get_col(r, Some(cd_shared)).parse::<i64>().unwrap_or(0);
+            let spell = get_col(r, Some(cd_spell));
+            if shared > own {
+                let cname = cooldowns.category(cat_of.get(spell).map(String::as_str));
+                cooldowns.spells.insert(spell.to_owned(), (shared, Some(cname)));
+            } else if own != 0 {
+                cooldowns.spells.insert(spell.to_owned(), (own, None));
+            }
+        }
+    }
+
+    Ok(cooldowns)
+}
+
+/// Profession recipes in client order, followed by item-use crafts.
+pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
+    crafts_from(census, |name| read_db2_table(name, &census.source.client))
+}
+
+fn crafts_from(census: &Census, table: impl Fn(&str) -> io::Result<(Vec<String>, Vec<Vec<String>>)>) -> io::Result<Vec<Craft>> {
+    let (sr_h, sr_rows) = table("SpellReagents")?;
     let mut reagents: HashMap<String, Vec<(String, f64)>> = HashMap::new();
     if !sr_rows.is_empty() {
         let sr_spell = col_index(&sr_h, "SpellID")?;
@@ -185,7 +261,7 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
         }
     }
 
-    let (se_h, se_rows) = read_db2_table("SpellEffect", build)?;
+    let (se_h, se_rows) = table("SpellEffect")?;
     let mut makes: HashMap<String, Vec<(String, i64)>> = HashMap::new();
     if !se_rows.is_empty() {
         let se_spell = col_index(&se_h, "SpellID")?;
@@ -208,61 +284,7 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
         }
     }
 
-    // SpellCategory
-    let (sc_h, sc_rows) = read_db2_table("SpellCategory", build)?;
-    let mut spell_cats: HashMap<String, String> = HashMap::new();
-    if !sc_rows.is_empty() {
-        let sc_id = col_index(&sc_h, "ID")?;
-        let sc_name = col_index(&sc_h, "Name_lang")?;
-        for r in &sc_rows {
-            spell_cats
-                .entry(get_col(r, Some(sc_id)).to_owned())
-                .or_insert_with(|| get_col(r, Some(sc_name)).to_owned());
-        }
-    }
-    let lookup_cat = |cat: Option<&str>| -> String {
-        match cat {
-            Some(c) => spell_cats.get(c).cloned().unwrap_or_else(|| format!("category {c}")),
-            None => "category None".to_owned(),
-        }
-    };
-
-    // SpellCategories + SpellCooldowns
-    let (sg_h, sg_rows) = read_db2_table("SpellCategories", build)?;
-    let mut cat_of: HashMap<String, String> = HashMap::new();
-    if !sg_rows.is_empty() {
-        let sg_spell = col_index(&sg_h, "SpellID")?;
-        let sg_cat = col_index(&sg_h, "Category")?;
-        let sg_diff = col_index(&sg_h, "DifficultyID")?;
-        for r in &sg_rows {
-            if get_col(r, Some(sg_diff)) == "0" {
-                cat_of.insert(get_col(r, Some(sg_spell)).to_owned(), get_col(r, Some(sg_cat)).to_owned());
-            }
-        }
-    }
-
-    let (cd_h, cd_rows) = read_db2_table("SpellCooldowns", build)?;
-    let mut cds: HashMap<String, (i64, Option<String>)> = HashMap::new();
-    if !cd_rows.is_empty() {
-        let cd_spell = col_index(&cd_h, "SpellID")?;
-        let cd_diff = col_index(&cd_h, "DifficultyID")?;
-        let cd_own = col_index(&cd_h, "RecoveryTime")?;
-        let cd_shared = col_index(&cd_h, "CategoryRecoveryTime")?;
-        for r in &cd_rows {
-            if get_col(r, Some(cd_diff)) != "0" {
-                continue;
-            }
-            let own = get_col(r, Some(cd_own)).parse::<i64>().unwrap_or(0);
-            let shared = get_col(r, Some(cd_shared)).parse::<i64>().unwrap_or(0);
-            let spell = get_col(r, Some(cd_spell));
-            if shared > own {
-                let cname = lookup_cat(cat_of.get(spell).map(String::as_str));
-                cds.insert(spell.to_owned(), (shared, Some(cname)));
-            } else if own != 0 {
-                cds.insert(spell.to_owned(), (own, None));
-            }
-        }
-    }
+    let cooldowns = cooldowns_from(&table)?;
 
     // Item effects (`taught` and `used`)
     let mut taught: HashMap<String, Vec<String>> = HashMap::new();
@@ -295,7 +317,7 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
                       acquire: Option<String>,
                       item: Option<String>|
      -> Craft {
-        let (cd, shared) = cds.get(spell).cloned().unwrap_or((0, None));
+        let (cd, shared) = cooldowns.get(spell).cloned().unwrap_or((0, None));
         let name = spell
             .parse::<u32>()
             .ok()
@@ -325,7 +347,7 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
         }
     };
 
-    let (sla_h, sla_rows) = read_db2_table("SkillLineAbility", build)?;
+    let (sla_h, sla_rows) = table("SkillLineAbility")?;
     let mut out: Vec<Craft> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     if !sla_rows.is_empty() {
@@ -378,7 +400,7 @@ pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
         if own.max(shared) > c.cooldown {
             c.cooldown = own.max(shared);
             c.shared = if shared > own {
-                Some(lookup_cat(e.get("SpellCategoryID").map(String::as_str)))
+                Some(cooldowns.category(e.get("SpellCategoryID").map(String::as_str)))
             } else {
                 None
             };
@@ -402,7 +424,7 @@ pub(crate) fn vendor_shops(lists: &HarvestLists) -> HashMap<String, Vec<VendorSh
     for (npc, rows) in &lists.vendors {
         for (&item, r) in rows {
             if r.stock == Some(-1)
-                && !r.has_items
+                && !r.requires_items()
                 && r.currencies.is_empty()
                 && let (Some(price), Some(stack)) = (r.price, r.stack)
                 && price > 0
@@ -1081,6 +1103,159 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn market_crafts() {
+        let tables = BTreeMap::from([
+            (
+                "SpellName",
+                "ID,Name_lang\n19047,Cured Rugged Hide\n19566,Salt Shaker\n18560,Mooncloth\n17187,Transmute: Arcanite\n20040,Lesser Eternal Essence",
+            ),
+            (
+                "SpellReagents",
+                "SpellID,Reagent_0,ReagentCount_0,Reagent_1,ReagentCount_1\n19047,8171,1,15409,1\n19566,8150,1\n18560,14256,2\n17187,12359,1,12363,1",
+            ),
+            (
+                "SpellEffect",
+                "SpellID,Effect,EffectItemType,DifficultyID,EffectBasePointsF\n19047,24,15407,0,2\n19566,24,15409,0,\n18560,24,14342,0,1\n17187,24,12360,0,1\n20040,24,16202,0,3",
+            ),
+            (
+                "SpellCooldowns",
+                "SpellID,DifficultyID,RecoveryTime,CategoryRecoveryTime\n18560,0,342000000,0\n17187,0,0,169200000\n19566,0,0,255600000",
+            ),
+            (
+                "SpellCategories",
+                "SpellID,Category,DifficultyID\n17187,310,0\n19566,791,0",
+            ),
+            (
+                "SpellCategory",
+                "ID,Name_lang\n310,Transmute - Alchemy\n791,Item - Salt Shaker\n1951,Enchanting",
+            ),
+            (
+                "SkillLineAbility",
+                "Spell,SkillLine,TrivialSkillLineRankLow,TrivialSkillLineRankHigh,AcquireMethod\n19047,165,225,235,0\n18560,197,270,300,0\n17187,171,275,290,0",
+            ),
+        ]);
+        let mut census = crate::items::test_synthetic_census(15846, "Salt Shaker");
+        let census = &mut census;
+        let template = census.rows[&15846].clone();
+        for (id, name, skill, rank) in [
+            (15846, "Salt Shaker", 165, 250),
+            (16203, "Greater Eternal Essence", 0, 0),
+            (14526, "Pattern: Mooncloth", 197, 230),
+            (15407, "Cured Rugged Hide", 0, 0),
+            (8171, "Rugged Hide", 0, 0),
+            (15409, "Refined Deeprock Salt", 0, 0),
+            (14256, "Felcloth", 0, 0),
+            (14342, "Mooncloth", 0, 0),
+        ] {
+            census.rows.insert(
+                id,
+                crate::items::Item {
+                    id,
+                    name: Some(name.into()),
+                    skill: Some(skill),
+                    skill_rank: Some(rank),
+                    ..template.clone()
+                },
+            );
+        }
+        census.raw_effects = [
+            (15846, "0,19566,0,0,255600000,791"),
+            (16203, "0,20040,-1,-1,500,1951"),
+            (14526, "6,18560,0,-1,-1,0"),
+        ]
+        .map(|(id, row)| crate::items::RawItemEffect {
+            item_id: Some(id),
+            row: "TriggerType,SpellID,Charges,CoolDownMSec,CategoryCoolDownMSec,SpellCategoryID"
+                .split(',')
+                .zip(row.split(','))
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect(),
+        })
+        .into();
+
+        for row in gamedata::parse_csv(tables["SpellName"].as_bytes()).1 {
+            census.spell_names.insert(row[0].parse().unwrap(), row[1].clone());
+        }
+        let mut crafts =
+            crafts_from(census, |name| Ok(gamedata::parse_csv(tables[name].as_bytes()))).unwrap();
+        crafts.sort_by_key(|c| (c.name.clone(), c.spell.parse::<u32>().unwrap()));
+        let craft = |spell: &str| crafts.iter().find(|c| c.spell == spell).unwrap();
+        let hide = craft("19047");
+        assert_eq!(hide.makes, [("15407".into(), 2)]);
+        assert_eq!(
+            (hide.skill.as_deref(), hide.learn),
+            (Some("Leatherworking"), None)
+        );
+        let salt = craft("19566");
+        assert_eq!(salt.makes, [("15409".into(), 1)]);
+        assert_eq!(salt.reagents, [("8150".into(), 1.)]);
+        assert_eq!(
+            (salt.used.as_deref(), salt.skill.as_deref(), salt.learn),
+            (Some("15846"), Some("Leatherworking"), Some(250))
+        );
+        assert_eq!(
+            (salt.cooldown, salt.shared.as_deref()),
+            (255600000, Some("Item - Salt Shaker"))
+        );
+        let moon = craft("18560");
+        assert_eq!(
+            (moon.cooldown, &moon.shared, moon.learn),
+            (342000000, &None, Some(230))
+        );
+        assert_eq!(moon.taught, ["14526"]);
+        let transmute = craft("17187");
+        assert_eq!(
+            (transmute.cooldown, transmute.shared.as_deref()),
+            (169200000, Some("Transmute - Alchemy"))
+        );
+        let essence = craft("20040");
+        assert_eq!(essence.reagents, [("16203".into(), 1.)]);
+        assert_eq!(essence.makes, [("16202".into(), 3)]);
+
+        let duration = |ms: u32| match ms {
+            0..60000 => format!("{} s", py_fmt_g(ms as f64 / 1000.)),
+            60000..3600000 => format!("{} min", market::py_round_1(ms as f64 / 60000.)),
+            _ => format!("{} h", market::py_round_1(ms as f64 / 3600000.)),
+        };
+        for (ms, words) in [(255600000, "71 h"), (500, "0.5 s"), (600000, "10 min")] {
+            assert_eq!(duration(ms), words);
+        }
+        let lines = BTreeMap::from([(19047, vec![165]), (18560, vec![197, 165])]);
+        let index = |keys: &dyn Fn(&Craft) -> Vec<u32>| {
+            let mut out = BTreeMap::<u32, Vec<u32>>::new();
+            for c in &crafts {
+                for key in keys(c).into_iter().collect::<std::collections::BTreeSet<_>>() {
+                    out.entry(key).or_default().push(c.spell.parse().unwrap());
+                }
+            }
+            out
+        };
+        let making = index(&|c| c.makes.iter().map(|(i, _)| i.parse().unwrap()).collect());
+        let using = index(&|c| c.reagents.iter().map(|(i, _)| i.parse().unwrap()).collect());
+        let by_line = index(&|c| {
+            lines
+                .get(&c.spell.parse::<u32>().unwrap())
+                .cloned()
+                .unwrap_or_default()
+        });
+        for c in &crafts {
+            let spell = c.spell.parse().unwrap();
+            for (item, _) in &c.makes {
+                assert!(making[&item.parse::<u32>().unwrap()].contains(&spell))
+            }
+            for (item, _) in &c.reagents {
+                assert!(using[&item.parse::<u32>().unwrap()].contains(&spell))
+            }
+        }
+        assert_eq!(making[&15409], [19566]);
+        assert_eq!(using[&16203], [20040]);
+        assert_eq!(
+            by_line,
+            BTreeMap::from([(165, vec![19047, 18560]), (197, vec![18560])])
+        );
+    }
 
     #[test]
     fn purchase_picks_cheapest_combination_and_respects_lot_limits() {

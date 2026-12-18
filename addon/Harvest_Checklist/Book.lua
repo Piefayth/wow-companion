@@ -1162,7 +1162,7 @@ function B.ObjectSpots(points, reach, pace)
 					end)
 					-- a point within the cluster's circle leaves it as it is (the smallest circle round
 					-- points and one inside it is theirs): only one outside asks it anew (each asked anew
-					-- made a mailbox's hundreds of points one call of 39 ms, tools/load_all.py, 2026-12-09)
+					-- made a mailbox's hundreds of points one call of 39 ms, wowsim load-all, 2026-12-09)
 					local cluster = { seed }
 					local cx, cy, cr = seed.x, seed.y, 0
 					for _, h in ipairs(cands) do

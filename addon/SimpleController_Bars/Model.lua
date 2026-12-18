@@ -6,9 +6,8 @@
 -- public API is SimpleControllerBars (API.lua).
 --
 -- The rules, with no game API: which chords there are, where each keeps its spells,
--- and the secure snippet that picks a press's chord in play. Tested by
--- tools/test_simplecontroller.py, every combination (the secure snippets themselves
--- need the game).
+-- and the secure snippet that picks a press's chord in play. The motion::simplecontroller
+-- test covers every combination. The secure snippets themselves need the game.
 local _, CB = ...
 
 -- Where a row keeps its eight spells, best first: the first eight slots of one of

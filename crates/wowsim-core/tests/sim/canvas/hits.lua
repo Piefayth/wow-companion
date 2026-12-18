@@ -1,0 +1,50 @@
+LOG = {}
+
+-- 1. Strata/Level occlusion + EnableMouse(false) pass-through at screen (150, 150) => WoW (150, 450)
+lowBtn = CreateFrame("Button", "LowBtn", UIParent)
+lowBtn:SetSize(100, 100)
+lowBtn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 100, -100)
+lowBtn:SetFrameStrata("MEDIUM")
+lowBtn:SetFrameLevel(5)
+lowBtn:EnableMouse(true)
+lowBtn:SetScript("OnEnter", function() LOG[#LOG + 1] = "enter:low" end)
+lowBtn:SetScript("OnLeave", function() LOG[#LOG + 1] = "leave:low" end)
+lowBtn:SetScript("OnClick", function() LOG[#LOG + 1] = "click:low" end)
+
+highBtn = CreateFrame("Button", "HighBtn", UIParent)
+highBtn:SetSize(60, 60)
+highBtn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 120, -120)
+highBtn:SetFrameStrata("DIALOG")
+highBtn:SetFrameLevel(1)
+highBtn:EnableMouse(true)
+highBtn:SetScript("OnEnter", function() LOG[#LOG + 1] = "enter:high" end)
+highBtn:SetScript("OnLeave", function() LOG[#LOG + 1] = "leave:high" end)
+highBtn:SetScript("OnClick", function() LOG[#LOG + 1] = "click:high" end)
+
+-- Mouse-disabled overlay on TOOLTIP strata must pass clicks through to highBtn/lowBtn
+ghost = CreateFrame("Frame", "GhostOverlay", UIParent)
+ghost:SetSize(200, 200)
+ghost:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 80, -80)
+ghost:SetFrameStrata("TOOLTIP")
+ghost:EnableMouse(false)
+
+-- 2. HitRectInsets test: button at x=300..400, y_top=100..200 with 20px inset on all sides => active 320..380
+insetBtn = CreateFrame("Button", "InsetBtn", UIParent)
+insetBtn:SetSize(100, 100)
+insetBtn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 300, -100)
+insetBtn:EnableMouse(true)
+insetBtn:SetHitRectInsets(20, 20, 20, 20)
+insetBtn:SetScript("OnClick", function() LOG[#LOG + 1] = "click:inset" end)
+
+-- 3. ScrollFrame clip exclusion & scroll-adjusted hit rect
+sf = CreateFrame("ScrollFrame", "HitScroll", UIParent)
+sf:SetSize(150, 100)
+sf:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 500, -100)
+sc = CreateFrame("Frame", nil, sf)
+sc:SetSize(150, 400)
+sf:SetScrollChild(sc)
+scRow = CreateFrame("Button", "ScrollRow", sc)
+scRow:SetSize(140, 30)
+scRow:SetPoint("TOPLEFT", sc, "TOPLEFT", 5, -130) -- initially below viewport (y=230..260 vs sf y=100..200)
+scRow:EnableMouse(true)
+scRow:SetScript("OnClick", function() LOG[#LOG + 1] = "click:scRow" end)

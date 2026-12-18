@@ -1,193 +1,265 @@
-//! Every Python suite has one owner. Extra memberships are explicit cross-area checks.
-use crate::{
-    graph::{Graph, Set},
-    source,
-};
-use anyhow::{Result, ensure};
+//! Cargo targets and the inputs that select them.
+use crate::{graph::Set, source};
+use anyhow::Result;
 use std::path::Path;
+pub const SHARED_RANDOM: &str = "crates/wowsim-core/tests/shared/random.rs";
+pub const BINARY: &str = "cargo build --locked --bin wow-companion";
+pub const LINT: &str = "wc-dev lint";
+pub const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
+macro_rules! release_test {
+    ($package:literal $(, $args:literal)?) => {
+        concat!("cargo test --manifest-path crates/", $package, "/Cargo.toml --release --locked --quiet" $(, " ", $args)?)
+    };
+}
+pub const DEV: &str =
+    "cargo build --release --locked --manifest-path crates/wc-dev/Cargo.toml --bin wc-dev";
+pub const TESTS: &str = release_test!("wc-dev", "--bin wc-dev");
+pub const SHIPPING: &str = release_test!("wc-dev", "--test shipping");
+pub const CLI: &str = release_test!("wc-dev", "--test cli");
+pub const REPOSITORY: &str = release_test!("wc-dev", "--test repository");
+pub const NAVIGATION: &str = release_test!("wc-nav", "--test navigation");
+pub const NAV: &str = release_test!("wc-nav");
+pub const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
+pub const WOWSIM_CORE: &str = release_test!("wowsim-core");
+pub const GUIDES: &str = release_test!("wowsim-core", "--bin wowsim navigation::");
+pub const ADDONS: &str = release_test!("wowsim-core", "--test addons");
+pub const MARKET: &str = release_test!("wowsim-core", "--test market");
+pub const CHECKLIST: &str =
+    release_test!("wowsim-core", "--test checklist --test checklist_growth");
+pub const SIM_UI: &str = release_test!(
+    "wowsim-core",
+    "--bin wowsim -- tests::book:: tests::canvas:: tests::chat::"
+);
+pub const CLIENT: &str = release_test!(
+    "wowsim-core",
+    "--bin wowsim -- tests::client:: tests::thirdparty::fidelity:: tests::thirdparty::companion_stack tests::stream::"
+);
+pub const WORKBENCH: &str =
+    release_test!("wowsim-core", "--bin wowsim -- tests::client::workbench::");
+pub const AGENT: &str = release_test!("wowsim-core", "--test agent");
 
-const AREAS: &[(&str, &str, &str)] = &[
-    (
-        "common",
-        "agent_ergonomics api_surface game_data guard inputs luagame plants repository_paths requirements",
-        "",
-    ),
-    (
-        "compendium",
-        "book chart claim_zones combatlog compendium_chart_mouse compendium_find_input compendium_foundations
-        compendium_layout compendium_models compendium_mouse_commands compendium_mouse_map
-        compendium_pad_read compendium_pad_sections compendium_passive_facts compendium_precompute
-        compendium_priority_live compendium_providers compendium_quotes compendium_recent
-        compendium_row_input compendium_spells compendium_trail compendium_wave3 creature_map
-        drop_geography eglink_gaps eglink_pack harvest harvest_archive harvest_mode loot lootdata map_look
-        map_overlays npc_identity pack_publish places_fusion places_pack
-        presence_batch record_off sim_places spells_pack terrain_publish",
-        "agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown",
-    ),
-    (
-        "agent",
-        "agent_panel agent_usage bar_step combat_window dynamic_tabs export
-        jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
-        stream_channel transcript_live triage wowsim_fidelity",
-        "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross
-        compendium_providers compendium_quotes",
-    ),
-    (
-        "nav",
-        "arrow_display arrow_incidents crown nav_corpse nav_stability npc_guides plan route thunder_bluff",
-        "nav terrain_publish creature_map compendium_precompute compendium_providers
-        errands_route agent_panel",
-    ),
-    (
-        "market",
-        "auction_counter auction_house auction_plan auction_safety
-        bags_evaluate bags_full bags_swap counter_buy_mouse crafts errand_kinds errands_house errands_route
-        errands_row_input houselog item_asks item_card items mail_places mailbox
-        market_price market_scan money_words post purchase reads saves
-        selection_leaves tool_page_waits",
-        "chart compendium_quotes compendium_providers presence_batch agent_panel input_parity
-        mouse_buttons page_chrome window_cross",
-    ),
-    (
-        "motion",
-        "bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
-        mouse_buttons mouse_controls nav offline_ui page_chrome sc_collections simplecontroller tabs
-        window_cross window_standalone",
-        "agent_panel combat_window transcript_live dynamic_tabs
-        auction_counter bags_full errands_route mail_places arrow_display",
-    ),
-    (
-        "mcp",
-        "",
-        "agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
-        compendium_precompute presence_batch items harvest combatlog crafts market_price
-        market_scan money_words saves errand_kinds errands_route",
-    ),
-];
-
-pub const PRIVATE: [(&str, &str); 1] = [("test_arrow_incidents.py", "ArrowIncidents.lua")];
-
-/// Every Python suite that drives `wow-companion.exe` (one owner for both `verify` preparation
-/// and `impact` static Rust-crate fallback).
-pub const COMPANION_BINARY: &[&str] = &[
-    "test_guard.py",
-    "test_fullstack_sim.py",
-    "test_items.py",
-    "test_presence_batch.py",
-    "test_harvest.py",
-    "test_map_overlays.py",
-    "test_offline_ui.py",
-    "test_ui_design.py",
-    "test_window_standalone.py",
-    "test_wowsim.py",
-    "test_wowsim_e2e.py",
-    "test_wowsim_fidelity.py",
-];
-
-/// A Rust artifact the Python harnesses take as built from `var` instead of building it
-/// (tools/wowsim/native.py, tools/work_budget.py, tools/game.py): set by `verify`, `coverage` and `plant`.
-pub struct Prebuilt {
-    pub var: &'static str,
-    pub path: &'static str,
+pub fn shipped_tools() -> impl Iterator<Item = &'static str> {
+    include_str!("../../../packaging/shipped.ps1")
+        .split_once("$Tools = @(")
+        .expect("missing tools list")
+        .1
+        .split_once(')')
+        .expect("unterminated tools list")
+        .0
+        .split(',')
+        .map(|item| item.trim().strip_prefix('"').and_then(|s| s.strip_suffix('"')).expect("expected a tool path"))
 }
 
-pub const WOWSIM: Prebuilt = Prebuilt {
-    var: "WC_WOWSIM_EXE",
-    path: "crates/wowsim-core/target/release/wowsim.exe",
-};
-/// The companion a test runs: the checkout's development build (verify's BINARY), never the
-/// player's (`contain::COMPANION_PROFILE`).
-pub const COMPANION: Prebuilt = Prebuilt {
-    var: "WOW_COMPANION_EXE",
-    path: "target/debug/wow-companion.exe",
-};
-/// Every artifact a harness takes from a variable, with its path from the checkout root; the
-/// clock library's is clock.rs's.
-pub fn prebuilt() -> [(&'static str, String); 3] {
-    [
-        (WOWSIM.var, WOWSIM.path.into()),
-        (crate::clock::VAR, crate::clock::relative()),
-        (COMPANION.var, COMPANION.path.into()),
-    ]
-}
-
-const SEEDS: &[(&str, &[&str])] = &[
-    (
-        "test_book.py test_chart.py test_market_price.py test_nav.py test_purchase.py test_reads.py",
-        &["300", "71346"],
-    ),
-    ("test_post.py", &["400", "71346"]),
-    ("test_saveguard.py", &["71346"]),
-];
-
-pub fn seeds(id: &str) -> &'static [&'static str] {
-    SEEDS
-        .iter()
-        .find(|(names, _)| names.split_whitespace().any(|s| s == id))
-        .map_or(&[], |(_, args)| args)
-}
-
-pub fn discover(root: &Path) -> Result<Vec<String>> {
-    let tools = root.join("tools");
-    Ok(source::files(&tools, "py")?
-        .into_iter()
-        .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("test_"))
-        .map(|p| source::slash(p.strip_prefix(&tools).unwrap()))
-        .collect())
-}
-
-fn suites(names: &str) -> impl Iterator<Item = String> + '_ {
-    names.split_whitespace().map(|s| {
-        let (prefix, leaf) = s
-            .rsplit_once('/')
-            .map_or((String::new(), s), |(p, n)| (format!("{p}/"), n));
-        format!("{prefix}test_{leaf}.py")
-    })
-}
-
-pub fn registry(files: &[String]) -> Result<Graph> {
-    let mut owned = Set::new();
-    let mut areas = Graph::new();
-    for &(name, base, extra) in AREAS {
-        let group = areas.entry(name.into()).or_default();
-        for id in suites(base) {
-            ensure!(owned.insert(id.clone()), "duplicate owner: {id}");
-            group.insert(id);
+pub fn by_area(areas: &Set) -> Vec<&'static str> {
+    let mut cargo = Vec::new();
+    cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY]);
+    let all = areas.contains("all");
+    let nav = all || areas.contains("nav");
+    let navigation = nav || areas.contains("compendium") || areas.contains("motion");
+    if nav {
+        cargo.push(NAV);
+    } else if navigation {
+        cargo.push(NAVIGATION);
+    }
+    if all {
+        cargo.extend([SETUP, WOWSIM_CORE]);
+    } else {
+        cargo.push(ADDONS);
+        if ["agent", "motion", "nav", "mcp"]
+            .iter()
+            .any(|a| areas.contains(*a))
+        {
+            cargo.push(AGENT)
         }
-        for id in suites(extra) {
-            ensure!(group.insert(id.clone()), "duplicate suite {id} in {name}");
+        if nav {
+            cargo.push(GUIDES);
+        }
+        if areas.iter().any(|area| area != "common") {
+            cargo.push(CHECKLIST);
+        }
+        if areas.contains("agent") || areas.contains("motion") {
+            cargo.push(SIM_UI);
+            cargo.push(if areas.contains("agent") {
+                CLIENT
+            } else {
+                WORKBENCH
+            });
+        }
+        if ["market", "compendium", "nav", "motion", "mcp"]
+            .iter()
+            .any(|area| areas.contains(*area))
+        {
+            cargo.push(MARKET);
         }
     }
-    for name in include_str!("../../../tools/companion_boot.txt").split_whitespace() {
-        let id = format!("{name}.py");
-        ensure!(
-            owned.insert(id.clone()) && areas.get_mut("agent").unwrap().insert(id.clone()),
-            "duplicate suite {id}"
-        );
+
+    cargo
+}
+/// Select Cargo tests by their source and runtime inputs.
+pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
+    if changed.is_empty() {
+        return Vec::new();
     }
-    let known: Set = files.iter().cloned().collect();
-    ensure!(files.len() == known.len(), "duplicate suite");
-    ensure!(
-        known == owned,
-        "missing {:?}, unmapped {:?}",
-        &owned - &known,
-        &known - &owned
-    );
-    for id in SEEDS
-        .iter()
-        .flat_map(|(names, _)| names.split_whitespace())
-        .chain(PRIVATE.map(|(id, _)| id))
+    let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
+    // Any tracked file can contain a repository reference or be a plant target.
+    let mut cargo = vec![REPOSITORY];
+    if any(|p| {
+        p.starts_with("src/")
+            || p.starts_with("tests/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/voice/")
+            || p.starts_with("crates/settings/")
+            || p.starts_with("addon/")
+            || p.starts_with("packaging/")
+            || p.starts_with("tools/")
+            || matches!(
+                p,
+                SHARED_RANDOM
+                    | "crates/wowsim-core/tests/agent/sandbox.lua"
+                    | "Cargo.toml"
+                    | "Cargo.lock"
+                    | "docs/shipping.md"
+                    | ".mcp.json"
+                    | ".codex/config.toml"
+                    | ".agents/plugins/wc/mcp_config.json"
+            )
+    }) {
+        cargo.push(WORKSPACE);
+    }
+    let shipped_tool = shipped_tools().any(|path| changed.contains(path));
+    if shipped_tool
+        || any(|p| {
+            p.starts_with("crates/wc-dev/")
+                || p.starts_with("crates/settings/")
+                || p == "packaging/shipped.ps1"
+        })
     {
-        ensure!(owned.contains(id), "unknown suite {id}");
+        cargo.push(TESTS);
     }
-    for (name, group) in &areas {
-        ensure!(
-            group.is_subset(&owned) && (name == "common" || group.is_disjoint(&areas["common"])),
-            "invalid suites in {name}"
-        );
+    if any(|p| {
+        p.starts_with("packaging/")
+            || p.starts_with("addon/")
+            || p.starts_with("src/")
+            || p.starts_with("crates/settings/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/voice/")
+            || p == "crates/wc-dev/tests/shipping.rs"
+    }) {
+        cargo.push(SHIPPING);
     }
-    Ok(areas)
+    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/settings/")) {
+        cargo.push(CLI);
+    }
+    if any(|p| {
+        p.starts_with("crates/wc-nav/")
+            || p.starts_with("addon/WowCompanion_Nav/")
+            || p.starts_with("addon/WowCompanion_Travel/")
+            || p.starts_with("addon/WowCompanion_Walk")
+            || matches!(
+                p,
+                "addon/WowCompanion/Background.lua" | "addon/WowCompanion/Startup.lua"
+            )
+    }) {
+        cargo.push(NAV);
+    } else if any(|p| {
+        p.starts_with("addon/WowCompanion_Pins/")
+            || p.starts_with("addon/Harvest_Checklist/")
+            || p == "addon/WowCompanion/Nav.lua"
+    }) {
+        cargo.push(NAVIGATION);
+    }
+    if any(|p| {
+        p.starts_with("crates/setup/")
+            || p.starts_with("crates/pad/")
+            || p.starts_with("crates/settings/")
+    }) {
+        cargo.push(SETUP);
+    }
+    if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {
+        cargo.push(WOWSIM_CORE);
+    } else {
+        if any(|p| {
+            p.starts_with("tools/channel_traces/")
+                || matches!(
+                    p,
+                    "docs/api-1.60.1-signatures.txt" | "crates/wc-nav/audit_manifest.json"
+                )
+        }) {
+            cargo.push(ADDONS);
+        }
+        if any(|p| {
+            matches!(
+                p,
+                "tools/data_coverage_allow.txt" | "tools/luagame_ui.lua" | "src/mcp/live/place.lua"
+            )
+        }) {
+            cargo.push(CHECKLIST);
+        }
+        if any(|p| {
+            p.starts_with("src/")
+                || p.starts_with("crates/settings/")
+                || matches!(
+                    p,
+                    "crates/wc-nav/src/casc.rs"
+                        | "tools/luagame_ui.lua"
+                        | "tools/wowsim/probe.lua"
+                        | "tools/wowsim/forever_1601_golden.json"
+                        | "tools/wowsim/forever_1601_engine_data.json"
+                        | "tools/wowsim/xml_helpers.lua"
+                        | "tools/wowsim/sim_base.lua"
+                        | "tools/wowsim/pre_shared.lua"
+                        | "tools/wowsim/shared_core.txt"
+                        | "tools/wowsim/shared_templates.txt"
+                        | "tools/wowsim/blizzard_ui.lua"
+                        | "docs/api-1.60.1-signatures.txt"
+                        | "docs/trials/market-search-trial.lua"
+                        | "docs/trials/market-search.md"
+                        | "docs/ui-taste.json"
+                )
+        }) {
+            cargo.push(CLIENT);
+        }
+        if shipped_tool || any(|p| {
+            p.starts_with("agent/")
+                || matches!(
+                    p,
+                    "src/settings_page.rs"
+                        | "src/commands.rs"
+                        | "crates/settings/src/lib.rs"
+                        | "tools/panel_contract.txt"
+                        | "docs/proposals/agent-panel.md"
+                        | "docs/ui-style.md"
+                        | "tools/luagame_ui.lua"
+                        | "docs/api-1.60.1-signatures.txt"
+                        | "tools/wowsim/shared_core.txt"
+                        | "tools/wowsim/sim_base.lua"
+                        | "tools/wowsim/forever_1601_engine_data.json"
+                        | "tools/wowsim/xml_helpers.lua"
+                        | "tools/wowsim/pre_shared.lua"
+                )
+        }) {
+            cargo.push(AGENT);
+        }
+        if any(|p| {
+            p.starts_with("src/")
+                || p.starts_with("agent/")
+                || matches!(
+                    p,
+                    "docs/proposals/ah-trading.md"
+                        | "docs/api-1.60.1-signatures.txt"
+                        | "tools/luagame_ui.lua"
+                )
+        }) {
+            cargo.push(MARKET);
+        }
+    }
+    cargo
 }
+
+pub const PREBUILT: [(&str, &str); 2] = [
+    ("WC_WOWSIM_EXE", "crates/wowsim-core/target/release/wowsim.exe"),
+    ("WOW_COMPANION_EXE", "target/debug/wow-companion.exe"),
+];
 
 pub const SHARED_BASE: &str = "probe-windows-findings";
 
@@ -198,34 +270,48 @@ pub const SHARED_BASE: &str = "probe-windows-findings";
 pub fn resolve_base(root: &Path, explicit: Option<&str>) -> Result<String> {
     let git = |args: &[&str]| source::git_at(root, args);
     if let Some(rev) = explicit {
-        return Ok(git(&["--no-optional-locks", "merge-base", "--", "HEAD", rev])?
-            .trim()
-            .to_owned());
+        return Ok(
+            git(&["--no-optional-locks", "merge-base", "--", "HEAD", rev])?
+                .trim()
+                .to_owned(),
+        );
     }
     if let Ok(gh) = std::env::var("GITHUB_BASE_REF") {
         let gh = gh.trim();
         if !gh.is_empty() {
-            return Ok(
-                git(&["--no-optional-locks", "merge-base", "--", "HEAD", &format!("origin/{gh}")])?
-                    .trim()
-                    .to_owned(),
-            );
+            return Ok(git(&[
+                "--no-optional-locks",
+                "merge-base",
+                "--",
+                "HEAD",
+                &format!("origin/{gh}"),
+            ])?
+            .trim()
+            .to_owned());
         }
     }
     for candidate in [
         format!("refs/heads/{SHARED_BASE}"),
         format!("refs/remotes/origin/{SHARED_BASE}"),
     ] {
-        if let Ok(out) = git(&["--no-optional-locks", "merge-base", "--", "HEAD", &candidate]) {
+        if let Ok(out) = git(&[
+            "--no-optional-locks",
+            "merge-base",
+            "--",
+            "HEAD",
+            &candidate,
+        ]) {
             let trimmed = out.trim();
             if !trimmed.is_empty() {
                 return Ok(trimmed.to_owned());
             }
         }
     }
-    Ok(git(&["--no-optional-locks", "rev-parse", "--verify", "HEAD"])?
-        .trim()
-        .to_owned())
+    Ok(
+        git(&["--no-optional-locks", "rev-parse", "--verify", "HEAD"])?
+            .trim()
+            .to_owned(),
+    )
 }
 
 pub fn changed_paths(root: &Path, base: Option<&str>) -> Result<(String, Set)> {

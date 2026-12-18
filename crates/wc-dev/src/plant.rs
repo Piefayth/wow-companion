@@ -42,7 +42,7 @@
 //! companion profile (contain.rs) is never reused: it is the player's companion, built for this PC's
 //! speech backend. A reused artifact's folder's DLLs come with it, as the
 //! loader finds them there. The test takes reused artifacts through the variables in
-//! `suites::prebuilt()`; everything else the test builds, it builds in the overlay.
+//! `suites::PREBUILT`. Other builds run in the overlay.
 //!
 //! The checkout's snapshot and the repository's refs, config and worktree list are compared
 //! after the run. A change there is reported, never taken for the plant's: the plant writes
@@ -460,9 +460,9 @@ impl Overlay {
         let start = Instant::now();
         let mut cmd = Command::new(&plant.test[0]);
         cmd.args(&plant.test[1..]).current_dir(&self.tree);
-        for (var, path) in suites::prebuilt() {
-            if self.artifacts.contains(&path) {
-                cmd.env(var, self.tree.join(&path));
+        for (var, path) in suites::PREBUILT {
+            if self.artifacts.contains(path) {
+                cmd.env(var, self.tree.join(path));
             }
         }
         let (code, output) = teed(cmd, plant.timeout)?;

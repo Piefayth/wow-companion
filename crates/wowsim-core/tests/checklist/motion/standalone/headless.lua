@@ -1,0 +1,16 @@
+assert(WC.Window == nil, "WC.Window must not exist without WowCompanion_Window")
+assert(WowCompanionCompendium == nil, "WowCompanionCompendium must not exist without WowCompanion_Compendium")
+assert(CompendiumProfessions == nil, "CompendiumProfessions must not exist without Compendium_Professions")
+assert(HarvestChecklist and HarvestChecklist.BookLayers and HarvestChecklist.BookStore, "Headless Harvest_Checklist API missing")
+assert(HarvestChecklist.BookUI == nil and HarvestChecklist.BookMap == nil, "UI globals must not live on HarvestChecklist")
+
+local comp = assert(WC.Use("compendium"), "compendium capability must register headlessly")
+local item = assert(comp.thing("item", 8170), "compendium.thing(item) failed headlessly")
+assert(item.id == 8170 and item.name == "Rugged Leather", "unexpected item summary: " .. tostring(item.name))
+local zone = assert(comp.zone(1451), "compendium.zone failed headlessly")
+assert(zone.id == 1451, "unexpected zone summary")
+
+local page = assert(WC.Pages.Resolve("item:8170"), "WC.Pages.Resolve must work headlessly")
+assert(page.title == "Rugged Leather", "unexpected page title: " .. tostring(page.title))
+local home = assert(WC.Pages.Resolve("compendium"), "WC.Pages.Resolve(compendium) failed headlessly")
+assert(home.title == "Home", "unexpected home page title: " .. tostring(home.title))

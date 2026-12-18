@@ -470,7 +470,7 @@ Not built: `offer`'s `direct` mark and gossip option IDs, and the session-local 
 (D5 replaced it).
 
 **1. Record the state (Harvest schema 7).** §4's records; `log` replaces `quest`; the header
-changes; `harvest.py` and `Records.lua` read both schemas. Tests (`tools/test_harvest.py`,
+changes; `harvest.py` and `Records.lua` read both schemas. Tests (`crates/wowsim-core/tests/market/lives.rs`,
 property-tested): folding any sequence of `done` lines gives the set the game reported at each
 sample; a turn-in and an abandon are told apart from `log` and `done` alone; every new line
 round-trips through `Model.Line` and both readers; an older chunk reads as before.

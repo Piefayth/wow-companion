@@ -134,7 +134,8 @@ function Live()
     local c=tool and tool:Top()
     local counter=WC.Kept("RowOwners").Counter
     local edit=GetCurrentKeyBoardFocus()
-    return {tab=w:GetAttribute("tab"),comp_top=top and top.place.id or "",counter_top=c and (c.title or c.name or c.key) or "",
+    local m=w.usageMeters
+    return {meters=m and {w.modelBadge:IsVisible(),m.context,m.five,m.week},tab=w:GetAttribute("tab"),comp_top=top and top.place.id or "",counter_top=c and (c.title or c.name or c.key) or "",
         counter_id=c and c.id,counter_rows=counter and counter.items and #counter.items or 0,
         panel_open=not not WC.Panel.IsOpen(),panel_focused=not not WC.Panel.Focused(),
         menu_open=not not (WC.Drawer.Open() or _UI_ACTIVE_MENU),tooltip_shown=GameTooltip:IsShown(),

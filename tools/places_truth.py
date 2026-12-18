@@ -12,7 +12,7 @@ Example (paths are local directories or files):
 import argparse
 import calendar
 import csv
-import hashlib
+from hashlib import sha256
 import json
 import math
 import sys
@@ -26,7 +26,6 @@ from statistics import median
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import combatlog
 import sim_places
 
 
@@ -66,15 +65,76 @@ def timestamp(raw):
             + int(clock[6:8]) + int(clock[9:12])/1000)
 
 
+DAMAGE = {"SWING_DAMAGE": 0, "RANGE_DAMAGE": 3, "SPELL_DAMAGE": 3, "SPELL_PERIODIC_DAMAGE": 3,
+          "DAMAGE_SPLIT": 3, "DAMAGE_SHIELD": 3, "ENVIRONMENTAL_DAMAGE": 1}
+HEAL = {"SPELL_HEAL": 3, "SPELL_PERIODIC_HEAL": 3}
+
+
+def creature_id(guid):
+    """A creature's or vehicle's ID from its GUID, else None."""
+    parts = guid.split("-")
+    if len(parts) == 7 and parts[0] in ("Creature", "Vehicle") and parts[5].isdigit():
+        return parts[5]
+    return None
+
+
+def world_actor(fields, guid):
+    """A GUID alone never proves control. Require the NPC bit and exclude ControlPlayer."""
+    npc = creature_id(guid)
+    if not npc:
+        return None
+    flags = [fields[i+2] for i in (1, 5) if fields[i] == guid and len(fields) > i+2]
+    try:
+        if flags and all(int(f, 16) & 0x300 == 0x200 for f in flags):
+            return npc
+    except ValueError:
+        return None
+
+
+DIGEST_BLOCK = 1 << 20
+
+
+class Chain:
+    def __init__(self, link=b""):
+        self.link = link
+        self.tail = bytearray()
+
+    def update(self, data):
+        self.tail += data
+        whole = len(self.tail) - len(self.tail) % DIGEST_BLOCK
+        if whole:
+            with memoryview(self.tail) as view:
+                for at in range(0, whole, DIGEST_BLOCK):
+                    self.link = sha256(self.link + view[at:at + DIGEST_BLOCK]).digest()
+            del self.tail[:whole]
+
+    def hexdigest(self):
+        return sha256(self.link + self.tail).hexdigest()
+
+
+def prefix_hash(src, size, chain=None):
+    """The digest of src's next `size` bytes, continuing `chain` when given."""
+    if not isinstance(size, int) or size < 0:
+        raise ValueError(f"{src.name}: invalid cursor")
+    chain = chain or Chain()
+    while size:
+        data = src.read(min(size, DIGEST_BLOCK))
+        if not data:
+            raise ValueError(f"{src.name} is shorter than its indexed prefix")
+        chain.update(data)
+        size -= len(data)
+    return chain
+
+
 # Prefix lengths and block ownership validated in the December sync's
 # event-ownership.csv. The block can belong to a vehicle with a zero source.
-BLOCK = {ev: 9 + prefix for ev, prefix in combatlog.DAMAGE.items()}
+BLOCK = {ev: 9 + prefix for ev, prefix in DAMAGE.items()}
 BLOCK["SWING_DAMAGE_LANDED"] = 9
 BLOCK["ENVIRONMENTAL_DAMAGE"] = 9  # the environmental cause follows the block in Forever v22
-BLOCK.update(dict.fromkeys((*combatlog.HEAL, "SPELL_CAST_SUCCESS", "SPELL_DRAIN",
+BLOCK.update(dict.fromkeys((*HEAL, "SPELL_CAST_SUCCESS", "SPELL_DRAIN",
                            "SPELL_PERIODIC_DRAIN", "SPELL_PERIODIC_LEECH", "SPELL_ENERGIZE",
                            "SPELL_PERIODIC_ENERGIZE"), 12))
-ATTACK = (set(combatlog.DAMAGE) - {"ENVIRONMENTAL_DAMAGE"}) | {
+ATTACK = (set(DAMAGE) - {"ENVIRONMENTAL_DAMAGE"}) | {
     "SWING_DAMAGE_LANDED", "SWING_MISSED", "RANGE_MISSED", "SPELL_MISSED",
     "SPELL_PERIODIC_MISSED", "DAMAGE_SHIELD_MISSED", "SPELL_INTERRUPT", "SPELL_ABSORBED",
     "SPELL_INSTAKILL", "PARTY_KILL", "SPELL_DRAIN", "SPELL_PERIODIC_DRAIN", "SPELL_PERIODIC_LEECH"}
@@ -95,7 +155,7 @@ def positions(lines, maps):
 
     def finish():
         for guid, rows in points.items():
-            npc = int(combatlog.creature_id(guid))
+            npc = int(creature_id(guid))
             world_map = int(guid.split("-")[3])
             first_attack = min(hits[guid], default=None)
             endpoints = sorted(deaths[guid])
@@ -144,10 +204,10 @@ def positions(lines, maps):
             deaths[dst].append(t)
         if event in ATTACK and src != dst and "0000000000000000" not in (src, dst):
             for guid in (src, dst):
-                if combatlog.creature_id(guid):
+                if creature_id(guid):
                     hits[guid].add(t)
         ix = BLOCK.get(event)
-        if ix is not None and combatlog.creature_id(f[ix]):
+        if ix is not None and creature_id(f[ix]):
             points[f[ix]].append((t, int(f[ix+16]), float(f[ix+14]), float(f[ix+15])))
     yield from finish()
 
@@ -319,7 +379,7 @@ def replay(data, last_chunk, before=None):
         raise ValueError("specify the last numbered .txt chunk in the snapshot")
     chunks = sorted((p for p in last_chunk.parent.glob("*.txt")
                      if p.stem.isdigit() and int(p.stem) <= int(last_chunk.stem)), key=lambda p: int(p.stem))
-    digest = hashlib.sha256()
+    digest = sha256()
     for i, p in enumerate(chunks):
         if int(p.stem) != int(chunks[0].stem) + i:
             raise ValueError("archive has a missing chunk")

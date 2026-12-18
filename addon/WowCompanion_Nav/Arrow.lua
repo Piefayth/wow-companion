@@ -1027,7 +1027,7 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 	local entry = a.trace and a.trace.starts[a.trace.attempts]
 	if entry then
 		entry.x,entry.y,entry.c,entry.a,entry.o,entry.z,entry.run,entry.swim=x,y,c,at and at.a,o,z,run,swim
-		-- what replays it (tools/plan_replay.py): the aim, the time, the side, the masters known, the jumps (below)
+		-- what replays it (wowsim plan-replay): the aim, the time, the side, the masters known, the jumps (below)
 		entry.to, entry.now, entry.side, entry.ze = a.goal, now, faction, a.ze
 		entry.height,entry.dataset,entry.castOnly,entry.contacts = start.height,start.dataset,start.castOnly,start.contacts
 		local ids = {}
@@ -1290,7 +1290,7 @@ local function missing(g,way,x,y,c,why,frame)
 	e.last,e.endX,e.endY=frame,x,y
 	g.blank=g.blank+1
 end
--- A plan's trace as words (WC.Perf.TraceText("plan", n); tools/perf.py plans): the aim and its outcome, the wait by
+-- A plan's trace as words (WC.Perf.TraceText("plan", n); wow-companion perf plans): the aim and its outcome, the wait by
 -- phase, the slices the plan got, then each plan begun: its request, its stages and reads, its walks
 WC.Perf.Describe("plan", function(t)
 	local out = {}

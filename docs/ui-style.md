@@ -106,7 +106,7 @@ give `Style.Summary` a `sample` on the value face and `Style.List` a `rightSampl
 face. Use `hasSubSlot` for a caption that arrives later and `subSample` for its widest format.
 
 Frames made after the window is built are `WC.ChildFrame`'s, made with no parent and parented
-afterwards. `tools/test_wowsim_e2e.py` fails on any parented draw-loop frame.
+afterwards. The `scenarios` test in `crates/wowsim-core/tests/client/mod.rs` fails on any parented draw-loop frame.
 
 ## 3. Lists and stops
 
@@ -338,7 +338,7 @@ python -I tools/guard.py tools/preview.py Chat --out held.png --hold round-12.re
   - a file runs a second time only as it ran: what it builds at load that outlives the run (a
     registry, a frame listening for events, a hook, state a load event or another file filled) is
     kept, in its published table or `WC.Kept(name)` (Engine.lua's header says how; `WC.KeptHook`
-    for a hook), never made anew. Write new files so. `python -I tools/guard.py tools/load_all.py --again` runs
+    for a hook), never made anew. Write new files so. `wowsim load-all --again` runs
     this checkout's files a second time off the game, after loading our enabled on-demand addons.
     It checks the listeners, hooks, tabs and registries, and reports the path of any published
     data a rerun loses. It

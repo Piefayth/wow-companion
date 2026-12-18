@@ -72,17 +72,17 @@ function follow(r, speed, turn, seconds, busy, fight, cut, track, stand)
 	local a = aimOf()
 	local rows, dt, frames = {}, 1 / FPS, 0
 	-- fight: seconds in a fight, then as many out, in turn, from the aim on (planned in the first)
-	-- (each frame's CPU: the arrow's own frame, and the jobs' slice, the plans', reads' and paints')
+	-- (each frame's elapsed time: the arrow's own frame, and the jobs' slice, the plans', reads' and paints')
 	local arrowMs, jobsMs = 0, 0
 	local function frame()
 		frames = frames + 1
 		Fight = fight and (frames * dt) % (2 * fight) < fight or false
 		NEXT_FRAME()
-		local t0 = CPU_MS()
+		local t0 = WOWSIM_WALL_MS()
 		ARROW_FRAME:OnUpdate(dt)
-		local t1 = CPU_MS()
+		local t1 = WOWSIM_WALL_MS()
 		if runner:IsShown() then runner:OnUpdate(dt) end
-		arrowMs, jobsMs = t1 - t0, CPU_MS() - t1
+		arrowMs, jobsMs = t1 - t0, WOWSIM_WALL_MS() - t1
 	end
 	-- planned standing
 	for i = 1, 60 * FPS do

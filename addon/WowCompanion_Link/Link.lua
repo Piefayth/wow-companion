@@ -59,7 +59,7 @@ local function report(key, value)
 	say(key .. ": " .. tostring(value))
 end
 
--- The game's half of the audit trail (src/audit.rs; tools/audit.py merges
+-- The game's half of the audit trail (src/audit.rs; wow-companion audit merges
 -- both): what arrived, what was drawn, what the window predicted. Kept in
 -- WowCompanionLinkDB.audit, the newest 600 lines, readable after a reload.
 local function audit(what, slot, detail)

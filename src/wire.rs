@@ -623,10 +623,10 @@ pub(crate) struct Reading {
     pub window: Option<u64>,
     #[serde(default)]
     pub estimated: bool,
-    five: Option<u64>,
-    week: Option<u64>,
-    five_reset: Option<u64>,
-    week_reset: Option<u64>,
+    pub five: Option<u64>,
+    pub week: Option<u64>,
+    pub five_reset: Option<u64>,
+    pub week_reset: Option<u64>,
 }
 
 impl Reading {
