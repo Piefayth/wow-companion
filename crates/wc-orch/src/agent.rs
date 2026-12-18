@@ -24,8 +24,8 @@ pub struct Request<'a> {
     pub timeout: Duration,
     /// Put first on the agent's PATH (the branch's own tools).
     pub path_first: Option<PathBuf>,
-    /// Where Codex writes its last message.
-    pub scratch: &'a Path,
+    /// Where Codex writes its last message: the job's own file.
+    pub last_message: &'a Path,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -55,9 +55,7 @@ pub struct Cli;
 
 impl Agents for Cli {
     fn run(&self, req: &Request, progress: &mut dyn FnMut(&Progress)) -> Result<Report> {
-
-        let last_path = req.scratch.join("last-message.txt");
-        let _ = fs::remove_file(&last_path);
+        let last_path = req.last_message;
         let mut cmd = match req.worker {
             "astra" => {
                 let mut c = Command::new("cmd");
@@ -65,7 +63,7 @@ impl Agents for Cli {
                 if req.resume.is_some() {
                     c.arg("resume");
                 }
-                c.args(["--json", "--dangerously-bypass-approvals-and-sandbox", "-o"]).arg(&last_path);
+                c.args(["--json", "--dangerously-bypass-approvals-and-sandbox", "-o"]).arg(last_path);
                 if let Some(m) = req.model {
                     c.args(["-m", m]);
                 }
@@ -126,7 +124,15 @@ impl Agents for Cli {
             } else {
                 req.prompt.to_string()
             };
-            stdin.write_all(input.as_bytes())?;
+            // An agent that exits at once (a bad flag, auth or quota) closes its stdin: its exit
+            // and stderr below say why.
+            if let Err(e) = stdin.write_all(input.as_bytes())
+                && e.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                kill_tree(pid);
+                let _ = child.wait();
+                return Err(e).context("writing the agent's prompt");
+            }
         }
         let (tx, rx) = mpsc::channel::<String>();
         let stdout = child.stdout.take().context("agent stdout")?;
@@ -189,8 +195,9 @@ impl Agents for Cli {
                 false => format!("the agent exited with {status}:\n{said}"),
             })
         });
-        let last_message = fs::read_to_string(&last_path)
-            .ok()
+        let last_message = (req.worker == "astra")
+            .then(|| fs::read_to_string(last_path).ok())
+            .flatten()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| stream.last_text().to_string());
         Ok(Report { session: stream.session(), last_message, failure, turns, tokens })
@@ -614,7 +621,7 @@ mod tests {
                 resume,
                 timeout: Duration::from_secs(180),
                 path_first: None,
-                scratch: &dir,
+                last_message: &dir.join("last-message.txt"),
             };
             Cli.run(&req, &mut |_| {}).unwrap()
         };

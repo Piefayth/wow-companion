@@ -193,6 +193,7 @@ mod tests {
     fn the_panel_groups_cards_by_the_one_column_rule() {
         let st = Status {
             base_branch: "main".into(),
+            slots: 4,
             paused: false,
             hold: None,
             tickets: Some(commands::Tickets { held: 3, budget: 20, waiting: 0, admit: true }),

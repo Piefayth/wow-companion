@@ -2,11 +2,11 @@
 //! once it has run. Each card's old `status` becomes its journal, told with the engine's own
 //! events: a landed card's history is worked, checked, reviewed if it has a reviewer, merged and
 //! landed at its commit; anything else that was not queued is parked. `queue.toml` keeps only
-//! what the player writes, decisions lose their tags (D011 and D012, answers to single cards, go),
-//! and the old engine's own state files are removed.
+//! what the player writes (slots come from the default policy), and the old engine's own state
+//! files are removed, `decisions.toml` among them: the player never approved its rules.
 use crate::{
     machine::{Event, JobKind, Outcome},
-    model::{Decision, DecisionsFile, Policy, QueueFile, Task},
+    model::{Policy, QueueFile, Task},
     store::Store,
 };
 use anyhow::{Context, Result, bail};
@@ -28,9 +28,6 @@ pub fn run(store: &Store) -> Result<Report> {
     let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(String::from);
     let p = &old["policy"];
     let mut policy = Policy::default();
-    if let Some(n) = p.get("max_wip").and_then(Value::as_integer) {
-        policy.max_wip = n as usize;
-    }
     if let Some(b) = s(p, "base_branch") {
         policy.base_branch = b;
     }
@@ -100,22 +97,8 @@ pub fn run(store: &Store) -> Result<Report> {
         Ok(())
     })?;
 
-    let old: Value = toml::from_str(&fs::read_to_string(store.root.join("decisions.toml")).unwrap_or_default())?;
-    let decisions = old
-        .get("decision")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|d| Some(Decision { id: s(d, "id")?, date: s(d, "date").unwrap_or_default(), quote: s(d, "quote")?, rule: s(d, "rule")? }))
-        .filter(|d| d.id != "D011" && d.id != "D012")
-        .collect();
-    store.edit_decisions(|d| {
-        *d = DecisionsFile { decision: decisions };
-        Ok(())
-    })?;
-
     // The old engine's own state; the journals replace it.
-    for file in ["runtime.json", "metrics.jsonl", "stack.json", ".state.lock", ".merge.lock", ".rebuild.lock"] {
+    for file in ["decisions.toml", "runtime.json", "metrics.jsonl", "stack.json", ".state.lock", ".merge.lock", ".rebuild.lock"] {
         let _ = fs::remove_file(store.root.join(file));
     }
     let _ = fs::remove_dir_all(store.root.join("cancel"));
@@ -181,19 +164,6 @@ tags = ["orchestration"]
 quote = "never say gates"
 rule = "Never use the word 'gates'."
 
-[[decision]]
-id = "D011"
-date = "2026-12-17"
-tags = ["orchestration", "parked-saves-errors-ab"]
-quote = "measure and take faster"
-rule = "measure and take faster"
-
-[[decision]]
-id = "D012"
-date = "2026-12-17"
-tags = ["orchestration"]
-quote = "closes the companion"
-rule = "closes the companion"
 "#;
 
     #[test]
@@ -220,7 +190,7 @@ rule = "closes the companion"
         assert_eq!(stage("next"), Stage::Work);
 
         let q = &view.queue;
-        assert_eq!((q.policy.max_wip, q.policy.base_branch.as_str(), q.policy.p0_lock), (8, "probe-windows-findings", true));
+        assert_eq!((q.policy.max_wip, q.policy.base_branch.as_str(), q.policy.p0_lock), (4, "probe-windows-findings", true));
         let step4 = &q.tasks[0];
         assert_eq!((step4.reviewer.as_deref(), step4.branch.as_deref()), (Some("opus"), None), "default branch dropped");
         assert_eq!(step4.notes.as_deref(), Some("Keep it small."), "the engine's backlog line is gone");
@@ -229,11 +199,8 @@ rule = "closes the companion"
         for gone in ["status", "commit", "merged_at", "decision_answer", "attempts", "review_backlog", "tags", "max_verify", "max_ci_rounds"] {
             assert!(!text.contains(&format!("{gone} =")), "{gone} left in queue.toml");
         }
-        let decisions = store.decisions()?.decision;
-        assert_eq!(decisions.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["D004"]);
-        assert!(!fs::read_to_string(root.join("decisions.toml"))?.contains("tags"));
         assert!(store.feed_tail("perf-worst-frame", 1)[0].msg.contains("210-step cap"), "the old answer is kept in its feed");
-        for gone in ["runtime.json", "stack.json", ".verify-0.lock", "cancel"] {
+        for gone in ["decisions.toml", "runtime.json", "stack.json", ".verify-0.lock", "cancel"] {
             assert!(!root.join(gone).exists(), "{gone} left behind");
         }
         assert!(run(&store).is_err(), "it runs once");

@@ -83,6 +83,9 @@ pub enum Event {
     Finished { job: JobId, outcome: Outcome },
     /// The running job's process is gone without a result.
     Lost { job: JobId },
+    /// The player stopped another card of this card's merge batch, which killed the job: the card
+    /// waits for its next merge with nothing spent.
+    Released { job: JobId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -95,7 +98,7 @@ pub enum Stage {
     Landed { commit: String },
     Decide { reason: String },
     /// Base fails the card's checks without it. Nothing an agent does helps; once base is fixed,
-    /// a grant checks the card again.
+    /// a grant checks the card again (or hands it to its worker, when the grant says something).
     BaseBroken { base: String, report: String },
     Parked,
 }
@@ -126,12 +129,17 @@ pub struct TaskState {
     /// Tries left in this grant.
     pub remaining: u32,
     pub running: Option<Running>,
-    /// The slot whose worktree the card is using while in Work, Check or Review.
+    /// The slot whose worktree the card is using while in Work, Check or Review; any free slot
+    /// serves when it is none.
     pub slot: Option<String>,
     /// The worker's agent session and the slot it lives in (see `resumable`).
     pub session: Option<(Session, String)>,
     /// What the next work job must tell the worker, oldest first.
     pub feedback: Vec<String>,
+    /// Every answer the player gave this card, oldest first: binding on its worker and reviewer.
+    pub answers: Vec<String>,
+    /// How many of `answers` the worker's session has already been told.
+    pub told: usize,
     /// Base and head of the last passing check.
     pub passed: Option<(String, String)>,
     /// Head the reviewer last approved.
@@ -160,6 +168,8 @@ impl TaskState {
             slot: None,
             session: None,
             feedback: Vec::new(),
+            answers: Vec::new(),
+            told: 0,
             passed: None,
             approved: None,
             batch_limit: rules.max_batch.max(1),
@@ -208,11 +218,11 @@ impl TaskState {
                 self.tally.grants += 1;
                 self.remaining = rules.tries.max(1) - 1;
                 self.batch_limit = rules.max_batch.max(1);
-                if let Some(a) = answer.as_deref().filter(|a| !a.trim().is_empty()) {
-                    self.feedback.push(format!("The player answered: {a}"));
-                }
-                // The worker's change was never at fault, so the card goes straight back to its checks.
-                let recheck = matches!(self.stage, Stage::BaseBroken { .. }) && self.slot.is_some();
+                let answered = answer.as_deref().map(str::trim).filter(|a| !a.is_empty());
+                self.answers.extend(answered.map(String::from));
+                // A base break was never the worker's fault: the card goes straight back to its
+                // checks, unless the player told the worker something.
+                let recheck = matches!(self.stage, Stage::BaseBroken { .. }) && answered.is_none();
                 self.stage = if recheck { Stage::Check } else { Stage::Work };
             }
             Event::Stopped => {
@@ -228,11 +238,14 @@ impl TaskState {
                     return;
                 }
                 self.running = Some(Running { job: job.clone(), kind: *kind, slot: slot.clone() });
+                if *kind != JobKind::Merge {
+                    self.slot = Some(slot.clone());
+                }
                 match kind {
                     JobKind::Work => {
                         self.tally.work += 1;
                         self.feedback.clear();
-                        self.slot = Some(slot.clone());
+                        self.told = self.answers.len();
                     }
                     JobKind::Check => self.tally.checks += 1,
                     JobKind::Review => self.tally.reviews += 1,
@@ -249,6 +262,9 @@ impl TaskState {
                 if kind == JobKind::Work {
                     self.feedback.push("Your previous run was lost before it finished; continue the task.".into());
                 }
+            }
+            Event::Released { job } => {
+                self.take_running(job);
             }
             Event::Finished { job, outcome } => {
                 let Some(kind) = self.take_running(job) else {
@@ -303,6 +319,7 @@ impl TaskState {
             }
             Outcome::BaseBroken { base, report, log } => {
                 self.tally.failed_checks += 1;
+                self.slot = None;
                 self.stage = Stage::BaseBroken { base: base.clone(), report: format!("{report}\n(full output: {log})") };
             }
             Outcome::Approved { backlog } => {
@@ -346,6 +363,12 @@ impl TaskState {
         if let (Some(s), Some(slot)) = (session, &self.slot) {
             self.session = Some((s.clone(), slot.clone()));
         }
+    }
+
+    /// The answers a work job tells its worker: all of them in a new session, the ones it has
+    /// not heard in a resumed one.
+    pub fn answers_for(&self, resumed: bool) -> &[String] {
+        &self.answers[if resumed { self.told } else { 0 }..]
     }
 
     /// The session `worker` can resume and the slot it lives in. A card handed to another
@@ -589,11 +612,45 @@ mod tests {
         s.apply(r, &Event::Granted { answer: Some("use the cache".into()) });
         assert_eq!(s.stage, Stage::Work);
         assert_eq!(s.remaining, 1);
-        assert_eq!(s.feedback.len(), 2);
-        assert!(s.feedback[1].contains("use the cache"));
+        assert_eq!(s.feedback.len(), 1);
+        assert_eq!(s.answers_for(true), ["use the cache"]);
 
         s.apply(r, &Event::Granted { answer: Some("ignored while working".into()) });
-        assert_eq!(s.feedback.len(), 2);
+        s.apply(r, &Event::Launched { job: "4".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        assert!(s.answers_for(true).is_empty(), "a resumed worker hears an answer once");
+        assert_eq!(s.answers_for(false), ["use the cache"], "a new session hears every answer");
+    }
+
+    #[test]
+    fn a_base_break_frees_the_slot_and_a_grant_rechecks_or_hands_the_answer_to_the_worker() {
+        let r = Rules { tries: 3, max_batch: 4, review: false };
+        let mut s = TaskState::new(r);
+        for e in [
+            Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-1".into() },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: None, head: "h".into() } },
+            Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-1".into() },
+            Event::Finished { job: "2".into(), outcome: Outcome::BaseBroken { base: "b".into(), report: "x".into(), log: "l".into() } },
+        ] {
+            s.apply(r, &e);
+        }
+        assert_eq!(s.slot, None, "another card may use the worktree while base is broken");
+        let mut recheck = s.clone();
+        recheck.apply(r, &Event::Granted { answer: None });
+        assert_eq!((recheck.stage, recheck.slot), (Stage::Check, None));
+        s.apply(r, &Event::Granted { answer: Some("drop the shim".into()) });
+        assert_eq!(s.stage, Stage::Work, "the worker must hear the answer");
+        s.apply(r, &Event::Launched { job: "3".into(), kind: JobKind::Check, slot: "slot-2".into() });
+        assert_eq!(s.running, None);
+    }
+
+    #[test]
+    fn a_released_merge_spends_nothing() {
+        let mut s = TaskState::new(RULES);
+        s.stage = Stage::Ready;
+        s.apply(RULES, &Event::Launched { job: "m".into(), kind: JobKind::Merge, slot: "merge".into() });
+        let before = (s.remaining, s.tally.lost);
+        s.apply(RULES, &Event::Released { job: "m".into() });
+        assert_eq!((s.stage.clone(), s.running.clone(), (s.remaining, s.tally.lost)), (Stage::Ready, None, before));
     }
 
     #[test]

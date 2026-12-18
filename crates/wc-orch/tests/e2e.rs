@@ -337,3 +337,130 @@ fn a_check_base_fails_by_itself_never_reaches_the_worker() {
     assert!(matches!(v.states[0].stage, Stage::Landed { .. }), "{:?}\njobs {:?}", v.states[0].stage, l.jobs);
     assert_eq!(agents.calls.lock().unwrap().len(), 1, "the recheck needed no agent turn");
 }
+
+/// A check that dirties the tree and fails is still judged against base; and a base that fails
+/// some other step does not excuse the card's failure.
+#[test]
+fn the_base_probe_runs_the_failed_step_on_a_clean_tree() {
+    for (name, second, broken) in [
+        // The failing step dirties the file the card changed, and fails on base too.
+        ("dirty", "echo dirty>> shared.txt && exit 1", true),
+        // The card fails step two, which base passes; base fails only step one.
+        ("other", "if exist a.txt (exit 1) else (exit 0)", false),
+    ] {
+        let w = world(name, vec![card("a", "P1")], |p| {
+            p.checks = [["cmd", "/C", "if exist BUG (exit 1) else (exit 0)"], ["cmd", "/C", second]].map(|c| c.map(String::from).to_vec()).to_vec();
+        });
+        if !broken {
+            write_commit(&w.repo, "BUG", "");
+        }
+        let agents = Scripted {
+            calls: Mutex::new(Vec::new()),
+            act: |id: &str, req: &Request, _| {
+                let _ = fs::remove_file(req.dir.join("BUG"));
+                fs::write(req.dir.join("shared.txt"), "card\n").unwrap();
+                write_commit(req.dir, "a.txt", "a\n");
+                worked(id)
+            },
+        };
+        let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+        runner::tick(&w.store, &mut l, None).unwrap();
+        runner::tick(&w.store, &mut l, None).unwrap();
+        let v = View::read(&w.store).unwrap();
+        assert_eq!(v.states[0].tally.lost, 0, "{name}: the probe crashed");
+        match broken {
+            true => assert!(matches!(stage(&v, "a"), Stage::BaseBroken { .. }), "{name}: {:?}", stage(&v, "a")),
+            false => assert_eq!(*stage(&v, "a"), Stage::Work, "{name}: base's other failure excused the card"),
+        }
+        let _ = fs::remove_dir_all(&w.root);
+    }
+}
+
+/// Bring `ids` to Ready on branches of their own.
+fn ready(w: &World, ids: &[&str]) {
+    use wc_orch::machine::{Event, Outcome};
+    for id in ids {
+        let dir = wc_orch::git::prepare(&w.repo, &w.root.join("pool"), "slot-1", "main", Some(&format!("orch/{id}"))).unwrap();
+        write_commit(&dir, &format!("{id}.txt"), "ok\n");
+        let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        git(&dir, &["checkout", "-q", "--detach"]).unwrap();
+        for e in [
+            Event::Launched { job: format!("w-{id}"), kind: JobKind::Work, slot: "slot-1".into() },
+            Event::Finished { job: format!("w-{id}"), outcome: Outcome::Worked { session: None, head: head.clone() } },
+            Event::Launched { job: format!("c-{id}"), kind: JobKind::Check, slot: "slot-1".into() },
+            Event::Finished { job: format!("c-{id}"), outcome: Outcome::Passed { base: "an older base".into(), head } },
+        ] {
+            w.store.record(id, e).unwrap();
+        }
+    }
+}
+
+#[test]
+fn stopping_one_card_of_a_merge_batch_costs_the_others_nothing() {
+    let w = world("batch-stop", vec![card("a", "P1"), card("b", "P1")], |_| {});
+    ready(&w, &["a", "b"]);
+    let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
+    // The merge is launched but never reports: it is still running when the player stops `a`.
+    let mut l = Inline { agents: &agents, crash: vec![JobKind::Merge], jobs: vec![] };
+    let before = View::read(&w.store).unwrap().states[1].remaining;
+    runner::tick(&w.store, &mut l, None).unwrap();
+    assert_eq!(l.jobs, vec![(JobKind::Merge, vec!["a".to_string(), "b".to_string()])]);
+
+    commands::stop(&w.store, "a").unwrap();
+    l.crash.clear();
+    let v = settle(&w, &mut l);
+    assert_eq!(*stage(&v, "a"), Stage::Parked);
+    assert!(matches!(stage(&v, "b"), Stage::Landed { .. }), "{:?}", stage(&v, "b"));
+    assert_eq!((v.states[1].tally.lost, v.states[1].remaining), (0, before));
+}
+
+/// The player stops a card while its merge is checking: base never moves.
+#[test]
+fn a_card_stopped_during_its_merge_never_lands() {
+    let w = world("stop-merge", vec![card("a", "P1")], |_| {});
+    ready(&w, &["a"]);
+    // The merge's check appends the player's stop to the journal, as `stop` would mid-check.
+    let stop = w.root.join("stop.jsonl");
+    let entry = wc_orch::store::Entry { ts: 1, event: wc_orch::machine::Event::Stopped };
+    fs::write(&stop, format!("{}\n", serde_json::to_string(&entry).unwrap())).unwrap();
+    let journal = w.store.root.join("journal").join("a.jsonl");
+    w.store
+        .edit_queue(|q| {
+            q.policy.checks = vec![vec!["cmd".into(), "/C".into(), format!("type {} >> {}", stop.display(), journal.display())]];
+            Ok(())
+        })
+        .unwrap();
+    let base = git(&w.repo, &["rev-parse", "main"]).unwrap();
+    let agents = Scripted { calls: Mutex::new(Vec::new()), act: |id: &str, _: &Request, _| worked(id) };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+    assert_eq!(l.jobs, vec![(JobKind::Merge, vec!["a".to_string()])]);
+    assert_eq!(*stage(&v, "a"), Stage::Parked);
+    assert_eq!(git(&w.repo, &["rev-parse", "main"]).unwrap(), base, "a stopped card landed");
+}
+
+/// A player's answer binds the reviewer too, not only the worker it was given to.
+#[test]
+fn the_reviewer_hears_the_players_answers() {
+    let mut t = card("r", "P1");
+    t.reviewer = Some("opus".into());
+    let w = world("review-answer", vec![t], |_| {});
+    commands::stop(&w.store, "r").unwrap();
+    commands::grant(&w.store, "r", Some("Keep the pack tests".into())).unwrap();
+    let agents = Scripted {
+        calls: Mutex::new(Vec::new()),
+        act: |id: &str, req: &Request, _| {
+            if req.prompt.starts_with("You review") {
+                return Report { last_message: r#"{"verdict":"approve"}"#.into(), ..Default::default() };
+            }
+            write_commit(req.dir, "r.txt", "r\n");
+            worked(id)
+        },
+    };
+    let mut l = Inline { agents: &agents, crash: vec![], jobs: vec![] };
+    let v = settle(&w, &mut l);
+    assert!(matches!(stage(&v, "r"), Stage::Landed { .. }), "{:?}", stage(&v, "r"));
+    let calls = agents.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|c| c.2.contains("Keep the pack tests")), "{calls:?}");
+}

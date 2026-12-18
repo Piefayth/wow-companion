@@ -48,6 +48,8 @@ enum Cmd {
         notes: Option<String>,
     },
     Priority { id: String, priority: String },
+    /// How many cards may work at once, each in its own worktree slot.
+    Slots { n: usize },
     /// Stop launching jobs (running ones finish).
     Pause,
     Resume,
@@ -149,7 +151,7 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             let cpu = s.tickets.as_ref().map_or_else(|| "CPU idle".into(), |t| format!("CPU {} of {} tickets", t.held, t.budget));
-            println!("base {} | paused {} | {cpu} | {}", s.base_branch, s.paused, s.hold.as_deref().unwrap_or("resources ok"));
+            println!("base {} | slots {} | paused {} | {cpu} | {}", s.base_branch, s.slots, s.paused, s.hold.as_deref().unwrap_or("resources ok"));
             for c in &s.cards {
                 let stage = match &c.state.stage {
                     Stage::Landed { commit } => format!("landed {commit}"),
@@ -176,6 +178,7 @@ fn main() -> Result<()> {
         Cmd::Stop { id } => commands::stop(&store, &id)?,
         Cmd::Enqueue { title, priority, notes } => println!("{}", commands::enqueue(&store, &title, &priority, notes)?),
         Cmd::Priority { id, priority } => commands::set_priority(&store, &id, &priority)?,
+        Cmd::Slots { n } => commands::set_slots(&store, n)?,
         Cmd::Pause => store.set_paused(true)?,
         Cmd::Resume => store.set_paused(false)?,
         Cmd::Serve { port, fixture } => {

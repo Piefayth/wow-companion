@@ -76,7 +76,6 @@
   .add-bar.open { display: flex; }
   .add-bar input, .add-bar textarea { flex: 1 1 100%; }
   .add-bar .grow { flex: 1; }
-  body.adding-decision #addPriority { display: none; }
 
   .tabs { display: none; }
   .board {
@@ -170,7 +169,7 @@
   .when { font-family: var(--mono); font-size: 10.5px; color: var(--faint); margin-right: 6px; }
   .card-sub b { color: var(--text); font-weight: 600; }
 
-  /* Prose the people and workers wrote (specs, notes, decisions, worker updates), typeset as markdown. */
+  /* Prose the people and workers wrote (specs, notes, worker updates), typeset as markdown. */
   .md { font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
   .md > :first-child { margin-top: 0; }
   .md > :last-child { margin-bottom: 0; }
@@ -332,7 +331,7 @@
     </div>
     <div class="controls">
       <button onclick="openSummary()">Summary</button>
-      <button class="primary add" aria-label="Add card or decision" onclick="toggleAdd()">+</button>
+      <button class="primary add" aria-label="Add card" onclick="toggleAdd()">+</button>
     </div>
   </div>
   <div id="pausedBanner" class="banner" hidden>
@@ -348,10 +347,6 @@
 </header>
 
 <div id="addBar" class="add-bar">
-  <select id="addKind" class="grow" onchange="onAddKind()">
-    <option value="task">New card</option>
-    <option value="decision">Record decision</option>
-  </select>
   <select id="addPriority">
     <option value="P0">P0</option>
     <option value="P1" selected>P1</option>
@@ -905,26 +900,17 @@ async function approveTask(id, btn) {
   const answer = btn.closest('.decide').querySelector('textarea').value.trim();
   await postAction('/api/approve/' + encodeURIComponent(id), { answer }, btn);
 }
-function onAddKind() {
-  const decision = document.getElementById('addKind').value === 'decision';
-  document.body.classList.toggle('adding-decision', decision);
-  document.getElementById('addTitle').placeholder = decision ? 'The rule, in a line' : 'Card title';
-  document.getElementById('addNotes').placeholder = decision ? 'Verbatim quote (optional)' : 'Notes (optional)';
-}
 function toggleAdd() {
   const bar = document.getElementById('addBar');
   bar.classList.toggle('open');
   if (bar.classList.contains('open')) document.getElementById('addTitle').focus();
 }
 async function submitAdd(btn) {
-  const kind = document.getElementById('addKind').value;
   const priority = document.getElementById('addPriority').value;
   const title = document.getElementById('addTitle').value.trim();
   const notes = document.getElementById('addNotes').value.trim();
   if (!title) { document.getElementById('addTitle').focus(); return; }
-  const ok = kind === 'decision'
-    ? await postAction('/api/decision', { rule: title, quote: notes || title, tags: ['orchestration'] }, btn)
-    : await postAction('/api/enqueue', { title, priority, notes }, btn);
+  const ok = await postAction('/api/enqueue', { title, priority, notes }, btn);
   if (!ok) return;
   document.getElementById('addTitle').value = '';
   document.getElementById('addNotes').value = '';

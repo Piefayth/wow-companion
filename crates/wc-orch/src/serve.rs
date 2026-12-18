@@ -246,18 +246,15 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
             &mut stream,
             board.store().and_then(|s| commands::set_priority(&s, &id("/api/priority/").unwrap_or_default(), &text("priority").unwrap_or_default())),
         ),
+        "POST" if req.path == "/api/slots" => match json["slots"].as_u64() {
+            None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"slots must be a number"}"#),
+            Some(n) => done(&mut stream, board.store().and_then(|s| commands::set_slots(&s, n as usize))),
+        },
         "POST" if req.path == "/api/enqueue" => match text("title") {
             None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing title"}"#),
             Some(title) => {
                 let id = board.store().and_then(|s| commands::enqueue(&s, &title, &text("priority").unwrap_or_else(|| "P1".into()), text("notes")))?;
                 respond(&mut stream, "200 OK", "application/json", serde_json::json!({ "ok": true, "id": id }).to_string().as_bytes())
-            }
-        },
-        "POST" if req.path == "/api/decision" => match text("rule") {
-            None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"missing rule"}"#),
-            Some(rule) => {
-                let d = board.store().and_then(|s| commands::decide(&s, &text("quote").unwrap_or_else(|| rule.clone()), &rule))?;
-                respond(&mut stream, "200 OK", "application/json", &serde_json::to_vec(&d)?)
             }
         },
         _ => respond(&mut stream, "404 Not Found", "text/plain", b"not found"),
@@ -424,8 +421,9 @@ mod tests {
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P0"}"#, "").contains("\"ok\":true"));
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P9"}"#, "").starts_with("HTTP/1.1 400"));
         assert_eq!(store.queue().unwrap().tasks[0].priority, "P0");
+        assert!(post(port, "/api/slots", r#"{"slots":3}"#, "").contains("\"ok\":true"));
+        assert_eq!(store.queue().unwrap().policy.max_wip, 3);
         assert!(post(port, "/api/enqueue", r#"{"title":"Fix the thing","priority":"P2"}"#, "").contains("fix-the-thing"));
-        assert!(post(port, "/api/decision", r#"{"rule":"No gates"}"#, "").contains("\"D001\""));
         assert!(post(port, "/api/pause", "", "").contains("\"ok\":true"));
         assert!(store.paused());
     }

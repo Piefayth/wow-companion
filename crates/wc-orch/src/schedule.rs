@@ -85,10 +85,10 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
             continue;
         }
         match next {
-            JobKind::Check | JobKind::Review => out.launches.push(one(next, c.state.slot.as_deref().unwrap_or_default())),
             JobKind::Merge => ready.push(i),
-            JobKind::Work if c.state.holds_slot() => out.launches.push(one(JobKind::Work, c.state.slot.as_deref().unwrap_or_default())),
-            JobKind::Work => {
+            _ if c.state.holds_slot() => out.launches.push(one(next, c.state.slot.as_deref().unwrap_or_default())),
+            // A card without a worktree (new, reopened, or rechecked after a base break) takes a free one.
+            _ => {
                 let missing: Vec<&str> =
                     c.task.depends_on.iter().map(String::as_str).filter(|d| !landed.contains(d)).collect();
                 let lane = c.task.lane.as_deref();
@@ -118,7 +118,7 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
                 if let Some(l) = lane {
                     lanes.insert(l, &c.task.id);
                 }
-                out.launches.push(one(JobKind::Work, &slot));
+                out.launches.push(one(next, &slot));
             }
         }
     }
@@ -258,6 +258,18 @@ mod tests {
         let plan = run(&tasks, &states, &policy(5));
         assert_eq!(plan.launches.len(), 5);
         assert!(plan.waiting.is_empty());
+    }
+
+    #[test]
+    fn a_recheck_without_a_worktree_takes_a_free_slot_never_a_busy_one() {
+        let tasks = [task("busy", "P1"), task("granted", "P1")];
+        let mut busy = at(Stage::Work, Some("slot-1"));
+        busy.running = Some(Running { job: "j".into(), kind: JobKind::Work, slot: "slot-1".into() });
+        let states = [busy, at(Stage::Check, None)];
+        let plan = run(&tasks, &states, &policy(1));
+        assert!(plan.launches.is_empty());
+        assert_eq!(plan.waiting["granted"], "all slots busy");
+        assert_eq!(launched(&run(&tasks, &states, &policy(2))), vec![(JobKind::Check, "granted".into(), "slot-2".into())]);
     }
 
     #[test]

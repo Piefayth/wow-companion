@@ -2,7 +2,7 @@
 //! running. The supervisor and its children run from a copy of this exe under `<dir>\bin`, so the
 //! build output is never locked and a rebuild can always land; the supervisor watches the build
 //! and hands over to a fresh copy of it. Jobs are their own processes: no restart touches them.
-use crate::{agent::kill_tree, os::pid_alive, store::{Store, now}};
+use crate::{os::{kill, pid_alive}, store::{Store, now}};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -82,7 +82,7 @@ pub fn supervise(store: &Store, build: &Path, opts: &Options) -> Result<()> {
         if modified(build).is_some_and(|t| Some(t) != started_build) {
             for (_, child) in &mut children {
                 if let Some(c) = child {
-                    kill_tree(c.id());
+                    kill(c.id());
                 }
             }
             let _ = fs::remove_file(state_path(store));
@@ -122,8 +122,9 @@ fn write_state(store: &Store, children: &[(&str, Option<Child>)]) -> Result<()> 
     Ok(())
 }
 
-/// Stop the supervisor and its children (board, runner, panel, tunnel). Running jobs finish on
-/// their own; a later runner picks their results up.
+/// Stop the supervisor and its children (board, runner, panel, tunnel), each alone and never as
+/// a tree: the jobs the runner started finish on their own, and a later runner picks their
+/// results up.
 pub fn down(store: &Store) -> Result<bool> {
     let Ok(text) = fs::read_to_string(state_path(store)) else {
         return Ok(false);
@@ -133,11 +134,11 @@ pub fn down(store: &Store) -> Result<bool> {
         return Ok(false);
     };
     if st.supervisor != std::process::id() && pid_alive(st.supervisor) {
-        kill_tree(st.supervisor);
+        kill(st.supervisor);
     }
     for (_, pid) in st.children {
         if pid_alive(pid) {
-            kill_tree(pid);
+            kill(pid);
         }
     }
     Ok(true)

@@ -100,9 +100,8 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
     }
     let view = if lost { View::read(store)? } else { view };
     let plan = view.plan(store.paused(), hold);
-    let decisions = store.decisions()?;
     for launch in plan.launches {
-        let job = describe(store, &view, &decisions, &launch)?;
+        let job = describe(store, &view, &launch)?;
         std::fs::write(store.job_path(&job.id), serde_json::to_vec_pretty(&job)?)?;
         for id in &launch.tasks {
             store.record(id, Event::Launched { job: job.id.clone(), kind: launch.kind, slot: launch.slot.clone() })?;
@@ -112,7 +111,7 @@ pub fn tick(store: &Store, launcher: &mut dyn Launcher, hold: Option<&str>) -> R
     Ok(())
 }
 
-fn describe(store: &Store, view: &View, decisions: &crate::model::DecisionsFile, launch: &schedule::Launch) -> Result<JobSpec> {
+fn describe(store: &Store, view: &View, launch: &schedule::Launch) -> Result<JobSpec> {
     let policy = &view.queue.policy;
     let cards = launch
         .tasks
@@ -122,10 +121,9 @@ fn describe(store: &Store, view: &View, decisions: &crate::model::DecisionsFile,
             let (task, state): (&Task, &TaskState) = (&view.queue.tasks[i], &view.states[i]);
             let resume = state.resumable(task.worker()).filter(|(_, slot)| *slot == launch.slot).map(|(id, _)| id.to_string());
             let spec = store.spec(task);
-            let bound: Vec<&crate::model::Decision> = decisions.decision.iter().collect();
             let prompt = match launch.kind {
-                JobKind::Work => prompts::work(task, &spec, &bound, &state.feedback, &policy.base_branch, &policy.checks, resume.is_some()),
-                JobKind::Review => prompts::review(task, &spec, &bound, &policy.base_branch),
+                JobKind::Work => prompts::work(task, &spec, state, &policy.base_branch, &policy.checks, resume.is_some()),
+                JobKind::Review => prompts::review(task, &spec, &state.answers, &policy.base_branch),
                 JobKind::Check | JobKind::Merge => String::new(),
             };
             JobCard {

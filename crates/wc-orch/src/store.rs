@@ -1,5 +1,5 @@
 //! The orchestration directory. Each file has one writer:
-//! - `queue.toml`, `decisions.toml`, `specs/<id>.md`: the player (and the board's player commands).
+//! - `queue.toml`, `specs/<id>.md`: the player (and the board's player commands).
 //! - `journal/<id>.jsonl`: a card's lifecycle events, the only record of its progress.
 //! - `feeds/<id>.jsonl`: what a card's jobs are doing, for people to read; never read for decisions.
 //! - `jobs/<job>.json`: the runner, describing one job for the process that runs it.
@@ -7,7 +7,7 @@
 //! - `logs/<job>.log`: a job's full command output.
 use crate::{
     machine::{Event, Rules, TaskState},
-    model::{DecisionsFile, Policy, QueueFile, Task},
+    model::{Policy, QueueFile, Task},
 };
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -91,19 +91,6 @@ impl Store {
             let mut q = self.queue()?;
             f(&mut q)?;
             write_atomic(&self.root.join("queue.toml"), toml::to_string_pretty(&q)?.as_bytes())
-        })
-    }
-
-    pub fn decisions(&self) -> Result<DecisionsFile> {
-        read_toml(&self.root.join("decisions.toml"))
-    }
-
-    /// For the player's own commands (a new decision); the engine never edits decisions.
-    pub fn edit_decisions(&self, f: impl FnOnce(&mut DecisionsFile) -> Result<()>) -> Result<()> {
-        self.locked(|| {
-            let mut d = self.decisions()?;
-            f(&mut d)?;
-            write_atomic(&self.root.join("decisions.toml"), toml::to_string_pretty(&d)?.as_bytes())
         })
     }
 
@@ -218,6 +205,18 @@ impl Store {
         let f = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join("runner.lock"))?;
         f.try_lock().map_err(|_| anyhow::anyhow!("another runner already drives {}", self.root.display()))?;
         Ok(f)
+    }
+
+    /// Held while one landing's after-landing commands run in the main checkout; the next waits.
+    pub fn after_land_turn(&self) -> Result<File> {
+        let f = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join("after-land.lock"))?;
+        f.lock()?;
+        Ok(f)
+    }
+
+    /// Where a Codex job writes its last message.
+    pub fn last_message_path(&self, job: &str) -> PathBuf {
+        self.root.join("jobs").join(format!("{job}.last-message.txt"))
     }
 
     fn journal_path(&self, id: &str) -> PathBuf {

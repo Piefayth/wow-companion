@@ -1,4 +1,4 @@
-//! What a human defines: cards, policy and binding decisions (`queue.toml`, `decisions.toml`).
+//! What a human defines: cards and policy (`queue.toml`).
 //! The engine never writes a card's progress here; progress lives only in the card's journal.
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +38,8 @@ pub struct Policy {
     /// by the commit under judgment, so a check judges that change and nothing else. A failing
     /// card is checked again on base with the same `{head}`, which tells its fault from base's.
     pub checks: Vec<Vec<String>>,
-    /// Run in the main checkout after each landing, without waiting.
+    /// Run in the main checkout after each landing (by the merge job, once it has recorded the
+    /// landing), with the checkout's tools first on PATH, one landing at a time.
     pub after_land: Vec<Vec<String>>,
     /// Seconds an agent run may take before it is stopped and counted as failed.
     pub agent_timeout_s: u64,
@@ -147,18 +148,3 @@ pub const PRIORITIES: [&str; 4] = ["P0-PRE", "P0", "P1", "P2"];
 
 /// The workers a card may name.
 pub const WORKERS: [&str; 3] = ["astra", "claude", "agy"];
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct DecisionsFile {
-    #[serde(default)]
-    pub decision: Vec<Decision>,
-}
-
-/// A rule the player stated. Every worker and reviewer is given every one.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Decision {
-    pub id: String,
-    pub date: String,
-    pub quote: String,
-    pub rule: String,
-}

@@ -43,9 +43,7 @@ pub fn prepare(repo: &Path, pool: &Path, slot: &str, base: &str, branch: Option<
         }
         git(repo, &["worktree", "add", "--detach", &dir.to_string_lossy(), base])?;
     }
-    // A hard reset also ends any merge left half-done.
-    git(&dir, &["reset", "--hard", "-q"])?;
-    git(&dir, &["clean", "-fdq", "-e", "target/"])?;
+    clean(&dir)?;
     match branch {
         None => git(&dir, &["checkout", "-q", "--detach", base])?,
         Some(branch) => match git(&dir, &["checkout", "-q", branch]) {
@@ -54,6 +52,14 @@ pub fn prepare(repo: &Path, pool: &Path, slot: &str, base: &str, branch: Option<
         },
     };
     Ok(dir)
+}
+
+/// Drop every change and untracked file but the build outputs. A hard reset also ends any merge
+/// left half-done.
+pub fn clean(dir: &Path) -> Result<()> {
+    git(dir, &["reset", "--hard", "-q"])?;
+    git(dir, &["clean", "-fdq", "-e", "target/"])?;
+    Ok(())
 }
 
 /// Commit whatever the agent left uncommitted, so a slot can always be reset without loss.

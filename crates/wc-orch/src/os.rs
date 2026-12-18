@@ -22,6 +22,20 @@ unsafe extern "system" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
     fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
     fn CloseHandle(handle: *mut c_void) -> i32;
+    fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
+}
+
+/// End this one process, never its children (`agent::kill_tree` ends a whole tree).
+pub fn kill(pid: u32) {
+    const PROCESS_TERMINATE: u32 = 0x0001;
+    // SAFETY: the handle is checked before use and closed once.
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if !h.is_null() {
+            TerminateProcess(h, 1);
+            CloseHandle(h);
+        }
+    }
 }
 
 pub fn pid_alive(pid: u32) -> bool {
@@ -71,5 +85,24 @@ mod tests {
         assert!(!super::pid_alive(u32::MAX - 1));
         assert!(super::free_ram_gb().is_some_and(|g| g > 0.0));
         assert!(super::free_disk_gb(&std::env::temp_dir()).is_some());
+    }
+
+    /// The stack stops its runner this way, and the jobs the runner started live on.
+    #[test]
+    fn kill_ends_one_process_and_spares_its_children() {
+        use std::io::BufRead;
+        let mut parent = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", "$p = Start-Process cmd -ArgumentList '/C','ping -n 30 127.0.0.1 >NUL' -WindowStyle Hidden -PassThru; $p.Id; Start-Sleep 30"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(parent.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let child: u32 = line.trim().parse().unwrap();
+        super::kill(parent.id());
+        parent.wait().unwrap();
+        let survived = super::pid_alive(child);
+        crate::agent::kill_tree(child);
+        assert!(survived);
     }
 }

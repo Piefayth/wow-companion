@@ -21,14 +21,21 @@ pub fn grant(store: &Store, id: &str, answer: Option<String>) -> Result<()> {
 
 /// Park a card. Its running job's whole process tree dies first, and a worker's uncommitted
 /// edits are committed to the branch, so the slot is free and nothing is lost when it is reused.
+/// The other cards of a killed merge batch are released to their next merge.
 /// Under the lock, so the job can neither claim itself nor record a result meanwhile.
 pub fn stop(store: &Store, id: &str) -> Result<()> {
     let (task, _) = card_of(store, id)?;
-    let policy = store.queue()?.policy;
+    let queue = store.queue()?;
+    let policy = &queue.policy;
     store.locked(|| {
-        if let Some(r) = store.state(&task, &policy)?.running {
+        if let Some(r) = store.state(&task, policy)?.running {
             if let Some(pid) = store.claimed_pid(&r.job) {
                 kill_tree(pid);
+            }
+            for other in queue.tasks.iter().filter(|t| t.id != id) {
+                if store.state(other, policy)?.running.is_some_and(|o| o.job == r.job) {
+                    store.record_holding_lock(&other.id, Event::Released { job: r.job.clone() })?;
+                }
             }
             let dir = std::path::Path::new(&policy.pool).join(&r.slot);
             if r.kind == JobKind::Work
@@ -73,6 +80,17 @@ pub fn set_priority(store: &Store, id: &str, priority: &str) -> Result<()> {
     })
 }
 
+/// How many worktree slots cards may work in at once (`policy.max_wip`).
+pub fn set_slots(store: &Store, slots: usize) -> Result<()> {
+    if slots == 0 {
+        bail!("slots must be at least 1");
+    }
+    store.edit_queue(|q| {
+        q.policy.max_wip = slots;
+        Ok(())
+    })
+}
+
 fn check_priority(p: &str) -> Result<()> {
     if !PRIORITIES.contains(&p) {
         bail!("priority must be one of {PRIORITIES:?}");
@@ -92,6 +110,8 @@ fn card_of(store: &Store, id: &str) -> Result<(Task, TaskState)> {
 pub struct Status {
     pub base_branch: String,
     pub paused: bool,
+    /// Worktree slots cards may work in at once (`set_slots`).
+    pub slots: usize,
     pub hold: Option<String>,
     /// The machine's CPU tickets now; none while no broker runs (nothing is computing).
     pub tickets: Option<Tickets>,
@@ -163,7 +183,7 @@ pub fn status(store: &Store, hold: Option<String>, feed: usize) -> Result<Status
     let tickets = wc_tickets::status(&wc_tickets::pipe_name())
         .ok()
         .map(|t| Tickets { held: t.held, budget: t.budget, waiting: t.waiting, admit: t.admit });
-    Ok(Status { base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
+    Ok(Status { slots: view.queue.policy.max_wip, base_branch: view.queue.policy.base_branch, paused, hold, tickets, cards })
 }
 
 /// Everything about one card, for the board's card view.
@@ -176,8 +196,6 @@ pub struct CardDetail {
     /// Every lifecycle event, oldest first.
     pub journal: Vec<crate::store::Entry>,
     pub feed: Vec<FeedLine>,
-    /// The player's decisions, which every worker and reviewer is given.
-    pub decisions: Vec<crate::model::Decision>,
 }
 
 pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
@@ -186,22 +204,8 @@ pub fn card(store: &Store, id: &str) -> Result<CardDetail> {
         spec: store.spec(&task),
         journal: store.journal(id)?,
         feed: store.feed_tail(id, 200),
-        decisions: store.decisions()?.decision,
         task,
         state,
     })
 }
 
-/// Record a rule the player stated, binding on every card from now on.
-pub fn decide(store: &Store, quote: &str, rule: &str) -> Result<crate::model::Decision> {
-    let mut made = None;
-    store.edit_decisions(|d| {
-        let next = d.decision.iter().filter_map(|x| x.id.strip_prefix('D')?.parse::<u32>().ok()).max().unwrap_or(0) + 1;
-        let (y, m, day) = crate::store::civil(crate::store::now() / 86_400);
-        let new = crate::model::Decision { id: format!("D{next:03}"), date: format!("{y:04}-{m:02}-{day:02}"), quote: quote.into(), rule: rule.into() };
-        d.decision.push(new.clone());
-        made = Some(new);
-        Ok(())
-    })?;
-    Ok(made.expect("pushed"))
-}
