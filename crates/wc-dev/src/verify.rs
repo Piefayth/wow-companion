@@ -39,7 +39,7 @@ pub struct Options {
     /// Neither reuse nor publish results.
     #[arg(long)]
     no_cache: bool,
-    /// Concurrent checks (WC_TEST_WORKERS, default 3).
+    /// Concurrent checks (WC_TEST_WORKERS, else auto-sized by WoW state).
     #[arg(long)]
     jobs: Option<NonZeroUsize>,
 }
@@ -780,10 +780,10 @@ pub fn run(opts: Options) -> Result<bool> {
     }
     let jobs = match opts.jobs {
         Some(n) => n.get(),
-        None => env::var("WC_TEST_WORKERS")
-            .unwrap_or_else(|_| "3".into())
-            .parse::<NonZeroUsize>()?
-            .get(),
+        None => match env::var("WC_TEST_WORKERS") {
+            Ok(v) => v.parse::<NonZeroUsize>()?.get(),
+            Err(_) => crate::queue::budget().test_workers,
+        },
     };
     which::which("cargo").context("Cargo is required")?;
     let python = which::which("python")?;

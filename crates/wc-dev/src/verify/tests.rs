@@ -454,14 +454,16 @@ fn verify_environment_matches_jobserver_makeflags_for_cache_reuse() -> Result<()
         .get(queue::CARGO_MAKEFLAGS_ENV)
         .expect("verify environment must populate CARGO_MAKEFLAGS")
         .clone();
+    let suffix = format!("-jobserver-{}", queue::budget().cargo_tokens);
     assert!(
-        default_makeflags.starts_with("--jobserver-auth=Global\\") && default_makeflags.ends_with("-jobserver"),
+        default_makeflags.starts_with("--jobserver-auth=Global\\") && default_makeflags.ends_with(&suffix),
         "unexpected default CARGO_MAKEFLAGS: {default_makeflags}"
     );
 
     let ns = format!("wc-dev-verify-js-{}", std::process::id());
     env.insert("WC_DEV_QUEUE".into(), ns.clone());
-    let expected = format!("--jobserver-auth=Global\\{ns}-jobserver");
+    env.insert(queue::CARGO_TOKENS_ENV.into(), "2".into());
+    let expected = format!("--jobserver-auth=Global\\{ns}-jobserver-2");
     env.insert(queue::CARGO_MAKEFLAGS_ENV.into(), expected.clone());
 
     let probe = tmp.0.join("probe_js.py");

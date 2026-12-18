@@ -256,7 +256,10 @@ fn repository_impact() {
 
 fn queue_cmd(ns: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_wc-dev"));
-    cmd.env("WC_DEV_QUEUE", ns).env_remove("WC_DEV_QUEUE_HELD");
+    cmd.env("WC_DEV_QUEUE", ns)
+        .env("WC_DEV_QUEUE_SLOTS", "5")
+        .env("WC_DEV_CARGO_TOKENS", "2")
+        .env_remove("WC_DEV_QUEUE_HELD");
     cmd
 }
 
@@ -492,7 +495,7 @@ fn main() {
     };
 
     let manifest = top.join("Cargo.toml");
-    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver");
+    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver-2");
 
     // 1. Positive control (no jobserver, -j 6): proves the 8-leaf workspace exceeds the 4-job bound
     //    when unconstrained by wc-dev's jobserver.
@@ -838,7 +841,7 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache_and_passthrough() {
         "fn main() { println!(\"{:?}\", std::env::args().skip(1).collect::<Vec<_>>()); }\n",
     )
     .unwrap();
-    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver");
+    let expected_makeflags = format!("--jobserver-auth=Global\\{ns}-jobserver-2");
     fs::write(
         dir.join("build.rs"),
         format!(

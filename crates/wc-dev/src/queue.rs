@@ -1,8 +1,10 @@
 //! Cross-process concurrency limits using Windows `Global\` named kernel objects:
-//! - Queue slots (`QUEUE_SLOTS` concurrent jobs machine-wide, `Global\<ns>-slot-<0..N-1>` mutexes:
+//! - Queue slots (concurrent jobs machine-wide, `Global\<ns>-slot-<0..N-1>` mutexes:
 //!   zero polling, OS-enforced release on crash, `WC_DEV_QUEUE_HELD` refuses nested `wc-dev queue`).
-//! - Cargo jobserver (`CARGO_JOBSERVER_TOKENS` compile tokens machine-wide, `Global\<ns>-jobserver`
+//! - Cargo jobserver (compile tokens machine-wide, `Global\<ns>-jobserver-<tokens>`
 //!   semaphore, passed to every child via `CARGO_MAKEFLAGS=--jobserver-auth=...`).
+//! Limits scale up to the machine's CPU count when WoW is closed and drop to WoW-safe caps
+//! whenever `Wow.exe` / `WowClassic.exe` is running.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     ffi::{OsString, c_void},
@@ -13,17 +15,100 @@ use std::{
     ptr::null_mut,
 };
 
-// 5 concurrent queued jobs: measured 2026-12-15 with 3 slots busy, the swarm running, and the game open
-// (24 logical CPUs at 35% busy, 10.3 of 32 GiB free, 13 jobs waiting 1-4 minutes; tests are mostly
-// single-threaded, and each job runs below normal priority under wc-dev's memory caps).
-pub const QUEUE_SLOTS: usize = 5;
-// CLAUDE.md caps Cargo build jobs at 2; this semaphore is the one owner of that limit across all
-// Cargo processes launched directly or indirectly under wc-dev.
-pub const CARGO_JOBSERVER_TOKENS: i32 = 2;
+pub const WOW_QUEUE_SLOTS: usize = 5;
+pub const WOW_CARGO_TOKENS: i32 = 2;
+pub const WOW_TEST_WORKERS: usize = 3;
+pub const QUEUE_SLOTS_ENV: &str = "WC_DEV_QUEUE_SLOTS";
+pub const CARGO_TOKENS_ENV: &str = "WC_DEV_CARGO_TOKENS";
 pub const QUEUE_HELD_ENV: &str = "WC_DEV_QUEUE_HELD";
 pub const CARGO_MAKEFLAGS_ENV: &str = "CARGO_MAKEFLAGS";
 const WAIT_ABANDONED_0: u32 = 0x80;
 const INFINITE: u32 = u32::MAX;
+const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+const INVALID_HANDLE_VALUE: RawHandle = (-1isize) as RawHandle;
+const MAX_PATH: usize = 260;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    pub queue_slots: usize,
+    pub cargo_tokens: i32,
+    pub test_workers: usize,
+}
+
+pub fn budget_for(wow_running: bool, cpus: usize) -> Budget {
+    if wow_running {
+        Budget {
+            queue_slots: WOW_QUEUE_SLOTS,
+            cargo_tokens: WOW_CARGO_TOKENS,
+            test_workers: WOW_TEST_WORKERS,
+        }
+    } else {
+        Budget {
+            queue_slots: (cpus / 2).clamp(WOW_QUEUE_SLOTS, 16),
+            cargo_tokens: cpus.saturating_sub(4).clamp(WOW_CARGO_TOKENS as usize, 20) as i32,
+            test_workers: (cpus / 2).clamp(WOW_TEST_WORKERS, 12),
+        }
+    }
+}
+
+pub fn budget() -> Budget {
+    let cpus = std::thread::available_parallelism().map_or(4, usize::from);
+    budget_for(wow_is_running(), cpus)
+}
+
+#[repr(C)]
+struct ProcessEntry32W {
+    dw_size: u32,
+    cnt_usage: u32,
+    th32_process_id: u32,
+    th32_default_heap_id: usize,
+    th32_module_id: u32,
+    cnt_threads: u32,
+    th32_parent_process_id: u32,
+    pc_pri_class_base: i32,
+    dw_flags: u32,
+    sz_exe_file: [u16; MAX_PATH],
+}
+
+fn process_is_running(match_name: impl Fn(&str) -> bool) -> bool {
+    // SAFETY: TH32CS_SNAPPROCESS snapshot handle is closed on drop via OwnedHandle.
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if raw.is_null() || raw == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    let _snap = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut entry = ProcessEntry32W {
+        dw_size: size_of::<ProcessEntry32W>() as u32,
+        cnt_usage: 0,
+        th32_process_id: 0,
+        th32_default_heap_id: 0,
+        th32_module_id: 0,
+        cnt_threads: 0,
+        th32_parent_process_id: 0,
+        pc_pri_class_base: 0,
+        dw_flags: 0,
+        sz_exe_file: [0; MAX_PATH],
+    };
+    if unsafe { Process32FirstW(raw, &mut entry) } == 0 {
+        return false;
+    }
+    loop {
+        let len = entry.sz_exe_file.iter().position(|&c| c == 0).unwrap_or(MAX_PATH);
+        let name = String::from_utf16_lossy(&entry.sz_exe_file[..len]);
+        if match_name(&name) {
+            return true;
+        }
+        if unsafe { Process32NextW(raw, &mut entry) } == 0 {
+            return false;
+        }
+    }
+}
+
+pub fn wow_is_running() -> bool {
+    process_is_running(|name| {
+        name.eq_ignore_ascii_case("Wow.exe") || name.eq_ignore_ascii_case("WowClassic.exe")
+    })
+}
 const SDDL_REVISION_1: u32 = 1;
 const SYNCHRONIZE: u32 = 0x0010_0000;
 const SEMAPHORE_MODIFY_STATE: u32 = 0x0000_0002;
@@ -71,6 +156,9 @@ unsafe extern "system" {
     fn WaitForMultipleObjects(count: u32, handles: *const RawHandle, wait_all: i32, milliseconds: u32) -> u32;
     fn ReleaseMutex(mutex: RawHandle) -> i32;
     fn LocalFree(mem: *mut c_void) -> *mut c_void;
+    fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> RawHandle;
+    fn Process32FirstW(snapshot: RawHandle, entry: *mut ProcessEntry32W) -> i32;
+    fn Process32NextW(snapshot: RawHandle, entry: *mut ProcessEntry32W) -> i32;
 }
 
 struct SecurityDescriptor(*mut c_void);
@@ -155,8 +243,38 @@ fn mutex_name(namespace: &str, kind: &str, index: usize) -> Vec<u16> {
         .collect()
 }
 
-fn jobserver_name(namespace: &str) -> String {
-    format!("Global\\{namespace}-jobserver")
+fn jobserver_name(namespace: &str, tokens: i32) -> String {
+    format!("Global\\{namespace}-jobserver-{tokens}")
+}
+
+fn cargo_tokens_from(env: &impl Fn(&str) -> Option<OsString>) -> Result<i32> {
+    if let Some(raw) = env(CARGO_TOKENS_ENV) {
+        let s = raw.to_string_lossy();
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            let n: i32 = trimmed
+                .parse()
+                .with_context(|| format!("invalid {CARGO_TOKENS_ENV}={trimmed:?}"))?;
+            ensure!(n >= 1 && n <= 64, "{CARGO_TOKENS_ENV} must be between 1 and 64, got {n}");
+            return Ok(n);
+        }
+    }
+    Ok(budget().cargo_tokens)
+}
+
+fn queue_slots_from(env: &impl Fn(&str) -> Option<OsString>) -> Result<usize> {
+    if let Some(raw) = env(QUEUE_SLOTS_ENV) {
+        let s = raw.to_string_lossy();
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            let n: usize = trimmed
+                .parse()
+                .with_context(|| format!("invalid {QUEUE_SLOTS_ENV}={trimmed:?}"))?;
+            ensure!(n >= 1 && n <= 64, "{QUEUE_SLOTS_ENV} must be between 1 and 64, got {n}");
+            return Ok(n);
+        }
+    }
+    Ok(budget().queue_slots)
 }
 
 pub struct Jobserver {
@@ -172,12 +290,14 @@ impl Jobserver {
 
 pub fn jobserver_makeflags_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<String> {
     let ns = namespace_from(&env)?;
-    Ok(format!("--jobserver-auth={}", jobserver_name(&ns)))
+    let tokens = cargo_tokens_from(&env)?;
+    Ok(format!("--jobserver-auth={}", jobserver_name(&ns, tokens)))
 }
 
 pub fn open_jobserver_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Jobserver> {
     let ns = namespace_from(&env)?;
-    let name = jobserver_name(&ns);
+    let tokens = cargo_tokens_from(&env)?;
+    let name = jobserver_name(&ns, tokens);
     let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
     let sd = SecurityDescriptor::new(SEMAPHORE_SDDL)?;
     let sa = sd.attributes();
@@ -186,8 +306,8 @@ pub fn open_jobserver_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result
     let raw = unsafe {
         CreateSemaphoreExW(
             &sa,
-            CARGO_JOBSERVER_TOKENS,
-            CARGO_JOBSERVER_TOKENS,
+            tokens,
+            tokens,
             wide.as_ptr(),
             0,
             SEMAPHORE_ACCESS,
@@ -248,7 +368,8 @@ fn enter_queue_with_env(env: impl Fn(&str) -> Option<OsString>) -> Result<Slot> 
         );
     }
     let ns = namespace_from(&env)?;
-    acquire(&ns, "slot", QUEUE_SLOTS)
+    let slots = queue_slots_from(&env)?;
+    acquire(&ns, "slot", slots)
 }
 
 #[cfg(test)]
@@ -571,18 +692,53 @@ mod tests {
     }
 
     #[test]
+    fn budget_scales_by_wow_state_and_process_snapshot_sees_self() {
+        assert_eq!(
+            budget_for(true, 24),
+            Budget {
+                queue_slots: 5,
+                cargo_tokens: 2,
+                test_workers: 3,
+            }
+        );
+        assert_eq!(
+            budget_for(false, 24),
+            Budget {
+                queue_slots: 12,
+                cargo_tokens: 20,
+                test_workers: 12,
+            }
+        );
+        let self_exe = std::env::current_exe()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            process_is_running(|name| name.eq_ignore_ascii_case(&self_exe)),
+            "process snapshot must find current executable {self_exe}"
+        );
+    }
+
+    #[test]
     fn jobserver_uses_global_semaphore_with_medium_least_privilege_access() {
         let ns = format!("wc-dev-unit-{}-jobserver", std::process::id());
-        let sem = open_jobserver_with_env(|k| (k == "WC_DEV_QUEUE").then(|| OsString::from(&ns))).unwrap();
-        assert_eq!(sem.makeflags(), format!("--jobserver-auth=Global\\{ns}-jobserver"));
+        let env = |k: &str| match k {
+            "WC_DEV_QUEUE" => Some(OsString::from(&ns)),
+            CARGO_TOKENS_ENV => Some(OsString::from("2")),
+            _ => None,
+        };
+        let sem = open_jobserver_with_env(env).unwrap();
+        assert_eq!(sem.makeflags(), format!("--jobserver-auth=Global\\{ns}-jobserver-2"));
         assert_eq!(
             granted_access_of(sem._handle.as_raw_handle()),
             SEMAPHORE_ACCESS,
             "jobserver must request only SYNCHRONIZE | SEMAPHORE_MODIFY_STATE"
         );
 
-        let global_name = win::wide(&format!("Global\\{ns}-jobserver"));
-        let local_name = win::wide(&format!("Local\\{ns}-jobserver"));
+        let global_name = win::wide(&format!("Global\\{ns}-jobserver-2"));
+        let local_name = win::wide(&format!("Local\\{ns}-jobserver-2"));
         assert!(
             win::open_semaphore(SEMAPHORE_ACCESS, &local_name).is_none(),
             "Local semaphore should not exist"
@@ -642,18 +798,18 @@ mod tests {
         );
         drop(owner_read);
 
-        // Verify token count equals CARGO_JOBSERVER_TOKENS and a second open preserves the live count.
-        for _ in 0..CARGO_JOBSERVER_TOKENS {
+        // Verify token count equals requested count (2) and a second open preserves the live count.
+        for _ in 0..WOW_CARGO_TOKENS {
             assert_eq!(win::wait_single(non_owner_handle.as_raw_handle(), 0), win::WAIT_OBJECT_0);
         }
         assert_eq!(win::wait_single(non_owner_handle.as_raw_handle(), 0), win::WAIT_TIMEOUT);
-        let sem2 = open_jobserver_with_env(|k| (k == "WC_DEV_QUEUE").then(|| OsString::from(&ns))).unwrap();
+        let sem2 = open_jobserver_with_env(env).unwrap();
         assert_eq!(
             win::wait_single(non_owner_handle.as_raw_handle(), 0),
             win::WAIT_TIMEOUT,
             "opening existing semaphore must preserve live token count"
         );
-        assert_eq!(win::release_semaphore(non_owner_handle.as_raw_handle(), CARGO_JOBSERVER_TOKENS), 0);
+        assert_eq!(win::release_semaphore(non_owner_handle.as_raw_handle(), WOW_CARGO_TOKENS), 0);
         drop(sem2);
         drop(sem);
     }
@@ -669,26 +825,30 @@ mod tests {
             move |k: &str| map.get(k).cloned()
         };
 
-        // Hold all QUEUE_SLOTS on background threads so any attempt that waited would block.
+        // Hold all WOW_QUEUE_SLOTS on background threads so any attempt that waited would block.
         let (ready_tx, ready_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
         let mut holders = Vec::new();
-        for _ in 0..QUEUE_SLOTS {
+        for _ in 0..WOW_QUEUE_SLOTS {
             let ns_clone = ns.clone();
             let ready = ready_tx.clone();
             let (stop_tx, stop_rx) = mpsc::channel();
             done_tx.send(stop_tx).unwrap();
             holders.push(std::thread::spawn(move || {
-                let _slot = acquire(&ns_clone, "slot", QUEUE_SLOTS).unwrap();
+                let _slot = acquire(&ns_clone, "slot", WOW_QUEUE_SLOTS).unwrap();
                 ready.send(()).unwrap();
                 stop_rx.recv().unwrap();
             }));
         }
-        for _ in 0..QUEUE_SLOTS {
+        for _ in 0..WOW_QUEUE_SLOTS {
             ready_rx.recv().unwrap();
         }
 
-        let err = enter_queue_with_env(env_map(&[("WC_DEV_QUEUE", &ns), (QUEUE_HELD_ENV, &ns)]))
+        let err = enter_queue_with_env(env_map(&[
+            ("WC_DEV_QUEUE", &ns),
+            (QUEUE_SLOTS_ENV, "5"),
+            (QUEUE_HELD_ENV, &ns),
+        ]))
             .err()
             .expect("nested queue must fail")
             .to_string();
