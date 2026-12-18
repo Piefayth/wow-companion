@@ -167,7 +167,7 @@ fn encode_zlib_b64(raw: &str) -> io::Result<String> {
 }
 
 /// One whole item per line, with a separately compressed directory per page.
-fn encode_pages(rows: &BTreeMap<u32, String>) -> io::Result<String> {
+fn encode_pages<'a>(rows: impl IntoIterator<Item = (&'a u32, &'a String)>) -> io::Result<String> {
     let mut data: Vec<String> = Vec::new();
     let mut directory: Vec<String> = Vec::new();
     let mut ids: Vec<String> = Vec::new();
@@ -782,25 +782,24 @@ fn hist_path(base: &Path, house: u32, first: i64) -> PathBuf {
     api_dir(base).join("hist").join(house.to_string()).join(format!("{first}.tsv"))
 }
 
-fn hist_since(base: &Path, house: u32, since: i64) -> Vec<(i64, PathBuf)> {
+fn history_files(base: &Path, house: u32) -> io::Result<Vec<(i64, PathBuf)>> {
     let dir = api_dir(base).join("hist").join(house.to_string());
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Vec::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
     };
     let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-        let Some(stem) = name.strip_suffix(".tsv") else { continue };
-        if !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_digit())
-            && let Ok(ts) = stem.parse::<i64>()
-            && ts >= since
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "tsv")
+            && let Some(ts) = path.file_stem().and_then(|s| s.to_str()?.parse::<i64>().ok())
         {
             out.push((ts, path));
         }
     }
     out.sort_by_key(|(ts, _)| *ts);
-    out
+    Ok(out)
 }
 
 fn hist_record(
@@ -855,8 +854,7 @@ fn hist_record(
 }
 
 /// A missing history row must use the same auction IDs and relisting rules as a live fetch.
-fn hist_backfill(base: &Path, house: u32) -> io::Result<()> {
-    let kept = snaps(base, house);
+fn hist_backfill(base: &Path, house: u32, kept: &[(i64, PathBuf)]) -> io::Result<()> {
     for pair in kept.windows(2) {
         let (first, path) = &pair[1];
         if hist_path(base, house, *first).try_exists()? {
@@ -870,25 +868,35 @@ fn hist_backfill(base: &Path, house: u32) -> io::Result<()> {
     Ok(())
 }
 
-// A low witnesses the current snapshot. Stock belongs to its predecessor, if still known.
-fn history_listings(path: &Path, first: i64, previous: Option<i64>, mut record: impl FnMut(u32, i64)) -> io::Result<usize> {
+/// Each snapshot pair has one row per item, in increasing ID order.
+/// A low witnesses the current snapshot. Stock belongs to its predecessor.
+fn read_history(
+    path: &Path,
+    first: i64,
+    previous: Option<i64>,
+    mut visit: impl FnMut(u32, Option<i64>, &str),
+) -> io::Result<usize> {
     let mut total = 0;
-    for line in fs::read_to_string(path)?.lines() {
-        let cols: Vec<_> = line.split('\t').collect();
-        let [id, low, _, _, stock, _] = cols.as_slice() else {
-            return Err(io::Error::other("invalid auction history"));
-        };
-        let item = id.parse().map_err(io::Error::other)?;
-        if low.parse::<u64>().map_err(io::Error::other)? > 0 {
+    let mut last = 0;
+    for (i, line) in fs::read_to_string(path)?.lines().enumerate() {
+        let bad = || io::Error::new(io::ErrorKind::InvalidData, format!("invalid auction history in {}:{}", path.display(), i + 1));
+        let (id, fields) = line.split_once('\t').ok_or_else(bad)?;
+        let item = id.parse::<u32>().ok().filter(|&id| id > last).ok_or_else(bad)?;
+        last = item;
+        let row = HistRec::parse(fields.split('\t')).ok_or_else(bad)?;
+        let at = if row.low > 0 {
             total += 1;
-            record(item, first);
-        } else if stock.parse::<u64>().map_err(io::Error::other)? > 0
-            && let Some(at) = previous
-        {
-            record(item, at);
-        }
+            Some(first)
+        } else {
+            previous.filter(|_| row.stock > 0)
+        };
+        visit(item, at, fields);
     }
     Ok(total)
+}
+
+fn predecessors(kept: &[(i64, PathBuf)]) -> HashMap<i64, i64> {
+    kept.windows(2).map(|w| (w[1].0, w[0].0)).collect()
 }
 
 pub(crate) fn witnesses(base: &Path, mut add: impl FnMut(u32, i64, &str)) -> io::Result<(usize, usize)> {
@@ -901,9 +909,11 @@ pub(crate) fn witnesses(base: &Path, mut add: impl FnMut(u32, i64, &str)) -> io:
                 continue;
             };
             let why = format!("Auction listing (house {house})");
-            let previous = predecessors(base, house);
-            for (first, path) in hist_since(base, house, 0) {
-                history_listings(&path, first, previous.get(&first).copied(), |id, at| add(id, at, &why))?;
+            let previous = predecessors(&snaps(base, house));
+            for (first, path) in history_files(base, house)? {
+                read_history(&path, first, previous.get(&first).copied(), |id, at, _| {
+                    if let Some(at) = at { add(id, at, &why) }
+                })?;
                 histories += 1;
             }
         }
@@ -911,89 +921,44 @@ pub(crate) fn witnesses(base: &Path, mut add: impl FnMut(u32, i64, &str)) -> io:
     Ok((games, histories))
 }
 
-fn predecessors(base: &Path, house: u32) -> HashMap<i64, i64> {
-    snaps(base, house).windows(2).map(|w| (w[1].0, w[0].0)).collect()
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+struct MarketReads {
+    batches: BTreeSet<String>,
+    seen: BTreeMap<String, BTreeMap<u32, i64>>,
+    counts: BTreeMap<String, BTreeMap<i64, usize>>,
 }
 
-fn market_reads(
-    base: &Path,
-    cfg: &BlizzardConfig,
-    cache: &Path,
-) -> io::Result<(BTreeMap<String, BTreeMap<String, usize>>, BTreeMap<String, BTreeMap<String, i64>>)> {
-    let state: Value = if cache.is_file() {
-        serde_json::from_slice(&fs::read(cache)?).unwrap_or(Value::Object(Default::default()))
-    } else {
-        Value::Object(Default::default())
-    };
-    let mut batches: BTreeSet<String> = state["batches"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect();
-    let mut seen: BTreeMap<String, BTreeMap<String, i64>> = BTreeMap::new();
-    if let Some(obj) = state["seen"].as_object() {
-        for (h, items) in obj {
-            let mut m = BTreeMap::new();
-            if let Some(io) = items.as_object() {
-                for (k, v) in io {
-                    if let Some(at) = v.as_i64() {
-                        m.insert(k.clone(), at);
-                    }
-                }
+impl MarketReads {
+    fn load(base: &Path, cache: &Path) -> io::Result<Self> {
+        let mut reads: Self = match fs::read(cache) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(e) => return Err(e),
+        };
+        let seen = &mut reads.seen;
+        market::game_listings(base, &mut reads.batches, |house, id, at| {
+            if FACTIONS.contains(&house) {
+                Self::record(seen.entry(house.into()).or_default(), id, at);
             }
-            seen.insert(h.clone(), m);
-        }
+        })?;
+        Ok(reads)
     }
-    let mut record = |house: &str, item: u32, at: i64| {
-        if !FACTIONS.contains(&house) {
-            return;
-        }
-        let m = seen.entry(house.to_owned()).or_default();
-        let key = item.to_string();
-        let entry = m.entry(key).or_insert(0);
-        if at > *entry {
-            *entry = at;
-        }
-    };
-    market::game_listings(base, &mut batches, &mut record)?;
-    let mut counts: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    for (house, faction) in cfg.houses()? {
-        let known = state["counts"][faction].as_object();
-        let mut kept: BTreeMap<String, usize> = BTreeMap::new();
-        let previous = predecessors(base, house);
-        for (first, path) in hist_since(base, house, 0) {
-            let key = first.to_string();
-            if let Some(n) = known.and_then(|o| o.get(&key)).and_then(Value::as_u64) {
-                kept.insert(key, n as usize);
-                continue;
-            }
-            let total = history_listings(&path, first, previous.get(&first).copied(), |item,at| record(faction,item,at))?;
-            kept.insert(key, total);
-        }
-        counts.insert(faction.to_owned(), kept);
-    }
-    let doc = serde_json::json!({
-        "batches": batches.into_iter().collect::<Vec<_>>(),
-        "seen": seen,
-        "counts": counts,
-    });
-    replace_file(cache, &doc.to_string())?;
-    Ok((counts, seen))
-}
 
-fn sighting_lua(seen: &BTreeMap<String, BTreeMap<String, i64>>) -> String {
-    let mut parts = Vec::new();
-    for house in FACTIONS {
-        if let Some(items) = seen.get(house) {
-            let inner: Vec<String> = items
-                .iter()
-                .filter_map(|(k, &at)| Some(format!("[{}]={at}", k.parse::<u32>().ok()?)))
-                .collect();
-            parts.push(format!("{house} = {{{}}}", inner.join(", ")));
-        }
+    fn record(items: &mut BTreeMap<u32, i64>, item: u32, at: i64) {
+        let last = items.entry(item).or_default();
+        *last = (*last).max(at);
     }
-    format!("{{ {} }}", parts.join(", "))
+
+    fn sighting_lua(&self) -> String {
+        let mut parts = Vec::new();
+        for house in FACTIONS {
+            if let Some(items) = self.seen.get(house) {
+                let inner: Vec<_> = items.iter().map(|(id, at)| format!("[{id}]={at}")).collect();
+                parts.push(format!("{house} = {{{}}}", inner.join(", ")));
+            }
+        }
+        format!("{{ {} }}", parts.join(", "))
+    }
 }
 
 /// The game's own history in `WowCompanionMarketDB.history`.
@@ -1025,7 +990,9 @@ fn saved_market_history(text: &str) -> io::Result<HashMap<String, SavedHouseHist
         let mut h = SavedHouseHistory::default();
         for (_, time) in times {
             let t = time.number().ok_or_else(invalid)?;
-            if t <= 0.0 || t != t as i64 as f64 { return Err(invalid()) }
+            if t <= 0.0 || t != t as i64 as f64 || h.times.last().is_some_and(|&last| last >= t as i64) {
+                return Err(invalid());
+            }
             h.times.push(t as i64);
         }
         market::read_items(row.get("items").ok_or_else(invalid)?, |id, raw| {
@@ -1037,10 +1004,35 @@ fn saved_market_history(text: &str) -> io::Result<HashMap<String, SavedHouseHist
     Ok(out)
 }
 
-/// The snapshot and history used by both the scan and its catalogue.
+#[derive(Default)]
+struct ScanItem {
+    listings: String,
+    up: u64,
+    low: Option<u64>,
+}
+
+fn scan_items(rows: &[SnapRow]) -> BTreeMap<u32, ScanItem> {
+    use std::fmt::Write as _;
+    let mut items = BTreeMap::<u32, ScanItem>::new();
+    for r in rows {
+        let item = items.entry(r.item).or_default();
+        item.up += r.units;
+        if r.units > 0 && r.each > 0 {
+            item.low = Some(item.low.map_or(r.each, |low| low.min(r.each)));
+        }
+        if !item.listings.is_empty() { item.listings.push(';') }
+        write!(item.listings, "{},{},{}", r.units, r.units * r.each, band_num(&r.band)).unwrap();
+        if !r.bonuses.is_empty() {
+            item.listings.push(',');
+            item.listings.push_str(&r.bonuses);
+        }
+    }
+    items
+}
+
 struct ApiHousePayload {
     faction: String,
-    scan_items: BTreeMap<u32, String>,
+    scan_items: BTreeMap<u32, ScanItem>,
     hist_times: Vec<i64>,
     hist_items: BTreeMap<u32, String>,
 }
@@ -1051,80 +1043,56 @@ fn api_lua_with_payload(
     now: i64,
     saved_history: &HashMap<String, SavedHouseHistory>,
 ) -> io::Result<(String, Vec<ApiHousePayload>)> {
-    let newest: HashMap<&str, i64> = saved_history
-        .iter()
-        .filter_map(|(h, row)| row.times.iter().copied().max().map(|t| (h.as_str(), t)))
-        .collect();
-    for (house, _) in cfg.houses()? {
-        hist_backfill(base, house)?;
-    }
     let cache = api_dir(base).join(format!("reads-{}.json", cfg.ruleset));
-    let (counts, seen) = market_reads(base, cfg, &cache)?;
-    let mut out = vec![format!(
-        "WowCompanionMarketAPI = {{ at = {now}, seen = {}, houses = {{",
-        sighting_lua(&seen)
-    )];
-    let mut played: HashSet<String> = HashSet::from(["Neutral".to_owned()]);
-    if let Some(f) = market::faction(base) {
-        played.insert(f);
-    }
-    for (&f, &t) in &newest {
-        if now - t < 7 * 86400 {
-            played.insert(f.to_owned());
-        }
-    }
+    let mut reads = MarketReads::load(base, &cache)?;
+    let faction_played = market::faction(base);
+    let mut out = Vec::new();
     let mut payloads = Vec::new();
     for (house, faction) in cfg.houses()? {
         let kept = snaps(base, house);
-        if kept.is_empty() || !played.contains(faction) {
-            continue;
+        hist_backfill(base, house, &kept)?;
+        let previous = predecessors(&kept);
+        let newest = saved_history.get(faction).and_then(|h| h.times.last()).copied().unwrap_or(0);
+        let publish = !kept.is_empty()
+            && (faction == "Neutral" || faction_played.as_deref() == Some(faction) || now - newest < 7 * 86400);
+        let known = reads.counts.remove(faction).unwrap_or_default();
+        let counts = reads.counts.entry(faction.into()).or_default();
+        let seen = reads.seen.entry(faction.into()).or_default();
+        let mut hist_times = Vec::new();
+        let mut hist_items = BTreeMap::<u32, String>::new();
+        for (taken, path) in history_files(base, house)? {
+            let include = publish && taken > newest && taken >= now - HIST_DAYS * 86400;
+            if !include && let Some(&n) = known.get(&taken) {
+                counts.insert(taken, n);
+                continue;
+            }
+            let total = read_history(&path, taken, previous.get(&taken).copied(), |item, at, fields| {
+                if let Some(at) = at { MarketReads::record(seen, item, at) }
+                if include {
+                    use std::fmt::Write as _;
+                    let history = hist_items.entry(item).or_default();
+                    if !history.is_empty() { history.push(';') }
+                    write!(history, "{taken},{}", fields.replace('\t', ",")).unwrap();
+                }
+            })?;
+            counts.insert(taken, total);
+            if include { hist_times.push(taken) }
         }
+        if !publish { continue }
         let (first, ref path) = kept[kept.len() - 1];
         let (before, rows) = load_snap(path)?;
         let bands = market::snapshot_bands(first, before)
             .map(|(n, least)| format!("[{n}] = {least}"))
             .join(", ");
-        let mut items: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-        for r in &rows {
-            let mut row = format!("{},{},{}", r.units, r.units * r.each, band_num(&r.band));
-            if !r.bonuses.is_empty() {
-                row.push(',');
-                row.push_str(&r.bonuses);
-            }
-            items.entry(r.item).or_default().push(row);
-        }
-        let scan_items: BTreeMap<u32, String> = items.into_iter().map(|(id, v)| (id, v.join(";"))).collect();
+        let scan_items = scan_items(&rows);
         out.push(format!(
             "{faction} = {{ scan = {{ id = \"api:{house}@{first}\", house = \"{faction}\", taken = {first}, n = {}, versions = 1, api = true, bands = {{ {bands} }}, items = {{",
             rows.len()
         ));
-        out.push(encode_pages(&scan_items)?);
+        out.push(encode_pages(scan_items.iter().map(|(id, item)| (id, &item.listings)))?);
         out.push("} },".into());
-        let since = (now - HIST_DAYS * 86400).max(newest.get(faction).copied().unwrap_or(0) + 1);
-        let recs = hist_since(base, house, since);
-        let mut per: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-        for (taken, p) in &recs {
-            if let Ok(text) = fs::read_to_string(p) {
-                for line in text.lines() {
-                    let cols: Vec<&str> = line.split('\t').collect();
-                    if cols.len() >= 6
-                        && let Ok(item) = cols[0].parse::<u32>()
-                    {
-                        per.entry(item).or_default().push(format!(
-                            "{taken},{},{},{},{},{}",
-                            cols[1], cols[2], cols[3], cols[4], cols[5]
-                        ));
-                    }
-                }
-            }
-        }
-        let hist_items: BTreeMap<u32, String> = per.into_iter().map(|(id, v)| (id, v.join(";"))).collect();
-        let reads_str = counts
-            .get(faction)
-            .map(|m| m.iter().map(|(t, n)| format!("[{t}] = {n}")).collect::<Vec<_>>().join(", "))
-            .unwrap_or_default();
+        let reads_str = counts.iter().map(|(t, n)| format!("[{t}] = {n}")).collect::<Vec<_>>().join(", ");
         out.push(format!("reads = {{ {reads_str} }},"));
-        let hist_times: Vec<i64> = recs.iter().map(|(t, _)| *t).collect();
         let times_str: Vec<String> = hist_times.iter().map(ToString::to_string).collect();
         out.push(format!("history = {{ times = {{ {} }}, items = {{", times_str.join(", ")));
         out.push(encode_pages(&hist_items)?);
@@ -1136,31 +1104,14 @@ fn api_lua_with_payload(
             hist_items,
         });
     }
-    out.push("} }".into());
-    Ok((out.join("\n") + "\n", payloads))
+    replace_file(cache, serde_json::to_vec(&reads)?)?;
+    let seen = reads.sighting_lua();
+    Ok((format!("WowCompanionMarketAPI = {{ at = {now}, seen = {seen}, houses = {{\n{}\n}} }}\n", out.join("\n")), payloads))
 }
 
 // --- Pure-Rust Market.lua + AuctionBuy.lua catalogue generator ----------------------------------
 
 const CATALOGUE_ROW_FMT: &str = "^(%d+)\t(%d+)\t(%d*)$";
-
-fn stock_of_listings(raw: &str) -> (u64, Option<u64>) {
-    let mut up = 0u64;
-    let mut low: Option<u64> = None;
-    for part in raw.split(';') {
-        let mut fields = part.split(',');
-        let (Some(c_s), Some(b_s)) = (fields.next(), fields.next()) else { continue };
-        let (Ok(count), Ok(buyout)) = (c_s.parse::<u64>(), b_s.parse::<u64>()) else { continue };
-        if count > 0 {
-            up += count;
-            if buyout > 0 {
-                let each = buyout / count;
-                low = Some(low.map_or(each, |cur| cur.min(each)));
-            }
-        }
-    }
-    (up, low)
-}
 
 fn stats_middle(at: &BTreeMap<u64, u64>, total: u64) -> Option<u64> {
     if total == 0 {
@@ -1177,110 +1128,66 @@ fn stats_middle(at: &BTreeMap<u64, u64>, total: u64) -> Option<u64> {
 }
 
 struct HistRec {
-    taken: i64,
     low: u64,
-    left: Vec<(u64, u64)>,
+    gone: u64,
     eligible: u64,
     stock: u64,
-    gap: i64,
-    held: i64,
+    gap: u64,
 }
 
-fn parse_hist_records(raw: &str, from: i64) -> Vec<HistRec> {
-    let mut out = Vec::new();
-    for entry in raw.split(';') {
-        if entry.is_empty() {
-            continue;
+impl HistRec {
+    fn parse<'a>(mut fields: impl Iterator<Item = &'a str>) -> Option<Self> {
+        let low = fields.next()?.parse().ok()?;
+        let mut gone = 0u64;
+        for pair in fields.next()?.split_ascii_whitespace() {
+            let (each, units) = pair.split_once(':')?;
+            each.parse::<u64>().ok()?;
+            gone = gone.checked_add(units.parse().ok()?)?;
         }
-        let cols: Vec<&str> = entry.split(',').collect();
-        if cols.len() < 3 {
-            continue;
-        }
-        let (Ok(taken), Ok(low)) = (cols[0].parse::<i64>(), cols[1].parse::<u64>()) else {
-            continue;
-        };
-        if taken < from {
-            continue;
-        }
-        let mut left = Vec::new();
-        for pair in cols[2].split_whitespace() {
-            if let Some((e_s, u_s)) = pair.split_once(':')
-                && let (Ok(e), Ok(u)) = (e_s.parse::<u64>(), u_s.parse::<u64>())
-            {
-                left.push((e, u));
-            }
-        }
-        let eligible = cols.get(3).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-        let stock = cols.get(4).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-        let gap = cols.get(5).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-        out.push(HistRec { taken, low, left, eligible, stock, gap, held: 0 });
+        let eligible = fields.next()?.parse().ok()?;
+        let stock = fields.next()?.parse().ok()?;
+        let gap = fields.next()?.parse().ok()?;
+        fields.next().is_none().then_some(Self { low, gone, eligible, stock, gap })
     }
-    out
 }
 
-fn market_evidence(times: &[i64], raw: &str) -> Option<(Option<u64>, Option<f64>)> {
-    if times.is_empty() || raw.is_empty() {
-        return None;
-    }
-    const WINDOW: i64 = 7 * 86400;
-    let newest = *times.last()?;
-    let mut at_idx = times.len() - 1;
-    while at_idx > 0 && times[at_idx - 1] >= newest - WINDOW {
-        at_idx -= 1;
-    }
-    let from = times[at_idx];
-    let mut list = parse_hist_records(raw, from);
-    if list.is_empty() {
-        return None;
-    }
-    let mut total_held = 0i64;
-    let mut cursor = at_idx;
-    for i in 0..list.len() {
-        while cursor < times.len() && times[cursor] < list[i].taken {
+fn market_evidence<'a>(times: &[i64], history: impl Iterator<Item = &'a String>) -> io::Result<(Option<u64>, Option<f64>)> {
+    let Some(&newest) = times.last() else { return Ok((None, None)) };
+    let mut cursor = times.partition_point(|&t| t < newest - 7 * 86400);
+    let from = times[cursor];
+    let mut held_at = BTreeMap::<u64, u64>::new();
+    let mut previous_low = 0;
+    let mut listed = false;
+    let mut units_scaled = 0.0;
+    let mut seconds = 0u64;
+    let bad = || io::Error::new(io::ErrorKind::InvalidData, "invalid Market history record");
+    for entry in history.flat_map(|s| s.split(';')) {
+        let (at, fields) = entry.split_once(',').ok_or_else(bad)?;
+        let taken = at.parse::<i64>().map_err(|_| bad())?;
+        if taken < from { continue }
+        let row = HistRec::parse(fields.split(',')).ok_or_else(bad)?;
+        // A price held only if both consecutive scans listed the item.
+        while times.get(cursor).is_some_and(|&t| t < taken) {
+            previous_low = 0;
             cursor += 1;
         }
-        let held = if list[i].low > 0
-            && i + 1 < list.len()
-            && cursor + 1 < times.len()
-            && list[i + 1].taken == times[cursor + 1]
-            && list[i + 1].low > 0
-        {
-            list[i + 1].taken - list[i].taken
-        } else {
-            0
-        };
-        list[i].held = held;
-        total_held += held;
-    }
-    let mut held_at: BTreeMap<u64, u64> = BTreeMap::new();
-    let mut listed = false;
-    let mut units_scaled = 0.0f64;
-    let mut seconds = 0i64;
-    for r in &list {
-        if r.low > 0 {
+        if times.get(cursor) != Some(&taken) { return Err(bad()) }
+        if row.low > 0 {
             listed = true;
-            *held_at.entry(r.low).or_insert(0) += r.held.max(0) as u64;
+            if previous_low > 0 {
+                *held_at.entry(previous_low).or_default() += (taken - times[cursor - 1]) as u64;
+            }
         }
-        if r.taken > from && r.eligible > 0 {
-            let got: u64 = r.left.iter().map(|(_, u)| *u).sum();
-            units_scaled += (got as f64) * (r.stock as f64) / (r.eligible as f64);
-            seconds += r.gap;
+        previous_low = row.low;
+        cursor += 1;
+        if taken > from && row.eligible > 0 {
+            units_scaled += row.gone as f64 * row.stock as f64 / row.eligible as f64;
+            seconds = seconds.checked_add(row.gap).ok_or_else(bad)?;
         }
     }
-    if !listed {
-        return None;
-    }
-    let normal = if total_held > 0 {
-        stats_middle(&held_at, total_held as u64)
-    } else {
-        None
-    };
-    let per_day = if seconds > 0 {
-        Some((units_scaled / seconds as f64) * 86400.0)
-    } else {
-        None
-    };
-    Some((normal, per_day))
+    let normal = stats_middle(&held_at, held_at.values().sum());
+    let per_day = (listed && seconds > 0).then(|| units_scaled / seconds as f64 * 86400.0);
+    Ok((normal, per_day))
 }
 
 fn build_catalogue_lua(
@@ -1316,13 +1223,7 @@ fn build_catalogue_lua(
     for p in payloads {
         let own = saved_history.get(&p.faction);
         let mut times: Vec<i64> = own.map(|o| o.times.clone()).unwrap_or_default();
-        let last_own = times.last().copied().unwrap_or(0);
-        for &t in &p.hist_times {
-            if t > last_own {
-                times.push(t);
-            }
-        }
-        let whole = p.hist_times.first().is_some_and(|&t| t > last_own);
+        times.extend_from_slice(&p.hist_times);
 
         let escaped_fmt = CATALOGUE_ROW_FMT.replace('\t', "\\t");
         out.push(format!(
@@ -1333,32 +1234,9 @@ fn build_catalogue_lua(
         let mut lines: Vec<String> = Vec::new();
         let mut byte_len = 0usize;
         let mut stocked: Vec<CatItem> = Vec::new();
-        for (&id, raw_scan) in &p.scan_items {
-            let (up, low) = stock_of_listings(raw_scan);
-            let combined_hist = {
-                let mine = own.and_then(|o| o.items.get(&id)).map(String::as_str);
-                let extra = p.hist_items.get(&id).map(String::as_str).and_then(|s| {
-                    if whole {
-                        Some(s.to_owned())
-                    } else {
-                        let kept: Vec<&str> = s
-                            .split(';')
-                            .filter(|rec| {
-                                rec.split(',').next().and_then(|t| t.parse::<i64>().ok()).unwrap_or(0) > last_own
-                            })
-                            .collect();
-                        (!kept.is_empty()).then(|| kept.join(";"))
-                    }
-                });
-                match (mine, extra) {
-                    (Some(m), Some(e)) => Some(format!("{m};{e}")),
-                    (Some(m), None) => Some(m.to_owned()),
-                    (None, Some(e)) => Some(e),
-                    (None, None) => None,
-                }
-            };
-            let ev = combined_hist.as_deref().and_then(|r| market_evidence(&times, r));
-            let (normal, per_day) = ev.unwrap_or((None, None));
+        for (&id, &ScanItem { up, low, .. }) in &p.scan_items {
+            let mine = own.and_then(|o| o.items.get(&id));
+            let (normal, per_day) = market_evidence(&times, mine.into_iter().chain(p.hist_items.get(&id)))?;
             let (name, level) = census
                 .as_ref()
                 .and_then(|c| c.get(id))
@@ -1524,7 +1402,7 @@ fn discard(path: &Path) -> bool {
     }
 }
 
-fn prune(base: &Path, now: Option<f64>) -> usize {
+fn prune(base: &Path, now: Option<f64>) -> io::Result<usize> {
     let now = now.unwrap_or_else(now_secs_f64);
     let mut held = 0usize;
     let dir = api_dir(base);
@@ -1547,7 +1425,7 @@ fn prune(base: &Path, now: Option<f64>) -> usize {
     if let Ok(entries) = fs::read_dir(dir.join("hist")) {
         for entry in entries.flatten() {
             if let Ok(house) = entry.file_name().to_string_lossy().parse::<u32>() {
-                for (first, path) in hist_since(base, house, 0) {
+                for (first, path) in history_files(base, house)? {
                     if now - first as f64 > (KEEP_DAYS * 86400) as f64 && !discard(&path) {
                         held += 1;
                     }
@@ -1596,7 +1474,7 @@ fn prune(base: &Path, now: Option<f64>) -> usize {
             }
         }
     }
-    held
+    Ok(held)
 }
 
 fn tick_at(base: &Path) -> io::Result<(bool, String)> {
@@ -1630,7 +1508,7 @@ fn refresh(base: &Path, cfg: &BlizzardConfig, selected: impl Fn(u32) -> bool) ->
             }
         }
     }
-    let held = prune(base, None);
+    let held = prune(base, None)?;
     if held > 0 {
         out.push_str(&format!(
             "prune: {held} expired files still open elsewhere, left for the next tick\n"
@@ -2048,7 +1926,7 @@ mod tests {
         let live = fs::read_to_string(&path).unwrap();
         assert_eq!(live.lines().next().unwrap().split('\t').nth(2), Some("500:5 700:5"));
         fs::remove_file(&path).unwrap();
-        hist_backfill(&tmp, 114).unwrap();
+        hist_backfill(&tmp, 114, &snaps(&tmp, 114)).unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), live);
         fs::remove_dir_all(tmp).unwrap();
     }
@@ -2149,7 +2027,7 @@ mod tests {
             keep_snap(&tmp, 117, t, t - 900, &[row(1, 100, "", 1, 1, "LONG")]).unwrap();
         }
         keep_snap(&tmp, 111, now - 31 * 86400, 0, &[row(1, 100, "", 1, 1, "LONG")]).unwrap();
-        assert_eq!(prune(&tmp, Some(now as f64)), 0);
+        assert_eq!(prune(&tmp, Some(now as f64)).unwrap(), 0);
         let kept_117: Vec<i64> = snaps(&tmp, 117).into_iter().map(|(t, _)| t).collect();
         assert_eq!(kept_117, vec![keep_b, keep_a]);
         assert!(snaps(&tmp, 111).is_empty());
@@ -2165,7 +2043,7 @@ mod tests {
         }
         let mut payload = ApiHousePayload {
             faction: "Horde".into(),
-            scan_items: BTreeMap::from([(2318, "5,600,0".into()), (4234, "12,4200,0".into())]),
+            scan_items: scan_items(&[row(1, 2318, "", 5, 120, "LONG"), row(2, 4234, "", 12, 350, "LONG")]),
             hist_times: vec![],
             hist_items: BTreeMap::new(),
         };
@@ -2204,7 +2082,7 @@ mod tests {
             seed.format="stale"
             assert(not M.CatalogueSeed("Horde",a.scan))
         "#).exec()?;
-        payload.scan_items = (10000..14500).map(|i| (i, format!("1,{i},0"))).collect();
+        payload.scan_items = scan_items(&(10000..14500).map(|i| row(i, i as u32, "", 1, i, "LONG")).collect::<Vec<_>>());
         lua.load(build(&payload, &addon)).exec()?;
         lua.load(r#"
             local n=0
@@ -2235,6 +2113,16 @@ mod tests {
         assert_eq!(tick_at(&tmp).unwrap(), (true, String::new()));
         assert!(!dir.join("houses.json").exists());
         fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn catalogue_uses_consecutive_observations_across_saved_and_api_history() {
+        let saved = "100,80,,0,0,0;200,50,,0,0,0".to_owned();
+        let api = "300,40,50:1 60:2,3,6,100".to_owned();
+        let evidence = |times: &[i64]| market_evidence(times, [&saved, &api].into_iter());
+        assert_eq!(evidence(&[100, 200, 300]).unwrap(), (Some(50), Some(5184.0)));
+        assert_eq!(evidence(&[100, 200, 250, 300]).unwrap(), (Some(80), Some(5184.0)));
+        assert!(evidence(&[100, 300]).is_err());
     }
 
     #[test]
@@ -2302,8 +2190,19 @@ mod tests {
             assert(h and not houses.Alliance and not houses.Neutral)
             assert(h.scan.taken == now - 600 and h.scan.bands[2] == 6300)
             assert(#h.history.times == 4 and #h.catalogue.blocks == 1)
+            assert(WowCompanionMarketAPI.seen.Horde[100] == h.scan.taken)
             for _,t in ipairs(h.history.times) do assert(h.reads[t] == 2) end
         "#).exec().unwrap();
+        // Cached counts cannot vouch for the rows going into a new publication.
+        let history = hist_path(&tmp, 114, now - 600);
+        let original = fs::read_to_string(&history).unwrap();
+        for bad in ["truncated", "300\t5\tbroken\t2\t3\t60", "300\t5\t\t2\t3\t?", original.trim_end()] {
+            fs::write(&history, format!("{original}{bad}\n")).unwrap();
+            let err = publish_sales(&tmp, &cfg, &addons, now + 1, &HashMap::new()).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(fs::read_to_string(&path).unwrap(), published);
+        }
+        fs::write(history, original).unwrap();
         fs::write(&snaps(&tmp, 114).last().unwrap().1, b"invalid").unwrap();
         assert!(publish_sales(&tmp, &cfg, &addons, now + 1, &HashMap::new()).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), published);
