@@ -22,7 +22,7 @@ function M:Enable()
 end
 
 -- recent chat as text, and the caught profession links when the keyboard keeps them;
--- the companion's strip --chat sends it (WowCompanion_Strip.Send(WCChatText(), 6))
+-- The companion asks for this text with strip --chat.
 function WCChatText()
   local out = { 'recent chat (newest first, this session):' }
   for _, line in ipairs(WCRecentChat) do out[#out + 1] = line end

@@ -359,33 +359,23 @@ send({name=name,before=before,after=after,ok=true,unchanged=before==after})"#,
     })
 }
 
-fn response(bytes: Vec<u8>, look: bool) -> io::Result<String> {
-    let text = String::from_utf8(bytes).map_err(io::Error::other)?;
-    if text.starts_with("WAITING:") {
-        return Err(io::Error::other("Blocked in combat"));
-    }
-    if look && text.starts_with("LOOK ") && !text.starts_with("LOOK refused:") {
-        return Ok(text);
-    }
-    if let Some(value) = text.strip_prefix('=') {
-        let parsed: Value = serde_json::from_str(value)?;
-        return Ok(parsed.as_str().unwrap_or(value).to_string());
-    }
-    Err(io::Error::other(text.strip_prefix('!').unwrap_or(&text).to_string()))
+fn response(text: String) -> io::Result<String> {
+    let parsed: Value = serde_json::from_str(&text)?;
+    Ok(parsed.as_str().unwrap_or(&text).to_string())
 }
 
 impl Request {
     fn run(self) -> io::Result<String> {
         let (body, owner) = match self {
             Self::Pickup(ticket) => return turn::followups::pickup(&ticket),
-            Self::Look(items) => return response(strip::look(items)?, true),
+            Self::Look(items) => return strip::look(items),
             Self::Read(body) => (body, None),
             Self::Write(body) => {
                 let (_, _, lead, attempt) = turn::live_turn()?;
                 (body, Some((lead, attempt)))
             }
         };
-        response(strip::send(format!("{REPLY}\n{body}"), owner)?, false)
+        response(strip::send(format!("{REPLY}\n{body}"), owner)?)
     }
 }
 

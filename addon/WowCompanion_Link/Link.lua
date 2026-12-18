@@ -448,7 +448,7 @@ local function beginPreview(inbox, back)
 	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
 	local from = #errors
 	local P = { id = inbox.preview, available = available, holder = inbox.holder, build = inbox.build }
-	if WCPreview and WCPreview.result and WCPreview.result:match("^RESTORE UNVERIFIED") then
+	if WCPreview and WCPreview.result and not WCPreview.ok then
 		P.previousResult = WCPreview.result
 	end
 	local seconds = inbox.lease
@@ -498,8 +498,8 @@ local function beginPreview(inbox, back)
 			result[#result + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
 		end
 		local said = table.concat(result, "\n"):sub(1, 6000)
-		WCPreview = { id = P.holder and ("restored-" .. P.id) or P.id, result = said, incomplete = blocked }
-		return said
+		WCPreview = { id = P.holder and ("restored-" .. P.id) or P.id, result = said, incomplete = blocked, ok = result[1] == restored }
+		return said, WCPreview.ok
 	end
 	function P.renew(minimum)
 		if not seconds or not P.active() or (P.owns and not P.owns()) then return false end
@@ -519,33 +519,37 @@ local function devLoad(inbox)
 	if inbox.owner then
 		local P = WCPreview
 		if not P or P.holder or P.id ~= inbox.owner then return "no matching preview" end
-		if inbox.release then return P.result or P.restore() end
-		return P.renew and P.renew() and "RENEWED" or "preview inactive"
+		if inbox.release then
+			if P.result then return P.result, P.ok end
+			return P.restore()
+		end
+		if P.renew and P.renew() then return "RENEWED", true end
+		return "preview inactive"
 	end
 	local why = WC.Held()
-	if why then return "BUSY " .. why end
+	if why then return why end
 	if not inbox.previous or inbox.previous ~= previewOwner() then return "OWNER " .. previewOwner() end
-	if not inbox.build or inbox.build ~= WowCompanion_Build then return "BUSY the running game has not loaded the installed build" end
+	if not inbox.build or inbox.build ~= WowCompanion_Build then return "the running game has not loaded the installed build" end
 	local current = WCPreview
 	if current and current.restore and (inbox.holder ~= current.holder or current.build ~= inbox.build) then
-		return "BUSY another owner holds the live addon files"
+		return "another owner holds the live addon files"
 	end
 	if inbox.restore then
-		if not inbox.holder or not current or not current.restore then return "BUSY no matching edit" end
+		if not inbox.holder or not current or not current.restore then return "no matching edit" end
 		return current.restore()
 	end
 	if not inbox.preview or inbox.preview == inbox.previous or not inbox.changes
-		or not inbox.holder and (not inbox.lease or inbox.lease <= 0) then return "BUSY invalid edit" end
+		or not inbox.holder and (not inbox.lease or inbox.lease <= 0) then return "invalid edit" end
 	local prepared, back, paths = {}, {}, {}
 	for i, file in ipairs(inbox.changes) do
 		local path = file.path
 		local addon = path:match("^[^/]+")
-		if not addon or not C_AddOns.IsAddOnLoaded(addon) then return "BUSY addon not loaded: " .. path end
+		if not addon or not C_AddOns.IsAddOnLoaded(addon) then return "addon not loaded: " .. path end
 		local chunk = "@Interface\\AddOns\\" .. path:gsub("/", "\\")
 		local fn, err = loadstring(file.text, chunk)
-		if not fn then return "BUSY " .. tostring(err) end
+		if not fn then return tostring(err) end
 		local installed, problem = loadstring(file.installed, chunk)
-		if not installed then return "BUSY rollback: " .. tostring(problem) end
+		if not installed then return "rollback: " .. tostring(problem) end
 		paths[i] = path
 		prepared[i] = function(remember)
 			back[i] = function() runFile(installed, addon) end
@@ -553,7 +557,7 @@ local function devLoad(inbox)
 		end
 	end
 	local preview, reason = beginPreview(inbox, back)
-	if not preview then return "BUSY " .. reason end
+	if not preview then return reason end
 	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
 	local from = #errors
 	local out = {}
@@ -571,28 +575,28 @@ local function devLoad(inbox)
 	end
 	if #out > 0 then
 		local restored = preview.restore()
-		return "BUSY preview files failed\n" .. restored .. "\n" .. table.concat(out, "\n")
+		return "preview files failed\n" .. restored .. "\n" .. table.concat(out, "\n")
 	end
-	out[1] = (inbox.holder and "LOADED " or "PREVIEW ") .. table.concat(paths, " ")
+	out[1] = (inbox.holder and "" or "PREVIEW ") .. table.concat(paths, " ")
 	if preview.previousResult then out[#out + 1] = "Previous preview: " .. preview.previousResult end
-	return table.concat(out, "\n")
+	return table.concat(out, "\n"), true
 end
 local questions = {}
 function questions.dev_load(inbox, answer)
 	if not inbox.due or time() >= inbox.due then return end
-	local result = devLoad(inbox.dev_load)
-	answer(result:sub(1, 6000 - #inbox.key - 7), 8)
+	local result, ok = devLoad(inbox.dev_load)
+	answer(ok == true, result, 8)
 	return result
 end
 
 function handlers.ask(inbox)
-	local function answer(text, seconds)
-		return WC.Link.StripSend("WCREQ " .. inbox.key .. "\n" .. tostring(text or ""), seconds)
+	local function answer(ok, text, seconds)
+		return strip.Post({ kind = "answer", key = inbox.key, ok = ok, text = tostring(text or "") }, nil, seconds)
 	end
 	for kind, fn in pairs(questions) do
 		if inbox[kind] then return fn(inbox, answer) end
 	end
-	return answer("Reader unavailable")
+	return answer(false, "Reader unavailable")
 end
 -- <<< dev_load
 
@@ -720,9 +724,9 @@ local function present()
 	local value
 	local remaining = needed + (read and 0 or 1)
 	if active and needed > 0 and math.min(slotCount-nextSlot+1, BELLS-due+1) >= remaining then
-		value = ("read %s %.0f %s"):format(WowCompanionLinkDB.mailOwner, WowCompanionLinkDB.loads, read or "?")
+		value = { kind = "position", owner = WowCompanionLinkDB.mailOwner, loads = WowCompanionLinkDB.loads, read = read }
 	end
-	strip.Fact(value)
+	strip.Post(value)
 end
 
 -- The last nonempty publication owns its set. A later load waits on
@@ -939,9 +943,8 @@ WC.Link = {
 	Unheard = function() return not heard and UNHEARD or nil end,
 	Loads = function() return WowCompanionLinkDB and WowCompanionLinkDB.loads or 0 end,
 	OnStatus = function(fn) onStatus = fn end,
-	SetStrip = function(api) strip = api end,
-	StripSend = function(text, seconds) return strip and strip.Send(text, seconds) end,
 	Dispatch = dispatch,
+	SetStrip = function(api) strip = api end,
 	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
 	Question = function(kind, fn) questions[kind] = fn end,

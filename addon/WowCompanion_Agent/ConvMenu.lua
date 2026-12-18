@@ -145,7 +145,7 @@ local function conversationActions(frame, slot, name, parent, selected)
 			off = WC.Link.Unheard, sub = true }
 	end
 	list[#list + 1] = { "Compact", function()
-		WowCompanion_Strip.Command("compact " .. c.Wire(slot))
+		WC.Strip.Post({ kind = "compact", slot = slot })
 		WC.Say(("%s compacts: its answer says the new size"):format(name))
 	end, off = WC.Link.Unheard }
 	if WC.Rename and WC.Rename.CanRename() then
@@ -217,7 +217,7 @@ local function openMore(selected)
 	end
 	-- 4. Start over (hold-protected)
 	list[#list + 1] = { "Hold to start over", function()
-		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
+		WC.Strip.Post({ kind = "fresh", slot = slot })
 		WC.Say(("%s starts over: chat cleared, the conversation forgotten"):format(name))
 	end, off = WC.Link.Unheard, hold = WC.HOLD }
 	WC.Drawer.Show(list, frame.chatWell, frame, nil, selected and list[selected] and selected, openMore)

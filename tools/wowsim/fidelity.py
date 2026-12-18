@@ -383,9 +383,9 @@ def capture_live_forever_golden(exe: Optional[Path] = None, out_path: Path = GOL
 
     bin_path = find_companion_exe(exe)
     probe_src = PROBE_LUA.read_text(encoding="utf-8")
-    # Strip `--` full-line comments and wrap to transmit via WowCompanion_Strip.Send
+    # Strip `--` full-line comments and wrap to transmit via WCAnswer
     lines = [ln for ln in probe_src.splitlines() if not ln.lstrip().startswith("--")]
-    body = "\n".join(lines).replace("return runProbe()", "WowCompanion_Strip.Send(runProbe())")
+    body = "\n".join(lines).replace("return runProbe()", "WCAnswer(true, runProbe())")
     proc = subprocess.run(
         [str(bin_path), "strip", "--send", body],
         capture_output=True,

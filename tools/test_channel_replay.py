@@ -66,10 +66,9 @@ class ReplayBridge(LinkBridge):
         self.false_ring = False
         self.due = None
 
-    def observe(self, text):
-        kind, owner, session, count = text.split(" ")
-        assert kind == "read"
-        self.fact = [owner, int(session), None if count == "?" else int(count)]
+    def observe(self, msg):
+        assert msg.kind == "position"
+        self.fact = [msg.owner, msg.loads, msg.read]
 
     def _run_mail(self) -> None:
         g = self.sim.lua.globals()
@@ -204,7 +203,6 @@ def replay(trace: list, collision=False):
     for step in trace:
         if "game" in step:
             what = step["game"]
-            previous = bridge.fact
             bridge.fact = None
             if what == "close":
                 sim.fire_event("PLAYER_LOGOUT")
@@ -257,6 +255,7 @@ def replay(trace: list, collision=False):
                     events.append("l" + str(key))
                 events.append(name)
         elif "end" in step:
+            previous = bridge.fact
             ended[destination()] = step["end"], through
         # R6 follows the last projection this game actually read, even during
         # session establishment, failed publications and silent refreshes.

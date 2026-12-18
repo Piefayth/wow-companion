@@ -134,7 +134,7 @@ fn rejects_ambiguous_inputs_and_executable_code_before_dispatch() {
         "WC.Errands.Add({})",
         "GetMoney() end",
         "GetMoney(); SendMail()",
-        "WowCompanion_Strip.Send('x')",
+        "WCAnswer(true,'x')",
         "GetMoney()()",
         "return (function() end)()",
         "GetMoney() --",
@@ -164,16 +164,9 @@ fn published_errand_examples_match_the_add_schema() {
 }
 
 #[test]
-fn strip_errors_are_never_success_text() {
-    for (text, why) in [
-        ("!already done now", "already done now"),
-        ("WAITING: the player is in a fight", "Blocked in combat"),
-        ("LUA ERROR: test", "LUA ERROR: test"),
-        ("STRIP TOO LONG: 50000", "STRIP TOO LONG: 50000"),
-    ] {
-        assert_eq!(response(text.as_bytes().to_vec(), false).unwrap_err().to_string(), why);
-    }
-    assert_eq!(response(br#"="!normal text""#.to_vec(), false).unwrap(), "!normal text");
+fn reply_text_needs_no_status_prefix() {
+    assert_eq!(response(r#""!normal text""#.into()).unwrap(), "!normal text");
+    assert_eq!(response(r#""=also text""#.into()).unwrap(), "=also text");
 }
 
 #[test]
@@ -223,7 +216,7 @@ from wowsim.security import sandbox_runtime as sandbox
 lua=sandbox()
 lua.execute(r"""
 WC.Jobs={Model=function() return {Job=function() return {slot='',state='running',lead=1,attempt=1} end} end}
-WowCompanion_Strip={Send=function(t) assert(not RESULT) RESULT=t end}
+function WCAnswer(ok, text) assert(not RESULT) RESULT=text SUCCESS=ok end
 function GetMoney() return 42 end
 function WowCompanion_ExportText(n) return n end
 C_Map.GetPlayerMapPosition=function() return {x=.3,y=.4} end
@@ -279,14 +272,14 @@ asks=[(lua.eval(message),owned) for message,owned in json.load(sys.stdin)]
 for i,(msg,owned) in enumerate(asks):
     lua.globals().RESULT=None
     assert (msg["for"] is not None)==owned
-    lua.globals().WC.Link.lua(msg,lua.globals().WowCompanion_Strip.Send)
+    lua.globals().WC.Link.lua(msg,lua.globals().WCAnswer)
     text=lua.globals().RESULT
     if i in errors:
-        assert text=="!"+errors[i], (i,text)
+        assert not lua.globals().SUCCESS and text==errors[i], (i,text)
         results.append(None)
     else:
-        assert text and text.startswith("="), (i,text,msg.lua)
-        results.append(json.loads(text[1:]))
+        assert text and lua.globals().SUCCESS, (i,text,msg.lua)
+        results.append(json.loads(text))
 assert results[2]==dict(item=4,worth=22,basis="sample",missing=0,observations=[dict(type="inside",container=3,at=42)],pending=False)
 assert results[5]==[42,'Name',['accepted','ready',123],{'id':12219}] and results[10]['errand']=='errand:1'
 p=dict(map=1,x=3,y=4,name="Bank",locationKind="spot")
@@ -306,7 +299,7 @@ for i,(msg,owned) in enumerate(asks):
         lua.globals().RESULT=None
         lua.execute(msg.lua)
         text=lua.globals().RESULT
-        assert text=="!Blocked in combat" if owned else text.startswith("="), (i,text)
+        assert not lua.globals().SUCCESS and text=="Blocked in combat" if owned else lua.globals().SUCCESS, (i,text)
 "#]).stdin(Stdio::piped()).spawn().unwrap();
     let asks: Vec<_> = requests
         .into_iter()

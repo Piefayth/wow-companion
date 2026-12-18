@@ -149,7 +149,7 @@ class Game:
         self.lua.execute(lua)
         if not len(self.g.SENT):
             self.g.advance(preview.OPEN_S)
-        return self.g.SENT[1]
+        return self.g.SENT[1].text
 
     def open(self, owner):
         body = preview.OPEN % dict(tab='"Chat"', setup="P.Undo(function() undos=undos+1 end)", open_s=preview.OPEN_S)
@@ -411,7 +411,7 @@ def worker(folder, mode):
          patch.object(preview, "run", lambda *args: exchange("load", *args)), \
          patch.object(preview, "shot", lambda rect, out: exchange("capture", rect, out, os.getpid())):
         def observe(rect, out, ask):
-            assert ask('WowCompanion_Strip.Send(P.owns() and "observing")') == "observing"
+            assert ask('WCAnswer(true, P.owns() and "observing")') == "observing"
         preview.main(["Chat", "--setup", str(setup), "--wait", "0", "--hold", str(folder / "release")], after_shot=observe)
 
 
