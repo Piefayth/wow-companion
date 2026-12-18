@@ -227,11 +227,12 @@ fn is_false(v: &bool) -> bool {
 }
 
 impl SlotState {
-    /// True while either the slot's active child process is alive, or the slot is between child
-    /// spawns (e.g., `PREPARE`, phase transition, or waiting for a verify permit) under a live owner.
+    /// True while either the slot's owning `orch run` process or its active child process is alive.
+    /// Checking `owner_pid` unconditionally prevents `reap_dead_slots()` from falsely reaping a
+    /// live slot in the window after a child (`verify`, `lint`, `codex`) exits before the owner
+    /// clears or replaces `pid`.
     pub fn is_alive(&self) -> bool {
-        self.pid.is_some_and(pid_alive)
-            || (self.pid.is_none() && self.owner_pid.is_some_and(pid_alive))
+        self.owner_pid.is_some_and(pid_alive) || self.pid.is_some_and(pid_alive)
     }
 }
 
@@ -1845,6 +1846,29 @@ mod tests {
         assert!(p_p0.is_some());
         drop(p_p0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_owner_with_exited_child_pid_is_still_alive() {
+        let s = super::SlotState {
+            slot: "slot-1".into(),
+            task_id: Some("t1".into()),
+            branch: Some("orch/t1".into()),
+            phase: "VERIFY".into(),
+            worker: Some("astra".into()),
+            pid: Some(u32::MAX), // dead child PID (e.g. verify just exited)
+            owner_pid: Some(std::process::id()), // live per-slot runner
+            started_at: 100,
+            last_activity: 100,
+            turns: 1,
+            tokens: 0,
+            ci_round: 0,
+            verify_done: None,
+            verify_total: None,
+            waiting_verify: false,
+            last_line: "VERIFY finished".into(),
+        };
+        assert!(s.is_alive(), "live owner_pid must keep slot alive after child exits");
     }
 }
 
