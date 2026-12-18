@@ -85,7 +85,7 @@ unsafe fn push_catalog<'a>(
             ffi::lua_rawset(l, specs);
             ffi::lua_pop(l, 1);
 
-            if t.metadata.get("Group").is_some_and(|g| g == "WowCompanion") {
+            if companion(t) {
                 root_idx += 1;
                 ffi::push_str(l, name);
                 ffi::lua_rawseti(l, roots, root_idx);
@@ -267,6 +267,35 @@ unsafe fn load_files(
         ffi::lua_settop(l, top);
         Ok(())
     }
+}
+
+fn companion(t: &Toc) -> bool {
+    t.metadata.get("Group").is_some_and(|g| g == "WowCompanion")
+}
+
+/// Account saves for the eager Companion group and its required dependencies.
+pub fn companion_saves(root: &Path, dirs: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let all = catalog(root, &[])?;
+    let mut pending: Vec<_> = all.iter()
+        .filter(|(_, a)| companion(&a.toc) && !a.toc.metadata.get("LoadOnDemand")
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")))
+        .map(|(n, _)| n).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name) {
+            continue;
+        }
+        let toc = &all.get(name).ok_or_else(|| Error(format!("missing {name}")))?.toc;
+        pending.extend(&toc.required);
+    }
+    for dir in dirs {
+        let paths: Vec<_> = seen.iter().map(|name| dir.join(format!("{name}.lua")))
+            .filter(|p| p.is_file()).collect();
+        if !paths.is_empty() {
+            return Ok(paths);
+        }
+    }
+    Err(Error("no Companion saves found".into()))
 }
 
 /// Every addon folder in `root`, then each of `extra`, by name.

@@ -1,5 +1,6 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
 mod archive;
+mod slice;
 use serde_json::{Value as V, json};
 use std::{
     collections::BTreeMap,
@@ -357,6 +358,12 @@ fn main() -> Result<()> {
     }
     // Addon loaders need the caller's checkout, which can differ from the build tree.
     let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?);
+    if command == "harvest-archive" {
+        return archive::run(&root, args.collect());
+    }
+    if command == "--slice" {
+        return slice::run(&root, args);
+    }
     let extra: Vec<PathBuf> = env::var_os("WOWSIM_EXTRA_ADDONS")
         .map(|v| {
             env::split_paths(&v)
@@ -364,22 +371,26 @@ fn main() -> Result<()> {
                 .collect()
         })
         .unwrap_or_default();
-    if command == "harvest-archive" {
-        return archive::run(&root, args.collect());
-    }
-    let mut sim = pack::load(&root, &extra)?;
+    with_session(&root, &extra, |session| run(session, &command, args))
+}
+
+fn with_session(root: &Path, extra: &[PathBuf], run: impl FnOnce(&mut Session<'_>) -> Result<()>) -> Result<()> {
+    let mut sim = pack::load(root, extra)?;
     sim.exec_host(include_str!("../session.lua"), "@session.lua")?;
     let art = sim.assets_rc();
-    let mut session = Session {
+    run(&mut Session {
         sim: &mut sim,
-        root: &root,
-        extra: &extra,
+        root,
+        extra,
         paint: Renderer::new(&art, 1280, 800),
         width: 1280,
         height: 800,
         snapshots: BTreeMap::new(),
-    };
-    match command.as_str() {
+    })
+}
+
+fn run(session: &mut Session<'_>, command: &str, mut args: impl Iterator<Item = String>) -> Result<()> {
+    match command {
         "stdio" => {
             for line in io::stdin().lock().lines() {
                 let line = line?;
@@ -418,7 +429,7 @@ fn main() -> Result<()> {
                 println!("{}", session.run(&q)?);
             }
         }
-        _ => return Err("expected stdio, batch or capture".into()),
+        _ => return Err("expected stdio, batch, capture, --slice, harvest-archive or host-apis".into()),
     }
     Ok(())
 }

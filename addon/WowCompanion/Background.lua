@@ -2,9 +2,8 @@
 -- Background (urgent, ready[1..3], jobs) takes the rest: urgent keeps a floor while foreground waits,
 -- the ordinary jobs the slice's last part, and the whole of the update after draws overran one.
 -- Input yields background for at most one update at a time (alternating during continuous input).
--- A product's step gets WC.STEP ms and WC.RESERVE more for publication and queue rotation: a step
--- longer than that unit is an overrun. Every step checks its deadline at least once a unit, so a
--- frame's work ends by its slice plus one unit (input_latency.py --saves --slice holds it).
+-- A step reserves time for publication and queue rotation. Checking the deadline once per unit
+-- bounds a frame by the slice plus one unit (wowsim --slice).
 WC.SLICE, WC.STEP, WC.RESERVE = 3, 0.2, 0.05
 local STEP, UNIT = WC.STEP, WC.STEP + WC.RESERVE
 local FRAME_MS, MIN_SLICE = 1000 / 60, 0.5 -- 60 Hz target and minimum job turn
