@@ -21,41 +21,42 @@ impl Tree {
         if self.complete == self.epoch {
             return false;
         }
-        let ids: Vec<_> = self.nodes.keys().collect();
-        for id in ids {
-            self.geometry(id);
-        }
+        let mut stack: Vec<_> = self.nodes.keys().map(|id| (id, false)).collect();
+        stack.reverse();
+        self.resolve(stack);
         self.complete = self.epoch;
         true
     }
     pub fn geometry(&mut self, id: NodeId) -> Solved {
         if self[id].epoch != self.epoch {
-            let mut stack = vec![(id, false)];
-            while let Some((i, finish)) = stack.pop() {
-                if self[i].epoch == self.epoch {
-                    continue;
-                }
-                if finish {
-                    let result = self.place(i);
-                    let n = &mut self.nodes[i];
-                    n.solved = result;
-                    n.epoch = self.epoch;
-                    n.visiting = false;
-                } else if !self[i].visiting {
-                    self.nodes[i].visiting = true;
-                    stack.push((i, true));
-                    if i != self.root {
-                        for a in self[i].spec.anchors.iter().rev() {
-                            if let Some(t) = a.target {
-                                stack.push((t, false))
-                            }
+            self.resolve(vec![(id, false)]);
+        }
+        self[id].solved
+    }
+    fn resolve(&mut self, mut stack: Vec<(NodeId, bool)>) {
+        while let Some((i, finish)) = stack.pop() {
+            if self[i].epoch == self.epoch {
+                continue;
+            }
+            if finish {
+                let result = self.place(i);
+                let n = &mut self.nodes[i];
+                n.solved = result;
+                n.epoch = self.epoch;
+                n.visiting = false;
+            } else if !self[i].visiting {
+                self.nodes[i].visiting = true;
+                stack.push((i, true));
+                if i != self.root {
+                    for a in self[i].spec.anchors.iter().rev() {
+                        if let Some(t) = a.target {
+                            stack.push((t, false))
                         }
-                        stack.push((self[i].parent.unwrap_or(self.root), false));
                     }
+                    stack.push((self[i].parent.unwrap_or(self.root), false));
                 }
             }
         }
-        self[id].solved
     }
     fn place(&mut self, id: NodeId) -> Solved {
         let w = &self.nodes[id];
