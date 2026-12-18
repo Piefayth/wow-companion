@@ -288,9 +288,15 @@ function M.Bags(m, slot, counts)
 	m.have = now
 end
 
--- Fit one height to the 3D ranges, using the player's x,y at each reading.
--- Start on both sides of the nearest anchor and keep the smaller squared miss.
--- The standard error uses the measured range slopes alone, in yards.
+-- Each reading {x, y, ax, ay, az, d} gives the player's x,y at the time of
+-- the reading, the anchor's ax,ay,az and the measured 3D distance d, all in yards.
+-- Start at the two heights implied by the nearest anchor's range. If that
+-- range is no greater than the horizontal distance, start once at its height.
+-- Keep the fit with the smallest sum of squared range errors.
+-- Returns the player's height z and its standard error, both in yards, or nil
+-- for fewer than two readings, equal anchor heights or no converged minimum.
+-- Reject fits where all range slopes vanish or the stationary point has
+-- nonpositive curvature (a maximum or flat point).
 function M.Height(readings)
 	local n = #readings
 	if n < 2 then return nil end
