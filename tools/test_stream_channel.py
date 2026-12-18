@@ -86,7 +86,7 @@ function reset()
   combat, stale, focus, volume, sound, bg = false, false, true, "1", "1", "1"
   listeners, files, binds, active, sounds, views, timers, attempts = {}, {}, {}, {}, {}, {}, {}, {}
   frames, owned, clears, scale, writes, serial = {}, nil, 0, 1, 0, 0
-  WowCompanionLinkDB, WowCompanion_Build = {}, "build"
+  WowCompanionLinkDB = {}
   WC.kept = {}
   WC.Link = { Unheard=function() return stale end }
   WC.Conversations = {list={"","l1","l2","r1","r2","quick"}, Wire=function() return "main" end}
@@ -226,7 +226,7 @@ function start(k,q)
   return WC.Stream.Join(ad(k,q),writes)
 end
 function ad(k,q)
-  return {v=WC.Wire.Version,capacity=8192,generation=1,build="build",next_slot=k,next_seq=q}
+  return {v=WC.Wire.Version,capacity=8192,generation=1,next_slot=k,next_seq=q}
 end
 function play(v,delay)
   t=t+0.251
@@ -671,14 +671,12 @@ class Channel(unittest.TestCase):
             local wrong=ad(2,2)
             wrong.generation=2
             assert(not WC.Stream.Join(wrong,7))
-            wrong.generation=1 wrong.build=""
-            assert(not WC.Stream.Join(wrong,8))
-            assert(WC.Stream.Join(ad(12,3),9))
+            assert(WC.Stream.Join(ad(12,3),8))
             bg="0" IsWindowFocused=nil
-            assert(not WC.Stream.Join(ad(2,2),10))
+            assert(not WC.Stream.Join(ad(2,2),9))
         """)
 
-    def test_install_then_reload_keeps_the_process_cursor(self):
+    def test_reload_keeps_the_process_cursor(self):
         old = runtime()
         old.globals().files[1] = packet()
         old.globals().files[2] = packet(2, 2, raw=chat(b"before reload"))
@@ -686,9 +684,7 @@ class Channel(unittest.TestCase):
             assert(start(1,1)) calibrated()
             play(true) play(true) drain(1)
             assert(#views==1 and WowCompanionLinkDB.stream.spent==1)
-            local newer=ad(2,2)
-            newer.build="update"
-            assert(WC.Stream.Join(newer,2))
+            assert(WC.Stream.Join(ad(2,2),2))
             play(true) play(true) drain(2)
             assert(#views==2 and views[2].text=="before reload" and clears==0)
         """)
@@ -697,17 +693,12 @@ class Channel(unittest.TestCase):
         new.globals().floor = old.globals().WowCompanionLinkDB.stream.spent
         new.globals().files[3] = packet(3, 3, raw=chat(b"new draft"))
         new.execute(b"""
-            WowCompanion_Build="update"
             WowCompanionLinkDB.stream={generation=1,spent=floor}
             local wrong=ad(3,3)
-            wrong.build="update" wrong.v=2
+            wrong.v=2
             assert(not WC.Stream.Join(wrong,1) and WC.Stream.State().reason=="unavailable")
-            local spent=ad(2,2)
-            spent.build="update"
-            assert(not WC.Stream.Join(spent,2) and WC.Stream.State().reason=="spent")
-            local fresh=ad(3,3)
-            fresh.build="update"
-            assert(WC.Stream.Join(fresh,3)) calibrated()
+            assert(not WC.Stream.Join(ad(2,2),2) and WC.Stream.State().reason=="spent")
+            assert(WC.Stream.Join(ad(3,3),3)) calibrated()
             play(true) play(true) drain(3)
             assert(#binds==1 and #views==1 and views[1].text=="new draft")
             assert(WowCompanionLinkDB.stream.spent==3 and WC.Stream.State().next_slot==4)
