@@ -99,8 +99,6 @@ pub struct Task {
     /// Cards sharing a lane never hold slots at the same time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub design_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,26 +152,11 @@ pub struct DecisionsFile {
     pub decision: Vec<Decision>,
 }
 
-/// A rule the player stated, binding on every card whose tags it shares.
+/// A rule the player stated. Every worker and reviewer is given every one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Decision {
     pub id: String,
     pub date: String,
-    #[serde(default)]
-    pub tags: Vec<String>,
     pub quote: String,
     pub rule: String,
-}
-
-impl DecisionsFile {
-    /// Decisions whose tags meet the card's tags. A decision with no tags binds every card.
-    pub fn for_task<'a>(&'a self, task: &Task) -> Vec<&'a Decision> {
-        self.decision
-            .iter()
-            .filter(|d| {
-                d.tags.is_empty()
-                    || d.tags.iter().any(|t| task.tags.iter().any(|w| w.eq_ignore_ascii_case(t)))
-            })
-            .collect()
-    }
 }

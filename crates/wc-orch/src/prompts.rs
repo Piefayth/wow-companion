@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn decisions_reach_both_prompts() {
-        let d = Decision { id: "D1".into(), date: String::new(), tags: vec![], quote: String::new(), rule: "No gates".into() };
+        let d = Decision { id: "D1".into(), date: String::new(), quote: String::new(), rule: "No gates".into() };
         assert!(work(&task(), "", &[&d], &[], "main", &[], false).contains("D1: No gates"));
         assert!(review(&task(), "", &[&d], "main").contains("D1: No gates"));
     }

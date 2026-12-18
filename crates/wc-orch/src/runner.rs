@@ -122,7 +122,7 @@ fn describe(store: &Store, view: &View, decisions: &crate::model::DecisionsFile,
             let (task, state): (&Task, &TaskState) = (&view.queue.tasks[i], &view.states[i]);
             let resume = state.session.as_ref().filter(|(_, slot)| *slot == launch.slot).map(|(s, _)| s.clone());
             let spec = store.spec(task);
-            let bound = decisions.for_task(task);
+            let bound: Vec<&crate::model::Decision> = decisions.decision.iter().collect();
             let prompt = match launch.kind {
                 JobKind::Work => prompts::work(task, &spec, &bound, &state.feedback, &policy.base_branch, &policy.checks, resume.is_some()),
                 JobKind::Review => prompts::review(task, &spec, &bound, &policy.base_branch),
