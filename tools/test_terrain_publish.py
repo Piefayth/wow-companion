@@ -1,6 +1,6 @@
 """Exercise the actual terrain publisher with journal writes at its suspension points.
 Inputs are controlled cell ranks. Grid rasterization and real multi-cell visits are
-tested separately in test_checklist.py. No test hooks ship in the addon.
+tested separately in wowsim-core's Checklist tests. No test hooks ship in the addon.
 """
 from pathlib import Path
 import sys

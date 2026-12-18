@@ -8,8 +8,7 @@ local pace, prepare = Store.pace, Store.prepare
 local Layers = WC.Kept("HarvestChecklist/BookLayers")
 C.BookLayers = Layers
 
--- What the maps draw over the art, one palette (tools/test_checklist_window.py holds each to a floor
--- so it cannot drift faint again). Colours are r, g, b, a.
+-- Map overlays use RGBA. The window test checks minimum opacity.
 local LOOK = {
 	fog = { 0.02, 0.03, 0.06, 0.6 },       -- over unwalked ground
 	area = { 0.8, 0.6, 0.32, 0.38 },        -- where a creature may stand (its row lit): inside
