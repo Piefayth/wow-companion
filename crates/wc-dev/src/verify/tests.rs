@@ -79,7 +79,7 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 83);
+    assert_eq!(files.len(), 82);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -111,7 +111,7 @@ fn inventory_and_ownership() -> Result<()> {
     for (area, count) in [
         ("common", 0),
         ("compendium", 8),
-        ("agent", 32),
+        ("agent", 31),
         ("nav", 2),
         ("market", 33),
         ("motion", 24),

@@ -1,4 +1,6 @@
-//! Live diagnostics share the companion's serialized strip requests.
+//! Diagnostics read saves and use the companion's serialized strip requests.
+mod triage;
+pub(crate) use triage::{triage, houselog};
 use crate::{strip, wire::Ask};
 use std::{
     collections::BTreeMap,

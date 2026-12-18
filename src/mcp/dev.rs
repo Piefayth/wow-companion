@@ -2,7 +2,6 @@
 //! Kept strictly separate from the player-facing `wow_companion` server: normal player
 //! conversations never see these schemas or tools, and every call enforces the same
 //! `settings_page::dev_permission` boundary as `wow-companion dev-load`.
-//! Impact and the archive compiler run natively. Only triage uses settings::tool.
 
 use super::{Call, LIMIT, flag, result, run_tool};
 use serde_json::{Map, Value, json};
@@ -261,18 +260,7 @@ fn execute(target: DevTool, args: Vec<String>) -> io::Result<String> {
                 "--", "harvest-archive"]).args(args).arg(settings::made_dir()?).arg(addons).arg(save).arg(version);
             wc_dev(&command, 180)
         }
-        DevTool::Triage => {
-            let script = "triage.py";
-            let path = settings::home().join("tools").join(script);
-            if !path.is_file() {
-                return Err(io::Error::other(format!(
-                    "tools/{script} is only available in a source checkout"
-                )));
-            }
-            let mut command = settings::tool(script, &[]);
-            command.args(args);
-            run_tool(&command, Duration::from_secs(45))
-        }
+        DevTool::Triage => crate::diagnostics::triage(&args).and_then(|s| result(0, s.as_bytes())),
         DevTool::DevLoad => {
             let exe = std::env::var_os("WOW_COMPANION_EXE")
                 .map(std::path::PathBuf::from)
