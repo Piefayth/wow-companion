@@ -1362,6 +1362,11 @@ fn run_check(
     args: &[&str],
     cwd: &Path,
 ) -> Result<std::result::Result<String, String>> {
+    // Wait out any in-progress main wc-dev.exe rebuild so fresh::check() never spuriously fails.
+    store.wait_for_rebuild(task_id);
+    if store.is_cancelled(task_id) {
+        return Ok(Err("cancelled".into()));
+    }
     let mut child = Command::new(exe)
         .args(args)
         .current_dir(cwd)
