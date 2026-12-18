@@ -1,5 +1,7 @@
 //! Latest per-launch state. Only the stream worker reserves or publishes fonts.
 mod bank;
+#[cfg(test)]
+mod channel;
 mod ttf;
 mod wire;
 
@@ -349,7 +351,7 @@ fn publish(
     Ok(at)
 }
 
-/// Headless FSB2 font pump for full-stack offline simulation (`tools/wowsim/rust_bridge.py`).
+/// Headless FSB2 font pump for full-stack simulator tests.
 /// WoWSim's in-memory bank takes the same complete frames as the font writer.
 pub(crate) fn sim_frames() -> io::Result<()> {
     #[derive(serde::Deserialize)]
@@ -373,7 +375,6 @@ pub(crate) fn sim_frames() -> io::Result<()> {
 pub(crate) fn sim_stream(
     dir: &Path,
     mut carry_panels: impl FnMut(&mut dyn FnMut(u8, Panel)),
-    needs_mail: impl Fn(&str, &mut dyn FnMut()) -> bool,
 ) -> io::Result<()> {
     use std::io::{BufRead, Write};
     let bank_dir = dir.join("Bank");
@@ -442,8 +443,11 @@ pub(crate) fn sim_stream(
                 queue.cells[conv as usize].offer(view);
             }
             Some("strip") => {
-                let text = req["text"].as_str().ok_or_else(|| io::Error::other("missing strip"))?;
-                if needs_mail(text, &mut || queue.snapshot()) { return Err(io::Error::other("unexpected Mail receipt")); }
+                let bytes: Vec<u8> = serde_json::from_value(req["bytes"].clone())?;
+                if !matches!(crate::wire::decode(&bytes, "Strip1"), Some(crate::wire::Item::Stream { .. })) {
+                    return Err(io::Error::other("expected strip stream request"));
+                }
+                queue.snapshot();
             }
             Some("quit") => break,
             other => return Err(io::Error::other(format!("unknown sim-stream op: {other:?}"))),
@@ -498,22 +502,7 @@ mod tests {
         exact_prefix_edit_replaces_an_unfinished_draft(dir);
         progressive_panels(dir);
         concurrent_drafts(dir);
-        let decoded = std::process::Command::new("python")
-            .args([
-                "-I",
-                "tools/guard.py",
-                "tools/test_stream_channel.py",
-                "--fixtures",
-            ])
-            .arg(dir)
-            .output()
-            .unwrap();
-        assert!(
-            decoded.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&decoded.stdout),
-            String::from_utf8_lossy(&decoded.stderr)
-        );
+        channel::fixtures(dir).unwrap();
     }
 
     fn data(n: usize) -> Vec<u8> { (0..n).map(|i| (i % 251) as u8).collect() }

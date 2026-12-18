@@ -50,6 +50,7 @@ struct Recipe {
     name: String,
     line: Option<Id>,
     patterns: Vec<Id>,
+    teachers: Vec<Id>,
 }
 
 /// The Professions pack's recipes and what makes each item.
@@ -149,7 +150,16 @@ fn book() -> io::Result<&'static Book> {
     BOOK.get_or_init(Book::load).as_ref().map_err(io::Error::other)
 }
 
+pub(crate) fn pack_row(line: &str) -> io::Result<(&str, String)> {
+    let (index, raw) = line
+        .strip_suffix('"')
+        .and_then(|l| l.split_once("]=\""))
+        .ok_or_else(|| io::Error::other("invalid pack row"))?;
+    Ok((index, unquote(raw)?))
+}
+
 // The packers quote backslashes, quotes, tabs and decimal byte escapes.
+
 fn unquote(s: &str) -> io::Result<String> {
     let mut out = Vec::with_capacity(s.len());
     let mut bytes = s.bytes();
@@ -247,6 +257,7 @@ impl Crafts {
                     out.making.insert(id, numbers(value));
                 }
                 "ProfessionSpells" => out.recipes.entry(id).or_default().line = value.parse().ok(),
+                "RecipeTrainers" => out.recipes.entry(id).or_default().teachers = numbers(value),
                 "RecipePatterns" => out.recipes.entry(id).or_default().patterns = numbers(value),
                 _ => {}
             }
@@ -256,6 +267,11 @@ impl Crafts {
         }
         Ok(out)
     }
+}
+
+pub(crate) fn recipe_sources(spell: Id) -> io::Result<(&'static [Id], &'static [Id])> {
+    let pack = book()?.crafts.0.as_ref().map_err(|e| io::Error::other(e.clone()))?;
+    Ok(pack.recipes.get(&spell).map_or((&[], &[]), |r| (&r.patterns, &r.teachers)))
 }
 
 impl Book {
@@ -300,10 +316,7 @@ impl Book {
                         .into();
                 }
                 for line in data.lines().filter_map(|line| line.strip_prefix("d[")) {
-                    let Some((index, raw)) = line.strip_suffix('"').and_then(|l| l.split_once("]=\"")) else {
-                        return Err(io::Error::other(format!("bad record in {file}")));
-                    };
-                    let row = unquote(raw)?;
+                    let (index, row) = pack_row(line)?;
                     if key == "trainer" {
                         // `spell,level,skill,rank,...;...` per trainer (Claims.lua's Trainer)
                         let npc: Id = index.parse().map_err(io::Error::other)?;

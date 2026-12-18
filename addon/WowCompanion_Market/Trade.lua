@@ -431,9 +431,9 @@ end
 -- Market owns auction queries. Tooltips are also available away from the house.
 local function look(inbox, answer)
 	local ids = inbox.look
-	if InCombatLockdown() then return answer("Blocked in combat", 8) end
+	if InCombatLockdown() then return answer(false, "Blocked in combat", 8) end
 	local function complete(text)
-		if InCombatLockdown() then return answer("Blocked in combat", 8) end
+		if InCombatLockdown() then return answer(false, "Blocked in combat", 8) end
 		local out = { text }
 		for _, id in ipairs(ids) do
 			local _, link = C_Item.GetItemInfo(id)
@@ -441,9 +441,10 @@ local function look(inbox, answer)
 			out[#out + 1] = (link or ("item:" .. id .. " (unavailable)")) .. " " .. (tip.kind or "")
 			for _, line in ipairs(tip) do out[#out + 1] = line.left .. (line.right and (" " .. line.right) or "") end
 		end
-		answer(table.concat(out, "\n"), 8)
+		answer(true, table.concat(out, "\n"), 8)
 	end
-	reads.Read(ids, function(text)
+	reads.Read(ids, function(text, refused)
+		if refused then return answer(false, text, 8) end
 		local pending = #ids
 		local function ready()
 			pending = pending - 1

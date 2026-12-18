@@ -31,7 +31,7 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
         remove_stale(&files, name, &installed)?;
         written.push(installed);
     }
-    seed(&addons.join("WowCompanion_Market/Sales.lua"), b"-- No auction data yet\n")?;
+    crate::auctions::install(addons)?;
     let signals = addons.join(LINK).join("Signals");
     fs::create_dir_all(&signals)?;
     // Install runs while the game plays (the agent installs its own changes), so it
@@ -157,9 +157,8 @@ fn generated(addon: &str) -> &'static [&'static str] {
     match addon {
         LINK => &["Signals", "Stream", BUILD_FILE],
         crate::inbox::MAILBOX => &["Mail.lua"],
-        // Blizzard's sales for the item tooltip, written by tools/auctions.py
-        "WowCompanion_Market" => &["Sales.lua"],
-        // pictures an agent cropped for the chat, written by tools/chatshot.py
+        "WowCompanion_Market" => &[crate::auctions::SALES],
+        // pictures an agent cropped for the chat, written by wow-companion chatshot
         crate::context::AGENT => &["Shots"],
         _ => &[],
     }
@@ -249,8 +248,7 @@ pub(crate) fn stamp(addons: &Path, build: &str) -> io::Result<()> {
 pub(crate) fn loaded(addons: &Path) -> io::Result<()> {
     let installed = installed_build(addons)
         .ok_or_else(|| io::Error::other(format!("no build stamped in {}: run `wow-companion install` first", addons.display())))?;
-    let running = crate::strip::send("WowCompanion_Strip.Send(tostring(WowCompanion_Build or \"none\"))".into(), None)?;
-    let running = std::str::from_utf8(&running).map_err(io::Error::other)?.trim();
+    let running = crate::strip::send("WCAnswer(true, tostring(WowCompanion_Build or \"none\"))".into(), None)?;
     if running == installed {
         println!("loaded {installed}");
     } else {
@@ -320,20 +318,69 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_failed_chunk_copy_keeps_the_installed_manifest() {
-        let root = std::env::temp_dir().join(format!("wc-pack-{}", std::process::id()));
-        let (src, dst) = (root.join("source"), root.join("installed"));
-        fs::create_dir_all(&src).unwrap();
-        fs::create_dir_all(dst.join("Data_new.lua")).unwrap();
-        fs::write(dst.join("source.toc"), "Data_old.lua").unwrap();
-        fs::write(dst.join("Data_old.lua"), "old").unwrap();
-        fs::write(src.join("source.toc"), "Data_new.lua").unwrap();
-        fs::write(src.join("Data_new.lua"), "new").unwrap();
-        let files = snapshot(&root, &["source".into()]).unwrap();
-        assert!(copy_dir(&files, "source", &dst).is_err());
-        assert_eq!(fs::read(dst.join("source.toc")).unwrap(), b"Data_old.lua");
-        assert_eq!(fs::read(dst.join("Data_old.lua")).unwrap(), b"old");
-        fs::remove_dir_all(root).unwrap();
+    fn a_failed_chunk_copy_keeps_the_installed_manifest() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let generation = |n: i32| {
+            let suite = root.path().join(n.to_string());
+            let src = suite.join("Fixture");
+            fs::create_dir_all(&src)?;
+            fs::write(src.join(format!("Init{n}.lua")), format!("pack={{{n}}}"))?;
+            fs::write(src.join(format!("Index{n}.lua")), format!("pack[2]={n}"))?;
+            fs::write(src.join(format!("License{n}.txt")), format!("{n}"))?;
+            fs::write(src.join("Fixture.toc"),
+                format!("## X-Data-License: License{n}.txt\nInit{n}.lua\nIndex{n}.lua\n"))?;
+            snapshot(&suite, &["Fixture".into()])
+        };
+        let first = generation(1)?;
+        let second = generation(2)?;
+        let check = |dir: &Path, n: i32| -> io::Result<()> {
+            let lua = mlua::Lua::new();
+            let toc = fs::read_to_string(dir.join("Fixture.toc"))?;
+            assert_eq!(toc, format!("## X-Data-License: License{n}.txt\nInit{n}.lua\nIndex{n}.lua\n"));
+            for line in toc.lines() {
+                if let Some(name) = line.strip_prefix("## X-Data-License: ") {
+                    assert_eq!(fs::read_to_string(dir.join(name))?, n.to_string());
+                } else {
+                    lua.load(fs::read(dir.join(line))?).exec().unwrap();
+                }
+            }
+            assert_eq!(lua.globals().get::<Vec<i32>>("pack").unwrap(), [n, n]);
+            Ok(())
+        };
+        for blocked in ["Index2.lua", "Init2.lua", "License2.txt", #[cfg(windows)] "Fixture.toc"] {
+            let dst = root.path().join(blocked);
+            copy_dir(&first, "Fixture", &dst)?;
+            let target = dst.join(blocked);
+            #[cfg(windows)]
+            let hold = |path: &Path| {
+                use std::os::windows::fs::OpenOptionsExt;
+                fs::OpenOptions::new().read(true).share_mode(1).open(path)
+            };
+            if blocked == "Fixture.toc" {
+                #[cfg(windows)]
+                let _manifest = hold(&target)?;
+                assert!(copy_dir(&second, "Fixture", &dst).is_err());
+            } else {
+                fs::create_dir(&target)?;
+                assert!(copy_dir(&second, "Fixture", &dst).is_err());
+                fs::remove_dir(&target)?;
+            }
+            check(&dst, 1)?;
+            copy_dir(&second, "Fixture", &dst)?;
+            check(&dst, 2)?;
+            #[cfg(windows)]
+            {
+                let old = dst.join("Init1.lua");
+                let _chunk = hold(&old)?;
+                remove_stale(&second, "Fixture", &dst)?;
+                assert!(old.is_file());
+                check(&dst, 2)?;
+            }
+            remove_stale(&second, "Fixture", &dst)?;
+            check(&dst, 2)?;
+            assert_eq!(fs::read_dir(&dst)?.count(), second.len());
+        }
+        Ok(())
     }
 
     #[test]
@@ -341,14 +388,20 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-generated-test-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir(&root).unwrap();
-        for (name, bytes) in [("Sales.lua", b"-- empty".as_slice()), ("Mail.lua", inbox::EMPTY)] {
-            let file = root.join(name);
-            seed(&file, bytes).unwrap();
-            assert_eq!(fs::read(&file).unwrap(), bytes);
-            fs::write(&file, "private").unwrap();
-            seed(&file, bytes).unwrap();
-            assert_eq!(fs::read(file).unwrap(), b"private");
-        }
+        let market = root.join("WowCompanion_Market");
+        fs::create_dir(&market).unwrap();
+        crate::auctions::install(&root).unwrap();
+        let sales = market.join(crate::auctions::SALES);
+        assert!(sales.is_file());
+        fs::write(&sales, "published").unwrap();
+        crate::auctions::install(&root).unwrap();
+        assert_eq!(fs::read(sales).unwrap(), b"published");
+        let mail = root.join("Mail.lua");
+        seed(&mail, inbox::EMPTY).unwrap();
+        assert_eq!(fs::read(&mail).unwrap(), inbox::EMPTY);
+        fs::write(&mail, "private").unwrap();
+        seed(&mail, inbox::EMPTY).unwrap();
+        assert_eq!(fs::read(mail).unwrap(), b"private");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -511,7 +564,7 @@ mod tests {
         );
     }
 
-    /// Ship the Python tools named by the agents, companion and setup, and their imports.
+    /// Ship the Python tools named by the agents, companion and setup.
     #[cfg(windows)]
     #[test]
     fn the_release_ships_every_tool_the_agents_run() {
@@ -588,47 +641,7 @@ mod tests {
                 }
             }
         }
-        // tools the companion binary itself runs via tool("<name>.py", ...)
-        for rel in files(&root.join("src")) {
-            if !rel.ends_with(".rs") {
-                continue;
-            }
-            let text = fs::read_to_string(root.join("src").join(&rel)).unwrap();
-            for (at, _) in text.match_indices("tool(\"") {
-                let rest = &text[at + 6..];
-                if let Some(end) = rest.find(".py\"") {
-                    let name = &rest[..end];
-                    if name.chars().all(word) && is_tool(name) && !wanted.iter().any(|seen| seen == name) {
-                        wanted.push(name.to_string());
-                    }
-                }
-            }
-        }
-        let check = std::process::Command::new("python")
-            .current_dir(root).args(["-I", "tools/guard.py", "packaging/check_tools.py"])
-            .args(shipped.iter().filter(|path| path.ends_with(".py") || path.starts_with("addon/Harvest/")))
-            .output().unwrap();
-        assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
         let missing: Vec<&String> = wanted.iter().filter(|name| !shipped.contains(&format!("tools/{name}.py"))).collect();
         assert!(missing.is_empty(), "the agents or companion run these tools, which do not ship: {missing:?}");
     }
-
-    /// Every file under `dir`, relative to it, sorted.
-    fn files(dir: &Path) -> Vec<String> {
-        let mut found = Vec::new();
-        let mut walk = vec![dir.to_path_buf()];
-        while let Some(at) = walk.pop() {
-            for entry in fs::read_dir(&at).into_iter().flatten().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    walk.push(path);
-                } else {
-                    found.push(path.strip_prefix(dir).unwrap().to_string_lossy().into_owned());
-                }
-            }
-        }
-        found.sort();
-        found
-    }
-
 }

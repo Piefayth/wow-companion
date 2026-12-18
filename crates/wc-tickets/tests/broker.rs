@@ -8,7 +8,7 @@ use std::{
     process::{Child, Command},
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -24,6 +24,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 struct Broker {
     pipe: String,
     budget: Arc<AtomicU32>,
+    admit: Arc<AtomicBool>,
     dir: PathBuf,
 }
 
@@ -33,9 +34,12 @@ fn broker(test: &str, budget: u32) -> Broker {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("logs")).unwrap();
     let budget = Arc::new(AtomicU32::new(budget));
-    let (b, name) = (budget.clone(), pipe.clone());
-    std::thread::spawn(move || wc_tickets::serve(&name, move || b.load(Ordering::SeqCst)));
-    let broker = Broker { pipe, budget, dir };
+    let admit = Arc::new(AtomicBool::new(true));
+    let (b, a, name) = (budget.clone(), admit.clone(), pipe.clone());
+    std::thread::spawn(move || {
+        wc_tickets::serve(&name, move || wc_tickets::Limits { budget: b.load(Ordering::SeqCst), admit: a.load(Ordering::SeqCst) })
+    });
+    let broker = Broker { pipe, budget, admit, dir };
     broker.until("the broker listens", |_| true);
     broker
 }
@@ -214,7 +218,7 @@ fn a_holder_takes_what_is_free_up_to_its_max() {
 #[test]
 fn only_one_broker_serves_a_name() {
     let b = broker("single", 1);
-    assert!(wc_tickets::serve(&b.pipe, || 1).is_err());
+    assert!(wc_tickets::serve(&b.pipe, || wc_tickets::Limits { budget: 1, admit: true }).is_err());
 }
 
 /// The translation for classic-jobserver tools: the wrapped program finds a jobserver holding
@@ -400,4 +404,22 @@ fn a_missing_broker_is_started_on_demand_and_leaves_when_idle() {
         assert!(Instant::now() < deadline, "the idle broker never left");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Short of memory, nothing new starts; holders keep their tickets; once memory is back, the
+/// queue moves on its own.
+#[test]
+fn low_memory_holds_new_grants_until_it_clears() {
+    let b = broker("memory", 4);
+    let first = b.hold("first", 1, 1, 2);
+    b.until("first holds", |s| s.held == 1 && s.admit);
+    b.admit.store(false, Ordering::SeqCst);
+    b.until("the broker sees low memory", |s| !s.admit);
+    let second = b.hold("second", 1, 1, 2);
+    b.until("second waits though tickets are free", |s| s.waiting == 1 && s.held == 1);
+    b.admit.store(true, Ordering::SeqCst);
+    b.until("second is served", |s| s.held == 2 && s.waiting == 0);
+    b.release("first");
+    b.release("second");
+    finish(vec![first, second]);
 }

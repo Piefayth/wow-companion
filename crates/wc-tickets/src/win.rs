@@ -186,3 +186,78 @@ pub fn give(sem: &Owned, n: u32) {
     // SAFETY: returns exactly the tokens this process took.
     unsafe { ReleaseSemaphore(sem.0, n as i32, null_mut()) };
 }
+
+const TH32CS_SNAPPROCESS: u32 = 0x2;
+
+#[repr(C)]
+struct ProcessEntry {
+    size: u32,
+    usage: u32,
+    pid: u32,
+    heap: usize,
+    module: u32,
+    threads: u32,
+    parent: u32,
+    priority: i32,
+    flags: u32,
+    exe: [u16; 260],
+}
+
+#[repr(C)]
+struct MemoryStatus {
+    length: u32,
+    load: u32,
+    total_phys: u64,
+    avail_phys: u64,
+    rest: [u64; 5],
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+    fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+    fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+    fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
+}
+
+/// Whether a process with one of these executable names runs on this machine.
+pub fn process_running(names: &[&str]) -> bool {
+    // SAFETY: the snapshot is checked, closed by `Owned`, and walked with a sized entry.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID || snap.is_null() {
+            return false;
+        }
+        let snap = Owned(snap);
+        let mut e: ProcessEntry = std::mem::zeroed();
+        e.size = size_of::<ProcessEntry>() as u32;
+        let mut more = Process32FirstW(snap.0, &mut e) != 0;
+        while more {
+            let len = e.exe.iter().position(|&c| c == 0).unwrap_or(e.exe.len());
+            let exe = String::from_utf16_lossy(&e.exe[..len]);
+            if names.iter().any(|n| exe.eq_ignore_ascii_case(n)) {
+                return true;
+            }
+            more = Process32NextW(snap.0, &mut e) != 0;
+        }
+        false
+    }
+}
+
+pub fn free_ram_gb() -> Option<f64> {
+    let mut m = MemoryStatus { length: size_of::<MemoryStatus>() as u32, load: 0, total_phys: 0, avail_phys: 0, rest: [0; 5] };
+    // SAFETY: a correctly sized MEMORYSTATUSEX with its length set.
+    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then(|| m.avail_phys as f64 / (1u64 << 30) as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn this_process_is_found_by_name_and_memory_is_read() {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_str().unwrap();
+        assert!(super::process_running(&["no-such-program.exe", name]));
+        assert!(!super::process_running(&["no-such-program.exe"]));
+        assert!(super::free_ram_gb().is_some_and(|g| g > 0.0));
+    }
+}

@@ -470,7 +470,7 @@ Not built: `offer`'s `direct` mark and gossip option IDs, and the session-local 
 (D5 replaced it).
 
 **1. Record the state (Harvest schema 7).** §4's records; `log` replaces `quest`; the header
-changes; `harvest.py` and `Records.lua` read both schemas. Tests (`tools/test_harvest.py`,
+changes; `harvest.py` and `Records.lua` read both schemas. Tests (`crates/wowsim-core/tests/market/lives.rs`,
 property-tested): folding any sequence of `done` lines gives the set the game reported at each
 sample; a turn-in and an abandon are told apart from `log` and `done` alone; every new line
 round-trips through `Model.Line` and both readers; an older chunk reads as before.
@@ -487,7 +487,7 @@ state (which must land in "unknown" and count against nothing).
 interface (per creature and object: the quests it starts and ends; per quest: its conditions
 as plain fields); `QuestionRules.lua` gains the questions of §5.1 and §6.5 **in place of** today's
 single giver question ("which quests it offers") and its `f.offers`; the open-directly window finishes a one-quest giver. Tests
-(`tools/test_checklist.py`, properties):
+(`crates/wowsim-core/tests/checklist/properties.rs`, properties):
 - one whole-list record of X at the present time closes every blocking quest task of X, for
   any journal and database;
 - no blocking task exists for a quest that is `before`, `closed`, held, or started by an item;
@@ -496,7 +496,7 @@ single giver question ("which quests it offers") and its `f.offers`; the open-di
 - adding a `done` line reopens X only for quests whose conditions that line met.
 
 **Built 2026-12-02, as §10 decided** (questions, never tasks; `QuestionRules.lua`, property-tested
-against an independent statement of the rules in `tools/test_checklist.py`):
+against an independent statement of the rules in `crates/wowsim-core/tests/checklist/properties.rs`):
 - `Sources.lua` gives each Codex quest as plain fields (`S.Quest`: level, minimum level, side, races and
   classes as ID sets, the two Skyborne bits as races 95 and 96 (`C_CreatureInfo.GetRaceInfo`), every-one
   and any-one prerequisites, `closedBy`, `parent`, profession, standing, repeatable, unseen, rotation,

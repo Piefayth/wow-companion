@@ -26,3 +26,5 @@ pub mod text;
 pub mod tree;
 #[cfg(feature = "lua")]
 pub mod vm;
+#[cfg(feature = "lua")]
+pub mod offline;

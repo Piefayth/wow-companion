@@ -272,9 +272,6 @@ def run():
         if stream and not stream.isatty():
             stream.reconfigure(encoding="utf-8")
     sys.path.append(packages())
-    if os.environ.get("WC_INPUTS"):
-        import inputs
-        inputs.distributions()
     args = sys.argv[1:]
     _enforce_player_guardrail(args)
     if args[:1] == ["-m"]:
@@ -294,6 +291,3 @@ if __name__ == "__main__":
         sys.exit("usage: python -I tools/guard.py <script.py> [args]")
     _enforce_player_guardrail(sys.argv[1:])
     sys.exit(subprocess.call(child() + sys.argv[1:]))
-elif os.environ.get("WC_INPUTS"):
-    import inputs
-    inputs.record(os.environ["WC_INPUTS"])

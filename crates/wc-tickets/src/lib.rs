@@ -57,12 +57,49 @@ pub fn budget_file() -> PathBuf {
     })
 }
 
-/// The budget file's number, or every core but four (left for the player and the game).
-pub fn read_budget() -> u32 {
-    std::fs::read_to_string(budget_file())
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as u32).saturating_sub(4).max(1))
+/// What the broker may hand out right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub budget: u32,
+    /// False while the machine is short of memory: nothing new starts, holders keep theirs.
+    pub admit: bool,
+}
+
+/// The budget file's two numbers: `idle N` and `playing N` (one per line, either may be missing).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budgets {
+    pub idle: u32,
+    pub playing: u32,
+}
+
+/// Measured with the game open (the old queue's 5 slots, 2026-12-15): what leaves WoW smooth.
+pub const PLAYING_DEFAULT: u32 = 5;
+/// Below this much free memory no new ticket is granted (the orchestrator's old floor).
+pub const MIN_FREE_RAM_GB: f64 = 4.0;
+
+pub fn parse_budgets(text: &str, cores: u32) -> Budgets {
+    let mut b = Budgets { idle: cores.saturating_sub(4).max(1), playing: PLAYING_DEFAULT };
+    for line in text.lines() {
+        let mut w = line.split_whitespace();
+        match (w.next(), w.next().and_then(|n| n.parse::<u32>().ok())) {
+            (Some("idle"), Some(n)) => b.idle = n.max(1),
+            (Some("playing"), Some(n)) => b.playing = n.max(1),
+            _ => {}
+        }
+    }
+    b
+}
+
+/// The machine's limits now: the playing budget while WoW runs, the idle one otherwise, and no
+/// admission while free memory is under the floor.
+pub fn read_limits() -> Limits {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    let b = parse_budgets(&std::fs::read_to_string(budget_file()).unwrap_or_default(), cores);
+    let playing = win::process_running(&["Wow.exe", "WowClassic.exe"]);
+    Limits {
+        budget: if playing { b.playing } else { b.idle },
+        admit: win::free_ram_gb().is_none_or(|gb| gb >= MIN_FREE_RAM_GB),
+    }
 }
 
 struct Waiter {
@@ -74,6 +111,8 @@ struct Waiter {
 struct Shared {
     pool: Option<Pool>,
     waiters: HashMap<Id, Waiter>,
+    /// False while memory is short: nothing new is granted.
+    admit: bool,
 }
 
 impl Shared {
@@ -83,6 +122,9 @@ impl Shared {
 
     /// Hand out whatever can be handed out now.
     fn pass(&mut self) {
+        if !self.admit {
+            return;
+        }
         for (id, n) in self.pool().grant() {
             if let Some(w) = self.waiters.remove(&id) {
                 w.granted.store(n, Ordering::SeqCst);
@@ -90,24 +132,27 @@ impl Shared {
             }
         }
     }
+
+    fn apply(&mut self, limits: Limits) {
+        self.pool().set_budget(limits.budget);
+        self.admit = limits.admit;
+        self.pass();
+    }
 }
 
 /// Run the broker on pipe `name` until the process ends. Fails at once if another broker
-/// already serves that name. `budget` is read every half second, so changes apply live.
-pub fn serve(name: &str, budget: impl Fn() -> u32 + Send + 'static) -> io::Result<()> {
+/// already serves that name. `limits` is read every half second, so changes apply live.
+pub fn serve(name: &str, limits: impl Fn() -> Limits + Send + 'static) -> io::Result<()> {
     let first = win::listen(name, true)?;
-    let state = Arc::new(Mutex::new(Shared { pool: Some(Pool::new(budget())), ..Default::default() }));
+    let now = limits();
+    let state = Arc::new(Mutex::new(Shared { pool: Some(Pool::new(now.budget)), admit: now.admit, ..Default::default() }));
     {
         let state = state.clone();
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let b = budget();
-                let mut s = state.lock().expect("state");
-                if s.pool().budget() != b.max(1) {
-                    s.pool().set_budget(b);
-                    s.pass();
-                }
+                let now = limits();
+                state.lock().expect("state").apply(now);
             }
         });
     }
@@ -138,8 +183,9 @@ fn client(pipe: &win::Owned, state: &Mutex<Shared>) -> io::Result<()> {
     if line.trim() == "status" {
         let reply = {
             let mut s = state.lock().expect("state");
+            let admit = u8::from(s.admit);
             let p = s.pool();
-            format!("held {} budget {} waiting {}\n", p.held(), p.budget(), p.waiting())
+            format!("held {} budget {} waiting {} admit {admit}\n", p.held(), p.budget(), p.waiting())
         };
         let mut w = win::Op::new()?;
         w.write(pipe, reply.as_bytes())?;
@@ -250,6 +296,8 @@ pub struct Status {
     pub held: u32,
     pub budget: u32,
     pub waiting: usize,
+    /// False while memory is short and nothing new is granted.
+    pub admit: bool,
 }
 
 /// What the broker on `name` is doing now.
@@ -257,9 +305,9 @@ pub fn status(name: &str) -> io::Result<Status> {
     let reply = ask(&mut open(name)?, "status\n")?;
     let w: Vec<&str> = reply.split_whitespace().collect();
     let num = |i: usize| w.get(i).and_then(|n| n.parse::<u64>().ok());
-    match (w.first(), num(1), num(3), num(5)) {
-        (Some(&"held"), Some(held), Some(budget), Some(waiting)) => {
-            Ok(Status { held: held as u32, budget: budget as u32, waiting: waiting as usize })
+    match (w.first(), num(1), num(3), num(5), num(7)) {
+        (Some(&"held"), Some(held), Some(budget), Some(waiting), Some(admit)) => {
+            Ok(Status { held: held as u32, budget: budget as u32, waiting: waiting as usize, admit: admit == 1 })
         }
         _ => Err(io::Error::other(format!("the ticket broker said {reply:?}"))),
     }
@@ -420,10 +468,11 @@ pub fn cli() -> ! {
     let result = match args.first().and_then(|a| a.to_str()) {
         Some("serve") => {
             exit_when_idle(name.clone());
-            serve(&name, read_budget).map(|()| 0)
+            serve(&name, read_limits).map(|()| 0)
         }
         Some("status") => status(&name).map(|s| {
-            println!("{} of {} tickets held, {} waiting", s.held, s.budget, s.waiting);
+            let memory = if s.admit { "" } else { " (low memory: nothing new starts)" };
+            println!("{} of {} tickets held, {} waiting{memory}", s.held, s.budget, s.waiting);
             0
         }),
         // A test binary may use every ticket free.
@@ -442,6 +491,16 @@ pub fn cli() -> ! {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_budget_file_sets_idle_and_playing_each_with_a_default() {
+        let b = |text: &str| super::parse_budgets(text, 24);
+        assert_eq!(b(""), super::Budgets { idle: 20, playing: super::PLAYING_DEFAULT });
+        assert_eq!(b("idle 12\nplaying 3\n"), super::Budgets { idle: 12, playing: 3 });
+        assert_eq!(b("playing 2"), super::Budgets { idle: 20, playing: 2 });
+        assert_eq!(b("idle 0\nnonsense\nplaying x"), super::Budgets { idle: 1, playing: super::PLAYING_DEFAULT });
+        assert_eq!(super::parse_budgets("", 2).idle, 1, "never zero on a small machine");
+    }
+
     #[test]
     fn requests_parse_strictly() {
         let w = super::parse_want("want 2 8 1\n").unwrap();

@@ -16,13 +16,10 @@
 -- A world creature requires an explicit negative UnitPlayerControlled
 -- result. Unknown ownership cannot establish a sighting or a kill.
 --
--- On the PC: the companion, where it runs, copies each closed chunk off the save as it lands
--- (%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt, src/harvest.rs). tools/harvest_archive.py
--- --prune deletes from the save the chunks it folded into Harvest_Archive, once the save reads back,
--- with those copies, as the same journal; the manifest (Journal.lua) stays whole and proves each copy.
--- tools/harvest.py reads the journal, the save's chunks and those copies (rates with intervals, the measurements, the path, what
--- vendors, trainers, hand-ins and givers showed; `check`, the lines no game could write, listed and
--- never dropped), and tools/plan.py and src/items.rs read it through that.
+-- The companion copies closed chunks to %LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt.
+-- Harvest drops a chunk once the Compendium verifies its checkpoint and any attached companion
+-- confirms its copy. The remaining manifest roots authenticate the full journal assembled
+-- from the save and the copies for `wow-companion harvest` and profession planning.
 --
 -- Only a world creature's life line keeps its GUID. Players have random journal IDs.
 --

@@ -8,7 +8,7 @@ by the art layer's tile size, as MapArt.lua does). MapArt draws all of them, wha
 the player, 2026-12-09, "is that why bank alt has blank maps? can we not offer full maps?".
 
     build() -> { art: [(width, height, x, y, [files row by row])] }, and the build read (game.BUILD)
-    lua(arts) -> the file's text (tools/test_map_overlays.py holds the written file to it, at the build it names)
+    lua(arts) -> the file's text
 
 Refused rather than guessed: an overlay with a PlayerConditionID (shown to some players only) or a flag
 other than 0x4 (an overlay Blizzard shows only under the mouse carries some such bit: none in build

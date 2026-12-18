@@ -1,0 +1,28 @@
+PLAN = {{key="a",id=4234,name="Stock",q=1,p=100,post=true,link="item:4234",deposit=2}}
+NOLOOKS = true
+TAB(PAGE)
+for _, fn in ipairs(PAGE.hooks.OnShow or {}) do fn(PAGE) end
+local t, R = WC.AuctionBuying.Tool(), WC.Row
+local selling = t.list:RowOf("selling").entry.dest.place
+local row = selling.items(t)[1]
+t.chosen = row.key
+for i=1,5 do
+    R.Action(row); R.Cant(row); R.IsDim(row); R.IsStop(row); R.PointerLit(row)
+end
+assert(#ASKED_LOOKS==0 and not row.ident and not row._mw)
+POSTING = {link=row.e.link, made=9, total=11}
+local post = selling.items(t)[1]
+assert(post.right=="Posting 9 of 11" and post.rightSample==row.rightSample)
+assert(post.rightSample==STYLE_MONEY(2^53-1))
+POSTING = nil
+t:Push(selling)
+-- the selection's read is sent off the press, by the background runner
+assert(#ASKED_LOOKS==0)
+local runner = WC.Kept("Background").runner
+runner.scripts.OnUpdate(runner, 0.016)
+assert(#ASKED_LOOKS==1)
+for i=1,5 do
+    row=t:Chosen()
+    R.Action(row); R.Cant(row); R.IsDim(row); R.IsStop(row); t:Draw()
+end
+assert(#ASKED_LOOKS==1)

@@ -16,7 +16,7 @@ K.ready = K.ready or {[0]={},{},{},{}}
 K.deferred = K.deferred or {}
 -- K.overran: the draws used the last update's whole slice while background waited: this one is background's
 -- While a measured job is queued, count each runner frame once (K.watched, K.counts). Missed turns are
--- named by the last callback's registration site, not charged the time between frames.
+-- named by the last callback's owner, not charged the time between frames.
 K.names = K.names or setmetatable({}, { __mode = "k" })
 -- state tracks K.runner's lifecycle: 0 = hidden/idle, 1 = shown (fg/repeat only), 2 = shown + watching global mouse.
 -- Initialized from runner:IsShown() so a second run of this file stays in sync with K.runner.
@@ -204,7 +204,7 @@ local function serve(q, stop, target, onlyCombat)
 			last = job
 			if job == target then served = true end
 			local ok, done, wait
-			if WC.Perf and WC.Perf.Call then ok, done, wait = WC.Perf.Call("bg " .. (names[job] or "?"), job, stop)
+			if WC.Perf and WC.Perf.Call then ok, done, wait = WC.Perf.Call("bg " .. names[job], job, stop)
 			else ok, done, wait = pcall(job, stop) end
 			-- A blocked reader may subscribe its continuation to an input.
 			if ok and not done and type(wait)=="function" then wait(job); done=true end
@@ -260,7 +260,7 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 			local fn = table.remove(first, 1)
 			firstSet[fn] = nil
 			local ok, err
-			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (names[fn] or "?"), fn)
+			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. names[fn], fn)
 			else ok, err = pcall(fn) end
 			if not ok then problem(fn, err) end
 		end
@@ -315,7 +315,7 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 			firstSet[fn] = nil
 			last = fn
 			local ok, err
-			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. (names[fn] or "?"), fn)
+			if WC.Perf and WC.Perf.Call then ok, err = WC.Perf.Call("draw " .. names[fn], fn)
 			else ok, err = pcall(fn) end
 			if not ok then problem(fn, err) end
 		end
@@ -362,9 +362,9 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 		if #first == 0 and ready0.head == nil and not K.repeatInput and state ~= 0 then state = 0; hideRunner(self) end
 	end
 end)
-function WC.First(fn)
+function WC.First(fn, name)
 	if firstSet[fn] then return end
-	names[fn] = names[fn] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown draw"
+	names[fn] = name or "draw"
 	firstSet[fn] = true
 	first[#first + 1] = fn
 	if state == 0 then state = 1; showRunner(runner) end
@@ -374,7 +374,7 @@ end
 -- runner's frame
 function WC.Slice() if K.stats.active then return K.lastStart, K.slice, K.turnAt end end
 -- Ordinary WC callbacks change queues only between frames. Combat is opt-in.
-function WC.Background(job, frameCounts, direction, combat)
+function WC.Background(job, name, direction, combat, frameCounts)
 	local q = direction and urgent or jobs
 	K.combat[job] = combat and true or nil
 	if frameCounts then K.watched, K.counts = job, frameCounts end
@@ -385,7 +385,7 @@ function WC.Background(job, frameCounts, direction, combat)
 		return
 	end
 	queued[job] = q
-	names[job] = names[job] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown job"
+	names[job] = name or "job"
 	q[#q + 1] = job
 	if state ~= 2 then watch() end
 end

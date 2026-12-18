@@ -34,7 +34,7 @@ Loaded automatically when working on `addon/`. See root `CLAUDE.md` for global r
 - **A file of ours runs a second time as it ran** (`wow-companion dev-load` runs a changed file
   again in the running game): what it builds at load that outlives the run (a registry, a listening
   frame, a hook, state a load event or another file filled) is kept in its published table or
-  `WC.Kept(name)` (Engine.lua's header), never made anew. `python -I tools/guard.py tools/load_all.py --again`
+  `WC.Kept(name)` (Engine.lua's header), never made anew. `wowsim load-all --again`
   holds it and writes `tools/dev_load_refused.txt`, the files dev-load refuses, each with why; the
   list only shrinks.
 - **Every save file of ours stays loadable**: the game reads a save file back as one Lua 5.1

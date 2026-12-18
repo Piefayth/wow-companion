@@ -1,29 +1,32 @@
-//! Prepare shared inputs once, run fast Cargo suites in sequence, then run remaining
-//! independent checks in parallel, each on one of the machine's CPU tickets.
-mod inputs;
+//! Prepare shared builds once, then run every check as the machine's CPU tickets allow.
 #[cfg(test)]
 mod tests;
-
 use crate::{
     contain::{self, Stats},
-    graph::{Set, join},
-    memo, rust, source, suites, ui,
+    graph::Set,
+    memo, rust, source,
+    suites::{
+        self, AGENT, BINARY, CLI, CLIENT, DEV, LINT, MARKET, NAV, NAVIGATION, REPOSITORY, SHIPPING,
+        TESTS, WORKBENCH, WORKSPACE, WOWSIM_CORE, affected_cargo_suites, by_area,
+    },
+    ui,
 };
 use anyhow::{Context, Result, ensure};
-use inputs::{Environment, Inputs};
-use rayon::prelude::*;
 use std::{
     collections::BTreeMap,
-    fs,
+    env, fs,
     path::{Path, PathBuf},
     process::{self, Command},
-    sync::{LazyLock, atomic::{AtomicUsize, Ordering}},
+    sync::{
+        LazyLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Instant, SystemTime},
 };
 
 #[derive(clap::Args)]
 pub struct Options {
-    /// Area names, all, or test IDs relative to tools/.
+    /// Area names or all.
     #[arg(required_unless_present = "changed", conflicts_with = "changed")]
     areas: Vec<String>,
     #[arg(long)]
@@ -42,279 +45,36 @@ pub struct Options {
 
 const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
-const TRAVEL: &str = "data/eglink_pack.py combined";
-const PROVE_RESTORE: &str = "test_input_latency.py --prove-restore";
-const BINARY: &str = "cargo build --locked --bin wow-companion";
-const LINT: &str = "wc-dev lint";
-const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
-// Building the integration tests also builds the release CLI.
-macro_rules! dev_test {
-    ($args:literal) => {
-        concat!(
-            "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet ",
-            $args
-        )
-    };
-}
-const DEV: &str = dev_test!("--no-run");
-const TESTS: &str = dev_test!("--bin wc-dev");
-const SHIPPING: &str = dev_test!("--test shipping");
-const CLI: &str = dev_test!("--test cli");
-const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
-const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
-const WOWSIM_CORE: &str = "cargo test --manifest-path crates/wowsim-core/Cargo.toml --locked --quiet";
-/// The measured Lupa VM's library, built once for every Python check.
-const WORK_CLOCK: &str = crate::clock::BUILD;
-/// A consumer naming every Python check.
-const PYTHON: &str = "python";
-const PREPARE: &[(&str, &str)] = &[
-    (PYTHON, WORK_CLOCK),
-    (LINT, DEV),
-    (NAV, TRAVEL),
-    (TRAVEL, BINARY),
-    (PROVE_RESTORE, BINARY),
-    (TESTS, DEV),
-    (SHIPPING, DEV),
-    (CLI, DEV),
-];
 
-fn consumes(consumer: &str, id: &str) -> bool {
-    consumer == id || (consumer == PYTHON && !id.starts_with("cargo ") && id != LINT)
-}
-
-fn prepare_edges() -> impl Iterator<Item = (&'static str, &'static str)> {
-    PREPARE
-        .iter()
-        .copied()
-        .chain(suites::COMPANION_BINARY.iter().map(|&id| (id, BINARY)))
+fn prerequisite(name: &str) -> Option<&'static str> {
+    match name {
+        LINT | TESTS | SHIPPING | CLI | REPOSITORY => Some(DEV),
+        AGENT | MARKET | WOWSIM_CORE | CLIENT | WORKBENCH => Some(BINARY),
+        _ => None,
+    }
 }
 
 struct Plan {
     prepare: Vec<&'static str>,
-    checks: Vec<String>,
-    cargo: Vec<&'static str>,
-    excluded: Set,
+    checks: Vec<&'static str>,
 }
 
-fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'static str>> {
-    let edges: Vec<_> = prepare_edges().collect();
-    let mut needed_preps: Vec<&'static str> = Vec::new();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &(id, prep) in &edges {
-            let wanted = checks.iter().any(|s| consumes(id, s))
-                || cargo.contains(&id)
-                || needed_preps.contains(&id);
-            if wanted && !needed_preps.contains(&prep) {
-                needed_preps.push(prep);
-                changed = true;
-            }
-        }
-    }
-    let mut prepare: Vec<&'static str> = Vec::new();
-    while prepare.len() < needed_preps.len() {
-        let next = needed_preps.iter().copied().find(|&p| {
-            !prepare.contains(&p)
-                && edges
-                    .iter()
-                    .filter(|&&(consumer, _)| consumer == p)
-                    .all(|&(_, prereq)| !needed_preps.contains(&prereq) || prepare.contains(&prereq))
-        });
-        let Some(p) = next else {
-            anyhow::bail!("cyclic preparation dependencies");
-        };
-        prepare.push(p);
-    }
-    Ok(prepare)
-}
-
-fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
-    let registry = suites::registry(files)?;
-    for (name, _) in prepare_edges() {
-        let suite = name.strip_suffix(" --prove-restore").unwrap_or(name);
-        ensure!(
-            !suite.ends_with(".py") || files.iter().any(|s| s == suite),
-            "missing {name}"
-        );
-    }
+fn plan(requested: &[String]) -> Result<Plan> {
     let mut seen = Set::new();
-    let mut selected = Set::new();
-    let mut area = false;
+    let mut areas = Set::new();
     ensure!(!requested.is_empty(), "empty selection");
     for name in requested {
-        let key = name.strip_prefix("tools/").unwrap_or(name);
-        ensure!(seen.insert(key.into()), "duplicate selection {key}");
-        if key == PROVE_RESTORE || files.iter().any(|p| p == key) {
-            selected.insert(key.into());
-            continue;
-        }
-        area = true;
-        if key == "all" {
-            selected.extend(files.iter().cloned());
-            selected.insert(PROVE_RESTORE.into());
-            continue;
-        }
-        let groups = match key {
+        ensure!(seen.insert(name.clone()), "duplicate selection {name}");
+        let group = match name.as_str() {
             "bags" => "market mcp motion",
             "errands" => "market mcp motion nav",
-            _ => {
-                ensure!(registry.contains_key(key), "unknown area or test {name}");
-                key
-            }
+            key @ ("all" | "common" | "agent" | "market" | "mcp" | "motion" | "compendium"
+            | "nav") => key,
+            _ => anyhow::bail!("unknown area {name}"),
         };
-        for group in groups.split_whitespace() {
-            selected.extend(registry[group].iter().cloned());
-        }
+        areas.extend(group.split_whitespace().map(str::to_owned));
     }
-    let mut cargo = Vec::new();
-    if area {
-        selected.extend(registry["common"].iter().cloned());
-        cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI]);
-        if seen.contains("all") || seen.contains("nav") || seen.contains("errands") {
-            cargo.push(NAV);
-        }
-        if seen.contains("all") {
-            cargo.push(SETUP);
-            cargo.push(WOWSIM_CORE);
-        }
-    }
-    let mut extra = Set::new();
-    for id in dependents {
-        ensure!(
-            files.contains(id) && extra.insert(id.clone()),
-            "unknown or duplicate dependent {id}"
-        );
-    }
-    selected.extend(extra);
-    let mut excluded = Set::new();
-    for (id, _) in suites::PRIVATE {
-        if !private.contains(id) && selected.remove(id) {
-            excluded.insert(id.into());
-        }
-    }
-    let mut checks = Vec::from_iter(selected);
-    if area {
-        checks.push(LINT.into());
-    }
-    let prepare = resolve_prepare(&checks, &cargo)?;
-    Ok(Plan {
-        prepare,
-        checks,
-        cargo,
-        excluded,
-    })
-}
-
-fn plan_from_impact(
-    impact: &crate::impact::Impact,
-    files: &[String],
-    private: &Set,
-    dependents: &[String],
-) -> Result<Plan> {
-    let mut selected = Set::new();
-    for path in &impact.tests {
-        let id = path.strip_prefix("tools/").unwrap_or(path);
-        if files.iter().any(|p| p == id) {
-            selected.insert(id.to_owned());
-        }
-    }
-    for id in dependents {
-        if files.contains(id) {
-            selected.insert(id.clone());
-        }
-    }
-    if selected.contains("test_input_latency.py") {
-        selected.insert(PROVE_RESTORE.into());
-    }
-    let mut excluded = Set::new();
-    for (id, _) in suites::PRIVATE {
-        if !private.contains(id) && selected.remove(id) {
-            excluded.insert(id.into());
-        }
-    }
-    let mut checks = Vec::from_iter(selected);
-    let mut cargo = Vec::new();
-    if !impact.files.is_empty() {
-        checks.push(LINT.into());
-        cargo.extend(affected_cargo_suites(&impact.files));
-    }
-    let prepare = resolve_prepare(&checks, &cargo)?;
-    Ok(Plan {
-        prepare,
-        checks,
-        cargo,
-        excluded,
-    })
-}
-
-/// Select only the Cargo test suites whose static inputs overlap `changed` paths, so editing an
-/// unrelated area never pays for unrelated crates (e.g. `wc-nav` takes ~6 min, `setup` GUI, etc.).
-fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
-    let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
-    let mut cargo = Vec::new();
-
-    if any(|p| {
-        p.starts_with("src/")
-            || p.starts_with("tests/")
-            || p.starts_with("crates/pad/")
-            || p.starts_with("crates/voice/")
-            || p.starts_with("crates/settings/")
-            || p.starts_with("addon/")
-            || p.starts_with("packaging/")
-            || p.starts_with("tools/")
-            || matches!(
-                p,
-                "Cargo.toml"
-                    | "Cargo.lock"
-                    | "docs/shipping.md"
-                    | ".mcp.json"
-                    | ".codex/config.toml"
-                    | ".agents/plugins/wc/mcp_config.json"
-            )
-    }) {
-        cargo.push(WORKSPACE);
-    }
-    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/settings/")) {
-        cargo.push(TESTS);
-    }
-    if any(|p| {
-        p.starts_with("packaging/")
-            || p.starts_with("addon/")
-            || p.starts_with("src/")
-            || p.starts_with("crates/settings/")
-            || p.starts_with("crates/pad/")
-            || p.starts_with("crates/voice/")
-            || p == "crates/wc-dev/tests/shipping.rs"
-    }) {
-        cargo.push(SHIPPING);
-    }
-    if any(|p| p.starts_with("crates/wc-dev/") || p.starts_with("crates/settings/")) {
-        cargo.push(CLI);
-    }
-    if any(|p| {
-        p.starts_with("crates/wc-nav/")
-            || p.starts_with("addon/WowCompanion_Nav/")
-            || p.starts_with("addon/WowCompanion_Travel/")
-            || p.starts_with("addon/WowCompanion_Walk")
-            || matches!(
-                p,
-                "addon/WowCompanion/Background.lua" | "addon/WowCompanion/Startup.lua"
-            )
-    }) {
-        cargo.push(NAV);
-    }
-    if any(|p| {
-        p.starts_with("crates/setup/")
-            || p.starts_with("crates/pad/")
-            || p.starts_with("crates/settings/")
-    }) {
-        cargo.push(SETUP);
-    }
-    if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {
-        cargo.push(WOWSIM_CORE);
-    }
-    cargo
+    Ok(Plan::new(by_area(&areas)))
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -326,58 +86,71 @@ enum State {
 }
 
 impl Plan {
-    fn schedule(&self, one: impl Fn(&str) -> State + Sync) -> Result<BTreeMap<&str, State>> {
-        let mut results = BTreeMap::new();
-        for &name in &self.prepare {
-            if let Some((_, prereq)) = prepare_edges().find(|&(consumer, prereq)| {
-                consumer == name && matches!(results.get(prereq), Some(State::Fail | State::Blocked))
-            }) {
-                println!("blocked {name} by {prereq}");
-                results.insert(name, State::Blocked);
-                continue;
-            }
-            results.insert(name, one(name));
+    fn new(mut checks: Vec<&'static str>) -> Self {
+        let mut prepare = Vec::new();
+        if !checks.is_empty() {
+            checks.push(LINT);
+            prepare.push(DEV);
         }
-        for name in self.checks.iter().map(String::as_str).chain(self.cargo.iter().copied()) {
-            if let Some((_, prep)) = prepare_edges().find(|&(consumer, prep)| {
-                consumes(consumer, name) && matches!(results.get(prep), Some(State::Fail | State::Blocked))
-            }) {
-                println!("blocked {name} by {prep}");
-                results.insert(name, State::Blocked);
-            }
+        if checks.iter().any(|s| prerequisite(s) == Some(BINARY)) {
+            // Workspace integration tests publish the same debug exe the simulator launches.
+            prepare.push(match checks.iter().position(|s| *s == WORKSPACE) {
+                Some(i) => checks.remove(i),
+                None => BINARY,
+            });
         }
-        for &name in &self.cargo {
-            results.entry(name).or_insert_with(|| one(name));
+        Self { prepare, checks }
+    }
+    fn schedule(
+        &self,
+        one: impl Fn(&str) -> State + Sync,
+    ) -> Result<BTreeMap<&'static str, State>> {
+        use rayon::prelude::*;
+        if self.checks.is_empty() {
+            return Ok(BTreeMap::new());
         }
-        let ready: Vec<_> = self
-            .checks
-            .iter()
-            .map(String::as_str)
-            .filter(|id| !results.contains_key(id))
-            .collect();
-        let next = AtomicUsize::new(0);
-        std::thread::scope(|scope| -> Result<()> {
-            let mut workers = Vec::new();
-            // Every check waits on its own CPU ticket (`check`), so the budget, not a worker
-            // count, bounds how many run at once.
-            for _ in 0..ready.len() {
-                workers.push(scope.spawn(|| {
-                    let mut done = Vec::new();
-                    while let Some(&name) = ready.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        done.push((name, one(name)));
+        let pool = rayon::ThreadPoolBuilder::new()
+            // Compiles, test binaries and lint take CPU tickets, so they, not a thread count, bound
+            // how much runs at once.
+            .num_threads(self.checks.len())
+            .build()?;
+        // Each build gates only its consumers. Independent checks can start immediately.
+        let one = &one;
+        let group = |build: Option<&'static str>| {
+            let (dep, workspace) = match build {
+                Some(WORKSPACE) => (Some(BINARY), Some((WORKSPACE, one(WORKSPACE)))),
+                _ => (build, None),
+            };
+            // A cached pass or failed run cannot guarantee a current executable.
+            let built = match workspace {
+                Some((_, State::Ok)) => None,
+                _ => dep.map(|name| (name, one(name))),
+            };
+            let checks = self.checks
+                .par_iter()
+                .copied()
+                .filter(move |name| prerequisite(name) == dep)
+                .map(move |name| {
+                    if let Some((build, State::Fail)) = built {
+                        println!("blocked {name} by {build}");
+                        (name, State::Blocked)
+                    } else {
+                        (name, one(name))
                     }
-                    done
-                }));
-            }
-            for worker in workers {
-                results.extend(worker.join().map_err(|_| anyhow::anyhow!("worker failed"))?);
-            }
-            Ok(())
-        })?;
-        Ok(results)
+                });
+            workspace.into_par_iter().chain(built).chain(checks)
+        };
+        Ok(pool.install(|| {
+            self.prepare
+                .par_iter()
+                .copied()
+                .map(Some)
+                .chain(rayon::iter::once(None))
+                .flat_map(group)
+                .collect()
+        }))
     }
 }
-
 struct Scratch(PathBuf);
 impl Scratch {
     fn new(dir: &Path) -> Result<Self> {
@@ -406,13 +179,6 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Pass {
-    inputs: Inputs,
-    stats: Stats,
-    when: SystemTime,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -467,10 +233,9 @@ fn rustc_version() -> &'static str {
     &VER
 }
 
-/// Deterministic content digest for cacheable `cargo test` commands (workspace, wc-nav, setup, wc-dev).
-/// Returns `None` for build-only prepare steps or unrecognized Cargo invocations.
+/// Skip suites whose runtime inputs extend beyond the digest.
 fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
-    if !name.starts_with("cargo test ") || name.contains("--no-run") {
+    if !name.starts_with("cargo test ") || name.starts_with(WOWSIM_CORE) || name == REPOSITORY {
         return None;
     }
     let tokens: Vec<&str> = name.split_whitespace().collect();
@@ -484,7 +249,11 @@ fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
 
     let mut files: Vec<PathBuf> = Vec::new();
     for root in &roots {
-        let base = if root.is_empty() { PathBuf::from(".") } else { PathBuf::from(root) };
+        let base = if root.is_empty() {
+            PathBuf::from(".")
+        } else {
+            PathBuf::from(root)
+        };
         for sub in ["src", "tests", "examples"] {
             let dir = base.join(sub);
             if dir.is_dir()
@@ -506,8 +275,27 @@ fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
             files.push(p);
         }
     }
+    if name == TESTS {
+        files.extend(suites::shipped_tools().map(PathBuf::from));
+    }
+    if matches!(name, NAV | NAVIGATION) {
+        // Both targets execute the navigation fixtures against the working addon.
+        files.extend(source::files("crates/wc-nav/tests", "lua").ok()?);
+        files.extend(source::files("addon", "lua").ok()?);
+    }
     if manifest == Path::new("Cargo.toml") {
-        for f in ["Cargo.lock", ".mcp.json", ".codex/config.toml", ".agents/plugins/wc/mcp_config.json", "docs/shipping.md"] {
+        files.push(suites::SHARED_RANDOM.into());
+        files.extend(source::files("src/stream/channel", "lua").ok()?);
+        for dir in ["WowCompanion", "WowCompanion_Link", "WowCompanion_Agent"] {
+            files.extend(source::files(Path::new("addon").join(dir), "lua").ok()?);
+        }
+        for f in [
+            "Cargo.lock",
+            ".mcp.json",
+            ".codex/config.toml",
+            ".agents/plugins/wc/mcp_config.json",
+            "docs/shipping.md",
+        ] {
             let p = PathBuf::from(f);
             if p.is_file() {
                 files.push(p);
@@ -539,56 +327,24 @@ fn cargo_cache_path(name: &str) -> PathBuf {
     Path::new(CACHE).join(format!("cargo-{}.json", blake3::hash(&key)))
 }
 
-fn cache_path(id: &str, python: &Path) -> PathBuf {
-    let key = bincode::serialize(&(engine_digest(), id, suites::seeds(id), python)).unwrap();
-    Path::new(CACHE).join(format!("{}.json", blake3::hash(&key)))
-}
-fn cached(path: &Path) -> Option<Pass> {
-    serde_json::from_slice::<Pass>(&fs::read(path).ok()?)
-        .ok()
-        .filter(|pass| pass.stats.exit_code == Some(0))
-}
-
-fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result<Command> {
+type Environment = BTreeMap<String, String>;
+fn command(name: &str, env: &Environment) -> Result<Command> {
     if let Some(args) = name.strip_prefix("cargo ") {
-        return contain::cargo_with_env(&args.split_whitespace().map(String::from).collect::<Vec<_>>(), env);
+        return contain::cargo_with_env(
+            &args
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+            env,
+        );
     }
-    let mut cmd = if name == LINT {
-        let mut cmd = Command::new("crates/wc-dev/target/release/wc-dev.exe");
-        cmd.arg("lint");
-        cmd
-    } else {
-        let mut cmd = Command::new(python);
-        cmd.args(["-I", "-c"]);
-        let start = if record {
-            "import inputs; inputs.record(os.environ['WC_INPUTS'], start=True); "
-        } else {
-            ""
-        };
-        cmd.arg(format!(
-            "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
-        ));
-        let (script, extra) = match name {
-            TRAVEL => TRAVEL.split_once(' ').unwrap(),
-            PROVE_RESTORE => PROVE_RESTORE.split_once(' ').unwrap(),
-            _ => (name, ""),
-        };
-        cmd.arg(Path::new("tools").join(script));
-        if !extra.is_empty() {
-            cmd.arg(extra);
-        }
-        cmd.args(suites::seeds(name));
-        cmd
-    };
-    cmd.env_clear().envs(env);
+    ensure!(name == LINT, "unknown check {name}");
+    let mut cmd = Command::new("crates/wc-dev/target/release/wc-dev.exe");
+    cmd.arg("lint").env_clear().envs(env);
     Ok(cmd)
 }
 
-pub(crate) fn passed(stats: &Stats) -> bool {
-    stats.exit_code == Some(0)
-}
-
-fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result<State> {
+fn check(name: &str, opts: &Options, env: &Environment) -> Result<State> {
     let cargo_digest = if !opts.no_cache {
         cargo_suite_digest(name)
     } else {
@@ -614,39 +370,16 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
         }
     }
 
-    let recorded = name.ends_with(".py") || name == PROVE_RESTORE;
-    let cache = recorded && !opts.no_cache;
-    let path = cache_path(name, python);
-    if cache && !opts.strict {
-        if let Some(pass) = cached(&path).filter(|p| inputs::unchanged(&p.inputs, env)) {
-            println!(
-                "same {name} passed {:.0}s ago ({:.2}s wall, {:.2}s CPU, {:.0} MB peak)",
-                pass.when.elapsed().unwrap_or_default().as_secs_f64(),
-                pass.stats.wall_ms / 1000.,
-                pass.stats.cpu_ms / 1000.,
-                pass.stats.peak_mb
-            );
-            return Ok(State::Same);
-        }
-    }
     let scratch = Scratch::new(Path::new(CACHE))?;
     let log = scratch.0.join("output");
     let output = fs::File::create(&log)?;
-    let records = scratch.0.join("inputs");
-    if cache {
-        fs::create_dir(&records)?
-    }
-    let mut cmd = command(name, python, cache, env)?;
-    if cache {
-        cmd.env("WC_INPUTS", std::path::absolute(&records)?);
-    }
+    let mut cmd = command(name, env)?;
     cmd.stdout(output.try_clone()?).stderr(output);
-    // A check computes on one ticket, which its descendants share. A Cargo suite holds none:
-    // its compiles and test binaries take their own, so they are not squeezed through one.
-    let held = if name.starts_with("cargo ") { None } else { contain::on_ticket(&mut cmd)? };
+    // Lint computes on one ticket. A Cargo suite holds none: its compiles and test binaries
+    // take their own, so they are not squeezed through one.
+    let _held = if name.starts_with("cargo ") { None } else { contain::on_ticket(&mut cmd)? };
     let stats = contain::run(&mut cmd, TIMEOUT)?;
-    drop(held);
-    let ok = passed(&stats);
+    let ok = stats.exit_code == Some(0);
     let state = if ok { "ok" } else { "FAIL" };
     println!(
         "{state:4} {name} {:.3}s wall, {:.3}s CPU, {:.1} MB peak, {} processes",
@@ -675,142 +408,64 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
         let _ = fs::remove_file(cpath);
         return Ok(State::Fail);
     }
-    if cache {
-        if ok {
-            let start = Instant::now();
-            match inputs::fingerprints(&records, stats.processes, env) {
-                Ok(inputs) => {
-                    println!(
-                        "{name} {} inputs in {:.2} ms",
-                        inputs.len(),
-                        start.elapsed().as_secs_f64() * 1000.
-                    );
-                    let pass = Pass {
-                        inputs,
-                        stats,
-                        when: SystemTime::now(),
-                    };
-                    scratch.publish(&path, &serde_json::to_vec(&pass)?)?;
-                    return Ok(State::Ok);
-                }
-                Err(e) => println!("{name} uncached: {e:#}"),
-            }
-        }
-        if let Err(e) = fs::remove_file(path) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                return Err(e.into());
-            }
-        }
-    }
+
     Ok(if ok { State::Ok } else { State::Fail })
 }
 
 pub fn run(opts: Options) -> Result<bool> {
     let start = Instant::now();
-    let files = suites::discover(Path::new("."))?;
-    let player = if Path::new("player").is_dir() {
-        PathBuf::from("player")
-    } else {
-        source::checkout()?.join("player")
-    };
-    let private = suites::PRIVATE
-        .iter()
-        .filter(|(_, file)| player.join("addons/WowCompanion_Preferences").join(file).is_file())
-        .map(|(id, _)| id.to_string())
-        .collect();
-    let env = inputs::environment()?;
-    let (summary, plan, rejected) = if opts.changed {
+    let (summary, plan) = if opts.changed {
         match suites::changed_paths(Path::new("."), opts.base.as_deref()) {
-            Ok((base_rev, paths)) => {
-                if paths.is_empty() {
-                    println!("0 changed paths (base {base_rev}): nothing to run");
-                    return Ok(true);
-                }
-                let index = crate::load_index()?;
-                let impact = crate::impact::analyze(&index, paths.clone(), Some(&base_rev));
-                let python = which::which("python")?;
-                let dependents: Vec<String> = files
-                    .par_iter()
-                    .filter(|id| {
-                        cached(&cache_path(id, &python)).is_some_and(|p| !inputs::unchanged(&p.inputs, &env))
-                    })
-                    .cloned()
-                    .collect();
-                (
-                    format!("{} changed paths (base {:.8})", paths.len(), base_rev),
-                    plan_from_impact(&impact, &files, &private, &dependents)?,
-                    impact.rejected_recordings,
-                )
-            }
-            Err(e) => (
-                format!("invalid comparison base ({e}): all"),
-                plan(&["all".into()], &files, &private, &[])?,
-                BTreeMap::new(),
+            Ok((base, files)) => (
+                format!("{} changed paths (base {:.8})", files.len(), base),
+                Plan::new(affected_cargo_suites(&files)),
+            ),
+            Err(err) => (
+                format!("invalid comparison base ({err}): all"),
+                plan(&["all".into()])?,
             ),
         }
     } else {
         (
-            format!(
-                "requested: {}",
-                join(&opts.areas.iter().cloned().collect(), ", ")
-            ),
-            plan(&opts.areas, &files, &private, &[])?,
-            BTreeMap::new(),
+            format!("requested: {}", opts.areas.join(", ")),
+            plan(&opts.areas)?,
         )
     };
     println!(
-        "{summary}, {} discovered, {} eligible, {} excluded",
-        files.len(),
-        plan.prepare.len() + plan.checks.len() + plan.cargo.len(),
-        plan.excluded.len()
+        "{summary}, {} eligible",
+        plan.prepare.len() + plan.checks.len()
     );
-    if !rejected.is_empty() {
-        println!("rejected recordings ({}):", rejected.len());
-        for (suite, reason) in &rejected {
-            println!("  {suite}: {reason}");
-        }
+    for name in plan.prepare.iter().chain(&plan.checks) {
+        println!("  {name}")
     }
-    for name in &plan.excluded {
-        println!("{name}: out of public scope")
-    }
-    for name in plan
-        .prepare
-        .iter()
-        .copied()
-        .chain(plan.cargo.iter().copied())
-        .chain(plan.checks.iter().map(String::as_str))
-    {
-        println!(
-            "  {}",
-            std::iter::once(name)
-                .chain(suites::seeds(name).iter().copied())
-                .collect::<Vec<_>>()
-                .join(" ")
-        );
-    }
-    if opts.plan {
+    if opts.plan || plan.checks.is_empty() {
         return Ok(true);
     }
+    let mut env: Environment = env::vars()
+        .filter(|(k, _)| !k.starts_with('='))
+        .map(|(k, v)| (k.to_uppercase(), v))
+        .collect();
+    env.remove("WOW_COMPANION_SOURCE_EXE");
+    env.remove("WOW_COMPANION_WATCH_SOURCE");
     which::which("cargo").context("Cargo is required")?;
-    let python = which::which("python")?;
     ensure!(
-        source::git_at(&ui::interface()?, &["rev-parse", "HEAD"])?.trim() == "733304ddcbc8d5253be566457fd2e95f59985d76",
+        source::git_at(&ui::interface()?, &["rev-parse", "HEAD"])?.trim()
+            == "733304ddcbc8d5253be566457fd2e95f59985d76",
         "Expected the pinned UI source revision from .github/workflows/ci.yml"
     );
     let results = plan.schedule(|id| {
-        check(id, &opts, &python, &env).unwrap_or_else(|e| {
+        check(id, &opts, &env).unwrap_or_else(|e| {
             eprintln!("FAIL {id}: {e:#}");
             State::Fail
         })
     })?;
     let count = |state| results.values().filter(|s| **s == state).count();
     println!(
-        "{} ok, {} same, {} FAIL, {} blocked, {} out of public scope, {:.3}s wall",
+        "{} ok, {} same, {} FAIL, {} blocked, {:.3}s wall",
         count(State::Ok),
         count(State::Same),
         count(State::Fail),
         count(State::Blocked),
-        plan.excluded.len(),
         start.elapsed().as_secs_f64()
     );
     Ok(count(State::Fail) + count(State::Blocked) == 0)
