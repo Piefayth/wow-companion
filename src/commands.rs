@@ -76,6 +76,7 @@ const COMMANDS: &[Command] = &[
     command("triage", "[--live] [--sv-only] [--sv-dir DIR] [--json]", "inspect the daemon, saves and live diagnostics", |a| {
         Some(crate::settings_page::dev_permission(&Settings::load()).and_then(|()| crate::diagnostics::triage(a)).map(|text| println!("{text}")))
     }),
+    command("hairlines", "[--keep shot.png]", "measure the live game's one-pixel borders and dividers", |a| Some(crate::diagnostics::hairlines(a))),
     command("houselog", "[visits] [--unanswered]", "inspect saved auction house visits", |a| Some(crate::diagnostics::houselog(a))),
     command("taint-audit", "[--read] [--grep TEXT] [--out FILE]", "inspect game values written by addons", |a| Some(crate::diagnostics::taint(a))),
     command("recipes", "recipe | uses | makes | item NAME_OR_ID | catalogue", "recipes, teachers, vendors and item requirements", |a| Some(crate::recipes::command(a))),
@@ -257,7 +258,7 @@ pub(crate) fn usage() -> String {
 }
 
 fn usage_for(can_load: bool) -> String {
-    let is_dev = |c: &Command| matches!(c.name,"triage" | "dev-load" | "sim-stream" | "harvest-archive" | "harvest-pull") || (c.name == "mcp" && c.args == "--dev");
+    let is_dev = |c: &Command| matches!(c.name,"hairlines" | "triage" | "dev-load" | "sim-stream" | "harvest-archive" | "harvest-pull") || (c.name == "mcp" && c.args == "--dev");
     let forms: Vec<_> = COMMANDS.iter().filter(|c| !is_dev(c) || can_load)
         .map(|c| (format!("{} {}", c.name, c.args).trim_end().to_string(), c.help)).collect();
     let width = forms.iter().map(|(form, _)| form.len()).max().unwrap_or(0);

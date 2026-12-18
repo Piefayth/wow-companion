@@ -1,5 +1,7 @@
 //! Diagnostics read saves and use the companion's serialized strip requests.
+mod hairlines;
 mod triage;
+pub(crate) use hairlines::hairlines;
 pub(crate) use triage::{triage, houselog};
 use crate::{strip, wire::Ask};
 use std::{
