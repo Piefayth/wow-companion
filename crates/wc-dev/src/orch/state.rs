@@ -793,6 +793,36 @@ impl Store {
         }
     }
 
+    /// Exclusive lock held while fast-forwarding main and rebuilding `wc-dev.exe` so workers
+    /// wait for the fresh binary instead of hitting `fresh::check()` during the swap window.
+    pub fn acquire_rebuild_lock(&self) -> Result<RebuildLock> {
+        let path = self.root.join(".rebuild.lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        file.lock()
+            .with_context(|| format!("locking {}", path.display()))?;
+        Ok(RebuildLock { _file: file })
+    }
+
+    /// Wait until any in-progress `wc-dev.exe` rebuild finishes (or `task_id` is cancelled).
+    pub fn wait_for_rebuild(&self, task_id: &str) {
+        let path = self.root.join(".rebuild.lock");
+        let Ok(file) = OpenOptions::new().create(true).read(true).write(true).open(&path) else {
+            return;
+        };
+        while !self.is_cancelled(task_id) {
+            if file.try_lock_shared().is_ok() {
+                let _ = file.unlock();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+
     /// Priority-aware verify permit budget shared by `worker.rs` and `merge_queue.rs`:
     /// - Yields (`Err(reason)`) if any strictly higher-priority live slot or waiting merge batch
     ///   is waiting for a verify permit (so P1/P2 can never jump ahead of a waiting P0).
@@ -948,6 +978,10 @@ pub fn runnable_tasks<'a>(queue: &'a QueueFile, runtime: &RuntimeState) -> Vec<&
 }
 
 pub struct VerifyPermit {
+    _file: fs::File,
+}
+
+pub struct RebuildLock {
     _file: fs::File,
 }
 
@@ -1701,6 +1735,41 @@ mod tests {
         store.update_task("p0-a", |t| t.status = "done".into()).unwrap();
         store.mutate_runtime(|rt| rt.slots.clear()).unwrap();
         assert_eq!(store.verify_slot_budget(2).unwrap(), Ok((2, 2)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rebuild_lock_blocks_workers_until_released_or_cancelled() {
+        use super::Store;
+        use std::{
+            fs,
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+        };
+        let dir = std::env::temp_dir().join(format!("wc-orch-rebuild-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::open(Some(dir.clone()), Some(dir.join("pool"))).unwrap());
+
+        let guard = store.acquire_rebuild_lock().unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let s2 = Arc::clone(&store);
+        let d2 = Arc::clone(&done);
+        let handle = std::thread::spawn(move || {
+            s2.wait_for_rebuild("t-rebuild");
+            d2.store(true, Ordering::SeqCst);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!done.load(Ordering::SeqCst), "worker must wait while rebuild lock is held");
+        drop(guard);
+        handle.join().unwrap();
+        assert!(done.load(Ordering::SeqCst));
+
+        // Cancel wakes waiter immediately even if lock stays held.
+        let _guard2 = store.acquire_rebuild_lock().unwrap();
+        store.request_cancel("t-cancel").unwrap();
+        store.wait_for_rebuild("t-cancel");
         let _ = fs::remove_dir_all(&dir);
     }
 }

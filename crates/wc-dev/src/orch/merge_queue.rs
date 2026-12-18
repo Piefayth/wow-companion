@@ -364,6 +364,14 @@ fn land_batch(
             let _ = store.append_feed(&t.id, "merge_step", format!("Fast-forwarding {base_branch} to {short}"));
         }
 
+        // Hold .rebuild.lock across fast-forward + checkout wc-dev rebuild so no worker calls
+        // wc-dev lint/verify while main's sources are temporarily newer than wc-dev.exe.
+        let _rebuild_guard = if wc_dev_changed {
+            Some(store.acquire_rebuild_lock()?)
+        } else {
+            None
+        };
+
         // Fast-forward main checkout's base_branch to the verified merge commit.
         // If base_branch moved strictly on `crates/wc-dev/src/orch/` files (excluded from verify
         // digests, e.g. board.html edits) while we verified, complete a 3-way merge cleanly instead
@@ -388,6 +396,7 @@ fn land_batch(
             set_merge_progress(store, batch, "rebuild", None, None, "Rebuilding checkout wc-dev.exe");
             rebuild_wc_dev(repo_root)?;
         }
+        drop(_rebuild_guard);
         if push {
             set_merge_progress(store, batch, "push", None, None, &format!("Pushing {base_branch} ({short})"));
             for t in batch {
