@@ -22,13 +22,9 @@ assert(published == 1 and not S.pending("case"))
 local level, off = 42, false
 R.PlayerLevel = function() return level end
 R.PlayerXPDisabled = function() return off end
-C.Claims.TurnIn = function()
-    return {obs={
-        {level=42,xp=735,money=250,xpDisabled=false,rep={}},
-        {level=42,xp=1,money=999,legacy=true,rep={}},
-        {level=60,xp=0,money=9900,maxLevel=true,rep={}}
-    }, rewards={{faction=1,amount=125}}}
-end
+CompendiumEGLink.turnIn = {
+    [777] = "1,0,,,42,735,250,,,,,1;2,1,,,42,1,999,,,,,1;3,0,,,60,0,9900,1,,,,1\t\t1"
+}
 local function rewards()
     local rows = {}
     for _, section in ipairs(Z.questSections(777)) do

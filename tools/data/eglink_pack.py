@@ -553,6 +553,8 @@ class Pack:
                 q["xpDifficulty"], q["xpMultiplier"] = rw.get("xpDifficulty"), rw.get("xpMultiplier")
                 q["items"] = ";".join("%d,%d" % (it["itemId"], it.get("count", 1)) for it in rw.get("items") or [])
                 q["choices"] = ";".join("%d,%d" % (it["itemId"], it.get("count", 1)) for it in rw.get("choices") or [])
+                q["reputation"] = [(int(r["factionId"]), r.get("tier"), r.get("override"))
+                                   for r in rw.get("reputation") or [] if r.get("factionId")]
                 q["build"] = bi
                 if v.get("startItemId") or v.get("itemDrops"):
                     qo = self.qo(i)
@@ -561,25 +563,14 @@ class Pack:
                     if v.get("itemDrops"):
                         qo["itemDrops"] = [(int(it["itemId"]), int(it.get("count", 1))) for it in v["itemDrops"]]
                     qo["build"] = bi
-                if rw.get("reputation"):
-                    ti = self.turn_in.setdefault(int(i), {"obs": {}, "rewards": [], "build": 0})
-                    ti["rewards"] = [(int(r["factionId"]), r.get("tier"), r.get("override"))
-                                     for r in rw["reputation"] if r.get("factionId")]
-                    ti["build"] = bi
         d = eglink.dataset(b, "turn_ins")
         if d:
             for legacy, bucket in ((0, "quests"), (1, "withLegacy")):
                 for qid, obs_list in (d.get(bucket) or {}).items():
-                    if not str(qid).isdigit():
+                    if not str(qid).isdigit() or not obs_list:
                         continue
-                    ti = self.turn_in.setdefault(int(qid), {"obs": {}, "rewards": [], "build": 0})
-                    for obs in obs_list or []:
-                        rep_rows = []
-                        for r in obs.get("rep") or []:
-                            if not r.get("factionId"):
-                                continue
-                            rep_rows.append((int(r["factionId"]), r.get("change"), r.get("to"), r.get("bonus")))
-                        rep_rows.sort()
+                    ti = self.turn_in.setdefault(int(qid), {"obs": {}})
+                    for obs in obs_list:
                         key = (
                             legacy,
                             (obs.get("faction") or "")[:1],
@@ -591,7 +582,8 @@ class Pack:
                             1 if obs.get("xpDisabled") else 0,
                             obs.get("diplomat") or 0,
                             {"event": "e", "comparison": "c"}.get(obs.get("repFrom") or "", ""),
-                            tuple(rep_rows),
+                            tuple(sorted((int(r["factionId"]), r.get("change"), r.get("to"), r.get("bonus"))
+                                         for r in obs.get("rep") or [] if r.get("factionId"))),
                         )
                         ti["obs"][key] = max(ti["obs"].get(key, 0), obs.get("sources") or 1)
                     ti["build"] = bi
@@ -704,19 +696,26 @@ class Pack:
                                                 ";".join(map(str, sorted(r["takes"]))), str(r.get("build", "")),
                                                 str(r.get("sources", "")), pts_str(r["near"])])))
         bits, xps, sides = race_ids(), quest_xp(), race_sides()
+        qfr = quest_faction_reward()
+        fac_q, fac_c = {}, {}
         # A recorded quest window is independent of the enUS cache (including object hand-ins).
         for i in sorted(self.quest.keys() | givers.keys() | enders.keys()):
             q = self.quest.get(i, {})
             if q.get("text", "").strip():
                 out["questText"].append((i, q["text"]))
             races = races_of(q.get("raceMask"), bits)
+            reputation = []
+            for fid, tier, override in q.get("reputation", ()):
+                fac_q.setdefault(fid, set()).add(i)
+                amount = rep_amount_of(tier, override, qfr)
+                reputation.append(",".join("" if v is None else str(v) for v in (fid, tier, override, amount)))
             out["quest"].append((i, "\t".join([clean(q.get("title")), str(q.get("level", "")), str(q.get("minLevel", "")),
                                                str(q.get("zoneAreaId", "")), str(q.get("nextQuestId", "")),
                                                races, q.get("obj", ""), str(q.get("money", "")),
                                                xp_of(q, xps), q.get("items", ""), q.get("choices", ""),
                                                side_of(races, sides), str(q.get("build", "")),
                                                ";".join(sorted(givers.get(i, []))), ";".join(sorted(enders.get(i, []))),
-                                               ";".join(sorted(prev.get(i, []), key=int))])))
+                                               ";".join(sorted(prev.get(i, []), key=int)), ";".join(reputation)])))
         for i, v in sorted(self.vendor.items()):
             out["vendor"].append((i, "%s\t%s\t%s" % (v["rows"], v["build"], v["sources"])))
         for i, t in sorted(self.trainer.items()):
@@ -866,11 +865,7 @@ class Pack:
                 str(bi) if bi else "",
                 str(src) if src else "",
             ])))
-        qfr = quest_faction_reward()
-        fac_q, fac_c = {}, {}
         for qid, ti in sorted(self.turn_in.items()):
-            if not (ti["obs"] or ti["rewards"]):
-                continue
             obs_rows, rep_rows = [], []
             for idx, (key, src) in enumerate(sorted(ti["obs"].items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2], kv[0][3] or 0, kv[0][4] or 0, kv[0][5] or 0, kv[0][8], kv[0][9])), 1):
                 legacy, side, race, lvl, xp, money, maxl, xpdis, dip, rfrom, reps = key
@@ -893,22 +888,7 @@ class Pack:
                         "" if to is None else str(to),
                         "" if bonus is None else str(bonus),
                     ]))
-            rw_rows = []
-            for fid, tier, ovr in ti["rewards"]:
-                fac_q.setdefault(fid, set()).add(qid)
-                amt = rep_amount_of(tier, ovr, qfr)
-                rw_rows.append(",".join([
-                    str(fid),
-                    "" if tier is None else str(tier),
-                    "" if ovr is None else str(ovr),
-                    str(amt),
-                ]))
-            out["turnIn"].append((qid, "\t".join([
-                ";".join(obs_rows),
-                ";".join(rep_rows),
-                ";".join(rw_rows),
-                str(ti.get("build", "")),
-            ])))
+            out["turnIn"].append((qid, "\t".join([";".join(obs_rows), ";".join(rep_rows), str(ti["build"])])))
         for nid, cp in sorted(self.creature_pay.items()):
             if not (cp["rep"] or cp["xp"]):
                 continue

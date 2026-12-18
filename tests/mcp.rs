@@ -966,6 +966,37 @@ fn bundled_records_need_no_launch() {
     let boss = &item["baseline_unverified"]["npcDrops"][0];
     assert_eq!(boss["id"],9019);
     assert_eq!(boss["name"],"Emperor Dagran Thaurissan");
+    let axe = read("compendium_lookup", json!({"kind":"item","id":11816}));
+    let source = &axe["forever_crowd"]["npcDrops"][0];
+    assert_eq!(source["id"], 9033);
+    assert_eq!(source["counts"], json!([{"key":"npc:9033|group","drops":3,"windows":5}]));
+
+    let quest = read("compendium_lookup", json!({"kind":"quest","id":8467}));
+    let payouts = &quest["forever_crowd"]["payouts"];
+    assert_eq!(payouts["build"], "1.60.1.71139");
+    for (i, standing) in [-2785, -2765].into_iter().enumerate() {
+        let obs = &payouts["obs"][i];
+        assert_eq!(obs["xp"], 566);
+        assert_eq!(obs["money"], 0);
+        assert_eq!(obs["rep"], json!([{"faction":576,"change":50,"to":standing}]));
+    }
+    let cached = read("compendium_lookup", json!({"kind":"quest","id":1}));
+    assert!(cached["forever_crowd"]["payouts"].is_null());
+
+    let pix = read("compendium_lookup", json!({"kind":"npc","id":227853}));
+    let wares = pix["forever_crowd"]["wares"].as_array().unwrap();
+    assert_eq!(wares.len(), 24);
+    for ware in wares {
+        let price = match ware["item"].as_u64().unwrap() {
+            272151 => 5,
+            272403 => 100,
+            272406..=272415 => 75,
+            272427..=272436 => 50,
+            272437..=272440 => 125,
+            _ => panic!("unexpected ware {ware}"),
+        };
+        assert_eq!(ware["costs"], json!([{"currency":3469,"n":price}]));
+    }
     let object = read("compendium_lookup",json!({"kind":"object","id":31}));
     assert!(object["forever_crowd"]["spawns"].is_array());
     assert!(object["baseline_unverified"]["spawns"].is_null());
