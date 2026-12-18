@@ -80,8 +80,9 @@ struct LootKey {
 }
 
 impl LootKey {
-    fn solo_mob(&self) -> bool {
-        !self.group && matches!(self.method, "drop" | "skin")
+    fn solo_sample<'a>(&self, mobs: &'a mut Map<u32, Samples>) -> Option<&'a mut Sample> {
+        (!self.group && matches!(self.method, "drop" | "skin"))
+            .then(|| mobs.entry(self.id).or_default().entry(self.method.into()).or_default())
     }
 }
 
@@ -151,12 +152,12 @@ impl Loot {
         self.windows + if self.key.method == "drop" && !self.key.group { self.empty } else { 0 }
     }
 
-    fn solo(&self) -> Option<Sample> {
-        self.key.solo_mob().then(|| Sample {
-            n: self.trials(),
-            items: self.items.iter().map(|(&item, &(_, units))| (item, units)).collect(),
-            coin: 0,
-        })
+    fn add_solo(&self, mobs: &mut Map<u32, Samples>) {
+        let Some(sample) = self.key.solo_sample(mobs) else { return };
+        sample.n += self.trials();
+        for (&item, &(_, units)) in &self.items {
+            *sample.items.entry(item).or_default() += units;
+        }
     }
 
     fn source(&self, item: u32) -> Option<(f64, String)> {
@@ -175,7 +176,7 @@ impl Loot {
                 _ => "opening",
             }
         };
-        Some((rate, format!("{drops}/{} windows, {rate:.2} units per {basis}", self.windows)))
+        Some((rate, format!("{drops}/{} windows, {rate:.2} counted units per {basis}", self.windows)))
     }
 }
 
@@ -205,9 +206,9 @@ fn coins(base: &Path, generation: &Generation, spells: &MapSpells, totals: &mut 
         for (key, r) in data.sources {
             if r.copper > 0
                 && let Some(key) = loot_key(&key, spells)
-                && key.solo_mob()
+                && let Some(sample) = key.solo_sample(totals)
             {
-                totals.entry(key.id).or_default().entry(key.method.into()).or_default().coin += r.copper;
+                sample.coin += r.copper;
             }
         }
         Ok(())
@@ -779,9 +780,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
     let mine: Map<_, _> = numbered(db.get("mobs")).collect();
     let mut others = Map::new();
     for s in &pack.loot {
-        if let Some(sample) = s.solo() {
-            pool(others.entry(s.key.id).or_default(), s.key.method, &sample)
-        }
+        s.add_solo(&mut others);
     }
     coins(&base, &generation, &c.spell_names, &mut others)?;
     let demand = market::house_id(&base, &house)?
@@ -917,9 +916,11 @@ mod tests {
         let skin = loot_key("npc:10|spell:8613|bountifulHarvest:2", &spells).unwrap();
         assert_eq!(skin, LootKey { method: "skin", id: 10, group: false });
         let drop = loot_key("npc:10", &spells).unwrap();
-        let mut other = loot("0,2,0,8\t100,4,6;101,1,1;102,2,9,0,1", drop).solo().unwrap();
-        other.coin = 500;
-        assert_eq!(other.items, Map::from([(100, 6), (101, 1)]));
+        let mut mobs = Map::new();
+        drop.solo_sample(&mut mobs).unwrap().coin = 500;
+        loot("0,2,0,8\t100,4,6;101,1,1;102,2,9,0,1", drop).add_solo(&mut mobs);
+        loot("0,1,0,4\t200,4,5", skin).add_solo(&mut mobs);
+        assert_eq!(mobs[&10]["drop"].items, Map::from([(100, 6), (101, 1)]));
         let (mine, _) = Lua::parse(
             r#"{["n"]=7,["e"]=1,["c"]=400,["i"]={[100]={["q"]=4}},
             ["g"]={["skin"]={["n"]=6,["i"]={[200]={["q"]=6}}},["mine"]={["n"]=2,["i"]={[100]={["q"]=3}}},
@@ -927,8 +928,9 @@ mod tests {
         )
         .unwrap();
         let mut total = personal(&mine);
-        pool(&mut total, "drop", &other);
-        pool(&mut total, "skin", &loot("0,1,0,4\t200,4,5", skin).solo().unwrap());
+        for (method, s) in &mobs[&10] {
+            pool(&mut total, method, s);
+        }
         assert_eq!(
             (total["drop"].n, total["drop"].coin, total["drop"].items[&100]),
             (18, 900, 10)
@@ -987,8 +989,10 @@ mod tests {
         let key = loot_key("npc:9033|group", &MapSpells::new()).unwrap();
         let group = loot("0,1,0,4\t11815,2,3", key);
         assert_eq!(group.key.id, 9033);
-        assert_eq!(group.source(11815), Some((0.75, "2/4 windows, 0.75 units per group window".into())));
-        assert!(group.solo().is_none());
+        assert_eq!(group.source(11815), Some((0.75, "2/4 windows, 0.75 counted units per group window".into())));
+        let mut mobs = Map::new();
+        group.add_solo(&mut mobs);
+        assert!(mobs.is_empty());
     }
 
     #[test]
@@ -997,6 +1001,6 @@ mod tests {
         assert!(!pack.vendors.is_empty());
         let boss = pack.loot.iter().find(|s| s.key.id == 9033 && s.key.method == "drop" && s.key.group).unwrap();
         assert!(pack.npcs.contains_key(&boss.key.id));
-        assert_eq!(boss.source(11816), Some((0.6, "3/5 windows, 0.60 units per group window".into())));
+        assert_eq!(boss.source(11816), Some((0.6, "3/5 windows, 0.60 counted units per group window".into())));
     }
 }
