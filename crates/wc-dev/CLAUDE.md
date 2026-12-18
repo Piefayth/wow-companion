@@ -50,7 +50,7 @@ For Arrow HUD replay, set `WC_FIELDLAP_POSES` to an archived poses CSV and run
 Neither `wc-dev verify` (including `--changed`), CI, the release gate nor any test runs either report.
 Use `wc-dev coverage run` for the Python suites importing Lua or native WoWSim, including
 transitive imports, and the offline `load_all.py --repo --open` reload.
-For a focused recording use e.g. `wc-dev coverage run tools/test_window_cross.py tools/test_mail_places.py`.
+For a focused recording use e.g. `wc-dev coverage run tools/test_window_cross.py`.
 Each run replaces the recording. Then use `wc-dev coverage report` to merge workers and write
 both views in the checkout's ignored `target/coverage/`. Failed tests contribute partial evidence
 and give a nonzero exit. Logs and compiled chunks can contain private data. Keep them local.

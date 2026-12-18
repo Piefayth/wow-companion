@@ -79,10 +79,14 @@ function GetSpellInfo(id)
 end
 
 -- Bags / Inventory / Mail / Auction House fixtures
-local FIXTURE_BAGS = {
-	[0] = {},
-}
+local FIXTURE_BAGS, capacity = {[0]={}}, {[0]=16}
+function SetBag(b, size, slots)
+    capacity[b], FIXTURE_BAGS[b] = size, slots
+end
 local cursorItem = nil
+function CursorSlot()
+    if cursorItem then return cursorItem.bag, cursorItem.slot end
+end
 local lockedSlots = {}
 local function slotKey(bag, slot) return tostring(bag) .. ":" .. tostring(slot) end
 local function itemLinkOf(id)
@@ -187,12 +191,12 @@ C_Item = {
 		local it = cached[nid]
 		if not it then return nil end
 		local link = it.link or itemLinkOf(nid)
-		return it.name, link, it.quality, it.ilvl, it.req, it.cls, it.sub, it.stack, "", it.icon, it.vendor
+		return it.name, link, it.quality, it.ilvl, it.req, it.cls, it.sub, it.stack, it.equipLoc or "", it.icon, it.vendor
 	end,
 	GetItemInfoInstant = function(id)
 		local it = items[tonumber(id) or 0]
 		if not it then return id, "Trade Goods", "Other", "", 134400, 7, 0 end
-		return tonumber(id), it.cls, it.sub, "", it.icon, it.classID, it.subclassID
+		return tonumber(id), it.cls, it.sub, it.equipLoc or "", it.icon, it.classID, it.subclassID
 	end,
 	GetItemCount = function(id, bank)
 		local total = 0
@@ -281,9 +285,17 @@ do
 end
 
 C_Container = {
-    CalculateTotalNumberOfFreeBagSlots = function() return C_Container.GetContainerNumFreeSlots(0) end,
-	GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,
-	GetContainerNumFreeSlots = function(b) return b == 0 and 16-#FIXTURE_BAGS[0] or 0 end,
+    CalculateTotalNumberOfFreeBagSlots = function()
+        local free = 0
+        for b in pairs(capacity) do free = free + C_Container.GetContainerNumFreeSlots(b) end
+        return free
+    end,
+    GetContainerNumSlots = function(b) return capacity[b] or 0 end,
+    GetContainerNumFreeSlots = function(b)
+        local free = capacity[b] or 0
+        for _ in pairs(FIXTURE_BAGS[b] or {}) do free = free - 1 end
+        return free
+    end,
 	GetContainerItemID = function(b, s) local bag = FIXTURE_BAGS[b] return bag and bag[s] and bag[s].id or nil end,
 	GetContainerItemLink = function(b, s)
 		local bag = FIXTURE_BAGS[b]

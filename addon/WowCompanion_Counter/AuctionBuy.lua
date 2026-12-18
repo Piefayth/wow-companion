@@ -1,5 +1,5 @@
 -- The Counter's buying side, its rules (the AH browse and buy design,
--- player/research/ah-browse-buy-design-2026-12-04.md): pure, held by tools/test_auction_counter.py.
+-- player/research/ah-browse-buy-design-2026-12-04.md).
 -- AuctionBuying.lua and AuctionCounter.lua draw them; the presses are Market's (Trade.lua).
 --
 -- A ladder uses the same cheapest-first units as a live market read.

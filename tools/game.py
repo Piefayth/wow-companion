@@ -17,7 +17,7 @@ whose house a tool reads unless told another.
     game.copper("3s10c")  # 310: money words read back, the way an agent writes them
 
 Money is said one way by every tool and by the game's own text for the agents (Market's
-Coins.lua's `WC.Trade.Coins`, held to this by tools/test_money_words.py): bare copper read 100 times
+Coins.lua's `WC.Trade.Coins`): bare copper read 100 times
 too high, 2026-12-05. A table's column of plain copper says so in its name (`_copper`).
 
 And this PC's Python packages for the tools (tools/requirements.txt, checked by

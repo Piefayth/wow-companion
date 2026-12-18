@@ -161,6 +161,8 @@ enum Input {
     Checkpoint,
 }
 
+#[path = "../shared/temp.rs"]
+mod temp;
 mod cache;
 
 mod geometry;

@@ -55,9 +55,12 @@ mod ntfs {
     use windows::Win32::{
         Foundation::HANDLE,
         Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle, GetVolumeInformationByHandleW,
+            BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle, GetVolumeInformationByHandleW,
         },
     };
+
+    const OPEN_FLAGS: u32 = FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0;
 
     pub fn plain(path: &Path) -> io::Result<()> {
         require(
@@ -66,12 +69,16 @@ mod ntfs {
         )
     }
 
-    pub fn info(path: &Path, root: bool) -> io::Result<(u32, u64, u32)> {
-        // BACKUP_SEMANTICS opens directories too. OPEN_REPARSE_POINT never follows the last component.
-        let file = File::options()
+    pub fn pin(path: &Path) -> io::Result<File> {
+        File::options()
             .read(true)
-            .custom_flags(0x02200000)
-            .open(path)?;
+            .custom_flags(OPEN_FLAGS)
+            .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
+            .open(path)
+    }
+
+    pub fn info(path: &Path, root: bool) -> io::Result<(u32, u64, u32)> {
+        let file = File::options().read(true).custom_flags(OPEN_FLAGS).open(path)?;
         let h = HANDLE(file.as_raw_handle());
         let mut x = BY_HANDLE_FILE_INFORMATION::default();
         // SAFETY: file owns h through both calls, buffers are sized by the bindings.
@@ -107,7 +114,7 @@ mod ntfs {
             .create(true)
             .truncate(false)
             .share_mode(0)
-            .custom_flags(0x00200000)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(path)
     }
     pub fn stamp(path: &Path) -> io::Result<u64> {
@@ -122,6 +129,9 @@ mod ntfs {
         Err(io::ErrorKind::Unsupported.into())
     }
     pub fn plain(_: &Path) -> io::Result<()> {
+        unsupported()
+    }
+    pub fn pin(_: &Path) -> io::Result<File> {
         unsupported()
     }
     pub fn info(_: &Path, _: bool) -> io::Result<(u32, u64, u32)> {
@@ -306,6 +316,8 @@ impl Root {
         if !self.stream.try_exists()? {
             fs::create_dir(&self.stream)?;
         }
+        // The first bank is staged elsewhere, leaving its destination parent empty.
+        let _stream = ntfs::pin(&self.stream)?;
         ntfs::plain(&self.stream)?;
         let install = self.install()?;
         let mut highest = State::read(&self.journal).map_or(0, |s| s.generation);
@@ -639,7 +651,12 @@ mod tests {
                 .is_err()
         );
         assert!(!root.journal.exists());
-        root.provision(|| Ok(()))?;
+        root.provision(|| {
+            if root.stream.try_exists()? {
+                assert!(fs::remove_dir(&root.stream).is_err());
+            }
+            Ok(())
+        })?;
         let dir = root.stream.join("00000001/Bank");
         let mut groups = HashSet::new();
         let mut id = 0;
