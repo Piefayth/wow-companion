@@ -1,0 +1,5 @@
+play(true) drain(q)
+assert(WC.Stream.State().reason=="blank" and #binds==1 and clears==1)
+assert(not start(k,q))
+tick()
+assert(#binds==1 and #views==0 and start(last+1,q+1))

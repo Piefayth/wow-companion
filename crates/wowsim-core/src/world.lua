@@ -340,8 +340,31 @@ function GetProfessionInfo() end
 C_Trainer={GetTrainerType=function() return Enum.TrainerType.General end}
 GetNumTrainerServices,GetTrainerServiceInfo,GetTrainerServiceCost,GetTrainerServiceSkillReq=zero,empty,zero,empty
 function GetTrainerServiceTypeFilter() return true end
-CanMerchantRepair=no
-GetMerchantNumItems,GetMerchantItemID,GetMerchantItemCostInfo,GetMerchantItemCostItem=zero,empty,zero,empty
+local stock,repair={},nil
+function OpenMerchant(entries,cost)
+    stock,repair=entries,cost
+    FIRE("MERCHANT_SHOW")
+end
+function CloseMerchant()
+    stock,repair={},nil
+    FIRE("MERCHANT_CLOSED")
+end
+function GetMerchantNumItems() return #stock end
+function GetMerchantItemID(i) return stock[i] and stock[i].id end
+function CanMerchantRepair() return repair~=nil end
+GetMerchantItemCostInfo,GetMerchantItemCostItem=zero,empty
+function BuyMerchantItem(i,n)
+    assert(IsHardwareEvent(),"ADDON_ACTION_FORBIDDEN: BuyMerchantItem")
+    local item=stock[i]
+    assert(item.cost*n<=GetMoney())
+    SetMoney(GetMoney()-item.cost*n)
+    AddBagItem(item.id,item.count*n)
+end
+function RepairAllItems()
+    assert(IsHardwareEvent(),"ADDON_ACTION_FORBIDDEN: RepairAllItems")
+    SetMoney(GetMoney()-repair)
+    repair=0
+end
 GetNumBuybackItems,GetBuybackItemLink=zero,empty
 C_MerchantFrame={GetItemInfo=empty}
 function CanLootUnit() return false,false end
@@ -551,11 +574,34 @@ function C_Map.GetPlayerMapPosition(id,u)
     local map,x,y=PlayerPosition()
     if id==map and UnitExists(u) then return CreateVector2D(x,y) end
 end
+local quests,completed={},{}
+function AcceptQuestRecord(id,name,goal)
+    quests[id]={name=name,goal=goal,count=0}
+    FIRE("QUEST_ACCEPTED",id)
+    FIRE("QUEST_LOG_UPDATE")
+end
+function ProgressQuest(id,n)
+    quests[id].count=n
+    FIRE("QUEST_LOG_UPDATE")
+end
+function TurnInQuest(id)
+    assert(quests[id].count>=quests[id].goal)
+    quests[id],completed[id]=nil,true
+    FIRE("QUEST_TURNED_IN",id)
+    FIRE("QUEST_LOG_UPDATE")
+end
 C_QuestLog={
     GetQuestsOnMap=none,GetNumQuestWatches=zero,GetNumQuestLogEntries=zero,
-    IsQuestFlaggedCompleted=no,GetAllCompletedQuestIDs=none,
+    IsQuestFlaggedCompleted=function(id) return completed[id]==true end,
+    GetAllCompletedQuestIDs=function()
+        local ids={}
+        for id in pairs(completed) do ids[#ids+1]=id end
+        return ids
+    end,
     GetInfo=empty,GetLogIndexForQuestID=empty,GetQuestObjectives=none,
-    GetTitleForQuestID=empty,IsComplete=no,IsFailed=no,IsOnQuest=no,
+    GetTitleForQuestID=function(id) return quests[id] and quests[id].name end,
+    IsComplete=function(id) local q=quests[id] return q~=nil and q.count>=q.goal end,
+    IsFailed=no,IsOnQuest=function(id) return quests[id]~=nil end,
     ReadyForTurnIn=no,RequestLoadQuestByID=empty,UnitIsRelatedToActiveQuest=no,
 }
 function GetQuestLink(id)
@@ -642,8 +688,20 @@ function IsControlKeyDown() return ctrl end
 function IsAltKeyDown() return alt end
 function IsModifierKeyDown() return shift or ctrl or alt end
 function GetMouseFoci() return {GetMouseFocus()} end
-IsInGroup,IsInRaid,IsInInstance,IsLoggedIn,IsInGuild,IsPlayerMoving=no,no,no,no,no,no
-UnitIsDeadOrGhost,UnitIsDead,UnitIsGhost,IsMounted,IsFlying,IsSwimming=no,no,no,no,no,no
+IsInGroup,IsInRaid,IsLoggedIn,IsInGuild,IsPlayerMoving=no,no,no,no,no
+function IsInInstance() return false,"none" end
+local dead=false
+function SetDead(value)
+    dead=value
+    FIRE(value and "PLAYER_DEAD" or "PLAYER_ALIVE")
+end
+function UnitIsDead(unit) return unit=="player" and dead end
+UnitIsDeadOrGhost=UnitIsDead
+UnitIsGhost,IsMounted,IsFlying,IsSwimming=no,no,no,no
+function ReloadUI()
+    assert(IsHardwareEvent(),"ADDON_ACTION_FORBIDDEN: ReloadUI")
+    FIRE("PLAYER_LOGOUT")
+end
 function UnitHealth(u) return UnitExists(u) and 4200 or 0 end
 function UnitHealthMax(u) return UnitExists(u) and 4200 or 0 end
 function UnitPower(u) return UnitExists(u) and 3600 or 0 end

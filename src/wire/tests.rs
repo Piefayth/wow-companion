@@ -24,6 +24,12 @@ fn record(fields: Fields, tag: Option<&str>, order: Option<(&str, &str, &str)>) 
         if exclusive.is_empty() { out.push_str(",nil") }
         write!(out, ",function(t) return t.{low} {op} t.{high} end").unwrap()
     }
+    if tag == Some("line") {
+        out.push_str(r#",nil,function(t)
+        if t.who == "reset" then return t.text == nil and t.job == nil end
+        return t.text ~= nil
+    end"#)
+    }
     if tag == Some("activity") {
         write!(out, r#",nil,function(t)
         if (t.tool == 0) ~= (t.event == 0) or t.active > t.total or #t.steps ~= math.min({}, t.total)
@@ -45,6 +51,7 @@ fn validator(shape: Shape) -> String {
     match shape {
         Shape::Conversation => "conversation".into(),
         Shape::Line(n) => format!("str({n},true)"),
+        Shape::Source(n) => format!("str({n},nil)"),
         Shape::Text(n) => format!("str({n},false)"),
         Shape::UInt(min, max) => format!("number({min},{max})"),
         Shape::Bool => "boolean".into(),
@@ -153,7 +160,7 @@ impl Fuzz {
     }
 }
 
-fn lua() -> Lua {
+pub(crate) fn lua() -> Lua {
     let lua = Lua::new();
     lua.load("assert(_VERSION == 'Lua 5.1'); WC = {}").exec().unwrap();
     lua.load(catalog()).set_name("Catalog.lua").exec().unwrap();
@@ -169,7 +176,7 @@ fn lua() -> Lua {
         function roundTrip(literal, bytes, carriers)
             local a = assert(loadstring("return " .. literal))()
             local b = WC.Wire.Value(bytes)
-            assert(equal(a, b), literal)
+            assert(equal(a, b) and equal(a, WC.Wire.Value(WC.Wire.Bin(a))), literal)
             for _, c in ipairs(carriers) do
                 assert(WC.Wire.Check(a, c) and WC.Wire.Check(b, c), literal)
             end
@@ -187,6 +194,10 @@ fn round_trip(lua: &Lua, (msg, bytes): (Msg, Vec<u8>)) -> mlua::Value {
     if kind.name == "panel" {
         assert!(super::held_panel(msg.slot().unwrap(), msg.int_of("rev").unwrap() as u64, &msg.lua()), "{}", msg.lua());
     }
+    if kind.carriers[0].starts_with("Strip") {
+        let bytes: mlua::String = lua.load(format!("return WC.Wire.Bin({})", msg.lua())).eval().unwrap();
+        assert!(super::decode(&bytes.as_bytes(), kind.carriers[0]).is_some(), "{}", msg.lua());
+    }
     let call: mlua::Function = lua.globals().get("roundTrip").unwrap();
     call.call((msg.lua(), lua.create_string(&bytes).unwrap(), kind.carriers.to_vec())).unwrap()
 }
@@ -202,6 +213,10 @@ fn every_kind_round_trips_in_lua51() {
     let mut rng = Fuzz(1);
     for _ in 0..256 {
         for mut msg in samples(&mut rng) {
+            if let Message::Transcript(line) = &mut msg && line.text.is_none() {
+                line.who.0 = "reset".into();
+                line.job = None;
+            }
             if let Message::Activity(a) = &mut msg {
                 a.total.0 = a.steps.0.len() as u64;
                 a.active.0 %= a.total.0 + 1;

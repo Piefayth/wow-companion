@@ -1,266 +1,320 @@
 use super::{
-    BINARY, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
-    WORK_CLOCK, WORKSPACE, command, inputs, passed, plan, plan_from_impact,
+    Environment, FileHasher, Plan, PrepKind, Scratch, State, cargo_suite_digest, command, plan,
+    prerequisites,
 };
-use crate::{contain, graph::Set, queue, source, suites};
-use anyhow::{Result, ensure};
-use inputs::{Environment, Inputs};
-use rayon::prelude::*;
-use std::sync::{Barrier, Mutex};
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
+use crate::{
+    contain,
+    graph::Set,
+    source,
+    suites::{
+        self, ADDONS, ADDONS_ARROW, ADDONS_LOAD, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT,
+        COMPENDIUM_INT, DATA_TESTS, DEV, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
+        NAV_ALL, NAV_TRAVEL, NAV_WALK, NAVIGATION, ORCH, REPOSITORY, SETUP, SHIPPING, STREAM,
+        TESTS, THIRDPARTY, TICKETS, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_BUILD,
+        WORKSPACE_HARVEST, WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_ADDON_SUITES,
+        WOWSIM_ALL, WOWSIM_UI, WOWSIM_UNIT, affected_cargo_suites,
+    },
 };
+use anyhow::Result;
+use std::{env, fs, sync::Barrier};
 
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .into()
-}
 fn ids(s: &str) -> Vec<String> {
     s.split_whitespace().map(String::from).collect()
 }
 fn set(s: &str) -> Set {
     ids(s).into_iter().collect()
 }
-fn files() -> Vec<String> {
-    suites::discover(&root()).unwrap()
-}
 
 #[test]
-fn coverage_is_never_scheduled() -> Result<()> {
-    let all = plan(&ids("all"), &files(), &Set::new(), &[])?;
-    for name in all.prepare.into_iter().chain(all.cargo).chain(all.checks.iter().map(String::as_str)) {
-        assert!(!name.contains("wc-dev coverage") && !name.contains("cover_lua") && !name.contains("line_hook"));
+fn native_plans() -> Result<()> {
+    let full = plan(&ids("all"))?;
+    let prep_kinds: Vec<PrepKind> = full.prepare.iter().map(|(k, _)| *k).collect();
+    assert_eq!(
+        prep_kinds,
+        [PrepKind::Dev, PrepKind::Companion, PrepKind::Wowsim, PrepKind::Nav]
+    );
+    assert_eq!(full.prepare[1].1, WORKSPACE_BUILD);
+    let mut expected = vec![TESTS, SHIPPING, CLI, REPOSITORY];
+    expected.extend(NAV_ALL);
+    expected.push(SETUP);
+    expected.extend(WOWSIM_ALL);
+    expected.extend([TICKETS, ORCH, LINT]);
+    assert!(full.checks.contains(&WORKSPACE));
+    for check in expected {
+        assert!(full.checks.contains(&check), "missing {check}");
     }
-    let cmd = command("test_luagame.py", Path::new("python"), true, &Environment::new()).unwrap();
-    assert!(!format!("{cmd:?}").contains("cover_lua"));
-    Ok(())
-}
-
-#[test]
-fn prove_restore_selection_follows_impact() -> Result<()> {
-    let files = files();
-    let mut affected = crate::impact::Impact::default();
-    affected.files.insert("crates/wowsim-core/src/arena.rs".into());
-    affected.tests.insert("tools/test_input_latency.py".into());
-    let p = plan_from_impact(&affected, &files, &Set::new(), &[])?;
-    assert!(p.checks.contains(&PROVE_RESTORE.into()));
-    assert!(p.prepare.contains(&BINARY));
-
-    let mut unrelated = crate::impact::Impact::default();
-    unrelated.files.insert("tools/market.py".into());
-    unrelated.tests.insert("tools/test_market_price.py".into());
-    let p_off = plan_from_impact(&unrelated, &files, &Set::new(), &[])?;
-    assert!(!p_off.checks.contains(&PROVE_RESTORE.into()));
-
-    let p_dep = plan_from_impact(&unrelated, &files, &Set::new(), &ids("test_input_latency.py"))?;
-    assert!(p_dep.checks.contains(&PROVE_RESTORE.into()));
-    assert!(p_dep.prepare.contains(&BINARY));
-
-    let p_direct = plan(&[PROVE_RESTORE.into()], &files, &Set::new(), &[])?;
-    assert_eq!(p_direct.checks, [PROVE_RESTORE]);
-    assert_eq!(p_direct.prepare, [WORK_CLOCK, BINARY]);
-
-    let cmd = command(PROVE_RESTORE, Path::new("python"), false, &Environment::new()).unwrap();
-    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-    assert_eq!(args.last().map(String::as_str), Some("--prove-restore"));
-    assert!(args[args.len() - 2].ends_with("test_input_latency.py"));
-    Ok(())
-}
-
-#[test]
-fn inventory_and_ownership() -> Result<()> {
-    let files = files();
-    assert_eq!(files.len(), 153);
-    let registry = suites::registry(&files)?;
-    assert_eq!(
-        registry["common"],
-        set(
-            "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_plants.py test_repository_paths.py test_requirements.py"
-        )
-    );
-    assert!(set("test_arrow.py test_plan.py").is_subset(&registry["nav"]));
-    assert!(
-        set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_pages.py test_market_planner.py")
-            .is_subset(&registry["market"])
-    );
-    assert!(registry["motion"].contains("test_bags_full.py"));
-    let mcp = "agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
-        compendium_precompute presence_batch items harvest combatlog crafts farm market_price
-        market_scan auctions scans money_words saves errand_kinds errands_route arrow";
-    assert_eq!(
-        registry["mcp"],
-        mcp.split_whitespace().map(|s| format!("test_{s}.py")).collect()
-    );
-    let private = set("test_arrow_incidents.py");
-    let full = plan(&ids("all"), &files, &Set::new(), &[])?;
-    assert_eq!(full.excluded, private);
-    assert_eq!(full.prepare, [WORK_CLOCK, DEV, BINARY, TRAVEL]);
-    assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
-    let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
-    expected.push(PROVE_RESTORE.into());
-    expected.sort();
-    expected.push(LINT.into());
-    assert_eq!(full.checks, expected);
-    assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
-    for (area, count) in [
-        ("common", 0),
-        ("compendium", 60),
-        ("agent", 40),
-        ("nav", 19),
-        ("market", 44),
-        ("motion", 28),
-        ("mcp", 23),
+    for area in [
+        "agent",
+        "motion",
+        "nav",
+        "mcp",
+        "bags",
+        "errands",
+        "common",
+        "compendium",
+        "market",
     ] {
-        let p = plan(&ids(area), &files, &Set::new(), &[])?;
-        assert_eq!(p.checks.len() + p.excluded.len(), count + 11, "{area}");
-        let mut expected = &registry[area] | &registry["common"];
-        expected.insert(LINT.into());
-        assert_eq!(p.checks.into_iter().chain(p.excluded).collect::<Set>(), expected);
+        let p = plan(&ids(area))?;
         assert_eq!(
-            p.prepare,
-            match area {
-                "nav" => vec![WORK_CLOCK, DEV, BINARY, TRAVEL],
-                _ => vec![WORK_CLOCK, DEV, BINARY],
-            },
-            "{area}"
+            p.checks.contains(&AGENT),
+            !matches!(area, "common" | "compendium" | "market")
+        );
+        assert_eq!(p.checks.contains(&CHECKLIST), area != "common");
+        assert_eq!(
+            p.checks.contains(&MARKET),
+            !matches!(area, "agent" | "common")
         );
         assert_eq!(
-            p.cargo,
-            match area {
-                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV],
-                _ => vec![WORKSPACE, TESTS, SHIPPING, CLI],
-            }
+            p.checks.contains(&GUIDES),
+            matches!(area, "nav" | "errands")
         );
+        assert_eq!(p.checks.contains(&CLIENT), area == "agent");
+        assert_eq!(
+            p.checks.contains(&WORKBENCH),
+            matches!(area, "bags" | "errands" | "motion")
+        );
+        for (_, name) in &p.prepare {
+            assert!(name.starts_with("cargo "));
+        }
+        for name in &p.checks {
+            assert!(*name == LINT || name.starts_with("cargo "));
+        }
     }
-    let p = plan(&ids("motion"), &files, &private, &ids("test_plan.py"))?;
-    assert!(p.checks.contains(&"test_plan.py".into()));
-    assert_eq!(p.prepare, [WORK_CLOCK, DEV, BINARY]);
-    assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [WORK_CLOCK, BINARY]);
-    for name in ["bags", "errands"] {
-        let p = plan(&ids(name), &files, &private, &[])?;
-        assert!(p.checks.contains(&"test_bags_full.py".into()));
-        assert!(p.checks.contains(&"test_errands_route.py".into()));
+    for areas in ["", "all all", "mot", "MOTION", "unknown"] {
+        assert!(plan(&ids(areas)).is_err())
     }
-    let p = plan(&ids("test_nav.py"), &files, &private, &[])?;
-    assert_eq!(p.checks, ["test_nav.py"]);
-    assert_eq!(suites::seeds(&p.checks[0]), ["300", "71346"]);
-    assert_eq!(TIMEOUT, 900);
-    assert!(passed(&Stats { exit_code: Some(0), processes: 1, peak_mb: 10.0, cpu_ms: 999_999.0, wall_ms: 999_999.0 }));
-    assert!(!passed(&Stats { exit_code: Some(1), processes: 1, peak_mb: 10.0, cpu_ms: 1.0, wall_ms: 1.0 }));
-    assert!(!passed(&Stats { exit_code: None, processes: 1, peak_mb: 10.0, cpu_ms: 1.0, wall_ms: 1.0 }));
     Ok(())
-}
-
-#[test]
-fn invalid_selections() {
-    let files = files();
-    for areas in [
-        "",
-        "all all",
-        "mot",
-        "MOTION",
-        "test_missing.py",
-        "test_nav.py test_nav.py",
-    ] {
-        assert!(plan(&ids(areas), &files, &Set::new(), &[]).is_err());
-    }
-    let mut unknown = files.clone();
-    unknown.push("test_new.py".into());
-    for list in [
-        vec![],
-        files[1..].to_vec(),
-        [files.clone(), files.clone()].concat(),
-        unknown,
-        files.iter().map(|s| s.to_uppercase()).collect(),
-    ] {
-        assert!(suites::registry(&list).is_err());
-    }
-    for deps in ["nav.py", "test_nav.py test_nav.py"] {
-        assert!(plan(&ids("motion"), &files, &Set::new(), &ids(deps)).is_err());
-    }
 }
 
 #[test]
 fn commands_and_shared_preparation() -> Result<()> {
-    let py = Path::new("python");
     let empty = Environment::new();
-    let lint = command(LINT, py, false, &empty)?;
-    assert_eq!(lint.get_program(), "crates/wc-dev/target/release/wc-dev.exe");
-    assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
+    let lint = command(LINT, &empty)?;
     assert_eq!(
-        command(DEV, py, false, &empty)?.get_args().collect::<Vec<_>>(),
-        [
-            "test",
-            "--no-fail-fast",
-            "--manifest-path",
-            "crates/wc-dev/Cargo.toml",
-            "--release",
-            "--locked",
-            "--quiet",
-            "--no-run"
-        ]
+        lint.get_program(),
+        "crates/wc-dev/target/release/wc-dev.exe"
     );
-    for (prepare, checks, blocked) in [
-        (vec![DEV], vec![LINT], vec![LINT, TESTS, SHIPPING, CLI]),
-        (
-            vec![BINARY, TRAVEL],
-            vec!["test_fullstack_sim.py", "independent"],
-            vec![NAV, "test_fullstack_sim.py"],
-        ),
-    ] {
-        let p = Plan {
-            prepare,
-            checks: checks.into_iter().map(String::from).collect(),
-            cargo: vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP],
-            excluded: Set::new(),
-        };
-        let calls = Mutex::new(Vec::new());
-        let result = p.schedule(2, |name| {
-            calls.lock().unwrap().push(name.to_owned());
-            if p.prepare.contains(&name) {
-                State::Fail
-            } else {
-                State::Ok
-            }
-        })?;
-        let mut expected = Vec::new();
-        for &prep in &p.prepare {
-            if prep == TRAVEL && p.prepare.contains(&BINARY) {
-                assert_eq!(result[TRAVEL], State::Blocked);
-                continue;
-            }
-            expected.push(prep);
-        }
-        if p.prepare.contains(&TRAVEL) {
-            expected.push("independent")
-        }
-        expected.extend(p.cargo.iter().filter(|name| !blocked.contains(name)));
-        assert_eq!(calls.into_inner().unwrap(), expected);
-        for id in blocked {
-            assert_eq!(result[id], State::Blocked)
+    assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
+    assert!(command("unknown", &empty).is_err());
+    let plan = plan(&ids("all"))?;
+    for (fail_kind, fail_cmd) in &plan.prepare {
+        let done = plan.schedule(|s| if s == fail_cmd { State::Fail } else { State::Ok })?;
+        assert_eq!(done[fail_cmd], State::Fail);
+        for &check in &plan.checks {
+            let blocked = prerequisites(check, &plan.prepare).contains(fail_kind);
+            assert_eq!(
+                done[check],
+                if blocked { State::Blocked } else { State::Ok },
+                "fail={fail_cmd} check={check}"
+            );
         }
     }
-    // Without the measured VM's library no Python check runs; Lint and Cargo still do.
-    let p = Plan {
-        prepare: vec![WORK_CLOCK],
-        checks: vec!["test_a.py".into(), PROVE_RESTORE.into(), LINT.into()],
-        cargo: vec![WORKSPACE],
-        excluded: Set::new(),
-    };
-    let calls = Mutex::new(Vec::new());
-    let result = p.schedule(2, |name| {
-        calls.lock().unwrap().push(name.to_owned());
-        if name == WORK_CLOCK { State::Fail } else { State::Ok }
-    })?;
-    assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, LINT, WORKSPACE]);
-    assert_eq!(result["test_a.py"], State::Blocked);
-    assert_eq!(result[PROVE_RESTORE], State::Blocked);
     Ok(())
+}
+
+#[test]
+fn workspace_build_prevents_exe_conflict_and_wowsim_no_run_is_target_scoped() -> Result<()> {
+    use std::sync::Mutex;
+    let p = Plan::new(vec![STREAM, WORKSPACE]);
+    assert_eq!(
+        p.prepare,
+        [
+            (PrepKind::Dev, DEV.to_owned()),
+            (PrepKind::Companion, WORKSPACE_BUILD.to_owned())
+        ]
+    );
+    let order = Mutex::new(Vec::<String>::new());
+    let done = p.schedule(|name| {
+        if matches!(name, WORKSPACE_BUILD | WORKSPACE | STREAM) {
+            order.lock().unwrap().push(name.to_owned());
+        }
+        State::Ok
+    })?;
+    assert_eq!(done[WORKSPACE_BUILD], State::Ok);
+    assert_eq!(done[WORKSPACE], State::Ok);
+    assert_eq!(done[STREAM], State::Ok);
+    assert_eq!(order.into_inner().unwrap()[0], WORKSPACE_BUILD);
+
+    // Non-binary simulator suites (ADDONS, MARKET_TOOLS?) -> ADDONS + CHECKLIST skip companion build
+    // and compile ONLY the selected wowsim-core targets (never unselected ones like market or lua).
+    let pure_sim = Plan::new(vec![ADDONS, CHECKLIST]);
+    assert_eq!(pure_sim.prepare.len(), 2);
+    assert_eq!(pure_sim.prepare[0], (PrepKind::Dev, DEV.to_owned()));
+    assert_eq!(pure_sim.prepare[1].0, PrepKind::Wowsim);
+    let ws_prep = &pure_sim.prepare[1].1;
+    assert!(ws_prep.contains("--no-run") && ws_prep.contains("--test addons") && ws_prep.contains("--test checklist"));
+    assert!(!ws_prep.contains("--test market") && !ws_prep.contains("--lib"));
+
+    // Root integration test + simulator binary consumer builds root integration tests once.
+    let int_sim = Plan::new(vec![COMPENDIUM_INT, STREAM]);
+    assert_eq!(int_sim.prepare[1].0, PrepKind::Companion);
+    assert!(int_sim.prepare[1].1.contains("--no-run"));
+    assert!(int_sim.prepare[1].1.contains("--test compendium_characterization"));
+    Ok(())
+}
+
+#[test]
+fn addon_runtime_inputs() {
+    let shared = affected_cargo_suites(&set(suites::SHARED_RANDOM));
+    assert!(shared.contains(&REPOSITORY) && shared.contains(&WORKSPACE));
+    for s in WOWSIM_ALL {
+        assert!(shared.contains(&s), "shared random missing {s}");
+    }
+    assert_eq!(
+        affected_cargo_suites(&set("tools/channel_traces/seed-204.json")),
+        [REPOSITORY, WORKSPACE, ADDONS, MARKET_TOOLS]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")),
+        [REPOSITORY, ADDONS, CLIENT, AGENT, MARKET]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("tools/data_coverage_allow.txt")),
+        [REPOSITORY, WORKSPACE, CHECKLIST, MARKET_TOOLS]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("tools/luagame_ui.lua")),
+        [REPOSITORY, WORKSPACE, CHECKLIST, CLIENT, AGENT, MARKET]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("src/mcp/live/place.lua")),
+        [
+            REPOSITORY,
+            WORKSPACE,
+            SHIPPING,
+            CHECKLIST,
+            STREAM,
+            MARKET_TOOLS,
+            AGENT_PERM
+        ]
+    );
+    for path in [
+        "tools/wowsim/probe.lua",
+        "tools/wowsim/forever_1601_golden.json",
+    ] {
+        assert_eq!(
+            affected_cargo_suites(&set(path)),
+            [REPOSITORY, WORKSPACE, CLIENT, MARKET_TOOLS]
+        );
+    }
+    for input in [
+        "src/commands.rs",
+        "src/stream/mod.rs",
+        "src/turn/draft.rs",
+        "crates/wc-nav/src/casc.rs",
+    ] {
+        let got = affected_cargo_suites(&set(input));
+        assert!(
+            got.contains(&STREAM) || got.contains(&CLIENT),
+            "{input}: {got:?}"
+        );
+    }
+    for input in ["tools/compendium.py", "tools/data/eglink_pack.py"] {
+        assert_eq!(
+            affected_cargo_suites(&set(input)),
+            [REPOSITORY, WORKSPACE, MARKET_TOOLS]
+        );
+    }
+    for input in suites::shipped_tools() {
+        assert_eq!(
+            affected_cargo_suites(&set(input)),
+            [REPOSITORY, WORKSPACE, TESTS, AGENT, MARKET_TOOLS]
+        );
+    }
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wc-orch/src/machine.rs")),
+        [REPOSITORY, ORCH]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wc-tickets/src/lib.rs")),
+        [REPOSITORY, TESTS, CLI, TICKETS, ORCH]
+    );
+    for input in ["src/items.rs", "src/items/gamedata.rs"] {
+        assert_eq!(
+            affected_cargo_suites(&set(input)),
+            [
+                REPOSITORY,
+                WORKSPACE,
+                SHIPPING,
+                STREAM,
+                MARKET_TOOLS,
+                AGENT_PERM
+            ]
+        );
+    }
+    // Leaf addon edits run only the exact workspace suites that read them (never full WORKSPACE).
+    let nav_arrow = affected_cargo_suites(&set("addon/WowCompanion_Nav/Arrow.lua"));
+    assert!(nav_arrow.contains(&DATA_TESTS) && !nav_arrow.contains(&WORKSPACE));
+    assert!(!nav_arrow.contains(&WOWSIM_UNIT));
+    for s in WOWSIM_ADDON_SUITES {
+        assert!(nav_arrow.contains(&s), "Arrow.lua missing {s}");
+    }
+    for s in NAV_ALL {
+        assert!(nav_arrow.contains(&s), "Arrow.lua missing {s}");
+    }
+    // Walk tile edits skip unrelated simulator suites.
+    let walk = affected_cargo_suites(&set("addon/WowCompanion_Walk0/Map.lua"));
+    assert!(walk.contains(&NAV_WALK) && walk.contains(&ADDONS_ARROW) && walk.contains(&ADDONS_LOAD) && walk.contains(&GUIDES));
+    assert!(!walk.contains(&LATENCY) && !walk.contains(&CHECKLIST) && !walk.contains(&AGENT));
+
+    // Addon-specific workspace filters stay exact.
+    assert!(affected_cargo_suites(&set("addon/WowCompanion_Link/Stream.lua")).contains(&WORKSPACE_LINK));
+    assert!(affected_cargo_suites(&set("addon/WowCompanion_Agent/Steps.lua")).contains(&WORKSPACE_AGENT));
+    assert!(affected_cargo_suites(&set("addon/WowCompanion_Market/Coins.lua")).contains(&WORKSPACE_MARKET));
+    assert!(affected_cargo_suites(&set("addon/Harvest/Model.lua")).contains(&WORKSPACE_HARVEST));
+    assert!(affected_cargo_suites(&set("addon/Compendium_EGLink/Data.lua")).contains(&WORKSPACE_ITEMS));
+    assert!(affected_cargo_suites(&set("addon/Compendium_EGLink/Data.lua")).contains(&COMPENDIUM_INT));
+    assert!(affected_cargo_suites(&set("addon/WowCompanion/Row.lua")).contains(&MCP_INT));
+
+    // Targeted wowsim-core test edits run only their own test binary.
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wowsim-core/tests/addons/arrow/stand_in.lua")),
+        [REPOSITORY, ADDONS]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wowsim-core/tests/agent/main.rs")),
+        [REPOSITORY, AGENT]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wowsim-core/tests/market/schedules.rs")),
+        [REPOSITORY, MARKET]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wowsim-core/tests/checklist/cache.rs")),
+        [REPOSITORY, CHECKLIST]
+    );
+    assert_eq!(
+        affected_cargo_suites(&set("crates/wowsim-core/tests/lua.rs")),
+        [REPOSITORY, WOWSIM_UNIT]
+    );
+
+    for (path, suite) in [
+        ("addon/WowCompanion_Pins/Route.lua", NAVIGATION),
+        ("addon/WowCompanion/Nav.lua", NAVIGATION),
+        ("crates/wc-nav/audit_manifest.json", ADDONS),
+        ("crates/wowsim-core/src/addons.lua", WOWSIM_UNIT),
+        ("addon/Harvest_Checklist/Book.lua", NAVIGATION),
+        ("addon/SimpleController/SimpleController.toc", CHECKLIST),
+        ("addon/WowCompanion_Bags/BagsEvaluate.lua", MARKET),
+        ("addon/WowCompanion/Art/Slate-6.tga", WOWSIM_UI),
+        ("crates/wowsim-core/src/layout.rs", WOWSIM_UNIT),
+        ("crates/agent-catalog/src/lib.rs", WORKSPACE),
+        ("CLAUDE.md", REPOSITORY),
+        (".gitignore", REPOSITORY),
+        ("src/backups.rs", REPOSITORY),
+    ] {
+        assert!(affected_cargo_suites(&set(path)).contains(&suite), "{path}");
+    }
+
+    // Suites reading unhashed external state must NEVER be cached.
+    let empty_env = Environment::new();
+    let hasher = FileHasher::default();
+    for uncached in [REPOSITORY, THIRDPARTY, CLIENT, NAV_TRAVEL] {
+        assert!(
+            cargo_suite_digest(uncached, &empty_env, &hasher).is_none(),
+            "{uncached} must not be cached"
+        );
+    }
 }
 
 #[test]
@@ -270,8 +324,8 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     git(&["init", "-q"])?;
     let tools = tmp.0.join("tools");
     fs::create_dir(&tools)?;
-    fs::write(tools.join("preview.py"), "")?;
-    fs::write(tools.join("market.py"), "")?;
+    fs::write(tools.join("a.lua"), "")?;
+    fs::write(tools.join("b.lua"), "")?;
     git(&["add", "."])?;
     git(&[
         "-c",
@@ -297,47 +351,39 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
         "feature commit",
     ])?;
     // Even with a clean working tree, default base is merge-base with probe-windows-findings.
-    let (_base, committed_paths) = suites::changed_paths(&tmp.0, None)?;
+    let (_base, committed_paths) = suites::changed_paths(&tmp.0, None, None)?;
     assert_eq!(committed_paths, set("CLAUDE.md"));
 
     // Explicit --base HEAD sees only working-tree / index edits.
-    git(&["mv", "tools/preview.py", "tools/harness_arrow.py"])?;
-    fs::remove_file(tools.join("market.py"))?;
-    fs::write(tools.join("spells_pack.py"), "")?;
-    let (_head, paths) = suites::changed_paths(&tmp.0, Some("HEAD"))?;
+    git(&["mv", "tools/a.lua", "tools/c.lua"])?;
+    fs::remove_file(tools.join("b.lua"))?;
+    fs::write(tools.join("d.lua"), "")?;
+    let (_head, paths) = suites::changed_paths(&tmp.0, Some("HEAD"), None)?;
     assert_eq!(
         paths,
-        set("tools/preview.py tools/market.py tools/harness_arrow.py tools/spells_pack.py")
+        set("tools/a.lua tools/b.lua tools/c.lua tools/d.lua")
     );
+    // --head chooses from a commit's change alone, whatever the working tree holds.
+    let (_base, at_head) = suites::changed_paths(&tmp.0, Some("HEAD~1"), Some("HEAD"))?;
+    assert_eq!(at_head, set("CLAUDE.md"));
 
-    // plan_from_impact selects only affected/unrecorded Python suites, plus all unrecorded
-    // Cargo suites and lint on any non-empty change (e.g. docs/history.md, tools/panel_contract.txt).
-    for changed_file in ["docs/history.md", "tools/panel_contract.txt"] {
-        let mut doc_impact = crate::impact::Impact::default();
-        doc_impact.files.insert(changed_file.into());
-        doc_impact.tests.insert("tools/test_repository_paths.py".into());
-        doc_impact.tests.insert("tools/test_agent_ergonomics.py".into());
-        let doc_plan = plan_from_impact(&doc_impact, &files(), &Set::new(), &[])?;
-        assert_eq!(doc_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
-        assert_eq!(
-            doc_plan.checks,
-            vec![
-                "test_agent_ergonomics.py".to_owned(),
-                "test_repository_paths.py".to_owned(),
-                LINT.to_owned(),
-            ]
-        );
+    assert_eq!(affected_cargo_suites(&committed_paths), [REPOSITORY]);
+    let sim = Plan::new(affected_cargo_suites(&set(
+        "crates/wowsim-core/tests/agent/main.rs",
+    )));
+    assert_eq!(sim.checks, [REPOSITORY, AGENT, LINT]);
+    assert_eq!(
+        sim.prepare,
+        [
+            (PrepKind::Dev, DEV.to_owned()),
+            (PrepKind::Companion, BINARY.to_owned())
+        ]
+    );
+    let nav = affected_cargo_suites(&set("crates/wc-nav/src/lib.rs"));
+    assert!(nav.contains(&REPOSITORY));
+    for s in NAV_ALL {
+        assert!(nav.contains(&s));
     }
-
-    // An unmapped new suite file (not yet in suites::AREAS) is selected by plan_from_impact, never refused.
-    let mut files_with_new = files();
-    files_with_new.push("test_zz_probe.py".into());
-    let mut new_suite_impact = crate::impact::Impact::default();
-    new_suite_impact.files.insert("tools/test_zz_probe.py".into());
-    new_suite_impact.tests.insert("tools/test_zz_probe.py".into());
-    let new_suite_plan = plan_from_impact(&new_suite_impact, &files_with_new, &Set::new(), &[])?;
-    assert!(new_suite_plan.checks.contains(&"test_zz_probe.py".to_owned()));
-    assert_eq!(new_suite_plan.cargo, vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP]);
     Ok(())
 }
 
@@ -367,235 +413,171 @@ fn scratch_and_atomic_publication() -> Result<()> {
 }
 
 #[test]
-fn no_imports_of_runnable_tests() -> Result<()> {
-    for example in [
-        "import a, test_b as b",
-        "from . import test_b",
-        "from tools.nav.test_b import x",
-    ] {
-        assert!(crate::python::imports_suite(example, "example")?)
-    }
-    let paths = source::git_at(
-        &root(),
-        &[
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            "*.py",
-        ],
-    )?;
-    paths
-        .split_terminator('\0')
-        .collect::<Vec<_>>()
-        .par_iter()
-        .try_for_each(|p| -> Result<()> {
-            let path = root().join(p);
-            if path.is_file() {
-                ensure!(
-                    !crate::python::imports_suite(&source::read(path)?, p)?,
-                    "{p} imports a runnable test"
-                )
-            }
-            Ok(())
-        })
-}
-
-fn record(script: &Path, env: &Environment) -> Result<Inputs> {
-    let folder = Scratch::new(&env::temp_dir())?;
-    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true, env)?;
-    cmd.current_dir(root()).env("WC_INPUTS", &folder.0);
-    let stats = contain::run(&mut cmd, 10)?;
-    ensure!(stats.exit_code == Some(0), "fixture failed: {stats:?}");
-    inputs::fingerprints(&folder.0, stats.processes)
-}
-
-#[test]
-fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
+fn verify_cargo_runs_on_tickets_with_the_cache_resolved_once_against_its_env() -> Result<()> {
     let tmp = Scratch::new(&env::temp_dir())?;
     fs::write(tmp.0.join("sccache.cmd"), "@echo off\r\n")?;
-    let py = Path::new("python");
     let envs_of = |env: &Environment| -> Result<std::collections::HashMap<String, String>> {
-        let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, py, false, env).unwrap());
-        assert_eq!(resolutions, 1, "verify cargo must resolve compile cache exactly once");
+        let (cmd, resolutions) = contain::count_cache_resolutions(|| command(DEV, env).unwrap());
+        assert_eq!(
+            resolutions, 1,
+            "verify cargo must resolve its build environment exactly once"
+        );
         Ok(cmd
             .get_envs()
-            .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
+            .filter_map(|(k, v)| {
+                Some((
+                    k.to_string_lossy().into_owned(),
+                    v?.to_string_lossy().into_owned(),
+                ))
+            })
             .collect())
+    };
+    let tickets = |e: &std::collections::HashMap<String, String>| {
+        e["RUSTC_WRAPPER"]
+            .to_ascii_lowercase()
+            .ends_with("wc-tickets.exe")
     };
 
     let mut with_cache = Environment::new();
     with_cache.insert("PATH".into(), tmp.0.to_string_lossy().into_owned());
     with_cache.insert("SYSTEMDRIVE".into(), "Z:".into());
     let active = envs_of(&with_cache)?;
-    assert!(active["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("sccache.cmd"));
+    assert!(tickets(&active));
+    assert!(active[wc_tickets::NEXT_WRAPPER_ENV]
+        .to_ascii_lowercase()
+        .ends_with("sccache.cmd"));
     assert!(active["SCCACHE_DIR"].ends_with(r":\wc-sccache"));
-    assert_eq!(active["CARGO_INCREMENTAL"], "0");
+    assert_eq!(active["SCCACHE_ALLOW_INCREMENTAL"], "1");
 
     let mut without_cache = Environment::new();
     without_cache.insert("PATH".into(), String::new());
     let none = envs_of(&without_cache)?;
-    assert!(!none.contains_key("RUSTC_WRAPPER"));
-    assert!(!none.contains_key("SCCACHE_DIR"));
-    assert!(!none.contains_key("CARGO_INCREMENTAL"));
+    assert!(tickets(&none));
+    assert!(none[wc_tickets::NEXT_WRAPPER_ENV].is_empty() && !none.contains_key("SCCACHE_DIR"));
 
     let mut opted_out = with_cache.clone();
     opted_out.insert("RUSTC_WRAPPER".into(), String::new());
     let off = envs_of(&opted_out)?;
-    assert_eq!(off["RUSTC_WRAPPER"], "");
-    assert!(!off.contains_key("SCCACHE_DIR"));
-    assert!(!off.contains_key("CARGO_INCREMENTAL"));
+    assert!(tickets(&off), "tickets are not optional; only the cache is");
+    assert!(off[wc_tickets::NEXT_WRAPPER_ENV].is_empty() && !off.contains_key("SCCACHE_DIR"));
     Ok(())
 }
 
 #[test]
-fn verify_environment_matches_jobserver_makeflags_for_cache_reuse() -> Result<()> {
+fn content_addressed_cache_and_file_hasher() -> Result<()> {
     let tmp = Scratch::new(&env::temp_dir())?;
-    let mut env = inputs::environment()?;
-    let default_makeflags = env
-        .get(queue::CARGO_MAKEFLAGS_ENV)
-        .expect("verify environment must populate CARGO_MAKEFLAGS")
-        .clone();
-    assert!(
-        default_makeflags.starts_with("--jobserver-auth=Global\\") && default_makeflags.ends_with("-jobserver"),
-        "unexpected default CARGO_MAKEFLAGS: {default_makeflags}"
-    );
+    let a = tmp.0.join("a.txt");
+    let b = tmp.0.join("b.txt");
+    fs::write(&a, b"alpha")?;
+    fs::write(&b, b"beta")?;
 
-    let ns = format!("wc-dev-verify-js-{}", std::process::id());
-    env.insert("WC_DEV_QUEUE".into(), ns.clone());
-    let expected = format!("--jobserver-auth=Global\\{ns}-jobserver");
-    env.insert(queue::CARGO_MAKEFLAGS_ENV.into(), expected.clone());
+    let hasher = FileHasher::default();
+    let first = hasher.hash_many(&[a.clone(), b.clone()]).unwrap();
+    assert_eq!(first.len(), 2);
+    assert_ne!(first[0].1, first[1].1);
+    assert_eq!(hasher.hash_opt(&tmp.0.join("absent")).unwrap(), None);
+    assert_eq!(hasher.hash_opt(&a).unwrap(), Some(first[0].1));
 
-    let probe = tmp.0.join("probe_js.py");
-    fs::write(
-        &probe,
-        format!(
-            "import os\n\
-             assert os.environ['CARGO_MAKEFLAGS'] == {expected:?}\n\
-             _ = dict(os.environ)\n"
-        ),
-    )?;
-    let recorded = record(&probe, &env)?;
-    let changed: Vec<_> = recorded
-        .iter()
-        .filter(|(k, v)| !inputs::unchanged(&Inputs::from([(k.to_string(), v.to_string())]), &env))
-        .collect();
-    assert!(
-        inputs::unchanged(&recorded, &env),
-        "recorded E/E* inputs must match verify environment when CARGO_MAKEFLAGS is injected; changed={changed:?}"
-    );
-    Ok(())
-}
+    let cache_dir = tmp.0.join("cache");
+    fs::create_dir(&cache_dir)?;
+    let d1 = first[0].1;
+    let d2 = first[1].1;
+    assert!(!super::cached_hit(&cache_dir, "suite-a", &d1));
 
-#[test]
-fn exact_inputs_and_invalidation() -> Result<()> {
-    let tmp = Scratch::new(&env::temp_dir())?;
-    let base = &tmp.0;
-    for dir in ["first", "second", "listed"] {
-        fs::create_dir(base.join(dir))?
-    }
-    for f in [
-        "a.txt",
-        "b.txt",
-        "shared.txt",
-        "listed/x.txt",
-        "first/README",
-        "second/helper_a.py",
-    ] {
-        fs::write(base.join(f), "1")?;
-    }
-    let mut env = inputs::environment()?;
-    env.insert("WC_TEST_INPUTS_VAR".into(), "one".into());
-    let mut entries = Vec::new();
-    for (name, extra) in [
-        (
-            "a",
-            r#"
-import helper_a, winreg, subprocess
-os.environ.get('WC_TEST_INPUTS_VAR')
-with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows NT\CurrentVersion') as key:
-    winreg.QueryValueEx(key,'CurrentBuild')
-os.environ['WC_TEST_INPUTS_SET']='mine'
-open(c+'/made.txt','w').write('mine')
-open(c+'/made.txt').read()
-subprocess.run([sys.executable,'-I','-c',"import os,sys; os.environ['WC_TEST_INPUTS_SET']; p=sys.argv[1]; open(p,'w').close(); open(p).read()",c+'/own.txt'],check=True)
-"#,
-        ),
-        ("b", "os.listdir(c+'/listed')"),
-    ] {
-        let path = base.join(format!("{name}.py"));
-        fs::write(
-            &path,
-            format!(
-                r#"import os, sys
-c=os.path.dirname(__file__)
-sys.path[:0]=[c+'/first', c+'/second']
-open(c+'/{name}.txt').read()
-open(c+'/shared.txt').read()
-{extra}
-"#
-            ),
-        )?;
-        entries.push(record(&path, &env)?);
-    }
-    assert!(
-        entries[0]
-            .keys()
-            .any(|k| k.starts_with("R ") && k.ends_with("CurrentBuild"))
-    );
-    assert!(
-        !entries[0]
-            .keys()
-            .any(|k| k.ends_with("made.txt") || k.ends_with("own.txt") || k == "E WC_TEST_INPUTS_SET")
-    );
-    let rerun = |env: &Environment| {
-        entries
-            .iter()
-            .map(|entry| !inputs::unchanged(entry, env))
-            .collect::<Vec<_>>()
+    let pass = super::CargoPass {
+        digest: d1,
+        stats: contain::Stats {
+            exit_code: Some(0),
+            processes: 1,
+            peak_mb: 10.0,
+            cpu_ms: 50.0,
+            wall_ms: 25.0,
+        },
+        when: std::time::SystemTime::now(),
     };
-    assert_eq!(rerun(&env), [false, false]);
-    for (name, want) in [
-        ("a.txt", [true, false]),
-        ("b.txt", [false, true]),
-        ("shared.txt", [true, true]),
-        ("listed/new", [false, true]),
-        ("first/helper_a.py", [true, false]),
-        ("first/unrelated.py", [false, false]),
-        ("a.py", [true, false]),
-    ] {
-        let path = base.join(name);
-        let before = fs::read(&path).ok();
-        fs::write(&path, "2")?;
-        assert_eq!(rerun(&env), want, "{name}");
-        match before {
-            Some(data) => fs::write(&path, data)?,
-            None => fs::remove_file(&path)?,
-        }
-        assert_eq!(rerun(&env), [false, false], "reverted {name}");
-    }
-    env.insert("WC_TEST_INPUTS_VAR".into(), "two".into());
-    assert_eq!(rerun(&env), [true, false]);
+    let pub_scratch = Scratch::new(&cache_dir)?;
+    pub_scratch.publish(&super::pass_cache_path(&cache_dir, &d1), &serde_json::to_vec(&pass)?)?;
+    assert!(super::cached_hit(&cache_dir, "suite-a", &d1));
+    assert!(!super::cached_hit(&cache_dir, "suite-a", &d2));
+
+    // A failing pass is never treated as a cache hit.
+    let fail = super::CargoPass {
+        digest: d2,
+        stats: contain::Stats {
+            exit_code: Some(1),
+            processes: 1,
+            peak_mb: 10.0,
+            cpu_ms: 50.0,
+            wall_ms: 25.0,
+        },
+        when: std::time::SystemTime::now(),
+    };
+    pub_scratch.publish(&super::pass_cache_path(&cache_dir, &d2), &serde_json::to_vec(&fail)?)?;
+    assert!(!super::cached_hit(&cache_dir, "suite-a", &d2));
     Ok(())
 }
 
 #[test]
-fn unobserved_processes_invalidate_the_result() -> Result<()> {
+fn crate_sources_include_native_and_build_inputs() -> Result<()> {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let hasher = FileHasher::default();
+    let collect = |dir: &std::path::Path, is_root: bool| -> Vec<String> {
+        let mut files = Vec::new();
+        super::collect_crate_dir(dir, is_root, &hasher, &mut files).unwrap();
+        files.iter().map(|p| source::slash(p)).collect()
+    };
+
+    let wowsim = collect(&repo.join("crates/wowsim-core"), false);
+    assert!(wowsim.iter().any(|p| p.ends_with("/crates/wowsim-core/src/blocks.h")));
+    assert!(wowsim.iter().any(|p| p.ends_with("/crates/wowsim-core/src/count.h")));
+    assert!(!wowsim.iter().any(|p| p.contains("/crates/wowsim-core/target/")));
+
+    let nav = collect(&repo.join("crates/wc-nav"), false);
+    assert!(nav.iter().any(|p| p.ends_with("/crates/wc-nav/cpp/rcbake_lib.cpp")));
+    assert!(nav.iter().any(|p| p.ends_with("/crates/wc-nav/recast/Include/Recast.h")));
+    assert!(nav.iter().any(|p| p.ends_with("/crates/wc-nav/recast/Source/Recast.cpp")));
+    assert!(!nav.iter().any(|p| p.contains("/crates/wc-nav/target/")));
+
+    let root = collect(&repo, true);
+    assert!(root.iter().any(|p| p.ends_with("/addon/Harvest/Model.lua")));
+
+    // Editing any native source (.h/.cpp in src/, cpp/, recast/) invalidates the digest,
+    // while target/ artifacts are ignored.
     let tmp = Scratch::new(&env::temp_dir())?;
-    let path = tmp.0.join("stranger.py");
-    for body in [
-        "subprocess.run(['cmd','/c','exit 0'],check=True)",
-        r#"subprocess.run(subprocess.list2cmdline([sys.executable,'-I','-c',"import sys; sys.path.insert(0,'tools'); import guard"]),check=True)"#,
+    for sub in ["src", "cpp", "recast/Include", "target/debug"] {
+        fs::create_dir_all(tmp.0.join(sub))?;
+    }
+    fs::write(tmp.0.join("src/lib.rs"), "pub fn f() {}\n")?;
+    fs::write(tmp.0.join("src/count.h"), "#define COUNT 1\n")?;
+    fs::write(tmp.0.join("cpp/wrapper.cpp"), "int x = 1;\n")?;
+    fs::write(tmp.0.join("recast/Include/Recast.h"), "#define RC 1\n")?;
+    fs::write(tmp.0.join("target/debug/out.o"), b"v1")?;
+
+    let digest_of = || -> [u8; 32] {
+        let h = FileHasher::default();
+        let mut files = Vec::new();
+        super::collect_crate_dir(&tmp.0, false, &h, &mut files).unwrap();
+        files.sort();
+        let mut hasher = blake3::Hasher::new();
+        for (p, d) in h.hash_many(&files).unwrap() {
+            hasher.update(source::slash(&p).as_bytes());
+            hasher.update(&d);
+        }
+        hasher.finalize().into()
+    };
+
+    let base = digest_of();
+    fs::write(tmp.0.join("target/debug/out.o"), b"v2")?;
+    assert_eq!(digest_of(), base, "target/ must not affect crate digest");
+
+    for (rel, content) in [
+        ("src/count.h", "#define COUNT 2\n"),
+        ("cpp/wrapper.cpp", "int x = 2;\n"),
+        ("recast/Include/Recast.h", "#define RC 2\n"),
     ] {
-        fs::write(&path, format!("import sys,subprocess\n{body}"))?;
-        assert!(
-            record(&path, &inputs::environment()?)
-                .unwrap_err()
-                .to_string()
-                .contains("unrecorded")
-        );
+        let before = digest_of();
+        fs::write(tmp.0.join(rel), content)?;
+        assert_ne!(digest_of(), before, "editing {rel} must invalidate digest");
     }
     Ok(())
 }

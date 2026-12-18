@@ -5,13 +5,13 @@ One-page ownership index for engineers and agents. Read this first to jump direc
 ## Verification Entry Point
 
 ```text
-wc-dev verify <common|compendium|agent|nav|market|bags|errands|motion|mcp|all|test_ID.py> [--strict] [--plan]
+wc-dev verify <common|compendium|agent|nav|market|bags|errands|motion|mcp|all> [--strict] [--plan]
 wc-dev verify --changed [--base REF] [--plan]
 wc-dev cargo test --workspace
 wc-dev plant <fault.patch or folder>... -- <test command>
 ```
 
-Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/release/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Never run Cargo invocations in parallel.
+Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/bin/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Never run Cargo invocations in parallel.
 
 ## Hard Boundaries
 
@@ -29,7 +29,7 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 | **Window Shell & Drawer** | `WowCompanion_Window` | `WindowStore.lua` (SavedVariables & kept shell handles), `FocusArt.lua` (bronze glow & pointer), `Drawer.lua` (neutral slide-out drawer `WC.Drawer`), `Window.lua` (host geometry, dynamic tab strip & Settings), `WindowKeys.lua` (protected combat nav & shared legend) |
 | **Side Panel** | `WowCompanion_Panels` | `PanelBuild.lua` (view-model builder), `Panel.lua` (structured answer panels, maps, charts, views, history & `WowCompanionPanelsDB`) |
 | **Agent Chat & Sandbox** | `WowCompanion_Agent` | `AgentStore.lua` (SavedVariables & kept handles), `Agent.lua` (composition root, turn acceptance & history), `ChatTab.lua` (Chat tab, split room & Ask box), `JobsModel.lua` / `Jobs.lua` (job/stream state & pending ghosts), `Transcript.lua` (scroll layout & live folds), `ConvMenu.lua` / `ConvList.lua`, `Sandbox.lua` / `Steps.lua` / `Export.lua`, `TaintAudit.lua` |
-| **Harvest & Compendium** | `Harvest`, `Harvest_Checklist`, `WowCompanion_Compendium`, `Compendium_Professions`, `WowCompanion_Items`, `WowCompanion_Loot` | `Harvest/{Core,Model,Journal,Height,Path,Edges,Windows,Quests}.lua` (append-only schema-31 recording & height probes); `Harvest_Checklist/{Checklist,Checkpoint,Records,Book,Claims}.lua` (COW format-19 store & evidence fold), `{Places,Grid,Fused}.lua` (spatial geometry, heat & occupancy), `{BookStore,BookIndex,Find,BookMarket}.lua` (indexes & demand jobs), `{BookListModel,BookEntityModel,BookZoneModel,BookItemModel,BookRecipeModel,BookSpellModel,BookLootModel,BookPlaces,BookFormat,BookLayers}.lua` (headless models, palette & layer solver), `Provide.lua` (external provider API); `WowCompanion_Compendium/{MapOverlays,MapArt,BookMap,BookGuide,BookList,BookPreview,BookTab}.lua` (Compendium tab UI, map canvas & fog art); `Compendium_Professions/Data.lua` (generated recipes & profession catalog); `WowCompanion_Loot/LootData.lua` |
+| **Harvest & Compendium** | `Harvest`, `Harvest_Checklist`, `WowCompanion_Compendium`, `Compendium_Professions`, `WowCompanion_Items`, `WowCompanion_Loot` | `Harvest/{Core,Model,Journal,Height,Path,Edges,Windows,Quests}.lua` (schema-33 recording, height probes and journal retention based on verified checkpoints and copy acknowledgements); `Harvest_Checklist/{Checklist,Checkpoint,Records,Book,Claims}.lua` (build-independent format-22 checkpoints and evidence fold), `{Places,Grid,Fused}.lua` (spatial geometry, heat & occupancy), `{BookStore,BookIndex,Find,BookMarket}.lua` (indexes & demand jobs), `{BookListModel,BookEntityModel,BookZoneModel,BookItemModel,BookRecipeModel,BookSpellModel,BookLootModel,BookPlaces,BookFormat,BookLayers}.lua` (headless models, palette & layer solver), `Provide.lua` (external provider API); `WowCompanion_Compendium/{MapOverlays,MapArt,BookMap,BookGuide,BookList,BookPreview,BookTab}.lua` (Compendium tab UI, map canvas & fog art); `Compendium_Professions/Data.lua` (generated recipes & profession catalog); `WowCompanion_Loot/LootData.lua` |
 | **Navigation & Errands** | `WowCompanion_Travel`, `WowCompanion_Nav`, `WowCompanion_Errands`, `WowCompanion_Pins` | `Walk.lua` (tile cache, footing, A* search & corridor steering), `Plan.lua` (multi-modal itinerary planner), `Travel.lua` / `TravelData.lua` (flight/ride/lift graph & timings); `Arrow.lua` (HUD, player observation & trip quotes); `Errands.lua` / `Route.lua` / `ErrandsTracker.lua` / `ErrandsRoute.lua` (DAG solver & task UI); `Pins.lua` / `Route.lua` (map pins & lines) |
 | **Market, Counter & Bags** | `WowCompanion_Market`, `WowCompanion_Counter`, `WowCompanion_Bags` | `Market.lua` (zlib/base64 paged scans, history & auction rule), `ReadModel.lua` (throttled AH query pump), `Trade.lua` (single mutation owner, receipts & bag eligibility), `PostModel.lua` / `PurchaseModel.lua` (buy/bid/post safety), `Mail.lua`, `Price.lua`; `WowCompanion_Counter/{AuctionBuying,AuctionCounter,AuctionPost,AuctionLength,AuctionBuy,MailPlaces,StandIn,AuctionHouse,Mailbox,CounterPages}.lua`; `WowCompanion_Bags/{BagsEvaluate,BagSwap,MakeRoom}.lua` |
 
@@ -40,32 +40,35 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 | **Daemon, Lifecycle & Handover** | `src/main.rs`, `src/watcher.rs` (tray watcher & auto-relaunch), `src/run.rs` (service entrypoint), `src/lifecycle.rs` / `src/restart.rs` / `src/takeover.rs` (handover & locks), `src/game.rs` (`Wow.exe` identity), `src/tray.rs`, `src/heartbeat.rs`, `src/doctor.rs` |
 | **Durable State & Wire** | `src/ledger.rs` (`ledger.json` turns, jobs, claims, line counters), `src/inbox.rs` (`inbox.json` & `Mail.lua` generation), `src/session.rs` (`Mailbox` account + `mailOwner` identity), `src/channel.rs` / `src/bells.rs` / `src/message.rs`, `src/wire.rs` / `src/wire/panel.rs` (message catalog, value codec and panel grammar), `src/stream/{mod,bank,wire,ttf}.rs` (FSB2 font-glyph streaming), `src/strip.rs` / `src/cells.rs` (screen-strip reader), `src/savedvars.rs` / `src/backups.rs` |
 | **Agent Engines & Context** | `src/agent.rs` (round controller), `src/runs.rs` (published job recovery), `src/context.rs` (prompt assembly), `src/agent/{engine,spoken,progress,describe}.rs`, `src/turn.rs`, `src/turn/{draft,followups}.rs`, `src/agent/engine/{claude.rs,claude/stream.rs,codex.rs,agy.rs,say.rs}`, `src/hook.rs`, `src/dev_load.rs`, `src/usage.rs` |
-| **MCP Servers** | `src/mcp.rs` (18 player tools), `src/mcp/dev.rs` (4 developer tools), `src/mcp/{live.rs,live/schema.rs,python.rs,screenshot.rs,item_info.rs,gear.rs}`, `src/items.rs`, `src/compendium.rs`, `tests/mcp.rs` |
-| **Install, Settings & Data Sync** | `src/install.rs` (ownership-checked install + 512 slots), `src/settings_page.rs`, `src/harvest.rs` / `src/market.rs` / `src/auctions.rs` / `src/combatlog.rs` / `src/data.rs`, `packaging/{shipped,addons,package,index}.ps1` |
+| **MCP Servers** | `src/mcp.rs` (18 player tools), `src/mcp/dev.rs` (4 developer tools), `src/mcp/{live.rs,live/schema.rs,research.rs,screenshot.rs,item_info.rs,gear.rs}`, `src/items.rs`, `src/compendium.rs`, `tests/mcp.rs` |
+| **Install, Settings & Data Sync** | `src/install.rs` (ownership-checked install + 512 slots), `src/settings_page.rs`, `src/harvest.rs` / `src/market.rs` / `src/market_report.rs` / `src/auctions.rs` / `src/crafts.rs` / `src/combatlog.rs` / `src/data.rs`, `packaging/{shipped,addons,package,index}.ps1` |
 | **Workspace Crates** | `crates/settings/` (`lib.rs`, `platform.rs` Win32 jobs/locks/desktops, `changes.rs` install ledger), `crates/voice/` (`lib.rs`, `worker.rs` isolated speech child, `mic.rs`, `stream.rs`, `transcribe.rs`, `targets.rs`), `crates/pad/` (HID/XInput), `crates/setup/` (standalone Setup GUI wizard) |
 
-## Python Tools & Harnesses (`tools/`)
+## Developer tools and tests
 
-- **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `wc-dev run`, `tools/guard.py`, `tools/test_agent_ergonomics.py`, `tools/test_repository_paths.py`
-- **Canonical Lua test harnesses:** `tools/luagame.py` + `tools/luagame_ui.lua` (`luagame.ui()`), `tools/harness_arrow.py` and `crates/wc-nav/src/harness.rs` (Nav's); every other page runs on WoWSim (`tools/wowsim/`, `crates/wowsim-core/`)
-- **MCP / agent runtime backends (shipped in `packaging/shipped.ps1`):** `tools/{market,auctions,auction_catalogue,scans,scan_math,farm,crafts,recipes,plan,journal,saves,item_availability,harvest,combatlog,compendium,agent_usage,audit,preview,harvest_upload}.py`, `tools/data/{eglink,eglink_pack,fetch}.py`
-- **Offline data & nav builders (dev-only):** `crates/wc-nav` (CASC, geometry, in-process Recast bake, join, bound, pack, travel, fieldlap, passages), `tools/data/{baseline_pack,compendium_index}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`
+- **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev queue`, `tools/guard.py`, `crates/wc-dev/tests/repository.rs`
+- Cargo runs the Lua scenarios in `crates/wowsim-core/tests/`, including the Agent, checklist and market suites. Channel tests live in `src/stream/channel/`. Navigation uses `crates/wc-nav/src/harness.rs`.
+- The companion runs player research tools natively. Developer previews use `tools/preview.py`.
+- **Offline data & nav builders (dev-only):** `crates/wc-nav` (CASC, geometry, in-process Recast bake, join, bound, pack, travel, fieldlap, passages), `tools/data/{baseline_pack,compendium_index,eglink,eglink_pack,fetch}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`
 
 ## Parts
 Each addon, crate, `src/*.rs` module and agent CLI has a line here. Its entry file's header holds the rest.
-`python -I tools/guard.py tools/test_repository_paths.py` checks this index and the paths in backticks
+`wc-dev cargo test --manifest-path crates/wc-dev/Cargo.toml --release --test repository` checks this index and the paths in backticks
 in tracked text. It checks whitespace-separated words and values in `--option=value` arguments.
 Paths starting with a top-level repository folder must exist or be ignored by Git.
 History, looks, proposals, release notes and reviews keep the paths of their day.
 
 The PC side:
 
+- `crates/agent-catalog`: the agent CLIs (engines) and the models each offers, for the companion's conversations and the orchestrator's cards alike (`crates/agent-catalog/src/lib.rs`)
 - `crates/pad`: the controller over raw HID or XInput, and the keyboard and mouse buttons; which bits are buttons comes from the pad (`crates/pad/src/lib.rs`)
 - `crates/voice`: the mic, the push-to-talk loop and speech (Whisper, streaming Nemotron, or none), its own crate (`crates/voice/src/lib.rs`)
 - `crates/settings`: this PC's `settings.toml`, Blizzard's API client, and the OS behind `platform.rs` (`crates/settings/src/lib.rs`)
 - `crates/setup`: the setup window: hardware, speech models, Python packages, auction data, start with Windows (`crates/setup/src/main.rs`)
 - `crates/wc-dev` contains builds and tests, checks Lua, dependency boundaries and change impact in a standalone binary (`crates/wc-dev/src/main.rs`)
 - `crates/wc-nav`: standalone walking-map pipeline (CASC reader, geometry, vendored Recast in-process bake, mesh join, ALT bound, addon pack, travel facts, fieldlap, passages, and Lua 5.1 nav test suites) (`crates/wc-nav/src/main.rs`)
+- `crates/wc-orch`: the orchestrator: cards in `S:\wc-orch\queue.toml` become merged branches through agent runs, checks, reviews and batched merges, each card's progress a fold over its own journal (`crates/wc-orch/src/lib.rs`)
+- `crates/wc-tickets`: the machine's CPU tickets: a broker every compile, test binary and check asks before it computes, budgeted for whether WoW is running (`crates/wc-tickets/src/lib.rs`)
 - `crates/wowsim-core` runs addons offline with native Lua 5.1 and a portable Rust widget tree and software renderer (`crates/wowsim-core/src/lib.rs`)
 - `src/main.rs`: the module list and `main`, which hands every command to `commands.rs`
 - `src/run.rs`: `run`, the companion itself: the list of what it starts, in order
@@ -73,13 +76,14 @@ The PC side:
 - `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
 - `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
 - `src/voice_events.rs`: the clip worker pairs releases and results in order and submits gathered speech
-- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/gear.rs` finds usable gear by what it is, beside equipped items, with prices and sources. `src/mcp/python.rs` maps typed player requests to guarded scripts.
+- `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/gear.rs` finds usable gear by what it is, beside equipped items, with prices and sources. `src/mcp/research.rs` validates typed requests and runs the companion’s native commands.
 - `src/compendium.rs` reads the bundled records and searches their names in process
 - `src/items.rs` owns Forever item facts (DB2 tables, CASC WDC5, DBCache hotfixes, ItemProbe, Availability.lua, `wow-companion items`)
+- `src/recipes.rs` looks up recipes, their ingredients and products, teachers and vendors.
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
 - `src/channel.rs`: the sender, the slots and the bells: one sender thread, one write and one bell a batch
 - `src/inbox.rs`: the one inbox (the Mailbox's `Mail.lua`): the session's numbered writes and the ledger's
-- `src/channel_harness.rs` (tests only) drives the real channel and inbox code over seeded histories of game events in an in-memory world, checks the channel's properties after every step and writes traces that `tools/test_channel_replay.py` replays through the real Link.lua
+- `src/channel_harness.rs` (tests only) drives the real channel and inbox code over seeded histories of game events in an in-memory world, checks the channel's properties after every step and writes traces that `crates/wowsim-core/tests/addons/channel_replay.rs` replays through the real Link.lua
 - `src/stream/` holds activity, growing chat and panel drafts for each stable conversation ID, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
@@ -109,16 +113,26 @@ The PC side:
 - `src/lifecycle.rs`: one companion at a time, PID/lock/lifetime, pause file, clean exit record
 - `src/watcher.rs`: `start`: wakes the companion with WoW; runs the auction data, combat log, data commits, extensions
 - `src/tray.rs`: the watcher's tray icon and menu
-- `src/auctions.rs`: `tools/auctions.py tick` every 5 minutes from the watcher, game open or not
-- `src/combatlog.rs`: `tools/combatlog.py read` every 5 minutes while the game runs
-- `src/market.rs`: keeps Market's scans and reads a house's newest scan (Market's or Blizzard's snapshot)
-- `src/harvest.rs` copies closed journal chunks off the save. Opt-in sharing uploads unsent chunks for the selected install.
+- `src/auctions.rs` checks every five minutes for houses due for a 15-minute refresh and publishes `Sales.lua`. The same Blizzard client serves `wow-companion quest-requirements ID ...` when `harvest_query` requests published prerequisites.
+- `src/journal.rs` scores research predictions from archived scans and trades.
+- `src/farm.rs` ranks kills and traces item sources.
+- `src/plan.rs` reserves supplies and exports profession errands.
+- `src/availability.rs` publishes the Items pack's evidence.
+- `src/eglink.rs` reads the raw observations at the shipped EG Link revision.
+- `src/combatlog.rs`: `wow-companion combatlog read` every 5 minutes while the game runs
+- `src/market.rs` stores and reads Market scans and Blizzard snapshots by auction house. Scans and saved price history share one page reader. A mismatched directory stops publication before `Sales.lua` changes.
+- `src/market_report.rs` serves `wow-companion market` and `market_query`.
+- `src/crafts.rs` prices client crafts for `wow-companion crafts` and `economy_plan`.
+- `src/harvest.rs` copies closed chunks and verifies the journal against its manifest. Offline pack builders use `wow-companion harvest snapshot` to stream the verified prefix followed by one JSON line per chunk containing its number and decoded records. With `-`, the same reader consumes JSON lines of `[number, text]` from stdin. Numbered chunks must form a closed prefix. Collector fragments use a null number. Stdin supplies no manifest, so its prefix metadata is null. Opt-in sharing uploads unsent chunks for the selected install.
+- `src/harvest_report.rs` combines journal observations, profession data and quest records for `wow-companion harvest`.
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
 - `src/audit.rs` owns the background writer for audit.log and timing.log
 - `src/crash.rs`: crash.log (panics only); a request ended failed (a panic's too); essential threads; an unexpected stop (lifecycle's exit record) said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
 - `src/strip.rs` samples the live read position in the background and decodes full strips on request.
+- `src/diagnostics.rs` requests Lua timings and taint audits over the live strip.
+- `src/chatshot.rs` prepares an image as a chat texture and prints the markup for its visible area.
 - `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again as the addons' own code, available to developers and conversations enabled in Settings
 - `src/cells.rs`: the data strip's cells: their layout, the corner a read takes, a capture read cell by cell
 - `src/duplication.rs`: the strip's corner read through DXGI Desktop Duplication, SDR or HDR undone

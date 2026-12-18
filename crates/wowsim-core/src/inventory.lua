@@ -13,8 +13,18 @@ ITEM_QUALITY_COLORS = {
 	[4] = { r = 0.64, g = 0.21, b = 0.93, hex = "|cffa335ee", color = CreateColor(0.64, 0.21, 0.93, 1) },
 	[5] = { r = 1.00, g = 0.50, b = 0.00, hex = "|cffff8000", color = CreateColor(1, 0.5, 0, 1) },
 }
-local items={}
-for _,item in ipairs(...) do items[item.id]=item end
+local items, cached = {}, {}
+for _, item in ipairs(...) do items[item.id], cached[item.id] = item, item end
+function CacheItem(id, data)
+	if data then items[id]=data end
+	cached[id]=assert(items[id])
+end
+function EvictItem(id)
+	cached[id] = nil
+end
+local function itemID(item)
+	return tonumber(item) or (type(item) == "string" and tonumber(item:match("item:(%d+)")))
+end
 local FIXTURE_SPELLS={
 	[8921] = {name="Moonfire", icon=136096, desc="Burns the enemy for Arcane damage and causes additional Arcane damage over 12 sec."},
 	[2108] = {name="Leatherworking", icon=136247, desc="Craft leather armor and kits from hides and scales."},
@@ -70,10 +80,14 @@ function GetSpellInfo(id)
 end
 
 -- Bags / Inventory / Mail / Auction House fixtures
-local FIXTURE_BAGS = {
-	[0] = {},
-}
+local FIXTURE_BAGS, capacity = {[0]={}}, {[0]=16}
+function SetBag(b, size, slots)
+    capacity[b], FIXTURE_BAGS[b] = size, slots
+end
 local cursorItem = nil
+function CursorSlot()
+    if cursorItem then return cursorItem.bag, cursorItem.slot end
+end
 local lockedSlots = {}
 local function slotKey(bag, slot) return tostring(bag) .. ":" .. tostring(slot) end
 local function itemLinkOf(id)
@@ -109,10 +123,15 @@ local INV_SLOTS = {
 	[13] = "TRINKET0SLOT", [14] = "TRINKET1SLOT", [15] = "BACKSLOT", [16] = "MAINHANDSLOT",
 	[17] = "SECONDARYHANDSLOT", [18] = "RANGEDSLOT", [19] = "TABARDSLOT",
 }
-function GetInventoryItemID(_, slot) return slot == 16 and 11815 or nil end
-function GetInventoryItemLink(_, slot) return slot == 16 and "|cff0070dd|Hitem:11815|h[Hand of Justice]|h|r" or nil end
-function GetInventoryItemTexture(_, slot) return slot == 16 and 133443 or nil end
-function GetInventoryItemDurability(_, slot) if slot == 16 then return 100, 100 end end
+local equipped={[16]={id=11815,link="|cff0070dd|Hitem:11815|h[Hand of Justice]|h|r",icon=133443}}
+function EquipItem(slot,id)
+    equipped[slot]=id and {id=id,link=itemLinkOf(id),icon=items[id].icon}
+    FIRE("PLAYER_EQUIPMENT_CHANGED",slot,id~=nil)
+end
+function GetInventoryItemID(_,slot) local item=equipped[slot] return item and item.id end
+function GetInventoryItemLink(_,slot) local item=equipped[slot] return item and item.link end
+function GetInventoryItemTexture(_,slot) local item=equipped[slot] return item and item.icon end
+function GetInventoryItemDurability(_,slot) if equipped[slot] then return 100,100 end end
 C_PaperDollInfo = {
 	GetInventorySlotInfoForInvSlot = function(slot)
 		local name = INV_SLOTS[tonumber(slot) or 0]
@@ -124,9 +143,9 @@ C_NewItems = { RemoveNewItem = function() end }
 function DressUpItemLink() return false end
 
 C_Item = {
-	IsItemDataCachedByID = function() return true end,
+	IsItemDataCachedByID = function(id) return cached[itemID(id)] ~= nil end,
 	RequestLoadItemDataByID = function() end,
-	GetItemNameByID = function(id) local it = items[id] return it and it.name or nil end,
+	GetItemNameByID = function(id) local it = cached[itemID(id)] return it and it.name end,
 	GetItemMaxStackSizeByID = function(id) local it = items[id] return it and it.stack end,
 	GetItemIconByID = function(id) local it = items[id] return it and it.icon or 134400 end,
 	GetItemQualityByID = function(id) local it = items[id] return it and it.quality or 1 end,
@@ -140,8 +159,7 @@ C_Item = {
 		return t and t[tonumber(s) or -1] or "", false
 	end,
 	GetItemInventoryTypeByID = function(id)
-		local nid = tonumber(id) or (type(id) == "string" and tonumber(id:match("item:(%d+)")))
-		local it = nid and items[nid]
+		local it = items[itemID(id)]
 		return it and it.invType or 0
 	end,
 	GetItemLink = function(loc)
@@ -175,17 +193,16 @@ C_Item = {
 	IsUsableItem = function(id) return items[tonumber(id) or 0] ~= nil, false end,
 	GetDetailedItemLevelInfo = function(id) local it = items[id] return it and it.ilvl or 50 end,
 	GetItemInfo = function(id)
-		local nid = tonumber(id)
-		if not nid and type(id) == "string" then nid = tonumber(id:match("item:(%d+)")) end
-		local it = nid and items[nid]
-		if not it then return nil end
-		local link = itemLinkOf(nid)
-		return it.name, link, it.quality, it.ilvl, it.req, it.cls, it.sub, it.stack, "", it.icon, it.vendor
+		local nid = itemID(id)
+		local it = cached[nid]
+		if not it then return end
+		local link = it.link or itemLinkOf(nid)
+		return it.name, link, it.quality, it.ilvl, it.req, it.cls, it.sub, it.stack, it.equipLoc or "", it.icon, it.vendor
 	end,
 	GetItemInfoInstant = function(id)
 		local it = items[tonumber(id) or 0]
 		if not it then return id, "Trade Goods", "Other", "", 134400, 7, 0 end
-		return tonumber(id), it.cls, it.sub, "", it.icon, it.classID, it.subclassID
+		return tonumber(id), it.cls, it.sub, it.equipLoc or "", it.icon, it.classID, it.subclassID
 	end,
 	GetItemCount = function(id, bank)
 		local total = 0
@@ -223,7 +240,7 @@ C_Item = {
 		end
 	end,
 	PickupItem = function(id)
-		local nid = tonumber(id) or (type(id) == "string" and tonumber(id:match("item:(%d+)")))
+		local nid = itemID(id)
 		if nid then cursorItem = { kind = "item", id = nid, link = itemLinkOf(nid) } end
 	end,
 	DropItemOnUnit = function() cursorItem = nil end,
@@ -238,28 +255,53 @@ C_Item = {
 ItemLocation = {
 	CreateFromBagAndSlot = function(_, bag, slot) return { bagID = bag, slotIndex = slot, IsBagAndSlot=function() return true end, GetBagAndSlot=function() return bag,slot end, IsValid=function() return C_Container.GetContainerItemID(bag,slot)~=nil end } end,
 }
-Item = {
-	CreateFromItemID = function(_, id)
+do
+	local waiters = {}
+	local wf = CreateFrame("Frame")
+	wf:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+	wf:SetScript("OnEvent", function(_, _, itemID, ok)
+		local list = waiters[itemID]
+		if not list then return end
+		waiters[itemID] = nil
+		if ok then
+			for _, fn in ipairs(list) do fn() end
+		end
+	end)
+	local function makeItemObj(id)
 		return {
 			itemID = id,
-			ContinueOnItemLoad = function(_, fn) if fn then fn() end end,
-			IsItemDataCached = function() return true end,
+			GetItemID = function(s) return s.itemID end,
+			IsItemDataCached = function(s) return s.itemID ~= nil and C_Item.IsItemDataCachedByID(s.itemID) end,
+			ContinueOnItemLoad = function(s, fn)
+				if type(fn) ~= "function" then return end
+				if s.itemID and C_Item.IsItemDataCachedByID(s.itemID) then
+					fn()
+				elseif s.itemID then
+					waiters[s.itemID] = waiters[s.itemID] or {}
+					waiters[s.itemID][#waiters[s.itemID] + 1] = fn
+					C_Item.RequestLoadItemDataByID(s.itemID)
+				end
+			end,
 		}
-	end,
-	CreateFromBagAndSlot = function(_, bag, slot)
-		local b = FIXTURE_BAGS[bag]
-		local e = b and b[slot]
-		return {
-			itemID = e and e.id or 0,
-			ContinueOnItemLoad = function(_, fn) if fn then fn() end end,
-			IsItemDataCached = function() return true end,
-		}
-	end,
-}
+	end
+	Item = {
+		CreateFromItemID = function(_, id) return makeItemObj(tonumber(id)) end,
+		CreateFromBagAndSlot = function(_, bag, slot) return makeItemObj(C_Container.GetContainerItemID(bag, slot)) end,
+	}
+end
+
 C_Container = {
-    CalculateTotalNumberOfFreeBagSlots = function() return C_Container.GetContainerNumFreeSlots(0) end,
-	GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,
-	GetContainerNumFreeSlots = function(b) return b == 0 and 16-#FIXTURE_BAGS[0] or 0 end,
+    CalculateTotalNumberOfFreeBagSlots = function()
+        local free = 0
+        for b in pairs(capacity) do free = free + C_Container.GetContainerNumFreeSlots(b) end
+        return free
+    end,
+    GetContainerNumSlots = function(b) return capacity[b] or 0 end,
+    GetContainerNumFreeSlots = function(b)
+        local free = capacity[b] or 0
+        for _ in pairs(FIXTURE_BAGS[b] or {}) do free = free - 1 end
+        return free
+    end,
 	GetContainerItemID = function(b, s) local bag = FIXTURE_BAGS[b] return bag and bag[s] and bag[s].id or nil end,
 	GetContainerItemLink = function(b, s)
 		local bag = FIXTURE_BAGS[b]
@@ -334,6 +376,15 @@ local function fixturePrice(id, idx)
 	local qtys = { 20, 10, 20 }
 	return math.floor(base * mult), qtys[idx] or 5
 end
+local function post(loc, duration, quantity, prices)
+	local bag = FIXTURE_BAGS[loc.bagID]
+	local item = bag and bag[loc.slotIndex]
+	local index = #_UI_POSTED + 1
+	prices.itemID, prices.dur, prices.qty = item and item.id, duration, quantity
+	_UI_POSTED[index] = prices
+	C_Timer.After(0, function() FIRE("AUCTION_HOUSE_AUCTION_CREATED", 7000 + index) end)
+	return false -- needsConfirmation
+end
 C_AuctionHouse = {
 	IsThrottledMessageSystemReady = function() return true end,
 	IsSellItemValid = function() return true end,
@@ -367,18 +418,10 @@ C_AuctionHouse = {
 	CalculateItemDeposit = function() return 350 end,
 	CalculateCommodityDeposit = function() return 350 end,
 	PostItem = function(loc, dur, qty, bid, buyout)
-		local bag = FIXTURE_BAGS[loc.bagID]
-		local e = bag and bag[loc.slotIndex]
-		_UI_POSTED[#_UI_POSTED + 1] = { itemID = e and e.id, qty = qty, bid = bid, buyout = buyout, dur = dur }
-		C_Timer.After(0, function() FIRE("AUCTION_HOUSE_AUCTION_CREATED", 7000 + #_UI_POSTED) end)
-		return true
+		return post(loc, dur, qty, { bid = bid, buyout = buyout })
 	end,
 	PostCommodity = function(loc, dur, qty, unitPrice)
-		local bag = FIXTURE_BAGS[loc.bagID]
-		local e = bag and bag[loc.slotIndex]
-		_UI_POSTED[#_UI_POSTED + 1] = { itemID = e and e.id, qty = qty, unitPrice = unitPrice, dur = dur }
-		C_Timer.After(0, function() FIRE("AUCTION_HOUSE_AUCTION_CREATED", 7000 + #_UI_POSTED) end)
-		return true
+		return post(loc, dur, qty, { unitPrice = unitPrice })
 	end,
 	HasSearchResults = function() return false end,
 	SendBrowseQuery = function() end,
@@ -503,128 +546,213 @@ C_AuctionHouse = {
 	GetReplicateItemTimeLeft = function() return 0 end,
 }
 
--- Mailbox API
-local MAIL_ITEMS = {}
-local letters = {
-	{ sender = "Auction House", subject = "Auction successful: Rugged Leather (20)", money = 27550, cod = 0, days = 29.5, items = 0, read = false },
-	{ sender = "Auction House", subject = "Auction won: Black Lotus", money = 0, cod = 0, days = 28.2, items = 1, read = false, itemID = 13468, count = 1 },
-	{ sender = "Thrag", subject = "Raid consumables for BWL", money = 50000, cod = 0, days = 18.0, items = 1, read = true, itemID = 13452, count = 5 },
-}
-function GetInboxNumItems() return #MAIL_ITEMS, #MAIL_ITEMS end
+local playerMoney = 4821540
+function GetMoney() return playerMoney end
+function SetMoney(n)
+    playerMoney=n
+    FIRE("PLAYER_MONEY")
+end
+local function room()
+    for b=0,NUM_BAG_SLOTS do
+        local slots=C_Container.GetContainerNumSlots(b) or 0
+        if slots>0 then
+            local bag=FIXTURE_BAGS[b]
+            if not bag then bag={} FIXTURE_BAGS[b]=bag end
+            for i=1,slots do
+                if not bag[i] then return b,i end
+            end
+        end
+    end
+end
+local function changed(b)
+    FIRE("BAG_UPDATE",b)
+    FIRE("BAG_UPDATE_DELAYED")
+end
+function AddBagItem(id,count)
+    local b,i=room()
+    assert(b,"bags full")
+    FIXTURE_BAGS[b][i]={id=id,count=count or 1}
+    changed(b)
+    return b,i
+end
+function RemoveBagItem(b,i,count)
+    local item=assert(FIXTURE_BAGS[b][i])
+    count=count or item.count
+    assert(count>0 and item.count>=count)
+    item.count=item.count-count
+    if item.count==0 then FIXTURE_BAGS[b][i]=nil end
+    changed(b)
+end
+
+function C_Container.UseContainerItem(b,i)
+    assert(IsHardwareEvent(),"ADDON_ACTION_FORBIDDEN: UseContainerItem")
+    RemoveBagItem(b,i,1)
+end
+
+MailFrame=CreateFrame("Frame","MailFrame",UIParent)
+MailFrame:Hide()
+local inbox,pending={},nil
+local sent,returned={},{}
+function ReceiveMail(sender,subject,money,attachments,cod)
+    table.insert(inbox,1,{sender=sender,subject=subject,money=money or 0,cod=cod or 0,items=attachments or {}})
+    FIRE("UPDATE_PENDING_MAIL")
+    FIRE("MAIL_INBOX_UPDATE")
+end
+function SetInboxCOD(i,cod)
+    inbox[i].cod=cod
+    FIRE("MAIL_INBOX_UPDATE")
+end
+function SentMail() return CopyTable(sent) end
+function ReturnedMail() return CopyTable(returned) end
+function GetInboxNumItems() return #inbox,#inbox end
 function GetInboxHeaderInfo(i)
-	local m = MAIL_ITEMS[i]
-	if not m then return end
-	return nil, nil, m.sender, m.subject, m.money, m.cod, m.days, m.items, m.read, false, false, false, false
+    local m=inbox[i]
+    if not m then return end
+    local n=0
+    for _ in pairs(m.items) do n=n+1 end
+    return nil,nil,m.sender,m.subject,m.money,m.cod,m.days or 30,n,m.read or false,false,false,m.sender~="Auction House",false
 end
-function GetInboxItem(i, slot)
-	local m = MAIL_ITEMS[i]
-	if not (m and m.itemID and slot == 1) then return end
-	local it = items[m.itemID]
-	return it.name, m.itemID, it.icon, m.count, it.quality, true
+function GetInboxItem(i,slot)
+    local a=inbox[i] and inbox[i].items[slot]
+    if a then
+        local it=items[a.id]
+        return it.name,a.id,it.icon,a.count,it.quality,true
+    end
 end
-function GetInboxItemLink(i, slot)
-	local m = MAIL_ITEMS[i]
-	if not (m and m.itemID and slot == 1) then return end
-	local it = items[m.itemID]
-	return "|cffffffff|Hitem:" .. m.itemID .. "|h[" .. it.name .. "]|h|r"
+function GetInboxItemLink(i,slot)
+    local a=inbox[i] and inbox[i].items[slot]
+    if a then return itemLinkOf(a.id) end
 end
 ATTACHMENTS_MAX_SEND,ATTACHMENTS_MAX_RECEIVE=12,12
 C_Mail={}
-function C_Mail.IsCommandPending() return false end
+function C_Mail.IsCommandPending() return pending~=nil end
 function C_Mail.CanCheckInbox() return true,0 end
 function C_Mail.IsCODEnabled() return true end
-function C_Mail.HasInboxMoney(i) return MAIL_ITEMS[i] and MAIL_ITEMS[i].money>0 or false end
+function C_Mail.HasInboxMoney(i) return inbox[i] and inbox[i].money>0 or false end
 function InboxItemCanDelete(i)
-    local m=MAIL_ITEMS[i]
-    return m and m.items==0 and m.money==0 or false
+    local m=inbox[i]
+    return m and not next(m.items) and m.money==0 or false
 end
-function GetInboxText(i) return MAIL_ITEMS[i] and (MAIL_ITEMS[i].body or "") end
+function GetInboxText(i) return inbox[i] and (inbox[i].body or "") end
 function GetInboxInvoiceInfo() end
-local playerMoney = 4821540
-local sendMailMoney, sendMailCOD = 0, 0
-local sendMailAttachments = {}
-function CursorHasItem() return cursorItem ~= nil and cursorItem.kind == "item" end
-function GetSendMailCOD() return sendMailCOD end
-function SetSendMailCOD(copper) sendMailCOD = floor(tonumber(copper) or 0) end
-function GetSendMailPrice() return 30 end
-function GetSendMailItemLink(slot)
-	local a = sendMailAttachments[slot or 1]
-	return a and a.link or nil
-end
-function HasSendMailItem(slot) return sendMailAttachments[slot or 1] ~= nil end
-function ClickSendMailItemButton(slot)
-	slot = slot or 1
-	if cursorItem and cursorItem.kind == "item" then
-		sendMailAttachments[slot] = { id = cursorItem.id, count = cursorItem.count or 1, link = cursorItem.link }
-		cursorItem = nil
-	else
-		sendMailAttachments[slot] = nil
-	end
-	FIRE("MAIL_SEND_INFO_UPDATE")
-end
-function SetSendMailShowing(on) end
 function HasNewMail()
-    for _,m in ipairs(MAIL_ITEMS) do if not m.read then return true end end
+    for _,m in ipairs(inbox) do if not m.read then return true end end
     return false
 end
 function CheckInbox() end
-function CloseMail() FIRE("MAIL_CLOSED") end
-function TakeInboxMoney(i)
-	local m = MAIL_ITEMS[i]
-	if m and m.money and m.money > 0 then
-		playerMoney = playerMoney + m.money
-		m.money = 0
-		FIRE("MAIL_INBOX_UPDATE")
-	end
+function CloseMail()
+    pending=nil
+    MailFrame:Hide()
+    FIRE("MAIL_CLOSED")
+    FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE",Enum.PlayerInteractionType.MailInfo)
 end
-function TakeInboxItem(i, slot)
-	local m = MAIL_ITEMS[i]
-	if m and m.itemID and (slot == nil or slot == 1) then
-		AddBagItem(m.itemID, m.count or 1)
-		m.itemID, m.count, m.items = nil, nil, 0
-		FIRE("MAIL_INBOX_UPDATE")
-	end
+local function submit(commit)
+    if pending then return end
+    pending=commit
+    C_Timer.After(0,function()
+        if pending~=commit then return end
+        pending=nil
+        commit()
+    end)
+end
+local function claim(i,apply)
+    local m=inbox[i]
+    submit(function()
+        if not m or inbox[i]~=m then return FIRE("MAIL_FAILED") end
+        if apply(m) then FIRE("MAIL_INBOX_UPDATE") end
+    end)
+end
+function TakeInboxMoney(i)
+    claim(i,function(m)
+        local n=m.money
+        m.money=0
+        SetMoney(playerMoney+n)
+        return true
+    end)
+end
+function TakeInboxItem(i,slot)
+    claim(i,function(m)
+        local a=m.items[slot]
+        if not a or m.cod>playerMoney or not room() then
+            FIRE("MAIL_FAILED",a and a.id)
+            return
+        end
+        local cod=m.cod
+        m.items[slot],m.cod,playerMoney=nil,0,playerMoney-cod
+        AddBagItem(a.id,a.count)
+        if cod>0 then FIRE("PLAYER_MONEY") end
+        return true
+    end)
 end
 function DeleteInboxItem(i)
-	if MAIL_ITEMS[i] then
-		table.remove(MAIL_ITEMS, i)
-		FIRE("MAIL_INBOX_UPDATE")
-	end
+    claim(i,function()
+        if not InboxItemCanDelete(i) then return FIRE("MAIL_FAILED") end
+        return table.remove(inbox,i)
+    end)
 end
 function ReturnInboxItem(i)
-	if MAIL_ITEMS[i] then
-		table.remove(MAIL_ITEMS, i)
-		FIRE("MAIL_INBOX_UPDATE")
-	end
+    claim(i,function()
+        returned[#returned+1]=table.remove(inbox,i)
+        return true
+    end)
 end
-function GetSendMailMoney() return sendMailMoney end
-function SetSendMailMoney(copper) sendMailMoney = floor(tonumber(copper) or 0) return true end
+local amount,cod,attachments,showing=0,0,{},false
+function CursorHasItem() return cursorItem~=nil and cursorItem.kind=="item" end
+function GetSendMailCOD() return cod end
+function SetSendMailCOD(n) cod=floor(tonumber(n) or 0) end
+function GetSendMailPrice() return 30 end
+function GetSendMailItemLink(slot)
+    local a=attachments[slot or 1]
+    return a and a.link
+end
+function HasSendMailItem(slot) return attachments[slot or 1]~=nil end
+function ClickSendMailItemButton(slot)
+    slot=slot or 1
+    attachments[slot],cursorItem=cursorItem,attachments[slot]
+    FIRE("MAIL_SEND_INFO_UPDATE")
+end
+function SetSendMailShowing(on) showing=on end
+function IsSendMailShowing() return showing end
+function GetSendMailMoney() return amount end
+function SetSendMailMoney(n) amount=floor(tonumber(n) or 0) return true end
 function GetSendMailItem(slot)
-	local a = sendMailAttachments[slot or 1]
-	if not a then return nil end
-	local it = items[a.id] or {}
-	return it.name, a.id, it.icon or 134400, a.count, it.quality or 1
+    local a=attachments[slot or 1]
+    if not a then return end
+    local it=items[a.id] or {}
+    return it.name,a.id,it.icon or 134400,a.count,it.quality or 1
 end
-function SendMail()
-	sendMailMoney, sendMailCOD = 0, 0
-	sendMailAttachments = {}
-	FIRE("MAIL_SEND_SUCCESS")
+function SendMail(target,subject,body)
+    assert(IsHardwareEvent(),"ADDON_ACTION_FORBIDDEN: SendMail")
+    local message={target=target,subject=subject,body=body,money=amount,cod=cod,items=CopyTable(attachments)}
+    local cost=amount+GetSendMailPrice()
+    submit(function()
+        if cost>playerMoney or message.cod>0 and not next(message.items) then return FIRE("MAIL_FAILED") end
+        local required={}
+        for _,a in pairs(message.items) do
+            local item=FIXTURE_BAGS[a.bag] and FIXTURE_BAGS[a.bag][a.slot]
+            if not item or item.id~=a.id then return FIRE("MAIL_FAILED",a.id) end
+            required[item]=(required[item] or 0)+a.count
+            if item.count<required[item] then return FIRE("MAIL_FAILED",a.id) end
+        end
+        amount,cod,attachments=0,0,{}
+        sent[#sent+1]=message
+        playerMoney=playerMoney-cost
+        for _,a in pairs(message.items) do RemoveBagItem(a.bag,a.slot,a.count) end
+        FIRE("PLAYER_MONEY")
+        FIRE("MAIL_SEND_SUCCESS")
+    end)
 end
-
 C_AuctionHouse.RefreshItemSearchResults=C_AuctionHouse.SendSearchQuery
 GetItemInfo=C_Item.GetItemInfo
 GetItemCount=C_Item.GetItemCount
 GetContainerNumSlots=C_Container.GetContainerNumSlots
-function GetMoney() return playerMoney end
-function AddBagItem(id,count)
-    local bag=FIXTURE_BAGS[0]
-    bag[#bag+1]={id=id,count=count}
-    FIRE("BAG_UPDATE",0)
-    FIRE("BAG_UPDATE_DELAYED")
-end
 function Populate()
     populated=true
-    MAIL_ITEMS=letters
+    inbox={
+        {sender="Auction House",subject="Auction successful: Rugged Leather (20)",money=27550,cod=0,days=29.5,items={}},
+        {sender="Auction House",subject="Auction won: Black Lotus",money=0,cod=0,days=28.2,items={{id=13468,count=1}}},
+        {sender="Thrag",subject="Raid consumables for BWL",money=50000,cod=0,days=18,read=true,items={{id=13452,count=5}}},
+    }
     FIXTURE_BAGS[0]={
 		[1] = { id = 8170, count = 20 },
 		[2] = { id = 14047, count = 20 },

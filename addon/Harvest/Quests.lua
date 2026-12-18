@@ -35,7 +35,7 @@
 -- PLAYER_ENTERING_WORLD (its new-player tutorial, at SETTINGS_LOADED) and in QUEST_LOG_UPDATE
 -- (its tutorials' quest manager). So both wait for the first QUEST_LOG_UPDATE after
 -- PLAYER_ENTERING_WORLD in each UI session. A set read early would write every quest
--- dropped, then added with the wrong time; `harvest.py measure` counts drops of quests that
+-- dropped, then added with the wrong time; `wow-companion harvest measure` counts drops of quests that
 -- are not repeatable, which only such a read makes.
 -- Measurement m20: whether the set holds each quest turned in (QUEST_TURNED_IN), against
 -- IsQuestFlaggedCompleted for it at the same read. m25: at each login, whether the set read at

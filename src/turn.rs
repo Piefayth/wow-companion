@@ -6,7 +6,7 @@ pub(crate) mod draft;
 pub(crate) mod followups;
 
 /// Which round of a request a run is and its model ("thinking <model>", "turn <model>"):
-/// tools/journal.py records it with each prediction, so each is scored by who made it.
+/// src/journal.rs records it with each prediction, so each is scored by who made it.
 pub(crate) const ROUND_ENV: &str = "WOW_COMPANION_ROUND";
 
 /// The inherited identity is valid only for the current, uninterrupted player turn.

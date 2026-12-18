@@ -22,7 +22,7 @@ use std::{
 pub struct Snapshot {
     arena: ArenaSnapshot,
     tree: TreeSnapshot,
-    addons: BTreeMap<String, Addon>,
+    addons: Rc<BTreeMap<String, Addon>>,
     alloc_trace: AllocTrace,
 }
 
@@ -378,13 +378,13 @@ unsafe fn install_encoding(l: *mut lua_State) -> Result<()> {
 
 impl Simulator {
     /// Only run trusted local addon code. The Lua 5.1 debug library exposes VM internals.
-    pub fn new(tree: Tree, assets: Assets, items: &[JsonValue]) -> Result<Self> {
+    pub(crate) fn runtime(tree: Tree, assets: Assets) -> Result<Self> {
         let host = Box::into_raw(Box::new(Host {
             arena: Arena::new(),
             tree,
             assets: Rc::new(assets),
             start: Instant::now(),
-            addons: BTreeMap::new(),
+            addons: Rc::default(),
             alloc_trace: AllocTrace::default(),
             coverage_chunks: None,
             coverage_file: None,
@@ -406,6 +406,25 @@ impl Simulator {
                 ffi::init_traceback(l);
                 crate::alloc::install(l);
 
+                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"WOWSIM_WALL_MS", wowsim_wall_ms);
+                ffi::load_host_chunk(
+                    l,
+                    b"debug.counter() local instr = debug.instructions function debugprofilestop() return instr() / 131072 end",
+                    "@clock.lua",
+                )?;
+                ffi::pcall(l, 0, 0)?;
+                install_encoding(l)?;
+                Ok(())
+            })?;
+        }
+        Ok(sim)
+    }
+
+    pub fn new(tree: Tree, assets: Assets, items: &[JsonValue]) -> Result<Self> {
+        let sim = Self::runtime(tree, assets)?;
+        let l = sim.l;
+        unsafe {
+            ffi::protect(l, |l| {
                 // Expose only os.date; remove os, dofile, loadfile, loadlib.
                 ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"os".as_ptr());
                 ffi::lua_getfield(l, -1, c"date".as_ptr());
@@ -416,16 +435,7 @@ impl Simulator {
                     ffi::lua_setfield(l, LUA_GLOBALSINDEX, name.as_ptr());
                 }
 
-                // Host globals.
-                // Frozen Lua 5.1 instruction clock calibration shared with tools/work_budget.py (1 << 17 instr/ms).
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"PlayerPosition", player_position);
-                ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"WOWSIM_WALL_MS", wowsim_wall_ms);
-                ffi::load_host_chunk(
-                    l,
-                    b"debug.counter() local instr = debug.instructions function debugprofilestop() return instr() / 131072 end",
-                    "@clock.lua",
-                )?;
-                ffi::pcall(l, 0, 0)?;
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"InCombatLockdown", in_combat_lockdown);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"IsHardwareEvent", is_hardware_event);
                 ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetCursorPosition", get_cursor_position);
@@ -453,8 +463,6 @@ impl Simulator {
                     ffi::lua_setfield(l, -2, name.as_ptr());
                 }
                 ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"bit".as_ptr());
-
-                install_encoding(l)?;
 
                 // Widgets API + secure.lua + widgets.lua -> dispatch table.
                 ffi::load_host_chunk(l, include_bytes!("widgets.lua"), "@widgets.lua")?;

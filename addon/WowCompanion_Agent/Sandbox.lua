@@ -8,7 +8,6 @@
 
 local effectiveModules = WC.AgentStore.Modules
 local function remember(who, text) WC.Send("AGENT_REMEMBER", who, text) end
-local handlers = {}
 -- Core's gate, taken at load (Engine.lua)
 local asAgent, sealed, AGENT_CHUNK = WC.AsAgent, WC.Sealed, WC.AGENT_CHUNK
 
@@ -468,47 +467,29 @@ local function results(...)
 	return table.concat(parts, ", ")
 end
 
--- A live read (its code opens its strip with "WCREQ <id>\n": src/strip.rs
--- `tagged`, or an agent's own tag for a detached `strip --watch`): what keeps it
--- from answering goes back on that strip at once, so the PC is not left to wait
--- out its whole timeout on "nothing seen" (49 of 572 reads, 2026-11-22).
-local function tellRead(code, text)
-	local id = code:match("WCREQ ([%w_%-%.]+)\\n")
-	local strip = WowCompanion_Strip
-	if id and strip and strip.Send then strip.Send("WCREQ " .. id .. "\n" .. text) end
-end
-
--- Run one chunk. Returns the outcome line. What it printed and how it ended go to
--- the record (above), which the agent reads live (WowCompanion_ExportText("steps
--- run")) or in the export after a reload; never the conversation, which is the
--- player's. A live read hears its errors on its strip (tellRead).
--- No taint scan around it: one walked every global before
--- and after each run (about 10 s at 0.5 ms a frame), runs waited on it, and in 20 kept
--- results it flagged 3, all false (addons' own globals and slash commands); what
--- shows real harm is the blocked-action record above, and tools/taint_audit.py on
--- demand (2026-12-01).
-local function runCode(label, code, ...)
+-- A read gets its own strip binding. Callbacks retain the same answer key.
+local function runCode(label, code, answer, refusal)
 	local run = record(label)
 	-- every chunk of agent code under the one name the stack then shows for it (Core's gate reads it)
 	local chunk, syntax = loadstring(code, AGENT_CHUNK .. label)
 	if not chunk then
 		run.outcome = "did not compile: " .. tostring(syntax)
-		tellRead(code, "LUA SYNTAX ERROR: " .. tostring(syntax))
+		if answer then answer(false, "LUA SYNTAX ERROR: " .. tostring(syntax)) end
 		return "syntax error: " .. tostring(syntax)
 	end
-	setfenv(chunk, sandbox(run))
+	local env = sandbox(run)
+	if answer then rawset(env, "WCAnswer", answer) end
+	setfenv(chunk, env)
 	local ok, outcome = (function(okay, ...)
 		return okay, okay and results(...) or tostring((...))
-	end)(pcall(asAgent, chunk, ...))
-	if not ok then tellRead(code, "LUA ERROR: " .. outcome) end
+	end)(pcall(asAgent, chunk, refusal))
+	if not ok and answer then answer(false, "LUA ERROR: " .. outcome) end
 	run.outcome = ok and ("ran" .. (outcome ~= "" and (", returned " .. outcome) or ""))
 		or ("failed: " .. outcome)
 	return run.outcome
 end
 
--- Agent code runs one chunk at a time; whatever must follow one (the rest of its
--- batch) waits in this queue.
--- One job at a time; a job calls done() when it has finished.
+-- Agent chunks and their continuations share a serial queue.
 local queue, busy = {}, false
 local function pump()
 	if busy then return end
@@ -525,64 +506,62 @@ local function enqueue(job)
 	pump()
 end
 
--- What keeps agent code from running now (WC.Held): a fight (it was refused, and a module
--- stayed old until a reload, 2026-11-18), or a restriction of the game's.
-local function held() return WC.Held() end
-local function whenFree(fn, until_)
-	WC.AfterCombat(fn, until_ or held)
+local function combat()
+	return InCombatLockdown() and "the player is in a fight" or nil
 end
 
--- Steps can wait out combat. A turn-owned strip must run immediately or refuse.
-local function runMeasured(label, code, reads, refusal)
+local function runMeasured(label, code, answer, refusal)
 	local slot = WC.Link.Current()
-	local function blocked()
-		if reads then return InCombatLockdown() and "the player is in a fight" or nil end
-		return held()
-	end
+	local blocked = answer and combat or WC.Held
 	if refusal then
 		local why = refusal() or (busy and "Agent queue busy")
-		if why then tellRead(code, why) return why end
+		if why then answer(false, why) return why end
 	end
 	enqueue(function(done)
 		local function go()
-			if blocked() then return whenFree(go, blocked) end
-			WC.Link.As(slot, runCode, label, code, refusal)
+			if blocked() then return WC.AfterCombat(go, blocked) end
+			WC.Link.As(slot, runCode, label, code, answer, refusal)
 			done()
 		end
 		go()
 	end)
 	local why = blocked()
-	if why then
-		tellRead(code, "WAITING: " .. why .. "; this runs when it ends (read again then)")
-		return "waits, " .. why
-	end
-	return "runs now"
+	if why and answer then answer(false, "Blocked in combat") end
+	return why and ("waits, " .. why) or "runs now"
 end
 
-function handlers.lua(inbox)
+WC.Sandbox = WC.Sandbox or {}
+WC.Link.Question("lua", function(inbox, answer)
+	local owner = inbox["for"]
 	local function refusal()
 		if InCombatLockdown() then return "Blocked in combat" end
-		if time() >= inbox.due then return "Timed out waiting for game" end
+		if inbox.due and time() >= inbox.due then return "Timed out waiting for game" end
 		local model = WC.Jobs.Model()
-		local job = model and model:Job(inbox.lead)
-		if not job or job.slot ~= (inbox.slot or "") or job.state ~= "running" or job.cancel
-			or job.lead ~= inbox.lead or job.attempt ~= inbox.attempt then
+		local job = model and model:Job(owner.lead)
+		if not job or job.slot ~= owner.slot or job.state ~= "running" or job.cancel
+			or job.lead ~= owner.lead or job.attempt ~= owner.attempt then
 			return "Launch expired"
 		end
 	end
-	return runMeasured("code", inbox.code or "", true, inbox.lead and refusal)
+	return runMeasured("code", inbox.lua, answer, owner and refusal)
+end)
+
+function WC.Sandbox.Lua(code)
+	return runMeasured("code", code)
 end
 
-function handlers.module(inbox)
-	local name = tostring(inbox.name or "")
-	if not name:match("^[%w_]+$") then
-		return "refused: a module name is letters, digits and underscores"
-	end
-	if inbox.remove then
+-- The file is a complete snapshot, including deletions. Live edits can
+-- overtake one another across conversations, so compare them by name.
+local applied = {}
+function WC.Sandbox.Module(step)
+	local name = step.name
+	if step.rev <= (applied[name] or WC.AgentStore.ModuleRevision()) then return end
+	applied[name] = step.rev
+	if step.remove then
 		remember("claude", ("module %s removed; what it already did stays until /reload"):format(name))
 		return "removed " .. name
 	end
-	return runMeasured("module " .. name, inbox.code or "")
+	return runMeasured("module " .. name, step.code)
 end
 
 -- at PLAYER_LOGIN: every module, in name order so the order is stable. Agent code
@@ -596,12 +575,11 @@ local function loadModules()
 	end
 	table.sort(names)
 	for _, name in ipairs(names) do
-		runCode("module " .. name, all[name].code)
+		runCode("module " .. name, all[name])
 	end
 	WC.StartSecureModules()
 end
 
-WC.Sandbox = WC.Sandbox or {}
 WC.Sandbox.loadModules = loadModules
 WC.Sandbox.results = results
 WC.Sandbox.Busy = function() return busy or #queue > 0 end
@@ -611,5 +589,4 @@ WC.Sandbox.Runs = getRuns
 WC.Sandbox.BlockedNotices = function() return WC.AgentStore.Get("blockedNotices") or {} end
 WC.Sandbox.BlockedTaint = function() return WC.AgentStore.Get("blockedTaint") end
 
-for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
 WC.Module("SandboxPanelIssues"):On("PANEL_ISSUE", function(issue) record("panel", issue) end)

@@ -961,7 +961,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		-- the bar standing until then
 		if not showWait(tool:Top()) then return tool:Later() end
 	end)
-	function tool:Later() WC.First(drawLater) end
+	function tool:Later() WC.First(drawLater, name) end
 	return tool
 end
 

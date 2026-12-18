@@ -12,7 +12,7 @@ use std::path::Path;
 
 use wow_companion_settings::Settings;
 
-use crate::{conversation, message::Msg, typed::{default_name, named}};
+use crate::{conversation, message::Msg, typed::{default_name, named}, wire::Setting};
 use wow_companion_pad as pad;
 use wow_companion_voice::{self as voice, Roster, Slot};
 
@@ -186,8 +186,8 @@ fn conversations(settings: Msg, file: &Settings, roster: &Roster, fallback: &str
     let catalog = conversation::catalogs().map(|e| {
         let models = e.models.iter().map(|(id, short)| Msg::table().text("id", id).text("short", short))
             .chain(e.variants.iter().map(|group| {
-                let choices = group.choices.iter().map(|(id, label, tier)|
-                    Msg::table().text("id", id).text("label", label).int("tier", *tier)).collect();
+                let choices = group.choices.iter().map(|(id, label, _)|
+                    Msg::table().text("id", id).text("label", label)).collect();
                 Msg::table().text("short", group.label).text("preferred", group.preferred).list("variants", choices)
             })).collect();
         let mut efforts: Vec<_> = e.efforts.iter().map(|s| s.to_string()).collect();
@@ -241,48 +241,34 @@ pub(crate) fn current() -> (Msg, u64) {
     (msg, v)
 }
 
-/// The answer saying what went wrong in the row of `key`: `bind` or `set`.
-fn refuse(field: &'static str, key: &str, why: &str) -> Msg {
-    println!("  settings page: {field} {key} refused: {why}");
-    Msg::new("answer").msg(field, Msg::table().text("key", key).text("error", why))
-}
-
-/// `bind <key> <capture> start|cancel|<NAME>+...`: a key set by pressing its buttons (a
-/// pad's, the keyboard's or the mouse's) on the page, every button that went
-/// down named as WoW names it. Returns the `status` to send the page, if any.
-pub(crate) fn bind(key: &str, id: &str, what: &str) -> Option<Msg> {
-    let refused = |why: &str| Msg::new("answer").msg("bind", Msg::table().text("key", key).text("capture", id).text("error", why));
+/// A capture spans the start command and the matching press or cancellation.
+pub(crate) fn bind(key: &str, id: &str, what: &str) -> Result<Setting, String> {
     let Some(key) = pad::KEYS.iter().find(|each| **each == key).copied() else {
-        return Some(refused("The companion has no such button."));
+        return Err("The companion has no such button.".into());
     };
     match what {
         "start" => {
             voice::start_capture(key, id);
             println!("  settings page: waiting for the {key} press");
-            Some(Msg::new("answer").text("binding", id))
+            Ok(Setting::Binding(id.into()))
         }
         "cancel" => {
             voice::finish_capture(key, id);
-            None
+            Ok(Setting::Applied)
         }
         names => {
             let Some(presses) = voice::finish_capture(key, id) else {
-                return Some(refused("The companion was not waiting for that press. Try again."));
+                return Err("The companion was not waiting for that press. Try again.".into());
             };
             let names: Vec<String> = names.split('+').map(str::to_string).collect();
-            let result = if presses.is_empty() {
+            if presses.is_empty() {
                 Err("No press of a button reached the companion. Press it again.".to_string())
             } else if presses.len() != names.len() {
                 Err(format!("The companion saw {} buttons go down and the game {}. Press it again.", presses.len(), names.len()))
             } else {
                 bound(key, pad::Bound { presses, names })
-            };
-            // taken: answered at once (an edit that changes nothing is done now);
-            // the held status shows the new binding once the voice loop has it
-            Some(match result {
-                Ok(()) => Msg::new("answer"),
-                Err(why) => refused(&why),
-            })
+            }?;
+            Ok(Setting::Applied)
         }
     }
 }
@@ -329,10 +315,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_rows_show_the_read_error_until_recovery() -> mlua::Result<()> {
+        let lua = crate::wire::tests::lua();
+        lua.load(r#"
+            local function noop() end
+            WCBindCapture = { SetAllPoints=noop, SetFrameStrata=noop, Hide=noop, UnregisterAllEvents=noop, SetScript=noop }
+            WC.Kept = function() return {} end
+            WC.Module = function() return { On=noop } end
+            WC.Conversations = { SettingsRows=noop }
+            WC.Link = { Status=function() return status end, Unheard=noop }
+            rows = {}
+            WC.SettingsPage = { Add=function(row) rows[row.key] = row end }
+        "#).exec()?;
+        lua.load(include_str!("../addon/WowCompanion_Link/CompanionSettings.lua")).exec()?;
+        let error = Msg::new("status").flag("mic", true).text("error", "Cannot read settings.toml");
+        lua.load(format!("status = {}", error.lua())).exec()?;
+        lua.load(r#"
+            assert(WC.Wire.Check(status, "Mail.state"))
+            assert(rows.talk.off() == status.error and rows.mic.off() == status.error)
+            status = { settings = {} }
+            assert(not rows.talk.off() and not rows.mic.off())
+        "#).exec()
+    }
+
+    #[test]
     fn a_late_binding_response_returns_a_refusal() {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            tx.send(bind("talk", "expired", "PAD1").unwrap().lua()).unwrap();
+            tx.send(bind("talk", "expired", "PAD1").err().unwrap()).unwrap();
         });
         let answer = rx.recv_timeout(std::time::Duration::from_secs(3)).expect("late response stalled");
         assert!(answer.contains("not waiting"), "{answer}");
@@ -433,12 +443,13 @@ mod tests {
                 }
             }
             for group in e.variants {
-                for (id, _, tier) in group.choices {
+                for (id, label, tier) in group.choices {
                     set_conversation(&mut file, "agent_cli_main", &format!("{} {id}", e.cli)).unwrap();
                     assert_eq!(conversation::selection(&file, "main").model, Some(*id));
                     let status = conversations(Msg::table(), &file, &Roster::read(&file), "").lua();
                     assert!(status.contains(&format!("preferred = {:?}", group.preferred)));
-                    assert!(status.contains(&format!("tier = {tier}")));
+                    assert!(status.contains(&format!("{{ id = {id:?}, label = {label:?} }}")));
+                    assert!(agent_status(&file, "main", "").lua().contains(&format!("rank = {tier}")));
                     set_conversation(&mut file, "agent_cli_main", &format!("{} -", e.cli)).unwrap();
                     assert_eq!(conversation::selection(&file, "main").model, None);
                 }
@@ -607,27 +618,24 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
     Err(format!("{key} cannot be {value:?}."))
 }
 
-/// Save conversation settings immediately. Voice changes are acknowledged by the voice loop.
-pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
+/// Voice edits take effect when the voice loop publishes its next status.
+pub(crate) fn set(key: &str, value: &str) -> Result<Setting, String> {
     let value = value.trim();
     let tab = key.starts_with("tab_");
     if tab || key.starts_with("name_") || key.starts_with("dev_load_") || key.starts_with("agent_") {
         let save = || Settings::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
         let saved = if tab { crate::ledger::edit_roster(save) } else { save().map(drop) };
-        return Some(match saved {
-            Ok(_) => {
-                println!("  settings page: {key} = {value:?}");
-                let msg = Msg::new("answer");
-                if matches!(key, "tab_new" | "tab_restore") {
-                    let field = if key == "tab_new" { "created" } else { "restored" };
-                    msg.text(field, value.split_whitespace().next().unwrap())
-                } else { msg }
-            }
-            Err(why) => refuse("set", key, &why.to_string()),
+        saved.map_err(|why| why.to_string())?;
+        println!("  settings page: {key} = {value:?}");
+        let slot = || value.split_whitespace().next().unwrap().to_owned();
+        return Ok(match key {
+            "tab_new" => Setting::Created(slot()),
+            "tab_restore" => Setting::Restored(slot()),
+            _ => Setting::Applied,
         });
     }
     let running = now();
-    let result = match key {
+    match key {
         "feedback" if FEEDBACK.contains(&value) => apply("feedback", value, Some(&running.feedback)),
         "speech" if SPEECH.contains(&value) => {
             if running.engines.iter().any(|each| each == value) {
@@ -646,12 +654,8 @@ pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
             }
         }
         _ => Err(format!("{key} cannot be {value:?}.")),
-    };
-    Some(match result {
-        Err(why) => refuse("set", key, &why),
-        // taken: the held status shows it once the voice loop has it
-        Ok(()) => Msg::new("answer"),
-    })
+    }?;
+    Ok(Setting::Applied)
 }
 
 /// Write `key = value` and hand it to the voice loop, unless it already runs

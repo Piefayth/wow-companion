@@ -2,7 +2,7 @@
 
 Extracts and caches WoW TrueType fonts, ManifestInterfaceData path->FDID mappings,
 UiTextureAtlas/UiTextureAtlasMember tables, BLP textures, and Blizzard FontObject XML
-definitions strictly into S:\\wc-think\\offline-ui-goal\\cache (or WC_UI_CACHE).
+definitions strictly into S:\\wc-cache\\wowsim (or WC_UI_CACHE).
 Item metadata comes from the Rust item census (wow-companion items).
 """
 
@@ -23,7 +23,6 @@ import tempfile
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
 
-import numpy as np
 from PIL import Image
 
 _TOOLS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,7 +33,7 @@ import game  # noqa: E402
 import guard  # noqa: E402
 
 MAP_BUILD = "1.60.1.71346"
-DEFAULT_CACHE_DIR = os.environ.get("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache")
+DEFAULT_CACHE_DIR = os.environ.get("WC_UI_CACHE", r"S:\wc-cache\wowsim")
 WORKTREE_ROOT = os.path.dirname(_TOOLS_DIR)
 
 # Verified local Forever client (1.60.1.71346) WDC5 DB2 FileDataIDs and table hashes

@@ -52,7 +52,6 @@ public static class WcShot {
     }
 
     public static void Take(string path, int[] crop) {
-        // PowerShell's own thread already owns windows and cannot switch desktops.
         IntPtr desktop = OpenInputDesktop(0, false, 0x10000000);
         if (desktop == IntPtr.Zero) throw new Exception("Cannot reach the visible desktop");
         Exception error = null;
@@ -61,8 +60,12 @@ public static class WcShot {
                 if (!SetThreadDesktop(desktop)) throw new Exception("Cannot switch to the visible desktop");
                 Capture(path, crop);
             } catch (Exception e) { error = e; }
-        });
-        try { worker.Start(); worker.Join(); }
+        }) { IsBackground = true };
+        try {
+            worker.Start();
+            // PrintWindow can block on WoW. Start its clock after PowerShell and Add-Type finish.
+            if (!worker.Join(TimeSpan.FromSeconds(5))) throw new TimeoutException("WoW window capture timed out after 5s");
+        }
         finally { CloseDesktop(desktop); }
         if (error != null) throw error;
     }

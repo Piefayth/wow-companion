@@ -1,4 +1,5 @@
 # Written by `wowsim host-apis`; tests/lua.rs holds it current.
+AcceptQuestRecord
 AddBagItem
 AnchorMixin.Get
 AnchorMixin.GetRelativeTo
@@ -12,6 +13,7 @@ AnchorMixin.SetRelativeTo
 BNGetNumFriends
 BreakUpLargeNumbers
 ButtonFrameTemplate_HidePortrait
+BuyMerchantItem
 C_AddOnProfiler.GetAddOnMetric
 C_AddOnProfiler.GetApplicationMetric
 C_AddOnProfiler.GetOverallMetric
@@ -51,6 +53,8 @@ C_AuctionHouse.GetBidInfo
 C_AuctionHouse.GetBids
 C_AuctionHouse.GetBrowseResults
 C_AuctionHouse.GetCancelCost
+C_AuctionHouse.GetCommoditySearchResultInfo
+C_AuctionHouse.GetCommoditySearchResultsQuantity
 C_AuctionHouse.GetItemCommodityStatus
 C_AuctionHouse.GetItemKeyFromItem
 C_AuctionHouse.GetItemKeyInfo
@@ -58,6 +62,7 @@ C_AuctionHouse.GetItemSearchResultInfo
 C_AuctionHouse.GetItemSearchResultsQuantity
 C_AuctionHouse.GetNumBids
 C_AuctionHouse.GetNumBrowseResults
+C_AuctionHouse.GetNumCommoditySearchResults
 C_AuctionHouse.GetNumItemSearchResults
 C_AuctionHouse.GetNumOwnedAuctions
 C_AuctionHouse.GetNumReplicateItems
@@ -71,6 +76,7 @@ C_AuctionHouse.GetReplicateItemTimeLeft
 C_AuctionHouse.GetTimeLeftBandInfo
 C_AuctionHouse.HasFullBidResults
 C_AuctionHouse.HasFullBrowseResults
+C_AuctionHouse.HasFullCommoditySearchResults
 C_AuctionHouse.HasFullItemSearchResults
 C_AuctionHouse.HasFullOwnedAuctionResults
 C_AuctionHouse.HasSearchResults
@@ -82,6 +88,7 @@ C_AuctionHouse.PostCommodity
 C_AuctionHouse.PostItem
 C_AuctionHouse.QueryBids
 C_AuctionHouse.QueryOwnedAuctions
+C_AuctionHouse.RefreshCommoditySearchResults
 C_AuctionHouse.RefreshItemSearchResults
 C_AuctionHouse.SendBrowseQuery
 C_AuctionHouse.SendSearchQuery
@@ -113,6 +120,7 @@ C_Container.GetItemCooldown
 C_Container.PickupContainerItem
 C_Container.SetItemSearch
 C_Container.SplitContainerItem
+C_Container.UseContainerItem
 C_CreatureInfo.GetClassInfo
 C_CreatureInfo.GetCreatureTypeInfo
 C_CurrencyInfo.GetCoinTextureString
@@ -315,6 +323,7 @@ C_UnitAuras.GetPlayerAuraBySpellID
 C_VignetteInfo.GetVignetteInfo
 C_VignetteInfo.GetVignettePosition
 C_VignetteInfo.GetVignettes
+CacheItem
 CanLootUnit
 CanMerchantRepair
 ChatEdit_GetActiveWindow
@@ -334,6 +343,7 @@ ClearCursor
 ClearOverrideBindings
 ClickSendMailItemButton
 CloseMail
+CloseMerchant
 ContainerFrame_GetContainerNumSlots
 CopyTable
 CreateAnchor
@@ -346,6 +356,7 @@ CreateFromMixins
 CreateMacro
 CreateVector2D
 CursorHasItem
+CursorSlot
 DEFAULT_CHAT_FRAME.AddMessage
 DeleteCursorItem
 DeleteInboxItem
@@ -353,6 +364,8 @@ DeleteMacro
 DisplayInterfaceActionBlockedMessage
 DressUpItemLink
 EnumerateFrames
+EquipItem
+EvictItem
 FIRE
 FormatPercentage
 GRAY_FONT_COLOR.GetRGB
@@ -559,6 +572,7 @@ IsMouseButtonDown
 IsPlayerMoving
 IsPlayerSpell
 IsQuestCompletable
+IsSendMailShowing
 IsShiftKeyDown
 IsSpellKnown
 IsSwimming
@@ -578,6 +592,7 @@ NumberFontNormal.SetFont
 NumberFontNormal.SetShadowColor
 NumberFontNormal.SetShadowOffset
 NumberFontNormal.SetTextColor
+OpenMerchant
 PanelTemplates_GetSelectedTab
 PanelTemplates_SetNumTabs
 PanelTemplates_SetTab
@@ -589,15 +604,21 @@ PlaySound
 PlaySoundFile
 PlayerPosition
 Populate
+ProgressQuest
 PutItemInBackpack
 PutItemInBag
 PutKeyInKeyRing
 RED_FONT_COLOR.GetRGB
 RED_FONT_COLOR.GetRGBA
+ReceiveMail
 RegionalUniqueNamesEnabled
 RegisterStateDriver
 RegisterUnitWatch
+ReloadUI
+RemoveBagItem
+RepairAllItems
 ReturnInboxItem
+ReturnedMail
 Round
 SaveBindings
 ScreenFingerprint
@@ -608,12 +629,17 @@ SecureHandlerUnwrapScript
 SecureHandlerWrapScript
 SendMail
 SendMailFrame_SendMail
+SentMail
+SetBag
 SetBinding
 SetBindingClick
 SetBuildInfo
 SetCVar
+SetDead
+SetInboxCOD
 SetItemRef
 SetModifiers
+SetMoney
 SetMouseMode
 SetOverrideBinding
 SetOverrideBindingClick
@@ -653,6 +679,7 @@ TakeTaxiNode
 TaxiGetNodeSlot
 TaxiNodeCost
 TooltipDataProcessor.AddTooltipPostCall
+TurnInQuest
 UnitAffectingCombat
 UnitCanAttack
 UnitClass

@@ -1,7 +1,7 @@
 -- Harvest mode (the player's, 2026-12-03): one switch that turns on every nameplate setting a
 -- walk needs for Harvest_Checklist to call a cell seen whole (its Grid.lua: friendly NPCs,
 -- enemies, the minor ones, plates out of a fight, and the reach), and plates for creatures off
--- the screen (measured 2026-12-03, `harvest.py edges`: with them off, plates came and went with
+-- the screen (measured 2026-12-03, `wow-companion harvest edges`: with them off, plates came and went with
 -- the camera, 87% of goings within an interaction distance of the creature), and a second that draws those
 -- plates at no alpha while the mode is on. The player's own values are kept (HarvestDB.modeKept)
 -- and put back when the switch goes off, and at every logout: the game keeps these settings in
@@ -10,7 +10,7 @@
 -- to one of them while the mode is on is theirs: it is what the switch puts back, and the mode
 -- leaves that setting alone until the switch is turned on anew. It never touches a targeting
 -- setting (a friendly soft-target beam it once set cast the player's helpful spells on strangers,
--- 2026-12-05); python -I tools/guard.py tools/test_harvest_mode.py holds both.
+-- 2026-12-05).
 --
 -- Measured 2026-12-03 through the strip, out of a fight: C_CVar.SetCVar sets each of these from
 -- addon code (read back, CVAR_UPDATE fired at once, inside the call); with the four alphas at 0

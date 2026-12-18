@@ -1,0 +1,6 @@
+play(true) tick()
+assert(WC.Stream.State().decoding)
+fight(true) drain(q)
+assert(#views==last-k+1 and #binds==#views and WC.Stream.State().next_slot==last+1)
+fight(false)
+assert(WC.Stream.State().armed and clears==0 and next(active)==nil)

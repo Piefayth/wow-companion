@@ -160,14 +160,12 @@ pub(crate) fn parse_exported_build(text: &str) -> Option<String> {
     Some(format!("{ver}.{build_digits}"))
 }
 
-/// Active Forever build version: `.build.info` first, then `character.txt`, else wago.tools newest `wowf`.
+pub(super) fn local_build() -> io::Result<Option<String>> {
+    Ok(installed()?.map(|row| row.version).filter(|v| !v.is_empty()).or_else(exported_build))
+}
+
 pub(crate) fn game_build() -> io::Result<String> {
-    if let Some(row) = installed()?
-        && !row.version.is_empty()
-    {
-        return Ok(row.version);
-    }
-    if let Some(ver) = exported_build() {
+    if let Some(ver) = local_build()? {
         return Ok(ver);
     }
     let body = fetch_url("https://wago.tools/api/builds")?;

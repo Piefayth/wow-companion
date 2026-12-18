@@ -169,7 +169,7 @@ mod tests {
         assert!(boom.join().is_err());
         let log = fs::read_to_string(log_path().unwrap()).unwrap();
         assert!(log.contains("panic in thread 'boom'") && log.contains(&format!("on job {job}")) && log.contains("deliberate, for the test"), "{log}");
-        assert_eq!(ledger::state("l2", job)[0].2, crate::message::State::Failed);
+        assert_eq!(ledger::state("l2", job).unwrap(), crate::message::State::Failed);
     }
 
     #[test]

@@ -14,7 +14,7 @@ import guard
 
 ROOT = Path(__file__).resolve().parents[2]
 CRATE = ROOT / "crates" / "wowsim-core"
-PACK = Path(os.environ.get("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache")) / "native.json"
+PACK = Path(os.environ.get("WC_UI_CACHE", r"S:\wc-cache\wowsim")) / "native.json"
 
 
 @cache
@@ -32,9 +32,14 @@ def executable():
     return binary
 
 
+def fixtures(worktree=ROOT):
+    """Use the messages defined by the same checkout as the addons under comparison."""
+    return str(Path(worktree) / "crates/wowsim-core/src/fixtures.lua")
+
+
 def work_inputs():
-    """The executable contains the simulator, probe, Lua VM and rich fixtures."""
     yield executable()
+    yield Path(fixtures())
     yield PACK
     yield PACK.parent / "maps.tsv"
     yield from (PACK.parent / "fonts").glob("*")
@@ -138,7 +143,7 @@ def design_session(size="medium", frames=3):
 
 def populated_session(window_size):
     sim = Session()
-    sim.call("boot", rich=True)
+    sim.call("boot", fixtures=fixtures())
     sim.call("size", size=window_size)
     sim.settle()
     return sim

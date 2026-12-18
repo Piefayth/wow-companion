@@ -103,7 +103,7 @@ fn constant_warning(name: &str, bytes: &[u8]) -> Option<String> {
     let pct = count * 100 / savedvars::LUA51_CONST_LIMIT;
     if pct >= CONST_WARN_PCT {
         Some(format!(
-            "Your companion's saved file {name} is at {pct}% of WoW's {} Lua constant limit ({count} constants). Run tools/triage.py --sv-only to inspect.",
+            "Your companion's saved file {name} is at {pct}% of WoW's {} Lua constant limit ({count} constants). Run wow-companion triage --sv-only to inspect.",
             savedvars::LUA51_CONST_LIMIT
         ))
     } else {

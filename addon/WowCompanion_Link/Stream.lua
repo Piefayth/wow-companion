@@ -33,7 +33,7 @@ if K.watch then
 end
 
 local function eligible()
-	if K.loading or InCombatLockdown() or WC.Held() or WC.Link.Unheard() then return false end
+	if K.loading or WC.Link.Unheard() then return false end
 	local get = C_CVar.GetCVar
 	local volume = tonumber(get("Sound_MasterVolume"))
 	local bg = get("Sound_EnableSoundWhenGameIsInBG")
@@ -48,9 +48,9 @@ end
 
 function S.Resync()
 	local w = K.watch
-	if not w or w.requested or not WowCompanion_Strip then return end
+	if not w or w.requested or not WC.Strip then return end
 	w.requested = true
-	WowCompanion_Strip.Command("stream")
+	WC.Strip.Post({ kind = "stream" })
 end
 
 function S.Unavailable()
@@ -61,7 +61,7 @@ end
 local function join(j, write)
 	if not integer(write, 1, 512) or write <= (K.write or 0) then return false end
 	K.write = write
-	if type(j) ~= "table" or j.v ~= WC.Wire.Version or type(j.build) ~= "string" or j.build == ""
+	if type(j) ~= "table" or j.v ~= WC.Wire.Version
 		or not integer(j.generation, 1, 4294967295) or (K.gen and j.generation ~= K.gen)
 		or j.capacity ~= 8192 or not integer(j.next_slot, 1, 8193) or not integer(j.next_seq, 1, 8193) then
 		S.Unavailable()
@@ -132,21 +132,6 @@ local function poll(w)
 	end)
 end
 
-local function meter()
-	if K.meter then return end
-	local frame = WC.KeptFrame("Link/StreamMeter", UIParent)
-	frame:SetSize(4096, 128)
-	frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT")
-	local m = frame:CreateFontString(nil, "ARTWORK")
-	m:SetPoint("TOPLEFT", frame, "TOPLEFT")
-	m:SetWordWrap(false)
-	m:SetNonSpaceWrap(false)
-	m:SetAlpha(0)
-	frame:Show()
-	K.font = CreateFont("WowCompanionStreamMeterFont")
-	K.meter = m
-end
-
 local function tick(busy, deadline)
 	if not eligible() then return S.Stop("inactive") end
 	if busy or debugprofilestop() >= deadline then return end
@@ -184,7 +169,6 @@ local function tick(busy, deadline)
 		local cal = K.scale ~= scale
 		if not cal and not w.last and w.streak < 2 then return poll(w) end
 		if WC.Perf.Used() > 3 then return end
-		meter()
 		if debugprofilestop() >= deadline then return end
 		if cal then
 			w.calibration, w.path = true, K.dir .. "Cal.ttf"
@@ -233,12 +217,25 @@ local bus = WC.Module("Stream")
 bus:On("COMPANION_HEARD", function(heard)
 	if heard then rearm() else S.Stop("heartbeat") end
 end)
-WC.KeptEvents("Link/Stream", { "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED",
-	"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_LOGOUT" }, function(_, event)
+local frame = WC.KeptEvents("Link/Stream", { "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED",
+	"UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_LOGOUT" }, function(_, event)
 	if event == "LOADING_SCREEN_ENABLED" then K.loading = true end
 	if event == "LOADING_SCREEN_DISABLED" then K.loading = false rearm() return end
-	if event == "PLAYER_REGEN_ENABLED" then rearm() return end
 	if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then K.scale = nil end
 	S.Stop(event)
 end)
+-- Lay out the meter on the plain event frame at load. A first Mail join
+-- during combat only binds the private font and measures its glyphs.
+if not K.meter then
+	frame:SetParent(UIParent)
+	frame:SetSize(4096, 128)
+	frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT")
+	local m = frame:CreateFontString(nil, "ARTWORK")
+	m:SetPoint("TOPLEFT", frame, "TOPLEFT")
+	m:SetWordWrap(false)
+	m:SetNonSpaceWrap(false)
+	m:SetAlpha(0)
+	K.font = CreateFont("WowCompanionStreamMeterFont")
+	K.meter = m
+end
 if WC.Link and WC.Link.SetStream then WC.Link.SetStream(S) end

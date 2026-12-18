@@ -30,7 +30,7 @@ them.
 5. **Size and shape**: files that grew past one job, functions too long to hold
    in your head, copy-pasted helpers (name lookups, Lua quoting, frame styling).
 6. **Untested state**: logic of ours that has needed a second fix and has no
-   pure model or test (`JobsModel.lua` and `tools/test_jobs.py` show how).
+   pure model or test (`JobsModel.lua` and `crates/wowsim-core/tests/agent/jobs.rs` show how).
 7. **Product versus player**: anything shipped that is this player's (their
    class, wheels, bars, paths) and belongs in their profile or saved data.
 8. **Heuristics**: thresholds, time windows, "close enough" matching, guessing
