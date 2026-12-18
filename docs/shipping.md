@@ -2250,7 +2250,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (313)
+## Source (317)
 
 - Cargo.lock
 - Cargo.toml
@@ -2404,7 +2404,14 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/bin/archive/mod.rs
 - crates/wowsim-core/src/bin/archive/same.lua
 - crates/wowsim-core/src/bin/archive/verify.lua
+- crates/wowsim-core/src/bin/image/mod.rs
+- crates/wowsim-core/src/bin/storyboard/capture.rs
+- crates/wowsim-core/src/bin/storyboard/diff.rs
+- crates/wowsim-core/src/bin/storyboard/draft.json
 - crates/wowsim-core/src/bin/storyboard/mod.rs
+- crates/wowsim-core/src/bin/storyboard/sell.lua
+- crates/wowsim-core/src/bin/storyboard/stream.lua
+- crates/wowsim-core/src/bin/storyboard/stream.rs
 - crates/wowsim-core/src/bin/wowsim.rs
 - crates/wowsim-core/src/blocks.h
 - crates/wowsim-core/src/boot.rs
@@ -2438,7 +2445,6 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/sim/compat.lua
 - crates/wowsim-core/tests/sim/compendium.lua
 - crates/wowsim-core/tests/sim/detector.lua
-- crates/wowsim-core/tests/sim/draft.json
 - crates/wowsim-core/tests/sim/failure.lua
 - crates/wowsim-core/tests/sim/framexml.lua
 - crates/wowsim-core/tests/sim/guard.lua
@@ -2453,10 +2459,8 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/sim/nearest.lua
 - crates/wowsim-core/tests/sim/pins.lua
 - crates/wowsim-core/tests/sim/platform.lua
-- crates/wowsim-core/tests/sim/sell.lua
 - crates/wowsim-core/tests/sim/stability.lua
 - crates/wowsim-core/tests/sim/stability.rs
-- crates/wowsim-core/tests/sim/stream.lua
 - crates/wowsim-core/tests/sim/stream.rs
 - crates/wowsim-core/tests/sim/thirdparty.rs
 - crates/wowsim-core/tests/sim/traps.lua

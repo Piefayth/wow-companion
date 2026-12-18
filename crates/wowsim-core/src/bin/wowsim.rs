@@ -1,5 +1,6 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
 mod archive;
+mod image;
 mod storyboard;
 #[cfg(test)]
 #[path = "../../tests/sim/mod.rs"]
@@ -21,6 +22,25 @@ use wowsim_core::{
     vm::{Simulator, Snapshot},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+struct Temp(PathBuf);
+impl Temp {
+    fn create(parent: &Path, name: &str) -> io::Result<Self> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let path = parent.join(format!(
+            "wowsim {name} {} {}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
 
 struct SessionSnapshot {
     sim: Snapshot,
@@ -81,6 +101,51 @@ impl Session<'_> {
             self.sim.pad(name, false)?;
         }
         Ok(())
+    }
+    fn render(&mut self, count: u64, pad: Option<f32>, path: Option<&Path>) -> Result<(V, Option<image::Image>)> {
+        self.sim.tree_mut().solve();
+        let crop_rect = if let Some(p) = pad {
+            let id = self.sim.global_node("WowCompanionLog")?;
+            let t = self.sim.tree();
+            let r = t[id].solved().rect;
+            let rect = t[t.root()].solved().rect.intersect(Rect {
+                l: r.l - p,
+                b: r.b - p,
+                r: r.r + p,
+                t: r.t + p,
+            });
+            if rect.width() < 1. || rect.height() < 1. {
+                return Err("empty crop".into());
+            }
+            Some(rect)
+        } else {
+            None
+        };
+        let t = self.sim.tree();
+        if count > 1 {
+            self.paint.render(t);
+        }
+        let start = Instant::now();
+        for _ in 0..count {
+            self.paint.render(t);
+        }
+        let ms = start.elapsed().as_secs_f64() * 1000. / count as f64;
+        let image = self.paint.frame(crop_rect);
+        if let Some(path) = path {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            wowsim_core::render::png(&image, BufWriter::new(fs::File::create(path)?))?;
+        }
+        let mut result = json!({"render_ms":ms,"missing":self.paint.missing,"frame_count":t.widgets().count()});
+        let cropped = pad.map(|_| image::Image::from_rgba(&image));
+        if let Some(img) = &cropped {
+            let (coverage, std) = img.coverage();
+            result["non_blank_coverage"] = json!(coverage);
+            result["pixel_std"] = json!(std);
+        }
+
+        Ok((result, cropped))
     }
     fn run(&mut self, q: &V) -> Result<V> {
         let s = |k: &str| q[k].as_str().unwrap_or_default();
@@ -233,71 +298,30 @@ impl Session<'_> {
                     }
                 }
             }
-            "audit" | "inspect" | "layout" | "region" | "render" | "hit" => {
+            "render" => {
+                let count = q["repeat"].as_u64().unwrap_or(1).max(1);
+                let path = q["path"].as_str().filter(|s| !s.is_empty()).map(Path::new);
+                return Ok(self.render(count, flag("crop").then(|| n("pad") as f32), path)?.0);
+            }
+            "audit" | "inspect" | "layout" | "region" | "hit" => {
                 self.sim.tree_mut().solve();
                 match op {
                     "audit" => return Ok(inspect::audit(self.sim.tree())),
                     "hit" => {
                         let t = self.sim.tree_mut();
-                        return Ok(t
-                            .hit(pos.0, pos.1)
-                            .map_or(V::Null, |i| inspect::region(t, i)));
+                        return Ok(t.hit(pos.0, pos.1).map_or(V::Null, |i| inspect::region(t, i)));
                     }
                     "inspect" => return Ok(inspect::stack(self.sim.tree(), pos.0, pos.1)),
                     "layout" => {
                         let t = self.sim.tree();
-                        return Ok(V::Array(
-                            t.widgets().map(|(i, _)| inspect::region(t, i)).collect(),
-                        ));
+                        return Ok(V::Array(t.widgets().map(|(i, _)| inspect::region(t, i)).collect()));
                     }
                     "region" => {
                         let id = self.sim.global_node(s("name"))?;
                         return Ok(inspect::region(self.sim.tree(), id));
                     }
-                    _ => {}
+                    _ => unreachable!(),
                 }
-                let count = q["repeat"].as_u64().unwrap_or(1).max(1);
-                let crop = flag("crop");
-                let crop_rect = if crop {
-                    let id = self.sim.global_node("WowCompanionLog")?;
-                    let t = self.sim.tree();
-                    let r = t[id].solved().rect;
-                    let p = n("pad") as f32;
-                    let rect = t[t.root()].solved().rect.intersect(Rect {
-                        l: r.l - p,
-                        b: r.b - p,
-                        r: r.r + p,
-                        t: r.t + p,
-                    });
-                    if rect.width() < 1. || rect.height() < 1. {
-                        return Err("empty crop".into());
-                    }
-                    Some(rect)
-                } else {
-                    None
-                };
-                let t = self.sim.tree();
-                if count > 1 {
-                    self.paint.render(t);
-                }
-                let start = Instant::now();
-                for _ in 0..count {
-                    self.paint.render(t);
-                }
-                let ms = start.elapsed().as_secs_f64() * 1000. / count as f64;
-                if !s("path").is_empty() {
-                    let path = Path::new(s("path"));
-                    if let Some(dir) = path.parent() {
-                        fs::create_dir_all(dir)?;
-                    }
-                    self.paint.png(
-                        BufWriter::new(fs::File::create(path)?),
-                        crop_rect,
-                    )?;
-                }
-                return Ok(
-                    json!({"render_ms":ms,"missing":self.paint.missing,"frame_count":t.widgets().count()}),
-                );
             }
             _ => return Err(format!("unknown operation {op}").into()),
         }
@@ -356,7 +380,18 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
     if matches!(command.as_str(), "storyboard" | "filmstrip" | "diff") {
-        println!("{}", storyboard::command(&command, args.collect())?);
+        let root = env::var_os("WOWSIM_ADDONS").map(PathBuf::from);
+        let args: Vec<_> = args.collect();
+        let json = args.iter().any(|arg| arg == "--json");
+        let report = storyboard::command(&command, args, root.as_deref())?;
+        if json {
+            println!("{report}");
+        } else {
+            storyboard::print_summary(&report);
+        }
+        if report["ok"] == false {
+            std::process::exit(1);
+        }
         return Ok(());
     }
     if command == "host-apis" {

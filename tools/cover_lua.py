@@ -7,24 +7,12 @@ import json
 import os
 from pathlib import Path
 import sys
-from functools import cache
 
 import guard
 import inputs
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-
-
-@cache
-def observe_storyboard(module):
-    capture = module._capture_one
-
-    def observe(sim, screen, *args, **kwargs):
-        sim.lua.globals().__wc.story(screen)
-        return capture(sim, screen, *args, **kwargs)
-
-    module._capture_one = observe
 
 
 def _spawn_executable(event, args):
@@ -241,8 +229,6 @@ def start():
 
     class LuaRuntime(base):
         def __init__(self, *args, **kwargs):
-            if use_probes and "wowsim.storyboard" in sys.modules:
-                observe_storyboard(sys.modules["wowsim.storyboard"])
             self.library = library
             super().execute(
                 observe,

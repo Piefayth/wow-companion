@@ -27,13 +27,24 @@ fn add_art(art: &mut Assets, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn cache_dir() -> PathBuf {
+    std::env::var_os("WC_UI_CACHE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into())
+}
+
+fn font(name: &str) -> Result<ab_glyph::FontArc> {
+    let path = cache_dir().join("fonts").join(name);
+    crate::record::file(&path);
+    Ok(ab_glyph::FontArc::try_from_vec(fs::read(path)?)?)
+}
+
+pub fn ui_font() -> Result<ab_glyph::FontArc> {
+    font("FRIZQT__.TTF")
+}
+
 fn assets(root: &Path, extra: &[PathBuf], cache: &Path) -> Result<(Fonts, Assets)> {
-    let font = |name: &str| -> Result<_> {
-        let path = cache.join("fonts").join(name);
-        crate::record::file(&path);
-        Ok(ab_glyph::FontArc::try_from_vec(fs::read(path)?)?)
-    };
-    let mut fonts = Fonts::new(font("FRIZQT__.TTF")?);
+    let mut fonts = Fonts::new(ui_font()?);
     for name in ["ARIALN.TTF", "MORPHEUS.TTF", "skurri.ttf"] {
         fonts.add(&format!("Fonts\\{name}"), font(name)?)
     }
@@ -82,9 +93,7 @@ pub struct Pack {
 impl Pack {
     pub fn load(root: &Path, extra: &[PathBuf]) -> Result<Self> {
         let addons = Rc::new(crate::boot::catalog(root, extra)?);
-        let cache = std::env::var_os("WC_UI_CACHE")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into());
+        let cache = cache_dir();
         let (fonts, mut art) = assets(root, extra, &cache)?;
         let native_json = cache.join("native.json");
         crate::record::file(&native_json);

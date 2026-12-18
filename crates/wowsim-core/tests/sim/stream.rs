@@ -1,61 +1,12 @@
 use super::*;
+use storyboard::stream::{connected, deliver};
 
-// FSB2 batches captured from the companion's sim-stream encoder, in publication order.
-pub(super) fn connected<T>(name: &str, batches: &str, f: impl FnOnce(&mut Session) -> T) -> T {
-    let temp = Temp::new(name);
-    let extra = [1, 2, 3].map(|n| {
-        let id = format!("WowCompanion_S{n:03}");
-        let path = temp.0.join(&id);
-        fs::create_dir(&path).unwrap();
-        fs::write(path.join(format!("{id}.toc")), "## LoadOnDemand: 1\nMail.lua\n").unwrap();
-        fs::write(
-            path.join("Mail.lua"),
-            format!(
-                r#"
-            WowCompanion_Mail={{v=WC.Wire.Version,owner=UnitGUID("player"),session=WC.Link.Loads(),set=0,bell={n},
-                stream={{v=WC.Wire.Version,build="sim",generation=1,capacity=8192,next_slot=1,next_seq=1}}}}
-        "#
-            ),
-        )
-        .unwrap();
-        path
-    });
-    session(&root(), &extra, |s| {
-        s.lua(r#"WowCompanionLinkDB={mailOwner=UnitGUID("player")} SetCVar("Sound_MasterVolume","1") SetCVar("Sound_EnableSoundWhenGameIsInBG","1")"#);
-        s.do_op(json!({"op":"boot"}));
-        s.sim
-            .call_host_chunk_json(
-                include_str!("stream.lua"),
-                "@stream_fixture",
-                &serde_json::from_str(batches).unwrap(),
-            )
-            .unwrap();
-        s.lua("Pulse='a'");
-        s.tick(0.25, 6).unwrap();
-        s.lua("Pulse='b'");
-        s.tick(0.25, 11).unwrap();
-        s.lua("assert(WC.Link.Unheard()==nil)");
-        s.frames(30);
-        s.lua("assert(Delivered())");
-        s.do_op(json!({"op":"size","size":"medium"}));
-        s.do_op(json!({"op":"goto","screen":"chat"}));
-        f(s)
-    })
-}
-pub(super) fn deliver(s: &mut Session) {
-    s.lua("Stage()");
-    for _ in 0..80 {
-        s.tick(0.05, 1).unwrap();
-        if s.lua("return Delivered()") == true {
-            return;
-        }
-    }
-    panic!("stream did not settle")
-}
 #[test]
 fn combat_stream() {
-    let saved = connected("combat", include_str!("combat.json"), |s| {
-        deliver(s);
+    let saved = connected(&root(), include_str!("combat.json"), |s| {
+        s.do_op(json!({"op":"size","size":"medium"}));
+        s.do_op(json!({"op":"goto","screen":"chat"}));
+        deliver(s)?;
         s.tick(0.05, 4).unwrap();
         s.lua(
             r#"
@@ -99,8 +50,9 @@ fn combat_stream() {
         s.sim.combat(false).unwrap();
         s.tick(0.05, 3).unwrap();
         s.clean();
-        s.lua("return WowCompanionPanelsDB")
-    });
+        Ok(s.lua("return WowCompanionPanelsDB"))
+    })
+    .unwrap();
     session(&root(), &[], |s| {
         s.sim
             .call_chunk_json(

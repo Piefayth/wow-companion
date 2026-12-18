@@ -33,23 +33,11 @@ impl Session<'_> {
     }
 }
 
-struct Temp(PathBuf);
 impl Temp {
     fn new(name: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!(
-            "wowsim {name} {} {}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for Temp {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        fs::create_dir_all(&target).unwrap();
+        Self::create(&target, name).unwrap()
     }
 }
 

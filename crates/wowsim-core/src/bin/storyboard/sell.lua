@@ -64,7 +64,9 @@ function Resolve()
 end
 function Trace()
     local ready,rows,known=0,{},{}
-    for _,id in ipairs({13468,15417,12363}) do known[tostring(id)]=C_Item.IsItemDataCachedByID(id) end
+    for _,id in ipairs({13468,15417,12363}) do
+        if C_Item.IsItemDataCachedByID(id) then known[#known+1]=id end
+    end
     for _,e in ipairs(WC.AuctionPlan()) do if e.post then ready=ready+1 end end
     local b=EnumerateFrames()
     while b do
@@ -74,5 +76,5 @@ function Trace()
         end
         b=EnumerateFrames(b)
     end
-    return {rows=rows,plan_ready=ready,cached=known}
+    return {rows=rows,plan_ready=ready,cached_ids=known}
 end
