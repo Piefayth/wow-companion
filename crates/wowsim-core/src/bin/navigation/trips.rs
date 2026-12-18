@@ -136,7 +136,7 @@ pub(super) fn plan(opt: Plan) -> Result<()> {
             &json!({"req":req,"label":label,"busy":opt.common.busy}),
         )?;
         println!(
-            "{label} {}\n{} frames, {:.1}s, {} ms work, {} ms worst frame",
+            "{label} {}\n{} frames, {:.1}s, {} ms elapsed in handlers, {} ms worst frame",
             field(&result[0]),
             result[1],
             result[1].as_f64().unwrap() / opt.common.fps,
@@ -192,7 +192,7 @@ fn report(name: &str, rows: &[V], opt: &Follow) {
             .collect();
         ms.sort_by(f64::total_cmp);
         println!(
-            "{} mean {:.3} p99 {:.3} max {:.3} ms",
+            "{} elapsed mean {:.3} p99 {:.3} max {:.3} ms",
             if jobs { "with jobs" } else { "arrow" },
             ms.iter().sum::<f64>() / n as f64,
             ms[n * 99 / 100],

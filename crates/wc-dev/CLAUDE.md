@@ -47,7 +47,7 @@ For Arrow HUD replay, set `WC_FIELDLAP_POSES` to an archived poses CSV and run
 `wc-dev cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --test addons arrow::navigation::display -- --nocapture`.
 
 **Addon coverage is on demand only.** Ordinary tests run without a coverage hook.
-Neither `wc-dev verify` (including `--changed`), CI, the release gate nor any test runs either report.
+Neither `wc-dev verify` (including `--changed`), CI, the release checks nor any test runs either report.
 Use `wc-dev coverage run` for the Python suites importing Lua or native WoWSim, including
 transitive imports, and the offline `wowsim load-all --repo --open` reload.
 For a focused recording use e.g. `wc-dev coverage run tools/test_window_cross.py tools/test_mail_places.py`.
@@ -65,12 +65,22 @@ and give a nonzero exit. Logs and compiled chunks can contain private data. Keep
   and navigation. A hit means a dispatch attempt, even if refused. Unobserved states and
   direct calls bypassing dispatch give no evidence about the corresponding inputs.
 
-**A reload of every addon of ours, off the game** (`wowsim load-all [--open]`): the
-installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
-save, handler and frame timed. The runaway guard uses the instruction equivalent of 3 s at
-the gate's fixed rate, including work inside coroutines. The heap limit is 2.5 GB.
-On the fixed fixture, the gate compares instructions for each file, save, event and handler,
-and for all frames combined, alongside peak costs. Each Python check gets one worker.
+**Native WoWSim commands** run from the checkout root. For example, run
+`wc-dev cargo run --manifest-path crates/wowsim-core/Cargo.toml --release --bin wowsim -- load-all --fixture --open`.
+The examples below call the resulting `crates/wowsim-core/target/release/wowsim.exe` directly as `wowsim`.
+
+`wowsim load-all [--open]` loads installed addons and saves, then runs a minute of frames.
+Use `--fixture` for checked-in inputs and `--repo` to overlay the checkout on the installation.
+`target/load_all/metrics.json` records elapsed times separately from instruction counts.
+The watchdog applies to coroutines too. It stops a call after the instruction equivalent of
+three seconds and limits the Lua heap to 2.5 GB.
+
+Use `wowsim plan-replay --list` or `wowsim arrow-follow --list` to find trips.
+`wowsim nav-experience pier-lip --json target/ride.json` records a HUD replay.
+`wowsim check-nav-experience target/ride.json` checks its outcome.
+`wowsim audit-service-approach` checks flight endpoints. `wowsim audit-npc-guides --csv target/guides.csv`
+exports the NPC census for comparison with a later run.
+
 **Protect the player's game.** `wc-dev run [--cwd DIR] [--timeout S] -- program args` runs a command below normal
 priority with a 4 GiB process limit and a 900 s default crash timeout (nothing launched through `wc-dev` waits forever) and prints job statistics as JSON on stderr. `wc-dev queue [--cwd DIR] [--timeout S] -- program args`
 applies the same guard across processes machine-wide via Windows `Global\` named mutexes (up to 5 parallel jobs, 900 s default crash timeout; defaults to the caller's working directory), replacing the external serial.py wrapper. `wc-dev queue` sets `WC_DEV_QUEUE_HELD` and refuses nested `wc-dev queue` before waiting; inner steps inside `wc-dev queue` run directly or via `wc-dev run`, `wc-dev cargo`, or `wc-dev verify`. Every process launched by `wc-dev` (`wc-dev run`, `wc-dev queue`, `wc-dev cargo`, `wc-dev verify`, and `wc-dev coverage`) inherits `CARGO_MAKEFLAGS=--jobserver-auth=Global\<ns>-jobserver` backed by a machine-wide 2-token `Global\` named semaphore held open for the child tree's lifetime, so Cargo invocations—including those started inside `.cmd` or Python scripts—share one compile-job budget: `C` concurrent Cargo builds share the 2 semaphore tokens plus 1 implicit token each (at most `2 + C` concurrent compile jobs total, and at most 3 for any single Cargo). `wc-dev` passes Cargo arguments through untouched; if a caller passes `-j`/`--jobs`, Cargo accepts the flag, warns that `-j` is ignored in favor of the external jobserver, and still obeys the semaphore. `wc-dev cargo <args>` (running under the 900 s crash timeout) and `wc-dev verify`'s Cargo steps also enable `sccache` when it is on `PATH` and `RUSTC_WRAPPER` is unset (any existing `RUSTC_WRAPPER`, even empty, wins), defaulting `SCCACHE_DIR` to `<drive>:\wc-sccache` on the first non-system drive among the common checkout, cwd, and executable (skipping activation if all are system drives; an explicit nonempty `SCCACHE_DIR` is used verbatim) and setting `CARGO_INCREMENTAL=0` unless already set, while keeping each worktree's own `target/`.
@@ -80,5 +90,5 @@ for isolation and package setup. Verification launches test interpreters directl
 addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
 with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows it, or "deliberate").
 Run `wowsim workbench [--compare CHECKOUT] [--open]` from the checkout root to inspect live UI sessions.
-**Performance profiling (diagnostic only, D008).** The WoWSim Rust latency tests check settling, the 16.67 ms frame budget and restore equivalence. The `addons` target checks reload metrics at 60 Hz, arrow routing and channel replay. Use `wowsim input-latency [--base COMMIT] [--profile <input>] [--saves]` for on-demand before/after profiling.
+**Performance profiling (diagnostic only, D008).** The WoWSim Rust latency tests check settling, the 16.67 ms frame budget and restore equivalence. The `addons` target checks reload metrics at 60 Hz, arrow routing and channel replay. Use `wowsim input-latency [--base COMMIT] [--profile] [--saves] [INPUT ...]` for on-demand before/after profiling.
 **Deterministic orchestration (`wc-dev orch`).** State lives outside the repo in `S:\wc-orch\` (`queue.toml`, `decisions.toml`, `runtime.json`, `metrics.jsonl`, `feeds/`, `specs/`) and reusable worktree slots live in `S:\wc-pool\`. Use `wc-dev orch status [--json]` for 0-token status, `wc-dev orch report [--json]` for per-card phase timings and friction bottlenecks, `wc-dev orch pool init|clean|list` for worktree slots, `wc-dev orch run [--task ID | --loop]` for the 3-slot parallel `IMPLEMENT -> VERIFY -> FIX (max 2) -> REVIEW` loop (with conflict lanes and P0-first disjoint P1 backfill), `wc-dev orch merge-queue` for speculative batch merges onto the always-green base branch, `wc-dev orch serve [--port 7420]` for the passphrase-gated Kanban board, `wc-dev orch panel-push|panel-watch [--slot c2]` for the in-WoW Kanban panel, `wc-dev orch up|down` and `wc-dev orch startup install|remove|status` for the persistent logon supervisor (with 7-day idle reminder), `wc-dev orch guard-hook` for the `PreToolUse` hook, and `wc-dev orch install` for closed-game bundle installs.

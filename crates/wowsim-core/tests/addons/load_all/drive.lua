@@ -58,11 +58,11 @@ function RUN(what, who, fn, ...)
 	CURRENT = who
 	WATCH = { at = WORK_INSTRUCTIONS(), what = what }
 	CALL = {}
-	local t, w0, faults = CPU_MS(), WORK_INSTRUCTIONS(), FAULTS()
+	local t, w0, faults = WOWSIM_WALL_MS(), WORK_INSTRUCTIONS(), FAULTS()
 	local args, n = { ... }, select("#", ...)
 	local ok, e = xpcall(function() return fn(unpack(args, 1, n)) end,
 		function(e) return tostring(e) .. "\n" .. debug.traceback("", 2) end)
-	local ms, ticks = CPU_MS() - t, WORK_INSTRUCTIONS() - w0
+	local ms, ticks = WOWSIM_WALL_MS() - t, WORK_INSTRUCTIONS() - w0
 	INSTRUCTIONS[what] = (INSTRUCTIONS[what] or 0) + ticks
 	if COUNTING then
 		if not LONGEST[what] or ticks > LONGEST[what].ticks then

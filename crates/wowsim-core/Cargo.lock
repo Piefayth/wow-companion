@@ -878,6 +878,7 @@ dependencies = [
  "slotmap",
  "tiny-skia",
  "tiny_http",
+ "windows-sys",
  "wow-companion-settings",
  "xml-rs",
 ]

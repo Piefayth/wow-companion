@@ -1,6 +1,6 @@
 local options=...
 local root, frames, window = options.root, options.frames, options.window
-local timing={}
+local timing,background={},{}
 local function run(label,...)
     local ms,ok,ticks=RUN(label,...)
     timing[label]=(timing[label] or 0)+ms
@@ -44,10 +44,27 @@ local function files(name)
             run("load "..path,name,fn or err,name,ns)
         end
     end
+    if name=="WowCompanion" and options.report then
+        local add,wrapped=WC.Background,{}
+        WC.Background=function(job,...)
+            if not wrapped[job] then
+                local at=debug.getinfo(job,"S")
+                local where=at.short_src..":"..at.linedefined
+                wrapped[job]=function(stop)
+                    local start=WOWSIM_WALL_MS()
+                    local done=job(stop)
+                    background[where]=(background[where] or 0)+WOWSIM_WALL_MS()-start
+                    if done then wrapped[job]=nil end
+                    return done
+                end
+            end
+            return add(wrapped[job],...)
+        end
+    end
     for _,save in ipairs(Specs[name].saves or {}) do
-        local t=CPU_MS()
+        local t=WOWSIM_WALL_MS()
         local fn,err=loadstring(assert(Read(save.path)),"@"..save.scope.."/"..name..".lua")
-        local parse=CPU_MS()-t
+        local parse=WOWSIM_WALL_MS()-t
         local key="saved "..save.scope.."/"..name
         run(key,name,fn or err)
         timing[key]=timing[key]+parse
@@ -79,6 +96,7 @@ fire("BAG_UPDATE_DELAYED")
 fire("ZONE_CHANGED_NEW_AREA")
 COUNTING=true
 collectgarbage("stop")
+local gc={runs=0,total=0,peak=0}
 local live=collectgarbage("count")
 local watch=function()
         local W = WowCompanionCompendium
@@ -128,7 +146,10 @@ for i=1,frames do
     metrics.peak_frame=math.max(metrics.peak_frame,ticks)
     metrics.frames=metrics.frames+ticks
     if collectgarbage("count")>live*2 then
+        local start=WOWSIM_WALL_MS()
         collectgarbage()
+        local elapsed=WOWSIM_WALL_MS()-start
+        gc.runs,gc.total,gc.peak=gc.runs+1,gc.total+elapsed,math.max(gc.peak,elapsed)
         live=collectgarbage("count")
     end
 end
@@ -141,7 +162,12 @@ end
 if options.again then metrics.again=Again(plan,options) end
 fire("PLAYER_LOGOUT")
 if options.report then
-    metrics.ms=timing
+    metrics.wall_ms=timing
+    metrics.background_ms=background
+    metrics.gc_ms=gc
+    metrics.handler_ms=WORK
+    metrics.handler_growth_kb=GREW
+    metrics.startup=WC and WC.StartupText and WC.StartupText()
     metrics.heapKB=collectgarbage("count")
     metrics.calls=LONGEST
     metrics.profile=PROFILE

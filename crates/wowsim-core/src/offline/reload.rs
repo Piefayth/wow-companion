@@ -10,18 +10,54 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+#[cfg(windows)]
+fn faults() -> std::io::Result<u32> {
+    use windows_sys::Win32::System::{
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+        Threading::GetCurrentProcess,
+    };
+    let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    let mut counters = PROCESS_MEMORY_COUNTERS {
+        cb: size,
+        ..Default::default()
+    };
+    // The pseudo-handle is borrowed and the output buffer matches the supplied size.
+    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(counters.PageFaultCount)
+}
+
+unsafe extern "C-unwind" fn page_faults(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            #[cfg(windows)]
+            let count = faults().map_err(|e| e.to_string())?;
+            #[cfg(not(windows))]
+            let count = 0;
+            ffi::lua_pushnumber(l, count as f64);
+            Ok(1)
+        })
+    }
+}
+
 pub fn driver() -> Result<Simulator> {
     let mut sim = Simulator::runtime(
         crate::tree::Tree::new(1280, 800, crate::text::Fonts::default()),
         crate::assets::Assets::default(),
     )?;
+    unsafe {
+        ffi::set_field_cfunc(sim.raw_state(), LUA_GLOBALSINDEX, c"FAULTS", page_faults);
+    }
     sim.exec_host(
         concat!(
             r#"
         HUNG,FIRSTERR,GREW,WORK={},{},{},{}
-        CPU_MS,WORK_INSTRUCTIONS=debugprofilestop,debug.instructions
+        WORK_INSTRUCTIONS=debug.instructions
+        os={date=os.date,time=os.time}
+        dofile,loadfile=nil,nil
         WATCHDOG,HEAPLIMIT=3000*131072,2500*1024
-        function FAULTS() return 0 end
         local poll=(function()
     "#,
             include_str!("../../tests/addons/load_all/drive.lua"),
