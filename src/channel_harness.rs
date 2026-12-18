@@ -652,7 +652,7 @@ impl InboxIo for World {
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { self.book.mail() }
     fn cursor_problem(&mut self, error: Option<String>) { self.cursor_problem = error; }
     fn note(&mut self, _: &str, _: &str) {}
-    fn now(&self) -> (u64, u128) { (self.clock, self.clock as u128 * 1000) }
+    fn unix_seconds(&self) -> u64 { self.clock }
     /// The world moves only by its events, never under a retry's wait.
     fn changed(&self) -> bool { false }
 }

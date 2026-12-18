@@ -320,6 +320,7 @@ C_UnitAuras.GetPlayerAuraBySpellID
 C_VignetteInfo.GetVignetteInfo
 C_VignetteInfo.GetVignettePosition
 C_VignetteInfo.GetVignettes
+CacheItem
 CanLootUnit
 CanMerchantRepair
 ChatEdit_GetActiveWindow
@@ -358,6 +359,7 @@ DeleteMacro
 DisplayInterfaceActionBlockedMessage
 DressUpItemLink
 EnumerateFrames
+EvictItem
 FIRE
 FormatPercentage
 GRAY_FONT_COLOR.GetRGB

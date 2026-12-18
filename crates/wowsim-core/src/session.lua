@@ -100,6 +100,20 @@ function Navigate(screen,arg)
     else error("Unknown screen "..screen) end
     ShowUIPanel(window())
 end
+function VerifyArchive()
+    if not C_AddOns.DoesAddOnExist("Harvest_Archive") then return end
+    local db = HarvestArchiveDB
+    assert(C_AddOns.IsAddOnLoaded("Harvest_Archive") and type(db) == "table",
+        "Harvest_Archive did not load HarvestArchiveDB")
+    local function check(field, expected)
+        if expected and db[field] ~= expected then
+            error(("Harvest_Archive %s %s does not match expected %s"):format(
+                field, tostring(db[field]), expected))
+        end
+    end
+    check("build", select(2, GetBuildInfo()))
+    check("format", HarvestChecklist and HarvestChecklist.Checkpoint and HarvestChecklist.Checkpoint.FORMAT)
+end
 local start
 -- The Problems list is kept through reloads (Board.lua), so a save brings the past's: they are not this session's.
 function SavesLoaded()
