@@ -156,7 +156,7 @@ function W.Value(bytes, check)
 			if tag == 5 then
 				local id = uint(1)
 				k = id == 0 and take(uint(1)) or keys[id]
-				assert(key(k) and out[k] == nil)
+				assert(k and (id ~= 0 or key(k)) and out[k] == nil)
 			end
 			out[k] = value(depth+1)
 		end

@@ -16,7 +16,7 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 from functools import cache
-from wowsim.native import Session, work_inputs
+from wowsim.native import Session, fixtures, work_inputs
 from wowsim.pack_assets import AssetStore
 import ui_workbench as wb  # noqa: E402
 
@@ -524,9 +524,8 @@ def test_compositor_shadow_bg_layer_vertexcolor_mask_and_lines() -> None:
 
 def test_live_workbench_e2e_journeys() -> None:
     """Run each workbench journey even when another fails."""
-    compare_wt = r"S:\github\wow-companion"
-    has_compare = os.path.isdir(os.path.join(compare_wt, "addon"))
-    app = wb.WorkbenchApp(compare_worktree=compare_wt if has_compare else None, watch=False)
+    # Both sessions use this simulator's addon revision. Only the main session reloads Chart.lua.
+    app = wb.WorkbenchApp(compare_worktree=wb.WORKTREE_ROOT, watch=False)
     srv, port = wb.start_server(app, port=0)
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
@@ -716,7 +715,7 @@ def test_live_workbench_e2e_journeys() -> None:
             s = Session(addon)
             try:
                 s.call("probe", per_ms=work_budget.INSTR_PER_MS)
-                s.call("boot", rich=True)
+                s.call("boot", fixtures=fixtures())
                 s.call("goto", screen="compendium:home")
                 b0 = int(s.script("return debug.instructions()"))
                 chart = "WowCompanion/Chart.lua"
@@ -731,14 +730,13 @@ def test_live_workbench_e2e_journeys() -> None:
         snap = post("/api/snapshot", {"name": "e2e_verify"})
         assert os.path.isfile(snap["saved"]) and snap["saved"].lower().startswith(r"s:\wc-think\offline-ui-goal")
 
-        diff_pct = 0.0
-        if has_compare:
-            png_cmp, _ = get("/api/frame?which=compare")
-            png_diff, _ = get("/api/frame?which=diff")
-            assert len(png_cmp) > 1000 and len(png_diff) > 1000
-            st_cmp = json.loads(get("/api/state")[0].decode("utf-8"))
-            diff_pct = st_cmp["diff_pct"]
-        report.update(hot_reload_ms=rl["hot_reload_ms"], compare_diff_pct=diff_pct)
+        png_cmp, _ = get("/api/frame?which=compare")
+        png_diff, _ = get("/api/frame?which=diff")
+        assert len(png_cmp) > 1000 and len(png_diff) > 1000
+        assert png_cmp != png_diff
+        st_cmp = json.loads(get("/api/state")[0].decode("utf-8"))
+        assert st_cmp["compare_enabled"]
+        report.update(hot_reload_ms=rl["hot_reload_ms"], compare_diff_pct=st_cmp["diff_pct"])
 
     try:
         html, _ = get("/")
@@ -774,7 +772,7 @@ def test_live_workbench_e2e_journeys() -> None:
                 "journeys": journeys,
                 "draw_ms": median_draw,
                 "max_draw_ms": round(max(draw_times), 1),
-                "compare_enabled": has_compare,
+                "compare_enabled": st_end["compare_enabled"],
                 "lua_errors": st_end["lua_error_count"],
                 "missing_assets": st_end["missing_assets"],
             }

@@ -40,7 +40,7 @@ class UsageTest(unittest.TestCase):
                 # estimated_tokens_used=31, max_context_tokens=100; newer non-chat record.
                 db.execute("INSERT INTO gen_metadata VALUES (1, X'0A084A065204081F2064'), (2, X'3800')")
                 db.commit()
-                self.assertEqual(u.agy_context(root, thread), dict(context=69, tokens=31, window=100, estimated=True))
+                self.assertEqual(u.agy_context(root, thread), dict(tokens=31, window=100, estimated=True))
                 db.execute("INSERT INTO gen_metadata VALUES (3, X'0A064A045202081F')")
                 db.commit()
                 self.assertFalse(u.agy_context(root, thread))
@@ -60,7 +60,7 @@ class UsageTest(unittest.TestCase):
             f.write_text(sample(10) + "\n" + sample(30) + "\n" + " " * 80000)
             with patch.object(u, "codex", return_value=({}, root)):
                 rows = u.collect(root, [("main", "codex", "")], {"codex": "cli"})
-            self.assertEqual(rows, [dict(slot="", engine="codex", context=70, tokens=30, window=100)])
+            self.assertEqual(rows, [dict(slot="", engine="codex", tokens=30, window=100)])
 
     def test_reported_reset_not_a_guess_from_window_length(self):
         self.assertEqual(u.epoch("2026-12-13T19:41:37Z"), u.epoch("2026-12-13T13:41:37-06:00"))
