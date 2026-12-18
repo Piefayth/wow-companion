@@ -159,7 +159,8 @@ function WC.Jobs.PaintPreview(slot)
 	local reply = leader and leader.reply
 	local body = reply and reply.text or ""
 	if not v or live.status then
-		t:SetLive(live, live.status or live.fallback, live.header, body, reply and reply.omitted, nil, details)
+		local status = live.status or ("%ds  working"):format(WC.Jobs.Age(live.since))
+		t:SetLive(live, status, live.header, body, reply and reply.omitted, nil, details)
 		return
 	end
 	local age = WC.Jobs.Age(live.since)
@@ -185,15 +186,6 @@ end
 function WC.Jobs.Preview(view)
 	if not getModel() or not model:Preview(view) then return end
 	WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot())
-end
-
-function WC.Jobs.Invalidate(slot)
-	if getModel() then
-		-- A phase change may leave only the leader's step history.
-		for _, job in pairs(model.jobs) do
-			if job.slot == slot and job.id == job.lead and job.state == "running" then model:Drop(job) end
-		end
-	end
 end
 
 local hearXs = {}
@@ -265,10 +257,6 @@ local function refresh(transcript, view)
 		live.header, live.ids, live.lead, live.since = header, entry.ids, entry.lead, entry.since
 		local status = model:WorkStatus(view)
 		live.status = entry.away and (GREY .. WC.Link.UNHEARD .. "|r") or WORDS[status]
-		local leader = model:Job(entry.lead)
-		local doing = leader and leader.text or (not entry.view and entry.text) or "thinking"
-		live.fallback = WC.AgentStore.Compacting(view) and "compacting the conversation"
-			or ("%ds  %s"):format(WC.Jobs.Age(entry.since), doing:gsub("[\r\n]", " "):gsub("|", "||"))
 		WC.Jobs.PaintPreview(view)
 	end
 	for _, job in ipairs(heard) do

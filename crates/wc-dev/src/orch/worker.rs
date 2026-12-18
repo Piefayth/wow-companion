@@ -124,6 +124,8 @@ pub fn run_task(
     store.update_task(task_id, |t| {
         t.status = "in_progress".into();
         t.branch = Some(branch.clone());
+        t.attempts = t.attempts.saturating_add(1);
+        t.decision_answer = None;
         if t.started_at.is_none() {
             t.started_at = Some(card_started_at);
         }
@@ -190,7 +192,7 @@ pub fn run_task(
     .unwrap_or_default();
 
     // Phase 1: IMPLEMENT
-    let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, &prior_commits);
+    let impl_prompt = build_implement_prompt(&task, &spec_text, &decisions, &prior_commits, &policy.base_branch);
     store.append_step(task_id, "phase", "impl", None, format!("IMPLEMENT ({worker_kind})"))?;
     slot_phase(store, slot_name, "IMPLEMENT", &worker_kind, 0, "Launching worker")?;
 
@@ -241,6 +243,15 @@ pub fn run_task(
         if store.is_cancelled(task_id) {
             m.flush(store, task_id, &worker_kind, "cancelled", total_turns, total_tokens);
             return cancel_task(store, slot_name, &policy.base_branch, task_id);
+        }
+        // Auto-commit any forgotten uncommitted edits before syncing/verifying so we never burn a
+        // full FIX round solely because the worker left a dirty tree.
+        if let Some(sha) = autosave_wip(&slot_dir, task_id) {
+            let _ = store.append_feed(
+                task_id,
+                "info",
+                format!("Auto-committed uncommitted edits ({sha}) before VERIFY"),
+            );
         }
         // Check mergeability against base_branch BEFORE even waiting for a verify permit so we
         // NEVER burn 20+ minutes verifying a branch guaranteed to conflict at merge-queue.
@@ -418,9 +429,11 @@ pub fn run_task(
             ci_round,
             "Single-pass Opus diff review",
         )?;
+        let diff_stat = pool::git(&slot_dir, &["diff", "--stat", &format!("{}...HEAD", policy.base_branch)])
+            .unwrap_or_default();
         let diff_text = pool::git(&slot_dir, &["diff", &format!("{}...HEAD", policy.base_branch)])
             .unwrap_or_default();
-        let review_prompt = build_review_prompt(&task, &spec_text, &decisions, &diff_text);
+        let review_prompt = build_review_prompt(&task, &spec_text, &decisions, &policy.base_branch, &diff_stat, &diff_text);
         let t_rev = Instant::now();
         let rev_out = invoke_worker(
             store,
@@ -447,10 +460,13 @@ pub fn run_task(
         if let Some(verdict) = parse_review_verdict(&rev_out.last_message) {
             if !verdict.backlog.is_empty() {
                 let note = format!("Review backlog (non-blocking): {}", verdict.backlog.join("; "));
-                store.append_feed(task_id, "info", note.clone())?;
+                store.append_feed(task_id, "info", note)?;
                 store.update_task(task_id, |t| {
-                    let prev = t.notes.take().unwrap_or_default();
-                    t.notes = Some(if prev.is_empty() { note } else { format!("{prev}\n{note}") });
+                    for item in &verdict.backlog {
+                        if !t.review_backlog.contains(item) {
+                            t.review_backlog.push(item.clone());
+                        }
+                    }
                 })?;
             }
             if verdict.verdict == "must_fix" && !verdict.must_fix.is_empty() {
@@ -536,7 +552,10 @@ pub fn run_task(
                         slot_name,
                         &policy.base_branch,
                         task_id,
-                        &format!("Post-review VERIFY failed on {branch}:\n{}", tail_lines(&err, 30)),
+                        &format!(
+                            "Post-review VERIFY failed on {branch}:\n{}",
+                            extract_failure_summary(&err, 45)
+                        ),
                     );
                 }
             } else {
@@ -628,6 +647,7 @@ fn build_implement_prompt(
     spec: &str,
     decisions: &[crate::orch::state::Decision],
     prior_commits: &str,
+    base_branch: &str,
 ) -> String {
     let answer = task
         .decision_answer
@@ -640,7 +660,7 @@ fn build_implement_prompt(
         .map(|fb| {
             format!(
                 "\n## Merge-Queue Feedback (auto-requeued — resolve against latest base branch and re-verify)\n\
-                 Run `git merge probe-windows-findings` (or resolve the listed files), revert any unrelated edits, verify cleanly, and commit.\n\
+                 Run `git merge {base_branch}` (or resolve the listed files), revert any unrelated edits, verify cleanly, and commit.\n\
                  ```\n{fb}\n```\n"
             )
         })
@@ -716,22 +736,39 @@ fn build_review_prompt(
     task: &Task,
     spec: &str,
     decisions: &[crate::orch::state::Decision],
+    base_branch: &str,
+    diff_stat: &str,
     diff: &str,
 ) -> String {
-    let truncated_diff = if diff.len() > 60_000 {
-        format!("{}\n\n... [diff truncated at 60 KB] ...", &diff[..60_000])
+    const MAX_INLINE_DIFF_BYTES: usize = 60_000;
+    let truncated_diff = if diff.len() > MAX_INLINE_DIFF_BYTES {
+        let cut = diff.floor_char_boundary(MAX_INLINE_DIFF_BYTES);
+        format!(
+            "{}\n\n... [inline diff truncated at {cut} of {} bytes — inspect the remaining files in the worktree with `git diff {base_branch}...HEAD -- <path>` before approving] ...",
+            &diff[..cut],
+            diff.len()
+        )
     } else {
         diff.to_string()
+    };
+    let stat_section = if diff_stat.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n## Full Diff Stat (`git diff --stat {base_branch}...HEAD`)\n```\n{}\n```\n", diff_stat.trim())
     };
     format!(
         "You are a single-pass, diff-only reviewer for task `{id}` ({title}).\n\
          Judge STRICTLY against the spec and binding human decisions below.\n\
          Do NOT edit files. Do NOT invent new requirements or block on out-of-scope ideas.\n\
-         Put out-of-scope suggestions in `backlog` (non-blocking).\n\
+         Use `must_fix` ONLY for: (1) correctness bugs, broken invariants, or weakened/orphaned tests; \
+         (2) kept shims, old versions, or duplicate owners; (3) violations of binding decisions (e.g. D010 no new Python features); \
+         (4) missing required deletions/deliverables from the spec; or (5) `player/` privacy leaks.\n\
+         ALWAYS put stale comments, doc wording, naming/style nits, and out-of-scope cleanup in `backlog` (non-blocking — never block a merge on comments or nits).\n\
          \n\
          ## Spec\n\
          {spec}\n\
          {decisions}\
+         {stat_section}\
          \n\
          ## Diff\n\
          ```diff\n\
@@ -744,6 +781,7 @@ fn build_review_prompt(
         title = task.title,
         spec = spec.trim(),
         decisions = format_decisions(decisions),
+        stat_section = stat_section,
         truncated_diff = truncated_diff,
     )
 }
@@ -2034,5 +2072,41 @@ mod tests {
         ] {
             assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
         }
+    }
+
+    #[test]
+    fn build_review_prompt_handles_multibyte_utf8_at_truncation_boundary() {
+        let task = crate::orch::state::Task {
+            id: "t-utf8".into(),
+            priority: "P0".into(),
+            status: "reviewing".into(),
+            title: "UTF-8 diff test".into(),
+            design_ref: None,
+            depends_on: vec![],
+            worker: None,
+            reviewer: None,
+            deletes: None,
+            proof: None,
+            branch: None,
+            lane: None,
+            commit: None,
+            started_at: None,
+            merged_at: None,
+            tags: vec![],
+            notes: None,
+            decision_prompt: None,
+            decision_answer: None,
+            merge_retries: 0,
+            merge_feedback: None,
+            attempts: 1,
+            attempt_budget: None,
+            review_backlog: vec![],
+        };
+        // Place a 3-byte em-dash right across byte 60_000 (59_999..60_002).
+        let mut diff = "a".repeat(59_999);
+        diff.push_str("—tail");
+        let prompt = super::build_review_prompt(&task, "spec", &[], "main", "foo.rs | 1 +", &diff);
+        assert!(prompt.contains("git diff main...HEAD -- <path>"));
+        assert!(prompt.contains("foo.rs | 1 +"));
     }
 }

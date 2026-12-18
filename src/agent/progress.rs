@@ -1,6 +1,6 @@
-//! One reducer for stdout and explicit drafts. Only stdout flushes send Mail summaries.
+//! Reduce stdout and explicit drafts into live stream previews.
 use std::{path::PathBuf, time::Instant};
-use crate::{channel, message::{Msg, clip}, runs::{Phase, Run}, stream::{self, Status, Step, View}, turn::draft};
+use crate::{message::clip, runs::{Phase, Run}, stream::{self, Status, Step, View}, turn::draft};
 pub(super) use stream::LABEL;
 pub use stream::Tool;
 
@@ -54,14 +54,13 @@ pub(super) struct Round {
     store: Option<draft::PanelStore>,
     chat: Chat,
     slot: String,
-    window: Option<u64>,
     active: Vec<Call>,
     helpers: u32,
     recent: Vec<Step>,
     view: View,
     disabled: bool,
-    context: Option<Msg>,
-    fallback: String,
+    engine: Option<String>,
+    compacted: Option<u64>,
     /// The answer's newest panel not yet written, and how many this round's
     /// output has given: its position, so a replay writes nothing twice.
     panel: Option<serde_json::Value>,
@@ -69,9 +68,10 @@ pub(super) struct Round {
 }
 
 impl Round {
-    pub(super) fn new(run: &Run, window: Option<u64>, dir: PathBuf) -> Self {
+    pub(super) fn new(run: &Run, dir: PathBuf) -> Self {
         let mut state = Self {
-            slot: run.slot.clone(), window, dir, store: draft::panel_store(&run.slot).ok(),
+            slot: run.slot.clone(), dir, store: draft::panel_store(&run.slot).ok(),
+            engine: matches!(run.phase, Phase::Turn(_)).then(|| run.engine.clone()),
             view: View {
                 conv: stream::conversation(&run.slot).unwrap(),
                 lead_job: run.job, attempt: run.attempt().unwrap(), round: run.round,
@@ -143,7 +143,6 @@ impl Round {
         v.tool = step.tool as u8;
         v.tool_event = step.status as u8;
         v.detail = headline;
-        // Mail describes ongoing work even when a parallel call just finished.
         v.caption = match self.active.last() {
             Some(c) => c.headline.clone(),
             None if step.status == Status::Failed => format!("Failed: {}", v.detail),
@@ -227,15 +226,10 @@ impl Round {
                 call.step.status = if failed { Status::Failed } else { Status::Done };
                 self.activity(call.step, call.headline);
             }
-            Compacting => {
-                self.show(5, "Compacting", "");
-                self.context = Some(Msg::new("context").text("slot", &self.slot).flag("compacting", true));
-            }
+            Compacting => self.show(5, "Compacting", ""),
             Compacted(tokens) => {
                 self.show(2, "Compacted", "");
-                let mut msg = Msg::new("context").text("slot", &self.slot).int("tokens", tokens);
-                if let Some(window) = self.window { msg = msg.int("window", window); }
-                self.context = Some(msg);
+                self.compacted = Some(tokens);
             }
             Continuing => self.show(6, "Continuing", ""),
             Finishing(say) => {
@@ -257,13 +251,11 @@ impl Round {
                 None => self.disabled = true,
             },
             Flush => {
-                if let Some(msg) = self.context.take() { channel::send(&msg); }
+                if let (Some(engine), Some(tokens)) = (&self.engine, self.compacted.take()) {
+                    crate::usage::context(&self.slot, engine, crate::usage::Context::Compacted(tokens));
+                }
                 self.write_panel();
                 if self.disabled || self.view.revision == 0 { return }
-                if self.fallback != self.view.caption {
-                    self.fallback.clone_from(&self.view.caption);
-                    self.mail(self.fallback.clone(), false);
-                }
                 stream::offer(self.snapshot(now));
             }
         }
@@ -278,15 +270,20 @@ impl Round {
             eprintln!("the answer's panel for {} was not kept: {err}", self.slot);
         }
     }
+}
 
-    fn mail(&self, text: String, immediate: bool) {
-        let v = &self.view;
-        channel::progress(&self.slot, v.lead_job, v.attempt, (v.round, v.revision), text, immediate);
+#[cfg(test)]
+pub(crate) fn preview_turn(events: impl IntoIterator<Item = Progress<'static>>) -> View {
+    let mut round = Round {
+        engine: Some("claude".into()), view: View { lead_job: 1, attempt: 1, ..View::default() },
+        ..Round::default()
+    };
+    for event in events {
+        round.reduce(event);
+        round.reduce(Progress::Record);
+        round.reduce(Progress::Flush);
     }
-
-    pub(super) fn handoff(&self, text: &str) {
-        if self.view.revision > 0 { self.mail(clip(text, 160, false).0, true); }
-    }
+    round.snapshot(Instant::now())
 }
 
 #[cfg(test)]

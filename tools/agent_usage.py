@@ -36,7 +36,7 @@ def epoch(value):
 
 def context_counts(n, cap):
     if type(n) is int and type(cap) is int and n >= 0 and cap > 0:
-        return dict(context=left(min(100, n / cap * 100)), tokens=n, window=cap)
+        return dict(tokens=n, window=cap)
     return {}
 
 
