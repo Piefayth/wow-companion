@@ -52,19 +52,9 @@ static DATA: LazyLock<V> = LazyLock::new(|| {
     let key = sha1_smol::Sha1::from(files.join("\n") + "|v5").digest().to_string();
     let data = |p: PathBuf| serde_json::from_str::<V>(&text(&p)).unwrap();
     let enums = data(cache.join(format!("blizzard_enums-{}.json", &key[..16])));
-    let build = text(Path::new(r"S:\World of Warcraft\.build.info"));
-    let mut lines = build.lines();
-    let names: Vec<_> = lines
-        .next()
-        .unwrap()
-        .split('|')
-        .map(|s| s.split('!').next().unwrap())
-        .collect();
-    let row = lines
-        .map(|l| names.iter().copied().zip(l.split('|')).collect::<BTreeMap<_, _>>())
-        .find(|r| r.get("Product") == Some(&"wowf"))
-        .unwrap();
-    let strings = data(cache.join(format!("global_strings-{}.json", row["Build Key"])));
+    // CASC build key for the Forever 1.60.1.71346 UI and GetBuildInfo in sim_base.lua.
+    const UI_BUILD_KEY: &str = "c92e92629e8cc3b3e5c28db0b6429cc4";
+    let strings = data(cache.join(format!("global_strings-{UI_BUILD_KEY}.json")));
     let engine = data(
         root()
             .parent()
