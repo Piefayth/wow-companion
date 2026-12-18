@@ -82,7 +82,7 @@ impl Tree {
         } else {
             self.nodes[self.root].solved
         };
-        let scale = if w.parent.is_some() {
+        let scale = if w.parent.is_some() && !n.ignore_parent_scale {
             local * p.scale
         } else {
             local * self.pixel_ratio

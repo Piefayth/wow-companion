@@ -124,7 +124,7 @@ C_NewItems = { RemoveNewItem = function() end }
 function DressUpItemLink() return false end
 
 C_Item = {
-	IsItemDataCachedByID = function() return true end,
+	IsItemDataCachedByID = function(id) return C_Item.GetItemInfo(id) ~= nil end,
 	RequestLoadItemDataByID = function() end,
 	GetItemNameByID = function(id) local it = items[id] return it and it.name or nil end,
 	GetItemMaxStackSizeByID = function(id) local it = items[id] return it and it.stack end,
@@ -238,24 +238,41 @@ C_Item = {
 ItemLocation = {
 	CreateFromBagAndSlot = function(_, bag, slot) return { bagID = bag, slotIndex = slot, IsBagAndSlot=function() return true end, GetBagAndSlot=function() return bag,slot end, IsValid=function() return C_Container.GetContainerItemID(bag,slot)~=nil end } end,
 }
-Item = {
-	CreateFromItemID = function(_, id)
+do
+	local waiters = {}
+	local wf = CreateFrame("Frame")
+	wf:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+	wf:SetScript("OnEvent", function(_, _, itemID, ok)
+		local list = waiters[itemID]
+		if not list then return end
+		waiters[itemID] = nil
+		if ok then
+			for _, fn in ipairs(list) do fn() end
+		end
+	end)
+	local function makeItemObj(id)
 		return {
 			itemID = id,
-			ContinueOnItemLoad = function(_, fn) if fn then fn() end end,
-			IsItemDataCached = function() return true end,
+			GetItemID = function(s) return s.itemID end,
+			IsItemDataCached = function(s) return s.itemID ~= nil and C_Item.IsItemDataCachedByID(s.itemID) end,
+			ContinueOnItemLoad = function(s, fn)
+				if type(fn) ~= "function" then return end
+				if s.itemID and C_Item.IsItemDataCachedByID(s.itemID) then
+					fn()
+				elseif s.itemID then
+					waiters[s.itemID] = waiters[s.itemID] or {}
+					waiters[s.itemID][#waiters[s.itemID] + 1] = fn
+					C_Item.RequestLoadItemDataByID(s.itemID)
+				end
+			end,
 		}
-	end,
-	CreateFromBagAndSlot = function(_, bag, slot)
-		local b = FIXTURE_BAGS[bag]
-		local e = b and b[slot]
-		return {
-			itemID = e and e.id or 0,
-			ContinueOnItemLoad = function(_, fn) if fn then fn() end end,
-			IsItemDataCached = function() return true end,
-		}
-	end,
-}
+	end
+	Item = {
+		CreateFromItemID = function(_, id) return makeItemObj(tonumber(id)) end,
+		CreateFromBagAndSlot = function(_, bag, slot) return makeItemObj(C_Container.GetContainerItemID(bag, slot)) end,
+	}
+end
+
 C_Container = {
     CalculateTotalNumberOfFreeBagSlots = function() return C_Container.GetContainerNumFreeSlots(0) end,
 	GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,

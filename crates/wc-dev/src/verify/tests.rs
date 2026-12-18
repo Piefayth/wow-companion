@@ -1,5 +1,5 @@
 use super::{
-    BINARY, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
+    BINARY, CLI, DEV, LINT, NAV, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
@@ -42,40 +42,9 @@ fn coverage_is_never_scheduled() -> Result<()> {
 }
 
 #[test]
-fn prove_restore_selection_follows_impact() -> Result<()> {
-    let files = files();
-    let mut affected = crate::impact::Impact::default();
-    affected.files.insert("crates/wowsim-core/src/arena.rs".into());
-    affected.tests.insert("tools/test_input_latency.py".into());
-    let p = plan_from_impact(&affected, &files, &Set::new(), &[])?;
-    assert!(p.checks.contains(&PROVE_RESTORE.into()));
-    assert!(p.prepare.contains(&BINARY));
-
-    let mut unrelated = crate::impact::Impact::default();
-    unrelated.files.insert("tools/market.py".into());
-    unrelated.tests.insert("tools/test_market_price.py".into());
-    let p_off = plan_from_impact(&unrelated, &files, &Set::new(), &[])?;
-    assert!(!p_off.checks.contains(&PROVE_RESTORE.into()));
-
-    let p_dep = plan_from_impact(&unrelated, &files, &Set::new(), &ids("test_input_latency.py"))?;
-    assert!(p_dep.checks.contains(&PROVE_RESTORE.into()));
-    assert!(p_dep.prepare.contains(&BINARY));
-
-    let p_direct = plan(&[PROVE_RESTORE.into()], &files, &Set::new(), &[])?;
-    assert_eq!(p_direct.checks, [PROVE_RESTORE]);
-    assert_eq!(p_direct.prepare, [WORK_CLOCK, BINARY]);
-
-    let cmd = command(PROVE_RESTORE, Path::new("python"), false, &Environment::new()).unwrap();
-    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-    assert_eq!(args.last().map(String::as_str), Some("--prove-restore"));
-    assert!(args[args.len() - 2].ends_with("test_input_latency.py"));
-    Ok(())
-}
-
-#[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 153);
+    assert_eq!(files.len(), 149);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -102,18 +71,17 @@ fn inventory_and_ownership() -> Result<()> {
     assert_eq!(full.prepare, [WORK_CLOCK, DEV, BINARY, TRAVEL]);
     assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, NAV, SETUP, WOWSIM_CORE]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
-    expected.push(PROVE_RESTORE.into());
     expected.sort();
     expected.push(LINT.into());
     assert_eq!(full.checks, expected);
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 60),
-        ("agent", 40),
-        ("nav", 19),
-        ("market", 44),
-        ("motion", 28),
+        ("compendium", 59),
+        ("agent", 36),
+        ("nav", 18),
+        ("market", 43),
+        ("motion", 27),
         ("mcp", 23),
     ] {
         let p = plan(&ids(area), &files, &Set::new(), &[])?;
@@ -248,7 +216,7 @@ fn commands_and_shared_preparation() -> Result<()> {
     // Without the measured VM's library no Python check runs; Lint and Cargo still do.
     let p = Plan {
         prepare: vec![WORK_CLOCK],
-        checks: vec!["test_a.py".into(), PROVE_RESTORE.into(), LINT.into()],
+        checks: vec!["test_a.py".into(), LINT.into()],
         cargo: vec![WORKSPACE],
         excluded: Set::new(),
     };
@@ -259,7 +227,6 @@ fn commands_and_shared_preparation() -> Result<()> {
     })?;
     assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, LINT, WORKSPACE]);
     assert_eq!(result["test_a.py"], State::Blocked);
-    assert_eq!(result[PROVE_RESTORE], State::Blocked);
     Ok(())
 }
 

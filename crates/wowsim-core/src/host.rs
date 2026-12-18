@@ -47,7 +47,7 @@ pub(crate) struct Host {
     pub tree: Tree,
     pub assets: Rc<Assets>,
     pub start: Instant,
-    pub addons: BTreeMap<String, Addon>,
+    pub addons: Rc<BTreeMap<String, Addon>>,
     pub alloc_trace: AllocTrace,
     /// Append-only coverage evidence state (only populated when `WC_COVERAGE` is set;
     /// external to the VM and intentionally not rewound on restore).

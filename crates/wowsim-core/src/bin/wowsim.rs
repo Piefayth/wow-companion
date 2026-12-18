@@ -1,5 +1,9 @@
 //! Trusted local simulator. stdio accepts one JSON command per line. batch reads an array.
 mod archive;
+mod storyboard;
+#[cfg(test)]
+#[path = "../../tests/sim/mod.rs"]
+mod tests;
 use serde_json::{Value as V, json};
 use std::{
     collections::BTreeMap,
@@ -26,8 +30,7 @@ struct SessionSnapshot {
 
 struct Session<'a> {
     sim: &'a mut Simulator,
-    root: &'a Path,
-    extra: &'a [PathBuf],
+    pack: &'a pack::Pack,
     paint: Renderer<'a>,
     width: u32,
     height: u32,
@@ -109,12 +112,12 @@ impl Session<'_> {
                     self.sim.call_global_noargs("SavesLoaded")?;
                 }
                 let start = Instant::now();
-                let names = self.sim.boot_with(
-                    self.root,
-                    self.extra,
+                let names = self.pack.boot(
+                    self.sim,
                     q["frames"].as_u64().unwrap_or(3) as u32,
                     rich.then_some(include_str!("../fixtures.lua")),
                 )?;
+                self.sim.call_global_noargs("VerifyArchive")?;
                 if rich {
                     self.sim.call_global_noargs("StartSession")?;
                 }
@@ -352,6 +355,10 @@ fn main() -> Result<()> {
     }
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "stdio".into());
+    if matches!(command.as_str(), "storyboard" | "filmstrip" | "diff") {
+        println!("{}", storyboard::command(&command, args.collect())?);
+        return Ok(());
+    }
     // Always named: a built-in default would be the checkout this exe was built in, which a
     // copy of the exe run for another tree (wc-dev plant's overlay) would load instead.
     let root = PathBuf::from(env::var_os("WOWSIM_ADDONS").ok_or("set WOWSIM_ADDONS to the addon folder to load")?);
@@ -368,19 +375,26 @@ fn main() -> Result<()> {
     if command == "host-apis" {
         return host_apis();
     }
-    let mut sim = pack::load(&root, &extra)?;
+    let pack = pack::Pack::load(&root, &extra)?;
+    with_session(&pack, |session| commands(session, &command, args))
+}
+
+fn with_session<T>(pack: &pack::Pack, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+    let mut sim = pack.simulator()?;
     sim.exec_host(include_str!("../session.lua"), "@session.lua")?;
     let art = sim.assets_rc();
-    let mut session = Session {
+    f(&mut Session {
         sim: &mut sim,
-        root: &root,
-        extra: &extra,
+        pack,
         paint: Renderer::new(&art, 1280, 800),
         width: 1280,
         height: 800,
         snapshots: BTreeMap::new(),
-    };
-    match command.as_str() {
+    })
+}
+
+fn commands(session: &mut Session, command: &str, mut args: impl Iterator<Item = String>) -> Result<()> {
+    match command {
         "stdio" => {
             for line in io::stdin().lock().lines() {
                 let line = line?;

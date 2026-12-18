@@ -227,8 +227,7 @@ def start():
             path = next((p for p in paths if label == p or label.endswith("/" + p)), None)
             if not path:
                 raise ValueError(f"ambiguous unnamed Lua chunk: {paths}")
-        rel = path.removeprefix("forced/")
-        key = os.path.normcase(rel).replace("\\", "/")
+        key = os.path.normcase(path).replace("\\", "/")
         matched[key] += 1
         if compiled:
             pending_compile[key] += 1
@@ -268,9 +267,3 @@ def start():
         f"(inputs.record(os.environ['WC_INPUTS'], start=True) if os.environ.get('WC_INPUTS') else None); "
         f"cover_lua.start(); inputs.launch()"
     )
-
-
-if __name__ == "__main__":
-    from wowsim.forced_yields import GUARDS, forced_source
-    variants = {key: forced_source(HERE.parent / "addon" / key, key, set()) for key in GUARDS}
-    Path(sys.argv[1]).write_text(json.dumps(variants), encoding="utf-8")

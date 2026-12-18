@@ -47,7 +47,6 @@ pub struct Options {
 const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
 const TRAVEL: &str = "data/eglink_pack.py combined";
-const PROVE_RESTORE: &str = "test_input_latency.py --prove-restore";
 const BINARY: &str = "cargo build --locked --bin wow-companion";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
@@ -76,7 +75,6 @@ const PREPARE: &[(&str, &str)] = &[
     (LINT, DEV),
     (NAV, TRAVEL),
     (TRAVEL, BINARY),
-    (PROVE_RESTORE, BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
@@ -136,9 +134,8 @@ fn resolve_prepare(checks: &[String], cargo: &[&'static str]) -> Result<Vec<&'st
 fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
     let registry = suites::registry(files)?;
     for (name, _) in prepare_edges() {
-        let suite = name.strip_suffix(" --prove-restore").unwrap_or(name);
         ensure!(
-            !suite.ends_with(".py") || files.iter().any(|s| s == suite),
+            !name.ends_with(".py") || files.iter().any(|s| s == name),
             "missing {name}"
         );
     }
@@ -149,14 +146,13 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     for name in requested {
         let key = name.strip_prefix("tools/").unwrap_or(name);
         ensure!(seen.insert(key.into()), "duplicate selection {key}");
-        if key == PROVE_RESTORE || files.iter().any(|p| p == key) {
+        if files.iter().any(|p| p == key) {
             selected.insert(key.into());
             continue;
         }
         area = true;
         if key == "all" {
             selected.extend(files.iter().cloned());
-            selected.insert(PROVE_RESTORE.into());
             continue;
         }
         let groups = match key {
@@ -227,9 +223,6 @@ fn plan_from_impact(
         if files.contains(id) {
             selected.insert(id.clone());
         }
-    }
-    if selected.contains("test_input_latency.py") {
-        selected.insert(PROVE_RESTORE.into());
     }
     let mut excluded = Set::new();
     for (id, _) in suites::PRIVATE {
@@ -570,14 +563,11 @@ fn command(name: &str, python: &Path, record: bool, env: &Environment) -> Result
         cmd.arg(format!(
             "import os,sys; sys.path.insert(0,os.path.abspath('tools')); {start}import guard; guard.run()"
         ));
-        let (script, extra) = match name {
-            TRAVEL => TRAVEL.split_once(' ').unwrap(),
-            PROVE_RESTORE => PROVE_RESTORE.split_once(' ').unwrap(),
-            _ => (name, ""),
-        };
-        cmd.arg(Path::new("tools").join(script));
-        if !extra.is_empty() {
-            cmd.arg(extra);
+        if name == TRAVEL {
+            let (script, arg) = TRAVEL.split_once(' ').unwrap();
+            cmd.arg(Path::new("tools").join(script)).arg(arg);
+        } else {
+            cmd.arg(Path::new("tools").join(name));
         }
         cmd.args(suites::seeds(name));
         cmd
@@ -616,7 +606,7 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
         }
     }
 
-    let recorded = name.ends_with(".py") || name == PROVE_RESTORE;
+    let recorded = name.ends_with(".py");
     let cache = recorded && !opts.no_cache;
     let path = cache_path(name, python);
     if cache && !opts.strict {

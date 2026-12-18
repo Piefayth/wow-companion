@@ -24,21 +24,21 @@ const AREAS: &[(&str, &str, &str)] = &[
         data_coverage drop_geography eglink_gaps eglink_pack harvest harvest_archive harvest_mode loot lootdata map_look
         map_overlays npc_identity pack_publish places_fusion places_pack
         presence_batch profession_spells record_off sim_places spells_pack terrain_publish",
-        "agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown input_latency",
+        "agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown",
     ),
     (
         "agent",
         "agent_panel agent_usage bar_step combat_window dynamic_tabs export
         channel_replay jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
-        stream_channel transcript_live triage wowsim_fidelity wowsim_thirdparty",
+        stream_channel transcript_live triage wowsim_fidelity",
         "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross
-        compendium_providers compendium_quotes input_latency",
+        compendium_providers compendium_quotes",
     ),
     (
         "nav",
         "arrow arrow_display arrow_incidents crown nav_corpse nav_stability npc_guides plan route thunder_bluff",
         "nav terrain_publish checklist creature_map compendium_precompute compendium_providers
-        errands_route agent_panel input_latency",
+        errands_route agent_panel",
     ),
     (
         "market",
@@ -48,11 +48,11 @@ const AREAS: &[(&str, &str, &str)] = &[
         market_planner market_price market_scan money_words post purchase reads saves scans
         selection_leaves tool_page_waits",
         "chart compendium_quotes compendium_providers presence_batch agent_panel input_parity
-        mouse_buttons page_chrome window_cross input_latency",
+        mouse_buttons page_chrome window_cross",
     ),
     (
         "motion",
-        "background bars_layout chat_motion controller_mouse_parity input_latency input_parity lamp_scale motion_core
+        "background bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
         mouse_buttons mouse_controls nav offline_ui page_chrome sc_collections simplecontroller tabs
         window_cross window_standalone",
         "agent_panel combat_window transcript_live dynamic_tabs checklist_window
@@ -80,15 +80,11 @@ pub const COMPANION_BINARY: &[&str] = &[
     "test_map_overlays.py",
     "test_profession_spells.py",
     "test_offline_ui.py",
-    "test_input_latency.py",
     "test_ui_design.py",
     "test_window_standalone.py",
     "test_wowsim.py",
     "test_wowsim_e2e.py",
-    "test_wowsim_stability.py",
-    "test_wowsim_storyboard.py",
     "test_wowsim_fidelity.py",
-    "test_wowsim_thirdparty.py",
 ];
 
 /// A Rust artifact the Python harnesses take as built from `var` instead of building it

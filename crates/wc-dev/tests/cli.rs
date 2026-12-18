@@ -215,13 +215,12 @@ fn repository_impact() {
         ("crates/wowsim-core/src/layout.rs", "offline_ui"),
         ("crates/wowsim-core/src/addons.lua", "load_all"),
         ("tools/wowsim/native.py", "ui_design"),
-        ("tools/wowsim/snapshot.lua", "wowsim_storyboard"),
+        ("tools/wowsim/snapshot.lua", "wowsim_e2e"),
     ] {
         assert!(has(&analyze(&[path])["tests"], &format!("tools/test_{name}.py")));
     }
     let controller = analyze(&["addon/SimpleController/SimpleController.toc"]);
     assert!(has(&controller["tests"], "tools/test_wowsim_fidelity.py"));
-    assert!(has(&controller["tests"], "tools/test_wowsim_thirdparty.py"));
     let bags = analyze(&[
         "addon/WowCompanion_Bags/BagsEvaluate.lua",
         "addon/WowCompanion_Errands/WowCompanion_Errands.toc",
