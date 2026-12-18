@@ -1,5 +1,5 @@
-# Developer and CI test dependencies: the shipped runtime requirements plus the
-# numerical libraries used by the navigation/walkmap test suites.
+# Developer and CI tools also run Lua and the navigation tests.
 -r requirements.txt
+lupa>=2.6,<3
 numpy>=1.26,<3
 scipy>=1.11,<2

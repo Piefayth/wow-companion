@@ -40,7 +40,7 @@ Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/
 | **Daemon, Lifecycle & Handover** | `src/main.rs`, `src/watcher.rs` (tray watcher & auto-relaunch), `src/run.rs` (service entrypoint), `src/lifecycle.rs` / `src/restart.rs` / `src/takeover.rs` (handover & locks), `src/game.rs` (`Wow.exe` identity), `src/tray.rs`, `src/heartbeat.rs`, `src/doctor.rs` |
 | **Durable State & Wire** | `src/ledger.rs` (`ledger.json` turns, jobs, claims, line counters), `src/inbox.rs` (`inbox.json` & `Mail.lua` generation), `src/session.rs` (`Mailbox` account + `mailOwner` identity), `src/channel.rs` / `src/bells.rs` / `src/message.rs`, `src/wire.rs` / `src/wire/panel.rs` (message catalog, value codec and panel grammar), `src/stream/{mod,bank,wire,ttf}.rs` (FSB2 font-glyph streaming), `src/strip.rs` / `src/cells.rs` (screen-strip reader), `src/savedvars.rs` / `src/backups.rs` |
 | **Agent Engines & Context** | `src/agent.rs` (round controller), `src/runs.rs` (published job recovery), `src/context.rs` (prompt assembly), `src/agent/{engine,spoken,progress,describe}.rs`, `src/turn.rs`, `src/turn/{draft,followups}.rs`, `src/agent/engine/{claude.rs,claude/stream.rs,codex.rs,agy.rs,say.rs}`, `src/hook.rs`, `src/dev_load.rs`, `src/usage.rs` |
-| **MCP Servers** | `src/mcp.rs` (18 player tools), `src/mcp/dev.rs` (4 developer tools), `src/mcp/{live.rs,live/schema.rs,python.rs,screenshot.rs,item_info.rs,gear.rs}`, `src/items.rs`, `src/compendium.rs`, `tests/mcp.rs` |
+| **MCP Servers** | `src/mcp.rs` (18 player tools), `src/mcp/dev.rs` (4 developer tools), `src/mcp/{live.rs,live/schema.rs,research.rs,screenshot.rs,item_info.rs,gear.rs}`, `src/items.rs`, `src/compendium.rs`, `tests/mcp.rs` |
 | **Install, Settings & Data Sync** | `src/install.rs` (ownership-checked install + 512 slots), `src/settings_page.rs`, `src/harvest.rs` / `src/market.rs` / `src/market_report.rs` / `src/auctions.rs` / `src/crafts.rs` / `src/combatlog.rs` / `src/data.rs`, `packaging/{shipped,addons,package,index}.ps1` |
 | **Workspace Crates** | `crates/settings/` (`lib.rs`, `platform.rs` Win32 jobs/locks/desktops, `changes.rs` install ledger), `crates/voice/` (`lib.rs`, `worker.rs` isolated speech child, `mic.rs`, `stream.rs`, `transcribe.rs`, `targets.rs`), `crates/pad/` (HID/XInput), `crates/setup/` (standalone Setup GUI wizard) |
 
@@ -76,6 +76,7 @@ The PC side:
 - `src/mcp.rs` serves the player tool registry (`wow_companion`, `wow-companion mcp`) and the separate developer tool registry (`wow_companion_dev`, `wow-companion mcp --dev`, `src/mcp/dev.rs`) over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/gear.rs` finds usable gear by what it is, beside equipped items, with prices and sources. `src/mcp/research.rs` validates typed requests and runs the companion’s native commands.
 - `src/compendium.rs` reads the bundled records and searches their names in process
 - `src/items.rs` owns Forever item facts (DB2 tables, CASC WDC5, DBCache hotfixes, ItemProbe, Availability.lua, `wow-companion items`)
+- `src/recipes.rs` looks up recipes, their ingredients and products, teachers and vendors.
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
 - `src/channel.rs`: the sender, the slots and the bells: one sender thread, one write and one bell a batch
 - `src/inbox.rs`: the one inbox (the Mailbox's `Mail.lua`): the session's numbered writes and the ledger's
@@ -120,12 +121,15 @@ The PC side:
 - `src/market_report.rs` serves `wow-companion market` and `market_query`.
 - `src/crafts.rs` prices client crafts for `wow-companion crafts` and `economy_plan`.
 - `src/harvest.rs` copies closed journal chunks off the save. Opt-in sharing uploads unsent chunks for the selected install.
+- `src/harvest_report.rs` combines journal observations, profession data and quest records for `wow-companion harvest`.
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
 - `src/audit.rs` owns the background writer for audit.log and timing.log
 - `src/crash.rs`: crash.log (panics only); a request ended failed (a panic's too); essential threads; an unexpected stop (lifecycle's exit record) said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
 - `src/strip.rs` samples the live read position in the background and decodes full strips on request.
+- `src/diagnostics.rs` requests Lua timings and taint audits over the live strip.
+- `src/chatshot.rs` prepares an image as a chat texture and prints the markup for its visible area.
 - `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again as the addons' own code, available to developers and conversations enabled in Settings
 - `src/cells.rs`: the data strip's cells: their layout, the corner a read takes, a capture read cell by cell
 - `src/duplication.rs`: the strip's corner read through DXGI Desktop Duplication, SDR or HDR undone

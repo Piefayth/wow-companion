@@ -58,8 +58,7 @@ one `/reload` to bind it to your account.
   * Whisper: More accurate, uses GPU, slower, doesn't begin until you stop talking
   * Streaming: Less accurate, uses CPU, faster, begins when you start talking
 * **Agent** sets the default Claude model. Off keeps dictation and local Compendium browsing.
-* Python: Checks Python for the agents' tools and installs the packages they use
-  (lupa, Pillow) into the companion's own folder, with pip
+* **Python** checks Python and uses pip to install Pillow into the companion's own folder.
 * Auction data (optional): a free Blizzard API client of your own (create one at
   [develop.battle.net](https://develop.battle.net/access/clients)), its ID and secret,
   and your realm's type; the region is read from the game. Test fetches one snapshot

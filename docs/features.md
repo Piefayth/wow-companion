@@ -67,7 +67,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Settings and keys
 
-- **Setup window** (SHIPS, `crates/setup`). Game folder, addon install, controller, mic, speech engine (downloads a Whisper model from Hugging Face or NVIDIA's streaming model from GitHub, under NVIDIA's licence), default Claude model or agents Off, Python check plus `pip install lupa Pillow`, auction data, Harvest sharing, Start / Start with Windows, doctor, uninstall.
+- **Setup window** (SHIPS, `crates/setup`). Game folder, addon install, controller, mic, speech engine (downloads a Whisper model from Hugging Face or NVIDIA's streaming model from GitHub, under NVIDIA's licence), default Claude model or agents Off, Python check plus `pip install Pillow`, auction data, Harvest sharing, Start / Start with Windows, doctor, uninstall.
 - **In-game settings page** (SHIPS). Set the talk and conversation keys by pressing them; feedback, speech engine, mic; changes apply live. Opened from the minimap button.
 
 ## Keyboard and mouse

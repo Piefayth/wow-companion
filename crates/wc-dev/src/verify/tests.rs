@@ -57,7 +57,7 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 134);
+    assert_eq!(files.len(), 132);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -72,7 +72,7 @@ fn inventory_and_ownership() -> Result<()> {
     );
     assert!(registry["motion"].contains("test_bags_full.py"));
     let mcp = "agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
-        compendium_precompute presence_batch items harvest combatlog crafts market_price
+        compendium_precompute presence_batch items harvest crafts market_price
         market_scan money_words saves errand_kinds errands_route";
     assert_eq!(
         registry["mcp"],
@@ -90,12 +90,12 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 53),
-        ("agent", 35),
+        ("compendium", 52),
+        ("agent", 34),
         ("nav", 16),
         ("market", 37),
         ("motion", 26),
-        ("mcp", 19),
+        ("mcp", 18),
     ] {
         let p = plan(&ids(area), &files, &Set::new(), &[])?;
         assert_eq!(p.checks.len() + p.excluded.len(), count + registry["common"].len() + 1, "{area}");
