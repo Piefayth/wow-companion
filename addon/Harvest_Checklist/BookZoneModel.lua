@@ -415,17 +415,16 @@ function Zone.questHowSections(q)
 	if Q then rows[#rows + 1] = { key = "qhow:yours", note = "What your characters took, did and handed in comes from your play." } end
 	local c = C.Claims.Quest(q)
 	if c then
-		local source = egWords(c.build, c.sources, "quests.enUS")
-		rows[#rows + 1] = { key = "qhow:theirs", name = "Other players' records", right = source }
+		if #c.reputation > 0 then
+			rows[#rows + 1] = { key = "qhow:reputation", note = "The quest definition lists these faction rewards." }
+		end
 		for _, r in ipairs(c.reputation) do
 			if r.tier or r.override then
 				rows[#rows + 1] = { key = "qhow:rep:" .. r.faction, name = Fmt.factionName(r.faction) or "Unknown faction",
 					right = join(", ", r.tier and "Tier " .. r.tier, r.override and "Override " .. r.override) }
 			end
 		end
-		if #c.reputation > 0 then
-			rows[#rows + 1] = { key = "qhow:reputation", note = ("Faction rewards come from quest definitions in %s."):format(source) }
-		end
+		rows[#rows + 1] = { key = "qhow:theirs", name = "Other players' records", right = egWords(c.build, c.sources, "quests.enUS") }
 	end
 	local qo = C.Claims.QuestObjectives(q)
 	if qo then
