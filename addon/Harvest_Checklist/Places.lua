@@ -1,8 +1,6 @@
--- Where a creature stands, from Harvest's records alone, with no game calls (property-tested:
--- python -I tools/guard.py tools/test_checklist.py). Each record bounds the creature's distance from where the
--- player stood (T.Add: a nameplate within the plates' reach, the interaction distances and the
--- spell ranges as read, a window within its reach), and its place is where every bound of one
--- life holds. A conflict preserves the window and records incompatible range
+-- Where a creature stands, from Harvest's records alone. Each record bounds the
+-- creature's distance from where the player stood. T.Add uses plate reach, interaction
+-- distances, spell ranges and window reach. A place satisfies every bound of one life. A conflict preserves the window and records incompatible range
 -- evidence separately. Only measured speed can classify a life as moving.
 -- A plate missing where the player stood rules nothing out: measured, a creature standing within
 -- 25.6 yd of the player had no plate 13% of the time in Orgrimmar and 53% in Booty Bay (the plate

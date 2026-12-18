@@ -1,5 +1,5 @@
 use super::{
-    ADDONS, BINARY, CLI, DEV, LINT, NAV, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
+    ADDONS, BINARY, CHECKLIST, CLI, DEV, LINT, NAV, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
@@ -46,7 +46,10 @@ fn addon_runtime_inputs() {
     use super::affected_cargo_suites;
     assert_eq!(affected_cargo_suites(&set("tools/channel_traces/seed-204.json")), [WORKSPACE, ADDONS]);
     assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [ADDONS]);
-    for suite in [ADDONS, WOWSIM_CORE] {
+    for input in ["tools/data_coverage_allow.txt", "tools/luagame_ui.lua"] {
+        assert_eq!(affected_cargo_suites(&set(input)), [WORKSPACE, CHECKLIST]);
+    }
+    for suite in [ADDONS, CHECKLIST, WOWSIM_CORE] {
         assert!(super::cargo_suite_digest(suite).is_none());
     }
 }
@@ -54,7 +57,7 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 145);
+    assert_eq!(files.len(), 140);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -87,11 +90,11 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 58),
+        ("compendium", 53),
         ("agent", 35),
-        ("nav", 17),
+        ("nav", 16),
         ("market", 43),
-        ("motion", 27),
+        ("motion", 26),
         ("mcp", 22),
     ] {
         let p = plan(&ids(area), &files, &Set::new(), &[])?;
@@ -110,7 +113,8 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.cargo,
             match area {
-                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, ADDONS],
+                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, ADDONS, CHECKLIST],
+                "compendium" | "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS, CHECKLIST],
                 _ => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS],
             }
         );
@@ -121,6 +125,7 @@ fn inventory_and_ownership() -> Result<()> {
     assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [WORK_CLOCK, BINARY]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &private, &[])?;
+        assert!(p.cargo.contains(&CHECKLIST));
         assert!(p.checks.contains(&"test_bags_full.py".into()));
         assert!(p.checks.contains(&"test_errands_route.py".into()));
     }

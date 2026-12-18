@@ -175,10 +175,11 @@ said[#said + 1] = "ended unheard: " .. live.line.fs:GetText()
 -- a command only the companion reads is drawn only while it is heard (Strip.lua)
 local function command()
 	local told
-	WowCompanion_Strip.Command("compact main", function(read) told = read end)
-	local drawn = DRAWN[#DRAWN] and DRAWN[#DRAWN]:match("^WCCMD %d+ %d+ (.*)$")
+	WC.Strip.Post({kind="compact",slot=""}, function(read) told = read end)
+	local drawn = DRAWN[#DRAWN] and WC.Wire.Value(DRAWN[#DRAWN])
+	if drawn then assert(drawn.slot=="") end
 	DRAWN = {}
-	return ("drawn %s, told %s"):format(tostring(drawn), tostring(told))
+	return ("drawn %s, told %s"):format(tostring(drawn and drawn.kind), tostring(told))
 end
 said[#said + 1] = "command unheard: " .. command()
 HEARD = true
@@ -192,7 +193,7 @@ HEARTBEAT_WANT = "\n".join([
     "unheard: |cff9d9d9dcompanion not heard from|r, cancel greyed",
     "ended unheard: |cffff7777failed|r",
     "command unheard: drawn nil, told false",
-    "command heard: drawn compact main, told nil",
+    "command heard: drawn compact, told nil",
 ])
 
 
@@ -822,7 +823,7 @@ WowCompanion_SetConversation("r1")
 WowCompanion_SetConversation("")
 assert(offset==t.scroll:GetVerticalScrollRange() and t.live.drawer)
 local commands={}
-WowCompanion_Strip.Command=function(s) commands[#commands+1]=s end
+WC.Strip.Post=function(s) commands[#commands+1]=s end
 local function click(atlas, id)
     for _,b in ipairs(BUTTONS) do
         if b.shown and b.icon==atlas and b.job.id==id then
@@ -848,7 +849,10 @@ end
 assert(not WC.Jobs.Sendable())
 click("common-icon-redx",13)
 assert(not t.live.drawer and not t.live.toggle and not t.live.head.cancel)
-assert(table.concat(commands,",")=="now main 18,cancel main 18,cancel main 13")
+assert(#commands==3)
+for i,msg in ipairs(commands) do
+    assert(msg.slot=="" and msg.kind==(i==1 and "now" or "cancel") and msg.job==(i==3 and 13 or 18))
+end
 deliver(final(13,13))
 start(19)
 draft(19,1,"Short")
@@ -992,7 +996,7 @@ def main():
         print("FAIL the work entry's line, as its doing grows: %r, wanted %r" % (got, want))
         failed += 1
     jobs = [JOBS_GAME] + [open(os.path.join(AGENT, name), encoding="utf-8").read() for name in ("JobsModel.lua", "Jobs.lua")]
-    jobs.insert(1, open(os.path.join(LINK, "Strip.lua"), encoding="utf-8").read())
+    jobs[1:1] = [open(os.path.join(LINK, name), encoding="utf-8").read() for name in ("Catalog.lua", "Wire.lua", "Strip.lua")]
     window(jobs).execute(REJOIN)
     got = window(jobs).execute(HEARTBEAT)
     if got != HEARTBEAT_WANT:

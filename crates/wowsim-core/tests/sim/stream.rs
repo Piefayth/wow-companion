@@ -16,10 +16,10 @@ fn combat_stream() {
                 assert(parent==nil,debug.traceback())
                 return create(kind,name,parent,...)
             end
-            local command=WowCompanion_Strip.Command
-            function WowCompanion_Strip.Command(cmd,...)
-                assert(cmd~="stream","unexpected resync")
-                return command(cmd,...)
+            local post=WC.Strip.Post
+            function WC.Strip.Post(msg,...)
+                assert(msg.kind~="stream","unexpected resync")
+                return post(msg,...)
             end
         "#,
         );

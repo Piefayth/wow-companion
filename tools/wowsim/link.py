@@ -25,8 +25,9 @@ WowCompanion_Build = "stamp"
 WC = { Held = function() return HELD end }
 FIGHT = nil
 SENT = {}
-WowCompanion_Strip = { Send = function(text) SENT[#SENT + 1] = text end }
-WC.Link = { StripSend = function(text, seconds) return WowCompanion_Strip.Send(text, seconds) end }
+strip = { Post = function(msg) SENT[#SENT + 1] = msg end }
+WC.Link = {}
+function WCAnswer(ok, text) SENT[#SENT + 1] = {ok=ok,text=text} end
 LOADED = { WowCompanion = true, WowCompanion_Bags = true, WowCompanion_Counter = true }
 C_AddOns = { IsAddOnLoaded = function(name) return LOADED[name] == true end }
 function time() return 1000 end
@@ -61,8 +62,8 @@ def find_companion_exe(explicit: Optional[Path] = None) -> Path:
     return path
 
 
-def decode_strip_cells(cells: Dict[int, Tuple[int, int, int]]) -> str:
-    """Decode raw payload text from `WowCompanionStrip`'s RGB pixel cells (exact `src/strip.rs` protocol)."""
+def decode_strip_cells(cells: Dict[int, Tuple[int, int, int]]) -> bytes:
+    """Decode raw payload bytes from `WowCompanionStrip`'s RGB pixel cells (exact `src/strip.rs` protocol)."""
     if 0 not in cells or 1 not in cells or 2 not in cells or 3 not in cells or 4 not in cells:
         raise ValueError("Strip missing header cells")
     if cells[0] != (0xC0, 0xFF, 0xEE) or cells[1] != (0x12, 0x34, 0x56):
@@ -86,7 +87,7 @@ def decode_strip_cells(cells: Dict[int, Tuple[int, int, int]]) -> str:
         b = (b + a) % 16777216
     if a != expect_a or b != expect_b:
         raise ValueError(f"Strip checksum mismatch: got ({a}, {b}), expected ({expect_a}, {expect_b})")
-    return payload.decode("utf-8", errors="replace")
+    return payload
 
 
 def _to_lua(lua: Any, obj: Any) -> Any:
@@ -241,7 +242,7 @@ class LinkBridge:
         self._panel_pages: Dict[str, int] = {}
 
         # Uplink Strip captures (decoded directly from WowCompanionStrip RGB cells)
-        self.strip_payloads: List[str] = []
+        self.strip_payloads: List[bytes] = []
         self.fact = None
         self.stream_ad: bool = True
 
@@ -408,7 +409,7 @@ class LinkBridge:
             for idx, rgb in lua_cells.items():
                 cells[int(idx)] = (int(rgb[1]), int(rgb[2]), int(rgb[3]))
             if 0 in cells:
-                self.observe(decode_strip_cells(cells))
+                self.observe(self.sim.lua.globals().WC.Wire.Value(decode_strip_cells(cells)))
             start = 256 // 8
             if start in cells:
                 self.strip_payloads.append(decode_strip_cells({k-start: v for k, v in cells.items() if k >= start}))
@@ -422,10 +423,9 @@ class LinkBridge:
             "on_strip_drawn": on_strip_drawn,
         }
 
-    def observe(self, text: str) -> None:
-        kind, owner, session, count = text.split(" ")
-        assert kind == "read" and owner == self._current_owner() and int(session) == self._current_loads()
-        if self.connected and self.bell == (0 if count == "?" else int(count)):
+    def observe(self, msg) -> None:
+        assert msg.kind == "position" and msg.owner == self._current_owner() and msg.loads == self._current_loads()
+        if self.connected and self.bell == (msg.read or 0):
             self.send_mail([], pump=False, stream_ad=self.stream_ad)
 
     def sample(self) -> None:
@@ -482,21 +482,11 @@ class LinkBridge:
         if self.sim is None or self.sim.lua is None:
             return
         self.sim.lua.execute(r"""
-            if WowCompanion_Strip and not WowCompanion_Strip._simWrapSend then
-                WowCompanion_Strip._simWrapSend = true
-                local origSend = WowCompanion_Strip.Send
-                function WowCompanion_Strip.Send(text, seconds)
-                    local n = origSend(text, seconds)
-                    if WowCompanionStrip and not WowCompanionStrip._simStripHooked then
-                        _SIM_INSTALL_STRIP_HOOK()
-                        -- Capture the very first strip that just called Show() during build()
-                        WowCompanionStrip:Show()
-                    end
-                    return n
-                end
-                local origCmd = WowCompanion_Strip.Command
-                function WowCompanion_Strip.Command(words, done)
-                    local key = origCmd(words, done)
+            if WC.Strip and not WC.Strip._simWrapped then
+                WC.Strip._simWrapped = true
+                local post = WC.Strip.Post
+                function WC.Strip.Post(...)
+                    local key = post(...)
                     if WowCompanionStrip and not WowCompanionStrip._simStripHooked then
                         _SIM_INSTALL_STRIP_HOOK()
                         WowCompanionStrip:Show()
@@ -506,7 +496,7 @@ class LinkBridge:
             end
         """, name="@sim_strip_wrap.lua")
 
-    def pop_strips(self) -> List[str]:
+    def pop_strips(self) -> List[bytes]:
         """Return and clear all decoded `WowCompanionStrip` uplink payloads."""
         out = list(self.strip_payloads)
         self.strip_payloads.clear()
@@ -616,10 +606,10 @@ class LinkBridge:
             msg["lease"] = lease
         self.send_mail([{"kind": "ask", "key": key, "due": now + 60, "dev_load": msg}], pump=True)
         replies = self.pop_strips()
-        reply = replies[-1] if replies else ""
+        reply = self.sim.lua.globals().WC.Wire.Value(replies[-1]) if replies else None
         if reply:
             self.receipt(key, pump=True)
-        return reply
+        return reply.text if reply and reply.ok else ""
 
     def dev_restore(
         self,
@@ -643,7 +633,7 @@ class LinkBridge:
             msg["restore"] = True
         self.send_mail([{"kind": "ask", "key": key, "due": now + 60, "dev_load": msg}], pump=True)
         replies = self.pop_strips()
-        reply = replies[-1] if replies else ""
+        reply = self.sim.lua.globals().WC.Wire.Value(replies[-1]) if replies else None
         if reply:
             self.receipt(key, pump=True)
-        return reply
+        return reply.text if reply and reply.ok else ""

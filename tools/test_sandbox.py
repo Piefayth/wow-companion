@@ -211,9 +211,9 @@ def main():
     local job = {slot="r1",state="running",lead=7,attempt=1}
     WC.Jobs = {Model=function() return {Job=function() return job end} end}
     local owner = {lead=7,attempt=1,slot="r1"}
-    local msg = {kind="ask",key="77",["for"]=owner,due=10,lua='CHECK=... RAN=(RAN or 0)+1 WowCompanion_Strip.Send("ok")'}
+    local msg = {kind="ask",key="77",["for"]=owner,due=10,lua='CHECK=... RAN=(RAN or 0)+1 WCAnswer(true, "ok")'}
     local result
-    local function answer(s) result=s end
+    local function answer(ok,s) assert(ok==(s=="ok")) result=s end
     local function denied(why)
         result=nil
         WC.Link.lua(msg, answer)

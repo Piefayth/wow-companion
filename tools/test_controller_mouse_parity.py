@@ -36,11 +36,11 @@ def test_rename_and_bind_combat():
         WowCompanion_Glyph = function(k) return k end
         WowCompanionLinkDB = {loads = 7}
         COMMANDS = {}
-        WowCompanion_Strip = { Command = function(c) COMMANDS[#COMMANDS + 1] = c end }
         RENAMED = 0
         BUS = {}
         ROWS = {}
-        WC = { 
+        WC = {
+            Strip = { Post = function(c) COMMANDS[#COMMANDS + 1] = c end },
             Saved = function() end,
             Mouse = function() return true end,
             InCombat = function() return InCombatLockdown() end,
@@ -102,12 +102,14 @@ def test_rename_and_bind_combat():
         talk.onClick()
         assert(WCBindCapture:IsShown() and BUS.COMBAT_CHANGED and #BUS.COMBAT_CHANGED > 0)
         for _, fn in ipairs(BUS.COMBAT_CHANGED) do fn(true) end
-        assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk 7.1 cancel")
+        local msg=COMMANDS[#COMMANDS]
+        assert(not WCBindCapture:IsShown() and msg.kind=="bind" and msg.field=="talk" and msg.capture=="7.1" and msg.value=="cancel")
         -- A late answer (collecting a press) arriving in combat must cancel without SetPropagateKeyboardInput
         talk.onClick()
         InCombatLockdown = function() return true end
         for _, fn in ipairs(BUS.COMPANION_ANSWER or {}) do fn({ binding = "7.2" }) end
-        assert(not WCBindCapture:IsShown() and COMMANDS[#COMMANDS] == "bind talk 7.2 cancel")
+        local msg=COMMANDS[#COMMANDS]
+        assert(not WCBindCapture:IsShown() and msg.kind=="bind" and msg.field=="talk" and msg.capture=="7.2" and msg.value=="cancel")
     """)
 
 

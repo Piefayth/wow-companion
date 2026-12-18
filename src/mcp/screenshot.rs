@@ -37,16 +37,15 @@ pub(super) fn prepare(mut args: Map<String, Value>) -> io::Result<Call> {
 
 const BOUNDS: &str = r#"
 local w = WowCompanionLog
-if InCombatLockdown() or not (w and w:IsVisible()) then return WowCompanion_Strip.Send("hidden") end
+if InCombatLockdown() or not (w and w:IsVisible()) then return WCAnswer(true, "hidden") end
 local pw, ph = GetPhysicalScreenSize()
 local k = w:GetEffectiveScale() * ph / 768
-WowCompanion_Strip.Send(("%d,%d,%d,%d,%d,%d"):format(
+WCAnswer(true, ("%d,%d,%d,%d,%d,%d"):format(
     math.max(0, math.floor(w:GetLeft()*k)), math.max(0, math.floor(ph-w:GetTop()*k)),
     math.ceil(w:GetRight()*k), math.ceil(ph-w:GetBottom()*k), pw, ph))"#;
 
-fn bounds(bytes: &[u8]) -> io::Result<&str> {
+fn bounds(rect: &str) -> io::Result<&str> {
     let unavailable = || io::Error::other("window bounds unavailable (hidden or in combat); retry when visible out of combat, or pass crop:'full' if full-client capture is appropriate");
-    let rect = std::str::from_utf8(bytes).map_err(|_| unavailable())?;
     let mut parts = rect.split(',');
     let numbers: [_; 6] = std::array::from_fn(|_| {
         parts.next().filter(|s| s.bytes().all(|b| b.is_ascii_digit())).and_then(|s| s.parse::<i32>().ok())
@@ -61,10 +60,10 @@ fn bounds(bytes: &[u8]) -> io::Result<&str> {
 
 #[test]
 fn window_never_falls_back_to_the_client() {
-    for bad in ["full","hidden","WAITING: combat","", "0,0,1,1,2","1,2,1,4,8,8","4,2,6,4,4,8","0,0,5,5,8,8,8"] {
-        assert!(bounds(bad.as_bytes()).unwrap_err().to_string().contains("retry"));
+    for bad in ["full","hidden","", "0,0,1,1,2","1,2,1,4,8,8","4,2,6,4,4,8","0,0,5,5,8,8,8"] {
+        assert!(bounds(bad).unwrap_err().to_string().contains("retry"));
     }
-    assert_eq!(bounds(b"0,0,5,5,4,8").unwrap(), "0,0,5,5,4,8");
+    assert_eq!(bounds("0,0,5,5,4,8").unwrap(), "0,0,5,5,4,8");
 }
 
 fn servers() -> io::Result<PathBuf> {

@@ -26,8 +26,8 @@ fn catalog() -> Result<Value> {
     Ok(specs)
 }
 
-// Decode the visible strip cells, including both checksums, independently of Link.lua.
-fn cursor(sim: &Simulator) -> Option<Value> {
+// Read the drawn position, including both checksums, without inspecting Link state.
+fn cursor(sim: &mut Simulator) -> Option<Value> {
     let tree = sim.tree();
     let (strip, _) = tree
         .widgets()
@@ -54,20 +54,17 @@ fn cursor(sim: &Simulator) -> Option<Value> {
         bytes.push(v as u8);
     }
     assert_eq!((a, b), (cells[&3], cells[&4]));
-    let text = String::from_utf8(bytes).unwrap();
-    let fields: Vec<_> = text.split(' ').collect();
-    let ["read", owner, session, count] = fields[..] else {
-        panic!("{text}")
-    };
-    Some(json!([
-        owner,
-        session.parse::<u64>().unwrap(),
-        if count == "?" {
-            None
-        } else {
-            Some(count.parse::<u64>().unwrap())
-        }
-    ]))
+    let msg = sim
+        .eval_json(
+            r#"local bytes = string.char(unpack(...))
+               local msg = WC.Wire.Value(bytes)
+               assert(WC.Wire.Check(msg, "Strip0", nil, #bytes))
+               return msg"#,
+            "@position",
+            &json!(bytes),
+        )
+        .expect("invalid strip position");
+    Some(json!([msg["owner"], msg["loads"], msg["read"]]))
 }
 
 type Destination = (u64, u64);
@@ -138,7 +135,6 @@ fn replay(sim: &mut Simulator, fresh: &Snapshot, trace: &[Value], collision: boo
     for step in trace {
         let num = |key: &str| step[key].as_u64().unwrap();
         if let Some(game) = step["game"].as_str() {
-            previous = fact.take();
             let reload = game == "reload";
             if reload || game == "close" {
                 sim.event("PLAYER_LOGOUT", ())?;
@@ -268,6 +264,7 @@ fn replay(sim: &mut Simulator, fresh: &Snapshot, trace: &[Value], collision: boo
                 batch.push(name.clone());
             }
         } else if let Some(reason) = step.get("end") {
+            previous = fact.take();
             ended.insert(delivery.at, (reason, delivery.through));
         } else {
             panic!("unexpected {step}")

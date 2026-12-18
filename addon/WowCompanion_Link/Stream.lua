@@ -48,9 +48,9 @@ end
 
 function S.Resync()
 	local w = K.watch
-	if not w or w.requested or not WowCompanion_Strip then return end
+	if not w or w.requested or not WC.Strip then return end
 	w.requested = true
-	WowCompanion_Strip.Command("stream")
+	WC.Strip.Post({ kind = "stream" })
 end
 
 function S.Unavailable()

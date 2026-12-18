@@ -2250,7 +2250,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (368)
+## Source (422)
 
 - Cargo.lock
 - Cargo.toml
@@ -2489,6 +2489,59 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/addons/load_all/stand_in.lua
 - crates/wowsim-core/tests/addons/load_all/tick.lua
 - crates/wowsim-core/tests/addons/main.rs
+- crates/wowsim-core/tests/checklist/aim_provider.lua
+- crates/wowsim-core/tests/checklist/answers.lua
+- crates/wowsim-core/tests/checklist/atoms.rs
+- crates/wowsim-core/tests/checklist/book.lua
+- crates/wowsim-core/tests/checklist/book_loot.lua
+- crates/wowsim-core/tests/checklist/boot.lua
+- crates/wowsim-core/tests/checklist/build.lua
+- crates/wowsim-core/tests/checklist/cache.lua
+- crates/wowsim-core/tests/checklist/cache.rs
+- crates/wowsim-core/tests/checklist/canon.lua
+- crates/wowsim-core/tests/checklist/characterization.rs
+- crates/wowsim-core/tests/checklist/checkpoint.lua
+- crates/wowsim-core/tests/checklist/claims.lua
+- crates/wowsim-core/tests/checklist/claims_check.lua
+- crates/wowsim-core/tests/checklist/claims_read.lua
+- crates/wowsim-core/tests/checklist/claims_setup.lua
+- crates/wowsim-core/tests/checklist/consume.lua
+- crates/wowsim-core/tests/checklist/coverage.rs
+- crates/wowsim-core/tests/checklist/debugstack.lua
+- crates/wowsim-core/tests/checklist/errands.lua
+- crates/wowsim-core/tests/checklist/fixture.lua
+- crates/wowsim-core/tests/checklist/fold.lua
+- crates/wowsim-core/tests/checklist/game.lua
+- crates/wowsim-core/tests/checklist/geometry.rs
+- crates/wowsim-core/tests/checklist/golden.json
+- crates/wowsim-core/tests/checklist/grid.lua
+- crates/wowsim-core/tests/checklist/harvest_read.lua
+- crates/wowsim-core/tests/checklist/hidden_item.lua
+- crates/wowsim-core/tests/checklist/journal.rs
+- crates/wowsim-core/tests/checklist/loading.lua
+- crates/wowsim-core/tests/checklist/loot_live.lua
+- crates/wowsim-core/tests/checklist/main.rs
+- crates/wowsim-core/tests/checklist/personal.lua
+- crates/wowsim-core/tests/checklist/places.lua
+- crates/wowsim-core/tests/checklist/planted.lua
+- crates/wowsim-core/tests/checklist/project.lua
+- crates/wowsim-core/tests/checklist/properties.rs
+- crates/wowsim-core/tests/checklist/proxy.lua
+- crates/wowsim-core/tests/checklist/real_packs.lua
+- crates/wowsim-core/tests/checklist/records.lua
+- crates/wowsim-core/tests/checklist/roles.lua
+- crates/wowsim-core/tests/checklist/rules.lua
+- crates/wowsim-core/tests/checklist/samples.lua
+- crates/wowsim-core/tests/checklist/secrets.lua
+- crates/wowsim-core/tests/checklist/sessions.lua
+- crates/wowsim-core/tests/checklist/settle.lua
+- crates/wowsim-core/tests/checklist/shape.lua
+- crates/wowsim-core/tests/checklist/stacked.lua
+- crates/wowsim-core/tests/checklist/stage.lua
+- crates/wowsim-core/tests/checklist/startup.lua
+- crates/wowsim-core/tests/checklist/support.rs
+- crates/wowsim-core/tests/checklist/window.rs
+- crates/wowsim-core/tests/checklist_growth.rs
 - crates/wowsim-core/tests/engine.rs
 - crates/wowsim-core/tests/lua.rs
 - crates/wowsim-core/tests/sim/clean.lua
@@ -2617,6 +2670,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/voice_events.rs
 - src/watcher.rs
 - src/wire.rs
+- src/wire/decode.rs
 - src/wire/panel.rs
 - src/wire/preview.rs
 - src/wire/tests.rs

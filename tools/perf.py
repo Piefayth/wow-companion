@@ -18,10 +18,10 @@ PAGE = 6000
 
 
 def report(spikes, text="WC.Perf.Text(%d)"):
-    total = int(send(("WC.Perf.last = " + text + " WowCompanion_Strip.Send(tostring(#WC.Perf.last))") % spikes))
+    total = int(send(("WC.Perf.last = " + text + " WCAnswer(true, tostring(#WC.Perf.last))") % spikes))
     text = ""
     for at in range(1, total + 1, PAGE):
-        text += send("WowCompanion_Strip.Send(WC.Perf.last:sub(%d, %d))" % (at, at + PAGE - 1))
+        text += send("WCAnswer(true, WC.Perf.last:sub(%d, %d))" % (at, at + PAGE - 1))
     print(text)
 
 
@@ -46,15 +46,15 @@ if r and r.phases then
     end
     if r.error or log.seedError then a[#a+1]=tostring(r.error or log.seedError) end
 end
-WowCompanion_Strip.Send(table.concat(a,string.char(10)))"""))
+WCAnswer(true, table.concat(a,string.char(10)))"""))
     elif a.what == "plans":
         report(int(a.fn or 5), 'WC.Perf.TraceText("plan", %d)')
     elif a.what == "reset":
-        print(send("WC.Perf.Reset() WowCompanion_Strip.Send('reset')"))
+        print(send("WC.Perf.Reset() WCAnswer(true, 'reset')"))
     elif a.what == "bench":
         if not a.fn:
             sys.exit("bench needs a Lua function, e.g. 'function() WC.AuctionPlan() end'")
-        print(send("WowCompanion_Strip.Send(WC.Perf.Bench(%s, %d))" % (a.fn, a.n), 60))
+        print(send("WCAnswer(true, WC.Perf.Bench(%s, %d))" % (a.fn, a.n), 60))
     else:
         report(a.spikes)
 

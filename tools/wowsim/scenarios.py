@@ -542,7 +542,7 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
     violations = sim.security.combat_violations
     sim.leave_combat()
     sim.tick(0.05, frames=3)
-    resync_sent = any(s.endswith(" stream") for s in sim.link.pop_strips())
+    resync_sent = any(sim.lua.globals().WC.Wire.Value(s).kind == "stream" for s in sim.link.pop_strips())
     draw_frames = sim.security.stop_draw_tracking()
     assert not sim.lua_errors and not sim.wc_problems, (sim.lua_errors, sim.wc_problems)
 
@@ -674,8 +674,7 @@ def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str,
     marker_after_restore = sim.lua.eval("WC._SIM_DEVLOAD_MARKER")
     frames_after = int(sim.lua.eval("#FRAMES"))
 
-    # Note: Strip.lua lazily allocates WowCompanionStrip + its pixel-cell pool on first Send(),
-    # so re-run a second load+restore cycle and verify ZERO additional frames leak on steady-state dev_load!
+    # The first draw allocates the strip. A second cycle must reuse its frames.
     steady_before = int(sim.lua.eval("#FRAMES"))
     sim.security.start_draw_tracking()
     load_reply_2 = sim.link.dev_load(
@@ -700,11 +699,11 @@ def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str,
         "leaked_widgets_steady": leaked_widgets,
         "compendium_mid_read_ok": compendium_mid_read_ok,
         "assertions_ok": (
-            ("LOADED " + target_rel) in load_reply
+            target_rel in load_reply
             and marker_after_load == "live-v2"
             and "RESTORED" in restore_reply
             and marker_after_restore is None
-            and ("LOADED " + target_rel) in load_reply_2
+            and target_rel in load_reply_2
             and "RESTORED" in restore_reply_2
             and leaked_widgets == 0
             and compendium_mid_read_ok
