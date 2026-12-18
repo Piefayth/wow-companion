@@ -1,4 +1,6 @@
 use super::*;
+#[path = "../client/mod.rs"]
+mod client;
 mod book;
 mod canvas;
 mod chat;
@@ -7,6 +9,9 @@ mod stability;
 mod stream;
 mod thirdparty;
 mod visuals;
+
+// Forever 1.60.1.71346 CASC build, shared by the UI indexes and Blizzard strings.
+const UI_BUILD_KEY: &str = "c92e92629e8cc3b3e5c28db0b6429cc4";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon")
@@ -26,7 +31,7 @@ impl Session<'_> {
     fn lua(&mut self, code: &str) -> V {
         self.sim
             .eval_json(code, "@session", &V::Null)
-            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{code}: {e}"))
     }
     fn frames(&mut self, n: u64) {
         self.tick(1. / 60., n).unwrap()

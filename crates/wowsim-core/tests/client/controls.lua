@@ -4,20 +4,21 @@ function pad()
 end
 function click(b)
     assert(b and b:IsVisible())
-    MOUSE_EVENT(b, "OnMouseDown")
-    MOUSE_EVENT(b, "OnClick")
+    if b.surface and b.surface:IsVisible() then b=b.surface end
+    TRIGGER(b,"OnMouseDown","LeftButton")
+    b:Click("LeftButton",false)
 end
 function rowTop(b)
-    return assert(select(5, b:GetPointByName("TOPLEFT")))
+    for i=1,b:GetNumPoints() do local pt,_,_,_,y=b:GetPoint(i) if pt=="TOPLEFT" then return y end end error("no top left")
 end
 function visibleRow(key)
-    for _, b in ipairs(FRAMES) do
+    for b in function(_,prev) return EnumerateFrames(prev) end do
         if b.entry and b.entry.key == key and b:IsVisible() then return b end
     end
     error("Missing row " .. key)
 end
 function verb(label)
-    for _, b in ipairs(FRAMES) do
+    for b in function(_,prev) return EnumerateFrames(prev) end do
         if b.action and b:IsVisible() and b:GetText() == label then return b end
     end
 end

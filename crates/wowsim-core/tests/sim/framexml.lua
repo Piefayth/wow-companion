@@ -1,4 +1,14 @@
 Platform()
+function FrameCreated(f)
+    f.w,f.h,f.top=0,0,0
+end
+local backdrop={}
+for _,suffix in ipairs({"","Color","BorderColor"}) do
+    for _,verb in ipairs({"Get","Set"}) do
+        local key=verb.."Backdrop"..suffix
+        backdrop[key]=REGION_METHODS[key]
+    end
+end
 local templates,intrinsics={},{}
 local function yes(v) return v=="true" or v=="1" end
 local function register(e)
@@ -14,7 +24,7 @@ local function keys(s) return (s or ""):gmatch("[^,%s]+") end
 local function value(a)
     if a.type=="number" then return tonumber(a.value) end
     if a.type=="boolean" then return yes(a.value) end
-    if a.type=="global" then return _G[a.value] end
+    if a.type=="global" then return _SIM_XML_RESOLVE_GLOBAL(a.value) end
     return a.value
 end
 local function script(f,e,intrinsic)
@@ -45,13 +55,39 @@ local function loaded(f)
     if _SIM_XML_CALL_ONLOAD(f) then _SIM_XML_CALL_ONSHOW(f) end
 end
 local deferred=false
+local function font(name,e)
+    local b=e.a
+    local obj=CreateFont(name)
+    local file,height,flags
+    if b.inherits and _G[b.inherits] then file,height,flags=_G[b.inherits]:GetFont() end
+    for _,v in ipairs(e.children) do
+        if v.tag=="FontHeight" then height=tonumber((v.children[1] or v).a.val) end
+    end
+    if b.outline then flags=b.outline=="NORMAL" and "OUTLINE" or b.outline end
+    if file or b.font then obj:SetFont(b.font or file,height,flags) end
+    return obj
+end
+local function animation(group,e)
+    local b=e.a
+    local a=group:CreateAnimation(e.tag,resolve(group,b.name),b.inherits)
+    bind(group,b.parentKey,a)
+    for _,key in ipairs({"order","duration","fromAlpha","toAlpha","degrees"}) do
+        if b[key] then a["Set"..key:gsub("^.",string.upper)](a,tonumber(b[key])) end
+    end
+    for key,method in pairs({offset="SetOffset",fromScale="SetScaleFrom",toScale="SetScaleTo"}) do
+        if b[key.."X"] or b[key.."Y"] then a[method](a,tonumber(b[key.."X"]),tonumber(b[key.."Y"])) end
+    end
+    for _,v in ipairs(e.children) do
+        if v.tag=="Origin" then a:SetOrigin(v.a.point,tonumber(v.a.x),tonumber(v.a.y)) end
+    end
+end
 local function child(p,e,layer)
     local tag,a=e.tag,e.a
     local name=resolve(p,a.name)
     local f
     if tag=="Texture" or tag=="Line" or tag=="MaskTexture" then f=p:CreateTexture(name,layer)
     elseif tag=="FontString" then f=p:CreateFontString(name,layer,a.inherits)
-    elseif tag=="Font" then f=CreateFont(name)
+    elseif tag=="Font" then f=font(name,e)
     else
         local prev=deferred
         deferred=true
@@ -85,17 +121,33 @@ function Apply(f,e,concrete)
                 local attr=entry.a
                 if t=="KeyValues" then bind(f,attr.key,value(attr)) else f:SetAttribute(attr.name,value(attr)) end
             end
+        elseif t=="TexCoords" then f:SetTexCoord(tonumber(b.left),tonumber(b.right),tonumber(b.top),tonumber(b.bottom))
+        elseif t=="Backdrop" then
+            local bd={bgFile=b.bgFile,edgeFile=b.edgeFile,tile=yes(b.tile)}
+            for _,v in ipairs(c.children) do
+                local a=(v.children[1] or v).a
+                if v.tag=="EdgeSize" then bd.edgeSize=tonumber(a.val)
+                elseif v.tag=="TileSize" then bd.tileSize=tonumber(a.val)
+                elseif v.tag=="BackgroundInsets" then
+                    bd.insets={}
+                    for k,n in pairs(a) do bd.insets[k]=tonumber(n) end
+                elseif v.tag=="Color" or v.tag=="BorderColor" then
+                    backdrop["SetBackdrop"..v.tag](f,tonumber(a.r),tonumber(a.g),tonumber(a.b),tonumber(a.a))
+                end
+            end
+            backdrop.SetBackdrop(f,bd)
+            for k,v in pairs(backdrop) do f[k]=v end
         elseif t=="Scripts" then for _,v in ipairs(c.children) do script(f,v,yes(a.intrinsic)) end
         elseif t=="Animations" then
             for _,group in ipairs(c.children) do
                 local g=f:CreateAnimationGroup(resolve(f,group.a.name),group.a.inherits)
                 bind(f,group.a.parentKey,g)
+                if group.a.looping then g:SetLooping(group.a.looping) end
+                if group.a.setToFinalAlpha then g:SetToFinalAlpha(yes(group.a.setToFinalAlpha)) end
                 for _,anim in ipairs(group.children) do
                     if anim.tag=="Scripts" then
                         for _,v in ipairs(anim.children) do script(g,v) end
-                    else
-                        local a=g:CreateAnimation(anim.tag,resolve(f,anim.a.name),anim.a.inherits)
-                        bind(g,anim.a.parentKey,a)
+                    else animation(g,anim)
                     end
                 end
             end
@@ -134,7 +186,10 @@ Host={
 function Element(e)
     if not register(e) then
         if e.tag=="Script" then assert(loadstring(e.text or ""))()
-        elseif e.tag=="FontFamily" then CreateFont(e.a.name)
+        elseif e.tag=="FontFamily" then
+            for _,member in ipairs(e.children) do
+                if member.a.alphabet=="roman" then font(e.a.name,member.children[1]) end
+            end
         else child(_G[e.a.parent],e) end
     end
 end

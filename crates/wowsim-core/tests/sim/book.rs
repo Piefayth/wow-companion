@@ -19,6 +19,7 @@ fn book(cases: &[&str]) {
             )
             .unwrap();
         s.clean();
+        s.lua(include_str!("../client/controls.lua"));
         s.lua(include_str!("book.lua"));
         let snap = s.sim.snapshot();
         for case in cases {

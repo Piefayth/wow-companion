@@ -68,9 +68,11 @@ const ADDONS: &str = release_test!("wowsim-core", "--test addons");
 const MARKET: &str = release_test!("wowsim-core", "--test market");
 const CHECKLIST: &str = release_test!("wowsim-core", "--test checklist --test checklist_growth");
 const SIM_UI: &str = release_test!("wowsim-core", "--bin wowsim -- tests::book:: tests::canvas:: tests::chat::");
-const CLIENT: &str = release_test!("wowsim-core", "--test client");
-const WORKBENCH: &str = release_test!("wowsim-core", "--test client -- workbench::");
-/// The measured Lupa VM library shared by the client and Python checks.
+const CLIENT: &str = release_test!(
+    "wowsim-core",
+    "--bin wowsim -- tests::client:: tests::thirdparty::fidelity:: tests::thirdparty::companion_stack tests::stream::"
+);
+const WORKBENCH: &str = release_test!("wowsim-core", "--bin wowsim -- tests::client::workbench::");
 const WORK_CLOCK: &str = crate::clock::BUILD;
 /// A consumer naming every Python check.
 const PYTHON: &str = "python";
@@ -79,14 +81,11 @@ const PREPARE: &[(&str, &str)] = &[
     (LINT, DEV),
     (NAV, TRAVEL),
     (MARKET, BINARY),
-    (WOWSIM_CORE, WORK_CLOCK),
     (WOWSIM_CORE, BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
-    (CLIENT, WORK_CLOCK),
     (CLIENT, BINARY),
-    (WORKBENCH, WORK_CLOCK),
     (WORKBENCH, BINARY),
     (REPOSITORY, DEV),
 ];
@@ -338,14 +337,25 @@ fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
             cargo.push(CHECKLIST);
         }
         if any(|p| {
-            p.starts_with("tools/wowsim/")
-                || p.starts_with("tools/ui_design/")
+            p.starts_with("src/stream/")
+                || p.starts_with("src/wire/")
                 || matches!(
                     p,
-                    "tools/ui_workbench.py"
-                        | "tools/luagame.py"
+                    "src/commands.rs"
+                        | "src/turn/draft.rs"
+                        | "src/wire.rs"
+                        | "crates/wc-nav/src/casc.rs"
                         | "tools/luagame_ui.lua"
-                        | "tools/work_budget.py"
+                        | "tools/wowsim/probe.lua"
+                        | "tools/wowsim/forever_1601_golden.json"
+                        | "tools/wowsim/forever_1601_engine_data.json"
+                        | "tools/wowsim/xml_helpers.lua"
+                        | "tools/wowsim/sim_base.lua"
+                        | "tools/wowsim/pre_shared.lua"
+                        | "tools/wowsim/shared_core.txt"
+                        | "tools/wowsim/shared_templates.txt"
+                        | "tools/wowsim/blizzard_ui.lua"
+                        | "docs/api-1.60.1-signatures.txt"
                         | "docs/trials/market-search-trial.lua"
                         | "docs/trials/market-search.md"
                         | "docs/ui-taste.json"

@@ -1,76 +1,129 @@
 use super::*;
+
+fn compare(path: &str, expected: &V, actual: &V) -> usize {
+    if let Some(obj) = expected.as_object() {
+        assert_eq!(
+            obj.keys().collect::<Vec<_>>(),
+            actual
+                .as_object()
+                .unwrap_or_else(|| panic!("{path}: {actual}"))
+                .keys()
+                .collect::<Vec<_>>(),
+            "{path}: {actual}"
+        );
+        return obj
+            .iter()
+            .map(|(k, v)| compare(&format!("{path}.{k}"), v, &actual[k]))
+            .sum();
+    }
+    if let (Some(a), Some(b)) = (expected.as_f64(), actual.as_f64()) {
+        assert!((a - b).abs() <= 0.005, "{path}: {a} != {b}");
+    } else {
+        assert_eq!(expected, actual, "{path}");
+    }
+    1
+}
+
 #[test]
 fn golden() {
-    client(|py| {
-        let probe = py.import("wowsim.fidelity")?;
-        let file = probe.getattr("GOLDEN_JSON")?.extract::<PathBuf>()?;
-        assert!(file.is_file());
-        let live = py
-            .import("json")?
-            .call_method1("loads", (fs::read_to_string(file)?,))?;
-        let diff = probe.call_method1(
-            "diff_probes",
-            (live, probe.call_method0("run_probe_in_wowsim")?),
-        )?;
-        assert!(diff.get_item("mismatches")?.is_empty()?, "{diff}");
-        assert!(diff.get_item("total_contracts")?.ge(220)?);
-        Ok(())
-    })
+    let mut sim = platform(&BTreeMap::new(), &[], false);
+    let result = sim
+        .eval_json(
+            include_str!("../../../../tools/wowsim/probe.lua"),
+            "@probe",
+            &V::Null,
+        )
+        .unwrap();
+    let actual: V = serde_json::from_str(result.as_str().unwrap()).unwrap();
+    let expected: V = serde_json::from_str(include_str!(
+        "../../../../tools/wowsim/forever_1601_golden.json"
+    ))
+    .unwrap();
+    assert!(compare("", &expected, &actual) >= 220);
 }
+
 #[test]
-fn controller() {
-    client(|py| {
-        let m = py.import("wowsim.boot")?;
-        let dir = path(py, root().join("addon"))?;
-        let addons = m.call_method1("discover_companion_addons", (&dir,))?;
-        let sc = m.call_method1("controller_addons", (&dir,))?;
-        assert!(sc.len()? >= 8);
-        let all = py.import("builtins")?.getattr("list")?.call1((addons,))?;
-        all.call_method1("extend", (&sc,))?;
-        let s = Sim::new(py, kw!(py, addons = all))?;
-        let r = s.boot()?;
-        assert!(r.getattr("wc_problems")?.is_empty()?);
-        for n in sc.try_iter()? {
-            assert!(r.getattr("addons_loaded")?.contains(n?)?)
-        }
-        s.lua(r#"local controller = C_AddOns.GetAddOnLocalTable("SimpleController")
-assert(controller.Needed())
-local built = false
-controller.EachActionButton(function(button)
-    assert(button.IconMask and button.Count and button.cooldown)
-    built = true
-end)
-assert(built)
-assert(SimpleControllerKeyboard~=nil and SimpleControllerRing~=nil and SimpleControllerBagsFrame~=nil)"#)?;
-        Ok(())
-    })
+fn blizzard_data_and_shared_xml() {
+    let mut sim = platform(&BTreeMap::new(), &[], false);
+    let base = sim.snapshot();
+    for _ in 0..2 {
+        sim.restore(&base);
+        sim.exec(r#"local before = debug.instructions()
+assert((Enum.ItemQuality.Common) == 1)
+assert((Enum.ItemQuality.Epic) == 4)
+assert((Enum.ItemQualityMeta.NumValues) == 9)
+assert((Enum.AddOnRestrictionType.Combat) == 0)
+assert((Constants.InventoryConstants.NumBagSlots) == 4)
+assert((Constants.MacroConsts.MAX_ACCOUNT_MACROS) == 120)
+assert((Constants.CurrencyConsts.MAX_CURRENCY_QUANTITY) == 100000000)
+local count=0 for _ in pairs(Enum) do count=count+1 end assert(count>800)
+assert(ITEM_LEVEL=="Item Level %d")
+assert(ITEM_LEVEL_ALT=="Item Level %d (%d)")
+assert(ITEM_MIN_LEVEL=="Requires Level %d")
+assert(ITEM_PET_KNOWN=="Collected (%d/%d)")
+assert(TOOLTIP_UNIT_LEVEL=="Level %s")
+assert(LEVEL_GAINED=="Level %d")
+assert(MOUSE_LABEL=="Mouse")
+assert(UNKNOWN=="Unknown")
+assert(AVAILABLE=="Available")
+assert((#SIM_LUA_ERRORS) == 0)
+assert((WOW_PROJECT_ID) == 18)
+assert((WOW_PROJECT_CAMELOT) == 18)
+assert((NUM_BAG_SLOTS) == 4)
+assert((INVSLOT_HEAD) == 1)
+assert((MAX_CLASSES) == 9)
+assert((DRUID_BEAR_FORM) == 8)
+assert((RAID_CLASS_COLORS.SHAMAN.colorStr) == "ff0070dd")
+assert((CreateColor(1, 0.5, 0, 1):GenerateHexColor()) == "ffff8000")
+assert(ITEM_QUALITY_COLORS[4] ~= nil and ITEM_QUALITY_COLORS[4].hex ~= nil)
+assert(NORMAL_FONT_COLOR ~= nil and NORMAL_FONT_COLOR.GetRGB ~= nil)
+assert(PowerBarColor.MANA ~= nil and PowerBarColor.MANA.b > 0.9)
+assert((Clamp(15, 0, 10)) == 10)
+assert(math.abs((Lerp(10, 20, 0.25))-12.5) < 0.000005)
+assert((Round(2.6)) == 3)
+assert((CreateVector2D(3, 4):GetLength()) == 5)
+local t={10,20,30,20}
+assert(tDeleteItem(t,20)*100+#t==202)
+local pool=CreateFramePool('Frame',UIParent)
+local f,new=pool:Acquire()
+assert(new==true and pool:GetNumActive()==1)
+pool:Release(f)
+assert(pool:GetNumActive()==0)
+local hit,owner=nil,{}
+EventRegistry:RegisterCallback('M2_TEST_EVT',function(_,v) hit=v end,owner)
+EventRegistry:TriggerEvent('M2_TEST_EVT','ok')
+EventRegistry:UnregisterCallback('M2_TEST_EVT',owner)
+assert(hit=='ok')
+assert(debug.instructions() > before)
+for _,n in ipairs({"AnchorUtil","FrameUtil","EventUtil","SecondsFormatter","ChatFrameUtil","PixelUtil","ItemLocation","AuraUtil","MapUtil","CVarCallbackRegistry","SOUNDKIT"}) do assert(_G[n]~=nil,n) end"#).unwrap();
+    }
 }
+
 #[test]
 fn framexml_templates_includes_scripts_and_mixins() {
-    client(|py| {
-        let tmp = py.import("tempfile")?.call_method0("TemporaryDirectory")?;
-        let dir: PathBuf = tmp.getattr("name")?.extract()?;
-        let module = dir.join("XmlDemo");
-        fs::create_dir(&module)?;
-        fs::write(
-            module.join("XmlDemo.toc"),
-            r##"## Interface: 16001
+    let tmp = Temp::new("XmlDemo");
+    let module = tmp.0.join("XmlDemo");
+    fs::create_dir(&module).unwrap();
+    fs::write(
+        module.join("XmlDemo.toc"),
+        r##"## Interface: 16001
 ## Title: XML Demo
 Mixins.lua
 Root.xml
 Main.lua
 "##,
-        )?;
-        fs::write(
+    )
+    .unwrap();
+    fs::write(
             module.join("Mixins.lua"),
             r##"XML_LOG = {}
 DemoBoxMixin = {}
 function DemoBoxMixin:OnDemoLoad() self.loadedByMixin = true XML_LOG[#XML_LOG+1] = 'mixin:' .. tostring(self:GetName()) end
 "##,
-        )?;
-        fs::write(
-            module.join("Templates.xml"),
-            r##"<Ui xmlns="http://www.blizzard.com/wow/ui/">
+        ).unwrap();
+    fs::write(
+        module.join("Templates.xml"),
+        r##"<Ui xmlns="http://www.blizzard.com/wow/ui/">
   <Frame name="DemoBoxTemplate" mixin="DemoBoxMixin" virtual="true">
     <Size x="240" y="120"/>
     <Layers>
@@ -84,10 +137,11 @@ function DemoBoxMixin:OnDemoLoad() self.loadedByMixin = true XML_LOG[#XML_LOG+1]
   </Frame>
 </Ui>
 "##,
-        )?;
-        fs::write(
-            module.join("Root.xml"),
-            r##"<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    )
+    .unwrap();
+    fs::write(
+        module.join("Root.xml"),
+        r##"<Ui xmlns="http://www.blizzard.com/wow/ui/">
   <Include file="Templates.xml"/>
   <Script file="Included.lua"/>
   <Frame name="DemoStaticFrame" inherits="DemoBoxTemplate" parent="UIParent">
@@ -95,52 +149,50 @@ function DemoBoxMixin:OnDemoLoad() self.loadedByMixin = true XML_LOG[#XML_LOG+1]
   </Frame>
 </Ui>
 "##,
-        )?;
-        fs::write(
-            module.join("Included.lua"),
-            r##"XML_INCLUDED = 42
+    )
+    .unwrap();
+    fs::write(
+        module.join("Included.lua"),
+        r##"XML_INCLUDED = 42
 "##,
-        )?;
-        fs::write(
-            module.join("Main.lua"),
-            r##"DemoDynFrame = CreateFrame("Frame", "DemoDynFrame", UIParent, "DemoBoxTemplate")
+    )
+    .unwrap();
+    fs::write(
+        module.join("Main.lua"),
+        r##"DemoDynFrame = CreateFrame("Frame", "DemoDynFrame", UIParent, "DemoBoxTemplate")
 "##,
-        )?;
-        let s = Sim::new(
-            py,
-            kw!(py, addon_root = path(py, &dir)?, addons = vec!["XmlDemo"]),
-        )?;
-        let rep = s.call_method("boot", (), kw!(py, initial_frames = 3).as_ref())?;
-        assert!(rep.getattr("lua_errors")?.is_empty()?, "{rep}");
-        s.lua(
-            r##"assert((XML_INCLUDED) == 42)
+    )
+    .unwrap();
+    let specs = specs(&tmp.0, |_| true);
+    run(
+        &specs,
+        &eager(&specs),
+        false,
+        r##"assert((XML_INCLUDED) == 42)
 assert(DemoStaticFrame ~= nil and DemoStaticFrame.loadedByMixin == true)
 assert((DemoStaticFrame:GetWidth()) == 240)
 assert((DemoStaticFrame.Title:GetText()) == "Hello XML")
 assert((DemoStaticFrameTitle:GetText()) == "Hello XML")
 assert(DemoDynFrame ~= nil and DemoDynFrame.loadedByMixin == true)
 assert((DemoDynFrame.Title:GetText()) == "Hello XML")"##,
-        )?;
-        Ok(())
-    })
+    );
 }
 #[test]
 fn framexml_full_tags_inheritance_and_animations() {
-    client(|py| {
-        let tmp = py.import("tempfile")?.call_method0("TemporaryDirectory")?;
-        let dir: PathBuf = tmp.getattr("name")?.extract()?;
-        let module = dir.join("XmlFull");
-        fs::create_dir(&module)?;
-        fs::write(
-            module.join("XmlFull.toc"),
-            r##"## Interface: 16001
+    let tmp = Temp::new("XmlFull");
+    let module = tmp.0.join("XmlFull");
+    fs::create_dir(&module).unwrap();
+    fs::write(
+        module.join("XmlFull.toc"),
+        r##"## Interface: 16001
 Mixins.lua
 Full.xml
 "##,
-        )?;
-        fs::write(
-            module.join("Mixins.lua"),
-            r##"ORDER = {}
+    )
+    .unwrap();
+    fs::write(
+        module.join("Mixins.lua"),
+        r##"ORDER = {}
 BaseMixin = {}
 function BaseMixin:BaseLoad() ORDER[#ORDER+1] = 'base:' .. tostring(self.numKey) end
 MidMixin = {}
@@ -150,8 +202,9 @@ function ChildMixin:PreLoad() ORDER[#ORDER+1] = 'pre:' .. tostring(self.epicVal)
 MyIntrinsicMixin = {}
 function MyIntrinsicMixin:OnIntrinsicLoad() self.fromIntrinsic = true end
 "##,
-        )?;
-        fs::write(
+    )
+    .unwrap();
+    fs::write(
             module.join("Full.xml"),
             r##"<Ui xmlns="http://www.blizzard.com/wow/ui/">
   <FontFamily name="TestFamilyFont">
@@ -222,15 +275,13 @@ function MyIntrinsicMixin:OnIntrinsicLoad() self.fromIntrinsic = true end
   <TestIntrinsicFrame name="MyIntrinsicObj" parent="UIParent"/>
 </Ui>
 "##,
-        )?;
-        let s = Sim::new(
-            py,
-            kw!(py, addon_root = path(py, &dir)?, addons = vec!["XmlFull"]),
-        )?;
-        let rep = s.call_method("boot", (), kw!(py, initial_frames = 0).as_ref())?;
-        assert!(rep.getattr("lua_errors")?.is_empty()?, "{rep}");
-        s.lua(
-            r##"assert((table.concat(ORDER, '|')) == "pre:4|base:42|mid:true")
+        ).unwrap();
+    let specs = specs(&tmp.0, |_| true);
+    run(
+        &specs,
+        &eager(&specs),
+        false,
+        r##"assert(table.concat(ORDER, "|") == "pre:4|base:42|mid:true",table.concat(ORDER,"|"))
 assert((FullBox.strKey) == "hello")
 assert((FullBox:GetAttribute('unit')) == "player")
 assert((FullBox:GetAttribute('slot')) == 5)
@@ -255,133 +306,5 @@ assert(((select(1, FullBox.FadeAnim.S:GetOrigin()))) == "TOPLEFT")
 assert((FullBox.FadeAnim.R:GetDegrees()) == 90)
 assert(MyIntrinsicObj.fromIntrinsic == true)
 assert(CreateFrame("TestIntrinsicFrame", nil, UIParent).fromIntrinsic == true)"##,
-        )?;
-        Ok(())
-    })
-}
-fn warm_only<'py, T>(py: Python<'py>, run: impl FnOnce() -> PyResult<T>) -> PyResult<T> {
-    let stack = py.import("contextlib")?.call_method0("ExitStack")?;
-    let patch = py.import("unittest.mock")?.getattr("patch")?;
-    for (m, attr) in [
-        ("luagame", "bytecode"),
-        ("wowsim.blizzard_data", "extract_enums_and_constants"),
-        ("wowsim.blizzard_data", "extract_global_strings_from_casc"),
-    ] {
-        let err = py
-            .import("builtins")?
-            .getattr("AssertionError")?
-            .call1((attr,))?;
-        let guard = patch.call_method(
-            "object",
-            (py.import(m)?, attr),
-            kw!(py, side_effect = err).as_ref(),
-        )?;
-        stack.call_method1("enter_context", (guard,))?;
-    }
-    let result = run();
-    stack.call_method0("close")?;
-    result
-}
-#[test]
-fn blizzard_data() {
-    client(|py| {
-        let m = py.import("wowsim.blizzard_data")?;
-        let ui = py.import("luagame")?.getattr("ui")?;
-        let install = |lua: &Obj| -> PyResult<()> {
-            m.call_method1("install_enums_and_constants", (lua,))?;
-            m.call_method1("install_global_strings", (lua,))?;
-            Ok(())
-        };
-        install(&ui.call0()?)?;
-        let lua = ui.call0()?;
-        py.import("work_budget")?
-            .call_method1("install_clock", (&lua,))?;
-        let work = || {
-            lua.call_method1("eval", ("WORK_INSTRUCTIONS()",))?
-                .extract::<u64>()
-        };
-        let before = work()?;
-        warm_only(py, || install(&lua))?;
-        assert!(work()? > before);
-        lua.call_method1(
-            "execute",
-            (r#"assert((Enum.ItemQuality.Common) == 1)
-assert((Enum.ItemQuality.Epic) == 4)
-assert((Enum.ItemQualityMeta.NumValues) == 9)
-assert((Enum.AddOnRestrictionType.Combat) == 0)
-assert((Constants.InventoryConstants.NumBagSlots) == 4)
-assert((Constants.MacroConsts.MAX_ACCOUNT_MACROS) == 120)
-assert((Constants.CurrencyConsts.MAX_CURRENCY_QUANTITY) == 100000000)
-local count=0 for _ in pairs(Enum) do count=count+1 end assert(count>800)
-assert(ITEM_LEVEL=="Item Level %d")
-assert(ITEM_LEVEL_ALT=="Item Level %d (%d)")
-assert(ITEM_MIN_LEVEL=="Requires Level %d")
-assert(ITEM_PET_KNOWN=="Collected (%d/%d)")
-assert(TOOLTIP_UNIT_LEVEL=="Level %s")
-assert(LEVEL_GAINED=="Level %d")
-assert(MOUSE_LABEL=="Mouse")
-assert(UNKNOWN=="Unknown")
-assert(AVAILABLE=="Available")"#,),
-        )?;
-        let tmp = py.import("tempfile")?.call_method0("TemporaryDirectory")?;
-        let dir: PathBuf = tmp.getattr("name")?.extract()?;
-        let fb = m.call_method(
-            "load_global_strings",
-            (),
-            kw!(
-                py,
-                cache_dir = path(py, &dir)?,
-                wow_root = path(py, dir.join("nonexistent"))?
-            )
-            .as_ref(),
-        )?;
-        assert!(
-            fb.get_item("ITEM_LEVEL")?.eq("Item Level %d")?
-                && fb.get_item("UNKNOWN")?.eq("Unknown")?
-        );
-        Ok(())
-    })
-}
-#[test]
-fn shared_xml() {
-    client(|py| {
-        let spawn = py.import("wowsim.client")?.getattr("spawn_base_vm")?;
-        spawn.call0()?;
-        assert!(
-            !py.import("wowsim.blizzard_shared")?
-                .getattr("_PRE_SHARED_BC")?
-                .is_none()
-        );
-        let lua = warm_only(py, || spawn.call0())?;
-        lua.call_method1("execute",(r#"assert((#SIM_LUA_ERRORS) == 0)
-assert((WOW_PROJECT_ID) == 18)
-assert((WOW_PROJECT_CAMELOT) == 18)
-assert((NUM_BAG_SLOTS) == 4)
-assert((INVSLOT_HEAD) == 1)
-assert((MAX_CLASSES) == 9)
-assert((DRUID_BEAR_FORM) == 8)
-assert((RAID_CLASS_COLORS.SHAMAN.colorStr) == "ff0070dd")
-assert((CreateColor(1, 0.5, 0, 1):GenerateHexColor()) == "ffff8000")
-assert(ITEM_QUALITY_COLORS[4] ~= nil and ITEM_QUALITY_COLORS[4].hex ~= nil)
-assert(NORMAL_FONT_COLOR ~= nil and NORMAL_FONT_COLOR.GetRGB ~= nil)
-assert(PowerBarColor.MANA ~= nil and PowerBarColor.MANA.b > 0.9)
-assert((Clamp(15, 0, 10)) == 10)
-assert(math.abs((Lerp(10, 20, 0.25))-12.5) < 0.000005)
-assert((Round(2.6)) == 3)
-assert((CreateVector2D(3, 4):GetLength()) == 5)
-local t={10,20,30,20}
-assert(tDeleteItem(t,20)*100+#t==202)
-local pool=CreateFramePool('Frame',UIParent)
-local f,new=pool:Acquire()
-assert(new==true and pool:GetNumActive()==1)
-pool:Release(f)
-assert(pool:GetNumActive()==0)
-local hit,owner=nil,{}
-EventRegistry:RegisterCallback('M2_TEST_EVT',function(_,v) hit=v end,owner)
-EventRegistry:TriggerEvent('M2_TEST_EVT','ok')
-EventRegistry:UnregisterCallback('M2_TEST_EVT',owner)
-assert(hit=='ok')
-for _,n in ipairs({"AnchorUtil","FrameUtil","EventUtil","SecondsFormatter","ChatFrameUtil","PixelUtil","ItemLocation","AuraUtil","MapUtil","CVarCallbackRegistry","SOUNDKIT"}) do assert(_G[n]~=nil,n) end"#,))?;
-        Ok(())
-    })
+    );
 }

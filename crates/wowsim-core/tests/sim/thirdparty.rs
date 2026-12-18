@@ -1,4 +1,6 @@
 use super::*;
+#[path = "../client/fidelity.rs"]
+mod fidelity;
 use std::{collections::BTreeSet, sync::LazyLock, time::UNIX_EPOCH};
 use xml::reader::{EventReader, XmlEvent};
 
@@ -35,7 +37,7 @@ static UI: LazyLock<PathBuf> = LazyLock::new(|| {
 });
 
 static DATA: LazyLock<V> = LazyLock::new(|| {
-    let cache = directory("WC_UI_CACHE", r"S:\wc-think\offline-ui-goal\cache");
+    let cache = pack::cache_dir();
     let ui = &*UI;
     let docs = ui.join("Blizzard_APIDocumentationGenerated");
     let mut files = vec![];
@@ -52,8 +54,6 @@ static DATA: LazyLock<V> = LazyLock::new(|| {
     let key = sha1_smol::Sha1::from(files.join("\n") + "|v5").digest().to_string();
     let data = |p: PathBuf| serde_json::from_str::<V>(&text(&p)).unwrap();
     let enums = data(cache.join(format!("blizzard_enums-{}.json", &key[..16])));
-    // CASC build key for the Forever 1.60.1.71346 UI and GetBuildInfo in sim_base.lua.
-    const UI_BUILD_KEY: &str = "c92e92629e8cc3b3e5c28db0b6429cc4";
     let strings = data(cache.join(format!("global_strings-{UI_BUILD_KEY}.json")));
     let engine = data(
         root()
@@ -205,6 +205,12 @@ fn eager(all: &BTreeMap<String, V>) -> Vec<&str> {
 }
 
 fn run(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool, script: &str) {
+    let mut sim = platform(specs, roots, ui);
+    sim.exec_host(script, "@interaction").unwrap();
+    sim.exec_host("Clean()", "@check").unwrap();
+}
+
+fn platform(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool) -> Simulator {
     let mut sim = pack::load_headless(Default::default()).unwrap();
     sim.call_host_chunk_json(include_str!("platform.lua"), "@platform", &DATA)
         .unwrap();
@@ -247,6 +253,7 @@ fn run(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool, script: &str) {
                 .unwrap();
         }
     }
+    sim.exec_host("Inventory()", "@inventory").unwrap();
     if ui {
         sim.call_host_chunk_json(
             include_str!("../../../../tools/wowsim/blizzard_ui.lua"),
@@ -265,8 +272,7 @@ fn run(specs: &BTreeMap<String, V>, roots: &[&str], ui: bool, script: &str) {
         &json!([specs, roots]),
     )
     .unwrap();
-    sim.exec_host(script, "@interaction").unwrap();
-    sim.exec_host("Clean()", "@check").unwrap();
+    sim
 }
 
 #[test]
@@ -387,5 +393,23 @@ fn companion_stack() {
     });
     let eager = eager(&all);
     assert!(eager.len() >= 24);
-    run(&all, &eager, false, "Tick(.1)");
+    let sc: Vec<_> = eager.iter().filter(|n| n.starts_with("SimpleController")).collect();
+    assert!(sc.len() >= 8);
+    let mut sim = platform(&all, &eager, false);
+    sim.call_chunk_json(
+        "for _,name in ipairs(...) do assert(C_AddOns.IsAddOnLoaded(name),name) end",
+        "@controller",
+        &json!(sc),
+    ).unwrap();
+    sim.exec(r#"Tick(.1)
+local controller = C_AddOns.GetAddOnLocalTable("SimpleController")
+assert(controller.Needed())
+local built = false
+controller.EachActionButton(function(button)
+    assert(button.IconMask and button.Count and button.cooldown)
+    built = true
+end)
+assert(built)
+assert(SimpleControllerKeyboard~=nil and SimpleControllerRing~=nil and SimpleControllerBagsFrame~=nil)
+Clean()"#).unwrap();
 }

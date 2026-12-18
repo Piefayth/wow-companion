@@ -1,22 +1,15 @@
 local ids={13468,15417,12363}
 for _,id in ipairs(ids) do EvictItem(id) end
-function GetMoney() return 2500000 end
-function C_AuctionHouse.GetItemCommodityStatus() return Enum.ItemCommodityStatus.Item end
-local pending={}
-function C_AuctionHouse.SendSearchQuery(key)
-    pending[#pending+1]=key
-    FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
-end
-C_AuctionHouse.RefreshItemSearchResults=C_AuctionHouse.SendSearchQuery
+SetMoney(2500000)
+DeferSearches()
 function SellOpen()
     AddBagItem(13468,3)
     AddBagItem(15417,8)
     AddBagItem(12363,2)
-    FIRE("AUCTION_HOUSE_SHOW")
-    FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW",Enum.PlayerInteractionType.Auctioneer)
+    OpenHouse()
     Navigate("counter:sell")
 end
-function Deliver(...)
+function CacheItems(...)
     for _,id in ipairs({...}) do
         CacheItem(id)
         FIRE("GET_ITEM_INFO_RECEIVED",id,true)
@@ -24,32 +17,10 @@ function Deliver(...)
     WC.Send("AUCTION_PLAN_CHANGED")
 end
 function Resolve()
-    local ah=C_AuctionHouse
-    local listings={
-        [13468]={1001,1,840000,885000,"HerbMaster"},
-        [15417]={1002,2,160000,170000,"CraterFarm"},
-        [12363]={1003,1,460000,485000,"ThoriumMiner"},
-    }
-    function ah.GetNumItemSearchResults(key) return listings[key.itemID] and 1 or 0 end
-    function ah.GetItemSearchResultsQuantity(key) return listings[key.itemID][2] end
-    function ah.GetItemSearchResultInfo(key,i)
-        if i~=1 then return end
-        local id,n,bid,buy,seller=unpack(listings[key.itemID])
-        return {itemKey=key,auctionID=id,quantity=n,minBid=bid/n,buyoutAmount=buy/n,itemLink=select(2,GetItemInfo(key.itemID)),owners={seller},timeLeft=2,containsOwnerItem=false}
-    end
-    local function reply(key)
-        FIRE("ITEM_SEARCH_RESULTS_UPDATED",key)
-        FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
-        FIRE("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
-    end
-    function ah.SendSearchQuery(key)
-        C_Timer.After(0,function()
-            FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
-            reply(key)
-        end)
-    end
-    ah.RefreshItemSearchResults=ah.SendSearchQuery
-    for _,key in ipairs(pending) do reply(key) end
+    Listings({1001,13468,1,840000,885000,"HerbMaster"},
+        {1002,15417,2,160000,170000,"CraterFarm"},
+        {1003,12363,1,460000,485000,"ThoriumMiner"})
+    ResumeSearches()
     WC.Companion.Open("counter",{kind="sell"})
 end
 function Trace()

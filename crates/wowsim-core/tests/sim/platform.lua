@@ -14,6 +14,12 @@ local function getQuality(q)
 end
 C_ColorOverrides={GetDefaultColorForQuality=getQuality,GetColorForQuality=getQuality,GetColorOverrideInfo=function() end}
 local nativeBit=bit
+local inventory={C_Item=C_Item,C_Container=C_Container,C_AuctionHouse=C_AuctionHouse}
+function Inventory()
+    for name,methods in pairs(inventory) do
+        for k,v in pairs(methods) do _G[name][k]=v end
+    end
+end
 function Platform()
     bit=nativeBit
     Enum,Constants=data.enums.enums,data.enums.constants

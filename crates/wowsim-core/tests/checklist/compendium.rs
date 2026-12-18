@@ -379,3 +379,82 @@ fn book_record(r: &mut Random, npcs: &[u32], objects: &[u32]) -> Value {
 const WHAT: [&str; 9] = [
     "merchant", "gossip", "quest", "banker", "taxiNode", "binder", "text", "mailInfo", "trainer",
 ];
+
+#[test]
+fn dev_load_mid_read() {
+    let mut g = closed(3, false);
+    g.exec(r#"C, W = HarvestChecklist, WowCompanionCompendium
+BOOKPAGE:Show()
+local clock = debugprofilestop
+debugprofilestop = function() CLOCK=CLOCK+WC.SLICE/4 return CLOCK end
+TICK(0.05)
+debugprofilestop = clock
+assert(C.LoadLog.read and not C.Ready(), "expected a suspended journal read")
+reader = C.LoadLog.read
+harvest = HARVEST_ON
+C.BookFormat.SERVICE.testService = "From a provider"
+function snapshot()
+    local u, nav, fx = W.BookUI, W.BookNav, C.BookIndex
+    local done, total = C.ReadProgress()
+    return {frames=#FRAMES, tabs=#TABS, done=done, total=total, ready=C.Ready() or false,
+            list=W.BookList, preview=W.BookPreview, header=u.header, dock=u.dock, slots=W.BookList.slots(), cross=u.cross,
+            facts=C.Facts(), book=C.BookStore.book, page=nav:Top(), rows=W.BookList.items(), scroll=W.BookList.scroll(), editor=u.editor.box,
+            claims=fx.claims, generation=C.Claims.Generation(), index=fx.ix, solves=C.BookStore.solves, draws=W.BookUI.draws, readers=#C.BookStore.loading.R,
+            unpack(C.BookStore.loading.R)}
+end
+function check(before, name)
+    local after = snapshot()
+    after.chartClick = W.BookPreview.chartHouse():GetScript("OnClick")
+    assert(harvest == HARVEST_ON and reader == C.LoadLog.read, name .. " restarted the journal")
+    assert(C.BookFormat.SERVICE.testService == "From a provider")
+    for k, v in pairs(before) do assert(v == after[k], name .. " changed " .. k) end
+end"#);
+    for ready in [false, true] {
+        if ready {
+            g.exec(
+                r#"for i = 1, 4000 do
+            TICK(0.05)
+            if C.LoadLog.read.ended then break end
+        end
+        assert(C.Ready() and reader.ended and C.BookStore.book.npcs[8])
+        W.OpenFrom(nil, "npc:8")
+        assert(W.BookNav:Top().place.key == "npc:8")"#,
+            );
+        }
+        for dir in ["Harvest_Checklist", "WowCompanion_Compendium"] {
+            let toc = addon(&format!("{dir}/{dir}.toc"));
+            let files = toc.lines().filter_map(|s| s.trim().strip_suffix(".lua"));
+            let mut book = false;
+            for name in files {
+                if dir == "Harvest_Checklist" {
+                    if name == "BookFormat" {
+                        book = true;
+                    }
+                    if name == "Provide" {
+                        break;
+                    }
+                    if !book && !matches!(name, "Checklist" | "Places" | "Creatures" | "Claims") {
+                        continue;
+                    }
+                } else if name == "MapOverlays" {
+                    continue;
+                }
+                g.exec("before=snapshot()");
+                if name == "BookTab" {
+                    g.exec("before.chartClick=W.BookPreview.chartHouse():GetScript('OnClick')");
+                }
+                g.files(dir, name);
+                g.exec(&format!("check(before,'{name}')"));
+            }
+        }
+    }
+    g.exec(r#"local count, add = 0, C.Book.Add
+local sightings, observe = 0, C.Places.Add
+C.Places.Add = function(...) sightings = sightings + 1 return observe(...) end
+C.Book.Add = function(...) count = count + 1 return add(...) end
+HARVEST_ON({kind="unit", via="plate", npc=990, map=MAP, x=100, y=100})
+assert(count == 1 and sightings == 1 and C.BookStore.book.npcs[990], "a live record must reach each store once")
+local was = C.Claims.Generation()
+CompendiumEGLink = {npc={}, builds={}}
+assert(C.Claims.Generation() ~= was and not C.BookStore.known())"#);
+}

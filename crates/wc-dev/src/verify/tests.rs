@@ -46,18 +46,29 @@ fn coverage_is_never_scheduled() -> Result<()> {
 fn addon_runtime_inputs() {
     use super::affected_cargo_suites;
     assert_eq!(affected_cargo_suites(&set("tools/channel_traces/seed-204.json")), [REPOSITORY, WORKSPACE, ADDONS]);
-    assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [REPOSITORY, ADDONS, MARKET]);
+    assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [REPOSITORY, ADDONS, CLIENT, MARKET]);
     assert_eq!(affected_cargo_suites(&set("tools/data_coverage_allow.txt")), [REPOSITORY, WORKSPACE, CHECKLIST]);
     assert_eq!(affected_cargo_suites(&set("tools/luagame_ui.lua")), [REPOSITORY, WORKSPACE, CHECKLIST, CLIENT, MARKET]);
     assert_eq!(affected_cargo_suites(&set("src/mcp/live/place.lua")), [REPOSITORY, WORKSPACE, SHIPPING, CHECKLIST, MARKET]);
     for path in [
+        "tools/wowsim/probe.lua",
+        "tools/wowsim/forever_1601_golden.json",
+    ] {
+        assert_eq!(affected_cargo_suites(&set(path)), [REPOSITORY, WORKSPACE, CLIENT]);
+    }
+    for path in [
         "tools/ui_design/filmstrips.py",
+        "tools/luagame.py",
+        "tools/work_budget.py",
         "tools/ui_workbench.py",
         "tools/wowsim/client.py",
         "tools/wowsim/native.py",
         "tools/wowsim/snapshot.lua",
     ] {
-        assert_eq!(affected_cargo_suites(&set(path)), [REPOSITORY, WORKSPACE, CLIENT]);
+        assert_eq!(affected_cargo_suites(&set(path)), [REPOSITORY, WORKSPACE]);
+    }
+    for input in ["src/commands.rs", "src/stream/mod.rs", "src/turn/draft.rs", "crates/wc-nav/src/casc.rs"] {
+        assert!(affected_cargo_suites(&set(input)).contains(&CLIENT));
     }
     for input in ["tools/compendium.py", "tools/data/eglink_pack.py"] {
         assert_eq!(affected_cargo_suites(&set(input)), [REPOSITORY, WORKSPACE]);
@@ -154,7 +165,7 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(p.checks.contains(&"test_map_overlays.py".into()));
     assert_eq!(p.prepare, [WORK_CLOCK, DEV, BINARY]);
     for suite in [WORKBENCH, CLIENT, WOWSIM_CORE] {
-        assert_eq!(super::resolve_prepare(&[], &[suite])?, [WORK_CLOCK, BINARY]);
+        assert_eq!(super::resolve_prepare(&[], &[suite])?, [BINARY]);
     }
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &[])?;
@@ -227,13 +238,13 @@ fn commands_and_shared_preparation() -> Result<()> {
         (
             vec![BINARY, TRAVEL],
             vec!["test_fullstack_sim.py", "independent"],
-            vec![NAV, WOWSIM_CORE, "test_fullstack_sim.py"],
+            vec![NAV, CLIENT, WORKBENCH, WOWSIM_CORE, "test_fullstack_sim.py"],
         ),
     ] {
         let p = Plan {
             prepare,
             checks: checks.into_iter().map(String::from).collect(),
-            cargo: vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAV, SETUP, CHECKLIST, WOWSIM_CORE],
+            cargo: vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAV, SETUP, CHECKLIST, CLIENT, WORKBENCH, WOWSIM_CORE],
         };
         let calls = Mutex::new(Vec::new());
         let result = p.schedule(2, |name| {
@@ -257,17 +268,19 @@ fn commands_and_shared_preparation() -> Result<()> {
     let p = Plan {
         prepare: vec![WORK_CLOCK],
         checks: vec!["test_a.py".into(), LINT.into()],
-        cargo: vec![WORKSPACE, CHECKLIST, WOWSIM_CORE],
+        cargo: vec![WORKSPACE, CHECKLIST, CLIENT, WORKBENCH, WOWSIM_CORE],
     };
     let calls = Mutex::new(Vec::new());
     let result = p.schedule(2, |name| {
         calls.lock().unwrap().push(name.to_owned());
         if name == WORK_CLOCK { State::Fail } else { State::Ok }
     })?;
-    assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, WORKSPACE, CHECKLIST, LINT]);
+    assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, WORKSPACE, CHECKLIST, CLIENT, WORKBENCH, WOWSIM_CORE, LINT]);
     assert_eq!(result["test_a.py"], State::Blocked);
     assert_eq!(result[CHECKLIST], State::Ok);
-    assert_eq!(result[WOWSIM_CORE], State::Blocked);
+    for suite in [CLIENT, WORKBENCH, WOWSIM_CORE] {
+        assert_eq!(result[suite], State::Ok);
+    }
     Ok(())
 }
 
@@ -328,7 +341,7 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     sim_test_impact.files.insert("crates/wowsim-core/tests/checklist/main.rs".into());
     let sim_test_plan = plan_from_impact(&sim_test_impact, &files(), &[])?;
     assert_eq!(sim_test_plan.cargo, vec![REPOSITORY, WOWSIM_CORE]);
-    assert_eq!(sim_test_plan.prepare, [DEV, WORK_CLOCK, BINARY]);
+    assert_eq!(sim_test_plan.prepare, [DEV, BINARY]);
 
     // Editing crates/wc-nav/ selects NAV without SETUP or WOWSIM_CORE.
     let mut nav_impact = crate::impact::Impact::default();

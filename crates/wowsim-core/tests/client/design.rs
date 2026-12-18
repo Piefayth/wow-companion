@@ -1,113 +1,126 @@
 use super::*;
-fn rules(viols: Obj) -> PyResult<Vec<String>> {
-    viols
-        .try_iter()?
-        .map(|v| v?.getattr("rule")?.extract())
-        .collect()
+use regex::Regex;
+use storyboard::loading;
+fn ledger() -> V {
+    serde_json::from_slice(&fs::read(root().join("../docs/ui-taste.json")).unwrap()).unwrap()
+}
+fn brief(data: &V, screens: &[&str], critic: Option<&str>) -> String {
+    let mut out = format!("# {}\n", screens.join(", "));
+    for p in data["design_principles"].as_array().unwrap() {
+        if critic.is_none_or(|c| p["category"] == c) {
+            out.push_str(&format!(
+                "- {} — {}\n",
+                p["id"].as_str().unwrap(),
+                p["rule"].as_str().unwrap()
+            ));
+        }
+    }
+    if let Some(c) = critic {
+        out.push_str(&format!("## {c}\n"));
+        for rule in data["critic_rubrics"][c].as_array().unwrap() {
+            out.push_str(&format!("- {}\n", rule.as_str().unwrap()));
+        }
+    }
+    out
+}
+fn reject(data: &mut V, verdict: V) {
+    data["rejected_antipatterns"].as_array_mut().unwrap().push(json!({
+        "id":format!("rejected-{}",verdict["design_id"].as_str().unwrap()),
+        "screens":verdict["screens"],"description":verdict["feedback"],"root_causes":verdict["root_causes"]
+    }));
+    for critic in verdict["missed_by_critics"].as_array().unwrap() {
+        let lesson = &verdict["critic_lesson"];
+        data["critic_misses"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"critic":critic,"lesson":lesson,"design_id":verdict["design_id"]}));
+        data["critic_rubrics"][critic.as_str().unwrap()]
+            .as_array_mut()
+            .unwrap()
+            .push(lesson.clone());
+    }
+    data["verdict_history"]
+        .as_array_mut()
+        .unwrap()
+        .push(verdict);
+}
+fn style_violations(paths: &[&Path]) -> Vec<(PathBuf, &'static str)> {
+    let mut violations = vec![];
+    for (rule, pattern) in [
+        ("style.no_raw_color_texture", r":SetColorTexture\s*\("),
+        ("style.no_raw_font_object", r"\bCreateFont\s*\("),
+        ("style.no_raw_set_font", r":SetFont\s*\("),
+    ] {
+        let re = Regex::new(pattern).unwrap();
+        for path in paths {
+            for line in fs::read_to_string(path).unwrap().lines() {
+                if re.is_match(line.split("--").next().unwrap()) {
+                    violations.push((path.to_path_buf(), rule));
+                }
+            }
+        }
+    }
+    violations
 }
 #[test]
 fn taste_and_style() {
-    client(|py| {
-        let tmp = py.import("tempfile")?.call_method0("TemporaryDirectory")?;
-        let dir: PathBuf = tmp.getattr("name")?.extract()?;
-        let bad = dir.join("BadPage.lua");
-        let good = dir.join("GoodPage.lua");
-        fs::write(
+    let tmp = Temp::new("taste");
+    let dir = &tmp.0;
+    let bad = dir.join("BadPage.lua");
+    let good = dir.join("GoodPage.lua");
+    fs::write(
             &bad,
             "local t = frame:CreateTexture()\nt:SetColorTexture(0.1, 0.2, 0.3, 1)\nlocal f = CreateFont('AdHocFont')\n",
-        )?;
-        fs::write(
+        ).unwrap();
+    fs::write(
             &good,
             "local well = WC.Style.Well(p, 'claude')\n-- comment mentioning :SetColorTexture(1,1,1) is ignored\n",
-        )?;
-        let v = py.import("ui_design.invariants")?.call_method1(
-            "check_style_purity",
-            (vec![path(py, bad)?, path(py, good)?],),
-        )?;
-        for row in v.try_iter()? {
-            assert!(row?.getattr("screen")?.contains("BadPage.lua")?)
-        }
-        let r = rules(v)?;
-        for k in ["style.no_raw_color_texture", "style.no_raw_font_object"] {
-            assert!(r.iter().any(|s| s == k))
-        }
-        let taste = py.import("ui_design.taste")?;
-        let src = taste.getattr("DEFAULT_LEDGER_PATH")?;
-        let ledger = taste.call_method1("load_taste_ledger", (&src,))?;
-        let brief = ledger.call_method1(
-            "format_designer_brief",
-            (vec!["compendium:home", "counter:sell"],),
-        )?;
-        for k in ["no-press-and-hold-collision", "every-pixel-earns-space"] {
-            assert!(brief.contains(k)?)
-        }
-        for k in ["style_craft", "info_value", "nav_flow"] {
-            assert!(
-                ledger
-                    .call_method1("format_critic_brief", (k, vec!["compendium:home"]))?
-                    .contains(k)?
-            )
-        }
-        let copy = dir.join("ui-taste.json");
-        fs::copy(src.extract::<PathBuf>()?, &copy)?;
-        let file = path(py, &copy)?;
-        taste.call_method(
-            "record_verdict",
-            (),
-            kw!(
-                py,
-                verdict = "rejected",
-                screens = vec!["compendium:zone"],
-                feedback = "Filter bar wrapped onto two awkward rows",
-                design_id = "filter-trial-1",
-                root_causes = vec!["Too many fixed chips on narrow width"],
-                promoted_invariants = vec!["layout.single_row_filter"],
-                missed_by_critics = vec!["nav_flow", "style_craft"],
-                critic_lesson = "Check filter controls at small/narrow window widths for wrapping.",
-                ledger_path = &file
-            )
-            .as_ref(),
-        )?;
-        let updated = taste
-            .call_method1("load_taste_ledger", (file,))?
-            .getattr("data")?;
-        assert_eq!(updated.get_item("verdict_history")?.len()?, 1);
-        assert_eq!(updated.get_item("critic_misses")?.len()?, 2);
-        assert!(
-            updated
-                .get_item("rejected_antipatterns")?
-                .try_iter()?
-                .any(|a| a
-                    .unwrap()
-                    .get_item("id")
-                    .unwrap()
-                    .contains("filter-trial-1")
-                    .unwrap())
-        );
-        assert!(
-            updated
-                .get_item("critic_rubrics")?
-                .get_item("nav_flow")?
-                .extract::<Vec<String>>()?
-                .iter()
-                .any(|v| v.contains("wrapping"))
-        );
-        Ok(())
-    })
+        ).unwrap();
+
+    assert_eq!(
+        style_violations(&[&bad, &good]),
+        [
+            (bad.clone(), "style.no_raw_color_texture"),
+            (bad, "style.no_raw_font_object")
+        ]
+    );
+    let mut data = ledger();
+    let designer = brief(&data, &["compendium:home", "counter:sell"], None);
+    for k in ["no-press-and-hold-collision", "every-pixel-earns-space"] {
+        assert!(designer.contains(k))
+    }
+    for k in ["style_craft", "info_value", "nav_flow"] {
+        assert!(brief(&data, &["compendium:home"], Some(k)).contains(k));
+    }
+    reject(
+        &mut data,
+        json!({"verdict":"rejected","screens":["compendium:zone"],"feedback":"Filter bar wrapped onto two awkward rows","design_id":"filter-trial-1","root_causes":["Too many fixed chips on narrow width"],"promoted_invariants":["layout.single_row_filter"],"missed_by_critics":["nav_flow","style_craft"],"critic_lesson":"Check filter controls at small/narrow window widths for wrapping."}),
+    );
+    let path = dir.join("ui-taste.json");
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let updated: V = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(updated["verdict_history"].as_array().unwrap().len(), 1);
+    assert_eq!(updated["critic_misses"].as_array().unwrap().len(), 2);
+    assert!(
+        updated["rejected_antipatterns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"].as_str().unwrap().contains("filter-trial-1"))
+    );
+    assert!(
+        updated["critic_rubrics"]["nav_flow"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a.as_str().unwrap().contains("wrapping"))
+    );
 }
 #[test]
 fn loading_telemetry() {
-    client(|py| {
-        let check = |name: &str, frames: V, home: bool| {
-            rules(py.import("ui_design.invariants")?.call_method(
-                "check_filmstrip_telemetry",
-                (name, data(py, frames)?),
-                kw!(py, is_home = home).as_ref(),
-            )?)
-        };
-        let r = check(
-            "synthetic_cold",
-            json!([
+    let check = |frames: V, home| loading::rules(frames.as_array().unwrap(), home);
+    let r = check(
+        json!([
             {
                 "bar_shown": true,
                 "bar_text": "Building the search 0%",
@@ -122,17 +135,17 @@ fn loading_telemetry() {
                 "placeholder_texts": ["Working out where it is"],
                 "row_ys": [{"i": 3, "y": -125.0, "name": "Drops from Mushgog"}],
                 "visible_texts": ["Home > Black Lotus", "Map 1418", ", …", "Faction 609"]},]),
-            false,
-        )?;
-        for name in [
-            "no_settled_loading_leak",
-            "no_cross_frame_row_jump",
-            "no_stale_home_footer",
-            "no_raw_internal_ids",
-        ] {
-            assert!(r.contains(&format!("loading.{name}")), "{r:?}");
-        }
-        assert!(check("synthetic_clean",json!([
+        false,
+    );
+    for name in [
+        "no_settled_loading_leak",
+        "no_cross_frame_row_jump",
+        "no_stale_home_footer",
+        "no_raw_internal_ids",
+    ] {
+        assert!(r.contains(&format!("loading.{name}").as_str()), "{r:?}");
+    }
+    assert!(check(json!([
             {
                 "bar_shown": true,
                 "bar_text": "Loading 50%",
@@ -146,217 +159,193 @@ fn loading_telemetry() {
                 "ui_waiting": false,
                 "placeholder_texts": [],
                 "row_ys": [{"i": 3, "y": -125.0, "name": "Drops from Mushgog"}],
-                "visible_texts": ["Home > Black Lotus", "Silithus", "Cenarion Circle", "Home", "More"]},]),false)?.is_empty());
-        assert!(
-            check(
-                "complete",
-                json!([{"bar_shown":true,"bar_text":"100%","ui_waiting":false}]),
-                true
-            )?
-            .is_empty()
-        );
-        assert_eq!(
-            check(
-                "synthetic_ellipsis",
-                json!([{"bar_shown":false,"bar_text":"","ui_waiting":false,"placeholder_texts":[],"row_ys":[],"visible_texts":["Home","Things","…"]}]),
-                true
-            )?,
-            ["loading.no_settled_loading_leak"]
-        );
-        Ok(())
-    })
+                "visible_texts": ["Home > Black Lotus", "Silithus", "Cenarion Circle", "Home", "More"]},]),false).is_empty());
+    assert!(
+        check(
+            json!([{"bar_shown":true,"bar_text":"100%","ui_waiting":false}]),
+            true
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        check(
+            json!([{"bar_shown":false,"bar_text":"","ui_waiting":false,"placeholder_texts":[],"row_ys":[],"visible_texts":["Home","Things","…"]}]),
+            true
+        ),
+        ["loading.no_settled_loading_leak"]
+    );
 }
 #[test]
 fn filmstrip_suite_and_cli() {
-    client(|py| {
-        let f = py.import("ui_design.filmstrips")?;
-        assert!(f.getattr("SUITES")?.contains("compendium_loading")?);
-        let args = py
-            .import("ui_design.cli")?
-            .call_method0("build_parser")?
-            .call_method1(
-                "parse_args",
-                (vec![
-                    "filmstrip",
-                    "--suite",
-                    "compendium_loading",
-                    "--out",
-                    "out_dir",
-                    "--only",
-                    "01_cold_home",
-                    "--compare",
-                    "before.json",
-                ],),
-            )?;
-        assert!(
-            args.getattr("cmd")?.eq("filmstrip")? && args.getattr("compare")?.eq("before.json")?
-        );
+    let tmp = Temp::new("loading");
+    let before = tmp.0.join("before.json");
+    let rows=[("01_cold_home","loading.no_settled_loading_leak","stuck"),("03_cold_item_cache","loading.no_cross_frame_row_jump","jump")].map(|(name,rule,m)|json!({"name":name,"violations":[{"rule":rule,"screen":name,"severity":"error","message":m}]}));
+    fs::write(
+        &before,
+        json!({"suite":"compendium_loading","scenarios":rows}).to_string(),
+    )
+    .unwrap();
+    let args = [
+        "--suite",
+        "compendium_loading",
+        "--out",
+        tmp.0.to_str().unwrap(),
+        "--only",
+        "01_cold_home",
+        "--compare",
+        before.to_str().unwrap(),
+    ];
+    let report = storyboard::command(
+        "filmstrip",
+        args.into_iter().map(String::from).collect(),
+        Some(&root()),
+    )
+    .unwrap();
+    assert_eq!(report["suite"], "compendium_loading");
+    assert_eq!(report["scenarios"].as_array().unwrap().len(), 1);
+    assert_eq!(report["scenarios"][0]["name"], "01_cold_home");
+    assert_eq!(report["comparison"]["before_total"], 1);
+    assert_eq!(report["comparison"]["after_total"], 0);
+    let clean = rows.map(|row| json!({"name":row["name"],"violations":[]}));
+    for n in [2, 1] {
+        let d = loading::comparison(&before, &clean[..n]).unwrap();
+        assert_eq!(d["before_total"], n);
+        assert_eq!(d["before_full_total"], 2);
+        assert_eq!(d["after_total"], 0);
+        assert_eq!(d["improved"], true);
+        assert_eq!(d["all_clear"], n == 2);
         assert_eq!(
-            args.getattr("only")?.extract::<Vec<String>>()?,
-            ["01_cold_home"]
+            d["unrun_before_scenarios"],
+            json!(vec!["03_cold_item_cache"; 2 - n])
         );
-        let code = fs::read_to_string(root().join("tools/ui_design/audit_workflow.py"))?;
-        py.import("builtins")?.call_method1(
-            "compile",
-            (
-                code,
-                "audit_workflow.py",
-                "exec",
-                py.import("ast")?.getattr("PyCF_ALLOW_TOP_LEVEL_AWAIT")?,
-            ),
-        )?;
-        let tmp = py.import("tempfile")?.call_method0("TemporaryDirectory")?;
-        let dir: PathBuf = tmp.getattr("name")?.extract()?;
-        let before = dir.join("before.json");
-        let after = dir.join("after.json");
-        let mut rows=[("01_cold_home","loading.no_settled_loading_leak","stuck"),("03_cold_item_cache","loading.no_cross_frame_row_jump","jump")].map(|(name,rule,m)|json!({"name":name,"violations":[{"rule":rule,"screen":name,"severity":"error","message":m}]}));
-        let write = |p: &Path, rows: &[V]| {
-            fs::write(
-                p,
-                json!({"suite":"compendium_loading","scenarios":rows}).to_string(),
-            )
-        };
-        write(&before, &rows)?;
-        for row in &mut rows {
-            row["violations"] = json!([])
+    }
+}
+
+fn inspect_counter(s: &mut Session) -> V {
+    s.lua(include_str!("counter.lua"))
+}
+fn crawl(s: &mut Session) {
+    s.do_op(json!({"op":"mode","mode":"controller"}));
+    s.tick(0.05, 2).unwrap();
+    let mut stops = std::collections::BTreeSet::new();
+    let step = |s: &mut Session, button: &str, n| {
+        s.do_op(json!({"op":"pad","button":button,"action":"press"}));
+        s.tick(0.05, n).unwrap();
+        inspect_counter(s)
+    };
+    let mut current = inspect_counter(s);
+    for _ in 0..3 {
+        stops.insert(current["chosen"].as_str().unwrap().to_owned());
+        current = step(s, "DOWN", 1);
+    }
+    stops.insert(current["chosen"].as_str().unwrap().to_owned());
+    assert!(stops.len() >= 2);
+    for _ in 0..3 {
+        current = step(s, "UP", 1);
+    }
+    if current["door"] == true {
+        let inside = step(s, "CROSS", 3);
+        if inside["depth"].as_u64() > current["depth"].as_u64() {
+            let back = step(s, "CIRCLE", 3);
+            for k in ["depth", "chosen"] {
+                assert_eq!(back[k], current[k])
+            }
         }
-        for n in [2, 1] {
-            write(&after, &rows[..n])?;
-            let d = f.call_method1(
-                "compare_filmstrip_suites",
-                (path(py, &before)?, path(py, &after)?),
-            )?;
-            assert!(d.get_item("before_total")?.eq(n)? && d.get_item("before_full_total")?.eq(2)?);
-            assert!(d.get_item("after_total")?.eq(0)? && d.get_item("improved")?.is_truthy()?);
-            assert!(d.get_item("all_clear")?.eq(n == 2)?);
-            assert_eq!(
-                d.get_item("unrun_before_scenarios")?
-                    .extract::<Vec<String>>()?,
-                vec!["03_cold_item_cache"; 2 - n]
-            );
-        }
-        Ok(())
-    })
+    }
+    s.do_op(json!({"op":"mode","mode":"mouse"}));
+    s.tick(0.05, 2).unwrap();
+    let info = inspect_counter(s);
+    assert_eq!(info["legend"], false);
+    for fraction in [0.25, 0.4, 0.55, 0.7] {
+        let y = s.height as f64 - info["top"].as_f64().unwrap()
+            + fraction * info["height"].as_f64().unwrap();
+        s.do_op(json!({"op":"mouse","action":"move","x":info["x"],"y":y}));
+        s.tick(0.05, 1).unwrap();
+    }
+    s.do_op(json!({"op":"mode","mode":"controller"}));
+    s.clean();
 }
 #[test]
 fn live_invariants_and_review() {
-    client(|py| {
-        let screen = "counter:front";
-        let api = py.import("ui_design.invariants")?;
-        let sim = py
-            .import("wowsim.native")?
-            .call_method1("populated_session", ("medium",))?;
-        sim.call_method1("snapshot", ("populated",))?;
-        let restore = || sim.call_method1("restore", ("populated",));
-        let check = || api.call_method1("check_screen_invariants", (&sim, screen, "populated"));
-        let go = || -> PyResult<()> {
-            sim.call_method1("goto", (screen,))?;
-            sim.call_method1("tick", (0.05, 4))?;
-            Ok(())
+    session(&root(), &[], |s| {
+        s.do_op(json!({"op":"boot","fixtures":s.pack.fixtures()}));
+        s.do_op(json!({"op":"size","size":"medium"}));
+        s.frames(120);
+        s.do_op(json!({"op":"snapshot"}));
+        let go = |s: &mut Session| {
+            s.do_op(json!({"op":"goto","screen":"counter:front"}));
+            s.tick(0.05, 4).unwrap();
+            let r = s.render(1, Some(40.), None).unwrap().0;
+            assert!(
+                r["non_blank_coverage"].as_f64().unwrap() >= 0.05
+                    && r["pixel_std"].as_f64().unwrap() >= 3.
+            );
+            let audit = s.do_op(json!({"op":"audit"}));
+            assert_eq!(audit["overlap_count"], 0);
+            assert_eq!(audit["overflow_count"], 0);
+            let info = inspect_counter(s);
+            assert_eq!(info["dual"], false);
+            assert_eq!(info["side"], true);
+            s.clean();
         };
-        restore()?;
-        sim.call_method1(
-            "script",
-            ("FIRE('AUCTION_HOUSE_SHOW'); AddBagItem(2318,10)",),
-        )?;
-        sim.call_method1("tick", (0.05, 4))?;
-        go()?;
-        let report = check()?;
-        for v in report.get_item(0)?.try_iter()? {
-            assert!(!v?.getattr("severity")?.eq("error")?, "{report}")
-        }
-        assert!(
-            report
-                .get_item(1)?
-                .get_item("has_side_panel")?
-                .is_truthy()?
-        );
-        let crawl = api.call_method(
-            "crawl_screen_input",
-            (&sim, screen),
-            kw!(py, max_pad_steps = 3).as_ref(),
-        )?;
-        assert!(
-            crawl.getattr("passed")?.is_truthy()?
-                && crawl.getattr("pad_unique_stops")?.len()? >= 2
-                && crawl.getattr("mouse_legend_hidden")?.is_truthy()?,
-            "{crawl}"
-        );
-        sim.call_method1(
-            "script",
-            (r#"local tools = WC.Kept("RowOwners")
-for name, owner in pairs(tools or {}) do
-    if name == "Counter" and owner and owner.items then
-        owner.items[#owner.items + 1] = {
-            kind = "door",
-            key = "bad_dual",
-            ident = "bad_dual",
-            name = "Bad Dual Row",
-            go = { kind = "sell" },
-            press = { words = "Sell", hold = 0.8, fn = function() end },
-        }
-        break
-    end
-end"#,),
-        )?;
-        let dual = || -> PyResult<bool> {
-            Ok(rules(check()?.get_item(0)?)?
-                .iter()
-                .any(|s| s == "input.no_press_and_hold"))
-        };
-        assert!(dual()?);
-        restore()?;
-        go()?;
-        assert!(!dual()?);
-        let tmp = py.import("tempfile")?.call_method0("TemporaryDirectory")?;
-        let out = path(py, tmp.getattr("name")?.extract::<PathBuf>()?.join("run1"))?;
-        let packet = py.import("ui_design.packet")?;
-        restore()?;
-        let before = packet.call_method(
-            "build_design_packet",
-            (vec![screen], &out),
-            kw!(
-                py,
-                goal_text = "Verify packet + diff pipeline",
-                include_gold_siblings = false,
-                states = ("populated",),
-                sim = &sim
-            )
-            .as_ref(),
-        )?;
-        assert!(
-            before
-                .get_item("brief_path")?
-                .extract::<PathBuf>()?
-                .is_file()
-        );
-        assert!(
-            before
-                .get_item("before_manifest")?
-                .get_item("sheet_path")?
-                .extract::<PathBuf>()?
-                .is_file()
-        );
-        restore()?;
-        let review = packet.call_method(
-            "build_review_pack",
-            (before.get_item("before_dir")?, vec![screen], out),
-            kw!(
-                py,
-                design_id = "smoke-check",
-                states = ("populated",),
-                sim = &sim
-            )
-            .as_ref(),
-        )?;
-        assert!(
-            review.get_item("mechanical_passed")?.is_truthy()?,
-            "{review}"
-        );
-        for p in ["diff_sheet_path", "review_md"] {
-            assert!(review.get_item(p)?.extract::<PathBuf>()?.is_file());
-        }
-        sim.call_method0("close")?;
-        Ok(())
-    })
+        s.do_op(json!({"op":"restore"}));
+        s.lua("FIRE('AUCTION_HOUSE_SHOW'); AddBagItem(2318,10)");
+        s.tick(0.05, 4).unwrap();
+        go(s);
+        crawl(s);
+        s.lua(r#"local items=WC.Kept("RowOwners").Counter.items
+            items[#items+1]={kind="door",key="bad_dual",ident="bad_dual",name="Bad Dual Row",go={kind="sell"},press={words="Sell",hold=0.8,fn=function() end}}"#);
+        assert_eq!(inspect_counter(s)["dual"], true);
+        s.do_op(json!({"op":"restore"}));
+        go(s);
+    });
+    let tmp = Temp::new("review");
+    let dir = &tmp.0;
+    let before = dir.join("before");
+    let after = dir.join("after");
+    let brief_path = dir.join("brief.md");
+    fs::write(&brief_path, brief(&ledger(), &["counter:front"], None)).unwrap();
+    assert!(brief_path.is_file());
+    for path in [&before, &after] {
+        let report = storyboard::command(
+            "storyboard",
+            vec![
+                "--out".into(),
+                path.display().to_string(),
+                "--screens".into(),
+                "counter:front:populated".into(),
+            ],
+            Some(&root()),
+        )
+        .unwrap();
+        assert_eq!(report["ok"], true, "{report}");
+        assert!(Path::new(report["contact_sheet"].as_str().unwrap()).is_file());
+    }
+    let diff = storyboard::command(
+        "diff",
+        vec![
+            "--out".into(),
+            dir.display().to_string(),
+            "--before".into(),
+            before.display().to_string(),
+            "--after".into(),
+            after.display().to_string(),
+            "--include-identical".into(),
+        ],
+        None,
+    )
+    .unwrap();
+    assert_eq!(diff["ok"], true, "{diff}");
+    let sheet = diff["diff_sheet"].as_str().unwrap();
+    assert!(Path::new(sheet).is_file());
+    let review = dir.join("review.md");
+    fs::write(
+        &review,
+        format!(
+            "# smoke-check\n\n{} identical captures\n\n![Counter]({sheet})\n",
+            diff["identical"]
+        ),
+    )
+    .unwrap();
+    assert!(review.is_file());
 }
