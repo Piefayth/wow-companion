@@ -2590,6 +2590,82 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
 }
 
 #[cfg(test)]
+pub(crate) fn test_synthetic_census(id: u32, name: &str) -> Census {
+    let key = CacheKey {
+        schema: SCHEMA,
+        build: "1.2.3.456".into(),
+        cache: file_stamp_meta(None),
+        probes: Vec::new(),
+        dbd_item_sparse: file_stamp_meta(None),
+        dbd_item: file_stamp_meta(None),
+        build_info: file_stamp_meta(None),
+        casc_config: file_stamp_meta(None),
+        casc_indices: Vec::new(),
+        casc_ranges: Vec::new(),
+        sparse_csv: file_stamp_meta(None),
+        item_csv: file_stamp_meta(None),
+        effect_csv: file_stamp_meta(None),
+        x_effect_csv: file_stamp_meta(None),
+        spell_name_csv: file_stamp_meta(None),
+    };
+    let item = Item {
+        id,
+        state: "live".into(),
+        name: Some(name.into()),
+        quality: Some(1),
+        level: Some(1),
+        required_level: Some(0),
+        inventory: Some(0),
+        sell: Some(0),
+        buy: Some(0),
+        stack: Some(1),
+        bonding: Some(0),
+        skill: Some(0),
+        skill_rank: Some(0),
+        cls: Some(7),
+        sub: Some(0),
+        icon: Some(0),
+        why: "synthetic".into(),
+        name_from: Some("client".into()),
+        delay: None,
+        dmg_variance: None,
+        dmg_type: None,
+        item_set: None,
+        container_slots: None,
+        allowable_class: None,
+        min_faction: None,
+        min_reputation: None,
+        start_quest: None,
+        lock_id: None,
+        max_count: None,
+        limit_category: None,
+        description: None,
+        stat_allocs: None,
+        sockets: None,
+        flags: None,
+    };
+    Census::from_persisted(PersistedCensus {
+        key,
+        rows: BTreeMap::from([(id, item)]),
+        tables: None,
+        source: SourceInfo {
+            client: "1.2.3.456".into(),
+            cache_build: None,
+            cache_time: None,
+            cache_unread: None,
+            probe_done: None,
+            casc_version: None,
+            casc_unread: None,
+            casc_tables: 0,
+            item_set_hotfixes: 0,
+            item_set_spell_hotfixes: 0,
+        },
+        raw_effects: Vec::new(),
+        spell_names: HashMap::new(),
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -3783,8 +3859,12 @@ Display_lang
 
     #[test]
     fn ownership_table_allowlist_and_display_nits() {
-        for bad in ["ItemSparse", "itemsparse", "ITEM", "iTeMeFfEcT", "CreatureDisplayInfo"] {
+        for bad in ["ItemSparse", "itemsparse", "ITEMSPARSE", "Item", "item", "ITEM", "ItemSearchName",
+                    "ItemEffect", "itemeffect", "iTeMeFfEcT", "CreatureDisplayInfo"] {
             assert_eq!(canonical_non_item_table(bad).unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{bad}");
+        }
+        for locale in ["../1.2.3.456/ItemSparse", r"..\1.2.3.456\ItemSparse", "", "en", "enUS/.."] {
+            assert!(gamedata::validate_locale(Some(locale)).is_err());
         }
         assert_eq!(canonical_non_item_table("skillline").unwrap(), "SkillLine");
         assert_eq!(canonical_non_item_table("SpellName").unwrap(), "SpellName");
@@ -3915,7 +3995,7 @@ Display_lang
         assert!(census.get(287040).is_some(), "287040 present");
         assert!(census.get(287043).is_some(), "287043 present");
 
-        // Real Round 18 & Round 2 & Devilsaur regression checks (from test_items.py).
+        // Real Round 18 & Round 2 & Devilsaur regression checks.
         if census.tables.is_some() {
             let c18 = compare_ids(&census, &[252534], &[252536]);
             assert_eq!(c18.deltas.armor, Some(65));

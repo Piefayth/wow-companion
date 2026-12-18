@@ -951,6 +951,35 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn money_words() {
+        let lua = mlua::Lua::new();
+        lua.load("WC={}").exec().unwrap();
+        lua.load(include_str!("../addon/WowCompanion_Market/Coins.lua"))
+            .exec()
+            .unwrap();
+        let coins: mlua::Function = lua.load("return WC.Trade.Coins").eval().unwrap();
+        let pattern = regex::Regex::new(r"^(-?)(?:([0-9]+)g)?(?:([0-9]+)s)?(?:([0-9]+)c)?$").unwrap();
+        let copper = |words: &str| {
+            let parts = pattern
+                .captures(words.trim())
+                .filter(|m| m.iter().skip(2).any(|v| v.is_some()))?;
+            let n = |i| parts.get(i).map_or(0, |v| v.as_str().parse::<i64>().unwrap());
+            Some((if &parts[1] == "-" { -1 } else { 1 }) * (n(2) * 10000 + n(3) * 100 + n(4)))
+        };
+        for c in [
+            0., 1., 99., 100., 101., 310., 9999., 10000., 10001., 31046., 62046., 1000000., 123456789.,
+            -310., -1., 2.5, 99.5, -2.5, 0.4, 13759.5,
+        ] {
+            let words = super::money(c);
+            assert_eq!(coins.call::<String>(c).unwrap(), words);
+            assert_eq!(copper(&words), Some((c + 0.5).floor() as i64));
+        }
+        for bare in ["300", "3 10", "3g10", "", "g"] {
+            assert_eq!(copper(bare), None)
+        }
+    }
+
+    #[test]
     fn market_page_requires_one_complete_stream() {
         use base64::prelude::*;
         let page = "42\t1,100,2\n".repeat(10_000);

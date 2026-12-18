@@ -10,7 +10,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     ("common", "game_data guard inputs luagame requirements", ""),
     (
         "compendium",
-        "drop_geography eglink_pack harvest map_overlays pack_publish places_fusion places_pack spells_pack",
+        "drop_geography eglink_pack map_overlays pack_publish places_fusion places_pack spells_pack",
         "",
     ),
     (
@@ -20,29 +20,19 @@ const AREAS: &[(&str, &str, &str)] = &[
         stream_channel transcript_live wowsim_fidelity",
         "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross",
     ),
-    ("nav", "", "errands_route agent_panel"),
-    (
-        "market",
-        "auction_counter auction_house auction_plan auction_safety
-        bags_evaluate bags_full bags_swap counter_buy_mouse crafts errand_kinds errands_house errands_route
-        errands_row_input houselog item_asks item_card items mail_places mailbox
-        market_price market_scan money_words post purchase reads saves
-        selection_leaves tool_page_waits",
-        "agent_panel input_parity mouse_buttons page_chrome window_cross",
-    ),
+    ("nav", "", "agent_panel"),
+    ("market", "", ""),
     (
         "motion",
         "background bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
         mouse_buttons mouse_controls offline_ui page_chrome sc_collections simplecontroller tabs
         window_cross window_standalone",
-        "agent_panel combat_window transcript_live dynamic_tabs
-        auction_counter bags_full errands_route mail_places",
+        "agent_panel combat_window transcript_live dynamic_tabs",
     ),
     (
         "mcp",
         "",
-        "agent_panel link_receipts sandbox export jobs stream_channel items harvest crafts market_price
-        market_scan money_words saves errand_kinds errands_route",
+        "agent_panel link_receipts sandbox export jobs stream_channel",
     ),
 ];
 
@@ -51,8 +41,6 @@ const AREAS: &[(&str, &str, &str)] = &[
 pub const COMPANION_BINARY: &[&str] = &[
     "test_guard.py",
     "test_fullstack_sim.py",
-    "test_items.py",
-    "test_harvest.py",
     "test_map_overlays.py",
     "test_places_pack.py",
     "test_offline_ui.py",
@@ -91,11 +79,6 @@ pub fn prebuilt() -> [(&'static str, String); 3] {
 }
 
 const SEEDS: &[(&str, &[&str])] = &[
-    (
-        "test_market_price.py test_purchase.py test_reads.py",
-        &["300", "71346"],
-    ),
-    ("test_post.py", &["400", "71346"]),
     ("test_saveguard.py", &["71346"]),
 ];
 

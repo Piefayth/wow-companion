@@ -1,5 +1,5 @@
 use super::{
-    ADDONS, BINARY, CHECKLIST, CLI, DEV, GUIDES, LINT, NAV, NAVIGATION, Plan,
+    ADDONS, BINARY, CHECKLIST, CLI, DEV, GUIDES, LINT, MARKET, NAV, NAVIGATION, Plan,
     REPOSITORY, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
@@ -46,16 +46,15 @@ fn coverage_is_never_scheduled() -> Result<()> {
 fn addon_runtime_inputs() {
     use super::affected_cargo_suites;
     assert_eq!(affected_cargo_suites(&set("tools/channel_traces/seed-204.json")), [REPOSITORY, WORKSPACE, ADDONS]);
-    assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [REPOSITORY, ADDONS]);
-    for input in ["tools/data_coverage_allow.txt", "tools/luagame_ui.lua"] {
-        assert_eq!(affected_cargo_suites(&set(input)), [REPOSITORY, WORKSPACE, CHECKLIST]);
-    }
-    assert_eq!(affected_cargo_suites(&set("src/mcp/live/place.lua")), [REPOSITORY, WORKSPACE, SHIPPING, CHECKLIST]);
+    assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [REPOSITORY, ADDONS, MARKET]);
+    assert_eq!(affected_cargo_suites(&set("tools/data_coverage_allow.txt")), [REPOSITORY, WORKSPACE, CHECKLIST]);
+    assert_eq!(affected_cargo_suites(&set("tools/luagame_ui.lua")), [REPOSITORY, WORKSPACE, CHECKLIST, MARKET]);
+    assert_eq!(affected_cargo_suites(&set("src/mcp/live/place.lua")), [REPOSITORY, WORKSPACE, SHIPPING, CHECKLIST, MARKET]);
     for input in ["tools/compendium.py", "tools/data/eglink_pack.py"] {
         assert_eq!(affected_cargo_suites(&set(input)), [REPOSITORY, WORKSPACE]);
     }
     for input in ["src/items.rs", "src/items/gamedata.rs"] {
-        assert_eq!(affected_cargo_suites(&set(input)), [REPOSITORY, WORKSPACE, SHIPPING]);
+        assert_eq!(affected_cargo_suites(&set(input)), [REPOSITORY, WORKSPACE, SHIPPING, MARKET]);
     }
     for (path, suite) in [
         ("addon/WowCompanion_Nav/Arrow.lua", WOWSIM_CORE),
@@ -71,7 +70,7 @@ fn addon_runtime_inputs() {
     ] {
         assert!(affected_cargo_suites(&set(path)).contains(&suite), "{path}");
     }
-    for suite in [ADDONS, CHECKLIST, WOWSIM_CORE, REPOSITORY] {
+    for suite in [ADDONS, CHECKLIST, MARKET, WOWSIM_CORE, REPOSITORY] {
         assert!(super::cargo_suite_digest(suite).is_none());
     }
 }
@@ -79,24 +78,19 @@ fn addon_runtime_inputs() {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 82);
+    assert_eq!(files.len(), 53);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
         set("test_game_data.py test_guard.py test_inputs.py test_luagame.py test_requirements.py")
     );
     assert_eq!(registry["compendium"], set(
-        "test_drop_geography.py test_eglink_pack.py test_harvest.py test_map_overlays.py
+        "test_drop_geography.py test_eglink_pack.py test_map_overlays.py
          test_pack_publish.py test_places_fusion.py test_places_pack.py test_spells_pack.py"
     ));
-    assert_eq!(registry["nav"], set("test_errands_route.py test_agent_panel.py"));
-    assert!(
-        set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_scan.py")
-            .is_subset(&registry["market"])
-    );
-    assert!(registry["motion"].contains("test_bags_full.py"));
-    let mcp = "agent_panel link_receipts sandbox export jobs stream_channel items harvest crafts market_price
-        market_scan money_words saves errand_kinds errands_route";
+    assert_eq!(registry["nav"], set("test_agent_panel.py"));
+    assert!(registry["market"].is_empty());
+    let mcp = "agent_panel link_receipts sandbox export jobs stream_channel";
     assert_eq!(
         registry["mcp"],
         mcp.split_whitespace().map(|s| format!("test_{s}.py")).collect()
@@ -110,12 +104,12 @@ fn inventory_and_ownership() -> Result<()> {
     assert_eq!(full.checks, expected);
     for (area, count) in [
         ("common", 0),
-        ("compendium", 8),
+        ("compendium", 7),
         ("agent", 31),
-        ("nav", 2),
-        ("market", 33),
-        ("motion", 24),
-        ("mcp", 15),
+        ("nav", 1),
+        ("market", 0),
+        ("motion", 20),
+        ("mcp", 6),
     ] {
         let p = plan(&ids(area), &files, &[])?;
         assert_eq!(p.checks.len(), count + registry["common"].len() + 1, "{area}");
@@ -133,28 +127,28 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.cargo,
             match area {
-                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAV, ADDONS, GUIDES, CHECKLIST],
-                "compendium" | "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAVIGATION, ADDONS, CHECKLIST],
+                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAV, ADDONS, GUIDES, CHECKLIST, MARKET],
+                "compendium" | "motion" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, NAVIGATION, ADDONS, CHECKLIST, MARKET],
+                "market" | "mcp" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, ADDONS, CHECKLIST, MARKET],
                 "common" => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, ADDONS],
                 _ => vec![WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY, ADDONS, CHECKLIST],
             }
         );
     }
-    let p = plan(&ids("motion"), &files, &ids("test_harvest.py"))?;
-    assert!(p.checks.contains(&"test_harvest.py".into()));
+    let p = plan(&ids("motion"), &files, &ids("test_map_overlays.py"))?;
+    assert!(p.checks.contains(&"test_map_overlays.py".into()));
     assert_eq!(p.prepare, [WORK_CLOCK, DEV, BINARY]);
     assert_eq!(plan(&ids("test_offline_ui.py"), &files, &[])?.prepare, [WORK_CLOCK, BINARY]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &[])?;
         assert!(p.cargo.contains(&CHECKLIST));
+        assert!(p.cargo.contains(&MARKET));
         assert!(p.cargo.contains(if name == "bags" { &NAVIGATION } else { &NAV }));
         assert_eq!(p.cargo.contains(&GUIDES), name == "errands");
-        assert!(p.checks.contains(&"test_bags_full.py".into()));
-        assert!(p.checks.contains(&"test_errands_route.py".into()));
     }
-    let p = plan(&ids("test_market_price.py"), &files, &[])?;
-    assert_eq!(p.checks, ["test_market_price.py"]);
-    assert_eq!(suites::seeds(&p.checks[0]), ["300", "71346"]);
+    let p = plan(&ids("test_saveguard.py"), &files, &[])?;
+    assert_eq!(p.checks, ["test_saveguard.py"]);
+    assert_eq!(suites::seeds(&p.checks[0]), ["71346"]);
     assert_eq!(TIMEOUT, 900);
     assert!(passed(&Stats { exit_code: Some(0), processes: 1, peak_mb: 10.0, cpu_ms: 999_999.0, wall_ms: 999_999.0 }));
     assert!(!passed(&Stats { exit_code: Some(1), processes: 1, peak_mb: 10.0, cpu_ms: 1.0, wall_ms: 1.0 }));
@@ -171,7 +165,7 @@ fn invalid_selections() {
         "mot",
         "MOTION",
         "test_missing.py",
-        "test_market_price.py test_market_price.py",
+        "test_saveguard.py test_saveguard.py",
     ] {
         assert!(plan(&ids(areas), &files, &[]).is_err());
     }
@@ -186,7 +180,7 @@ fn invalid_selections() {
     ] {
         assert!(suites::registry(&list).is_err());
     }
-    for deps in ["nav.py", "test_market_price.py test_market_price.py"] {
+    for deps in ["nav.py", "test_saveguard.py test_saveguard.py"] {
         assert!(plan(&ids("motion"), &files, &ids(deps)).is_err());
     }
 }
@@ -216,7 +210,7 @@ fn commands_and_shared_preparation() -> Result<()> {
         (
             vec![BINARY, TRAVEL],
             vec!["test_fullstack_sim.py", "independent"],
-            vec![NAV, "test_fullstack_sim.py"],
+            vec![NAV, WOWSIM_CORE, "test_fullstack_sim.py"],
         ),
     ] {
         let p = Plan {
@@ -317,7 +311,7 @@ fn changed_paths_defaults_to_shared_merge_base_and_plans_from_impact() -> Result
     sim_test_impact.files.insert("crates/wowsim-core/tests/checklist/main.rs".into());
     let sim_test_plan = plan_from_impact(&sim_test_impact, &files(), &[])?;
     assert_eq!(sim_test_plan.cargo, vec![REPOSITORY, WOWSIM_CORE]);
-    assert_eq!(sim_test_plan.prepare, [DEV]);
+    assert_eq!(sim_test_plan.prepare, [DEV, BINARY]);
 
     // Editing crates/wc-nav/ selects NAV without SETUP or WOWSIM_CORE.
     let mut nav_impact = crate::impact::Impact::default();
