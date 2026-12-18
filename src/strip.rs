@@ -243,8 +243,16 @@ struct Request {
     what: Ask,
 }
 
+fn require_live() -> io::Result<()> {
+    if std::env::var_os("WC_MARKET_AS_OF").is_some() {
+        return Err(io::Error::other("strip: a replay is an earlier moment, not the game now"));
+    }
+    Ok(())
+}
+
 /// Submit a question to the companion's serial strip reader.
 pub(crate) fn ask(what: Ask, seconds: f64, owner: Option<(u64, u32)>) -> io::Result<String> {
+    require_live()?;
     if !crate::lifecycle::serves_here() {
         return Err(io::Error::other(if crate::game::running() { "Companion is not running" } else { "Game is not running" }));
     }
@@ -458,15 +466,11 @@ fn print(text: &str) -> io::Result<()> {
 /// `wow-companion strip --watch <seconds> <out file> <id> [--then <conversation>]`:
 /// wait for the keyed answer posted by a delayed Lua step.
 pub(crate) fn command(args: &[String]) -> io::Result<()> {
-    // a replay (WC_MARKET_AS_OF: the scans as of an earlier moment) is not the game now
-    if std::env::var_os("WC_MARKET_AS_OF").is_some() {
-        return Err(io::Error::other("strip: a replay is an earlier moment, not the game now"));
-    }
     match args {
-        [] => match read() {
-            Ok(payload) => print(&payload),
-            Err(why) => Err(io::Error::other(format!("strip: {why}"))),
-        },
+        [] => {
+            require_live()?;
+            print(&read().map_err(|why| io::Error::other(format!("strip: {why}")))?)
+        }
         [flag] if flag == "--chat" => print(&ask(Ask::Lua(CHAT_LUA.into()), CHAT_SECONDS, None)?),
         [flag, lua] if flag == "--send" => print(&send(lua.clone(), None)?),
         [flag, lua, seconds] if flag == "--send" => {
@@ -481,6 +485,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
             print(&look(items)?)
         }
         [flag, seconds, out, id, rest @ ..] if flag == "--watch" => {
+            require_live()?;
             let seconds: f64 = seconds.parse().map_err(|_| io::Error::other("--watch wants seconds, then the out file, then the read's id"))?;
             if id.is_empty() || id.starts_with("--") || id.contains(char::is_whitespace) {
                 return Err(io::Error::other("--watch wants the read's id after the out file: the key used by the Lua answer"));

@@ -516,7 +516,7 @@ pub(crate) mod execution {
     }
 
     /// The turn after a thinking time: its request with the brief the thinking left in
-    /// the conversation's journal (tools/journal.py's `brief`), so the turn starts from it.
+    /// the conversation's journal (src/journal.rs's `brief`), so the turn starts from it.
     /// Keep it in the prompt even when a long journal is truncated.
     fn with_brief(slot: &str, said: &str) -> String {
         let brief = fs::read_to_string(crate::data::journal(slot)).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());

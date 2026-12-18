@@ -22,7 +22,7 @@
 -- with those copies, as the same journal; the manifest (Journal.lua) stays whole and proves each copy.
 -- tools/harvest.py reads the journal, the save's chunks and those copies (rates with intervals, the measurements, the path, what
 -- vendors, trainers, hand-ins and givers showed; `check`, the lines no game could write, listed and
--- never dropped), and tools/plan.py and src/items.rs read it through that.
+-- never dropped), and src/harvest.rs reads the same chunks for profession planning.
 --
 -- Only a world creature's life line keeps its GUID. Players have random journal IDs.
 --

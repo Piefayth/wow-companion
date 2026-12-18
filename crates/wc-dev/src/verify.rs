@@ -46,7 +46,7 @@ pub struct Options {
 
 const TIMEOUT: u32 = contain::DEFAULT_TIMEOUT;
 const CACHE: &str = "target/verify";
-const TRAVEL: &str = "data/eglink_pack.py combined";
+const TRAVEL: &str = "data/eglink.py fetch";
 const BINARY: &str = "cargo build --locked --bin wow-companion";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
@@ -72,7 +72,6 @@ const PREPARE: &[(&str, &str)] = &[
     (PYTHON, WORK_CLOCK),
     (LINT, DEV),
     (NAV, TRAVEL),
-    (TRAVEL, BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
