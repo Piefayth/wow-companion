@@ -124,11 +124,11 @@ unsafe extern "C-unwind" fn record_nondet(l: *mut lua_State) -> c_int {
 // trees, so only substitute bytecode for identical files in the checkout coverage names.
 /// The checkout whose addon/ the coverage chunks were compiled from and whose tools/cover.lua
 /// collects (`WC_COVERAGE_SOURCE`, set by wc-dev coverage): never the one this exe was built in.
-fn coverage_source() -> Result<PathBuf> {
+pub(crate) fn coverage_source() -> Result<PathBuf> {
     env::var_os("WC_COVERAGE_SOURCE").map(PathBuf::from).ok_or_else(|| Error("missing coverage source".into()))
 }
 
-fn setup_coverage(sim: &mut Simulator) -> Result<()> {
+pub(crate) fn setup_coverage(sim: &mut Simulator) -> Result<()> {
     let Some(dir) = env::var_os("WC_COVERAGE") else {
         return Ok(());
     };

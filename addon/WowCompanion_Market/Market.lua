@@ -112,7 +112,7 @@ end
 
 -- An item's records, oldest first; with from, only those taken at or after it (the evidence reads the
 -- window alone: an item's whole history, a month of Blizzard's hourly reads, made into records was
--- one item's 16 ms in the Auction catalogue's slice, tools/load_all.py, 2026-12-05)
+-- one item's 16 ms in the Auction catalogue's slice, wowsim load-all, 2026-12-05)
 local function records(raw, from)
 	local out = {}
 	for taken, low, pairsText, eligible, stock, gap in (raw or ""):gmatch("([^,;]*),([^,;]*),([^,;]*),?([^,;]*),?([^,;]*),?([^,;]*)") do

@@ -1,6 +1,8 @@
+//! Headless addon sessions shared by the developer commands and integration tests.
+pub mod reload;
+use crate::{assets::Assets, lua_ffi::Result, text::Fonts, tree::Tree, vm::Simulator};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-use wowsim_core::{assets::Assets, lua_ffi::Result, text::Fonts, tree::Tree, vm::Simulator};
 
 pub fn addon() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addon"))
@@ -15,7 +17,7 @@ pub fn simulator() -> Result<Simulator> {
 }
 
 pub fn spec(root: &Path, name: &str) -> Result<Value> {
-    let toc = wowsim_core::boot::parse(&fs::read_to_string(
+    let toc = crate::boot::parse(&fs::read_to_string(
         root.join(name).join(format!("{name}.toc")),
     )?);
     Ok(
@@ -28,7 +30,7 @@ pub fn install(sim: &mut Simulator, specs: &Value) -> Result<()> {
     sim.exec_host(
         concat!(
             "Install = function(...)\n",
-            include_str!("../../src/addons.lua"),
+            include_str!("../addons.lua"),
             "\nend"
         ),
         "@addons.lua",

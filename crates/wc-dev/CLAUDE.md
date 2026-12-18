@@ -49,7 +49,7 @@ For Arrow HUD replay, set `WC_FIELDLAP_POSES` to an archived poses CSV and run
 **Addon coverage is on demand only.** Ordinary tests run without a coverage hook.
 Neither `wc-dev verify` (including `--changed`), CI, the release gate nor any test runs either report.
 Use `wc-dev coverage run` for the Python suites importing Lua or native WoWSim, including
-transitive imports, and the offline `load_all.py --repo --open` reload.
+transitive imports, and the offline `wowsim load-all --repo --open` reload.
 For a focused recording use e.g. `wc-dev coverage run tools/test_window_cross.py tools/test_mail_places.py`.
 Each run replaces the recording. Then use `wc-dev coverage report` to merge workers and write
 both views in the checkout's ignored `target/coverage/`. Failed tests contribute partial evidence
@@ -65,7 +65,7 @@ and give a nonzero exit. Logs and compiled chunks can contain private data. Keep
   and navigation. A hit means a dispatch attempt, even if refused. Unobserved states and
   direct calls bypassing dispatch give no evidence about the corresponding inputs.
 
-**A reload of every addon of ours, off the game** (`python -I tools/guard.py tools/load_all.py [--open]`): the
+**A reload of every addon of ours, off the game** (`wowsim load-all [--open]`): the
 installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
 save, handler and frame timed. The runaway guard uses the instruction equivalent of 3 s at
 the gate's fixed rate, including work inside coroutines. The heap limit is 2.5 GB.

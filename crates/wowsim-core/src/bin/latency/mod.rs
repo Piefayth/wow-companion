@@ -531,19 +531,7 @@ pub(super) fn run(args: impl Iterator<Item = String>) -> Result<()> {
             Some(p) => p.clone(),
             None => installation::addons()?.join("Harvest_Archive"),
         });
-        let info = Command::new(installation::companion()?)
-            .args(["items", "build"])
-            .output()?;
-        if !info.status.success() {
-            return Err(String::from_utf8_lossy(&info.stderr).into_owned().into());
-        }
-        build = Some(
-            String::from_utf8(info.stdout)?
-                .split_whitespace()
-                .next()
-                .ok_or("missing build")?
-                .to_owned(),
-        );
+        build = Some(installation::build()?);
         let paths = match &opt.saves_from {
             Some(dir) => installation::files(dir)?
                 .into_iter()

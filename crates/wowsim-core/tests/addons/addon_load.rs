@@ -1,17 +1,14 @@
-use super::fixtures::{addon, install, signatures, simulator, spec};
+use super::fixtures::{addon, install, simulator, spec};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
-    env,
-    ffi::c_int,
-    fs,
+    env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use wowsim_core::{
-    lua_ffi::{self as ffi, LUA_GLOBALSINDEX, Result, lua_State},
-    vm::Simulator,
+    lua_ffi::Result,
+    offline::reload::{catalogue, client_names, driver, run},
 };
 
 fn selected(chain: &[&str], settings: &str) -> Result<Value> {
@@ -95,37 +92,6 @@ fn published_values_and_walk_reload() -> Result<()> {
     sim.call_host_chunk_json(include_str!("load_all/again.lua"), "@again", &sources)
 }
 
-fn driver() -> Result<Simulator> {
-    let mut sim = simulator()?;
-    sim.exec_host(
-        concat!(
-            r#"
-        HUNG,FIRSTERR,GREW,WORK={},{},{},{}
-        CPU_MS,WORK_INSTRUCTIONS=debugprofilestop,debug.instructions
-        WATCHDOG,HEAPLIMIT=3000*131072,2500*1024
-        function FAULTS() return 0 end
-        local poll=(function()
-    "#,
-            include_str!("load_all/drive.lua"),
-            r#"
-        end)()
-        debug.sethook(poll,"",20000)
-        for _,key in ipairs({"create","wrap"}) do
-            local make=coroutine[key]
-            coroutine[key]=function(fn)
-                return make(function(...)
-                    debug.sethook(poll,"",20000)
-                    return fn(...)
-                end)
-            end
-        end
-    "#
-        ),
-        "@driver",
-    )?;
-    Ok(sim)
-}
-
 #[test]
 fn coroutine_watchdog() -> Result<()> {
     driver()?.exec(
@@ -145,196 +111,23 @@ fn coroutine_watchdog() -> Result<()> {
     )
 }
 
-unsafe extern "C-unwind" fn read(l: *mut lua_State) -> c_int {
-    unsafe {
-        ffi::callback(l, |l| {
-            let path = ffi::arg_string(l, 1)?;
-            match fs::read(&path) {
-                Ok(bytes) => {
-                    ffi::push_bytes(l, bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-                Err(e) => return Err(format!("{path}: {e}")),
-            }
-            Ok(1)
-        })
-    }
-}
-
-fn interface() -> Result<PathBuf> {
-    let root = addon().parent().unwrap();
-    let rel = "docs/wow-ui-source/Interface";
-    if root.join(rel).is_dir() {
-        return Ok(root.join(rel));
-    }
-    let dotgit = root.join(".git");
-    let git = if dotgit.is_file() {
-        root.join(
-            fs::read_to_string(dotgit)?
-                .trim()
-                .strip_prefix("gitdir: ")
-                .unwrap(),
-        )
+fn reload(
+    root: &Path,
+    window: Option<String>,
+    ui: impl FnOnce() -> Result<Value>,
+) -> Result<Value> {
+    let specs = if window.is_some() {
+        json!({"WowCompanion_Window":{"files":["Window.lua"],"meta":{},"requires":[],"optional":[]}})
     } else {
-        dotgit
+        catalogue(root)?
     };
-    let common = if git.join("commondir").is_file() {
-        git.join(fs::read_to_string(git.join("commondir"))?.trim())
-            .canonicalize()?
-    } else {
-        let objects = fs::read_to_string(git.join("objects/info/alternates"))?;
-        Path::new(objects.lines().next().unwrap())
-            .parent()
-            .unwrap()
-            .to_owned()
-    };
-    Ok(common.parent().unwrap().join(rel))
-}
-
-type Names = BTreeMap<String, &'static str>;
-type Methods = BTreeMap<String, bool>;
-
-fn collect_ui(entry: fs::DirEntry, globals: &mut Names, known: &mut Methods) -> Result<()> {
-    let path = entry.path();
-    if entry.file_type()?.is_dir() {
-        for entry in fs::read_dir(path)? {
-            collect_ui(entry?, globals, known)?;
-        }
-    } else if path.extension().is_some_and(|s| s == "lua") {
-        let bytes = fs::read(path)?;
-        for line in String::from_utf8_lossy(&bytes).lines() {
-            if let Some(rest) = line.trim_start().strip_prefix("function ") {
-                if let Some((name, _)) = rest.split_once('(') {
-                    if let Some((_, method)) = name.split_once(':') {
-                        known.insert(method.trim().into(), true);
-                    } else if line.starts_with("function ") && !name.contains('.') {
-                        globals.insert(name.trim().into(), "function");
-                    }
-                }
-            } else if let Some((name, rhs)) = line.split_once('=') {
-                let name = name.trim_end();
-                if !name.is_empty()
-                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    && ["{", "CreateFromMixins", "Mixin(", "CreateAndInitFromMixin"]
-                        .iter()
-                        .any(|p| rhs.trim_start().starts_with(p))
-                {
-                    globals.entry(name.into()).or_insert("table");
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn client_names() -> Result<Value> {
-    let dirs = std::sync::Mutex::new(fs::read_dir(interface()?.join("AddOns"))?);
-    let mut globals = Names::new();
-    let mut known = Methods::new();
-    std::thread::scope(|scope| -> Result<()> {
-        let mut readers = Vec::new();
-        for _ in 0..std::thread::available_parallelism()?.get() {
-            readers.push(scope.spawn(|| -> Result<_> {
-                let mut names = Names::new();
-                let mut methods = Methods::new();
-                loop {
-                    let Some(dir) = dirs.lock().unwrap().next() else {
-                        break;
-                    };
-                    collect_ui(dir?, &mut names, &mut methods)?;
-                }
-                Ok((names, methods))
-            }));
-        }
-        for reader in readers {
-            let (names, methods) = reader.join().unwrap()?;
-            for (name, kind) in names {
-                if kind == "function" {
-                    globals.insert(name, kind);
-                } else {
-                    globals.entry(name).or_insert(kind);
-                }
-            }
-            known.extend(methods);
-        }
-        Ok(())
-    })?;
-    Ok(json!([globals, known]))
-}
-
-fn reload(root: &Path, window: Option<String>, ui: impl FnOnce() -> Result<Value>) -> Result<Value> {
-    let mut sim = driver()?;
-    let mut specs = json!({});
-    if window.is_some() {
-        specs["WowCompanion_Window"] =
-            json!({"files":["Window.lua"],"meta":{},"requires":[],"optional":[]});
-    } else {
-        for dir in fs::read_dir(root)? {
-            let name = dir?.file_name().to_string_lossy().into_owned();
-            if root.join(&name).join(format!("{name}.toc")).is_file() {
-                specs[&name] = spec(root, &name)?;
-            }
-        }
-    }
-    install(&mut sim, &specs)?;
-    sim.call_host_chunk_json(
-        "local names=... Blizzard,KnownMethods=names[1],names[2]",
-        "@ui",
-        &ui()?,
-    )?;
-    unsafe {
-        let l = sim.raw_state();
-        ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"Read", read);
-        ffi::lua_pushcfunction(l, ffi::luaopen_os);
-        ffi::push_str(l, "os");
-        ffi::pcall(l, 1, 0)?;
-    }
-    sim.exec_host(include_str!("load_all/client.lua"), "@client")?;
-    sim.call_host_chunk_json(
-        concat!(
-            r#"
-        PLAYER,REALM="Kaelor","Nightslayer"
-        MAP,PX,PY,UIMAPS=1454,.793,.310,{}
-        CLIENT_VERSION,CLIENT_BUILD="1.60.1","0"
-        local api,known={},KnownMethods
-        for label in (...):gmatch("([^\n]+)") do
-            local name,member=label:match("^([%w_]+)[.:]?([%w_]*)%(")
-            if name then
-                known[member=="" and name or member]=true
-                if member=="" then api[name]=true
-                elseif label:find(".",1,true)==#name+1 then
-                    api[name]=api[name] or {}
-                    api[name][member]=true
-                end
-            end
-        end
-        (function(...)
-    "#,
-            include_str!("load_all/stand_in.lua"),
-            r#"
-        end)(api,known,Blizzard)
-        Enum.CompressionMethod={Deflate=0,Zlib=1,Gzip=2}
-        Tick=(function()
-    "#,
-            include_str!("load_all/tick.lua"),
-            "\nend)()"
-        ),
-        "@stand_in",
-        &json!(signatures()),
-    )?;
-    sim.exec_named(
-        concat!(
-            "function Fixture()\n",
-            include_str!("../../src/fixtures.lua"),
-            "\nend"
-        ),
-        "@fixtures/Harvest.lua",
-    )?;
-    sim.eval_json(
-        include_str!("load_all/reload.lua"),
-        "@reload",
-        &json!([root, if window.is_some() { 2 } else { 3600 }, window]),
+    run(
+        specs,
+        &json!({"root":root,"frames":if window.is_some(){2}else{3600},"window":window,"open":"home",
+        "player":"Kaelor","realm":"Nightslayer","version":"1.60.1","build":"0"}),
+        ui,
     )
+    .map(|(_, metrics)| metrics)
 }
 
 #[test]

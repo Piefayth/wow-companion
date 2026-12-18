@@ -3,6 +3,7 @@ mod archive;
 mod workbench;
 mod installation;
 mod latency;
+mod reload;
 mod image;
 mod storyboard;
 #[cfg(test)]
@@ -402,6 +403,9 @@ fn main() -> Result<()> {
             std::process::exit(1);
         }
         return Ok(());
+    }
+    if command == "load-all" {
+        return reload::run(args);
     }
     if command == "input-latency" {
         return latency::run(args);
