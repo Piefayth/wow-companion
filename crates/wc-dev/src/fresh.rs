@@ -42,7 +42,7 @@ fn newer_input(info: &str, built: SystemTime) -> Option<String> {
 }
 
 /// Orchestration changes leave the rules for repository checks unchanged.
-fn is_orch_input(path: &str) -> bool {
+pub(crate) fn is_orch_input(path: &str) -> bool {
     let norm = path.replace('\\', "/");
     norm.ends_with("/src/orch.rs") || norm.contains("/src/orch/")
 }

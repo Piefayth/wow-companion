@@ -168,6 +168,13 @@ fn land_batch(
                 let _ = pool::git_ok(&merge_dir, &["merge", "--abort"]);
                 if batch.len() == 1 {
                     let merge_s = t_merge.elapsed().as_secs();
+                    let _ = store.append_step(
+                        &t.id,
+                        "phase_end",
+                        "merge",
+                        Some(merge_s),
+                        format!("Merge conflicted ({merge_s}s)"),
+                    );
                     let escalated = handle_culprit(
                         store,
                         &t.id,
@@ -259,9 +266,20 @@ fn land_batch(
         );
         Ok(())
     } else {
+        let prep_s = t_merge.elapsed().as_secs();
+        for t in batch {
+            let _ = store.append_step(
+                &t.id,
+                "phase_end",
+                "merge",
+                Some(prep_s),
+                format!("Merge prep finished ({prep_s}s)"),
+            );
+        }
         // Shares worker.rs's priority-aware verify permits so P1 batches never jump ahead of P0s.
         let batch_rank = batch.iter().map(Task::priority_rank).min().unwrap_or(2);
         let mut last_wait = String::new();
+        let mut wait_started: Option<Instant> = None;
         let _verify_permit = loop {
             let msg = match store.verify_slot_budget(batch_rank) {
                 Ok(Ok((limit, max_verify))) => {
@@ -283,19 +301,58 @@ fn land_batch(
                 }
             };
             if msg != last_wait {
+                let first_wait = wait_started.is_none();
+                if first_wait {
+                    wait_started = Some(Instant::now());
+                }
                 set_merge_progress(store, batch, "waiting", None, None, &msg);
                 for t in batch {
-                    let _ = store.append_feed(&t.id, "wait", &msg);
+                    if first_wait {
+                        let _ = store.append_step(&t.id, "wait", "merge_verify_wait", None, &msg);
+                    } else {
+                        let _ = store.append_feed(&t.id, "wait", &msg);
+                    }
                 }
                 last_wait = msg;
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
         };
+        if let Some(tw) = wait_started {
+            let wait_s = tw.elapsed().as_secs();
+            for t in batch {
+                let _ = store.append_step(
+                    &t.id,
+                    "phase_end",
+                    "merge_verify_wait",
+                    Some(wait_s),
+                    format!("Merge verify slot acquired ({wait_s}s)"),
+                );
+            }
+        }
+        let t_verify = Instant::now();
         set_merge_progress(store, batch, "verify", Some(0), None, &format!("Running wc-dev {verify_label}"));
         for t in batch {
-            let _ = store.append_feed(&t.id, "merge_step", format!("Merge-queue running `wc-dev {verify_label}`..."));
+            let _ = store.append_step(
+                &t.id,
+                "merge_step",
+                "merge_verify",
+                None,
+                format!("Merge-queue running `wc-dev {verify_label}`..."),
+            );
         }
-        run_merge_verify(store, batch, &verify_exe, &verify_args, &merge_dir)?
+        let res = run_merge_verify(store, batch, &verify_exe, &verify_args, &merge_dir)?;
+        let verify_s = t_verify.elapsed().as_secs();
+        let outcome = if res.is_ok() { "passed" } else { "failed" };
+        for t in batch {
+            let _ = store.append_step(
+                &t.id,
+                "phase_end",
+                "merge_verify",
+                Some(verify_s),
+                format!("Merge verify {outcome} ({verify_s}s)"),
+            );
+        }
+        res
     };
 
     if verify_result.is_ok() {
@@ -306,6 +363,14 @@ fn land_batch(
         for t in batch {
             let _ = store.append_feed(&t.id, "merge_step", format!("Fast-forwarding {base_branch} to {short}"));
         }
+
+        // Hold .rebuild.lock across fast-forward + checkout wc-dev rebuild so no worker calls
+        // wc-dev lint/verify while main's sources are temporarily newer than wc-dev.exe.
+        let _rebuild_guard = if wc_dev_changed {
+            Some(store.acquire_rebuild_lock()?)
+        } else {
+            None
+        };
 
         // Fast-forward main checkout's base_branch to the verified merge commit.
         // If base_branch moved strictly on `crates/wc-dev/src/orch/` files (excluded from verify
@@ -331,6 +396,7 @@ fn land_batch(
             set_merge_progress(store, batch, "rebuild", None, None, "Rebuilding checkout wc-dev.exe");
             rebuild_wc_dev(repo_root)?;
         }
+        drop(_rebuild_guard);
         if push {
             set_merge_progress(store, batch, "push", None, None, &format!("Pushing {base_branch} ({short})"));
             for t in batch {
@@ -350,13 +416,15 @@ fn land_batch(
                 task.merge_feedback = None;
             })?;
             let _ = metrics::record_merge_outcome(&store.root, &t.id, "merged", merge_s);
-            let _ = store.append_step(
-                &t.id,
-                "phase_end",
-                "merge",
-                Some(merge_s),
-                format!("Merge finished ({merge_s}s)"),
-            );
+            if skip_dup_verify {
+                let _ = store.append_step(
+                    &t.id,
+                    "phase_end",
+                    "merge",
+                    Some(merge_s),
+                    format!("Merge finished ({merge_s}s)"),
+                );
+            }
             let _ = store.append_step(
                 &t.id,
                 "done",
