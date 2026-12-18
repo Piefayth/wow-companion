@@ -349,8 +349,7 @@ fn handle_client(mut stream: TcpStream, ctx: &ServerCtx) -> Result<()> {
                 return write_response(&mut stream, "404 Not Found", "application/json", br#"{"error":"not found"}"#);
             };
             let spec = std::fs::read_to_string(store.spec_path(&id)).ok();
-            let feed = store.read_feed(&id, 200);
-            let cycles = store.read_cycles(&id, true);
+            let (cycles, feed) = store.read_activity(&id, 200, true);
             let decisions = store.matching_decisions(&task).unwrap_or_default();
             let card_metrics = metrics::latest_for_task(&store.root, &id);
             let payload = serde_json::json!({
