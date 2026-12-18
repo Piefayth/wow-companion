@@ -313,6 +313,21 @@ fn copy_dir(files: &Files, name: &str, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// What the release ships, by the one rule package.ps1 copies by (packaging/shipped.ps1):
+/// each file's path in the release.
+#[cfg(all(test, windows))]
+pub(crate) fn shipped_files(root: &Path) -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    let script = format!(
+        "$ErrorActionPreference='Stop'; . '{}'; Get-ShippedFiles '{}' | ForEach-Object {{ $_.To }}",
+        root.join("packaging").join("shipped.ps1").display(),
+        root.display()
+    );
+    let out = std::process::Command::new("powershell").creation_flags(0x0800_0000).args(["-NoProfile", "-Command", &script]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -529,25 +544,12 @@ mod tests {
         assert_eq!(shipped, companion_addons(&root.join("addon"), true).unwrap());
     }
 
-    /// docs/shipping.md is what packaging/index.ps1 writes from the shipping rule now.
+    /// The release credits the native runtimes it bundles.
     #[cfg(windows)]
     #[test]
-    fn the_shipping_index_is_current() {
+    fn the_release_ships_its_native_notices() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let fresh = std::env::temp_dir().join(format!("wc-shipping-{}.md", std::process::id()));
-        use std::os::windows::process::CommandExt;
-        let out = std::process::Command::new("powershell")
-            .creation_flags(0x0800_0000)
-            .args(["-NoProfile", "-File"])
-            .arg(root.join("packaging").join("index.ps1"))
-            .arg("-Out")
-            .arg(&fresh)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let read = |path: &Path| fs::read_to_string(path).unwrap().replace("\r\n", "\n");
-        let (want, have) = (read(&fresh), read(&root.join("docs").join("shipping.md")));
-        fs::remove_file(&fresh).unwrap();
+        let shipped = shipped_files(root);
         for (name, credit) in [
             ("lua-5.1.5", "Copyright (C) 1994-2012 Lua.org, PUC-Rio"),
             ("sherpa-onnx-2.0.1", "Apache License"),
@@ -555,13 +557,9 @@ mod tests {
             ("whisper.cpp-whisper-rs-sys-0.15.0", "The ggml authors"),
         ] {
             let path = format!("THIRD-PARTY-LICENSES/{name}.txt");
-            assert!(want.lines().any(|line| line == format!("- {path}")));
-            assert!(read(&root.join(path)).contains(credit));
+            assert!(shipped.contains(&path), "{path} does not ship");
+            assert!(fs::read_to_string(root.join(&path)).unwrap().contains(credit));
         }
-        assert!(
-            want == have,
-            "docs/shipping.md is out of date: run powershell -NoProfile -File packaging/index.ps1"
-        );
     }
 
     /// Ship the Python tools named by the agents, companion and setup.
@@ -569,15 +567,7 @@ mod tests {
     #[test]
     fn the_release_ships_every_tool_the_agents_run() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let script = format!(
-            ". '{}'; Get-ShippedFiles '{}' | ForEach-Object {{ $_.To }}",
-            root.join("packaging").join("shipped.ps1").display(),
-            root.display()
-        );
-        use std::os::windows::process::CommandExt;
-        let out = std::process::Command::new("powershell").creation_flags(0x0800_0000).args(["-NoProfile", "-Command", &script]).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let shipped: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(|line| line.trim().to_string()).collect();
+        let shipped = shipped_files(root);
         let tools = root.join("tools");
         let is_tool = |name: &str| !name.is_empty() && !name.starts_with('/') && tools.join(format!("{name}.py")).is_file();
         let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
@@ -601,20 +591,23 @@ mod tests {
                 }
             }
         }
-        // Only the player applications and their libraries require packaged tools.
-        // Require a classification for each new crate so its imports cannot go unchecked.
-        let mut rs_dirs = vec![root.join("src")];
-        for entry in fs::read_dir(root.join("crates")).unwrap() {
-            let path = entry.unwrap().path();
-            if !path.join("Cargo.toml").is_file() {
+        // Only the player applications (package.ps1's -Exe and -Setup) and every crate they
+        // depend on by path require packaged tools: their manifests say which those are.
+        let mut manifests = vec![root.to_path_buf(), root.join("crates").join("setup")];
+        let mut player: Vec<PathBuf> = Vec::new();
+        while let Some(dir) = manifests.pop() {
+            let dir = dir.canonicalize().unwrap();
+            if player.contains(&dir) {
                 continue;
             }
-            match path.file_name().unwrap().to_str().unwrap() {
-                "setup" | "settings" | "voice" | "pad" | "agent-catalog" => rs_dirs.push(path.join("src")),
-                "wc-dev" | "wc-nav" | "wc-orch" | "wc-tickets" | "wowsim-core" => (),
-                name => panic!("classify crate {name} as player or developer tooling"),
+            let manifest: toml::Table = fs::read_to_string(dir.join("Cargo.toml")).unwrap().parse().unwrap();
+            let targets = manifest.get("target").and_then(|t| t.as_table()).into_iter().flat_map(|t| t.values());
+            for deps in std::iter::once(&toml::Value::Table(manifest.clone())).chain(targets).filter_map(|t| t.get("dependencies")).filter_map(|d| d.as_table()) {
+                manifests.extend(deps.values().filter_map(|d| d.get("path")).filter_map(|p| p.as_str()).map(|p| dir.join(p)));
             }
+            player.push(dir);
         }
+        let mut rs_dirs: Vec<PathBuf> = player.iter().map(|dir| dir.join("src")).collect();
         while let Some(dir) = rs_dirs.pop() {
             for entry in fs::read_dir(&dir).unwrap().flatten() {
                 let path = entry.path();

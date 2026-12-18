@@ -775,7 +775,6 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
                 ".mcp.json",
                 ".codex/config.toml",
                 ".agents/plugins/wc/mcp_config.json",
-                "docs/shipping.md",
                 "crates/wowsim-core/tests/agent/sandbox.lua",
                 "crates/wowsim-core/src/bin/storyboard/draft.json",
             ] {

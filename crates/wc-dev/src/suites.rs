@@ -276,63 +276,53 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
         return Vec::new();
     }
     let any = |pred: fn(&str) -> bool| changed.iter().any(|p| pred(p.as_str()));
+    // A change inside a crate that a package compiles (its manifests' path dependencies).
+    let within = |crates: &[String]| changed.iter().any(|p| crates.iter().any(|c| p.starts_with(c.as_str())));
+    let (companion, setup, dev) = (
+        crate::rust::compiled_by("Cargo.toml"),
+        crate::rust::compiled_by("crates/setup/Cargo.toml"),
+        crate::rust::compiled_by("crates/wc-dev/Cargo.toml"),
+    );
     // Any tracked file can contain a repository reference or be a plant target.
     let mut cargo = vec![REPOSITORY];
-    let full_workspace = any(|p| {
-        p.starts_with("src/")
-            || p.starts_with("tests/")
-            || p.starts_with("crates/pad/")
-            || p.starts_with("crates/voice/")
-            || p.starts_with("crates/settings/")
-            || p.starts_with("crates/agent-catalog/")
-            || p.starts_with("packaging/")
-            || p.starts_with("tools/")
-            || matches!(
-                p,
-                SHARED_RANDOM
-                    | "crates/wowsim-core/tests/agent/sandbox.lua"
-                    | "crates/wowsim-core/src/bin/storyboard/draft.json"
-                    | "Cargo.toml"
-                    | "Cargo.lock"
-                    | "docs/shipping.md"
-                    | ".mcp.json"
-                    | ".codex/config.toml"
-                    | ".agents/plugins/wc/mcp_config.json"
-            )
-    });
+    let full_workspace = within(&companion)
+        || any(|p| {
+            p.starts_with("src/")
+                || p.starts_with("tests/")
+                || p.starts_with("packaging/")
+                || p.starts_with("tools/")
+                || matches!(
+                    p,
+                    SHARED_RANDOM
+                        | "crates/wowsim-core/tests/agent/sandbox.lua"
+                        | "crates/wowsim-core/src/bin/storyboard/draft.json"
+                        | "Cargo.toml"
+                        | "Cargo.lock"
+                        | ".mcp.json"
+                        | ".codex/config.toml"
+                        | ".agents/plugins/wc/mcp_config.json"
+                )
+        });
     if full_workspace {
         push_unique(&mut cargo, WORKSPACE);
     } else if any(|p| p.starts_with("addon/")) {
         addon_workspace_suites(changed, &mut cargo);
     }
     let shipped_tool = shipped_tools().any(|path| changed.contains(path));
-    if shipped_tool
-        || any(|p| {
-            p.starts_with("crates/wc-dev/")
-                || p.starts_with("crates/wc-tickets/")
-                || p.starts_with("crates/settings/")
-                || p == "packaging/shipped.ps1"
-        })
-    {
+    if shipped_tool || within(&dev) || any(|p| p == "packaging/shipped.ps1") {
         push_unique(&mut cargo, TESTS);
     }
-    if any(|p| {
-        p.starts_with("packaging/")
-            || p.starts_with("addon/")
-            || p.starts_with("src/")
-            || p.starts_with("crates/settings/")
-            || p.starts_with("crates/pad/")
-            || p.starts_with("crates/voice/")
-            || p.starts_with("crates/agent-catalog/")
-            || p == "crates/wc-dev/tests/shipping.rs"
-    }) {
+    if within(&companion)
+        || any(|p| {
+            p.starts_with("packaging/")
+                || p.starts_with("addon/")
+                || p.starts_with("src/")
+                || p == "crates/wc-dev/tests/shipping.rs"
+        })
+    {
         push_unique(&mut cargo, SHIPPING);
     }
-    if any(|p| {
-        p.starts_with("crates/wc-dev/")
-            || p.starts_with("crates/wc-tickets/")
-            || p.starts_with("crates/settings/")
-    }) {
+    if within(&dev) {
         push_unique(&mut cargo, CLI);
     }
     // The orchestrator and the dev tools both run on the tickets.
@@ -362,11 +352,7 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     }) {
         push_unique(&mut cargo, NAVIGATION);
     }
-    if any(|p| {
-        p.starts_with("crates/setup/")
-            || p.starts_with("crates/pad/")
-            || p.starts_with("crates/settings/")
-    }) {
+    if within(&setup) {
         push_unique(&mut cargo, SETUP);
     }
     if any(|p| p.starts_with("crates/wowsim-core/") || p.starts_with("addon/")) {

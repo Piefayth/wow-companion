@@ -36,7 +36,7 @@ fn definition(&(name, tool): &(&str, DevTool)) -> Value {
     let text = || json!({"type":"string","minLength":1});
     let (description, schema, title, read_only, destructive, idempotent, open_world) = match tool {
         DevTool::Impact => (
-            "Map changed repo files across addon dependencies, WC.Provide/Use capabilities, Rust modules, shipping index, and minimal test suites. Defaults to uncommitted git changes when files is omitted.",
+            "Map changed repo files across addon dependencies, WC.Provide/Use capabilities, Rust modules, and minimal test suites. Defaults to uncommitted git changes when files is omitted.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "files":{"type":"array","minItems":1,"items":text()},
                 "git":{"type":"boolean"},

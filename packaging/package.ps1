@@ -55,13 +55,14 @@ try {
         }
     }
 
-    # what the repository gives (shipped.ps1, which docs/shipping.md lists)
+    # what the repository gives (shipped.ps1), and its list (index.ps1)
     . (Join-Path $PSScriptRoot "shipped.ps1")
     foreach ($item in Get-ShippedFiles $root) {
         $to = Join-Path $stage $item.To
         New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
         Copy-Item (Join-Path $root $item.From) $to
     }
+    & (Join-Path $PSScriptRoot "index.ps1") -Out (Join-Path $stage "SHIPPING.md")
     foreach ($dir in "player", "models") {
         New-Item -ItemType Directory -Force (Join-Path $stage $dir) | Out-Null
     }
