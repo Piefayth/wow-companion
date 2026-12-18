@@ -26,11 +26,11 @@ def decode(text):
 
 
 def main():
-    size, count = (int(part) for part in send("WowCompanion_Strip.Send(table.concat({ WowCompanion_ApiNames.Dump() }, ' '))").split())
+    size, count = (int(part) for part in send("WCAnswer(true, table.concat({ WowCompanion_ApiNames.Dump() }, ' '))").split())
     pages = []
     for i in range(1, (size + PAGE - 1) // PAGE + 1):
         # a mark either side of the page, so none of its bytes is taken for the reply's own words or line end
-        page = send(f"WowCompanion_Strip.Send('<' .. WowCompanion_ApiNames.Page({i}, {PAGE}) .. '>')")
+        page = send(f"WCAnswer(true, '<' .. WowCompanion_ApiNames.Page({i}, {PAGE}) .. '>')")
         if not (page.startswith("<") and page.endswith(">")):
             sys.exit(f"page {i} came back cut: {page[:40]!r} ... {page[-40:]!r}")
         pages.append(page[1:-1])

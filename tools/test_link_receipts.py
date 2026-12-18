@@ -161,13 +161,17 @@ WC.Jobs.CancelPress(true)
 clock = clock + 1
 WC.Jobs.CancelPress(false)
 assert(FROZEN.frz==60, "the cancel froze the panel")
-local cancel=assert(DRAWN[1]:match("^WCCMD (%d+) 1 cancel frz 60$"))
+local msg=WC.Wire.Value(DRAWN[1])
+assert(msg.attempt==1 and msg.kind=="cancel" and msg.slot=="frz" and msg.job==60)
+local cancel=assert(msg.key)
 dispatch({kind="receipt",key=cancel},"Mail.write","receipt")
 model:Mail({{kind="job",job=60,state="cancelled",slot="frz"},
             {kind="job",job=61,state="queued",slot="frz"}})
 DRAWN={}
 model:SendNow(61)
-local key=assert(DRAWN[1]:match("^WCCMD (%d+) 1 now frz 61$"))
+local msg=WC.Wire.Value(DRAWN[1])
+assert(msg.attempt==1 and msg.kind=="now" and msg.slot=="frz" and msg.job==61)
+local key=assert(msg.key)
 dispatch({kind="receipt",key=key},"Mail.write","receipt")
 clock=clock+5
 model:Tick()
@@ -185,7 +189,7 @@ local function audit() end
 local function report(_, reason) error(reason) end
 WC.Perf = {Call=function(_,fn,...) return pcall(fn,...) end}
 WC.Link.Handle = function(kind,fn) handlers[kind]=fn end
-WC.Link.StripSend = function(text) result=text end
+local strip = {Post=function(msg) result=msg end}
 WC.Problem = error
 """ + link[link.index("local questions = {}"):link.index("-- The inbox, read through")] + r"""
 questions.lua = WC.Link.lua
@@ -212,12 +216,12 @@ assert(COUNT==3)
 edit(6,"Example",10,true)
 edit(7,"Example",9)
 assert(COUNT==3)
-local read = {kind="ask",key="17",lua='LATER=function() WowCompanion_Strip.Send("done") end'}
+local read = {kind="ask",key="17",lua='LATER=function() WCAnswer(true, "done") end'}
 assert(receive(read,"Mail.write","read"))
-assert(receive({kind="ask",key="18",lua='WowCompanion_Strip.Send("now")'},"Mail.write","read"))
-assert(result=="WCREQ 18\nnow")
+assert(receive({kind="ask",key="18",lua='WCAnswer(true, "now")'},"Mail.write","read"))
+assert(result.kind=="answer" and result.key=="18" and result.ok and result.text=="now")
 LATER()
-assert(result=="WCREQ 17\ndone")
+assert(result.kind=="answer" and result.key=="17" and result.ok and result.text=="done")
 """)
 
 lua = luagame.runtime()
@@ -237,9 +241,8 @@ function GetPhysicalScreenSize() return 1024,768 end
 C_Timer = { NewTimer=function(_,fn) timeout=fn return {Cancel=noop} end,
             After=function(_,fn) confirm=fn end }
 actual = {feedback="beep"}
-WC = {Link={Handle=function(k,h) handlers[k]=h end, Unheard=noop, Settings=function() return actual end,
-    Loads=function() return WowCompanionLinkDB and WowCompanionLinkDB.loads or 0 end,
-    SetStrip=noop},
+WC = {Link={SetStrip=function(api) strip=api end, Handle=function(k,h) handlers[k]=h end, Unheard=noop, Settings=function() return actual end,
+    Loads=function() return WowCompanionLinkDB and WowCompanionLinkDB.loads or 0 end},
     Perf={Call=function(_,fn,...) return pcall(fn,...) end}, Kept=function() return {} end,
     Module=function() return {On=function(_,k,f)
         local prev=events[k]
@@ -256,7 +259,6 @@ for name in ("Catalog", "Wire", "Strip", "Conversations", "CompanionSettings"):
 lua.execute(link[link.index("function handlers.notice"):link.index("-- dev_load >>>")])
 chat = (addon / "WowCompanion_Agent/ChatTab.lua").read_text(encoding="utf-8")
 lua.execute(chat[chat.index("local function editor(slot)"):chat.index("local function writingSurface")] + """
-local strip = WC.Strip
 local function safely(_,fn,...) fn(...) end
 local function report(_,err) error(err) end
 """ + link[link.index("local held, releases"):link.index("local streaming, mismatch")] + """
@@ -269,8 +271,8 @@ local function receipt(key, refused, field, answer)
     handlers.receipt(msg)
 end
 assert(not WC.Wire.Check({kind="receipt"},"Mail.write"))
-local command, key = WC.Strip.Command
-function WC.Strip.Command(...) key=command(...) return key end
+local command, key = WC.Strip.Post
+function WC.Strip.Post(...) key=command(...) return key end
 local b=editor("l1")
 b:SetText("question")
 b:OnEnterPressed()
@@ -303,10 +305,10 @@ b:OnEnterPressed()
 b:SetText("replacement")
 project(key,33,"l1")
 assert(b:GetText()=="replacement")
-local compact=command("compact main")
+local compact=command({kind="compact",slot=""})
 receipt(compact,"failed")
 local confirmed = 0
-assert(command("compact main",function(ok,entry)
+assert(command({kind="compact",slot=""},function(ok,entry)
     assert(ok and entry.job==34 and entry.slot=="")
     confirmed=confirmed+1
 end)==compact)
@@ -315,8 +317,8 @@ receipt(compact)
 project(compact,34,"")
 assert(confirmed==1)
 local received=0
-WC.Strip.Send("WCREQ 17\\ndone")
-local fresh=command("fresh main",function(ok) assert(ok) received=received+1 end)
+WC.Strip.Post({kind="answer",key="17",text="done",ok=true})
+local fresh=command({kind="fresh",slot=""},function(ok) assert(ok) received=received+1 end)
 handlers.notice({text="still working"})
 receipt(first)
 receipt(fresh)

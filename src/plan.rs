@@ -64,7 +64,7 @@ local ci = C_CurrencyInfo.GetCurrencyInfo(3402)
 o[#o+1] = 'favor ' .. assert(ci and ci.quantity, 'Favor unavailable')
 o[#o+1] = 'gold ' .. GetMoney()
 o[#o+1] = 'complete'
-WowCompanion_Strip.Send(table.concat(o, '\n'))
+WCAnswer(true, table.concat(o, '\n'))
 "#;
 
 type Counts = Map<String, i64>;
@@ -392,12 +392,11 @@ local ok, why = pcall(function()
 end)
 if not ok then
   for i = #ids, 1, -1 do E.Remove(ids[i]) end
-  WowCompanion_Strip.Send(tostring(why))
-  return
+  return WCAnswer(false, tostring(why))
 end
 for _, e in ipairs(old) do if not e.everyone then E.Remove(e.id) end end
 local routed, reason = E.Route(name)
-WowCompanion_Strip.Send(tostring(routed or reason))
+WCAnswer(routed ~= nil, tostring(routed or reason))
 "#
             .replace("%s", &rows.join(",\n"))
         ))
@@ -790,9 +789,9 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
         .replace("NPCS", &list(npcs))
         .replace("ITEMS", &list(items))
         .replace("CRATES", &list(crates));
-    // The first tooltip request loads crate contents for the second read.
-    crate::strip::send_lua(lua.clone(), 30.)?;
-    let p = Player::parse(std::str::from_utf8(&crate::strip::send_lua(lua, 30.)?).map_err(Error::other)?)?;
+    let read = |code| crate::strip::ask(crate::wire::Ask::Lua(code), 30.0, None);
+    read(lua.clone())?; // Prime crate tooltips before reading their contents.
+    let p = Player::parse(&read(lua)?)?;
     let book = Book::load(house, scan.data()?, &shops, &p.who);
     let mut goals = goals
         .into_iter()
@@ -887,7 +886,7 @@ mod tests {
             r#"
           WC={Errands={}}
           local E=WC.Errands
-          WowCompanion_Strip={Send=function() end}
+          function WCAnswer(ok, text) success, answer = ok, text end
           function E.Plan() return {{id=99}} end
           function E.Add(e)
             assert(not e.press)
@@ -898,7 +897,7 @@ mod tests {
             return 100+e.step
           end
           function E.Remove(id) list[id]=nil end
-          function E.Route() routed=true end
+          function E.Route() routed=true return true end
           list={[99]=true}
           fail=4
         "#,
@@ -907,11 +906,22 @@ mod tests {
         .unwrap();
         let script = plan.errands("P", None, p.gold).unwrap();
         lua.load(&script).exec().unwrap();
-        lua.load("assert(list[99] and not list[101] and not list[103] and not routed) fail=nil")
+        lua.load(
+            r#"
+            assert(success == false and answer:find('rejected'))
+            assert(list[99] and not list[101] and not list[103] and not routed)
+            fail=nil
+            "#,
+        )
+        .exec()
+        .unwrap();
+        lua.load(&script).exec().unwrap();
+        lua.load("assert(success and answer == 'true' and not list[99] and list[105] and routed)")
             .exec()
             .unwrap();
+        lua.load("function WC.Errands.Route() return nil, 'no route' end").exec().unwrap();
         lua.load(&script).exec().unwrap();
-        lua.load("assert(not list[99] and list[105] and routed)").exec().unwrap();
+        lua.load("assert(success == false and answer == 'no route')").exec().unwrap();
     }
 
     #[test]

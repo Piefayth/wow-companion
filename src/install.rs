@@ -248,8 +248,7 @@ pub(crate) fn stamp(addons: &Path, build: &str) -> io::Result<()> {
 pub(crate) fn loaded(addons: &Path) -> io::Result<()> {
     let installed = installed_build(addons)
         .ok_or_else(|| io::Error::other(format!("no build stamped in {}: run `wow-companion install` first", addons.display())))?;
-    let running = crate::strip::send("WowCompanion_Strip.Send(tostring(WowCompanion_Build or \"none\"))".into(), None)?;
-    let running = std::str::from_utf8(&running).map_err(io::Error::other)?.trim();
+    let running = crate::strip::send("WCAnswer(true, tostring(WowCompanion_Build or \"none\"))".into(), None)?;
     if running == installed {
         println!("loaded {installed}");
     } else {

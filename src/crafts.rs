@@ -851,12 +851,11 @@ fn known_live(spells: &[String], items: &[String]) -> io::Result<(String, HashSe
            if C_Item.GetItemCount(i, true) > 0 then k[#k+1] = 'i' .. i end\n\
          end\n\
          o[#o+1] = 'known ' .. table.concat(k, ' ')\n\
-         WowCompanion_Strip.Send(UnitName('player') .. '\\n' .. table.concat(o, '\\n'))\n",
+         WCAnswer(true, UnitName('player') .. '\\n' .. table.concat(o, '\\n'))\n",
         s_sorted.join(","),
         i_sorted.join(","),
     );
-    let raw = crate::strip::send_lua(lua, 30.0)?;
-    let out = String::from_utf8_lossy(&raw);
+    let out = crate::strip::ask(crate::wire::Ask::Lua(lua), 30.0, None)?;
     let lines: Vec<&str> = out.trim().lines().collect();
     let Some(known_line) = lines.iter().find(|l| l.starts_with("known")) else {
         return Err(io::Error::other(format!(

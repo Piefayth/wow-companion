@@ -24,8 +24,8 @@ local function encode(v)
 	return "{" .. table.concat(out, ",") .. "}"
 end
 
-local function fail(why) WowCompanion_Strip.Send("!" .. tostring(why)) end
+local function fail(why) WCAnswer(false, tostring(why)) end
 local function send(v)
 	local ok, text = pcall(encode, v)
-	if ok then WowCompanion_Strip.Send("=" .. text) else fail(text) end
+	WCAnswer(ok, tostring(text))
 end

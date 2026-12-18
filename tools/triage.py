@@ -94,7 +94,7 @@ if WC and WC.Trade and WC.Trade.PostTrace then
 		add("post_trace", string.format("n=%d last=%s", #tr, tostring(last and (last.step or last.why or last))))
 	end
 end
-WowCompanion_Strip.Send(table.concat(out, "\n"), 6)
+WCAnswer(true, table.concat(out, "\n"), 6)
 """.strip()
 
 
