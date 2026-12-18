@@ -15,6 +15,8 @@ mod describe;
 pub(crate) mod engine;
 mod progress;
 pub use progress::{Progress, Tool};
+#[cfg(test)]
+pub(crate) use progress::preview_turn;
 mod spoken;
 
 pub use spoken::Spoken;
@@ -278,6 +280,9 @@ impl Session {
 
     fn remember(&mut self, run: &crate::runs::Run, thread: String, usage: Option<(u64, u64)>) {
         if let Some(context) = self.offered.take() { self.seen = Some(context); }
+        if run.attempt().is_some() && let Some((tokens, window)) = usage {
+            crate::usage::context(&run.slot, &run.engine, crate::usage::Context::Measured(tokens, window));
+        }
         self.context = usage.map(|(tokens, window)| Context {
             engine: run.engine.clone(), thread, answered: std::time::Instant::now(), tokens, window,
         });
@@ -329,12 +334,6 @@ impl Session {
             && (c.tokens as u128) * 200 >= (c.window as u128) * AUTOCOMPACT_PCT as u128)
     }
 
-    fn window(&self, run: &crate::runs::Run) -> Option<u64> {
-        let crate::runs::Phase::Turn(state) = &run.phase else { return None };
-        let c = self.context.as_ref()?;
-        (c.engine == run.engine && state.thread.as_ref() == Some(&c.thread)).then_some(c.window)
-    }
-
     pub(crate) fn command(slot: &str) -> io::Result<Self> {
         let mut session = Self::resumed_slot(slot);
         session.command = Some(crate::runs::Workspace::reserve()?);
@@ -376,7 +375,7 @@ pub(crate) mod execution {
     //! round first. Handover waits for owners to leave at durable boundaries.
 
     use std::{fs, io, path::Path, sync::{RwLock, atomic::{AtomicBool, Ordering}}};
-    use crate::{agent, channel::send, context::agent_context, crash, jobs, ledger::{self, Work}, message::Msg, runs::{self, Phase, Run}};
+    use crate::{agent, context::agent_context, crash, jobs, ledger::{self, Work}, runs::{self, Phase, Run}};
 
     const CONTINUES: u32 = 3;
 
@@ -408,7 +407,7 @@ pub(crate) mod execution {
                 Work::Reset(engine) => {
                     session.forget_on(&engine)?;
                     ledger::reset_done(&slot, &engine)?;
-                    send(&Msg::new("context").text("slot", &slot).flag("fresh", true));
+                    crate::usage::context(&slot, &engine, crate::usage::Context::Reset);
                     continue;
                 }
                 Work::Resume(id) => (id, None),
@@ -476,9 +475,6 @@ pub(crate) mod execution {
         )?;
         if accepted.is_some() {
             session.remember(run, completion.thread, completion.context);
-            if let Some((tokens, window)) = session.usage() {
-                send(&Msg::new("context").text("slot", slot).int("tokens", tokens).int("window", window));
-            }
         }
         Ok(accepted)
     }
@@ -487,18 +483,17 @@ pub(crate) mod execution {
         loop {
             let dir = runs::folder(run.job)?;
             let stop = || leaving() || !run.active();
-            let mut progress = agent::progress::Round::new(run, session.window(run), dir);
+            let mut progress = agent::progress::Round::new(run, dir);
             let result = agent::engine::complete(run, |fact| progress.reduce(fact), stop);
             if stop() { return Ok(None) }
             let (said, context) = match &run.phase {
                 Phase::Thinking { then } => {
                     match result {
-                        Ok(Some(thought)) => progress.handoff(&format!("thought: {}", thought.spoken.say)),
+                        Ok(Some(_)) => {}
                         Ok(None) => return Ok(None),
                         Err(err) if err.kind() == io::ErrorKind::QuotaExceeded => return Err(err),
                         Err(err) => {
                             runs::failed(run.job, &run.slot, &format!("its thinking time: {err}"));
-                            progress.handoff("Thinking failed. Starting the turn.");
                         }
                     }
                     (with_brief(&run.slot, then), agent_context(addons))

@@ -21,15 +21,6 @@ use crate::{
     typed,
 };
 
-/// Recheck launch ownership even when a disk failure delayed admission.
-fn authorized(msg: &crate::message::Msg) -> bool {
-    if let Some(job) = crate::message::progress_job(msg) {
-        return msg.slot().and_then(ledger::leader).is_some_and(|(lead, attempt)|
-            job == i128::from(lead) && msg.int_of("attempt") == Some(attempt.into()));
-    }
-    strip::authorized(msg)
-}
-
 pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     crate::audit::open()?;
     let addons = companion.addons.clone();
@@ -38,7 +29,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         &addons,
         agents,
         &left.iter().filter_map(runs::Run::request).collect::<Vec<_>>(),
-        ledger::Outlet { retire: crate::channel::retire, changed: crate::channel::changed, post, numbered: crate::channel::numbered_to },
+        ledger::Outlet { retire: crate::stream::retire, changed: crate::channel::changed, post, numbered: crate::channel::numbered_to },
     ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
     if upgraded { crate::restart::forget_request()?; }
     if agents {
@@ -46,8 +37,8 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     }
     // essential: a channel thread that died would leave nothing reaching the
     // game and a handover waiting on it forever
-    crate::channel::COURIER.start(&addons, writer, authorized, crash::essential)?;
-    if !agents { crate::channel::release("usage", crate::channel::Delivery::Wake); }
+    crate::channel::COURIER.start(&addons, writer, strip::authorized, crash::essential)?;
+    if !agents { crate::channel::release("usage", crate::channel::Delivery::Ride); }
     // after the stream and the sender, the two carriers it feeds
     if agents && let Err(err) = crate::turn::draft::watch() {
         post(&addons, Line::new("", "error", &format!("Panels will not reach the game: {err}")));

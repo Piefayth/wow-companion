@@ -1,8 +1,8 @@
 //! One field list per mode describes and validates each request. Native commands and
 //! guarded scripts run in contained children under one deadline per request.
-use super::{Call, LIMIT, Tool, result, run_tool};
+use super::{Call, LIMIT, SCRIPT_TIMEOUT, Tool, result, run_tool};
 use serde_json::{Map, Value, json};
-use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::{Duration, Instant}};
+use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::Instant};
 use wow_companion_settings::{self as settings, platform};
 
 #[derive(Clone, Copy)]
@@ -216,7 +216,6 @@ pub(super) fn definition(tool: Tool) -> (&'static str, Value) {
     (spec.description, json!({"type":"object","properties":props,"required":required,"additionalProperties":false}))
 }
 
-const TIMEOUT: Duration = Duration::from_secs(30);
 const BOARD_ROWS: u64 = 50;
 
 struct Invocation {
@@ -386,19 +385,19 @@ fn companion(command: &str, args: &[String]) -> io::Result<std::process::Command
 }
 
 fn call(Invocation {target, args, filters}: Invocation) -> io::Result<String> {
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + SCRIPT_TIMEOUT;
     match target {
         Target::Companion(command) => {
             let child = companion(command, &args)?;
             if command == "market" && args.first().map(String::as_str) == Some("board") {
                 const MAX_BOARD: u64 = 16 * 1024 * 1024;
-                let (code, bytes) = platform::capture(&child, TIMEOUT, MAX_BOARD + 1,
+                let (code, bytes) = platform::capture(&child, SCRIPT_TIMEOUT, MAX_BOARD + 1,
                     crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
                 if code != 0 { return result(code, &bytes) }
                 if bytes.len() as u64 > MAX_BOARD { return Err(io::Error::other("Market board exceeds 16 MiB")) }
                 return board(std::str::from_utf8(&bytes).map_err(io::Error::other)?, &filters);
             }
-            run_tool(&child, TIMEOUT)
+            run_tool(&child, SCRIPT_TIMEOUT)
         }
         Target::Harvest => harvest(args, deadline),
         Target::Python(script) => {
@@ -545,7 +544,7 @@ fn observations(args: Vec<String>, deadline: Instant) -> io::Result<String> {
         }
         reader.send.send(args).map_err(|_| io::Error::other("Harvest reader stopped"))?;
         let (code, text) = reader.replies.recv_timeout(remaining).map_err(|e| match e {
-            mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, format!("Harvest timed out after {TIMEOUT:?}")),
+            mpsc::RecvTimeoutError::Timeout => io::Error::new(io::ErrorKind::TimedOut, format!("Harvest timed out after {SCRIPT_TIMEOUT:?}")),
             mpsc::RecvTimeoutError::Disconnected => io::Error::other("Harvest reader stopped"),
         })??;
         *slot = Some(reader);

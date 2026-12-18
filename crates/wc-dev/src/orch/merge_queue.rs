@@ -4,7 +4,7 @@
 use crate::orch::{
     metrics, pool,
     state::{MergeProgress, Store, Task, now_unix, p0_lock_active, parse_verify_eligible},
-    worker::tail_lines,
+    worker,
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -168,6 +168,13 @@ fn land_batch(
                 let _ = pool::git_ok(&merge_dir, &["merge", "--abort"]);
                 if batch.len() == 1 {
                     let merge_s = t_merge.elapsed().as_secs();
+                    let _ = store.append_step(
+                        &t.id,
+                        "phase_end",
+                        "merge",
+                        Some(merge_s),
+                        format!("Merge conflicted ({merge_s}s)"),
+                    );
                     let escalated = handle_culprit(
                         store,
                         &t.id,
@@ -191,8 +198,9 @@ fn land_batch(
         }
     }
 
-    // This diff decides whether the checkout needs an exclusive runner update.
-    let touched = pool::git(&merge_dir, &["diff", "--name-only", &format!("{start_base}..HEAD")])?;
+    // Check if compiled crates/wc-dev sources changed in this batch (board.html is read live).
+    let touched = pool::git(&merge_dir, &["diff", "--name-only", &format!("{start_base}..HEAD")])
+        .unwrap_or_default();
     let wc_dev_changed = touched
         .lines()
         .any(|l| l.starts_with("crates/wc-dev/") && !l.ends_with(".html"));
@@ -258,38 +266,111 @@ fn land_batch(
         );
         Ok(())
     } else {
+        let prep_s = t_merge.elapsed().as_secs();
+        for t in batch {
+            let _ = store.append_step(
+                &t.id,
+                "phase_end",
+                "merge",
+                Some(prep_s),
+                format!("Merge prep finished ({prep_s}s)"),
+            );
+        }
+        // Shares worker.rs's priority-aware verify permits so P1 batches never jump ahead of P0s.
         let batch_rank = batch.iter().map(Task::priority_rank).min().unwrap_or(2);
         let mut last_wait = String::new();
+        let mut wait_started: Option<Instant> = None;
         let _verify_permit = loop {
-            let msg = match store.try_acquire_verify_permit(batch_rank, 2)? {
-                Ok(permit) => break permit,
-                Err(reason) => reason,
+            let msg = match store.verify_slot_budget(batch_rank) {
+                Ok(Ok((limit, max_verify))) => {
+                    if let Some(p) = store.try_acquire_verify_permit(limit, max_verify) {
+                        break p;
+                    }
+                    if limit < max_verify {
+                        format!("Waiting for P1 verify slot ({limit}/{limit} busy; P0 express lane reserved)")
+                    } else {
+                        format!("Waiting for verify slot ({limit}/{limit} busy)")
+                    }
+                }
+                Ok(Err(yield_msg)) => yield_msg,
+                Err(_) => {
+                    if let Some(p) = store.try_acquire_verify_permit(2, 2) {
+                        break p;
+                    }
+                    "Waiting for verify slot (2/2 busy)".into()
+                }
             };
             if msg != last_wait {
+                let first_wait = wait_started.is_none();
+                if first_wait {
+                    wait_started = Some(Instant::now());
+                }
                 set_merge_progress(store, batch, "waiting", None, None, &msg);
                 for t in batch {
-                    let _ = store.append_feed(&t.id, "wait", &msg);
+                    if first_wait {
+                        let _ = store.append_step(&t.id, "wait", "merge_verify_wait", None, &msg);
+                    } else {
+                        let _ = store.append_feed(&t.id, "wait", &msg);
+                    }
                 }
                 last_wait = msg;
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
         };
+        if let Some(tw) = wait_started {
+            let wait_s = tw.elapsed().as_secs();
+            for t in batch {
+                let _ = store.append_step(
+                    &t.id,
+                    "phase_end",
+                    "merge_verify_wait",
+                    Some(wait_s),
+                    format!("Merge verify slot acquired ({wait_s}s)"),
+                );
+            }
+        }
+        let t_verify = Instant::now();
         set_merge_progress(store, batch, "verify", Some(0), None, &format!("Running wc-dev {verify_label}"));
         for t in batch {
-            let _ = store.append_feed(&t.id, "merge_step", format!("Merge-queue running `wc-dev {verify_label}`..."));
+            let _ = store.append_step(
+                &t.id,
+                "merge_step",
+                "merge_verify",
+                None,
+                format!("Merge-queue running `wc-dev {verify_label}`..."),
+            );
         }
-        run_merge_verify(store, batch, &verify_exe, &verify_args, &merge_dir)?
+        let res = run_merge_verify(store, batch, &verify_exe, &verify_args, &merge_dir)?;
+        let verify_s = t_verify.elapsed().as_secs();
+        let outcome = if res.is_ok() { "passed" } else { "failed" };
+        for t in batch {
+            let _ = store.append_step(
+                &t.id,
+                "phase_end",
+                "merge_verify",
+                Some(verify_s),
+                format!("Merge verify {outcome} ({verify_s}s)"),
+            );
+        }
+        res
     };
 
     if verify_result.is_ok() {
         let sha = pool::git(&merge_dir, &["rev-parse", "HEAD"])?;
         let short = pool::git(&merge_dir, &["rev-parse", "--short", "HEAD"])?;
 
-        let runner_update = wc_dev_changed.then(|| store.begin_runner_update()).transpose()?;
         set_merge_progress(store, batch, "fast_forward", None, None, &format!("Fast-forwarding {base_branch} to {short}"));
         for t in batch {
             let _ = store.append_feed(&t.id, "merge_step", format!("Fast-forwarding {base_branch} to {short}"));
         }
+
+        // Hold .rebuild.lock across fast-forward + checkout wc-dev rebuild so no worker calls
+        // wc-dev lint/verify while main's sources are temporarily newer than wc-dev.exe.
+        let _rebuild_guard = if wc_dev_changed {
+            Some(store.acquire_rebuild_lock()?)
+        } else {
+            None
+        };
 
         // Fast-forward main checkout's base_branch to the verified merge commit.
         // If base_branch moved strictly on `crates/wc-dev/src/orch/` files (excluded from verify
@@ -311,10 +392,11 @@ fn land_batch(
             }
         }
 
-        if let Some(_update) = runner_update {
+        if wc_dev_changed {
             set_merge_progress(store, batch, "rebuild", None, None, "Rebuilding checkout wc-dev.exe");
             rebuild_wc_dev(repo_root)?;
         }
+        drop(_rebuild_guard);
         if push {
             set_merge_progress(store, batch, "push", None, None, &format!("Pushing {base_branch} ({short})"));
             for t in batch {
@@ -334,13 +416,15 @@ fn land_batch(
                 task.merge_feedback = None;
             })?;
             let _ = metrics::record_merge_outcome(&store.root, &t.id, "merged", merge_s);
-            let _ = store.append_step(
-                &t.id,
-                "phase_end",
-                "merge",
-                Some(merge_s),
-                format!("Merge finished ({merge_s}s)"),
-            );
+            if skip_dup_verify {
+                let _ = store.append_step(
+                    &t.id,
+                    "phase_end",
+                    "merge",
+                    Some(merge_s),
+                    format!("Merge finished ({merge_s}s)"),
+                );
+            }
             let _ = store.append_step(
                 &t.id,
                 "done",
@@ -391,7 +475,10 @@ fn land_batch(
             store,
             &t.id,
             base_branch,
-            &format!("Merge-queue `wc-dev {verify_label}` failed:\n{}", extract_failure_summary(&err_text)),
+            &format!(
+                "Merge-queue `wc-dev {verify_label}` failed:\n{}",
+                worker::extract_failure_summary(&err_text, 45)
+            ),
             merge_s,
         )?;
         if escalated {
@@ -414,35 +501,6 @@ fn land_batch(
     Ok(())
 }
 
-fn extract_failure_summary(output: &str) -> String {
-    let lines: Vec<&str> = output.lines().collect();
-    let mut picked: Vec<&str> = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if t.starts_with("FAIL ") || t.starts_with("blocked ") || t.contains("AssertionError") || t.starts_with("error:") {
-            let end = (i + 15).min(lines.len());
-            for l in &lines[i..end] {
-                if !picked.contains(l) {
-                    picked.push(l);
-                }
-            }
-            if picked.len() >= 45 {
-                break;
-            }
-        }
-    }
-    if picked.is_empty() {
-        tail_lines(output, 35)
-    } else {
-        if let Some(last) = lines.last()
-            && !picked.contains(last)
-        {
-            picked.push(last);
-        }
-        picked.join("\n")
-    }
-}
-
 /// Auto-requeue mechanical merge conflicts / post-merge verify failures for a worker to resolve
 /// against the latest `base_branch` up to `policy.max_ci_rounds` times. Only escalates to
 /// `blocked_on_decision` (human Decide column) after bounded autonomous retries are exhausted.
@@ -456,13 +514,13 @@ fn handle_culprit(
 ) -> Result<bool> {
     let q = store.load_queue()?;
     let max_retries = q.policy.max_ci_rounds.max(1);
-    let current = q
+    let (current, attempts, budget) = q
         .tasks
         .iter()
         .find(|t| t.id == task_id)
-        .map(|t| t.merge_retries)
-        .unwrap_or(0);
-    if current < max_retries {
+        .map(|t| (t.merge_retries, t.attempts, t.effective_attempt_budget(&q.policy)))
+        .unwrap_or((0, 0, q.policy.max_attempts.max(1)));
+    if current < max_retries && attempts < budget {
         let attempt = current + 1;
         store.update_task(task_id, |t| {
             t.status = "queued".into();
@@ -653,6 +711,9 @@ mod tests {
                 decision_answer: None,
                 merge_retries: 0,
                 merge_feedback: None,
+                attempts: 0,
+                attempt_budget: None,
+                review_backlog: Vec::new(),
             }],
         };
         store.save_queue(&q).unwrap();

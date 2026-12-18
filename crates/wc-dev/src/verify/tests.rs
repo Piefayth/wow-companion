@@ -75,7 +75,7 @@ fn prove_restore_selection_follows_impact() -> Result<()> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 147);
+    assert_eq!(files.len(), 146);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -109,7 +109,7 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 60),
+        ("compendium", 59),
         ("agent", 40),
         ("nav", 19),
         ("market", 38),
@@ -195,13 +195,14 @@ fn commands_and_shared_preparation() -> Result<()> {
     assert_eq!(
         command(DEV, py, false, &empty)?.get_args().collect::<Vec<_>>(),
         [
-            "build",
+            "test",
+            "--no-fail-fast",
             "--manifest-path",
             "crates/wc-dev/Cargo.toml",
             "--release",
             "--locked",
             "--quiet",
-            "--all-targets"
+            "--no-run"
         ]
     );
     for (prepare, checks, blocked) in [
@@ -228,10 +229,10 @@ fn commands_and_shared_preparation() -> Result<()> {
             }
         })?;
         let mut expected = p.prepare.clone();
+        expected.extend(p.cargo.iter().filter(|name| !blocked.contains(name)));
         if p.prepare.contains(&TRAVEL) {
             expected.push("independent")
         }
-        expected.extend(p.cargo.iter().filter(|name| !blocked.contains(name)));
         assert_eq!(calls.into_inner().unwrap(), expected);
         for id in blocked {
             assert_eq!(result[id], State::Blocked)
@@ -249,7 +250,7 @@ fn commands_and_shared_preparation() -> Result<()> {
         calls.lock().unwrap().push(name.to_owned());
         if name == WORK_CLOCK { State::Fail } else { State::Ok }
     })?;
-    assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, LINT, WORKSPACE]);
+    assert_eq!(calls.into_inner().unwrap(), [WORK_CLOCK, WORKSPACE, LINT]);
     assert_eq!(result["test_a.py"], State::Blocked);
     assert_eq!(result[PROVE_RESTORE], State::Blocked);
     Ok(())

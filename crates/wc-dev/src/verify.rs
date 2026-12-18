@@ -1,5 +1,5 @@
-//! Prepare shared inputs once, run independent checks in parallel, then run Cargo suites
-//! in sequence. All steps share the machine-wide Cargo jobserver.
+//! Prepare shared inputs once, run fast Cargo suites in sequence, then run remaining
+//! independent checks in parallel. All steps share the machine-wide Cargo jobserver.
 mod inputs;
 #[cfg(test)]
 mod tests;
@@ -51,16 +51,19 @@ const PROVE_RESTORE: &str = "test_input_latency.py --prove-restore";
 const BINARY: &str = "cargo build --locked --bin wow-companion";
 const LINT: &str = "wc-dev lint";
 const WORKSPACE: &str = "cargo test --workspace --locked --quiet";
-macro_rules! dev {
-    ($command:literal, $args:literal) => {
-        concat!("cargo ", $command, " --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet ", $args)
+// Building the integration tests also builds the release CLI.
+macro_rules! dev_test {
+    ($args:literal) => {
+        concat!(
+            "cargo test --manifest-path crates/wc-dev/Cargo.toml --release --locked --quiet ",
+            $args
+        )
     };
 }
-// An implicit CLI build under cargo test leaves a previous build's wc-dev.d in place.
-const DEV: &str = dev!("build", "--all-targets");
-const TESTS: &str = dev!("test", "--bin wc-dev");
-const SHIPPING: &str = dev!("test", "--test shipping");
-const CLI: &str = dev!("test", "--test cli");
+const DEV: &str = dev_test!("--no-run");
+const TESTS: &str = dev_test!("--bin wc-dev");
+const SHIPPING: &str = dev_test!("--test shipping");
+const CLI: &str = dev_test!("--test cli");
 const NAV: &str = "cargo test --manifest-path crates/wc-nav/Cargo.toml --release --locked --quiet";
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml --locked --quiet";
 const WOWSIM_CORE: &str = "cargo test --manifest-path crates/wowsim-core/Cargo.toml --locked --quiet";
@@ -346,6 +349,9 @@ impl Plan {
                 results.insert(name, State::Blocked);
             }
         }
+        for &name in &self.cargo {
+            results.entry(name).or_insert_with(|| one(name));
+        }
         let ready: Vec<_> = self
             .checks
             .iter()
@@ -369,9 +375,6 @@ impl Plan {
             }
             Ok(())
         })?;
-        for &name in &self.cargo {
-            results.entry(name).or_insert_with(|| one(name));
-        }
         Ok(results)
     }
 }
@@ -771,8 +774,8 @@ pub fn run(opts: Options) -> Result<bool> {
         .prepare
         .iter()
         .copied()
-        .chain(plan.checks.iter().map(String::as_str))
         .chain(plan.cargo.iter().copied())
+        .chain(plan.checks.iter().map(String::as_str))
     {
         println!(
             "  {}",

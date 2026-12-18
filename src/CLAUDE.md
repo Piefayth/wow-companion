@@ -70,8 +70,8 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   refusal once and waits for the process, save or journal to change.
 - **Persistence** starts with `inbox.json`. Each held key keeps its highest revision
   and either a value or an explicit absence. Its producer states at hold time how a
-  change reaches the game (`inbox::Delivery`): `Wake` (status, usage) writes and rings
-  now; `Ride` (panels) is published in Mail without a bell and reaches the game with
+  change reaches the game (`inbox::Delivery`): `Wake` (status) writes and rings
+  now. `Ride` (panels and usage) is published in Mail without a bell and reaches the game with
   the next write or load. Equal content only advances the revision, without a bell. The ledger owns unsaved lines and jobs. The writer projects both
   records into `WowCompanion_Mailbox/Mail.lua` at takeover and on changes. Failed
   I/O stays pending. After commit only publication and missing rings need repair.

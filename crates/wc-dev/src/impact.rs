@@ -264,6 +264,11 @@ impl Impact {
         if self.files.is_empty() {
             return;
         }
+        // Control-plane files under `crates/wc-dev/src/orch/` are statically disjoint from every
+        // Python suite in `tools/`; never fall back to running 100+ Python tests on orch-only edits.
+        if self.files.iter().all(|f| crate::fresh::is_orch_input(f)) {
+            return;
+        }
 
         for name in suites_all {
             let suite_id = format!("{name}.py");
@@ -749,6 +754,18 @@ end
             assert!(res.tests_tool.contains("tools/test_panel.py"), "{created}");
             assert!(!res.tests.contains("tools/test_compendium.py"), "{created}");
         }
+
+        // 6. Pure orch control-plane edits never trigger Python fallback tests, even with cold recordings.
+        let orch_only = analyze_with(
+            &index,
+            Set::from([
+                "crates/wc-dev/src/orch/serve.rs".into(),
+                "crates/wc-dev/src/orch/state.rs".into(),
+            ]),
+            &ctx_base,
+        );
+        assert!(orch_only.tests.is_empty(), "{:?}", orch_only.tests);
+        assert!(orch_only.tests_fallback.is_empty());
         Ok(())
     }
 }

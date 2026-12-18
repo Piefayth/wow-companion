@@ -24,6 +24,12 @@ fn record(fields: Fields, tag: Option<&str>, order: Option<(&str, &str, &str)>) 
         if exclusive.is_empty() { out.push_str(",nil") }
         write!(out, ",function(t) return t.{low} {op} t.{high} end").unwrap()
     }
+    if tag == Some("line") {
+        out.push_str(r#",nil,function(t)
+        if t.who == "reset" then return t.text == nil and t.job == nil end
+        return t.text ~= nil
+    end"#)
+    }
     if tag == Some("activity") {
         write!(out, r#",nil,function(t)
         if (t.tool == 0) ~= (t.event == 0) or t.active > t.total or #t.steps ~= math.min({}, t.total)
@@ -203,6 +209,10 @@ fn every_kind_round_trips_in_lua51() {
     let mut rng = Fuzz(1);
     for _ in 0..256 {
         for mut msg in samples(&mut rng) {
+            if let Message::Transcript(line) = &mut msg && line.text.is_none() {
+                line.who.0 = "reset".into();
+                line.job = None;
+            }
             if let Message::Activity(a) = &mut msg {
                 a.total.0 = a.steps.0.len() as u64;
                 a.active.0 %= a.total.0 + 1;
