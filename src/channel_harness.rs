@@ -937,6 +937,95 @@ fn regressions() -> [(u64, Vec<Ev>); 21] {
 }
 
 #[test]
+fn fresh_survives_crash_and_reload_and_clears_only_older_lines_once() {
+    use Ev::*;
+    let mut w = World::default();
+    for e in [Open, Reload, Line(1, false), Line(2, false)] { w.apply(&e, &mut 0); }
+    w.book.reset("", "claude");
+    let restart = |book: &Book| serde_json::from_slice::<Book>(&serde_json::to_vec(book).unwrap()).unwrap();
+    w.book = restart(&w.book);
+    let reset = w.book.reset_done("", "claude").unwrap();
+    assert_eq!(reset.n, 3);
+    w.line(3, reset, false);
+    w.book = restart(&w.book);
+    assert!(w.book.reset_done("", "claude").is_none());
+    for e in [Crash, Restart, Line(4, false)] { w.apply(&e, &mut 0); }
+
+    let lua = mlua::Lua::new();
+    lua.load(r#"
+        local function noop() end
+        time = os.time
+        function CreateFrame() return {Hide=noop, RegisterEvent=noop, SetScript=noop} end
+        WC = {
+            Saved=noop, Kept=function() return {} end, Module=function() return {On=noop} end,
+            Link={Handle=function(kind, f) WC[kind]=f end, Slash=noop, SetUnread=noop},
+            WindowStore={Built=noop}, Conversations={Agent=noop, Serve=noop},
+            Perf={Wrap=function(_,f) return f end}, Board={SetPoster=noop}, Jobs={}
+        }
+    "#).exec().unwrap();
+    for file in ["AgentStore", "JobsModel", "Agent"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("addon/WowCompanion_Agent/{file}.lua"));
+        lua.load(std::fs::read_to_string(path).unwrap()).set_name(file).exec().unwrap();
+    }
+    lua.load(w.mail_text()).exec().unwrap();
+    lua.load(r#"
+        local lines = WowCompanion_Mail.lines
+        assert(#lines == 4 and lines[3].who == "reset" and lines[3].text == nil)
+        local changes = 0
+        local function load(save)
+            WowCompanionAgentDB = save
+            local model = WC.JobsModel.new({store={}, lines=save.lines, wall=time,
+                changed=function() changes=changes+1 end})
+            WC.Jobs.Model = function() return model end
+        end
+        for _, crash in ipairs({false, true}) do
+            local save = {lines={}, log={{slot="l1", text="other"}}}
+            load(save)
+            WC.line(lines[1])
+            WC.line(lines[4])
+            if crash then
+                -- Lost the unsaved cursor. Startup Mail is the only surviving copy.
+                load({lines={}, log={{slot="l1", text="other"}}})
+                for _, line in ipairs(lines) do WC.line(line) end
+            else
+                load(save)
+                WC.line(lines[3])
+                WC.line(lines[2])
+            end
+            local before = changes
+            load(WowCompanionAgentDB)
+            for _, line in ipairs(lines) do WC.line(line) end
+            local log = WC.AgentStore.Log()
+            assert(changes == before and WowCompanionAgentDB.lines[""] == 4)
+            assert(#log == 2 and log[1].text == "other" and log[2].text == "m4")
+        end
+    "#).exec().unwrap();
+}
+
+#[test]
+fn turn_progress_spends_no_mail_writes_and_usage_rides() {
+    use crate::agent::{Progress::*, Tool, preview_turn};
+    let mut w = World::default();
+    for e in [Ev::Open, Ev::Reload, Ev::Request(1), Ev::Launch] { w.apply(&e, &mut 0); }
+    let before = w.trace.len();
+    let live = w.session_now();
+    crate::session::before_watch(None, move || Some(live.clone()), || {
+        let view = preview_turn([Ready, Thinking("planning"),
+            Start { id: "1", tool: Tool::Read, label: "Reading", row: None },
+            End { id: "1", failed: false, secs: Some(18) }, Draft("writing", false), Compacting]);
+        assert!(view.valid() && view.phase == 5);
+        w.send(std::mem::take(&mut super::queue().waiting));
+        assert_eq!(before, w.trace.len());
+        crate::usage::context("", "claude", crate::usage::Context::Measured(80, 100));
+        preview_turn([Compacted(20), Finishing(None)]);
+        w.send(std::mem::take(&mut super::queue().waiting));
+    });
+    assert_eq!(w.published(), Some(2));
+    assert!(w.mail_text().contains("context = { tokens = 20, window = 100, estimated = false }"));
+}
+
+#[test]
 fn only_a_changed_projection_spends_a_write_on_refresh() {
     use Ev::*;
     let mut w = World::default();

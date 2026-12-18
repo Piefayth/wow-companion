@@ -24,7 +24,7 @@ After each random schedule runs to quiet, these must hold:
 
 And one schedule by hand, the heartbeat's (`heartbeat`): while the companion is not
 heard a running job reads `away` with no progress or seconds and takes no press; heard
-again its progress shows; a job that ends while it is not heard shows its end.
+again its clock shows; a job that ends while it is not heard shows its end.
 """
 import os
 import random
@@ -301,8 +301,6 @@ def heartbeat():
     p = []
     job = 1_790_000_000_000
     m.Mail(m, lua.table_from([dict(kind="job", slot="", job=job, state="running", lead=job, attempt=1)], recursive=True))
-    m.Progress(m, lua.table_from(dict(kind="progress", slot="", job=job, lead=job, attempt=1, round=1,
-                                      revision=1, text="reading the bags")))
     hearing, work = m.Work(m, "")
     if hearing is not None or work is None or not work.away or work.text is not None or work.since is not None:
         p.append("unheard: a running job should read away, with no words or seconds")
@@ -315,8 +313,8 @@ def heartbeat():
         p.append(f"unheard: a cancel was taken ({state['drawn']})")
     state["heard"] = True
     _, work = m.Work(m, "")
-    if work is None or work.away or work.text != "reading the bags":
-        p.append("heard again: the run's progress should show")
+    if work is None or work.away or work.text is not None or work.since is None:
+        p.append("heard again: expected a running clock without a caption")
     state["heard"] = False
     m.Mail(m, lua.table_from([dict(kind="job", slot="", job=job, state="answered")], recursive=True))
     _, work = m.Work(m, "")
@@ -366,11 +364,6 @@ def previews():
         assert(not store.jobs[10].preview and not store.jobs[10].revision and not m:Job(10).text)
         assert(m:Preview(nil) and not m:Preview(nil) and view(1,1) and view(1,2))
         assert(m:Job(10).reply.text=="newer" and not chat(2,"old"))
-        local fallback={kind="progress",slot="",job=10,lead=10,attempt=1,round=1,revision=3,text="reading"}
-        m:Progress(fallback)
-        assert(not next(m.views) and view(1,3) and view(1,4))
-        m:Progress(fallback)
-        assert(m.views[""] and store.jobs[10].text=="reading")
         m=WC.JobsModel.new(deps)
         assert(not next(m.views) and view(1,3) and view(1,5))
         assert(not m:Job(10).reply and chat(4,"newer t"))
@@ -378,7 +371,7 @@ def previews():
         assert(chat(6,"") and m:Job(10).reply.text=="")
         assert(chat(7,"one") and view(2,1) and not m:Job(10).reply)
         assert(chat(2,"two",2))
-        m:Progress({kind="progress",slot="",job=10,lead=10,attempt=1,round=3,revision=1,text="next"})
+        assert(view(3,1))
         assert(not m:Job(10).reply and not chat(8,"old"))
         assert(chat(2,"last",3))
         m:Mail({start(10,2),start(12,2)})

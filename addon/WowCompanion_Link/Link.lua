@@ -636,7 +636,7 @@ local function dispatch(inbox, carrier, label, check, size)
 		return function() deliver(inbox, label, carrier) end
 	end
 	if (inbox.kind == "receipt" or inbox.kind == "notice" or inbox.kind == "line" or inbox.kind == "act" or inbox.kind == "ask"
-		or inbox.kind == "job" or inbox.kind == "dictation" or inbox.kind == "panel" or inbox.kind == "activity" or inbox.kind == "draft")
+		or inbox.kind == "job" or inbox.kind == "dictation" or inbox.kind == "panel" or inbox.kind == "usage" or inbox.kind == "activity" or inbox.kind == "draft")
 		and not WC.Wire.Check(inbox, carrier) then
 		report(label, "invalid " .. inbox.kind)
 		return

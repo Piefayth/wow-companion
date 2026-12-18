@@ -187,15 +187,6 @@ function WC.Jobs.Preview(view)
 	WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot())
 end
 
-function WC.Jobs.Invalidate(slot)
-	if getModel() then
-		-- A phase change may leave only the leader's step history.
-		for _, job in pairs(model.jobs) do
-			if job.slot == slot and job.id == job.lead and job.state == "running" then model:Drop(job) end
-		end
-	end
-end
-
 local hearXs = {}
 local pairsPool = {}
 
@@ -265,10 +256,7 @@ local function refresh(transcript, view)
 		live.header, live.ids, live.lead, live.since = header, entry.ids, entry.lead, entry.since
 		local status = model:WorkStatus(view)
 		live.status = entry.away and (GREY .. WC.Link.UNHEARD .. "|r") or WORDS[status]
-		local leader = model:Job(entry.lead)
-		local doing = leader and leader.text or (not entry.view and entry.text) or "thinking"
-		live.fallback = WC.AgentStore.Compacting(view) and "compacting the conversation"
-			or ("%ds  %s"):format(WC.Jobs.Age(entry.since), doing:gsub("[\r\n]", " "):gsub("|", "||"))
+		live.fallback = ("%ds  working"):format(WC.Jobs.Age(entry.since))
 		WC.Jobs.PaintPreview(view)
 	end
 	for _, job in ipairs(heard) do

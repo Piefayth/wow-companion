@@ -119,7 +119,6 @@ local function setUnread(slot, on)
 	unreadSet()[slot] = on or nil
 	WC.Link.SetUnread(unreadSet())
 end
-local contextSet = store.ContextSet
 local engineLabel = store.EngineLabel
 K.quotas, K.quotaAt = K.quotas or {}, K.quotaAt or 0
 local function tabMark(key)
@@ -141,46 +140,46 @@ local function paintConversations()
 	local agent = WC.Conversations.Agent(view)
 	local engine = agent and agent.cli or "claude"
 	local quota = K.quotas[view]
-	if quota and (quota.engine ~= engine or time() - K.quotaAt > 300) then quota = nil end
+	if quota and (quota.engine ~= engine or time() * 1000 - K.quotaAt > 300000) then quota = nil end
 	local context = quota and quota.context
-	local tokens, window = quota and quota.tokens, quota and quota.window
-	if engine == "claude" then
-		local c = contextSet()[view]
-		if c and c.window and c.tokens then
-			tokens, window = c.tokens, c.window
-			context = math.max(0, 100 - math.floor(tokens / window * 100 + 0.5))
-		end
-	end
-	frame.usageMeters:Paint(context, quota and quota.five, quota and quota.week, tokens, window,
-		quota and quota.fiveReset, quota and quota.weekReset, quota and quota.estimated, agent)
+	local left = context and math.max(0, 100 - math.floor(context.tokens / context.window * 100 + 0.5))
+	frame.usageMeters:Paint(left, quota and quota.five, quota and quota.week, context and context.tokens,
+		context and context.window, quota and quota.fiveReset, quota and quota.weekReset, context and context.estimated, agent)
 end
 
 paintHook = WC.Perf.Wrap("Agent paint tabs", paintConversations)
 
 -- Saved entries stay flat for export. Retention always cuts before a turn,
 -- both for this conversation and at the hard ceiling shared by all slots.
-local function history(message)
+local function history(message, through)
 	local slot, who, at = message.slot, message.who, time()
 	local key = slot ~= "" and slot or nil
+	local old, entries = store.Log(), {}
+	if who == "reset" then
+		for _, e in ipairs(old) do
+			if e.slot ~= key or e.n and e.n > message.n then entries[#entries + 1] = e end
+		end
+		return entries
+	end
 	local turn = {}
 	for line in (message.text .. "\n"):gmatch("([^\n]*)\n") do
 		if #turn == LOG_KEEP then
 			turn[LOG_KEEP].text = "[Rest of turn truncated]"
 			break
 		end
-		turn[#turn + 1] = { slot = key, who = who, at = at, text = line, continued = #turn > 0 or nil }
+		turn[#turn + 1] = { slot = key, n = message.n, who = who, at = at, text = line, continued = #turn > 0 or nil }
 	end
 	turn[1].job = message.job
 	if who == "claude" then turn[1].engine = engineLabel(slot) end
 
-	local old, count = store.Log(), #turn
+	local count = #turn
 	for _, e in ipairs(old) do if e.slot == key then count = count + 1 end end
-	local entries = {}
 	local fold = count > LOG_KEEP and math.max(math.floor(LOG_KEEP / 3), count - LOG_KEEP + 1) or 0
 	local asked, first, last, index = {}
 	local compact
 	for _, e in ipairs(old) do
-		if not e.continued then compact = e.slot == key and fold > 0 end
+		-- Never fold across a gap that could contain a reset.
+		if not e.continued then compact = e.slot == key and fold > 0 and (not e.n or e.n <= through) end
 		if compact then
 			first, last, index = first or e, e, index or #entries + 1
 			fold = fold - 1
@@ -242,15 +241,17 @@ end
 local handle = WC.Link.Handle
 
 local function receiveLine(inbox)
-	local commit = WC.Jobs.Model():Prepare(inbox)
+	local model = WC.Jobs.Model()
+	local commit = model:Prepare(inbox)
 	if not commit then return end
-	local who = inbox.who or "claude"
-	local turn = {
-		slot = inbox.slot or "", who = who, text = inbox.text or "", job = inbox.job,
-		news = who == "claude" or who == "error" and inbox.job ~= nil,
-	}
-	store.SetLog(history(turn))
-	commit(turn)
+	store.SetLog(history(inbox, model:Through(inbox.slot)))
+	if inbox.who == "reset" then
+		setUnread(inbox.slot, false)
+		setRecent(inbox.slot)
+		commit()
+	else
+		commit(inbox)
+	end
 end
 handle("line", receiveLine)
 
@@ -270,49 +271,13 @@ function WC.Link.PreviewWindow()
 	return logFrame()
 end
 
-handle("progress", function(inbox) WC.Jobs.Model():Progress(inbox) end)
-
--- Empty one conversation's saved and visible transcript lines (used by Start over / `fresh`).
-local function clearConversation(slot)
-	slot = slot or store.ViewSlot()
-	if WC.Jobs then WC.Jobs.Invalidate(slot) end
-	local key = slot ~= "" and slot or nil
-	local kept = {}
-	for _, e in ipairs(store.Log()) do
-		if e.slot ~= key then kept[#kept + 1] = e end
-	end
-	store.SetLog(kept)
-	local built = WC.WindowStore.Built()
-	if slot == store.ViewSlot() and built and built.messages then built.messages:Clear() end
-end
-
--- A conversation's context: started over (fresh: its chat emptied, its size
--- none), a compaction starting (compacting, no size), or its size after an
--- answer or a compaction (tokens of window; a missing window keeps the last
--- one known)
-handle("context", function(inbox)
-	local slot = inbox.slot or ""
-	local was = contextSet()[slot] or {}
-	if inbox.fresh then
-		if K.quotas[slot] then K.quotas[slot].context = nil end
-		clearConversation(slot)
-		contextSet()[slot] = was.window and { tokens = 0, window = was.window } or nil
-	elseif inbox.compacting then
-		contextSet()[slot] = { tokens = was.tokens, window = was.window, compacting = true }
-	else
-		local tokens, window = tonumber(inbox.tokens), tonumber(inbox.window) or was.window
-		if not (tokens and window and window > 0) then return "context: no size" end
-		contextSet()[slot] = { tokens = tokens, window = window }
-	end
-	paintConversations()
-	return "context"
-end)
-
 local function usage(inbox)
-	K.quotas, K.quotaAt = {}, tonumber(inbox.at) or 0
-	for _, row in ipairs(inbox.rows or {}) do K.quotas[row.slot] = row end
+	if inbox and inbox.at <= K.quotaAt then return end
+	K.quotas, K.quotaAt = {}, inbox and inbox.at or 0
+	if inbox then
+		for _, row in ipairs(inbox.rows) do K.quotas[row.slot] = row end
+	end
 	paintConversations()
-	return "usage"
 end
 
 local function loadModules(...) return WC.Sandbox.loadModules(...) end
@@ -431,7 +396,8 @@ bus:On("JOBS_CHANGED", function(turn)
 	if turn then
 		local win = WC.WindowStore.Built()
 		local shown = win and WC.PanelShown(win)
-		if turn.news and (turn.slot ~= store.ViewSlot() or not shown) then setUnread(turn.slot, true) end
+		local news = turn.who == "claude" or turn.who == "error" and turn.job ~= nil
+		if news and (turn.slot ~= store.ViewSlot() or not shown) then setUnread(turn.slot, true) end
 		if not shown and (turn.who == "claude" or turn.who == "error") then
 			local first = (turn.text:match("^%s*([^\n]+)") or ""):gsub("%*%*", ""):gsub("`", "")
 			if #first > 110 then first = first:sub(1, 107) .. "..." end
@@ -481,7 +447,7 @@ end
 bus:On("COMPANION_STATUS", follow)
 bus:On("COMPANION_ANSWER", follow)
 WC.Board.SetPoster(function(slot, text, opts) return WowCompanion_Recent(slot, text, opts) end)
-handle("usage", usage, function() usage({}) end)
+handle("usage", usage, usage)
 WC.Conversations.Serve()
 
 -- /wc's agent commands (WowCompanion_Link owns /wc)
@@ -512,5 +478,4 @@ WC.Companion = {
 		setUnread(slot or "", false)
 		paintConversations()
 	end,
-	compacting = store.Compacting,
 }
