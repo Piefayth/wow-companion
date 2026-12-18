@@ -1,5 +1,5 @@
 use super::{
-    BINARY, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
+    ADDONS, BINARY, CLI, DEV, LINT, NAV, PROVE_RESTORE, Plan, SETUP, SHIPPING, Scratch, State, Stats, TESTS, TIMEOUT, TRAVEL,
     WORK_CLOCK, WORKSPACE, WOWSIM_CORE, command, inputs, passed, plan, plan_from_impact,
 };
 use crate::{contain, graph::Set, queue, source, suites};
@@ -73,17 +73,27 @@ fn prove_restore_selection_follows_impact() -> Result<()> {
 }
 
 #[test]
+fn addon_runtime_inputs() {
+    use super::affected_cargo_suites;
+    assert_eq!(affected_cargo_suites(&set("tools/channel_traces/seed-204.json")), [WORKSPACE, ADDONS]);
+    assert_eq!(affected_cargo_suites(&set("docs/api-1.60.1-signatures.txt")), [ADDONS]);
+    for suite in [ADDONS, WOWSIM_CORE] {
+        assert!(super::cargo_suite_digest(suite).is_none());
+    }
+}
+
+#[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 153);
+    assert_eq!(files.len(), 150);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
         set(
-            "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_plants.py test_repository_paths.py test_requirements.py"
+            "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_luagame.py test_plants.py test_repository_paths.py test_requirements.py"
         )
     );
-    assert!(set("test_arrow.py test_plan.py").is_subset(&registry["nav"]));
+    assert!(registry["nav"].contains("test_plan.py"));
     assert!(
         set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_pages.py test_market_planner.py")
             .is_subset(&registry["market"])
@@ -91,7 +101,7 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(registry["motion"].contains("test_bags_full.py"));
     let mcp = "agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
         compendium_precompute presence_batch items harvest combatlog crafts farm market_price
-        market_scan auctions scans money_words saves errand_kinds errands_route arrow";
+        market_scan auctions scans money_words saves errand_kinds errands_route";
     assert_eq!(
         registry["mcp"],
         mcp.split_whitespace().map(|s| format!("test_{s}.py")).collect()
@@ -110,14 +120,14 @@ fn inventory_and_ownership() -> Result<()> {
     for (area, count) in [
         ("common", 0),
         ("compendium", 60),
-        ("agent", 40),
-        ("nav", 19),
+        ("agent", 39),
+        ("nav", 18),
         ("market", 44),
         ("motion", 28),
-        ("mcp", 23),
+        ("mcp", 22),
     ] {
         let p = plan(&ids(area), &files, &Set::new(), &[])?;
-        assert_eq!(p.checks.len() + p.excluded.len(), count + 11, "{area}");
+        assert_eq!(p.checks.len() + p.excluded.len(), count + registry["common"].len() + 1, "{area}");
         let mut expected = &registry[area] | &registry["common"];
         expected.insert(LINT.into());
         assert_eq!(p.checks.into_iter().chain(p.excluded).collect::<Set>(), expected);
@@ -132,8 +142,8 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.cargo,
             match area {
-                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV],
-                _ => vec![WORKSPACE, TESTS, SHIPPING, CLI],
+                "nav" => vec![WORKSPACE, TESTS, SHIPPING, CLI, NAV, ADDONS],
+                _ => vec![WORKSPACE, TESTS, SHIPPING, CLI, ADDONS],
             }
         );
     }
