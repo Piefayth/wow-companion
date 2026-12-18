@@ -21,6 +21,26 @@ struct Cli {
     command: Cmd,
 }
 
+/// A change to a card's roles (`Roles::apply`): an empty value unsets a field (the CLI's default
+/// model; no review).
+#[derive(clap::Args)]
+struct RoleArgs {
+    #[arg(long)]
+    worker: Option<String>,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long)]
+    reviewer: Option<String>,
+    #[arg(long)]
+    review_model: Option<String>,
+}
+
+impl From<RoleArgs> for wc_orch::model::Roles {
+    fn from(a: RoleArgs) -> Self {
+        Self { worker: a.worker, model: a.model, reviewer: a.reviewer, review_model: a.review_model }
+    }
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Drive the directory until killed (the stack runs this).
@@ -48,6 +68,17 @@ enum Cmd {
         notes: Option<String>,
     },
     Priority { id: String, priority: String },
+    /// Which agents and models work and review a card.
+    Assign {
+        id: String,
+        #[command(flatten)]
+        roles: RoleArgs,
+    },
+    /// Which agents and models work and review the cards added from now on.
+    Defaults {
+        #[command(flatten)]
+        roles: RoleArgs,
+    },
     /// How many cards may work at once, each in its own worktree slot.
     Slots { n: usize },
     /// Stop launching jobs (running ones finish).
@@ -178,6 +209,8 @@ fn main() -> Result<()> {
         Cmd::Stop { id } => commands::stop(&store, &id)?,
         Cmd::Enqueue { title, priority, notes } => println!("{}", commands::enqueue(&store, &title, &priority, notes)?),
         Cmd::Priority { id, priority } => commands::set_priority(&store, &id, &priority)?,
+        Cmd::Assign { id, roles } => commands::assign(&store, &id, &roles.into())?,
+        Cmd::Defaults { roles } => commands::set_defaults(&store, &roles.into())?,
         Cmd::Slots { n } => commands::set_slots(&store, n)?,
         Cmd::Pause => store.set_paused(true)?,
         Cmd::Resume => store.set_paused(false)?,

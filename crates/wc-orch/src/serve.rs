@@ -219,6 +219,7 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
     }
     let id = |prefix: &str| req.path.strip_prefix(prefix).map(percent_decode);
     let json: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+    let roles = || Ok::<_, anyhow::Error>(serde_json::from_value::<crate::model::Roles>(json.clone())?);
     let text = |key: &str| json[key].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
     let done = |stream: &mut TcpStream, r: Result<()>| match r {
         Ok(()) => respond(stream, "200 OK", "application/json", br#"{"ok":true}"#),
@@ -246,6 +247,11 @@ fn handle(mut stream: TcpStream, board: &Board) -> Result<()> {
             &mut stream,
             board.store().and_then(|s| commands::set_priority(&s, &id("/api/priority/").unwrap_or_default(), &text("priority").unwrap_or_default())),
         ),
+        // An empty field unsets it (`Roles::apply`).
+        "POST" if id("/api/assign/").is_some() => {
+            done(&mut stream, roles().and_then(|r| board.store().and_then(|s| commands::assign(&s, &id("/api/assign/").unwrap_or_default(), &r))))
+        }
+        "POST" if req.path == "/api/defaults" => done(&mut stream, roles().and_then(|r| board.store().and_then(|s| commands::set_defaults(&s, &r)))),
         "POST" if req.path == "/api/slots" => match json["slots"].as_u64() {
             None => respond(&mut stream, "400 Bad Request", "application/json", br#"{"error":"slots must be a number"}"#),
             Some(n) => done(&mut stream, board.store().and_then(|s| commands::set_slots(&s, n as usize))),
@@ -358,7 +364,10 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{model::Task, store::Store};
+    use crate::{
+        model::{Roles, Task},
+        store::Store,
+    };
     use std::fs;
 
     fn get(port: u16, request: &str) -> String {
@@ -421,6 +430,16 @@ mod tests {
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P0"}"#, "").contains("\"ok\":true"));
         assert!(post(port, "/api/priority/c1", r#"{"priority":"P9"}"#, "").starts_with("HTTP/1.1 400"));
         assert_eq!(store.queue().unwrap().tasks[0].priority, "P0");
+        let assign = r#"{"worker":"agy","model":"gemini-4-neon-high","reviewer":"claude","review_model":"opus"}"#;
+        assert!(post(port, "/api/assign/c1", assign, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/assign/c1", r#"{"model":""}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/assign/c1", r#"{"worker":"gpt"}"#, "").starts_with("HTTP/1.1 400"));
+        assert!(post(port, "/api/assign/c1", r#"{"reviewer":"opus"}"#, "").starts_with("HTTP/1.1 400"), "a reviewer is an agent");
+        let agy_reviewed_by_opus = Roles { worker: Some("agy".into()), model: None, reviewer: Some("claude".into()), review_model: Some("opus".into()) };
+        assert_eq!(store.queue().unwrap().tasks[0].roles, agy_reviewed_by_opus);
+        assert!(post(port, "/api/defaults", r#"{"worker":"agy","reviewer":"claude","review_model":"opus"}"#, "").contains("\"ok\":true"));
+        assert!(post(port, "/api/enqueue", r#"{"title":"Agy does this"}"#, "").contains("\"ok\":true"));
+        assert_eq!(store.queue().unwrap().tasks.last().unwrap().roles, agy_reviewed_by_opus, "a new card takes the defaults");
         assert!(post(port, "/api/slots", r#"{"slots":3}"#, "").contains("\"ok\":true"));
         assert_eq!(store.queue().unwrap().policy.max_wip, 3);
         assert!(post(port, "/api/enqueue", r#"{"title":"Fix the thing","priority":"P2"}"#, "").contains("fix-the-thing"));

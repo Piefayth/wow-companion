@@ -1,5 +1,6 @@
 //! What a human defines: cards and policy (`queue.toml`).
 //! The engine never writes a card's progress here; progress lives only in the card's journal.
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -41,6 +42,8 @@ pub struct Policy {
     /// Run in the main checkout after each landing (by the merge job, once it has recorded the
     /// landing), with the checkout's tools first on PATH, one landing at a time.
     pub after_land: Vec<Vec<String>>,
+    /// Who works and reviews a card the player adds (`enqueue`).
+    pub new_cards: Roles,
 }
 
 impl Default for Policy {
@@ -73,6 +76,7 @@ impl Default for Policy {
                     "data::tests".into(),
                 ],
             ],
+            new_cards: Roles::default(),
         }
     }
 }
@@ -85,15 +89,8 @@ pub struct Task {
     pub priority: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<String>,
-    /// `astra` (Codex, the default), `claude` or `agy` (Antigravity).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worker: Option<String>,
-    /// The worker's model, e.g. `gemini-4-neon-high` for agy; the CLI's own default when unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    /// Claude model that reviews the branch after it passes its checks; no review when unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reviewer: Option<String>,
+    #[serde(flatten)]
+    pub roles: Roles,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     /// Cards sharing a lane never hold slots at the same time.
@@ -107,6 +104,47 @@ pub struct Task {
     pub proof: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+}
+
+/// Who works a card and who reviews it: each an agent (one of `WORKERS`) and its model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Roles {
+    /// `astra` (Codex, the default), `claude` or `agy` (Antigravity).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// The worker's model, e.g. `gemini-4-neon-high` for agy; the CLI's own default when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The agent that reviews the branch after it passes its checks; no review when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
+    /// The reviewer's model; the CLI's own default when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_model: Option<String>,
+}
+
+impl Roles {
+    /// Sets every field `change` names, an empty one to unset; a change naming an unknown agent
+    /// changes nothing.
+    pub fn apply(&mut self, change: &Roles) -> Result<()> {
+        let set = |s: &String| Some(s.trim()).filter(|s| !s.is_empty()).map(String::from);
+        for agent in [&change.worker, &change.reviewer].into_iter().flatten().filter_map(set) {
+            if !WORKERS.contains(&agent.as_str()) {
+                bail!("{agent:?} is not an agent; agents are {WORKERS:?}");
+            }
+        }
+        for (field, new) in [
+            (&mut self.worker, &change.worker),
+            (&mut self.model, &change.model),
+            (&mut self.reviewer, &change.reviewer),
+            (&mut self.review_model, &change.review_model),
+        ] {
+            if let Some(v) = new {
+                *field = set(v);
+            }
+        }
+        Ok(())
+    }
 }
 
 fn ps1(script: &str) -> Vec<String> {
@@ -137,7 +175,7 @@ impl Task {
     }
 
     pub fn worker(&self) -> &str {
-        self.worker.as_deref().unwrap_or("astra")
+        self.roles.worker.as_deref().unwrap_or("astra")
     }
 }
 

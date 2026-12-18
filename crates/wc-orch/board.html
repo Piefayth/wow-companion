@@ -146,6 +146,7 @@
   .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin: 8px 0 2px; }
   .step { font-size: 11px; font-weight: 600; color: var(--faint); min-width: 0; overflow: hidden; white-space: nowrap; }
   .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: #2a3342; margin-bottom: 3px; }
+  .step i { display: block; font-style: normal; font-family: var(--mono); font-size: 10px; font-weight: 400; color: var(--faint); margin-top: 1px; }
   .step.done { color: var(--muted); }
   .step.done::before { background: #2f4c73; }
   .step.now { color: var(--blue); }
@@ -171,6 +172,12 @@
   .live b { flex: none; font-weight: 700; color: var(--text); }
   .live span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .waiting { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  /* Who holds each role, with its model; the role whose job runs now is lit. */
+  .who { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 5px; font-size: 11.5px; color: var(--faint); }
+  .who span { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .who b { font-weight: 600; color: var(--muted); }
+  .who code { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .who .on b, .who .on code { color: var(--blue); }
 
   .latest {
     margin-top: 6px; font-size: 12.5px; color: #c8d3e4; overflow-wrap: anywhere;
@@ -302,6 +309,14 @@
   .prio button.on.p0 { border-color: var(--red); color: #ff9a9a; }
   .prio button.on.p1 { border-color: var(--amber); color: #ffd782; }
   .prio button.on.p2 { border-color: var(--blue); color: #9accff; }
+  .assign { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; align-items: center; font-size: 12.5px; }
+  .assign label { color: var(--muted); }
+  .assign .row { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; }
+  .assign .row p { margin: 0; flex: 1; font-size: 12px; color: var(--muted); }
+  .jobs { display: flex; flex-direction: column; gap: 6px; }
+  .job { display: flex; gap: 8px; align-items: baseline; min-width: 0; padding: 6px 9px; border-radius: 6px; background: #10141b; border: 1px solid #222a36; font-size: 12.5px; cursor: pointer; }
+  .job b { flex: none; text-transform: capitalize; }
+  .job code { margin-left: auto; flex: none; font-family: var(--mono); font-size: 11px; color: #9accff; }
   /* Stopping lives only here, fenced off from scrolling and card taps. */
   .stop-zone { margin-top: 20px; padding-top: 12px; border-top: 1px solid #3a2228; display: flex; gap: 10px; align-items: center; }
   .stop-zone p { margin: 0; font-size: 12px; color: var(--muted); flex: 1; }
@@ -354,11 +369,7 @@
 </header>
 
 <div id="addBar" class="add-bar">
-  <select id="addPriority">
-    <option value="P0">P0</option>
-    <option value="P1" selected>P1</option>
-    <option value="P2">P2</option>
-  </select>
+  <select id="addPriority"></select>
   <input id="addTitle" placeholder="Card title" enterkeyhint="next" />
   <textarea id="addNotes" rows="2" placeholder="Notes (optional)"></textarea>
   <button class="grow" onclick="toggleAdd()">Cancel</button>
@@ -402,8 +413,8 @@ const STAGE_LABEL = {
 };
 // The four jobs a card goes through; a stage, or the kind of its running job, names its step.
 const STEPS = ['Work', 'Check', 'Review', 'Merge'];
+const STEP_KINDS = ['work', 'check', 'review', 'merge'];
 const STEP_AT = { work: 0, check: 1, review: 2, ready: 3, merge: 3 };
-const PRIORITIES = ['P0-PRE', 'P0', 'P1', 'P2'];
 let STATE = null;
 // Set once the player picks a tab; until then the phone opens on whatever needs them.
 let pickedTab = null;
@@ -524,7 +535,11 @@ function stepsHtml(c) {
     // A card with no reviewer goes from its checks straight to the merge.
     if (i === 2 && !c.task.reviewer) cls = 'skip';
     const counted = i === at && fill;
-    return `<span class="step ${cls}${i === 3 ? ' merge' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}>${name}</span>`;
+    // Time its ended jobs took (`spent`), plus the job running now.
+    const kind = STEP_KINDS[i];
+    const secs = c.spent[kind] + (s.running && s.running.kind === kind && c.live ? now() - c.live.started_at : 0);
+    const time = secs ? `<i>${fmtDur(secs)}</i>` : '';
+    return `<span class="step ${cls}${i === 3 ? ' merge' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}>${name}${time}</span>`;
   }).join('')}</div>`;
 }
 // What the card went around for (machine.rs Tally). Repeats are what cost time, so its face names only those.
@@ -537,6 +552,21 @@ function churnHtml(t) {
   if (t.lost) f.push(`<b>${t.lost}</b> lost`);
   if (t.grants) f.push(`<b>${t.grants}</b> grant${t.grants > 1 ? 's' : ''}`);
   return f.length ? `<div class="churn">${f.join(' · ')}</div>` : '';
+}
+// The model a role uses: as the CLI reports it while that role's job runs, else as the card names it.
+const AGENT_JOBS = ['work', 'review'];
+function roleModel(c, role) {
+  const s = c.state;
+  if (s.running && s.running.kind === role && c.live && c.live.model) return c.live.model;
+  return (role === 'work' ? c.task.model : c.task.review_model) || 'default';
+}
+function whoHtml(c) {
+  const t = c.task, kind = c.state.running && c.state.running.kind;
+  const work = `<span class="${kind === 'work' ? 'on' : ''}"><b>${esc(t.worker || 'astra')}</b> <code>${esc(roleModel(c, 'work'))}</code></span>`;
+  const review = t.reviewer
+    ? `<span class="${kind === 'review' ? 'on' : ''}"><b>review ${esc(t.reviewer)}</b> <code>${esc(roleModel(c, 'review'))}</code></span>`
+    : '<span>no review</span>';
+  return `<div class="who">${work}${review}</div>`;
 }
 function liveFacts(l) {
   const f = [`<b>${fmtDur(now() - l.started_at)}</b> running`];
@@ -686,7 +716,7 @@ function render(st) {
   // Answers first, then parked; launch order for the queue; newest first for what landed.
   cols.you.sort((a, b) => needsYou(b) - needsYou(a) || b.since - a.since);
   cols.in_flight.sort((a, b) => STEP_AT[b.state.stage] - STEP_AT[a.state.stage]);
-  cols.queued.sort((a, b) => PRIORITIES.indexOf(a.task.priority) - PRIORITIES.indexOf(b.task.priority));
+  cols.queued.sort((a, b) => st.priorities.indexOf(a.task.priority) - st.priorities.indexOf(b.task.priority));
   cols.landed.sort((a, b) => b.since - a.since);
 
   document.body.classList.toggle('paused', st.paused);
@@ -753,12 +783,13 @@ function renderCard(c, graph) {
 
   if (c.column === 'you') {
     if (!needsYou(c)) {
-      return `<article class="card compact" ${open}>${top('<span class="tag parked">Parked</span>')}<div class="card-title">${esc(t.title)}</div>${churn}</article>`;
+      return `<article class="card compact" ${open}>${top('<span class="tag parked">Parked</span>')}<div class="card-title">${esc(t.title)}</div>${whoHtml(c)}${churn}</article>`;
     }
     return `<article class="card alert" ${open}>
       ${top(`<span class="tag alert">${esc(STAGE_LABEL[s.stage])}</span>`)}
       <div class="card-title">${esc(t.title)}</div>
       ${youHtml(c)}
+      ${whoHtml(c)}
       ${churn}
       ${grantHtml(c)}
     </article>`;
@@ -779,6 +810,7 @@ function renderCard(c, graph) {
       ${stepsHtml(c)}
       ${liveHtml(c)}
       ${word && kind === 'work' ? `<div class="latest"><span class="when">${fmtTs(word.ts)}</span>${mdInline(word.msg)}</div>` : ''}
+      ${whoHtml(c)}
       <div class="card-sub">${facts.map(f => `<span class="fact">${f}</span>`).join(' · ')}</div>
       ${churn}
     </article>`;
@@ -789,6 +821,7 @@ function renderCard(c, graph) {
       ${top(c.waiting ? '' : '<span class="tag ready">Launching</span>')}
       <div class="card-title">${esc(t.title)}</div>
       ${c.waiting ? `<div class="waiting">${esc(c.waiting)}</div>` : ''}
+      ${whoHtml(c)}
       ${churn}
     </article>`;
   }
@@ -835,6 +868,12 @@ function openSummary() {
     : 'idle: no broker running']);
   if (st.hold) facts.push(['hold', esc(st.hold)]);
   html += factsHtml(facts);
+  html += `<div class="detail-sec"><h4>New cards</h4>${rolesForm(st.new_cards, '/api/defaults', 'Who works and reviews each card you add from now on.')}</div>`;
+  const running = st.cards.filter(c => c.state.running);
+  html += `<div class="detail-sec"><h4>Running now</h4>${running.length ? `<div class="jobs">${running.map(c => {
+    const kind = c.state.running.kind;
+    return `<div class="job" onclick="openCard('${esc(c.task.id)}')"><b>${esc(kind)}</b><span class="card-id">${esc(c.task.id)}</span>${AGENT_JOBS.includes(kind) ? `<code>${esc(roleModel(c, kind))}</code>` : ''}</div>`;
+  }).join('')}</div>` : '<div class="empty">Nothing</div>'}</div>`;
   showSheet('Summary', html);
 }
 
@@ -864,8 +903,10 @@ async function openCard(id) {
   if (c.waiting && c.column !== 'in_flight') facts.push(['waiting', esc(c.waiting)]);
   if (s.running) facts.push(['job', `${esc(s.running.kind)} <code>${esc(s.running.job)}</code> in ${esc(s.running.slot)}`]);
   else if (s.slot) facts.push(['slot', esc(s.slot), true]);
-  facts.push(['worker', esc(t.worker || 'astra') + (c.live && c.live.model ? ` · ${esc(c.live.model)}` : t.model ? ` · ${esc(t.model)}` : '')]);
-  if (t.reviewer) facts.push(['reviewer', esc(t.reviewer)]);
+  if (s.stage === 'landed') {
+    facts.push(['worker', `${esc(t.worker || 'astra')} · ${esc(roleModel(c, 'work'))}`]);
+    facts.push(['reviewer', t.reviewer ? `${esc(t.reviewer)} · ${esc(roleModel(c, 'review'))}` : 'none']);
+  }
   if (t.lane) facts.push(['lane', esc(t.lane), true]);
   facts.push(['branch', esc(t.branch || `orch/${t.id}`), true]);
   if (s.stage === 'landed') facts.push(['commit', esc(s.commit), true]);
@@ -874,11 +915,15 @@ async function openCard(id) {
   html += factsHtml(facts);
   // Priority orders launches and the CPU tickets every job asks for, so any card not landed takes it.
   if (s.stage !== 'landed') {
-    html += `<div class="prio"><span>Priority</span>${PRIORITIES.map(p => p === t.priority
+    html += `<div class="prio"><span>Priority</span>${STATE.priorities.map(p => p === t.priority
       ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
       : `<button onclick="postAction('/api/priority/${eid}', { priority: '${p}' }, this)">${p}</button>`).join('')}</div>`;
   }
 
+  if (s.stage !== 'landed') {
+    const note = "Holds from the card's next job. A new worker starts a fresh session.";
+    html += `<div class="detail-sec"><h4>Agents</h4>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`, note)}</div>`;
+  }
   if (c.column === 'you') html += `<div class="detail-sec"><h4>${needsYou(c) ? 'Waiting on you' : 'Parked'}</h4>${youHtml(c)}${grantHtml(c)}</div>`;
   if (s.answers.length) {
     html += `<div class="detail-sec"><h4>Your answers <span class="h4-meta">binding on its worker and reviewer</span></h4>
@@ -916,6 +961,28 @@ async function openCard(id) {
     html += `<div class="stop-zone"><p>Parks the card until you reopen it.</p><button class="danger" onclick="postAction('/api/stop/${eid}', null, this)">Park</button></div>`;
   }
   showSheet(t.title, html);
+}
+
+// One form for a set of roles (model.rs Roles): a card's (/api/assign) or new cards' (/api/defaults).
+// An unset worker is astra; model suggestions are every model the board knows of.
+function rolesForm(r, url, note) {
+  const known = new Set();
+  for (const x of STATE.cards) for (const m of [x.task.model, x.task.review_model, x.live && x.live.model]) if (m) known.add(m);
+  const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${none}</option>`]
+    .concat(STATE.workers.map(w => `<option${w === pick ? ' selected' : ''}>${esc(w)}</option>`)).join('');
+  return `<form class="assign" onsubmit="saveRoles(event, '${esc(url)}')">
+    <label>Worker</label><select name="worker">${agents(r.worker, 'astra (default)')}</select>
+    <label>Model</label><input name="model" list="models" value="${esc(r.model || '')}" placeholder="the worker's default" autocomplete="off">
+    <label>Reviewer</label><select name="reviewer">${agents(r.reviewer, 'no review')}</select>
+    <label>Model</label><input name="review_model" list="models" value="${esc(r.review_model || '')}" placeholder="the reviewer's default" autocomplete="off">
+    <div class="row"><p>${note}</p><button class="primary">Save</button></div>
+  </form><datalist id="models">${[...known].sort().map(m => `<option value="${esc(m)}">`).join('')}</datalist>`;
+}
+async function saveRoles(ev, url) {
+  ev.preventDefault();
+  const f = ev.target;
+  const roles = { worker: f.worker.value, model: f.model.value, reviewer: f.reviewer.value, review_model: f.review_model.value };
+  await postAction(url, roles, f.querySelector('button'));
 }
 
 // Every action names the button that sent it: the button stays disabled until the
@@ -956,6 +1023,8 @@ async function setSlots(delta, btn) {
 }
 function toggleAdd() {
   const bar = document.getElementById('addBar');
+  const pick = document.getElementById('addPriority');
+  if (!pick.options.length) pick.innerHTML = STATE.priorities.map(p => `<option${p === 'P1' ? ' selected' : ''}>${esc(p)}</option>`).join('');
   bar.classList.toggle('open');
   if (bar.classList.contains('open')) document.getElementById('addTitle').focus();
 }
