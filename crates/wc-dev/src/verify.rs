@@ -3,22 +3,28 @@
 mod tests;
 use crate::{
     contain::{self, Stats},
+    fresh,
     graph::Set,
-    memo, rust, source,
+    rust, source,
     suites::{
-        self, AGENT, BINARY, CLI, CLIENT, DEV, LINT, MARKET, NAV, NAVIGATION, REPOSITORY, SHIPPING,
-        TESTS, WORKBENCH, WORKSPACE, WOWSIM_CORE, affected_cargo_suites, by_area,
+        self, ADDONS, ADDONS_ARROW, ADDONS_LOAD, AGENT, AGENT_PERM, BINARY, CHECKLIST, CLI, CLIENT,
+        COMPENDIUM_INT, DATA_TESTS, DEV, GUIDES, LATENCY, LINT, MARKET, MARKET_TOOLS, MCP_INT,
+        NAV_BUILD, NAV_PREFIX, NAV_REST, NAV_TRAVEL, NAV_WALK, REPOSITORY, SHIPPING, SIM_UI,
+        STREAM, TESTS, THIRDPARTY, WORKBENCH, WORKSPACE, WORKSPACE_AGENT, WORKSPACE_HARVEST,
+        WORKSPACE_ITEMS, WORKSPACE_LINK, WORKSPACE_MARKET, WOWSIM_BUILD, WOWSIM_PREFIX, WOWSIM_UI,
+        WOWSIM_UNIT, affected_cargo_suites, by_area,
     },
     ui,
 };
 use anyhow::{Context, Result, ensure};
+use rayon::prelude::*;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     env, fs,
     path::{Path, PathBuf},
     process::{self, Command},
     sync::{
-        LazyLock,
+        Condvar, LazyLock, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Instant, SystemTime},
@@ -47,14 +53,59 @@ pub struct Options {
     no_cache: bool,
 }
 
-const CACHE: &str = "target/verify";
+const LOCAL_CACHE: &str = "target/verify";
+const PASS_VERSION: &str = "verify-pass-v2";
 
-fn prerequisite(name: &str) -> Option<&'static str> {
-    match name {
-        LINT | TESTS | SHIPPING | CLI | REPOSITORY => Some(DEV),
-        AGENT | MARKET | WOWSIM_CORE | CLIENT | WORKBENCH => Some(BINARY),
-        _ => None,
+fn is_wowsim(name: &str) -> bool {
+    name.starts_with(WOWSIM_PREFIX) && name != WOWSIM_BUILD
+}
+
+fn is_nav(name: &str) -> bool {
+    name.starts_with(NAV_PREFIX) && name != NAV_BUILD
+}
+
+fn is_workspace_check(name: &str) -> bool {
+    matches!(
+        name,
+        WORKSPACE
+            | DATA_TESTS
+            | WORKSPACE_LINK
+            | WORKSPACE_AGENT
+            | WORKSPACE_MARKET
+            | WORKSPACE_HARVEST
+            | WORKSPACE_ITEMS
+            | COMPENDIUM_INT
+            | MCP_INT
+    )
+}
+
+fn needs_binary(name: &str) -> bool {
+    matches!(
+        name,
+        AGENT | AGENT_PERM | MARKET | MARKET_TOOLS | STREAM | CLIENT
+    )
+}
+
+fn needs_dev(name: &str) -> bool {
+    matches!(name, LINT | TESTS | SHIPPING | CLI | REPOSITORY)
+}
+
+fn prerequisites(name: &str, prepare: &[&'static str]) -> Vec<&'static str> {
+    let mut deps = Vec::new();
+    let has = |p: &'static str| prepare.contains(&p);
+    if needs_dev(name) && has(DEV) {
+        deps.push(DEV);
     }
+    if (needs_binary(name) || is_workspace_check(name)) && has(BINARY) {
+        deps.push(BINARY);
+    }
+    if is_wowsim(name) && has(WOWSIM_BUILD) {
+        deps.push(WOWSIM_BUILD);
+    }
+    if is_nav(name) && has(NAV_BUILD) {
+        deps.push(NAV_BUILD);
+    }
+    deps
 }
 
 struct Plan {
@@ -90,70 +141,95 @@ enum State {
 
 impl Plan {
     fn new(mut checks: Vec<&'static str>) -> Self {
-        let mut prepare = Vec::new();
-        if !checks.is_empty() {
+        if !checks.is_empty() && !checks.contains(&LINT) {
             checks.push(LINT);
+        }
+        Self::for_checks(checks)
+    }
+
+    /// Build a plan with only the prepare steps required by `checks`.
+    fn for_checks(checks: Vec<&'static str>) -> Self {
+        let mut prepare = Vec::new();
+        if checks.iter().any(|s| needs_dev(s)) {
             prepare.push(DEV);
         }
-        if checks.iter().any(|s| prerequisite(s) == Some(BINARY)) {
-            // Workspace integration tests publish the same debug exe the simulator launches.
-            prepare.push(match checks.iter().position(|s| *s == WORKSPACE) {
-                Some(i) => checks.remove(i),
-                None => BINARY,
-            });
+        if checks.iter().any(|s| needs_binary(s)) {
+            prepare.push(BINARY);
+        }
+        if checks.iter().filter(|s| is_wowsim(s)).count() >= 2 {
+            prepare.push(WOWSIM_BUILD);
+        }
+        if checks.iter().filter(|s| is_nav(s)).count() >= 2 {
+            prepare.push(NAV_BUILD);
         }
         Self { prepare, checks }
     }
+
     fn schedule(
         &self,
         one: impl Fn(&str) -> State + Sync,
     ) -> Result<BTreeMap<&'static str, State>> {
-        use rayon::prelude::*;
-        if self.checks.is_empty() {
+        if self.prepare.is_empty() && self.checks.is_empty() {
             return Ok(BTreeMap::new());
         }
+        let slots: BTreeMap<&'static str, (Mutex<Option<State>>, Condvar)> = self
+            .prepare
+            .iter()
+            .copied()
+            .map(|name| (name, (Mutex::new(None), Condvar::new())))
+            .collect();
+        let threads = (self.prepare.len() + self.checks.len()).max(1);
         let pool = rayon::ThreadPoolBuilder::new()
             // Compiles, test binaries and lint take CPU tickets, so they, not a thread count, bound
             // how much runs at once.
-            .num_threads(self.checks.len())
+            .num_threads(threads)
             .build()?;
-        // Each build gates only its consumers. Independent checks can start immediately.
         let one = &one;
-        let group = |build: Option<&'static str>| {
-            let (dep, workspace) = match build {
-                Some(WORKSPACE) => (Some(BINARY), Some((WORKSPACE, one(WORKSPACE)))),
-                _ => (build, None),
-            };
-            // A cached pass or failed run cannot guarantee a current executable.
-            let built = match workspace {
-                Some((_, State::Ok)) => None,
-                _ => dep.map(|name| (name, one(name))),
-            };
-            let checks = self.checks
-                .par_iter()
-                .copied()
-                .filter(move |name| prerequisite(name) == dep)
-                .map(move |name| {
-                    if let Some((build, State::Fail)) = built {
-                        println!("blocked {name} by {build}");
-                        (name, State::Blocked)
-                    } else {
-                        (name, one(name))
-                    }
-                });
-            workspace.into_par_iter().chain(built).chain(checks)
-        };
-        Ok(pool.install(|| {
-            self.prepare
-                .par_iter()
-                .copied()
-                .map(Some)
-                .chain(rayon::iter::once(None))
-                .flat_map(group)
-                .collect()
-        }))
+        let slots = &slots;
+        let prepare_list = &self.prepare;
+        let results: Mutex<BTreeMap<&'static str, State>> = Mutex::new(BTreeMap::new());
+        pool.install(|| {
+            rayon::scope(|s| {
+                for &prep in prepare_list {
+                    let results = &results;
+                    s.spawn(move |_| {
+                        let st = one(prep);
+                        let (lock, cvar) = &slots[prep];
+                        *lock.lock().unwrap() = Some(st);
+                        cvar.notify_all();
+                        results.lock().unwrap().insert(prep, st);
+                    });
+                }
+                for &chk in &self.checks {
+                    let results = &results;
+                    s.spawn(move |_| {
+                        let deps = prerequisites(chk, prepare_list);
+                        let mut blocked_by = None;
+                        for dep in deps {
+                            let (lock, cvar) = &slots[dep];
+                            let mut guard = lock.lock().unwrap();
+                            while guard.is_none() {
+                                guard = cvar.wait(guard).unwrap();
+                            }
+                            if guard.unwrap() == State::Fail && blocked_by.is_none() {
+                                blocked_by = Some(dep);
+                            }
+                        }
+                        let st = if let Some(dep) = blocked_by {
+                            println!("blocked {chk} by {dep}");
+                            State::Blocked
+                        } else {
+                            one(chk)
+                        };
+                        results.lock().unwrap().insert(chk, st);
+                    });
+                }
+            });
+        });
+        Ok(results.into_inner().unwrap())
     }
 }
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn new(dir: &Path) -> Result<Self> {
@@ -175,7 +251,15 @@ impl Scratch {
     fn publish(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         let tmp = self.0.join(path.file_name().unwrap());
         fs::write(&tmp, bytes)?;
-        Ok(fs::rename(tmp, path)?)
+        // Content-addressed passes may already exist from another worktree.
+        match fs::rename(&tmp, path) {
+            Ok(()) => Ok(()),
+            Err(_) if path.is_file() => {
+                let _ = fs::remove_file(&tmp);
+                Ok(())
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 }
 impl Drop for Scratch {
@@ -191,39 +275,6 @@ struct CargoPass {
     when: SystemTime,
 }
 
-/// Exclude the orchestration module so its edits preserve cached test passes.
-fn engine_digest() -> Option<[u8; 32]> {
-    static DIGEST: LazyLock<Option<[u8; 32]>> = LazyLock::new(|| {
-        let src = Path::new("crates/wc-dev/src");
-        if !src.is_dir() {
-            return memo::binary();
-        }
-        let mut files = source::files(src, "rs").ok()?;
-        files.retain(|p| {
-            let norm = source::slash(p);
-            !norm.ends_with("/orch.rs") && !norm.contains("/orch/")
-        });
-        for extra in ["crates/wc-dev/Cargo.toml", "crates/wc-dev/Cargo.lock"] {
-            let p = PathBuf::from(extra);
-            if p.is_file() {
-                files.push(p);
-            }
-        }
-        files.sort();
-        let mut h = blake3::Hasher::new();
-        for p in files {
-            h.update(source::slash(&p).as_bytes());
-            h.update(&[0]);
-            if let Ok(bytes) = fs::read(&p) {
-                h.update(&bytes);
-            }
-            h.update(&[0]);
-        }
-        Some(h.finalize().into())
-    });
-    *DIGEST
-}
-
 fn rustc_version() -> &'static str {
     static VER: LazyLock<String> = LazyLock::new(|| {
         Command::new("rustc")
@@ -236,21 +287,89 @@ fn rustc_version() -> &'static str {
     &VER
 }
 
-/// Skip suites whose runtime inputs extend beyond the digest.
-fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
-    if !name.starts_with("cargo test ") || name.starts_with(WOWSIM_CORE) || name == REPOSITORY {
-        return None;
+fn pass_cache_dir() -> PathBuf {
+    contain::shared_cache_dir("wc-verify-cache").unwrap_or_else(|| PathBuf::from(LOCAL_CACHE))
+}
+
+fn pass_cache_path(dir: &Path, digest: &[u8; 32]) -> PathBuf {
+    dir.join(format!("pass-{}.json", blake3::Hash::from(*digest).to_hex()))
+}
+
+/// In-memory blake3 cache for files hashed during one `verify` run, so overlapping suites never
+/// re-read the same file from disk.
+#[derive(Default)]
+struct FileHasher {
+    files: Mutex<HashMap<PathBuf, Option<[u8; 32]>>>,
+    dirs: Mutex<HashMap<(PathBuf, String), Vec<PathBuf>>>,
+}
+
+impl FileHasher {
+    fn list(&self, dir: impl AsRef<Path>, ext: &str) -> Result<Vec<PathBuf>> {
+        let key = (dir.as_ref().to_path_buf(), ext.to_owned());
+        if let Some(cached) = self.dirs.lock().unwrap().get(&key) {
+            return Ok(cached.clone());
+        }
+        let found = source::files(&key.0, &key.1)?;
+        self.dirs.lock().unwrap().insert(key, found.clone());
+        Ok(found)
     }
+
+    fn hash_many(&self, paths: &[PathBuf]) -> Option<Vec<(PathBuf, [u8; 32])>> {
+        let missing: Vec<PathBuf> = {
+            let guard = self.files.lock().unwrap();
+            paths
+                .iter()
+                .filter(|p| !guard.contains_key(*p))
+                .cloned()
+                .collect()
+        };
+        if !missing.is_empty() {
+            let computed: Vec<(PathBuf, Option<[u8; 32]>)> = missing
+                .into_par_iter()
+                .map(|p| {
+                    let h = fs::read(&p).ok().map(|b| *blake3::hash(&b).as_bytes());
+                    (p, h)
+                })
+                .collect();
+            let mut guard = self.files.lock().unwrap();
+            for (p, h) in computed {
+                guard.entry(p).or_insert(h);
+            }
+        }
+        let guard = self.files.lock().unwrap();
+        let mut out = Vec::with_capacity(paths.len());
+        for p in paths {
+            let h = (*guard.get(p)?)?;
+            out.push((p.clone(), h));
+        }
+        Some(out)
+    }
+
+    fn hash_opt(&self, path: &Path) -> Option<Option<[u8; 32]>> {
+        match path.try_exists() {
+            Ok(false) => Some(None),
+            Ok(true) => {
+                let one = self.hash_many(&[path.to_path_buf()])?;
+                Some(Some(one[0].1))
+            }
+            Err(_) => None,
+        }
+    }
+}
+
+fn manifest_of(name: &str) -> PathBuf {
     let tokens: Vec<&str> = name.split_whitespace().collect();
-    let manifest = tokens
+    tokens
         .windows(2)
         .find(|w| w[0] == "--manifest-path")
         .map(|w| PathBuf::from(w[1]))
-        .unwrap_or_else(|| PathBuf::from("Cargo.toml"));
-    let roots = rust::crate_roots(&manifest).ok()?;
-    let included = rust::crate_included_files(&roots).ok()?;
+        .unwrap_or_else(|| PathBuf::from("Cargo.toml"))
+}
 
-    let mut files: Vec<PathBuf> = Vec::new();
+fn collect_crate_sources(manifest: &Path, include_dev: bool, hasher: &FileHasher) -> Option<Vec<PathBuf>> {
+    let roots = rust::crate_roots_with_dev(manifest, include_dev).ok()?;
+    let included = rust::crate_included_files(&roots).ok()?;
+    let mut files = Vec::new();
     for root in &roots {
         let base = if root.is_empty() {
             PathBuf::from(".")
@@ -259,10 +378,8 @@ fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
         };
         for sub in ["src", "tests", "examples"] {
             let dir = base.join(sub);
-            if dir.is_dir()
-                && let Ok(found) = source::files(&dir, "rs")
-            {
-                files.extend(found);
+            if dir.is_dir() {
+                files.extend(hasher.list(&dir, "rs").ok()?);
             }
         }
         for top in ["Cargo.toml", "Cargo.lock", "build.rs"] {
@@ -278,56 +395,476 @@ fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
             files.push(p);
         }
     }
-    if name == TESTS {
-        files.extend(suites::shipped_tools().map(PathBuf::from));
+    Some(files)
+}
+
+fn collect_dir_files(dir: &Path, exts: &[&str], hasher: &FileHasher, out: &mut Vec<PathBuf>) -> Option<()> {
+    if !dir.is_dir() {
+        return Some(());
     }
-    if matches!(name, NAV | NAVIGATION) {
-        // Both targets execute the navigation fixtures against the working addon.
-        files.extend(source::files("crates/wc-nav/tests", "lua").ok()?);
-        files.extend(source::files("addon", "lua").ok()?);
-    }
-    if manifest == Path::new("Cargo.toml") {
-        files.push(suites::SHARED_RANDOM.into());
-        files.extend(source::files("src/stream/channel", "lua").ok()?);
-        for dir in ["WowCompanion", "WowCompanion_Link", "WowCompanion_Agent"] {
-            files.extend(source::files(Path::new("addon").join(dir), "lua").ok()?);
+    if exts.is_empty() {
+        out.extend(hasher.list(dir, "").ok()?);
+    } else {
+        for ext in exts {
+            out.extend(hasher.list(dir, ext).ok()?);
         }
-        for f in [
-            "Cargo.lock",
-            ".mcp.json",
-            ".codex/config.toml",
-            ".agents/plugins/wc/mcp_config.json",
-            "docs/shipping.md",
-        ] {
-            let p = PathBuf::from(f);
-            if p.is_file() {
-                files.push(p);
+    }
+    Some(())
+}
+
+/// Hash the external inputs read by `data::tests` (`WTF/Account` folder names and `character*.txt`).
+fn hash_data_test_externals(h: &mut blake3::Hasher, hasher: &FileHasher) -> Option<()> {
+    let settings = wow_companion_settings::Settings::load();
+    let addons = settings.get("addons").map(PathBuf::from);
+    h.update(b"data-externals\0");
+    if let Some(addons) = addons {
+        if let Some(accounts) = addons
+            .parent()
+            .and_then(Path::parent)
+            .map(|client| client.join("WTF").join("Account"))
+        {
+            if accounts.is_dir() {
+                let folders = |dir: &Path| -> Vec<PathBuf> {
+                    let mut found: Vec<PathBuf> = fs::read_dir(dir)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.path())
+                        .collect();
+                    found.retain(|p| p.is_dir() && !p.ends_with("SavedVariables"));
+                    found.sort();
+                    found
+                };
+                for account in folders(&accounts) {
+                    h.update(account.file_name()?.to_string_lossy().as_bytes());
+                    h.update(&[0]);
+                    for realm in folders(&account) {
+                        for character in folders(&realm) {
+                            h.update(character.file_name()?.to_string_lossy().as_bytes());
+                            h.update(&[0]);
+                        }
+                    }
+                }
             }
         }
     }
+    h.update(b"exports\0");
+    if let Ok(made) = wow_companion_settings::made_dir() {
+        let mut exports = Vec::new();
+        for entry in fs::read_dir(&made).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if (fname == "character.txt"
+                || (fname.starts_with("character-") && fname.ends_with(".txt")))
+                && path.is_file()
+            {
+                exports.push(path);
+            }
+        }
+        exports.sort();
+        for (p, digest) in hasher.hash_many(&exports)? {
+            h.update(p.file_name()?.to_string_lossy().as_bytes());
+            h.update(&digest);
+        }
+    }
+    Some(())
+}
+
+fn player_root() -> Option<PathBuf> {
+    if Path::new("player").is_dir() {
+        Some(PathBuf::from("player"))
+    } else {
+        source::checkout().ok().map(|r| r.join("player"))
+    }
+}
+
+fn hash_optional_file(h: &mut blake3::Hasher, label: &str, path: &Path, hasher: &FileHasher) -> Option<()> {
+    h.update(label.as_bytes());
+    h.update(&[0]);
+    match hasher.hash_opt(path)? {
+        Some(digest) => {
+            h.update(&[1]);
+            h.update(&digest);
+        }
+        None => {
+            h.update(&[0]);
+        }
+    }
+    Some(())
+}
+
+/// Hash the newest SavedVariables file matching `filename` across `accounts`, mirroring
+/// `crates/wowsim-core/tests/checklist/characterization.rs::newest`.
+fn hash_newest_save(
+    h: &mut blake3::Hasher,
+    accounts: &Path,
+    filename: &str,
+    hasher: &FileHasher,
+) -> Option<()> {
+    let mut saves = Vec::new();
+    if accounts.is_dir() {
+        for entry in fs::read_dir(accounts).ok()? {
+            let p = entry.ok()?.path().join("SavedVariables").join(filename);
+            if p.try_exists().ok()? {
+                saves.push((p.metadata().ok()?.modified().ok()?, p));
+            }
+        }
+    }
+    saves.sort_unstable();
+    let Some((time, p)) = saves.pop() else {
+        h.update(&[0]);
+        return Some(());
+    };
+    if saves.last().is_some_and(|(t, _)| *t == time) {
+        return None;
+    }
+    let digest = hasher.hash_many(&[p])?[0].1;
+    h.update(&[1]);
+    h.update(&digest);
+    Some(())
+}
+
+fn hash_checklist_externals(h: &mut blake3::Hasher, hasher: &FileHasher) -> Option<()> {
+    h.update(b"checklist-ext\0");
+    let baseline = env::temp_dir().join("tier3-baseline/QuestieDB-Forever/QuestieDB/QuestieDB_Forever.toc");
+    hash_optional_file(h, "baseline-toc", &baseline, hasher)?;
+
+    let local = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    if let Some(base) = local {
+        let home = base.join("wow-companion");
+        let settings_path = home.join("settings.toml");
+        hash_optional_file(h, "settings", &settings_path, hasher)?;
+        if settings_path.is_file() {
+            let text = fs::read_to_string(&settings_path).ok()?;
+            if let Some(m) = re!(r#"(?m)^addons\s*=\s*"(.*)""#).captures(&text) {
+                let addons = m[1].replace("\\\\", "\\").replace("\\\"", "\"");
+                if let Some(accounts) = Path::new(&addons).ancestors().nth(2).map(|p| p.join("WTF/Account")) {
+                    hash_newest_save(h, &accounts, "Harvest.lua", hasher)?;
+                    hash_newest_save(h, &accounts, "WowCompanion_Loot.lua", hasher)?;
+                }
+            }
+        }
+        let harvest_dir = home.join("harvest");
+        if harvest_dir.is_dir() {
+            let mut chunks = hasher.list(&harvest_dir, "txt").ok()?;
+            chunks.sort();
+            for (p, digest) in hasher.hash_many(&chunks)? {
+                h.update(source::slash(&p).as_bytes());
+                h.update(&digest);
+            }
+        }
+        // `catalog_db2` reads SpellName/SpellMisc/SpellCooldowns CSVs for the build in Compendium_Spells.
+        let gamedata = home.join("gamedata");
+        if gamedata.is_dir() {
+            let mut csvs = Vec::new();
+            for entry in fs::read_dir(&gamedata).ok()? {
+                let dir = entry.ok()?.path();
+                if !dir.is_dir() {
+                    continue;
+                }
+                for name in ["SpellName.csv", "SpellMisc.csv", "SpellCooldowns.csv"] {
+                    let f = dir.join(name);
+                    if f.is_file() {
+                        csvs.push(f);
+                    }
+                }
+            }
+            csvs.sort();
+            for (p, digest) in hasher.hash_many(&csvs)? {
+                h.update(source::slash(&p).as_bytes());
+                h.update(&digest);
+            }
+        }
+    }
+    Some(())
+}
+
+fn hash_ui_cache(h: &mut blake3::Hasher, env: &Environment, hasher: &FileHasher) -> Option<()> {
+    let dir = env
+        .get("WC_UI_CACHE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"S:\wc-think\offline-ui-goal\cache"));
+    if !dir.is_dir() {
+        return None;
+    }
+    let mut files = hasher.list(&dir, "").ok()?;
+    files.sort();
+    h.update(b"ui-cache\0");
+    for (p, digest) in hasher.hash_many(&files)? {
+        h.update(source::slash(&p).as_bytes());
+        h.update(&[0]);
+        h.update(&digest);
+    }
+    Some(())
+}
+
+/// Compute an exact content-addressed digest for `name`, or `None` if `name`'s runtime inputs
+/// extend outside what this digest captures.
+fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Option<[u8; 32]> {
+    if !name.starts_with("cargo test ")
+        || matches!(name, REPOSITORY | THIRDPARTY | CLIENT | NAV_TRAVEL)
+    {
+        return None;
+    }
+    let manifest = manifest_of(name);
+    let mut files = collect_crate_sources(&manifest, true, hasher)?;
+    let mut extra = blake3::Hasher::new();
+
+    if needs_binary(name) {
+        files.extend(collect_crate_sources(Path::new("Cargo.toml"), false, hasher)?);
+    }
+
+    match name {
+        TESTS => {
+            files.extend(suites::shipped_tools().map(PathBuf::from));
+            files.push(PathBuf::from("packaging/shipped.ps1"));
+        }
+        CLI => {
+            files.extend(suites::shipped_tools().map(PathBuf::from));
+            files.push(PathBuf::from("packaging/shipped.ps1"));
+            collect_dir_files(Path::new("addon"), &["toc", "lua"], hasher, &mut files)?;
+            collect_dir_files(Path::new("src"), &["rs"], hasher, &mut files)?;
+            collect_dir_files(Path::new("tools"), &["py"], hasher, &mut files)?;
+            files.push(PathBuf::from("tools/panel_contract.txt"));
+        }
+        SHIPPING => {
+            collect_dir_files(Path::new("packaging"), &[], hasher, &mut files)?;
+            collect_dir_files(Path::new("THIRD-PARTY-LICENSES"), &[], hasher, &mut files)?;
+            let tracked = source::git(&["ls-files", "-z"]).ok()?;
+            extra.update(b"tracked\0");
+            extra.update(tracked.as_bytes());
+            for path in tracked.split_terminator('\0') {
+                if path.starts_with("addon/WowCompanion_Link/Stream/") {
+                    continue;
+                }
+                let p = Path::new(path);
+                if p.is_file() {
+                    files.push(p.to_path_buf());
+                }
+            }
+        }
+        n if is_nav(n) => {
+            collect_dir_files(Path::new("crates/wc-nav/tests"), &["lua", "json"], hasher, &mut files)?;
+            collect_dir_files(Path::new("addon"), &["lua", "toc"], hasher, &mut files)?;
+            if n == NAV_WALK {
+                hash_optional_file(
+                    &mut extra,
+                    "today-json",
+                    Path::new(r"S:\wc-think\navmesh-proto\today.json"),
+                    hasher,
+                )?;
+            }
+            if n == NAV_REST {
+                let fl = player_root()?.join("addons/WowCompanion_Preferences/FieldLap.lua");
+                hash_optional_file(&mut extra, "fieldlap", &fl, hasher)?;
+            }
+        }
+        n if is_workspace_check(n) => {
+            files.push(suites::SHARED_RANDOM.into());
+            collect_dir_files(Path::new("src/stream/channel"), &["lua"], hasher, &mut files)?;
+            for f in [
+                "Cargo.lock",
+                ".mcp.json",
+                ".codex/config.toml",
+                ".agents/plugins/wc/mcp_config.json",
+                "docs/shipping.md",
+                "crates/wowsim-core/tests/agent/sandbox.lua",
+                "crates/wowsim-core/src/bin/storyboard/draft.json",
+            ] {
+                let p = PathBuf::from(f);
+                if p.is_file() {
+                    files.push(p);
+                }
+            }
+            match n {
+                WORKSPACE_LINK => {
+                    files.push(PathBuf::from("addon/WowCompanion/Startup.lua"));
+                    collect_dir_files(Path::new("addon/WowCompanion_Link"), &["lua"], hasher, &mut files)?;
+                }
+                WORKSPACE_AGENT => {
+                    collect_dir_files(Path::new("addon/WowCompanion_Agent"), &["lua"], hasher, &mut files)?;
+                    files.push(PathBuf::from("addon/WowCompanion_Panels/Panel.lua"));
+                }
+                WORKSPACE_MARKET => {
+                    collect_dir_files(Path::new("addon/WowCompanion_Market"), &["lua"], hasher, &mut files)?;
+                }
+                WORKSPACE_HARVEST => {
+                    files.push(PathBuf::from("addon/Harvest/Model.lua"));
+                }
+                WORKSPACE_ITEMS => {
+                    collect_dir_files(Path::new("addon/Compendium_Professions"), &["lua"], hasher, &mut files)?;
+                    collect_dir_files(Path::new("addon/Compendium_EGLink"), &["lua", "toc"], hasher, &mut files)?;
+                    files.push(PathBuf::from("addon/Harvest_Checklist/Claims.lua"));
+                }
+                COMPENDIUM_INT => {
+                    collect_dir_files(Path::new("addon"), &["lua", "toc"], hasher, &mut files)?;
+                    // `availability(None)` reads `%LOCALAPPDATA%\wow-companion\status` if present.
+                    if let Ok(made) = wow_companion_settings::made_dir() {
+                        let status = made.join("status");
+                        if status.exists() {
+                            return None;
+                        }
+                        extra.update(b"status-absent\0");
+                    }
+                }
+                MCP_INT => {
+                    collect_dir_files(Path::new("agent"), &[], hasher, &mut files)?;
+                    collect_dir_files(Path::new("addon/WowCompanion"), &[], hasher, &mut files)?;
+                    collect_dir_files(Path::new("tools"), &[], hasher, &mut files)?;
+                }
+                DATA_TESTS | WORKSPACE => {
+                    // `data::tests` scans every tracked file in the repository.
+                    let tracked = source::git(&["ls-files", "-z"]).ok()?;
+                    extra.update(b"tracked\0");
+                    extra.update(tracked.as_bytes());
+                    for path in tracked.split_terminator('\0') {
+                        let p = Path::new(path);
+                        if p.is_file() {
+                            files.push(p.to_path_buf());
+                        }
+                    }
+                    hash_data_test_externals(&mut extra, hasher)?;
+                    if n == WORKSPACE
+                        && let Ok(made) = wow_companion_settings::made_dir()
+                        && made.join("status").exists()
+                    {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        WOWSIM_UNIT => {}
+        ADDONS | ADDONS_LOAD | ADDONS_ARROW => {
+            collect_dir_files(Path::new("addon"), &[], hasher, &mut files)?;
+            collect_dir_files(Path::new("tools/channel_traces"), &[], hasher, &mut files)?;
+            files.push(PathBuf::from("docs/api-1.60.1-signatures.txt"));
+            files.push(PathBuf::from("crates/wc-nav/audit_manifest.json"));
+            let ui_rev = source::git_at(&ui::interface().ok()?, &["rev-parse", "HEAD"]).ok()?;
+            extra.update(ui_rev.trim().as_bytes());
+            let inc = player_root()?.join("addons/WowCompanion_Preferences/ArrowIncidents.lua");
+            hash_optional_file(&mut extra, "arrow-incidents", &inc, hasher)?;
+        }
+        AGENT | AGENT_PERM => {
+            collect_dir_files(Path::new("addon"), &["lua", "toc"], hasher, &mut files)?;
+            collect_dir_files(Path::new("agent"), &[], hasher, &mut files)?;
+            collect_dir_files(Path::new("tools"), &[], hasher, &mut files)?;
+            for f in [
+                "docs/proposals/agent-panel.md",
+                "docs/ui-style.md",
+                "docs/api-1.60.1-signatures.txt",
+            ] {
+                files.push(PathBuf::from(f));
+            }
+            files.extend(suites::shipped_tools().map(PathBuf::from));
+        }
+        MARKET | MARKET_TOOLS => {
+            // `source_ownership` walks addon, src, tools, crates (.py/.rs/.lua).
+            for top in ["addon", "src", "tools", "crates"] {
+                collect_dir_files(Path::new(top), &["lua", "rs", "py", "toc"], hasher, &mut files)?;
+            }
+            collect_dir_files(Path::new("agent"), &["md"], hasher, &mut files)?;
+            for f in [
+                "docs/proposals/ah-trading.md",
+                "docs/api-1.60.1-signatures.txt",
+            ] {
+                files.push(PathBuf::from(f));
+            }
+        }
+        CHECKLIST => {
+            collect_dir_files(Path::new("addon"), &[], hasher, &mut files)?;
+            for f in [
+                "tools/data_coverage_allow.txt",
+                "tools/luagame_ui.lua",
+                "src/mcp/live/place.lua",
+            ] {
+                files.push(PathBuf::from(f));
+            }
+            hash_checklist_externals(&mut extra, hasher)?;
+        }
+        SIM_UI | WORKBENCH | GUIDES | STREAM | WOWSIM_UI | LATENCY => {
+            collect_dir_files(Path::new("addon"), &[], hasher, &mut files)?;
+            collect_dir_files(Path::new("tools/wowsim"), &[], hasher, &mut files)?;
+            collect_dir_files(Path::new("docs/trials"), &[], hasher, &mut files)?;
+            for f in ["docs/api-1.60.1-signatures.txt", "docs/ui-taste.json"] {
+                files.push(PathBuf::from(f));
+            }
+            hash_ui_cache(&mut extra, env, hasher)?;
+        }
+        _ => {}
+    }
+
     files.sort();
     files.dedup();
+    let hashed = hasher.hash_many(&files)?;
 
     let mut h = blake3::Hasher::new();
+    h.update(PASS_VERSION.as_bytes());
+    h.update(&[0]);
     h.update(name.as_bytes());
     h.update(&[0]);
     h.update(rustc_version().as_bytes());
     h.update(&[0]);
-    for p in files {
+    for (k, v) in env {
+        if k.starts_with("WC_")
+            || k.starts_with("WOW_")
+            || k.starts_with("WOWSIM_")
+            || k.starts_with("RUST")
+            || k.starts_with("CARGO_")
+            || k == "LOCALAPPDATA"
+        {
+            // Ignore ticket scheduling metadata and test-cache-unrelated path envs.
+            if matches!(
+                k.as_str(),
+                "WC_TICKETS_PRIORITY" | "WC_TICKETS_PIPE" | "WC_TICKETS_JOBSERVER"
+            ) {
+                continue;
+            }
+            h.update(k.as_bytes());
+            h.update(b"=");
+            h.update(v.as_bytes());
+            h.update(&[0]);
+        }
+    }
+    h.update(extra.finalize().as_bytes());
+    for (p, digest) in hashed {
         h.update(source::slash(&p).as_bytes());
         h.update(&[0]);
-        let Ok(bytes) = fs::read(&p) else {
-            return None;
-        };
-        h.update(&bytes);
-        h.update(&[0]);
+        h.update(&digest);
     }
     Some(h.finalize().into())
 }
 
-fn cargo_cache_path(name: &str) -> PathBuf {
-    let key = bincode::serialize(&("cargo-v1", engine_digest(), name)).unwrap();
-    Path::new(CACHE).join(format!("cargo-{}.json", blake3::hash(&key)))
+fn prepare_fresh(name: &str) -> bool {
+    let (exe, manifest) = match name {
+        DEV => (
+            Path::new("crates/wc-dev/target/release/wc-dev.exe"),
+            Path::new("crates/wc-dev/Cargo.toml"),
+        ),
+        BINARY => (
+            Path::new("target/debug/wow-companion.exe"),
+            Path::new("Cargo.toml"),
+        ),
+        _ => return false,
+    };
+    let Ok(roots) = rust::crate_roots(manifest) else {
+        return false;
+    };
+    let mut extra = Vec::new();
+    for root in roots {
+        let base = if root.is_empty() {
+            PathBuf::from(".")
+        } else {
+            PathBuf::from(root)
+        };
+        for top in ["Cargo.toml", "Cargo.lock", "build.rs"] {
+            let f = base.join(top);
+            if f.is_file() {
+                extra.push(f);
+            }
+        }
+    }
+    fresh::binary_fresh(exe, &extra)
 }
 
 type Environment = BTreeMap<String, String>;
@@ -348,33 +885,38 @@ fn command(name: &str, env: &Environment) -> Result<Command> {
     Ok(cmd)
 }
 
-fn check(name: &str, opts: &Options, env: &Environment) -> Result<State> {
-    let cargo_digest = if !opts.no_cache {
-        cargo_suite_digest(name)
-    } else {
-        None
-    };
-    if let Some(digest) = cargo_digest
-        && !opts.strict
+fn cached_hit(cache_dir: &Path, name: &str, digest: &[u8; 32]) -> bool {
+    let cpath = pass_cache_path(cache_dir, digest);
+    if let Ok(bytes) = fs::read(&cpath)
+        && let Ok(pass) = serde_json::from_slice::<CargoPass>(&bytes)
+        && pass.stats.exit_code == Some(0)
+        && pass.digest == *digest
     {
-        let cpath = cargo_cache_path(name);
-        if let Ok(bytes) = fs::read(&cpath)
-            && let Ok(pass) = serde_json::from_slice::<CargoPass>(&bytes)
-            && pass.stats.exit_code == Some(0)
-            && pass.digest == digest
-        {
-            println!(
-                "same {name} passed {:.0}s ago ({:.2}s wall, {:.2}s CPU, {:.0} MB peak)",
-                pass.when.elapsed().unwrap_or_default().as_secs_f64(),
-                pass.stats.wall_ms / 1000.,
-                pass.stats.cpu_ms / 1000.,
-                pass.stats.peak_mb
-            );
-            return Ok(State::Same);
-        }
+        println!(
+            "same {name} passed {:.0}s ago ({:.2}s wall, {:.2}s CPU, {:.0} MB peak)",
+            pass.when.elapsed().unwrap_or_default().as_secs_f64(),
+            pass.stats.wall_ms / 1000.,
+            pass.stats.cpu_ms / 1000.,
+            pass.stats.peak_mb
+        );
+        return true;
+    }
+    false
+}
+
+fn check(
+    name: &str,
+    opts: &Options,
+    env: &Environment,
+    cache_dir: &Path,
+    precomputed: Option<[u8; 32]>,
+) -> Result<State> {
+    if !opts.no_cache && !opts.strict && prepare_fresh(name) {
+        println!("same {name} (fresh)");
+        return Ok(State::Same);
     }
 
-    let scratch = Scratch::new(Path::new(CACHE))?;
+    let scratch = Scratch::new(Path::new(LOCAL_CACHE))?;
     let log = scratch.0.join("output");
     let output = fs::File::create(&log)?;
     let mut cmd = command(name, env)?;
@@ -382,7 +924,11 @@ fn check(name: &str, opts: &Options, env: &Environment) -> Result<State> {
     // Lint computes on one ticket, stopped past the hold limit. A Cargo suite holds none: its
     // compiles and test binaries take their own (each stopped past the limit), so they are not
     // squeezed through one.
-    let stats = if name.starts_with("cargo ") { contain::run(&mut cmd)? } else { contain::run_on_ticket(&mut cmd)? };
+    let stats = if name.starts_with("cargo ") {
+        contain::run(&mut cmd)?
+    } else {
+        contain::run_on_ticket(&mut cmd)?
+    };
     let ok = stats.exit_code == Some(0);
     let state = if ok { "ok" } else { "FAIL" };
     println!(
@@ -398,15 +944,16 @@ fn check(name: &str, opts: &Options, env: &Environment) -> Result<State> {
     if !ok {
         println!("{}", String::from_utf8_lossy(&fs::read(log)?).trim_end());
     }
-    if let Some(digest) = cargo_digest {
-        let cpath = cargo_cache_path(name);
+    if let Some(digest) = precomputed {
+        let cpath = pass_cache_path(cache_dir, &digest);
         if ok {
             let pass = CargoPass {
                 digest,
                 stats,
                 when: SystemTime::now(),
             };
-            scratch.publish(&cpath, &serde_json::to_vec(&pass)?)?;
+            let publish_scratch = Scratch::new(cache_dir)?;
+            publish_scratch.publish(&cpath, &serde_json::to_vec(&pass)?)?;
             return Ok(State::Ok);
         }
         let _ = fs::remove_file(cpath);
@@ -457,12 +1004,43 @@ pub fn run(opts: Options) -> Result<bool> {
             == "733304ddcbc8d5253be566457fd2e95f59985d76",
         "Expected the pinned UI source revision from .github/workflows/ci.yml"
     );
-    let results = plan.schedule(|id| {
-        check(id, &opts, &env).unwrap_or_else(|e| {
+
+    let cache_dir = pass_cache_dir();
+    let hasher = FileHasher::default();
+    let digests: HashMap<&'static str, Option<[u8; 32]>> = if opts.no_cache {
+        HashMap::new()
+    } else {
+        plan.checks
+            .par_iter()
+            .copied()
+            .map(|name| (name, cargo_suite_digest(name, &env, &hasher)))
+            .collect()
+    };
+
+    let mut results = BTreeMap::new();
+    let mut remaining = Vec::new();
+    for &name in &plan.checks {
+        if !opts.no_cache
+            && !opts.strict
+            && let Some(Some(digest)) = digests.get(name)
+            && cached_hit(&cache_dir, name, digest)
+        {
+            results.insert(name, State::Same);
+            continue;
+        }
+        remaining.push(name);
+    }
+
+    let runnable = Plan::for_checks(remaining);
+    let ran = runnable.schedule(|id| {
+        let digest = digests.get(id).copied().flatten();
+        check(id, &opts, &env, &cache_dir, digest).unwrap_or_else(|e| {
             eprintln!("FAIL {id}: {e:#}");
             State::Fail
         })
     })?;
+    results.extend(ran);
+
     let count = |state| results.values().filter(|s| **s == state).count();
     println!(
         "{} ok, {} same, {} FAIL, {} blocked, {:.3}s wall",

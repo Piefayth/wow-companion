@@ -385,14 +385,25 @@ fn drive_prefix(path: &Path) -> Option<String> {
 }
 
 fn non_system_cache_dir(candidates: &[PathBuf], system_drive: &str) -> Option<PathBuf> {
+    non_system_dir(candidates, system_drive, "wc-sccache")
+}
+
+fn non_system_dir(candidates: &[PathBuf], system_drive: &str, folder: &str) -> Option<PathBuf> {
     for path in candidates {
         if let Some(drive) = drive_prefix(path) {
             if !drive.eq_ignore_ascii_case(system_drive.trim()) {
-                return Some(PathBuf::from(format!("{drive}\\wc-sccache")));
+                return Some(PathBuf::from(format!("{drive}\\{folder}")));
             }
         }
     }
     None
+}
+
+/// Shared cache directory off the system drive (e.g. `S:\wc-verify-cache`), reused across all
+/// worktrees of this checkout. Returns `None` when every candidate lives on the system drive.
+pub fn shared_cache_dir(folder: &str) -> Option<PathBuf> {
+    let system_drive = std::env::var("SYSTEMDRIVE").unwrap_or_else(|_| "C:".into());
+    non_system_dir(&default_cache_candidates(), &system_drive, folder)
 }
 
 /// Run `cmd` contained, as long as it takes: it holds no ticket, so no time limit is its own

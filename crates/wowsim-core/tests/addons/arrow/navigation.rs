@@ -99,44 +99,85 @@ fn corpse() -> Result<()> {
 
 #[test]
 fn stability() -> Result<()> {
-    case(&mut hud()?, "drop_ring")?;
-    for name in ["jump_landing", "corridor"] {
-        let mut sim = mesh()?;
-        case(&mut sim, "pins")?;
-        file(&mut sim, "WowCompanion_Pins/Pins.lua")?;
-        file(&mut sim, "WowCompanion_Pins/Route.lua")?;
-        case(&mut sim, "route")?;
-        case(&mut sim, name)?;
+    use rayon::prelude::*;
+    enum Job {
+        DropRing,
+        Pinned(&'static str),
+        Mesh(&'static str),
     }
-    for name in ["parity", "silithus", "terrain", "transit", "ghost_plan"] {
-        case(&mut mesh()?, name)?;
-    }
-    Ok(())
+    let jobs = [
+        Job::DropRing,
+        Job::Pinned("jump_landing"),
+        Job::Pinned("corridor"),
+        Job::Mesh("parity"),
+        Job::Mesh("silithus"),
+        Job::Mesh("terrain"),
+        Job::Mesh("transit"),
+        Job::Mesh("ghost_plan"),
+    ];
+    jobs.into_par_iter().try_for_each(|job| match job {
+        Job::DropRing => case(&mut hud()?, "drop_ring"),
+        Job::Pinned(name) => {
+            let mut sim = mesh()?;
+            case(&mut sim, "pins")?;
+            file(&mut sim, "WowCompanion_Pins/Pins.lua")?;
+            file(&mut sim, "WowCompanion_Pins/Route.lua")?;
+            case(&mut sim, "route")?;
+            case(&mut sim, name)
+        }
+        Job::Mesh(name) => case(&mut mesh()?, name),
+    })
 }
 
 #[test]
 fn transport() -> Result<()> {
-    for name in ["transport", "horde_tram", "ghost_tram"] {
-        case(&mut mesh()?, name)?;
+    use rayon::prelude::*;
+    enum Job {
+        Case(&'static str),
+        Entrances,
     }
-    let manifest = serde_json::from_str(include_str!("../../../../wc-nav/audit_manifest.json")).unwrap();
-    mesh()?.call_chunk_json(include_str!("entrances.lua"), "@entrances", &manifest)
+    let jobs = [
+        Job::Case("transport"),
+        Job::Case("horde_tram"),
+        Job::Case("ghost_tram"),
+        Job::Entrances,
+    ];
+    jobs.into_par_iter().try_for_each(|job| match job {
+        Job::Case(name) => case(&mut mesh()?, name),
+        Job::Entrances => {
+            let manifest: serde_json::Value =
+                serde_json::from_str(include_str!("../../../../wc-nav/audit_manifest.json")).unwrap();
+            mesh()?.call_chunk_json(include_str!("entrances.lua"), "@entrances", &manifest)
+        }
+    })
 }
 
 #[test]
 fn sliced_plans() -> Result<()> {
-    for (name, script) in [
-        ("bounds", include_str!("bounds.lua")),
-        ("region", include_str!("region.lua")),
-    ] {
-        let mut sim = mesh()?;
-        sim.exec("debugprofilestop=CPU_MS")?;
-        case(&mut sim, "plan_pair")?;
-        let stats = sim.eval_json(script, name, &json!(null))?;
-        eprintln!("{name}: {stats}");
+    use rayon::prelude::*;
+    enum Job {
+        Script(&'static str, &'static str),
+        Paced,
     }
-    let mut sim = mesh()?;
-    sim.exec("debugprofilestop=CPU_MS WC.Problem=error")?;
-    file(&mut sim, "WowCompanion/Background.lua")?;
-    case(&mut sim, "paced")
+    let jobs = [
+        Job::Script("bounds", include_str!("bounds.lua")),
+        Job::Script("region", include_str!("region.lua")),
+        Job::Paced,
+    ];
+    jobs.into_par_iter().try_for_each(|job| match job {
+        Job::Script(name, script) => {
+            let mut sim = mesh()?;
+            sim.exec("debugprofilestop=CPU_MS")?;
+            case(&mut sim, "plan_pair")?;
+            let stats = sim.eval_json(script, name, &json!(null))?;
+            eprintln!("{name}: {stats}");
+            Ok(())
+        }
+        Job::Paced => {
+            let mut sim = mesh()?;
+            sim.exec("debugprofilestop=CPU_MS WC.Problem=error")?;
+            file(&mut sim, "WowCompanion/Background.lua")?;
+            case(&mut sim, "paced")
+        }
+    })
 }

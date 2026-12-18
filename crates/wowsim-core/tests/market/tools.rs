@@ -87,59 +87,70 @@ fn item_tables() {
 }
 #[test]
 fn source_ownership() {
-    fn visit(path: &Path, own: &regex::Regex) {
+    use rayon::prelude::*;
+    fn collect(path: &Path, out: &mut Vec<std::path::PathBuf>) {
         for file in fs::read_dir(path).unwrap() {
             let path = file.unwrap().path();
             if path.is_dir() {
                 if !matches!(path.file_name().unwrap().to_str(), Some("target" | "__pycache__")) {
-                    visit(&path, own)
+                    collect(&path, out)
                 }
                 continue;
             }
-            let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-            let project = path.strip_prefix(ROOT).unwrap();
-            if !matches!(ext, "py" | "rs" | "lua") {
-                continue;
-            }
-            let bytes = fs::read(&path).unwrap();
-            let text = String::from_utf8_lossy(&bytes);
-            if project.starts_with("tools") || project.starts_with("addon") {
-                if ext == "lua" && project.starts_with("addon") {
-                    assert!(!text.contains("\"Options_List_Active\""), "{project:?}")
-                }
-                if ext != "rs" {
-                    for word in [
-                        "bagsPlace",
-                        "Mail.Attach(",
-                        "Mail.CanAttach",
-                        "Mail.Detach",
-                        "Attach's",
-                    ] {
-                        assert!(!text.contains(word), "{project:?}: {word}")
-                    }
-                }
-            }
-            if !project.starts_with("addon")
-                && ![
-                    "src/items.rs",
-                    "src/items/dbd.rs",
-                    "src/items/probe.rs",
-                    "crates/wowsim-core/tests/market/tools.rs",
-                ]
-                .iter()
-                .any(|p| project == Path::new(p))
-            {
-                assert!(!own.is_match(&text), "{project:?}: {:?}", own.find(&text))
+            if matches!(path.extension().and_then(|s| s.to_str()), Some("py" | "rs" | "lua")) {
+                out.push(path);
             }
         }
     }
-    let own = regex::Regex::new(
+    let own = regex::bytes::Regex::new(
         r"(?i)DBCache|ItemProbe|hotfixes\(|ItemSparse\.csv|\bItem\.csv|ItemEffect\.csv|ItemXItemEffect\.csv",
     )
     .unwrap();
+    let addon_words = regex::bytes::Regex::new(
+        r#""Options_List_Active"|bagsPlace|Mail\.Attach\(|Mail\.CanAttach|Mail\.Detach|Attach's"#,
+    )
+    .unwrap();
+    let tools_words = regex::bytes::Regex::new(
+        r"bagsPlace|Mail\.Attach\(|Mail\.CanAttach|Mail\.Detach|Attach's",
+    )
+    .unwrap();
+    let mut files = Vec::new();
     for top in ["addon", "src", "tools", "crates"] {
-        visit(&Path::new(ROOT).join(top), &own)
+        collect(&Path::new(ROOT).join(top), &mut files);
     }
+    files.par_iter().for_each(|path| {
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        let project = path.strip_prefix(ROOT).unwrap();
+        let bytes = fs::read(path).unwrap();
+        if project.starts_with("addon") {
+            if ext == "lua" {
+                assert!(
+                    !addon_words.is_match(&bytes),
+                    "{project:?}: {:?}",
+                    addon_words.find(&bytes).map(|m| String::from_utf8_lossy(m.as_bytes()).into_owned())
+                );
+            }
+            return;
+        }
+        if project.starts_with("tools") && ext != "rs" {
+            assert!(
+                !tools_words.is_match(&bytes),
+                "{project:?}: {:?}",
+                tools_words.find(&bytes).map(|m| String::from_utf8_lossy(m.as_bytes()).into_owned())
+            );
+        }
+        if ![
+            "src/items.rs",
+            "src/items/dbd.rs",
+            "src/items/probe.rs",
+            "crates/wowsim-core/tests/market/tools.rs",
+        ]
+        .iter()
+        .any(|p| project == Path::new(p))
+        {
+            assert!(!own.is_match(&bytes), "{project:?}: {:?}", own.find(&bytes))
+        }
+    });
 }
 
 #[test]

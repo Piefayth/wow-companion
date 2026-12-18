@@ -205,21 +205,16 @@ fn repository_impact() {
     );
     assert_eq!(arrow["shipping_index_affected"], false);
     let pins = analyze(&["addon/WowCompanion_Pins/Route.lua"]);
-    let simulator =
+    let sim_prefix =
         "cargo test --manifest-path crates/wowsim-core/Cargo.toml --release --locked --quiet";
-    assert!(has(&pins["tests"], simulator));
-    assert!(has(
-        &analyze(&["crates/wowsim-core/src/addons.lua"])["tests"],
-        simulator
-    ));
+    let has_sim = |v: &Value, suffix: &str| has(&v["tests"], &format!("{sim_prefix} {suffix}"));
+    assert!(has_sim(&pins, "--test addons"));
+    assert!(has_sim(&analyze(&["crates/wowsim-core/src/addons.lua"]), "--lib --test engine --test lua"));
     let sandbox = analyze(&["crates/wowsim-core/tests/agent/sandbox.lua"]);
-    assert!(has(&sandbox["tests"], simulator));
+    assert!(has_sim(&sandbox, "--test agent"));
     assert!(has(&sandbox["tests"], "cargo test --workspace --locked --quiet"));
     assert!(has(&sandbox["cargo_filters"], "mcp::"));
-    assert!(has(
-        &analyze(&["tools/panel_contract.txt"])["tests"],
-        &format!("{simulator} --test agent")
-    ));
+    assert!(has_sim(&analyze(&["tools/panel_contract.txt"]), "--test agent"));
     let bags = analyze(&[
         "addon/WowCompanion_Bags/BagsEvaluate.lua",
         "addon/WowCompanion_Errands/WowCompanion_Errands.toc",
@@ -230,7 +225,7 @@ fn repository_impact() {
         &bags["capability_consumers"]["WowCompanion_Bags:bagsEval"],
         "WowCompanion_Market"
     ));
-    assert!(has(&bags["tests"], simulator));
+    assert!(has_sim(&bags, "--test market"));
     assert!(has(
         &analyze(&["addon/WowCompanion_Errands/ErrandsRoute.lua"])["addons"],
         "WowCompanion_Errands"
@@ -254,7 +249,7 @@ fn repository_impact() {
     }
 
     let art = analyze(&["addon/WowCompanion/Art/Slate-6.tga"]);
-    assert!(has(&art["tests"], simulator));
+    assert!(has_sim(&art, "--test addons"));
 
     let claude_doc = analyze(&["CLAUDE.md"]);
     assert_eq!(claude_doc["shipping_index_affected"], false);
