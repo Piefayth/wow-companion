@@ -304,7 +304,7 @@ impl App<'_, '_, '_> {
             "snapshot" => {
                 let dir = PathBuf::from(
                     env::var_os("WC_UI_THINK_DIR")
-                        .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal".into()),
+                        .unwrap_or_else(|| env::temp_dir().join("wc-workbench").into_os_string()),
                 )
                 .join("proof/snapshots");
                 fs::create_dir_all(&dir)?;

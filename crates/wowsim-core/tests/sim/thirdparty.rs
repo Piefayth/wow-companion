@@ -10,7 +10,7 @@ fn wow() -> PathBuf {
     directory("WC_WOW_ADDONS", r"S:\World of Warcraft\_forever_\Interface\AddOns")
 }
 fn staged() -> PathBuf {
-    directory("WC_STAGED_ADDONS", r"S:\wc-think\wowsim-compat\addons")
+    directory("WC_STAGED_ADDONS", r"S:\wc-cache\wowsim-addons")
 }
 use platform::{UI, text};
 fn xml(path: &Path) -> V {

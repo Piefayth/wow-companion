@@ -3,6 +3,7 @@ use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::Path};
 
 /// Below these, no new job starts.
 const MIN_FREE_GB: f64 = 15.0;
+const MIN_SYSTEM_FREE_GB: f64 = 5.0;
 const MIN_FREE_RAM_GB: f64 = 4.0;
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -69,10 +70,16 @@ pub fn free_disk_gb(path: &Path) -> Option<f64> {
     (ok != 0).then(|| avail as f64 / GB)
 }
 
-/// Why no new job may start now, if a resource is short.
+/// Why no new job may start now, if a resource is short. Checks both the pool drive and the
+/// system drive (where Windows/agent state lives), plus free RAM.
 pub fn resource_hold(pool: &Path) -> Option<String> {
     if let Some(gb) = free_disk_gb(pool).filter(|&gb| gb < MIN_FREE_GB) {
-        return Some(format!("low disk ({gb:.1} GB free)"));
+        return Some(format!("low disk on pool ({gb:.1} GB free)"));
+    }
+    let sys = std::env::var("SYSTEMDRIVE").unwrap_or_else(|_| "C:".into());
+    let sys_root = format!("{}\\", sys.trim_end_matches(['\\', '/']));
+    if let Some(gb) = free_disk_gb(Path::new(&sys_root)).filter(|&gb| gb < MIN_SYSTEM_FREE_GB) {
+        return Some(format!("low disk on {sys} ({gb:.1} GB free)"));
     }
     free_ram_gb().filter(|&gb| gb < MIN_FREE_RAM_GB).map(|gb| format!("low RAM ({gb:.1} GB free)"))
 }

@@ -20,13 +20,13 @@ fn assets() {
     }
     let cache = pack::cache_dir();
     let index: Index = serde_pickle::from_slice(
-        &fs::read(cache.join(format!("db2_indexes_v2-{UI_BUILD_KEY}.pkl"))).unwrap(),
+        &fs::read(cached_file(&cache, "db2_indexes_v2-", ".pkl")).unwrap(),
         Default::default(),
     )
     .unwrap();
     assert!(index.manifest.len() > 100000 && index.atlases.len() > 15000);
     let meta: V = serde_json::from_slice(
-        &fs::read(cache.join(format!("ui_source_meta-{UI_BUILD_KEY}.json"))).unwrap(),
+        &fs::read(cached_file(&cache, "ui_source_meta-", ".json")).unwrap(),
     )
     .unwrap();
     let fonts = &meta["font_objects"];
@@ -350,12 +350,12 @@ impl Workbench<'_, '_, '_> {
         assert!(once <= self.changes);
         self.state();
         assert_eq!(self.rendered, once);
-        let path = Path::new(r"S:\wc-think\offline-ui-goal\proof\snapshots");
-        fs::create_dir_all(path).unwrap();
-        let tmp = Temp::create(path, "workbench").unwrap();
+        let path = env::temp_dir().join("wc-workbench-snapshots");
+        fs::create_dir_all(&path).unwrap();
+        let tmp = Temp::create(&path, "workbench").unwrap();
         let p = tmp.0.join("snapshot.png");
         self.main.render(1, Some(0.), Some(&p)).unwrap();
-        assert!(p.is_file() && p.starts_with(path));
+        assert!(p.is_file() && p.starts_with(&path));
         let compare = tmp.0.join("compare.png");
         self.compare.render(1, None, Some(&compare)).unwrap();
         self.main.render(1, None, None).unwrap();

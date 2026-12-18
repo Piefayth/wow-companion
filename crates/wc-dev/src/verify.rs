@@ -583,7 +583,7 @@ fn hash_ui_cache(h: &mut blake3::Hasher, env: &Environment, hasher: &FileHasher)
     let dir = env
         .get("WC_UI_CACHE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"S:\wc-think\offline-ui-goal\cache"));
+        .unwrap_or_else(|| PathBuf::from(r"S:\wc-cache\wowsim"));
     if !dir.is_dir() {
         return None;
     }
@@ -649,8 +649,8 @@ fn cargo_suite_digest(name: &str, env: &Environment, hasher: &FileHasher) -> Opt
             if n == NAV_WALK {
                 hash_optional_file(
                     &mut extra,
-                    "today-json",
-                    Path::new(r"S:\wc-think\navmesh-proto\today.json"),
+                    "nav-walks-json",
+                    Path::new(r"S:\wc-cache\nav-walks.json"),
                     hasher,
                 )?;
             }
