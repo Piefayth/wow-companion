@@ -128,7 +128,10 @@ pub fn audit(t: &Tree) -> Value {
 
 /// Hash draw operations in paint order. IDs break ties but never enter the digest.
 pub fn fingerprint(t: &mut Tree) -> String {
-    t.solve();
+    t.fingerprint(paint_hash)
+}
+
+fn paint_hash(t: &Tree) -> String {
     let height = t[t.root()].solved().rect.t;
     let mut bytes = Vec::new();
     for (strata, level, id, op) in crate::render::paint_order(t) {

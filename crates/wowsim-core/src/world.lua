@@ -642,7 +642,8 @@ function IsControlKeyDown() return ctrl end
 function IsAltKeyDown() return alt end
 function IsModifierKeyDown() return shift or ctrl or alt end
 function GetMouseFoci() return {GetMouseFocus()} end
-IsInGroup,IsInRaid,IsInInstance,IsLoggedIn,IsInGuild,IsPlayerMoving=no,no,no,no,no,no
+IsInGroup,IsInRaid,IsLoggedIn,IsInGuild,IsPlayerMoving=no,no,no,no,no
+function IsInInstance() return false,"none" end
 UnitIsDeadOrGhost,UnitIsDead,UnitIsGhost,IsMounted,IsFlying,IsSwimming=no,no,no,no,no,no
 function UnitHealth(u) return UnitExists(u) and 4200 or 0 end
 function UnitHealthMax(u) return UnitExists(u) and 4200 or 0 end

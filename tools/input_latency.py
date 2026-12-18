@@ -28,10 +28,7 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
                                                                      every increase and changed screen
                                                                        against COMMIT's addon tree
 
-tools/test_input_latency.py runs these scenarios against Git trees of the working and
-base addons with the same simulator, fixtures and probe. Every increase requires a recorded
-reason at merge. A different settled screen also requires a branch test and orchestrator review.
-Base measurements are cached by content (work_budget.reference), shared by this tool and the gate.
+The native Rust tests replay these scenarios and enforce settling and the 60 Hz budget.
 
 Each worker boots one native process, snapshots the VM right after boot and restores that
 snapshot before each scenario. Open the screen with Navigate, let WoWSim settle
@@ -72,171 +69,17 @@ from wowsim.native import Session  # noqa: E402
 # spell catalogue and full-bag Sell (185 and 191 frames on e77fa8a7).
 # 5b25ca6d recorded the broad Home search window (596 frames on e77fa8a7).
 OBSERVE = 120
-EXTENDED_OBSERVE = 240
-BROAD_OBSERVE = 720
 REFERENCE = 60
 METRICS = ("press", "press_c", "api", "press_alloc", "settle",
            "after", "after_c", "after_api", "alloc", "peak", "peak_c", "peak_api",
            "steady", "steady_c", "steady_api", "steady_alloc")
 
 
-def pad(button, hold=0.0):
-    return {"op": "pad", "button": button, "hold_s": hold}
-
-
-def key(name):
-    return {"op": "key", "key": name}
-
-
-def click(target, button="LeftButton"):
-    return {"op": "click", "target": target, "button": button}
-
-
-def wheel(target, delta):
-    return {"op": "wheel", "target": target, "delta": delta}
-
-
-WAIT = {"op": "wait"}
-
-
-def tab(name):
-    return "WowCompanionLog.Tabs[TabIndex(%r)]" % name
-
-
-ROW = "PageRow(%d)"
-
-# The rich session has one plan. Add a standing errand so Down changes rows.
-MAIL_ERRAND = """
-assert(WC.Errands.Add({text="Collect auction sales", done={collected={source="auction"}},
-    place={map=1454, x=74, y=29, name="Valley of Honor Mailbox"}}))
-"""
-
-KEYBOARD = "SimpleControllerKeyboard = {}"
-
-# The Counter walk's 7,001 named bolts and the rich session's leather give
-# Trade Goods two distinct shelves. The auctioneer belongs to the player's faction.
-HOUSE = KEYBOARD + """
-FIRE("AUCTION_HOUSE_CLOSED")
-local exists = UnitExists
-function UnitExists(unit) return unit == "npc" or exists(unit) end
-C_PlayerInfo = {CanUseItem = function() return true end}
-local items, names = {}, {}
-for id = 100000, 107000 do
-    items[id] = "5,500,2;10,1100,2;20,2400,1"
-    names[id] = "Bolt of Cloth " .. id
-end
-local info = C_Item.GetItemInfo
-function C_Item.GetItemInfo(id)
-    if names[id] then
-        return names[id], "item:" .. id, 1, 1, 1, "Trade Goods", "Other", 20, "", 134400, 1
-    end
-    return info(id)
-end
-items[8170] = WC.Market.Latest("Horde").items[8170]
-table.insert(WowCompanionMarketDB.scans, {house="Horde", taken=time(), items=items})
-FIRE("AUCTION_HOUSE_SHOW")
-"""
-SALES = HOUSE + """
-local h = WowCompanionMarketDB.history.Horde
-local a, b = h.times[#h.times - 1], h.times[#h.times]
-local sales = ("%d,100,,0,10,0;%d,100,100:5,10,10,%d"):format(a, b, b - a)
-for id in pairs(names) do h.items[id] = sales end
-"""
-FULL_BAG = HOUSE + """
-local slots = C_Container.GetContainerNumSlots
-local extra = 120
-function C_Container.GetContainerNumSlots(bag) return slots(bag) + (bag == 0 and extra or 0) end
-for id = 100001, 100000 + extra do AddBagItem(id, 5) end
-"""
-SHELVES = [pad("DOWN"), pad("CROSS")]
-TRADE_GOODS = SHELVES + [WAIT] + [pad("DOWN")] * 4 + [pad("CROSS")]
-CLOTH = TRADE_GOODS + [WAIT, pad("CROSS")]
-SEARCH = [pad("CROSS"), key("BACKSPACE")]
-
-# Arguments to Sim.replay. Verify the destination after each measured Counter door press.
-THROTTLED = "C_AuctionHouse.IsThrottledMessageSystemReady = function() return false end"
-QUEUED = 'assert(WC.Market.ScanState().state == "queued")'
-SCENARIOS = {
-    "tab.r1.chat-compendium": ("controller", "chat", [], [pad("R1")]),
-    "tab.r1.compendium-counter": ("controller", "compendium:home", [], [pad("R1")]),
-    "tab.r1.counter-errands": ("controller", "counter:front", [], [pad("R1")]),
-    "tab.r1.errands-settings": ("controller", "errands:front", [], [pad("R1")]),
-    "tab.r1.settings-chat": ("controller", "settings", [], [pad("R1")]),
-    "tab.l1.compendium-chat": ("controller", "compendium:home", [], [pad("L1")]),
-    "tab.mouse.chat-compendium": ("mouse", "chat", [], [click(tab("Compendium"))]),
-    "tab.mouse.compendium-counter": ("mouse", "compendium:home", [], [click(tab("Counter"))]),
-    "list.down.compendium-home": ("controller", "compendium:home", [], [pad("DOWN")]),
-    "list.down.compendium-zone": ("controller", "compendium:zone", [], [pad("DOWN")]),
-    "list.down.compendium-item": ("controller", "compendium:item", [], [pad("DOWN")]),
-    "list.down.counter-front": ("controller", "counter:front", [], [pad("DOWN")]),
-    "list.down.counter-sell": ("controller", "counter:sell", [], [pad("DOWN")]),
-    "list.down.errands-front": ("controller", "errands:front", [], [pad("DOWN")], MAIL_ERRAND),
-    "list.down.settings": ("controller", "settings", [], [pad("DOWN")]),
-    "list.hold.compendium-zone": ("controller", "compendium:zone", [], [pad("DOWN", 0.5)]),
-    "open.compendium-home": ("controller", "compendium:home", [pad("DOWN")], [pad("CROSS")]),
-    "open.compendium-services": ("controller", "compendium:browse", [], [pad("CROSS")]),
-    "open.compendium-city": ("controller", "compendium:browse",
-                             [pad("DOWN"), pad("DOWN"), pad("DOWN"), pad("CROSS")], [pad("CROSS")]),
-    "open.compendium-zone": ("controller", "compendium:zone", [pad("DOWN")], [pad("CROSS")]),
-    "open.counter-front": ("controller", "counter:front", [pad("DOWN")], [pad("CROSS")]),
-    "open.errands-front": ("controller", "errands:front", [pad("DOWN")], [pad("CROSS")]),
-    "back.compendium-zone": ("controller", "compendium:zone", [], [pad("CIRCLE")]),
-    "back.compendium-item": ("controller", "compendium:item", [], [pad("CIRCLE")]),
-    "back.counter-sell": ("controller", "counter:sell", [], [pad("CIRCLE")]),
-    "menu.chat": ("controller", "chat", [], [pad("TRIANGLE")]),
-    "scroll.wheel.compendium-zone": ("mouse", "compendium:zone", [], [wheel(ROW % 3, -1)]),
-    "panel.r2": ("controller", "panel", [], [pad("R2")]),
-    "mouse.row.compendium-zone": ("mouse", "compendium:zone", [], [click(ROW % 2)]),
-    # Row one sends a secure Scan. A throttled house queues it without starting
-    # the live 15-minute countdown. The second click sees the pending request.
-    "mouse.row.counter-front": ("mouse", "counter:front", [THROTTLED], [click(ROW % 1)], "", OBSERVE, QUEUED),
-    "house.scan": ("mouse", "counter:front", [THROTTLED, "FIRE('AUCTION_HOUSE_CLOSED') FIRE('AUCTION_HOUSE_SHOW')"],
-                   [click(ROW % 1)], "", OBSERVE, QUEUED),
-    "mouse.row.errands-front": ("mouse", "errands:front", [], [click(ROW % 1)]),
-    "house.counter": ("controller", "compendium:home", [], [pad("R1")], FULL_BAG),
-    "house.sell": ("controller", "counter:front", [pad("DOWN")], [pad("CROSS")], FULL_BAG,
-                   EXTENDED_OBSERVE, 'assert(Live().counter_id == "selling")'),
-    "house.sell.next": ("controller", "counter:sell", [WAIT, pad("DOWN")], [pad("DOWN")], FULL_BAG),
-    "house.buy": ("controller", "counter:front", [pad("DOWN")] * 4, [pad("CROSS")], HOUSE,
-                  OBSERVE, 'assert(Live().counter_id == "buying")'),
-    "house.search": ("controller", "counter:buy", SEARCH, [key("b")], HOUSE),
-    "house.search.mouse": ("mouse", "counter:buy", [click(ROW % 1), key("BACKSPACE")], [key("b")], HOUSE),
-    "house.shelves": ("controller", "counter:buy", [pad("DOWN")], [pad("CROSS")], HOUSE),
-    "house.sold": ("controller", "counter:buy", [pad("DOWN")] * 3, [pad("CROSS")], SALES),
-    "house.trade-goods": ("controller", "counter:buy", TRADE_GOODS[:-1], [pad("CROSS")], HOUSE),
-    "house.cloth": ("controller", "counter:buy", TRADE_GOODS, [pad("CROSS")], HOUSE),
-    "house.item": ("controller", "counter:buy", TRADE_GOODS + [WAIT, pad("DOWN"), pad("CROSS")], [pad("CROSS")], HOUSE),
-    "house.last": ("controller", "counter:buy", CLOTH + [
-        WAIT, "local t = WC.AuctionBuying.Tool() t:Move(#t.items - 2)"], [pad("DOWN")], HOUSE),
-    "spells.filter": ("controller", "compendium:spells", [pad("CROSS"), key("ESCAPE")], [pad("RIGHT")], KEYBOARD, EXTENDED_OBSERVE),
-    "spells.search": ("controller", "compendium:spells", SEARCH, [key("f")], KEYBOARD, EXTENDED_OBSERVE),
-    "home.search": ("mouse", "compendium:home", [click(ROW % 1), key("ESCAPE"), click(ROW % 1)], [key("f")], "", BROAD_OBSERVE),
-}
-
-# setup helpers the scenarios' targets name; never measured
-HELPERS = r"""
-function TabIndex(name)
-    for i, b in ipairs(WowCompanionLog.Tabs) do if b.Text:GetText() == name then return i end end
-    error("no tab " .. name)
-end
--- the n-th row of a list painted on the window, top first: a shown frame holding an entry
-function PageRow(n)
-    local found = {}
-    local function walk(f)
-        if not f:IsVisible() then return end
-        if type(f.entry) == "table" and f:GetTop() then found[#found + 1] = f end
-        for _, c in ipairs({ f:GetChildren() }) do walk(c) end
-    end
-    walk(WowCompanionLog)
-    table.sort(found, function(a, b) return a:GetTop() > b:GetTop() end)
-    return assert(found[n], "no painted row " .. n)
-end
-function Centre(f)
-    local x, y = f:GetCenter()
-    local s = f:GetEffectiveScale() / UIParent:GetEffectiveScale()
-    return { x * s, y * s }
-end
-"""
+CASES = native.CRATE / "src" / "latency.json"
+_cases = json.loads(CASES.read_text(encoding="utf-8"))
+HELPERS = _cases["helpers"]
+SCENARIOS = _cases["scenarios"]
+fixtures = _cases["fixtures"]
 
 
 class Sim:
@@ -251,8 +94,6 @@ class Sim:
             if build is not None:
                 boot["build"] = build
             self.s.call("boot", **boot)
-            if extra:
-                self._verify_archive()
             self.s.script(HELPERS, name="@input_latency_helpers")
             if snapshot:
                 self.s.snapshot("boot")
@@ -263,34 +104,6 @@ class Sim:
 
     def reset(self):
         self.s.restore("boot")
-
-    def _verify_archive(self):
-        info = self.s.script("""
-            if not C_AddOns.DoesAddOnExist("Harvest_Archive") then return nil end
-            local db = _G.HarvestArchiveDB
-            return {
-                loaded = C_AddOns.IsAddOnLoaded("Harvest_Archive"),
-                present = type(db) == "table",
-                build = type(db) == "table" and db.build or nil,
-                format = type(db) == "table" and db.format or nil,
-                expected_build = select(2, GetBuildInfo()),
-                expected_format = HarvestChecklist and HarvestChecklist.Checkpoint and HarvestChecklist.Checkpoint.FORMAT or nil,
-            }
-        """)
-        if info is None:
-            return
-        if not info["loaded"] or not info["present"]:
-            raise ValueError("installed Harvest_Archive did not load HarvestArchiveDB; rebuild with wow-companion harvest-archive build")
-        if info["build"] != info["expected_build"]:
-            raise ValueError(
-                "installed Harvest_Archive build %r does not match client build %r; rebuild with wow-companion harvest-archive build"
-                % (info["build"], info["expected_build"])
-            )
-        if info["expected_format"] is not None and info["format"] != info["expected_format"]:
-            raise ValueError(
-                "installed Harvest_Archive format %r does not match expected format %r; rebuild with wow-companion harvest-archive build"
-                % (info["format"], info["expected_format"])
-            )
 
     def close(self):
         self.s.close()
@@ -319,7 +132,7 @@ class Sim:
         self.s.call("goto", screen=screen)
         self.s.settle()
         for op in setup:
-            if op is WAIT:
+            if op == {"op": "wait"}:
                 self.s.settle()
             elif isinstance(op, str):
                 self.s.script(op)
@@ -345,7 +158,7 @@ class Sim:
 
     def replay(self, mode, screen, setup, ops, fixture="", observe=OBSERVE, check="", *, profile, alloc=False):
         if self.rich and fixture:
-            self.s.script(fixture)
+            self.s.script("".join(fixtures[name] for name in fixture))
         result = {}
         for phase in ("cold", "warm"):
             self.open(mode, screen, setup)
@@ -443,7 +256,7 @@ def reference(commit, ids=tuple(SCENARIOS), saves=(), extra=(), build=None):
     fixture = {"ids": list(ids), "build": build, "data": data}
     return work_budget.reference(
         "input_latency", commit, lambda addons: measure(addons, ids, saves, extra, build),
-        [Path(__file__), Path(native.__file__), *native.work_inputs()], fixture)
+        [Path(__file__), CASES, Path(native.__file__), *native.work_inputs()], fixture)
 
 
 def verdicts(sid, phase, head, before):
@@ -464,18 +277,6 @@ def verdicts(sid, phase, head, before):
                f"  base {describe(before)}\n  head {describe(head)}")
     for metric, (old, new) in increases.items():
         yield f"slower: {sid} {phase} {metric} {old} -> {new}"
-
-
-def check_frame_physics(sid, phase, row):
-    """Real 60 Hz physics check: scenario must settle within its window and no press or frame
-    may exceed one 60 Hz frame budget (16.67 ms = work_budget.FRAME_BUDGET_INSTR)."""
-    if row["unsettled"]:
-        yield f"unsettled: {sid} {phase} last change at frame {row['settle']} (limit {row['observe']} frames)"
-    limit = work_budget.FRAME_BUDGET_INSTR
-    for metric in ("press", "peak"):
-        if row[metric] > limit:
-            ms = row[metric] / INSTR_PER_MS
-            yield f"frame budget exceeded: {sid} {phase} {metric}={row[metric]} ({ms:.2f} ms > 16.67 ms)"
 
 
 def installed_archive():

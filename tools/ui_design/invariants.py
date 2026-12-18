@@ -18,10 +18,6 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from wowsim.native import Session, populated_session  # noqa: E402
-from wowsim.storyboard import (  # noqa: E402
-    non_blank_metrics,
-    run_filmstrip,
-)
 
 # Files that legitimately define visual primitives (exempt from page-level raw-texture lint)
 STYLE_PRIMITIVE_FILES = frozenset({
@@ -341,6 +337,7 @@ def check_screen_invariants(
     state: str = "populated",
     *,
     require_side_panel: Optional[bool] = None,
+    png_path: Optional[Path] = None,
 ) -> Tuple[List[Violation], Dict[str, Any]]:
     """Run all deterministic runtime + layout invariants on the currently open Session screen."""
     violations: List[Violation] = []
@@ -453,8 +450,8 @@ def check_screen_invariants(
         ))
 
     # 5. Render non-blank visual sanity check
-    img = sim.screenshot(crop_window=True)
-    non_bg, std_luma = non_blank_metrics(img)
+    render = sim.call("render", crop=True, pad=40, path=str(png_path) if png_path else None)
+    non_bg, std_luma = render["non_blank_coverage"], render["pixel_std"]
     if non_bg < 0.05 or std_luma < 3.0:
         violations.append(Violation(
             rule="render.non_blank_window",
@@ -704,37 +701,6 @@ def check_filmstrip_telemetry(
         ))
 
     return violations
-
-
-def check_loading_stability(
-    scenario: str,
-    out_dir: Path,
-) -> Tuple[List[Violation], Dict[str, Any]]:
-    """Run an async filmstrip scenario and verify loading -> populated stability."""
-    violations: List[Violation] = []
-    report = run_filmstrip(scenario, out_dir=out_dir)
-    if report.lua_errors:
-        violations.append(Violation(
-            rule="loading.zero_lua_errors",
-            severity="error",
-            screen=f"filmstrip:{scenario}",
-            message=f"Filmstrip '{scenario}' raised {len(report.lua_errors)} Lua error(s): {report.lua_errors[0]}",
-        ))
-    blank_frames = [f.label for f in report.frames if f.non_bg < 0.05 or f.std_luma < 3.0]
-    if blank_frames:
-        violations.append(Violation(
-            rule="loading.no_blank_frames",
-            severity="error",
-            screen=f"filmstrip:{scenario}",
-            message=f"Filmstrip '{scenario}' had blank frame(s) during async transition: {blank_frames}",
-            evidence={"blank_frames": blank_frames},
-        ))
-    return violations, {
-        "scenario": scenario,
-        "frames": len(report.frames),
-        "sheet_path": report.sheet_path,
-        "blank_frames": blank_frames,
-    }
 
 
 DEFAULT_SWEEP_SCREENS: Tuple[str, ...] = (

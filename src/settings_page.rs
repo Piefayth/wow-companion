@@ -186,8 +186,8 @@ fn conversations(settings: Msg, file: &Settings, roster: &Roster, fallback: &str
     let catalog = conversation::catalogs().map(|e| {
         let models = e.models.iter().map(|(id, short)| Msg::table().text("id", id).text("short", short))
             .chain(e.variants.iter().map(|group| {
-                let choices = group.choices.iter().map(|(id, label, tier)|
-                    Msg::table().text("id", id).text("label", label).int("tier", *tier)).collect();
+                let choices = group.choices.iter().map(|(id, label, _)|
+                    Msg::table().text("id", id).text("label", label)).collect();
                 Msg::table().text("short", group.label).text("preferred", group.preferred).list("variants", choices)
             })).collect();
         let mut efforts: Vec<_> = e.efforts.iter().map(|s| s.to_string()).collect();
@@ -315,6 +315,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_rows_show_the_read_error_until_recovery() -> mlua::Result<()> {
+        let lua = crate::wire::tests::lua();
+        lua.load(r#"
+            local function noop() end
+            WCBindCapture = { SetAllPoints=noop, SetFrameStrata=noop, Hide=noop, UnregisterAllEvents=noop, SetScript=noop }
+            WC.Kept = function() return {} end
+            WC.Module = function() return { On=noop } end
+            WC.Conversations = { SettingsRows=noop }
+            WC.Link = { Status=function() return status end, Unheard=noop }
+            rows = {}
+            WC.SettingsPage = { Add=function(row) rows[row.key] = row end }
+        "#).exec()?;
+        lua.load(include_str!("../addon/WowCompanion_Link/CompanionSettings.lua")).exec()?;
+        let error = Msg::new("status").flag("mic", true).text("error", "Cannot read settings.toml");
+        lua.load(format!("status = {}", error.lua())).exec()?;
+        lua.load(r#"
+            assert(WC.Wire.Check(status, "Mail.state"))
+            assert(rows.talk.off() == status.error and rows.mic.off() == status.error)
+            status = { settings = {} }
+            assert(not rows.talk.off() and not rows.mic.off())
+        "#).exec()
+    }
+
+    #[test]
     fn a_late_binding_response_returns_a_refusal() {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -419,12 +443,13 @@ mod tests {
                 }
             }
             for group in e.variants {
-                for (id, _, tier) in group.choices {
+                for (id, label, tier) in group.choices {
                     set_conversation(&mut file, "agent_cli_main", &format!("{} {id}", e.cli)).unwrap();
                     assert_eq!(conversation::selection(&file, "main").model, Some(*id));
                     let status = conversations(Msg::table(), &file, &Roster::read(&file), "").lua();
                     assert!(status.contains(&format!("preferred = {:?}", group.preferred)));
-                    assert!(status.contains(&format!("tier = {tier}")));
+                    assert!(status.contains(&format!("{{ id = {id:?}, label = {label:?} }}")));
+                    assert!(agent_status(&file, "main", "").lua().contains(&format!("rank = {tier}")));
                     set_conversation(&mut file, "agent_cli_main", &format!("{} -", e.cli)).unwrap();
                     assert_eq!(conversation::selection(&file, "main").model, None);
                 }

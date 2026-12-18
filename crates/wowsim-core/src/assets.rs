@@ -45,7 +45,7 @@ fn blp(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     }
     Ok((w as u32, h as u32, rgba))
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Assets(HashMap<String, std::rc::Rc<Image>>);
 struct Image {
     decoded: std::cell::OnceCell<Option<Pixmap>>,

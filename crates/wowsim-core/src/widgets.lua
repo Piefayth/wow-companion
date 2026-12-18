@@ -504,7 +504,9 @@ for _,k in ipairs({"RegisterForClicks","RegisterForDrag","SetClampRectInsets","S
     M[k]=function(f,...) f["_"..k]={...} end
 end
 function M:ClearAlphaGradient() self._SetAlphaGradient=nil end
-function M:SetOwner(f) self._owner=f end
+function M:SetOwner(f) self._owner,self.link,self.item=f,nil,nil end
+function M:SetItemByID(id) self.item=id end
+function M:SetHyperlink(link) self.link=link end
 function M:IsOwned(f) return self._owner==f end
 function M:ClearLines() self._lines={} end
 function M:AddLine(v) self._lines=self._lines or {} table.insert(self._lines,v) end
