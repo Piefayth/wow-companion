@@ -57,57 +57,8 @@ fn observations(mut visit: impl FnMut(&V) -> Result<()>) -> Result<()> {
     Ok(())
 }
 
-struct Region {
-    c: i32,
-    north: f64,
-    west: f64,
-    width: f64,
-    height: f64,
-}
-type Record = BTreeMap<String, String>;
-fn table(build: &str, name: &str) -> Result<Vec<Record>> {
-    let path = wow_companion_settings::dir()
-        .ok_or("no settings directory")?
-        .join("gamedata")
-        .join(build)
-        .join(format!("{name}.csv"));
-    Ok(csv::Reader::from_path(path)?
-        .deserialize()
-        .collect::<csv::Result<_>>()?)
-}
-
-fn regions(build: &str) -> Result<BTreeMap<u64, Region>> {
-    let mut rows = BTreeMap::new();
-    for row in table(build, "UiMapAssignment")? {
-        rows.entry(row["UiMapID"].parse::<u64>()?)
-            .and_modify(|v| *v = None)
-            .or_insert(Some(row));
-    }
-    let mut out = BTreeMap::new();
-    for (id, row) in rows {
-        let Some(r) = row else { continue };
-        let n = |k: &str| r[k].parse::<f64>();
-        if [n("UiMin_0")?, n("UiMin_1")?, n("UiMax_0")?, n("UiMax_1")?] != [0., 0., 1., 1.] {
-            continue;
-        }
-        let north = n("Region_3")?;
-        let west = n("Region_4")?;
-        out.insert(
-            id,
-            Region {
-                c: r["MapID"].parse()?,
-                north,
-                west,
-                width: west - n("Region_1")?,
-                height: north - n("Region_0")?,
-            },
-        );
-    }
-    Ok(out)
-}
-
 fn capture(path: &Path) -> Result<()> {
-    let maps = regions(&installation::build()?)?;
+    let maps = installation::regions(&installation::gamedata(&installation::build()?)?)?;
     let mut walks = vec![];
     let mut points: Vec<V> = vec![];
     let (mut side, mut speed) = (V::Null, V::Null);

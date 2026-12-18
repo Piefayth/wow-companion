@@ -68,10 +68,7 @@ fn character(who: Option<&str>) -> Result<(PathBuf, PathBuf)> {
 }
 
 fn maps(build: &str) -> Result<V> {
-    let dir = wow_companion_settings::dir()
-        .ok_or("missing settings directory")?
-        .join("gamedata")
-        .join(build);
+    let dir = installation::gamedata(build)?;
     let mut data = json!({});
     for (id, m) in installation::load_maps(&dir)? {
         let mut entry = json!({"name":m.name,"parent":m.parent,"type":m.kind});

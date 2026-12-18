@@ -79,136 +79,159 @@ pub fn build() -> Result<String> {
 }
 
 use wowsim_core::tree::Map;
-fn csv_rows(text: &str) -> Vec<Vec<String>> {
-    let mut rows = Vec::new();
-    for line in text.trim_start_matches('\u{feff}').lines() {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
-            continue;
-        }
-        let mut fields = Vec::new();
-        let mut chars = line.chars().peekable();
-        loop {
-            let mut field = String::new();
-            if chars.peek() == Some(&'"') {
-                chars.next();
-                while let Some(c) = chars.next() {
-                    if c == '"' {
-                        if chars.peek() == Some(&'"') {
-                            chars.next();
-                            field.push('"');
-                        } else {
-                            break;
-                        }
-                    } else {
-                        field.push(c);
-                    }
-                }
-            } else {
-                while let Some(&c) = chars.peek() {
-                    if c == ',' {
-                        break;
-                    }
-                    field.push(c);
-                    chars.next();
-                }
-            }
-            fields.push(field);
-            if chars.peek() == Some(&',') {
-                chars.next();
-            } else {
-                break;
-            }
-        }
-        rows.push(fields);
+
+pub fn gamedata(build: &str) -> Result<PathBuf> {
+    Ok(wow_companion_settings::dir()
+        .ok_or("missing settings directory")?
+        .join("gamedata")
+        .join(build))
+}
+
+fn table<T: serde::de::DeserializeOwned>(
+    dir: &Path,
+    name: &str,
+) -> Result<impl Iterator<Item = csv::Result<T>>> {
+    let path = dir.join(format!("{name}.csv"));
+    wowsim_core::record::file(&path);
+    Ok(csv::Reader::from_path(path)?.into_deserialize())
+}
+
+#[derive(serde::Deserialize)]
+#[allow(non_snake_case)]
+struct Assignment {
+    UiMapID: u32,
+    MapID: i32,
+    OrderIndex: i32,
+    UiMin_0: f64,
+    UiMin_1: f64,
+    UiMax_0: f64,
+    UiMax_1: f64,
+    Region_0: f64,
+    Region_1: f64,
+    Region_3: f64,
+    Region_4: f64,
+}
+impl Assignment {
+    fn full(&self) -> bool {
+        [self.UiMin_0, self.UiMin_1, self.UiMax_0, self.UiMax_1] == [0., 0., 1., 1.]
     }
-    rows
+}
+
+pub struct Region {
+    pub c: i32,
+    pub north: f64,
+    pub west: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A recorded map point has a world position only on a single, full-map assignment.
+pub fn regions(dir: &Path) -> Result<BTreeMap<u64, Region>> {
+    let mut unique = BTreeMap::new();
+    for row in table::<Assignment>(dir, "UiMapAssignment")? {
+        let a = row?;
+        unique
+            .entry(u64::from(a.UiMapID))
+            .and_modify(|v| *v = None)
+            .or_insert(Some(a));
+    }
+    Ok(unique
+        .into_iter()
+        .filter_map(|(id, a)| {
+            let a = a?;
+            let width = a.Region_4 - a.Region_1;
+            let height = a.Region_3 - a.Region_0;
+            (a.full() && width > 0. && height > 0.).then_some((
+                id,
+                Region {
+                    c: a.MapID,
+                    north: a.Region_3,
+                    west: a.Region_4,
+                    width,
+                    height,
+                },
+            ))
+        })
+        .collect())
+}
+
+pub fn art(dir: &Path) -> Result<BTreeMap<u64, u64>> {
+    #[derive(serde::Deserialize)]
+    #[allow(non_snake_case)]
+    struct Art {
+        UiMapID: u64,
+        UiMapArtID: u64,
+        PhaseID: u32,
+    }
+    let mut out = BTreeMap::new();
+    for row in table::<Art>(dir, "UiMapXMapArt")? {
+        let a = row?;
+        if a.PhaseID == 0 {
+            out.insert(a.UiMapID, a.UiMapArtID);
+        }
+    }
+    Ok(out)
 }
 
 pub fn load_maps(dir: &Path) -> Result<BTreeMap<u32, Map>> {
-    let col = |header: &[String], name: &str| -> Result<usize> {
-        header
-            .iter()
-            .position(|h| h == name)
-            .ok_or_else(|| format!("missing CSV column {name}").into())
-    };
-    let uimap_path = dir.join("UiMap.csv");
-    wowsim_core::record::file(&uimap_path);
-    let uimap_rows = csv_rows(&fs::read_to_string(uimap_path)?);
-    let header = uimap_rows.first().ok_or("empty UiMap.csv")?;
-    let (i_id, i_name, i_type, i_parent) = (
-        col(header, "ID")?,
-        col(header, "Name_lang")?,
-        col(header, "Type")?,
-        col(header, "ParentUiMapID")?,
-    );
+    #[derive(serde::Deserialize)]
+    #[allow(non_snake_case)]
+    struct UiMap {
+        ID: u32,
+        Name_lang: String,
+        Type: u32,
+        ParentUiMapID: u32,
+    }
     let mut maps = BTreeMap::new();
-    for row in &uimap_rows[1..] {
+    for row in table::<UiMap>(dir, "UiMap")? {
+        let m = row?;
         maps.insert(
-            row[i_id].parse()?,
+            m.ID,
             Map {
-                name: row[i_name].clone(),
-                kind: row[i_type].parse()?,
-                parent: row[i_parent].parse()?,
+                name: m.Name_lang,
+                kind: m.Type,
+                parent: m.ParentUiMapID,
                 bounds: None,
             },
         );
     }
-    let assign_path = dir.join("UiMapAssignment.csv");
-    wowsim_core::record::file(&assign_path);
-    let assign_rows = csv_rows(&fs::read_to_string(assign_path)?);
-    let header = assign_rows.first().ok_or("empty UiMapAssignment.csv")?;
-    let (i_min0, i_min1, i_max0, i_max1) = (
-        col(header, "UiMin_0")?,
-        col(header, "UiMin_1")?,
-        col(header, "UiMax_0")?,
-        col(header, "UiMax_1")?,
-    );
-    let (i_r0, i_r1, i_r3, i_r4) = (
-        col(header, "Region_0")?,
-        col(header, "Region_1")?,
-        col(header, "Region_3")?,
-        col(header, "Region_4")?,
-    );
-    let (i_mid, i_ord, i_inst) = (
-        col(header, "UiMapID")?,
-        col(header, "OrderIndex")?,
-        col(header, "MapID")?,
-    );
-    let mut best: BTreeMap<u32, (i32, i32, [f32; 4])> = BTreeMap::new();
-    for row in &assign_rows[1..] {
-        let span = (
-            row[i_min0].parse::<f64>()?,
-            row[i_min1].parse::<f64>()?,
-            row[i_max0].parse::<f64>()?,
-            row[i_max1].parse::<f64>()?,
-        );
-        if span != (0.0, 0.0, 1.0, 1.0) {
+    let mut order = BTreeMap::new();
+    for row in table::<Assignment>(dir, "UiMapAssignment")? {
+        let a = row?;
+        if !a.full()
+            || order
+                .get(&a.UiMapID)
+                .is_some_and(|&prev| prev <= a.OrderIndex)
+        {
             continue;
         }
-        let mid: u32 = row[i_mid].parse()?;
-        let ord: i32 = row[i_ord].parse()?;
-        if best.get(&mid).is_some_and(|&(prev, _, _)| ord >= prev) {
-            continue;
-        }
-        best.insert(
-            mid,
-            (
-                ord,
-                row[i_inst].parse()?,
-                [
-                    row[i_r4].parse()?,
-                    row[i_r1].parse()?,
-                    row[i_r0].parse()?,
-                    row[i_r3].parse()?,
-                ],
-            ),
-        );
-    }
-    for (mid, (_, inst, bounds)) in best {
-        if let Some(map) = maps.get_mut(&mid) {
-            map.bounds = Some((inst, bounds));
+        if let Some(map) = maps.get_mut(&a.UiMapID) {
+            order.insert(a.UiMapID, a.OrderIndex);
+            map.bounds = Some((
+                a.MapID,
+                [a.Region_4, a.Region_1, a.Region_0, a.Region_3].map(|n| n as f32),
+            ));
         }
     }
     Ok(maps)
+}
+
+#[test]
+fn map_bounds_and_unambiguous_world_points() -> Result<()> {
+    let dir = Temp::create(&env::temp_dir(), "maps")?;
+    fs::write(
+        dir.0.join("UiMap.csv"),
+        "\u{feff}ID,Name_lang,Type,ParentUiMapID\n1,\"One, Two\",3,0\n2,B,3,1\n",
+    )?;
+    fs::write(
+        dir.0.join("UiMapAssignment.csv"),
+        "UiMapID,MapID,OrderIndex,UiMin_0,UiMin_1,UiMax_0,UiMax_1,Region_0,Region_1,Region_3,Region_4\n1,0,1,0,0,1,1,2,3,4,5\n1,1,0,0,0,1,1,6,7,8,9\n2,1,0,0,0,1,1,1,2,3,4\n",
+    )?;
+    let maps = load_maps(&dir.0)?;
+    assert_eq!(maps[&1].name, "One, Two");
+    assert_eq!(maps[&1].bounds, Some((1, [9., 7., 6., 8.])));
+    let known = regions(&dir.0)?;
+    assert_eq!(known.len(), 1);
+    assert_eq!(known[&2].north, 3.);
+    Ok(())
 }

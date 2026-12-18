@@ -1,4 +1,5 @@
 //! Headless addon sessions shared by the developer commands and integration tests.
+pub mod arrow;
 pub mod reload;
 use crate::{assets::Assets, lua_ffi::Result, text::Fonts, tree::Tree, vm::Simulator};
 use serde_json::{Value, json};
@@ -58,4 +59,3 @@ pub fn kept(sim: &mut Simulator) -> Result<()> {
 pub fn signatures() -> &'static str {
     include_str!("../../../../docs/api-1.60.1-signatures.txt")
 }
-pub mod arrow;

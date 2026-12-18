@@ -60,19 +60,11 @@ fn runtime(journal: bool) -> Result<Simulator> {
         ),
         "@service",
     )?;
-    let build = "1.60.1.71346";
-    let mut art = BTreeMap::new();
-    for r in table(build, "UiMapXMapArt")? {
-        if r["PhaseID"] == "0" {
-            art.insert(
-                r["UiMapID"].parse::<u64>()?,
-                r["UiMapArtID"].parse::<u64>()?,
-            );
-        }
-    }
+    let data = installation::gamedata("1.60.1.71346")?;
+    let art = installation::art(&data)?;
     let mut maps = json!({});
-    for (id, m) in regions(build)? {
-        if matches!(m.c, 0 | 1 | 2991) && m.width > 0. && m.height > 0. {
+    for (id, m) in installation::regions(&data)? {
+        if matches!(m.c, 0 | 1 | 2991) {
             maps[id.to_string()] = json!([m.c, art.get(&id), m.north, m.west, m.width, m.height]);
         }
     }
