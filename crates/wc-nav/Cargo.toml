@@ -22,3 +22,6 @@ wc-casc = { path = "../wc-casc" }
 
 [build-dependencies]
 cc = "1"
+
+[dev-dependencies]
+fastrand = "2"

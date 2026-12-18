@@ -141,6 +141,10 @@ impl Build {
         let build_info_path = root.join(".build.info");
         let build_info = std::fs::read_to_string(&build_info_path)
             .with_context(|| format!("read {}", build_info_path.display()))?;
+        Self::parse(root, &build_info)
+    }
+
+    fn parse(root: &Path, build_info: &str) -> Result<Self> {
         let mut lines = build_info.trim_start_matches('\u{feff}').lines();
         let header_line = lines.next().context("empty .build.info")?;
         let cols: Vec<&str> = header_line
@@ -594,6 +598,22 @@ impl<'a> Iterator for Chunks<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_active_forever_build_can_select_assets() {
+        let read = |rows: &str| {
+            Build::parse(Path::new("."), &format!("Product!STRING|Active!DEC|Version|Build Key\n{rows}"))
+        };
+        let inactive = "wowf|0|1.60.1.2|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n";
+        let active = "wowf|1|1.60.1.1|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n";
+        let other = "wow|1|12.0.0.3|cccccccccccccccccccccccccccccccc\n";
+        assert!(read(&format!("{inactive}{other}")).is_err());
+        assert!(read(&format!("{active}{active}")).is_err());
+        assert!(read("wowf|1|1.60.1.1|../old").is_err());
+        let build = read(&format!("{inactive}{other}{active}")).unwrap();
+        assert_eq!(build.key, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        assert_eq!(build.version, "1.60.1.1");
+    }
 
     #[test]
     fn variant_disambiguation() {

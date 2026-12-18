@@ -52,11 +52,9 @@ impl Join {
             && crate::game::identity(&self.addons) == crate::game::Identity::Single { pid: self.pid, created: self.created }
     }
 
-    // Check the installation at render time.
-    fn lua(&self) -> Option<String> {
-        let build = crate::context::stream_build(&self.addons).ok()?;
-        Some(format!("stream = {{ v = {}, build = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",
-            crate::wire::VERSION, message::lua_string(&build), self.generation, self.capacity, self.next_slot, self.next_seq))
+    fn lua(&self) -> String {
+        format!("stream = {{ v = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",
+            crate::wire::VERSION, self.generation, self.capacity, self.next_slot, self.next_seq)
     }
 }
 
@@ -107,6 +105,15 @@ pub(crate) enum Delivery {
 #[derive(Debug, PartialEq)]
 enum Change { None, Quiet, Wake }
 
+fn list(items: Vec<String>) -> String {
+    if items.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", items.join(", ")) }
+}
+
+/// The whole suffix is also the exact comparison key at takeover.
+fn jobs_tail(jobs: &[Msg]) -> String {
+    format!(", jobs = {} }}\n", list(jobs.iter().map(Msg::lua).collect()))
+}
+
 impl Writes {
     pub(crate) fn revision(&self) -> u64 {
         self.held.values().map(|h| h.v).max().unwrap_or(0)
@@ -155,10 +162,9 @@ impl Writes {
     /// Add a batch as the next write, at unix second `now`, and return its
     /// number. What the game will never read again leaves the earlier writes
     /// first, so no later slot load reads it:
-    /// - every message a newer one outdates (a progress line its request's, a
-    ///   dev_load the last dev_load: `message::outdated_by`);
+    /// - a dev_load superseded by a newer dev_load;
     /// - every write up to an ask's, once the PC has read the game's answer to
-    ///   it (`message::read_of`): the game draws that answer only as it runs the
+    ///   it (`Msg::receipt_key`): the game draws that answer only as it runs the
     ///   ask, so it has applied that write and every one before;
     /// - every message past its due, which the game would not run.
     fn append<'a>(&mut self, messages: impl IntoIterator<Item = &'a Msg>, now: u64) -> u32 {
@@ -171,7 +177,7 @@ impl Writes {
                     previous.retain(|Kept(key, ..)| key != &outdated);
                 }
             }
-            if let Some(id) = message::read_of(msg) && let Some(applied) = self.asks.remove(id) {
+            if let Some(id) = msg.receipt_key() && let Some(applied) = self.asks.remove(id) {
                 self.writes.iter_mut().take(applied as usize).for_each(Vec::clear);
                 self.asks.retain(|_, n| *n > applied);
             }
@@ -193,14 +199,13 @@ impl Writes {
 
     #[cfg(test)]
     fn lua(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>) -> String {
-        self.lua_at(lines, jobs, stream, 0, 0)
+        self.lua_at(lines, &jobs_tail(jobs), stream, 0)
     }
 
-    fn lua_at(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>, written: u128, set: u64) -> String {
+    fn lua_at(&self, lines: &[Msg], jobs: &str, stream: Option<&str>, set: u64) -> String {
         let version = crate::wire::VERSION;
         let stream = stream.unwrap_or_default();
         let owner = self.session.account.as_ref().map(|m| message::lua_string(&m.id)).unwrap_or_else(|| "nil".into());
-        let list = |items: Vec<String>| if items.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", items.join(", ")) };
         let writes: Vec<String> = self
             .writes
             .iter()
@@ -209,15 +214,14 @@ impl Writes {
             .collect();
         format!(
             "WowCompanion_Mail = {{ set = {set}, session = {}, bell = {},\n\
-             v = {version}, written = {written}, owner = {owner}, {stream}writes = {},\n\
-             state = {},\nlines = {}, jobs = {} }}\n",
+             v = {version}, owner = {owner}, {stream}writes = {},\n\
+             state = {},\nlines = {}{jobs}",
             self.session.number,
             self.writes.len(),
             list(writes),
             list(self.held.iter().map(|(key, held)| format!("{{ key = {}, v = {}, msg = {} }}",
                 message::lua_string(key), held.v, held.lua.as_deref().unwrap_or("false"))).collect()),
             list(lines.iter().map(Msg::lua).collect()),
-            list(jobs.iter().map(Msg::lua).collect()),
         )
     }
 
@@ -398,8 +402,7 @@ pub(crate) trait Io {
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>);
     fn cursor_problem(&mut self, error: Option<String>);
     fn note(&mut self, kind: &str, text: &str);
-    /// Unix time: seconds, milliseconds.
-    fn now(&self) -> (u64, u128);
+    fn unix_seconds(&self) -> u64;
     /// What the last step read has changed since: a failed step's retry.
     fn changed(&self) -> bool;
 }
@@ -438,7 +441,7 @@ impl Io for Disk<'_> {
     fn read_mail(&self) -> io::Result<Vec<u8>> { read_mail(self.addons) }
     fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> { replace_file(path(self.addons), bytes) }
     fn stream(&mut self, key: &crate::session::Key) -> Option<String> {
-        self.cursor.as_ref().filter(|j| j.matches(self.addons, key)).and_then(Join::lua)
+        self.cursor.as_ref().filter(|j| j.matches(self.addons, key)).map(Join::lua)
     }
     fn joined(&mut self, number: u64) {
         if let Some(j) = &self.cursor { (j.on_write)(number) }
@@ -472,9 +475,8 @@ impl Io for Disk<'_> {
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { crate::ledger::running_mail() }
     fn cursor_problem(&mut self, error: Option<String>) { ledger::cursor_problem(error) }
     fn note(&mut self, kind: &str, text: &str) { crate::audit::note(kind, "", text) }
-    fn now(&self) -> (u64, u128) {
-        let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        (d.as_secs(), d.as_millis())
+    fn unix_seconds(&self) -> u64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
     }
     fn changed(&self) -> bool {
         self.journal != modified() || self.stamp.as_ref().is_some_and(|s| s.changed(self.addons, crate::game::latest()))
@@ -487,6 +489,8 @@ pub(crate) type Then = Box<dyn FnOnce() + Send>;
 
 pub(crate) enum Pending {
     Event(Option<Key>, Msg),
+    /// One admission decision for a line and its action, including on retry.
+    Reply(Option<Key>, Msg, Msg),
     /// A key's value (None: no value) at its owner's revision, delivered as
     /// stated, and what runs once inbox.json keeps it.
     Hold(String, Option<Msg>, u64, Delivery, Option<Then>),
@@ -546,6 +550,7 @@ pub(crate) struct Writer {
     set: Option<u64>,
     verified: u32,
     advertised: Option<Key>,
+    jobs: String,
     // Capture can precede the new save. No second frame is guaranteed.
     waiting: Option<Fact>,
 }
@@ -617,21 +622,32 @@ impl Writer {
         let mut results = Vec::new();
         let mut alert = false;
         for item in batch {
-            let Pending::Event(destination, msg) = item else { continue };
+            let (destination, line, msg) = match item {
+                Pending::Event(key, msg) => (key, None, msg),
+                Pending::Reply(key, line, act) => (key, Some(line), act),
+                _ => continue,
+            };
             let refusal = if destination.as_ref() != Some(&key) { Some("destination changed or unknown") }
                 else if let Some(reason) = unavailable {
                     alert |= count == SLOTS && key.game.is_some() && !writes.alerted;
                     Some(reason)
-                } else if message::progress_job(msg).is_some() && count + PROGRESS_STOP >= SLOTS {
-                    Some("last bells reserved for replies")
                 } else if !allow(msg) { Some("authorization withdrawn") }
-                else { accepted.push(msg); None };
+                else { accepted.extend(line); accepted.push(msg); None };
             results.push((msg, refusal));
         }
         let stream = io.stream(&key);
         let opening = stream.is_some() && self.advertised.as_ref() != Some(&key);
-        let append = unavailable.is_none() && (held == Change::Wake || wake || opening || !accepted.is_empty());
-        if append { writes.append(accepted, io.now().0); }
+        // Decide and publish from the same ledger snapshot, including on repair.
+        let (lines, jobs) = io.mail();
+        let projection = jobs_tail(&jobs);
+        let advanced = if self.committed.is_some() {
+            projection != self.jobs
+        } else {
+            let previous = io.read_mail()?;
+            if previous == EMPTY { !jobs.is_empty() } else { !previous.ends_with(projection.as_bytes()) }
+        };
+        let append = unavailable.is_none() && (advanced || held == Change::Wake || wake || opening || !accepted.is_empty());
+        if append { writes.append(accepted, io.unix_seconds()); }
         writes.alerted |= alert;
         if changed || append || alert || held != Change::None || !discarded.is_empty() {
             io.keep(&writes)?;
@@ -641,6 +657,7 @@ impl Writer {
         } else if self.committed.is_some() && !batch.is_empty() && batch.iter().all(|p| matches!(p, Pending::Hold(..))) {
             return Ok(Completion::Done);
         }
+        self.jobs = projection;
         self.committed = Some((key.clone(), writes.writes.len(), writes.revision()));
         if changed { self.set = None; }
         self.waiting = waiting.cloned();
@@ -649,13 +666,13 @@ impl Writer {
         for (msg, why) in results {
             io.outcome(msg, why.map_or(Ok(count + 1), Err));
         }
-        Ok(match self.project(io, &writes, stream.as_deref()) {
+        Ok(match self.project(io, &writes, &lines, stream.as_deref()) {
             Ok(()) => Completion::Done,
             Err(error) => Completion::Repair(error),
         })
     }
 
-    fn project(&mut self, io: &mut impl Io, writes: &Writes, stream: Option<&str>) -> io::Result<()> {
+    fn project(&mut self, io: &mut impl Io, writes: &Writes, lines: &[Msg], stream: Option<&str>) -> io::Result<()> {
         let key = &writes.session;
         let bell = writes.writes.len() as u32;
         let set = if let Some(set) = self.set { set } else {
@@ -674,8 +691,7 @@ impl Writer {
             self.set = Some(set);
             set
         };
-        let (lines, jobs) = io.mail();
-        let mail = key.account.as_ref().map(|_| writes.lua_at(&lines, &jobs, stream, io.now().1, set));
+        let mail = key.account.as_ref().map(|_| writes.lua_at(lines, &self.jobs, stream, set));
         // Even takeover and repair authorize exactly one whole-file replacement.
         let current = io.session()?;
         if current.key() != *key {
@@ -698,9 +714,6 @@ impl Writer {
     }
 }
 
-/// The final 14 bells are reserved for replies.
-const PROGRESS_STOP: u32 = 14;
-
 pub(crate) fn sent(addons: &Path, session: &Session) -> Option<(u64, u32)> {
     let journal = kept(&state().ok()?).ok()??;
     let p = Publication::read(&read_mail(addons).ok()?, &journal).ok()?;
@@ -713,14 +726,11 @@ mod tests {
     use super::*;
     use std::env;
 
-    // What a v0.6.4 player has on disk, each as v0.6.4 wrote it (its Writes::to_json,
-    // Book::to_json, runs::start and Mail; its Link and Agent saves before `mailOwner`).
+    // A v0.6.4 profile before Link and Agent saved a mailOwner.
     const LEDGER: &str = r#"{"next":{"":6},"modules":{"Example":"return 1"},"actions":[["",5]],
         "lines":[{"slot":"","n":5,"who":"claude","text":"answer","pending":null,"job":[42,"answered"],"ended":[],"queued":false}],
         "jobs":[[42,"","running"]]}"#;
-    const INBOX: &str = r#"{"session":"7|1","number":8,"actions":[["",5]],"asks":{},"writes":[[[null,"{ kind = 'press' }",null]]]}"#;
-    const MAIL: &str = "WowCompanion_Mail = { written = 1, session = 8, bell = 1, writes = { { kind = 'press' } }, lines = {}, jobs = {} }
-";
+    const INBOX: &str = r#"{"session":"7|1","number":8,"actions":[["",5]],"asks":{},"writes":[[]]}"#;
     const RUN: &str = r#"{"slot":"","round":1,"pid":1,"thinking":false,"started":"1","lent":["wc-run-41",1]}"#;
     const LINK_SAVE: &str = r#"WowCompanionLinkDB = {["loads"]=7,["channel"]="/p",["actionReceipts"]={[""]={["5"]=true}}}"#;
     const AGENT_SAVE: &str = r#"WowCompanionAgentDB = {["lines"]={[""]=5}}"#;
@@ -756,11 +766,11 @@ mod tests {
         let json = |path: &Path| serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap();
         start().unwrap();
         let initial = fs::read(&ledger).unwrap();
-        assert!(ledger::dictate(123).unwrap());
+        assert!(ledger::finish_clip(123, voice::Slot::DICTATION.key(), crate::message::State::Answered).unwrap());
         let at = std::time::Instant::now();
         let (job, ..) = crate::jobs::released(voice::Slot::MAIN, at, at);
         crate::jobs::words(job, "", "hello");
-        assert_eq!(ledger::cancel("", job).unwrap().len(), 1);
+        ledger::cancel("", job).unwrap();
         assert!(crate::jobs::heard(job, "").is_none());
         assert_eq!(fs::read(&ledger).unwrap(), initial);
         let saves = root.join("WTF/Account/Test/SavedVariables");
@@ -770,7 +780,7 @@ mod tests {
         fs::write(&link, LINK_SAVE).unwrap();
         fs::write(&agent, AGENT_SAVE).unwrap();
         let mail = super::path(&addons);
-        fs::write(&mail, MAIL).unwrap();
+        fs::write(&mail, "WowCompanion_Mail = { session = 8, bell = 1, writes = { {} }, lines = {}, jobs = {} }\n").unwrap();
         let rejected = |a: &str, b: &str| {
             fs::write(&ledger, a).unwrap();
             fs::write(&inbox, b).unwrap();
@@ -816,7 +826,7 @@ mod tests {
         assert_eq!(json(&ledger)["lines"], serde_json::json!([]), "no owner: nothing of v0.6.4's history is delivered");
         assert_eq!(json(&ledger)["jobs"], serde_json::json!([]));
         assert!(!inbox.exists() || json(&inbox)["v"] == 1, "v0.6.4's inbox leaves");
-        assert!(!fs::read_to_string(&mail).unwrap().contains("press"), "v0.6.4's Mail leaves with its inbox");
+        assert_eq!(fs::read(&mail).unwrap(), EMPTY, "v0.6.4's Mail leaves with its inbox");
 
         // the first reload saves the account: the ledger is bound to it, its numbers above the game's
         fs::write(&link, r#"WowCompanionLinkDB = {["mailOwner"]="Player-A",["loads"]=8}"#).unwrap();
@@ -844,82 +854,51 @@ mod tests {
         start().unwrap();
         assert_eq!(fs::read(&inbox).unwrap(), cleaned);
         assert_eq!(json(&ledger), after);
+        // Link still watches clips when there is no Agent addon to save a transcript.
+        open(&mut Disk { identity: |_| crate::game::Identity::None, ..Disk::new(&addons) }, false, &[], outlet).unwrap();
+        let slot = voice::Slot::DICTATION.key();
+        use crate::message::State;
+        assert!(ledger::finish_clip(123, slot, State::Failed).unwrap());
+        assert!(!ledger::finish_clip(123, slot, State::Answered).unwrap());
+        assert!(ledger::finish_clip(124, slot, State::Answered).unwrap());
+        assert_eq!(ledger::running_mail(), (Vec::new(), vec![
+            crate::wire::job(123, slot, State::Failed, None, None),
+            crate::wire::job(124, slot, State::Answered, None, None),
+        ]));
+        assert!(ledger::number(crate::message::Line::new("", "error", "hi")).is_err());
+        assert_eq!(json(&ledger), after);
         println!("recovered twice");
     }
 
     #[test]
     fn a_join_is_only_in_the_live_mail_render() {
         let writes = Writes::for_session(None, &session(3, Some(10)));
-        let addons = env::temp_dir().join(format!("wc-join-{}", std::process::id()));
-        fs::create_dir(&addons).unwrap();
-        use wow_companion_settings::changes::OWNER;
-        for name in [LINK, crate::context::AGENT] {
-            fs::create_dir(addons.join(name)).unwrap();
-            fs::write(addons.join(name).join(OWNER), []).unwrap();
-        }
-        let join = Join { addons, account: crate::context::Account("A".into()), pid: 3, created: 10,
+        let join = Join { addons: PathBuf::new(), account: crate::context::Account("A".into()), pid: 3, created: 10,
             generation: 7, capacity: 8192, next_slot: 12, next_seq: 5, on_write: |_| {} };
-        let render = || writes.lua(&[], &[], join.lua().as_deref());
-        assert!(!render().contains("stream"));
-        crate::install::stamp(&join.addons, "a-b").unwrap();
-        let check = |build: &str| {
-            let lua = mlua::Lua::new();
-            lua.load(render()).exec().unwrap();
-            lua.globals().set("version", crate::wire::VERSION).unwrap();
-            lua.globals().set("build", build).unwrap();
-            lua.load("local m = WowCompanion_Mail
-                local s = m.stream
-                assert(m.v == version and s.v == m.v and s.build == build)
-                assert(s.generation == 7 and s.capacity == 8192 and s.next_slot == 12 and s.next_seq == 5)").exec().unwrap();
-        };
-        check("a-b");
-        crate::install::stamp(&join.addons, "b-c").unwrap();
-        check("b-c");
-        crate::install::stamp(&join.addons, "").unwrap();
-        assert!(!render().contains("stream"));
-        fs::remove_file(join.addons.join(crate::context::AGENT).join(OWNER)).unwrap();
-        crate::install::stamp(&join.addons, "agent-off").unwrap();
-        assert!(!render().contains("stream"));
-        fs::remove_dir_all(&join.addons).unwrap();
+        let lua = mlua::Lua::new();
+        lua.load(writes.lua(&[], &[], Some(&join.lua()))).exec().unwrap();
+        lua.globals().set("version", crate::wire::VERSION).unwrap();
+        lua.load("local m = WowCompanion_Mail
+            local s = m.stream
+            assert(m.v == version and s.v == m.v)
+            assert(s.generation == 7 and s.capacity == 8192 and s.next_slot == 12 and s.next_seq == 5)").exec().unwrap();
         assert!(!writes.lua(&[], &[], None).contains("stream"));
         assert!(!serde_json::to_string(&writes).unwrap().contains("stream"));
     }
 
     fn mail_fixture(session: u64, bell: u32, content: &str) -> String {
         format!("WowCompanion_Mail = {{ set = 0, session = {session}, bell = {bell},\n\
-            v = {}, written = 0, owner = nil, writes = {content} }}\n", crate::wire::VERSION)
-    }
-
-    fn progress(job: u64, text: &str) -> Msg {
-        Msg::new("progress").text("text", text).int("job", job)
-    }
-
-    #[test]
-    fn writes_are_numbered_and_a_progress_line_leaves_the_earlier_writes() {
-        let mut writes = Writes::for_session(None, &session(7, Some(1)));
-        assert_eq!(writes.add(&[progress(1, "reading"), Msg::new("heard").int("job", 2)], 0), 1);
-        assert_eq!(writes.add(&[Msg::new("progress").flag("started", true).int("job", 1)], 0), 2);
-        assert_eq!(writes.add(&[progress(1, "writing")], 0), 3);
-        assert_eq!(
-            writes.lua(&[], &[], None),
-            mail_fixture(8, 3, "{ \
-             { n = 1, messages = { { kind = \"heard\", job = 2 } } }, \
-             { n = 2, messages = { { kind = \"progress\", started = true, job = 1 } } }, \
-             { n = 3, messages = { { kind = \"progress\", text = \"writing\", job = 1 } } } },\nstate = { },\nlines = { }, jobs = { }")
-        );
-        // a write left with nothing still says its number, so a gap is a loss
-        writes.add(&[progress(1, "done")], 0);
-        assert!(writes.lua(&[], &[], None).contains("{ n = 3, messages = { } }"));
+            v = {}, owner = nil, writes = {content} }}\n", crate::wire::VERSION)
     }
 
     #[test]
     fn a_dev_load_leaves_the_last_dev_load_alone_of_the_earlier_writes() {
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
         let load = |text: &str| crate::message::dev_load(&[("WowCompanion/Style.lua".into(), text.into())], "1", 9);
-        writes.add(&[load("first edit"), Msg::new("heard").int("job", 2)], 0);
+        writes.add(&[load("first edit"), crate::wire::job(2, "", crate::message::State::Hearing, None, None)], 0);
         writes.add(&[load("installed")], 0);
         let lua = writes.lua(&[], &[], None);
-        assert!(!lua.contains("first edit") && lua.contains("installed") && lua.contains("heard"), "{lua}");
+        assert!(!lua.contains("first edit") && lua.contains("installed") && lua.contains("hearing"), "{lua}");
         // kept as it was across a companion taking over
         assert_eq!(serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap(), writes);
     }
@@ -932,39 +911,49 @@ mod tests {
     #[test]
     fn a_dev_load_leaves_the_inbox_once_the_game_answers_and_the_inbox_is_back_to_its_size() {
         let ordinary = |writes: &mut Writes| {
-            writes.add(&[Msg::new("heard").int("job", 2)], 0);
-            writes.add(&[progress(1, "reading")], 0);
+            writes.add(&[crate::wire::job(2, "", crate::message::State::Hearing, None, None)], 0);
+            writes.add(&[Msg::new("notice").text("text", "reading")], 0);
         };
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
         ordinary(&mut writes);
         let baseline = writes.lua(&[], &[], None).len();
         assert_eq!(writes.add(&[ask_load("42", 1 << 20, 9)], 0), 3);
         // until the game answers, it waits for the game's slot like any write
-        writes.add(&[Msg::new("stopped")], 0);
+        writes.add(&[Msg::new("notice").text("text", "hi")], 0);
         assert!(writes.lua(&[], &[], None).len() > baseline + (1 << 20));
         let unanswered = writes.clone();
         // another strip read (a command's nonce) is no answer to it
-        writes.add(&[crate::message::read("17969287765925")], 0);
+        writes.add(&[crate::wire::Response::Read.receipt("17969287765925")], 0);
         assert_eq!(writes.writes[..4], unanswered.writes[..]);
         // the PC read the game's answer: the game has applied writes 1-3
-        assert_eq!(writes.add(&[crate::message::read("42")], 0), 6);
+        assert_eq!(writes.add(&[crate::wire::Response::Read.receipt("42")], 0), 6);
         assert!(writes.asks.is_empty());
         assert_eq!(
             writes.lua(&[], &[], None),
             mail_fixture(8, 6, "{ { n = 1, messages = { } }, { n = 2, messages = { } }, { n = 3, messages = { } }, \
-             { n = 4, messages = { { kind = \"stopped\" } } }, \
-             { n = 5, messages = { { kind = \"read\", key = \"17969287765925\" } } }, \
-             { n = 6, messages = { { kind = \"read\", key = \"42\" } } } },\nstate = { },\nlines = { }, jobs = { }")
+             { n = 4, messages = { { kind = \"notice\", text = \"hi\" } } }, \
+             { n = 5, messages = { { kind = \"receipt\", key = \"17969287765925\" } } }, \
+             { n = 6, messages = { { kind = \"receipt\", key = \"42\" } } } },\nstate = { },\nlines = { }, jobs = { }")
         );
         assert!(writes.lua(&[], &[], None).len() < baseline + 300, "the inbox is back to its size, give or take three numbered writes");
     }
 
+    fn reply(n: u64, action: bool) -> Vec<Msg> {
+        let mut line = crate::message::Line::new("main", "claude", "Done");
+        line.n = n;
+        let mut steps = crate::wire::Steps::default();
+        if action { steps.reload(); }
+        let mut messages = vec![line.msg()];
+        messages.extend(steps.act(&line, |_, _| unreachable!()).unwrap());
+        messages
+    }
+
     #[test]
-    fn ordinary_messages_are_written_exactly_as_before_and_an_answer_keeps_what_came_after_its_ask() {
+    fn an_answer_keeps_what_came_after_its_ask() {
         let sequence = [
-            vec![Msg::new("heard").int("job", 2)],
-            vec![crate::message::Line::new("l1", "claude", "Done").msg(true).msg("andThen", Msg::new("press"))],
-            vec![Msg::new("lua").text("code", "x()").int("job", 2)],
+            vec![crate::wire::job(2, "", crate::message::State::Hearing, None, None)],
+            reply(1, true),
+            reply(2, false),
         ];
         let mut plain = Writes::for_session(None, &session(7, Some(1)));
         let mut asked = plain.clone();
@@ -979,7 +968,7 @@ mod tests {
         assert_eq!((&asked.writes[0], &asked.writes[2..]), (&plain.writes[0], &plain.writes[1..]));
         assert_eq!(asked.actions, plain.actions, "an action's receipt is the ledger's, never the writes'");
         // answered: the writes after the ask stay to be applied
-        asked.add(&[crate::message::read("42")], 0);
+        asked.add(&[crate::wire::Response::Read.receipt("42")], 0);
         assert!(asked.writes[..2].iter().all(Vec::is_empty));
         assert_eq!(&asked.writes[2..4], &plain.writes[1..]);
         assert_eq!(asked.actions, plain.actions);
@@ -988,30 +977,30 @@ mod tests {
     #[test]
     fn a_dev_load_past_its_due_leaves_at_the_next_write() {
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
-        writes.add(&[ask_load("42", 10, 100), Msg::new("heard").int("job", 2)], 99);
-        writes.add(&[Msg::new("stopped")], 100);
+        writes.add(&[ask_load("42", 10, 100), crate::wire::job(2, "", crate::message::State::Hearing, None, None)], 99);
+        writes.add(&[Msg::new("notice").text("text", "hi")], 100);
         assert!(writes.lua(&[], &[], None).contains("dev_load"), "due at 100: still run at 100");
-        writes.add(&[Msg::new("stopped")], 101);
+        writes.add(&[Msg::new("notice").text("text", "hi")], 101);
         let lua = writes.lua(&[], &[], None);
-        assert!(!lua.contains("dev_load") && lua.contains("heard"), "{lua}");
+        assert!(!lua.contains("dev_load") && lua.contains("hearing"), "{lua}");
         let back = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();
         assert_eq!(back, writes);
     }
 
     #[test]
     fn the_inbox_carries_the_ledgers_lines_and_jobs_and_is_never_empty() {
-        let line = crate::message::Line::new("l1", "you", "hi").msg(false);
-        let job = crate::message::job_entry(5, "l1", crate::message::State::Running);
+        let line = ledger::Book::default().number(crate::message::Line::new("l1", "you", "hi")).msg();
+        let job = crate::wire::job(5, "l1", crate::message::State::Running, Some((5, 1)), Some("42"));
         assert_eq!(
             Writes::default().lua(&[line], &[job], None),
-            mail_fixture(0, 0, "{ },\nstate = { },\nlines = { { kind = \"log\", slot = \"l1\", n = 0, who = \"you\", text = \"hi\" } }, jobs = { { job = 5, slot = \"l1\", state = \"running\" } }")
+            mail_fixture(0, 0, "{ },\nstate = { },\nlines = { { kind = \"line\", slot = \"l1\", n = 1, who = \"you\", text = \"hi\" } }, jobs = { { kind = \"job\", job = 5, slot = \"l1\", state = \"running\", lead = 5, attempt = 1, claim = \"42\" } }")
         );
         let mut w = sent_in(&session(7, Some(1)), 3);
         for set in 0..bells::SETS {
-            let lua = w.lua_at(&[], &[], None, 0, set);
+            let lua = w.lua_at(&[], &jobs_tail(&[]), None, set);
             let p = Publication::read(lua.as_bytes(), &w).unwrap();
             assert_eq!((p.set, p.session, p.bell), (set, 8, w.writes.len() as u32));
-            w.add(&[Msg::new("heard")], 0);
+            w.add(&[Msg::new("notice").text("text", "hi")], 0);
         }
     }
 
@@ -1028,7 +1017,7 @@ mod tests {
     fn sent_in(at: &Session, count: u64) -> Writes {
         let mut writes = Writes::for_session(None, at);
         for job in 1..=count {
-            writes.add(&[Msg::new("lua").text("code", "x").int("job", job)], 0);
+            writes.add(&[crate::wire::dictation(job, "x").unwrap()], 0);
         }
         writes
     }
@@ -1037,8 +1026,7 @@ mod tests {
     fn only_issued_actions_without_a_receipt_from_their_session_expire() {
         let mut writes = sent_in(&session(7, Some(100)), 0);
         for n in 1..=3 {
-            let line = Msg::new("log").text("slot", "main").int("n", n);
-            writes.add(&[if n == 3 { line } else { line.msg("andThen", Msg::new("press")) }], 0);
+            writes.add(&reply(n, n != 3), 0);
         }
         let writes = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();
         let mut next = session(8, Some(100));
@@ -1068,7 +1056,7 @@ mod tests {
         assert_eq!(messages(&b), 0);
         assert!(!b.lua(&[], &[], None).contains("private"));
         let restored = Writes::for_session(None, &a);
-        let mail = restored.lua(&[Msg::new("log").text("text", "private")], &[], None);
+        let mail = restored.lua(&[Msg::new("line").text("text", "private")], &[], None);
         assert!(mail.contains(r#"owner = "Player-A""#));
         assert_eq!(mail.matches("private").count(), 1);
     }
@@ -1088,7 +1076,7 @@ mod tests {
         assert_eq!((&now.session, now.session.number, now.writes.len(), messages(&now)), (&relaunched.key(), 8, 15, 0));
         assert!(now.lua(&[], &[], None).contains("session = 8, bell = 15,"), "the game takes the count and runs nothing");
         let mut next = now;
-        assert_eq!(next.add(&[Msg::new("stopped")], 0), 16, "the next write is one the game asks for");
+        assert_eq!(next.add(&[Msg::new("notice").text("text", "hi")], 0), 16, "the next write is one the game asks for");
     }
 
     #[test]
@@ -1122,7 +1110,7 @@ mod tests {
     #[test]
     fn the_writes_survive_a_round_trip_through_their_file() {
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
-        writes.add(&[progress(1794631367206, "a \"quoted\"\nline"), Msg::new("stopped")], 0);
+        writes.add(&[Msg::new("dictation").text("text", "a \"quoted\"\nline").int("job", 1794631367206u64), Msg::new("notice").text("text", "hi")], 0);
         writes.add(&[], 0);
         let back = serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap();
         assert_eq!(back, writes);
@@ -1133,9 +1121,9 @@ mod tests {
         let mut w = sent_in(&session(7, Some(1)), 0);
         assert_eq!(w.reduce(&[Pending::Hold("k".into(), None, 3, Delivery::Wake, None)]).unwrap(), Change::Quiet);
         let mut w: Writes = serde_json::from_value(serde_json::to_value(w).unwrap()).unwrap();
-        assert_eq!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 2, Delivery::Wake, None)]).unwrap(), Change::None);
+        assert_eq!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("status")), 2, Delivery::Wake, None)]).unwrap(), Change::None);
         assert_eq!(w.revision(), 3);
-        assert!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 3, Delivery::Wake, None)]).is_err());
+        assert!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("status")), 3, Delivery::Wake, None)]).is_err());
         let mut bad = serde_json::to_value(&w).unwrap();
         bad["state"] = serde_json::json!({"k":{"v":2,"lua":"{}"}});
         assert!(serde_json::from_value::<Writes>(bad).is_err());
@@ -1174,7 +1162,7 @@ mod tests {
         }
         assert!(kept(&dir).is_err());
         let mut next = kept(&path).unwrap().unwrap();
-        assert_eq!(next.add(&[progress(3, "again")], 0), 21);
+        assert_eq!(next.add(&[Msg::new("notice").text("text", "again")], 0), 21);
         for bad in ["{", "{}", r#"{"number":8,"writes":[]}"#] {
             fs::write(&path, bad).unwrap();
             assert_eq!(kept(&path).unwrap_err().kind(), io::ErrorKind::InvalidData);

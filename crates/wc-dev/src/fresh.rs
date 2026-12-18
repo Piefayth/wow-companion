@@ -22,6 +22,23 @@ pub fn check() -> Result<()> {
     Ok(())
 }
 
+/// True when `exe` and its Cargo dep-info (`.d`) exist and every compiled input plus every
+/// manifest in `extra` still exists and is no newer than `exe`.
+pub fn binary_fresh(exe: &Path, extra: &[std::path::PathBuf]) -> bool {
+    let Ok(built) = fs::metadata(exe).and_then(|m| m.modified()) else {
+        return false;
+    };
+    let Ok(info) = fs::read_to_string(exe.with_extension("d")) else {
+        return false;
+    };
+    if newer_input(&info, built).is_some() {
+        return false;
+    }
+    extra
+        .iter()
+        .all(|p| fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t <= built))
+}
+
 /// The first input of a dep-info record changed (or gone) since `built`.
 fn newer_input(info: &str, built: SystemTime) -> Option<String> {
     let line = info.lines().next()?;
@@ -61,6 +78,29 @@ mod tests {
         fs::remove_file(&old)?;
         fs::remove_dir(dir.join("with space"))?;
         fs::remove_dir(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn binary_fresh_tracks_dep_info_and_extra_manifests() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("wc-dev-bin-fresh-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir)?;
+        let src = dir.join("lib.rs");
+        let toml = dir.join("Cargo.toml");
+        let exe = dir.join("app.exe");
+        let dep = dir.join("app.d");
+        fs::write(&src, "pub fn f() {}\n")?;
+        fs::write(&toml, "[package]\n")?;
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(&exe, b"bin")?;
+        fs::write(&dep, format!("{}: {}\n", exe.display(), src.display()))?;
+        assert!(binary_fresh(&exe, &[toml.clone()]));
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(&toml, "[package]\nversion = \"1\"\n")?;
+        assert!(!binary_fresh(&exe, &[toml.clone()]), "newer Cargo.toml must invalidate binary_fresh");
+        assert!(!binary_fresh(&exe, &[dir.join("missing.toml")]), "missing extra manifest must invalidate");
+        fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

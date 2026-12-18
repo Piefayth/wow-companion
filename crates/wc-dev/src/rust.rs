@@ -244,6 +244,17 @@ pub fn scan() -> Result<(Graph, Set)> {
     })
 }
 
+/// The crates of this checkout that `manifest` (repo-relative) compiles, by its path
+/// dependencies, as repo-relative path prefixes (`crates/pad/`). The root package, whose
+/// prefix would be everything, is its callers' to name.
+pub fn compiled_by(manifest: &str) -> Vec<String> {
+    let Ok(top) = source::git(&["rev-parse", "--show-toplevel"]) else { return Vec::new() };
+    let top = Path::new(top.trim());
+    let base = format!("{}/", normalize_rel(top));
+    let Ok(roots) = crate_roots(&top.join(manifest)) else { return Vec::new() };
+    roots.iter().filter_map(|r| r.strip_prefix(&base)).map(|r| format!("{r}/")).collect()
+}
+
 fn normalize_rel(path: &Path) -> String {
     let mut parts = Vec::<String>::new();
     for comp in path.components() {
@@ -262,6 +273,11 @@ fn normalize_rel(path: &Path) -> String {
 /// Resolve the transitive Cargo `path` dependency roots for `manifest` (e.g. `Cargo.toml`
 /// returns the repo root plus `crates/pad`, `crates/voice`, and `crates/settings`). Skips `[dev-dependencies]`.
 pub fn crate_roots(manifest: &Path) -> Result<Set> {
+    crate_roots_with_dev(manifest, false)
+}
+
+/// Like `crate_roots`, optionally following `[dev-dependencies]` path deps (for test binaries).
+pub fn crate_roots_with_dev(manifest: &Path, include_dev: bool) -> Result<Set> {
     let mut out = Set::new();
     let mut queue = vec![manifest.to_path_buf()];
     while let Some(toml) = queue.pop() {
@@ -284,7 +300,9 @@ pub fn crate_roots(manifest: &Path) -> Result<Set> {
                 active = sec == "dependencies"
                     || sec == "build-dependencies"
                     || sec.ends_with(".dependencies")
-                    || sec.ends_with(".build-dependencies");
+                    || sec.ends_with(".build-dependencies")
+                    || (include_dev
+                        && (sec == "dev-dependencies" || sec.ends_with(".dev-dependencies")));
                 continue;
             }
             if !active {
@@ -324,22 +342,29 @@ pub fn included_files(src: &Path) -> Result<BTreeMap<String, Set>> {
     Ok(out)
 }
 
-/// Every non-test `include_str!` / `include_bytes!` target compiled into crates rooted at `roots`.
+/// Every `include_str!` / `include_bytes!` target compiled into crates rooted at `roots`,
+/// including `#[cfg(test)]` modules and integration tests under `tests/`.
 pub fn crate_included_files(roots: &Set) -> Result<Set> {
     let mut out = Set::new();
     for root in roots {
-        let src = if root.is_empty() {
-            Path::new("src").to_path_buf()
+        let base = if root.is_empty() {
+            Path::new(".").to_path_buf()
         } else {
-            Path::new(root).join("src")
+            Path::new(root).to_path_buf()
         };
-        for path in source::files(&src, "rs")? {
-            let parent = path.parent().unwrap_or_else(|| Path::new(""));
-            let text = strip_cfg_test(&source::read(&path)?);
-            for cap in re!(r#"\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"\s*\)"#).captures_iter(&text) {
-                let target = normalize_rel(&parent.join(&cap[1]));
-                if !target.is_empty() {
-                    out.insert(target);
+        for sub in ["src", "tests", "examples"] {
+            let dir = base.join(sub);
+            if !dir.is_dir() {
+                continue;
+            }
+            for path in source::files(&dir, "rs")? {
+                let parent = path.parent().unwrap_or_else(|| Path::new(""));
+                let text = strip_comments(&source::read(&path)?);
+                for cap in re!(r#"\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"\s*\)"#).captures_iter(&text) {
+                    let target = normalize_rel(&parent.join(&cap[1]));
+                    if !target.is_empty() {
+                        out.insert(target);
+                    }
                 }
             }
         }
@@ -377,7 +402,6 @@ fn cargo_crate_roots_match_workspace_manifests() -> Result<()> {
     assert!(has_inc(".codex/config.toml", "mcp"));
     assert!(has_inc(".agents/plugins/wc/mcp_config.json", "mcp"));
     assert!(has_inc("tools/panel_contract.txt", "agent"));
-    assert!(has_inc("docs/shipping.md", "agent"));
     let _ = prev;
     Ok(())
 }

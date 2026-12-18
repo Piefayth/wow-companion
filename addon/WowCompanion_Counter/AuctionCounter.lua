@@ -410,7 +410,7 @@ function resolveStock(row, chosen)
 	if row.asking then standing(row, chosen) end
 end
 function selling.panel(t, item)
-	if stockPending and not T().Looking() then WC.Background(checkStock) end
+	if stockPending and not T().Looking() then WC.Background(checkStock, "Stock") end
 	if not (item and item.e) then
 		X.StopInspecting()
 		return t:Lines({})

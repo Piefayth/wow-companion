@@ -33,19 +33,19 @@ and be ready in well under a second.
 2. **The save.** `HarvestChecklistDB`: each creature's facts one packed string (`npc:<id>`), each
    Book entry one, each map's path and cells one; about 22 k strings, under a tenth of the constant
    budget; about 12 MB packed, parsed at login in about 150 to 200 ms (by Market's 28.6 MB in 295 ms,
-   tools/load_all.py), within the loading screen.
+   wowsim load-all), within the loading screen.
 3. **Correct by construction.** `fold`, a hash of the fold's code (Records, Places, Book, Grid, the
    checklist's fold, Harvest's Model), written by install as Build.lua is: any change refolds from
    scratch. `folded` holds the last closed chunk's number. Closed chunks stay unchanged.
    Live folding is already the later read's (2026-12-05: the same scope, time and
-   chunk streams; tools/test_checklist.py case 17), so the fold at logout is the fold of the chunks
+   chunk streams; crates/wowsim-core/tests/checklist/properties.rs live_read), so the fold at logout is the fold of the chunks
    through the session just closed.
 4. **Per session.** The save parsed; a creature unpacked when first asked for (the player's map's
    first, as the places are solved now); the chunks past `folded` read; each creature or entry a record
    changes marked, and packed again a slice at a time in the background (WC.Background), so logout
    stores strings already made.
 5. **The gate.** Fold chunks 1..k, pack, unpack, fold k+1..n: equal to folding 1..n (every creature's
-   facts and places, Book's entries, the cells), on test_checklist's random worlds and on the real
+   facts and places, Book's entries, the cells), on the Checklist test's random worlds and on the real
    journal at several cuts (book_replay); a fold code change refolds.
 
 ## Expected

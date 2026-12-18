@@ -477,7 +477,7 @@ class WorldState:
         self.send_mail_cod: int = 0
         self._pending_mail: Optional[Callable[[], None]] = None
         self._send_slots: Dict[int, Tuple[int, int, BagSlot]] = {}
-        self.postage = 30  # GetSendMailPrice fixture in tools/test_mailbox.py
+        self.postage = 30
         self.has_new_mail: bool = False
 
         self.merchant_open: bool = False

@@ -17,8 +17,8 @@
 -- never a place of its own), and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). Other players and their pets are never read past the kind of their GUID,
 -- and only an explicit world ownership answer permits a unit record.
--- The "plate" records after a kill of their ID are what tools/harvest.py's `respawns` lists
--- after the death, by place: the GUID names a life, never its spawn point (plan.md, m3).
+-- After a kill, `wow-companion harvest respawns` lists later plates of that ID by place.
+-- The GUID names a life, never its spawn point (plan.md, m3).
 -- A dialog line carries the creature's life as Edges.lua numbers it (the player stands by it as its
 -- gossip, merchant, trainer or quest window opens), so its edges are measured against that spot (m10).
 -- Also: an "object" line for each world object at the soft-interact target, a "dialog" line for the

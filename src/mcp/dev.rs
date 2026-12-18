@@ -2,7 +2,6 @@
 //! Kept strictly separate from the player-facing `wow_companion` server: normal player
 //! conversations never see these schemas or tools, and every call enforces the same
 //! `settings_page::dev_permission` boundary as `wow-companion dev-load`.
-//! Impact and the archive compiler run natively. Only triage uses settings::tool.
 
 use super::{Call, LIMIT, flag, result, run_tool};
 use serde_json::{Map, Value, json};
@@ -37,7 +36,7 @@ fn definition(&(name, tool): &(&str, DevTool)) -> Value {
     let text = || json!({"type":"string","minLength":1});
     let (description, schema, title, read_only, destructive, idempotent, open_world) = match tool {
         DevTool::Impact => (
-            "Map changed repo files across addon dependencies, WC.Provide/Use capabilities, Rust modules, shipping index, and minimal test suites. Defaults to uncommitted git changes when files is omitted.",
+            "Map changed repo files across addon dependencies, WC.Provide/Use capabilities, Rust modules, and minimal test suites. Defaults to uncommitted git changes when files is omitted.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "files":{"type":"array","minItems":1,"items":text()},
                 "git":{"type":"boolean"},
@@ -67,9 +66,9 @@ fn definition(&(name, tool): &(&str, DevTool)) -> Value {
             false, true, false, true,
         ),
         DevTool::HarvestArchive => (
-            "Inspect (status: the journal and how far the companion's copies of its chunks reach), build (build), or compile-and-prune (prune) the private Harvest_Archive addon, through the last chunk with a copy of every chunk up to it. prune refuses while WoW is running, and unless the pruned save reads back as the save less those chunks and, with the companion's copies, as the same journal.",
+            "Inspect (status: the journal and how far the companion's copies of its chunks reach) or build (build) the private Harvest_Archive addon, through the last chunk with a copy of every chunk up to it.",
             json!({"type":"object","additionalProperties":false,"properties":{
-                "mode":{"type":"string","enum":["status","build","prune"],"default":"status"}
+                "mode":{"type":"string","enum":["status","build"],"default":"status"}
             }}),
             "Manage Harvest archive",
             false, true, false, true,
@@ -194,8 +193,8 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Vec<String>> 
         DevTool::HarvestArchive => {
             let mode = match args.remove("mode") {
                 None => "status".to_owned(),
-                Some(Value::String(m)) if matches!(m.as_str(), "status" | "build" | "prune") => m,
-                _ => return Err(io::Error::other("mode: expected status, build or prune")),
+                Some(Value::String(m)) if matches!(m.as_str(), "status" | "build") => m,
+                _ => return Err(io::Error::other("mode: expected status or build")),
             };
             reject_unknown(&args)?;
             Ok(vec![mode])
@@ -222,43 +221,46 @@ fn wc_dev(command: &Command, timeout_s: u64) -> io::Result<String> {
     result(code, &bytes)
 }
 
+pub(crate) fn archive(mode: &str) -> io::Result<()> {
+    let call = DevTool::HarvestArchive.prepare(json!({"mode":mode}))?;
+    println!("{}", call()?);
+    Ok(())
+}
+
 fn execute(target: DevTool, args: Vec<String>) -> io::Result<String> {
     match target {
         DevTool::Impact => {
             let root = settings::home();
             // Cargo checks all build inputs. Keep the cold build's five-minute
             // allowance separate from the existing 30-second impact deadline.
-            let mut build = Command::new("cargo");
-            build.current_dir(&root).args(["build", "--manifest-path", "crates/wc-dev/Cargo.toml",
-                "--release", "--locked", "-j", "2", "--target-dir", "crates/wc-dev/target"]);
+            let mut build = Command::new("powershell");
+            build.current_dir(&root).args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "crates/wc-dev/bootstrap.ps1",
+            ]);
             wc_dev(&build, 300)?;
-            let mut command = Command::new(root.join("crates/wc-dev/target/release/wc-dev.exe"));
+            let mut command = Command::new(root.join("crates/wc-dev/target/bin/wc-dev.exe"));
             command.arg("impact").args(args).current_dir(root);
             wc_dev(&command, 30)
         }
         DevTool::HarvestArchive => {
-            let settings = Settings::load();
+            let settings = Settings::read()?;
             let addons = Path::new(settings.get("addons").ok_or_else(|| io::Error::other("no AddOns folder"))?);
             let version = crate::game::version(addons)?.ok_or_else(|| io::Error::other("no active Forever build"))?;
             let save = crate::context::saved_variables(addons, "Harvest").ok_or_else(|| io::Error::other("no Harvest save"))?;
-            let mut command = Command::new("cargo");
-            command.current_dir(settings::home()).env("WOWSIM_ADDONS", settings::home().join("addon")).args(["run", "--quiet", "--manifest-path",
+            for table in ["UiMap", "UiMapAssignment"] {
+                crate::items::gamedata::table_path(table, None, &version)?;
+            }
+            let mut command = Command::new("wc-dev");
+            command.current_dir(settings::home()).env("WOWSIM_ADDONS", settings::home().join("addon")).args(["cargo","run", "--quiet", "--manifest-path",
                 "crates/wowsim-core/Cargo.toml", "--locked", "--release", "-j", "2", "--bin", "wowsim",
                 "--", "harvest-archive"]).args(args).arg(settings::made_dir()?).arg(addons).arg(save).arg(version);
             wc_dev(&command, 180)
         }
-        DevTool::Triage => {
-            let script = "triage.py";
-            let path = settings::home().join("tools").join(script);
-            if !path.is_file() {
-                return Err(io::Error::other(format!(
-                    "tools/{script} is only available in a source checkout"
-                )));
-            }
-            let mut command = settings::tool(script, &[]);
-            command.args(args);
-            run_tool(&command, Duration::from_secs(45))
-        }
+        DevTool::Triage => crate::diagnostics::triage(&args).and_then(|s| result(0, s.as_bytes())),
         DevTool::DevLoad => {
             let exe = std::env::var_os("WOW_COMPANION_EXE")
                 .map(std::path::PathBuf::from)
@@ -286,8 +288,8 @@ mod tests {
             &agy["mcpServers"]["dev"],
             &codex["mcp_servers"][SERVER],
         ] {
-            assert_eq!(server["command"], "python");
-            assert_eq!(server["args"], json!(["-I", "tools/guard.py", "tools/mcp_dev.py"]));
+            assert_eq!(server["command"], "wc-dev");
+            assert_eq!(server["args"], json!(["mcp-dev"]));
         }
     }
 
@@ -331,7 +333,7 @@ mod tests {
         );
         check(DevTool::HarvestArchive, json!({}), &["status"]);
         check(DevTool::HarvestArchive, json!({"mode":"build"}), &["build"]);
-        check(DevTool::HarvestArchive, json!({"mode":"prune"}), &["prune"]);
+        assert!(argv(DevTool::HarvestArchive, json!({"mode":"prune"}).as_object().unwrap().clone()).is_err());
 
         assert!(tool(SERVER, "dev_verify").is_none());
         assert!(argv(DevTool::Triage, json!({"mode":"live"}).as_object().unwrap().clone()).is_err());

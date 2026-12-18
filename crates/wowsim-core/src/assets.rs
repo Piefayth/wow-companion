@@ -70,11 +70,11 @@ pub struct Atlas {
     pub tiles_vertically: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Assets {
     images: HashMap<String, std::rc::Rc<Image>>,
     #[cfg(feature = "lua")]
-    atlases: HashMap<String, Atlas>,
+    atlases: std::rc::Rc<HashMap<String, Atlas>>,
 }
 struct Image {
     decoded: std::cell::OnceCell<Option<Pixmap>>,
@@ -83,7 +83,7 @@ struct Image {
 impl Assets {
     #[cfg(feature = "lua")]
     pub fn load_atlases(&mut self, bytes: &[u8]) -> serde_json::Result<()> {
-        self.atlases = serde_json::from_slice(bytes)?;
+        self.atlases = std::rc::Rc::new(serde_json::from_slice(bytes)?);
         Ok(())
     }
 

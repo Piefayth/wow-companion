@@ -1,0 +1,1224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#151a22">
+<meta name="color-scheme" content="dark">
+<title>WC Orch</title>
+<style>
+  /* One spacing scale (4 8 12 16 24 32) and one type scale (11 12 13 14 15 17); nothing off them. */
+  :root {
+    --bg: #0e1116; --surface: #151a22; --raised: #1b212b; --sunk: #0b0e13;
+    --line: #262e3b; --line-soft: #1f2631;
+    --text: #e6ecf5; --muted: #95a1b5; --faint: #627085;
+    --green: #3ddc97; --amber: #f5b942; --red: #f26464; --blue: #5aa9ff; --teal: #4fd1b5;
+    --green-t: #8af0c4; --amber-t: #ffd782; --red-t: #ff9a9a; --blue-t: #9accff;
+    --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+    --tap: 32px;
+  }
+  @media (pointer: coarse) { :root { --tap: 44px; } }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); -webkit-tap-highlight-color: transparent;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  code, .mono { font-family: var(--mono); font-size: .9em; }
+
+  button {
+    cursor: pointer; border: 1px solid var(--line); background: var(--raised); color: var(--text);
+    min-height: var(--tap); padding: 0 12px; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 600;
+    touch-action: manipulation;
+  }
+  @media (hover: hover) { button:hover { border-color: #3a4659; } }
+  button:disabled { opacity: .5; cursor: progress; }
+  button.primary { background: #1e3a5f; border-color: #2f5b8f; }
+  button.ok { background: #163b2d; border-color: #25664b; color: var(--green-t); }
+  button.danger { background: none; border-color: #6a3039; color: #ffb3b3; }
+  button.icon { min-width: var(--tap); padding: 0; font-size: 18px; line-height: 1; }
+  input, select, textarea {
+    background: var(--sunk); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; min-height: var(--tap); padding: 0 12px; font: inherit; font-size: 13px; min-width: 0; width: 100%;
+  }
+  textarea { padding: 8px 12px; resize: vertical; display: block; line-height: 1.45; }
+  /* iOS zooms into any focused field under 16px. */
+  @media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
+
+  /* ---- Header ---- */
+  header {
+    position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line);
+    padding: calc(8px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left));
+  }
+  body.paused header { border-bottom-color: #6b5220; }
+  .bar { display: flex; gap: 8px; align-items: center; }
+  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; font-size: 13px; font-weight: 600; color: var(--green-t); }
+  .brand .name { color: var(--text); font-size: 15px; font-weight: 700; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; }
+  body.paused .brand { color: var(--amber-t); }
+  body.paused .dot { background: var(--amber); }
+  body.offline .brand { color: var(--red-t); }
+  body.offline .dot { background: var(--red); }
+  @media (max-width: 420px) { .brand .name { display: none; } }
+  /* How many cards may work at once: the player turns it up and down from here. */
+  .slots { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); }
+  .slots button { border: 0; background: none; min-width: var(--tap); padding: 0; font-size: 16px; font-weight: 400; color: var(--muted); }
+  .slots span { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .slots b { color: var(--text); font-weight: 600; }
+  .banner {
+    margin-top: 8px; padding: 4px 4px 4px 12px; border-radius: 8px; font-size: 13px;
+    background: #2a2111; border: 1px solid #5c4720; color: #ffe0a3;
+    display: flex; align-items: center; gap: 12px; min-height: calc(var(--tap) + 8px);
+  }
+  .banner[hidden] { display: none; }
+  .banner span { flex: 1; }
+
+  /* Phone: one column at a time behind a segmented control. */
+  .tabs { display: none; }
+  @media (max-width: 680px) {
+    .tabs {
+      display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 8px; padding: 2px; gap: 2px;
+      background: var(--sunk); border: 1px solid var(--line); border-radius: 10px;
+    }
+    .tab {
+      border: 0; border-radius: 8px; background: none; min-height: 40px; padding: 0 4px;
+      display: flex; align-items: baseline; justify-content: center; gap: 6px;
+      font-size: 12px; font-weight: 600; color: var(--muted); line-height: 40px;
+    }
+    .tab b { font-size: 14px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+    .tab[aria-selected=true] { background: var(--raised); box-shadow: 0 0 0 1px var(--line); color: var(--text); }
+    /* A card waiting on an answer is the loudest thing on the bar; parked cards keep it quiet. */
+    .tab.you.alert b { color: var(--red-t); }
+    .tab.you.alert::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--red); align-self: center; }
+  }
+
+  .add-bar {
+    display: none; background: var(--surface); border-bottom: 1px solid var(--line);
+    padding: 12px 16px 16px; gap: 8px; flex-wrap: wrap; align-items: center;
+  }
+  .add-bar.open { display: flex; }
+  .add-bar select { width: auto; flex: none; }
+  .add-bar input { flex: 1 1 200px; }
+  .add-bar .actions { display: flex; gap: 8px; margin-left: auto; }
+
+  /* ---- Board ---- */
+  .board {
+    display: grid; gap: 16px; padding: 16px; align-items: start;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  @media (max-width: 1100px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .col { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .list { display: flex; flex-direction: column; }
+  .col-head {
+    display: flex; align-items: baseline; gap: 8px; padding: 0 4px 4px;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+  }
+  .col-head .cnt { font-size: 12px; font-weight: 600; color: var(--faint); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+  @media (max-width: 680px) {
+    .board { display: block; padding: 12px 12px 24px; }
+    .col-head { display: none; }
+    body:not([data-tab=you]) .col.you,
+    body:not([data-tab=in_flight]) .col.in_flight,
+    body:not([data-tab=queued]) .col.queued,
+    body:not([data-tab=landed]) .col.landed { display: none; }
+  }
+
+  /* A card is a card when it is doing something or asks something; otherwise it is a row in a list. */
+  .card {
+    background: var(--raised); border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 16px 16px; cursor: pointer; min-width: 0; margin-bottom: 12px;
+  }
+  .card.alert { border-color: #6a3039; }
+  @media (hover: hover) { .card:hover, .row:hover { background: #1f2631; } }
+  .row {
+    background: var(--raised); border: 1px solid var(--line); border-top-color: var(--line-soft);
+    padding: 12px 16px; cursor: pointer; min-width: 0;
+  }
+  .row + .row { border-top-width: 1px; margin-top: -1px; }
+  :not(.row) + .row, .row:first-child { border-top-color: var(--line); border-radius: 12px 12px 0 0; }
+  .row:last-child, .row:has(+ :not(.row)) { border-radius: 0 0 12px 12px; margin-bottom: 12px; }
+  .row:first-child:last-child, :not(.row) + .row:has(+ :not(.row)), :not(.row) + .row:last-child { border-radius: 12px; }
+  .title { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .row .title { font-size: 14px; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .meta .id { font-family: var(--mono); font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .meta .state { margin-left: auto; flex: none; font-weight: 600; }
+  .pri { flex: none; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+  .p0 { color: var(--red-t); } .p1 { color: var(--amber-t); } .p2 { color: var(--blue-t); }
+  .s-ask { color: var(--red-t); } .s-wait { color: var(--amber-t); } .s-run { color: var(--blue-t); }
+  .s-merge { color: var(--teal); } .s-ok { color: var(--green-t); } .s-quiet { color: var(--faint); }
+  .empty { color: var(--faint); font-size: 13px; padding: 24px 4px; text-align: center; }
+
+  /* The card's stage: WORK -> CHECK -> REVIEW -> MERGE. The step under way fills as its job counts. */
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 12px; }
+  .step { min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; font-weight: 600; color: var(--faint); }
+  .step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: var(--line); margin-bottom: 4px; }
+  .step i { display: block; font-style: normal; font-family: var(--mono); font-weight: 400; color: var(--faint); }
+  .step.done { color: var(--muted); }
+  .step.done::before { background: #2f4c73; }
+  .step.now { color: var(--blue-t); }
+  .step.now::before { background: var(--blue); }
+  .step.now.counted::before { background: linear-gradient(90deg, var(--blue) var(--fill), #1e3a5f var(--fill)); }
+  /* The merge is the merge job's own colour, so it never reads as the worker's. */
+  .step.merge.now { color: var(--teal); }
+  .step.merge.now::before { background: var(--teal); }
+  .step.merge.now.counted::before { background: linear-gradient(90deg, var(--teal) var(--fill), #1f5446 var(--fill)); }
+  .step.skip { color: #3d4757; text-decoration: line-through; }
+  .step.skip::before { background: none; border-top: 1px dashed var(--line); height: 0; margin-bottom: 7px; margin-top: 2px; }
+  /* Waiting for its next job (tickets, the merge, a slot): not working, not stuck. */
+  .step.wait { color: var(--amber-t); }
+  .step.wait::before { background: repeating-linear-gradient(90deg, var(--amber) 0 6px, transparent 6px 10px); }
+
+  /* What is happening this moment: the running job's newest line, or why there is none. */
+  .live {
+    display: flex; gap: 8px; align-items: baseline; margin-top: 12px; min-width: 0;
+    font-family: var(--mono); font-size: 12px; color: #c8d3e4;
+  }
+  .live::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); transform: translateY(-1px); }
+  .live.wait { font-family: inherit; color: #ffe0a3; }
+  .live.wait::before { background: var(--amber); }
+  .live b { flex: none; font-weight: 700; color: var(--text); }
+  .live span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .said { margin-top: 8px; font-size: 13px; color: #c8d3e4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .foot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .foot b { color: var(--text); font-weight: 600; }
+  .foot .on { color: var(--blue-t); }
+  .foot .churn { color: #d9b36a; }
+  .foot .churn b { color: var(--amber-t); }
+
+  /* Prose the people and workers wrote (specs, notes, answers, reports), typeset as markdown. */
+  .md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+  .md > :first-child { margin-top: 0; }
+  .md > :last-child { margin-bottom: 0; }
+  .md p { margin: 0 0 8px; }
+  .md ul, .md ol { margin: 0 0 8px; padding-left: 20px; }
+  .md li { margin: 4px 0; }
+  .md li::marker { color: var(--faint); }
+  .md h6 { margin: 16px 0 4px; font-size: 13px; font-weight: 700; color: var(--muted); }
+  .md code, .said code { font-family: var(--mono); font-size: .86em; background: var(--sunk); border-radius: 4px; padding: 1px 4px; }
+  .md b { color: #fff; }
+  .callout { border-radius: 10px; padding: 12px 16px; border: 1px solid; margin-top: 12px; }
+  .callout .md { font-size: 13px; }
+  .callout.ask { background: #24151a; border-color: #52262e; color: #ffd4d4; }
+  .callout.warn { background: #2a2111; border-color: #5c4720; color: #ffe0a3; }
+  .callout.you { background: #12231c; border-color: #234c3b; color: #c9f5e2; }
+  .callout-k { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; opacity: .8; }
+  .callout-k code { text-transform: none; letter-spacing: 0; }
+  /* A long report shows its opening lines on the card face; the card's sheet has all of it. */
+  .card .callout .md { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+  .grant { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .grant button { align-self: flex-end; min-width: 96px; }
+
+  /* ---- Sheet ---- */
+  dialog {
+    background: var(--surface); color: var(--text); border: 1px solid var(--line);
+    border-radius: 14px; max-width: 720px; width: 94vw; max-height: 90vh; padding: 0;
+    overscroll-behavior: contain;
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, .65); }
+  .sh-head {
+    position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--line);
+    display: flex; align-items: flex-start; gap: 16px; padding: 12px 12px 12px 16px;
+  }
+  .sh-head strong { flex: 1; font-size: 17px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; padding-top: 4px; }
+  .sh-head button { flex: none; font-weight: 400; color: var(--muted); }
+  #sheetBody { padding: 16px 16px 32px; }
+  @media (max-width: 680px) {
+    dialog {
+      width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    .sh-head { padding-top: calc(12px + env(safe-area-inset-top)); }
+  }
+  .sh-meta { margin-top: 0; font-size: 13px; }
+  .sh-meta .pri { font-size: 12px; }
+  /* What the card is doing now, or what it needs: the first thing the sheet says. */
+  .status { margin-top: 16px; padding: 4px 16px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
+  .status.ask { border-color: #6a3039; }
+  .status-head { display: flex; align-items: center; gap: 8px; padding-top: 12px; min-height: calc(var(--tap) + 12px); font-size: 15px; font-weight: 600; }
+  .status-head span { font-size: 13px; font-weight: 400; color: var(--muted); }
+  .status-head button { margin-left: auto; align-self: center; }
+  .status .steps { margin-top: 12px; }
+  .status .facts-line { margin-top: 12px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .status .facts-line b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .sec { margin-top: 32px; }
+  .sec > h3, .sec > summary {
+    display: flex; align-items: baseline; gap: 8px; margin: 0 0 12px;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+  }
+  .sec small { font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--faint); }
+  details.sec > summary { list-style: none; cursor: pointer; min-height: var(--tap); align-items: center; margin: 0; }
+  details.sec[open] > summary { margin-bottom: 8px; }
+  details.sec > summary::-webkit-details-marker { display: none; }
+  details.sec > summary::after { content: "›"; margin-left: auto; font-size: 17px; font-weight: 400; transition: transform .15s; }
+  details.sec[open] > summary::after { transform: rotate(90deg); }
+  .sub { margin: 24px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .sub:first-of-type { margin-top: 0; }
+
+  /* The card's history: its jobs, the player's grants and stops, and every line a job wrote,
+     nested under that job. Newest first. */
+  .hist { list-style: none; margin: 0; padding: 0; }
+  .ev { position: relative; padding: 0 0 24px 24px; min-width: 0; }
+  .ev::before {
+    content: ""; position: absolute; left: 0; top: 6px; width: 10px; height: 10px; border-radius: 50%;
+    background: var(--faint); box-shadow: 0 0 0 4px var(--surface);
+  }
+  .ev::after { content: ""; position: absolute; left: 5px; top: 20px; bottom: 4px; width: 1px; background: var(--line); transform: translateX(-.5px); }
+  .ev:last-child { padding-bottom: 0; }
+  .ev:last-child::after { display: none; }
+  .ev.ok::before { background: var(--green); }
+  .ev.bad::before { background: var(--red); }
+  .ev.now::before { background: var(--blue); box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px #1e3a5f; }
+  .ev.you::before { background: var(--text); }
+  .ev.note::before { background: var(--surface); border: 1px solid var(--faint); }
+  .ev-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .ev-name { font-size: 14px; font-weight: 600; }
+  .ev-out { font-size: 13px; color: var(--muted); }
+  .ev.ok .ev-out { color: var(--green-t); }
+  .ev.bad .ev-out { color: var(--red-t); }
+  .ev.now .ev-out { color: var(--blue-t); }
+  .ev-when { margin-left: auto; flex: none; font-family: var(--mono); font-size: 11px; color: var(--faint); white-space: nowrap; }
+  .ev-by { margin-top: 2px; font-size: 12px; color: var(--faint); }
+  .ev-body { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .ev-body .md { font-size: 13px; }
+  .ev.note .ev-text { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  .say { cursor: pointer; color: #c8d3e4; }
+  .say .md { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .say.open .md { display: block; }
+  .ln { font-family: var(--mono); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; padding-left: 8px; border-left: 2px solid; }
+  .ln.bad { color: #ffb3b3; border-color: #6a3039; }
+  .ln.warn { color: #ffe0a3; border-color: #5c4720; font-family: inherit; }
+  .ln.ok { color: var(--green-t); border-color: #234c3b; font-family: inherit; }
+  .fold { border: 1px solid var(--line-soft); border-radius: 8px; background: var(--sunk); min-width: 0; }
+  .fold summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: var(--tap); padding: 0 12px; font-size: 12px; color: var(--muted); }
+  .fold summary::-webkit-details-marker { display: none; }
+  .fold summary::after { content: "›"; margin-left: auto; font-size: 15px; transition: transform .15s; }
+  .fold[open] summary::after { transform: rotate(90deg); }
+  .fold summary b { color: var(--text); font-weight: 600; }
+  .fold summary em { flex: none; font-style: normal; }
+  .fold summary span { color: var(--faint); font-family: var(--mono); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fold-lines { border-top: 1px solid var(--line-soft); padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 4px; }
+  .fold-lines code, .fold pre { font-family: var(--mono); font-size: 11px; color: #c8d3e4; overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; }
+  .fold pre { border-top: 1px solid var(--line-soft); padding: 8px 12px 12px; max-height: 320px; overflow: auto; }
+
+  /* Where the card stands now: branch shape, check/review verdict against current HEAD, latest summary, and compact bounce rounds. */
+  .stand { display: flex; flex-direction: column; gap: 12px; }
+  .summary-box { border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); padding: 12px 16px; }
+  .summary-box .md { font-size: 13px; color: #d8e1ee; }
+  .commits { list-style: none; margin: 0; padding: 8px 12px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px; }
+  .commits li { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: #c8d3e4; }
+  .commits code { flex: none; font-size: 11px; color: var(--blue-t); }
+  .rounds { list-style: none; margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--sunk); display: flex; flex-direction: column; gap: 6px; }
+  .rounds li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; color: var(--muted); }
+  .rounds .rn { flex: none; font-family: var(--mono); font-size: 11px; color: var(--faint); min-width: 20px; }
+  .rounds .rstep { display: inline-flex; align-items: baseline; gap: 4px; }
+  .rounds .rstep + .rstep::before { content: "→"; color: var(--faint); margin-right: 4px; }
+  .rounds .rstep.ok { color: var(--green-t); }
+  .rounds .rstep.bad { color: var(--red-t); }
+  .rounds .rstep.warn { color: var(--amber-t); }
+  .rounds .rstep.now { color: var(--blue-t); }
+  .rounds .rstep i { font-style: normal; font-family: var(--mono); font-size: 11px; color: var(--faint); }
+
+  /* Settings: a label column and a control column, every row on one grid. */
+  .fields { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px 12px; align-items: center; font-size: 13px; }
+  .fields > label, .fields > dt { color: var(--muted); }
+  .fields > dd { margin: 0; overflow-wrap: anywhere; }
+  .fields > dd.mono { font-size: 12px; }
+  .fields .full { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; }
+  .fields .full p { margin: 0; flex: 1; font-size: 12px; color: var(--faint); }
+  .fields .full button { flex: none; }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; gap: 2px; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; }
+  .seg button { border: 0; background: none; min-height: calc(var(--tap) - 6px); padding: 0 8px; border-radius: 6px; color: var(--muted); font-size: 12px; }
+  .seg button.on { background: var(--raised); box-shadow: 0 0 0 1px var(--line); cursor: default; opacity: 1; }
+  .sep { grid-column: 1 / -1; height: 1px; background: var(--line-soft); margin: 4px 0; }
+  .contract { display: grid; gap: 12px; }
+  .contract > div { padding-left: 12px; border-left: 2px solid var(--line); }
+  .stop-zone { margin-top: 32px; padding-top: 16px; border-top: 1px solid #3a2228; display: flex; gap: 12px; align-items: center; }
+  .stop-zone p { margin: 0; font-size: 12px; color: var(--muted); flex: 1; }
+  .jobs { display: flex; flex-direction: column; }
+  .jobs > .row:last-child { margin-bottom: 0; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: #3f1d22; border: 1px solid var(--red); color: #ffd4d4; border-radius: 8px;
+    padding: 12px 16px; font-size: 13px; max-width: 92vw; z-index: 20; display: none;
+  }
+  #toast.show { display: block; }
+</style>
+</head>
+<body data-tab="in_flight">
+<header>
+  <div class="bar">
+    <div class="brand">
+      <span class="dot"></span>
+      <span class="name">WC Orch</span>
+      <span id="runState">Running</span>
+    </div>
+    <div class="slots" title="Cards that may work at once">
+      <button aria-label="Fewer slots" onclick="setSlots(-1, this)">−</button>
+      <span><b id="slotsBusy">0</b> of <b id="slotsMax">0</b> slots</span>
+      <button aria-label="More slots" onclick="setSlots(1, this)">+</button>
+    </div>
+    <button onclick="openSummary()">Summary</button>
+    <button class="primary icon" aria-label="Add card" onclick="toggleAdd()">+</button>
+  </div>
+  <div id="pausedBanner" class="banner" hidden>
+    <span id="pausedText"></span>
+    <button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>
+  </div>
+  <div id="holdBanner" class="banner" hidden><span id="holdText"></span></div>
+  <nav class="tabs" role="tablist">
+    <button class="tab you" role="tab" data-col="you" onclick="selectTab('you')"><b id="tab-you">0</b>You</button>
+    <button class="tab in_flight" role="tab" data-col="in_flight" onclick="selectTab('in_flight')"><b id="tab-in_flight">0</b>Flight</button>
+    <button class="tab queued" role="tab" data-col="queued" onclick="selectTab('queued')"><b id="tab-queued">0</b>Queued</button>
+    <button class="tab landed" role="tab" data-col="landed" onclick="selectTab('landed')"><b id="tab-landed">0</b>Landed</button>
+  </nav>
+</header>
+
+<div id="addBar" class="add-bar">
+  <select id="addPriority" aria-label="Priority"></select>
+  <input id="addTitle" placeholder="Card title" enterkeyhint="next" />
+  <textarea id="addNotes" rows="2" placeholder="Notes (optional)"></textarea>
+  <div class="actions">
+    <button onclick="toggleAdd()">Cancel</button>
+    <button class="ok" onclick="submitAdd(this)">Add card</button>
+  </div>
+</div>
+
+<main class="board">
+  <section class="col you"><div class="col-head">You<span id="cnt-you" class="cnt">0</span></div><div id="col-you" class="list"></div></section>
+  <section class="col in_flight"><div class="col-head">In flight<span id="cnt-in_flight" class="cnt">0</span></div><div id="col-in_flight" class="list"></div></section>
+  <section class="col queued"><div class="col-head">Queued<span id="cnt-queued" class="cnt">0</span></div><div id="col-queued" class="list"></div></section>
+  <section class="col landed"><div class="col-head">Landed<span id="cnt-landed" class="cnt">0</span></div><div id="col-landed" class="list"></div></section>
+</main>
+
+<dialog id="sheet" onclick="if (event.target === this) this.close()">
+  <div class="sh-head">
+    <strong id="sheetTitle">Card</strong>
+    <button class="icon" aria-label="Close" onclick="document.getElementById('sheet').close()">✕</button>
+  </div>
+  <div id="sheetBody"></div>
+</dialog>
+<div id="toast" role="alert"></div>
+
+<script>
+// A card's `column` is the server's (commands::column); the board never re-derives it.
+const COLUMNS = ['you', 'in_flight', 'queued', 'landed'];
+const STAGE_LABEL = {
+  work: 'Work', check: 'Check', review: 'Review', ready: 'Ready to merge', landed: 'Landed',
+  decide: 'Needs you', base_broken: 'Base broken', parked: 'Parked',
+};
+// The four jobs a card goes through; a stage, or the kind of its running job, names its step.
+const STEPS = ['Work', 'Check', 'Review', 'Merge'];
+const STEP_KINDS = ['work', 'check', 'review', 'merge'];
+const STEP_AT = { work: 0, check: 1, review: 2, ready: 3, merge: 3 };
+const DOING = { work: 'Working', check: 'Checking', review: 'Reviewing', merge: 'Merging' };
+let STATE = null;
+// Set once the player picks a tab; until then the phone opens on whatever needs them.
+let pickedTab = null;
+
+const now = () => Math.floor(Date.now() / 1000);
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtTs(ts) {
+  if (!ts) return '';
+  return new Date(ts * 1000).toTimeString().slice(0, 5);
+}
+function fmtDur(secs) {
+  if (!secs || secs < 0) return '0s';
+  const d = Math.floor(secs / 86400), h = Math.floor(secs % 86400 / 3600), m = Math.floor(secs % 3600 / 60), s = secs % 60;
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  return m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
+}
+function fmtTokens(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (!n) return '0';
+  return Math.round(n / 1000) + 'k';
+}
+const plural = (n, one, many) => `<b>${n}</b> ${n === 1 ? one : many || one + 's'}`;
+function priClass(p) {
+  if (p === 'P0' || p === 'P0-PRE') return 'p0';
+  if (p === 'P1') return 'p1';
+  return 'p2';
+}
+const priHtml = p => `<span class="pri ${priClass(p)}">${esc(p)}</span>`;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove('show'), 4000);
+}
+// [label, value html, monospace?] on the settings grid.
+function fieldsHtml(rows) {
+  return rows.length ? `<dl class="fields">${rows.map(([k, v, mono]) => `<dt>${k}</dt><dd${mono ? ' class="mono"' : ''}>${v}</dd>`).join('')}</dl>` : '';
+}
+
+// Markdown as the specs, notes and workers write it: headings, flat lists, paragraphs,
+// `code` and **bold**. Everything is escaped before any markup is added.
+function mdInline(s) {
+  return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+}
+function md(text) {
+  const out = [];
+  let para = [];
+  let list = null;
+  const endPara = () => { if (para.length) out.push(`<p>${mdInline(para.join(' '))}</p>`); para = []; };
+  const endList = () => { if (list) out.push(`</${list}>`); list = null; };
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    let m;
+    if (!line) { endPara(); endList(); continue; }
+    if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
+      endPara(); endList();
+      // The sheet's own title already names the card.
+      if (m[1].length > 1) out.push(`<h6>${mdInline(m[2])}</h6>`);
+      continue;
+    }
+    if ((m = line.match(/^(?:[-*]|(\d+)[.)])\s+(.*)$/))) {
+      endPara();
+      const kind = m[1] ? 'ol' : 'ul';
+      if (list !== kind) { endList(); out.push(`<${kind}>`); list = kind; }
+      out.push(`<li>${mdInline(m[2])}</li>`);
+      continue;
+    }
+    endList();
+    para.push(line);
+  }
+  endPara(); endList();
+  return `<div class="md">${out.join('')}</div>`;
+}
+
+// The running job's newest line with its count, or why the card has no job now.
+function liveHtml(c) {
+  if (c.live) {
+    const count = c.live.total ? `<b>${c.live.done || 0}/${c.live.total}</b>` : '';
+    return `<div class="live">${count}<span>${esc(c.live.last_line || 'Starting…')}</span></div>`;
+  }
+  return c.waiting ? `<div class="live wait"><span>${esc(c.waiting)}</span></div>` : '';
+}
+function stepsHtml(c) {
+  const s = c.state;
+  const at = STEP_AT[s.running ? s.running.kind : s.stage];
+  const fill = c.live && c.live.total ? ` style="--fill:${(100 * (c.live.done || 0) / c.live.total).toFixed(1)}%"` : '';
+  return `<div class="steps">${STEPS.map((name, i) => {
+    let cls = i < at ? 'done' : i === at ? (s.running ? 'now' : 'wait') : '';
+    // A card with no reviewer goes from its checks straight to the merge.
+    if (i === 2 && !c.task.reviewer) cls = 'skip';
+    const counted = i === at && fill;
+    // Time its ended jobs took (`spent`), plus the job running now.
+    const kind = STEP_KINDS[i];
+    const secs = c.spent[kind] + (s.running && s.running.kind === kind && c.live ? now() - c.live.started_at : 0);
+    const time = secs ? `<i>${fmtDur(secs)}</i>` : '';
+    return `<span class="step ${cls}${i === 3 ? ' merge' : ''}${counted ? ' counted' : ''}"${counted ? fill : ''}>${name}${time}</span>`;
+  }).join('')}</div>`;
+}
+// What the card went around for (machine.rs Tally). Repeats are what cost time, so its face names only those.
+function churn(t) {
+  const f = [];
+  if (t.work > 1) f.push(plural(t.work, 'work run'));
+  if (t.failed_checks) f.push(plural(t.failed_checks, 'failed check'));
+  if (t.reviews > 1) f.push(plural(t.reviews, 'review'));
+  if (t.merges > 1) f.push(plural(t.merges, 'merge try', 'merge tries'));
+  if (t.lost) f.push(plural(t.lost, 'lost job'));
+  if (t.grants) f.push(plural(t.grants, 'grant'));
+  return f.length ? `<span class="churn">${f.join(' · ')}</span>` : '';
+}
+// The agents and their models are the catalog's (Status.agents, from agent-catalog).
+const agentOf = cli => STATE.agents.find(a => a.cli === cli);
+const agentLabel = cli => (agentOf(cli) || { label: cli }).label;
+function modelLabel(cli, id) {
+  const m = agentOf(cli) && agentOf(cli).models.find(([mid]) => mid === id);
+  return m ? m[1] : id;
+}
+// An agent's models as options; a model the card names that the catalog lacks stays, marked.
+function modelOptions(cli, pick) {
+  const models = agentOf(cli) ? agentOf(cli).models.slice() : [['', 'Default']];
+  if (pick && !models.some(([id]) => id === pick)) models.push([pick, `${pick} (not in the catalog)`]);
+  return models.map(([id, label]) => `<option value="${esc(id)}"${id === (pick || '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
+}
+// The agent and model a role uses: the model as the CLI reports it while that role's job runs,
+// else as the card names it; an agent on its default model is named alone.
+const AGENT_JOBS = ['work', 'review'];
+function roleAgent(c, role) {
+  return role === 'work' ? c.task.worker || STATE.default_worker : c.task.reviewer;
+}
+function roleModel(c, role) {
+  const s = c.state;
+  const running = s.running && s.running.kind === role && c.live && c.live.model;
+  const id = running || (role === 'work' ? c.task.model : c.task.review_model);
+  return id ? modelLabel(roleAgent(c, role), id) : '';
+}
+function roleName(c, role) {
+  const m = roleModel(c, role);
+  return esc(agentLabel(roleAgent(c, role)) + (m ? ` ${m}` : ''));
+}
+function whoHtml(c) {
+  const kind = c.state.running && c.state.running.kind;
+  const work = kind === 'work' ? `<b class="on">${roleName(c, 'work')}</b>` : roleName(c, 'work');
+  const review = !c.task.reviewer ? 'no review'
+    : `reviewed by ${kind === 'review' ? `<b class="on">${roleName(c, 'review')}</b>` : roleName(c, 'review')}`;
+  return `<span>${work}, ${review}</span>`;
+}
+
+// The journal (store.rs Entry: ts + machine.rs Event) and the feed (store.rs FeedLine) as one
+// history: each launch joined with the event that ended its job, every line a job wrote under
+// that job, and the player's grants and stops and the card's own lines between them.
+const OUTCOME = {
+  worked: 'done', agent_failed: 'agent failed', passed: 'passed', failed: 'failed', base_broken: 'base broken',
+  approved: 'approved', must_fix: 'must fix', no_verdict: 'no verdict', landed: 'landed', merge_failed: 'failed',
+};
+const BAD = new Set(['agent_failed', 'failed', 'base_broken', 'must_fix', 'no_verdict', 'merge_failed']);
+function historyOf(journal, feed, running) {
+  const items = [], runs = {};
+  for (const e of journal) {
+    if (e.event === 'launched') {
+      runs[e.job] = { type: 'run', job: e.job, kind: e.kind, ts: e.ts, end: null, lines: [], now: running === e.job };
+      items.push(runs[e.job]);
+    } else if (e.event === 'finished' || e.event === 'lost' || e.event === 'released') {
+      const r = runs[e.job];
+      if (!r || r.end != null) continue;
+      r.end = e.ts;
+      r.ended = e.event;
+      r.o = e.outcome || {};
+    } else if (e.event === 'granted' || e.event === 'stopped') {
+      items.push({ type: e.event, ts: e.ts, answer: e.answer || '' });
+    }
+  }
+  for (const l of feed) {
+    if (l.job && runs[l.job]) runs[l.job].lines.push(l);
+    else items.push({ type: 'notes', ts: l.ts, lines: [l] });
+  }
+  // The card's own lines with nothing between them are one stretch of its history.
+  const out = [];
+  for (const it of items.sort((a, b) => a.ts - b.ts)) {
+    const last = out[out.length - 1];
+    if (it.type === 'notes' && last && last.type === 'notes') last.lines.push(...it.lines);
+    else out.push(it);
+  }
+  return out.reverse();
+}
+// A job's lines, newest first: its words as prose, its commands and passing check steps folded
+// into counted groups, its failures and warnings in the open.
+function linesHtml(lines) {
+  const evs = lines.filter(l => l.kind !== 'phase').reverse();
+  const out = [];
+  for (let i = 0; i < evs.length;) {
+    const ev = evs[i];
+    if (ev.kind === 'tool' || ev.kind === 'check') {
+      let j = i;
+      while (j < evs.length && evs[j].kind === ev.kind) j++;
+      const run = evs.slice(i, j);
+      const noun = ev.kind === 'tool' ? ['command', 'commands'] : ['check step', 'check steps'];
+      out.push(`<details class="fold"><summary><em><b>${run.length}</b> ${noun[run.length > 1 ? 1 : 0]}</em><span>${esc(run[0].msg)}</span></summary>
+        <div class="fold-lines">${run.map(e => `<code>${esc(e.msg)}</code>`).join('')}</div></details>`);
+      i = j;
+      continue;
+    }
+    if (ev.kind === 'error' || ev.kind === 'warn') {
+      const msg = String(ev.msg || '');
+      if (msg.includes('\n')) {
+        const first = msg.split('\n').find(l => l.trim()) || (ev.kind === 'error' ? 'Error' : 'Warning');
+        const label = ev.kind === 'error' ? 'Error' : 'Warning';
+        out.push(`<details class="fold"><summary><em><b>${label}</b></em><span>${esc(first)}</span></summary><pre>${esc(msg)}</pre></details>`);
+      } else if (ev.kind === 'error') {
+        out.push(`<div class="ln bad">${esc(msg)}</div>`);
+      } else {
+        out.push(`<div class="ln warn">${mdInline(msg)}</div>`);
+      }
+    } else if (ev.kind === 'done') out.push(`<div class="ln ok">${mdInline(ev.msg)}</div>`);
+    else out.push(`<div class="say" onclick="this.classList.toggle('open')">${md(ev.msg)}</div>`);
+    i++;
+  }
+  return out.join('');
+}
+function runHtml(r) {
+  const o = r.o || {};
+  let out, tone;
+  if (r.now) [out, tone] = ['running', 'now'];
+  else if (r.end == null) [out, tone] = ['no result', ''];
+  else if (r.ended === 'lost') [out, tone] = ['lost', 'bad'];
+  else if (r.ended === 'released') [out, tone] = ['released', ''];
+  else [out, tone] = [OUTCOME[o.outcome] || o.outcome, BAD.has(o.outcome) ? 'bad' : 'ok'];
+  if (o.commit) out += ` · <code>${esc(o.commit)}</code>`;
+  else if (o.head && r.kind === 'work') out += ` · <code>${esc(String(o.head).slice(0, 9))}</code>`;
+  const body = [];
+  if (r.ended === 'lost') body.push('<div class="ln bad">The job died without a result.</div>');
+  if (r.ended === 'released') body.push('<div class="ev-text">Its merge batch was stopped; nothing spent.</div>');
+  if (o.summary) body.push(md(o.summary));
+  if (o.items && o.items.length) body.push(md(o.items.map(i => `- ${i}`).join('\n')));
+  if (o.reason) body.push(`<div class="ln bad">${mdInline(o.reason)}</div>`);
+  if (o.text) body.push(`<div class="say" onclick="this.classList.toggle('open')">${md(o.text)}</div>`);
+  if (o.report) {
+    const first = o.report.split('\n').find(l => l.trim()) || 'Output';
+    body.push(`<details class="fold"><summary><em><b>${o.outcome === 'base_broken' ? 'Base failure' : 'Failure'}</b></em><span>${esc(first)}</span></summary><pre>${esc(o.report)}</pre></details>`);
+  }
+  const lines = o.summary ? r.lines.filter(l => l.kind !== 'info') : r.lines;
+  body.push(linesHtml(lines));
+  const by = r.lines.find(l => l.kind === 'phase');
+  const secs = (r.end ?? now()) - r.ts;
+  return `<li class="ev ${tone}">
+    <div class="ev-head"><span class="ev-name">${esc(STEPS[STEP_KINDS.indexOf(r.kind)] || r.kind)}</span><span class="ev-out">${out}</span><span class="ev-when">${fmtTs(r.ts)} · ${fmtDur(secs)}</span></div>
+    ${by ? `<div class="ev-by">${esc(by.msg)}</div>` : ''}
+    ${body.join('') ? `<div class="ev-body">${body.join('')}</div>` : ''}
+  </li>`;
+}
+// Compact chronological strip of work/check/review/merge rounds, shown when a card has bounced.
+function roundsHtml(journal, running) {
+  const runs = [];
+  const byJob = {};
+  for (const e of journal || []) {
+    if (e.event === 'launched') {
+      const r = { job: e.job, kind: e.kind, ts: e.ts, end: null, ended: null, o: null, now: running === e.job };
+      byJob[e.job] = r;
+      runs.push(r);
+    } else if (e.event === 'finished' || e.event === 'lost' || e.event === 'released') {
+      const r = byJob[e.job];
+      if (!r || r.end != null) continue;
+      r.end = e.ts;
+      r.ended = e.event;
+      r.o = e.outcome || {};
+    }
+  }
+  const rounds = [];
+  for (const r of runs) {
+    if (!rounds.length || r.kind === 'work') rounds.push([r]);
+    else rounds[rounds.length - 1].push(r);
+  }
+  if (rounds.length <= 1) return '';
+  const chip = r => {
+    const o = r.o || {};
+    const name = STEPS[STEP_KINDS.indexOf(r.kind)] || r.kind;
+    const dur = fmtDur((r.end ?? now()) - r.ts);
+    let label = name, tone = '';
+    if (r.now) { label = `${name} running`; tone = 'now'; }
+    else if (r.ended === 'lost') { label = `${name} lost`; tone = 'bad'; }
+    else if (r.ended === 'released') { label = `${name} released`; }
+    else if (o.outcome === 'worked') { label = `${name}`; tone = ''; }
+    else if (o.outcome === 'agent_failed') { label = `${name} failed`; tone = 'bad'; }
+    else if (o.outcome === 'passed') { label = `${name} ok`; tone = 'ok'; }
+    else if (o.outcome === 'base_broken') { label = `Base broken`; tone = 'warn'; }
+    else if (o.outcome === 'approved') { label = `Approved`; tone = 'ok'; }
+    else if (o.outcome === 'must_fix') { label = `${(o.items || []).length} must-fix`; tone = 'bad'; }
+    else if (o.outcome === 'landed') { label = `Landed`; tone = 'ok'; }
+    else if (o.outcome) { label = `${name} ${OUTCOME[o.outcome] || o.outcome}`; tone = BAD.has(o.outcome) ? 'bad' : 'ok'; }
+    return `<span class="rstep ${tone}">${esc(label)} <i>${dur}</i></span>`;
+  };
+  return `<ol class="rounds">${rounds.map((rs, i) => `<li><span class="rn">#${i + 1}</span>${rs.map(chip).join('')}</li>`).join('')}</ol>`;
+}
+
+// Where the card stands right now: git branch state, check/review status against current HEAD,
+// and the latest worker closing message — all derived from git + journal with zero LLM calls.
+function standingsHtml(data, c) {
+  const journal = data.journal || [];
+  const branch = data.branch || { commits: [], diffstat: '' };
+  const s = data.state, t = data.task;
+  if (!journal.length && !branch.commits.length) return '';
+
+  let lastWork = null, lastWorkIdx = -1;
+  let lastCheck = null, lastCheckIdx = -1;
+  let lastReview = null, lastReviewIdx = -1;
+  journal.forEach((e, idx) => {
+    if (e.event !== 'finished' || !e.outcome) return;
+    const o = e.outcome;
+    if (o.outcome === 'worked') { lastWork = o; lastWorkIdx = idx; }
+    else if (o.outcome === 'passed' || o.outcome === 'failed' || o.outcome === 'base_broken') { lastCheck = o; lastCheckIdx = idx; }
+    else if (o.outcome === 'approved' || o.outcome === 'must_fix' || o.outcome === 'no_verdict') { lastReview = o; lastReviewIdx = idx; }
+  });
+
+  const rows = [];
+  if (s.stage === 'landed') {
+    rows.push(['Branch', `<span class="s-ok">Landed at <code>${esc(s.commit)}</code></span>`]);
+  } else if (branch.commits.length) {
+    const statLine = (branch.diffstat || '').trim().split('\n').pop() || '';
+    rows.push(['Branch', `${plural(branch.commits.length, 'commit')}${statLine ? ` · ${esc(statLine.trim())}` : ''}`]);
+  } else if (lastWork) {
+    rows.push(['Branch', `At <code>${esc(String(lastWork.head).slice(0, 9))}</code>`]);
+  }
+
+  const runningKind = s.running && s.running.kind;
+  const curHead = lastWork && String(lastWork.head).slice(0, 9);
+  if (runningKind === 'check') {
+    rows.push(['Checks', `<span class="s-run">Checking${curHead ? ` <code>${esc(curHead)}</code>` : ''}…</span>`]);
+  } else if (!lastCheck) {
+    rows.push(['Checks', '<span class="s-quiet">Not checked yet</span>']);
+  } else if (lastCheck.outcome === 'passed') {
+    const stale = lastWork && lastWorkIdx > lastCheckIdx && lastCheck.head !== lastWork.head;
+    rows.push(['Checks', stale
+      ? `<span class="s-wait">Stale · passed on <code>${esc(String(lastCheck.head).slice(0, 9))}</code>, now at <code>${esc(curHead)}</code></span>`
+      : `<span class="s-ok">Passed on <code>${esc(String(lastCheck.head).slice(0, 9))}</code></span>`]);
+  } else if (lastCheck.outcome === 'base_broken') {
+    rows.push(['Checks', `<span class="s-wait">Base broken at <code>${esc(String(lastCheck.base).slice(0, 9))}</code> (not this card's fault)</span>`]);
+  } else {
+    const first = (lastCheck.report || '').split('\n').find(l => l.trim()) || '';
+    const newer = lastWork && lastWorkIdx > lastCheckIdx;
+    rows.push(['Checks', newer
+      ? `<span class="s-wait">Worker committed <code>${esc(curHead)}</code> after failure</span>`
+      : `<span class="s-ask">Failed${first ? ` · ${esc(first.slice(0, 90))}` : ''}</span>`]);
+  }
+
+  if (t.reviewer || lastReview) {
+    if (runningKind === 'review') {
+      rows.push(['Review', '<span class="s-run">Reviewing…</span>']);
+    } else if (!lastReview) {
+      rows.push(['Review', '<span class="s-quiet">Not reviewed yet</span>']);
+    } else if (lastReview.outcome === 'approved') {
+      const stale = lastWork && lastWorkIdx > lastReviewIdx;
+      const sum = lastReview.summary ? ` · ${esc(lastReview.summary)}` : '';
+      rows.push(['Review', stale
+        ? `<span class="s-wait">Approved earlier, worker committed <code>${esc(curHead)}</code> since</span>`
+        : `<span class="s-ok">Approved${sum}</span>`]);
+    } else if (lastReview.outcome === 'must_fix') {
+      const n = (lastReview.items || []).length;
+      const newer = lastWork && lastWorkIdx > lastReviewIdx;
+      const sum = lastReview.summary ? ` · ${esc(lastReview.summary)}` : '';
+      rows.push(['Review', newer
+        ? `<span class="s-wait">Worker committed <code>${esc(curHead)}</code> after ${n} must-fix</span>`
+        : `<span class="s-ask">${n} must-fix open${sum}</span>`]);
+    } else {
+      rows.push(['Review', '<span class="s-ask">No verdict</span>']);
+    }
+  }
+
+  let extra = '';
+  if (lastWork && lastWork.summary) {
+    extra += `<div class="summary-box"><span class="callout-k">Latest worker summary · <code>${esc(curHead)}</code></span>${md(lastWork.summary)}</div>`;
+  }
+  if (branch.commits.length) {
+    const list = `<ul class="commits">${branch.commits.map(([h, sub]) => `<li><code>${esc(h)}</code><span>${esc(sub)}</span></li>`).join('')}</ul>`;
+    const stat = branch.diffstat ? `<pre>${esc(branch.diffstat)}</pre>` : '';
+    extra += `<details class="fold"><summary><em><b>Branch diff</b></em><span>${esc(branch.commits[0][1])}</span></summary>${list}${stat}</details>`;
+  }
+  return `<section class="sec"><h3>Where it stands</h3><div class="stand">${fieldsHtml(rows)}${extra}</div></section>`;
+}
+
+function historyHtml(journal, feed, running) {
+  const items = historyOf(journal || [], feed || [], running);
+  if (!items.length) return '<div class="empty">Nothing yet</div>';
+  return `${roundsHtml(journal, running)}<ol class="hist">${items.map(it => {
+    if (it.type === 'run') return runHtml(it);
+    const when = `<span class="ev-when">${fmtTs(it.ts)}</span>`;
+    if (it.type === 'granted') {
+      return `<li class="ev you"><div class="ev-head"><span class="ev-name">You granted</span>${when}</div>${it.answer ? `<div class="ev-body">${md(it.answer)}</div>` : ''}</li>`;
+    }
+    if (it.type === 'stopped') return `<li class="ev you"><div class="ev-head"><span class="ev-name">You stopped it</span>${when}</div></li>`;
+    if (it.lines.length === 1) return `<li class="ev note"><div class="ev-head"><span class="ev-text">${mdInline(it.lines[0].msg)}</span>${when}</div></li>`;
+    const span = `<span class="ev-when">${fmtTs(it.ts)}–${fmtTs(it.lines[it.lines.length - 1].ts)}</span>`;
+    return `<li class="ev note"><div class="ev-head"><span class="ev-text">${it.lines.length} notes on the card</span>${span}</div><div class="ev-body"><details class="fold"><summary><em><b>Show</b></em><span>${esc(it.lines[it.lines.length - 1].msg)}</span></summary><div class="fold-lines">${it.lines.slice().reverse().map(l => `<code>${esc(l.msg)}</code>`).join('')}</div></details></div></li>`;
+  }).join('')}</ol>`;
+}
+
+function buildGraph(cards) {
+  const byId = {}, dependents = {};
+  for (const c of cards) { byId[c.task.id] = c; dependents[c.task.id] = []; }
+  for (const c of cards) for (const dep of (c.task.depends_on || [])) if (dependents[dep]) dependents[dep].push(c.task.id);
+  return { byId, dependents };
+}
+const isLanded = (graph, id) => graph.byId[id]?.column === 'landed';
+function openUnblocks(t, graph) {
+  return (graph.dependents[t.id] || []).filter(u => !isLanded(graph, u));
+}
+// The cards this one needs and the ones waiting on it, as rows that open them.
+function relsHtml(c, graph) {
+  const row = (id, note, cls) => {
+    const o = graph.byId[id];
+    return `<div class="row" onclick="openCard('${esc(id)}')"><div class="title">${esc(o ? o.task.title : id)}</div>
+      <div class="meta">${o ? priHtml(o.task.priority) : ''}<span class="id">${esc(id)}</span><span class="state ${cls}">${note}</span></div></div>`;
+  };
+  let html = '';
+  const deps = c.task.depends_on || [];
+  if (deps.length) html += `<div class="sub">Needs</div><div class="jobs">${deps.map(d => isLanded(graph, d) ? row(d, 'Landed', 's-ok') : row(d, 'Blocking', 's-ask')).join('')}</div>`;
+  const unblocks = c.column === 'landed' ? [] : openUnblocks(c.task, graph);
+  if (unblocks.length) html += `<div class="sub">Unblocks</div><div class="jobs">${unblocks.map(u => row(u, 'Waiting', 's-wait')).join('')}</div>`;
+  return html;
+}
+
+// Why a card in the You column waits on the player, and the grant that answers it.
+function youHtml(c) {
+  const s = c.state;
+  if (s.stage === 'decide') return `<div class="callout ask">${md(s.reason)}</div>`;
+  if (s.stage === 'base_broken') {
+    return `<div class="callout warn"><span class="callout-k">Base <code>${esc(s.base)}</code> is broken; this card is not at fault</span>${md(s.report)}</div>`;
+  }
+  return '';
+}
+const GRANT = {
+  decide: ['Your answer (optional)', 'Grant'],
+  base_broken: ['Once base is fixed: tell the worker something, or leave empty to just check again', 'Re-check'],
+  parked: ['Tell the worker something (optional)', 'Reopen'],
+};
+function grantHtml(c) {
+  const [hint, label] = GRANT[c.state.stage];
+  const id = esc(c.task.id);
+  return `<div class="grant">
+    <textarea rows="2" placeholder="${esc(hint)}" enterkeyhint="done"></textarea>
+    <button class="ok" onclick="grantCard('${id}', this)">${label}</button>
+  </div>`;
+}
+
+function selectTab(col) {
+  pickedTab = col;
+  applyTab();
+}
+// A card the player must answer (decide, base broken) wakes the You tab; parked cards wait quietly.
+const needsYou = c => c.state.stage === 'decide' || c.state.stage === 'base_broken';
+function applyTab() {
+  const asks = STATE ? STATE.cards.some(needsYou) : false;
+  const tab = pickedTab || (asks ? 'you' : 'in_flight');
+  document.body.dataset.tab = tab;
+  for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-selected', b.dataset.col === tab);
+}
+
+// Cards that hold a worktree slot (machine.rs TaskState.slot).
+const slotsBusy = st => st.cards.filter(c => c.state.slot).length;
+function render(st) {
+  STATE = st;
+  const graph = buildGraph(st.cards);
+  const cols = { you: [], in_flight: [], queued: [], landed: [] };
+  for (const c of st.cards) cols[c.column].push(c);
+  // Answers first, then parked; launch order for the queue; newest first for what landed.
+  cols.you.sort((a, b) => needsYou(b) - needsYou(a) || b.since - a.since);
+  cols.in_flight.sort((a, b) => STEP_AT[b.state.stage] - STEP_AT[a.state.stage]);
+  cols.queued.sort((a, b) => st.priorities.indexOf(a.task.priority) - st.priorities.indexOf(b.task.priority));
+  cols.landed.sort((a, b) => b.since - a.since);
+
+  document.body.classList.toggle('paused', st.paused);
+  document.body.classList.remove('offline');
+  document.getElementById('runState').textContent = st.paused ? 'Paused' : 'Running';
+  document.getElementById('pausedBanner').hidden = !st.paused;
+  const flying = cols.in_flight.length;
+  document.getElementById('pausedText').textContent = `Nothing new launches.${flying ? ` ${flying} in flight keep running.` : ''}`;
+  document.getElementById('holdBanner').hidden = !st.hold;
+  document.getElementById('holdText').textContent = st.hold ? `Holding: ${st.hold}. Nothing new launches until it clears.` : '';
+  document.getElementById('slotsBusy').textContent = slotsBusy(st);
+  document.getElementById('slotsMax').textContent = st.slots;
+
+  for (const key of COLUMNS) {
+    document.getElementById('cnt-' + key).textContent = cols[key].length;
+    document.getElementById('tab-' + key).textContent = cols[key].length;
+    const items = cols[key].map(c => ({ id: c.task.id, html: renderCard(c, graph) }));
+    if (!items.length) items.push({ id: '', html: `<div class="empty">${key === 'you' ? 'Nothing needs you' : 'None'}</div>` });
+    patchColumn(document.getElementById('col-' + key), items);
+  }
+  document.querySelector('.tab.you').classList.toggle('alert', cols.you.some(needsYou));
+  applyTab();
+}
+
+// Replaces only the cards whose markup changed, so a pushed update never wipes a
+// half-typed answer, drops the phone keyboard, or jumps the scroll position.
+function patchColumn(host, items) {
+  const old = new Map([...host.children].map(el => [el.dataset.key, el]));
+  let prev = null;
+  for (const { id, html } of items) {
+    let el = old.get(id);
+    old.delete(id);
+    if (!el || el.renderedHtml !== html) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html.trim();
+      const fresh = tpl.content.firstElementChild;
+      fresh.dataset.key = id;
+      fresh.renderedHtml = html;
+      if (el) {
+        const typed = el.querySelector('textarea');
+        const into = fresh.querySelector('textarea');
+        if (typed && into) {
+          into.value = typed.value;
+          if (document.activeElement === typed) queueMicrotask(() => into.focus());
+        }
+        el.replaceWith(fresh);
+      }
+      el = fresh;
+    }
+    const want = prev ? prev.nextSibling : host.firstChild;
+    if (el !== want) host.insertBefore(el, want);
+    prev = el;
+  }
+  for (const el of old.values()) el.remove();
+}
+
+// What a card is doing, in a word and its tone.
+function stateOf(c) {
+  const s = c.state, kind = s.running && s.running.kind;
+  if (c.column === 'you') return needsYou(c) ? [STAGE_LABEL[s.stage], 's-ask'] : ['Parked', 's-quiet'];
+  if (c.column === 'landed') return [`<code>${esc(String(s.commit).slice(0, 9))}</code>`, 's-quiet'];
+  if (c.column === 'queued') return c.waiting ? ['', ''] : ['Launching', 's-ok'];
+  if (kind) return [DOING[kind], kind === 'merge' ? 's-merge' : 's-run'];
+  return [s.stage === 'ready' ? 'Ready to merge' : 'Waiting', 's-wait'];
+}
+function metaHtml(c) {
+  const [word, tone] = stateOf(c);
+  return `<div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span>${word ? `<span class="state ${tone}">${word}</span>` : ''}</div>`;
+}
+function renderCard(c, graph) {
+  const t = c.task, s = c.state;
+  const open = `onclick="onCardClick(event, '${esc(t.id)}')"`;
+  const head = `<div class="title">${esc(t.title)}</div>${metaHtml(c)}`;
+
+  if (c.column === 'you' && needsYou(c)) {
+    return `<article class="card alert" ${open}>${head}${youHtml(c)}${grantHtml(c)}</article>`;
+  }
+  if (c.column === 'in_flight') {
+    const kind = s.running ? s.running.kind : null;
+    const foot = [whoHtml(c), `<span>${plural(s.remaining, 'try', 'tries')} left</span>`];
+    const unblocks = openUnblocks(t, graph).length;
+    if (unblocks) foot.push(`<span>${plural(unblocks, 'card waits', 'cards wait')} on it</span>`);
+    foot.push(churn(s.tally));
+    const word = (c.feed || []).slice().reverse().find(l => l.kind === 'info');
+    return `<article class="card" ${open}>
+      ${head}
+      ${stepsHtml(c)}
+      ${liveHtml(c)}
+      ${word && kind === 'work' ? `<div class="said">${mdInline(word.msg)}</div>` : ''}
+      <div class="foot">${foot.join('')}</div>
+    </article>`;
+  }
+  const why = c.column === 'queued' && c.waiting ? `<div class="meta">${esc(c.waiting)}</div>` : '';
+  return `<article class="row" ${open}>${head}${why}</article>`;
+}
+
+function onCardClick(ev, id) {
+  if (ev.target.closest('button, input, textarea, select, a')) return;
+  openCard(id);
+}
+
+function showSheet(title, html) {
+  document.getElementById('sheetTitle').textContent = title;
+  document.getElementById('sheetBody').innerHTML = html;
+  const modal = document.getElementById('sheet');
+  if (!modal.open) modal.showModal();
+  modal.scrollTop = 0;
+}
+
+// The whole orchestrator on one sheet: whether it launches work, its slots, and the machine's CPU.
+function openSummary() {
+  const st = STATE;
+  const flying = st.cards.filter(c => c.column === 'in_flight');
+  const running = st.cards.filter(c => c.state.running);
+  const tk = st.tickets;
+  let html = `<div class="status"><div class="status-head">${st.paused ? 'Paused' : 'Running'}${st.paused
+      ? `<button class="ok" onclick="postAction('/api/resume', null, this)">Resume</button>`
+      : `<button onclick="postAction('/api/pause', null, this)">Pause launching</button>`}</div>
+    <div class="facts-line"><span>${st.paused ? 'Nothing new launches; cards in flight keep running.' : 'New jobs launch as slots and tickets free up.'}</span></div></div>`;
+  const rows = [
+    ['Slots', `<b>${slotsBusy(st)}</b> of ${st.slots} busy`],
+    ['Jobs', `${running.length} running, ${flying.length - flying.filter(c => c.state.running).length} waiting`],
+    ['CPU', tk ? `${tk.held} of ${tk.budget} tickets held, ${tk.waiting} waiting${tk.admit ? '' : '; memory is short, nothing new starts'}` : 'Idle: no broker running'],
+    ['Base', esc(st.base_branch), true],
+  ];
+  if (st.hold) rows.push(['Hold', esc(st.hold)]);
+  html += `<section class="sec"><h3>Capacity</h3>${fieldsHtml(rows)}</section>`;
+  html += `<section class="sec"><h3>Running now <small>${running.length}</small></h3>${running.length ? `<div class="jobs">${running.map(c => {
+    const kind = c.state.running.kind;
+    return `<div class="row" onclick="openCard('${esc(c.task.id)}')"><div class="title">${esc(c.task.title)}</div>
+      <div class="meta">${priHtml(c.task.priority)}<span class="id">${esc(c.task.id)}</span><span class="state ${kind === 'merge' ? 's-merge' : 's-run'}">${DOING[kind]}${AGENT_JOBS.includes(kind) ? ` · ${roleName(c, kind)}` : ''}</span></div></div>`;
+  }).join('')}</div>` : '<div class="empty">Nothing</div>'}</section>`;
+  html += `<section class="sec"><h3>New cards</h3>${rolesForm(st.new_cards, '/api/defaults', 'Who works and reviews each card you add from now on.')}</section>`;
+  showSheet('Summary', html);
+}
+
+// What the card is doing now, or what it needs from the player.
+function nowHtml(c) {
+  const s = c.state;
+  if (c.column === 'you') {
+    const ask = needsYou(c);
+    return `<div class="status${ask ? ' ask' : ''}"><div class="status-head">${ask ? STAGE_LABEL[s.stage] : 'Parked'}<span>${plural(s.remaining, 'try', 'tries')} left</span></div>${youHtml(c)}${grantHtml(c)}</div>`;
+  }
+  if (c.column === 'landed') {
+    return `<div class="status"><div class="status-head">Landed<span>at <code>${esc(s.commit)}</code> · ${fmtTs(c.since)}</span></div></div>`;
+  }
+  if (c.column === 'queued') {
+    return `<div class="status"><div class="status-head">Queued</div><div class="facts-line"><span>${esc(c.waiting || 'Launching')}</span></div></div>`;
+  }
+  const [word] = stateOf(c);
+  const facts = [];
+  if (c.live) {
+    const l = c.live;
+    facts.push(`<span>for <b>${fmtDur(now() - l.started_at)}</b></span>`);
+    if (l.turns) facts.push(`<span>${plural(l.turns, 'turn')}</span>`);
+    if (l.tokens) facts.push(`<span><b>${fmtTokens(l.tokens)}</b> tokens</span>`);
+  } else facts.push(`<span>for <b>${fmtDur(now() - c.since)}</b></span>`);
+  facts.push(`<span>${plural(s.remaining, 'try', 'tries')} left</span>`);
+  return `<div class="status"><div class="status-head">${word}</div>${stepsHtml(c)}${liveHtml(c)}<div class="facts-line">${facts.join('')}</div></div>`;
+}
+
+async function openCard(id) {
+  const res = await fetch('/api/card/' + encodeURIComponent(id));
+  if (res.status === 401) { location.reload(); return; }
+  if (!res.ok) { toast(`Could not load ${id} (${res.status})`); return; }
+  const data = await res.json();
+  const t = data.task, s = data.state;
+  // The board's view of the card (column, waiting, live, spent) comes from the state stream.
+  const c = STATE.cards.find(x => x.task.id === t.id) || { task: t, state: s, column: null, feed: [], spent: {} };
+  const graph = buildGraph(STATE.cards);
+  const eid = esc(t.id);
+
+  let html = `<div class="meta sh-meta">${priHtml(t.priority)}<span class="id">${eid}</span></div>`;
+  html += nowHtml(c);
+  html += standingsHtml(data, c);
+  if (s.feedback.length) {
+    html += `<section class="sec"><h3>For the worker's next turn</h3>${s.feedback.map(f => `<div class="callout warn">${md(f)}</div>`).join('')}</section>`;
+  }
+  html += `<section class="sec"><h3>History <small>${churn(s.tally).replace(/<[^>]+>/g, '')}</small></h3>${historyHtml(data.journal, data.feed, s.running && s.running.job)}</section>`;
+
+  // What the card is for: the player's words, what it must do, what it left behind.
+  let brief = '';
+  if (s.answers.length) brief += `<div class="sub">Your answers, binding on its worker and reviewer</div>${s.answers.map(a => `<div class="callout you">${md(a)}</div>`).join('')}`;
+  if (t.notes) brief += `<div class="sub">Notes</div>${md(t.notes)}`;
+  if (t.deletes || t.proof) {
+    brief += `<div class="sub">Done means</div><div class="contract">
+      ${t.deletes ? `<div><span class="callout-k">Deleted</span>${md(t.deletes)}</div>` : ''}
+      ${t.proof ? `<div><span class="callout-k">Proven by</span>${md(t.proof)}</div>` : ''}
+    </div>`;
+  }
+  if (s.backlog.length) brief += `<div class="sub">Backlog from review</div>${md(s.backlog.map(b => `- ${b}`).join('\n'))}`;
+  brief += relsHtml(c, graph);
+  if (brief) html += `<section class="sec"><h3>Brief</h3>${brief}</section>`;
+  // Waiting cards are read for what they will do; running and finished ones for what they did.
+  if (data.spec) {
+    const waiting = c.column === 'queued' || c.column === 'you';
+    html += `<details class="sec"${waiting ? ' open' : ''}><summary>Spec</summary>${md(data.spec)}</details>`;
+  }
+
+  // Priority orders launches and the CPU tickets every job asks for, so any card not landed takes it.
+  let settings = '';
+  if (s.stage !== 'landed') {
+    settings += `<div class="fields"><label>Priority</label><div class="seg">${STATE.priorities.map(p => p === t.priority
+      ? `<button class="on ${priClass(p)}" disabled>${p}</button>`
+      : `<button onclick="postAction('/api/priority/${eid}', { priority: '${p}' }, this)">${p}</button>`).join('')}</div></div>`;
+    settings += `<div class="sub">Agents</div>${rolesForm(t, `/api/assign/${encodeURIComponent(t.id)}`, "Takes effect from the card's next job. A new worker starts a fresh session.")}`;
+  } else {
+    settings += fieldsHtml([['Worker', roleName(c, 'work')], ['Reviewer', t.reviewer ? roleName(c, 'review') : 'None']]);
+  }
+  const facts = [];
+  if (s.running) facts.push(['Job', `${esc(s.running.kind)} <code>${esc(s.running.job)}</code>`]);
+  if (s.running || s.slot) facts.push(['Slot', esc(s.running ? s.running.slot : s.slot), true]);
+  if (t.lane) facts.push(['Lane', esc(t.lane), true]);
+  facts.push(['Branch', esc(t.branch || `orch/${t.id}`), true]);
+  if (c.since) facts.push(['Since', `${fmtTs(c.since)} · ${fmtDur(now() - c.since)} ago`]);
+  settings += `<div class="sub">Details</div>${fieldsHtml(facts)}`;
+  html += `<section class="sec"><h3>Settings</h3>${settings}</section>`;
+
+  if (s.running) {
+    html += `<div class="stop-zone"><p>Kills its ${esc(s.running.kind)} job and everything it started, and parks the card.</p><button class="danger" onclick="stopCard('${eid}', this)">Stop…</button></div>`;
+  } else if (s.stage !== 'parked' && s.stage !== 'landed') {
+    html += `<div class="stop-zone"><p>Parks the card until you reopen it.</p><button class="danger" onclick="postAction('/api/stop/${eid}', null, this)">Park</button></div>`;
+  }
+  showSheet(t.title, html);
+}
+
+// One form for a set of roles (model.rs Roles): a card's (/api/assign) or new cards' (/api/defaults).
+// Each model list is its agent's, and follows the agent picked above it.
+function rolesForm(r, url, note) {
+  const agents = (pick, none) => [`<option value=""${pick ? '' : ' selected'}>${esc(none)}</option>`]
+    .concat(STATE.agents.map(a => `<option value="${esc(a.cli)}"${a.cli === pick ? ' selected' : ''}>${esc(a.label)}</option>`)).join('');
+  return `<form class="fields" onsubmit="saveRoles(event, '${esc(url)}')">
+    <label>Worker</label><select name="worker" onchange="pickAgent(this, 'model')">${agents(r.worker, `${agentLabel(STATE.default_worker)} (default)`)}</select>
+    <label>Model</label><select name="model">${modelOptions(r.worker || STATE.default_worker, r.model)}</select>
+    <div class="sep"></div>
+    <label>Reviewer</label><select name="reviewer" onchange="pickAgent(this, 'review_model')">${agents(r.reviewer, 'No review')}</select>
+    <label>Model</label><select name="review_model"${r.reviewer ? '' : ' disabled'}>${modelOptions(r.reviewer, r.review_model)}</select>
+    <div class="full"><p>${note}</p><button class="primary">Save</button></div>
+  </form>`;
+}
+// A newly picked agent offers its own models, from its default.
+function pickAgent(sel, field) {
+  const cli = sel.value || (field === 'model' ? STATE.default_worker : '');
+  const models = sel.form[field];
+  models.innerHTML = modelOptions(cli, '');
+  models.disabled = !cli;
+}
+async function saveRoles(ev, url) {
+  ev.preventDefault();
+  const f = ev.target;
+  const roles = { worker: f.worker.value, model: f.model.value, reviewer: f.reviewer.value, review_model: f.review_model.value };
+  await postAction(url, roles, f.querySelector('button'));
+}
+
+// Every action names the button that sent it: the button stays disabled until the
+// server answers, and a refusal is shown rather than silently dropped. A card's sheet
+// closes once its action lands, since the card has moved.
+async function postAction(url, body, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : '{}'
+    });
+    if (res.status === 401) { location.reload(); return false; }
+    if (!res.ok) { toast(`${url} failed: ${res.status} ${(await res.text()).slice(0, 160)}`); return false; }
+    if (btn && btn.closest('dialog')) btn.closest('dialog').close();
+    await refresh();
+    return true;
+  } catch (e) {
+    toast(`${url} failed: ${e.message}`);
+    return false;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+async function stopCard(id, btn) {
+  if (!confirm(`Stop ${id}?\n\nIts job and everything it started are killed, and the card is parked.`)) return;
+  await postAction('/api/stop/' + encodeURIComponent(id), null, btn);
+}
+async function grantCard(id, btn) {
+  const answer = btn.closest('.grant').querySelector('textarea').value.trim();
+  await postAction('/api/grant/' + encodeURIComponent(id), answer ? { answer } : null, btn);
+}
+async function setSlots(delta, btn) {
+  const slots = STATE.slots + delta;
+  if (slots < 1) return;
+  await postAction('/api/slots', { slots }, btn);
+}
+function toggleAdd() {
+  const bar = document.getElementById('addBar');
+  const pick = document.getElementById('addPriority');
+  if (!pick.options.length) pick.innerHTML = STATE.priorities.map(p => `<option${p === 'P1' ? ' selected' : ''}>${esc(p)}</option>`).join('');
+  bar.classList.toggle('open');
+  if (bar.classList.contains('open')) document.getElementById('addTitle').focus();
+}
+async function submitAdd(btn) {
+  const priority = document.getElementById('addPriority').value;
+  const title = document.getElementById('addTitle').value.trim();
+  const notes = document.getElementById('addNotes').value.trim();
+  if (!title) { document.getElementById('addTitle').focus(); return; }
+  const ok = await postAction('/api/enqueue', { title, priority, notes }, btn);
+  if (!ok) return;
+  document.getElementById('addTitle').value = '';
+  document.getElementById('addNotes').value = '';
+  document.getElementById('addBar').classList.remove('open');
+}
+async function refresh() {
+  const res = await fetch('/api/state');
+  if (res.status === 401) { location.reload(); return; }
+  if (res.ok) render(await res.json());
+}
+
+function connectSSE() {
+  const es = new EventSource('/api/events');
+  es.onmessage = ev => {
+    try { render(JSON.parse(ev.data)); } catch {}
+  };
+  es.onerror = () => {
+    document.body.classList.add('offline');
+    document.getElementById('runState').textContent = 'Offline';
+    es.close();
+    setTimeout(connectSSE, 2000);
+  };
+}
+// A phone suspends the stream in the background; catch up the moment the board is seen again.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+// A link can name the tab and card to open: #tab=queued&open=<id>, or #summary.
+const LINK = new URLSearchParams(location.hash.slice(1));
+if (LINK.get('tab')) pickedTab = LINK.get('tab');
+refresh().then(() => {
+  if (LINK.has('summary')) openSummary();
+  else if (LINK.get('open')) openCard(LINK.get('open'));
+});
+connectSSE();
+</script>
+</body>
+</html>

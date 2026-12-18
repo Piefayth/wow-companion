@@ -4,19 +4,18 @@
 -- (WowCompanion_S001...), which reads the inbox. Every message is handed to the
 -- handler registered for its kind (WC.Link.Handle): this file handles the
 -- channel's own and the chat box's (Chat.lua); WowCompanion_Agent registers the
--- agents'. Addon files run again (dev_load) are no handler's: only a write
--- of the PC's reaches them (below). Agent Off keeps the Compendium window host and dictation.
+-- agents'. Agent Off keeps the Compendium window host and dictation.
 -- The PC runs no agent and sends no conversation history in this mode.
 -- Link needs Core. WowCompanion_Mailbox (needs Link) holds the inbox, Mail.lua, written by
 -- the PC; Signals/ the bells, written there by the PC (src/bells.rs); Build.lua (WowCompanion_Build) is the build
 -- install stamped, its commit and a hash of the installed files (install::build_id), never
 -- in the repository. The Simple Controller suite never ships with the companion: what of
 -- ours uses it takes it as an optional integration (OptionalDeps), present only when loaded.
+-- When Link loads, Harvest waits for the companion's copy before dropping journal chunks.
 -- Also here: the talk button (WoW's binding of it written from the companion's settings.talk,
 -- below) and /wc (WC.Link.Slash). Saved: WowCompanionLinkDB.
 -- dev-load: never (the channel, never changed in the live game: CLAUDE.md, Changing the channel)
 --   WC.Link.Handle(kind, fn)    fn(inbox) -> outcome string
---   WC.Link.Run(step)           a step through its handler: ok, outcome
 --   WC.Link.Current()           the conversation slot of the message being handled
 --   WC.Link.Slash(word, fn)     a /wc subcommand
 --   WC.Link.Slots()             slots taken this session, and how many there are
@@ -28,11 +27,9 @@
 --                               nil while it has said none
 --   WC.Link.Status()            that last status message itself
 -- Bus messages sent: TALK_DOWN, TALK_RELEASE(held), TALK_UP, TALK_ENDED (the
--- talk button's press and release), JOB_MESSAGE(inbox) (a handled message that
--- names a job or lists jobs: their states for whoever keeps them),
--- LINK_STEP(step, ok, outcome) (a follow-up step ran), MAILBOX_JOBS(jobs),
--- COMPANION_STATUS(inbox) (the held status, newest only), COMPANION_ANSWER(inbox)
--- (the answer to one settings command, after the status it depends on).
+-- talk button's press and release), JOBS(entries) (a snapshot or a hearing job),
+-- COMPANION_STATUS(inbox) (the latest held status), COMPANION_ANSWER(answer)
+-- (the settings result carried by a receipt after its status).
 
 local SLOTS_PREFIX = "WowCompanion"
 local SIGNALS = "Interface\\AddOns\\WowCompanion_Link\\Signals\\"
@@ -62,7 +59,7 @@ local function report(key, value)
 	say(key .. ": " .. tostring(value))
 end
 
--- The game's half of the audit trail (src/audit.rs; tools/audit.py merges
+-- The game's half of the audit trail (src/audit.rs; wow-companion audit merges
 -- both): what arrived, what was drawn, what the window predicted. Kept in
 -- WowCompanionLinkDB.audit, the newest 600 lines, readable after a reload.
 local function audit(what, slot, detail)
@@ -73,8 +70,6 @@ local function audit(what, slot, detail)
 	while #log > 600 do table.remove(log, 1) end
 end
 
--- Every kind of message the PC sends, by name; WC.Link.Handle adds to it, and steps and follow-ups
--- reach only what is here (dev_load, below, is not).
 local handlers = {}
 -- the conversation of the message being handled, so what its steps report (code
 -- ran, a panel opened, a failure) lands in that conversation
@@ -87,7 +82,7 @@ local current
 -- where a change would come with no press for the companion to see. It runs on
 -- press and release, so a tap is told from a hold: a tap is the Companion
 -- button's (WC.Tap.Fire, Core's Tap.lua), a hold does nothing here (the PC's
--- push-to-talk, its clip named by the PC's `heard`). TALK_DOWN and TALK_UP go
+-- push-to-talk, its clip named by a hearing job). TALK_DOWN and TALK_UP go
 -- out on both edges so the board and chat wheel can follow the hold.
 local TAP_MAX = 0.35
 local downAt
@@ -163,10 +158,8 @@ WC.AfterCombat(function()
 end)
 local TALK_ACTION = "CLICK WCTalkKey:LeftButton"
 
--- A clip let go, named by the job the PC made for it: its state goes out as
--- every job's does (JOB_MESSAGE), to the window's model and dictation's wait.
-function handlers.heard()
-	return "heard"
+function handlers.job(entry)
+	WC.Send("JOBS", { entry })
 end
 
 -- The talk button's names as WoW binds a key: a key held with modifiers
@@ -214,12 +207,6 @@ local function writeTalkBinding(talk)
 	if changed then SaveBindings(GetCurrentBindingSet()) end
 end
 
--- The companion's state, its last `status` (docs/proposals/settings-in-game.md,
--- Protocol): `mic` false while the chosen microphone is gone (unplugged, or the
--- headset taken by a phone), assumed there at every load until the companion
--- says otherwise (Status.lua draws it); `settings` the values it runs with (none
--- until it has reported them: our settings page says so); `binding`, `bind`,
--- `set` its answers to the page's bind and set commands.
 local mic = true
 local lastStatus = {}
 function handlers.status(inbox)
@@ -232,17 +219,13 @@ function handlers.status(inbox)
 	return "status: mic " .. tostring(mic)
 end
 
--- The companion's answer to one settings command (src/settings_page.rs): a
--- refusal, `binding` (collecting a press), `created` or `restored`. The status
--- it depends on is held and applied before it.
-function handlers.answer(inbox)
-	WC.Send("COMPANION_ANSWER", inbox)
-	return "answer"
+function handlers.harvest(inbox)
+	if not Harvest then return "harvest: not loaded" end
+	Harvest.Copied(inbox.install, inbox.generation, inbox.through, inbox.root)
+	return "harvest: copied through " .. tostring(inbox.through)
 end
 
--- A refusal releases its command immediately. The PC supplies the reason.
 function handlers.notice(inbox)
-	if inbox.rejected then WC.Link.StripReceipt(inbox) end
 	local text = tostring(inbox.text or "")
 	WC.Say("|cffff7777" .. text .. "|r")
 	return "notice shown"
@@ -467,7 +450,7 @@ local function beginPreview(inbox, back)
 	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
 	local from = #errors
 	local P = { id = inbox.preview, available = available, holder = inbox.holder, build = inbox.build }
-	if WCPreview and WCPreview.result and WCPreview.result:match("^RESTORE UNVERIFIED") then
+	if WCPreview and WCPreview.result and not WCPreview.ok then
 		P.previousResult = WCPreview.result
 	end
 	local seconds = inbox.lease
@@ -517,8 +500,8 @@ local function beginPreview(inbox, back)
 			result[#result + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
 		end
 		local said = table.concat(result, "\n"):sub(1, 6000)
-		WCPreview = { id = P.holder and ("restored-" .. P.id) or P.id, result = said, incomplete = blocked }
-		return said
+		WCPreview = { id = P.holder and ("restored-" .. P.id) or P.id, result = said, incomplete = blocked, ok = result[1] == restored }
+		return said, WCPreview.ok
 	end
 	function P.renew(minimum)
 		if not seconds or not P.active() or (P.owns and not P.owns()) then return false end
@@ -535,41 +518,40 @@ local function beginPreview(inbox, back)
 	return P
 end
 local function devLoad(inbox)
-	if time() >= (tonumber(inbox.due) or 0) then return "dev_load: past its due, nothing run" end
-	local function answer(text)
-		WC.Link.StripSend(("WCREQ %s\n%s"):format(tostring(inbox.key), text):sub(1, 6000), 8)
-		return text
-	end
 	if inbox.owner then
 		local P = WCPreview
-		if not P or P.holder or P.id ~= inbox.owner then return answer("no matching preview") end
-		if inbox.release then return answer(P.result or P.restore()) end
-		return answer(P.renew and P.renew() and "RENEWED" or "preview inactive")
+		if not P or P.holder or P.id ~= inbox.owner then return "no matching preview" end
+		if inbox.release then
+			if P.result then return P.result, P.ok end
+			return P.restore()
+		end
+		if P.renew and P.renew() then return "RENEWED", true end
+		return "preview inactive"
 	end
 	local why = WC.Held()
-	if why then return answer("BUSY " .. why) end
-	if not inbox.previous or inbox.previous ~= previewOwner() then return answer("OWNER " .. previewOwner()) end
-	if not inbox.build or inbox.build ~= WowCompanion_Build then return answer("BUSY the running game has not loaded the installed build") end
+	if why then return why end
+	if not inbox.previous or inbox.previous ~= previewOwner() then return "OWNER " .. previewOwner() end
+	if not inbox.build or inbox.build ~= WowCompanion_Build then return "the running game has not loaded the installed build" end
 	local current = WCPreview
 	if current and current.restore and (inbox.holder ~= current.holder or current.build ~= inbox.build) then
-		return answer("BUSY another owner holds the live addon files")
+		return "another owner holds the live addon files"
 	end
 	if inbox.restore then
-		if not inbox.holder or not current or not current.restore then return answer("BUSY no matching edit") end
-		return answer(current.restore())
+		if not inbox.holder or not current or not current.restore then return "no matching edit" end
+		return current.restore()
 	end
 	if not inbox.preview or inbox.preview == inbox.previous or not inbox.changes
-		or not inbox.holder and (not inbox.lease or inbox.lease <= 0) then return answer("BUSY invalid edit") end
+		or not inbox.holder and (not inbox.lease or inbox.lease <= 0) then return "invalid edit" end
 	local prepared, back, paths = {}, {}, {}
 	for i, file in ipairs(inbox.changes) do
 		local path = file.path
 		local addon = path:match("^[^/]+")
-		if not addon or not C_AddOns.IsAddOnLoaded(addon) then return answer("BUSY addon not loaded: " .. path) end
+		if not addon or not C_AddOns.IsAddOnLoaded(addon) then return "addon not loaded: " .. path end
 		local chunk = "@Interface\\AddOns\\" .. path:gsub("/", "\\")
 		local fn, err = loadstring(file.text, chunk)
-		if not fn then return answer("BUSY " .. tostring(err)) end
+		if not fn then return tostring(err) end
 		local installed, problem = loadstring(file.installed, chunk)
-		if not installed then return answer("BUSY rollback: " .. tostring(problem)) end
+		if not installed then return "rollback: " .. tostring(problem) end
 		paths[i] = path
 		prepared[i] = function(remember)
 			back[i] = function() runFile(installed, addon) end
@@ -577,7 +559,7 @@ local function devLoad(inbox)
 		end
 	end
 	local preview, reason = beginPreview(inbox, back)
-	if not preview then return answer("BUSY " .. reason) end
+	if not preview then return reason end
 	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
 	local from = #errors
 	local out = {}
@@ -595,64 +577,62 @@ local function devLoad(inbox)
 	end
 	if #out > 0 then
 		local restored = preview.restore()
-		return answer("BUSY preview files failed\n" .. restored .. "\n" .. table.concat(out, "\n"))
+		return "preview files failed\n" .. restored .. "\n" .. table.concat(out, "\n")
 	end
-	out[1] = (inbox.holder and "LOADED " or "PREVIEW ") .. table.concat(paths, " ")
+	out[1] = (inbox.holder and "" or "PREVIEW ") .. table.concat(paths, " ")
 	if preview.previousResult then out[#out + 1] = "Previous preview: " .. preview.previousResult end
-	return answer(table.concat(out, "\n"))
+	return table.concat(out, "\n"), true
+end
+local questions = {}
+function questions.dev_load(inbox, answer)
+	if not inbox.due or time() >= inbox.due then return end
+	local result, ok = devLoad(inbox.dev_load)
+	answer(ok == true, result, 8)
+	return result
+end
+
+function handlers.ask(inbox)
+	local function answer(ok, text, seconds)
+		return strip.Post({ kind = "answer", key = inbox.key, ok = ok, text = tostring(text or "") }, nil, seconds)
+	end
+	for kind, fn in pairs(questions) do
+		if inbox[kind] then return fn(inbox, answer) end
+	end
+	return answer(false, "Reader unavailable")
 end
 -- <<< dev_load
 
--- One message, as if it had come alone (from a write or the mailbox's lines).
--- Ledger lines acknowledge text. Only a live copy can spend the session's
--- separate receipt for its action, identified by conversation and line number.
+-- One message, after validation on its carrier. Spend the receipt before
+-- starting any step, including work that must wait for combat to end.
 local actions = {}
-local HELD = "held already"
+local function claim(inbox)
+	local slot, id = inbox.slot, ("%.0f"):format(inbox.of)
+	local receipts = actions[slot] or {}
+	if receipts[id] then return end
+	actions[slot] = receipts
+	receipts[id] = true
+	return true
+end
+
 local function deliver(inbox, label, carrier)
-	local handler = inbox.kind == "dev_load" and devLoad or handlers[inbox.kind or ""]
+	local handler = handlers[inbox.kind]
 	if not handler then
 		report(label, "unknown kind: " .. tostring(inbox.kind))
 		return
 	end
-	current = inbox.slot
+	if inbox.kind == "act" and not claim(inbox) then return end
+	current = inbox.slot or (inbox["for"] and inbox["for"].slot)
 	-- The receive log survives reloads. Previews belong only to this watch.
 	if carrier ~= "Stream" then
-		local list = {}
-		for _, e in ipairs(type(inbox.list) == "table" and inbox.list or {}) do
-			if type(e) == "table" then list[#list + 1] = ("%.0f=%s"):format(tonumber(e.job) or 0, tostring(e.state)) end
-		end
-		audit("recv", inbox.slot, ("%s%s%s%s%s%s"):format(tostring(inbox.kind),
+		audit("recv", current, ("%s%s%s%s%s"):format(tostring(inbox.kind),
 			inbox.job and (" job=%.0f"):format(inbox.job) or "", inbox.state and (" " .. inbox.state) or "",
-			inbox.who and (" who=" .. inbox.who) or "", #list > 0 and (" list{" .. table.concat(list, ",") .. "}") or "",
+			inbox.who and (" who=" .. inbox.who) or "",
 			inbox.text and (" " .. tostring(inbox.text):sub(1, 60)) or ""))
 	end
 	local ok, result = WC.Perf.Call("Link handle " .. tostring(inbox.kind), handler, inbox)
-	if not ok then
-		current = nil
-		report(label, "error: " .. tostring(result))
-		return
-	end
-	if carrier ~= "Stream" and result ~= HELD and (inbox.job or inbox.list) then WC.Send("JOB_MESSAGE", inbox) end
-	-- A reply and the action it describes are one thought, so they ride in one
-	-- message: two sends would mean two bells and two seconds of waiting between
-	-- reading the answer and seeing what it did.
-	local following = inbox.andThen
-	if following then
-		local slot = inbox.slot or ""
-		actions[slot] = actions[slot] or {}
-		local id = tostring(inbox.n)
-		if actions[slot][id] then
-			current = nil
-			return
-		end
-		actions[slot][id] = true
-		local done, outcome = pcall(handlers[following.kind or ""], following)
-		if not done then
-			report(label .. " follow-up", "error: " .. tostring(outcome))
-		end
-		WC.Send("LINK_STEP", following, done, outcome)
-	end
 	current = nil
+	if not ok then report(label, "error: " .. tostring(result)) end
+	return ok, result
 end
 
 -- Stream validation can yield. Defer handlers until the whole frame passes.
@@ -661,12 +641,15 @@ local function dispatch(inbox, carrier, label, check, size)
 		assert(WC.Wire.Check(inbox, carrier, check, size))
 		return function() deliver(inbox, label, carrier) end
 	end
-	if (inbox.kind == "panel" or inbox.kind == "activity" or inbox.kind == "draft")
+	if (inbox.kind == "harvest" or inbox.kind == "receipt" or inbox.kind == "notice"
+		or inbox.kind == "line" or inbox.kind == "act" or inbox.kind == "ask"
+		or inbox.kind == "job" or inbox.kind == "dictation" or inbox.kind == "panel"
+		or inbox.kind == "usage" or inbox.kind == "activity" or inbox.kind == "draft")
 		and not WC.Wire.Check(inbox, carrier) then
 		report(label, "invalid " .. inbox.kind)
 		return
 	end
-	deliver(inbox, label, carrier)
+	return deliver(inbox, label, carrier)
 end
 
 -- The inbox, read through startup Mail and whole slot snapshots.
@@ -692,18 +675,27 @@ local function ourMail(mail)
 	return type(id) == "string" and id:match("^Player%-.+") and type(mail) == "table" and mail.owner == id
 end
 
--- The inbox's held state (src/inbox.rs `hold`: the settings page's status, the
--- usage footer): the newest of each key, numbered, read at the load and at every
--- slot, each number handled once, before the writes so an answer finds the state
--- it depends on.
+-- Every load and slot applies the snapshot before any lines or writes.
 local held, releases = {}, {}
-local function hold(state, label)
-	for _, s in ipairs(type(state) == "table" and state or {}) do
+local function snapshot(mail)
+	local jobs = mail.jobs
+	if type(jobs) == "table" then
+		for _, entry in ipairs(jobs) do
+			if not WC.Wire.Check(entry, "Mail.jobs") then return report("jobs", "invalid job") end
+		end
+		WC.Send("JOBS", jobs)
+		if strip then
+			for _, entry in ipairs(jobs) do
+				if entry.claim then safely("job receipt", strip.Receipt, entry) end
+			end
+		end
+	end
+	for _, s in ipairs(type(mail.state) == "table" and mail.state or {}) do
 		if type(s) == "table" and type(s.key) == "string" and type(s.v) == "number"
 			and (type(s.msg) == "table" or s.msg == false) and s.v > (held[s.key] or 0) then
 			held[s.key] = s.v
 			if s.msg then
-				dispatch(s.msg, "Mail.state", label)
+				dispatch(s.msg, "Mail.state", "state")
 			elseif releases[s.key] then
 				safely("release " .. s.key, releases[s.key])
 			end
@@ -736,9 +728,9 @@ local function present()
 	local value
 	local remaining = needed + (read and 0 or 1)
 	if active and needed > 0 and math.min(slotCount-nextSlot+1, BELLS-due+1) >= remaining then
-		value = ("read %s %.0f %s"):format(WowCompanionLinkDB.mailOwner, WowCompanionLinkDB.loads, read or "?")
+		value = { kind = "position", owner = WowCompanionLinkDB.mailOwner, loads = WowCompanionLinkDB.loads, read = read }
 	end
-	strip.Fact(value)
+	strip.Post(value)
 end
 
 -- The last nonempty publication owns its set. A later load waits on
@@ -759,8 +751,8 @@ local asked = false
 local function askReload()
 	if asked or math.min(slotCount - (nextSlot - 1), BELLS - (due - 1)) > RELOAD_AT then return end
 	asked = true
-	if handlers.reload then
-		local ok, err = pcall(handlers.reload, { kind = "reload" })
+	if WC.Link.PromptReload then
+		local ok, err = pcall(WC.Link.PromptReload)
 		if ok then return end
 		report("Reload request failed", err)
 	end
@@ -772,10 +764,10 @@ local function receive(bell)
 	nextSlot = nextSlot + 1
 	WowCompanion_Mail = nil
 	local _, loaded, reason = WC.Perf.Call("Link slot load", C_AddOns.LoadAddOn, ("%s_S%03d"):format(SLOTS_PREFIX, slot))
-	local inbox = WowCompanion_Mail
+	local mail = WowCompanion_Mail
 	WowCompanion_Mail = nil
 	local establishing = needed > 0
-	local last = loaded and position(inbox)
+	local last = loaded and position(mail)
 	if last and (not read or last > read) then
 		if read and needed > 0 then needed = needed - 1 end
 		read, due = last, last + 1
@@ -784,26 +776,26 @@ local function receive(bell)
 	end
 	askReload()
 	if establishing then safely("strip fact", present) end
-	if not loaded or type(inbox) ~= "table" then
+	if not loaded or type(mail) ~= "table" then
 		report("slot " .. slot, "failed: " .. tostring(reason))
 		return
 	end
-	if not accepts(inbox) then return end
-	hold(inbox.state, "state")
+	if not accepts(mail) then return end
+	snapshot(mail)
 	if not last or needed > 0 or last <= applied then return end
 	audit("take", "", ("slot=%d writes %d-%d %s"):format(slot, applied + 1, last, bell))
 	local from = applied
 	applied = last
-	for _, write in ipairs(type(inbox.writes) == "table" and inbox.writes or {}) do
+	for _, write in ipairs(type(mail.writes) == "table" and mail.writes or {}) do
 		if type(write) == "table" and type(write.n) == "number" and write.n > from and write.n <= last then
 			for _, message in ipairs(type(write.messages) == "table" and write.messages or {}) do
 				if type(message) == "table" then dispatch(message, "Mail.write", "write " .. write.n) end
 			end
 		end
 	end
-	if stream and (inbox.stream or streaming) then
-		stream.Join(inbox.stream, last)
-		streaming = inbox.stream and stream
+	if stream and (mail.stream or streaming) then
+		stream.Join(mail.stream, last)
+		streaming = mail.stream and stream
 	end
 end
 
@@ -893,6 +885,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- loads of this save, counted here only: 1 after a higher count means the
 		-- save was lost and the addon loaded empty (read by src/backups.rs)
 		db.loads = (db.loads or 0) + 1
+		if Harvest then Harvest.Copied() end
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		local initial, reload = ...
 		local db = WowCompanionLinkDB
@@ -931,11 +924,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		askReload()
 		safely("strip fact", present)
 		if accepts(mail) then
-			hold(mail.state, "state")
+			snapshot(mail)
 			for _, line in ipairs(type(mail.lines) == "table" and mail.lines or {}) do
 				if type(line) == "table" then dispatch(line, "Mail.lines", "mailbox") end
 			end
-			WC.Send("MAILBOX_JOBS", mail.jobs)
 		end
 	elseif event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
 		if active then safely("strip fact", present) end
@@ -956,19 +948,12 @@ WC.Link = {
 	Unheard = function() return not heard and UNHEARD or nil end,
 	Loads = function() return WowCompanionLinkDB and WowCompanionLinkDB.loads or 0 end,
 	OnStatus = function(fn) onStatus = fn end,
-	SetStrip = function(api) strip = api end,
-	StripSend = function(text, seconds) return strip and strip.Send(text, seconds) end,
-	StripReceipt = function(inbox) if strip then return strip.Receipt(inbox) end end,
 	Dispatch = dispatch,
+	SetStrip = function(api) strip = api end,
 	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
-	HELD = HELD,
+	Question = function(kind, fn) questions[kind] = fn end,
 	Handle = function(kind, fn, release) handlers[kind], releases[kind] = fn, release end,
-	Run = function(step)
-		local handler = handlers[step.kind or ""]
-		if not handler or step.kind == "batch" then return false, "unknown kind" end
-		return pcall(handler, step)
-	end,
 	Current = function() return current end,
 	-- run fn(...) as part of the conversation `slot`, as a message of it would be
 	As = function(slot, fn, ...)

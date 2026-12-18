@@ -1842,14 +1842,14 @@ local function readLayer(row,key,layer,p)
 	if not blob then return end
 	local ok,answer,_,cut = pcall(K.Decode,layer,key,blob)
 	local before = C.JournalCut()
+	-- one generation's prefix through cut never changes (layers() keeps one generation's)
 	if ok and type(answer)=="table" and cut and before and cut<=before
-		and answer.root and answer.root==C.JournalRoot(cut)
 		and answer.tag==version(key,layer,p) then return answer.value end
 	row[layer] = nil
 end
 local function encodeLayer(layer,key,tag,value)
-	local cut, root = C.JournalCut()
-	local blob = K.Encode(layer,key,{root=root,tag=tag,value=value},cut,0,pace)
+	local cut = C.JournalCut()
+	local blob = K.Encode(layer,key,{tag=tag,value=value},cut,0,pace)
 	return function()
 		local row,all = layers(key)
 		row[layer],all[key] = blob,row
@@ -1907,8 +1907,7 @@ function KEPT.readLooks(map,m)
 	if not blob then return end
 	local ok,answer,_,cut = pcall(K.Decode,"looks",key,blob)
 	local before = C.JournalCut()
-	if ok and type(answer)=="table" and cut and before and cut<=before and answer.root
-		and answer.root==C.JournalRoot(cut) and answer.tag==looksTag(m) then return answer.value end
+	if ok and type(answer)=="table" and cut and before and cut<=before and answer.tag==looksTag(m) then return answer.value end
 	row.looks = nil
 end
 function KEPT.keepLooks(map,m,final,cells)

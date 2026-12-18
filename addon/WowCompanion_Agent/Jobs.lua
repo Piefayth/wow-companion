@@ -13,11 +13,9 @@ local K = WC.Kept("Agent/Jobs")
 local function wallMs() return time() * 1000 end
 local function audit(what, slot, detail) WC.Safely("jobs audit", WC.Link.Audit, what, slot, detail) end
 
-local function command(verb, slot, id)
-	audit("draw", slot, ("%s%s"):format(verb, id and (" %.0f"):format(id) or ""))
-	if not (WowCompanion_Strip and WowCompanion_Strip.Command) then return end
-	WowCompanion_Strip.Command(("%s %s%s"):format(verb, WC.Conversations.Wire(slot),
-		id and (" " .. ("%.0f"):format(id)) or ""))
+local function command(verb, slot, id, done)
+	audit("draw", slot, ("%s %.0f"):format(verb, id))
+	WC.Strip.Post({ kind = verb, slot = slot, job = id }, done)
 end
 
 local function nowMs() return GetTime() * 1000 end
@@ -128,7 +126,6 @@ function WC.Jobs.Running(slot) return getModel() and model:Running(slot) or fals
 function WC.Jobs.Work(slot) if getModel() then return model:Work(slot) end end
 -- whole seconds since a wall-clock ms stamp (a job's `since`)
 function WC.Jobs.Age(since) return math.max(0, math.floor((wallMs() - (since or wallMs())) / 1000)) end
-function WC.Jobs.Apply(inbox) getModel():Apply(inbox) end
 function WC.Jobs.Mail(jobs) getModel():Mail(jobs) end
 
 -- time passing: the model's retries and settling, in combat too
@@ -162,7 +159,8 @@ function WC.Jobs.PaintPreview(slot)
 	local reply = leader and leader.reply
 	local body = reply and reply.text or ""
 	if not v or live.status then
-		t:SetLive(live, live.status or live.fallback, live.header, body, reply and reply.omitted, nil, details)
+		local status = live.status or ("%ds  working"):format(WC.Jobs.Age(live.since))
+		t:SetLive(live, status, live.header, body, reply and reply.omitted, nil, details)
 		return
 	end
 	local age = WC.Jobs.Age(live.since)
@@ -190,26 +188,16 @@ function WC.Jobs.Preview(view)
 	WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot())
 end
 
-function WC.Jobs.Invalidate(slot)
-	if getModel() then
-		-- A phase change may leave only the leader's step history.
-		for _, job in pairs(model.jobs) do
-			if job.slot == slot and job.id == job.lead and job.state == "running" then model:Drop(job) end
-		end
-	end
-end
-
 local hearXs = {}
 local pairsPool = {}
 
-local function refresh(transcript, view, turn)
+local function refresh(transcript, view)
 	transcript.clock = math.floor(GetTime() * 2)
 	local _, entry = model:Work(view)
 	local live = transcript.live
 	if live and (live.slot ~= view or not entry or live.lead and entry.lead and live.lead ~= entry.lead) then
 		local word = live.slot == view and model:EndOf(live.ids)
-		local final = turn and turn.slot == view and turn.text
-		transcript:EndLive(live, final or WORDS[word], final or not word or word == "answered" or word == "too late")
+		transcript:EndLive(live, WORDS[word], not word or word == "answered" or word == "too late")
 		live = nil
 	end
 	transcript:AppendHistory(view)
@@ -269,10 +257,6 @@ local function refresh(transcript, view, turn)
 		live.header, live.ids, live.lead, live.since = header, entry.ids, entry.lead, entry.since
 		local status = model:WorkStatus(view)
 		live.status = entry.away and (GREY .. WC.Link.UNHEARD .. "|r") or WORDS[status]
-		local leader = model:Job(entry.lead)
-		local doing = leader and leader.text or (not entry.view and entry.text) or "thinking"
-		live.fallback = WC.AgentStore.Compacting(view) and "compacting the conversation"
-			or ("%ds  %s"):format(WC.Jobs.Age(entry.since), doing:gsub("[\r\n]", " "):gsub("|", "||"))
 		WC.Jobs.PaintPreview(view)
 	end
 	for _, job in ipairs(heard) do
@@ -402,8 +386,8 @@ function WC.Jobs.Refresh(turn)
 		t:Hold(true)
 		t:Clear()
 	end
-	if not t.holding then t:Batch(true) end
-	refresh(t, view, turn)
+	if not t.holding then t:Batch(true, turn) end
+	refresh(t, view)
 	if rebuild then t:Hold(false, view) else t:Batch(false) end
 end
 

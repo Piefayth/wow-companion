@@ -259,7 +259,7 @@ fn compositing_is_clipped_sorted_and_repaints_pixels() {
     t.paint(f).highlight = true;
     assert_eq!(&renderer.render(&t)[80000..80004], &[0, 255, 0, 255]);
     let mut png = vec![];
-    renderer.png(&mut png, None).unwrap();
+    wowsim_core::render::png(&renderer.frame(None), &mut png).unwrap();
     let mut copy = Assets::default();
     copy.decode("image", &png).unwrap();
     assert_eq!(copy.get("IMAGE").unwrap().data(), renderer.rgba());

@@ -1,24 +1,18 @@
 """Blizzard UI documentation, client strings and atlas metadata for WoWSim."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 from functools import cache
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
-
-from lupa import lua51
+from typing import Any, Dict, Optional
 
 _TOOLS_DIR = Path(__file__).resolve().parents[1]
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-import game  # noqa: E402
 import guard  # noqa: E402
 import luagame  # noqa: E402
 
@@ -37,31 +31,17 @@ def executable():
 
 @cache
 def client_data():
-    path, version = json.loads(subprocess.check_output([
-        executable(), "extract", Path(game.need()).parent, UI_CACHE,
-    ]))
-    return Path(path), version
+    return Path(subprocess.check_output([executable(), "extract"], encoding="utf-8").strip())
 
 
 @cache
 def atlases():
-    directory, _ = client_data()
-    return json.loads((directory / "atlases.json").read_bytes())
-
-
-@cache
-def font_xml():
-    from wowsim.boot import parse_toc
-
-    if not game.UI_SOURCE:
-        raise RuntimeError(game.UI_SOURCE_MISSING)
-    spec = parse_toc(Path(game.UI_SOURCE) / "Interface/AddOns/Blizzard_Fonts_Shared")
-    return tuple(ET.parse(path).getroot() for path in spec.files if path.suffix == ".xml")
+    return json.loads((client_data() / "atlases.json").read_bytes())
 
 
 @cache
 def font_globals():
-    return "\n".join(node.text for root in font_xml() for node in root.findall("{*}Script") if node.text)
+    return (client_data() / "fonts.lua").read_text(encoding="utf-8")
 
 
 # Globals owned by luagame_ui.lua's deterministic test harness that GlobalStrings must not overwrite
@@ -74,13 +54,7 @@ _ENGINE_DATA_JSON = Path(__file__).resolve().parent / "forever_1601_engine_data.
 
 
 def _load_engine_data() -> Dict[str, Any]:
-    if _ENGINE_DATA_JSON.is_file():
-        return json.loads(_ENGINE_DATA_JSON.read_text(encoding="utf-8"))
-    return {"ui_colors": [], "quality_colors": [[1, 1, 1, 1, 1]], "extra_enums": {}, "extra_constants": {}}
-
-_ENUM_BC_MEM: Dict[str, bytes] = {}
-_UICOLOR_BC_MEM: Optional[bytes] = None
-_DOC_FP_CACHE: Dict[str, str] = {}
+    return json.loads(_ENGINE_DATA_JSON.read_bytes())
 
 
 def get_cache_dir(cache_dir: Optional[str | Path] = None) -> Path:
@@ -119,233 +93,6 @@ def _lua_literal(v: Any) -> str:
     return "nil"
 
 
-def _doc_dir_fingerprint(doc_dir: Path) -> str:
-    key = str(doc_dir)
-    cached = _DOC_FP_CACHE.get(key)
-    if cached is not None:
-        return cached
-    entries = []
-    with os.scandir(doc_dir) as it:
-        for e in it:
-            if e.name.endswith(".lua") and e.is_file():
-                st = e.stat()
-                entries.append(f"{e.name}:{st.st_mtime_ns}:{st.st_size}")
-    entries.sort()
-    h = hashlib.sha1("\n".join(entries).encode("utf-8"))
-    h.update(b"|v5")
-    fp = h.hexdigest()[:16]
-    _DOC_FP_CACHE[key] = fp
-    return fp
-
-
-_RE_TABLE_HEADER = re.compile(
-    r'Name\s*=\s*"([^"]+)"\s*,\s*\n\s*Type\s*=\s*"(Enumeration|Constants)"',
-)
-_RE_ENUM_FIELD = re.compile(
-    r'\{\s*Name\s*=\s*"([^"]+)"\s*,[^}]*?EnumValue\s*=\s*(-?\d+)',
-)
-_RE_CONST_NUM = re.compile(
-    r'\{\s*Name\s*=\s*"([^"]+)"\s*,[^}]*?Value\s*=\s*(-?\d+(?:\.\d+)?)\s*[,}]',
-)
-_RE_ENUM_META = re.compile(
-    r'(MinValue|MaxValue|NumValues)\s*=\s*(-?\d+)',
-)
-
-
-def _prescan_literals(files: list[Path]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
-    """Quick literal pre-scan so self-referencing constant expressions resolve in pass 1."""
-    enums: Dict[str, Dict[str, Any]] = {}
-    consts: Dict[str, Dict[str, Any]] = {}
-    for p in files:
-        txt = p.read_text(encoding="utf-8", errors="replace")
-        if 'Type = "Enumeration"' not in txt and 'Type = "Constants"' not in txt:
-            continue
-        matches = list(_RE_TABLE_HEADER.finditer(txt))
-        for idx, m in enumerate(matches):
-            tname, ttype = m.group(1), m.group(2)
-            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(txt)
-            chunk = txt[m.end():end]
-            if ttype == "Enumeration":
-                ed = enums.setdefault(tname, {})
-                for fm in _RE_ENUM_FIELD.finditer(chunk):
-                    ed[fm.group(1)] = int(fm.group(2))
-                md = enums.setdefault(tname + "Meta", {})
-                for mm in _RE_ENUM_META.finditer(chunk[:300]):
-                    md[mm.group(1)] = int(mm.group(2))
-            else:
-                cd = consts.setdefault(tname, {})
-                for cm in _RE_CONST_NUM.finditer(chunk):
-                    raw_v = cm.group(2)
-                    cd[cm.group(1)] = float(raw_v) if "." in raw_v else int(raw_v)
-    return enums, consts
-
-
-def extract_enums_and_constants(ui_source: Optional[str] = None) -> Dict[str, Any]:
-    """Execute all Blizzard_APIDocumentationGenerated/*.lua files to extract exact Forever 1.60.1 Enum & Constants."""
-    src = ui_source or game.UI_SOURCE
-    if not src:
-        raise FileNotFoundError(game.UI_SOURCE_MISSING)
-    doc_dir = Path(src) / "Interface" / "AddOns" / "Blizzard_APIDocumentationGenerated"
-    if not doc_dir.is_dir():
-        raise FileNotFoundError(f"Missing Blizzard_APIDocumentationGenerated at {doc_dir}")
-
-    files = sorted(doc_dir.glob("*.lua"))
-    pre_enums, pre_consts = _prescan_literals(files)
-
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
-    lua.execute(r"""
-        _DOCS = {}
-        local ZERO_MT
-        ZERO_MT = {
-            __index = function() return setmetatable({}, ZERO_MT) end,
-            __add = function(a, b) return (type(a) == "number" and a or 0) + (type(b) == "number" and b or 0) end,
-            __sub = function(a, b) return (type(a) == "number" and a or 0) - (type(b) == "number" and b or 0) end,
-            __mul = function(a, b) return (type(a) == "number" and a or 0) * (type(b) == "number" and b or 0) end,
-            __div = function(a, b)
-                local d = type(b) == "number" and b or 1
-                return d == 0 and 0 or ((type(a) == "number" and a or 0) / d)
-            end,
-        }
-        local function make_ns()
-            return setmetatable({}, {
-                __index = function(self, k)
-                    local sub = setmetatable({}, ZERO_MT)
-                    rawset(self, k, sub)
-                    return sub
-                end,
-            })
-        end
-        Enum = make_ns()
-        Constants = make_ns()
-        APIDocumentation = {
-            AddDocumentationTable = function(_, tbl)
-                _DOCS[#_DOCS + 1] = tbl
-                if tbl.Tables then
-                    for _, t in ipairs(tbl.Tables) do
-                        if t.Type == "Enumeration" and t.Name and t.Fields then
-                            local e = rawget(Enum, t.Name)
-                            if not e then e = setmetatable({}, ZERO_MT); rawset(Enum, t.Name, e) end
-                            for _, f in ipairs(t.Fields) do
-                                if f.Name ~= nil and f.EnumValue ~= nil then rawset(e, f.Name, f.EnumValue) end
-                            end
-                            local m = rawget(Enum, t.Name .. "Meta")
-                            if not m then m = setmetatable({}, ZERO_MT); rawset(Enum, t.Name .. "Meta", m) end
-                            if t.MinValue ~= nil then rawset(m, "MinValue", t.MinValue) end
-                            if t.MaxValue ~= nil then rawset(m, "MaxValue", t.MaxValue) end
-                            if t.NumValues ~= nil then rawset(m, "NumValues", t.NumValues) end
-                        elseif t.Type == "Constants" and t.Name and t.Values then
-                            local c = rawget(Constants, t.Name)
-                            if not c then c = setmetatable({}, ZERO_MT); rawset(Constants, t.Name, c) end
-                            for _, v in ipairs(t.Values) do
-                                if v.Name ~= nil and v.Value ~= nil and type(v.Value) ~= "table" then
-                                    rawset(c, v.Name, v.Value)
-                                end
-                            end
-                        end
-                    end
-                end
-            end,
-        }
-        function _SEED(ns, tname, k, v)
-            local sub = rawget(ns, tname)
-            if not sub then sub = setmetatable({}, ZERO_MT); rawset(ns, tname, sub) end
-            rawset(sub, k, v)
-        end
-    """)
-    g = lua.globals()
-    seed = g._SEED
-    for tname, fields in pre_enums.items():
-        for k, v in fields.items():
-            seed(g.Enum, tname, k, v)
-    for tname, vals in pre_consts.items():
-        for k, v in vals.items():
-            seed(g.Constants, tname, k, v)
-
-    # Execute all doc files (handle rare string-arithmetic typo in Blizzard's CharacterCustomizationShared)
-    loaded = 0
-    for f in files:
-        text = f.read_text(encoding="utf-8", errors="replace")
-        try:
-            lua.execute(text)
-            loaded += 1
-        except Exception:
-            # Retry with numeric fallback for string constant subtraction in Blizzard doc dump
-            if "CHAR_CUSTOMIZE_CUSTOM_DISPLAY_OPTION_LAST" in text:
-                patched = re.sub(
-                    r"Value\s*=\s*Constants\.CharCustomizationConstants\.CHAR_CUSTOMIZE_CUSTOM_DISPLAY_OPTION_LAST\s*-\s*Constants\.CharCustomizationConstants\.CHAR_CUSTOMIZE_CUSTOM_DISPLAY_OPTION_FIRST\s*\+\s*1",
-                    "Value = 2",
-                    text,
-                )
-                lua.execute(patched)
-                loaded += 1
-
-    enums: Dict[str, Dict[str, Any]] = {}
-    constants: Dict[str, Dict[str, Any]] = {}
-    docs = g._DOCS
-    for i in range(1, len(docs) + 1):
-        tbls = docs[i]["Tables"]
-        if tbls is None:
-            continue
-        for j in range(1, len(tbls) + 1):
-            t = tbls[j]
-            if t is None:
-                continue
-            ttype = str(t["Type"] or "")
-            tname = str(t["Name"] or "")
-            if not tname:
-                continue
-            if ttype == "Enumeration":
-                fields = t["Fields"]
-                if fields is not None:
-                    ed = enums.setdefault(tname, {})
-                    for k in range(1, len(fields) + 1):
-                        fl = fields[k]
-                        if fl is not None and fl["Name"] is not None:
-                            val = fl["EnumValue"]
-                            if isinstance(val, (int, float, str, bool)):
-                                ed[str(fl["Name"])] = val
-                meta: Dict[str, Any] = {}
-                for mk in ("MinValue", "MaxValue", "NumValues"):
-                    mv = t[mk]
-                    if isinstance(mv, (int, float)):
-                        meta[mk] = mv
-                if meta:
-                    enums[tname + "Meta"] = meta
-            elif ttype == "Constants":
-                vals = t["Values"]
-                if vals is not None:
-                    cd = constants.setdefault(tname, {})
-                    for k in range(1, len(vals) + 1):
-                        vl = vals[k]
-                        if vl is not None and vl["Name"] is not None:
-                            val = vl["Value"]
-                            if isinstance(val, (int, float, str, bool)):
-                                cd[str(vl["Name"])] = val
-
-    # Merge Forever 1.60.1 C++-only Enum/Constants omitted from Blizzard_APIDocumentationGenerated
-    eng = _load_engine_data()
-    for cname, defaults in eng.get("extra_constants", {}).items():
-        cd = constants.setdefault(cname, {})
-        for k, v in defaults.items():
-            cd.setdefault(k, v)
-    for ename, defaults in eng.get("extra_enums", {}).items():
-        ed = enums.setdefault(ename, {})
-        for k, v in defaults.items():
-            ed.setdefault(k, v)
-        if defaults and (ename + "Meta") not in enums:
-            vals = [v for v in defaults.values() if isinstance(v, (int, float))]
-            if vals:
-                enums[ename + "Meta"] = {"MinValue": min(vals), "MaxValue": max(vals), "NumValues": len(vals)}
-
-    return {
-        "files_loaded": loaded,
-        "files_total": len(files),
-        "enums": enums,
-        "constants": constants,
-        "le_globals": dict(eng.get("le_globals", {})),
-    }
-
-
 def _build_enum_lua_source(data: Dict[str, Any]) -> bytes:
     lines = ["Enum = Enum or {}", "Constants = Constants or {}", "local E, C, G = Enum, Constants, _G"]
     enums = data.get("enums", {})
@@ -373,36 +120,19 @@ def _build_enum_lua_source(data: Dict[str, Any]) -> bytes:
     return "\n".join(lines).encode("utf-8")
 
 
-def enum_chunk(
-    ui_source: Optional[str] = None,
-    cache_dir: Optional[str | Path] = None,
-) -> bytes:
-    src = ui_source or game.UI_SOURCE
-    if not src:
-        raise FileNotFoundError(game.UI_SOURCE_MISSING)
-    cdir = get_cache_dir(cache_dir)
-    fp = _doc_dir_fingerprint(Path(src) / "Interface/AddOns/Blizzard_APIDocumentationGenerated")
-    mem_key = f"{cdir}|{fp}"
-    chunk = _ENUM_BC_MEM.get(mem_key)
-    if chunk is None:
-        path = cdir / f"blizzard_enums-{fp}.luac"
-        chunk = path.read_bytes() if path.is_file() else b""
-        if not chunk.startswith(luagame.BYTECODE_HEADER):
-            data = extract_enums_and_constants(src)
-            chunk = luagame.bytecode(_build_enum_lua_source(data), "@blizzard_enums.lua")
-            _atomic_write_bytes(path, chunk)
-        _ENUM_BC_MEM[mem_key] = chunk
-    return chunk
+@cache
+def enum_chunk() -> bytes:
+    data = json.loads((client_data() / "enums.json").read_bytes())
+    return luagame.bytecode(_build_enum_lua_source(data), "@blizzard_enums.lua")
 
 
-def install_enums_and_constants(lua: Any, ui_source=None, cache_dir=None) -> None:
-    lua.execute(enum_chunk(ui_source, cache_dir))
+def install_enums_and_constants(lua: Any) -> None:
+    lua.execute(enum_chunk())
 
 
 @cache
 def load_global_strings() -> Dict[str, str]:
-    directory, _ = client_data()
-    strings = json.loads((directory / "global_strings.json").read_bytes())
+    strings = json.loads((client_data() / "global_strings.json").read_bytes())
     for key in _HARNESS_RESERVED_GLOBALS:
         strings.pop(key, None)
     return strings
@@ -473,9 +203,9 @@ end
 
 def install_ui_colors(lua: Any) -> None:
     """Install Forever 1.60.1 `C_UIColor` and `C_ColorOverrides` (bytecode-cached, <0.5 ms)."""
-    global _UICOLOR_BC_MEM
-    if _UICOLOR_BC_MEM is None:
-        src = _build_uicolor_lua_source(_load_engine_data())
-        _UICOLOR_BC_MEM = luagame.bytecode(src, "@blizzard_uicolors.lua")
-    lua.execute(_UICOLOR_BC_MEM)
+    lua.execute(_ui_color_chunk())
 
+
+@cache
+def _ui_color_chunk():
+    return luagame.bytecode(_build_uicolor_lua_source(_load_engine_data()), "@blizzard_uicolors.lua")

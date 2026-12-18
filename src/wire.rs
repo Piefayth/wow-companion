@@ -1,4 +1,6 @@
 //! One catalog generates typed producers, the key dictionary and Link's validators.
+mod decode;
+pub(crate) use decode::decode;
 pub(crate) mod panel;
 pub(crate) mod preview;
 
@@ -11,9 +13,11 @@ const COUNT: usize = u16::MAX as usize;
 const DEPTH: usize = panel::DEPTH + 1; // the envelope around a page
 const STRIP0: usize = cells::payload(cells::FACT_CELLS);
 const STRIP1: usize = cells::payload(cells::COLS * cells::FULL_HEIGHT / cells::CELL - cells::FACT_CELLS);
-// Bump for incompatible changes to Mail or stream records.
-pub(crate) const VERSION: u8 = 4;
+// All carriers share the catalog's key dictionary.
+pub(crate) const VERSION: u8 = 9;
 
+// The largest stream edit fits a u16 even as one literal (opcode and length).
+const USAGE: usize = COUNT - COUNTED;
 // Approved panel limit, independent of record overhead.
 pub(crate) const PANEL: usize = 5_940;
 pub(crate) const PREVIEW: usize = 16 * 1024;
@@ -30,6 +34,7 @@ enum Shape {
     Conversation,
     Line(usize),
     Text(usize),
+    Source(usize),
     UInt(u64, u64),
     Bool,
     Optional(&'static Shape),
@@ -54,7 +59,7 @@ const fn maximum(ty: Shape) -> usize {
             TAG + size_of::<u8>() + (u64::BITS - max.leading_zeros()).div_ceil(u8::BITS) as usize
         }
         Shape::Conversation => COUNTED + COUNT,
-        Shape::Line(n) | Shape::Text(n) => COUNTED + n,
+        Shape::Line(n) | Shape::Text(n) | Shape::Source(n) => COUNTED + n,
         Shape::Optional(t) => maximum(*t),
         Shape::List(n, t) => COUNTED + n * maximum(*t),
         Shape::Page => PANEL,
@@ -112,11 +117,24 @@ impl<const N: usize, const SINGLE: bool> Field for Chars<N, SINGLE> {
     fn sample(r: &mut tests::Fuzz) -> Self { Self(r.text(N)) }
 }
 
+// Mail carries executable source verbatim, including tabs inside strings.
+struct Source<const N: usize = COUNT>(String);
+impl<const N: usize> Field for Source<N> {
+    const SHAPE: Shape = Shape::Source(N);
+    fn build(self) -> io::Result<Value> {
+        if self.0.len() > N { return Err(invalid("source exceeds field bound")) }
+        Ok(Value::Text(self.0))
+    }
+    #[cfg(test)]
+    fn sample(r: &mut tests::Fuzz) -> Self { Self(r.text(N)) }
+}
+
 struct UInt<const MAX: u64 = UINT, const MIN: u64 = 0>(u64);
 type Id = UInt<UINT, 1>;
 type Serial = UInt<{u32::MAX as u64}, 1>;
 type Word = UInt<{u32::MAX as u64}>;
 type Percent = UInt<100>;
+type ReadCount = Option<Word>;
 impl<const MAX: u64, const MIN: u64> Field for UInt<MAX, MIN> {
     const SHAPE: Shape = Shape::UInt(MIN, MAX);
     fn build(self) -> io::Result<Value> {
@@ -177,6 +195,8 @@ impl Field for Page {
 
 macro_rules! key {
     (r#for) => { "for" };
+    (five_reset) => { "fiveReset" };
+    (week_reset) => { "weekReset" };
     ($k:ident) => { stringify!($k) };
 }
 
@@ -224,14 +244,17 @@ record!(Settings { talk: Option<Line>, l1: Option<Line>, l2: Option<Line>, r1: O
     r2: Option<Line>, quick: Option<Line>, say: Option<Line>, feedback: Line, speech: Line,
     mic: Option<Line>, engines: List<Line>, mics: List<Line>, next_slot: Option<Line>,
     catalog: List<Engine, {crate::conversation::CATALOGS.len()}>, agents: List<Agent, {Slot::COUNT}>, archived: List<Archived, {Slot::COUNT}> });
-record!(Context { tokens: UInt, window: UInt, estimated: bool });
-record!(UsageRow { slot: Line, engine: Line, context: Option<Context>, five: Option<Percent>,
+record!(Context { tokens: UInt, window: Id, estimated: bool });
+record!(UsageRow { slot: Slot, engine: Line, context: Option<Context>, five: Option<Percent>,
     week: Option<Percent>, five_reset: Option<UInt>, week_reset: Option<UInt> });
 record!(Helper { id: Serial, child: Line<LABEL> });
 record!(Step { tool: UInt<7,1>, status: UInt<3,1>, secs: UInt<{u16::MAX as u64}>, label: Line<LABEL>, helper: Option<Helper> });
 record!(Outcome { binding: Option<Line>, created: Option<Line>, restored: Option<Line> });
 record!(Launch { slot: Line, lead: Id, attempt: Word });
-record!(Change { path: Line, text: Text, installed: Text });
+// All changed and rollback sources share the Mail preview budget.
+pub(crate) const EDIT_BYTES: usize = 2 << 20;
+type FileSource = Source<EDIT_BYTES>;
+record!(Change { path: Line, text: FileSource, installed: FileSource });
 record!(DevLoad { owner: Option<Line>, release: Option<bool>, previous: Option<Line>, build: Option<Line>,
     holder: Option<Line>, preview: Option<Line>, lease: Option<Word>, restore: Option<bool>, changes: Option<List<Change>> });
 
@@ -258,8 +281,8 @@ macro_rules! exclusive {
         }
     };
 }
-exclusive!(Question { Lua lua: Text, Look look: List<Word>, DevLoad dev_load: DevLoad });
-exclusive!(Update { Code code: Text, Remove remove: bool });
+exclusive!(Question { Lua lua: Source, Look look: List<Word>, DevLoad dev_load: DevLoad });
+exclusive!(Update { Code code: Source, Remove remove: bool });
 exclusive!(Config { Settings settings: Settings, Error error: Text });
 
 macro_rules! tagged {
@@ -291,7 +314,7 @@ tagged!(Action {
     Chat chat { text: Line<255> }
     Macro macro { name: Line, body: Text }
     Bar bar { slot: UInt<1024,1>, what: Line, name: Option<Line>, holds: Option<Line> }
-    Lua lua { code: Text }
+    Lua lua { code: Source }
     Module module { name: Line, rev: Id, update: Update }
     Reload reload {}
     Issues issues { list: List<Text> }
@@ -309,6 +332,36 @@ struct Kind {
 }
 
 macro_rules! catalog {
+    (messages { $($messages:tt)* }
+     strip { $($item:ident $tag:ident $meta:tt { $($k:ident: $t:ident),* })* }
+     commands { $($name:ident $kind:ident ($owner:literal) { $($field:ident: $ty:ident),* })* }) => {
+        catalog! {
+            $($messages)*
+            $($item $tag $meta { $($k: $t),* })*
+            $($name $kind (STRIP1, $owner, "Once", "Strip1") { key: Line, attempt: Serial $(, $field: $ty)* })*
+        }
+        #[derive(Debug, PartialEq)]
+        pub(crate) enum Item {
+            $($item { $($k: catalog!(@type $t)),* },)*
+            Command { key: String, attempt: u64, command: Command },
+        }
+        #[derive(Debug, PartialEq)]
+        pub(crate) enum Command {
+            $($name { $($field: catalog!(@type $ty)),* }),*
+        }
+        impl Item {
+            fn read(kind: &str, fields: &mut decode::Fields) -> Option<Self> {
+                Some(match kind {
+                    $(stringify!($tag) => Self::$item { $($k: fields.take::<$t>(stringify!($k))?),* },)*
+                    $(stringify!($kind) => Self::Command {
+                        key: fields.take::<Line>("key")?, attempt: fields.take::<Serial>("attempt")?,
+                        command: Command::$name { $($field: fields.take::<$ty>(stringify!($field))?),* },
+                    },)*
+                    _ => return None,
+                })
+            }
+        }
+    };
     ($($name:ident $kind:ident ($($cap:ident,)? $owner:literal, $delivery:literal, $($carrier:literal),+) { $($k:ident : $ty:ty),* $(; $check:ident($low:ident $op:tt $high:ident))? })*) => {
         tagged!(Message { $($name $kind { $($k: $ty),* $(; $check($low $op $high))? })* });
         const CATALOG: &[Kind] = &[$(Kind { name: stringify!($kind), fields: $name::FIELDS,
@@ -329,6 +382,13 @@ macro_rules! catalog {
             vec![$(Message::$name($name::sample(r))),*]
         }
     };
+    (@type UInt) => { u64 };
+    (@type Serial) => { u64 };
+    (@type ReadCount) => { Option<u64> };
+    (@type bool) => { bool };
+    (@type Id) => { u64 };
+    (@type Line) => { String };
+    (@type Text) => { String };
     (@order) => { None };
     (@order $low:ident $op:tt $high:ident) => { Some((key!($low), stringify!($op), key!($high))) };
     (@cap $kind:ident $name:ident $limit:ident) => { $limit };
@@ -336,39 +396,46 @@ macro_rules! catalog {
 }
 
 catalog! {
-    Transcript line ("ledger", "Once", "Mail.lines", "Mail.write") {
-        slot: Line, n: Id, who: Line, text: Text, job: Option<Id>, reset: Option<bool> }
-    Act act ("agent/spoken", "AtMostOnce", "Mail.write") { slot: Line, of: Id, steps: List<Action> }
-    Job job ("ledger (jobs while hearing)", "Held per job", "Mail.jobs", "Mail.write") {
-        job: Id, slot: Line, state: Line, lead: Option<Id>, attempt: Option<Word>, claim: Option<Line> }
-    Status status ("settings_page", "Held Wake", "Mail.state") {
-        mic: bool, config: Config }
-    Usage usage ("usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
-    Panel panel (PANEL, "turn/draft", "Held Ride", "Mail.state", "Stream") {
-        slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page>; panel_revision(page <= rev) }
-    Activity activity ("agent/progress", "Preview", "Stream") {
-        slot: Slot, lead: Id, attempt: Serial, round: Word, revision: Serial, phase: UInt<8>, tool: UInt<7>,
-        event: UInt<3>, active: UInt<{ACTIVE as u64}>, helpers: UInt<{ACTIVE as u64}>, total: UInt<{u16::MAX as u64}>,
-        detail: Line<DETAIL>, caption: Line<CAPTION>, thought: Line<THOUGHT>, steps: List<Step, STEPS> }
-    Draft draft ("agent/progress", "Preview", "Stream") {
-        slot: Slot, lead: Id, attempt: Serial, round: Word, revision: Serial, text: Text<PREVIEW>, omitted: bool }
-    Dictation dictation ("voice_events", "Event", "Mail.write") { text: Text, job: Id }
-    Notice notice ("caller", "Event", "Mail.write") { text: Text }
-    Receipt receipt ("strip", "Event", "Mail.write") {
-        key: Line, refused: Option<Text>, field: Option<Line>, answer: Option<Outcome> }
-    Ask ask ("strip", "Rpc", "Mail.write") {
-        key: Line, due: Option<UInt>, r#for: Option<Launch>, question: Question }
-    Position position (STRIP0, "Link.lua", "Preview", "Strip0") { owner: Line, loads: UInt, read: Option<UInt> }
-    Answer answer (STRIP1, "ask handler", "Rpc", "Strip1") { key: Line, ok: bool, text: Text }
-    AskCmd ask_cmd (STRIP1, "ChatTab.lua", "Once", "Strip1") { key: Line, attempt: Word, slot: Line, text: Text }
-    Compact compact (STRIP1, "ConvMenu.lua", "Once", "Strip1") { key: Line, attempt: Word, slot: Line }
-    Cancel cancel (STRIP1, "JobsModel.lua", "Once", "Strip1") { key: Line, attempt: Word, slot: Line, job: Id }
-    Now now (STRIP1, "JobsModel.lua", "Once", "Strip1") { key: Line, attempt: Word, slot: Line, job: Id }
-    Fresh fresh (STRIP1, "ConvMenu.lua", "Once", "Strip1") { key: Line, attempt: Word, slot: Line }
-    Bind bind (STRIP1, "CompanionSettings.lua", "Once", "Strip1") { key: Line, attempt: Word, field: Line, capture: Line, value: Line }
-    Set set (STRIP1, "CompanionSettings.lua/Conversations.lua", "Once", "Strip1") { key: Line, attempt: Word, field: Line, value: Text }
-    Stream stream (STRIP1, "Stream.lua", "Once", "Strip1") { key: Line, attempt: Word }
-    Video video (STRIP1, "game Lua", "Once", "Strip1") { key: Line, attempt: Word, text: Line }
+    messages {
+        Transcript line ("ledger", "Once", "Mail.lines", "Mail.write") {
+            slot: Line, n: Id, who: Line, text: Option<Text>, job: Option<Id> }
+        Act act ("agent/spoken", "AtMostOnce", "Mail.write") { slot: Line, of: Id, steps: List<Action> }
+        Job job ("ledger (jobs while hearing)", "Held per job", "Mail.jobs", "Mail.write") {
+            job: Id, slot: Line, state: Line, lead: Option<Id>, attempt: Option<Serial>, claim: Option<Line> }
+        Status status ("settings_page", "Held Wake", "Mail.state") {
+            mic: bool, config: Config }
+        Harvest harvest ("harvest", "Held Wake", "Mail.state") { install: Line, generation: Line, through: UInt, root: UInt }
+        Usage usage (USAGE, "usage", "Held Ride", "Mail.state", "Stream") { at: UInt, rows: List<UsageRow, {Slot::COUNT}> }
+        Panel panel (PANEL, "turn/draft", "Held Ride", "Mail.state", "Stream") {
+            slot: Slot, rev: Id, page: Id, job: UInt, writer: UInt, body: Option<Page>; panel_revision(page <= rev) }
+        Activity activity ("agent/progress", "Preview", "Stream") {
+            slot: Slot, lead: Id, attempt: Serial, round: Word, revision: Serial, phase: UInt<8>, tool: UInt<7>,
+            event: UInt<3>, active: UInt<{ACTIVE as u64}>, helpers: UInt<{ACTIVE as u64}>, total: UInt<{u16::MAX as u64}>,
+            detail: Line<DETAIL>, caption: Line<CAPTION>, thought: Line<THOUGHT>, steps: List<Step, STEPS> }
+        Draft draft ("agent/progress", "Preview", "Stream") {
+            slot: Slot, lead: Id, attempt: Serial, round: Word, revision: Serial, text: Text<PREVIEW>, omitted: bool }
+        Dictation dictation ("voice_events", "Event", "Mail.write") { text: Text, job: Id }
+        Notice notice ("caller", "Event", "Mail.write") { text: Text }
+        Receipt receipt ("strip", "Event", "Mail.write") {
+            key: Line, refused: Option<Text>, field: Option<Line>, answer: Option<Outcome> }
+        Rpc ask ("strip", "Rpc", "Mail.write") {
+            key: Line, due: Option<UInt>, r#for: Option<Launch>, question: Question }
+    }
+    strip {
+        Position position (STRIP0, "Link.lua", "Preview", "Strip0") { owner: Line, loads: UInt, read: ReadCount }
+        Answer answer (STRIP1, "ask handler", "Rpc", "Strip1") { key: Line, ok: bool, text: Text }
+        Stream stream (STRIP1, "Stream.lua", "Once", "Strip1") { key: Line, attempt: Serial }
+    }
+    commands {
+        AskCmd ask_cmd ("ChatTab.lua") { slot: Line, text: Text }
+        Compact compact ("ConvMenu.lua") { slot: Line }
+        Cancel cancel ("JobsModel.lua") { slot: Line, job: Id }
+        Now now ("JobsModel.lua") { slot: Line, job: Id }
+        Fresh fresh ("ConvMenu.lua") { slot: Line }
+        Bind bind ("CompanionSettings.lua") { field: Line, capture: Line, value: Line }
+        Set set ("CompanionSettings.lua/Conversations.lua") { field: Line, value: Text }
+        Video video ("game Lua") { text: Line }
+    }
 }
 
 static KEYS: LazyLock<Vec<&str>> = LazyLock::new(|| {
@@ -458,6 +525,11 @@ impl Value {
 }
 
 impl Message {
+    fn mail(self) -> io::Result<Msg> {
+        let Value::Map(fields) = self.value()? else { unreachable!() };
+        Ok(Msg::from_fields(fields))
+    }
+
     fn encode(self) -> io::Result<(Msg, Vec<u8>)> {
         let value = self.value()?;
         let bytes = value.bin()?;
@@ -470,6 +542,243 @@ impl Message {
         }
         Ok((msg, bytes))
     }
+}
+
+#[derive(Default)]
+pub(crate) struct Steps(Vec<Action>);
+
+impl Steps {
+    pub(crate) fn push(&mut self, step: &serde_json::Value) -> io::Result<()> {
+        let field = |name: &str| step[name].as_str().map(str::to_owned)
+            .ok_or_else(|| invalid(&format!("no {name} in {step}")));
+        self.0.push(match field("kind")?.as_str() {
+            "chat" => Action::Chat(Chat { text: Chars(field("text")?) }),
+            "macro" => Action::Macro(Macro { name: Chars(field("name")?), body: Chars(field("body")?) }),
+            "reload" => Action::Reload(Reload {}),
+            "lua" => Action::Lua(Lua { code: Source(field("code")?) }),
+            "module" => {
+                let name = field("name")?;
+                if !crate::modules::valid_name(&name) { return Err(invalid(&format!("{name:?} is not a module name"))) }
+                let update = if step["remove"] == true { Update::Remove(true) } else { Update::Code(Source(field("code")?)) };
+                Action::Module(Module { name: Chars(name), rev: UInt(0), update })
+            }
+            "bar" => {
+                let slot = step["slot"].as_u64().ok_or_else(|| invalid("missing bar slot"))?;
+                let what = field("what")?;
+                let name = (what != "empty").then(|| field("name").map(Chars)).transpose()?;
+                let holds = step["holds"].as_str().map(|s| Chars(s.into()));
+                Action::Bar(Bar { slot: UInt(slot), what: Chars(what), name, holds })
+            }
+            kind => return Err(invalid(&format!("unknown step {kind:?}"))),
+        });
+        Ok(())
+    }
+
+    pub(crate) fn issues(&mut self, list: Vec<String>) {
+        if !list.is_empty() {
+            self.0.insert(0, Action::Issues(Issues { list: List(list.into_iter().map(Chars).collect()) }));
+        }
+    }
+
+    pub(crate) fn reload(&mut self) { self.0.push(Action::Reload(Reload {})) }
+
+    pub(crate) fn live(&self) -> bool {
+        self.0.iter().any(|step| !matches!(step, Action::Module(_)))
+    }
+
+    fn revised(mut self, mut edit: impl FnMut(&Module) -> u64) -> List<Action> {
+        for step in &mut self.0 {
+            if let Action::Module(m) = step {
+                m.rev = UInt(edit(m));
+            }
+        }
+        List(self.0)
+    }
+
+    /// The ledger assigns each edit its revision in the same transaction as the reply.
+    pub(crate) fn act(self, line: &message::Line, mut edit: impl FnMut(String, Option<String>) -> u64)
+        -> io::Result<Option<Msg>>
+    {
+        if self.0.is_empty() { return Ok(None) }
+        let steps = self.revised(|m| {
+            let code = match &m.update { Update::Code(code) => Some(code.0.clone()), Update::Remove(_) => None };
+            edit(m.name.0.clone(), code)
+        });
+        Message::Act(Act { slot: Chars(line.slot.clone()), of: UInt(line.n), steps }).mail().map(Some)
+    }
+
+    pub(crate) fn preview(self) -> io::Result<Option<String>> {
+        if self.0.is_empty() { return Ok(None) }
+        let mut rev = 0;
+        Ok(Some(self.revised(|_| { rev += 1; rev }).build()?.lua()))
+    }
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Reading {
+    pub slot: String,
+    pub engine: String,
+    pub tokens: Option<u64>,
+    pub window: Option<u64>,
+    #[serde(default)]
+    pub estimated: bool,
+    pub five: Option<u64>,
+    pub week: Option<u64>,
+    pub five_reset: Option<u64>,
+    pub week_reset: Option<u64>,
+}
+
+impl Reading {
+    pub(crate) fn empty(slot: &str, engine: &str) -> Self {
+        Self { slot: slot.into(), engine: engine.into(), ..Self::default() }
+    }
+}
+
+pub(crate) fn usage(at: u64, rows: &[Reading]) -> io::Result<(Msg, Vec<u8>)> {
+    let rows = rows.iter().map(|r| Ok(UsageRow {
+        slot: Slot::conversation(&r.slot).ok_or_else(|| invalid("invalid usage slot"))?,
+        engine: Chars(r.engine.clone()),
+        context: r.tokens.zip(r.window).map(|(tokens, window)| Context {
+            tokens: UInt(tokens), window: UInt(window), estimated: r.estimated,
+        }),
+        five: r.five.map(UInt), week: r.week.map(UInt),
+        five_reset: r.five_reset.map(UInt), week_reset: r.week_reset.map(UInt),
+    })).collect::<io::Result<_>>()?;
+    Message::Usage(Usage { at: UInt(at), rows: List(rows) }).encode()
+}
+
+impl message::Line {
+    pub(crate) fn try_msg(&self) -> io::Result<Msg> {
+        if self.who == "reset" && (!self.text.is_empty() || self.job.is_some()) {
+            return Err(invalid("a reset line has neither text nor job"));
+        }
+        Message::Transcript(Transcript {
+            slot: Chars(self.slot.clone()), n: UInt(self.n), who: Chars(self.who.clone()),
+            text: (self.who != "reset").then(|| Chars(self.text.clone())), job: self.job.map(UInt),
+        }).mail()
+    }
+
+    pub(crate) fn msg(&self) -> Msg {
+        self.try_msg().expect("ledger admitted a valid transcript line")
+    }
+}
+
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Ask {
+    Lua(String),
+    Look(Vec<u32>),
+    Edit { previous: String, build: String, action: Edit, files: Vec<(String, String, String)> },
+    Lease { owner: String, release: bool },
+}
+
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Edit {
+    Preview { id: String, seconds: u32 },
+    Load(String),
+    Restore(String),
+}
+
+impl Default for DevLoad {
+    fn default() -> Self {
+        Self { owner: None, release: None, previous: None, build: None, holder: None,
+            preview: None, lease: None, restore: None, changes: None }
+    }
+}
+
+pub(crate) fn ask(what: Ask, key: &str, due: u64, owner: Option<(&str, u64, u32)>) -> io::Result<Msg> {
+    let question = match what {
+        Ask::Lua(code) => Question::Lua(Source(code)),
+        Ask::Look(items) => Question::Look(List(items.into_iter().map(|id| UInt(id.into())).collect())),
+        Ask::Lease { owner, release } => Question::DevLoad(DevLoad {
+            owner: Some(Chars(owner)), release: Some(release), ..DevLoad::default()
+        }),
+        Ask::Edit { previous, build, files, action } => {
+            let changes = files.into_iter().map(|(path, text, installed)| Change {
+                path: Chars(path), text: Source(text), installed: Source(installed),
+            }).collect();
+            let mut edit = DevLoad { previous: Some(Chars(previous)), build: Some(Chars(build)),
+                changes: Some(List(changes)), ..DevLoad::default() };
+            match action {
+                Edit::Preview { id, seconds } => {
+                    edit.preview = Some(Chars(id));
+                    edit.lease = Some(UInt(seconds.into()));
+                }
+                Edit::Load(holder) => {
+                    edit.holder = Some(Chars(holder));
+                    edit.preview = Some(Chars(key.into()));
+                }
+                Edit::Restore(holder) => {
+                    edit.holder = Some(Chars(holder));
+                    edit.restore = Some(true);
+                }
+            }
+            Question::DevLoad(edit)
+        }
+    };
+    Message::Rpc(Rpc {
+        key: Chars(key.into()),
+        due: (owner.is_some() || matches!(question, Question::DevLoad(_))).then_some(UInt(due)),
+        r#for: owner.map(|(slot, lead, attempt)| Launch {
+            slot: Chars(slot.into()), lead: UInt(lead), attempt: UInt(attempt.into()),
+        }),
+        question,
+    }).mail()
+}
+
+pub(crate) enum Setting {
+    Applied,
+    Binding(String),
+    Created(String),
+    Restored(String),
+}
+
+pub(crate) enum Response {
+    Read,
+    Changed(Setting),
+    Refused { field: Option<String>, why: String },
+}
+
+impl Response {
+    pub(crate) fn receipt(self, key: &str) -> Msg {
+        let mut receipt = Receipt { key: Chars(key.into()), refused: None, field: None, answer: None };
+        match self {
+            Self::Read => {}
+            Self::Changed(setting) => {
+                let mut answer = Outcome { binding: None, created: None, restored: None };
+                match setting {
+                    Setting::Applied => {}
+                    Setting::Binding(id) => answer.binding = Some(Chars(id)),
+                    Setting::Created(slot) => answer.created = Some(Chars(slot)),
+                    Setting::Restored(slot) => answer.restored = Some(Chars(slot)),
+                }
+                receipt.answer = Some(answer);
+            }
+            Self::Refused { field, why } => {
+                receipt.field = field.map(Chars);
+                receipt.refused = Some(Chars(message::clip(&why, COUNT, false).0));
+            }
+        }
+        Message::Receipt(receipt).mail().expect("strip fields fit within one frame")
+    }
+}
+
+pub(crate) fn dictation(job: u64, words: &str) -> io::Result<Msg> {
+    Message::Dictation(Dictation { job: UInt(job), text: Chars(words.trim().into()) }).mail()
+}
+
+pub(crate) fn harvest(install: String, generation: String, through: u64, root: u64) -> io::Result<Msg> {
+    Message::Harvest(Harvest {
+        install: Chars(install), generation: Chars(generation), through: UInt(through), root: UInt(root),
+    }).mail()
+}
+
+pub(crate) fn job(id: u64, slot: &str, state: message::State, launch: Option<(u64, u32)>, claim: Option<&str>) -> Msg {
+    Message::Job(Job {
+        job: UInt(id), slot: Chars(slot.into()), state: Chars(state.name().into()),
+        lead: launch.map(|(lead, _)| UInt(lead)), attempt: launch.map(|(_, attempt)| UInt(attempt.into())),
+        claim: claim.map(|key| Chars(key.into())),
+    }).mail().expect("validated job")
 }
 
 /// Before numbering, reserve both counters. A streamed prefix also lacks

@@ -1,5 +1,5 @@
 # What wow-companion dev-load refuses (src/dev_load.rs), each with why. Written by
-# python -I tools/guard.py tools/load_all.py --again (a whole run), never by hand.
+# wowsim load-all --again (a whole run), never by hand.
 Compendium_Spells/Data_Init_c344ee5c6777a1ff.lua: its second run left the session broken: changed published state at CompendiumSpells.shipped.items.1002
 SimpleController/Buttons.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController/Core.lua: it uses its addon's private table, which the game hands only to the addon's own load

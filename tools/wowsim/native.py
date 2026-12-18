@@ -9,25 +9,14 @@ import weakref
 from pathlib import Path
 
 from PIL import Image
-from wowsim.blizzard_data import executable
-from wowsim.pack_assets import pack
+from wowsim.blizzard_data import client_data, executable
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def work_inputs():
-    """The executable contains the simulator, probe, Lua VM and rich fixtures."""
-    yield executable()
-    directory = pack()
-    yield directory / "native.json"
-    yield directory / "atlases.json"
-    yield directory / "maps.tsv"
-    yield from (directory / "fonts").glob("*")
-    yield from (directory / "atlases").glob("*.png")
-    yield from (directory / "textures").glob("*.png")
-    symbols = Path(r"C:\Windows\Fonts\seguisym.ttf")
-    if symbols.is_file():
-        yield symbols
+def fixtures(worktree=ROOT):
+    """Use the messages defined by the same checkout as the addons under comparison."""
+    return str(Path(worktree) / "crates/wowsim-core/src/fixtures.lua")
 
 
 class Session:
@@ -38,7 +27,7 @@ class Session:
         else:
             env.pop("WOWSIM_EXTRA_ADDONS", None)
         self.process = subprocess.Popen(
-            [executable(), "stdio", pack()],
+            [executable(), "stdio"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             env=env,
@@ -54,7 +43,7 @@ class Session:
 
     @staticmethod
     def map_art():
-        return json.loads((pack() / "native.json").read_bytes())["art"]
+        return json.loads((client_data() / "native.json").read_bytes())["art"]
 
     def call(self, op, **data):
         stream = self.process.stdin
@@ -123,7 +112,7 @@ def design_session(size="medium", frames=3):
 
 def populated_session(window_size):
     sim = Session()
-    sim.call("boot", rich=True)
+    sim.call("boot", fixtures=fixtures())
     sim.call("size", size=window_size)
     sim.settle()
     return sim

@@ -51,13 +51,13 @@ impl Companion {
         map.iter().map(|(slot, session)| (slot.clone(), Arc::clone(session))).collect()
     }
 
-    /// A receipt names the committed job even if the worker cannot start.
-    pub(crate) fn submit(&self, key: Submission, slot: &str, from: Sender, text: &str) -> std::io::Result<u64> {
+    /// The ledger publishes the claim even if the worker cannot start.
+    pub(crate) fn submit(&self, key: Submission, slot: &str, from: Sender, text: &str) -> std::io::Result<()> {
         let job = ledger::submit(key, slot, from, text)?;
         if let Err(err) = self.begin(slot) {
             crate::logfile::failed(&format!("request {job} stays queued for recovery: {err}"));
         }
-        Ok(job)
+        Ok(())
     }
 
     pub(crate) fn begin(&self, slot: &str) -> std::io::Result<()> {
