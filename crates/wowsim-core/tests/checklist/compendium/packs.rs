@@ -85,7 +85,18 @@ fn spell_catalog() {
     g.files("Harvest_Checklist", "Spells");
     g.exec("assert(not HarvestChecklist.Spells.Has(1))");
     g.files("Harvest_Checklist", "Sources");
-    g.toc("Compendium_Spells");
+    for file in addon("Compendium_Spells/Compendium_Spells.toc")
+        .lines()
+        .filter(|s| s.ends_with(".lua"))
+    {
+        let source = addon(&format!("Compendium_Spells/{file}"));
+        let constants = g.0.eval_json(
+            include_str!("spell_chunk.lua"),
+            &format!("@{file}"),
+            &json!(source),
+        ).unwrap();
+        assert!(constants.as_u64().unwrap() < 262143, "{file}: {constants}");
+    }
     g.exec("local p=CompendiumSpells.shipped assert(p.schema==1 and p.build and p.counts.total>0)");
     g.fixture("compendium/spell_catalog");
     g.fixture("compendium/spell_mine");

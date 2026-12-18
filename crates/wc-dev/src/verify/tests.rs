@@ -148,7 +148,13 @@ fn addon_runtime_inputs() {
     for input in ["tools/compendium.py", "tools/data/eglink_pack.py"] {
         assert_eq!(
             affected_cargo_suites(&set(input)),
-            [REPOSITORY, WORKSPACE, TESTS]
+            [REPOSITORY, WORKSPACE]
+        );
+    }
+    for input in suites::shipped_tools() {
+        assert_eq!(
+            affected_cargo_suites(&set(input)),
+            [REPOSITORY, WORKSPACE, TESTS, AGENT]
         );
     }
     for input in ["src/items.rs", "src/items/gamedata.rs"] {

@@ -2223,7 +2223,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/requirements.txt
 - tools/shot.ps1
 
-## Source (1077)
+## Source (1078)
 
 - Cargo.lock
 - Cargo.toml
@@ -2793,6 +2793,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/tests/checklist/compendium/row_input.lua
 - crates/wowsim-core/tests/checklist/compendium/spell_casters.lua
 - crates/wowsim-core/tests/checklist/compendium/spell_catalog.lua
+- crates/wowsim-core/tests/checklist/compendium/spell_chunk.lua
 - crates/wowsim-core/tests/checklist/compendium/spell_data.lua
 - crates/wowsim-core/tests/checklist/compendium/spell_filters.lua
 - crates/wowsim-core/tests/checklist/compendium/spell_mine.lua

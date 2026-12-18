@@ -13,6 +13,7 @@ e.vendor[600]="i8,1,0,,////,,item:8#2,2:4:23+?:5:0,1\t1\t1"
 e.trainer[600]="19,0,40,1,////,1:7:5,A%2BB%2C%202,0,1,1\t1\t1"
 local v,t=C.Vendor(600).rows[1],C.Trainer(600).rows[1]
 assert(v.item==8 and v.key=="item:8#2" and v.startsQuest)
+assert(v.bartered[2][4]==23 and v.bartered["?"][5]==0 and t.bartered[1][7]==5)
 assert(t.spell==19 and t.skill==40 and t.rank==1 and t.step and not t.profession and t.abilities[1]=="A+B, 2")
 local key="npc:600|quest"
 e.loot[key]="6,1,0,5\t700,3,3;701,1,0,1\t1\t1\t1413"

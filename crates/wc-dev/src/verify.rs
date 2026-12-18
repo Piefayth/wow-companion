@@ -259,9 +259,7 @@ fn cargo_suite_digest(name: &str) -> Option<[u8; 32]> {
         }
     }
     if name == TESTS {
-        files.extend(source::files("tools", "py").ok()?);
-        files.push("packaging/shipped.ps1".into());
-        files.push("tools/requirements.txt".into());
+        files.extend(suites::shipped_tools().map(PathBuf::from));
     }
     if matches!(name, NAV | NAVIGATION) {
         // Both targets execute the navigation fixtures against the working addon.

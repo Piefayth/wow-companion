@@ -38,6 +38,18 @@ pub const WORKBENCH: &str =
     release_test!("wowsim-core", "--bin wowsim -- tests::client::workbench::");
 pub const AGENT: &str = release_test!("wowsim-core", "--test agent");
 
+pub fn shipped_tools() -> impl Iterator<Item = &'static str> {
+    include_str!("../../../packaging/shipped.ps1")
+        .split_once("$Tools = @(")
+        .expect("missing tools list")
+        .1
+        .split_once(')')
+        .expect("unterminated tools list")
+        .0
+        .split(',')
+        .map(|item| item.trim().strip_prefix('"').and_then(|s| s.strip_suffix('"')).expect("expected a tool path"))
+}
+
 pub fn by_area(areas: &Set) -> Vec<&'static str> {
     let mut cargo = Vec::new();
     cargo.extend([WORKSPACE, TESTS, SHIPPING, CLI, REPOSITORY]);
@@ -114,12 +126,14 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     }) {
         cargo.push(WORKSPACE);
     }
-    if any(|p| {
-        p.starts_with("crates/wc-dev/")
-            || p.starts_with("crates/settings/")
-            || matches!(p, "packaging/shipped.ps1" | "tools/requirements.txt")
-            || (p.starts_with("tools/") && p.ends_with(".py"))
-    }) {
+    let shipped_tool = shipped_tools().any(|path| changed.contains(path));
+    if shipped_tool
+        || any(|p| {
+            p.starts_with("crates/wc-dev/")
+                || p.starts_with("crates/settings/")
+                || p == "packaging/shipped.ps1"
+        })
+    {
         cargo.push(TESTS);
     }
     if any(|p| {
@@ -205,7 +219,7 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
         }) {
             cargo.push(CLIENT);
         }
-        if any(|p| {
+        if shipped_tool || any(|p| {
             p.starts_with("agent/")
                 || matches!(
                     p,
@@ -213,7 +227,6 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
                         | "src/commands.rs"
                         | "crates/settings/src/lib.rs"
                         | "tools/panel_contract.txt"
-                        | "tools/preview.py"
                         | "docs/proposals/agent-panel.md"
                         | "docs/ui-style.md"
                         | "tools/luagame_ui.lua"
@@ -243,16 +256,10 @@ pub fn affected_cargo_suites(changed: &Set) -> Vec<&'static str> {
     cargo
 }
 
-pub fn prebuilt() -> [(&'static str, String); 3] {
-    [
-        (
-            "WC_WOWSIM_EXE",
-            "crates/wowsim-core/target/release/wowsim.exe".into(),
-        ),
-        (crate::clock::VAR, crate::clock::relative()),
-        ("WOW_COMPANION_EXE", "target/debug/wow-companion.exe".into()),
-    ]
-}
+pub const PREBUILT: [(&str, &str); 2] = [
+    ("WC_WOWSIM_EXE", "crates/wowsim-core/target/release/wowsim.exe"),
+    ("WOW_COMPANION_EXE", "target/debug/wow-companion.exe"),
+];
 
 pub const SHARED_BASE: &str = "probe-windows-findings";
 

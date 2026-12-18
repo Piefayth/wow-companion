@@ -176,10 +176,9 @@ fn parses_imports_and_relative_from_imports() {
 fn shipped_imports_and_requirements() -> Result<()> {
     use std::fs;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let manifest = fs::read_to_string(root.join("packaging/shipped.ps1"))?;
-    let shipped: Set = regex::Regex::new(r#""tools/([\w/]+)\.py""#)?
-        .captures_iter(&manifest)
-        .map(|m| m[1].to_owned())
+    let shipped: Set = crate::suites::shipped_tools()
+        .filter_map(|file| file.strip_prefix("tools/")?.strip_suffix(".py"))
+        .map(str::to_owned)
         .collect();
     assert!(!shipped.is_empty());
     // Explicit classification keeps this check independent of the installed interpreter.

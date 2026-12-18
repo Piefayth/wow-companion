@@ -138,6 +138,14 @@ fn game_data_checkout() -> Result<()> {
         checkout_of(&wt).unwrap().canonicalize()?,
         main.canonicalize()?
     );
+    let cwd = std::env::current_dir()?;
+    let inside = Path::new("addon").join("x.lua");
+    assert_eq!(relative(&cwd.join(&inside))?, inside);
+    #[cfg(windows)]
+    {
+        let other = if cwd.starts_with(r"Q:\") { r"R:\player" } else { r"Q:\player" };
+        assert_eq!(relative(Path::new(other))?, Path::new(other));
+    }
     fs::write(wt.join(".git"), "damaged")?;
     assert!(checkout_of(&wt).is_none());
     Ok(())
