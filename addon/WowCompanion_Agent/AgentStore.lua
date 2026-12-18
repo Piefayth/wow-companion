@@ -61,15 +61,6 @@ function S.UnreadSet()
 	return S.Table("unread")
 end
 
-function S.ContextSet()
-	return S.Table("contextSize")
-end
-
-function S.Compacting(slot)
-	local c = S.ContextSet()[slot or ""]
-	return c and c.compacting or false
-end
-
 function S.EngineLabel(slot)
 	local agent = WC.Conversations.Agent(slot)
 	return agent and (agent.label or agent.cli) or "Claude"
