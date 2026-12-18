@@ -1592,7 +1592,9 @@ mod tests {
         assert!(compact.steps.iter().all(|s| s.detail.is_none()));
         assert_eq!(compact.steps[0].duration_s, Some(40));
         assert_eq!(compact.steps[10].kind, "parked");
-        assert_eq!(compact.steps[10].duration_s, Some(0));
+        assert_eq!(compact.steps[10].duration_s, Some(5000));
+        assert_eq!(compact.steps.last().unwrap().kind, "merged");
+        assert_eq!(compact.steps.last().unwrap().duration_s, Some(0));
 
         // Detailed mode (/api/card/<id>): includes failure/summary details.
         let c = cycles_from_feed(&feed, true);
@@ -1697,10 +1699,7 @@ fn clip_detail(s: &str, max: usize) -> String {
 }
 
 fn is_point_step(step: &str) -> bool {
-    matches!(
-        step,
-        "ready" | "merged" | "blocked" | "parked" | "requeued" | "merge_retry"
-    )
+    step == "merged"
 }
 
 /// Derive a card's cycle counts, phase trail, and structured `steps` directly from structured

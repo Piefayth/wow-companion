@@ -23,7 +23,7 @@ const AREAS: &[(&str, &str, &str)] = &[
         compendium_row_input compendium_spells compendium_trail compendium_wave3 creature_map
         data_coverage drop_geography eglink_gaps eglink_pack harvest harvest_archive harvest_mode loot lootdata map_look
         map_overlays npc_identity pack_publish places_fusion places_pack
-        presence_batch profession_spells record_off sim_places spells_pack terrain_publish",
+        presence_batch record_off sim_places spells_pack terrain_publish",
         "agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown",
     ),
     (
@@ -78,7 +78,6 @@ pub const COMPANION_BINARY: &[&str] = &[
     "test_presence_batch.py",
     "test_harvest.py",
     "test_map_overlays.py",
-    "test_profession_spells.py",
     "test_offline_ui.py",
     "test_ui_design.py",
     "test_window_standalone.py",

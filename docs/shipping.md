@@ -2250,7 +2250,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (312)
+## Source (313)
 
 - Cargo.lock
 - Cargo.toml
@@ -2516,6 +2516,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/items/dbd.rs
 - src/items/gamedata.rs
 - src/items/probe.rs
+- src/items/profession_spells.rs
 - src/items/spells.rs
 - src/jobs.rs
 - src/ledger.rs
