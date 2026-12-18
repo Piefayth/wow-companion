@@ -8,6 +8,8 @@ mod casc;
 mod dbd;
 mod gamedata;
 mod probe;
+#[cfg(test)]
+mod profession_spells;
 mod spells;
 
 use std::{
