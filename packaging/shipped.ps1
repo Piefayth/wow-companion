@@ -27,27 +27,15 @@ $Docs = @(
 # packages the setup window installs for them (tools/requirements.txt); the art
 # makers, the tests, the replays and evals, and the trials are the developers'
 $Tools = @(
-    "tools/agent_usage.py",
-    "tools/audit.py",
-    "tools/chatshot.py",
-    "tools/combatlog.py",
-    "tools/compendium.py",
-    "tools/feedback.py",
     "tools/dev_load_refused.txt",
     "tools/game.py",
     "tools/guard.py",
-    "tools/harvest.py",
-    "tools/harvest_upload.py",
     "tools/inputs.py",
     "tools/companion_boot.txt",
     "tools/luarules_control.lua",
-    "tools/perf.py",
     "tools/preview.py",
-    "tools/recipes.py",
     "tools/requirements.txt",
-    "tools/saves.py",
-    "tools/shot.ps1",
-    "tools/taint_audit.py"
+    "tools/shot.ps1"
 )
 
 # package.ps1 stages the bootstrapped wc-dev.exe alongside the application.

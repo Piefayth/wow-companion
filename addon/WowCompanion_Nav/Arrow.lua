@@ -1290,7 +1290,7 @@ local function missing(g,way,x,y,c,why,frame)
 	e.last,e.endX,e.endY=frame,x,y
 	g.blank=g.blank+1
 end
--- A plan's trace as words (WC.Perf.TraceText("plan", n); tools/perf.py plans): the aim and its outcome, the wait by
+-- A plan's trace as words (WC.Perf.TraceText("plan", n); wow-companion perf plans): the aim and its outcome, the wait by
 -- phase, the slices the plan got, then each plan begun: its request, its stages and reads, its walks
 WC.Perf.Describe("plan", function(t)
 	local out = {}

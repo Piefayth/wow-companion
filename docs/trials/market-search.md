@@ -49,7 +49,7 @@ submissions get `busy`. The measurement covers these commodity searches only.
 
 Both values must be true. The agent callback cannot attest to readiness
 because the queue excludes agent code. If the baseline never clears, stop.
-For an audit, run `python -I tools/guard.py tools/taint_audit.py` now.
+For an audit, run `wow-companion taint-audit` now.
 
 ## Measure one known commodity first
 

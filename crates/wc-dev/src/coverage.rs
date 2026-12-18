@@ -28,14 +28,14 @@ use std::{
 pub enum Action {
     /// Record both reports and refresh the derived impact coverage cache.
     Run {
-        /// Concurrent workers (WC_TEST_WORKERS, default 3).
+        /// Concurrent workers (WC_TEST_WORKERS, else auto-sized by WoW state).
         #[arg(long)]
         jobs: Option<NonZeroUsize>,
         tests: Vec<String>,
     },
     /// Record missing or stale per-suite coverage into target/wc-dev for `wc-dev impact`.
     Record {
-        /// Concurrent workers (WC_TEST_WORKERS, default 3).
+        /// Concurrent workers (WC_TEST_WORKERS, else auto-sized by WoW state).
         #[arg(long)]
         jobs: Option<NonZeroUsize>,
         /// Re-record even when the cached entry is already fresh.
@@ -50,10 +50,10 @@ pub enum Action {
 fn worker_count(jobs: Option<NonZeroUsize>) -> Result<usize> {
     Ok(match jobs {
         Some(n) => n.get(),
-        None => env::var("WC_TEST_WORKERS")
-            .unwrap_or_else(|_| "3".into())
-            .parse::<NonZeroUsize>()?
-            .get(),
+        None => match env::var("WC_TEST_WORKERS") {
+            Ok(v) => v.parse::<NonZeroUsize>()?.get(),
+            Err(_) => crate::queue::budget().test_workers,
+        },
     })
 }
 
@@ -76,13 +76,7 @@ fn is_lua_suite(id: &str, tools: &python::Tools, lua_mods: &graph::Set) -> bool 
     id == "load_all.py" || !graph::closure(&tools.graph, id.trim_end_matches(".py")).is_disjoint(lua_mods)
 }
 
-fn is_available(id: &str, player: &Path) -> bool {
-    !suites::PRIVATE
-        .iter()
-        .any(|&(test, file)| id == test && !player.join("WowCompanion_Preferences").join(file).is_file())
-}
-
-fn select_tests(requested: Vec<String>, player: &Path, tools: &python::Tools, include_all_suites: bool) -> Result<Vec<String>> {
+fn select_tests(requested: Vec<String>, tools: &python::Tools, include_all_suites: bool) -> Result<Vec<String>> {
     let mut files = suites::discover(Path::new("."))?;
     if !include_all_suites {
         files.push("load_all.py".into());
@@ -101,9 +95,7 @@ fn select_tests(requested: Vec<String>, player: &Path, tools: &python::Tools, in
         return Ok(selected);
     }
     let lua_mods = lua_set(tools);
-    files.retain(|id| {
-        is_available(id, player) && (include_all_suites || is_lua_suite(id, tools, &lua_mods))
-    });
+    files.retain(|id| include_all_suites || is_lua_suite(id, tools, &lua_mods));
     Ok(files)
 }
 
@@ -856,7 +848,7 @@ pub fn execute(action: Action) -> Result<bool> {
     let player = player_addons()?;
     let tools = python::scan()?;
     let shared = SharedInputs::compute(&tools)?;
-    let tests = select_tests(requested, &player, &tools, record_only)?;
+    let tests = select_tests(requested, &tools, record_only)?;
     let repo_root = fs::canonicalize(".")?;
 
     let mut work: Vec<(String, bool, BTreeMap<String, store::Digest>)> = Vec::new();

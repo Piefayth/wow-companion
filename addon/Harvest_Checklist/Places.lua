@@ -1785,7 +1785,7 @@ end
 -- unknown ground aimed at.
 -- The square aimed at changes only on evidence (the player: the needle must not flicker): current (the
 -- key aimed at) stays while it is still a candidate unless the warmest's share is surely greater, its
--- Wilson lower bound (95%, as tools/harvest.py's) above current's upper bound; equals never swap.
+-- Wilson lower bound (95%, as wow-companion harvest's) above current's upper bound; equals never swap.
 --   -> ways { [k] = { w = 0..1 (the way's warmest not gone to, over the warmest of all ways; 0 when
 --      none is warm), unknown = true (only unknown ground that way), notched = true (a square gone to
 --      that way as warm as any not) } | nil (no ground of s that way) }, best { k (its "i j"), x, y, w,

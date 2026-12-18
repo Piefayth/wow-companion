@@ -158,7 +158,7 @@ fn generated(addon: &str) -> &'static [&'static str] {
         LINK => &["Signals", "Stream", BUILD_FILE],
         crate::inbox::MAILBOX => &["Mail.lua"],
         "WowCompanion_Market" => &[crate::auctions::SALES],
-        // pictures an agent cropped for the chat, written by tools/chatshot.py
+        // pictures an agent cropped for the chat, written by wow-companion chatshot
         crate::context::AGENT => &["Shots"],
         _ => &[],
     }
@@ -592,22 +592,6 @@ mod tests {
                 }
             }
         }
-        // tools the companion binary itself runs via tool("<name>.py", ...)
-        for rel in files(&root.join("src")) {
-            if !rel.ends_with(".rs") {
-                continue;
-            }
-            let text = fs::read_to_string(root.join("src").join(&rel)).unwrap();
-            for (at, _) in text.match_indices("tool(\"") {
-                let rest = &text[at + 6..];
-                if let Some(end) = rest.find(".py\"") {
-                    let name = &rest[..end];
-                    if name.chars().all(word) && is_tool(name) && !wanted.iter().any(|seen| seen == name) {
-                        wanted.push(name.to_string());
-                    }
-                }
-            }
-        }
         let check = std::process::Command::new("python")
             .current_dir(root).args(["-I", "tools/guard.py", "packaging/check_tools.py"])
             .args(shipped.iter().filter(|path| path.ends_with(".py")))
@@ -616,23 +600,4 @@ mod tests {
         let missing: Vec<&String> = wanted.iter().filter(|name| !shipped.contains(&format!("tools/{name}.py"))).collect();
         assert!(missing.is_empty(), "the agents or companion run these tools, which do not ship: {missing:?}");
     }
-
-    /// Every file under `dir`, relative to it, sorted.
-    fn files(dir: &Path) -> Vec<String> {
-        let mut found = Vec::new();
-        let mut walk = vec![dir.to_path_buf()];
-        while let Some(at) = walk.pop() {
-            for entry in fs::read_dir(&at).into_iter().flatten().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    walk.push(path);
-                } else {
-                    found.push(path.strip_prefix(dir).unwrap().to_string_lossy().into_owned());
-                }
-            }
-        }
-        found.sort();
-        found
-    }
-
 }

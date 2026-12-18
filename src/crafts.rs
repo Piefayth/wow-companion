@@ -66,7 +66,7 @@ pub(crate) const COLUMNS: &[&str] = &[
     "inputs",
 ];
 
-fn skill_name(id: &str) -> Option<&'static str> {
+pub(crate) fn skill_name(id: &str) -> Option<&'static str> {
     SKILLS.iter().find(|&&(k, _)| k == id).map(|&(_, v)| v)
 }
 
@@ -124,7 +124,7 @@ fn py_sig3(x: f64) -> f64 {
     py_fmt_g_prec(x, 3).parse::<f64>().unwrap_or(x)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct Craft {
     pub(crate) spell: String,
     pub(crate) name: String,
@@ -159,6 +159,81 @@ fn get_col<'a>(row: &'a [String], idx: Option<usize>) -> &'a str {
     idx.and_then(|i| row.get(i)).map(String::as_str).unwrap_or("")
 }
 
+pub(crate) struct Cooldowns {
+    categories: HashMap<String, String>,
+    spells: HashMap<String, (i64, Option<String>)>,
+}
+
+impl Cooldowns {
+    pub(crate) fn get(&self, spell: &str) -> Option<&(i64, Option<String>)> {
+        self.spells.get(spell)
+    }
+
+    fn category(&self, id: Option<&str>) -> String {
+        let id = id.unwrap_or("unknown");
+        self.categories.get(id).cloned().unwrap_or_else(|| format!("category {id}"))
+    }
+}
+
+pub(crate) fn cooldowns(build: &str) -> io::Result<Cooldowns> {
+    cooldowns_from(|name| read_db2_table(name, build))
+}
+
+fn cooldowns_from(table: impl Fn(&str) -> io::Result<(Vec<String>, Vec<Vec<String>>)>) -> io::Result<Cooldowns> {
+    // SpellCategory
+    let (sc_h, sc_rows) = table("SpellCategory")?;
+    let mut spell_cats: HashMap<String, String> = HashMap::new();
+    if !sc_rows.is_empty() {
+        let sc_id = col_index(&sc_h, "ID")?;
+        let sc_name = col_index(&sc_h, "Name_lang")?;
+        for r in &sc_rows {
+            spell_cats
+                .entry(get_col(r, Some(sc_id)).to_owned())
+                .or_insert_with(|| get_col(r, Some(sc_name)).to_owned());
+        }
+    }
+    let mut cooldowns = Cooldowns { categories: spell_cats, spells: HashMap::new() };
+
+    // SpellCategories + SpellCooldowns
+    let (sg_h, sg_rows) = table("SpellCategories")?;
+    let mut cat_of: HashMap<String, String> = HashMap::new();
+    if !sg_rows.is_empty() {
+        let sg_spell = col_index(&sg_h, "SpellID")?;
+        let sg_cat = col_index(&sg_h, "Category")?;
+        let sg_diff = col_index(&sg_h, "DifficultyID")?;
+        for r in &sg_rows {
+            if get_col(r, Some(sg_diff)) == "0" {
+                cat_of.insert(get_col(r, Some(sg_spell)).to_owned(), get_col(r, Some(sg_cat)).to_owned());
+            }
+        }
+    }
+
+    let (cd_h, cd_rows) = table("SpellCooldowns")?;
+    if !cd_rows.is_empty() {
+        let cd_spell = col_index(&cd_h, "SpellID")?;
+        let cd_diff = col_index(&cd_h, "DifficultyID")?;
+        let cd_own = col_index(&cd_h, "RecoveryTime")?;
+        let cd_shared = col_index(&cd_h, "CategoryRecoveryTime")?;
+        for r in &cd_rows {
+            if get_col(r, Some(cd_diff)) != "0" {
+                continue;
+            }
+            let own = get_col(r, Some(cd_own)).parse::<i64>().unwrap_or(0);
+            let shared = get_col(r, Some(cd_shared)).parse::<i64>().unwrap_or(0);
+            let spell = get_col(r, Some(cd_spell));
+            if shared > own {
+                let cname = cooldowns.category(cat_of.get(spell).map(String::as_str));
+                cooldowns.spells.insert(spell.to_owned(), (shared, Some(cname)));
+            } else if own != 0 {
+                cooldowns.spells.insert(spell.to_owned(), (own, None));
+            }
+        }
+    }
+
+    Ok(cooldowns)
+}
+
+/// Profession recipes in client order, followed by item-use crafts.
 pub(crate) fn load_crafts(census: &Census) -> io::Result<Vec<Craft>> {
     crafts_from(census, |name| read_db2_table(name, &census.source.client))
 }
@@ -209,61 +284,7 @@ fn crafts_from(census: &Census, table: impl Fn(&str) -> io::Result<(Vec<String>,
         }
     }
 
-    // SpellCategory
-    let (sc_h, sc_rows) = table("SpellCategory")?;
-    let mut spell_cats: HashMap<String, String> = HashMap::new();
-    if !sc_rows.is_empty() {
-        let sc_id = col_index(&sc_h, "ID")?;
-        let sc_name = col_index(&sc_h, "Name_lang")?;
-        for r in &sc_rows {
-            spell_cats
-                .entry(get_col(r, Some(sc_id)).to_owned())
-                .or_insert_with(|| get_col(r, Some(sc_name)).to_owned());
-        }
-    }
-    let lookup_cat = |cat: Option<&str>| -> String {
-        match cat {
-            Some(c) => spell_cats.get(c).cloned().unwrap_or_else(|| format!("category {c}")),
-            None => "category None".to_owned(),
-        }
-    };
-
-    // SpellCategories + SpellCooldowns
-    let (sg_h, sg_rows) = table("SpellCategories")?;
-    let mut cat_of: HashMap<String, String> = HashMap::new();
-    if !sg_rows.is_empty() {
-        let sg_spell = col_index(&sg_h, "SpellID")?;
-        let sg_cat = col_index(&sg_h, "Category")?;
-        let sg_diff = col_index(&sg_h, "DifficultyID")?;
-        for r in &sg_rows {
-            if get_col(r, Some(sg_diff)) == "0" {
-                cat_of.insert(get_col(r, Some(sg_spell)).to_owned(), get_col(r, Some(sg_cat)).to_owned());
-            }
-        }
-    }
-
-    let (cd_h, cd_rows) = table("SpellCooldowns")?;
-    let mut cds: HashMap<String, (i64, Option<String>)> = HashMap::new();
-    if !cd_rows.is_empty() {
-        let cd_spell = col_index(&cd_h, "SpellID")?;
-        let cd_diff = col_index(&cd_h, "DifficultyID")?;
-        let cd_own = col_index(&cd_h, "RecoveryTime")?;
-        let cd_shared = col_index(&cd_h, "CategoryRecoveryTime")?;
-        for r in &cd_rows {
-            if get_col(r, Some(cd_diff)) != "0" {
-                continue;
-            }
-            let own = get_col(r, Some(cd_own)).parse::<i64>().unwrap_or(0);
-            let shared = get_col(r, Some(cd_shared)).parse::<i64>().unwrap_or(0);
-            let spell = get_col(r, Some(cd_spell));
-            if shared > own {
-                let cname = lookup_cat(cat_of.get(spell).map(String::as_str));
-                cds.insert(spell.to_owned(), (shared, Some(cname)));
-            } else if own != 0 {
-                cds.insert(spell.to_owned(), (own, None));
-            }
-        }
-    }
+    let cooldowns = cooldowns_from(&table)?;
 
     // Item effects (`taught` and `used`)
     let mut taught: HashMap<String, Vec<String>> = HashMap::new();
@@ -296,7 +317,7 @@ fn crafts_from(census: &Census, table: impl Fn(&str) -> io::Result<(Vec<String>,
                       acquire: Option<String>,
                       item: Option<String>|
      -> Craft {
-        let (cd, shared) = cds.get(spell).cloned().unwrap_or((0, None));
+        let (cd, shared) = cooldowns.get(spell).cloned().unwrap_or((0, None));
         let name = spell
             .parse::<u32>()
             .ok()
@@ -379,7 +400,7 @@ fn crafts_from(census: &Census, table: impl Fn(&str) -> io::Result<(Vec<String>,
         if own.max(shared) > c.cooldown {
             c.cooldown = own.max(shared);
             c.shared = if shared > own {
-                Some(lookup_cat(e.get("SpellCategoryID").map(String::as_str)))
+                Some(cooldowns.category(e.get("SpellCategoryID").map(String::as_str)))
             } else {
                 None
             };
@@ -403,7 +424,7 @@ pub(crate) fn vendor_shops(lists: &HarvestLists) -> HashMap<String, Vec<VendorSh
     for (npc, rows) in &lists.vendors {
         for (&item, r) in rows {
             if r.stock == Some(-1)
-                && !r.has_items
+                && !r.requires_items()
                 && r.currencies.is_empty()
                 && let (Some(price), Some(stack)) = (r.price, r.stack)
                 && price > 0
@@ -1115,8 +1136,8 @@ mod tests {
                 "Spell,SkillLine,TrivialSkillLineRankLow,TrivialSkillLineRankHigh,AcquireMethod\n19047,165,225,235,0\n18560,197,270,300,0\n17187,171,275,290,0",
             ),
         ]);
-        let (_, mut census) = crate::items::test_synthetic_snapshot(15846, "Salt Shaker");
-        let census = std::sync::Arc::get_mut(&mut census).unwrap();
+        let mut census = crate::items::test_synthetic_census(15846, "Salt Shaker");
+        let census = &mut census;
         let template = census.rows[&15846].clone();
         for (id, name, skill, rank) in [
             (15846, "Salt Shaker", 165, 250),

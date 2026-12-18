@@ -526,8 +526,7 @@ enum GenerationState {
     /// decoded cleanly. Eligible for `.bin` persistence and shared `.py.json` publication.
     Complete,
     /// Inputs stable and every present source valid, but no active local Forever client install
-    /// (and no DBCache.bin) is present. Never published to shared caches; allowed as an ephemeral
-    /// private projection for in-process consumers.
+    /// (and no DBCache.bin) is present. Only available to in-process consumers.
     NoLocalClient,
     /// One or more consumed inputs changed while the generation was being decoded.
     InputsChanged,
@@ -1600,17 +1599,6 @@ fn py_snapshot_path_in(items_dir: &Path, build: &str, key: &CacheKey) -> io::Res
     Ok(items_dir.join(format!("{build}-{digest}.py.json")))
 }
 
-pub(crate) fn with_deadline<T>(deadline: std::time::Instant, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    gamedata::with_deadline(deadline, f)
-}
-
-pub(crate) fn gamedata_build_dir() -> io::Result<(String, PathBuf)> {
-    let build = gamedata::game_build()?;
-    gamedata::validate_build(&build)?;
-    let dir = gamedata::home_dir()?.join("gamedata").join(&build);
-    Ok((build, dir))
-}
-
 fn load_in(
     home: &Path,
     client_dir: Option<&Path>,
@@ -1689,28 +1677,6 @@ pub(crate) fn resolve_ids(text: &str) -> io::Result<Vec<u32>> {
     Ok(census.resolve(text))
 }
 
-/// Handle to a Python snapshot JSON file. Shared validated snapshots stay on disk at their
-/// content-addressed path; ephemeral unvalidated snapshots (for degraded in-process child runs)
-/// are private temp files removed when dropped and never published to the shared cache.
-pub(crate) struct SnapshotFile {
-    path: PathBuf,
-    ephemeral: bool,
-}
-
-impl SnapshotFile {
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for SnapshotFile {
-    fn drop(&mut self) {
-        if self.ephemeral {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-}
-
 fn serialize_snapshot_json(census: &Census) -> io::Result<Vec<u8>> {
     #[cfg(test)]
     census.serializations.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1761,158 +1727,21 @@ fn serialize_snapshot_json(census: &Census) -> io::Result<Vec<u8>> {
     serde_json::to_vec(&payload).map_err(io::Error::other)
 }
 
-fn ensure_snapshot_for_census(
-    census: &Census,
-    items_dir: &Path,
-    allow_ephemeral_without_client: bool,
-) -> io::Result<SnapshotFile> {
-    if census.tables.is_some() {
-        let path = py_snapshot_path_in(items_dir, &census.source.client, &census.key)?;
-        gamedata::produce_file(&path, || serialize_snapshot_json(census))?;
-        Ok(SnapshotFile {
-            path,
-            ephemeral: false,
-        })
-    } else {
-        if !allow_ephemeral_without_client {
-            return Err(io::Error::other(
-                "refusing to publish unvalidated item snapshot (no active Forever install)",
-            ));
-        }
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        fs::create_dir_all(items_dir)?;
-        let path = items_dir.join(format!(
-            ".ephemeral-{}-{}.py.json",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let bytes = serialize_snapshot_json(census)?;
-        settings::replace_file(&path, &bytes)?;
-        Ok(SnapshotFile {
-            path,
-            ephemeral: true,
-        })
+fn ensure_snapshot_for_census(census: &Census, items_dir: &Path) -> io::Result<PathBuf> {
+    if census.tables.is_none() {
+        return Err(io::Error::other("refusing to publish unvalidated item snapshot (no active Forever install)"));
     }
+    let path = py_snapshot_path_in(items_dir, &census.source.client, &census.key)?;
+    gamedata::produce_file(&path, || serialize_snapshot_json(census))?;
+    Ok(path)
 }
 
-/// Immutable content-addressed JSON projection for Python tools (`WC_ITEMS_SNAPSHOT`), keyed on
-/// the validated `CacheKey` digest. Refuses to publish any generation rejected by the binary cache,
-/// and serializes concurrent producers via `produce_file` locking.
-pub(crate) fn ensure_snapshot() -> io::Result<PathBuf> {
-    let census = load()?;
-    let items_dir = gamedata::home_dir()?.join("items");
-    let snap = ensure_snapshot_for_census(&census, &items_dir, false)?;
-    Ok(snap.path.clone())
-}
-
-/// Load the census ONCE and produce a Python snapshot bound to that exact census: shared
-/// content-addressed cache when `Complete`, private RAII ephemeral file ONLY when the optional
-/// local client install is absent (`NoLocalClient`), and error on any corrupt or moving input.
-pub(crate) fn prepare_python_snapshot() -> io::Result<(SnapshotFile, Arc<Census>)> {
-    let census = load()?;
-    let items_dir = gamedata::home_dir()?.join("items");
-    let snap = ensure_snapshot_for_census(&census, &items_dir, true)?;
-    Ok((snap, census))
-}
-
-#[cfg(test)]
-pub(crate) fn test_synthetic_snapshot(id: u32, name: &str) -> (SnapshotFile, Arc<Census>) {
-    let key = CacheKey {
-        schema: SCHEMA,
-        build: "1.2.3.456".into(),
-        cache: file_stamp_meta(None),
-        probes: Vec::new(),
-        dbd_item_sparse: file_stamp_meta(None),
-        dbd_item: file_stamp_meta(None),
-        build_info: file_stamp_meta(None),
-        casc_config: file_stamp_meta(None),
-        casc_indices: Vec::new(),
-        casc_ranges: Vec::new(),
-        sparse_csv: file_stamp_meta(None),
-        item_csv: file_stamp_meta(None),
-        effect_csv: file_stamp_meta(None),
-        x_effect_csv: file_stamp_meta(None),
-        spell_name_csv: file_stamp_meta(None),
-    };
-    let item = Item {
-        id,
-        state: "live".into(),
-        name: Some(name.into()),
-        quality: Some(1),
-        level: Some(1),
-        required_level: Some(0),
-        inventory: Some(0),
-        sell: Some(0),
-        buy: Some(0),
-        stack: Some(1),
-        bonding: Some(0),
-        skill: Some(0),
-        skill_rank: Some(0),
-        cls: Some(7),
-        sub: Some(0),
-        icon: Some(0),
-        why: "synthetic".into(),
-        name_from: Some("client".into()),
-        delay: None,
-        dmg_variance: None,
-        dmg_type: None,
-        item_set: None,
-        container_slots: None,
-        allowable_class: None,
-        min_faction: None,
-        min_reputation: None,
-        start_quest: None,
-        lock_id: None,
-        max_count: None,
-        limit_category: None,
-        description: None,
-        stat_allocs: None,
-        sockets: None,
-        flags: None,
-    };
-    let census = Arc::new(Census::from_persisted(PersistedCensus {
-        key,
-        rows: BTreeMap::from([(id, item)]),
-        tables: None,
-        source: SourceInfo {
-            client: "1.2.3.456".into(),
-            cache_build: None,
-            cache_time: None,
-            cache_unread: None,
-            probe_done: None,
-            casc_version: None,
-            casc_unread: None,
-            casc_tables: 0,
-            item_set_hotfixes: 0,
-            item_set_spell_hotfixes: 0,
-        },
-        raw_effects: Vec::new(),
-        spell_names: HashMap::new(),
-    }));
-    let dir = std::env::temp_dir().join(format!("wc-synth-snap-{}", std::process::id()));
-    let snap = ensure_snapshot_for_census(&census, &dir, true).unwrap();
-    (snap, census)
-}
-
-/// Ensure non-item DB2 CSV tables exist for the active build, propagating any fetch failure,
-/// and return `(build, gamedata/<build>)`.
-pub(crate) fn ensure_gamedata_tables(tables: &[(&str, Option<&str>)]) -> io::Result<(String, PathBuf)> {
-    let build = gamedata::game_build()?;
-    gamedata::validate_build(&build)?;
-    let dir = gamedata::home_dir()?.join("gamedata").join(&build);
-    for &(t, locale) in tables {
-        let canonical = canonical_non_item_table(t)?;
-        let locale = gamedata::validate_locale(locale)?;
-        let filename = match locale {
-            Some(loc) => format!("{canonical}.{loc}.csv"),
-            None => format!("{canonical}.csv"),
-        };
-        if !dir.join(filename).is_file() {
-            gamedata::table_path(canonical, locale, &build)?;
-        }
-    }
-    Ok((build, dir))
+/// Content-addressed projection for standalone pack builders.
+fn ensure_snapshot() -> io::Result<PathBuf> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    gamedata::with_deadline(deadline, || {
+        ensure_snapshot_for_census(load()?.as_ref(), &gamedata::home_dir()?.join("items"))
+    })
 }
 
 // --- Compare & formatting --------------------------------------------------------------------
@@ -2761,6 +2590,82 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
 }
 
 #[cfg(test)]
+pub(crate) fn test_synthetic_census(id: u32, name: &str) -> Census {
+    let key = CacheKey {
+        schema: SCHEMA,
+        build: "1.2.3.456".into(),
+        cache: file_stamp_meta(None),
+        probes: Vec::new(),
+        dbd_item_sparse: file_stamp_meta(None),
+        dbd_item: file_stamp_meta(None),
+        build_info: file_stamp_meta(None),
+        casc_config: file_stamp_meta(None),
+        casc_indices: Vec::new(),
+        casc_ranges: Vec::new(),
+        sparse_csv: file_stamp_meta(None),
+        item_csv: file_stamp_meta(None),
+        effect_csv: file_stamp_meta(None),
+        x_effect_csv: file_stamp_meta(None),
+        spell_name_csv: file_stamp_meta(None),
+    };
+    let item = Item {
+        id,
+        state: "live".into(),
+        name: Some(name.into()),
+        quality: Some(1),
+        level: Some(1),
+        required_level: Some(0),
+        inventory: Some(0),
+        sell: Some(0),
+        buy: Some(0),
+        stack: Some(1),
+        bonding: Some(0),
+        skill: Some(0),
+        skill_rank: Some(0),
+        cls: Some(7),
+        sub: Some(0),
+        icon: Some(0),
+        why: "synthetic".into(),
+        name_from: Some("client".into()),
+        delay: None,
+        dmg_variance: None,
+        dmg_type: None,
+        item_set: None,
+        container_slots: None,
+        allowable_class: None,
+        min_faction: None,
+        min_reputation: None,
+        start_quest: None,
+        lock_id: None,
+        max_count: None,
+        limit_category: None,
+        description: None,
+        stat_allocs: None,
+        sockets: None,
+        flags: None,
+    };
+    Census::from_persisted(PersistedCensus {
+        key,
+        rows: BTreeMap::from([(id, item)]),
+        tables: None,
+        source: SourceInfo {
+            client: "1.2.3.456".into(),
+            cache_build: None,
+            cache_time: None,
+            cache_unread: None,
+            probe_done: None,
+            casc_version: None,
+            casc_unread: None,
+            casc_tables: 0,
+            item_set_hotfixes: 0,
+            item_set_spell_hotfixes: 0,
+        },
+        raw_effects: Vec::new(),
+        spell_names: HashMap::new(),
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -3606,7 +3511,7 @@ Display_lang
         assert_ne!(d1, d2);
 
         let expired = std::time::Instant::now() - std::time::Duration::from_secs(1);
-        let err = with_deadline(expired, || gamedata::fetch_url("https://example.invalid/test")).unwrap_err();
+        let err = gamedata::with_deadline(expired, || gamedata::fetch_url("https://example.invalid/test")).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
 
         // Lock wait in produce_file MUST honor FETCH_DEADLINE rather than blocking indefinitely.
@@ -3618,7 +3523,7 @@ Display_lang
         let held = settings::lock_file(&lock_path).unwrap();
         let start = std::time::Instant::now();
         let dl = start + std::time::Duration::from_millis(80);
-        let lock_err = with_deadline(dl, || gamedata::produce_file(&target, || Ok(b"ID\n".to_vec()))).unwrap_err();
+        let lock_err = gamedata::with_deadline(dl, || gamedata::produce_file(&target, || Ok(b"ID\n".to_vec()))).unwrap_err();
         assert_eq!(lock_err.kind(), io::ErrorKind::TimedOut);
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
         drop(held);
@@ -3661,18 +3566,8 @@ Display_lang
         let mem_cache = Mutex::new(None);
         let no_client = load_in(&swap_home, None, &mem_cache, "1.2.3.456").unwrap();
         let shared_path = py_snapshot_path_in(&snap_dir, &no_client.source.client, &no_client.key).unwrap();
-        assert!(ensure_snapshot_for_census(&no_client, &snap_dir, false).is_err());
+        assert!(ensure_snapshot_for_census(&no_client, &snap_dir).is_err());
         assert!(!shared_path.exists(), "NoLocalClient generation must never be published to shared snapshot path");
-
-        // Ephemeral child snapshot is allowed ONLY for NoLocalClient and cleans up on Drop.
-        let eph_path = {
-            let eph = ensure_snapshot_for_census(&no_client, &snap_dir, true).unwrap();
-            assert_ne!(eph.path(), shared_path.as_path());
-            assert!(eph.path().is_file());
-            assert!(!shared_path.exists());
-            eph.path().to_path_buf()
-        };
-        assert!(!eph_path.exists(), "ephemeral snapshot must be deleted on Drop");
 
         // Synthetic install with all 14 tables, exercising the memory and disk caches.
         let mk_wdc5 = |thash: u32, rec_sz: u32, fsi: &[(u16, u16, u32, u32, u32, u32)], pallet: &[u8], rec: &[u8], str_tbl: &[u8], rel: &[u8]| -> Vec<u8> {
@@ -3917,13 +3812,13 @@ Display_lang
             for _ in 0..READERS {
                 scope.spawn(|| {
                     barrier.wait();
-                    let snapshot = ensure_snapshot_for_census(&c1, &snap_dir, false).unwrap();
-                    assert_eq!(snapshot.path(), shared_path);
+                    let snapshot = ensure_snapshot_for_census(&c1, &snap_dir).unwrap();
+                    assert_eq!(snapshot, shared_path);
                 });
             }
         });
         assert!(shared_path.is_file());
-        ensure_snapshot_for_census(&c1, &snap_dir, false).unwrap();
+        ensure_snapshot_for_census(&c1, &snap_dir).unwrap();
         assert_eq!(c1.serializations.load(std::sync::atomic::Ordering::Relaxed), 1);
 
         // Same inputs and ranges, but a schema-7 decoder could take the name from the ID list.

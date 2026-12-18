@@ -7,63 +7,46 @@ use anyhow::{Result, ensure};
 use std::path::Path;
 
 const AREAS: &[(&str, &str, &str)] = &[
+    ("common", "api_surface game_data guard inputs luagame requirements", ""),
     (
-        "common",
-        "agent_ergonomics api_surface game_data guard inputs luagame plants repository_paths requirements",
+        "compendium",
+        "drop_geography eglink_pack map_overlays pack_publish places_fusion places_pack spells_pack",
         "",
     ),
     (
-        "compendium",
-        "book chart checkpoint claim_zones combatlog compendium_chart_mouse compendium_find_input compendium_foundations
-        compendium_layout compendium_models compendium_mouse_commands compendium_mouse_map
-        compendium_pad_read compendium_pad_sections compendium_passive_facts compendium_precompute
-        compendium_priority_live compendium_providers compendium_quotes compendium_recent
-        compendium_row_input compendium_spells compendium_trail compendium_wave3 creature_map
-        drop_geography eglink_gaps eglink_pack loot lootdata map_look
-        map_overlays npc_identity pack_publish places_fusion places_pack
-        presence_batch record_off sim_places spells_pack terrain_publish",
-        "agent_panel combat_window startup_clock nav window_cross page_chrome npc_guides crown",
-    ),
-    (
         "agent",
-        "agent_panel agent_usage bar_step combat_window dynamic_tabs export
+        "agent_panel bar_step combat_window dynamic_tabs export
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
         stream_channel transcript_live triage wowsim_fidelity",
-        "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross
-        compendium_providers compendium_quotes",
+        "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross",
     ),
     (
         "nav",
-        "arrow_display arrow_incidents crown nav_corpse nav_stability npc_guides plan route thunder_bluff",
-        "nav terrain_publish creature_map compendium_precompute compendium_providers
-        agent_panel",
+        "npc_guides thunder_bluff",
+        "agent_panel",
     ),
     ("market", "", ""),
     (
         "motion",
         "background bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
-        mouse_buttons mouse_controls nav offline_ui page_chrome sc_collections simplecontroller tabs
+        mouse_buttons mouse_controls offline_ui page_chrome sc_collections simplecontroller tabs
         window_cross window_standalone",
-        "agent_panel combat_window transcript_live dynamic_tabs
-        arrow_display",
+        "agent_panel combat_window transcript_live dynamic_tabs",
     ),
     (
         "mcp",
         "",
-        "agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
-        compendium_precompute presence_batch combatlog",
+        "agent_panel link_receipts sandbox export jobs stream_channel",
     ),
 ];
-
-pub const PRIVATE: [(&str, &str); 1] = [("test_arrow_incidents.py", "ArrowIncidents.lua")];
 
 /// Every Python suite that drives `wow-companion.exe` (one owner for both `verify` preparation
 /// and `impact` static Rust-crate fallback).
 pub const COMPANION_BINARY: &[&str] = &[
     "test_guard.py",
     "test_fullstack_sim.py",
-    "test_presence_batch.py",
     "test_map_overlays.py",
+    "test_places_pack.py",
     "test_offline_ui.py",
     "test_ui_design.py",
     "test_window_standalone.py",
@@ -100,11 +83,6 @@ pub fn prebuilt() -> [(&'static str, String); 3] {
 }
 
 const SEEDS: &[(&str, &[&str])] = &[
-    (
-        "test_book.py test_chart.py test_nav.py",
-        &["300", "71346"],
-    ),
-    ("test_checkpoint.py", &["6", "71346"]),
     ("test_saveguard.py", &["71346"]),
 ];
 
@@ -161,11 +139,7 @@ pub fn registry(files: &[String]) -> Result<Graph> {
         &owned - &known,
         &known - &owned
     );
-    for id in SEEDS
-        .iter()
-        .flat_map(|(names, _)| names.split_whitespace())
-        .chain(PRIVATE.map(|(id, _)| id))
-    {
+    for id in SEEDS.iter().flat_map(|(names, _)| names.split_whitespace()) {
         ensure!(owned.contains(id), "unknown suite {id}");
     }
     for (name, group) in &areas {
