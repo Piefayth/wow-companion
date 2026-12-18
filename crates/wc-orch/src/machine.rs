@@ -22,13 +22,21 @@ pub enum JobKind {
     Merge,
 }
 
+/// An agent session: the worker whose CLI holds it, and its id there. Only that worker can
+/// resume it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    pub worker: String,
+    pub id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
     /// The worker ended its turn; everything it wrote is committed at `head`.
-    Worked { session: Option<String>, head: String },
+    Worked { session: Option<Session>, head: String },
     /// The agent exited badly or ran out of time.
-    AgentFailed { session: Option<String>, reason: String },
+    AgentFailed { session: Option<Session>, reason: String },
     Passed { base: String, head: String },
     /// A check failed, or the branch conflicts with base. `log` holds the full output.
     Failed { report: String, log: String },
@@ -114,8 +122,8 @@ pub struct TaskState {
     pub running: Option<Running>,
     /// The slot whose worktree the card is using while in Work, Check or Review.
     pub slot: Option<String>,
-    /// The worker's agent session and the slot it lives in, resumed by the next work job there.
-    pub session: Option<(String, String)>,
+    /// The worker's agent session and the slot it lives in (see `resumable`).
+    pub session: Option<(Session, String)>,
     /// What the next work job must tell the worker, oldest first.
     pub feedback: Vec<String>,
     /// Base and head of the last passing check.
@@ -322,10 +330,16 @@ impl TaskState {
         self.stage = Stage::Ready;
     }
 
-    fn remember_session(&mut self, session: &Option<String>) {
-        if let (Some(id), Some(slot)) = (session, &self.slot) {
-            self.session = Some((id.clone(), slot.clone()));
+    fn remember_session(&mut self, session: &Option<Session>) {
+        if let (Some(s), Some(slot)) = (session, &self.slot) {
+            self.session = Some((s.clone(), slot.clone()));
         }
+    }
+
+    /// The session `worker` can resume and the slot it lives in. A card handed to another
+    /// worker starts that worker fresh.
+    pub fn resumable(&self, worker: &str) -> Option<(&str, &str)> {
+        self.session.as_ref().filter(|(s, _)| s.worker == worker).map(|(s, slot)| (s.id.as_str(), slot.as_str()))
     }
 
     /// Move to `stage` at the cost of one try, or to `Decide` with `reason` when none is left.
@@ -361,7 +375,7 @@ mod tests {
     }
 
     fn outcomes(kind: JobKind) -> Vec<Outcome> {
-        let s = || Some("sess".to_string());
+        let s = || Some(Session { worker: "astra".into(), id: "sess".into() });
         match kind {
             JobKind::Work => vec![
                 Outcome::Worked { session: s(), head: "h1".into() },
@@ -517,14 +531,15 @@ mod tests {
         let r = Rules { tries: 1, max_batch: 4, review: true };
         let ev = [
             Event::Launched { job: "1".into(), kind: JobKind::Work, slot: "slot-2".into() },
-            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: Some("s".into()), head: "h".into() } },
+            Event::Finished { job: "1".into(), outcome: Outcome::Worked { session: Some(Session { worker: "agy".into(), id: "s".into() }), head: "h".into() } },
             Event::Launched { job: "2".into(), kind: JobKind::Check, slot: "slot-2".into() },
             Event::Finished { job: "2".into(), outcome: Outcome::Passed { base: "b".into(), head: "h".into() } },
         ];
         let mut s = TaskState::fold(r, &ev);
         assert_eq!(s.stage, Stage::Review, "a green card reaches review even on its last try");
         assert_eq!(s.remaining, 0);
-        assert_eq!(s.session, Some(("s".into(), "slot-2".into())));
+        assert_eq!(s.resumable("agy"), Some(("s", "slot-2")));
+        assert_eq!(s.resumable("astra"), None, "a session is its own worker's");
         for e in [
             Event::Launched { job: "3".into(), kind: JobKind::Review, slot: "slot-2".into() },
             Event::Finished { job: "3".into(), outcome: Outcome::Approved { backlog: vec!["later".into()] } },

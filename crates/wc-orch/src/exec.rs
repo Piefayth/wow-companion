@@ -3,7 +3,7 @@
 use crate::{
     agent::{self, Agents, Request, clip, first_line},
     git,
-    machine::{Event, JobKind, Outcome},
+    machine::{Event, JobKind, Outcome, Session},
     model::Policy,
     prompts,
     store::{SlotLive, Store, now},
@@ -125,9 +125,10 @@ fn work(store: &Store, job: &JobSpec, agents: &dyn Agents, live: &mut SlotLive) 
     let report = run_agent(store, job, agents, &dir, &card.prompt, card.resume.as_deref(), live)?;
     git::commit_all(&dir, &format!("WIP: {} (committed by the orchestrator after the agent's turn)", card.id))?;
     let head = git::rev(&dir, "HEAD")?;
+    let session = report.session.map(|id| Session { worker: card.worker.clone(), id });
     Ok(match report.failure {
-        None => Outcome::Worked { session: report.session, head },
-        Some(reason) => Outcome::AgentFailed { session: report.session, reason },
+        None => Outcome::Worked { session, head },
+        Some(reason) => Outcome::AgentFailed { session, reason },
     })
 }
 

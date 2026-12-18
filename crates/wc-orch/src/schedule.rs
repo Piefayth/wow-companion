@@ -111,8 +111,7 @@ pub fn plan(cards: &[Card], policy: &Policy, paused: bool, hold: Option<&str>) -
                 }
                 let at = c
                     .state
-                    .session
-                    .as_ref()
+                    .resumable(c.task.worker())
                     .and_then(|(_, s)| free_slots.iter().position(|f| f == s))
                     .unwrap_or(0);
                 let slot = free_slots.remove(at);
@@ -240,7 +239,7 @@ mod tests {
     #[test]
     fn a_card_returns_to_the_slot_holding_its_agent_session() {
         let mut s = TaskState::new(R);
-        s.session = Some(("sess".into(), "slot-3".into()));
+        s.session = Some((crate::machine::Session { worker: "astra".into(), id: "sess".into() }, "slot-3".into()));
         let plan = run(&[task("a", "P1")], &[s], &policy(4));
         assert_eq!(launched(&plan), vec![(JobKind::Work, "a".into(), "slot-3".into())]);
     }

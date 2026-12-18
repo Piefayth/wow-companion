@@ -120,7 +120,7 @@ fn describe(store: &Store, view: &View, decisions: &crate::model::DecisionsFile,
         .map(|id| {
             let i = view.queue.tasks.iter().position(|t| &t.id == id).expect("planned cards exist");
             let (task, state): (&Task, &TaskState) = (&view.queue.tasks[i], &view.states[i]);
-            let resume = state.session.as_ref().filter(|(_, slot)| *slot == launch.slot).map(|(s, _)| s.clone());
+            let resume = state.resumable(task.worker()).filter(|(_, slot)| *slot == launch.slot).map(|(id, _)| id.to_string());
             let spec = store.spec(task);
             let bound: Vec<&crate::model::Decision> = decisions.decision.iter().collect();
             let prompt = match launch.kind {
