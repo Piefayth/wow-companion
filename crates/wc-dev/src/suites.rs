@@ -44,7 +44,7 @@ const AREAS: &[(&str, &str, &str)] = &[
         "market",
         "auction_counter auction_house auction_plan auction_safety
         bags_evaluate bags_full bags_swap counter_buy_mouse crafts errand_kinds errands_house errands_route
-        errands_row_input houselog item_asks item_card items mail_places mailbox market_pages
+        errands_row_input houselog item_asks item_card items mail_places mailbox
         market_price market_scan money_words post purchase reads saves
         selection_leaves tool_page_waits",
         "chart compendium_quotes compendium_providers presence_batch agent_panel input_parity

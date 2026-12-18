@@ -24,10 +24,6 @@ def check(root):
         return subprocess.run([home / "wow-companion.exe", *args], cwd=home, env=env,
                               capture_output=True, timeout=30)
 
-    for args in [("farm", "10"), ("farm", "mob", "1"), ("farm", "sources")]:
-        result = run(*args)
-        assert result.returncode != 0 and b"no character exported" in result.stderr, result
-
     def install(addons, success):
         result = run("install", addons)
         assert (result.returncode == 0) == success, result

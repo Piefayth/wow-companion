@@ -75,7 +75,7 @@ fn prove_restore_selection_follows_impact() -> Result<()> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 148);
+    assert_eq!(files.len(), 147);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -85,7 +85,7 @@ fn inventory_and_ownership() -> Result<()> {
     );
     assert!(set("test_arrow.py test_plan.py").is_subset(&registry["nav"]));
     assert!(
-        set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_pages.py")
+        set("test_auction_safety.py test_bags_full.py test_bags_swap.py test_market_scan.py")
             .is_subset(&registry["market"])
     );
     assert!(registry["motion"].contains("test_bags_full.py"));
@@ -112,7 +112,7 @@ fn inventory_and_ownership() -> Result<()> {
         ("compendium", 60),
         ("agent", 40),
         ("nav", 19),
-        ("market", 39),
+        ("market", 38),
         ("motion", 28),
         ("mcp", 20),
     ] {

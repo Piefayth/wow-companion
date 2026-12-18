@@ -335,19 +335,6 @@ end
 """)
 
 
-def codec(lua: Any) -> None:
-    import base64
-    import zlib
-
-    lua.globals().ENCODE = lambda text, _: base64.b64encode(zlib.compress(text.encode("ascii"), 4)).decode("ascii")
-    lua.globals().DECODE = lambda text, *_: zlib.decompress(base64.b64decode(text, validate=True)).decode("ascii")
-    lua.execute(
-        "Enum = Enum or {} Enum.CompressionMethod = { Zlib = 1 } "
-        "C_EncodingUtil = { EncodeBase64 = function(v) return v end, DecodeBase64 = function(v) return v end, "
-        "CompressString = ENCODE, DecompressString = DECODE }"
-    )
-
-
 def load_scan(lua):
     market = lua.table()
     for name in ("HouseLog.lua", "HouseQueue.lua", "Market.lua"):
@@ -399,7 +386,6 @@ C_AuctionHouse = setmetatable({
 	end,
 }, { __index = any })
 """)
-    codec(lua)
     return lua
 
 

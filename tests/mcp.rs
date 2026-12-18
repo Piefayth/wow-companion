@@ -61,6 +61,32 @@ fn auctions_cli_without_a_configured_client() {
 }
 
 #[test]
+fn research_commands_report_missing_context_without_python() {
+    let root = std::env::temp_dir().join(format!("wc-research-cli-{}", std::process::id()));
+    fs::create_dir_all(root.join("wow-companion")).unwrap();
+    let no_character = "no character exported";
+    for (args, expected) in [
+        (&["market", "board"][..], no_character),
+        (&["farm", "10"], no_character),
+        (&["farm", "mob", "1"], no_character),
+        (&["farm", "sources"], no_character),
+        (&["plan", "Alchemy", "50"], no_character),
+        (&["journal", "show"], "Specify --of outside a conversation"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
+            .current_dir(&root)
+            .env("LOCALAPPDATA", &root)
+            .env_remove("PATH")
+            .env_remove(wow_companion_settings::AGENT_SLOT)
+            .env_remove(wow_companion_settings::TOOL)
+            .args(args)
+            .output().unwrap();
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(expected), "{args:?}: {out:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_python_tool_our_rust_runs_cannot_run_the_companion() {
     let out = Command::new(env!("CARGO_BIN_EXE_wow-companion")).env(wow_companion_settings::TOOL, "recipes.py").output().unwrap();
     assert!(!out.status.success());

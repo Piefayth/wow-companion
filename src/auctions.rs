@@ -23,17 +23,13 @@ use std::{
 
 use base64::prelude::*;
 use sha2::{Digest, Sha256};
-use flate2::{
-    Compression,
-    read::GzDecoder,
-    write::ZlibEncoder,
-};
+use flate2::read::GzDecoder;
 use serde_json::Value;
 use wow_companion_settings::{Settings, replace_file, blizzard::{self, FACTIONS}};
 
 use crate::market::{
-    self, MED_H, SnapRow, api_dir, band_num, keep_snap, least_band, load_snap, py_float_str,
-    py_round, py_round_1, snaps,
+    self, MED_H, SnapRow, api_dir, band_num, encode_market_page, encode_pages, keep_snap, least_band,
+    load_snap, py_float_str, py_round, py_round_1, snaps,
 };
 use crate::savedvars::Lua;
 
@@ -157,42 +153,6 @@ fn now_secs_f64() -> f64 {
 
 fn now_secs() -> i64 {
     now_secs_f64() as i64
-}
-
-fn encode_zlib_b64(raw: &str) -> io::Result<String> {
-    let mut z = ZlibEncoder::new(Vec::new(), Compression::new(4));
-    z.write_all(raw.as_bytes())?;
-    let compressed = z.finish()?;
-    Ok(BASE64_STANDARD.encode(compressed))
-}
-
-/// One whole item per line, with a separately compressed directory per page.
-fn encode_pages<'a>(rows: impl IntoIterator<Item = (&'a u32, &'a String)>) -> io::Result<String> {
-    let mut data: Vec<String> = Vec::new();
-    let mut directory: Vec<String> = Vec::new();
-    let mut ids: Vec<String> = Vec::new();
-    let mut lines = String::new();
-    let flush = |data: &mut Vec<String>, directory: &mut Vec<String>, ids: &mut Vec<String>, lines: &mut String| -> io::Result<()> {
-        if !lines.is_empty() {
-            data.push(encode_zlib_b64(lines)?);
-            directory.push(encode_zlib_b64(&ids.join(","))?);
-            lines.clear();
-            ids.clear();
-        }
-        Ok(())
-    };
-    for (item, text) in rows {
-        let line = format!("{item}\t{text}\n");
-        if lines.len() + line.len() > 48000 {
-            flush(&mut data, &mut directory, &mut ids, &mut lines)?;
-        }
-        ids.push(item.to_string());
-        lines.push_str(&line);
-    }
-    flush(&mut data, &mut directory, &mut ids, &mut lines)?;
-    let d_str: Vec<String> = data.into_iter().map(|p| format!("\"{p}\"")).collect();
-    let dir_str: Vec<String> = directory.into_iter().map(|p| format!("\"{p}\"")).collect();
-    Ok(format!("pages={{{}}},directory={{{}}}", d_str.join(","), dir_str.join(",")))
 }
 
 // --- Blizzard HTTP client via system `curl` with config over stdin (secrets never in argv) ------
@@ -1245,7 +1205,7 @@ fn build_catalogue_lua(
                 .unwrap_or((None, None));
             let line = format!("{id}\t{up}\t{}", low.map(|l| l.to_string()).unwrap_or_default());
             if byte_len + line.len() + 1 > 48000 && !lines.is_empty() {
-                out.push(format!("\"{}\",", encode_zlib_b64(&lines.join("\n"))?));
+                out.push(format!("\"{}\",", encode_market_page(&lines.join("\n"))?));
                 lines.clear();
                 byte_len = 0;
             }
@@ -1256,7 +1216,7 @@ fn build_catalogue_lua(
             }
         }
         if !lines.is_empty() {
-            out.push(format!("\"{}\",", encode_zlib_b64(&lines.join("\n"))?));
+            out.push(format!("\"{}\",", encode_market_page(&lines.join("\n"))?));
         }
         out.push("},orders={".into());
         let cmp_name = |a: &CatItem, b: &CatItem| {
@@ -2034,6 +1994,72 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    fn market_vm() -> mlua::Result<mlua::Lua> {
+        let lua = mlua::Lua::new();
+        lua.globals().set("encode", lua.create_function(|_, s: String| encode_market_page(&s).map_err(mlua::Error::external))?)?;
+        lua.globals().set("decode", lua.create_function(|_, s: String| market::decode_market_page(&s).map_err(mlua::Error::external))?)?;
+        lua.load(r#"
+            local function noop() end
+            local function identity(v) return v end
+            WC={House={},Saved=noop,Kept=function() return {} end,
+                KeptEvents=function(_,_,fn) fire=fn end, Say=function(msg) said=msg end}
+            Enum={CompressionMethod={Zlib=1}}
+            C_EncodingUtil={EncodeBase64=identity,DecodeBase64=identity,CompressString=encode,DecompressString=decode}
+        "#).exec()?;
+        Ok(lua)
+    }
+
+    #[test]
+    fn market_pages_round_trip_through_the_addon() -> mlua::Result<()> {
+        let lua = market_vm()?;
+        let mut rows: BTreeMap<u32, _> = (10001..14001)
+            .map(|id| (id, format!("1,{},3,15:2;10,{},4", id * 913, id * 513))).collect();
+        rows.insert(20000, vec!["3,300,2"; 7000].join(";"));
+        let entries = rows.iter().map(|(id, s)| format!("[{id}]=\"{s}\"")).collect::<Vec<_>>();
+        let raw = format!("original={{{}}}", entries.join(","));
+        let packed = format!("published={{{}}}", encode_pages(&rows)?);
+        // Lua 5.1 stores the constant count just past the first prototype's instructions.
+        let load = |source: &str| -> mlua::Result<usize> {
+            let f = lua.load(source).set_name("@items").into_function()?;
+            let bytes = f.dump(false);
+            assert_eq!(&bytes[..8], b"\x1bLuaQ\0\x01\x04");
+            let word = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+            let code = 12 + bytes[8] as usize + word(12) + 12;
+            f.call::<()>(())?;
+            Ok(word(code + 4 + 4 * word(code)))
+        };
+        let original_constants = load(&raw)?;
+        let published_constants = load(&packed)?;
+        assert!(packed.len() < raw.len() && published_constants < original_constants);
+        let addon = Path::new(env!("CARGO_MANIFEST_DIR")).join("addon/WowCompanion_Market");
+        lua.load(addon.join("Stats.lua")).exec()?;
+        lua.load(addon.join("Market.lua")).call::<()>(("Market", lua.create_table()?))?;
+        lua.load(r#"
+            function debugprofilestop() return 0 end
+            local scan = {house="Horde",taken=200,items=original}
+            local db = {scans={scan},quick={},chart={},prices={},
+                history={Horde={times={100,200},items={[10001]="100,20,,0,0,0;200,30,20:2,2,3,100"}}}}
+            WowCompanionMarketDB=db
+            fire(nil,"PLAYER_LOGIN")
+            assert(not (db.quick or db.chart or db.prices or said))
+            local M=WC.Market
+            assert(#M.Series("Horde",10001)==2)
+            for _,store in ipairs({scan.items,published}) do
+                scan.items=store
+                local items=M.Latest("Horde").items
+                local ids=M.ItemIDs(items)
+                assert(#ids==4001 and #items.pages>2)
+                for i,id in ipairs(ids) do
+                    assert(id==(i==4001 and 20000 or 10000+i) and items[id]==original[id])
+                end
+            end
+            scan.items=original
+            C_EncodingUtil.CompressString=function() return "invalid" end
+            fire(nil,"PLAYER_LOGIN")
+            assert(said and scan.items==original)
+        "#).exec()
+    }
+
     #[test]
     fn catalogue_round_trips_through_the_market_reader() -> mlua::Result<()> {
         let addon = std::env::temp_dir().join(format!("wc-catalogue-{}", std::process::id()));
@@ -2049,13 +2075,8 @@ mod tests {
         };
         let build = |p: &ApiHousePayload, dir: &Path| build_catalogue_lua(std::slice::from_ref(p), &HashMap::new(), dir).unwrap();
         assert!(build(&payload, &addon.join("absent")).is_empty());
-        let lua = mlua::Lua::new();
-        lua.globals().set("decode", lua.create_function(|_, s: String| market::decode_market_page(&s).map_err(mlua::Error::external))?)?;
+        let lua = market_vm()?;
         lua.load(r#"
-            local function noop() end
-            WC={House={},Saved=noop,KeptEvents=noop,Kept=function() return {} end}
-            Enum={CompressionMethod={Zlib=1}}
-            C_EncodingUtil={DecodeBase64=function(v) return v end,DecompressString=decode}
             WowCompanionMarketDB={history={Horde={times={100,200},items={
                 [2318]="100,701,,0,0,0;200,702,701:2,3,4,100"}}}}
             a={at=300,scan={taken=300,items={[2318]="5,600,0",[4234]="12,4200,0"}}}
@@ -2130,8 +2151,8 @@ mod tests {
         assert!(saved_market_history("WowCompanionMarketDB = {}").unwrap().is_empty());
         assert!(saved_market_history("WowCompanionMarketDB = {").is_err());
         let read = |rows, keys| {
-            let page = encode_zlib_b64(rows).unwrap();
-            let directory = encode_zlib_b64(keys).unwrap();
+            let page = encode_market_page(rows).unwrap();
+            let directory = encode_market_page(keys).unwrap();
             saved_market_history(&format!(r#"WowCompanionMarketDB = {{
                 ["history"] = {{ ["Horde"] = {{ ["times"] = {{100}}, ["items"] = {{
                     ["pages"] = {{"{page}"}}, ["directory"] = {{"{directory}"}}
@@ -2142,6 +2163,8 @@ mod tests {
         let history = read(rows, "42,43").unwrap();
         assert_eq!(history["Horde"].times, [100]);
         assert_eq!(history["Horde"].items[&43], "100,25");
+        assert!(read(rows.trim_end(), "42,43").is_err());
+        assert!(read("042\t100,20\n", "042").is_err());
         assert!(read(rows, "42").is_err());
         assert!(read(rows, "42,44").is_err());
         assert!(read(rows, "42,43,44").is_err());

@@ -7,11 +7,11 @@
 
 use crate::savedvars::{self, Lua};
 use base64::prelude::*;
-use flate2::read::{GzDecoder, ZlibDecoder};
+use flate2::{Decompress, FlushDecompress, Status, read::GzDecoder};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    io::{self, BufRead, Read},
+    io::{self, BufRead},
     path::{Path, PathBuf},
     sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
@@ -214,6 +214,36 @@ fn parse_lua_item_rows(item_id: u32, raw: &str) -> io::Result<Vec<(RawRow, Strin
     Ok(out)
 }
 
+const PAGE_BYTES: usize = 48_000;
+
+/// Keep every item whole, including a single listing longer than a page.
+pub(crate) fn encode_pages<'a>(rows: impl IntoIterator<Item = (&'a u32, &'a String)>) -> io::Result<String> {
+    use std::fmt::Write;
+    let (mut pages, mut directory) = (String::new(), String::new());
+    let mut flush = |lines: &mut String, ids: &mut String| -> io::Result<()> {
+        if !lines.is_empty() {
+            for (out, raw) in [(&mut pages, lines), (&mut directory, ids)] {
+                if !out.is_empty() { out.push(',') }
+                write!(out, "\"{}\"", encode_market_page(raw)?).unwrap();
+                raw.clear();
+            }
+        }
+        Ok(())
+    };
+    let (mut lines, mut ids) = (String::new(), String::new());
+    for (item, text) in rows {
+        let id = item.to_string();
+        if lines.len() + id.len() + text.len() + 2 > PAGE_BYTES {
+            flush(&mut lines, &mut ids)?;
+        }
+        if !ids.is_empty() { ids.push(',') }
+        ids.push_str(&id);
+        writeln!(lines, "{id}\t{text}").unwrap();
+    }
+    flush(&mut lines, &mut ids)?;
+    Ok(format!("pages={{{pages}}},directory={{{directory}}}"))
+}
+
 /// Market.lua stores listings and price history with the same item directory.
 pub(crate) fn read_items(store: &Lua, mut ingest: impl FnMut(u32, &str) -> io::Result<()>) -> io::Result<()> {
     let id = |s: &str| s.parse::<u32>().map_err(|_| invalid(format!("invalid market item ID {s:?}")));
@@ -242,14 +272,16 @@ pub(crate) fn read_items(store: &Lua, mut ingest: impl FnMut(u32, &str) -> io::R
                     return Err(invalid("invalid market page".into()));
                 };
                 let page = decode_market_page(page)?;
+                let rows = page.strip_suffix('\n').ok_or_else(|| invalid("unterminated market page".into()))?;
                 let keys = decode_market_page(keys)?;
                 let mut names = keys.split(',');
-                for row in page.lines() {
+                for row in rows.split('\n') {
                     let (name, raw) = row.split_once('\t').ok_or_else(|| invalid("malformed market page row".into()))?;
-                    if names.next() != Some(name) {
+                    let item = id(name)?;
+                    if names.next() != Some(name) || name.starts_with(['0', '+']) {
                         return Err(invalid("invalid market page directory".into()));
                     }
-                    ingest(id(name)?, raw)?;
+                    ingest(item, raw)?;
                 }
                 if names.next().is_some() {
                     return Err(invalid("invalid market page directory".into()));
@@ -887,20 +919,50 @@ pub(crate) fn newest(base: &Path, house: &str, as_of: Option<u64>) -> io::Result
     Ok(scan)
 }
 
+pub(crate) fn encode_market_page(raw: &str) -> io::Result<String> {
+    use std::io::Write;
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(4));
+    z.write_all(raw.as_bytes())?;
+    Ok(BASE64_STANDARD.encode(z.finish()?))
+}
+
 pub(crate) fn decode_market_page(encoded: &str) -> io::Result<String> {
     let compressed = BASE64_STANDARD.decode(encoded).map_err(|e| invalid(format!("invalid market page: {e}")))?;
-    let mut decoder = ZlibDecoder::new(&compressed[..]);
-    let mut out = String::new();
-    decoder.read_to_string(&mut out)?;
-    Ok(out)
+    let mut decoder = Decompress::new(true);
+    let mut out = Vec::new();
+    // A truncated stream can yield every row before the missing checksum.
+    loop {
+        out.reserve(PAGE_BYTES);
+        let rest = &compressed[decoder.total_in() as usize..];
+        match decoder.decompress_vec(rest, &mut out, FlushDecompress::None) {
+            Ok(Status::Ok) => continue,
+            Ok(Status::StreamEnd) if decoder.total_in() as usize == compressed.len() =>
+                return String::from_utf8(out).map_err(|e| invalid(format!("invalid market page: {e}"))),
+            _ => return Err(invalid("invalid market page stream".into())),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::newest;
+    use super::{encode_market_page, newest};
     use std::fs;
-    use flate2::{Compression, write::{GzEncoder, ZlibEncoder}};
+    use flate2::{Compression, write::GzEncoder};
     use std::io::Write;
+
+    #[test]
+    fn market_page_requires_one_complete_stream() {
+        use base64::prelude::*;
+        let page = "42\t1,100,2\n".repeat(10_000);
+        let encoded = encode_market_page(&page).unwrap();
+        assert_eq!(super::decode_market_page(&encoded).unwrap(), page);
+        let mut bytes = BASE64_STANDARD.decode(encoded).unwrap();
+        bytes.push(0);
+        assert!(super::decode_market_page(&BASE64_STANDARD.encode(&bytes)).is_err());
+        bytes.truncate(bytes.len() - 2);
+        assert!(super::decode_market_page(&BASE64_STANDARD.encode(bytes)).is_err());
+    }
+
     #[test]
     fn two_batches_in_one_second_survive_and_replay_is_idempotent() {
         let dir = std::env::temp_dir().join(format!("wc-market-{}", std::process::id()));
@@ -920,13 +982,6 @@ mod tests {
         assert_eq!(found[0], ("Horde@100".to_string(), "{\n[\"id\"] = \"Horde@100\",\n[\"items\"] = {\n[7] = \"1,2,3\",\n},\n}"));
         assert_eq!(found[1].0, "Neutral@200");
         assert_eq!(found.len(), 2);
-    }
-
-    fn encode_b64_zlib(s: &str) -> String {
-        let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
-        z.write_all(s.as_bytes()).unwrap();
-        use base64::prelude::*;
-        BASE64_STANDARD.encode(z.finish().unwrap())
     }
 
     #[test]
@@ -967,8 +1022,8 @@ mod tests {
         assert_eq!(older.items[&2246].units, 3);
 
         // Complete paged scan with matching n=1 passes.
-        let page = encode_b64_zlib("2246\t1,550000,3\n");
-        let dir_b64 = encode_b64_zlib("2246");
+        let page = encode_market_page("2246\t1,550000,3\n").unwrap();
+        let dir_b64 = encode_market_page("2246").unwrap();
         fs::write(
             dir.join("market/2500.lua"),
             format!(
@@ -1032,8 +1087,8 @@ mod tests {
         assert!(err.to_string().contains("conflicting market scan Horde@90"), "{err}");
 
         // Equal-header archives with identical observations (even paged vs unpaged) MUST pass!
-        let page90 = encode_b64_zlib("2246\t1,100,2\n");
-        let dir90 = encode_b64_zlib("2246");
+        let page90 = encode_market_page("2246\t1,100,2\n").unwrap();
+        let dir90 = encode_market_page("2246").unwrap();
         fs::write(
             dir.join("market/91.lua"),
             format!(
@@ -1106,12 +1161,12 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("market")).unwrap();
         let t0 = 1_796_000_000i64;
-        let rows_str = "100\t10,1000,4;13,1300,3\n200\t1,800,3;1,900,4,1:2";
+        let rows_str = "100\t10,1000,4;13,1300,3\n200\t1,800,3;1,900,4,1:2\n";
         let keys_str = "100,200";
         let lua = format!(
             "WowCompanionMarketDB = {{\n[\"scans\"] = {{\n{{\n[\"id\"] = \"Horde@{t0}\",\n[\"house\"] = \"Horde\",\n[\"n\"] = 4,\n[\"versions\"] = 1,\n[\"bands\"] = {{ 1800, 7200, 43200, [0] = 0 }},\n[\"items\"] = {{ [\"pages\"] = {{ \"{}\" }}, [\"directory\"] = {{ \"{}\" }} }},\n[\"taken\"] = {t0},\n}},\n}},\n}}\n",
-            encode_b64_zlib(rows_str),
-            encode_b64_zlib(keys_str),
+            encode_market_page(rows_str).unwrap(),
+            encode_market_page(keys_str).unwrap(),
         );
         fs::write(tmp.join("market").join(format!("{t0}.lua")), lua).unwrap();
         let scans = super::research_scans(&tmp, 0, None).unwrap();
